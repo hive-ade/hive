@@ -35,9 +35,16 @@ async function focused(page: Page): Promise<number> {
  * characters as its key ("'t"), followed by the next key's keypress and text unless taken.
  * Each native event in its own task, as WebKit sends them.
  */
-function deadKey(page: Page, accent: string, code: number, next: string, combined = "") {
+function deadKey(
+  page: Page,
+  accent: string,
+  code: number,
+  next: string,
+  combined = "",
+  late = false,
+) {
   return page.evaluate(
-    async ({ accent, code, next, combined }) => {
+    async ({ accent, code, next, combined, late }) => {
       const area = document.activeElement as HTMLTextAreaElement;
       const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
       const composition = (type: string, data: string) =>
@@ -68,6 +75,8 @@ function deadKey(page: Page, accent: string, code: number, next: string, combine
       area.value = before + (combined || accent);
       input("insertFromComposition", combined || accent);
       composition("compositionend", combined || accent);
+      // `late`: xterm sends the composition before the next key comes (a task later).
+      if (late) await tick();
       if (combined) key("keydown", combined, 229);
       else if (!key("keydown", accent + next, code).defaultPrevented) {
         const charCode = accent.charCodeAt(0);
@@ -80,7 +89,7 @@ function deadKey(page: Page, accent: string, code: number, next: string, combine
       key("keyup", next, next.toUpperCase().charCodeAt(0));
       await tick();
     },
-    { accent, code, next, combined },
+    { accent, code, next, combined, late },
   );
 }
 
@@ -242,4 +251,32 @@ test("a letter picked from macOS' press-and-hold menu replaces the held one in t
   await page.keyboard.type("o ");
   await holdKey(page, "e", "é", ["è", "é"]);
   await expect.poll(() => sent(page, id)).toBe("na\x7fão e\x7fé");
+});
+
+test("the dead ~ before a key it does not combine with reaches the PTY as ~, a pasted ˜ as it is (29.22)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Projects" })
+    .getByRole("button", { name: "fix-login" })
+    .click();
+  await page.getByTitle("New terminal or file").click();
+  await page.getByRole("menuitem", { name: "Terminal" }).click();
+  await expect(page.locator(".terminal-pane:not([hidden]) .xterm-helper-textarea")).toBeFocused();
+  const id = await focused(page);
+
+  // ~ then /, the key before and after xterm sent the layout's ˜; ~ then a stays ã.
+  await page.keyboard.type("cd ");
+  await deadKey(page, "˜", 192, "/");
+  await deadKey(page, "˜", 192, "/", "", true);
+  await deadKey(page, "˜", 192, "a", "ã");
+  await expect.poll(() => sent(page, id)).toBe("cd ~/~/ã");
+  // A ˜ pasted is left alone.
+  await page.evaluate(async (id) => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    terminal(id).paste("˜");
+  }, id);
+  await expect.poll(() => sent(page, id)).toBe("cd ~/~/ã˜");
 });

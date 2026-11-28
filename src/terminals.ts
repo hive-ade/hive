@@ -368,7 +368,9 @@ async function startTerminal(
     const s = useHive.getState();
     const data = held.through(accent.through(typed));
     // A remote's terminal takes no input while its link is down (26.18): its overlay says so.
-    if (!s.terminals[id]?.exited && !linkDown(s, host)) void transport.writeTerminal(id, data);
+    if (data && !s.terminals[id]?.exited && !linkDown(s, host)) {
+      void transport.writeTerminal(id, data);
+    }
   });
   term.onResize(({ cols, rows }) => void transport.resizeTerminal(id, cols, rows));
   term.attachCustomKeyEventHandler((event) => {
@@ -396,9 +398,18 @@ async function startTerminal(
   el.addEventListener("focusout", () => {
     optionsDown.clear();
     held.close();
+    accent.release();
   });
-  // A click in the pane is never the accent menu's (its own window): the menu closes.
-  el.addEventListener("mousedown", () => held.close(), { capture: true });
+  // A click in the pane is never the accent menu's (its own window): the menu closes, and a
+  // dead ~ it commits is no ~ (29.22).
+  el.addEventListener(
+    "mousedown",
+    () => {
+      held.close();
+      accent.release();
+    },
+    { capture: true },
+  );
   // Before xterm's own listener, on its textarea inside the pane.
   el.addEventListener("paste", (event) => onPaste(term, event), { capture: true });
   copyOnSelect(term, el);
@@ -523,9 +534,17 @@ class AccentKey {
    * taken after it (it then waits in `waiting`). One only: an accent xterm never sends (a blur
    * right after it) is replaced by the next, never left behind to take a later key (29.21).
    */
+  // Two identical accents both unsent in one task share this slot, so a key taken after the
+  // second could follow the first (`'t'` for `''t`): practically unreachable, since xterm
+  // sends each composition on the next task and a dead key's keydown never comes in between.
   private unsent = "";
-  /** The accents xterm has not sent yet, oldest first, each with the key taken after it. */
-  private readonly waiting: { accent: string; rest: string }[] = [];
+  /**
+   * The accents xterm has not sent yet, oldest first, each with what goes for it (`out`: the
+   * accent, or `~` for the dead ~'s `˜`, 29.22) and the key taken after it.
+   */
+  private readonly waiting: AccentWaiting[] = [];
+  /** The dead ~'s `˜` xterm sent, held back until the next key says what it is (29.22). */
+  private tilde = false;
 
   constructor(private readonly term: Terminal) {}
 
@@ -538,19 +557,34 @@ class AccentKey {
   /**
    * What goes to the PTY for `data` xterm sends: each waiting accent it starts with, followed
    * by the key taken after it. Anything else (a key Hive sends itself, a focus report) passes
-   * as it is, and the accents keep waiting.
+   * as it is, and the accents keep waiting. The dead ~'s `˜` is held back (`tilde`).
    */
   through(data: string): string {
     let out = "";
     let left = data;
     while (this.waiting[0] && left.startsWith(this.waiting[0].accent)) {
-      const { accent, rest } = this.waiting.shift() as { accent: string; rest: string };
-      out += accent + rest;
+      const { accent, out: sent, rest } = this.waiting.shift() as AccentWaiting;
+      out += sent + rest;
       left = left.slice(accent.length);
     }
+    if (isMac() && this.unsent === DEAD_TILDE && left.startsWith(DEAD_TILDE)) {
+      this.tilde = true;
+      left = left.slice(DEAD_TILDE.length);
+    }
     // The last accent is sent (with others xterm sends in one piece, or after them).
-    if (this.unsent && left.includes(this.unsent)) this.unsent = "";
+    if (this.unsent && (this.tilde || left.includes(this.unsent))) this.unsent = "";
     return out + left;
+  }
+
+  /**
+   * The `˜` goes as the layout gave it (any other key, focus loss, a click): held back, at
+   * once; not sent yet (xterm sends it inside that key's keydown), as xterm sends it.
+   */
+  release(): void {
+    if (this.unsent === DEAD_TILDE) this.unsent = "";
+    if (!this.tilde) return;
+    this.tilde = false;
+    this.term.input(DEAD_TILDE);
   }
 
   /**
@@ -564,14 +598,21 @@ class AccentKey {
     const [first, next, ...more] = [...event.key];
     const plain = !composing(event) && !event.metaKey && !event.ctrlKey;
     if (!isMac() || !accentText(text) || !plain || first !== text || !next || more.length) {
+      this.release();
       return false;
     }
     event.preventDefault();
+    // The dead ~ before a key it does not combine with is a ~ (29.22).
+    const out = text === DEAD_TILDE ? "~" : text;
+    if (this.tilde) {
+      this.tilde = false;
+      return this.send(out + next);
+    }
     // xterm sent its accent already.
     if (!this.unsent) return this.send(next);
     // Bounded: past that many in one task, those before go out first, in order.
     if (this.waiting.length >= MAX_WAITING) this.flush();
-    this.waiting.push({ accent: this.unsent, rest: next });
+    this.waiting.push({ accent: this.unsent, out, rest: next });
     this.unsent = "";
     // Never lost: one xterm never sent as it was (its data did not start with it) goes out on
     // a later task, after xterm's own send of the composition, which was asked for first.
@@ -597,9 +638,9 @@ class AccentKey {
  * either as a plain input (by its number, which xterm never sends while that key is down, or by
  * the mouse, which xterm sends after the letter) or as a composition xterm sends after the
  * letter (by the arrows and Return). Hive sends a Backspace (DEL, what xterm's Backspace sends)
- * then the letter picked, once, as Terminal.app erases the held letter; a program reading raw keys gets both, and a DEL cannot undo what the held
- * letter did there. Escape (a composing keydown xterm never sends), focus loss, a click in the
- * pane or any other key closes the menu.
+ * then the letter picked, once, as Terminal.app erases the held letter; a program reading raw
+ * keys gets both, and a DEL cannot undo what the held letter did there. Escape (a composing
+ * keydown xterm never sends), focus loss, a click in the pane or any other key closes the menu.
  */
 class HeldKey {
   /** The letter of the last keydown that typed one, while that key is down. */
@@ -680,6 +721,12 @@ class HeldKey {
 
 /** The keyCode of a keydown the input method takes (a composition's, the accent menu's). */
 const COMPOSING = 229;
+
+/** A key taken after an accent xterm has not sent yet (`AccentKey`). */
+type AccentWaiting = { accent: string; out: string; rest: string };
+
+/** What the Brazilian layout's dead ~ commits before a key it does not combine with (U+02DC). */
+const DEAD_TILDE = "˜";
 
 /** At most that many keys wait for their accents (`AccentKey`); far more than a task takes. */
 const MAX_WAITING = 64;
