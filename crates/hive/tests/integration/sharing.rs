@@ -254,14 +254,9 @@ async fn a_remote_linux_service_shares_a_group_socket_and_refuses_anyone_not_lis
     let refused = next.unwrap().unwrap().to_control().unwrap();
     let message = format!("{} is not on {}'s Sharing list", login(), login());
     assert_eq!(refused, Control::Error { message });
-    // The owner's own socket keeps one app: a second is told the service is shared and is
-    // refused as before (several apps are 29.13's).
-    let mut second = env.raw().await;
-    second
-        .send(0, Control::hello(Role::App, hive::VERSION))
-        .await;
-    let (_, welcome) = second.control().await;
-    assert!(
+    // While shared, the owner's own socket takes a second app of hers (29.13a, D29.10: two per
+    // person), told the service is shared; a third is refused as before.
+    let shared_welcome = |welcome: &Control| {
         matches!(
             welcome,
             Control::Welcome {
@@ -269,13 +264,26 @@ async fn a_remote_linux_service_shares_a_group_socket_and_refuses_anyone_not_lis
                 you: None,
                 ..
             }
-        ),
-        "{welcome:?}"
-    );
+        )
+    };
+    let mut second = env.raw().await;
+    second
+        .send(0, Control::hello(Role::App, hive::VERSION))
+        .await;
+    let (_, welcome) = second.control().await;
+    assert!(shared_welcome(&welcome), "{welcome:?}");
+    let (_, settings) = second.control().await;
+    assert!(matches!(settings, Control::Settings { .. }), "{settings:?}");
+    let mut third = env.raw().await;
+    third
+        .send(0, Control::hello(Role::App, hive::VERSION))
+        .await;
+    let (_, welcome) = third.control().await;
+    assert!(shared_welcome(&welcome), "{welcome:?}");
     let refused = Control::Error {
         message: "another app is already connected".into(),
     };
-    assert_eq!(second.control().await, (0, refused));
+    assert_eq!(third.control().await, (0, refused));
     // A hook on the shared socket gets nothing either.
     let stream = tokio::net::UnixStream::connect(dir.join("hive.sock"))
         .await

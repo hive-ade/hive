@@ -687,3 +687,334 @@ async fn the_spaces_are_offered_by_id_and_name() {
     assert_eq!(got, expected);
     assert!(!got.is_empty());
 }
+
+/// A git repository `name` in `dir`, by its canonical path.
+fn repo(dir: &std::path::Path, name: &str) -> String {
+    let root = crate::paths::canonical(dir).unwrap().join(name);
+    std::fs::create_dir(&root).unwrap();
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["init", "-q", "-b", "main"])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    root.display().to_string()
+}
+
+/// A shareable service whose `default` space holds the repository `shared` and a second space
+/// (current) the repository `own`; sharing on for `default`, with bob (this user) a Viewer.
+fn two_spaces(dir: &std::path::Path) -> (Arc<State>, String, String) {
+    let state = shared(dir, &[(me(), "bob")]);
+    let shared_repo = repo(dir, "shared");
+    state.projects.add(&shared_repo).unwrap();
+    let env = hive_protocol::SpaceEnv::default();
+    state
+        .projects
+        .change_spaces(|s| s.create("Own", env))
+        .unwrap();
+    let own = repo(dir, "own");
+    state.projects.add(&own).unwrap();
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(sharing).unwrap();
+    state.apply_sharing();
+    (state, shared_repo, own)
+}
+
+/// The owner's app, connected through its own socket (a pair): its client end, after its
+/// `welcome` and `settings`.
+async fn owner(state: &Arc<State>) -> Client {
+    let mut owner = raw_owner(state).await;
+    assert!(matches!(
+        next(&mut owner).await,
+        Control::Welcome { shared: true, .. }
+    ));
+    assert!(matches!(next(&mut owner).await, Control::Settings { .. }));
+    owner
+}
+
+/// An app of the owner's connecting through its own socket (a pair), its `hello` sent.
+async fn raw_owner(state: &Arc<State>) -> Client {
+    let (theirs, ours) = UnixStream::pair().unwrap();
+    let (gone, _gone_rx) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(crate::daemon::app::connection(ours, state.clone(), gone));
+    let (read, write) = theirs.into_split();
+    let mut owner = (
+        FramedRead::new(read, FrameCodec),
+        FramedWrite::new(write, FrameCodec),
+    );
+    owner.1.send(Frame::control(0, &app())).await.unwrap();
+    owner
+}
+
+/// The ids of `projects`.
+fn ids(message: &Control) -> Vec<String> {
+    let Control::Projects { projects } = message else {
+        panic!("{message:?}")
+    };
+    projects.iter().map(|p| p.id.clone()).collect()
+}
+
+/// What a teammate's session is sent once welcomed by [`two_spaces`]: the shared space and its
+/// project.
+async fn nothing_but_the_shared_space(client: &mut Client) {
+    assert!(matches!(next(client).await, Control::Spaces { .. }));
+    assert_eq!(ids(&next(client).await).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_and_the_owner_get_their_own_replies_and_the_teammate_the_shared_spaces_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, own) = two_spaces(tmp.path());
+    let (mut bob, _) = hello(&state, app()).await;
+    // Only the shared space, without its environment, as his current one; only its project.
+    let Control::Spaces { spaces, current } = next(&mut bob).await else {
+        panic!()
+    };
+    let names: Vec<_> = (spaces.iter())
+        .map(|s| (s.id.as_str(), s.projects.clone()))
+        .collect();
+    assert_eq!(names, [("default", vec![shared_repo.clone()])]);
+    assert_eq!(current, "default");
+    assert_eq!(ids(&next(&mut bob).await), [shared_repo.clone()]);
+    // The owner's reply is the owner's: every project; bob gets only the spaces again, his way.
+    let mut alice = owner(&state).await;
+    let list = Frame::control(0, &Control::ListProjects);
+    alice.1.send(list).await.unwrap();
+    let Control::Spaces { spaces, current } = next(&mut alice).await else {
+        panic!()
+    };
+    assert_eq!((spaces.len(), current.as_str()), (2, "space-1"));
+    let mut listed = ids(&next(&mut alice).await);
+    listed.sort();
+    let mut both = vec![shared_repo.clone(), own.clone()];
+    both.sort();
+    assert_eq!(listed, both);
+    let Control::Spaces { spaces, current } = next(&mut bob).await else {
+        panic!()
+    };
+    assert_eq!((spaces.len(), current.as_str()), (1, "default"));
+    // A status of the shared worktree reaches both; of the other, the owner only.
+    let status = |path: &str| Control::WorktreeStatus {
+        path: path.into(),
+        status: None,
+    };
+    for path in [&own, &shared_repo] {
+        state.to_app(0, &status(path)).await;
+    }
+    assert_eq!(next(&mut alice).await, status(&own));
+    assert_eq!(next(&mut alice).await, status(&shared_repo));
+    assert_eq!(next(&mut bob).await, status(&shared_repo));
+    // His request is refused before any work, to him only; the owner's is served as before.
+    let save = Control::SaveFile {
+        worktree: shared_repo.clone(),
+        path: "a.txt".into(),
+        content: "x".into(),
+        version: None,
+    };
+    bob.1.send(Frame::control(0, &save)).await.unwrap();
+    let refused = Control::NotAllowed {
+        request: "save_file".into(),
+    };
+    assert_eq!(next(&mut bob).await, refused);
+    assert!(!std::path::Path::new(&shared_repo).join("a.txt").exists());
+    alice.1.send(Frame::control(0, &save)).await.unwrap();
+    assert!(matches!(next(&mut alice).await, Control::FileSaved { .. }));
+    let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
+    assert!(quiet.is_err(), "{quiet:?}");
+    // A second app of the owner's is seated while shared; a third is refused as before.
+    let _second = owner(&state).await;
+    let mut third = raw_owner(&state).await;
+    assert!(matches!(next(&mut third).await, Control::Welcome { .. }));
+    let refused = refusal("another app is already connected");
+    assert_eq!(next(&mut third).await, refused);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_that_stops_reading_is_dropped_while_the_owner_keeps_receiving() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _) = two_spaces(tmp.path());
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    // Far more than bob may leave unread, never read by him; all of it read by the owner.
+    let status = Control::WorktreeStatus {
+        path: shared_repo.clone(),
+        status: None,
+    };
+    let many = 4 * crate::daemon::session::QUEUE_FRAMES;
+    let reading = tokio::spawn(async move {
+        for _ in 0..many {
+            let got = next(&mut alice).await;
+            assert!(matches!(got, Control::WorktreeStatus { .. }), "{got:?}");
+        }
+        alice
+    });
+    for _ in 0..many {
+        state.to_app(0, &status).await;
+    }
+    // Reading at last (within the 2 s his writer has to say why), he finds what fit, why, and
+    // the end; his session is gone.
+    let mut last = None;
+    while let Ok(Some(Ok(frame))) = tokio::time::timeout(Duration::from_secs(5), bob.0.next()).await
+    {
+        last = Some(frame.to_control().unwrap());
+    }
+    let limit = Control::Limit {
+        message: "left more than 1024 messages unread".into(),
+    };
+    assert_eq!(last, Some(limit));
+    wait_until(|| state.apps.all().iter().all(|s| s.owner())).await;
+    assert!(lock(&state.share.guests).is_empty());
+    // The owner got every one, and is served on.
+    let mut alice = tokio::time::timeout(Duration::from_secs(10), reading)
+        .await
+        .unwrap()
+        .unwrap();
+    let ask = Frame::control(0, &Control::GetSharing);
+    alice.1.send(ask).await.unwrap();
+    assert!(matches!(next(&mut alice).await, Control::Sharing { .. }));
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_past_a_thousand_messages_a_second_is_told_why_and_dropped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _, _) = two_spaces(tmp.path());
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let (read, mut write) = bob;
+    // Read as they come, so only the rate drops him.
+    let reading = tokio::spawn(async move {
+        let mut read = read;
+        let mut got = Vec::new();
+        while let Ok(Some(Ok(frame))) =
+            tokio::time::timeout(Duration::from_secs(5), read.next()).await
+        {
+            got.push(frame.to_control().unwrap());
+        }
+        got
+    });
+    for _ in 0..=crate::daemon::session::RATE {
+        let resync = Frame::control(0, &Control::Resync);
+        if write.send(resync).await.is_err() {
+            break;
+        }
+    }
+    let got = tokio::time::timeout(Duration::from_secs(10), reading)
+        .await
+        .unwrap()
+        .unwrap();
+    let limit = Control::Limit {
+        message: "sent more than 1000 messages in a second".into(),
+    };
+    assert_eq!(got.last(), Some(&limit));
+    let refused = Control::NotAllowed {
+        request: "resync".into(),
+    };
+    assert!(got[..got.len() - 1].iter().all(|m| *m == refused));
+    wait_until(|| state.apps.all().is_empty()).await;
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_goodbye_ends_only_their_session_and_their_launch_takes_its_own_over() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _, _) = two_spaces(tmp.path());
+    let (gone, mut life) = tokio::sync::mpsc::channel(4);
+    let _ = state.life.set(gone);
+    let mut alice = owner(&state).await;
+    let launch = |id: &str| match app() {
+        Control::Hello {
+            protocol,
+            version,
+            role,
+            keep_secs,
+            ..
+        } => Control::Hello {
+            protocol,
+            version,
+            role,
+            keep_secs,
+            app_id: Some(id.into()),
+        },
+        other => other,
+    };
+    let (mut first, _) = hello(&state, launch("laptop")).await;
+    nothing_but_the_shared_space(&mut first).await;
+    // The same launch again: it takes over, the old connection closes, one seat is used.
+    let (mut again, answer) = hello(&state, launch("laptop")).await;
+    assert!(matches!(answer, Control::Welcome { .. }));
+    closed(&mut first).await;
+    wait_until(|| lock(&state.share.guests).len() == 1).await;
+    nothing_but_the_shared_space(&mut again).await;
+    // Another launch is a second app of his; a third is refused.
+    let (mut other, _) = hello(&state, launch("desktop")).await;
+    nothing_but_the_shared_space(&mut other).await;
+    let (_third, answer) = hello(&state, launch("tablet")).await;
+    assert!(matches!(answer, Control::Busy { .. }), "{answer:?}");
+    // An id too long is refused as on the owner's socket.
+    let (_long, answer) = hello(&state, launch(&"x".repeat(129))).await;
+    assert_eq!(answer, refusal("an app_id is at most 128 bytes"));
+    // His goodbye, `end` or not, ends his session only: the service and the owner go on.
+    let bye = Frame::control(0, &Control::Bye { end: true });
+    again.1.send(bye).await.unwrap();
+    closed(&mut again).await;
+    wait_until(|| lock(&state.share.guests).len() == 1).await;
+    // His terminal input is dropped, quietly; a data frame or a message a service sends is
+    // unexpected.
+    other.1.send(Frame::terminal(1, "ls\n")).await.unwrap();
+    other.1.send(Frame::data(1, "x")).await.unwrap();
+    let unexpected = refusal("unexpected message from the app");
+    assert_eq!(next(&mut other).await, unexpected);
+    let sent = Frame::control(0, &refusal("x"));
+    other.1.send(sent).await.unwrap();
+    assert_eq!(next(&mut other).await, unexpected);
+    let ask = Frame::control(0, &Control::GetSharing);
+    alice.1.send(ask).await.unwrap();
+    assert!(matches!(next(&mut alice).await, Control::Sharing { .. }));
+    assert!(life.try_recv().is_err());
+    // His last app gone while the owner's is connected: the service's life goes on.
+    drop(other);
+    wait_until(|| lock(&state.share.guests).is_empty()).await;
+    wait_until(|| state.apps.all().len() == 1).await;
+    assert!(life.try_recv().is_err());
+    // A teammate alone, the last session to go: the service's life hears of it (the owner's
+    // app gave no `keep_secs`, so none is kept).
+    drop(alice);
+    wait_until(|| state.apps.all().is_empty()).await;
+    let (mut last, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut last).await;
+    drop(last);
+    let ended = tokio::time::timeout(Duration::from_secs(5), life.recv()).await;
+    assert_eq!(ended.unwrap(), Some(crate::daemon::Gone::End));
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changing_the_shared_spaces_closes_every_teammate_who_then_sees_the_new_ones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _, own) = two_spaces(tmp.path());
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let sharing = Sharing {
+        spaces: vec!["space-1".into()],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(sharing).unwrap();
+    state.apply_sharing();
+    closed(&mut bob).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    let Control::Spaces { current, .. } = next(&mut bob).await else {
+        panic!()
+    };
+    assert_eq!(current, "space-1");
+    assert_eq!(ids(&next(&mut bob).await), [own]);
+    state.end_sharing();
+}

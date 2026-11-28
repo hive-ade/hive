@@ -1141,6 +1141,9 @@ pub(super) fn out<W: AsyncWrite + Send + 'static>(writer: FramedWrite<W, FrameCo
     FramedWrite::new(boxed, FrameCodec)
 }
 
+/// A queue of frames for a connection's writer.
+type Queue = mpsc::UnboundedReceiver<Frame>;
+
 /// How long the last message to an app dropped past its cap may take to write.
 const LAST_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -1165,18 +1168,21 @@ pub(super) async fn write_prioritized(
     let mut queued = Queued::default();
     loop {
         queued.take(&mut control, &mut terminal);
-        if let Some(why) = queued.over(cap) {
-            return last(writer, why).await;
-        }
-        let frame = match queued.next() {
-            Some(frame) => frame,
-            None => tokio::select! {
+        let over = queued.over(cap);
+        let next = match (over, queued.next()) {
+            (Some(why), _) => Err(why),
+            (None, Some(frame)) => Ok(frame),
+            (None, None) => tokio::select! {
                 biased;
-                why = stopped(&mut stop), if stop.is_some() => return last(writer, why).await,
-                Some(frame) = control.recv() => frame,
-                Some(frame) = terminal.recv() => frame,
+                why = stopped(&mut stop), if stop.is_some() => Err(why),
+                Some(frame) = control.recv() => Ok(frame),
+                Some(frame) = terminal.recv() => Ok(frame),
                 else => return,
             },
+        };
+        let frame = match next {
+            Ok(frame) => frame,
+            Err(why) => return last(writer, why, (control, terminal)).await,
         };
         let sent = {
             let send = writer.send(frame);
@@ -1195,7 +1201,7 @@ pub(super) async fn write_prioritized(
             }
         };
         match sent {
-            Err(why) => return last(writer, why).await,
+            Err(why) => return last(writer, why, (control, terminal)).await,
             // Nothing was written: the app misses this message, not every later one.
             Ok(Err(FrameError::Oversized(len))) => {
                 eprintln!("hive: warning: dropped a {len}-byte message to the app");
@@ -1224,8 +1230,10 @@ async fn stopped(stop: &mut Option<mpsc::UnboundedReceiver<String>>) -> String {
     }
 }
 
-/// Tells an app dropped past its cap why, after what of a frame is still being written.
-async fn last(mut writer: Out, why: String) {
+/// Tells an app dropped past its cap why, after what of a frame is still being written; its
+/// queues are dropped first, so nothing more is queued for it meanwhile.
+async fn last(mut writer: Out, why: String, queues: (Queue, Queue)) {
+    drop(queues);
     let limit = Frame::control(0, &Control::Limit { message: why });
     let _ = tokio::time::timeout(LAST_WAIT, writer.send(limit)).await;
 }
@@ -1442,6 +1450,303 @@ mod tests {
         );
         let finished = tokio::time::timeout(std::time::Duration::from_secs(5), writer).await;
         assert!(finished.is_ok());
+    }
+
+    /// A teammate's writer's limits, and the sender that stops it.
+    fn guest_limits() -> (Limits, mpsc::UnboundedSender<String>) {
+        let (stop_tx, stop) = mpsc::unbounded_channel();
+        let cap = super::super::session::GUEST_CAP;
+        (Limits { cap, stop }, stop_tx)
+    }
+
+    /// Every frame `client` reads until the writer's end closes it.
+    async fn all_read(client: tokio::io::DuplexStream) -> Vec<Frame> {
+        let read = FramedRead::new(client, FrameCodec)
+            .map(Result::unwrap)
+            .collect();
+        tokio::time::timeout(std::time::Duration::from_secs(10), read)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_teammate_past_its_queue_gets_why_and_nothing_more() {
+        let (control_tx, control_rx) = mpsc::unbounded_channel();
+        let (terminal_tx, terminal_rx) = mpsc::unbounded_channel();
+        // More than it may leave unread, at once: none of it is written.
+        for n in 0..=super::super::session::QUEUE_FRAMES {
+            let frame = if n % 2 == 0 {
+                Frame::control(0, &Control::ListProjects)
+            } else {
+                Frame::terminal(1, "x")
+            };
+            let queue = if n % 2 == 0 {
+                &control_tx
+            } else {
+                &terminal_tx
+            };
+            queue.send(frame).unwrap();
+        }
+        let (client, server) = tokio::io::duplex(1 << 20);
+        let (limits, _stop) = guest_limits();
+        let writer = out(FramedWrite::new(server, FrameCodec));
+        let writing = write_prioritized(writer, control_rx, terminal_rx, Some(limits));
+        tokio::time::timeout(std::time::Duration::from_secs(5), writing)
+            .await
+            .unwrap();
+        let limit = Control::Limit {
+            message: "left more than 1024 messages unread".into(),
+        };
+        assert_eq!(all_read(client).await, [Frame::control(0, &limit)]);
+    }
+
+    #[tokio::test]
+    async fn a_teammate_that_stops_reading_is_dropped_while_it_falls_behind() {
+        let (control_tx, control_rx) = mpsc::unbounded_channel();
+        let (_terminal_tx, terminal_rx) = mpsc::unbounded_channel();
+        // A pipe far smaller than what comes, never read while it comes.
+        let (client, server) = tokio::io::duplex(4096);
+        let (limits, _stop) = guest_limits();
+        let writer = out(FramedWrite::new(server, FrameCodec));
+        let writing = tokio::spawn(write_prioritized(
+            writer,
+            control_rx,
+            terminal_rx,
+            Some(limits),
+        ));
+        let big = Control::Error {
+            message: "x".repeat(1000),
+        };
+        // One at a time, the writer taking each while a frame is being written.
+        let mut taken = 0;
+        for _ in 0..2 * super::super::session::QUEUE_FRAMES {
+            if control_tx.send(Frame::control(0, &big)).is_err() {
+                break;
+            }
+            taken += 1;
+            tokio::task::yield_now().await;
+        }
+        // It stopped taking them past the cap: its queue is gone, it only says why.
+        assert!(control_tx.send(Frame::control(0, &big)).is_err(), "{taken}");
+        assert!(taken > super::super::session::QUEUE_FRAMES, "{taken}");
+        assert!(taken < super::super::session::QUEUE_FRAMES + 16, "{taken}");
+        // What fit in the pipe, then why (once read).
+        let reading = tokio::spawn(all_read(client));
+        tokio::time::timeout(std::time::Duration::from_secs(5), writing)
+            .await
+            .unwrap()
+            .unwrap();
+        let frames = reading.await.unwrap();
+        let limit = Control::Limit {
+            message: "left more than 1024 messages unread".into(),
+        };
+        assert_eq!(frames.last(), Some(&Frame::control(0, &limit)));
+        assert!(frames.len() < 16, "{}", frames.len());
+    }
+
+    #[tokio::test]
+    async fn a_teammate_told_to_stop_gets_why_after_what_was_being_written() {
+        let (control_tx, control_rx) = mpsc::unbounded_channel();
+        let (_terminal_tx, terminal_rx) = mpsc::unbounded_channel();
+        let (client, server) = tokio::io::duplex(64);
+        let (limits, stop) = guest_limits();
+        let writer = out(FramedWrite::new(server, FrameCodec));
+        let writing = tokio::spawn(write_prioritized(
+            writer,
+            control_rx,
+            terminal_rx,
+            Some(limits),
+        ));
+        // A frame larger than the pipe is being written when it is told to stop.
+        let big = Control::Error {
+            message: "y".repeat(500),
+        };
+        control_tx.send(Frame::control(0, &big)).unwrap();
+        control_tx.send(Frame::control(0, &big)).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let why = "sent more than 1000 messages in a second";
+        stop.send(why.into()).unwrap();
+        let reading = tokio::spawn(all_read(client));
+        tokio::time::timeout(std::time::Duration::from_secs(5), writing)
+            .await
+            .unwrap()
+            .unwrap();
+        let limit = Control::Limit {
+            message: why.into(),
+        };
+        let frames = reading.await.unwrap();
+        // The frame begun is whole, the one after it dropped.
+        assert_eq!(frames, [Frame::control(0, &big), Frame::control(0, &limit)]);
+        // Idle, it stops at once too.
+        let (_control_tx, control_rx) = mpsc::unbounded_channel();
+        let (_terminal_tx, terminal_rx) = mpsc::unbounded_channel();
+        let (client, server) = tokio::io::duplex(1024);
+        let (limits, stop) = guest_limits();
+        stop.send(why.into()).unwrap();
+        let writer = out(FramedWrite::new(server, FrameCodec));
+        write_prioritized(writer, control_rx, terminal_rx, Some(limits)).await;
+        assert_eq!(all_read(client).await, [Frame::control(0, &limit)]);
+    }
+
+    #[tokio::test]
+    async fn the_owners_writer_has_no_cap_and_a_teammates_never_stops_unasked() {
+        let (control_tx, control_rx) = mpsc::unbounded_channel();
+        let (terminal_tx, terminal_rx) = mpsc::unbounded_channel();
+        for _ in 0..=2 * super::super::session::QUEUE_FRAMES {
+            control_tx
+                .send(Frame::control(0, &Control::ListProjects))
+                .unwrap();
+        }
+        drop((control_tx, terminal_tx));
+        let (client, server) = tokio::io::duplex(1 << 20);
+        let reading = tokio::spawn(all_read(client));
+        write_prioritized(
+            out(FramedWrite::new(server, FrameCodec)),
+            control_rx,
+            terminal_rx,
+            None,
+        )
+        .await;
+        assert_eq!(reading.await.unwrap().len(), 2049);
+        // A teammate's with its senders gone and nothing to stop it waits, never ends by
+        // itself (its session aborts it).
+        let (control_tx, control_rx) = mpsc::unbounded_channel::<Frame>();
+        let (terminal_tx, terminal_rx) = mpsc::unbounded_channel();
+        drop((control_tx, terminal_tx));
+        let (_client, server) = tokio::io::duplex(1024);
+        let (limits, _stop) = guest_limits();
+        let writer = out(FramedWrite::new(server, FrameCodec));
+        let writing = write_prioritized(writer, control_rx, terminal_rx, Some(limits));
+        let waited = tokio::time::timeout(std::time::Duration::from_millis(100), writing).await;
+        assert!(waited.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_owner_has_one_app_or_two_while_shared_and_a_launch_takes_its_own_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let keep = Some(std::time::Duration::from_secs(60));
+        let owner = |app_id: Option<&str>, keep| {
+            let (control, _) = mpsc::unbounded_channel();
+            let (terminal, _) = mpsc::unbounded_channel();
+            let link = (app_id.map(str::to_owned), keep);
+            Arc::new(Session::new(
+                state.session_id(),
+                Who::Owner,
+                link,
+                None,
+                control,
+                terminal,
+            ))
+        };
+        let first = owner(Some("a"), keep);
+        assert!(state.seat_owner(&first, 1));
+        assert_eq!(*state.owner_keep(), keep);
+        // Another app: refused with sharing off, seated while shared, then a third refused.
+        let second = owner(Some("b"), keep);
+        assert!(!state.seat_owner(&second, 1));
+        assert!(state.seat_owner(&second, OWNER_APPS));
+        assert!(!state.seat_owner(&owner(Some("c"), keep), OWNER_APPS));
+        // The same launch again takes its own over (both remote): the old one is closed.
+        let again = owner(Some("a"), keep);
+        assert!(state.seat_owner(&again, OWNER_APPS));
+        let closed =
+            tokio::time::timeout(std::time::Duration::from_secs(1), first.close.notified());
+        assert!(closed.await.is_ok());
+        let ids: Vec<u64> = state.apps.all().iter().map(|s| s.id).collect();
+        assert_eq!(ids, [second.id, again.id]);
+        // Without `keep_secs` (a local app) or an id, nothing is taken over.
+        for (app_id, kept) in [(Some("b"), None), (None, keep)] {
+            assert!(!state.seat_owner(&owner(app_id, kept), OWNER_APPS));
+        }
+        // Taken over: its end says nothing of the service's life.
+        assert_eq!(state.unseat(&first, Ended::Dropped).await, None);
+        // Another app still there: nothing yet; the last one gone: kept for its time.
+        assert_eq!(state.unseat(&second, Ended::Dropped).await, None);
+        let keep_for = keep.unwrap();
+        assert_eq!(
+            state.unseat(&again, Ended::Bye { end: false }).await,
+            Some(Gone::Keep(keep_for))
+        );
+    }
+
+    #[tokio::test]
+    async fn the_owners_goodbye_or_a_local_app_ends_the_service_a_teammates_never_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let keep = Some(std::time::Duration::from_secs(60));
+        let seat = |who: Who, keep| {
+            let (control, _) = mpsc::unbounded_channel();
+            let (terminal, _) = mpsc::unbounded_channel();
+            let session = Arc::new(Session::new(
+                state.session_id(),
+                who,
+                (None, keep),
+                None,
+                control,
+                terminal,
+            ));
+            state.apps.lock().push(session.clone());
+            session
+        };
+        let bob = || {
+            Who::Guest(hive_protocol::Guest {
+                name: "bob".into(),
+                display: "Bob".into(),
+                role: hive_protocol::ShareRole::Collaborator,
+            })
+        };
+        // A teammate alone, before any owner's app: once gone, the service ends.
+        let guest = seat(bob(), None);
+        assert_eq!(
+            state.unseat(&guest, Ended::Bye { end: true }).await,
+            Some(Gone::End)
+        );
+        // The owner's `bye {end: true}` ends it, a teammate still connected or not.
+        let owner = seat(Who::Owner, keep);
+        *state.owner_keep() = keep;
+        let guest = seat(bob(), None);
+        assert_eq!(
+            state.unseat(&owner, Ended::Bye { end: true }).await,
+            Some(Gone::End)
+        );
+        // The owner gone with `keep_secs`: the teammate keeps it alive, then it is kept for
+        // the owner's time; the teammate's own `bye {end: true}` ends nothing more.
+        let owner = seat(Who::Owner, keep);
+        assert_eq!(state.unseat(&owner, Ended::Dropped).await, None);
+        assert_eq!(
+            state.unseat(&guest, Ended::Bye { end: true }).await,
+            Some(Gone::Keep(keep.unwrap()))
+        );
+        // An owner's app without `keep_secs` (the local app) ends it as before.
+        let local = seat(Who::Owner, None);
+        let _guest = seat(bob(), None);
+        assert_eq!(state.unseat(&local, Ended::Dropped).await, Some(Gone::End));
+    }
+
+    #[tokio::test]
+    async fn the_windows_are_visible_while_any_app_shows_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        // No app: as it was.
+        state.visible.send_replace(false);
+        state.revisible();
+        assert!(!*state.visible.borrow());
+        let (one, _, _) = super::super::test_app(&state, Some(std::time::Duration::from_secs(9)));
+        let (two, _, _) = super::super::test_app(&state, Some(std::time::Duration::from_secs(9)));
+        let hide = |s: &Session, v| s.visible.store(v, std::sync::atomic::Ordering::Relaxed);
+        state.revisible();
+        assert!(*state.visible.borrow());
+        hide(&one, false);
+        state.revisible();
+        assert!(*state.visible.borrow());
+        hide(&two, false);
+        state.revisible();
+        assert!(!*state.visible.borrow());
+        // A hidden one leaving leaves the others' say.
+        hide(&two, true);
+        assert_eq!(state.unseat(&one, Ended::Dropped).await, None);
+        assert!(*state.visible.borrow());
     }
 
     /// The next `count` messages the app gets, with their channels.
