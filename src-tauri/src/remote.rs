@@ -199,6 +199,9 @@ pub enum Failure {
     Denied(String),
     /// A shared service had no seat for this app now (29.12): what it said. Tried again.
     Busy(String),
+    /// A shared service dropped this app past one of its caps (29.13, D29.10): what it did.
+    /// Tried again: the app reconnects and gets everything afresh.
+    Dropped(String),
     /// Anything else: the network, or a link that dropped, with what `ssh` said.
     Network(String),
 }
@@ -212,7 +215,7 @@ impl Failure {
             Self::Needs(_) | Self::Install(_) => "install",
             Self::Platform(_) => "platform",
             Self::Version(..) => "version",
-            Self::Limit(_) => "limit",
+            Self::Limit(_) | Self::Dropped(_) => "limit",
             Self::Network(_) | Self::Down | Self::Busy(_) => "network",
             Self::Join(_) | Self::Denied(_) => "denied",
         }
@@ -222,7 +225,10 @@ impl Failure {
     /// a host key, a login, a platform, an install, a version, a remote past its caps or a
     /// refusal.
     pub fn retries(&self) -> bool {
-        matches!(self, Self::Network(_) | Self::Down | Self::Busy(_))
+        matches!(
+            self,
+            Self::Network(_) | Self::Down | Self::Busy(_) | Self::Dropped(_)
+        )
     }
 
     /// What the UI shows for `owner`'s Hive on host `alias` (29.12): its own words for a
@@ -237,6 +243,7 @@ impl Failure {
             Self::Join(why) => format!("Cannot join {owner}'s Hive on {alias}: {why}"),
             Self::Denied(why) => format!("{owner}'s Hive on {alias} refused you: {why}"),
             Self::Busy(why) => format!("{owner}'s Hive on {alias} has no room for you now: {why}"),
+            Self::Dropped(why) => format!("{owner}'s Hive on {alias} dropped this app: it {why}."),
             other => other.message(alias),
         }
     }
@@ -272,6 +279,7 @@ impl Failure {
             Self::Join(why) => format!("Cannot join a Hive on {alias}: {why}"),
             Self::Denied(why) => format!("{alias}'s Hive refused the link: {why}"),
             Self::Busy(why) => format!("{alias}'s Hive has no room now: {why}"),
+            Self::Dropped(why) => format!("{alias}'s Hive dropped this app: it {why}."),
             Self::Network(why) => format!("Cannot reach {alias}: {why}"),
         }
     }
@@ -595,6 +603,7 @@ impl Remotes {
             End::Limit(why) => Failure::Limit(why),
             End::Denied(why) => Failure::Denied(why),
             End::Busy(why) => Failure::Busy(why),
+            End::Dropped(why) => Failure::Dropped(why),
         };
         let mut link = lock(&remote.link);
         let welcomed = link.welcome.is_some();

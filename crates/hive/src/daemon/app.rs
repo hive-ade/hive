@@ -16,6 +16,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio_util::codec::{FramedRead, FramedWrite};
 
+use super::session::{Cap, Session, Who};
 use super::{Gone, State};
 use crate::VERSION;
 use crate::adapter::{self, Adapter, ClaudeCode};
@@ -117,7 +118,6 @@ where
                 link: super::Link {
                     app_id,
                     keep: keep_secs.map(super::keep_for),
-                    replaced: Default::default(),
                 },
             }),
         ),
@@ -251,7 +251,7 @@ async fn list_agents<W: AsyncWrite + Unpin>(
 const LIST_TIME: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How an app connection's frames ended.
-enum Ended {
+pub(super) enum Ended {
     /// The connection closed, or failed: a dropped link, or an app that quit without `bye`.
     Dropped,
     /// The app said `bye {end}`.
@@ -260,8 +260,84 @@ enum Ended {
     Replaced,
 }
 
-/// Serves the app until it disconnects; how that bears on the service's life. `None` when
-/// another app was already connected (refused), or a new connection of this app took over.
+/// The most apps of the owner's at once on the owner's own socket while the service is shared
+/// (D29.10's two per person: two laptops); with sharing off, one, as before (29.12).
+pub(super) const OWNER_APPS: usize = 2;
+
+impl State {
+    /// A new session id.
+    pub(super) fn session_id(&self) -> u64 {
+        self.next_session
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Seats the owner's `session`, unless the owner has as many apps as `apps` already. Only
+    /// the same app launch takes over a session still open (a stale one after a silent drop,
+    /// 26.15), and only a remote one (`keep_secs`, both): one without it ends as the local
+    /// app's does, and its terminals have no ring. False when refused.
+    fn seat_owner(&self, session: &Arc<Session>, apps: usize) -> bool {
+        let mut sessions = self.apps.lock();
+        let same = |s: &Arc<Session>| {
+            s.owner()
+                && s.keep.is_some()
+                && session.keep.is_some()
+                && session.app_id.is_some()
+                && s.app_id == session.app_id
+        };
+        if let Some(at) = sessions.iter().position(same) {
+            let replaced = sessions.remove(at);
+            replaced.close.notify_one();
+        }
+        if sessions.iter().filter(|s| s.owner()).count() >= apps {
+            return false;
+        }
+        sessions.push(session.clone());
+        *self.owner_keep() = session.keep;
+        true
+    }
+
+    fn owner_keep(&self) -> std::sync::MutexGuard<'_, Option<std::time::Duration>> {
+        self.owner_keep
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `session` ended as `ended` says: it leaves (unless it was taken over: `None` then), its
+    /// files panel's watch stops, and the visible windows are counted again; how that bears on
+    /// the service's life. The service ends with the owner's `bye {end: true}` or an app without
+    /// `keep_secs` (#18); else its terminals are kept for the owner's keep time once no session
+    /// is left (spike §4).
+    pub(super) async fn unseat(&self, session: &Session, ended: Ended) -> Option<Gone> {
+        if !self.apps.remove(session) {
+            return None;
+        }
+        if let Some(watching) = session.watching.lock().await.take() {
+            watching.task.abort();
+        }
+        self.revisible();
+        match (ended, session.owner(), session.keep) {
+            (Ended::Bye { end: true }, true, _) | (_, true, None) => Some(Gone::End),
+            _ if !self.apps.lock().is_empty() => None,
+            _ => Some((*self.owner_keep()).map_or(Gone::End, Gone::Keep)),
+        }
+    }
+
+    /// Whether an app window is visible, from every session's `view` (none: as it was).
+    pub(super) fn revisible(&self) {
+        let sessions = self.apps.all();
+        if !sessions.is_empty() {
+            let visible = sessions
+                .iter()
+                .any(|s| s.visible.load(std::sync::atomic::Ordering::Relaxed));
+            self.visible
+                .send_if_modified(|was| std::mem::replace(was, visible) != visible);
+        }
+    }
+}
+
+/// Serves the owner's app until it disconnects; how that bears on the service's life. `None`
+/// when the owner has as many apps connected already (refused: one, or two while shared), or a
+/// new connection of this app took over.
 async fn app_connection<R, W>(
     mut reader: FramedRead<R, FrameCodec>,
     mut writer: FramedWrite<W, FrameCodec>,
@@ -276,27 +352,16 @@ where
     // Unbounded, but each terminal's share is bounded by what the app has not acknowledged
     // ([`terminal::Output`]), so one terminal never makes another wait to queue.
     let (terminal_tx, terminal_rx) = mpsc::unbounded_channel();
-    let (keep, replaced) = (link.keep, link.replaced.clone());
-    let refused = {
-        let mut app = state.app.lock().await;
-        let mut attached = state.link();
-        // Only the same app launch takes over a connection still open (a stale one after a
-        // silent drop, 26.15), and only a remote one (`keep_secs`, both): a connection without
-        // it ends as the local app's does, and its terminals have no ring. Anyone else is
-        // refused as before.
-        let remote = link.keep.is_some() && attached.keep.is_some();
-        let same = remote && link.app_id.is_some() && attached.app_id == link.app_id;
-        let refused = app.is_some() && !same;
-        if !refused {
-            if app.is_some() {
-                attached.replaced.notify_one();
-            }
-            *attached = link;
-            *app = Some(control_tx.clone());
-        }
-        refused
-    };
-    if refused {
+    let session = Arc::new(Session::new(
+        state.session_id(),
+        Who::Owner,
+        (link.app_id, link.keep),
+        None,
+        control_tx,
+        terminal_tx.clone(),
+    ));
+    let apps = if shared(state) { OWNER_APPS } else { 1 };
+    if !state.seat_owner(&session, apps) {
         let message = Control::Error {
             message: "another app is already connected".to_owned(),
         };
@@ -305,56 +370,42 @@ where
     }
     // First after `welcome`: the terminals a dropped connection left, for the app to attach.
     if let Some(kept) = state.terminals_kept() {
-        state.to_app(0, &kept).await;
+        state.reply(&session, 0, &kept);
     }
-    *state.listed() = None;
-    *state.scripted() = None;
-    state.send_settings().await;
+    state.send_settings(&session).await;
     resync(state).await;
     // Only the first app after a restart resumes the sessions the last one left.
     let restore = std::mem::take(&mut *state.restore.pending.lock().await);
     if !restore.is_empty() {
         let sessions = restore;
-        state
-            .to_app(0, &Control::RestoreSessions { sessions })
-            .await;
+        state.reply(&session, 0, &Control::RestoreSessions { sessions });
     }
-    let writer = tokio::spawn(write_prioritized(writer, control_rx, terminal_rx));
+    let writer = tokio::spawn(write_prioritized(
+        out(writer),
+        control_rx,
+        terminal_rx,
+        None,
+    ));
     let ended = loop {
         let frame = tokio::select! {
             frame = reader.next() => frame,
-            () = replaced.notified() => break Ended::Replaced,
+            () = session.close.notified() => break Ended::Replaced,
         };
         let Some(Ok(frame)) = frame else {
             break Ended::Dropped;
         };
-        if let Some(end) = app_frame(state, frame, (&terminal_tx, keep.is_some())).await {
+        if let Some(end) = app_frame(state, &session, frame).await {
             break Ended::Bye { end };
         }
     };
     writer.abort();
-    if keep.is_some() {
+    if session.keep.is_some() {
         // Its terminals write on into their rings, never waiting for this app (26.15).
         for (_, output) in state.inputs().values() {
             output.detach(&terminal_tx);
         }
     }
-    {
-        let mut app = state.app.lock().await;
-        // Taken over (also when this connection dropped meanwhile): the new one is the app.
-        if !app
-            .as_ref()
-            .is_some_and(|app| app.same_channel(&control_tx))
-        {
-            return None;
-        }
-        *app = None;
-        *state.link() = Default::default();
-    }
-    match (ended, keep) {
-        (Ended::Bye { end: true }, _) | (_, None) => Some(Gone::End),
-        (_, Some(keep)) => Some(Gone::Keep(keep)),
-    }
+    state.unseat(&session, ended).await
 }
 
 /// The app's uninstall choices; `app` is removed only when it is an app bundle.
@@ -373,13 +424,9 @@ async fn resync(state: &Arc<State>) {
     state.send_usage().await;
 }
 
-/// Acts on one frame of the app's, whose terminals' output goes to `output` (with a ring when
-/// `kept`, 26.15); `Some(end)` for its `bye {end}`, the last one.
-async fn app_frame(
-    state: &Arc<State>,
-    frame: Frame,
-    (output, kept): (&mpsc::UnboundedSender<Frame>, bool),
-) -> Option<bool> {
+/// Acts on one frame of the owner's app's `session`; `Some(end)` for its `bye {end}`, the last
+/// one.
+async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> Option<bool> {
     // Hive is being uninstalled: nothing more is done for the app.
     if state.uninstalling().is_some() {
         return None;
@@ -387,7 +434,7 @@ async fn app_frame(
     let channel = frame.channel;
     let message = match frame.kind {
         FrameType::Terminal => {
-            state.input(channel, Input::Data(frame.payload));
+            state.input(session, channel, Input::Data(frame.payload));
             return None;
         }
         // A data frame from the app is no request: refused as an unexpected message.
@@ -402,35 +449,44 @@ async fn app_frame(
             account,
         }) => {
             let size = (cols, rows);
-            state
-                .open(channel, &cwd, size, account, output.clone(), kept)
-                .await;
+            state.open(session, channel, &cwd, size, account).await;
         }
-        Ok(Control::Resize { cols, rows }) => state.input(channel, Input::Resize { cols, rows }),
-        Ok(Control::Ack { bytes }) => state.ack(channel, bytes),
-        Ok(Control::AttachTerminal { from }) => state.attach(channel, from, output.clone()).await,
-        Ok(Control::CloseTerminal) => state.close(channel),
-        Ok(Control::WatchWorktree { path, base }) => state.watch_worktree(Some((path, base))).await,
-        Ok(Control::UnwatchWorktree) => state.watch_worktree(None).await,
-        Ok(Control::ExpandIgnored { path, folders }) => state.expand_ignored(&path, folders).await,
+        Ok(Control::Resize { cols, rows }) => {
+            state.input(session, channel, Input::Resize { cols, rows });
+        }
+        Ok(Control::Ack { bytes }) => state.ack(session, channel, bytes),
+        Ok(Control::AttachTerminal { from }) => state.attach(session, channel, from).await,
+        Ok(Control::CloseTerminal) => state.close(session, channel),
+        Ok(Control::WatchWorktree { path, base }) => {
+            state.watch_worktree(session, Some((path, base))).await;
+        }
+        Ok(Control::UnwatchWorktree) => state.watch_worktree(session, None).await,
+        Ok(Control::ExpandIgnored { path, folders }) => {
+            state.expand_ignored(session, &path, folders).await;
+        }
         Ok(Control::View {
             terminal,
             focused,
             visible,
         }) => {
-            state.visible.send_replace(visible);
-            state.view(terminal.filter(|_| focused).unwrap_or(0)).await;
+            session
+                .visible
+                .store(visible, std::sync::atomic::Ordering::Relaxed);
+            state.revisible();
+            let shown = terminal.filter(|_| focused);
+            session.watch(shown.and_then(|t| session.terminal_of(t)).unwrap_or(0));
+            state.view().await;
         }
-        Ok(Control::GetSettings) => state.send_settings().await,
+        Ok(Control::GetSettings) => state.send_settings(session).await,
         #[cfg(unix)]
         Ok(Control::GetSharing) => {
             let reply = tokio::task::block_in_place(|| state.sharing_message());
-            state.to_app(0, &reply).await;
+            state.reply(session, 0, &reply);
         }
         #[cfg(unix)]
         Ok(Control::SetSharing { sharing }) => {
             let reply = tokio::task::block_in_place(|| state.set_sharing(sharing));
-            state.to_app(0, &reply).await;
+            state.reply(session, 0, &reply);
         }
         Ok(Control::Resync) => resync(state).await,
         Ok(Control::SetSettings { settings }) => {
@@ -442,7 +498,7 @@ async fn app_frame(
                 Err(message) => Control::SettingsFailed { message },
             };
             let saved = matches!(reply, Control::Settings { .. });
-            state.to_app(0, &reply).await;
+            state.reply(session, 0, &reply);
             // An account switch shows another account's windows, also while the tick sleeps.
             state.send_usage().await;
             // A project's run scripts come first in its worktrees' scripts (23.4).
@@ -455,7 +511,7 @@ async fn app_frame(
                 Ok(settings) => crate::settings::message(settings),
                 Err(message) => Control::SettingsFailed { message },
             };
-            state.to_app(0, &reply).await;
+            state.reply(session, 0, &reply);
         }
         Ok(Control::RemoveAccount {
             config_dir,
@@ -472,10 +528,10 @@ async fn app_frame(
                 Err(message) => (None, Some(message)),
             };
             if let Some(settings) = settings {
-                state.to_app(0, &crate::settings::message(settings)).await;
+                state.reply(session, 0, &crate::settings::message(settings));
             }
             if let Some(message) = why {
-                state.to_app(0, &Control::SettingsFailed { message }).await;
+                state.reply(session, 0, &Control::SettingsFailed { message });
             }
         }
         Ok(Control::ListUninstall {
@@ -491,7 +547,7 @@ async fn app_frame(
                 items: plan.items,
                 account_folders: plan.account_folders,
             };
-            state.to_app(0, &list).await;
+            state.reply(session, 0, &list);
         }
         Ok(Control::Uninstall {
             keep_data,
@@ -512,11 +568,11 @@ async fn app_frame(
                 error: located.as_ref().err().map(ToString::to_string),
                 windows_path: located.ok(),
             };
-            state.to_app(0, &target).await;
+            state.reply(session, 0, &target);
         }
         Ok(Control::GetShared) => {
             let shared = tokio::task::block_in_place(|| crate::shared::list(&state.shared_dir()));
-            state.to_app(0, &shared).await;
+            state.reply(session, 0, &shared);
         }
         Ok(Control::OpenShared) => {
             let located = tokio::task::block_in_place(|| {
@@ -531,7 +587,7 @@ async fn app_frame(
                 error: located.as_ref().err().map(ToString::to_string),
                 windows_path: located.ok(),
             };
-            state.to_app(0, &target).await;
+            state.reply(session, 0, &target);
         }
         Ok(Control::GetDiagnostics) => {
             let claude = state.user_claude().await;
@@ -545,14 +601,14 @@ async fn app_frame(
                     .as_ref()
                     .map(ToString::to_string),
             };
-            state.to_app(0, &diagnostics).await;
+            state.reply(session, 0, &diagnostics);
         }
         Ok(Control::ListProjects) => {
-            *state.listed() = None;
-            state.to_app(0, &state.projects.spaces_message()).await;
+            *session.listed() = None;
+            state.reply(session, 0, &state.projects.spaces_message());
             // A new app, or a reloaded UI: listed afresh (e.g. a project folder moved), in turn
             // with git's registry, so an older list of it never follows this one.
-            state.change_worktrees(|projects| {
+            state.change_worktrees(session, |projects| {
                 projects.forget();
                 // A folder project `git init`ed (23.1) whose `.git` the watch missed.
                 projects.settle();
@@ -562,57 +618,63 @@ async fn app_frame(
             })
         }
         Ok(Control::AddProject { path }) => {
-            let state = state.clone();
-            tokio::spawn(async move { state.add_project(path).await });
+            let (state, session) = (state.clone(), session.clone());
+            tokio::spawn(async move { state.add_project(&session, path).await });
         }
         Ok(Control::CreateProject { parent, name, git }) => {
-            let state = state.clone();
-            tokio::spawn(async move { state.create_project(parent, name, git).await });
+            let (state, session) = (state.clone(), session.clone());
+            tokio::spawn(async move { state.create_project(&session, parent, name, git).await });
         }
         Ok(Control::CreateDir { parent, name }) => {
-            state.projects(move |_| dirs::create(parent, name))
+            state.projects(session, move |_| dirs::create(parent, name))
         }
         Ok(Control::InitGit { id }) => {
-            let state = state.clone();
+            let (state, session) = (state.clone(), session.clone());
             tokio::spawn(async move {
                 // The watch of its folder sees the `.git` made, and sends the projects.
                 let init = tokio::task::block_in_place(|| state.projects.init_git(&id));
                 if let Err(err) = init {
-                    state.to_app(0, &super::error(err)).await;
+                    state.reply(&session, 0, &super::error(err));
                 }
             });
         }
         Ok(Control::RemoveProject { id }) => {
-            let state = state.clone();
+            let (state, session) = (state.clone(), session.clone());
             tokio::spawn(async move {
                 // In turn with git's registry, whose list may still have the project.
                 let _turn = state.changing.lock().await;
                 let terminals = state.terminals.lock().await;
                 let sessions: HashSet<i32> = terminals.values().map(|t| t.session).collect();
                 drop(terminals);
-                state.remove_project(id, &sessions).await
+                state.remove_project(&session, id, &sessions).await
             });
         }
         Ok(Control::CreateSpace { name, env }) => {
             let env = account_of(env, &state.settings);
-            state.change_spaces(|s| s.create(&name, env?)).await
+            state
+                .change_spaces(session, |s| s.create(&name, env?))
+                .await
         }
         Ok(Control::UpdateSpace { id, name, env }) => {
             let env = account_of(env, &state.settings);
-            state.change_spaces(|s| s.update(&id, &name, env?)).await
+            state
+                .change_spaces(session, |s| s.update(&id, &name, env?))
+                .await
         }
-        Ok(Control::DeleteSpace { id }) => state.change_spaces(|s| s.delete(&id)).await,
-        Ok(Control::SelectSpace { id }) => state.change_spaces(|s| s.select(&id)).await,
-        Ok(Control::ListGhAccounts { gh_config_dir }) => state.gh_accounts(gh_config_dir, None),
-        Ok(Control::ListClaudeLogins) => state.claude_logins(),
+        Ok(Control::DeleteSpace { id }) => state.change_spaces(session, |s| s.delete(&id)).await,
+        Ok(Control::SelectSpace { id }) => state.change_spaces(session, |s| s.select(&id)).await,
+        Ok(Control::ListGhAccounts { gh_config_dir }) => {
+            state.gh_accounts(session, gh_config_dir, None)
+        }
+        Ok(Control::ListClaudeLogins) => state.claude_logins(session),
         Ok(Control::SwitchGhAccount {
             gh_config_dir,
             account,
-        }) => state.gh_accounts(gh_config_dir, Some(account)),
+        }) => state.gh_accounts(session, gh_config_dir, Some(account)),
         Ok(Control::GetGhIdentity {
             gh_config_dir,
             account,
-        }) => state.gh_identity(gh_config_dir, account),
+        }) => state.gh_identity(session, gh_config_dir, account),
         Ok(
             request @ (Control::ListPulls { .. }
             | Control::OpenPull { .. }
@@ -625,14 +687,14 @@ async fn app_frame(
             | Control::ActOnRun { .. }
             | Control::ListWorkflows { .. }
             | Control::RunWorkflow { .. }),
-        ) => state.github(request),
+        ) => state.github(session, request),
         Ok(
             request @ (Control::StageFiles { .. }
             | Control::Commit { .. }
             | Control::GetPushTarget { .. }
             | Control::Push { .. }),
-        ) => state.git(request),
-        Ok(Control::ListBranches { project }) => state.projects(move |projects| {
+        ) => state.git(session, request),
+        Ok(Control::ListBranches { project }) => state.projects(session, move |projects| {
             let (branches, error) = match projects.branches(&project) {
                 Ok(branches) => (branches, None),
                 Err(err) => (Default::default(), Some(err.to_string())),
@@ -645,23 +707,25 @@ async fn app_frame(
                 error,
             }
         }),
-        Ok(Control::ValidateWorktreeName { project, name }) => state.projects(move |projects| {
-            let error = projects.validate_worktree_name(&project, &name).err();
-            let (folder, branch) = worktree::planned(&name);
-            Control::WorktreeNameValidated {
-                project,
-                name,
-                folder,
-                branch,
-                error: error.map(|err| err.to_string()),
-            }
-        }),
+        Ok(Control::ValidateWorktreeName { project, name }) => {
+            state.projects(session, move |projects| {
+                let error = projects.validate_worktree_name(&project, &name).err();
+                let (folder, branch) = worktree::planned(&name);
+                Control::WorktreeNameValidated {
+                    project,
+                    name,
+                    folder,
+                    branch,
+                    error: error.map(|err| err.to_string()),
+                }
+            })
+        }
         Ok(Control::CreateWorktree {
             project,
             name,
             base,
         }) => {
-            let state = state.clone();
+            let (state, session) = (state.clone(), session.clone());
             tokio::spawn(async move {
                 // A remote base is fetched first, outside the turn below, as the project's
                 // space's terminals would: with its identity and its GitHub account's token
@@ -697,12 +761,12 @@ async fn app_frame(
                         message: err.to_string(),
                     },
                 };
-                state.answer(create).await;
+                state.answer(&session, create).await;
             });
         }
         Ok(Control::RemoveWorktree { path, force }) => {
             let archiving = state.clone();
-            state.change_worktrees(move |projects| {
+            state.change_worktrees(session, move |projects| {
                 let archive = |root: &str| archiving.archive(root, &path);
                 match projects.remove_worktree(&path, force, procs::Source::System, archive) {
                     Ok(project) => {
@@ -721,22 +785,24 @@ async fn app_frame(
                 }
             })
         }
-        Ok(Control::RenameWorktree { path, name }) => state.change_worktrees(move |projects| {
-            match projects.rename_worktree(&path, &name, procs::Source::System) {
-                Ok((project, to)) => Control::WorktreeRenamed {
-                    project,
-                    from: path,
-                    path: to,
-                },
-                Err(err) => Control::RenameWorktreeFailed {
-                    path,
-                    name,
-                    message: err.to_string(),
-                },
-            }
-        }),
-        Ok(Control::CreateReview { path }) => {
-            state.change_worktrees(move |projects| match review::create(projects, &path) {
+        Ok(Control::RenameWorktree { path, name }) => {
+            state.change_worktrees(session, move |projects| {
+                match projects.rename_worktree(&path, &name, procs::Source::System) {
+                    Ok((project, to)) => Control::WorktreeRenamed {
+                        project,
+                        from: path,
+                        path: to,
+                    },
+                    Err(err) => Control::RenameWorktreeFailed {
+                        path,
+                        name,
+                        message: err.to_string(),
+                    },
+                }
+            })
+        }
+        Ok(Control::CreateReview { path }) => state.change_worktrees(session, move |projects| {
+            match review::create(projects, &path) {
                 Ok((project, created)) => Control::WorktreeCreated {
                     project,
                     path: created.path.to_string_lossy().into_owned(),
@@ -750,9 +816,9 @@ async fn app_frame(
                     name: path,
                     message: err.to_string(),
                 },
-            })
-        }
-        Ok(Control::PlanBringBack { path }) => state.projects(move |projects| {
+            }
+        }),
+        Ok(Control::PlanBringBack { path }) => state.projects(session, move |projects| {
             let plan = review::plan(projects, &path);
             Control::BringBackPlan {
                 path,
@@ -769,7 +835,7 @@ async fn app_frame(
             // The merge commit has the space's git identity (21.5), as its terminals would.
             let space = tokio::task::block_in_place(|| state.projects.space_env(&path));
             let env = crate::spaces::vars(&space);
-            state.change_worktrees(move |projects| {
+            state.change_worktrees(session, move |projects| {
                 let shown = review::Shown {
                     into: &into,
                     base: &base,
@@ -791,7 +857,7 @@ async fn app_frame(
         }
         Ok(Control::DiscardReview { path, force }) => {
             let archiving = state.clone();
-            state.change_worktrees(move |projects| {
+            state.change_worktrees(session, move |projects| {
                 let archive = |root: &str| archiving.archive(root, &path);
                 match review::discard(projects, &path, force, procs::Source::System, archive) {
                     Ok(project) => Control::WorktreeRemoved { project, path },
@@ -802,17 +868,19 @@ async fn app_frame(
                 }
             })
         }
-        Ok(Control::ListChanges { path, base }) => state.list_changes(path, base),
-        Ok(Control::ListCommits { path }) => {
-            state.projects(move |projects| changes::commits(&projects.list(), path))
-        }
+        Ok(Control::ListChanges { path, base }) => state.list_changes(session, path, base),
+        Ok(Control::ListCommits { path }) => state.projects(session, move |projects| {
+            changes::commits(&projects.list(), path)
+        }),
         Ok(Control::MarkSeen {
             path,
             base,
             files,
             seen,
-        }) => state.mark_seen(path, base, (files, seen)),
-        Ok(Control::ListComments { path }) => state.comments(path, comments::Request::List),
+        }) => state.mark_seen(session, (path, base), (files, seen)),
+        Ok(Control::ListComments { path }) => {
+            state.comments(session, path, comments::Request::List)
+        }
         Ok(Control::AddComment {
             path,
             file,
@@ -827,19 +895,19 @@ async fn app_frame(
                 author: comments::author(),
                 ms: crate::hook::now_ms(),
             };
-            state.comments(path, add);
+            state.comments(session, path, add);
         }
         Ok(Control::ResolveComment { path, id, resolved }) => {
-            state.comments(path, comments::Request::Resolve { id, resolved });
+            state.comments(session, path, comments::Request::Resolve { id, resolved });
         }
         Ok(Control::DeleteComment { path, id }) => {
-            state.comments(path, comments::Request::Delete { id });
+            state.comments(session, path, comments::Request::Delete { id });
         }
-        Ok(Control::ListScripts { path }) => state.list_scripts(path),
+        Ok(Control::ListScripts { path }) => state.list_scripts(session, path),
         Ok(Control::ListSessions) => {
             // The accounts' folders may have changed: watched again.
             state.sessions_follow.notify_one();
-            state.list_sessions();
+            state.list_sessions(session);
         }
         Ok(Control::WhoWrote {
             worktree,
@@ -856,7 +924,7 @@ async fn app_frame(
                 base,
             };
             let state2 = state.clone();
-            state.sessions(move |projects, sessions, _| {
+            state.sessions(session, move |projects, sessions, _| {
                 let title = |id: &str, cwd: &str| {
                     let title = sessions.title(id, cwd);
                     let deleted = sessions.log(id, cwd).is_none();
@@ -868,13 +936,13 @@ async fn app_frame(
         }
         Ok(Control::ListSessionFiles { id }) => {
             let state2 = state.clone();
-            state.projects(move |projects| {
+            state.projects(session, move |projects| {
                 let now = crate::hook::now_ms();
                 state2.provenance.session_files(&projects.list(), id, now)
             })
         }
         Ok(Control::LocateSession { id, target }) => {
-            state.sessions(move |projects, sessions, _| {
+            state.sessions(session, move |projects, sessions, _| {
                 let wslpath = OsStr::new("wslpath");
                 let located = sessions
                     .find(projects, &id)
@@ -895,7 +963,7 @@ async fn app_frame(
             })
         }
         Ok(Control::DeleteSession { id }) => {
-            state.sessions(move |projects, sessions, running| {
+            state.sessions(session, move |projects, sessions, running| {
                 // A running session keeps writing its log.
                 let deleted = if running.contains(&id) {
                     Err(io::Error::other("the session is running: end it first"))
@@ -913,7 +981,7 @@ async fn app_frame(
         }
         Ok(Control::MoveSession { id, config_dir }) => {
             let known = state.settings.account_dirs();
-            state.sessions(move |projects, sessions, mut running| {
+            state.sessions(session, move |projects, sessions, mut running| {
                 // Only into an account's folder; and a session running outside Hive too keeps
                 // writing its log (#20).
                 let moved = match &config_dir {
@@ -940,20 +1008,20 @@ async fn app_frame(
             path,
             windows,
             hidden,
-        }) => state.projects(move |_| {
+        }) => state.projects(session, move |_| {
             let home = std::env::var_os(dirs::HOME).map(PathBuf::from);
             dirs::answer(path, windows, hidden, home.as_deref(), &dirs::WINDOWS)
         }),
-        Ok(Control::SearchFiles { worktree, query }) => {
-            state.projects(move |projects| file::answer::search(projects, worktree, query))
-        }
+        Ok(Control::SearchFiles { worktree, query }) => state.projects(session, move |projects| {
+            file::answer::search(projects, worktree, query)
+        }),
         Ok(Control::OpenFile {
             worktree,
             path,
             base,
         }) => {
             let snapshots = state.snapshots.clone();
-            state.projects(move |projects| {
+            state.projects(session, move |projects| {
                 file::answer::open(projects, &snapshots, worktree, path, &base)
             })
         }
@@ -963,17 +1031,18 @@ async fn app_frame(
             path,
             offset,
             len,
-        }) => state.read_file(id, token, path, (offset, len)),
-        Ok(Control::OpenTable { worktree, path }) => {
-            state.projects(move |projects| table::answer(projects, worktree, path))
-        }
+        }) => state.read_file(session, (id, token, path), (offset, len)),
+        Ok(Control::OpenTable { worktree, path }) => state.projects(session, move |projects| {
+            table::answer(projects, worktree, path)
+        }),
         Ok(Control::EditTable {
             worktree,
             path,
             content,
             edit,
-        }) => state
-            .projects(move |projects| table_edit::answer(projects, worktree, path, &content, edit)),
+        }) => state.projects(session, move |projects| {
+            table_edit::answer(projects, worktree, path, &content, edit)
+        }),
         Ok(Control::SaveFile {
             worktree,
             path,
@@ -981,7 +1050,7 @@ async fn app_frame(
             version,
         }) => {
             let saving = state.clone();
-            state.projects(move |projects| {
+            state.projects(session, move |projects| {
                 let saved =
                     file::answer::save(projects, worktree, path, &content, version.as_deref());
                 // The lines the user changed are the user's (27.5).
@@ -998,41 +1067,43 @@ async fn app_frame(
             worktree,
             folder,
             name,
-        }) => {
-            state.projects(move |projects| file::answer::create(projects, worktree, &folder, &name))
-        }
+        }) => state.projects(session, move |projects| {
+            file::answer::create(projects, worktree, &folder, &name)
+        }),
         Ok(Control::CreateFolder {
             worktree,
             folder,
             name,
-        }) => state.projects(move |projects| {
+        }) => state.projects(session, move |projects| {
             file::answer::create_folder(projects, worktree, &folder, &name)
         }),
         Ok(Control::RenameFile {
             worktree,
             path,
             name,
-        }) => state.projects(move |projects| file::answer::rename(projects, worktree, path, &name)),
+        }) => state.projects(session, move |projects| {
+            file::answer::rename(projects, worktree, path, &name)
+        }),
         Ok(Control::MoveFile {
             worktree,
             path,
             folder,
-        }) => {
-            state.projects(move |projects| file::answer::move_to(projects, worktree, path, &folder))
-        }
-        Ok(Control::DeleteFile { worktree, path }) => {
-            state.projects(move |projects| file::answer::delete(projects, worktree, path))
-        }
+        }) => state.projects(session, move |projects| {
+            file::answer::move_to(projects, worktree, path, &folder)
+        }),
+        Ok(Control::DeleteFile { worktree, path }) => state.projects(session, move |projects| {
+            file::answer::delete(projects, worktree, path)
+        }),
         Ok(Control::OpenInEditor {
             worktree,
             path,
             reveal,
-        }) => {
-            state.projects(move |projects| file::answer::editor(projects, worktree, path, reveal))
-        }
+        }) => state.projects(session, move |projects| {
+            file::answer::editor(projects, worktree, path, reveal)
+        }),
         _ => {
             let message = "unexpected message from the app".to_owned();
-            state.to_app(channel, &Control::Error { message }).await;
+            state.reply(session, channel, &Control::Error { message });
         }
     }
     None
@@ -1060,39 +1131,138 @@ fn account_of(env: SpaceEnv, settings: &crate::settings::Store) -> Result<SpaceE
     Ok(env)
 }
 
+/// A connection's writing half, boxed: one writer for every kind of stream (so line coverage
+/// counts one instantiation).
+pub(super) type Out = FramedWrite<std::pin::Pin<Box<dyn AsyncWrite + Send>>, FrameCodec>;
+
+/// `writer` boxed as [`Out`].
+pub(super) fn out<W: AsyncWrite + Send + 'static>(writer: FramedWrite<W, FrameCodec>) -> Out {
+    let boxed: std::pin::Pin<Box<dyn AsyncWrite + Send>> = Box::pin(writer.into_inner());
+    FramedWrite::new(boxed, FrameCodec)
+}
+
+/// How long the last message to an app dropped past its cap may take to write.
+const LAST_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Writes queued frames, always draining control frames before terminal frames. Terminal
 /// frames wait in one queue per terminal, taken in turn (9.19): a keystroke's echo waits for
 /// at most one frame of each other terminal, however much a flooding one has queued.
-async fn write_prioritized<W: AsyncWrite + Unpin>(
-    mut writer: FramedWrite<W, FrameCodec>,
+///
+/// With `limits` (a teammate's session, D29.10), what comes is taken while a frame is being
+/// written, so everything waiting is counted: past its cap, or once told to stop (its rate), the
+/// rest is dropped, the app is told why (`limit`, within [`LAST_WAIT`]) and writing ends, which
+/// ends the session. The others never wait on it.
+pub(super) async fn write_prioritized(
+    mut writer: Out,
     mut control: mpsc::UnboundedReceiver<Frame>,
     mut terminal: mpsc::UnboundedReceiver<Frame>,
+    limits: Option<Limits>,
 ) {
-    let mut turns = Turns::default();
+    let (cap, mut stop) = match limits {
+        Some(Limits { cap, stop }) => (Some(cap), Some(stop)),
+        None => (None, None),
+    };
+    let mut queued = Queued::default();
     loop {
-        while let Ok(frame) = terminal.try_recv() {
-            turns.push(frame);
+        queued.take(&mut control, &mut terminal);
+        if let Some(why) = queued.over(cap) {
+            return last(writer, why).await;
         }
-        let frame = match control.try_recv() {
-            Ok(frame) => frame,
-            Err(_) => match turns.next() {
-                Some(frame) => frame,
-                None => tokio::select! {
-                    biased;
-                    Some(frame) = control.recv() => frame,
-                    Some(frame) = terminal.recv() => frame,
-                    else => return,
-                },
+        let frame = match queued.next() {
+            Some(frame) => frame,
+            None => tokio::select! {
+                biased;
+                why = stopped(&mut stop), if stop.is_some() => return last(writer, why).await,
+                Some(frame) = control.recv() => frame,
+                Some(frame) = terminal.recv() => frame,
+                else => return,
             },
         };
-        match writer.send(frame).await {
+        let sent = {
+            let send = writer.send(frame);
+            tokio::pin!(send);
+            loop {
+                tokio::select! {
+                    biased;
+                    sent = &mut send => break Ok(sent),
+                    why = stopped(&mut stop) => break Err(why),
+                    Some(frame) = control.recv(), if cap.is_some() => queued.control.push_back(frame),
+                    Some(frame) = terminal.recv(), if cap.is_some() => queued.turns.push(frame),
+                }
+                if let Some(why) = queued.over(cap) {
+                    break Err(why);
+                }
+            }
+        };
+        match sent {
+            Err(why) => return last(writer, why).await,
             // Nothing was written: the app misses this message, not every later one.
-            Err(FrameError::Oversized(len)) => {
+            Ok(Err(FrameError::Oversized(len))) => {
                 eprintln!("hive: warning: dropped a {len}-byte message to the app");
             }
-            Err(_) => return,
-            Ok(()) => {}
+            Ok(Err(_)) => return,
+            Ok(Ok(())) => {}
         }
+    }
+}
+
+/// A teammate's writer's limits (D29.10): its queue's cap, and why its session was dropped
+/// otherwise (its rate), when it is.
+pub(super) struct Limits {
+    pub(super) cap: Cap,
+    pub(super) stop: mpsc::UnboundedReceiver<String>,
+}
+
+/// Why the writer is told to stop; never, without `stop`, or once its sender is gone.
+async fn stopped(stop: &mut Option<mpsc::UnboundedReceiver<String>>) -> String {
+    match stop {
+        Some(stop) => match stop.recv().await {
+            Some(why) => why,
+            None => std::future::pending().await,
+        },
+        None => std::future::pending().await,
+    }
+}
+
+/// Tells an app dropped past its cap why, after what of a frame is still being written.
+async fn last(mut writer: Out, why: String) {
+    let limit = Frame::control(0, &Control::Limit { message: why });
+    let _ = tokio::time::timeout(LAST_WAIT, writer.send(limit)).await;
+}
+
+/// The frames waiting to be written: control frames in order, terminal frames in turns.
+#[derive(Default)]
+struct Queued {
+    control: VecDeque<Frame>,
+    turns: Turns,
+}
+
+impl Queued {
+    /// Takes what is waiting in the channels.
+    fn take(
+        &mut self,
+        control: &mut mpsc::UnboundedReceiver<Frame>,
+        terminal: &mut mpsc::UnboundedReceiver<Frame>,
+    ) {
+        while let Ok(frame) = control.try_recv() {
+            self.control.push_back(frame);
+        }
+        while let Ok(frame) = terminal.try_recv() {
+            self.turns.push(frame);
+        }
+    }
+
+    /// The next frame to write: a control frame first.
+    fn next(&mut self) -> Option<Frame> {
+        self.control.pop_front().or_else(|| self.turns.next())
+    }
+
+    /// Why what waits is past `cap`, when it is.
+    fn over(&self, cap: Option<Cap>) -> Option<String> {
+        let cap = cap?;
+        let frames = self.control.len() + self.turns.frames;
+        let bytes = self.control.iter().map(|f| f.payload.len()).sum::<usize>() + self.turns.bytes;
+        cap.over(frames, bytes)
     }
 }
 
@@ -1102,10 +1272,15 @@ struct Turns {
     queues: BTreeMap<u32, VecDeque<Frame>>,
     /// The terminal whose frame went last.
     last: u32,
+    /// How many frames, and bytes, wait.
+    frames: usize,
+    bytes: usize,
 }
 
 impl Turns {
     fn push(&mut self, frame: Frame) {
+        self.frames += 1;
+        self.bytes += frame.payload.len();
         self.queues
             .entry(frame.channel)
             .or_default()
@@ -1131,6 +1306,10 @@ impl Turns {
             self.queues.remove(&channel);
         }
         self.last = channel;
+        if let Some(frame) = &frame {
+            self.frames -= 1;
+            self.bytes -= frame.payload.len();
+        }
         frame
     }
 }
@@ -1170,9 +1349,10 @@ mod tests {
 
         let (client, server) = tokio::io::duplex(1024);
         write_prioritized(
-            FramedWrite::new(server, FrameCodec),
+            out(FramedWrite::new(server, FrameCodec)),
             control_rx,
             terminal_rx,
+            None,
         )
         .await;
         let frames: Vec<Frame> = FramedRead::new(client, FrameCodec)
@@ -1198,7 +1378,12 @@ mod tests {
         }
         let (client, server) = tokio::io::duplex(1024);
         let writer = FramedWrite::new(server, FrameCodec);
-        tokio::spawn(write_prioritized(writer, control_rx, terminal_rx));
+        tokio::spawn(write_prioritized(
+            out(writer),
+            control_rx,
+            terminal_rx,
+            None,
+        ));
         let mut read = FramedRead::new(client, FrameCodec);
         let time = std::time::Duration::from_secs(5);
         let mut next = async || tokio::time::timeout(time, read.next()).await.unwrap();
@@ -1228,9 +1413,10 @@ mod tests {
         drop((control_tx, terminal_tx));
         let (client, server) = tokio::io::duplex(1024);
         write_prioritized(
-            FramedWrite::new(server, FrameCodec),
+            out(FramedWrite::new(server, FrameCodec)),
             control_rx,
             terminal_rx,
+            None,
         )
         .await;
         let frames: Vec<Frame> = FramedRead::new(client, FrameCodec)
@@ -1249,9 +1435,10 @@ mod tests {
         drop(client);
         // Returns instead of looping forever even though the queues stay open.
         let writer = write_prioritized(
-            FramedWrite::new(server, FrameCodec),
+            out(FramedWrite::new(server, FrameCodec)),
             control_rx,
             terminal_rx,
+            None,
         );
         let finished = tokio::time::timeout(std::time::Duration::from_secs(5), writer).await;
         assert!(finished.is_ok());

@@ -6,11 +6,13 @@
 //! before a byte of theirs is read, and so is `role: hook` (hook events come only through the
 //! owner's own `0600` socket). Connections not seated yet are bounded ([`PENDING`],
 //! [`PENDING_PER_UID`]), and a `hello` is read with a small limit ([`HELLO_LIMIT`]). A teammate's
-//! app is welcomed with who it is (`welcome.you`) and then held: serving it (sessions, the role
-//! table, the shared spaces) is 29.13's, so until then every frame it sends is read and dropped.
-//! Removing a person from the list, changing the group or turning sharing off closes their
-//! connections at once: each connection belongs to the opening of the socket it came through
-//! (its generation), and only the current one seats anyone.
+//! app is welcomed with who it is (`welcome.you`) and then served as a session of its own
+//! (29.13a, [`super::session`]): it is sent the shared spaces and their projects, its every
+//! request is checked against [`super::roles`] before any work (all `not_allowed` until 29.13b),
+//! and its queue and rate are capped (D29.10). Removing a person from the list, changing their
+//! role, the shared spaces or the group, or turning sharing off closes their connections at once:
+//! each connection belongs to the opening of the socket it came through (its generation), and
+//! only the current one seats anyone.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -19,7 +21,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
-use hive_protocol::{Control, Frame, FrameCodec, Guest, PROTOCOL_VERSION, Role, Sharing};
+use hive_protocol::{
+    Control, Frame, FrameCodec, FrameType, Guest, PROTOCOL_VERSION, Role, ShareRole, Sharing,
+};
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedReadHalf;
@@ -28,6 +32,9 @@ use tokio::task::JoinHandle;
 use tokio_util::codec::{FramedRead, FramedWrite};
 
 use super::State;
+use super::app::{Ended, Limits, out, write_prioritized};
+use super::roles::{self, Rule};
+use super::session::{GUEST_CAP, Rate, Scope, Session, Who};
 use crate::VERSION;
 use crate::sharing::{self, Id, Store, Users};
 
@@ -71,8 +78,8 @@ pub(super) struct Share {
     generation: AtomicU64,
     /// The connections not seated yet, by uid.
     pending: Mutex<HashMap<u32, usize>>,
-    /// When each uid's refusal was last logged.
-    logged: Mutex<HashMap<u32, Instant>>,
+    /// When each uid's refusal, or each person's request refused, was last logged.
+    logged: Mutex<HashMap<String, Instant>>,
 }
 
 /// The open shared socket: the group it was opened for, where, its accepting task, and which
@@ -85,10 +92,14 @@ struct Open {
     generation: u64,
 }
 
-/// A teammate's connection, of the socket's opening `generation`, closed when woken.
+/// A teammate's connection, of the socket's opening `generation`, closed when woken; seated
+/// with that `role` and those shared `spaces`, and its app launch's id.
 struct Seat {
     id: u64,
     login: String,
+    role: ShareRole,
+    spaces: Vec<String>,
+    app_id: Option<String>,
     generation: u64,
     close: Arc<Notify>,
 }
@@ -168,17 +179,23 @@ impl Share {
         guest.ok_or_else(|| format!("{who} is not on {}'s Sharing list", self.owner))
     }
 
-    /// Whether a refusal of `uid` is logged now: at most once every [`LOG_EVERY`] per uid, so
-    /// a peer that keeps connecting cannot fill `daemon.log`.
-    fn log_now(&self, uid: u32, now: Instant) -> bool {
+    /// Whether a refusal of `who` (a uid, or a person's request) is logged now: at most once
+    /// every [`LOG_EVERY`] each, so a peer that keeps connecting, or asking, cannot fill
+    /// `daemon.log`.
+    fn log_now(&self, who: String, now: Instant) -> bool {
         let mut logged = lock(&self.logged);
         let recent = logged
-            .get(&uid)
+            .get(&who)
             .is_some_and(|at| now.saturating_duration_since(*at) < LOG_EVERY);
         if !recent {
-            logged.insert(uid, now);
+            logged.insert(who, now);
         }
         !recent
+    }
+
+    /// The ids of the shared spaces, as the Sharing list has them.
+    pub(super) fn spaces(&self) -> Vec<String> {
+        self.store.get().spaces
     }
 }
 
@@ -254,8 +271,12 @@ impl State {
             }
             open.as_ref().map(|open| open.generation)
         };
+        // As seated: the same opening, the same role and the same shared spaces.
         let listed = |seat: &Seat| {
-            current == Some(seat.generation) && sharing.people.iter().any(|p| p.login == seat.login)
+            let person = sharing.people.iter().find(|p| p.login == seat.login);
+            current == Some(seat.generation)
+                && person.is_some_and(|p| p.role == seat.role)
+                && sharing.spaces == seat.spaces
         };
         for seat in lock(&share.guests).iter().filter(|seat| !listed(seat)) {
             seat.close.notify_one();
@@ -345,8 +366,8 @@ async fn read_hello(read: &mut OwnedReadHalf) -> Option<Control> {
 
 /// How a connection on the shared socket ends its handshake.
 enum Outcome {
-    /// Welcomed: its seat's id and close, and who it is.
-    Seated(u64, Arc<Notify>, Guest),
+    /// Welcomed: its seat's id and close, who it is and its app launch's id.
+    Seated(u64, Arc<Notify>, Guest, Option<String>),
     /// Of another version: told so (no terminal count: restarting is the owner's, Q5).
     Mismatch,
     /// Refused for good (`error`).
@@ -358,7 +379,7 @@ enum Outcome {
 /// A connection on the shared socket of the opening `generation`: refused before anything of
 /// it is read unless the kernel names a person on the Sharing list while that opening is
 /// current; then its `hello` must be an app's of this version, with a seat free; then it is
-/// welcomed and held (29.13 serves it).
+/// welcomed and served ([`served`]).
 async fn guest(stream: UnixStream, state: Arc<State>, generation: u64) {
     let share = &state.share;
     // No credentials: `(uid_t) -1`, which names nobody.
@@ -380,8 +401,8 @@ async fn guest(stream: UnixStream, state: Arc<State>, generation: u64) {
     };
     drop(pending);
     let reply = match outcome {
-        Outcome::Seated(id, close, you) => {
-            return held(share, writer, read, (id, close, you)).await;
+        Outcome::Seated(id, close, you, app_id) => {
+            return served(&state, writer, read, (id, close, you, app_id)).await;
         }
         Outcome::Mismatch => Control::VersionMismatch {
             protocol: PROTOCOL_VERSION,
@@ -392,7 +413,7 @@ async fn guest(stream: UnixStream, state: Arc<State>, generation: u64) {
             let who = name
                 .as_deref()
                 .map_or_else(|| format!("uid {uid}"), str::to_owned);
-            if share.log_now(uid, Instant::now()) {
+            if share.log_now(format!("uid {uid}"), Instant::now()) {
                 eprintln!("hive: refused a connection on the shared socket ({who}): {message}");
             }
             Control::Error { message }
@@ -403,10 +424,18 @@ async fn guest(stream: UnixStream, state: Arc<State>, generation: u64) {
 }
 
 /// What `hello` earns a teammate `name` of the opening `generation`, checked again with the
-/// seats held, so a person removed or a socket closed meanwhile is never seated.
+/// seats held, so a person removed or a socket closed meanwhile is never seated. The same
+/// person's app launch (`app_id`) takes over its seat still open (a stale one after a silent
+/// drop, spike §4); another one of theirs needs a seat of its own.
 fn seat(share: &Share, name: Option<&str>, generation: u64, hello: Option<Control>) -> Outcome {
     let mut guests = lock(&share.guests);
     let owner = &share.owner;
+    let app_id = match &hello {
+        Some(Control::Hello { app_id, .. }) => app_id.clone(),
+        _ => None,
+    };
+    let same =
+        |seat: &Seat, login: &str| seat.login == login && app_id.is_some() && seat.app_id == app_id;
     match hello {
         Some(Control::Hello {
             role: Role::Hook, ..
@@ -414,24 +443,38 @@ fn seat(share: &Share, name: Option<&str>, generation: u64, hello: Option<Contro
         Some(Control::Hello {
             protocol, version, ..
         }) if protocol != PROTOCOL_VERSION || version != VERSION => Outcome::Mismatch,
+        Some(Control::Hello { app_id: id, .. })
+            if id.as_ref().is_some_and(|id| id.len() > MAX_APP_ID) =>
+        {
+            Outcome::Refused(format!("an app_id is at most {MAX_APP_ID} bytes"))
+        }
         Some(Control::Hello { .. }) => match share.listed(name, generation) {
             Err(why) => Outcome::Refused(why),
-            Ok(_) if guests.len() >= GUESTS => Outcome::Busy(format!(
-                "{owner}'s Hive has {GUESTS} teammates connected already"
-            )),
-            Ok(guest) if guests.iter().filter(|s| s.login == guest.name).count() >= PER_PERSON => {
-                Outcome::Busy(format!(
-                    "you are connected to {owner}'s Hive from {PER_PERSON} apps already"
-                ))
-            }
             Ok(guest) => {
+                // Taken over: its session closes, and its seat is this one's.
+                if let Some(at) = guests.iter().position(|s| same(s, &guest.name)) {
+                    guests.remove(at).close.notify_one();
+                }
+                if guests.len() >= GUESTS {
+                    return Outcome::Busy(format!(
+                        "{owner}'s Hive has {GUESTS} teammates connected already"
+                    ));
+                }
+                if guests.iter().filter(|s| s.login == guest.name).count() >= PER_PERSON {
+                    return Outcome::Busy(format!(
+                        "you are connected to {owner}'s Hive from {PER_PERSON} apps already"
+                    ));
+                }
                 let seat = Seat {
                     id: share.next.fetch_add(1, Ordering::Relaxed),
                     login: guest.name.clone(),
+                    role: guest.role,
+                    spaces: share.store.get().spaces,
+                    app_id: app_id.clone(),
                     generation,
                     close: Arc::default(),
                 };
-                let outcome = Outcome::Seated(seat.id, seat.close.clone(), guest);
+                let outcome = Outcome::Seated(seat.id, seat.close.clone(), guest, app_id);
                 guests.push(seat);
                 outcome
             }
@@ -440,31 +483,131 @@ fn seat(share: &Share, name: Option<&str>, generation: u64, hello: Option<Contro
     }
 }
 
-/// A seated teammate: welcomed, then held until it closes or is closed; its frames are 29.13's
-/// to serve.
-async fn held(
-    share: &Share,
+/// The longest `app_id` a teammate's `hello` may give, in bytes (as the owner's socket's).
+const MAX_APP_ID: usize = 128;
+
+/// A seated teammate: welcomed, then served as a session of its own until it closes, is closed
+/// (a takeover, the Sharing list) or goes past a cap (D29.10): its queue (its writer ends), or
+/// its rate. Its `bye` ends only its own session (spike §4).
+async fn served(
+    state: &Arc<State>,
     mut writer: FramedWrite<tokio::net::unix::OwnedWriteHalf, FrameCodec>,
     read: OwnedReadHalf,
-    (id, close, you): (u64, Arc<Notify>, Guest),
+    (id, close, you, app_id): (u64, Arc<Notify>, Guest, Option<String>),
 ) {
     let welcome = Control::Welcome {
         version: VERSION.to_owned(),
         distro: None,
         warning: None,
-        you: Some(you),
+        you: Some(you.clone()),
         shared: true,
     };
     // A failed write shows as the end of its reads.
     let _ = writer.send(Frame::control(0, &welcome)).await;
+    let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (terminal_tx, terminal_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (stop_tx, stop) = tokio::sync::mpsc::unbounded_channel();
+    let scope = state.scope_if(true);
+    let space = scope.as_ref().and_then(Scope::first);
+    let session = Session::new(
+        state.session_id(),
+        Who::Guest(you),
+        (app_id, None),
+        space,
+        control_tx,
+        terminal_tx,
+    );
+    let session = Arc::new(session.closed_by(close));
+    state.apps.lock().push(session.clone());
+    let limits = Limits {
+        cap: GUEST_CAP,
+        stop,
+    };
+    let writing = write_prioritized(out(writer), control_rx, terminal_rx, Some(limits));
+    let mut writing = tokio::spawn(writing);
+    state.welcome_guest(&session);
     let mut reader = FramedRead::new(read, FrameCodec);
-    loop {
+    let mut rate = Rate::default();
+    let ended = loop {
         tokio::select! {
-            frame = reader.next() => if !matches!(frame, Some(Ok(_))) { break },
-            () = close.notified() => break,
+            frame = reader.next() => {
+                let Some(Ok(frame)) = frame else { break Ended::Dropped };
+                if let Err(why) = rate.count(Instant::now(), &frame) {
+                    let _ = stop_tx.send(why);
+                    // Its writer says why, then ends.
+                    let _ = tokio::time::timeout(LIMIT_WAIT, &mut writing).await;
+                    break Ended::Dropped;
+                }
+                if guest_frame(state, &session, &frame) {
+                    break Ended::Bye { end: false };
+                }
+            }
+            () = session.close.notified() => break Ended::Replaced,
+            // Past its queue's cap (it said why), or the peer is gone.
+            _ = &mut writing => break Ended::Dropped,
         }
+    };
+    writing.abort();
+    lock(&state.share.guests).retain(|seat| seat.id != id);
+    if let Some(gone) = state.unseat(&session, ended).await
+        && let Some(life) = state.life.get()
+    {
+        let _ = life.send(gone).await;
     }
-    lock(&share.guests).retain(|seat| seat.id != id);
+}
+
+/// How long a teammate's writer has to say why its session was dropped (its `limit`).
+const LIMIT_WAIT: Duration = Duration::from_secs(3);
+
+/// Acts on one frame of a teammate's `session`: every request is checked against the role
+/// table ([`roles::rule`]) before any work. True for its `bye`, the last one.
+fn guest_frame(state: &State, session: &Session, frame: &Frame) -> bool {
+    // Its terminal input: no terminal of its, until 29.14 (`watch_terminal`, the driver).
+    if frame.kind == FrameType::Terminal {
+        return false;
+    }
+    let refusal = match frame.to_control() {
+        Ok(request) => match roles::rule(&request) {
+            Rule::Bye => return true,
+            Rule::NotAllowed => {
+                let request = roles::name(&request);
+                let who = session.guest().map_or("", |g| g.name.as_str());
+                // At the default level (the service has no other), without the payload, at
+                // most once a minute per person and request.
+                if state
+                    .share
+                    .log_now(format!("{who} {request}"), Instant::now())
+                {
+                    eprintln!("hive: not allowed for {who}: {request}");
+                }
+                Control::NotAllowed { request }
+            }
+            Rule::Unexpected => unexpected(),
+        },
+        Err(_) => unexpected(),
+    };
+    state.reply(session, 0, &refusal);
+    false
+}
+
+fn unexpected() -> Control {
+    Control::Error {
+        message: "unexpected message from the app".to_owned(),
+    }
+}
+
+impl State {
+    /// What a teammate's session gets when it joins: the shared spaces and their projects,
+    /// with health. The statuses are not noted as sent: the other sessions may not have them.
+    fn welcome_guest(&self, session: &Session) {
+        let scope = self.scope_if(true);
+        session.reply(0, &self.projects.spaces_message(), scope.as_ref());
+        let mut projects = Control::Projects {
+            projects: tokio::task::block_in_place(|| self.projects.list()),
+        };
+        tokio::task::block_in_place(|| self.with_health(&mut projects, false));
+        session.reply(0, &projects, scope.as_ref());
+    }
 }
 
 #[cfg(test)]

@@ -1498,6 +1498,18 @@ pub enum Control {
     Busy {
         message: String,
     },
+    /// The answer to a request this connection's role may not make (29.13, the role table of
+    /// `docs/spike/multiplayer.md` §3): `request` is its type (`save_file`, …). Checked before
+    /// any work; the app shows it, it is never silent.
+    NotAllowed {
+        request: String,
+    },
+    /// A teammate's connection went past a cap of the service's (29.13, D29.10: its queue, or its
+    /// rate of messages) and is closed after it: `message` says which. The app side ends the link
+    /// as `disconnected {kind: limit}`, never the UI.
+    Limit {
+        message: String,
+    },
     /// App → service: open the settings file in the user's editor, first writing the settings
     /// in use when there is no file yet. Answered by `EditorTarget` with an empty `worktree`
     /// and `path`.

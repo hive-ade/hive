@@ -5,34 +5,54 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use hive_protocol::{AccountDir, Control, Frame, KeptTerminal};
+use hive_protocol::{AccountDir, Control, KeptTerminal};
 use tokio::io::AsyncReadExt;
-use tokio::sync::mpsc;
 
-use super::State;
+use super::{Session, State};
 use crate::terminal::{self, Child, Input};
 use crate::{osc, procs, projects, watch};
 
 impl State {
-    /// Queues input or a resize; ignored once the terminal is gone.
-    pub(super) fn input(&self, channel: u32, input: Input) {
-        if let Some((terminal, _)) = self.inputs().get(&channel) {
+    /// Queues input or a resize of `session`'s terminal `channel`; ignored once the terminal is
+    /// gone, or when the session does not know it.
+    pub(super) fn input(&self, session: &Session, channel: u32, input: Input) {
+        let Some(terminal) = session.terminal_of(channel) else {
+            return;
+        };
+        if let Some((terminal, _)) = self.inputs().get(&terminal) {
             let _ = terminal.send(input);
         }
     }
 
-    /// The app wrote `bytes` of the terminal's output to its screen (9.19); ignored once the
-    /// terminal is gone.
-    pub(super) fn ack(&self, channel: u32, bytes: u32) {
-        if let Some((_, output)) = self.inputs().get(&channel) {
+    /// `session`'s app wrote `bytes` of its terminal `channel`'s output to its screen (9.19);
+    /// ignored once the terminal is gone.
+    pub(super) fn ack(&self, session: &Session, channel: u32, bytes: u32) {
+        let Some(terminal) = session.terminal_of(channel) else {
+            return;
+        };
+        if let Some((_, output)) = self.inputs().get(&terminal) {
             output.ack(bytes);
         }
     }
 
+    /// Whether another session than `but` has the terminal `terminal` (it opened or attached
+    /// it).
+    fn taken(&self, terminal: u32, but: Option<&Session>) -> bool {
+        let others = self.apps.all();
+        let others = others
+            .iter()
+            .filter(|s| but.is_none_or(|but| s.id != but.id));
+        others.into_iter().any(|s| s.channels().maps(terminal))
+    }
+
     /// The terminals a dropped or replaced app connection left running (26.15), for a new one
-    /// (`terminals_kept`, 26.16), by channel; `None` when there is none.
+    /// (`terminals_kept`, 26.16), by the service's id; never one another session has. `None`
+    /// when there is none.
     pub(super) fn terminals_kept(&self) -> Option<Control> {
         let places: Vec<KeptTerminal> = self.kept().values().cloned().collect();
+        let places: Vec<KeptTerminal> = (places.into_iter())
+            .filter(|place| !self.taken(place.channel, None))
+            .collect();
         let inputs = self.inputs();
         let mut terminals: Vec<KeptTerminal> = (places.into_iter())
             .filter_map(|place| {
@@ -45,48 +65,81 @@ impl State {
         (!terminals.is_empty()).then_some(Control::TerminalsKept { terminals })
     }
 
-    /// The app's `attach_terminal` (26.16): terminal `channel`'s output goes to `frames`, its
-    /// connection's queue, after what it wrote from offset `from` on ([`terminal::Output::reattach`]).
-    /// One that ended meanwhile answers `terminal_exited` (its exit went to no app); one that
-    /// is not kept, an error.
-    pub(super) async fn attach(
-        &self,
-        channel: u32,
-        from: u64,
-        frames: mpsc::UnboundedSender<Frame>,
-    ) {
-        let output = self
-            .inputs()
-            .get(&channel)
-            .map(|(_, output)| output.clone());
-        let reply = match output {
-            None => Control::TerminalExited { code: None },
-            Some(output) if output.reattach(frames, from) => return,
-            Some(_) => Control::Error {
+    /// `session`'s `attach_terminal` (26.16) on its `channel`: the terminal that channel names
+    /// sends its output to the session's queue, on that channel, after what it wrote from offset
+    /// `from` on ([`terminal::Output::reattach`]). One that ended meanwhile answers
+    /// `terminal_exited` (its exit went to no app); one that is not kept, or that another
+    /// session has, an error.
+    pub(super) async fn attach(&self, session: &Session, channel: u32, from: u64) {
+        let terminal = session.terminal_of(channel);
+        let output = terminal.and_then(|t| self.inputs().get(&t).map(|(_, output)| output.clone()));
+        let reply = match (terminal, output) {
+            (Some(terminal), Some(output)) if !self.taken(terminal, Some(session)) => {
+                if output.reattach(session.terminal.clone(), channel, from) {
+                    session.channels().map(channel, terminal);
+                    return;
+                }
+                Control::Error {
+                    message: format!("terminal {channel} is not kept"),
+                }
+            }
+            (_, None) => Control::TerminalExited { code: None },
+            (_, Some(_)) => Control::Error {
                 message: format!("terminal {channel} is not kept"),
             },
         };
-        self.to_app(channel, &reply).await;
+        self.reply(session, channel, &reply);
     }
 
-    /// Opens a terminal of `(cols, rows)` in `cwd`, as the `account` asked for (12.2; its
-    /// project's space's when `None`, 22.5), its output going to `frames`; with a ring when
-    /// `kept`: the connection asking gave `keep_secs` (26.15). Decided by that connection, never
-    /// by the one attached when the spawn comes, which a takeover may change meanwhile.
+    /// The service's id for a terminal `session` opens on its `channel`: the channel itself,
+    /// as with one app, unless another session has a terminal by that id; then the next id no
+    /// terminal and no session has. Called with the terminals held.
+    fn new_terminal(
+        &self,
+        session: &Session,
+        channel: u32,
+        open: &HashSet<u32>,
+    ) -> Result<u32, String> {
+        if channel == 0 {
+            return Err("terminal channels start at 1".to_owned());
+        }
+        let mine = session.channels().terminal(channel, false);
+        let others = self.taken(channel, Some(session));
+        if mine.is_some_and(|t| open.contains(&t)) || (open.contains(&channel) && !others) {
+            return Err(format!("terminal {channel} is already open"));
+        }
+        if !open.contains(&channel) && !self.taken(channel, None) {
+            return Ok(channel);
+        }
+        let sessions = self.apps.all();
+        let mapped = sessions
+            .iter()
+            .flat_map(|s| s.channels().mapped().collect::<Vec<_>>());
+        let highest = open.iter().copied().chain(mapped).fold(channel, u32::max);
+        highest
+            .checked_add(1)
+            .ok_or_else(|| "no terminal id is left".to_owned())
+    }
+
+    /// Opens a terminal of `(cols, rows)` in `cwd` on `session`'s `channel`, as the `account`
+    /// asked for (12.2; its project's space's when `None`, 22.5), its output going to the
+    /// session's queue; with a ring when the session gave `keep_secs` (26.15). Decided by that
+    /// session, never by the one attached when the spawn comes, which a takeover may change
+    /// meanwhile.
     pub(super) async fn open(
         self: &Arc<Self>,
+        session: &Session,
         channel: u32,
         cwd: &str,
         (cols, rows): (u16, u16),
         account: Option<AccountDir>,
-        frames: mpsc::UnboundedSender<Frame>,
-        kept: bool,
     ) {
+        let (frames, kept) = (session.terminal.clone(), session.keep.is_some());
         // Never in a network or device folder: placing it would open it.
         #[cfg(windows)]
         if let Err(err) = crate::windows::local(std::path::Path::new(cwd)) {
             let message = err.to_string();
-            return self.to_app(channel, &Control::Error { message }).await;
+            return self.reply(session, channel, &Control::Error { message });
         }
         // Its space's environment (6.14) with its Claude account (the asked one, 12.2, else the
         // space's, 22.5) and its GitHub account's token (9.30), and its worktree's `HIVE_*`
@@ -94,7 +147,7 @@ impl State {
         let mut space = tokio::task::block_in_place(|| self.projects.space_env(cwd));
         space.claude_account = match self.settings.claude_dir(account, space.claude_account) {
             Ok(dir) => dir,
-            Err(message) => return self.to_app(channel, &Control::Error { message }).await,
+            Err(message) => return self.reply(session, channel, &Control::Error { message }),
         };
         let claude_dir = space.claude_account.clone();
         // Only a terminal gets `CLAUDE_CONFIG_DIR`, checked above: never git or `gh`.
@@ -109,7 +162,7 @@ impl State {
                 // It still opens, and the human sees it would not act as the space's account.
                 Err(message) => {
                     eprintln!("hive: warning: {message}");
-                    self.to_app(0, &Control::Notice { message }).await;
+                    self.reply(session, 0, &Control::Notice { message });
                 }
             }
         }
@@ -124,28 +177,31 @@ impl State {
         tokio::task::block_in_place(terminal::locale_env);
         let opened = {
             let mut terminals = self.terminals.lock().await;
-            match terminals.entry(channel) {
-                _ if channel == 0 => Err("terminal channels start at 1".to_owned()),
-                Entry::Occupied(_) => Err(format!("terminal {channel} is already open")),
-                Entry::Vacant(slot) => {
+            let ids: HashSet<u32> = terminals.keys().copied().collect();
+            let id = self.new_terminal(session, channel, &ids);
+            match id.map(|id| (id, terminals.entry(id))) {
+                Err(message) => Err(message),
+                Ok((_, Entry::Occupied(_))) => Err(format!("terminal {channel} is already open")),
+                Ok((id, Entry::Vacant(slot))) => {
                     let size = (cols, rows);
-                    terminal::spawn(channel, cwd, size, &self.bin_dir, &env, shell).map(
+                    terminal::spawn(id, cwd, size, &self.bin_dir, &env, shell).map(
                         |(mut terminal, input, pty, child)| {
                             terminal.claude_dir = claude_dir;
                             let last = terminal.last_output.clone();
-                            let session = terminal.session;
+                            let session_id = terminal.session;
                             slot.insert(terminal);
+                            session.channels().map(channel, id);
                             let output = terminal::Output::new(channel, frames, kept);
-                            self.inputs().insert(channel, (input, output.clone()));
+                            self.inputs().insert(id, (input, output.clone()));
                             if kept {
                                 let place = KeptTerminal {
-                                    channel,
+                                    channel: id,
                                     cwd: cwd.to_owned(),
                                     worktree: worktree.clone(),
                                     account: account.clone(),
                                     offset: 0,
                                 };
-                                self.kept().insert(channel, place);
+                                self.kept().insert(id, place);
                             }
                             // Before the pump starts: a shell that exits at once removes it.
                             if let Some(worktree) = worktree.clone() {
@@ -153,10 +209,11 @@ impl State {
                                     .terminal_worktrees
                                     .lock()
                                     .unwrap_or_else(PoisonError::into_inner);
-                                worktrees.insert(channel, worktree);
+                                worktrees.insert(id, worktree);
                             }
                             let state = self.clone();
-                            tokio::spawn(pump(state, channel, session, pty, child, output, last));
+                            let pumped = (state, id, session_id);
+                            tokio::spawn(pump(pumped, pty, child, output, last));
                         },
                     )
                 }
@@ -169,22 +226,21 @@ impl State {
             Ok(()) => Control::TerminalOpened { worktree, account },
             Err(message) => Control::Error { message },
         };
-        self.to_app(channel, &reply).await;
+        self.reply(session, channel, &reply);
         // A subagent's worktree the human opened a terminal in shows again.
         let agents = self.agents.lock().await;
         self.owned_changed(&agents).await;
     }
 
-    /// Ends the terminal's processes, off the frame loop; its exit is reported by [`pump`].
-    pub(super) fn close(self: &Arc<Self>, channel: u32) {
+    /// Ends the processes of `session`'s terminal `channel`, off the frame loop; its exit is
+    /// reported by [`pump`].
+    pub(super) fn close(self: &Arc<Self>, session: &Session, channel: u32) {
+        let Some(id) = session.terminal_of(channel) else {
+            return;
+        };
         let state = self.clone();
         tokio::spawn(async move {
-            let terminal = state
-                .terminals
-                .lock()
-                .await
-                .get(&channel)
-                .map(|t| t.session);
+            let terminal = state.terminals.lock().await.get(&id).map(|t| t.session);
             if let Some(session) = terminal {
                 terminal::end_sessions(&[session]).await;
             }
@@ -267,9 +323,7 @@ const DRAIN: Duration = Duration::from_millis(200);
 /// open after the shell exits (risk 9): the output gets [`DRAIN`], then the terminal's other
 /// process groups end as when its tab closes (#18).
 async fn pump(
-    state: Arc<State>,
-    channel: u32,
-    session: i32,
+    (state, channel, session): (Arc<State>, u32, i32),
     mut pty: terminal::Pty,
     mut child: Child,
     output: terminal::Output,
@@ -308,6 +362,10 @@ async fn pump(
     state
         .to_app(channel, &Control::TerminalExited { code })
         .await;
+    // No session knows it any more; its id may be given again.
+    for session in state.apps.all() {
+        session.channels().unmap(channel);
+    }
 }
 
 /// Copies PTY output to the app until the PTY closes or the app is gone. While the app is
@@ -361,7 +419,9 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hive_protocol::Frame;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::mpsc;
 
     const EVERY: Duration = Duration::from_millis(10);
 
@@ -532,36 +592,104 @@ mod tests {
         let terminals = vec![place(4, 4), place(9, 9)];
         let kept = Some(Control::TerminalsKept { terminals });
         assert_eq!(state.terminals_kept(), kept);
+        // One another app has (it attached it) is not offered (29.13a).
+        let (app, _, _) = super::super::test_app(&state, Some(Duration::from_secs(60)));
+        app.channels().map(1, 9);
+        let terminals = vec![place(4, 4)];
+        let kept = Some(Control::TerminalsKept { terminals });
+        assert_eq!(state.terminals_kept(), kept);
     }
 
     #[tokio::test]
     async fn an_attach_replays_the_ring_or_says_why_it_cannot() {
         let dir = tempfile::tempdir().unwrap();
         let state = super::super::test_state(dir.path());
-        let (app, mut to_app) = mpsc::unbounded_channel();
-        *state.app.lock().await = Some(app);
+        let keep = Some(Duration::from_secs(60));
+        let (app, mut to_app, mut replayed) = super::super::test_app(&state, keep);
         let (frames, _queued) = mpsc::unbounded_channel();
         output(&state, 1, &frames, false);
         let kept = output(&state, 2, &frames, true);
         kept.detach(&frames);
         assert!(kept.send(b"abc").await);
-        let (new, mut replayed) = mpsc::unbounded_channel();
-        // A kept one: what it wrote after `from` goes to the new connection's queue.
-        state.attach(2, 1, new.clone()).await;
+        // A kept one: what it wrote after `from` goes to the new connection's queue, and the
+        // connection knows it by that channel from now on.
+        state.attach(&app, 2, 1).await;
         let frame = replayed.try_recv().unwrap();
         assert_eq!((frame.channel, &frame.payload[..]), (2, &b"bc"[..]));
         assert!(to_app.try_recv().is_err());
+        assert!(app.channels().maps(2));
         // One without a ring: refused. One no longer open: its exit.
-        state.attach(1, 0, new.clone()).await;
-        state.attach(3, 0, new).await;
+        state.attach(&app, 1, 0).await;
+        state.attach(&app, 3, 0).await;
+        // One another app has: refused, and left with it.
+        let (other, mut to_other, mut other_replayed) = super::super::test_app(&state, keep);
+        state.attach(&other, 2, 0).await;
+        assert!(other_replayed.try_recv().is_err());
+        assert!(!other.channels().maps(2));
         let answers: Vec<_> = std::iter::from_fn(|| to_app.try_recv().ok())
             .map(|frame| (frame.channel, frame.to_control().unwrap()))
             .collect();
-        let refused = Control::Error {
-            message: "terminal 1 is not kept".into(),
+        let refused = |n: u32| Control::Error {
+            message: format!("terminal {n} is not kept"),
         };
         let exited = Control::TerminalExited { code: None };
-        assert_eq!(answers, [(1, refused), (3, exited)]);
+        assert_eq!(answers, [(1, refused(1)), (3, exited)]);
+        let frame = to_other.try_recv().unwrap();
+        assert_eq!(
+            (frame.channel, frame.to_control().unwrap()),
+            (2, refused(2))
+        );
         assert!(replayed.try_recv().is_err());
+        // A teammate's session knows no terminal by an id it did not map.
+        let (control, _) = mpsc::unbounded_channel();
+        let (terminal, mut guest_replayed) = mpsc::unbounded_channel();
+        let guest = hive_protocol::Guest {
+            name: "bob".into(),
+            display: "Bob".into(),
+            role: hive_protocol::ShareRole::Collaborator,
+        };
+        let who = super::super::session::Who::Guest(guest);
+        let guest = Session::new(9, who, (None, None), None, control, terminal);
+        state.attach(&guest, 2, 0).await;
+        assert!(guest_replayed.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_terminal_takes_the_channel_its_app_opens_it_on_unless_another_app_has_that_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let (one, _, _) = super::super::test_app(&state, None);
+        let (two, _, _) = super::super::test_app(&state, None);
+        let none = HashSet::new();
+        let refused = |n: u32| Err(format!("terminal {n} is already open"));
+        assert_eq!(
+            state.new_terminal(&one, 0, &none),
+            Err("terminal channels start at 1".into())
+        );
+        // Free: the channel itself, as with one app.
+        assert_eq!(state.new_terminal(&one, 3, &none), Ok(3));
+        // Taken by the other app: the next id no terminal and no app has.
+        let open = HashSet::from([1, 2]);
+        two.channels().map(1, 1);
+        two.channels().map(5, 7);
+        assert_eq!(state.new_terminal(&one, 1, &open), Ok(8));
+        // One of its own on that channel, or a kept one no app has: already open.
+        assert_eq!(state.new_terminal(&two, 5, &HashSet::from([7])), refused(5));
+        assert_eq!(state.new_terminal(&one, 2, &open), refused(2));
+        two.channels().unmap(1);
+        assert_eq!(state.new_terminal(&one, 1, &open), refused(1));
+        // An id another app maps, with no terminal open (yet): not given again.
+        assert_eq!(state.new_terminal(&one, 7, &none), Ok(8));
+        // None is left past the last id.
+        assert_eq!(
+            state.new_terminal(&one, u32::MAX, &HashSet::from([u32::MAX])),
+            refused(u32::MAX)
+        );
+        two.channels().map(6, 4);
+        two.channels().map(9, u32::MAX);
+        assert_eq!(
+            state.new_terminal(&one, 4, &HashSet::from([4])),
+            Err("no terminal id is left".into())
+        );
     }
 }

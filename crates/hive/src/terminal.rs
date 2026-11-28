@@ -100,28 +100,27 @@ const REPLAY_CHUNK: usize = 64 * 1024;
 /// never paused, until an app attaches it again ([`Output::reattach`], 26.16).
 #[derive(Clone)]
 pub struct Output {
-    channel: u32,
     sink: Arc<std::sync::Mutex<Sink>>,
     unacked: watch::Sender<usize>,
 }
 
-/// Where a terminal's output goes: the app's queue while one is attached, and the ring of a
-/// kept terminal. Its std lock is never held across an await (9.13).
+/// Where a terminal's output goes: the queue of the app connection attached, on the channel that
+/// connection knows it by (29.13: each has its own), and the ring of a kept terminal. Its std
+/// lock is never held across an await (9.13).
 struct Sink {
-    app: Option<mpsc::UnboundedSender<Frame>>,
+    app: Option<(mpsc::UnboundedSender<Frame>, u32)>,
     ring: Option<Ring>,
 }
 
 impl Output {
-    /// The output of terminal `channel` to the app's `frames`; with a ring when `kept` (a
-    /// remote service's terminal, 26.15).
+    /// The output of a terminal to the app's `frames`, on its `channel` there; with a ring when
+    /// `kept` (a remote service's terminal, 26.15).
     pub fn new(channel: u32, frames: mpsc::UnboundedSender<Frame>, kept: bool) -> Self {
         let sink = Sink {
-            app: Some(frames),
+            app: Some((frames, channel)),
             ring: kept.then(|| Ring::new(RING)),
         };
         Self {
-            channel,
             sink: Arc::new(std::sync::Mutex::new(sink)),
             unacked: watch::Sender::new(0),
         }
@@ -142,12 +141,12 @@ impl Output {
             if let Some(ring) = &mut sink.ring {
                 ring.push(bytes);
             }
-            let Some(app) = &sink.app else {
+            let Some((app, channel)) = &sink.app else {
                 return sink.ring.is_some();
             };
             // Counted first: the app may acknowledge it as soon as it is queued.
             self.unacked.send_modify(|n| *n += bytes.len());
-            let frame = Frame::terminal(self.channel, Bytes::copy_from_slice(bytes));
+            let frame = Frame::terminal(*channel, Bytes::copy_from_slice(bytes));
             if app.send(frame).is_err() {
                 return sink.ring.is_some();
             }
@@ -162,8 +161,8 @@ impl Output {
     /// Queues a control message for the app on this terminal's channel, in order with its
     /// output and without a lock (17.25: its progress); dropped while detached.
     pub fn control(&self, message: &hive_protocol::Control) {
-        if let Some(app) = &self.sink().app {
-            let _ = app.send(Frame::control(self.channel, message));
+        if let Some((app, channel)) = &self.sink().app {
+            let _ = app.send(Frame::control(*channel, message));
         }
     }
 
@@ -181,15 +180,15 @@ impl Output {
         if sink
             .app
             .as_ref()
-            .is_some_and(|app| app.same_channel(frames))
+            .is_some_and(|(app, _)| app.same_channel(frames))
         {
             sink.app = None;
             self.unacked.send_replace(0);
         }
     }
 
-    /// Sends to `frames` from now on, the queue of an app that attached this kept terminal
-    /// (26.16), starting with the output it wrote from offset `from` on: what the ring holds
+    /// Sends to `frames` from now on, on `channel`, the queue of an app that attached this kept
+    /// terminal (26.16), starting with the output it wrote from offset `from` on: what the ring holds
     /// of it, or, once the ring no longer holds `from`, `TerminalReset` and the whole ring. The
     /// replay is the first output of 9.19's window afresh, and nothing the program writes
     /// meanwhile is lost or sent twice (one lock). False, and nothing sent, for a terminal
@@ -197,26 +196,26 @@ impl Output {
     /// `attach_terminal` never replays the ring into a queue again; another connection's (a
     /// takeover's, before the replaced one detached) is taken over, and that one's
     /// [`Output::detach`] then leaves it alone.
-    pub fn reattach(&self, frames: mpsc::UnboundedSender<Frame>, from: u64) -> bool {
+    pub fn reattach(&self, frames: mpsc::UnboundedSender<Frame>, channel: u32, from: u64) -> bool {
         let mut sink = self.sink();
         let Some(ring) = &sink.ring else {
             return false;
         };
-        if (sink.app.as_ref()).is_some_and(|app| app.same_channel(&frames)) {
+        if (sink.app.as_ref()).is_some_and(|(app, _)| app.same_channel(&frames)) {
             return true;
         }
         let replay = ring.since(from).unwrap_or_else(|| {
             let offset = ring.start();
             let reset = hive_protocol::Control::TerminalReset { offset };
-            let _ = frames.send(Frame::control(self.channel, &reset));
+            let _ = frames.send(Frame::control(channel, &reset));
             ring.since(offset).unwrap_or_default()
         });
         for chunk in replay.chunks(REPLAY_CHUNK) {
             let chunk = Bytes::copy_from_slice(chunk);
-            let _ = frames.send(Frame::terminal(self.channel, chunk));
+            let _ = frames.send(Frame::terminal(channel, chunk));
         }
         self.unacked.send_replace(replay.len());
-        sink.app = Some(frames);
+        sink.app = Some((frames, channel));
         true
     }
 
@@ -1360,7 +1359,7 @@ mod tests {
         // Attached again (26.16) by an app that has it all: nothing replayed, and output
         // reaches the new app, under the window afresh.
         let (again, mut requeued) = mpsc::unbounded_channel();
-        assert!(output.reattach(again, total));
+        assert!(output.reattach(again, 3, total));
         assert!(flows(output.send(&vec![b'f'; HIGH_WATER])).await);
         output.control(&hive_protocol::Control::CloseTerminal);
         let send = output.send(b"g");
@@ -1402,7 +1401,7 @@ mod tests {
         let (start, end) = (over as u64, (RING + over) as u64);
         let attach = |from: u64| {
             let (app, mut queued) = mpsc::unbounded_channel();
-            assert!(output.reattach(app.clone(), from));
+            assert!(output.reattach(app.clone(), 5, from));
             output.detach(&app);
             replayed(&mut queued)
         };
@@ -1432,7 +1431,7 @@ mod tests {
         }
         // The replay counts against the window: past the high water, the program waits.
         let (app, mut queued) = mpsc::unbounded_channel();
-        assert!(output.reattach(app.clone(), 0));
+        assert!(output.reattach(app.clone(), 5, 0));
         let send = output.send(b"x");
         tokio::pin!(send);
         assert!(waits(&mut send).await);
@@ -1441,21 +1440,29 @@ mod tests {
         let last = replayed(&mut queued).pop();
         assert_eq!(last, Some((5, Ok(b"x".to_vec()))));
         // Attached already by this app: nothing is replayed, the window stays.
-        assert!(output.reattach(app.clone(), 0));
+        assert!(output.reattach(app.clone(), 5, 0));
         assert!(queued.try_recv().is_err());
         assert_eq!(*output.unacked.borrow(), 1);
         assert!(flows(output.send(b"y")).await);
         assert_eq!(replayed(&mut queued), [(5, Ok(b"y".to_vec()))]);
-        // A takeover's app attaching before the replaced one detached: it gets the replay,
-        // and the late detach leaves it attached.
+        // A takeover's app attaching before the replaced one detached, on the channel it knows
+        // the terminal by (29.13): it gets the replay there, and the late detach leaves it
+        // attached.
         let (new, mut new_queued) = mpsc::unbounded_channel();
         let from = end + 2 - 1;
-        assert!(output.reattach(new.clone(), from));
-        assert_eq!(replayed(&mut new_queued), [(5, Ok(b"y".to_vec()))]);
+        assert!(output.reattach(new.clone(), 9, from));
+        assert_eq!(replayed(&mut new_queued), [(9, Ok(b"y".to_vec()))]);
         assert_eq!(*output.unacked.borrow(), 1);
         output.detach(&app);
         assert!(flows(output.send(b"z")).await);
-        assert_eq!(replayed(&mut new_queued), [(5, Ok(b"z".to_vec()))]);
+        output.control(&hive_protocol::Control::CloseTerminal);
+        assert_eq!(
+            replayed(&mut new_queued),
+            [
+                (9, Ok(b"z".to_vec())),
+                (9, Err(hive_protocol::Control::CloseTerminal))
+            ]
+        );
         assert!(queued.try_recv().is_err());
     }
 
@@ -1465,7 +1472,7 @@ mod tests {
         let output = Output::new(1, frames.clone(), false);
         // Nothing to reattach: it is not taken by another app.
         let (other, mut other_queued) = mpsc::unbounded_channel();
-        assert!(!output.reattach(other, 0));
+        assert!(!output.reattach(other, 1, 0));
         assert!(other_queued.try_recv().is_err());
         assert_eq!(output.kept(Ring::end), None);
         drop(queued);

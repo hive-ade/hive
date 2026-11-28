@@ -1289,6 +1289,9 @@ enum End {
     Denied(String),
     /// A shared service had no seat for this app now (29.12, `busy`): what it said.
     Busy(String),
+    /// A shared service dropped this teammate's app past one of its caps (29.13, `limit`):
+    /// what it said.
+    Dropped(String),
 }
 
 impl Hive {
@@ -1830,9 +1833,11 @@ impl Hive {
                 // the connection is kept for the next one.
                 End::Refused => return refused(&mut lock(&link)),
                 End::Closed => exit.await,
-                End::Broken(error) | End::Limit(error) | End::Denied(error) | End::Busy(error) => {
-                    error
-                }
+                End::Broken(error)
+                | End::Limit(error)
+                | End::Denied(error)
+                | End::Busy(error)
+                | End::Dropped(error) => error,
             };
             disconnected(&mut lock(&link), reason);
         });
@@ -3022,6 +3027,13 @@ async fn pump(link: &Mutex<Link>, mut frames: FramedRead<Reader<'_>, FrameCodec>
                 return End::Busy(message.to_owned());
             }
             "busy" => continue,
+            // A shared service dropped this teammate's link past one of its caps (29.13): the
+            // link's own state, as one past the app's caps (26.19).
+            "limit" if remote => {
+                link.frames = None;
+                let message = value["message"].as_str().unwrap_or_default();
+                return End::Dropped(message.to_owned());
+            }
             // A remote's refusal is its link's state (26.17), not the local service's dialog.
             "version_mismatch" if remote => {
                 link.refused = Some(value);
@@ -3086,6 +3098,7 @@ const REMOTE_LINK: &[&str] = &[
     "welcome",
     "version_mismatch",
     "busy",
+    "limit",
     "terminals_kept",
     "terminal_reset",
 ];

@@ -220,6 +220,8 @@ sort! {
         | Sharing
         | SharingFailed
         | Busy
+        | NotAllowed
+        | Limit
         | Diagnostics
         | Shared
         | UninstallList
@@ -922,6 +924,10 @@ fn samples() -> Vec<Control> {
         },
         SharingFailed { message: m() },
         Busy { message: m() },
+        NotAllowed {
+            request: s("save_file"),
+        },
+        Limit { message: m() },
         Diagnostics {
             settings_file: s("/h/.hive/settings.json"),
             wrapper: s("/h/.hive/bin/claude"),

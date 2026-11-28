@@ -3,13 +3,16 @@
 //!
 //! Split by job (9.20): this module holds the service's `State`, its start and end, and
 //! the projects, health and files-panel work; `app` serves the connections (the app's
-//! frames and hook calls) and writes to the app; `terminals` runs the PTYs; `agents`
-//! follows the agents detected in them.
+//! frames and hook calls) and writes to the app; `session` is each app connection's session
+//! (29.13a) and `roles` what a teammate's may ask for and is sent; `terminals` runs the PTYs;
+//! `agents` follows the agents detected in them.
 
 mod agents;
 mod app;
 #[cfg(unix)]
 mod claim;
+mod roles;
+mod session;
 #[cfg(unix)]
 mod share;
 mod terminals;
@@ -21,10 +24,10 @@ use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use hive_protocol::{Control, DiffBase, Frame, GhAccount, OpenSession, Project, Worktree};
+use hive_protocol::{Control, DiffBase, Frame, GhAccount, OpenSession, Project};
 #[cfg(unix)]
 use tokio::net::{UnixListener as Listener, UnixStream};
 #[cfg(unix)]
@@ -50,6 +53,7 @@ use crate::{bridge, changes, health, hook, procs, uninstall, wrapper};
 use app::connection;
 #[cfg(unix)]
 use claim::Claim;
+use session::{Scope, Session};
 use terminals::watch_terminals;
 
 /// How often a service waiting for the lock tries it again.
@@ -257,6 +261,8 @@ async fn serve(
     state: Arc<State>,
 ) -> io::Result<()> {
     let (app_gone, mut app_gone_rx) = mpsc::channel::<Gone>(1);
+    // A teammate's session ends through it too (29.13a).
+    let _ = state.life.set(app_gone.clone());
     let watcher = tokio::spawn(watch_terminals(
         state.clone(),
         procs::SystemScan::default(),
@@ -297,7 +303,7 @@ async fn serve(
                     _ => return Ok(()),
                 },
                 () = deadline => {
-                    if state.app.lock().await.is_none() {
+                    if state.apps.lock().is_empty() {
                         return Ok(());
                     }
                     // An app came back meanwhile: it keeps them, until it drops in turn.
@@ -315,7 +321,10 @@ async fn serve(
     hold.release();
     #[cfg(unix)]
     state.end_sharing();
-    let files = state.watching.lock().await.take().map(|files| files.task);
+    let mut files = Vec::new();
+    for session in state.apps.all() {
+        files.extend(session.watching.lock().await.take().map(|files| files.task));
+    }
     for task in [watcher, health, registry, logs, provenance]
         .into_iter()
         .chain(files)
@@ -378,16 +387,23 @@ struct Watching {
 }
 
 /// The service's state. Lock order, when one task holds several: `terminals` → `agents` →
-/// `app`, and `usage` → `app`. `agents` is held across slow work (placing an agent runs git, reading a session
-/// log or a transcript), so a terminal's input and output never take an async lock (9.13):
-/// they go through `inputs` and [`terminal::LastOutput`]. The std locks (`inputs`, `sent`)
-/// are never held across an await.
+/// a session's `watching`. `agents` is held across slow work (placing an agent runs git, reading
+/// a session log or a transcript), so a terminal's input and output never take an async lock
+/// (9.13): they go through `inputs` and [`terminal::LastOutput`]. The std locks (`inputs`,
+/// `sent`, `sessions` and each session's) are never held across an await.
 struct State {
-    /// Control frames to the app connection's writer, while an app is connected.
-    app: Mutex<Option<mpsc::UnboundedSender<Frame>>>,
-    /// What the connected app's `hello` asked for (26.15), changed with `app`.
-    link: std::sync::Mutex<Link>,
-    /// Open terminals by channel. The channel number is also the `HIVE_TERMINAL_ID`.
+    /// The app connections' sessions (29.13a): the owner's, one or two (two only while
+    /// sharing is on, D29.10), and the teammates'.
+    apps: session::Sessions,
+    /// The last session's id given.
+    next_session: AtomicU64,
+    /// The owner's keep time (26.15), from the owner's last app: how long the terminals are
+    /// kept once no session is left (spike §4).
+    owner_keep: std::sync::Mutex<Option<Duration>>,
+    /// Tells the service's life that a session ended (set by [`serve`]).
+    life: std::sync::OnceLock<mpsc::Sender<Gone>>,
+    /// Open terminals by the service's id, which is also the `HIVE_TERMINAL_ID`; each session
+    /// knows them by its own channels ([`session::Channels`]).
     terminals: Mutex<HashMap<u32, Terminal>>,
     /// Each open terminal's input queue and output (for the app's acknowledgements), by channel.
     inputs: std::sync::Mutex<HashMap<u32, (mpsc::UnboundedSender<Input>, terminal::Output)>>,
@@ -399,13 +415,8 @@ struct State {
     kept: std::sync::Mutex<HashMap<u32, hive_protocol::KeptTerminal>>,
     /// Detected agents by session id, with their terminal and state; followed by [`agents`].
     agents: Mutex<HashMap<String, Agent>>,
-    /// The worktree of the app's files panel, while one is watched.
-    watching: Mutex<Option<Watching>>,
-    /// The terminal in view in the focused app window (the app's `view`); 0 when none, since
-    /// terminal channels start at 1.
-    watched: AtomicU32,
-    /// Whether the app window is visible (the app's `view`): the health check waits while it
-    /// is hidden (D18.11).
+    /// Whether an app window is visible (each session's `view`): the health check waits while
+    /// every one is hidden (D18.11).
     visible: tokio::sync::watch::Sender<bool>,
     bin_dir: PathBuf,
     projects: Projects,
@@ -420,17 +431,10 @@ struct State {
     /// The review comments of each worktree (27.3).
     comments: crate::comments::Comments,
     restore: Restore,
-    /// The worktree statuses the app has, so only changes are sent.
+    /// The worktree statuses the apps have, so only changes are sent.
     sent: std::sync::Mutex<health::Sent>,
-    /// The sessions list the app has (`Sessions`), so an unchanged one is not sent again.
-    listed: std::sync::Mutex<Option<Control>>,
-    /// The scripts the app has (`Scripts`, 23.4), so a change to them is sent unasked.
-    scripted: std::sync::Mutex<Option<Control>>,
     /// The last `subagent_worktrees` sent, so only changes are sent.
     owned: std::sync::Mutex<Vec<String>>,
-    /// Each project's worktrees as last sent to the app (without status), so a change of
-    /// git's registry the app already has (its own request, a hook) is not sent again.
-    worktrees_sent: std::sync::Mutex<HashMap<String, Vec<Worktree>>>,
     /// Woken when the current space's projects change, so their registries are watched.
     refollow: tokio::sync::Notify,
     /// Woken when the app asks for the sessions, so the accounts' Claude folders are watched.
@@ -477,7 +481,7 @@ struct State {
     share: share::Share,
 }
 
-/// The connected app's link (26.15): what its `hello` asked for.
+/// An app connection's link (26.15): what its `hello` asked for.
 #[derive(Default)]
 struct Link {
     /// The app launch's id, so a new connection of it takes over this one.
@@ -485,8 +489,6 @@ struct Link {
     /// How long the terminals are kept once it drops without `bye {end: true}`; `None`: they
     /// end with it (#18).
     keep: Option<Duration>,
-    /// Woken to close this connection: a new one of the same app took over.
-    replaced: Arc<tokio::sync::Notify>,
 }
 
 /// The sessions running in Hive's terminals when the app last closed.
@@ -514,15 +516,15 @@ impl State {
         let bin_dir_snapshots = bin_dir.join("snapshots");
         let restore_file = restore.file.clone();
         Self {
-            app: Mutex::new(None),
-            link: Default::default(),
+            apps: Default::default(),
+            next_session: AtomicU64::new(0),
+            owner_keep: Default::default(),
+            life: Default::default(),
             terminals: Mutex::new(HashMap::new()),
             inputs: Default::default(),
             terminal_worktrees: Default::default(),
             kept: Default::default(),
             agents: Mutex::new(HashMap::new()),
-            watching: Mutex::new(None),
-            watched: AtomicU32::new(0),
             visible: tokio::sync::watch::Sender::new(true),
             bin_dir,
             projects,
@@ -535,10 +537,7 @@ impl State {
             comments: crate::comments::Comments::new(restore.file.with_file_name("comments.json")),
             restore,
             sent: Default::default(),
-            listed: Default::default(),
-            scripted: Default::default(),
             owned: Default::default(),
-            worktrees_sent: Default::default(),
             refollow: Default::default(),
             sessions_follow: Default::default(),
             sessions_poke: Default::default(),
@@ -656,12 +655,6 @@ impl State {
         self.bin_dir.with_file_name(crate::shared::FOLDER)
     }
 
-    fn link(&self) -> std::sync::MutexGuard<'_, Link> {
-        self.link
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
     fn sent(&self) -> std::sync::MutexGuard<'_, health::Sent> {
         self.sent
             .lock()
@@ -683,51 +676,43 @@ impl State {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn worktrees_sent(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<Worktree>>> {
-        self.worktrees_sent
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Whether the app has `projects`, no others (a group's repository may leave, 14.1), with
-    /// these worktrees.
-    fn known(&self, projects: &[Project]) -> bool {
-        let sent = self.worktrees_sent();
-        sent.len() == projects.len()
-            && (projects.iter()).all(|p| sent.get(&p.id) == Some(&p.worktrees))
-    }
-
     /// The one place the followed projects' worktrees are known to have changed outside
-    /// Hive's own requests: a worktree hook, or git's registry (9.36). The app gets the
-    /// projects again, with health, unless they are what it has (both saw the same change).
+    /// Hive's own requests: a worktree hook, or git's registry (9.36). Each session gets the
+    /// projects again, with health, unless they are what it has (both saw the same change);
+    /// a teammate's, those of the shared spaces only.
     async fn worktrees_changed(&self) {
         // One change at a time, so the second of two at once sees what the first sent.
         let _turn = self.changing.lock().await;
+        let sessions = self.apps.all();
+        let scope = self.scope(&sessions);
         let reply = tokio::task::block_in_place(|| {
             self.projects.forget();
             let projects = self.projects.list();
-            if self.known(&projects) {
+            let unknown: Vec<_> = (sessions.iter())
+                .filter(|s| !s.known(&s.view(&projects, scope.as_ref())))
+                .collect();
+            if unknown.is_empty() {
                 return None;
             }
             let mut reply = Control::Projects { projects };
-            self.with_health(&mut reply);
-            Some(reply)
+            self.with_health(&mut reply, unknown.len() == sessions.len());
+            Some((reply, unknown))
         });
-        if let Some(reply) = reply {
-            self.to_app(0, &reply).await;
+        if let Some((reply, unknown)) = reply {
+            for session in unknown {
+                session.reply(0, &reply, scope.as_ref());
+            }
         }
     }
 
     /// Gives the worktrees of the projects in a reply their status (git, so on a blocking
-    /// thread), remembered as sent. A list of every space's projects gets only the current
-    /// space's (D19.3): no view shows another's, which a space switch refreshes.
-    fn with_health(&self, reply: &mut Control) {
+    /// thread). A list of every space's projects gets only the current space's (D19.3): no
+    /// view shows another's, which a space switch refreshes. Each session notes the projects
+    /// it is sent as it is sent them ([`Session::reply`]); the statuses are noted as the apps'
+    /// only when the reply goes to `all` of them, so none misses a status it was not sent.
+    fn with_health(&self, reply: &mut Control, all: bool) {
         let (projects, every) = match reply {
-            Control::Projects { projects } => {
-                // Every project the app has.
-                self.worktrees_sent().clear();
-                (projects.as_mut_slice(), true)
-            }
+            Control::Projects { projects } => (projects.as_mut_slice(), true),
             Control::ProjectAdded { project }
             | Control::ProjectCreated { project, .. }
             | Control::WorktreeCreated { project, .. }
@@ -737,16 +722,21 @@ impl State {
             _ => return,
         };
         for project in projects {
-            self.worktrees_sent()
-                .insert(project.id.clone(), project.worktrees.clone());
             if !every || self.projects.in_current(project) {
                 health::fill(project);
             }
-            let mut sent = self.sent();
-            for w in &project.worktrees {
-                sent.changed(&w.path, &w.status);
+            if all {
+                let mut sent = self.sent();
+                for w in &project.worktrees {
+                    sent.changed(&w.path, &w.status);
+                }
             }
         }
+    }
+
+    /// Whether at most one app is connected: a reply to it goes to every app.
+    fn alone(&self) -> bool {
+        self.apps.lock().len() <= 1
     }
 
     /// Sends `worktree_status` for every worktree of the current space (D19.3) whose status is
@@ -780,28 +770,67 @@ impl State {
         changed
     }
 
-    /// Sends a control message to the app, if one is connected.
-    async fn to_app(&self, channel: u32, message: &Control) {
-        self.frame_to_app(Frame::control(channel, message)).await;
+    /// What the shared spaces hold, when a teammate's session is among `sessions` (only they
+    /// need it).
+    fn scope(&self, sessions: &[Arc<Session>]) -> Option<Scope> {
+        self.scope_if(sessions.iter().any(|s| !s.owner()))
     }
 
-    async fn frame_to_app(&self, frame: Frame) {
-        if let Some(app) = &*self.app.lock().await {
-            let _ = app.send(frame);
+    /// What the shared spaces hold, when `needed`.
+    fn scope_if(&self, needed: bool) -> Option<Scope> {
+        needed.then(|| {
+            let Control::Spaces { spaces, .. } = self.projects.spaces_message() else {
+                return Scope::new(&[], &[]);
+            };
+            Scope::new(&spaces, &self.shared_spaces())
+        })
+    }
+
+    /// The ids of the spaces shared with teammates (29.12); none on Windows.
+    fn shared_spaces(&self) -> Vec<String> {
+        #[cfg(unix)]
+        return self.share.spaces();
+        #[cfg(windows)]
+        return Vec::new();
+    }
+
+    /// Sends a message of the service's terminal `channel` (0: of the service) to every session:
+    /// the shared state (spike §4), each session as it may see it ([`Session::deliver`]).
+    async fn to_app(&self, channel: u32, message: &Control) {
+        let sessions = self.apps.all();
+        let scope = self.scope(&sessions);
+        for session in &sessions {
+            session.deliver(channel, message, scope.as_ref());
         }
     }
 
-    /// Whether the terminal `channel` is in view in the focused app window.
-    fn watches(&self, channel: u32) -> bool {
-        self.watched.load(Ordering::Relaxed) == channel
+    /// Answers a request of `session`'s on its own `channel`: a reply goes to it only, except
+    /// the spaces and the settings, which every session has (a change of one app's shows in the
+    /// other's).
+    fn reply(&self, session: &Session, channel: u32, message: &Control) {
+        if let Control::Spaces { .. } | Control::Settings { .. } = message {
+            let sessions = self.apps.all();
+            let scope = self.scope(&sessions);
+            for session in &sessions {
+                session.deliver(0, message, scope.as_ref());
+            }
+            return;
+        }
+        let scope = self.scope_if(!session.owner());
+        session.reply(channel, message, scope.as_ref());
     }
 
-    /// The settings, then why the settings file was ignored, if it was.
-    async fn send_settings(&self) {
+    /// Whether the terminal `channel` (the service's id) is in view in a focused app window.
+    fn watches(&self, channel: u32) -> bool {
+        channel != 0 && self.apps.all().iter().any(|s| s.watched() == channel)
+    }
+
+    /// The settings, then why the settings file was ignored, if it was, to `session`.
+    async fn send_settings(&self, session: &Session) {
         let (settings, warning) = self.settings.get();
-        self.to_app(0, &crate::settings::message(settings)).await;
+        self.reply(session, 0, &crate::settings::message(settings));
         if let Some(message) = warning {
-            self.to_app(0, &Control::SettingsFailed { message }).await;
+            self.reply(session, 0, &Control::SettingsFailed { message });
         }
     }
 
@@ -831,62 +860,65 @@ impl State {
         scripts::run(&script, dir, &env, time, shell)
     }
 
-    /// Answers a project request off the frame loop, since git can take a while.
-    fn projects(self: &Arc<Self>, request: impl FnOnce(&Projects) -> Control + Send + 'static) {
-        let state = self.clone();
-        tokio::spawn(async move { state.answer(request).await });
+    /// Answers a project request of `session`'s off the frame loop, since git can take a while.
+    fn projects(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        request: impl FnOnce(&Projects) -> Control + Send + 'static,
+    ) {
+        let (state, session) = (self.clone(), session.clone());
+        tokio::spawn(async move { state.answer(&session, request).await });
     }
 
     /// Answers `read_file` (24.2) off the frame loop: its `file_range`, then the bytes in a data
     /// frame, in that order on the control queue (another answer may come between).
-    fn read_file(self: &Arc<Self>, id: u32, token: String, path: String, range: (u64, u32)) {
-        let state = self.clone();
+    fn read_file(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        (id, token, path): (u32, String, String),
+        range: (u64, u32),
+    ) {
+        let (state, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             let (reply, bytes) = tokio::task::block_in_place(|| {
                 crate::file::answer::read(&state.projects, id, &token, &path, range)
             });
-            state.to_app(0, &reply).await;
+            state.reply(&session, 0, &reply);
             if let Some(bytes) = bytes {
-                state.frame_to_app(Frame::data(id, bytes)).await;
+                session.frame(Frame::data(id, bytes));
             }
         });
     }
 
     /// [`State::projects`] for a request that changes worktrees, or lists them afresh: in turn
-    /// with [`State::worktrees_changed`], which then finds the change already sent (and never
-    /// sends a list older than this answer after it).
+    /// with [`State::worktrees_changed`], which then finds the change already sent to `session`
+    /// (and never sends a list older than this answer after it).
     fn change_worktrees(
         self: &Arc<Self>,
+        session: &Arc<Session>,
         request: impl FnOnce(&Projects) -> Control + Send + 'static,
     ) {
-        let state = self.clone();
+        let (state, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             let _turn = state.changing.lock().await;
-            state.answer(request).await;
+            state.answer(&session, request).await;
         });
     }
 
-    async fn answer(&self, request: impl FnOnce(&Projects) -> Control) {
+    async fn answer(&self, session: &Session, request: impl FnOnce(&Projects) -> Control) {
         // The daemon's runtime is multi-threaded, so other tasks keep running meanwhile.
         let reply = tokio::task::block_in_place(|| {
             let mut reply = request(&self.projects);
-            self.with_health(&mut reply);
+            self.with_health(&mut reply, self.alone());
             reply
         });
-        if self.new_to_app(&reply) {
-            self.to_app(0, &reply).await;
+        if new_to(session, &reply) {
+            self.reply(session, 0, &reply);
         }
     }
 
-    /// Whether the app lacks `reply`: always, except a sessions list equal to the last one
-    /// sent, which is remembered.
-    fn new_to_app(&self, reply: &Control) -> bool {
-        !matches!(reply, Control::Sessions { .. })
-            || self.listed().replace(reply.clone()).as_ref() != Some(reply)
-    }
-
-    /// Sends the sessions list, unless it is the one the app has.
-    fn list_sessions(self: &Arc<Self>) {
+    /// Sends `session` the sessions list, unless it is the one it has.
+    fn list_sessions(self: &Arc<Self>, session: &Arc<Session>) {
         // Resume commands for the terminals' shell: native Windows' own, else POSIX.
         #[cfg(windows)]
         let shell = Some(self.settings.get().0.terminal.shell);
@@ -894,7 +926,7 @@ impl State {
         let shell = None;
         let state = self.clone();
         // Hive's terminals: their hooks name their sessions.
-        self.sessions(move |projects, sessions, mut running| {
+        self.sessions(session, move |projects, sessions, mut running| {
             let provenance = &state.provenance;
             // Claude keeps a record of each running `claude` beside its projects folder.
             let records = sessions.records();
@@ -913,20 +945,14 @@ impl State {
         })
     }
 
-    /// Sends the sessions list again when it changed (D19.4), once the app has one: it asks
-    /// when its Sessions tab opens, and only changes are pushed after that.
+    /// Sends the sessions list again when it changed (D19.4), to each session that has one: an
+    /// app asks when its Sessions tab opens, and only changes are pushed after that.
     fn sessions_changed(self: &Arc<Self>) {
-        if self.listed().is_some() {
-            self.list_sessions();
+        for session in self.apps.all() {
+            if session.listed().is_some() {
+                self.list_sessions(&session);
+            }
         }
-    }
-
-    /// The sessions list the app has; `None` for a new app, or a reloaded UI (which asks for
-    /// the projects again).
-    fn listed(&self) -> std::sync::MutexGuard<'_, Option<Control>> {
-        self.listed
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Answers a request on the current space's projects and their Claude sessions (in every
@@ -935,13 +961,14 @@ impl State {
     /// too: typing never waits for the agents lock (9.13).
     fn sessions(
         self: &Arc<Self>,
+        session: &Arc<Session>,
         request: impl FnOnce(&[Project], &Sessions, HashSet<String>) -> Control + Send + 'static,
     ) {
-        let state = self.clone();
+        let (state, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             let agents = state.agents.lock().await.keys().cloned().collect();
             let asked = state.clone();
-            state.projects(move |projects| {
+            state.projects(&session, move |projects| {
                 request(&projects.current(), &asked.accounts_sessions(None), agents)
             });
         });
@@ -956,8 +983,13 @@ impl State {
         self.sessions.at(&dirs)
     }
 
-    /// Applies a space request (6.14): answers the spaces, or why nothing changed.
-    async fn change_spaces(&self, change: impl FnOnce(&mut Spaces) -> Result<(), String>) {
+    /// Applies a space request (6.14) of `session`'s: answers the spaces (every session gets
+    /// them), or why nothing changed.
+    async fn change_spaces(
+        &self,
+        session: &Session,
+        change: impl FnOnce(&mut Spaces) -> Result<(), String>,
+    ) {
         let changed = tokio::task::block_in_place(|| self.projects.change_spaces(change));
         let reply = match changed {
             Ok(()) => {
@@ -967,7 +999,7 @@ impl State {
             }
             Err(message) => Control::SpaceFailed { message },
         };
-        self.to_app(0, &reply).await;
+        self.reply(session, 0, &reply);
         // The current space's account's windows (22.5), also while the tick sleeps.
         self.send_usage().await;
     }
@@ -1004,8 +1036,8 @@ impl State {
 
     /// Answers `claude_logins` (21.6) off the frame loop: each account's config file is read,
     /// with each account's name and whether a `claude` is found (27.11).
-    fn claude_logins(self: &Arc<Self>) {
-        let state = self.clone();
+    fn claude_logins(self: &Arc<Self>, session: &Arc<Session>) {
+        let (state, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             let claude = state.user_claude().await.is_some();
             let dirs = state.settings.account_dirs();
@@ -1014,14 +1046,19 @@ impl State {
                 crate::logins::answer(&dirs, name, |key| std::env::var_os(key))
             });
             let answer = Control::ClaudeLogins { logins, claude };
-            state.to_app(0, &answer).await;
+            state.reply(&session, 0, &answer);
         });
     }
 
     /// Answers `gh_accounts` for `gh_config_dir` off the frame loop (`gh` asks GitHub), after
     /// making `switch` `gh`'s active account when given (9.30).
-    fn gh_accounts(self: &Arc<Self>, gh_config_dir: Option<String>, switch: Option<GhAccount>) {
-        let state = self.clone();
+    fn gh_accounts(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        gh_config_dir: Option<String>,
+        switch: Option<GhAccount>,
+    ) {
+        let (state, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             let gh = state.gh().await;
             let (accounts, problem) = tokio::task::block_in_place(|| {
@@ -1035,14 +1072,19 @@ impl State {
                 accounts,
                 problem,
             };
-            state.to_app(0, &reply).await;
+            state.reply(&session, 0, &reply);
         });
     }
 
     /// Answers `gh_identity` (or `gh_identity_failed`) for `account` off the frame loop: `gh`
     /// asks GitHub (21.5).
-    fn gh_identity(self: &Arc<Self>, gh_config_dir: Option<String>, account: GhAccount) {
-        let state = self.clone();
+    fn gh_identity(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        gh_config_dir: Option<String>,
+        account: GhAccount,
+    ) {
+        let (state, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             let gh = state.gh().await;
             let found = tokio::task::block_in_place(|| {
@@ -1057,29 +1099,29 @@ impl State {
                 },
                 Err(message) => Control::GhIdentityFailed { account, message },
             };
-            state.to_app(0, &reply).await;
+            state.reply(&session, 0, &reply);
         });
     }
 
     /// Answers a git request of the Changes panel (27.6) off the frame loop: git, its hooks and
     /// a push's network may take minutes. The files watch sends the changes it made.
-    fn git(self: &Arc<Self>, request: Control) {
-        let state = self.clone();
+    fn git(self: &Arc<Self>, session: &Arc<Session>, request: Control) {
+        let (state, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             let gh = state.gh().await;
             let replies = tokio::task::block_in_place(|| {
                 crate::commit::answer(&gh, &state.projects, request)
             });
             for reply in replies {
-                state.to_app(0, &reply).await;
+                state.reply(&session, 0, &reply);
             }
         });
     }
 
     /// Answers a request of the pull requests (9.31) or Actions (9.32) view off the frame
     /// loop: `gh` asks GitHub.
-    fn github(self: &Arc<Self>, request: Control) {
-        let state = self.clone();
+    fn github(self: &Arc<Self>, session: &Arc<Session>, request: Control) {
+        let (state, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             // A checkout or an issue makes a worktree: in turn with the registry watch, as
             // `change_worktrees`.
@@ -1107,7 +1149,7 @@ impl State {
                 };
                 replies
                     .iter_mut()
-                    .for_each(|reply| state.with_health(reply));
+                    .for_each(|reply| state.with_health(reply, state.alone()));
                 // The offers a list raised (17.27), before the replies.
                 let offers = replies.iter().flat_map(|reply| state.offers_of(reply));
                 let mut offers: Vec<Control> = offers.collect();
@@ -1115,7 +1157,7 @@ impl State {
                 offers
             });
             for reply in replies {
-                state.to_app(0, &reply).await;
+                state.reply(&session, 0, &reply);
             }
         });
     }
@@ -1137,10 +1179,10 @@ impl State {
     /// Creates the new project's folder `name` in `parent` (23.2, [`Projects::create`]) and
     /// follows it as [`State::add_project`] does, answering `ProjectCreated` in place of
     /// `ProjectAdded`; a refusal is `AddProjectFailed`.
-    async fn create_project(&self, parent: String, name: String, git: bool) {
+    async fn create_project(&self, session: &Session, parent: String, name: String, git: bool) {
         let made = tokio::task::block_in_place(|| self.projects.create(&parent, &name, git));
         match made {
-            Ok(path) => self.follow(path, true).await,
+            Ok(path) => self.follow(session, path, true).await,
             Err((error, message)) => {
                 let path = Path::new(&parent).join(&name);
                 let path = path.to_string_lossy().into_owned();
@@ -1149,7 +1191,7 @@ impl State {
                     error,
                     message,
                 };
-                self.to_app(0, &failed).await
+                self.reply(session, 0, &failed);
             }
         }
     }
@@ -1157,13 +1199,13 @@ impl State {
     /// Follows the folder `path` in the current space ([`Projects::add`]: a project, a group or
     /// a folder project): answers `ProjectAdded` (after `Projects` for a group, whose
     /// repositories come in the list) and `Spaces`, or `AddProjectFailed`.
-    async fn add_project(&self, path: String) {
-        self.follow(path, false).await
+    async fn add_project(&self, session: &Session, path: String) {
+        self.follow(session, path, false).await
     }
 
     /// [`State::add_project`]; for the folder `path` just `created`, its project comes as
     /// `ProjectCreated`.
-    async fn follow(&self, path: String, created: bool) {
+    async fn follow(&self, session: &Session, path: String, created: bool) {
         // In turn with git's registry, whose list may not have the project yet.
         let _turn = self.changing.lock().await;
         let added = tokio::task::block_in_place(|| {
@@ -1180,14 +1222,16 @@ impl State {
                 },
                 false => Control::ProjectAdded { project },
             });
-            replies.iter_mut().for_each(|r| self.with_health(r));
+            replies
+                .iter_mut()
+                .for_each(|r| self.with_health(r, self.alone()));
             Ok(replies)
         });
         let replies = match added {
             Ok(replies) => {
                 // It joined the current space.
                 self.refollow.notify_one();
-                self.to_app(0, &self.projects.spaces_message()).await;
+                self.reply(session, 0, &self.projects.spaces_message());
                 replies
             }
             Err((error, message)) => vec![Control::AddProjectFailed {
@@ -1197,7 +1241,7 @@ impl State {
             }],
         };
         for reply in replies {
-            self.to_app(0, &reply).await;
+            self.reply(session, 0, &reply);
         }
     }
 
@@ -1217,9 +1261,14 @@ impl State {
 
     /// Answers a request about the review comments of the worktree `path` (27.3) off the frame
     /// loop: their files are read to move them.
-    fn comments(self: &Arc<Self>, path: String, request: crate::comments::Request) {
+    fn comments(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        path: String,
+        request: crate::comments::Request,
+    ) {
         let state = self.clone();
-        self.projects(move |projects| {
+        self.projects(session, move |projects| {
             crate::comments::answer(projects, &state.comments, path, request)
         });
     }
@@ -1228,7 +1277,7 @@ impl State {
     /// process of Hive's terminals (their `sessions`) works in it; their settings and their
     /// worktrees' port blocks and seen marks (27.1) go with them. A group's repositories are
     /// removed before it.
-    async fn remove_project(&self, id: String, sessions: &HashSet<i32>) {
+    async fn remove_project(&self, session: &Session, id: String, sessions: &HashSet<i32>) {
         let removed = tokio::task::block_in_place(|| {
             self.projects.remove(&id, procs::Source::System, sessions)
         });
@@ -1236,13 +1285,11 @@ impl State {
             Ok(removed) => removed,
             Err(err) => {
                 let message = err.to_string();
-                return self
-                    .to_app(0, &Control::RemoveProjectFailed { id, message })
-                    .await;
+                return self.reply(session, 0, &Control::RemoveProjectFailed { id, message });
             }
         };
         self.refollow.notify_one();
-        self.to_app(0, &self.projects.spaces_message()).await;
+        self.reply(session, 0, &self.projects.spaces_message());
         tokio::task::block_in_place(|| self.provenance.project_removed(&id));
         if let Err(err) = tokio::task::block_in_place(|| self.ports.forget(&worktrees)) {
             eprintln!("hive: warning: cannot free the ports of {id}: {err}");
@@ -1255,34 +1302,40 @@ impl State {
                 Err(message) => Some(Control::SettingsFailed { message }),
             };
             if let Some(reply) = reply {
-                self.to_app(0, &reply).await;
+                self.reply(session, 0, &reply);
             }
-            self.worktrees_sent().remove(&id);
-            self.to_app(0, &Control::ProjectRemoved { id }).await;
+            self.reply(session, 0, &Control::ProjectRemoved { id });
         }
     }
 
-    /// Watches `path` for the files panel instead of the worktree watched until now, if any;
-    /// its changes against `base`.
-    async fn watch_worktree(self: &Arc<Self>, path: Option<(String, DiffBase)>) {
-        let mut watching = self.watching.lock().await;
+    /// Watches `path` for `session`'s files panel instead of the worktree it watched until now,
+    /// if any; its changes against `base`.
+    async fn watch_worktree(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        path: Option<(String, DiffBase)>,
+    ) {
+        let mut watching = session.watching.lock().await;
         if let Some(old) = watching.take() {
             old.task.abort();
         }
         *watching = path.map(|(path, base)| {
             let (open, folders) = tokio::sync::watch::channel(Vec::new());
-            let task = tokio::spawn(watch_files(self.clone(), path.clone(), base, folders));
+            let watched = (self.clone(), session.clone());
+            let task = tokio::spawn(watch_files(watched, path.clone(), base, folders));
             Watching { path, task, open }
         });
     }
 
-    /// Lists the watched worktree's files and changes again when it is `worktree` (any one when
-    /// `None`), e.g. once a turn's snapshot is taken (27.2).
+    /// Lists each session's watched worktree's files and changes again when it is `worktree`
+    /// (any one when `None`), e.g. once a turn's snapshot is taken (27.2).
     pub(super) async fn rewatch(&self, worktree: Option<&str>) {
-        if let Some(watching) = self.watching.lock().await.as_ref()
-            && worktree.is_none_or(|w| w == watching.path)
-        {
-            watching.open.send_modify(|_| {});
+        for session in self.apps.all() {
+            if let Some(watching) = session.watching.lock().await.as_ref()
+                && worktree.is_none_or(|w| w == watching.path)
+            {
+                watching.open.send_modify(|_| {});
+            }
         }
     }
 
@@ -1295,8 +1348,8 @@ impl State {
     }
 
     /// Answers `list_changes` off the frame loop.
-    fn list_changes(self: &Arc<Self>, path: String, base: DiffBase) {
-        let state = self.clone();
+    fn list_changes(self: &Arc<Self>, session: &Arc<Session>, path: String, base: DiffBase) {
+        let (state, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             let titles = state.titles().await;
             let reply = tokio::task::block_in_place(|| {
@@ -1304,13 +1357,18 @@ impl State {
                 let snapshots = &state.snapshots;
                 changes::answer(&projects, snapshots, path, &base, &titles, &state.seen).0
             });
-            state.to_app(0, &reply).await;
+            state.reply(&session, 0, &reply);
         });
     }
 
     /// Answers `mark_seen` (27.1) off the frame loop: the files marked, then the changes.
-    fn mark_seen(self: &Arc<Self>, path: String, base: DiffBase, files: (Vec<String>, bool)) {
-        let state = self.clone();
+    fn mark_seen(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        (path, base): (String, DiffBase),
+        files: (Vec<String>, bool),
+    ) {
+        let (state, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             let titles = state.titles().await;
             let reply = tokio::task::block_in_place(|| {
@@ -1319,7 +1377,7 @@ impl State {
                 let marks = (files.0.as_slice(), files.1);
                 changes::mark(&projects, turned, path, &base, &state.seen, marks)
             });
-            state.to_app(0, &reply).await;
+            state.reply(&session, 0, &reply);
         });
     }
 
@@ -1346,37 +1404,31 @@ impl State {
         }
     }
 
-    /// Answers `list_scripts` off the frame loop; the answer is remembered as what the app
+    /// Answers `list_scripts` off the frame loop; the answer is remembered as what `session`
     /// has, so a change to those scripts is sent unasked ([`State::rescript`]).
-    fn list_scripts(self: &Arc<Self>, path: String) {
-        let state = self.clone();
+    fn list_scripts(self: &Arc<Self>, session: &Arc<Session>, path: String) {
+        let (state, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             let reply = tokio::task::block_in_place(|| state.scripts(&path));
-            *state.scripted() = scripts_only(reply.clone());
-            state.to_app(0, &reply).await;
+            *session.scripted() = scripts_only(reply.clone());
+            state.reply(&session, 0, &reply);
         });
     }
 
-    /// The scripts the app last asked for (23.4), whose worktree's changes the app is sent
-    /// (`None`: it asked for none since it connected, or that worktree is gone).
-    fn scripted(&self) -> std::sync::MutexGuard<'_, Option<Control>> {
-        self.scripted
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// The scripts the app has, read again (after a change in the watched worktree `path`, or
-    /// any worktree when `None`: the settings changed) and sent when they differ.
+    /// The scripts each session has, read again (after a change in the watched worktree
+    /// `path`, or any worktree when `None`: the settings changed) and sent when they differ.
     async fn rescript(&self, path: Option<&str>) {
-        let changed = tokio::task::block_in_place(|| self.rescripted(path));
-        if let Some(now) = changed {
-            self.to_app(0, &now).await;
+        for session in self.apps.all() {
+            let changed = tokio::task::block_in_place(|| self.rescripted(&session, path));
+            if let Some(now) = changed {
+                self.reply(&session, 0, &now);
+            }
         }
     }
 
-    /// [`State::rescript`]'s reading: the scripts to send, when they changed.
-    fn rescripted(&self, path: Option<&str>) -> Option<Control> {
-        let asked = match &*self.scripted() {
+    /// [`State::rescript`]'s reading for `session`: the scripts to send, when they changed.
+    fn rescripted(&self, session: &Session, path: Option<&str>) -> Option<Control> {
+        let asked = match &*session.scripted() {
             Some(Control::Scripts { path: asked, .. }) => asked.clone(),
             _ => return None,
         };
@@ -1384,30 +1436,33 @@ impl State {
             return None;
         }
         let now = scripts_only(self.scripts(&asked));
-        let had = std::mem::replace(&mut *self.scripted(), now.clone());
+        let had = std::mem::replace(&mut *session.scripted(), now.clone());
         now.filter(|now| had.as_ref() != Some(now))
     }
 
-    /// The ignored folders open in the files tree of the watched worktree `path`; nothing when
-    /// another one is watched (the app asked before it switched). Refused, as `watch_worktree`
-    /// is, for a path that is no worktree of a followed project (a group's folder, 14.1).
-    async fn expand_ignored(&self, path: &str, folders: Vec<String>) {
+    /// The ignored folders open in the files tree of `session`'s watched worktree `path`;
+    /// nothing when another one is watched (the app asked before it switched). Refused, as
+    /// `watch_worktree` is, for a path that is no worktree of a followed project (a group's
+    /// folder, 14.1).
+    async fn expand_ignored(&self, session: &Session, path: &str, folders: Vec<String>) {
         if let Err(err) = tokio::task::block_in_place(|| self.projects.worktree(path)) {
-            return self.to_app(0, &error(err)).await;
+            return self.reply(session, 0, &error(err));
         }
-        if let Some(watching) = self.watching.lock().await.as_ref()
+        if let Some(watching) = session.watching.lock().await.as_ref()
             && watching.path == path
         {
             watching.open.send_replace(folders);
         }
     }
 
-    /// The one place a change in the watched worktree `path` is reported to the app, after
-    /// the debounce: `files` when the listing changed (`None` when it did not), then its
+    /// The one place a change in `session`'s watched worktree `path` is reported to its app,
+    /// after the debounce: `files` when the listing changed (`None` when it did not), then its
     /// `changes` against `base` every time, since an edit changes the diff but not the list,
-    /// then its status if it changed; neither without `base` (a folder project's, 23.1).
+    /// then its status if it changed (to every session); neither without `base` (a folder
+    /// project's, 23.1).
     async fn worktree_changed(
         &self,
+        session: &Session,
         path: &str,
         base: Option<&DiffBase>,
         listing: Option<&Listing>,
@@ -1419,7 +1474,7 @@ impl State {
                 ignored: listing.ignored.clone(),
                 truncated: listing.truncated,
             };
-            self.to_app(0, &files).await;
+            self.reply(session, 0, &files);
         }
         // Its comments move with their code (27.3).
         if tokio::task::block_in_place(|| self.comments.has(path)) {
@@ -1427,7 +1482,7 @@ impl State {
             let comments = tokio::task::block_in_place(|| {
                 crate::comments::answer(&self.projects, &self.comments, path.to_owned(), list)
             });
-            self.to_app(0, &comments).await;
+            self.reply(session, 0, &comments);
         }
         let Some(base) = base else { return };
         let titles = self.titles().await;
@@ -1449,11 +1504,18 @@ impl State {
                 self.health_changed(&projects, Some((path, totals))),
             )
         });
-        self.to_app(0, &changes).await;
+        self.reply(session, 0, &changes);
         for message in statuses {
             self.to_app(0, &message).await;
         }
     }
+}
+
+/// Whether `session` lacks `reply`: always, except a sessions list equal to the last one it was
+/// sent, which is remembered.
+fn new_to(session: &Session, reply: &Control) -> bool {
+    !matches!(reply, Control::Sessions { .. })
+        || session.listed().replace(reply.clone()).as_ref() != Some(reply)
 }
 
 /// Sends the worktree statuses that changed, every `interval` (first right away). Paused while
@@ -1476,10 +1538,10 @@ async fn watch_health(state: Arc<State>, interval: std::time::Duration) {
 }
 
 /// Lists the worktree `path` now and after every change, or of the ignored folders `open` in
-/// its tree, until aborted or the watch fails. Git and inotify run on a blocking thread, off
-/// the frame loop.
+/// its tree, for a session's files panel, until aborted or the watch fails. Git and inotify run
+/// on a blocking thread, off the frame loop.
 async fn watch_files(
-    state: Arc<State>,
+    (state, session): (Arc<State>, Arc<Session>),
     path: String,
     base: DiffBase,
     mut open: tokio::sync::watch::Receiver<Vec<String>>,
@@ -1491,7 +1553,7 @@ async fn watch_files(
     });
     let (mut watcher, base) = match started {
         Ok((watcher, folder)) => (watcher, (!folder).then_some(base)),
-        Err(err) => return state.to_app(0, &error(err)).await,
+        Err(err) => return state.reply(&session, 0, &error(err)),
     };
     let mut last = None;
     let mut watching = Ok(());
@@ -1502,13 +1564,14 @@ async fn watch_files(
                 // A folder project's (no `changes` to follow, 23.1) after every change: the
                 // app reads its open file again.
                 let changed = last.as_ref() != Some(&listing) || base.is_none();
+                let listed = changed.then_some(&listing);
                 state
-                    .worktree_changed(&path, base.as_ref(), changed.then_some(&listing))
+                    .worktree_changed(&session, &path, base.as_ref(), listed)
                     .await;
                 last = Some(listing);
             }
             // E.g. the worktree was removed; it is listed again on the next change.
-            Err(err) => state.to_app(0, &error(err)).await,
+            Err(err) => state.reply(&session, 0, &error(err)),
         }
         // Its scripts (23.4), when the app has them, read again after every change.
         state.rescript(Some(&path)).await;
@@ -1653,6 +1716,33 @@ fn test_state_with(dir: &Path, power: Option<Box<dyn power::Power>>) -> Arc<Stat
     Arc::new(state)
 }
 
+/// An app of the owner's connected to `state`, for a test: its session, with `keep` (26.15),
+/// then what its control queue and its terminals' queue get.
+#[cfg(test)]
+fn test_app(
+    state: &State,
+    keep: Option<Duration>,
+) -> (
+    Arc<Session>,
+    mpsc::UnboundedReceiver<Frame>,
+    mpsc::UnboundedReceiver<Frame>,
+) {
+    let (control, control_rx) = mpsc::unbounded_channel();
+    let (terminal, terminal_rx) = mpsc::unbounded_channel();
+    let who = session::Who::Owner;
+    let session = Session::new(
+        state.session_id(),
+        who,
+        (None, keep),
+        None,
+        control,
+        terminal,
+    );
+    let session = Arc::new(session);
+    state.apps.lock().push(session.clone());
+    (session, control_rx, terminal_rx)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1774,17 +1864,23 @@ mod tests {
             problems: Vec::new(),
             port: None,
         };
+        let (app, mut sent, _) = test_app(&state, None);
+        let (other, _, _) = test_app(&state, None);
         runtime.block_on(async {
             // Nothing asked: nothing read.
             state.rescript(None).await;
-            assert_eq!(*state.scripted(), None);
+            assert_eq!(*app.scripted(), None);
             // A change in another worktree leaves them be.
-            *state.scripted() = Some(had.clone());
+            *app.scripted() = Some(had.clone());
+            *other.scripted() = Some(had.clone());
             state.rescript(Some("/y")).await;
-            assert_eq!(*state.scripted(), Some(had));
-            // That worktree is no longer followed: forgotten, nothing sent.
+            assert_eq!(*app.scripted(), Some(had.clone()));
+            // That worktree is no longer followed: forgotten, nothing sent, for each app that
+            // had them.
             state.rescript(Some("/x")).await;
-            assert_eq!(*state.scripted(), None);
+            assert_eq!(*app.scripted(), None);
+            assert_eq!(*other.scripted(), None);
+            assert!(sent.try_recv().is_err());
         });
     }
 
@@ -1833,16 +1929,17 @@ mod tests {
     async fn a_changed_sessions_list_is_sent_only_to_an_app_that_has_one() {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
-        let (app, mut frames) = mpsc::unbounded_channel();
-        *state.app.lock().await = Some(app);
+        let (app, mut frames, _) = test_app(&state, None);
+        let (_without, mut not_listed, _) = test_app(&state, None);
         let watching = tokio::spawn(watch_sessions(state.clone(), session_watch::Watch::new()));
         let wait = session_watch::QUIET + std::time::Duration::from_millis(500);
         // An agent detected before the app asked for the sessions: nothing is sent.
         state.sessions_poke.notify_one();
         tokio::time::sleep(wait).await;
         assert!(frames.try_recv().is_err());
-        // Once it has a list, a burst of agents detected or ended sends the new one, once.
-        *state.listed() = Some(Control::ListSessions);
+        // Once it has a list, a burst of agents detected or ended sends the new one, once; and
+        // only to it.
+        *app.listed() = Some(Control::ListSessions);
         for _ in 0..3 {
             state.sessions_poke.notify_one();
         }
@@ -1853,6 +1950,7 @@ mod tests {
         assert!(matches!(frame.to_control(), Ok(Control::Sessions { .. })));
         tokio::time::sleep(wait).await;
         assert!(frames.try_recv().is_err());
+        assert!(not_listed.try_recv().is_err());
         watching.abort();
     }
 
@@ -1860,21 +1958,25 @@ mod tests {
     fn an_unchanged_sessions_list_is_not_sent_again() {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
+        let (app, _, _) = test_app(&state, None);
+        let (other, _, _) = test_app(&state, None);
         let list = |error: Option<&str>| Control::Sessions {
             sessions: vec![],
             error: error.map(Into::into),
             truncated: false,
         };
-        assert!(state.new_to_app(&list(None)));
-        assert!(!state.new_to_app(&list(None)));
-        assert!(state.new_to_app(&list(Some("x"))));
+        assert!(new_to(&app, &list(None)));
+        assert!(!new_to(&app, &list(None)));
+        assert!(new_to(&app, &list(Some("x"))));
         // Anything else always goes.
-        assert!(state.new_to_app(&Control::ListSessions));
-        assert!(state.new_to_app(&Control::ListSessions));
-        assert!(!state.new_to_app(&list(Some("x"))));
+        assert!(new_to(&app, &Control::ListSessions));
+        assert!(new_to(&app, &Control::ListSessions));
+        assert!(!new_to(&app, &list(Some("x"))));
+        // Each app has its own: the other has none yet.
+        assert!(new_to(&other, &list(Some("x"))));
         // A new app, or a reloaded UI, has none.
-        *state.listed() = None;
-        assert!(state.new_to_app(&list(Some("x"))));
+        *app.listed() = None;
+        assert!(new_to(&app, &list(Some("x"))));
     }
 
     #[test]
@@ -1911,8 +2013,7 @@ mod tests {
         let state = test_state(dir.path());
         let path = root.display().to_string();
         state.projects.add(&path).unwrap();
-        let (app, mut sent) = mpsc::unbounded_channel();
-        *state.app.lock().await = Some(app);
+        let (_app, mut sent, _) = test_app(&state, None);
         let ticking = tokio::spawn(watch_health(
             state.clone(),
             std::time::Duration::from_millis(50),
@@ -2021,12 +2122,8 @@ mod tests {
     async fn on_windows_no_terminal_opens_in_a_network_folder() {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
-        let (app, mut sent) = mpsc::unbounded_channel();
-        *state.app.lock().await = Some(app);
-        let (frames, _) = mpsc::unbounded_channel();
-        state
-            .open(1, r"\\host\share", (80, 24), None, frames, false)
-            .await;
+        let (app, mut sent, _) = test_app(&state, None);
+        state.open(&app, 1, r"\\host\share", (80, 24), None).await;
         let frame = sent.try_recv().unwrap();
         let message = r"\\host\share: network and device paths are not supported: use a drive path such as C:\…";
         let error = Control::Error {

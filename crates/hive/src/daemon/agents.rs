@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
@@ -18,10 +17,9 @@ use crate::states::{self, Agent};
 use crate::transcript;
 
 impl State {
-    /// The app's `view`: the terminal `watched` (0 for none) is in view in the focused window.
-    /// Its agent waiting for you is seen now (15.6), not at its next event.
-    pub(super) async fn view(&self, watched: u32) {
-        self.watched.store(watched, Ordering::Relaxed);
+    /// A session's `view` changed the terminals in view in a focused window: an agent waiting
+    /// for you in one is seen now (15.6), not at its next event.
+    pub(super) async fn view(&self) {
         for (id, agent) in self.agents.lock().await.iter_mut() {
             if let Some(message) = agent.watch(id, self.watches(agent.channel)) {
                 self.to_app(agent.channel, &message).await;

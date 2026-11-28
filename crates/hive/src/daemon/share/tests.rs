@@ -114,10 +114,36 @@ fn generation(state: &State) -> u64 {
     lock(&state.share.open).as_ref().unwrap().generation
 }
 
-/// The connection closes: its next read ends.
+/// The connection closes: its reads end, after at most what it was sent before.
 async fn closed(client: &mut Client) {
+    let ended = async {
+        for _ in 0..16 {
+            if client.0.next().await.is_none() {
+                return true;
+            }
+        }
+        false
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(5), ended).await;
+    assert!(ended.unwrap(), "still open");
+}
+
+/// The next message `client` gets, at most 5 s from now.
+async fn next(client: &mut Client) -> Control {
     let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
-    assert!(next.unwrap().is_none());
+    next.unwrap().unwrap().unwrap().to_control().unwrap()
+}
+
+/// What a teammate's session is sent once welcomed, with no space shared: no spaces, no
+/// projects.
+async fn nothing_shared(client: &mut Client) {
+    let spaces = Control::Spaces {
+        spaces: vec![],
+        current: String::new(),
+    };
+    assert_eq!(next(client).await, spaces);
+    let projects = Control::Projects { projects: vec![] };
+    assert_eq!(next(client).await, projects);
 }
 
 #[tokio::test]
@@ -206,19 +232,15 @@ async fn sharing_opens_the_group_socket_and_a_teammate_on_the_list_is_welcomed()
         shared: true,
     };
     assert_eq!(answer, welcome);
-    // Its requests are not served yet (29.13): read and dropped, the connection held.
-    client
-        .1
-        .send(Frame::control(0, &Control::ListProjects))
-        .await
-        .unwrap();
-    client
-        .1
-        .send(Frame::control(0, &Control::GetSharing))
-        .await
-        .unwrap();
-    let quiet = tokio::time::timeout(Duration::from_millis(200), client.0.next()).await;
-    assert!(quiet.is_err(), "nothing is answered: {quiet:?}");
+    nothing_shared(&mut client).await;
+    // Its requests are refused before any work (29.13a), the connection held.
+    for request in [Control::ListProjects, Control::GetSharing] {
+        client.1.send(Frame::control(0, &request)).await.unwrap();
+        let refused = Control::NotAllowed {
+            request: super::roles::name(&request),
+        };
+        assert_eq!(next(&mut client).await, refused);
+    }
     // A second app of bob's is seated too; a third is refused.
     let (second, answer) = hello(&state, app()).await;
     assert!(matches!(answer, Control::Welcome { .. }));
@@ -235,12 +257,22 @@ async fn sharing_opens_the_group_socket_and_a_teammate_on_the_list_is_welcomed()
     wait_until(|| lock(&state.share.guests).len() == 1).await;
     let (_again, answer) = hello(&state, app()).await;
     assert!(matches!(answer, Control::Welcome { .. }));
-    // A list that still has bob (alone, in another role) keeps his connection.
-    let again = on(vec![person("bob", ShareRole::Viewer)]);
+    // A list that still has bob in his role (alone now) keeps his connection; another role
+    // closes it (29.13a: what he may do changed), and he joins again in it.
+    let again = on(vec![person("bob", ShareRole::Collaborator)]);
     state.share.store.set(again).unwrap();
     state.apply_sharing();
     let quiet = tokio::time::timeout(Duration::from_millis(200), client.0.next()).await;
     assert!(quiet.is_err(), "still connected: {quiet:?}");
+    let viewer = on(vec![person("bob", ShareRole::Viewer)]);
+    state.share.store.set(viewer).unwrap();
+    state.apply_sharing();
+    closed(&mut client).await;
+    let (mut client, answer) = hello(&state, app()).await;
+    let Control::Welcome { you, .. } = answer else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(you.unwrap().role, ShareRole::Viewer);
     // The owner's own connections are told the service is shared.
     let (theirs, ours) = UnixStream::pair().unwrap();
     let (gone, _gone_rx) = tokio::sync::mpsc::channel(1);
@@ -349,7 +381,7 @@ async fn a_peer_not_listed_is_refused_before_anything_of_it_is_read() {
     assert_eq!(answer, refusal("alice is not on alice's Sharing list"));
     closed(&mut client).await;
     // Its refusals are logged once a minute at most.
-    assert!(!state.share.log_now(me(), Instant::now()));
+    assert!(!state.share.log_now(format!("uid {}", me()), Instant::now()));
     state.end_sharing();
 }
 
@@ -451,10 +483,11 @@ fn the_pending_bound_counts_every_uid_and_each_one() {
     assert!(lock(&share.pending).is_empty());
     // Logged once a minute per uid.
     let now = Instant::now();
-    assert!(share.log_now(7, now));
-    assert!(!share.log_now(7, now + Duration::from_secs(59)));
-    assert!(share.log_now(8, now));
-    assert!(share.log_now(7, now + LOG_EVERY));
+    let uid = |n: u32| format!("uid {n}");
+    assert!(share.log_now(uid(7), now));
+    assert!(!share.log_now(uid(7), now + Duration::from_secs(59)));
+    assert!(share.log_now(uid(8), now));
+    assert!(share.log_now(uid(7), now + LOG_EVERY));
     // Owner name unknown: its uid stands for it.
     assert_eq!(
         share.owner,
@@ -526,6 +559,9 @@ async fn at_most_eight_teammates_are_connected_and_the_end_closes_them_all() {
         lock(&state.share.guests).push(Seat {
             id: 100 + n,
             login: format!("p{n}"),
+            role: ShareRole::Viewer,
+            spaces: Vec::new(),
+            app_id: None,
             generation: generation(&state),
             close: Arc::default(),
         });

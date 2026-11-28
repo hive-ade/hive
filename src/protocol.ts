@@ -159,6 +159,10 @@ export type ServiceMessage =
   | { type: "sharing_failed"; message: string }
   // 29.12: a shared service had no seat for this app; the app side acts on it, never the UI.
   | { type: "busy"; message: string }
+  // 29.13: a request this app's role may not make, refused by the service before any work.
+  | { type: "not_allowed"; request: string }
+  // 29.13: a teammate's link went past a cap of the shared service; the app side acts on it.
+  | { type: "limit"; message: string }
   | { type: "notice"; message: string }
   | ({ type: "pulls" } & Pulls)
   | { type: "pull"; project: string; number: number; pull: PullDetail | null; error: string | null }

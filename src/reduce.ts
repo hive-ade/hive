@@ -721,6 +721,11 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return {};
     // A remote link's own (29.12): the app side retries it, the UI never sees one.
     case "busy":
+    case "limit":
+      return {};
+    // 29.13: a request the role may not make. Shown by 29.13c; until then every request of a
+    // teammate's app is refused.
+    case "not_allowed":
       return {};
     case "usage_alert":
       // An inbox item and a notification (`notify`), nothing else.
