@@ -236,13 +236,106 @@ jobs:
           export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
           HOME=$lab/home HIVE_CI_SSH=$lab/ssh HIVE_CI_BUILDS=$RUNNER_TEMP/builds HIVE_CI_RTT_MS=$RTT_MS \
             HIVE_CI_REPORT=$lab/report.md cargo test -p hive-app --features remote-ci --locked \
-            remote::tests::ci -- --nocapture
+            remote::tests::ci:: -- --nocapture
       - if: always()
         run: cat "$RUNNER_TEMP/remote-lab/report.md" >> "$GITHUB_STEP_SUMMARY" || true
       - if: failure()
         run: |
           docker exec hive-remote cat /var/log/sshd-hive.log || true
           docker exec hive-remote sh -c 'ls -laR /tmp/hive-* /home/hive/.hive; cat /tmp/hive-*/*.log' || true
+
+  # Two real users on one host (TODO 29.19a, the spike's §10): an sshd in the same AlmaLinux 8
+  # container as `remote` (no netem), with users `alice` (the owner), `bob` (in the group
+  # `hive-team`, on her Sharing list), `carol` (not in the group) and `dave` (in the group, not
+  # on the list), each with a key of their own. Two apps' link code (`Remotes`, headless), each
+  # with its own `ssh` and temporary HOME: alice's installs her Hive and shares it, the
+  # teammates' joins it as each of them (`src-tauri/src/remote/tests/ci_shared.rs`, built only
+  # here and in `remote`). The kernel decides (the folder's and socket's group and modes,
+  # `SO_PEERCRED`), with 26.13's static release build, which never takes the `HIVE_SHARED_ROOT`
+  # every session gets (`~/.ssh/environment`). Under the same `remote` filter as `remote`.
+  multiplayer:
+    needs: [changes, linux-remote]
+    if: needs.changes.outputs.remote == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: multiplayer-ci
+      - uses: actions/download-artifact@v7
+        with:
+          name: hive-linux-x86_64
+          path: ${{ runner.temp }}/builds
+      # Built first, with the runner's HOME (cargo and rustup live there); `remote` lints it.
+      - run: cargo test -p hive-app --features remote-ci --locked --no-run
+      # The host: temporary keys (the host's and one per user), the users and their group, and
+      # `HIVE_SHARED_ROOT` in every session. AlmaLinux 8's image index, by digest.
+      - name: The shared host
+        run: |
+          lab=$RUNNER_TEMP/multiplayer-lab
+          mkdir -m 700 "$lab" "$lab/home" "$lab/alice-mac" "$lab/team-mac"
+          for key in host alice bob carol dave; do ssh-keygen -q -t ed25519 -N '' -C "hive-ci-$key" -f "$lab/$key"; done
+          docker run -d --name hive-shared \
+            almalinux:8@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342 sleep infinity
+          docker cp "$lab/host" hive-shared:/hive_host_key
+          for user in alice bob carol dave; do docker cp "$lab/$user.pub" "hive-shared:/$user.pub"; done
+          docker exec -i hive-shared bash -euo pipefail <<'SETUP'
+          dnf -y -q install openssh-server procps-ng
+          install -m 600 -o root -g root /hive_host_key /etc/ssh/hive_host_key
+          install -d -m 1777 /var/tmp/hive-elsewhere
+          groupadd hive-team
+          useradd -m -s /bin/bash -G hive-team alice
+          useradd -m -s /bin/bash -G hive-team bob
+          useradd -m -s /bin/bash carol
+          useradd -m -s /bin/bash -G hive-team dave
+          for user in alice bob carol dave; do
+            usermod -p '*' "$user"
+            install -d -m 700 -o "$user" -g "$user" "/home/$user/.ssh"
+            install -m 600 -o "$user" -g "$user" "/$user.pub" "/home/$user/.ssh/authorized_keys"
+            echo HIVE_SHARED_ROOT=/var/tmp/hive-elsewhere > "/home/$user/.ssh/environment"
+            chown "$user:$user" "/home/$user/.ssh/environment"
+            chmod 600 "/home/$user/.ssh/environment"
+          done
+          printf '%s\n' 'HostKey /etc/ssh/hive_host_key' 'PasswordAuthentication no' 'PubkeyAuthentication yes' \
+            'UsePAM no' 'PermitRootLogin no' 'PermitUserEnvironment yes' 'AllowUsers alice bob carol dave' > /etc/ssh/sshd_hive
+          /usr/sbin/sshd -f /etc/ssh/sshd_hive -E /var/log/sshd-hive.log
+          stat -c '%a %U' /tmp
+          SETUP
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' hive-shared)
+          echo "$ip $(cut -d' ' -f1,2 "$lab/host.pub")" > "$lab/known"
+          # Each Mac's config names only its own users' aliases.
+          for mac in alice team; do
+            case $mac in alice) users=alice ;; team) users="bob carol dave" ;; esac
+            for user in $users; do
+              printf 'Host %s-box\n  User %s\n  IdentityFile %s\n' "$user" "$user" "$lab/$user"
+            done > "$lab/$mac.config"
+            cat >> "$lab/$mac.config" <<CONFIG
+          Host *
+            HostName $ip
+            IdentitiesOnly yes
+            IdentityAgent none
+            UserKnownHostsFile $lab/known
+            GlobalKnownHostsFile /dev/null
+          CONFIG
+            printf '#!/bin/sh\nHOME=%s exec /usr/bin/ssh -F %s "$@"\n' "$lab/$mac-mac" "$lab/$mac.config" > "$lab/ssh-$mac"
+            chmod 755 "$lab/ssh-$mac"
+          done
+          "$lab/ssh-alice" -o BatchMode=yes -o StrictHostKeyChecking=yes -- alice-box id
+          for user in bob carol dave; do
+            "$lab/ssh-team" -o BatchMode=yes -o StrictHostKeyChecking=yes -- "$user-box" id
+          done
+      - name: Two apps against it
+        run: |
+          lab=$RUNNER_TEMP/multiplayer-lab
+          export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
+          HOME=$lab/home HIVE_CI_SSH_ALICE=$lab/ssh-alice HIVE_CI_SSH_TEAM=$lab/ssh-team \
+            HIVE_CI_BUILDS=$RUNNER_TEMP/builds HIVE_CI_ELSEWHERE=/var/tmp/hive-elsewhere \
+            cargo test -p hive-app --features remote-ci --locked remote::tests::ci_shared:: -- --nocapture
+      - if: failure()
+        run: |
+          docker exec hive-shared cat /var/log/sshd-hive.log || true
+          docker exec hive-shared sh -c 'ls -la /tmp /var/tmp/hive-elsewhere; ls -laR /tmp/hive-*; cat /tmp/hive-*/*.log' || true
 
   # The Linux `hive` the Windows installer carries, as release.yml's `linux` job builds it.
   linux-hive:
