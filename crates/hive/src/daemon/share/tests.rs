@@ -463,31 +463,51 @@ fn the_pending_bound_counts_every_uid_and_each_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_connection_made_before_sharing_turned_off_is_never_seated() {
+async fn a_connection_made_before_its_socket_was_closed_is_never_seated() {
     let tmp = tempfile::tempdir().unwrap();
     let state = shared(tmp.path(), &[(me(), "bob")]);
     let bob = on(vec![person("bob", ShareRole::Viewer)]);
     state.share.store.set(bob.clone()).unwrap();
     state.apply_sharing();
+    let old = generation(&state);
     let mut client = silent(&state).await;
     wait_until(|| lock(&state.share.pending).get(&me()) == Some(&1)).await;
-    // Off, then on again (a new opening) before its hello: either way it is not seated. It is
-    // refused when its hello comes, or at once when its name was not looked up yet (then the
-    // hello may meet a closed socket).
-    state.share.store.set(Sharing::default()).unwrap();
+    // Its socket is closed and opened again (another group, bob still listed) before its
+    // hello: whenever its name is looked up, its opening is no longer the current one.
+    let crew = Sharing {
+        group: "crew".into(),
+        ..bob
+    };
+    state.share.store.set(crew).unwrap();
     state.apply_sharing();
-    state.share.store.set(bob).unwrap();
-    state.apply_sharing();
+    assert_ne!(generation(&state), old);
     let _ = client.1.send(Frame::control(0, &app())).await;
     let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
     let answer = next.unwrap().unwrap().unwrap().to_control().unwrap();
-    // Refused, for either reason depending on when its name was looked up.
-    let refused = [
-        refusal("bob's Hive is no longer shared"),
-        refusal("bob is not on bob's Sharing list"),
-    ];
-    assert!(refused.contains(&answer), "{answer:?}");
+    assert_eq!(answer, refusal("bob's Hive is no longer shared"));
     assert!(lock(&state.share.guests).is_empty());
+    // The same, step by step: an old opening is never listed nor seated; the current one is.
+    let share = &state.share;
+    let gone = Err("bob's Hive is no longer shared".to_owned());
+    assert_eq!(share.listed(Some("bob"), old), gone);
+    let Outcome::Refused(why) = seat(share, Some("bob"), old, Some(app())) else {
+        panic!("an old opening seats no one")
+    };
+    assert_eq!(Err(why), gone);
+    assert_eq!(
+        share
+            .listed(Some("bob"), generation(&state))
+            .map(|g| g.name),
+        Ok("bob".into())
+    );
+    assert!(matches!(
+        seat(share, Some("bob"), generation(&state), Some(app())),
+        Outcome::Seated(..)
+    ));
+    // Off: no opening at all.
+    state.share.store.set(Sharing::default()).unwrap();
+    state.apply_sharing();
+    assert_eq!(share.listed(Some("bob"), old), gone);
     state.end_sharing();
 }
 

@@ -758,6 +758,15 @@ mod tests {
             .create(&mine)
             .unwrap();
         assert_eq!(joined("alice").await, Err(JoinError::Down));
+        // A socket a stopped service left (bound, never listening: no process that holds its
+        // file descriptor a moment, a fork of another test, can make it accept): refused.
+        let stale = tokio::net::UnixSocket::new_stream().unwrap();
+        stale.bind(mine.join(SOCKET)).unwrap();
+        drop(stale);
+        let unanswered = UnixStream::connect(mine.join(SOCKET)).await.unwrap_err();
+        assert_eq!(unanswered.kind(), io::ErrorKind::ConnectionRefused);
+        assert_eq!(joined("alice").await, Err(JoinError::Down));
+        std::fs::remove_file(mine.join(SOCKET)).unwrap();
         // Others or the group can write to it.
         for mode in [0o712, 0o730] {
             std::fs::set_permissions(&mine, std::fs::Permissions::from_mode(mode)).unwrap();
