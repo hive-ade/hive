@@ -1,0 +1,231 @@
+//! Who an agent alerts on a shared service (29.16, D29.6, `docs/spike/multiplayer.md` §7): with
+//! several people, alerting everyone for every agent is noise.
+//!
+//! An agent's `pending` and `notify` (5.6, 13.4, 15.6) are computed per app session: they are
+//! true only for its **recipients**, and each recipient's own `view` makes the agent seen or
+//! watched for that session alone.
+//!
+//! - The recipients are the sessions of its terminal's **driver** (the person typing, on every
+//!   app they have connected), the sessions **following** the driver, and the sessions whose
+//!   "Alert me for" is **every shared agent**.
+//! - A driver who is not connected: the owner's sessions instead (and the others above).
+//! - An agent with no terminal (the owner's own `claude`, known by its hooks only): the owner's
+//!   sessions only.
+//! - Everyone else gets `pending: false`, `notify: false`: the state dot and the sidebar's
+//!   propagated state, no sound, no notification, no bell count (#5).
+//!
+//! Pure: the daemon gives it the sessions as they are when the agent's state is sent.
+
+/// Who a session is: the owner (their own apps) or a teammate, by login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Person<'a> {
+    Owner,
+    Guest(&'a str),
+}
+
+/// The agent as it would alert one person who looks at nothing (`states::Agent`'s): its state
+/// needs the user (`pending` before any session saw it), and this change alerts (`alert`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Alarm {
+    pub pending: bool,
+    pub alert: bool,
+}
+
+/// One connected app session, as the alerts see it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Session<'a, S> {
+    pub id: S,
+    pub person: Person<'a>,
+    /// The person this session follows (29.15's `view.following`), if any.
+    pub following: Option<Person<'a>>,
+    /// Its "Alert me for: every shared agent" (`alert_for {every}`; default false).
+    pub every: bool,
+    /// This session saw the agent waiting for it (15.6): not pending for it any more.
+    pub seen: bool,
+    /// The agent's terminal is in this session's view of a focused window (5.6, 13.4).
+    pub watched: bool,
+}
+
+/// What one session is sent for the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Alerted {
+    pub pending: bool,
+    pub notify: bool,
+}
+
+/// The agent's `pending` and `notify` for each of `sessions`, in their order. `driver` is its
+/// terminal's driver, `None` for an agent with no terminal.
+pub fn targets<S: Copy>(
+    alarm: Alarm,
+    driver: Option<Person<'_>>,
+    sessions: &[Session<'_, S>],
+) -> Vec<(S, Alerted)> {
+    let connected = |person: Person<'_>| sessions.iter().any(|s| s.person == person);
+    // Who the alerts go to in the driver's place: the owner when the driver is gone.
+    let alerted = driver.map(|d| if connected(d) { d } else { Person::Owner });
+    let recipient = |s: &Session<'_, S>| match alerted {
+        None => s.person == Person::Owner,
+        Some(person) => s.person == person || s.following == Some(person) || s.every,
+    };
+    sessions
+        .iter()
+        .map(|s| {
+            let to = recipient(s);
+            let alerted = Alerted {
+                pending: to && alarm.pending && !s.seen,
+                notify: to && alarm.alert && !s.watched,
+            };
+            (s.id, alerted)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALICE: Person<'static> = Person::Guest("alice");
+    const BOB: Person<'static> = Person::Guest("bob");
+    const CAROL: Person<'static> = Person::Guest("carol");
+
+    fn session(id: u8, person: Person<'static>) -> Session<'static, u8> {
+        Session {
+            id,
+            person,
+            following: None,
+            every: false,
+            seen: false,
+            watched: false,
+        }
+    }
+
+    /// The sessions `targets` alerts (pending and notified), for an alarm that does both.
+    fn alerted(driver: Option<Person<'_>>, sessions: &[Session<'_, u8>]) -> Vec<u8> {
+        let alarm = Alarm {
+            pending: true,
+            alert: true,
+        };
+        let both = Alerted {
+            pending: true,
+            notify: true,
+        };
+        let none = Alerted {
+            pending: false,
+            notify: false,
+        };
+        let sent = targets(alarm, driver, sessions);
+        assert_eq!(sent.len(), sessions.len());
+        let ids = sent.iter().map(|(id, _)| *id);
+        assert!(ids.eq(sessions.iter().map(|s| s.id)), "in their order");
+        for (id, got) in &sent {
+            assert!(*got == both || *got == none, "{id}: {got:?}");
+        }
+        (sent.into_iter())
+            .filter(|(_, got)| *got == both)
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    #[test]
+    fn an_agent_alerts_its_drivers_sessions_their_followers_and_those_alerted_for_every_one() {
+        let owner = session(1, Person::Owner);
+        let alice = session(2, ALICE);
+        // Alice's second app.
+        let alice_too = session(3, ALICE);
+        let bob_following_alice = Session {
+            following: Some(ALICE),
+            ..session(4, BOB)
+        };
+        let carol_every = Session {
+            every: true,
+            ..session(5, CAROL)
+        };
+        let carol = session(6, CAROL);
+        let all = [
+            owner,
+            alice,
+            alice_too,
+            bob_following_alice,
+            carol_every,
+            carol,
+        ];
+        // Each row: the driver and who is alerted.
+        let table: [(Option<Person>, &[u8]); 4] = [
+            (Some(ALICE), &[2, 3, 4, 5]),
+            (Some(BOB), &[4, 5]),
+            (Some(Person::Owner), &[1, 5]),
+            // No terminal: the owner only, whatever the setting or following.
+            (None, &[1]),
+        ];
+        for (driver, want) in table {
+            assert_eq!(alerted(driver, &all), want, "driver {driver:?}");
+        }
+        // Following someone else is not following the driver.
+        let bob_following_carol = Session {
+            following: Some(CAROL),
+            ..session(4, BOB)
+        };
+        assert_eq!(alerted(Some(ALICE), &[alice, bob_following_carol]), [2]);
+        // Nobody connected: nobody.
+        assert_eq!(alerted(Some(ALICE), &[]), [0u8; 0]);
+    }
+
+    #[test]
+    fn a_driver_not_connected_hands_the_alerts_to_the_owner() {
+        let owner = session(1, Person::Owner);
+        let bob_following_carol = Session {
+            following: Some(CAROL),
+            ..session(2, BOB)
+        };
+        let alice_every = Session {
+            every: true,
+            ..session(3, ALICE)
+        };
+        let following_owner = Session {
+            following: Some(Person::Owner),
+            ..session(4, BOB)
+        };
+        let all = [owner, bob_following_carol, alice_every, following_owner];
+        assert_eq!(alerted(Some(CAROL), &all), [1, 3, 4]);
+        // The owner gone too: those alerted for every agent, and the owner's followers.
+        assert_eq!(alerted(Some(CAROL), &all[1..]), [3, 4]);
+        // An owner who drives and is not connected is still the owner.
+        assert_eq!(alerted(Some(Person::Owner), &all[1..]), [3, 4]);
+    }
+
+    #[test]
+    fn each_session_sees_and_watches_the_agent_for_itself() {
+        let alice_saw = Session {
+            seen: true,
+            ..session(1, ALICE)
+        };
+        let alice_watches = Session {
+            watched: true,
+            ..session(2, ALICE)
+        };
+        let alice = session(3, ALICE);
+        let bob = session(4, BOB);
+        let sessions = [alice_saw, alice_watches, alice, bob];
+        let sent = |pending, alert| {
+            let sent = targets(Alarm { pending, alert }, Some(ALICE), &sessions);
+            let values = sent.iter().map(|(_, a)| (a.pending, a.notify));
+            values.collect::<Vec<_>>()
+        };
+        // Seen by one session: not pending for it, still notified; watched by another: pending
+        // there, not notified.
+        assert_eq!(
+            sent(true, true),
+            [(false, true), (true, false), (true, true), (false, false)]
+        );
+        // A state that needs nobody, or a change that alerts nobody, is as it is for everyone.
+        assert_eq!(
+            sent(false, true),
+            [(false, true), (false, false), (false, true), (false, false)]
+        );
+        assert_eq!(
+            sent(true, false),
+            [(false, false), (true, false), (true, false), (false, false)]
+        );
+        assert_eq!(sent(false, false), [(false, false); 4]);
+    }
+}
