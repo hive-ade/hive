@@ -1,9 +1,23 @@
 import { expect, type Page, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
 import { mod } from "./host";
 
 // 29.12: Settings → Sharing of a remote host's own Hive, and Settings → Hosts "Join someone's
 // Hive", on the mock's second host `gpu-box` (`?mock=remote`): its service checks and saves,
 // alice's Hive links once joined, carol's refuses this user.
+
+// Where the axe checks look: the controls and labels 29.12 added. Not their help lines and link
+// states: those are `.field-help` / `.connection-state` in `--text-3` (#878a98 on #2f343e in One
+// Dark, #74767c on #e6e6e3 in One Light, 3.63:1), the colour of every help line and state in
+// Settings since stage 6, below WCAG AA's 4.5:1 (axe's color-contrast) and not 29.12's to change.
+const AXE_SHARING = [
+  "form.sharing label",
+  "form.sharing legend",
+  "form.sharing input",
+  "form.sharing button",
+  "form.sharing [role=combobox]",
+];
+const AXE_JOIN = [".host-join h4", ".host-join input", ".host-join button", ".hosts button"];
 
 /** Opens Settings on `section` in `theme`, once gpu-box is linked. */
 async function settings(page: Page, section: string, theme: string) {
@@ -45,6 +59,7 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(form.getByRole("alert")).toHaveCount(0);
     await expect(form.getByLabel("Login name 1")).toHaveValue("bob");
     await page.screenshot({ path: `target/e2e/sharing-settings-${theme}.png` });
+    await expectNoAxeViolations(page, AXE_SHARING);
   });
 
   test(`Settings → Hosts joins a teammate's Hive; one that refuses says so and offers no restart (${theme})`, async ({
@@ -68,6 +83,7 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(carol.getByRole("button", { name: /Restart/ })).toHaveCount(0);
     await expect(page.locator(".hosts-item")).toHaveText("1 of 3 hosts down");
     await page.screenshot({ path: `target/e2e/hosts-join-${theme}.png` });
+    await expectNoAxeViolations(page, AXE_JOIN);
     // Removed: only that one goes.
     await dialog.getByRole("button", { name: "Remove carol@gpu-box" }).click();
     await expect(page.locator(".hosts-item")).toHaveText("2 hosts");
