@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
 import { mac, mod } from "./host";
 
 // 29.2 (docs/spike/pinned-tabs.md): a pinned tab has a pin in its ×'s place, and every way the
@@ -13,6 +14,12 @@ async function palette(page: Page, name: string) {
   await dialog.getByRole("button", { name: new RegExp(`^${name}`) }).click();
   await expect(dialog).toBeHidden();
 }
+
+// Where the axe checks look: the pinned tabs and the open tab menu. Not the whole tab bar: its
+// tablist has held the tabs' × buttons and the New tab button since stage 1 (axe's
+// aria-required-children), which is not 29.2's.
+const AXE_PINNED = ".tab[data-pinned]";
+const AXE_MENU = '[role="menu"]';
 
 for (const theme of ["one-dark", "one-light"]) {
   test(`a pinned chat and file stay open every way they are closed, after a reload too, in ${theme} (29.2)`, async ({
@@ -78,6 +85,8 @@ for (const theme of ["one-dark", "one-light"]) {
       `rgb(${[1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
     await expect(pinned.locator(".tab-pin")).toHaveCSS("color", rgb(muted));
     await page.screenshot({ path: `target/e2e/pinned-tab-${theme}.png` });
+    // No WCAG A/AA violation in the pinned tab.
+    await expectNoAxeViolations(page, [AXE_PINNED]);
 
     // Its menu: Close disabled, saying why.
     await chatTab.click({ button: "right" });
@@ -85,6 +94,8 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(menu.getByRole("menuitem", { name: /^Close terminal/ })).toContainText(
       "Unpin to close",
     );
+    // Nor in the open menu with its disabled Close.
+    await expectNoAxeViolations(page, [AXE_PINNED, AXE_MENU]);
     await page.keyboard.press("Escape");
 
     // The palette's Close, and ⌘W on macOS (no default elsewhere): it stays, with a toast.
