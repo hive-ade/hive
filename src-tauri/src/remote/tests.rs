@@ -1450,7 +1450,20 @@ async fn the_local_settings_link_the_hosts_and_requests_go_to_each_host_s_link()
     // An error after its welcome is a toast of that host's, never a refusal of the link.
     let error = json!({"type": "error", "message": "no"});
     remote.writer.send(raw(&error)).await.unwrap();
-    assert_eq!(next_of(&mut rx, "error").await["host"], "gpu");
+    let mut seen = Vec::new();
+    let error = loop {
+        let message = tokio::time::timeout(WAIT, rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if message["type"] == "error" {
+            break message;
+        }
+        seen.push(message);
+    };
+    assert_eq!(error["host"], "gpu");
+    // The UI never gets the `busy`.
+    assert!(seen.iter().all(|m| m["type"] != "busy"), "{seen:?}");
     // Its own Settings → Sharing (29.12), asked of it and saved on it.
     hive.on(Some("gpu")).unwrap().get_sharing().unwrap();
     assert_eq!(remote.control().await, (0, Control::GetSharing));

@@ -363,30 +363,34 @@ async fn a_hello_too_large_is_never_read_whole() {
         .set(on(vec![person("bob", ShareRole::Viewer)]))
         .unwrap();
     state.apply_sharing();
-    let mut client = silent(&state).await;
-    let large = Frame::terminal(0, vec![b' '; HELLO_LIMIT + 1]);
-    let _ = client.1.send(large).await;
-    let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
-    let answer = next.unwrap().unwrap().unwrap().to_control().unwrap();
-    assert_eq!(answer, refusal("expected a hello message"));
-    // At the limit, a control frame is read (and is not a hello here).
-    let mut client = silent(&state).await;
-    let mut text = b"\"hello\"".to_vec();
-    text.resize(HELLO_LIMIT, b' ');
-    client
-        .1
-        .send(Frame {
+    // A real hello padded with spaces to `len` bytes.
+    let padded = |len: usize| {
+        let mut text = Frame::control(0, &app()).payload.to_vec();
+        assert!(text.len() < HELLO_LIMIT / 8);
+        text.resize(len, b' ');
+        Frame {
             kind: hive_protocol::FrameType::Control,
             channel: 0,
             payload: text.into(),
-        })
-        .await
-        .unwrap();
-    let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
-    let answer = next.unwrap().unwrap().unwrap().to_control().unwrap();
-    assert_eq!(answer, refusal("expected a hello message"));
-    // A real hello is far below it.
-    assert!(Frame::control(0, &app()).payload.len() < HELLO_LIMIT / 8);
+        }
+    };
+    let answer = |frame: Frame| {
+        let state = state.clone();
+        async move {
+            let mut client = silent(&state).await;
+            let _ = client.1.send(frame).await;
+            let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
+            next.unwrap().unwrap().unwrap().to_control().unwrap()
+        }
+    };
+    // At the limit it is read; past it, never, even a control frame.
+    let welcome = answer(padded(HELLO_LIMIT)).await;
+    assert!(matches!(welcome, Control::Welcome { .. }), "{welcome:?}");
+    let refused = answer(padded(HELLO_LIMIT + 1)).await;
+    assert_eq!(refused, refusal("expected a hello message"));
+    // Nor a frame of another kind.
+    let terminal = Frame::terminal(0, Frame::control(0, &app()).payload);
+    assert_eq!(answer(terminal).await, refusal("expected a hello message"));
     state.end_sharing();
 }
 
@@ -430,6 +434,7 @@ fn the_pending_bound_counts_every_uid_and_each_one() {
         tmp.path().into(),
         true,
     );
+    assert_eq!((PENDING, PENDING_PER_UID), (12, 3));
     let mine: Vec<_> = (0..PENDING_PER_UID)
         .map(|_| share.admit(1).unwrap())
         .collect();
