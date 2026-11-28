@@ -423,7 +423,10 @@ async fn app_frame(
         }
         Ok(Control::GetSettings) => state.send_settings().await,
         #[cfg(unix)]
-        Ok(Control::GetSharing) => state.to_app(0, &state.sharing_message()).await,
+        Ok(Control::GetSharing) => {
+            let reply = tokio::task::block_in_place(|| state.sharing_message());
+            state.to_app(0, &reply).await;
+        }
         #[cfg(unix)]
         Ok(Control::SetSharing { sharing }) => {
             let reply = tokio::task::block_in_place(|| state.set_sharing(sharing));

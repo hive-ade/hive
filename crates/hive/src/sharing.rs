@@ -86,9 +86,17 @@ fn unique(groups: impl Iterator<Item = (u32, String)>) -> Vec<(u32, String)> {
     kept
 }
 
-/// The shared folders' parent: `HIVE_SHARED_ROOT` when absolute, else `/tmp`.
+/// The shared folders' parent: `/tmp` (Q8). A debug build (the tests, a development run) takes
+/// `HIVE_SHARED_ROOT` instead when it is absolute; a release build never does, so its folder is
+/// always in sticky `/tmp`, where no one renames another user's folder.
 pub fn root(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> PathBuf {
+    root_in(var, cfg!(debug_assertions))
+}
+
+/// [`root`], taking `HIVE_SHARED_ROOT` only when `debug`.
+fn root_in(var: impl Fn(&str) -> Option<std::ffi::OsString>, debug: bool) -> PathBuf {
     var(ROOT_VAR)
+        .filter(|_| debug)
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
         .unwrap_or_else(|| PathBuf::from("/tmp"))
@@ -103,8 +111,8 @@ pub fn dir(root: &Path, uid: u32) -> PathBuf {
 pub struct Store {
     file: PathBuf,
     current: Mutex<Sharing>,
-    /// Why the file was ignored when read, if it was.
-    problem: Option<String>,
+    /// Why the file was ignored when read, until settings are saved.
+    problem: Mutex<Option<String>>,
 }
 
 impl Store {
@@ -125,13 +133,17 @@ impl Store {
         Self {
             file,
             current: Mutex::new(current),
-            problem,
+            problem: Mutex::new(problem),
         }
     }
 
-    /// Why the file was ignored when read (shown as Settings → Sharing's error), if it was.
+    /// Why the file was ignored when read (shown as Settings → Sharing's error), until settings
+    /// are saved.
     pub fn problem(&self) -> Option<String> {
-        self.problem.clone()
+        self.problem
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn get(&self) -> Sharing {
@@ -147,6 +159,7 @@ impl Store {
         let text = serde_json::to_vec_pretty(&sharing).map_err(io::Error::other)?;
         write_atomic(&self.file, &text, 0o600)?;
         *current = sharing;
+        *self.problem.lock().unwrap_or_else(PoisonError::into_inner) = None;
         Ok(())
     }
 
@@ -476,6 +489,10 @@ mod tests {
             root(move |key| (key == ROOT_VAR).then(|| value.clone()).flatten())
         };
         assert_eq!(var(None), PathBuf::from("/tmp"));
+        // A release build never takes it.
+        let given = |key: &str| (key == ROOT_VAR).then(|| "/x".into());
+        assert_eq!(root_in(given, false), PathBuf::from("/tmp"));
+        assert_eq!(root_in(given, true), PathBuf::from("/x"));
         assert_eq!(var(Some("rel")), PathBuf::from("/tmp"));
         assert_eq!(var(Some("/x")), PathBuf::from("/x"));
         assert_eq!(
@@ -636,6 +653,9 @@ mod tests {
             "{problem}"
         );
         assert!(problem.ends_with("): sharing is off"), "{problem}");
+        // Saving settings ends it.
+        broken.set(Sharing::default()).unwrap();
+        assert_eq!(broken.problem(), None);
         text.push(b' ');
         std::fs::write(&file, &text).unwrap();
         assert_eq!(Store::load(file.clone()).get(), Sharing::default());

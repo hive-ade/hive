@@ -219,6 +219,7 @@ sort! {
         | SettingsFailed
         | Sharing
         | SharingFailed
+        | Busy
         | Diagnostics
         | Shared
         | UninstallList
@@ -920,6 +921,7 @@ fn samples() -> Vec<Control> {
             error: Some(m()),
         },
         SharingFailed { message: m() },
+        Busy { message: m() },
         Diagnostics {
             settings_file: s("/h/.hive/settings.json"),
             wrapper: s("/h/.hive/bin/claude"),

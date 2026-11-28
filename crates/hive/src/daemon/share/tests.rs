@@ -10,12 +10,16 @@ fn gid() -> u32 {
     nix::unistd::getegid().as_raw()
 }
 
-/// A shareable service in `dir` whose users are `users` (uid, name); its group is this
-/// process's, named `team`.
+/// A shareable service in `dir` whose users are `users` (uid, name); its groups are this
+/// process's, named `team` and `crew`, and one it is not in, `gone`.
 fn shared(dir: &std::path::Path, users: &[(u32, &str)]) -> Arc<State> {
     let fake = sharing::Fake {
         users: users.iter().map(|(id, n)| (*id, (*n).to_owned())).collect(),
-        groups: vec![(gid(), "team".into()), (4_000_000_000, "gone".into())],
+        groups: vec![
+            (gid(), "team".into()),
+            (gid(), "crew".into()),
+            (4_000_000_000, "gone".into()),
+        ],
     };
     let share = Share::new(
         Store::load(dir.join("sharing.json")),
@@ -94,6 +98,21 @@ fn refusal(message: &str) -> Control {
     }
 }
 
+/// Connects to the shared socket without a word.
+async fn silent(state: &State) -> Client {
+    let stream = UnixStream::connect(socket(state)).await.unwrap();
+    let (read, write) = stream.into_split();
+    (
+        FramedRead::new(read, FrameCodec),
+        FramedWrite::new(write, FrameCodec),
+    )
+}
+
+/// The current opening of the socket.
+fn generation(state: &State) -> u64 {
+    lock(&state.share.open).as_ref().unwrap().generation
+}
+
 /// The connection closes: its next read ends.
 async fn closed(client: &mut Client) {
     let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
@@ -168,7 +187,7 @@ async fn sharing_opens_the_group_socket_and_a_teammate_on_the_list_is_welcomed()
     };
     assert_eq!((owner.as_str(), unavailable, error), ("bob", None, None));
     assert!(state.shared());
-    assert_eq!(groups, ["team", "gone"]);
+    assert_eq!(groups, ["team", "crew", "gone"]);
     let dir = sharing::dir(&state.share.root, me());
     assert_eq!(std::fs::metadata(&dir).unwrap().mode() & 0o777, 0o710);
     // Welcomed as who the kernel says, never as anything the app says.
@@ -203,9 +222,12 @@ async fn sharing_opens_the_group_socket_and_a_teammate_on_the_list_is_welcomed()
     let (second, answer) = hello(&state, app()).await;
     assert!(matches!(answer, Control::Welcome { .. }));
     let (_third, answer) = hello(&state, app()).await;
+    let busy = "you are connected to bob's Hive from 2 apps already";
     assert_eq!(
         answer,
-        refusal("you are connected to bob's Hive from 2 apps already")
+        Control::Busy {
+            message: busy.into()
+        }
     );
     // A seat is given back when its app goes.
     drop(second);
@@ -242,6 +264,16 @@ async fn sharing_opens_the_group_socket_and_a_teammate_on_the_list_is_welcomed()
         "{welcome:?}"
     );
     drop(owner);
+    // Another group: a new socket, and every teammate's connection to the old one closes.
+    let crew = Sharing {
+        group: "crew".into(),
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(crew).unwrap();
+    state.apply_sharing();
+    closed(&mut client).await;
+    let (mut client, answer) = hello(&state, app()).await;
+    assert!(matches!(answer, Control::Welcome { .. }), "{answer:?}");
     // Removing bob from the list closes his connections at once.
     state.share.store.set(on(vec![])).unwrap();
     state.apply_sharing();
@@ -298,9 +330,152 @@ async fn anyone_not_on_the_list_a_hook_or_another_version_is_refused() {
     nameless.share.store.set(on(vec![])).unwrap();
     nameless.apply_sharing();
     let (_c, answer) = hello(&nameless, app()).await;
-    let who = format!("uid {:?} is not on uid {}'s Sharing list", Some(me()), me());
+    let who = format!("this user is not on uid {}'s Sharing list", me());
     assert_eq!(answer, refusal(&who));
     nameless.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_not_listed_is_refused_before_anything_of_it_is_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = shared(tmp.path(), &[(me(), "alice")]);
+    state.share.store.set(on(vec![])).unwrap();
+    state.apply_sharing();
+    // It says nothing: it is refused at once, not after the hello's wait.
+    let mut client = silent(&state).await;
+    let next = tokio::time::timeout(Duration::from_secs(2), client.0.next()).await;
+    let answer = next.unwrap().unwrap().unwrap().to_control().unwrap();
+    assert_eq!(answer, refusal("alice is not on alice's Sharing list"));
+    closed(&mut client).await;
+    // Its refusals are logged once a minute at most.
+    assert!(!state.share.log_now(me(), Instant::now()));
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hello_too_large_is_never_read_whole() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = shared(tmp.path(), &[(me(), "bob")]);
+    state
+        .share
+        .store
+        .set(on(vec![person("bob", ShareRole::Viewer)]))
+        .unwrap();
+    state.apply_sharing();
+    let mut client = silent(&state).await;
+    let large = Frame::terminal(0, vec![b' '; HELLO_LIMIT + 1]);
+    let _ = client.1.send(large).await;
+    let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
+    let answer = next.unwrap().unwrap().unwrap().to_control().unwrap();
+    assert_eq!(answer, refusal("expected a hello message"));
+    // At the limit, a control frame is read (and is not a hello here).
+    let mut client = silent(&state).await;
+    let mut text = b"\"hello\"".to_vec();
+    text.resize(HELLO_LIMIT, b' ');
+    client
+        .1
+        .send(Frame {
+            kind: hive_protocol::FrameType::Control,
+            channel: 0,
+            payload: text.into(),
+        })
+        .await
+        .unwrap();
+    let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
+    let answer = next.unwrap().unwrap().unwrap().to_control().unwrap();
+    assert_eq!(answer, refusal("expected a hello message"));
+    // A real hello is far below it.
+    assert!(Frame::control(0, &app()).payload.len() < HELLO_LIMIT / 8);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connections_waiting_for_their_hello_are_bounded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = shared(tmp.path(), &[(me(), "bob")]);
+    state
+        .share
+        .store
+        .set(on(vec![person("bob", ShareRole::Viewer)]))
+        .unwrap();
+    state.apply_sharing();
+    let mut waiting = Vec::new();
+    for _ in 0..PENDING_PER_UID {
+        waiting.push(silent(&state).await);
+    }
+    wait_until(|| lock(&state.share.pending).get(&me()) == Some(&PENDING_PER_UID)).await;
+    // One more of the same uid is closed at once, with nothing read or said.
+    let mut over = silent(&state).await;
+    closed(&mut over).await;
+    // Once one of them goes, its place is free again.
+    drop(waiting.pop());
+    wait_until(|| lock(&state.share.pending).get(&me()) == Some(&(PENDING_PER_UID - 1))).await;
+    let (_c, answer) = hello(&state, app()).await;
+    assert!(matches!(answer, Control::Welcome { .. }), "{answer:?}");
+    drop(waiting);
+    wait_until(|| lock(&state.share.pending).is_empty()).await;
+    state.end_sharing();
+}
+
+#[test]
+fn the_pending_bound_counts_every_uid_and_each_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let share = Share::new(
+        Store::load(tmp.path().join("sharing.json")),
+        Arc::new(sharing::Fake {
+            users: vec![],
+            groups: vec![],
+        }),
+        tmp.path().into(),
+        true,
+    );
+    let mine: Vec<_> = (0..PENDING_PER_UID)
+        .map(|_| share.admit(1).unwrap())
+        .collect();
+    assert!(share.admit(1).is_none());
+    let others: Vec<_> = (2..)
+        .take(PENDING - PENDING_PER_UID)
+        .map(|uid| share.admit(uid).unwrap())
+        .collect();
+    assert!(share.admit(99).is_none());
+    drop(mine);
+    assert_eq!(lock(&share.pending).get(&1), None);
+    assert!(share.admit(1).is_some());
+    drop(others);
+    assert!(lock(&share.pending).is_empty());
+    // Logged once a minute per uid.
+    let now = Instant::now();
+    assert!(share.log_now(7, now));
+    assert!(!share.log_now(7, now + Duration::from_secs(59)));
+    assert!(share.log_now(8, now));
+    assert!(share.log_now(7, now + LOG_EVERY));
+    // Owner name unknown: its uid stands for it.
+    assert_eq!(
+        share.owner,
+        format!("uid {}", nix::unistd::getuid().as_raw())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_made_before_sharing_turned_off_is_never_seated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = shared(tmp.path(), &[(me(), "bob")]);
+    let bob = on(vec![person("bob", ShareRole::Viewer)]);
+    state.share.store.set(bob.clone()).unwrap();
+    state.apply_sharing();
+    let mut client = silent(&state).await;
+    wait_until(|| lock(&state.share.pending).get(&me()) == Some(&1)).await;
+    // Off, then on again (a new opening) before its hello: either way it is not seated.
+    state.share.store.set(Sharing::default()).unwrap();
+    state.apply_sharing();
+    state.share.store.set(bob).unwrap();
+    state.apply_sharing();
+    client.1.send(Frame::control(0, &app())).await.unwrap();
+    let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
+    let answer = next.unwrap().unwrap().unwrap().to_control().unwrap();
+    assert_eq!(answer, refusal("bob's Hive is no longer shared"));
+    assert!(lock(&state.share.guests).is_empty());
+    state.end_sharing();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -318,13 +493,17 @@ async fn at_most_eight_teammates_are_connected_and_the_end_closes_them_all() {
         lock(&state.share.guests).push(Seat {
             id: 100 + n,
             login: format!("p{n}"),
+            generation: generation(&state),
             close: Arc::default(),
         });
     }
     let (_c, answer) = hello(&state, app()).await;
+    let busy = "bob's Hive has 8 teammates connected already";
     assert_eq!(
         answer,
-        refusal("bob's Hive has 8 teammates connected already")
+        Control::Busy {
+            message: busy.into()
+        }
     );
     lock(&state.share.guests).clear();
     let (mut client, answer) = hello(&state, app()).await;
@@ -349,6 +528,15 @@ async fn a_planted_folder_or_a_group_left_is_sharings_error_and_it_is_tried_agai
         panic!()
     };
     assert!(error.unwrap().contains("someone else made it first"));
+    // Turning sharing off ends the error.
+    state.share.store.set(Sharing::default()).unwrap();
+    state.apply_sharing();
+    assert_eq!(
+        serde_json::to_value(state.sharing_message()).unwrap()["error"],
+        serde_json::Value::Null
+    );
+    state.share.store.set(on(vec![])).unwrap();
+    state.apply_sharing();
     // Once it is gone, the next change opens the socket.
     std::fs::remove_file(&dir).unwrap();
     state.apply_sharing();
@@ -412,7 +600,7 @@ async fn a_failed_accept_is_tried_again_after_a_pause() {
             }
         })
     });
-    let task = tokio::spawn(accept_guests(accept, state));
+    let task = tokio::spawn(accept_guests(accept, state, 0));
     wait_until(|| calls.load(Ordering::SeqCst) == 2).await;
     task.abort();
 }

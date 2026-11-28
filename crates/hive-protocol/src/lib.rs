@@ -1492,6 +1492,12 @@ pub enum Control {
     SharingFailed {
         message: String,
     },
+    /// A shared service has no seat for this teammate's app now (29.12: 8 teammates, or 2 apps
+    /// of theirs, connected already); the connection is closed after it, and the link tries
+    /// again later. Sent instead of `welcome`.
+    Busy {
+        message: String,
+    },
     /// App → service: open the settings file in the user's editor, first writing the settings
     /// in use when there is no file yet. Answered by `EditorTarget` with an empty `worktree`
     /// and `path`.

@@ -335,7 +335,10 @@ async fn a_remote_linux_service_shares_a_group_socket_and_refuses_anyone_not_lis
         },
     )
     .await;
-    let _ = app.control().await;
+    // Off, the error is gone with it.
+    let (_, reply) = app.control().await;
+    let reply = serde_json::to_value(reply).unwrap();
+    assert_eq!(reply["error"], serde_json::Value::Null, "{reply}");
     app.send(0, Control::SetSharing { sharing: on }).await;
     let _ = app.control().await;
     assert!(dir.join("hive.sock").exists());

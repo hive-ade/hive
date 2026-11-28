@@ -268,9 +268,9 @@ async fn serve(
     let logs = tokio::spawn(watch_sessions(state.clone(), session_watch::Watch::new()));
     let provenance = tokio::spawn(keep_provenance(state.clone()));
     let mut check = tokio::time::interval(CLAIM_CHECK);
-    // Its shared socket, when sharing is on (29.12).
+    // Its shared socket, when sharing is on (29.12); group lookups may block.
     #[cfg(unix)]
-    state.apply_sharing();
+    tokio::task::block_in_place(|| state.apply_sharing());
     tokio::pin!(terminated);
     // When the terminals kept after the app dropped end, unless an app is back by then.
     let mut kept_until: Option<tokio::time::Instant> = None;

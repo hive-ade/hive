@@ -1110,6 +1110,10 @@
     "message": "m"
   },
   {
+    "type": "busy",
+    "message": "m"
+  },
+  {
     "type": "diagnostics",
     "settings_file": "/h/.hive/settings.json",
     "wrapper": "/h/.hive/bin/claude",

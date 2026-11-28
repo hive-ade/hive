@@ -157,6 +157,8 @@ export type ServiceMessage =
   // 29.12: a remote host's own Settings → Sharing, and a save it refused.
   | ({ type: "sharing" } & SharingState)
   | { type: "sharing_failed"; message: string }
+  // 29.12: a shared service had no seat for this app; the app side acts on it, never the UI.
+  | { type: "busy"; message: string }
   | { type: "notice"; message: string }
   | ({ type: "pulls" } & Pulls)
   | { type: "pull"; project: string; number: number; pull: PullDetail | null; error: string | null }
@@ -369,7 +371,11 @@ export type SharingState = {
 /** Someone else's Hive the user joins (29.12). Mirrors `hive_protocol::JoinedHost`. */
 export type JoinedHost = { alias: string; owner: string };
 
-/** How the app names a joined Hive's link and host: `<owner>@<alias>` (`JoinedHost::name`). */
+/**
+ * How the app names a joined Hive's link and host: `<owner>@<alias>`. It must stay equal to
+ * `hive_protocol::JoinedHost::name`, the name the app side gives the link (`host_link.host`);
+ * `src/shell/Hosts.test.tsx` and the mock (`mockHosts.ts`) rely on that shape.
+ */
 export const joinedName = (joined: JoinedHost) => `${joined.owner}@${joined.alias}`;
 
 /** Mirrors `hive_protocol::KeptTerminal` (26.16): a terminal a remote service kept running. */

@@ -206,6 +206,11 @@ fn each_failure_has_its_kind_message_and_retry() {
             "denied",
             "gpu's Hive refused the link: no".to_owned(),
         ),
+        (
+            Failure::Busy("full".into()),
+            "network",
+            "gpu's Hive has no room now: full".to_owned(),
+        ),
     ];
     for (failure, kind, message) in cases {
         assert_eq!(failure.kind(), kind);
@@ -229,6 +234,10 @@ fn each_failure_has_its_kind_message_and_retry() {
         (
             Failure::Denied("no".into()),
             "alice's Hive on gpu refused you: no".to_owned(),
+        ),
+        (
+            Failure::Busy("full".into()),
+            "alice's Hive on gpu has no room for you now: full".to_owned(),
         ),
         (Failure::Auth, Failure::Auth.message("gpu")),
     ];
@@ -1064,6 +1073,24 @@ async fn a_joined_hive_links_with_its_owner_and_its_owner_alone_restarts_it() {
     assert_eq!(
         stopped["reason"],
         "alice's Hive on gpu refused you: bob is not on alice's Sharing list"
+    );
+    // No seat for now: tried again on the ladder.
+    remotes.reconnect("alice@gpu").unwrap();
+    let mut alices = Service::accept(&listener).await;
+    alices.control().await;
+    let busy = Control::Busy {
+        message: "alice's Hive has 8 teammates connected already".into(),
+    };
+    alices.send(0, busy).await;
+    let waiting = loop {
+        let message = next_of(&mut rx, "host_link").await;
+        if message["host"] == "alice@gpu" && message["state"] == "reconnecting" {
+            break message;
+        }
+    };
+    assert_eq!(
+        waiting["reason"],
+        "alice's Hive on gpu has no room for you now: alice's Hive has 8 teammates connected already"
     );
     // A version only alice can update: no restart from here.
     assert_eq!(

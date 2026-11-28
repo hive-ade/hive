@@ -713,6 +713,9 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "background_finished":
       // Answered where they were asked (see `ServiceMessage`), or presented by `notify`.
       return {};
+    // A remote link's own (29.12): the app side retries it, the UI never sees one.
+    case "busy":
+      return {};
     case "usage_alert":
       // An inbox item and a notification (`notify`), nothing else.
       return {};
