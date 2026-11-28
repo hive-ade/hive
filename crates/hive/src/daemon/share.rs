@@ -274,7 +274,7 @@ impl State {
         let uid = nix::unistd::getuid().as_raw();
         let dir = sharing::dir(&share.root, uid);
         let (listener, id) = sharing::open(&dir, uid, gid).map_err(|err| err.to_string())?;
-        let generation = share.generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let generation = share.generation.fetch_add(1, Ordering::Relaxed);
         let listener = Arc::new(listener);
         let accept: Accept = Box::new(move || {
             let listener = listener.clone();

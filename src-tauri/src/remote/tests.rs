@@ -1444,6 +1444,9 @@ async fn the_local_settings_link_the_hosts_and_requests_go_to_each_host_s_link()
         (Some("gpu"), &logins["logins"])
     );
     assert_eq!(got["claude"], false);
+    // A `busy` after its welcome means nothing: the link stays.
+    let busy = json!({"type": "busy", "message": "full"});
+    remote.writer.send(raw(&busy)).await.unwrap();
     // An error after its welcome is a toast of that host's, never a refusal of the link.
     let error = json!({"type": "error", "message": "no"});
     remote.writer.send(raw(&error)).await.unwrap();

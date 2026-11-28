@@ -3014,12 +3014,14 @@ async fn pump(link: &Mutex<Link>, mut frames: FramedRead<Reader<'_>, FrameCodec>
                 let message = value["message"].as_str().unwrap_or_default();
                 return End::Denied(message.to_owned());
             }
-            // No seat on a shared service for now (29.12): the link tries again later.
-            "busy" if remote && !welcomed => {
+            // No seat on a shared service for now (29.12): the link tries again later. Only a
+            // remote's comes this far before its welcome; one after it means nothing.
+            "busy" if !welcomed => {
                 link.frames = None;
                 let message = value["message"].as_str().unwrap_or_default();
                 return End::Busy(message.to_owned());
             }
+            "busy" => continue,
             // A remote's refusal is its link's state (26.17), not the local service's dialog.
             "version_mismatch" if remote => {
                 link.refused = Some(value);
