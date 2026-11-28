@@ -211,11 +211,18 @@ fn each_failure_has_its_kind_message_and_retry() {
             "network",
             "gpu's Hive has no room now: full".to_owned(),
         ),
+        (
+            Failure::Dropped("left more than 1024 messages unread".into()),
+            "limit",
+            "gpu's Hive dropped this app: it left more than 1024 messages unread.".to_owned(),
+        ),
     ];
     for (failure, kind, message) in cases {
         assert_eq!(failure.kind(), kind);
         assert_eq!(failure.message("gpu"), message);
-        assert_eq!(failure.retries(), kind == "network", "{failure:?}");
+        // Dropped by a shared service past its caps (29.13a), the app reconnects and resyncs.
+        let retried = kind == "network" || matches!(failure, Failure::Dropped(_));
+        assert_eq!(failure.retries(), retried, "{failure:?}");
     }
     // A joined Hive's own words (29.12); the rest name the host by its alias.
     let joined = [
@@ -238,6 +245,11 @@ fn each_failure_has_its_kind_message_and_retry() {
         (
             Failure::Busy("full".into()),
             "alice's Hive on gpu has no room for you now: full".to_owned(),
+        ),
+        (
+            Failure::Dropped("sent more than 1000 messages in a second".into()),
+            "alice's Hive on gpu dropped this app: it sent more than 1000 messages in a second."
+                .to_owned(),
         ),
         (Failure::Auth, Failure::Auth.message("gpu")),
     ];
@@ -1038,7 +1050,7 @@ async fn a_joined_hive_links_with_its_owner_and_its_owner_alone_restarts_it() {
     let lab = Lab::new("joined");
     let listener = lab.listen();
     let remotes = Arc::new(lab.remotes(Arc::default()));
-    lab.plan(&[lab.pipe(), lab.pipe(), lab.pipe()]);
+    lab.plan(&[lab.pipe(), lab.pipe(), lab.pipe(), lab.pipe()]);
     let (channel, mut rx) = ui();
     // alice's Hive on the host; an owner that is not a login is never linked to.
     let mut both = settings(&[], 1);
@@ -1091,6 +1103,32 @@ async fn a_joined_hive_links_with_its_owner_and_its_owner_alone_restarts_it() {
     assert_eq!(
         waiting["reason"],
         "alice's Hive on gpu has no room for you now: alice's Hive has 8 teammates connected already"
+    );
+    // Welcomed, then dropped past a cap of alice's service (29.13a): tried again, with why.
+    remotes.reconnect("alice@gpu").unwrap();
+    let mut alices = Service::accept(&listener).await;
+    alices.control().await;
+    let welcome = Control::Welcome {
+        version: VERSION.into(),
+        distro: None,
+        warning: None,
+        you: None,
+        shared: true,
+    };
+    alices.send(0, welcome).await;
+    let limit = Control::Limit {
+        message: "left more than 1024 messages unread".into(),
+    };
+    alices.send(0, limit).await;
+    let dropped = loop {
+        let message = next_of(&mut rx, "host_link").await;
+        if message["host"] == "alice@gpu" && message["state"] == "reconnecting" {
+            break message;
+        }
+    };
+    assert_eq!(
+        dropped["reason"],
+        "alice's Hive on gpu dropped this app: it left more than 1024 messages unread."
     );
     // A version only alice can update: no restart from here.
     assert_eq!(

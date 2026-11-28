@@ -3593,6 +3593,28 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_by_role_and_a_drop_past_a_cap_round_trip() {
+        let refused = Control::NotAllowed {
+            request: "save_file".into(),
+        };
+        let frame = Frame::control(0, &refused);
+        assert_eq!(
+            &frame.payload[..],
+            br#"{"type":"not_allowed","request":"save_file"}"#
+        );
+        assert_eq!(frame.to_control().unwrap(), refused);
+        let dropped = Control::Limit {
+            message: "sent more than 1000 messages in a second".into(),
+        };
+        let frame = Frame::control(0, &dropped);
+        assert_eq!(
+            &frame.payload[..],
+            br#"{"type":"limit","message":"sent more than 1000 messages in a second"}"#
+        );
+        assert_eq!(frame.to_control().unwrap(), dropped);
+    }
+
+    #[test]
     fn welcome_without_a_distro_still_decodes() {
         let frame = Frame {
             kind: FrameType::Control,

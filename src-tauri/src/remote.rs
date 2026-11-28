@@ -221,8 +221,9 @@ impl Failure {
         }
     }
 
-    /// Whether trying again may help: a network failure, or a joined Hive not running yet; not
-    /// a host key, a login, a platform, an install, a version, a remote past its caps or a
+    /// Whether trying again may help: a network failure, a joined Hive not running yet or with
+    /// no seat now, or a shared service that dropped this app past its caps (it resyncs); not a
+    /// host key, a login, a platform, an install, a version, a remote past this app's caps or a
     /// refusal.
     pub fn retries(&self) -> bool {
         matches!(

@@ -1114,6 +1114,14 @@
     "message": "m"
   },
   {
+    "type": "not_allowed",
+    "request": "save_file"
+  },
+  {
+    "type": "limit",
+    "message": "m"
+  },
+  {
     "type": "diagnostics",
     "settings_file": "/h/.hive/settings.json",
     "wrapper": "/h/.hive/bin/claude",
