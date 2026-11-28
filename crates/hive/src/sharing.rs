@@ -177,6 +177,27 @@ impl Store {
             role: person.role,
         })
     }
+
+    /// The environment that makes `guest` the git author of what their terminal commits
+    /// (D29.2, spike §5.5): `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL` from their Sharing entry,
+    /// never from the app. The committer stays the owner (no `GIT_COMMITTER_*`), and so does the
+    /// author's name or e-mail left empty. Read once, at the terminal's spawn: a later edit of the
+    /// list does not change a running terminal. A value holding a control character (a file
+    /// edited by hand: the list's checks refuse one) is left out, so it never reaches `execve`.
+    pub fn git_author_env(&self, guest: &Guest) -> Vec<(&'static str, String)> {
+        let sharing = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(person) = sharing.people.iter().find(|p| p.login == guest.name) else {
+            return Vec::new();
+        };
+        [
+            ("GIT_AUTHOR_NAME", &person.git_name),
+            ("GIT_AUTHOR_EMAIL", &person.git_email),
+        ]
+        .into_iter()
+        .filter(|(_, value)| !value.is_empty() && !value.chars().any(char::is_control))
+        .map(|(name, value)| (name, value.clone()))
+        .collect()
+    }
 }
 
 /// What a Sharing list is checked against: the owner, their groups and spaces, and the host's
@@ -663,6 +684,51 @@ mod tests {
         let gone = Store::load(tmp.path().join("missing/sharing.json"));
         assert!(gone.set(sharing).is_err());
         assert_eq!(gone.get(), Sharing::default());
+    }
+
+    #[test]
+    fn a_guests_git_author_comes_from_their_sharing_entry_and_never_the_committer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::load(tmp.path().join("sharing.json"));
+        let mut bob = person("bob");
+        bob.git_name = "Bob B".into();
+        bob.git_email = "bob@example.com".into();
+        let mut carol = person("carol");
+        carol.git_email = "carol@example.com".into();
+        let mut dave = person("dave");
+        dave.git_name = "Dave\0D".into();
+        dave.git_email = "dave@example.com\n".into();
+        let sharing = Sharing {
+            on: true,
+            group: "team".into(),
+            spaces: vec![],
+            people: vec![bob, carol, dave],
+        };
+        store.set(sharing).unwrap();
+        let env = |name: &str| {
+            let guest = Guest {
+                name: name.into(),
+                display: "anything the app says".into(),
+                role: ShareRole::Collaborator,
+            };
+            store.git_author_env(&guest)
+        };
+        assert_eq!(
+            env("bob"),
+            vec![
+                ("GIT_AUTHOR_NAME", "Bob B".to_owned()),
+                ("GIT_AUTHOR_EMAIL", "bob@example.com".to_owned()),
+            ]
+        );
+        // An empty name is the owner's: only the e-mail is set.
+        assert_eq!(
+            env("carol"),
+            vec![("GIT_AUTHOR_EMAIL", "carol@example.com".to_owned())]
+        );
+        // Control characters (a file edited by hand) never reach the environment.
+        assert_eq!(env("dave"), vec![]);
+        // Not on the list (any more): nothing.
+        assert_eq!(env("erin"), vec![]);
     }
 
     #[tokio::test]
