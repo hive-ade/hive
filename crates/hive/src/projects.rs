@@ -324,6 +324,12 @@ impl Projects {
         }
     }
 
+    /// Every space, as `spaces` gives them (29.13a: what a teammate sees of them is cut from
+    /// these).
+    pub fn every_space(&self) -> Vec<hive_protocol::Space> {
+        self.spaces().spaces.clone()
+    }
+
     /// Each space's id and name (29.12: the ones Settings → Sharing may share).
     pub fn space_choices(&self) -> Vec<hive_protocol::SpaceChoice> {
         let spaces = self.spaces();

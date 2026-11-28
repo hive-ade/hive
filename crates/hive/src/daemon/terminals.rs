@@ -1,6 +1,5 @@
 //! Hive's terminals: their PTYs, opened, fed, copied to the app and closed (9.20).
 
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
@@ -178,18 +177,17 @@ impl State {
         let opened = {
             let mut terminals = self.terminals.lock().await;
             let ids: HashSet<u32> = terminals.keys().copied().collect();
-            let id = self.new_terminal(session, channel, &ids);
-            match id.map(|id| (id, terminals.entry(id))) {
+            // An id no open terminal has.
+            match self.new_terminal(session, channel, &ids) {
                 Err(message) => Err(message),
-                Ok((_, Entry::Occupied(_))) => Err(format!("terminal {channel} is already open")),
-                Ok((id, Entry::Vacant(slot))) => {
+                Ok(id) => {
                     let size = (cols, rows);
                     terminal::spawn(id, cwd, size, &self.bin_dir, &env, shell).map(
                         |(mut terminal, input, pty, child)| {
                             terminal.claude_dir = claude_dir;
                             let last = terminal.last_output.clone();
                             let session_id = terminal.session;
-                            slot.insert(terminal);
+                            terminals.insert(id, terminal);
                             session.channels().map(channel, id);
                             let output = terminal::Output::new(channel, frames, kept);
                             self.inputs().insert(id, (input, output.clone()));
@@ -652,6 +650,15 @@ mod tests {
         let guest = Session::new(9, who, (None, None), None, control, terminal);
         state.attach(&guest, 2, 0).await;
         assert!(guest_replayed.try_recv().is_err());
+        // Nor types in it, acknowledges or closes it; the owner's app does, by its id.
+        let (input, mut typed) = mpsc::unbounded_channel();
+        state.inputs().insert(5, (input, kept.clone()));
+        state.input(&guest, 5, Input::Data("x".into()));
+        state.ack(&guest, 5, 1);
+        state.close(&guest, 5);
+        assert!(typed.try_recv().is_err());
+        state.input(&app, 5, Input::Data("y".into()));
+        assert!(matches!(typed.try_recv(), Ok(Input::Data(bytes)) if bytes == "y"));
     }
 
     #[tokio::test]

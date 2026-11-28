@@ -778,12 +778,7 @@ impl State {
 
     /// What the shared spaces hold, when `needed`.
     fn scope_if(&self, needed: bool) -> Option<Scope> {
-        needed.then(|| {
-            let Control::Spaces { spaces, .. } = self.projects.spaces_message() else {
-                return Scope::new(&[], &[]);
-            };
-            Scope::new(&spaces, &self.shared_spaces())
-        })
+        needed.then(|| Scope::new(&self.projects.every_space(), &self.shared_spaces()))
     }
 
     /// The ids of the spaces shared with teammates (29.12); none on Windows.

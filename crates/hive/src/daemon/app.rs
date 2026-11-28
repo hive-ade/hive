@@ -1223,11 +1223,12 @@ pub(super) struct Limits {
 
 /// Why the writer is told to stop; never, without `stop`, or once its sender is gone.
 async fn stopped(stop: &mut Option<mpsc::UnboundedReceiver<String>>) -> String {
-    match stop {
-        Some(stop) => match stop.recv().await {
-            Some(why) => why,
-            None => std::future::pending().await,
-        },
+    let why = match stop {
+        Some(stop) => stop.recv().await,
+        None => None,
+    };
+    match why {
+        Some(why) => why,
         None => std::future::pending().await,
     }
 }
