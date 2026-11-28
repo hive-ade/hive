@@ -1828,16 +1828,13 @@ impl Hive {
         let ended = speak(&self.link, reader, writer, &hello);
         let link = self.link.clone();
         let task = tokio::spawn(async move {
+            use End::{Broken, Busy, Closed, Denied, Dropped, Limit, Refused};
             let reason = match ended.await {
                 // The UI shows the refusal (`version_mismatch`), not `disconnected`; nothing of
                 // the connection is kept for the next one.
-                End::Refused => return refused(&mut lock(&link)),
-                End::Closed => exit.await,
-                End::Broken(error)
-                | End::Limit(error)
-                | End::Denied(error)
-                | End::Busy(error)
-                | End::Dropped(error) => error,
+                Refused => return refused(&mut lock(&link)),
+                Closed => exit.await,
+                Broken(e) | Limit(e) | Denied(e) | Busy(e) | Dropped(e) => e,
             };
             disconnected(&mut lock(&link), reason);
         });
