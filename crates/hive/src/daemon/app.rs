@@ -498,7 +498,7 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
                 Err(message) => Control::SettingsFailed { message },
             };
             let saved = matches!(reply, Control::Settings { .. });
-            state.reply(session, 0, &reply);
+            state.changed(session, &reply).await;
             // An account switch shows another account's windows, also while the tick sleeps.
             state.send_usage().await;
             // A project's run scripts come first in its worktrees' scripts (23.4).
@@ -511,7 +511,7 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
                 Ok(settings) => crate::settings::message(settings),
                 Err(message) => Control::SettingsFailed { message },
             };
-            state.reply(session, 0, &reply);
+            state.changed(session, &reply).await;
         }
         Ok(Control::RemoveAccount {
             config_dir,
@@ -528,7 +528,9 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
                 Err(message) => (None, Some(message)),
             };
             if let Some(settings) = settings {
-                state.reply(session, 0, &crate::settings::message(settings));
+                state
+                    .changed(session, &crate::settings::message(settings))
+                    .await;
             }
             if let Some(message) = why {
                 state.reply(session, 0, &Control::SettingsFailed { message });

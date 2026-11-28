@@ -804,20 +804,20 @@ impl State {
         }
     }
 
-    /// Answers a request of `session`'s on its own `channel`: a reply goes to it only, except
-    /// the spaces and the settings, which every session has (a change of one app's shows in the
-    /// other's).
+    /// Answers a request of `session`'s on its own `channel`: to it only.
     fn reply(&self, session: &Session, channel: u32, message: &Control) {
-        if let Control::Spaces { .. } | Control::Settings { .. } = message {
-            let sessions = self.apps.all();
-            let scope = self.scope(&sessions);
-            for session in &sessions {
-                session.deliver(0, message, scope.as_ref());
-            }
-            return;
-        }
         let scope = self.scope_if(!session.owner());
         session.reply(channel, message, scope.as_ref());
+    }
+
+    /// The answer to a request of `session`'s that changed what every session has (the spaces,
+    /// the settings): to every session, so a change one app made shows in the others; a refusal
+    /// to it only.
+    async fn changed(&self, session: &Session, message: &Control) {
+        match message {
+            Control::Spaces { .. } | Control::Settings { .. } => self.to_app(0, message).await,
+            _ => self.reply(session, 0, message),
+        }
     }
 
     /// Whether the terminal `channel` (the service's id) is in view in a focused app window.
@@ -999,7 +999,7 @@ impl State {
             }
             Err(message) => Control::SpaceFailed { message },
         };
-        self.reply(session, 0, &reply);
+        self.changed(session, &reply).await;
         // The current space's account's windows (22.5), also while the tick sleeps.
         self.send_usage().await;
     }
@@ -1231,7 +1231,7 @@ impl State {
             Ok(replies) => {
                 // It joined the current space.
                 self.refollow.notify_one();
-                self.reply(session, 0, &self.projects.spaces_message());
+                self.changed(session, &self.projects.spaces_message()).await;
                 replies
             }
             Err((error, message)) => vec![Control::AddProjectFailed {
@@ -1289,7 +1289,7 @@ impl State {
             }
         };
         self.refollow.notify_one();
-        self.reply(session, 0, &self.projects.spaces_message());
+        self.changed(session, &self.projects.spaces_message()).await;
         tokio::task::block_in_place(|| self.provenance.project_removed(&id));
         if let Err(err) = tokio::task::block_in_place(|| self.ports.forget(&worktrees)) {
             eprintln!("hive: warning: cannot free the ports of {id}: {err}");
@@ -1302,7 +1302,7 @@ impl State {
                 Err(message) => Some(Control::SettingsFailed { message }),
             };
             if let Some(reply) = reply {
-                self.reply(session, 0, &reply);
+                self.changed(session, &reply).await;
             }
             self.reply(session, 0, &Control::ProjectRemoved { id });
         }

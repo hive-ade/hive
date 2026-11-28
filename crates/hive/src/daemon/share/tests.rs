@@ -782,7 +782,7 @@ async fn a_teammate_and_the_owner_get_their_own_replies_and_the_teammate_the_sha
     assert_eq!(names, [("default", vec![shared_repo.clone()])]);
     assert_eq!(current, "default");
     assert_eq!(ids(&next(&mut bob).await), [shared_repo.clone()]);
-    // The owner's reply is the owner's: every project; bob gets only the spaces again, his way.
+    // The owner's reply is the owner's: every project, bob gets none of it.
     let mut alice = owner(&state).await;
     let list = Frame::control(0, &Control::ListProjects);
     alice.1.send(list).await.unwrap();
@@ -795,10 +795,29 @@ async fn a_teammate_and_the_owner_get_their_own_replies_and_the_teammate_the_sha
     let mut both = vec![shared_repo.clone(), own.clone()];
     both.sort();
     assert_eq!(listed, both);
-    let Control::Spaces { spaces, current } = next(&mut bob).await else {
+    // A change of the spaces reaches both, bob's his way: his selected space stays his.
+    let select = Control::SelectSpace {
+        id: crate::spaces::DEFAULT_ID.into(),
+    };
+    alice.1.send(Frame::control(0, &select)).await.unwrap();
+    let Control::Spaces { current, .. } = next(&mut alice).await else {
         panic!()
     };
-    assert_eq!((spaces.len(), current.as_str()), (1, "default"));
+    assert_eq!(current, "default");
+    let back = Control::SelectSpace {
+        id: "space-1".into(),
+    };
+    alice.1.send(Frame::control(0, &back)).await.unwrap();
+    let Control::Spaces { current, .. } = next(&mut alice).await else {
+        panic!()
+    };
+    assert_eq!(current, "space-1");
+    for _ in 0..2 {
+        let Control::Spaces { spaces, current } = next(&mut bob).await else {
+            panic!()
+        };
+        assert_eq!((spaces.len(), current.as_str()), (1, "default"));
+    }
     // A status of the shared worktree reaches both; of the other, the owner only.
     let status = |path: &str| Control::WorktreeStatus {
         path: path.into(),
