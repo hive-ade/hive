@@ -1950,6 +1950,39 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_to_one_app_of_several_is_not_every_apps() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        assert!(state.alone());
+        let _one = test_app(&state, None);
+        assert!(state.alone());
+        let _two = test_app(&state, None);
+        assert!(!state.alone());
+    }
+
+    #[test]
+    fn a_reply_to_a_teammate_is_cut_to_the_shared_spaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (control, mut sent) = mpsc::unbounded_channel();
+        let (terminal, _) = mpsc::unbounded_channel();
+        let who = session::Who::Guest(hive_protocol::Guest {
+            name: "bob".into(),
+            display: "Bob".into(),
+            role: hive_protocol::ShareRole::Viewer,
+        });
+        let bob = Session::new(7, who, (None, None), None, control, terminal);
+        // Nothing is shared here: the spaces reach him, with none in them.
+        state.reply(&bob, 0, &state.projects.spaces_message());
+        let frame = sent.try_recv().unwrap();
+        let spaces = Control::Spaces {
+            spaces: vec![],
+            current: String::new(),
+        };
+        assert_eq!(frame.to_control().unwrap(), spaces);
+    }
+
+    #[test]
     fn an_unchanged_sessions_list_is_not_sent_again() {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());

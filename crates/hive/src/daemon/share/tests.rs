@@ -781,7 +781,10 @@ async fn a_teammate_and_the_owner_get_their_own_replies_and_the_teammate_the_sha
         .collect();
     assert_eq!(names, [("default", vec![shared_repo.clone()])]);
     assert_eq!(current, "default");
-    assert_eq!(ids(&next(&mut bob).await), [shared_repo.clone()]);
+    assert_eq!(
+        ids(&next(&mut bob).await),
+        std::slice::from_ref(&shared_repo)
+    );
     // The owner's reply is the owner's: every project, bob gets none of it.
     let mut alice = owner(&state).await;
     let list = Frame::control(0, &Control::ListProjects);

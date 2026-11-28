@@ -1628,7 +1628,8 @@ mod tests {
     async fn the_owner_has_one_app_or_two_while_shared_and_a_launch_takes_its_own_over() {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
-        let keep = Some(std::time::Duration::from_secs(60));
+        let secs = std::time::Duration::from_secs(60);
+        let keep = Some(secs);
         let owner = |app_id: Option<&str>, keep| {
             let (control, _) = mpsc::unbounded_channel();
             let (terminal, _) = mpsc::unbounded_channel();
@@ -1666,7 +1667,7 @@ mod tests {
         assert_eq!(state.unseat(&first, Ended::Dropped).await, None);
         // Another app still there: nothing yet; the last one gone: kept for its time.
         assert_eq!(state.unseat(&second, Ended::Dropped).await, None);
-        let keep_for = keep.unwrap();
+        let keep_for = secs;
         assert_eq!(
             state.unseat(&again, Ended::Bye { end: false }).await,
             Some(Gone::Keep(keep_for))
@@ -1677,7 +1678,8 @@ mod tests {
     async fn the_owners_goodbye_or_a_local_app_ends_the_service_a_teammates_never_does() {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
-        let keep = Some(std::time::Duration::from_secs(60));
+        let secs = std::time::Duration::from_secs(60);
+        let keep = Some(secs);
         let seat = |who: Who, keep| {
             let (control, _) = mpsc::unbounded_channel();
             let (terminal, _) = mpsc::unbounded_channel();
@@ -1719,7 +1721,7 @@ mod tests {
         assert_eq!(state.unseat(&owner, Ended::Dropped).await, None);
         assert_eq!(
             state.unseat(&guest, Ended::Bye { end: true }).await,
-            Some(Gone::Keep(keep.unwrap()))
+            Some(Gone::Keep(secs))
         );
         // An owner's app without `keep_secs` (the local app) ends it as before.
         let local = seat(Who::Owner, None);
