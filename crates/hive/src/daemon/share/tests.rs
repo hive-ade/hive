@@ -62,7 +62,8 @@ type Client = (
     FramedWrite<tokio::net::unix::OwnedWriteHalf, FrameCodec>,
 );
 
-/// Connects to the shared socket and says `hello`: the first answer.
+/// Connects to the shared socket and says `hello`: the first answer (a peer refused before its
+/// hello is read may find the socket closed by then: its refusal is still read).
 async fn hello(state: &State, hello: Control) -> (Client, Control) {
     let stream = UnixStream::connect(socket(state)).await.unwrap();
     let (read, write) = stream.into_split();
@@ -70,7 +71,7 @@ async fn hello(state: &State, hello: Control) -> (Client, Control) {
         FramedRead::new(read, FrameCodec),
         FramedWrite::new(write, FrameCodec),
     );
-    writer.send(Frame::control(0, &hello)).await.unwrap();
+    let _ = writer.send(Frame::control(0, &hello)).await;
     let next = tokio::time::timeout(Duration::from_secs(5), reader.next()).await;
     let answer = next.unwrap().unwrap().unwrap().to_control().unwrap();
     ((reader, writer), answer)
@@ -465,15 +466,22 @@ async fn a_connection_made_before_sharing_turned_off_is_never_seated() {
     state.apply_sharing();
     let mut client = silent(&state).await;
     wait_until(|| lock(&state.share.pending).get(&me()) == Some(&1)).await;
-    // Off, then on again (a new opening) before its hello: either way it is not seated.
+    // Off, then on again (a new opening) before its hello: either way it is not seated. It is
+    // refused when its hello comes, or at once when its name was not looked up yet (then the
+    // hello may meet a closed socket).
     state.share.store.set(Sharing::default()).unwrap();
     state.apply_sharing();
     state.share.store.set(bob).unwrap();
     state.apply_sharing();
-    client.1.send(Frame::control(0, &app())).await.unwrap();
+    let _ = client.1.send(Frame::control(0, &app())).await;
     let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
     let answer = next.unwrap().unwrap().unwrap().to_control().unwrap();
-    assert_eq!(answer, refusal("bob's Hive is no longer shared"));
+    // Refused, for either reason depending on when its name was looked up.
+    let refused = [
+        refusal("bob's Hive is no longer shared"),
+        refusal("bob is not on bob's Sharing list"),
+    ];
+    assert!(refused.contains(&answer), "{answer:?}");
     assert!(lock(&state.share.guests).is_empty());
     state.end_sharing();
 }

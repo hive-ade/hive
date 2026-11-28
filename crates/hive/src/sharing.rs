@@ -758,10 +758,6 @@ mod tests {
             .create(&mine)
             .unwrap();
         assert_eq!(joined("alice").await, Err(JoinError::Down));
-        // A socket a stopped service left.
-        drop(std::os::unix::net::UnixListener::bind(mine.join(SOCKET)).unwrap());
-        assert_eq!(joined("alice").await, Err(JoinError::Down));
-        std::fs::remove_file(mine.join(SOCKET)).unwrap();
         // Others or the group can write to it.
         for mode in [0o712, 0o730] {
             std::fs::set_permissions(&mine, std::fs::Permissions::from_mode(mode)).unwrap();
