@@ -16,7 +16,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio_util::codec::{FramedRead, FramedWrite};
 
-use super::session::{Cap, Session, Who};
+use super::session::{Cap, Session};
 use super::{Gone, State};
 use crate::VERSION;
 use crate::adapter::{self, Adapter, ClaudeCode};
@@ -27,7 +27,7 @@ use crate::{changes, comments, dirs, file, procs, review, table, table_edit, uni
 const MAX_BADGE: usize = 40;
 
 /// Longest `app_id` a `hello` may give (26.15), in bytes.
-const MAX_APP_ID: usize = 128;
+pub(super) const MAX_APP_ID: usize = 128;
 
 /// A client whose `hello` was welcomed.
 struct Client {
@@ -292,7 +292,6 @@ impl State {
             return false;
         }
         sessions.push(session.clone());
-        *self.owner_keep() = session.keep;
         true
     }
 
@@ -311,6 +310,10 @@ impl State {
         if !self.apps.remove(session) {
             return None;
         }
+        // The keep time is the one the owner's app that left last gave (spike §4).
+        if session.owner() {
+            *self.owner_keep() = session.keep;
+        }
         if let Some(watching) = session.watching.lock().await.take() {
             watching.task.abort();
         }
@@ -322,11 +325,13 @@ impl State {
         }
     }
 
-    /// Whether an app window is visible, from every session's `view` (none: as it was).
+    /// Whether an app window of the owner's is visible, from each of the owner's sessions' `view`
+    /// (none: as it was). A teammate's says nothing (its `view` is refused until 29.13b).
     pub(super) fn revisible(&self) {
         let sessions = self.apps.all();
-        if !sessions.is_empty() {
-            let visible = sessions
+        let owners: Vec<_> = sessions.iter().filter(|s| s.owner()).collect();
+        if !owners.is_empty() {
+            let visible = owners
                 .iter()
                 .any(|s| s.visible.load(std::sync::atomic::Ordering::Relaxed));
             self.visible
@@ -354,7 +359,7 @@ where
     let (terminal_tx, terminal_rx) = mpsc::unbounded_channel();
     let session = Arc::new(Session::new(
         state.session_id(),
-        Who::Owner,
+        None,
         (link.app_id, link.keep),
         None,
         control_tx,
@@ -486,7 +491,7 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
         #[cfg(unix)]
         Ok(Control::SetSharing { sharing }) => {
             let reply = tokio::task::block_in_place(|| state.set_sharing(sharing));
-            state.reply(session, 0, &reply);
+            state.changed(session, &reply).await;
         }
         Ok(Control::Resync) => resync(state).await,
         Ok(Control::SetSettings { settings }) => {
@@ -663,7 +668,17 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
                 .change_spaces(session, |s| s.update(&id, &name, env?))
                 .await
         }
-        Ok(Control::DeleteSpace { id }) => state.change_spaces(session, |s| s.delete(&id)).await,
+        Ok(Control::DeleteSpace { id }) => {
+            // Off the Sharing list first (29.13a): its id is given again to a new space.
+            #[cfg(unix)]
+            let unshared = tokio::task::block_in_place(|| state.unshare_space(&id));
+            #[cfg(windows)]
+            let unshared: Result<(), String> = Ok(());
+            match unshared {
+                Ok(()) => state.change_spaces(session, |s| s.delete(&id)).await,
+                Err(message) => state.reply(session, 0, &Control::SpaceFailed { message }),
+            }
+        }
         Ok(Control::SelectSpace { id }) => state.change_spaces(session, |s| s.select(&id)).await,
         Ok(Control::ListGhAccounts { gh_config_dir }) => {
             state.gh_accounts(session, gh_config_dir, None)
@@ -1194,7 +1209,7 @@ pub(super) async fn write_prioritized(
                     biased;
                     sent = &mut send => break Ok(sent),
                     why = stopped(&mut stop) => break Err(why),
-                    Some(frame) = control.recv(), if cap.is_some() => queued.control.push_back(frame),
+                    Some(frame) = control.recv(), if cap.is_some() => queued.control(frame),
                     Some(frame) = terminal.recv(), if cap.is_some() => queued.turns.push(frame),
                 }
                 if let Some(why) = queued.over(cap) {
@@ -1245,6 +1260,8 @@ async fn last(mut writer: Out, why: String, queues: (Queue, Queue)) {
 #[derive(Default)]
 struct Queued {
     control: VecDeque<Frame>,
+    /// The bytes of `control`'s frames.
+    control_bytes: usize,
     turns: Turns,
 }
 
@@ -1256,24 +1273,35 @@ impl Queued {
         terminal: &mut mpsc::UnboundedReceiver<Frame>,
     ) {
         while let Ok(frame) = control.try_recv() {
-            self.control.push_back(frame);
+            self.control(frame);
         }
         while let Ok(frame) = terminal.try_recv() {
             self.turns.push(frame);
         }
     }
 
+    /// Queues a control frame.
+    fn control(&mut self, frame: Frame) {
+        self.control_bytes += frame.payload.len();
+        self.control.push_back(frame);
+    }
+
     /// The next frame to write: a control frame first.
     fn next(&mut self) -> Option<Frame> {
-        self.control.pop_front().or_else(|| self.turns.next())
+        match self.control.pop_front() {
+            Some(frame) => {
+                self.control_bytes -= frame.payload.len();
+                Some(frame)
+            }
+            None => self.turns.next(),
+        }
     }
 
     /// Why what waits is past `cap`, when it is.
     fn over(&self, cap: Option<Cap>) -> Option<String> {
         let cap = cap?;
         let frames = self.control.len() + self.turns.frames;
-        let bytes = self.control.iter().map(|f| f.payload.len()).sum::<usize>() + self.turns.bytes;
-        cap.over(frames, bytes)
+        cap.over(frames, self.control_bytes + self.turns.bytes)
     }
 }
 
@@ -1456,6 +1484,7 @@ mod tests {
     }
 
     /// A teammate's writer's limits, and the sender that stops it.
+    #[cfg(unix)]
     fn guest_limits() -> (Limits, mpsc::UnboundedSender<String>) {
         let (stop_tx, stop) = mpsc::unbounded_channel();
         let cap = super::super::session::GUEST_CAP;
@@ -1463,6 +1492,7 @@ mod tests {
     }
 
     /// Every frame `client` reads until the writer's end closes it.
+    #[cfg(unix)]
     async fn all_read(client: tokio::io::DuplexStream) -> Vec<Frame> {
         let read = FramedRead::new(client, FrameCodec)
             .map(Result::unwrap)
@@ -1472,6 +1502,7 @@ mod tests {
             .unwrap()
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_teammate_past_its_queue_gets_why_and_nothing_more() {
         let (control_tx, control_rx) = mpsc::unbounded_channel();
@@ -1503,6 +1534,7 @@ mod tests {
         assert_eq!(all_read(client).await, [Frame::control(0, &limit)]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_teammate_that_stops_reading_is_dropped_while_it_falls_behind() {
         let (control_tx, control_rx) = mpsc::unbounded_channel();
@@ -1547,6 +1579,7 @@ mod tests {
         assert!(frames.len() < 16, "{}", frames.len());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_teammate_told_to_stop_gets_why_after_what_was_being_written() {
         let (control_tx, control_rx) = mpsc::unbounded_channel();
@@ -1591,6 +1624,7 @@ mod tests {
         assert_eq!(all_read(client).await, [Frame::control(0, &limit)]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_owners_writer_has_no_cap_and_a_teammates_never_stops_unasked() {
         let (control_tx, control_rx) = mpsc::unbounded_channel();
@@ -1636,7 +1670,7 @@ mod tests {
             let link = (app_id.map(str::to_owned), keep);
             Arc::new(Session::new(
                 state.session_id(),
-                Who::Owner,
+                None,
                 link,
                 None,
                 control,
@@ -1645,7 +1679,6 @@ mod tests {
         };
         let first = owner(Some("a"), keep);
         assert!(state.seat_owner(&first, 1));
-        assert_eq!(*state.owner_keep(), keep);
         // Another app: refused with sharing off, seated while shared, then a third refused.
         let second = owner(Some("b"), keep);
         assert!(!state.seat_owner(&second, 1));
@@ -1680,7 +1713,7 @@ mod tests {
         let state = test_state(dir.path());
         let secs = std::time::Duration::from_secs(60);
         let keep = Some(secs);
-        let seat = |who: Who, keep| {
+        let seat = |who: super::super::session::Who, keep| {
             let (control, _) = mpsc::unbounded_channel();
             let (terminal, _) = mpsc::unbounded_channel();
             let session = Arc::new(Session::new(
@@ -1695,7 +1728,7 @@ mod tests {
             session
         };
         let bob = || {
-            Who::Guest(hive_protocol::Guest {
+            Some(hive_protocol::Guest {
                 name: "bob".into(),
                 display: "Bob".into(),
                 role: hive_protocol::ShareRole::Collaborator,
@@ -1708,7 +1741,7 @@ mod tests {
             Some(Gone::End)
         );
         // The owner's `bye {end: true}` ends it, a teammate still connected or not.
-        let owner = seat(Who::Owner, keep);
+        let owner = seat(None, keep);
         *state.owner_keep() = keep;
         let guest = seat(bob(), None);
         assert_eq!(
@@ -1717,14 +1750,14 @@ mod tests {
         );
         // The owner gone with `keep_secs`: the teammate keeps it alive, then it is kept for
         // the owner's time; the teammate's own `bye {end: true}` ends nothing more.
-        let owner = seat(Who::Owner, keep);
+        let owner = seat(None, keep);
         assert_eq!(state.unseat(&owner, Ended::Dropped).await, None);
         assert_eq!(
             state.unseat(&guest, Ended::Bye { end: true }).await,
             Some(Gone::Keep(secs))
         );
         // An owner's app without `keep_secs` (the local app) ends it as before.
-        let local = seat(Who::Owner, None);
+        let local = seat(None, None);
         let _guest = seat(bob(), None);
         assert_eq!(state.unseat(&local, Ended::Dropped).await, Some(Gone::End));
     }
@@ -1752,6 +1785,27 @@ mod tests {
         hide(&two, true);
         assert_eq!(state.unseat(&one, Ended::Dropped).await, None);
         assert!(*state.visible.borrow());
+        // A teammate's session (always "visible": its `view` is refused) says nothing: the
+        // owner's hidden window pauses the health check all the same (D18.11).
+        let (control, _) = mpsc::unbounded_channel();
+        let (terminal, _) = mpsc::unbounded_channel();
+        let bob = Some(hive_protocol::Guest {
+            name: "bob".into(),
+            display: "Bob".into(),
+            role: hive_protocol::ShareRole::Viewer,
+        });
+        let guest = Session::new(
+            state.session_id(),
+            bob,
+            (None, None),
+            None,
+            control,
+            terminal,
+        );
+        state.apps.lock().push(Arc::new(guest));
+        hide(&two, false);
+        state.revisible();
+        assert!(!*state.visible.borrow());
     }
 
     /// The next `count` messages the app gets, with their channels.

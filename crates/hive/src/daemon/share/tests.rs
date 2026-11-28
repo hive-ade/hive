@@ -1,81 +1,7 @@
+use super::testing::*;
 use super::*;
-use hive_protocol::{Guest, Person, ShareRole};
+use hive_protocol::{Guest, ShareRole};
 use std::os::unix::fs::MetadataExt;
-
-fn me() -> u32 {
-    nix::unistd::getuid().as_raw()
-}
-
-fn gid() -> u32 {
-    nix::unistd::getegid().as_raw()
-}
-
-/// A shareable service in `dir` whose users are `users` (uid, name); its groups are this
-/// process's, named `team` and `crew`, and one it is not in, `gone`.
-fn shared(dir: &std::path::Path, users: &[(u32, &str)]) -> Arc<State> {
-    let fake = sharing::Fake {
-        users: users.iter().map(|(id, n)| (*id, (*n).to_owned())).collect(),
-        groups: vec![
-            (gid(), "team".into()),
-            (gid(), "crew".into()),
-            (4_000_000_000, "gone".into()),
-        ],
-    };
-    let share = Share::new(
-        Store::load(dir.join("sharing.json")),
-        Arc::new(fake),
-        dir.join("tmp"),
-        true,
-    );
-    std::fs::create_dir(dir.join("tmp")).unwrap();
-    let state = super::super::test_state(dir);
-    let mut state = Arc::into_inner(state).unwrap();
-    state.share = share;
-    Arc::new(state)
-}
-
-fn person(login: &str, role: ShareRole) -> Person {
-    Person {
-        login: login.into(),
-        display: String::new(),
-        git_name: String::new(),
-        git_email: String::new(),
-        role,
-    }
-}
-
-fn on(people: Vec<Person>) -> Sharing {
-    Sharing {
-        on: true,
-        group: "team".into(),
-        spaces: vec![],
-        people,
-    }
-}
-
-fn socket(state: &State) -> PathBuf {
-    sharing::dir(&state.share.root, me()).join(sharing::SOCKET)
-}
-
-type Client = (
-    FramedRead<tokio::net::unix::OwnedReadHalf, FrameCodec>,
-    FramedWrite<tokio::net::unix::OwnedWriteHalf, FrameCodec>,
-);
-
-/// Connects to the shared socket and says `hello`: the first answer (a peer refused before its
-/// hello is read may find the socket closed by then: its refusal is still read).
-async fn hello(state: &State, hello: Control) -> (Client, Control) {
-    let stream = UnixStream::connect(socket(state)).await.unwrap();
-    let (read, write) = stream.into_split();
-    let (mut reader, mut writer) = (
-        FramedRead::new(read, FrameCodec),
-        FramedWrite::new(write, FrameCodec),
-    );
-    let _ = writer.send(Frame::control(0, &hello)).await;
-    let next = tokio::time::timeout(Duration::from_secs(5), reader.next()).await;
-    let answer = next.unwrap().unwrap().unwrap().to_control().unwrap();
-    ((reader, writer), answer)
-}
 
 /// Waits until `ready`, at most 5 s.
 async fn wait_until(ready: impl Fn() -> bool) {
@@ -87,10 +13,6 @@ async fn wait_until(ready: impl Fn() -> bool) {
     tokio::time::timeout(Duration::from_secs(5), wait)
         .await
         .unwrap();
-}
-
-fn app() -> Control {
-    Control::hello(Role::App, VERSION)
 }
 
 fn refusal(message: &str) -> Control {
@@ -114,7 +36,14 @@ fn generation(state: &State) -> u64 {
     lock(&state.share.open).as_ref().unwrap().generation
 }
 
-/// The connection closes: its reads end, after at most what it was sent before.
+/// The connection closes with nothing more sent: its next read ends.
+async fn closed_at_once(client: &mut Client) {
+    let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
+    assert!(next.unwrap().is_none());
+}
+
+/// A welcomed connection closes: its reads end, after at most what it was sent before (the
+/// shared spaces, statuses, refusals).
 async fn closed(client: &mut Client) {
     let ended = async {
         for _ in 0..16 {
@@ -379,7 +308,7 @@ async fn a_peer_not_listed_is_refused_before_anything_of_it_is_read() {
     let next = tokio::time::timeout(Duration::from_secs(2), client.0.next()).await;
     let answer = next.unwrap().unwrap().unwrap().to_control().unwrap();
     assert_eq!(answer, refusal("alice is not on alice's Sharing list"));
-    closed(&mut client).await;
+    closed_at_once(&mut client).await;
     // Its refusals are logged once a minute at most.
     assert!(!state.share.log_now(format!("uid {}", me()), Instant::now()));
     state.end_sharing();
@@ -443,7 +372,7 @@ async fn connections_waiting_for_their_hello_are_bounded() {
     wait_until(|| lock(&state.share.pending).get(&me()) == Some(&PENDING_PER_UID)).await;
     // One more of the same uid is closed at once, with nothing read or said.
     let mut over = silent(&state).await;
-    closed(&mut over).await;
+    closed_at_once(&mut over).await;
     // Once one of them goes, its place is free again.
     drop(waiting.pop());
     wait_until(|| lock(&state.share.pending).get(&me()) == Some(&(PENDING_PER_UID - 1))).await;
@@ -523,7 +452,7 @@ async fn a_connection_made_before_its_socket_was_closed_is_never_seated() {
     let share = &state.share;
     let gone = Err("bob's Hive is no longer shared".to_owned());
     assert_eq!(share.listed(Some("bob"), old), gone);
-    let Outcome::Refused(why) = seat(share, Some("bob"), old, Some(app())) else {
+    let Outcome::Refused(why) = seat(&state, Some("bob"), old, Some(app())) else {
         panic!("an old opening seats no one")
     };
     assert_eq!(Err(why), gone);
@@ -534,7 +463,7 @@ async fn a_connection_made_before_its_socket_was_closed_is_never_seated() {
         Ok("bob".into())
     );
     assert!(matches!(
-        seat(share, Some("bob"), generation(&state), Some(app())),
+        seat(&state, Some("bob"), generation(&state), Some(app())),
         Outcome::Seated(..)
     ));
     // Off: no opening at all.
@@ -1038,5 +967,95 @@ async fn changing_the_shared_spaces_closes_every_teammate_who_then_sees_the_new_
     };
     assert_eq!(current, "space-1");
     assert_eq!(ids(&next(&mut bob).await), [own]);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
+    let tmp = tempfile::tempdir().unwrap();
+    // `space-1` shared before it exists; the owner then makes it.
+    let (state, mut bob) = guest_session(tmp.path(), "bob", ShareRole::Viewer, &["space-1"]).await;
+    let none = Control::Spaces {
+        spaces: vec![],
+        current: String::new(),
+    };
+    assert_eq!(next(&mut bob).await, none);
+    assert_eq!(ids(&next(&mut bob).await), Vec::<String>::new());
+    let mut alice = owner(&state).await;
+    let env = hive_protocol::SpaceEnv::default();
+    let create = |name: &str| Control::CreateSpace {
+        name: name.into(),
+        env: env.clone(),
+    };
+    alice
+        .1
+        .send(Frame::control(0, &create("Shared")))
+        .await
+        .unwrap();
+    assert!(matches!(next(&mut alice).await, Control::Spaces { .. }));
+    let Control::Spaces { spaces, .. } = next(&mut bob).await else {
+        panic!()
+    };
+    assert_eq!(spaces[0].id, "space-1");
+    // Deleted: off the Sharing list, and bob's session, which could see it, closes.
+    let delete = Control::DeleteSpace {
+        id: "space-1".into(),
+    };
+    alice.1.send(Frame::control(0, &delete)).await.unwrap();
+    assert!(matches!(next(&mut alice).await, Control::Spaces { .. }));
+    closed(&mut bob).await;
+    assert_eq!(state.share.spaces(), Vec::<String>::new());
+    // A private space made next gets its id again, and its project: bob sees none of it.
+    alice
+        .1
+        .send(Frame::control(0, &create("Private")))
+        .await
+        .unwrap();
+    let Control::Spaces { current, .. } = next(&mut alice).await else {
+        panic!()
+    };
+    assert_eq!(current, "space-1");
+    state.projects.add(&repo(tmp.path(), "private")).unwrap();
+    let (mut bob, _) = hello(&state, app()).await;
+    assert_eq!(next(&mut bob).await, none);
+    assert_eq!(ids(&next(&mut bob).await), Vec::<String>::new());
+    // An unshared space's deletion asks nothing of the Sharing list.
+    alice
+        .1
+        .send(Frame::control(0, &create("Empty")))
+        .await
+        .unwrap();
+    assert!(matches!(next(&mut alice).await, Control::Spaces { .. }));
+    let empty = Control::DeleteSpace {
+        id: "space-2".into(),
+    };
+    alice.1.send(Frame::control(0, &empty)).await.unwrap();
+    let Control::Spaces { spaces, .. } = next(&mut alice).await else {
+        panic!()
+    };
+    assert!(spaces.iter().all(|s| s.id != "space-2"));
+    // A shared space whose removal from the list cannot be saved is not deleted.
+    let again = Sharing {
+        spaces: vec!["space-1".into()],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(again).unwrap();
+    std::fs::remove_file(tmp.path().join("sharing.json")).unwrap();
+    std::fs::create_dir(tmp.path().join("sharing.json")).unwrap();
+    alice.1.send(Frame::control(0, &delete)).await.unwrap();
+    let Control::SpaceFailed { message } = next(&mut alice).await else {
+        panic!()
+    };
+    assert!(
+        message.starts_with("Cannot take the space off the Sharing list: "),
+        "{message}"
+    );
+    assert!(
+        state
+            .projects
+            .space_choices()
+            .iter()
+            .any(|s| s.id == "space-1")
+    );
     state.end_sharing();
 }

@@ -1,8 +1,11 @@
+// Teammates join a remote Linux service only: their sessions are tested on Unix.
+#![cfg(unix)]
+
 use super::*;
 use hive_protocol::{ShareRole, SpaceEnv, WorktreeStatus};
 
 fn guest() -> Who {
-    Who::Guest(Guest {
+    Some(Guest {
         name: "bob".into(),
         display: "Bob".into(),
         role: ShareRole::Viewer,
@@ -118,7 +121,7 @@ fn the_scope_holds_the_shared_spaces_projects_without_their_environment() {
 
 #[test]
 fn the_owners_session_gets_everything_as_it_is() {
-    let (owner, mut queued) = session(Who::Owner, None);
+    let (owner, mut queued) = session(None, None);
     assert!(owner.owner() && owner.guest().is_none());
     let settings = Control::Settings {
         settings: Default::default(),
@@ -129,9 +132,9 @@ fn the_owners_session_gets_everything_as_it_is() {
         spaces: vec![space("home", &["/x"])],
         current: "home".into(),
     };
-    owner.deliver(0, &spaces, Some(&scope()));
+    owner.deliver(0, &spaces, (Some(&scope()), &HashSet::new()));
     // A terminal's: on the id itself, since it maps none.
-    owner.deliver(5, &Control::UnhookedAgent, None);
+    owner.deliver(5, &Control::UnhookedAgent, (None, &HashSet::new()));
     assert_eq!(
         sent(&mut queued),
         [(3, settings), (0, spaces), (5, Control::UnhookedAgent)]
@@ -158,18 +161,18 @@ fn a_teammates_session_gets_the_shared_spaces_only_and_never_the_owners_own() {
         spaces: vec![space("work", &["/r", "/g"]), space("home", &["/x"])],
         current: "home".into(),
     };
-    bob.deliver(0, &spaces, Some(&scope));
+    bob.deliver(0, &spaces, (Some(&scope), &HashSet::new()));
     let projects = Control::Projects {
         projects: all.clone(),
     };
-    bob.deliver(0, &projects, Some(&scope));
+    bob.deliver(0, &projects, (Some(&scope), &HashSet::new()));
     // Statuses of what he was sent only.
     let status = |path: &str| Control::WorktreeStatus {
         path: path.into(),
         status: None,
     };
-    bob.deliver(0, &status("/x"), Some(&scope));
-    bob.deliver(0, &status("/g/a"), None);
+    bob.deliver(0, &status("/x"), (Some(&scope), &HashSet::new()));
+    bob.deliver(0, &status("/g/a"), (Some(&scope), &HashSet::new()));
     // Refusals as they are, on any channel; the owner's own never.
     let refused = Control::NotAllowed {
         request: "save_file".into(),
@@ -181,10 +184,10 @@ fn a_teammates_session_gets_the_shared_spaces_only_and_never_the_owners_own() {
     };
     bob.reply(0, &settings, Some(&scope));
     // Without a scope, neither spaces nor projects.
-    bob.deliver(0, &spaces, None);
-    bob.deliver(0, &projects, None);
+    bob.deliver(0, &spaces, (None, &HashSet::new()));
+    bob.deliver(0, &projects, (None, &HashSet::new()));
     // A terminal it does not know.
-    bob.deliver(5, &refused, Some(&scope));
+    bob.deliver(5, &refused, (Some(&scope), &HashSet::new()));
     let mut shared = space("work", &["/r", "/g"]);
     shared.env = SpaceEnv::default();
     let shown = Control::Projects {
@@ -209,13 +212,20 @@ fn a_teammates_session_gets_the_shared_spaces_only_and_never_the_owners_own() {
     assert!(bob.view(&all, None).is_empty());
     // One it knows, by its channel.
     bob.channels().map(1, 5);
-    bob.deliver(5, &refused, Some(&scope));
+    bob.deliver(5, &refused, (Some(&scope), &HashSet::new()));
     assert_eq!(sent(&mut queued), [(1, refused)]);
+    // A project that left the shared spaces: its statuses no longer reach him, though he was
+    // sent it, nor any without a scope.
+    let left = Scope::new(&[space("work", &["/r"])], &["work".into()]);
+    bob.deliver(0, &status("/g/a"), (Some(&left), &HashSet::new()));
+    bob.deliver(0, &status("/r"), (None, &HashSet::new()));
+    bob.deliver(0, &status("/r"), (Some(&left), &HashSet::new()));
+    assert_eq!(sent(&mut queued), [(0, status("/r"))]);
 }
 
 #[test]
 fn a_session_notes_the_worktrees_it_is_sent_without_their_status() {
-    let (owner, _queued) = session(Who::Owner, None);
+    let (owner, _queued) = session(None, None);
     let status = WorktreeStatus {
         changes: 1,
         added: 1,
@@ -284,12 +294,12 @@ fn a_session_notes_the_worktrees_it_is_sent_without_their_status() {
     // Anything else changes nothing.
     owner.reply(0, &Control::UnhookedAgent, None);
     assert!(owner.known(&[&listed[0]]));
-    assert!(owner.sees("/r") && !owner.sees("/x"));
+    assert!(owner.sees("/r", None) && !owner.sees("/x", None));
 }
 
 #[test]
 fn a_session_keeps_its_own_view_lists_and_visibility() {
-    let (owner, _queued) = session(Who::Owner, None);
+    let (owner, _queued) = session(None, None);
     assert_eq!(owner.watched(), 0);
     owner.watch(7);
     assert_eq!(owner.watched(), 7);
@@ -309,7 +319,7 @@ fn a_session_keeps_its_own_view_lists_and_visibility() {
 #[test]
 fn the_sessions_are_listed_and_left_once() {
     let sessions = Sessions::default();
-    let (one, _q1) = session(Who::Owner, None);
+    let (one, _q1) = session(None, None);
     let (control, _q2) = mpsc::unbounded_channel();
     let (terminal, _) = mpsc::unbounded_channel();
     let two = Session::new(2, guest(), (None, None), None, control, terminal);

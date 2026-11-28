@@ -32,9 +32,9 @@ use tokio::task::JoinHandle;
 use tokio_util::codec::{FramedRead, FramedWrite};
 
 use super::State;
-use super::app::{Ended, Limits, out, write_prioritized};
+use super::app::{Ended, Limits, MAX_APP_ID, out, write_prioritized};
 use super::roles::{self, Rule};
-use super::session::{GUEST_CAP, Rate, Scope, Session, Who};
+use super::session::{GUEST_CAP, Rate, Scope, Session};
 use crate::VERSION;
 use crate::sharing::{self, Id, Store, Users};
 
@@ -73,7 +73,6 @@ pub(super) struct Share {
     /// Why sharing is on but its socket is not open; none while sharing is off.
     error: Mutex<Option<String>>,
     guests: Mutex<Vec<Seat>>,
-    next: AtomicU64,
     /// The last opening of the socket given ([`Open::generation`]).
     generation: AtomicU64,
     /// The connections not seated yet, by uid.
@@ -139,7 +138,6 @@ impl Share {
             open: Mutex::default(),
             error: Mutex::default(),
             guests: Mutex::default(),
-            next: AtomicU64::new(0),
             generation: AtomicU64::new(0),
             pending: Mutex::default(),
             logged: Mutex::default(),
@@ -217,6 +215,22 @@ impl State {
 
     /// Checks and saves `sharing`, then opens, changes or closes the shared socket to match:
     /// the reply for the app. It looks up users and groups: run it off the async threads.
+    /// The space `id` is being deleted: it leaves the Sharing list first, saved, and every
+    /// teammate who could see it is closed, so a space made later with its id (they are given
+    /// again) is never shared unasked. Why not, when the list cannot be saved: the space is then
+    /// not deleted. It saves a file: run it off the async threads.
+    pub(super) fn unshare_space(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let mut sharing = self.share.store.get();
+        if !sharing.spaces.iter().any(|s| s == id) {
+            return Ok(());
+        }
+        sharing.spaces.retain(|s| s != id);
+        (self.share.store.set(sharing))
+            .map_err(|err| format!("Cannot take the space off the Sharing list: {err}"))?;
+        self.apply_sharing();
+        Ok(())
+    }
+
     pub(super) fn set_sharing(self: &Arc<Self>, sharing: Sharing) -> Control {
         let failed = |message: String| Control::SharingFailed { message };
         let share = &self.share;
@@ -271,12 +285,18 @@ impl State {
             }
             open.as_ref().map(|open| open.generation)
         };
-        // As seated: the same opening, the same role and the same shared spaces.
+        // As seated: the same opening, the same role and the same shared spaces (as a set: a
+        // reorder changes nothing anyone sees).
+        let spaces = |list: &[String]| {
+            list.iter()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>()
+        };
         let listed = |seat: &Seat| {
             let person = sharing.people.iter().find(|p| p.login == seat.login);
             current == Some(seat.generation)
                 && person.is_some_and(|p| p.role == seat.role)
-                && sharing.spaces == seat.spaces
+                && spaces(&sharing.spaces) == spaces(&seat.spaces)
         };
         for seat in lock(&share.guests).iter().filter(|seat| !listed(seat)) {
             seat.close.notify_one();
@@ -396,7 +416,7 @@ async fn guest(stream: UnixStream, state: Arc<State>, generation: u64) {
         Err(why) => Outcome::Refused(why),
         Ok(_) => {
             let hello = tokio::time::timeout(HELLO_WAIT, read_hello(&mut read)).await;
-            seat(share, name.as_deref(), generation, hello.ok().flatten())
+            seat(&state, name.as_deref(), generation, hello.ok().flatten())
         }
     };
     drop(pending);
@@ -427,7 +447,8 @@ async fn guest(stream: UnixStream, state: Arc<State>, generation: u64) {
 /// seats held, so a person removed or a socket closed meanwhile is never seated. The same
 /// person's app launch (`app_id`) takes over its seat still open (a stale one after a silent
 /// drop, spike §4); another one of theirs needs a seat of its own.
-fn seat(share: &Share, name: Option<&str>, generation: u64, hello: Option<Control>) -> Outcome {
+fn seat(state: &State, name: Option<&str>, generation: u64, hello: Option<Control>) -> Outcome {
+    let share = &state.share;
     let mut guests = lock(&share.guests);
     let owner = &share.owner;
     let app_id = match &hello {
@@ -451,9 +472,12 @@ fn seat(share: &Share, name: Option<&str>, generation: u64, hello: Option<Contro
         Some(Control::Hello { .. }) => match share.listed(name, generation) {
             Err(why) => Outcome::Refused(why),
             Ok(guest) => {
-                // Taken over: its session closes, and its seat is this one's.
+                // Taken over: its session leaves now (so its end says nothing of the service's
+                // life) and closes, and its seat is this one's.
                 if let Some(at) = guests.iter().position(|s| same(s, &guest.name)) {
-                    guests.remove(at).close.notify_one();
+                    let old = guests.remove(at);
+                    state.apps.remove_id(old.id);
+                    old.close.notify_one();
                 }
                 if guests.len() >= GUESTS {
                     return Outcome::Busy(format!(
@@ -466,7 +490,8 @@ fn seat(share: &Share, name: Option<&str>, generation: u64, hello: Option<Contro
                     ));
                 }
                 let seat = Seat {
-                    id: share.next.fetch_add(1, Ordering::Relaxed),
+                    // Its session's id too.
+                    id: state.session_id(),
                     login: guest.name.clone(),
                     role: guest.role,
                     spaces: share.store.get().spaces,
@@ -482,9 +507,6 @@ fn seat(share: &Share, name: Option<&str>, generation: u64, hello: Option<Contro
         _ => Outcome::Refused("expected a hello message".into()),
     }
 }
-
-/// The longest `app_id` a teammate's `hello` may give, in bytes (as the owner's socket's).
-const MAX_APP_ID: usize = 128;
 
 /// A seated teammate: welcomed, then served as a session of its own until it closes, is closed
 /// (a takeover, the Sharing list) or goes past a cap (D29.10): its queue (its writer ends), or
@@ -510,8 +532,8 @@ async fn served(
     let scope = state.scope_if(true);
     let space = scope.as_ref().and_then(Scope::first);
     let session = Session::new(
-        state.session_id(),
-        Who::Guest(you),
+        id,
+        Some(you),
         (app_id, None),
         space,
         control_tx,
@@ -612,3 +634,6 @@ impl State {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(super) mod testing;

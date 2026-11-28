@@ -514,6 +514,7 @@ impl State {
     ) -> Self {
         // Hive's folder in production (`with_snapshots`), the test's folder in tests.
         let bin_dir_snapshots = bin_dir.join("snapshots");
+        #[cfg(unix)]
         let restore_file = restore.file.clone();
         Self {
             apps: Default::default(),
@@ -794,8 +795,15 @@ impl State {
     async fn to_app(&self, channel: u32, message: &Control) {
         let sessions = self.apps.all();
         let scope = self.scope(&sessions);
+        // The terminals some session has: only theirs get its messages.
+        let taken: HashSet<u32> = match channel {
+            0 => HashSet::new(),
+            _ => (sessions.iter())
+                .flat_map(|s| s.channels().mapped().collect::<Vec<_>>())
+                .collect(),
+        };
         for session in &sessions {
-            session.deliver(channel, message, scope.as_ref());
+            session.deliver(channel, message, (scope.as_ref(), &taken));
         }
     }
 
@@ -806,11 +814,14 @@ impl State {
     }
 
     /// The answer to a request of `session`'s that changed what every session has (the spaces,
-    /// the settings): to every session, so a change one app made shows in the others; a refusal
-    /// to it only.
+    /// the settings, the Sharing settings, a worktree's comments): to every session (each as it
+    /// may see it), so a change one app made shows in the others; a refusal to it only.
     async fn changed(&self, session: &Session, message: &Control) {
         match message {
-            Control::Spaces { .. } | Control::Settings { .. } => self.to_app(0, message).await,
+            Control::Spaces { .. }
+            | Control::Settings { .. }
+            | Control::Sharing { .. }
+            | Control::Comments { .. } => self.to_app(0, message).await,
             _ => self.reply(session, 0, message),
         }
     }
@@ -1262,9 +1273,18 @@ impl State {
         path: String,
         request: crate::comments::Request,
     ) {
-        let state = self.clone();
-        self.projects(session, move |projects| {
-            crate::comments::answer(projects, &state.comments, path, request)
+        // A change (add, resolve, delete) is every session's (spike §4: comments are shared);
+        // the list the asker's.
+        let listed = matches!(request, crate::comments::Request::List);
+        let (state, session) = (self.clone(), session.clone());
+        tokio::spawn(async move {
+            let reply = tokio::task::block_in_place(|| {
+                crate::comments::answer(&state.projects, &state.comments, path, request)
+            });
+            match listed {
+                true => state.reply(&session, 0, &reply),
+                false => state.changed(&session, &reply).await,
+            }
         });
     }
 
@@ -1724,7 +1744,7 @@ fn test_app(
 ) {
     let (control, control_rx) = mpsc::unbounded_channel();
     let (terminal, terminal_rx) = mpsc::unbounded_channel();
-    let who = session::Who::Owner;
+    let who = None;
     let session = Session::new(
         state.session_id(),
         who,
@@ -1949,6 +1969,68 @@ mod tests {
         watching.abort();
     }
 
+    #[tokio::test]
+    async fn an_app_hears_of_its_own_terminals_and_the_kept_ones_never_anothers() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (one, mut to_one, _) = test_app(&state, None);
+        let (two, mut to_two, _) = test_app(&state, None);
+        // Each opened a terminal on its channel 1: the first is terminal 1, the second 2.
+        one.channels().map(1, 1);
+        two.channels().map(1, 2);
+        let sent = |queue: &mut mpsc::UnboundedReceiver<Frame>| {
+            let frames = std::iter::from_fn(|| queue.try_recv().ok());
+            frames
+                .map(|f| (f.channel, f.to_control().unwrap()))
+                .collect::<Vec<_>>()
+        };
+        state.to_app(2, &Control::UnhookedAgent).await;
+        assert_eq!(sent(&mut to_two), [(1, Control::UnhookedAgent)]);
+        assert_eq!(sent(&mut to_one), []);
+        state.to_app(1, &Control::UnhookedAgent).await;
+        assert_eq!(sent(&mut to_one), [(1, Control::UnhookedAgent)]);
+        assert_eq!(sent(&mut to_two), []);
+        // A kept one no app has attached yet: every app hears of it by its id.
+        state.to_app(9, &Control::UnhookedAgent).await;
+        assert_eq!(sent(&mut to_one), [(9, Control::UnhookedAgent)]);
+        assert_eq!(sent(&mut to_two), [(9, Control::UnhookedAgent)]);
+    }
+
+    #[tokio::test]
+    async fn a_change_one_app_made_reaches_every_app_and_a_refusal_only_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (one, mut to_one, _) = test_app(&state, None);
+        let (_two, mut to_two, _) = test_app(&state, None);
+        let sharing = Control::Sharing {
+            sharing: Default::default(),
+            owner: "alice".into(),
+            groups: vec![],
+            spaces: vec![],
+            unavailable: None,
+            error: None,
+        };
+        let comments = Control::Comments {
+            path: "/r".into(),
+            comments: vec![],
+        };
+        let settings = crate::settings::message(Default::default());
+        let spaces = state.projects.spaces_message();
+        for message in [&sharing, &comments, &settings, &spaces] {
+            state.changed(&one, message).await;
+            for queue in [&mut to_one, &mut to_two] {
+                let got = queue.try_recv().unwrap().to_control().unwrap();
+                assert_eq!(&got, message);
+            }
+        }
+        let refused = Control::SpaceFailed {
+            message: "no".into(),
+        };
+        state.changed(&one, &refused).await;
+        assert_eq!(to_one.try_recv().unwrap().to_control().unwrap(), refused);
+        assert!(to_two.try_recv().is_err());
+    }
+
     #[test]
     fn a_reply_to_one_app_of_several_is_not_every_apps() {
         let dir = tempfile::tempdir().unwrap();
@@ -1966,7 +2048,7 @@ mod tests {
         let state = test_state(dir.path());
         let (control, mut sent) = mpsc::unbounded_channel();
         let (terminal, _) = mpsc::unbounded_channel();
-        let who = session::Who::Guest(hive_protocol::Guest {
+        let who = Some(hive_protocol::Guest {
             name: "bob".into(),
             display: "Bob".into(),
             role: hive_protocol::ShareRole::Viewer,

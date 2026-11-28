@@ -13,36 +13,41 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
-use hive_protocol::{Control, Frame, FrameType, Guest, Project, Space, Worktree};
+#[cfg(unix)]
+use hive_protocol::FrameType;
+use hive_protocol::{Control, Frame, Guest, Project, Space, Worktree};
 use tokio::sync::{Notify, mpsc};
 
 use super::Watching;
 use super::roles::{self, Audience};
 
 /// The most frames waiting to be written to a teammate's app (D29.10, as the app's own
-/// `QUEUE_FRAMES`, 26.19).
+/// `QUEUE_FRAMES`, 26.19). Teammates join a remote Linux service only, so the caps are Unix's.
+#[cfg(unix)]
 pub const QUEUE_FRAMES: usize = 1024;
 /// The most bytes waiting to be written to a teammate's app (D29.10).
+#[cfg(unix)]
 pub const QUEUE_BYTES: usize = 64 << 20;
 /// The most control and data frames a teammate's app sends in [`RATE_WINDOW`] (D29.10).
+#[cfg(unix)]
 pub const RATE: usize = 1000;
 /// The most bytes a teammate's app sends in [`RATE_WINDOW`] (D29.10).
+#[cfg(unix)]
 pub const RATE_BYTES: usize = 16 << 20;
+#[cfg(unix)]
 const RATE_WINDOW: Duration = Duration::from_secs(1);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whose app a session is.
-pub(super) enum Who {
-    /// The owner's, on the owner's own `0600` socket.
-    Owner,
-    /// A teammate's, on the shared socket (29.12): who the kernel says they are.
-    Guest(Guest),
-}
+/// Whose app a session is: the owner's (`None`, on the owner's own `0600` socket), or a
+/// teammate's, on the shared socket (29.12): who the kernel says they are.
+pub(super) type Who = Option<Guest>;
 
 /// The channels a session knows terminals by, both ways: its own channel (the one its app picked
 /// in `open_terminal`, or attached on) and the terminal's id in the service.
@@ -63,12 +68,13 @@ impl Channels {
         }
     }
 
-    /// The session's channel for `terminal`: the one mapped; for an owner's, the id itself when
-    /// the session does not use that number for another terminal.
-    pub(super) fn channel(&self, terminal: u32, owner: bool) -> Option<u32> {
+    /// The session's channel for `terminal`: the one mapped; else, with `fallback` (an owner's
+    /// session, for a terminal no session has: a kept one not attached yet, 26.16), the id itself
+    /// when the session does not use that number for another terminal.
+    pub(super) fn channel(&self, terminal: u32, fallback: bool) -> Option<u32> {
         match self.channels.get(&terminal) {
             Some(channel) => Some(*channel),
-            None => (owner && !self.terminals.contains_key(&terminal)).then_some(terminal),
+            None => (fallback && !self.terminals.contains_key(&terminal)).then_some(terminal),
         }
     }
 
@@ -127,15 +133,27 @@ impl Scope {
 
     /// Whether `project` (a group's repository by its group) is in a shared space.
     pub(super) fn holds(&self, project: &Project) -> bool {
-        self.projects
-            .contains(project.parent.as_ref().unwrap_or(&project.id))
+        self.holds_id(&project.id, project.parent.as_deref())
+    }
+
+    /// Whether the project `id` of the group `parent`, if any, is in a shared space.
+    fn holds_id(&self, id: &str, parent: Option<&str>) -> bool {
+        self.projects.contains(parent.unwrap_or(id))
     }
 
     /// The first shared space, a teammate's selected one when it joins (the orchestrator's
     /// default for 29.13).
+    #[cfg(unix)]
     pub(super) fn first(&self) -> Option<String> {
         self.spaces.first().map(|space| space.id.clone())
     }
+}
+
+/// A project as a session was sent it: its group, and its worktrees without their status.
+#[derive(Debug, PartialEq)]
+pub(super) struct Sent {
+    parent: Option<String>,
+    worktrees: Vec<Worktree>,
 }
 
 /// One app connection's session.
@@ -164,7 +182,7 @@ pub(super) struct Session {
     /// The scripts it has (23.4), so a change to them is sent unasked.
     scripted: Mutex<Option<Control>>,
     /// Each project's worktrees as last sent to it (without status).
-    worktrees_sent: Mutex<HashMap<String, Vec<Worktree>>>,
+    worktrees_sent: Mutex<HashMap<String, Sent>>,
     /// A teammate's selected space; the owner's is the service's current one.
     space: Option<String>,
 }
@@ -198,20 +216,19 @@ impl Session {
     }
 
     /// The same session, closed by `close` (a teammate's seat's, 29.12).
+    #[cfg(unix)]
     pub(super) fn closed_by(mut self, close: Arc<Notify>) -> Self {
         self.close = close;
         self
     }
 
     pub(super) fn owner(&self) -> bool {
-        matches!(self.who, Who::Owner)
+        self.who.is_none()
     }
 
+    #[cfg(unix)]
     pub(super) fn guest(&self) -> Option<&Guest> {
-        match &self.who {
-            Who::Owner => None,
-            Who::Guest(guest) => Some(guest),
-        }
+        self.who.as_ref()
     }
 
     pub(super) fn channels(&self) -> MutexGuard<'_, Channels> {
@@ -231,7 +248,7 @@ impl Session {
         lock(&self.scripted)
     }
 
-    pub(super) fn worktrees_sent(&self) -> MutexGuard<'_, HashMap<String, Vec<Worktree>>> {
+    pub(super) fn worktrees_sent(&self) -> MutexGuard<'_, HashMap<String, Sent>> {
         lock(&self.worktrees_sent)
     }
 
@@ -252,9 +269,9 @@ impl Session {
         scope: Option<&Scope>,
     ) -> Vec<&'a Project> {
         match (&self.who, scope) {
-            (Who::Owner, _) => projects.iter().collect(),
-            (Who::Guest(_), Some(scope)) => projects.iter().filter(|p| scope.holds(p)).collect(),
-            (Who::Guest(_), None) => Vec::new(),
+            (None, _) => projects.iter().collect(),
+            (Some(_), Some(scope)) => projects.iter().filter(|p| scope.holds(p)).collect(),
+            (Some(_), None) => Vec::new(),
         }
     }
 
@@ -262,7 +279,8 @@ impl Session {
     pub(super) fn known(&self, projects: &[&Project]) -> bool {
         let sent = self.worktrees_sent();
         sent.len() == projects.len()
-            && (projects.iter()).all(|p| sent.get(&p.id) == Some(&p.worktrees))
+            && (projects.iter())
+                .all(|p| sent.get(&p.id).map(|s| &s.worktrees) == Some(&p.worktrees))
     }
 
     /// Notes the projects `message` gives it, their worktrees without their status (as git's
@@ -273,7 +291,10 @@ impl Session {
                 status: None,
                 ..w.clone()
             };
-            project.worktrees.iter().map(bare).collect()
+            Sent {
+                parent: project.parent.clone(),
+                worktrees: project.worktrees.iter().map(bare).collect(),
+            }
         };
         let mut sent = self.worktrees_sent();
         match message {
@@ -298,10 +319,13 @@ impl Session {
         }
     }
 
-    /// Whether it was sent the worktree `path`.
-    fn sees(&self, path: &str) -> bool {
+    /// Whether it was sent the worktree `path`, of a project `scope` still holds when given.
+    fn sees(&self, path: &str, scope: Option<&Scope>) -> bool {
         let sent = self.worktrees_sent();
-        sent.values().flatten().any(|w| w.path == path)
+        let held = |id: &String, sent: &Sent| {
+            scope.is_none_or(|scope| scope.holds_id(id, sent.parent.as_deref()))
+        };
+        (sent.iter()).any(|(id, s)| held(id, s) && s.worktrees.iter().any(|w| w.path == path))
     }
 
     /// What a teammate's session gets of `message` ([`roles::audience`]), filtered to `scope`
@@ -319,7 +343,9 @@ impl Session {
                     projects: shared.cloned().collect(),
                 }
             }
-            (Audience::Status, Control::WorktreeStatus { path, .. }, _) if self.sees(path) => {
+            (Audience::Status, Control::WorktreeStatus { path, .. }, Some(scope))
+                if self.sees(path, Some(scope)) =>
+            {
                 message.clone()
             }
             _ => return None,
@@ -331,8 +357,8 @@ impl Session {
     /// the owner's, as [`Session::for_guest`] lets it for a teammate's.
     pub(super) fn reply(&self, channel: u32, message: &Control, scope: Option<&Scope>) {
         let shown = match &self.who {
-            Who::Owner => Cow::Borrowed(message),
-            Who::Guest(_) => match self.for_guest(message, scope) {
+            None => Cow::Borrowed(message),
+            Some(_) => match self.for_guest(message, scope) {
                 Some(shown) => Cow::Owned(shown),
                 None => return,
             },
@@ -347,11 +373,21 @@ impl Session {
     }
 
     /// Queues `message` of the service's `terminal` (0: of the service), on the channel it knows
-    /// the terminal by; nothing when it does not know it.
-    pub(super) fn deliver(&self, terminal: u32, message: &Control, scope: Option<&Scope>) {
+    /// the terminal by; nothing when it does not know it. An owner's also gets a terminal no
+    /// session has (not in `taken`) by its id: a kept one, before an app attaches it; never
+    /// another app's (the orchestrator's default until 29.14).
+    pub(super) fn deliver(
+        &self,
+        terminal: u32,
+        message: &Control,
+        (scope, taken): (Option<&Scope>, &HashSet<u32>),
+    ) {
         let channel = match terminal {
             0 => Some(0),
-            terminal => self.channels().channel(terminal, self.owner()),
+            terminal => {
+                let fallback = self.owner() && !taken.contains(&terminal);
+                self.channels().channel(terminal, fallback)
+            }
         };
         if let Some(channel) = channel {
             self.reply(channel, message, scope);
@@ -361,6 +397,7 @@ impl Session {
 
 /// Counts what a teammate's app sends (D29.10): more than [`RATE`] control or data frames, or
 /// [`RATE_BYTES`] bytes of any frames, in [`RATE_WINDOW`] drops it.
+#[cfg(unix)]
 #[derive(Default)]
 pub(super) struct Rate {
     since: Option<Instant>,
@@ -368,6 +405,7 @@ pub(super) struct Rate {
     bytes: usize,
 }
 
+#[cfg(unix)]
 impl Rate {
     /// Counts `frame`, read at `now`: why the session is dropped, when it went past a cap.
     pub(super) fn count(&mut self, now: Instant, frame: &Frame) -> Result<(), String> {
@@ -403,6 +441,7 @@ pub(super) struct Cap {
 }
 
 /// A teammate's: [`QUEUE_FRAMES`] and [`QUEUE_BYTES`].
+#[cfg(unix)]
 pub(super) const GUEST_CAP: Cap = Cap {
     frames: QUEUE_FRAMES,
     bytes: QUEUE_BYTES,
@@ -434,9 +473,14 @@ impl Sessions {
 
     /// Takes `session` out; false when it was not there (taken over meanwhile).
     pub(super) fn remove(&self, session: &Session) -> bool {
+        self.remove_id(session.id)
+    }
+
+    /// Takes the session `id` out; false when it was not there.
+    pub(super) fn remove_id(&self, id: u64) -> bool {
         let mut sessions = self.lock();
         let before = sessions.len();
-        sessions.retain(|s| s.id != session.id);
+        sessions.retain(|s| s.id != id);
         sessions.len() != before
     }
 }

@@ -10,6 +10,7 @@
 use hive_protocol::Control;
 
 /// What a teammate's request gets.
+#[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Rule {
     /// `bye`: the end of their own session only (a guest's `end` is ignored, spike §4).
@@ -45,6 +46,7 @@ macro_rules! tables {
         messages { $($audience:ident: $($received:ident)|+;)+ }
     ) => {
         /// What a teammate's `request` gets.
+        #[cfg(unix)]
         pub(super) fn rule(request: &Control) -> Rule {
             match request {
                 $($(Control::$sent { .. })|+ => Rule::$request,)+
@@ -59,7 +61,7 @@ macro_rules! tables {
         }
 
         /// Every variant with its rule, by name.
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         pub(super) const RULES: &[(&str, Rule)] = &[$($((stringify!($sent), Rule::$request),)+)+];
 
         /// Every variant with its audience, by name.
@@ -153,6 +155,7 @@ tables! {
 }
 
 /// A message's type, as the protocol names it (`save_file`, …).
+#[cfg(unix)]
 pub(super) fn name(message: &Control) -> String {
     let value = serde_json::to_value(message).unwrap_or_default();
     value["type"].as_str().unwrap_or_default().to_owned()
@@ -162,6 +165,7 @@ pub(super) fn name(message: &Control) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn every_variant_has_one_rule_and_one_audience() {
         let mut names: Vec<_> = RULES.iter().map(|(name, _)| *name).collect();
@@ -175,6 +179,7 @@ mod tests {
         assert_eq!(heard, names, "the two tables name the same variants");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_teammate_may_ask_for_nothing_yet_but_its_goodbye() {
         // Only `bye` is not refused; every message a service sends is unexpected from an app.
@@ -224,6 +229,7 @@ mod tests {
         assert_eq!(audience(&settings), Audience::Never);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_message_is_named_as_the_protocol_names_it() {
         let save = Control::DeleteFile {

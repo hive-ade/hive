@@ -646,7 +646,7 @@ mod tests {
             display: "Bob".into(),
             role: hive_protocol::ShareRole::Collaborator,
         };
-        let who = super::super::session::Who::Guest(guest);
+        let who = Some(guest);
         let guest = Session::new(9, who, (None, None), None, control, terminal);
         state.attach(&guest, 2, 0).await;
         assert!(guest_replayed.try_recv().is_err());

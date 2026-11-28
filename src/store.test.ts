@@ -762,6 +762,14 @@ test("sessions are stored as listed; a deleted one leaves, a refused delete says
   expect([notice(), noticeKind()]).toEqual(["Cannot delete the session: busy", "error"]);
 });
 
+test("a shared service's busy, limit and not_allowed change nothing the UI shows yet (29.13a)", () => {
+  const before = useHive.getState();
+  apply({ type: "busy", message: "full" });
+  apply({ type: "limit", message: "left more than 1024 messages unread" });
+  apply({ type: "not_allowed", request: "save_file" });
+  expect(useHive.getState()).toEqual(before);
+});
+
 test("a notice from the service is an error toast: it stays until dismissed", () => {
   apply({ type: "notice", message: "No GitHub token for me" });
   expect([notice(), noticeKind()]).toEqual(["No GitHub token for me", "error"]);
