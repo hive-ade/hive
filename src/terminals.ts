@@ -363,22 +363,53 @@ async function startTerminal(
   const search = new SearchAddon();
   term.loadAddon(search);
   const accent = new AccentKey(term);
+  const held = new HeldKey(term);
   term.onData((typed) => {
     const s = useHive.getState();
-    const data = accent.through(typed);
+    const data = held.through(accent.through(typed));
     // A remote's terminal takes no input while its link is down (26.18): its overlay says so.
-    if (!s.terminals[id]?.exited && !linkDown(s, host)) void transport.writeTerminal(id, data);
+    if (data && !s.terminals[id]?.exited && !linkDown(s, host)) {
+      void transport.writeTerminal(id, data);
+    }
   });
   term.onResize(({ cols, rows }) => void transport.resizeTerminal(id, cols, rows));
-  term.attachCustomKeyEventHandler((event) => keys(term, marks, accent, event));
+  term.attachCustomKeyEventHandler((event) => {
+    held.key(event);
+    return keys(term, marks, accent, event);
+  });
   const el = document.createElement("div");
-  el.addEventListener("compositionend", (event) => accent.ended(event.data), { capture: true });
+  // Before xterm's own listeners, on its textarea inside the pane.
+  el.addEventListener("compositionstart", () => held.started(), { capture: true });
+  el.addEventListener("compositionupdate", (event) => held.updated(event.data), { capture: true });
+  el.addEventListener(
+    "compositionend",
+    (event) => {
+      accent.ended(event.data);
+      held.ended(event.data);
+    },
+    { capture: true },
+  );
+  el.addEventListener("input", (event) => held.input(event as InputEvent), { capture: true });
   el.className = "terminal-pane";
   el.dataset.terminal = String(id);
   el.hidden = true;
   el.addEventListener("focusin", () => focusPane(id));
   // An Option released while the terminal had no focus never sends its keyup here.
-  el.addEventListener("focusout", () => optionsDown.clear());
+  el.addEventListener("focusout", () => {
+    optionsDown.clear();
+    held.close();
+    accent.release();
+  });
+  // A click in the pane is never the accent menu's (its own window): the menu closes, and a
+  // dead ~ it commits is no ~ (29.22).
+  el.addEventListener(
+    "mousedown",
+    () => {
+      held.close();
+      accent.release();
+    },
+    { capture: true },
+  );
   // Before xterm's own listener, on its textarea inside the pane.
   el.addEventListener("paste", (event) => onPaste(term, event), { capture: true });
   copyOnSelect(term, el);
@@ -498,31 +529,62 @@ function macKey(term: Terminal, marks: Marks, event: KeyboardEvent): boolean {
 class AccentKey {
   /** The text of the composition that ended last, until the next keydown. */
   private text = "";
-  /** The accents xterm has not sent yet, oldest first, each with the key taken after it. */
-  private readonly waiting: { accent: string; rest: string }[] = [];
+  /**
+   * The accent of the composition that ended last while xterm has not sent it, until a key is
+   * taken after it (it then waits in `waiting`). One only: an accent xterm never sends (a blur
+   * right after it) is replaced by the next, never left behind to take a later key (29.21).
+   */
+  // Two identical accents both unsent in one task share this slot, so a key taken after the
+  // second could follow the first (`'t'` for `''t`): practically unreachable, since xterm
+  // sends each composition on the next task and a dead key's keydown never comes in between.
+  private unsent = "";
+  /**
+   * The accents xterm has not sent yet, oldest first, each with what goes for it (`out`: the
+   * accent, or `~` for the dead ~'s `˜`, 29.22) and the key taken after it.
+   */
+  private readonly waiting: AccentWaiting[] = [];
+  /** The dead ~'s `˜` xterm sent, held back until the next key says what it is (29.22). */
+  private tilde = false;
 
   constructor(private readonly term: Terminal) {}
 
-  /** A composition ended with `data`, which xterm sends next: an accent waits for it. */
+  /** A composition ended with `data`, which xterm sends next. */
   ended(data: string): void {
     this.text = data;
-    if (accentText(data)) this.waiting.push({ accent: data, rest: "" });
+    this.unsent = accentText(data) ? data : "";
   }
 
   /**
    * What goes to the PTY for `data` xterm sends: each waiting accent it starts with, followed
    * by the key taken after it. Anything else (a key Hive sends itself, a focus report) passes
-   * as it is, and the accents keep waiting.
+   * as it is, and the accents keep waiting. The dead ~'s `˜` is held back (`tilde`).
    */
   through(data: string): string {
     let out = "";
     let left = data;
     while (this.waiting[0] && left.startsWith(this.waiting[0].accent)) {
-      const { accent, rest } = this.waiting.shift() as { accent: string; rest: string };
-      out += accent + rest;
+      const { accent, out: sent, rest } = this.waiting.shift() as AccentWaiting;
+      out += sent + rest;
       left = left.slice(accent.length);
     }
+    if (isMac() && this.unsent === DEAD_TILDE && left.startsWith(DEAD_TILDE)) {
+      this.tilde = true;
+      left = left.slice(DEAD_TILDE.length);
+    }
+    // The last accent is sent (with others xterm sends in one piece, or after them).
+    if (this.unsent && (this.tilde || left.includes(this.unsent))) this.unsent = "";
     return out + left;
+  }
+
+  /**
+   * The `˜` goes as the layout gave it (any other key, focus loss, a click): held back, at
+   * once; not sent yet (xterm sends it inside that key's keydown), as xterm sends it.
+   */
+  release(): void {
+    if (this.unsent === DEAD_TILDE) this.unsent = "";
+    if (!this.tilde) return;
+    this.tilde = false;
+    this.term.input(DEAD_TILDE);
   }
 
   /**
@@ -536,13 +598,22 @@ class AccentKey {
     const [first, next, ...more] = [...event.key];
     const plain = !composing(event) && !event.metaKey && !event.ctrlKey;
     if (!isMac() || !accentText(text) || !plain || first !== text || !next || more.length) {
+      this.release();
       return false;
     }
     event.preventDefault();
-    const last = this.waiting.at(-1);
-    // Its accent is the last one waiting, or xterm sent it already.
-    if (!last) return this.send(next);
-    last.rest = next;
+    // The dead ~ before a key it does not combine with is a ~ (29.22).
+    const out = text === DEAD_TILDE ? "~" : text;
+    if (this.tilde) {
+      this.tilde = false;
+      return this.send(out + next);
+    }
+    // xterm sent its accent already.
+    if (!this.unsent) return this.send(next);
+    // Bounded: past that many in one task, those before go out first, in order.
+    if (this.waiting.length >= MAX_WAITING) this.flush();
+    this.waiting.push({ accent: this.unsent, out, rest: next });
+    this.unsent = "";
     // Never lost: one xterm never sent as it was (its data did not start with it) goes out on
     // a later task, after xterm's own send of the composition, which was asked for first.
     setTimeout(() => this.flush(), 0);
@@ -560,6 +631,105 @@ class AccentKey {
     return true;
   }
 }
+
+/**
+ * Press and hold on macOS (29.20): a letter held down shows macOS' accent menu, and the letter
+ * picked there replaces the held one. xterm sent the held letter at its keydown; the pick came
+ * either as a plain input (by its number, which xterm never sends while that key is down, or by
+ * the mouse, which xterm sends after the letter) or as a composition xterm sends after the
+ * letter (by the arrows and Return). Hive sends a Backspace (DEL, what xterm's Backspace sends)
+ * then the letter picked, once, as Terminal.app erases the held letter; a program reading raw
+ * keys gets both, and a DEL cannot undo what the held letter did there. Escape (a composing
+ * keydown xterm never sends), focus loss, a click in the pane or any other key closes the menu.
+ */
+class HeldKey {
+  /** The letter of the last keydown that typed one, while that key is down. */
+  private down = "";
+  /** That letter once a repeat of it went to the menu (a composing keydown): the menu is up. */
+  private held = "";
+  /** The held letter while the composition going on is the menu's (the arrows'). */
+  private menu = "";
+  /** What the menu's composition committed, for xterm's next send only. */
+  private picked: { text: string; held: string } | null = null;
+
+  constructor(private readonly term: Terminal) {}
+
+  /** Every key event xterm gets: any other key typed closes the menu. */
+  key(event: KeyboardEvent): void {
+    // Case aside: Shift may be released first (keydown `A`, keyup `a`).
+    if (event.type === "keyup" && event.key.toLowerCase() === this.down.toLowerCase()) {
+      this.down = "";
+    }
+    if (event.type !== "keydown") return;
+    if (event.keyCode !== COMPOSING) {
+      this.close();
+      this.down = isMac() && /^\p{L}$/u.test(event.key) ? event.key : "";
+    } else if (event.key === "Escape") this.close();
+    else if (this.down && event.key === this.down) this.held = this.down;
+  }
+
+  /** The menu is closed (Escape, focus loss, a click in the pane, another key). */
+  close(): void {
+    this.held = "";
+  }
+
+  /** A composition starts: the menu's when it is up. */
+  started(): void {
+    this.menu = this.held;
+  }
+
+  /** A composition shows `data`: a dead key's accent is not the menu's (it closed it). */
+  updated(data: string): void {
+    if (!this.menu || !accentText(data)) return;
+    this.menu = "";
+    this.held = "";
+  }
+
+  /** A composition ended with `data`: the menu's pick, when it was the menu's. */
+  ended(data: string): void {
+    if (!this.menu) return;
+    this.picked = { text: data, held: this.menu };
+    this.menu = "";
+    this.held = "";
+  }
+
+  /** An input: a pick by its number or the mouse while the menu is up, sent after a DEL. */
+  input(event: InputEvent): void {
+    const data = event.data;
+    if (!this.held || event.inputType !== "insertText" || event.isComposing || !data) return;
+    this.held = "";
+    // xterm never sends it, nor finds it in its field later.
+    event.stopImmediatePropagation();
+    const area = event.target as HTMLTextAreaElement;
+    if (area.value.endsWith(data)) area.value = area.value.slice(0, -data.length);
+    this.term.input(`\x7f${data}`);
+  }
+
+  /**
+   * What goes to the PTY for `data` xterm sends: the menu's pick after a DEL; the held letter
+   * itself (the arrows then Escape commit it again) not at all. Only xterm's next send: a pick
+   * it never sent (an empty one, a focus loss) leaves nothing behind.
+   */
+  through(data: string): string {
+    const picked = this.picked;
+    this.picked = null;
+    if (!picked?.text || !data.startsWith(picked.text)) return data;
+    if (picked.text === picked.held) return data.slice(picked.text.length);
+    return `\x7f${data}`;
+  }
+}
+
+/** The keyCode of a keydown the input method takes (a composition's, the accent menu's). */
+const COMPOSING = 229;
+
+/** A key taken after an accent xterm has not sent yet (`AccentKey`). */
+type AccentWaiting = { accent: string; out: string; rest: string };
+
+/** What the Brazilian layout's dead ~ commits before a key it does not combine with (U+02DC). */
+const DEAD_TILDE = "˜";
+
+/** At most that many keys wait for their accents (`AccentKey`); far more than a task takes. */
+const MAX_WAITING = 64;
 
 /** Whether a composition's text is an accent: one code point, not a letter (an IME's are). */
 const accentText = (text: string) => [...text].length === 1 && !/\p{L}/u.test(text);

@@ -28,7 +28,12 @@ function compose(page: Page, accent: string, letter: string): Promise<void> {
         field.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }));
       event("compositionstart", "");
       event("compositionupdate", accent);
-      field.value += letter;
+      // As the engine inserts text: through the element's own setter, not React's tracker on the
+      // node. Written through the tracker, React saw no change on `input`, never stored the
+      // letter, and its next render (any store update) put the old value back (the palette
+      // lost its first letter, intermittently).
+      const native = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value");
+      native?.set?.call(field, field.value + letter);
       event("compositionupdate", letter);
       event("compositionend", letter);
       field.dispatchEvent(new InputEvent("input", { data: letter, bubbles: true }));
