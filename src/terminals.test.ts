@@ -1340,6 +1340,13 @@ const byNumber = (digit: string, letter: string) => async (area: HTMLTextAreaEle
   key(area, "keyup", digit, digit.charCodeAt(0));
 };
 
+/** Text with no key before it: a pick with the mouse, dictation, the Character Viewer. */
+const bare = (letter: string) => async (area: HTMLTextAreaElement) => {
+  area.value += letter;
+  const input = new InputEvent("input", { inputType: "insertText", bubbles: true, composed: true });
+  textEvent(area, input, letter);
+};
+
 /** The menu's pick by the arrows then Return: a composition of each letter shown, committed. */
 const byArrows = (shown: string[]) => (area: HTMLTextAreaElement) => {
   const before = area.value;
@@ -1372,40 +1379,76 @@ test("on macOS a letter picked from the press-and-hold menu replaces the held on
   // Shift held: Ã.
   await holdKey(term, "A", byNumber("6", "Ã"));
   expect(sent()).toBe("A\x7fÃ");
+  write.mockClear();
+  // Picked with the mouse: a plain input after the keyup, which xterm would send as it is.
+  await holdKey(term, "e", bare("é"));
+  expect(sent()).toBe("e\x7fé");
   write.mockRestore();
 });
 
-test("only the press-and-hold menu's pick replaces a letter; any other key closes it (29.20)", async () => {
+test("only the press-and-hold menu's pick replaces a letter; anything else closes it (29.20)", async () => {
   const write = spyOn(transport, "writeTerminal");
   const { id, term } = await open();
   showTerminal(id);
   asMac();
   const sent = () => write.mock.calls.map(([, data]) => data).join("");
   const area = term.textarea as HTMLTextAreaElement;
-  // Another letter closes the menu and types; a later input is no pick.
-  await holdKey(term, "a", (area) => key(area, "keydown", "b", 66));
-  await byNumber("2", "x")(area);
-  await settle();
-  expect(sent()).not.toContain("\x7f");
+  const typed = (letter: string, code: number) => key(area, "keydown", letter, code);
+  // Another letter closes the menu and types; a later digit is a digit.
+  await holdKey(term, "a", () => typed("b", 66));
+  typed("2", 50);
+  expect(sent()).toBe("ab2");
   write.mockClear();
   // A dead key while the menu is up closes it: its composition is its own (ã), no Backspace.
   await holdKey(term, "a", byArrows(["˜", "ã"]));
   expect(sent()).toBe("aã");
   write.mockClear();
-  // Escape closes it: nothing replaced; the next letter types as it is.
-  await holdKey(term, "a", (area) => key(area, "keydown", "Escape", 229));
-  key(area, "keydown", "o", 79);
-  await byNumber("2", "x")(area);
+  // Escape closes it and never reaches the PTY; text that comes later without a key (dictation,
+  // the Character Viewer) is no pick.
+  await holdKey(term, "a", () => {
+    key(area, "keydown", "Escape", 229);
+    key(area, "keyup", "Escape", 27);
+  });
+  await bare("x")(area);
   await settle();
-  expect(sent()).not.toContain("\x7f");
+  expect(sent()).toBe("ax");
   write.mockClear();
-  // A letter typed twice, a symbol held: never a pick.
-  key(area, "keydown", "a", 65);
+  // So does focus loss, or a click in the pane.
+  for (const close of ["focusout", "mousedown"]) {
+    await holdKey(term, "a", () => area.dispatchEvent(new Event(close, { bubbles: true })));
+    await bare("x")(area);
+    await settle();
+  }
+  expect(sent()).toBe("axax");
+  write.mockClear();
+  // The arrows then Escape: the menu commits the held letter again, which is sent once only.
+  await holdKey(term, "a", byArrows(["á", "a"]));
+  typed("o", 79);
+  expect(sent()).toBe("ao");
+  write.mockClear();
+  // A pick xterm never sends (its text gone from the field) leaves nothing to erase later.
+  await holdKey(term, "a", (area) => {
+    byArrows(["á"])(area);
+    area.value = area.value.slice(0, -1);
+  });
+  typed("b", 66);
+  expect(sent()).toBe("ab");
+  write.mockClear();
+  // A letter typed twice, a symbol held, Shift released before the letter: never a pick.
+  typed("a", 65);
   key(area, "keyup", "a", 65);
-  key(area, "keydown", "a", 229);
-  key(area, "keydown", "1", 49);
-  await holdKey(term, "1", byNumber("2", "x"));
-  expect(sent()).not.toContain("\x7f");
+  typed("a", 229);
+  await settle();
+  key(area, "keyup", "a", 65);
+  await bare("x")(area);
+  await holdKey(term, "1", bare("y"));
+  key(area, "keydown", "A", 65, { shiftKey: true });
+  key(area, "keypress", "A", 65, { shiftKey: true, charCode: 65 });
+  key(area, "keyup", "a", 65);
+  typed("A", 229);
+  await bare("z")(area);
+  await settle();
+  expect(sent()).toBe("ax1yAz");
   write.mockClear();
   // Off macOS there is no such menu: xterm's own handling.
   Object.defineProperty(navigator, "userAgent", { value: "Linux", configurable: true });

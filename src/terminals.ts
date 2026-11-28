@@ -393,7 +393,12 @@ async function startTerminal(
   el.hidden = true;
   el.addEventListener("focusin", () => focusPane(id));
   // An Option released while the terminal had no focus never sends its keyup here.
-  el.addEventListener("focusout", () => optionsDown.clear());
+  el.addEventListener("focusout", () => {
+    optionsDown.clear();
+    held.close();
+  });
+  // A click in the pane is never the accent menu's (its own window): the menu closes.
+  el.addEventListener("mousedown", () => held.close(), { capture: true });
   // Before xterm's own listener, on its textarea inside the pane.
   el.addEventListener("paste", (event) => onPaste(term, event), { capture: true });
   copyOnSelect(term, el);
@@ -589,56 +594,65 @@ class AccentKey {
 /**
  * Press and hold on macOS (29.20): a letter held down shows macOS' accent menu, and the letter
  * picked there replaces the held one. xterm sent the held letter at its keydown; the pick came
- * either as an input xterm never sent (by its number, as WebKit sends it while that key is down)
- * or as a composition xterm sent after the letter (by the arrows and Return). Hive sends a
- * Backspace (DEL, what xterm's Backspace sends) then the letter picked, once, as Terminal.app
- * erases the held letter.
+ * either as a plain input (by its number, which xterm never sends while that key is down, or by
+ * the mouse, which xterm sends after the letter) or as a composition xterm sends after the
+ * letter (by the arrows and Return). Hive sends a Backspace (DEL, what xterm's Backspace sends)
+ * then the letter picked, once, as Terminal.app erases the held letter; a program reading raw keys gets both, and a DEL cannot undo what the held
+ * letter did there. Escape (a composing keydown xterm never sends), focus loss, a click in the
+ * pane or any other key closes the menu.
  */
 class HeldKey {
   /** The letter of the last keydown that typed one, while that key is down. */
   private down = "";
   /** That letter once a repeat of it went to the menu (a composing keydown): the menu is up. */
   private held = "";
-  /** Whether the composition going on is the menu's (the arrows'), not a dead key's. */
-  private menu = false;
-  /** The letter the menu's composition committed, which xterm sends next. */
-  private picked = "";
+  /** The held letter while the composition going on is the menu's (the arrows'). */
+  private menu = "";
+  /** What the menu's composition committed, for xterm's next send only. */
+  private picked: { text: string; held: string } | null = null;
 
   constructor(private readonly term: Terminal) {}
 
   /** Every key event xterm gets: any other key typed closes the menu. */
   key(event: KeyboardEvent): void {
-    if (event.type === "keyup" && event.key === this.down) this.down = "";
-    if (event.type !== "keydown") return;
-    if (event.keyCode === COMPOSING) {
-      if (this.down && event.key === this.down) this.held = this.down;
-      return;
+    // Case aside: Shift may be released first (keydown `A`, keyup `a`).
+    if (event.type === "keyup" && event.key.toLowerCase() === this.down.toLowerCase()) {
+      this.down = "";
     }
+    if (event.type !== "keydown") return;
+    if (event.keyCode !== COMPOSING) {
+      this.close();
+      this.down = isMac() && /^\p{L}$/u.test(event.key) ? event.key : "";
+    } else if (event.key === "Escape") this.close();
+    else if (this.down && event.key === this.down) this.held = this.down;
+  }
+
+  /** The menu is closed (Escape, focus loss, a click in the pane, another key). */
+  close(): void {
     this.held = "";
-    this.down = isMac() && /^\p{L}$/u.test(event.key) ? event.key : "";
   }
 
   /** A composition starts: the menu's when it is up. */
   started(): void {
-    this.menu = this.held !== "";
+    this.menu = this.held;
   }
 
   /** A composition shows `data`: a dead key's accent is not the menu's (it closed it). */
   updated(data: string): void {
     if (!this.menu || !accentText(data)) return;
-    this.menu = false;
+    this.menu = "";
     this.held = "";
   }
 
   /** A composition ended with `data`: the menu's pick, when it was the menu's. */
   ended(data: string): void {
     if (!this.menu) return;
-    this.menu = false;
+    this.picked = { text: data, held: this.menu };
+    this.menu = "";
     this.held = "";
-    this.picked = data;
   }
 
-  /** An input: the pick by its number while the menu is up, taken and sent after a DEL. */
+  /** An input: a pick by its number or the mouse while the menu is up, sent after a DEL. */
   input(event: InputEvent): void {
     const data = event.data;
     if (!this.held || event.inputType !== "insertText" || event.isComposing || !data) return;
@@ -650,10 +664,16 @@ class HeldKey {
     this.term.input(`\x7f${data}`);
   }
 
-  /** What goes to the PTY for `data` xterm sends: the menu's pick after a DEL. */
+  /**
+   * What goes to the PTY for `data` xterm sends: the menu's pick after a DEL; the held letter
+   * itself (the arrows then Escape commit it again) not at all. Only xterm's next send: a pick
+   * it never sent (an empty one, a focus loss) leaves nothing behind.
+   */
   through(data: string): string {
-    if (!this.picked || !data.startsWith(this.picked)) return data;
-    this.picked = "";
+    const picked = this.picked;
+    this.picked = null;
+    if (!picked?.text || !data.startsWith(picked.text)) return data;
+    if (picked.text === picked.held) return data.slice(picked.text.length);
     return `\x7f${data}`;
   }
 }
