@@ -540,11 +540,11 @@ class AccentKey {
   private unsent = "";
   /**
    * The accents xterm has not sent yet, oldest first, each with what goes for it (`out`: the
-   * accent, or `~` for the dead ~'s `˜`, 29.22) and the key taken after it.
+   * accent, or `~` / `^` for the dead ~'s `˜` / ^'s `ˆ`, `DEAD_KEYS`) and the key taken after it.
    */
   private readonly waiting: AccentWaiting[] = [];
-  /** The dead ~'s `˜` xterm sent, held back until the next key says what it is (29.22). */
-  private tilde = false;
+  /** A `DEAD_KEYS` accent xterm sent, held back until the next key says what it is (29.22). */
+  private held = "";
 
   constructor(private readonly term: Terminal) {}
 
@@ -557,37 +557,37 @@ class AccentKey {
   /**
    * What goes to the PTY for `data` xterm sends: each waiting accent it starts with, followed
    * by the key taken after it. Anything else (a key Hive sends itself, a focus report) passes
-   * as it is, and the accents keep waiting. The dead ~'s `˜` is held back (`tilde`).
+   * as it is, and the accents keep waiting. A `DEAD_KEYS` accent is held back (`held`).
    */
   through(data: string): string {
-    // Whatever xterm sends after the held `˜` (a paste, its own reports) goes after it (29.23).
-    let out = this.tilde ? DEAD_TILDE : "";
-    this.tilde = false;
+    // Whatever xterm sends after the held accent (a paste, its own reports) goes after it (29.23).
+    let out = this.held;
+    this.held = "";
     let left = data;
     while (this.waiting[0] && left.startsWith(this.waiting[0].accent)) {
       const { accent, out: sent, rest } = this.waiting.shift() as AccentWaiting;
       out += sent + rest;
       left = left.slice(accent.length);
     }
-    // The `˜` alone only: held back with more after it, it would go after that.
-    if (isMac() && this.unsent === DEAD_TILDE && left === DEAD_TILDE) {
-      this.tilde = true;
+    // The accent alone only: held back with more after it, it would go after that.
+    if (isMac() && DEAD_KEYS.has(this.unsent) && left === this.unsent) {
+      this.held = left;
       left = "";
     }
     // The last accent is sent (with others xterm sends in one piece, or after them).
-    if (this.unsent && (this.tilde || left.includes(this.unsent))) this.unsent = "";
+    if (this.unsent && (this.held || left.includes(this.unsent))) this.unsent = "";
     return out + left;
   }
 
   /**
-   * The `˜` goes as the layout gave it (any other key, focus loss, a click): held back, at
-   * once; not sent yet (xterm sends it inside that key's keydown), as xterm sends it.
+   * A `DEAD_KEYS` accent goes as the layout gave it (any other key, focus loss, a click): held
+   * back, at once; not sent yet (xterm sends it inside that key's keydown), as xterm sends it.
    */
   release(): void {
-    if (this.unsent === DEAD_TILDE) this.unsent = "";
-    if (!this.tilde) return;
-    this.tilde = false;
-    this.term.input(DEAD_TILDE);
+    if (DEAD_KEYS.has(this.unsent)) this.unsent = "";
+    const held = this.held;
+    this.held = "";
+    if (held) this.term.input(held);
   }
 
   /**
@@ -605,10 +605,10 @@ class AccentKey {
       return false;
     }
     event.preventDefault();
-    // The dead ~ before a key it does not combine with is a ~ (29.22).
-    const out = text === DEAD_TILDE ? "~" : text;
-    if (this.tilde) {
-      this.tilde = false;
+    // The dead ~ or ^ before a key it does not combine with is a ~ or ^ (29.22, 29.23).
+    const out = DEAD_KEYS.get(text) ?? text;
+    if (this.held) {
+      this.held = "";
       return this.send(out + next);
     }
     // xterm sent its accent already.
@@ -624,8 +624,10 @@ class AccentKey {
   }
 
   /**
-   * Sends what is still waiting, in order (`keydown`): each key, with the `~` of a dead ~ xterm
-   * never sent (29.23); any other accent xterm sent otherwise (not first in its data) went as it was.
+   * Sends what is still waiting, in order (`keydown`): each key, after the `~` or `^` of a
+   * `DEAD_KEYS` accent (29.23), whether xterm never sent its `˜` / `ˆ` or sent it otherwise (not
+   * first in its data: a paste in the same task gives `X˜~/`, recorded, as 29.21's paste case);
+   * any other accent xterm sent otherwise went as it was, and only its key goes.
    */
   private flush(): void {
     const rests = this.waiting
@@ -733,14 +735,25 @@ const COMPOSING = 229;
 /** A key taken after an accent xterm has not sent yet (`AccentKey`). */
 type AccentWaiting = { accent: string; out: string; rest: string };
 
-/** What the Brazilian layout's dead ~ commits before a key it does not combine with (U+02DC). */
-const DEAD_TILDE = "˜";
+/**
+ * What the Brazilian layout's dead ~ and ^ commit before a key they do not combine with (U+02DC,
+ * U+02C6), and what goes for each instead (29.22, 29.23).
+ */
+const DEAD_KEYS = new Map([
+  ["˜", "~"],
+  ["ˆ", "^"],
+]);
 
 /** At most that many keys wait for their accents (`AccentKey`); far more than a task takes. */
 const MAX_WAITING = 64;
 
-/** The spacing accents macOS' dead keys commit (^ commits `ˆ`, a modifier letter, 29.23). */
-const SPACING_ACCENTS = new Set(["ˆ", "˜", "´", "¨", "`"]);
+/**
+ * The spacing accents macOS' dead keys commit, on the Brazilian layout (ˆ ˜ ´ ¨ `) and others
+ * (ˇ ˉ ˘ ˙ ˚ ˛ ˝), 29.23. Only the U+02xx ones needed listing (ˆ ˇ ˉ are modifier letters, which
+ * `\p{L}` rejects); a list, not that block, so its other modifier letters (ʰ), an IME's, stay
+ * xterm's.
+ */
+const SPACING_ACCENTS = new Set(["ˆ", "˜", "´", "¨", "`", "ˇ", "ˉ", "˘", "˙", "˚", "˛", "˝"]);
 
 /**
  * Whether a composition's text is an accent: one code point, not a letter (an IME's are), or a
