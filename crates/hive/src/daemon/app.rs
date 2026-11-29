@@ -944,7 +944,7 @@ pub(super) async fn app_frame(
             let by = state.asking(session);
             state.comments(session, path, comments::Request::Delete { id, by });
         }
-        Ok(Control::ReadMention { id }) => state.read_mention(session, &id),
+        Ok(Control::ReadMention { id }) => state.read_mention(session, id),
         Ok(Control::EditComment { path, id, body }) => {
             let by = state.asking(session);
             let ms = crate::hook::now_ms();

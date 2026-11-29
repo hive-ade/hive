@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use hive_protocol::check_login;
 use hive_protocol::multiplayer::{MENTIONS_MOST, Mention};
@@ -23,6 +24,11 @@ use crate::wrapper::write_atomic;
 pub const PER_COMMENT: usize = 8;
 /// Largest mentions file.
 pub const FILE_LIMIT: u64 = 256 << 10; // 256 KiB
+/// How long a mention an edit took away is remembered: named again by its comment within it,
+/// it comes back as it was, by its id (so the app does not alert again), unread.
+pub const AGAIN: Duration = Duration::from_secs(600);
+/// The most of those remembered at once; the oldest goes first.
+const AGAIN_MOST: usize = 256;
 
 /// The logins `body` mentions, in the order first named, at most [`PER_COMMENT`], never its
 /// `author`'s. `people` are who may be named: each one's login and display name (the Sharing
@@ -153,6 +159,8 @@ pub struct Mentions {
     file: PathBuf,
     limit: u64,
     kept: Mutex<Kept>,
+    /// The mentions an edit took away within [`AGAIN`], when, by person, worktree and comment.
+    taken: Mutex<Vec<(Instant, String, Mention)>>,
 }
 
 impl Mentions {
@@ -189,6 +197,7 @@ impl Mentions {
             file,
             limit,
             kept: Mutex::new(kept),
+            taken: Mutex::default(),
         }
     }
 
@@ -206,16 +215,32 @@ impl Mentions {
     /// Those it no longer names lose its mention, those it names anew get one, the others keep
     /// theirs as it was. The people whose mentions changed, to tell them.
     pub fn set(&self, comment: &Commented<'_>, logins: &[String]) -> io::Result<Vec<String>> {
+        self.set_at(comment, logins, Instant::now())
+    }
+
+    /// [`Mentions::set`] at `now`: a person named again by a comment whose mention of them was
+    /// taken away within [`AGAIN`] before gets that one back (its id), unread.
+    pub fn set_at(
+        &self,
+        comment: &Commented<'_>,
+        logins: &[String],
+        now: Instant,
+    ) -> io::Result<Vec<String>> {
         for login in logins {
             check_login(login).map_err(io::Error::other)?;
         }
         let mut kept = self.lock();
         let mut next = kept.clone();
         let of = |m: &Mention| m.worktree == comment.worktree && m.comment == comment.id;
+        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        taken.retain(|(at, ..)| now.saturating_duration_since(*at) < AGAIN);
         let mut changed = Vec::new();
         for (login, list) in &mut next.people {
             let before = list.len();
             if !logins.contains(login) {
+                let gone = list.iter().filter(|m| of(m));
+                let gone: Vec<_> = gone.map(|m| (now, login.clone(), m.clone())).collect();
+                taken.extend(gone);
                 list.retain(|m| !of(m));
             }
             if list.len() != before {
@@ -225,6 +250,23 @@ impl Mentions {
         for login in logins {
             let list = next.people.entry(login.clone()).or_default();
             if list.iter().any(of) {
+                continue;
+            }
+            let again = taken.iter().position(|(_, who, m)| who == login && of(m));
+            if let Some(at) = again {
+                let (_, _, mention) = taken.remove(at);
+                // In its place among the oldest first (ids only grow).
+                let number = |m: &Mention| m.id.parse::<u64>().unwrap_or(0);
+                let place = list.partition_point(|m| number(m) < number(&mention));
+                let back = Mention {
+                    read: false,
+                    ..mention
+                };
+                list.insert(place, back);
+                if list.len() > MENTIONS_MOST {
+                    drop_oldest(list);
+                }
+                changed.push(login.clone());
                 continue;
             }
             next.next = next
@@ -246,11 +288,14 @@ impl Mentions {
             }
             changed.push(login.clone());
         }
+        let over = taken.len().saturating_sub(AGAIN_MOST);
+        taken.drain(..over);
         if changed.is_empty() {
             return Ok(changed);
         }
         self.save(&mut kept, next)?;
         changed.sort();
+        changed.dedup();
         Ok(changed)
     }
 

@@ -2742,3 +2742,117 @@ async fn mentions_that_cannot_be_saved_change_nothing_and_a_read_of_none_says_no
     assert!(state.mentions.list("bob").is_empty());
     state.end_sharing();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mentions_are_kept_with_the_comment_and_only_a_shared_spaces_reach_a_teammate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    // An unshared space's repository of alice's.
+    let env = hive_protocol::SpaceEnv::default();
+    state
+        .projects
+        .change_spaces(|s| s.create("Own", env))
+        .unwrap();
+    let own = repo(tmp.path(), "own");
+    std::fs::write(std::path::Path::new(&own).join("a.txt"), "hello\n").unwrap();
+    state.projects.add(&own).unwrap();
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let add = |path: &str, body: &str| Control::AddComment {
+        path: path.into(),
+        file: "a.txt".into(),
+        from: 1,
+        to: 1,
+        body: body.into(),
+    };
+    // Kept with the comment, before its answer: no later request can come between.
+    review(&mut bob, &add(&shared_repo, "@alice see")).await;
+    assert_eq!(state.mentions.list("alice").len(), 1);
+    assert_eq!(mentions_of(&mut alice).await.len(), 1);
+    // In the unshared repository, naming bob mentions no one, and nothing is sent.
+    review(&mut alice, &add(&own, "@bob see")).await;
+    assert!(state.mentions.list("bob").is_empty());
+    nothing_more(&mut bob).await;
+    // Bob reading alice's mention by its id: nothing, for anyone.
+    let hers = state.mentions.list("alice")[0].id.clone();
+    let read = Control::ReadMention { id: hers };
+    bob.1.send(Frame::control(0, &read)).await.unwrap();
+    nothing_more(&mut bob).await;
+    nothing_more(&mut alice).await;
+    assert!(!state.mentions.list("alice")[0].read);
+    // Even one kept of an unshared worktree (a race with an unsharing) never reaches him.
+    let named = |worktree, id| crate::mentions::Commented {
+        worktree,
+        id,
+        file: "a.txt",
+        line: 1,
+        by: "alice",
+        ms: 1,
+    };
+    let bobs = ["bob".to_owned()];
+    state.mentions.set(&named(&own, 9), &bobs).unwrap();
+    state.mentions.set(&named(&shared_repo, 8), &bobs).unwrap();
+    let (mut second, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut second).await;
+    let sent = mentions_of(&mut second).await;
+    assert_eq!(
+        sent,
+        [(8, "alice".to_owned(), "a.txt".to_owned(), 1, false)]
+    );
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worktree_removed_takes_its_mentions_and_a_restart_keeps_the_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let linked = tmp.path().join("linked");
+    let linked_path = linked.display().to_string();
+    git(
+        &shared_repo,
+        &["worktree", "add", "-q", "-b", "fix", &linked_path],
+    );
+    // Listed again, as the watch of its repository would.
+    state.projects.forget();
+    let project = state.projects.followed(&shared_repo).unwrap();
+    let path = (project.worktrees.iter())
+        .find(|w| !w.main)
+        .unwrap()
+        .path
+        .clone();
+    std::fs::write(std::path::Path::new(&path).join("a.txt"), "hello\n").unwrap();
+    let mut alice = owner(&state).await;
+    let add = |path: &str| Control::AddComment {
+        path: path.into(),
+        file: "a.txt".into(),
+        from: 1,
+        to: 1,
+        body: "@bob see".into(),
+    };
+    review(&mut alice, &add(&path)).await;
+    review(&mut alice, &add(&shared_repo)).await;
+    assert_eq!(state.mentions.list("bob").len(), 2);
+    let remove = Control::RemoveWorktree {
+        path: path.clone(),
+        force: true,
+    };
+    alice.1.send(Frame::control(0, &remove)).await.unwrap();
+    until(&mut alice, |m| matches!(m, Control::WorktreeRemoved { .. })).await;
+    let left: Vec<String> = (state.mentions.list("bob").into_iter())
+        .map(|m| m.worktree)
+        .collect();
+    assert_eq!(left, std::slice::from_ref(&shared_repo));
+    // Another run of the service over the same files: the shared repository's are kept.
+    drop(alice);
+    state.end_sharing();
+    drop(state);
+    std::fs::remove_dir_all(tmp.path().join("tmp")).unwrap();
+    let again = shared(tmp.path(), &[(me(), "bob")]);
+    let mut again = Arc::into_inner(again).unwrap();
+    again.share.owner = "alice".into();
+    let again = Arc::new(again);
+    again.apply_sharing();
+    assert_eq!(again.mentions.list("bob").len(), 1);
+    again.end_sharing();
+}

@@ -263,6 +263,19 @@ impl Comments {
         read: Read<'_>,
         request: Request,
     ) -> io::Result<(Vec<ReviewComment>, bool)> {
+        self.handle_then(worktree, read, request, &mut |_| {})
+    }
+
+    /// [`Comments::handle_changed`], `then` given the comments once a change to them is saved,
+    /// still holding their lock: what follows from it (who they mention, 29.17) is kept in the
+    /// same order as the changes.
+    pub fn handle_then(
+        &self,
+        worktree: &str,
+        read: Read<'_>,
+        request: Request,
+        then: &mut dyn FnMut(&[ReviewComment]),
+    ) -> io::Result<(Vec<ReviewComment>, bool)> {
         let _lock = self.lock();
         let before = self.store.get(worktree);
         let mut kept = before.clone();
@@ -308,6 +321,9 @@ impl Comments {
             }
         }
         let comments: Vec<ReviewComment> = kept.comments.into_iter().map(|c| c.comment).collect();
+        if changed {
+            then(&comments);
+        }
         let size = serde_json::to_vec(&comments).map_or(0, |json| json.len());
         if size > self.list_limit {
             return Err(io::Error::other(
@@ -589,6 +605,18 @@ pub fn answer(
     path: String,
     request: Request,
 ) -> (Control, bool) {
+    answer_then(projects, comments, path, request, &mut |_| {})
+}
+
+/// [`answer`], `then` given the comments under their lock once a change to them is saved
+/// ([`Comments::handle_then`]).
+pub fn answer_then(
+    projects: &Projects,
+    comments: &Comments,
+    path: String,
+    request: Request,
+    then: &mut dyn FnMut(&[ReviewComment]),
+) -> (Control, bool) {
     let what = match request {
         Request::List => "list the review comments",
         Request::Add { .. } => "add the comment",
@@ -598,7 +626,7 @@ pub fn answer(
     };
     let result = projects.worktree(&path).and_then(|dir| {
         let read = |file: &str| read_file(&dir, file);
-        comments.handle_changed(&path, &read, request)
+        comments.handle_then(&path, &read, request, then)
     });
     match result {
         Ok((comments, changed)) => (Control::Comments { path, comments }, changed),

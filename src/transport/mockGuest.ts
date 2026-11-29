@@ -132,7 +132,9 @@ export function guestHive(service: Transport, links: GuestLinks) {
     if (!up || host === null) return;
     if (message.type === "welcome") {
       const you = mockGuest(links.login, links.role);
-      return status({ state: "connected", shared: true, you });
+      status({ state: "connected", shared: true, you });
+      // After its welcome, as the service sends them (29.17).
+      return sendMentions();
     }
     if (!(REMOTE_TYPES as readonly string[]).includes(message.type)) return;
     if (message.type === "comments") {
@@ -156,15 +158,14 @@ export function guestHive(service: Transport, links: GuestLinks) {
       host = name;
       up = true;
       status({ state: "connecting" });
-      await service.connect(fromService);
       // Alice's own comment on her worktree, there before this user came, naming them.
+      const at = { worktree: links.repo, comment: 1, file: "README.md", line: 1 };
+      mention ??= { id: "1", ...at, by: links.owner, ms: Date.now(), read: false };
+      await service.connect(fromService);
       if (!seeded) {
         seeded = true;
         await service.addComment(links.repo, "README.md", 1, 1, MOCK_ALICE_COMMENT);
-        const at = { worktree: links.repo, comment: 1, file: "README.md", line: 1 };
-        mention = { id: "1", ...at, by: links.owner, ms: Date.now(), read: false };
       }
-      sendMentions();
     },
     /** Alice's Hive drops this app past one of its caps (D29.10): it tries again, with why. */
     drop() {

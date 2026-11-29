@@ -557,3 +557,56 @@ fn any_sequence_of_changes_keeps_the_caps_and_reads_back() {
         }
     }
 }
+
+#[test]
+fn a_person_named_again_soon_gets_their_mention_back_unread() {
+    let fx = Fixture::new();
+    let start = std::time::Instant::now();
+    let set = |comment, logins: &[&str], secs| {
+        let logins: Vec<String> = logins.iter().map(|l| (*l).to_owned()).collect();
+        let now = start + std::time::Duration::from_secs(secs);
+        fx.mentions
+            .set_at(&at("/r", comment), &logins, now)
+            .unwrap()
+    };
+    set(1, &["bob"], 0);
+    set(2, &["bob"], 0);
+    let first = fx.mentions.list("bob")[0].id.clone();
+    fx.mentions.read("bob", &first).unwrap();
+    // An edit takes bob away, another names him again within ten minutes: the same mention, in
+    // its place, unread again.
+    assert_eq!(set(1, &[], 10), ["bob"]);
+    assert_eq!(set(1, &["bob"], 20), ["bob"]);
+    let ids: Vec<(String, bool)> = (fx.mentions.list("bob").into_iter())
+        .map(|m| (m.id, m.read))
+        .collect();
+    assert_eq!(ids, [(first.clone(), false), ("2".to_owned(), false)]);
+    // Later than that: a new one.
+    set(1, &[], 30);
+    set(1, &["bob"], 30 + AGAIN.as_secs());
+    let last = fx.mentions.list("bob").pop().unwrap();
+    assert_eq!((last.comment, last.id), (1, "3".to_owned()));
+    // Another comment's mention is never his back.
+    set(2, &[], 2000);
+    set(3, &["bob"], 2001);
+    let ids: Vec<String> = fx.mentions.list("bob").into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, ["3", "4"]);
+    // Given back to a full list: its oldest goes, as for a new one.
+    let full: Vec<u64> = (500..500 + MENTIONS_MOST as u64).collect();
+    for comment in &full {
+        set(*comment, &["dave"], 2500);
+    }
+    set(500, &[], 2500);
+    set(1000, &["dave"], 2500);
+    set(500, &["dave"], 2500);
+    let list = fx.mentions.list("dave");
+    assert_eq!(list.len(), MENTIONS_MOST);
+    assert_eq!(list[0].comment, 501);
+    // Only the last few hundred are remembered.
+    for comment in 10..10 + 300 {
+        set(comment, &["carol"], 3000);
+        set(comment, &[], 3000);
+    }
+    set(10, &["carol"], 3001);
+    assert_ne!(fx.mentions.list("carol")[0].id, "5");
+}

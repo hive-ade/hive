@@ -422,7 +422,8 @@ impl State {
     /// Who a comment of the worktree `path` may mention (29.17), by login and display name: the
     /// Sharing list's people and the owner, when `path` is in a shared space; else no one.
     pub(super) fn mentionable(&self, path: &str) -> Option<Vec<(String, String)>> {
-        if !self.in_shared(&[Place::Folder(path.to_owned())]) {
+        // Nothing shared: nothing to resolve.
+        if self.share.spaces().is_empty() || !self.in_shared(&[Place::Folder(path.to_owned())]) {
             return None;
         }
         let people = self.share.store.get().people.into_iter();
@@ -432,6 +433,35 @@ impl State {
                 .chain([(self.owner_author().login, String::new())])
                 .collect(),
         )
+    }
+
+    /// The mentions of `login` (`session`'s person) as `session` gets them (29.17): a
+    /// teammate's only of the shared spaces' worktrees, whatever the file holds (defence in
+    /// depth: the cleanup at a change of the Sharing list already drops the others).
+    pub(super) fn mentions_of(
+        &self,
+        session: &Session,
+        login: &str,
+    ) -> Vec<hive_protocol::multiplayer::Mention> {
+        let items = self.mentions.list(login);
+        if session.owner() || items.is_empty() {
+            return items;
+        }
+        let shared = self.shared_worktrees();
+        (items.into_iter())
+            .filter(|m| shared.contains(&m.worktree))
+            .collect()
+    }
+
+    /// The worktrees of the shared spaces' projects, by their paths as followed (never resolved:
+    /// a folder not there yet, a volume not mounted, keeps its mentions).
+    fn shared_worktrees(&self) -> std::collections::HashSet<String> {
+        let scope = self.shared_scope();
+        let projects = self.projects.list();
+        let shared = projects.iter().filter(|p| scope.holds(p));
+        shared
+            .flat_map(|p| p.worktrees.iter().map(|w| w.path.clone()))
+            .collect()
     }
 
     /// Keeps only the mentions of people on the Sharing list now (and the owner's) in its
@@ -446,11 +476,10 @@ impl State {
             .map(|person| person.login)
             .collect();
         let owner = self.owner_author().login;
-        let (scope, projects) = (self.shared_scope(), self.projects.list());
-        let resolved = Resolved::new(&projects, &scope);
+        let shared = self.shared_worktrees();
         self.forget_mentions(&|login, m| {
             let listed = login == owner || people.iter().any(|p| p == login);
-            !listed || !resolved.held(Path::new(&m.worktree))
+            !listed || !shared.contains(&m.worktree)
         });
     }
 

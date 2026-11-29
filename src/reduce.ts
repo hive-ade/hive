@@ -135,6 +135,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
   switch (m.type) {
     case "welcome":
       return {
+        // A new service's list of the user's mentions comes after, when it has some (29.17).
+        mentions: withoutHost(s.mentions, m.host),
         connection: {
           status: "connected",
           version: m.version,
@@ -955,16 +957,26 @@ function hostLinked(
     const { [host]: __, ...links } = s.links;
     const shown = switchedHost(s, s.host === host ? null : s.host);
     const { [host]: ___, ...stash } = shown.stash ?? s.stash;
-    return { ...shown, links, stash };
+    return { ...shown, links, stash, mentions: withoutHost(s.mentions, host) };
   }
   const was = s.links[host];
   const since = was?.state === link.state ? was.since : Date.now();
   const links = { ...s.links, [host]: { ...link, since } };
+  // Linked again: its service sends the user's mentions anew, when it has some (29.17).
+  if (link.state === "connected" && was?.state !== "connected") {
+    return { links, mentions: withoutHost(s.mentions, host) };
+  }
   // A shared service dropped this app past one of its caps (29.13c): never only a dot, a toast
   // says why while the link tries again.
   const dropped = link.state === "reconnecting" && link.kind === "limit";
   if (!dropped || was?.state === "reconnecting") return { links };
   return { links, ...withNotice(s, "error", `${host}: ${link.reason} Reconnecting…`) };
+}
+
+/** `mentions` without `host`'s (29.17). */
+function withoutHost(mentions: HiveState["mentions"], host: string | undefined) {
+  const { [hostKey(host)]: _, ...others } = mentions;
+  return others;
 }
 
 /** The only way service data enters the store. */

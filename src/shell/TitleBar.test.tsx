@@ -452,3 +452,70 @@ test("the user's mentions are in the inbox: counted, read on opening, a click go
   ]);
   read.mockRestore();
 });
+
+test("a mention's item selects its worktree, in its space, from wherever the user is (29.17)", () => {
+  const selectSpace = spyOn(transport, "selectSpace").mockResolvedValue();
+  render(<App />);
+  const [shop, api] = MOCK_REPOS;
+  const env = { git_name: null, git_email: null, gh_account: null, claude_account: null };
+  const worktree = shop?.worktrees[1]?.path as string;
+  act(() => {
+    apply({ type: "welcome", version: "0.1.0", distro: null });
+    apply({ type: "projects", projects: MOCK_REPOS });
+    apply({
+      type: "spaces",
+      spaces: [
+        { id: "work", name: "Work", projects: [api?.id as string], env },
+        { id: "shop", name: "Shop", projects: [shop?.id as string], env },
+      ],
+      current: "work",
+    });
+    useHive.setState({ selection: api?.id ?? null });
+    const at = { worktree, comment: 1, file: "src/a.ts", line: 4, by: "bob", ms: 1, read: true };
+    apply({ type: "mentions", items: [{ id: "1", ...at }] });
+  });
+  fireEvent.click(document.querySelector(".pending-bell") as HTMLButtonElement);
+  fireEvent.click(screen.getByRole("menuitem", { name: /mentioned you/ }));
+  expect(selectSpace).toHaveBeenCalledWith("shop");
+  const s = useHive.getState();
+  expect([s.selection, s.openFile, s.panelView]).toEqual([
+    worktree,
+    { worktree, path: "src/a.ts" },
+    "comments",
+  ]);
+  selectSpace.mockRestore();
+});
+
+test("a host's mentions go at its welcome, a new link and its removal; the others stay (29.17)", () => {
+  const item = (id: string) => ({
+    id,
+    worktree: "/r",
+    comment: 1,
+    file: "a",
+    line: 1,
+    by: "bob",
+    ms: 1,
+    read: false,
+  });
+  const keys = () => Object.keys(useHive.getState().mentions).sort();
+  act(() => {
+    apply({ type: "mentions", items: [item("1")] });
+    apply({ type: "host_link", host: "gpu", state: "connected" });
+    apply({ type: "mentions", items: [item("2")], host: "gpu" });
+    apply({ type: "host_link", host: "box", state: "connected" });
+    apply({ type: "mentions", items: [item("3")], host: "box" });
+  });
+  expect(keys()).toEqual(["", "box", "gpu"]);
+  // This Mac's service welcomes again (a restart): its list comes anew.
+  act(() => apply({ type: "welcome", version: "1", distro: null }));
+  expect(keys()).toEqual(["box", "gpu"]);
+  // A link that drops keeps its list until it is up again (taken off the list, unshared).
+  const down = { reason: "gone", retry_secs: 5 };
+  act(() => apply({ type: "host_link", host: "gpu", state: "reconnecting", ...down }));
+  expect(keys()).toEqual(["box", "gpu"]);
+  act(() => apply({ type: "host_link", host: "gpu", state: "connected" }));
+  expect(keys()).toEqual(["box"]);
+  // A joined Hive removed.
+  act(() => apply({ type: "host_link", host: "box", state: "removed" }));
+  expect(keys()).toEqual([]);
+});

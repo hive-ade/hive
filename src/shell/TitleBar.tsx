@@ -9,7 +9,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useShortcut } from "../keymap";
-import { mentionText, spaceName } from "../notify";
+import { goToMention, mentionText, spaceName } from "../notify";
 import type { Agent } from "../protocol";
 import { goToAgent } from "../shortcuts";
 import {
@@ -23,9 +23,7 @@ import {
   openModal,
   pendingAgents,
   type RemoveOffer,
-  setOpenFile,
   showHost,
-  showPanelView,
   unreadMentions,
   unseenPending,
   useHive,
@@ -177,15 +175,6 @@ function readMentions(): void {
   for (const { host, mention } of everyMention(useHive.getState())) {
     if (!mention.read) void transport.readMention(mention.id, host);
   }
-}
-
-/**
- * Goes to a mention's comment (29.17): its host, its file at its line, and the Comments view.
- */
-export function goToMention(host: string | null, worktree: string, file: string, line: number) {
-  showHost(host);
-  setOpenFile({ worktree, path: file }, false, line);
-  showPanelView("comments");
 }
 
 /**
