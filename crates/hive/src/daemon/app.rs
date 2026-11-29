@@ -389,6 +389,7 @@ where
         state.reply(&session, 0, &kept);
     }
     state.send_settings(&session).await;
+    // The owner's: from memory, nothing to list (a teammate's are sent from `share`).
     state.welcome_mentions(&session);
     resync(state).await;
     // Only the first app after a restart resumes the sessions the last one left.
@@ -509,7 +510,12 @@ pub(super) async fn app_frame(
             let reply = tokio::task::block_in_place(|| state.set_sharing(sharing));
             state.changed(session, &reply).await;
         }
-        Ok(Control::Resync) => resync(state).await,
+        Ok(Control::Resync) => {
+            resync(state).await;
+            // A reloaded UI cleared its list with the welcome replayed (29.17); the owner's are
+            // from memory (a teammate's `resync` is answered in `share`).
+            state.welcome_mentions(session);
+        }
         Ok(Control::SetSettings { settings }) => {
             let using = |dir: &str| state.projects.using(dir);
             let using_gh = |dir: &str| state.projects.using_gh(dir);

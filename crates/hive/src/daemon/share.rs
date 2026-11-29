@@ -447,21 +447,22 @@ impl State {
         if session.owner() || items.is_empty() {
             return items;
         }
-        let shared = self.shared_worktrees();
+        let (shared, _) = self.shared_worktrees();
         (items.into_iter())
             .filter(|m| shared.contains(&m.worktree))
             .collect()
     }
 
     /// The worktrees of the shared spaces' projects, by their paths as followed (never resolved:
-    /// a folder not there yet, a volume not mounted, keeps its mentions).
-    fn shared_worktrees(&self) -> std::collections::HashSet<String> {
+    /// a folder not there yet, a volume not mounted, keeps its mentions); and whether every one
+    /// of those projects was listed (one whose `git worktree list` failed lists none).
+    fn shared_worktrees(&self) -> (std::collections::HashSet<String>, bool) {
         let scope = self.shared_scope();
         let projects = self.projects.list();
-        let shared = projects.iter().filter(|p| scope.holds(p));
-        shared
-            .flat_map(|p| p.worktrees.iter().map(|w| w.path.clone()))
-            .collect()
+        let shared: Vec<_> = projects.iter().filter(|p| scope.holds(p)).collect();
+        let whole = shared.iter().all(|p| p.error.is_none());
+        let paths = (shared.iter()).flat_map(|p| p.worktrees.iter().map(|w| w.path.clone()));
+        (paths.collect(), whole)
     }
 
     /// Keeps only the mentions of people on the Sharing list now (and the owner's) in its
@@ -476,10 +477,12 @@ impl State {
             .map(|person| person.login)
             .collect();
         let owner = self.owner_author().login;
-        let shared = self.shared_worktrees();
+        // A project whose worktrees could not be listed now (git failing, its folder away for a
+        // moment) keeps every mention: only people taken off the list lose theirs then.
+        let (shared, whole) = self.shared_worktrees();
         self.forget_mentions(&|login, m| {
             let listed = login == owner || people.iter().any(|p| p == login);
-            !listed || !shared.contains(&m.worktree)
+            !listed || (whole && !shared.contains(&m.worktree))
         });
     }
 
@@ -821,7 +824,7 @@ async fn served(
     let writing = write_prioritized(out(writer), control_rx, terminal_rx, Some(limits));
     let mut writing = tokio::spawn(writing);
     state.welcome_guest(&session);
-    state.welcome_mentions(&session);
+    tokio::task::block_in_place(|| state.welcome_mentions(&session));
     let mut reader = FramedRead::new(read, FrameCodec);
     let mut rate = Rate::default();
     let ended = loop {
@@ -965,7 +968,11 @@ async fn serve(state: &Arc<State>, session: &Arc<Session>, (channel, request): (
             tokio::task::block_in_place(|| state.welcome_guest(session));
         }
         Control::ListProjects => tokio::task::block_in_place(|| state.welcome_guest(session)),
-        Control::Resync => state.snapshot_for(session).await,
+        Control::Resync => {
+            state.snapshot_for(session).await;
+            // A reloaded UI cleared its list with the welcome replayed (29.17).
+            tokio::task::block_in_place(|| state.welcome_mentions(session));
+        }
         // Its `bye` is ruled before, so this is never the end of its session. Its lists never
         // skip their interval, and what it opens is answered from the last fetch within
         // `GH_KEPT`: `gh` runs on the owner's login and rate limit.

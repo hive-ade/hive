@@ -232,7 +232,9 @@ impl Mentions {
         let mut kept = self.lock();
         let mut next = kept.clone();
         let of = |m: &Mention| m.worktree == comment.worktree && m.comment == comment.id;
-        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        // Changed only once the file is saved.
+        let mut taken = held.clone();
         taken.retain(|(at, ..)| now.saturating_duration_since(*at) < AGAIN);
         let mut changed = Vec::new();
         for (login, list) in &mut next.people {
@@ -289,9 +291,11 @@ impl Mentions {
         let over = taken.len().saturating_sub(AGAIN_MOST);
         taken.drain(..over);
         if changed.is_empty() {
+            *held = taken;
             return Ok(changed);
         }
         self.save(&mut kept, next)?;
+        *held = taken;
         changed.sort();
         changed.dedup();
         Ok(changed)

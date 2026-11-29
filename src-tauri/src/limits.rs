@@ -153,13 +153,15 @@ impl Rate {
     }
 }
 
-/// Whether the UI shows an OS notification for `message` (`src/notify.ts`): a command that
-/// finished, a program's notification, a usage alert, or an agent's state or background command
-/// (28.8) that says `notify`.
+/// Whether the UI may show an OS notification for `message` (`src/notify.ts`): a command that
+/// finished, a program's notification, a usage alert, an agent's state or background command
+/// (28.8) that says `notify`, or a person's mentions with one unread (29.17).
 pub(crate) fn alerting(message: &Value) -> bool {
     let kind = message["type"].as_str().unwrap_or_default();
     let always = ["command_finished", "terminal_notification", "usage_alert"];
-    always.contains(&kind) || message["notify"] == true
+    let items = message["items"].as_array();
+    let unread = items.is_some_and(|items| items.iter().any(|m| m["read"] == false));
+    always.contains(&kind) || message["notify"] == true || (kind == "mentions" && unread)
 }
 
 /// A remote's `message` for the UI as its own type would write it (`Control`): a field of

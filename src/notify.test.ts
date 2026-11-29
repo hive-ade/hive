@@ -6,7 +6,9 @@ import {
   duration,
   forgetMentions,
   goToClicked,
+  MENTION_BY_CHARS,
   MENTION_FILE_CHARS,
+  mentionBy,
   mentionFile,
   mentionText,
   notify,
@@ -604,6 +606,11 @@ test("a mention's file name shows without control or bidi characters, at most 20
   expect(mentionFile("a\u202eb\u0007c\u2066.rs")).toBe("abc.rs");
   expect(Array.from(mentionFile("é".repeat(300))).length).toBe(MENTION_FILE_CHARS);
   expect(MENTION_FILE_CHARS).toBe(200);
+  // Its author too, at most a display name's 40.
+  expect(mentionBy("b\u202eo\u0000b")).toBe("bob");
+  expect(mentionBy("x".repeat(50))).toBe("x".repeat(MENTION_BY_CHARS));
+  const at = { id: "1", worktree: "/r", comment: 1, file: "a.rs", line: 3, ms: 1, read: false };
+  expect(mentionText({ ...at, by: "b\u2066ob" })).toBe("bob mentioned you in a.rs:3");
 });
 
 test("a mention's OS notification, clicked, goes to its comment (29.17)", () => {

@@ -192,9 +192,16 @@ export const MENTION_FILE_CHARS = 200;
 export const mentionFile = (file: string) =>
   Array.from(file.replace(UNSHOWN, "")).slice(0, MENTION_FILE_CHARS).join("");
 
+/** The most characters of a mention's author shown: a display name's. */
+export const MENTION_BY_CHARS = 40;
+
+/** A mention's author as shown: cleaned as its file name, cut at a display name's length. */
+export const mentionBy = (by: string) =>
+  Array.from(by.replace(UNSHOWN, "")).slice(0, MENTION_BY_CHARS).join("");
+
 /** What a mention says (29.17): "bob mentioned you in src/x.rs:12". */
 export const mentionText = (m: Mention) =>
-  `${m.by} mentioned you in ${mentionFile(m.file)}:${m.line}`;
+  `${mentionBy(m.by)} mentioned you in ${mentionFile(m.file)}:${m.line}`;
 
 /** What an OS notification of a mention carries as its `agent`, so its click finds it. */
 const MENTION_CLICK = "mention:";
@@ -223,7 +230,7 @@ function mentioned(s: HiveState, m: Extract<HostMessage, { type: "mentions" }>, 
   const place = m.host === undefined ? "" : ` on ${m.host}`;
   const where = [key, first.worktree, first.file, first.line].join("\n");
   void transport.showNotification(
-    `${first.by} mentioned you`,
+    `${mentionBy(first.by)} mentioned you`,
     `${mentionFile(first.file)}:${first.line}${place}`,
     `${MENTION_CLICK}${where}`,
   );

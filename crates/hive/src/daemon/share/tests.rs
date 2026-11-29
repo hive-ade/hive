@@ -2817,21 +2817,21 @@ async fn mentions_are_kept_with_the_comment_and_only_a_shared_spaces_reach_a_tea
 async fn a_worktree_removed_takes_its_mentions_and_a_restart_keeps_the_others() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, shared_repo) = alice_and_bob(tmp.path());
-    let linked = tmp.path().join("linked");
-    let linked_path = linked.display().to_string();
-    git(
-        &shared_repo,
-        &["worktree", "add", "-q", "-b", "fix", &linked_path],
-    );
+    for (name, branch) in [("linked", "fix"), ("kept", "keep")] {
+        let at = tmp.path().join(name).display().to_string();
+        git(&shared_repo, &["worktree", "add", "-q", "-b", branch, &at]);
+    }
     // Listed again, as the watch of its repository would.
     state.projects.forget();
     let project = state.projects.followed(&shared_repo).unwrap();
-    let path = (project.worktrees.iter())
-        .find(|w| !w.main)
-        .unwrap()
-        .path
-        .clone();
-    std::fs::write(std::path::Path::new(&path).join("a.txt"), "hello\n").unwrap();
+    let linked = |name: &str| {
+        let found = project.worktrees.iter().find(|w| w.path.ends_with(name));
+        found.unwrap().path.clone()
+    };
+    let (path, kept) = (linked("/linked"), linked("/kept"));
+    for at in [&path, &kept] {
+        std::fs::write(std::path::Path::new(at).join("a.txt"), "hello\n").unwrap();
+    }
     let mut alice = owner(&state).await;
     let add = |path: &str| Control::AddComment {
         path: path.into(),
@@ -2842,7 +2842,8 @@ async fn a_worktree_removed_takes_its_mentions_and_a_restart_keeps_the_others() 
     };
     review(&mut alice, &add(&path)).await;
     review(&mut alice, &add(&shared_repo)).await;
-    assert_eq!(state.mentions.list("bob").len(), 2);
+    review(&mut alice, &add(&kept)).await;
+    assert_eq!(state.mentions.list("bob").len(), 3);
     let remove = Control::RemoveWorktree {
         path: path.clone(),
         force: true,
@@ -2852,8 +2853,9 @@ async fn a_worktree_removed_takes_its_mentions_and_a_restart_keeps_the_others() 
     let left: Vec<String> = (state.mentions.list("bob").into_iter())
         .map(|m| m.worktree)
         .collect();
-    assert_eq!(left, std::slice::from_ref(&shared_repo));
-    // Another run of the service over the same files: the shared repository's are kept.
+    assert_eq!(left, [shared_repo.clone(), kept.clone()]);
+    // Another run of the service over the same files: the shared repository's and its linked
+    // worktree's are kept.
     drop(alice);
     state.end_sharing();
     drop(state);
@@ -2863,8 +2865,63 @@ async fn a_worktree_removed_takes_its_mentions_and_a_restart_keeps_the_others() 
     again.share.owner = "alice".into();
     let again = Arc::new(again);
     again.apply_sharing();
-    assert_eq!(again.mentions.list("bob").len(), 1);
+    let left: Vec<String> = (again.mentions.list("bob").into_iter())
+        .map(|m| m.worktree)
+        .collect();
+    assert_eq!(left, [shared_repo.clone(), kept.clone()]);
+    // A repository that cannot be listed for a moment keeps its mentions; a person taken off
+    // the list still loses theirs.
+    let git_dir = std::path::Path::new(&shared_repo).join(".git");
+    let away = tmp.path().join("git-away");
+    std::fs::rename(&git_dir, &away).unwrap();
+    again.projects.forget();
+    let listed = again.projects.list();
+    assert!(listed.iter().any(|p| p.error.is_some()), "{listed:?}");
+    again
+        .mentions
+        .set(&named_by(&kept, 9), &["carol".to_owned()])
+        .unwrap();
+    again.apply_sharing();
+    assert_eq!(again.mentions.list("bob").len(), 2);
+    assert!(again.mentions.list("carol").is_empty());
+    std::fs::rename(&away, &git_dir).unwrap();
     again.end_sharing();
+}
+
+/// A mention of the comment `id` of `worktree`, by alice.
+fn named_by(worktree: &str, id: u64) -> crate::mentions::Commented<'_> {
+    crate::mentions::Commented {
+        worktree,
+        id,
+        file: "a.txt",
+        line: 1,
+        by: "alice",
+        ms: 1,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reloaded_ui_gets_its_mentions_again_on_resync() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    for login in ["alice", "bob"] {
+        let id = if login == "alice" { 1 } else { 2 };
+        state
+            .mentions
+            .set(&named_by(&shared_repo, id), &[login.to_owned()])
+            .unwrap();
+    }
+    // A reload replays the welcome (the app clears its list) then asks again: each is sent its own.
+    let resync = Frame::control(0, &Control::Resync);
+    alice.1.send(resync.clone()).await.unwrap();
+    assert_eq!(mentions_of(&mut alice).await.len(), 1);
+    bob.1.send(resync).await.unwrap();
+    let his = mentions_of(&mut bob).await;
+    assert_eq!(his, [(2, "alice".to_owned(), "a.txt".to_owned(), 1, false)]);
+    state.end_sharing();
 }
 
 #[tokio::test(flavor = "multi_thread")]

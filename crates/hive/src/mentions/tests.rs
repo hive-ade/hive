@@ -615,3 +615,23 @@ fn a_person_named_again_soon_gets_their_mention_back_unread() {
     set(10, &["carol"], 3001);
     assert_ne!(fx.mentions.list("carol")[0].id, "5");
 }
+
+#[test]
+fn a_change_that_cannot_be_saved_leaves_what_is_remembered_as_it_was() {
+    let fx = Fixture::new();
+    let start = std::time::Instant::now();
+    let set = |logins: &[&str]| {
+        let logins: Vec<String> = logins.iter().map(|l| (*l).to_owned()).collect();
+        fx.mentions.set_at(&at("/r", 1), &logins, start)
+    };
+    set(&["bob"]).unwrap();
+    let first = fx.mentions.list("bob")[0].id.clone();
+    set(&[]).unwrap();
+    // Naming him again cannot be saved: his taken mention is still remembered.
+    std::fs::remove_file(fx.file()).unwrap();
+    std::fs::create_dir(fx.file()).unwrap();
+    assert!(set(&["bob"]).is_err());
+    std::fs::remove_dir(fx.file()).unwrap();
+    set(&["bob"]).unwrap();
+    assert_eq!(fx.mentions.list("bob")[0].id, first);
+}

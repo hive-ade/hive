@@ -1499,7 +1499,7 @@ impl State {
         work.spawn(async move {
             let read = tokio::task::block_in_place(|| state.mentions.read(&login, &id));
             match read {
-                Ok(true) => state.send_mentions(&[login]),
+                Ok(true) => tokio::task::block_in_place(|| state.send_mentions(&[login])),
                 Ok(false) => {}
                 Err(err) => eprintln!("hive: warning: cannot mark the mention read: {err}"),
             }
@@ -1592,8 +1592,9 @@ impl State {
                 false => state.reply(&session, 0, &reply),
                 true => state.changed(&session, &reply).await,
             }
-            // Told after everyone has the comments.
-            state.send_mentions(&told);
+            // Told after everyone has the comments (a teammate's are filtered by the projects
+            // listed: off the async threads).
+            tokio::task::block_in_place(|| state.send_mentions(&told));
         });
     }
 

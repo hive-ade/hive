@@ -79,10 +79,14 @@ fn more_than_20_notifications_in_10_seconds_is_a_flood() {
         json!({"type": "usage_alert"}),
         json!({"type": "agent_state", "notify": true}),
         json!({"type": "background_finished", "alert": "failed", "notify": true}),
+        json!({"type": "mentions", "items": [{"read": true}, {"read": false}]}),
     ];
     assert!(alerting_ones.iter().all(alerting));
     let quiet = [
         badge,
+        json!({"type": "mentions", "items": [{"read": true}]}),
+        json!({"type": "mentions", "items": []}),
+        json!({"type": "files", "items": [{"read": false}]}),
         json!({"type": "agent_state", "notify": false}),
         json!({"type": "background_finished", "alert": "failed", "notify": false}),
     ];
