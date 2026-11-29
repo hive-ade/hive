@@ -178,8 +178,11 @@ impl State {
     /// space still holds it, and an empty list goes out once sharing is off. It lists the
     /// projects: off the async threads.
     pub(super) fn reshow_presence(&self) {
-        let shared = self.shared_worktrees();
-        (self.presence.room()).reshow(|worktree| shared.contains(worktree));
+        // Listed only when some app is somewhere: a listing fills the projects' cache.
+        if self.presence.room().placed() {
+            let shared = self.shared_worktrees();
+            (self.presence.room()).reshow(|worktree| shared.contains(worktree));
+        }
         self.represence();
     }
 

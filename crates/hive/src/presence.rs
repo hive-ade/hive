@@ -285,6 +285,11 @@ impl Room {
         }
     }
 
+    /// Whether any app is in a worktree (shown or not), for [`Room::reshow`].
+    pub fn placed(&self) -> bool {
+        self.apps.values().any(|app| app.place.worktree.is_some())
+    }
+
     /// `member` left at `now`, as `left` says.
     pub fn leave(&mut self, member: Member<'_>, left: Left, now: Instant) {
         if self.apps.remove(&member.id).is_none() {
@@ -735,7 +740,9 @@ mod tests {
         );
         // Nothing changed: nothing sent.
         assert_eq!(sent(&mut room, &both, t0 + ms(1)), []);
+        assert!(!room.placed());
         room.view(2, (at("/r", "a.rs", 4), true), true, None, t0 + ms(10));
+        assert!(room.placed());
         // Within the gap: kept for alice, sent once due, the latest only.
         assert_eq!(sent(&mut room, &both, t0 + ms(10)), []);
         assert_eq!(room.next(t0 + ms(10)), Some(t0 + GAP));
