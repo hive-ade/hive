@@ -60,6 +60,18 @@ jobs:
           tools: cargo-llvm-cov
       # Exclusions: COVERAGE_EXCLUSIONS.md (same regex as scripts/gates.sh).
       - run: cargo llvm-cov --workspace --locked --show-missing-lines --fail-under-lines 100 --ignore-filename-regex 'src-tauri/src/main\.rs|crates/hive/src/macos\.rs|crates/hive/src/windows[^/]*\.rs'
+      # On a failure, the lines with no hits, from the profiles just collected: the summary's
+      # list can miss some (e.g. a line counted missed in one instantiation only).
+      - if: failure()
+        run: |
+          cargo llvm-cov report --lcov --output-path lcov.info --ignore-filename-regex 'src-tauri/src/main\.rs|crates/hive/src/macos\.rs|crates/hive/src/windows[^/]*\.rs'
+          awk -F'[:,]' '/^SF:/ { file = substr($0, 4) } /^DA:/ && $3 == 0 { print file ":" $2 }' lcov.info
+      - if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: lcov
+          path: lcov.info
+          retention-days: 7
 
   # The diff's mutants, sharded by their number (mutants.yml, TODO 7.1). `mutants-base` re-runs
   # them for another range (e.g. to measure a change to the mutants setup).
