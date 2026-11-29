@@ -434,7 +434,7 @@ async fn guest(stream: UnixStream, state: Arc<State>, generation: u64) {
     let name = tokio::task::spawn_blocking(move || users.name(uid)).await;
     let name = name.ok().flatten();
     let (mut read, write) = stream.into_split();
-    let mut writer = FramedWrite::new(write, FrameCodec);
+    let writer = FramedWrite::new(write, FrameCodec);
     let outcome = match share.listed(name.as_deref(), generation) {
         Err(why) => Outcome::Refused(why),
         Ok(_) => {
@@ -463,7 +463,32 @@ async fn guest(stream: UnixStream, state: Arc<State>, generation: u64) {
         }
         Outcome::Busy(message) => Control::Busy { message },
     };
-    let _ = tokio::time::timeout(REFUSAL_WAIT, writer.send(Frame::control(0, &reply))).await;
+    let _ = tokio::time::timeout(REFUSAL_WAIT, refuse(writer, read, &reply)).await;
+}
+
+/// Writes `reply`, ends the connection's writing (FIN), then reads what the peer still sends
+/// until it closes, at most [`HELLO_LIMIT`] bytes, all dropped. A refusal comes before a byte of
+/// the peer's is read, often before the joining bridge has written the app's `hello`; had the
+/// service closed at once, that write would fail (EPIPE) and end the bridge before it passed
+/// the refusal on to the app, which then saw the link drop with no reason.
+async fn refuse(
+    mut writer: FramedWrite<tokio::net::unix::OwnedWriteHalf, FrameCodec>,
+    mut read: OwnedReadHalf,
+    reply: &Control,
+) {
+    use tokio::io::AsyncWriteExt;
+    if writer.send(Frame::control(0, reply)).await.is_err() {
+        return;
+    }
+    let _ = writer.get_mut().shutdown().await;
+    let mut buf = [0u8; 512];
+    let mut left = HELLO_LIMIT;
+    while left > 0 {
+        match read.read(&mut buf).await {
+            Ok(n @ 1..) => left = left.saturating_sub(n),
+            _ => return,
+        }
+    }
 }
 
 /// What `hello` earns a teammate `name` of the opening `generation`, checked again with the

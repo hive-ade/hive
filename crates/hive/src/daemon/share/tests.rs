@@ -1246,3 +1246,56 @@ async fn a_space_shared_again_while_it_was_deleted_leaves_the_list_after_the_del
     closed(&mut bob).await;
     state.end_sharing();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_peer_that_writes_after_its_refusal_still_reads_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    // The kernel names this user `alice`, who is not on the list.
+    let state = shared(tmp.path(), &[(me(), "alice")]);
+    state.share.store.set(on(vec![])).unwrap();
+    state.apply_sharing();
+    // Refused before a byte of it is read; the joining bridge only then writes the app's
+    // `hello`, and a write to a socket the service had closed fails (EPIPE), which ended the
+    // bridge before it passed the refusal on. The service keeps reading (and dropping) until the
+    // peer closes, so the write succeeds and the refusal is read.
+    let stream = UnixStream::connect(socket(&state)).await.unwrap();
+    let (read, write) = stream.into_split();
+    wait_until(|| lock(&state.share.pending).is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut writer = FramedWrite::new(write, FrameCodec);
+    writer.send(Frame::control(0, &app())).await.unwrap();
+    writer.send(Frame::data(1, vec![b'x'; 2000])).await.unwrap();
+    let mut reader = FramedRead::new(read, FrameCodec);
+    let next = tokio::time::timeout(Duration::from_secs(5), reader.next()).await;
+    let answer = next.unwrap().unwrap().unwrap().to_control().unwrap();
+    assert_eq!(answer, refusal("alice is not on alice's Sharing list"));
+    // Then the service's end of the connection: it said all it had to.
+    drop(writer);
+    let end = tokio::time::timeout(Duration::from_secs(5), reader.next()).await;
+    assert!(end.as_ref().unwrap().is_none(), "{end:?}");
+    // One that keeps sending is read no further than a hello's limit: it is closed at once,
+    // long before the refusal's wait is up.
+    let stream = UnixStream::connect(socket(&state)).await.unwrap();
+    let (read, write) = stream.into_split();
+    let mut writer = FramedWrite::new(write, FrameCodec);
+    let flood = tokio::spawn(async move {
+        for _ in 0..10_000 {
+            if writer.send(Frame::data(1, vec![b'y'; 4096])).await.is_err() {
+                break;
+            }
+        }
+    });
+    let started = std::time::Instant::now();
+    let mut reader = FramedRead::new(read, FrameCodec);
+    let ended = async { while let Some(Ok(_)) = reader.next().await {} };
+    tokio::time::timeout(Duration::from_secs(5), ended)
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < REFUSAL_WAIT / 2,
+        "{:?}",
+        started.elapsed()
+    );
+    flood.abort();
+    state.end_sharing();
+}
