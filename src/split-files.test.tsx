@@ -389,18 +389,20 @@ test('"Split right" on a file skips another worktree\'s tabs, files and terminal
 });
 
 test('"Split right" on a file opens a new terminal in its worktree when no tab is free', async () => {
-  // Ids the service will not give the new terminal.
-  addTab(101, W);
-  addTab(109, checkout.path);
+  // Ids the mock will not give the new terminal: its ids count up across the whole test run
+  // (one process), so a small id is reached when earlier files open many terminals.
+  const [paired, away] = [1_000_001, 1_000_009];
+  addTab(paired, W);
+  addTab(away, checkout.path);
   twoFiles();
   select(fixLogin.id);
-  setSplit({ left: B, right: 101 }, B);
+  setSplit({ left: B, right: paired }, B);
   const before = s().tabs.map((t) => t.id);
   await splitTerminal(A);
   const added = s().tabs.find((t) => !before.includes(t.id));
   expect(added?.cwd).toBe(W);
   expect(s().splits).toEqual([
-    { left: B, right: 101 },
+    { left: B, right: paired },
     { left: A, right: added?.id as number },
   ]);
   expect([s().activeTab, s().fileShown]).toEqual([added?.id as number, false]);
