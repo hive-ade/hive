@@ -206,6 +206,8 @@ pub enum Left {
 /// What presence holds of one connected app.
 #[derive(Debug)]
 struct App {
+    /// Its person's login and its `app_id`.
+    who: (String, String),
     /// Its last `view`'s place, and whether a shared space holds its worktree (only then is
     /// it named).
     place: Place,
@@ -214,9 +216,10 @@ struct App {
     /// When `focused` last changed (or it joined, unfocused).
     since: Instant,
     views: Views,
-    /// What it is sent, and the last list offered to it.
+    /// What it is sent, and the last list offered to it (none yet: its first goes out, even
+    /// an empty one).
     out: Throttle<Vec<PresencePerson>>,
-    wanted: Vec<PresencePerson>,
+    wanted: Option<Vec<PresencePerson>>,
     following: Option<Following>,
 }
 
@@ -236,13 +239,14 @@ impl Room {
     pub fn join(&mut self, member: Member<'_>, now: Instant) {
         self.grace.back(member.name, member.app, now);
         let app = App {
+            who: (member.name.to_owned(), member.app.to_owned()),
             place: Place::default(),
             shown: false,
             focused: false,
             since: now,
             views: Views::default(),
             out: Throttle::default(),
-            wanted: Vec::new(),
+            wanted: None,
             following: None,
         };
         self.apps.insert(member.id, app);
@@ -285,11 +289,6 @@ impl Room {
         }
     }
 
-    /// Whether any app is in a worktree (shown or not), for [`Room::reshow`].
-    pub fn placed(&self) -> bool {
-        self.apps.values().any(|app| app.place.worktree.is_some())
-    }
-
     /// `member` left at `now`, as `left` says.
     pub fn leave(&mut self, member: Member<'_>, left: Left, now: Instant) {
         if self.apps.remove(&member.id).is_none() {
@@ -302,7 +301,14 @@ impl Room {
                 self.displays.insert(key, member.display.to_owned());
             }
             Left::Bye => self.unfollow(member.name, member.app),
-            Left::Replaced => {}
+            // Closed (a takeover, or the Sharing list): followed still only while that app is
+            // here again.
+            Left::Replaced => {
+                let key = (member.name.to_owned(), member.app.to_owned());
+                if !self.apps.values().any(|app| app.who == key) {
+                    self.unfollow(member.name, member.app);
+                }
+            }
         }
     }
 
@@ -367,13 +373,27 @@ impl Room {
     /// What goes out at `now` to each of `members` (the apps connected): everyone else
     /// presence names, when that changed since it was last offered and its [`Throttle`] lets
     /// it, or the one its throttle kept, once due. With sharing off (`on` false), an empty list
-    /// once. The graces over are forgotten first.
+    /// once. The graces over are forgotten first, and the apps no longer among `members` (a
+    /// session taken over or closed, before it says it left) leave as closed.
     pub fn due(
         &mut self,
         members: &[Member<'_>],
         on: bool,
         now: Instant,
     ) -> Vec<(u64, Vec<PresencePerson>)> {
+        let gone: Vec<(u64, (String, String))> = (self.apps.iter())
+            .filter(|(id, _)| !members.iter().any(|m| m.id == **id))
+            .map(|(id, app)| (*id, app.who.clone()))
+            .collect();
+        for (id, (name, app)) in gone {
+            let member = Member {
+                id,
+                name: &name,
+                display: &name,
+                app: &app,
+            };
+            self.leave(member, Left::Replaced, now);
+        }
         for (name, app) in self.grace.expire(now) {
             self.unfollow(&name, &app);
         }
@@ -392,12 +412,16 @@ impl Room {
             let Some(app) = self.apps.get_mut(&member.id) else {
                 continue;
             };
+            // Nothing at all to an app while the service is not shared, until it was sent one.
+            if !on && app.wanted.is_none() {
+                continue;
+            }
             let others = everyone.iter().filter(|(id, _)| *id != Some(member.id));
             let list: Vec<PresencePerson> = others.map(|(_, person)| person.clone()).collect();
-            let sent = if list == app.wanted {
+            let sent = if app.wanted.as_ref() == Some(&list) {
                 app.out.poll(now)
             } else {
-                app.wanted = list.clone();
+                app.wanted = Some(list.clone());
                 app.out.offer(list, now)
             };
             out.extend(sent.map(|list| (member.id, list)));
@@ -724,12 +748,17 @@ mod tests {
 
     #[test]
     fn each_app_is_sent_where_the_others_are_at_most_four_times_a_second() {
-        let t0 = Instant::now();
+        let start = Instant::now();
+        let t0 = start + GAP;
         let mut room = Room::default();
         let both = [ALICE, BOB];
-        room.join(ALICE, t0);
-        // Bob not joined yet: nothing of him, nothing to him; alice alone has nobody to see.
-        assert_eq!(sent(&mut room, &both, t0), []);
+        // Not shared: a new app is sent nothing at all.
+        room.join(ALICE, start);
+        assert_eq!(room.due(&[ALICE], false, start), []);
+        // Shared, bob not joined yet: nothing of him, nothing to him; alice alone is sent her
+        // first list, empty (a reconnected app forgets who it saw before).
+        assert_eq!(sent(&mut room, &both, start), [(1, vec![])]);
+        assert_eq!(sent(&mut room, &both, start), []);
         room.join(BOB, t0);
         assert_eq!(
             sent(&mut room, &both, t0),
@@ -740,9 +769,7 @@ mod tests {
         );
         // Nothing changed: nothing sent.
         assert_eq!(sent(&mut room, &both, t0 + ms(1)), []);
-        assert!(!room.placed());
         room.view(2, (at("/r", "a.rs", 4), true), true, None, t0 + ms(10));
-        assert!(room.placed());
         // Within the gap: kept for alice, sent once due, the latest only.
         assert_eq!(sent(&mut room, &both, t0 + ms(10)), []);
         assert_eq!(room.next(t0 + ms(10)), Some(t0 + GAP));
@@ -979,6 +1006,49 @@ mod tests {
             shown[0].1.contains(&"dave x - - - reconnecting".to_owned()),
             "{shown:?}"
         );
+    }
+
+    #[test]
+    fn an_app_closed_leaves_its_followers_unless_it_is_back() {
+        let t0 = Instant::now();
+        let mut room = Room::default();
+        room.join(ALICE, t0);
+        room.join(BOB, t0);
+        room.view(1, (Place::default(), false), true, follows(BOB), t0);
+        // Taken over: the new connection of bob's laptop is here first; still followed.
+        let again = Member { id: 3, ..BOB };
+        room.join(again, t0);
+        room.leave(BOB, Left::Replaced, t0);
+        assert_eq!(room.following(1), follows(BOB).as_ref());
+        // Closed with no app back (off the Sharing list): followed no more, and no grace.
+        room.leave(again, Left::Replaced, t0);
+        assert_eq!(room.following(1), None);
+        assert_eq!(sent(&mut room, &[ALICE], t0), [(1, vec![])]);
+    }
+
+    #[test]
+    fn an_app_no_longer_connected_leaves_at_the_next_list_and_nothing_waits_for_it() {
+        let t0 = Instant::now();
+        let mut room = Room::default();
+        room.join(ALICE, t0);
+        room.join(BOB, t0);
+        room.view(1, (Place::default(), false), true, follows(BOB), t0);
+        sent(&mut room, &[ALICE, BOB], t0);
+        // A change within the gap: kept for bob, due later.
+        room.view(
+            1,
+            (at("/r", "a.rs", 1), true),
+            true,
+            follows(BOB),
+            t0 + ms(10),
+        );
+        sent(&mut room, &[ALICE, BOB], t0 + ms(10));
+        assert_eq!(room.next(t0 + ms(10)), Some(t0 + GAP));
+        // Bob's session is gone (taken over) before it says so: forgotten at the next list,
+        // nothing of his waits (no time already past), and alice follows him no more.
+        assert_eq!(sent(&mut room, &[ALICE], t0 + GAP + GAP), [(1, vec![])]);
+        assert_eq!(room.next(t0 + GAP + GAP), None);
+        assert_eq!(room.following(1), None);
     }
 
     #[test]

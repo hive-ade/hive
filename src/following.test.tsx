@@ -9,7 +9,8 @@ import {
   stopOnInput,
   useFollowTop,
 } from "./following";
-import type { PresencePerson, Project } from "./protocol";
+import type { HostMessage, PresencePerson, Project } from "./protocol";
+import { apply } from "./reduce";
 import { addTab, type HiveState, initialState, useHive } from "./store";
 
 // 29.15: following a person on a shared Hive, as UI state, until a click, a key or a scroll.
@@ -150,6 +151,12 @@ test("a click, a key or a scroll stops following; stopping twice is nothing", ()
   const before = useHive.getState();
   stopFollowing();
   expect(useHive.getState()).toBe(before);
+  // A modifier alone (⌘ before ⌘Tab) is no move.
+  follow(bob());
+  for (const key of ["Meta", "Control", "Alt", "Shift"]) {
+    page.dispatchEvent(new KeyboardEvent("keydown", { key }));
+  }
+  expect(useHive.getState().following).not.toBeNull();
   // In the "Following … · Stop" bar: its Stop does it (the bar stays until its click).
   const bar = document.createElement("span");
   bar.dataset.following = "";
@@ -194,4 +201,24 @@ test("the followed top line goes to the top of its file's view once its text sho
   rerender(<Top view={view} ready="text" />);
   expect(useHive.getState().followTop).toBeNull();
   view.destroy();
+});
+
+test("a link that leaves `connected` forgets who was there and ends a follow there", () => {
+  joined([bob()]);
+  follow(bob());
+  apply({ type: "host_link", host: "gpu", state: "connected" } as HostMessage);
+  expect(useHive.getState().presence).toHaveLength(1);
+  const reason = "gone";
+  const down = { type: "host_link", host: "gpu", state: "reconnecting", reason, retry_secs: 5 };
+  apply(down as HostMessage);
+  expect(useHive.getState()).toMatchObject({ presence: [], following: null });
+  // Another host's link: the shown host's presence and its follow stay.
+  apply({ type: "host_link", host: "gpu", state: "connected" } as HostMessage);
+  useHive.setState({ presence: [bob()] });
+  follow(bob());
+  const other = { type: "host_link", host: "box", state: "connected" };
+  apply(other as HostMessage);
+  apply({ ...other, state: "disconnected", reason, kind: "network" } as HostMessage);
+  expect(useHive.getState().presence).toHaveLength(1);
+  expect(useHive.getState().following).not.toBeNull();
 });

@@ -344,11 +344,12 @@ impl Conn {
 
     /// Next control frame, skipping terminal output, `worktree_status` (sent whenever a status
     /// changes, see [`Conn::worktree_status`]) and `spaces`, which comes before the answers to
-    /// `list_projects` and `add_project` (see [`Conn::any_control`]).
+    /// `list_projects` and `add_project` (see [`Conn::any_control`]), and `presence` (29.15:
+    /// sent whenever another app of a shared service joins, leaves or moves).
     pub async fn control(&mut self) -> (u32, Control) {
         loop {
             let next = self.any_control().await;
-            if !matches!(next.1, Control::Spaces { .. }) {
+            if !matches!(next.1, Control::Spaces { .. } | Control::Presence { .. }) {
                 return next;
             }
         }

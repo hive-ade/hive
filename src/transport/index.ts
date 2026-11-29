@@ -253,8 +253,15 @@ export interface Transport {
   /**
    * The terminal shown (null: none, or a file is), whether the window has the focus and is
    * visible; and where the UI is and whom it follows, for presence on a shared service (29.15).
+   * To the shown host's service, or to `host`'s (null: this Mac's) when given.
    */
-  setView(terminal: number | null, focused: boolean, visible: boolean, at: ViewAt): Promise<void>;
+  setView(
+    terminal: number | null,
+    focused: boolean,
+    visible: boolean,
+    at: ViewAt,
+    host?: string | null,
+  ): Promise<void>;
   /** What differs from `base` in the worktree at `path`; answered by `changes`. */
   listChanges(path: string, base: DiffBase): Promise<void>;
   /** The commits of the worktree at `path` to compare with (27.2); answered by `commits`. */

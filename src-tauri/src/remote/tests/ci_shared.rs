@@ -479,7 +479,7 @@ async fn presence_in_the_shared_space_only(
         "{seen}"
     );
     assert!(seen.get("following").is_none(), "{seen}");
-    // A tab out of its worktree: refused, and he stays where he was.
+    // A tab out of its worktree is no tab: alice sees him in the repository, at no file.
     let out = ViewAt {
         worktree: Some(repo.into()),
         tab: Some(file("../private/s.txt")),
@@ -487,10 +487,8 @@ async fn presence_in_the_shared_space_only(
         following: None,
     };
     link.set_view(None, (true, true), out).unwrap();
-    let refused = next_from(team_rx, bob, "error").await;
-    assert_eq!(
-        refused["message"], "a tab's path never goes up (`..`)",
-        "{refused}"
-    );
+    let seen = present(alice_rx, "alice-box", "bob", |p| p["tab"].is_null()).await;
+    assert_eq!(seen["worktree"], repo, "{seen}");
+    assert_eq!(seen["line"], Value::Null, "{seen}");
     println!("multiplayer-ci: alice and bob saw each other in the shared space only");
 }

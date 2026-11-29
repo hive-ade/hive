@@ -896,12 +896,14 @@ impl State {
         for session in &sessions {
             session.deliver(channel, message, (scope.as_ref(), &taken));
         }
+        self.presence_after(message);
     }
 
     /// Answers a request of `session`'s on its own `channel`: to it only.
     fn reply(&self, session: &Session, channel: u32, message: &Control) {
         let scope = self.scope_if(!session.owner());
         session.reply(channel, message, scope.as_ref());
+        self.presence_after(message);
     }
 
     /// The answer to a request of `session`'s that changed what every session has (the spaces,

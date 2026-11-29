@@ -107,10 +107,10 @@ let pending: (OpenFile & { line: number }) | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /**
- * File `f`'s first line in view is `line` (a scroll): told once it stays so for `wait` ms (the
+ * File `f`'s first line in view is `line` (a scroll): told once it stays so for `LINE_WAIT` ms (the
  * last one of a scroll), so a scroll sends one `view`.
  */
-export function noteLine(f: OpenFile, line: number, wait = LINE_WAIT): void {
+export function noteLine(f: OpenFile, line: number): void {
   pending = { worktree: f.worktree, path: f.path, line: Math.max(1, Math.floor(line)) };
   if (timer !== undefined) clearTimeout(timer);
   timer = setTimeout(() => {
@@ -122,12 +122,12 @@ export function noteLine(f: OpenFile, line: number, wait = LINE_WAIT): void {
       kept?.path === viewLine?.path &&
       kept?.line === viewLine?.line;
     if (!same) useHive.setState({ viewLine });
-  }, wait);
+  }, LINE_WAIT);
 }
 
 /** Tells `f`'s first line in `view` now and at every scroll; returns the unsubscribe. */
-export function trackLine(view: EditorView, f: OpenFile, wait = LINE_WAIT): () => void {
-  const note = () => noteLine(f, topOf(view), wait);
+export function trackLine(view: EditorView, f: OpenFile): () => void {
+  const note = () => noteLine(f, topOf(view));
   note();
   view.scrollDOM.addEventListener("scroll", note);
   return () => {

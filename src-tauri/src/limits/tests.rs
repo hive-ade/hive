@@ -37,9 +37,17 @@ fn a_display_name_in_presence_loses_what_hides_or_reorders_text_and_is_clipped()
                "tab": null, "line": null, "focused": true, "away": false, "reconnecting": false})
     };
     let long = "b".repeat(50);
+    // A login that is none (a bidi, too long, upper case): that person is left out.
+    let named = |name: &str| {
+        let mut p = person("X");
+        p["name"] = name.into();
+        p
+    };
     let message = json!({"type": "presence", "host": "a",
-        "people": [person("Bo\u{202E}b\u{200B}\n"), person(&long)]});
+        "people": [person("Bo\u{202E}b\u{200B}\n"), named("b\u{202E}ob"), named(&long),
+                   named("Bob"), person(&long)]});
     let shown = typed(message).unwrap();
+    assert_eq!(shown["people"].as_array().unwrap().len(), 2);
     assert_eq!(shown["people"][0]["display"], "Bob");
     assert_eq!(shown["people"][1]["display"], "b".repeat(40));
     assert_eq!(shown["people"][0]["name"], "bob");

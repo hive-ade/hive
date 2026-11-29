@@ -17,6 +17,7 @@ import {
   inCurrentSpace,
   leaveSpace,
   type OpenFile,
+  onHost,
   owner,
   type Question,
   ROLE_NAME,
@@ -960,11 +961,21 @@ function hostLinked(
   const was = s.links[host];
   const since = was?.state === link.state ? was.since : Date.now();
   const links = { ...s.links, [host]: { ...link, since } };
+  // Its link down (29.15): who was there is no longer known, and nobody there is followed; a
+  // new link is sent anew who is there.
+  const left = was?.state === "connected" && link.state !== "connected";
+  const gone = left ? forgotPresence(s, host) : {};
   // A shared service dropped this app past one of its caps (29.13c): never only a dot, a toast
   // says why while the link tries again.
   const dropped = link.state === "reconnecting" && link.kind === "limit";
-  if (!dropped || was?.state === "reconnecting") return { links };
-  return { links, ...withNotice(s, "error", `${host}: ${link.reason} Reconnecting…`) };
+  if (!dropped || was?.state === "reconnecting") return { links, ...gone };
+  return { links, ...gone, ...withNotice(s, "error", `${host}: ${link.reason} Reconnecting…`) };
+}
+
+/** `host`'s presence forgotten, and a follow there ended (29.15). */
+function forgotPresence(s: HiveState, host: string): Partial<HiveState> {
+  const following = s.following?.host === host ? null : s.following;
+  return { ...onHost(s, host, () => ({ presence: [] })), following };
 }
 
 /** The only way service data enters the store. */

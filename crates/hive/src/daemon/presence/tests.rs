@@ -196,19 +196,32 @@ async fn a_view_is_checked_and_whom_it_follows_kept_never_sent() {
     let mut alice = owner(&state).await;
     let seen = settled(&mut alice, |p| !p.is_empty()).await;
     let bob_app = seen[0].app.clone();
-    // A tab that names a path out of its worktree: refused, nothing of it taken.
-    let out = view(Some(&shared_repo), file("../etc/passwd"), Some(1));
-    bob.1.send(Frame::control(0, &out)).await.unwrap();
-    let error = |m| match m {
-        Control::Error { message } => Some(message),
-        _ => None,
-    };
-    assert_eq!(
-        next_of(&mut bob, error).await,
-        "a tab's path never goes up (`..`)"
-    );
-    let quiet = tokio::time::timeout(Duration::from_millis(400), async {
-        next_of(&mut alice, people).await
+    // A tab that names a path out of its worktree (or a file name a repository may hold, a
+    // newline, a bidi): no tab and no line; the rest of the view counts, silently.
+    for bad in ["../etc/passwd", "a\nb", "a\u{202e}b"] {
+        let out = view(Some(&shared_repo), file(bad), Some(7));
+        bob.1.send(Frame::control(0, &out)).await.unwrap();
+        let seen = settled(&mut alice, |p| p.first().is_some_and(|p| p.focused)).await;
+        assert_eq!(seen[0].worktree.as_deref(), Some(shared_repo.as_str()));
+        assert_eq!((&seen[0].tab, seen[0].line), (&None, None), "{bad:?}");
+        // Back unfocused for the next one, so a change shows.
+        let away = Control::View {
+            terminal: None,
+            focused: false,
+            visible: true,
+            worktree: None,
+            tab: None,
+            line: None,
+            following: None,
+        };
+        bob.1.send(Frame::control(0, &away)).await.unwrap();
+        settled(&mut alice, |p| p.first().is_some_and(|p| !p.focused)).await;
+    }
+    let quiet = tokio::time::timeout(Duration::from_millis(300), async {
+        next_of(&mut bob, |m| {
+            matches!(m, Control::Error { .. }).then_some(())
+        })
+        .await
     });
     assert!(quiet.await.is_err());
     // Alice follows bob's app: kept, and sent to nobody.
@@ -268,6 +281,27 @@ async fn a_view_is_checked_and_whom_it_follows_kept_never_sent() {
             .await
             .unwrap();
     }
+    // Bob off the Sharing list: his app is closed, and followed no more.
+    state.share.store.set(on(Vec::new())).unwrap();
+    tokio::task::block_in_place(|| state.apply_sharing());
+    let gone = || state.presence.room().following(alice_id).is_none();
+    let wait = async {
+        while !gone() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), wait)
+        .await
+        .unwrap();
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_alone_is_sent_an_empty_list_at_once_so_it_forgets_who_was_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _, _) = service(tmp.path());
+    let (mut bob, _) = hello(&state, app()).await;
+    assert_eq!(next_of(&mut bob, people).await, []);
     state.end_sharing();
 }
 

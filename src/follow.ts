@@ -1,6 +1,6 @@
 // Keep the service following what the files panel shows: the worktree it lists and the open file.
 
-import { viewAt } from "./presence";
+import { NOWHERE, viewAt } from "./presence";
 import type { ViewAt } from "./protocol";
 import {
   askBufferTable,
@@ -83,6 +83,10 @@ export function followView(transport: Transport): () => void {
       JSON.stringify(at),
     ] as const;
     if (s.connection.status !== "connected" || view.every((v, i) => v === sent[i])) return;
+    // The host left (29.15): its service hears this app is nowhere there, without the focus,
+    // so its person turns away there.
+    const left = sent.length > 0 && sent[4] !== s.host ? (sent[4] as string | null) : undefined;
+    if (left !== undefined) void transport.setView(null, false, s.visible, NOWHERE, left);
     sent = [...view];
     void transport.setView(view[1], view[2], view[3], at);
   };

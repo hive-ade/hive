@@ -79,6 +79,9 @@ export function followPerson(): () => void {
   return useHive.subscribe(sync);
 }
 
+/** The keys that only modify another: pressed alone, they stop no follow. */
+const MODIFIERS = ["Meta", "Control", "Alt", "Shift", "CapsLock", "Fn", "AltGraph"];
+
 /**
  * Stops following at the user's own move in `target`: a click, a key or a scroll (a wheel or a
  * touch; the scrolls following makes are none of these), except in the "Following … · Stop" bar
@@ -89,6 +92,8 @@ export function stopOnInput(target: Window = window): () => void {
   const stop = (event: Event) => {
     const at = event.target;
     if (at instanceof Element && at.closest("[data-following]")) return;
+    // A modifier alone (⌘ before ⌘Tab) is no key of the user's move here.
+    if (event instanceof KeyboardEvent && MODIFIERS.includes(event.key)) return;
     stopFollowing();
   };
   for (const e of events) target.addEventListener(e, stop, { capture: true, passive: true });

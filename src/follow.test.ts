@@ -263,16 +263,15 @@ test("tells the service the terminal in view, the window focus and visibility, o
   addTab(2, "/w");
   useHive.setState({ fileShown: true });
   setVisible(false);
-  const first3 = (calls: unknown[][]) => calls.map((c) => c.slice(0, 3));
-  expect(first3(setView.mock.calls.slice(1))).toEqual([
-    [1, false, true],
-    [2, false, true],
-    [null, false, true],
-    [null, false, false],
+  expect(setView.mock.calls.slice(1)).toEqual([
+    [1, false, true, terminal],
+    [2, false, true, terminal],
+    [null, false, true, NOWHERE],
+    [null, false, false, NOWHERE],
   ]);
   setVisible(true);
   useHive.setState({ fileShown: false });
-  expect(setView.mock.calls.at(-1)?.slice(0, 3)).toEqual([2, false, true]);
+  expect(setView.mock.calls.at(-1)).toEqual([2, false, true, terminal]);
   useHive.setState({ fileShown: true });
   // A new service is told again once connected.
   apply({ type: "disconnected", reason: "gone", bundled: false });
@@ -287,7 +286,13 @@ test("tells the service the terminal in view, the window focus and visibility, o
 
 test("tells where the UI is and whom it follows on the host shown, as it changes (29.15)", () => {
   const setView = mock(
-    async (_terminal: number | null, _focused: boolean, _visible: boolean, _at: ViewAt) => {},
+    async (
+      _terminal: number | null,
+      _focused: boolean,
+      _visible: boolean,
+      _at: ViewAt,
+      _host?: string | null,
+    ) => {},
   );
   const stop = followView({ setView } as unknown as Transport);
   welcome();
@@ -319,8 +324,12 @@ test("tells where the UI is and whom it follows on the host shown, as it changes
     away: false,
     reconnecting: false,
   };
+  const before = setView.mock.calls.length;
   useHive.setState({ host: "gpu", links, presence: [bob] });
   expect(at()?.following).toEqual({ name: "bob", app: "a1" });
+  // This Mac's service, left, heard first that this app is nowhere there, unfocused.
+  expect(setView.mock.calls[before]).toEqual([null, false, true, NOWHERE, null]);
+  expect(setView.mock.calls.at(-1)?.[4]).toBeUndefined();
   stop();
 });
 

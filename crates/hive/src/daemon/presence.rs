@@ -8,7 +8,6 @@
 //! a second are dropped, silently (D29.10); a tab's path is checked before anything of the view
 //! is taken. Whom a session follows is kept for 29.16's alerts, never sent.
 
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Instant;
 
@@ -30,6 +29,13 @@ pub(super) struct Presence {
     wake: Arc<Notify>,
     /// Set once that task runs.
     ticking: OnceLock<()>,
+}
+
+/// The service ends: its task wakes, finds no service, and ends too.
+impl Drop for Presence {
+    fn drop(&mut self) {
+        self.wake.notify_one();
+    }
 }
 
 impl Presence {
@@ -100,15 +106,15 @@ impl State {
         return false;
     }
 
-    /// The worktrees of the shared spaces' projects. It lists the projects: off the async
-    /// threads.
-    fn shared_worktrees(&self) -> HashSet<String> {
-        let scope = self.shared_scope();
-        let projects = self.projects.list();
-        let shared = projects.iter().filter(|project| scope.holds(project));
-        (shared.flat_map(|project| project.worktrees.iter()))
-            .map(|worktree| worktree.path.clone())
-            .collect()
+    /// Whether `person` may be followed: the owner, or a teammate on the Sharing list now.
+    fn on_list(&self, person: &str) -> bool {
+        #[cfg(unix)]
+        return person == self.share.owner() || self.share.store.guest(person).is_some();
+        #[cfg(windows)]
+        return {
+            let _ = person;
+            false
+        };
     }
 
     /// `session` connected: it is nowhere yet, and is sent where the others are.
@@ -142,27 +148,18 @@ impl State {
         session.owner() || self.presence.room().take(session.id, Instant::now())
     }
 
-    /// `session`'s `view`, its tab already checked ([`crate::presence::check_tab`]): where it is
-    /// (named only in a shared space) and whom it follows, when that is another app connected
-    /// now (else nobody).
-    pub(super) async fn presence_view(self: &Arc<Self>, session: &Session, viewed: Viewed) {
-        let shown = match &viewed.worktree {
-            Some(worktree) => {
-                let state = self.clone();
-                let worktree = worktree.clone();
-                let shared = tokio::task::spawn_blocking(move || {
-                    state.shared_worktrees().contains(&worktree)
-                });
-                shared.await.unwrap_or(false)
-            }
-            None => false,
-        };
+    /// `session`'s `view`: where it is (named only in a shared space: a worktree of a shared
+    /// project it was sent, so nothing is listed) and whom it follows, when that is another app
+    /// connected now of the owner or of a teammate on the Sharing list (else nobody).
+    pub(super) fn presence_view(&self, session: &Session, viewed: Viewed) {
+        let shown = (viewed.worktree.as_deref()).is_some_and(self.shared_known());
         let following = viewed.following.filter(|f| {
             let others = self.apps.all();
             let named = others.iter().filter(|s| s.id != session.id);
-            named
+            let connected = named
                 .map(|s| self.named(s))
-                .any(|n| n.name == f.name && n.app == f.app)
+                .any(|n| n.name == f.name && n.app == f.app);
+            connected && self.on_list(&f.name)
         });
         let place = Place {
             worktree: viewed.worktree,
@@ -174,16 +171,36 @@ impl State {
         self.represence();
     }
 
-    /// The Sharing settings changed: each app's worktree is named again only when a shared
-    /// space still holds it, and an empty list goes out once sharing is off. It lists the
-    /// projects: off the async threads.
+    /// The Sharing settings or the projects changed: each app's worktree is named again only
+    /// when a shared space still holds it, and an empty list goes out once sharing is off.
     pub(super) fn reshow_presence(&self) {
-        // Listed only when some app is somewhere: a listing fills the projects' cache.
-        if self.presence.room().placed() {
-            let shared = self.shared_worktrees();
-            (self.presence.room()).reshow(|worktree| shared.contains(worktree));
-        }
+        let shared = self.shared_known();
+        self.presence.room().reshow(shared);
         self.represence();
+    }
+
+    /// Whether a worktree is one presence may name: of a shared space's project, and sent to
+    /// some app connected now (a teammate knows only those it was sent). Nothing is listed.
+    fn shared_known(&self) -> impl Fn(&str) -> bool {
+        let sessions = self.apps.all();
+        let scope = self.shared_scope();
+        move |worktree| (sessions.iter()).any(|s| s.sees(worktree, Some(&scope)))
+    }
+
+    /// `message` went to the apps: a project or worktree that came or went changes what
+    /// presence may name.
+    pub(super) fn presence_after(&self, message: &Control) {
+        if matches!(
+            message,
+            Control::Projects { .. }
+                | Control::ProjectAdded { .. }
+                | Control::ProjectRemoved { .. }
+                | Control::WorktreeCreated { .. }
+                | Control::WorktreeRemoved { .. }
+                | Control::WorktreeRenamed { .. }
+        ) {
+            self.reshow_presence();
+        }
     }
 
     /// Sends what is due now, then has the task wait for the next time anew.

@@ -973,6 +973,8 @@ impl State {
         };
         tokio::task::block_in_place(|| self.with_health(&mut projects, false));
         session.reply(0, &projects, scope.as_ref());
+        // What presence may name: the worktrees some app was sent (29.15).
+        self.reshow_presence();
     }
 }
 

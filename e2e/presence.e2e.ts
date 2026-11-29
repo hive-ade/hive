@@ -82,7 +82,10 @@ for (const theme of ["one-dark", "one-light"]) {
     await page.screenshot({ path: `target/e2e/presence-following-${theme}.png` });
     await expectNoAxeViolations(page, AXE_PRESENCE);
     // A key of the user's own: the follow stops, and her next move is hers alone.
+    // (A modifier alone is none.)
     await page.keyboard.press("Shift");
+    await expect(bar).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(bar).toHaveCount(0);
     await aliceMoves(page);
     await expect(chip).toHaveAccessibleName("Follow Alice Liddell · main · src/server.ts:1 · AL");

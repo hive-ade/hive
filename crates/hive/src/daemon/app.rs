@@ -508,11 +508,12 @@ pub(super) async fn app_frame(
             if !state.view_taken(session) {
                 return None;
             }
-            // A tab's path is checked before anything of the view is taken (29.15).
-            if let Some(Err(message)) = tab.as_ref().map(crate::presence::check_tab) {
-                state.reply(session, 0, &Control::Error { message });
-                return None;
-            }
+            // A tab whose path is not one presence passes on (29.15; a repository's own file
+            // names may hold anything) is no tab: the rest of the view still counts.
+            let checked = tab
+                .as_ref()
+                .is_none_or(|t| crate::presence::check_tab(t).is_ok());
+            let (tab, line) = if checked { (tab, line) } else { (None, None) };
             session
                 .visible
                 .store(visible, std::sync::atomic::Ordering::Relaxed);
@@ -527,7 +528,7 @@ pub(super) async fn app_frame(
                 focused,
                 following,
             };
-            state.presence_view(session, viewed).await;
+            state.presence_view(session, viewed);
         }
         Ok(Control::GetSettings) => state.send_settings(session).await,
         #[cfg(unix)]

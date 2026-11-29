@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { EditorView } from "@codemirror/view";
@@ -8,6 +8,7 @@ import {
   chipColor,
   initials,
   inWorktree,
+  LINE_WAIT,
   NOWHERE,
   noteLine,
   onFile,
@@ -27,8 +28,6 @@ import { addTab, type HiveState, initialState, useHive } from "./store";
 
 beforeEach(() => useHive.setState(initialState, true));
 afterEach(() => useHive.setState(initialState, true));
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const bob = (more: Partial<PresencePerson> = {}): PresencePerson => ({
   name: "bob",
@@ -165,52 +164,60 @@ test("where this app is: the file shown and its line, else the terminal, else th
   expect(viewAt(useHive.getState()).line).toBeNull();
 });
 
-test("the first line in view is told once a scroll stops, once per line", async () => {
+test("the first line in view is told once a scroll stops for LINE_WAIT, once per line", () => {
+  jest.useFakeTimers();
   const f = { worktree: "/r/web", path: "a.ts" };
-  noteLine(f, 3.7, 5);
-  noteLine(f, 9.2, 5);
+  noteLine(f, 3.7);
+  jest.advanceTimersByTime(LINE_WAIT - 1);
+  // Still scrolling: the wait starts again.
+  noteLine(f, 9.2);
+  jest.advanceTimersByTime(LINE_WAIT - 1);
   expect(useHive.getState().viewLine).toBeNull();
-  await sleep(20);
+  jest.advanceTimersByTime(1);
   expect(useHive.getState().viewLine).toEqual({ ...f, line: 9 });
   const before = useHive.getState();
-  noteLine(f, 9.9, 5);
-  await sleep(20);
+  noteLine(f, 9.9);
+  jest.advanceTimersByTime(LINE_WAIT);
   // The same line again changes nothing.
   expect(useHive.getState()).toBe(before);
-  noteLine(f, -4, 5);
-  await sleep(20);
+  noteLine(f, -4);
+  jest.advanceTimersByTime(LINE_WAIT);
   expect(useHive.getState().viewLine?.line).toBe(1);
+  expect(LINE_WAIT).toBe(200);
+  jest.useRealTimers();
 });
 
-test("a view's first line is told at once and at each scroll, until untracked", async () => {
+test("a view's first line is told at once and at each scroll, until untracked", () => {
+  jest.useFakeTimers();
   const parent = document.createElement("div");
   document.body.append(parent);
   const view = new EditorView({ doc: "a\nb\nc", parent });
   const f = { worktree: "/r/web", path: "c.ts" };
-  const untrack = trackLine(view, f, 5);
-  await sleep(20);
+  const untrack = trackLine(view, f);
+  jest.advanceTimersByTime(LINE_WAIT);
   expect(useHive.getState().viewLine).toEqual({ ...f, line: 1 });
   useHive.setState({ viewLine: null });
   view.scrollDOM.dispatchEvent(new Event("scroll"));
-  await sleep(20);
+  jest.advanceTimersByTime(LINE_WAIT);
   expect(useHive.getState().viewLine).toEqual({ ...f, line: 1 });
   untrack();
   useHive.setState({ viewLine: null });
   view.scrollDOM.dispatchEvent(new Event("scroll"));
-  await sleep(20);
+  jest.advanceTimersByTime(LINE_WAIT);
   expect(useHive.getState().viewLine).toBeNull();
   // Untracked before its line was told: never told (the view is gone); another file's still is.
-  trackLine(view, f, 5)();
-  await sleep(20);
+  trackLine(view, f)();
+  jest.advanceTimersByTime(LINE_WAIT);
   expect(useHive.getState().viewLine).toBeNull();
   const g = { ...f, path: "d.ts" };
-  const other = trackLine(view, { ...f, worktree: "/r/x" }, 5);
-  noteLine(g, 4, 5);
+  const other = trackLine(view, { ...f, worktree: "/r/x" });
+  noteLine(g, 4);
   other();
-  await sleep(20);
+  jest.advanceTimersByTime(LINE_WAIT);
   expect(useHive.getState().viewLine).toEqual({ ...g, line: 4 });
   view.destroy();
   parent.remove();
+  jest.useRealTimers();
 });
 
 // The chips' colours (`--presence-0` to `-7`) carry their initials (`--presence-ink`) at AA in

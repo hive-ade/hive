@@ -883,7 +883,11 @@ async fn a_teammate_past_a_thousand_messages_a_second_is_told_why_and_dropped() 
         while let Ok(Some(Ok(frame))) =
             tokio::time::timeout(Duration::from_secs(5), read.next()).await
         {
-            got.push(frame.to_control().unwrap());
+            // Past its first `presence` (29.15's).
+            let message = frame.to_control().unwrap();
+            if !matches!(message, Control::Presence { .. }) {
+                got.push(message);
+            }
         }
         got
     });
