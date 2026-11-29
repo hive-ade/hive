@@ -2183,6 +2183,16 @@ mod tests {
         runtime.shutdown_background();
     }
 
+    #[test]
+    fn the_sessions_list_reads_this_machines_processes_unless_given_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = test_state(dir.path());
+        let procs = dir.path().join("procs");
+        assert!(matches!(state.procs(), procs::Source::Dir(d) if d == procs));
+        Arc::get_mut(&mut state).unwrap().procs_dir = None;
+        assert!(matches!(state.procs(), procs::Source::System));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_changed_sessions_list_is_sent_only_to_an_app_that_has_one() {
         let dir = tempfile::tempdir().unwrap();

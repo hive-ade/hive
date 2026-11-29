@@ -259,6 +259,34 @@ async fn invalid_open_requests_are_answered_with_errors() {
         "{message}"
     );
 
+    // A terminal it does not drive, watched (29.14a): none is shared here, so it is refused;
+    // an unwatch of nothing is a no-op, and the next request is still answered.
+    app.send(
+        10,
+        Control::WatchTerminal {
+            terminal: 99,
+            from: 0,
+        },
+    )
+    .await;
+    let unknown = Control::Error {
+        message: "terminal 99 is not open".into(),
+    };
+    assert_eq!(app.control().await, (10, unknown));
+    app.send(10, Control::UnwatchTerminal).await;
+    app.send(
+        10,
+        Control::WatchTerminal {
+            terminal: 98,
+            from: 0,
+        },
+    )
+    .await;
+    let unknown = Control::Error {
+        message: "terminal 98 is not open".into(),
+    };
+    assert_eq!(app.control().await, (10, unknown));
+
     app.send(
         9,
         Control::Welcome {
