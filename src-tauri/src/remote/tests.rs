@@ -721,6 +721,11 @@ async fn a_new_host_gets_this_app_s_hive_then_links_with_its_keep_time_and_app_i
         seen[1],
         json!({"type": "host_link", "host": "gpu", "state": "installing", "cpu": "x86_64"})
     );
+    // The user's own Hive, not shared (29.13c): no `you`.
+    assert_eq!(
+        seen[3],
+        json!({"type": "host_link", "host": "gpu", "state": "connected", "shared": false})
+    );
     // Its `welcome` is the link's, not the UI's (26.18 tells hosts apart).
     let quiet = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await;
     assert!(quiet.is_err(), "{quiet:?}");
@@ -1107,18 +1112,36 @@ async fn a_joined_hive_links_with_its_owner_and_its_owner_alone_restarts_it() {
         waiting["reason"],
         "alice's Hive on gpu has no room for you now: alice's Hive has 8 teammates connected already"
     );
+    assert_eq!(waiting["kind"], "network");
     // Welcomed, then dropped past a cap of alice's service (29.13a): tried again, with why.
     remotes.reconnect("alice@gpu").unwrap();
     let mut alices = Service::accept(&listener).await;
     alices.control().await;
+    // Who alice's Hive takes this user for reaches the UI with the link (29.13c), the display
+    // name clipped again at 40 characters.
+    let you = hive_protocol::Guest {
+        name: "bob".into(),
+        display: "B".repeat(hive_protocol::DISPLAY_LIMIT + 5),
+        role: hive_protocol::ShareRole::Collaborator,
+    };
     let welcome = Control::Welcome {
         version: VERSION.into(),
         distro: None,
         warning: None,
-        you: None,
+        you: Some(you),
         shared: true,
     };
     alices.send(0, welcome).await;
+    let connected = loop {
+        let message = next_of(&mut rx, "host_link").await;
+        if message["host"] == "alice@gpu" && message["state"] == "connected" {
+            break message;
+        }
+    };
+    let display = "B".repeat(hive_protocol::DISPLAY_LIMIT);
+    let you = json!({"name": "bob", "display": display, "role": "collaborator"});
+    assert_eq!(connected["you"], you);
+    assert_eq!(connected["shared"], true);
     let limit = Control::Limit {
         message: "left more than 1024 messages unread".into(),
     };
@@ -1133,6 +1156,7 @@ async fn a_joined_hive_links_with_its_owner_and_its_owner_alone_restarts_it() {
         dropped["reason"],
         "alice's Hive on gpu dropped this app: it left more than 1024 messages unread."
     );
+    assert_eq!(dropped["kind"], "limit");
     // A version only alice can update: no restart from here.
     assert_eq!(
         remotes.restart("alice@gpu"),

@@ -230,6 +230,13 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     assert_eq!(comment["author_name"], clipped);
     assert_eq!(comment["file"], long);
     assert_eq!(comment["body"], format!("{}…", "é".repeat(LONG_TEXT)));
+    // A refused request's type (29.13), shown in the UI's toast; only in a `not_allowed`.
+    let mut refused = json!({"type": "not_allowed", "request": long});
+    check(&mut refused).unwrap();
+    assert_eq!(refused["request"], clipped);
+    let mut other = json!({"type": "error", "request": long});
+    check(&mut other).unwrap();
+    assert_eq!(other["request"], long);
     let mut exact = json!({"type": "comments", "body": "a".repeat(LONG_TEXT)});
     check(&mut exact).unwrap();
     assert_eq!(exact["body"], "a".repeat(LONG_TEXT));

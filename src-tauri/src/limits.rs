@@ -69,7 +69,7 @@ const CLIPPED: &[&str] = &[
 /// Fields clipped only in one type's messages: `body` is also a pull request's description.
 /// A review comment's lines (27.3) are cut at 200 characters by its service, its author's
 /// display name (29.17) at 40, a background command's line and description (28.8) at 1000 and
-/// 200.
+/// 200; a refused request's type (29.13) is the service's word for it.
 const CLIPPED_IN: &[(&str, &str)] = &[
     ("terminal_notification", "body"),
     ("agent_state", "command"),
@@ -82,6 +82,7 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("comments", "after"),
     ("comments", "author"),
     ("comments", "author_name"),
+    ("not_allowed", "request"),
 ];
 /// The most characters of a remote's text in [`CLIPPED_LONG`] fields: a review comment's text
 /// is at most 4000.
