@@ -2856,3 +2856,25 @@ async fn a_worktree_removed_takes_its_mentions_and_a_restart_keeps_the_others() 
     assert_eq!(again.mentions.list("bob").len(), 1);
     again.end_sharing();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_the_sharing_list_keeps_the_owners_and_the_listed_peoples_mentions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let named = |id| crate::mentions::Commented {
+        worktree: &shared_repo,
+        id,
+        file: "a.txt",
+        line: 1,
+        by: "bob",
+        ms: 1,
+    };
+    for (id, login) in [(1, "alice"), (2, "bob"), (3, "carol")] {
+        state.mentions.set(&named(id), &[login.to_owned()]).unwrap();
+    }
+    // The list as it was: the owner's and bob's stay, carol (not on it) loses hers.
+    tokio::task::block_in_place(|| state.apply_sharing());
+    let counts = ["alice", "bob", "carol"].map(|login| state.mentions.list(login).len());
+    assert_eq!(counts, [1, 1, 0]);
+    state.end_sharing();
+}

@@ -1469,7 +1469,11 @@ impl State {
         for session in self.apps.all() {
             let login = self.mentioned_login(&session);
             if logins.contains(&login) {
+                // A teammate's, of the shared worktrees only (no teammates on Windows).
+                #[cfg(unix)]
                 let items = self.mentions_of(&session, &login);
+                #[cfg(windows)]
+                let items = self.mentions.list(&login);
                 self.reply(&session, 0, &Control::Mentions { items });
             }
         }
@@ -1477,7 +1481,11 @@ impl State {
 
     /// A new app's mentions (29.17), after its `welcome`: when its person has some.
     pub(super) fn welcome_mentions(&self, session: &Session) {
-        let items = self.mentions_of(session, &self.mentioned_login(session));
+        let login = self.mentioned_login(session);
+        #[cfg(unix)]
+        let items = self.mentions_of(session, &login);
+        #[cfg(windows)]
+        let items = self.mentions.list(&login);
         if !items.is_empty() {
             self.reply(session, 0, &Control::Mentions { items });
         }
@@ -1513,9 +1521,12 @@ impl State {
             crate::comments::Texted::Id(id) => id,
         };
         let comment = comments.iter().find(|c| c.id == id);
-        let people = comment
-            .and_then(|_| self.mentionable(path))
-            .unwrap_or_default();
+        // No one to mention on Windows: a service there is never shared.
+        #[cfg(unix)]
+        let people = comment.and_then(|_| self.mentionable(path));
+        #[cfg(windows)]
+        let people: Option<Vec<(String, String)>> = None;
+        let people = people.unwrap_or_default();
         let people: Vec<(&str, &str)> = (people.iter())
             .map(|(login, display)| (login.as_str(), display.as_str()))
             .collect();
@@ -1549,23 +1560,6 @@ impl State {
                 eprintln!("hive: warning: cannot keep the comment's mentions: {err}");
                 Vec::new()
             })
-    }
-
-    /// Who a comment of the worktree `path` may mention (29.17), by login and display name: the
-    /// Sharing list's people and the owner, when `path` is in a shared space; else no one.
-    #[cfg(windows)]
-    fn mentionable(&self, _path: &str) -> Option<Vec<(String, String)>> {
-        None
-    }
-
-    /// The mentions of `login` (`session`'s person) as `session` gets them: all of them.
-    #[cfg(windows)]
-    fn mentions_of(
-        &self,
-        _session: &Session,
-        login: &str,
-    ) -> Vec<hive_protocol::multiplayer::Mention> {
-        self.mentions.list(login)
     }
 
     /// Answers a request about the review comments of the worktree `path` (27.3) off the frame
