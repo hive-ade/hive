@@ -96,18 +96,12 @@ impl State {
         for id in was.difference(&now) {
             for session in self.apps.all().iter().filter(|s| !s.owner()) {
                 if let Some(channel) = session.spectating.channel_of(*id) {
-                    // A teammate driving it no longer may: it goes back to its opener (29.14b).
-                    let drove = self
-                        .drives
-                        .get(*id)
-                        .is_some_and(|d| d.session == Some(session.id));
                     self.unwatch_terminal(session, channel);
-                    if drove {
-                        self.give_back_now(*id);
-                    }
                     self.reply(session, channel, &Control::TerminalExited { code: None });
                 }
             }
+            // A teammate driving it, connected or dropped, no longer may: back to its opener.
+            self.give_back_guest(*id);
         }
     }
 
@@ -180,6 +174,8 @@ impl State {
             account: listed.account.clone(),
         };
         self.reply(session, channel, &opened);
+        // Who drives it, before its output (29.14b).
+        self.tell_driving_to(session, terminal);
         // It has a ring (above), and rings are never taken away.
         let _ = output.watch(watcher, from);
     }
@@ -224,6 +220,10 @@ impl State {
             None => false,
         };
         if changed {
+            // The apps not driving it show it at the driver's size (29.14b).
+            for other in self.apps.all().iter().filter(|s| s.id != session.id) {
+                self.tell_driving_to(other, terminal);
+            }
             self.terminals_changed().await;
         }
     }
@@ -490,11 +490,19 @@ impl State {
             self.tick.notify_one();
             self.terminals_changed().await;
         }
+        let ok = opened.is_ok();
         let reply = match opened {
             Ok(()) => Control::TerminalOpened { worktree, account },
             Err(message) => Control::Error { message },
         };
         self.reply(session, channel, &reply);
+        // A shared service's: its id and driver, so its tab names who is on it (29.14b).
+        let id = session
+            .terminal_of(channel)
+            .filter(|_| ok && self.shared_now());
+        if let Some(id) = id {
+            self.tell_driving_to(session, id);
+        }
         // A subagent's worktree the human opened a terminal in shows again.
         let agents = self.agents.lock().await;
         self.owned_changed(&agents).await;

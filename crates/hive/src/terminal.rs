@@ -1729,4 +1729,65 @@ mod tests {
         let frame = other.try_recv().unwrap();
         assert_eq!((frame.channel, &frame.payload[..]), (2, &b"more"[..]));
     }
+
+    #[tokio::test]
+    async fn a_driver_is_sent_what_its_watch_was_not_or_a_reset_past_the_ring() {
+        let (frames, _app) = mpsc::unbounded_channel();
+        // No ring: nobody may drive it but its app.
+        let plain = Output::new(1, frames.clone(), false);
+        let (to, _to_rx) = mpsc::unbounded_channel();
+        let driver = |frames: &mpsc::UnboundedSender<Frame>| Driver {
+            key: 9,
+            frames: frames.clone(),
+            channel: 3,
+        };
+        assert!(!plain.drive(driver(&to), None));
+        // Watched from the start, then handed over: what its window had no room for comes.
+        let output = Output::new(1, frames, true);
+        let (watching, mut watched) = mpsc::unbounded_channel();
+        let watcher = Watcher {
+            key: 9,
+            frames: watching.clone(),
+            channel: 3,
+            queued: Arc::default(),
+        };
+        assert!(output.watch(watcher, 0));
+        let chunk = vec![b'x'; 64 * 1024];
+        for _ in 0..12 {
+            assert!(output.send(&chunk).await);
+            output.ack(u32::MAX);
+        }
+        let mut sent = 0;
+        while let Ok(frame) = watched.try_recv() {
+            sent += frame.payload.len();
+        }
+        assert!(output.drive(driver(&watching), None));
+        let mut replayed = 0;
+        while let Ok(frame) = watched.try_recv() {
+            assert_eq!(frame.channel, 3);
+            replayed += frame.payload.len();
+        }
+        assert_eq!(sent + replayed, 12 * chunk.len());
+        // Behind the ring's start when handed over: a reset, then the whole ring.
+        let (frames, _app) = mpsc::unbounded_channel();
+        let behind = Output::new(1, frames, true);
+        let (late, mut late_rx) = mpsc::unbounded_channel();
+        let watcher = Watcher {
+            key: 9,
+            frames: late.clone(),
+            channel: 3,
+            queued: Arc::new(AtomicUsize::new(usize::MAX / 2)),
+        };
+        assert!(behind.watch(watcher, 0));
+        for _ in 0..(RING / chunk.len() + 4) {
+            assert!(behind.send(&chunk).await);
+            behind.ack(u32::MAX);
+        }
+        assert!(behind.drive(driver(&late), None));
+        let first = late_rx.try_recv().unwrap().to_control().unwrap();
+        assert!(
+            matches!(first, hive_protocol::Control::TerminalReset { .. }),
+            "{first:?}"
+        );
+    }
 }

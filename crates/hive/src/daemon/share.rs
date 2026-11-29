@@ -1041,7 +1041,7 @@ async fn serve(state: &Arc<State>, session: &Arc<Session>, (channel, request): (
         Control::Resync => {
             state.snapshot_for(session).await;
             // A reloaded UI cleared its list with the welcome replayed (29.17).
-            tokio::task::block_in_place(|| state.welcome_mentions(session));
+            tokio::task::block_in_place(|| state.resynced(session));
         }
         // Its `bye` is ruled before, so this is never the end of its session. Its lists never
         // skip their interval, and what it opens is answered from the last fetch within

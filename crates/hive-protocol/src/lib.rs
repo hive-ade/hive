@@ -286,19 +286,25 @@ pub enum Control {
     /// App → service, on a watched terminal's channel (29.14b, a Collaborator's): asks its
     /// driver to hand it over, as `drive_asked`.
     AskToDrive,
-    /// Service → app, on a terminal's channel (29.14b): who drives it now (a login and the
-    /// display name), and whether it is this app; at a watch, an open and each change.
+    /// Service → app, on a terminal's channel (29.14b): the shared terminal it is (`terminal`,
+    /// the service's id), who drives it now (a login and the display name), whether it is this
+    /// app, and the PTY's size (the driver's); at a watch, an attach, a resync and each change.
     Driving {
+        terminal: u32,
         driver: String,
         driver_name: String,
         you: bool,
+        cols: u16,
+        rows: u16,
     },
     /// Service → the driving app, on that terminal's channel (29.14b): the teammate `by` (a
-    /// login; `by_name`, their display name) asks to drive the terminal `terminal`.
+    /// login; `by_name`, their display name; `app`, the app asking) asks to drive the terminal
+    /// `terminal`.
     DriveAsked {
         terminal: u32,
         by: String,
         by_name: String,
+        app: Option<String>,
     },
     /// Raw hook payload from `hive hook`, tagged with the terminal it came from. `sent_ns` is
     /// `CLOCK_MONOTONIC` (shared by every process on the machine) when `hive hook` started:

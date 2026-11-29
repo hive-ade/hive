@@ -314,14 +314,18 @@ fn samples() -> Vec<Control> {
         },
         TerminalReset { offset: 1024 },
         Driving {
+            terminal: 7,
             driver: s("bob"),
             driver_name: s("Bob"),
             you: false,
+            cols: 120,
+            rows: 40,
         },
         DriveAsked {
             terminal: 7,
             by: s("bob"),
             by_name: s("Bob"),
+            app: Some(s("bobs-mac")),
         },
         Terminals {
             terminals: vec![multiplayer::SharedTerminal {

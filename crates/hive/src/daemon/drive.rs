@@ -69,9 +69,23 @@ impl Drives {
         !recent
     }
 
-    /// `login` left: their asks are dropped.
-    fn left(&self, login: &str) {
-        lock(&self.asks).retain(|(_, by), _| by != login);
+    /// `login` left: their asks are dropped; the terminals they had asked to drive.
+    fn left(&self, login: &str) -> Vec<u32> {
+        let mut asks = lock(&self.asks);
+        let theirs: Vec<u32> = (asks.keys())
+            .filter(|(_, by)| by == login)
+            .map(|(terminal, _)| *terminal)
+            .collect();
+        asks.retain(|(_, by), _| by != login);
+        theirs
+    }
+
+    /// Nobody connected drives `terminal` now (its app left, or dropped): its driver's login
+    /// and `app_id` are kept, so the same app back drives it again.
+    fn orphan(&self, terminal: u32) {
+        if let Some(drive) = lock(&self.drives).get_mut(&terminal) {
+            drive.session = None;
+        }
     }
 
     /// The terminals `session` drives.
@@ -138,6 +152,10 @@ impl State {
         let Some(output) = output else {
             return Err(format!("terminal {terminal} is not open"));
         };
+        // The only way `drive` fails, checked before anything changes.
+        if !output.has_ring() {
+            return Err(format!("terminal {terminal} is not shared"));
+        }
         let was = self.drives.get(terminal);
         let sessions = self.apps.all();
         let was = was.and_then(|d| sessions.iter().find(|s| Some(s.id) == d.session).cloned());
@@ -163,9 +181,8 @@ impl State {
             frames: to.terminal.clone(),
             channel,
         };
-        if !output.drive(driver, watcher) {
-            return Err(format!("terminal {terminal} is not shared"));
-        }
+        // It has a ring (above), and rings are never taken away.
+        let _ = output.drive(driver, watcher);
         let drive = self.drive_of(to);
         if let Some(listed) = self.listed().get_mut(&terminal) {
             listed.driver.clone_from(&drive.login);
@@ -181,15 +198,53 @@ impl State {
         let Some(drive) = self.drives.get(terminal) else {
             return;
         };
+        let _ = drive;
         for session in self.apps.all() {
-            if let Some(channel) = self.channel_for(&session, terminal) {
-                let driving = Control::Driving {
-                    driver: drive.login.clone(),
-                    driver_name: drive.name.clone(),
-                    you: drive.session == Some(session.id),
-                };
-                self.reply(&session, channel, &driving);
-            }
+            self.tell_driving_to(&session, terminal);
+        }
+    }
+
+    /// Tells `session`, when it has a channel for `terminal`, who drives it (`driving`): the
+    /// terminal's id, the driver, whether it is this app, and the PTY's size.
+    pub(super) fn tell_driving_to(&self, session: &Session, terminal: u32) {
+        let (Some(drive), Some(channel)) = (
+            self.drives.get(terminal),
+            self.channel_for(session, terminal),
+        ) else {
+            return;
+        };
+        let size = self
+            .listed()
+            .get(&terminal)
+            .map_or((80, 24), |t| (t.cols, t.rows));
+        let driving = Control::Driving {
+            terminal,
+            driver: drive.login,
+            driver_name: drive.name,
+            you: drive.session == Some(session.id),
+            cols: size.0,
+            rows: size.1,
+        };
+        self.reply(session, channel, &driving);
+    }
+
+    /// `session`'s `resync`: its mentions (29.17), and who drives each shared terminal it has a
+    /// channel for (29.14b), so a reloaded page knows them again.
+    pub(super) fn resynced(&self, session: &Session) {
+        self.welcome_mentions(session);
+        self.tell_all_driving(session);
+    }
+
+    /// Tells `session` who drives each terminal it has a channel for, while the service is
+    /// shared.
+    fn tell_all_driving(&self, session: &Session) {
+        // Only a shared service's terminals have more than their own app.
+        if !self.shared_now() {
+            return;
+        }
+        let terminals: Vec<u32> = self.listed().keys().copied().collect();
+        for terminal in terminals {
+            self.tell_driving_to(session, terminal);
         }
     }
 
@@ -231,6 +286,19 @@ impl State {
         match session.spectating.watches(channel) {
             true => self.unwatch(session, channel).await,
             false => self.close(session, channel),
+        }
+    }
+
+    /// `terminal` leaves the shared scope (29.14b): a teammate driving it, connected or
+    /// dropped (neither the owner nor its opener), drives it no more.
+    pub(super) fn give_back_guest(&self, terminal: u32) {
+        let Some(drive) = self.drives.get(terminal) else {
+            return;
+        };
+        let owner = crate::comments::author().login;
+        let opener = self.listed().get(&terminal).map(|t| t.opener.clone());
+        if drive.login != owner && opener.as_deref() != Some(drive.login.as_str()) {
+            self.give_back_now(terminal);
         }
     }
 
@@ -322,9 +390,8 @@ impl State {
                 "{to} is no Collaborator watching terminal {terminal}"
             )),
             [one] => {
-                if let Err(message) = self.set_driver_now(terminal, one) {
-                    return refused(message);
-                }
+                // It cannot fail: they watch it, so it is open, with a ring.
+                let _ = self.set_driver_now(terminal, one);
                 self.handed_to(terminal, one);
                 self.terminals_changed().await;
             }
@@ -395,6 +462,7 @@ impl State {
                 terminal,
                 by: login,
                 by_name: self.name_of(session),
+                app: session.app_id.clone(),
             };
             self.reply(driver, on, &asked);
         }
@@ -417,10 +485,15 @@ impl State {
             .iter()
             .any(|s| s.id != session.id && self.login_of(s) == login)
         {
-            self.drives.left(&login);
+            // Their asks go: each driver is told again, so its "asks to drive" clears.
+            for terminal in self.drives.left(&login) {
+                self.tell_driving(terminal);
+            }
         }
         for terminal in self.drives.driven_by(session.id) {
+            // Its own: nobody drives it until an app of its opener's attaches it again.
             if session.channels().maps(terminal) {
+                self.drives.orphan(terminal);
                 continue;
             }
             match dropped && !session.owner() {
@@ -437,6 +510,7 @@ impl State {
         if let Some(output) = output {
             output.detach(&session.terminal);
         }
+        self.drives.orphan(terminal);
     }
 
     /// An app of the opener's attaching `terminal` again on its `channel` (26.16) while another
@@ -465,12 +539,8 @@ impl State {
             queued,
         };
         let _ = output.watch(watcher, from);
-        let driving = Control::Driving {
-            driver: drive.login,
-            driver_name: drive.name,
-            you: false,
-        };
-        self.reply(session, channel, &driving);
+        let _ = drive;
+        self.tell_driving_to(session, terminal);
         true
     }
 
@@ -489,7 +559,7 @@ impl State {
         }
     }
 
-    /// `session` watches `terminal` now: it is told who drives it, and drives it again when it
+    /// `session` watches `terminal` now (it was told who drives it at its `terminal_opened`): and drives it again when it
     /// is the app that drove it before it dropped (the same login and `app_id`).
     pub(super) async fn watching_started(&self, session: &Session, terminal: u32) {
         let Some(drive) = self.drives.get(terminal) else {
@@ -507,15 +577,6 @@ impl State {
             && drive.app_id == session.app_id;
         if same && !connected {
             let _ = self.set_driver(terminal, session).await;
-            return;
-        }
-        if let Some(channel) = self.channel_for(session, terminal) {
-            let driving = Control::Driving {
-                driver: drive.login,
-                driver_name: drive.name,
-                you: false,
-            };
-            self.reply(session, channel, &driving);
         }
     }
 }
