@@ -17,6 +17,23 @@ mod ci;
 mod ci_shared;
 
 #[test]
+fn a_welcome_the_app_cannot_read_as_its_type_links_saying_nothing_of_who_or_shared() {
+    // A remote's `welcome` is the link's, read only for its `you` and `shared` (29.13c): one
+    // that is not a `Control::Welcome` still links, with neither.
+    let mut link = crate::Link {
+        welcome: Some(json!({"type": "welcome", "you": "bob", "shared": true})),
+        ..Default::default()
+    };
+    welcomed(&mut link);
+    let state = link.status.clone().unwrap();
+    assert_eq!(state["state"], "connected");
+    assert!(
+        state.get("you").is_none() && state.get("shared").is_none(),
+        "{state}"
+    );
+}
+
+#[test]
 fn the_ssh_command_is_fixed_options_then_the_alias_then_a_constant_command() {
     let alias = Alias::new("gpu-box".into()).unwrap();
     let args = ssh_args(&alias, Script::Run);
