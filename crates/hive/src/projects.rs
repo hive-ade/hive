@@ -374,6 +374,14 @@ impl Projects {
         paths.contains(project.parent.as_ref().unwrap_or(&project.id))
     }
 
+    /// Whether `project` (a group's repository by its group) is in the space `id`.
+    pub fn in_space(&self, project: &Project, id: &str) -> bool {
+        let spaces = self.spaces();
+        let space = spaces.spaces.iter().find(|s| s.id == id);
+        let held = project.parent.as_ref().unwrap_or(&project.id);
+        space.is_some_and(|s| s.projects.contains(held))
+    }
+
     /// The current space's repository folders, its groups' too, without asking git.
     pub fn roots(&self) -> Vec<String> {
         let (paths, _) = self.spaces().current();
@@ -676,10 +684,14 @@ impl Projects {
     /// [`Projects::tree`] of the worktree `token` names ([`Projects::token`]), checked to be
     /// still followed.
     pub fn by_token(&self, token: &str) -> io::Result<(PathBuf, Option<PathBuf>)> {
-        let tokens = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
-        let path = tokens.get(token).cloned();
-        drop(tokens);
+        let path = self.named(token);
         self.tree(&path.ok_or_else(|| io::Error::other("no worktree has this token"))?)
+    }
+
+    /// The worktree `token` names ([`Projects::token`]), followed or not.
+    pub fn named(&self, token: &str) -> Option<String> {
+        let tokens = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
+        tokens.get(token).cloned()
     }
 
     /// [`Projects::worktree`], with the empty repository that git lists the files of a folder
@@ -761,14 +773,19 @@ pub fn followed(projects: &[Project], path: &str) -> io::Result<(PathBuf, Option
 /// live inside the main one, so the deepest match wins (#19). Both sides are resolved first,
 /// so `..` or a link cannot take a path out of a worktree; one that does not resolve is in none.
 pub fn place(projects: &[Project], cwd: &str) -> Option<(String, String)> {
-    let cwd = canonical(Path::new(cwd)).ok()?;
+    holder(projects, Path::new(cwd)).map(|(p, w)| (p.id.clone(), w.id.clone()))
+}
+
+/// [`place`]'s project and worktree themselves.
+pub fn holder<'a>(projects: &'a [Project], cwd: &Path) -> Option<(&'a Project, &'a Worktree)> {
+    let cwd = canonical(cwd).ok()?;
     projects
         .iter()
         .flat_map(|p| p.worktrees.iter().map(move |w| (p, w)))
         .filter_map(|(p, w)| Some((p, w, canonical(Path::new(&w.path)).ok()?)))
         .filter(|(_, _, real)| cwd.starts_with(real))
         .max_by_key(|(_, _, real)| real.as_os_str().len())
-        .map(|(p, w, _)| (p.id.clone(), w.id.clone()))
+        .map(|(p, w, _)| (p, w))
 }
 
 /// Refuses a folder (resolved) of a worktree before it is renamed, moved or removed: one that is

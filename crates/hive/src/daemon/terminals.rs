@@ -154,6 +154,8 @@ impl State {
             .iter()
             .map(|dir| ("CLAUDE_CONFIG_DIR", dir.clone()));
         let mut env: Vec<_> = claude.chain(crate::spaces::vars(&space)).collect();
+        // A teammate's terminal names them as its commits' author (D29.2), over the space's.
+        env.extend(self.git_author(session));
         if space.gh_account.is_some() {
             let gh = self.gh().await;
             match tokio::task::block_in_place(|| gh.vars(&space)) {

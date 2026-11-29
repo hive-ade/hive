@@ -39,8 +39,14 @@ const ERROR_LIMIT: usize = 4 << 10;
 /// Most characters of a commit's subject in its confirmation.
 const SUBJECT_LIMIT: usize = 72;
 
-/// Answers a git request of the Changes panel; it blocks while git (and its hooks) run.
-pub fn answer(gh: &Gh, projects: &Projects, request: Control) -> Vec<Control> {
+/// Answers a git request of the Changes panel; it blocks while git (and its hooks) run. A
+/// commit's `author` (a teammate's, D29.2) is set after the space's identity, so it wins.
+pub fn answer(
+    gh: &Gh,
+    projects: &Projects,
+    request: Control,
+    author: &[(&'static str, String)],
+) -> Vec<Control> {
     match request {
         Control::StageFiles {
             worktree,
@@ -58,8 +64,12 @@ pub fn answer(gh: &Gh, projects: &Projects, request: Control) -> Vec<Control> {
             vec![reply(worktree, action, done)]
         }
         Control::Commit { worktree, message } => {
-            let done = located(projects, &worktree)
-                .and_then(|(dir, env)| commit(&dir, &message, &spaces::vars(&env)));
+            let done = located(projects, &worktree).and_then(|(dir, env)| {
+                let env: Vec<_> = (spaces::vars(&env).into_iter())
+                    .chain(author.iter().cloned())
+                    .collect();
+                commit(&dir, &message, &env)
+            });
             vec![reply(worktree, GitAction::Commit, done)]
         }
         Control::GetPushTarget { worktree } => {

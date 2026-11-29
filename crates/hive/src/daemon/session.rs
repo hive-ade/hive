@@ -147,6 +147,12 @@ impl Scope {
     pub(super) fn first(&self) -> Option<String> {
         self.spaces.first().map(|space| space.id.clone())
     }
+
+    /// Whether the space `id` is shared.
+    #[cfg(unix)]
+    pub(super) fn has_space(&self, id: &str) -> bool {
+        self.spaces.iter().any(|space| space.id == id)
+    }
 }
 
 /// A project as a session was sent it: its group, and its worktrees without their status.
@@ -184,7 +190,7 @@ pub(super) struct Session {
     /// Each project's worktrees as last sent to it (without status).
     worktrees_sent: Mutex<HashMap<String, Sent>>,
     /// A teammate's selected space; the owner's is the service's current one.
-    space: Option<String>,
+    space: Mutex<Option<String>>,
 }
 
 impl Session {
@@ -211,7 +217,7 @@ impl Session {
             listed: Mutex::default(),
             scripted: Mutex::default(),
             worktrees_sent: Mutex::default(),
-            space,
+            space: Mutex::new(space),
         }
     }
 
@@ -250,6 +256,18 @@ impl Session {
 
     pub(super) fn worktrees_sent(&self) -> MutexGuard<'_, HashMap<String, Sent>> {
         lock(&self.worktrees_sent)
+    }
+
+    /// A teammate's selected space (29.13b: its own, among the shared ones); `None` for the
+    /// owner's, whose is the service's current one.
+    pub(super) fn space(&self) -> Option<String> {
+        lock(&self.space).clone()
+    }
+
+    /// A teammate's `select_space`: its own selected space from now on, never the owner's.
+    #[cfg(unix)]
+    pub(super) fn select(&self, space: &str) {
+        *lock(&self.space) = Some(space.to_owned());
     }
 
     /// The terminal in view in its focused window (`view`, by the service's id), 0 for none.
@@ -328,25 +346,66 @@ impl Session {
         (sent.iter()).any(|(id, s)| held(id, s) && s.worktrees.iter().any(|w| w.path == path))
     }
 
-    /// What a teammate's session gets of `message` ([`roles::audience`]), filtered to `scope`
-    /// (the spaces and projects need it); `None` for nothing.
-    fn for_guest(&self, message: &Control, scope: Option<&Scope>) -> Option<Control> {
-        let shown = match (roles::audience(message), message, scope) {
-            (Audience::Pass, _, _) => message.clone(),
-            (Audience::Spaces, _, Some(scope)) => Control::Spaces {
+    /// Whether it was sent the project `id`, of a shared space (`scope`).
+    fn knows(&self, id: &str, scope: &Scope) -> bool {
+        let sent = self.worktrees_sent();
+        sent.get(id)
+            .is_some_and(|sent| scope.holds_id(id, sent.parent.as_deref()))
+    }
+
+    /// What a teammate's session gets of `message` ([`roles::audience`]) on `channel`, filtered
+    /// to `scope` (every kind but [`Audience::Pass`] needs it); `None` for nothing.
+    fn for_guest(&self, channel: u32, message: &Control, scope: Option<&Scope>) -> Option<Control> {
+        let Some(scope) = scope else {
+            return (roles::audience(message) == Audience::Pass).then(|| message.clone());
+        };
+        let shown = match (roles::audience(message), message) {
+            (Audience::Pass, _) => message.clone(),
+            (Audience::Spaces, _) => Control::Spaces {
                 spaces: scope.spaces.clone(),
-                current: self.space.clone().unwrap_or_default(),
+                current: self.space().unwrap_or_default(),
             },
-            (Audience::Projects, Control::Projects { projects }, Some(scope)) => {
-                let shared = projects.iter().filter(|p| scope.holds(p));
-                Control::Projects {
-                    projects: shared.cloned().collect(),
+            (Audience::Projects, Control::Projects { projects }) => Control::Projects {
+                projects: projects
+                    .iter()
+                    .filter(|p| scope.holds(p))
+                    .cloned()
+                    .collect(),
+            },
+            (Audience::Status | Audience::Worktree, message) => match worktree_of(message) {
+                Some(path) if self.sees(path, Some(scope)) => unmarked(message),
+                _ => return None,
+            },
+            (Audience::Terminal, _) if channel != 0 => message.clone(),
+            (Audience::Quiet, _) if channel != 0 => quiet(message),
+            (Audience::Project, message) => match project_of(message) {
+                Some(project) if scope.holds(project) => message.clone(),
+                _ => return None,
+            },
+            (Audience::ProjectId, message) => match project_id_of(message) {
+                Some(id) if self.knows(id, scope) => message.clone(),
+                _ => return None,
+            },
+            (
+                Audience::Sessions,
+                Control::Sessions {
+                    sessions,
+                    error,
+                    truncated,
+                },
+            ) => {
+                let shown = sessions.iter().filter(|s| self.knows(&s.project, scope));
+                let bare = |session: &hive_protocol::Session| hive_protocol::Session {
+                    log: String::new(),
+                    config_dir: None,
+                    resume_command: None,
+                    ..session.clone()
+                };
+                Control::Sessions {
+                    sessions: shown.map(bare).collect(),
+                    error: error.clone(),
+                    truncated: *truncated,
                 }
-            }
-            (Audience::Status, Control::WorktreeStatus { path, .. }, Some(scope))
-                if self.sees(path, Some(scope)) =>
-            {
-                message.clone()
             }
             _ => return None,
         };
@@ -358,7 +417,7 @@ impl Session {
     pub(super) fn reply(&self, channel: u32, message: &Control, scope: Option<&Scope>) {
         let shown = match &self.who {
             None => Cow::Borrowed(message),
-            Some(_) => match self.for_guest(message, scope) {
+            Some(_) => match self.for_guest(channel, message, scope) {
                 Some(shown) => Cow::Owned(shown),
                 None => return,
             },
@@ -393,6 +452,92 @@ impl Session {
             self.reply(channel, message, scope);
         }
     }
+}
+
+/// The worktree a message of [`Audience::Status`] or [`Audience::Worktree`] is of.
+fn worktree_of(message: &Control) -> Option<&str> {
+    match message {
+        Control::WorktreeStatus { path, .. }
+        | Control::Files { path, .. }
+        | Control::Changes { path, .. }
+        | Control::Commits { path, .. }
+        | Control::Comments { path, .. }
+        | Control::Scripts { path, .. }
+        | Control::RemoveWorktreeFailed { path, .. }
+        | Control::RenameWorktreeFailed { path, .. }
+        | Control::BringBackPlan { path, .. }
+        | Control::BringBackFailed { path, .. } => Some(path),
+        Control::LineAuthor { worktree, .. }
+        | Control::SearchResults { worktree, .. }
+        | Control::File { worktree, .. }
+        | Control::Table { worktree, .. }
+        | Control::TableEdited { worktree, .. }
+        | Control::FileSaved { worktree, .. }
+        | Control::SaveFailed { worktree, .. }
+        | Control::FileCreated { worktree, .. }
+        | Control::FileRenamed { worktree, .. }
+        | Control::FolderCreated { worktree, .. }
+        | Control::FileDeleted { worktree, .. }
+        | Control::FileOpFailed { worktree, .. }
+        | Control::GitDone { worktree, .. }
+        | Control::GitFailed { worktree, .. }
+        | Control::PullEnded { worktree, .. } => Some(worktree),
+        _ => None,
+    }
+}
+
+/// The project a message of [`Audience::Project`] carries.
+fn project_of(message: &Control) -> Option<&Project> {
+    match message {
+        Control::WorktreeCreated { project, .. }
+        | Control::WorktreeRemoved { project, .. }
+        | Control::WorktreeRenamed { project, .. }
+        | Control::BroughtBack { project, .. }
+        | Control::ProjectAdded { project }
+        | Control::ProjectCreated { project, .. } => Some(project),
+        _ => None,
+    }
+}
+
+/// The project id a message of [`Audience::ProjectId`] names.
+fn project_id_of(message: &Control) -> Option<&str> {
+    match message {
+        Control::Branches { project, .. }
+        | Control::WorktreeNameValidated { project, .. }
+        | Control::CreateWorktreeFailed { project, .. }
+        | Control::Pulls { project, .. }
+        | Control::Pull { project, .. }
+        | Control::PullFailed { project, .. }
+        | Control::Runs { project, .. }
+        | Control::Run { project, .. }
+        | Control::JobLog { project, .. } => Some(project),
+        Control::ProjectRemoved { id } => Some(id),
+        _ => None,
+    }
+}
+
+/// A teammate's copy of `message`: a diff's seen marks are the owner's, never shown (a
+/// teammate's own come with 29.17).
+fn unmarked(message: &Control) -> Control {
+    let mut message = message.clone();
+    if let Control::Changes { files, .. } = &mut message {
+        for file in files {
+            file.seen = None;
+        }
+    }
+    message
+}
+
+/// A teammate's copy of `message`, never an alert: `notify` false (until 29.16).
+fn quiet(message: &Control) -> Control {
+    let mut message = message.clone();
+    if let Control::AgentState { notify, .. }
+    | Control::BackgroundFinished { notify, .. }
+    | Control::TerminalNotification { notify, .. } = &mut message
+    {
+        *notify = false;
+    }
+    message
 }
 
 /// Counts what a teammate's app sends (D29.10): more than [`RATE`] control or data frames, or

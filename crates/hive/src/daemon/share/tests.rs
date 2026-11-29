@@ -1,6 +1,6 @@
 use super::testing::*;
 use super::*;
-use hive_protocol::{Guest, ShareRole};
+use hive_protocol::{DiffBase, Guest, Person, ShareRole};
 use std::os::unix::fs::MetadataExt;
 use tokio::io::AsyncWriteExt;
 
@@ -163,14 +163,20 @@ async fn sharing_opens_the_group_socket_and_a_teammate_on_the_list_is_welcomed()
     };
     assert_eq!(answer, welcome);
     nothing_shared(&mut client).await;
-    // Its requests are refused before any work (29.13a), the connection held.
-    for request in [Control::ListProjects, Control::GetSharing] {
-        client.1.send(Frame::control(0, &request)).await.unwrap();
-        let refused = Control::NotAllowed {
-            request: super::roles::name(&request),
-        };
-        assert_eq!(next(&mut client).await, refused);
-    }
+    // What its role allows is served (29.13b): nothing shared, nothing listed. The owner's
+    // alone is refused before any work, the connection held.
+    let list = Frame::control(0, &Control::ListProjects);
+    client.1.send(list).await.unwrap();
+    nothing_shared(&mut client).await;
+    client
+        .1
+        .send(Frame::control(0, &Control::GetSharing))
+        .await
+        .unwrap();
+    let refused = Control::NotAllowed {
+        request: "get_sharing".into(),
+    };
+    assert_eq!(next(&mut client).await, refused);
     // A second app of bob's is seated too; a third is refused.
     let (second, answer) = hello(&state, app()).await;
     assert!(matches!(answer, Control::Welcome { .. }));
@@ -1435,5 +1441,325 @@ async fn an_app_id_of_128_bytes_is_taken() {
     };
     let (_long, answer) = hello(&state, launch).await;
     assert!(matches!(answer, Control::Welcome { .. }), "{answer:?}");
+    state.end_sharing();
+}
+
+/// [`two_spaces`] with bob as `bob` instead (before he joins: a change closes his session).
+fn sharing_with(state: &Arc<State>, bob: Person) {
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![bob])
+    };
+    state.share.store.set(sharing).unwrap();
+    state.apply_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_place_a_teammate_names_is_checked_to_be_in_a_shared_space() {
+    use super::roles::Place::{Folder, In, Name, Project, Space, Token};
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, own) = two_spaces(tmp.path());
+    let shared = std::path::Path::new(&shared_repo);
+    std::fs::create_dir(shared.join("src")).unwrap();
+    std::fs::write(shared.join("src/a.txt"), "a").unwrap();
+    let ok = |places: Vec<super::roles::Place>| state.in_shared(&places);
+    let at = |path: &str| shared.join(path).display().to_string();
+    let within = |path: &str| In(shared_repo.clone(), path.into());
+    // The shared repository, a folder in it, a file there or to be made there.
+    assert!(ok(vec![Folder(shared_repo.clone()), Folder(at("src"))]));
+    assert!(ok(vec![
+        within("src/a.txt"),
+        within("src/new.txt"),
+        within("new/deeper/b")
+    ]));
+    assert!(ok(vec![within(""), within("./src")]));
+    // Another space's repository, the root, a folder that is not there, `..`, a root.
+    for refused in [
+        Folder(own.clone()),
+        Folder("/".into()),
+        Folder(at("nope")),
+        within("../own/a"),
+        within("src/../../own"),
+        within("/etc/passwd"),
+        In(own.clone(), "a".into()),
+    ] {
+        assert!(!ok(vec![refused.clone()]), "{refused:?}");
+    }
+    // A link out of it, to another space's repository, or to nothing, as a folder or a file.
+    std::os::unix::fs::symlink(&own, shared.join("out")).unwrap();
+    let nowhere = tmp.path().join("nowhere");
+    std::os::unix::fs::symlink(&nowhere, shared.join("gone")).unwrap();
+    for refused in [
+        Folder(at("out")),
+        within("out"),
+        within("out/x"),
+        within("gone"),
+        within("gone/x"),
+    ] {
+        assert!(!ok(vec![refused.clone()]), "{refused:?}");
+    }
+    // A repository of another space inside the shared one's folder: its own, not shared.
+    let inner = repo(shared, "inner");
+    state.projects.add(&inner).unwrap();
+    assert!(!ok(vec![Folder(inner.clone())]));
+    assert!(!ok(vec![within("inner/x")]));
+    // One name, a shared project by its id, a shared space.
+    assert!(ok(vec![Name("n.txt".into()), Name(".hidden".into())]));
+    for name in ["a/b", "..", ".", "", "a\\b"] {
+        assert!(!ok(vec![Name(name.into())]), "{name:?}");
+    }
+    assert!(ok(vec![Project(shared_repo.clone())]));
+    assert!(!ok(vec![Project(own.clone())]));
+    assert!(!ok(vec![Project("/nope".into())]));
+    assert!(ok(vec![Space(crate::spaces::DEFAULT_ID.into())]));
+    assert!(!ok(vec![Space(space_id(&state, "Own"))]));
+    // `read_file`'s worktree by its token.
+    let token = state.projects.token(&shared_repo);
+    assert!(ok(vec![Token(token.clone(), "src/a.txt".into())]));
+    assert!(!ok(vec![Token(token, "../own/a".into())]));
+    let theirs = state.projects.token(&own);
+    assert!(!ok(vec![Token(theirs, "a".into())]));
+    assert!(!ok(vec![Token("nope".into(), "a".into())]));
+    // Every place, all of them: one out is enough to refuse.
+    assert!(!ok(vec![Folder(shared_repo.clone()), Folder(own.clone())]));
+    // Nothing is in a shared space once none is shared.
+    state
+        .share
+        .store
+        .set(on(vec![person("bob", ShareRole::Viewer)]))
+        .unwrap();
+    state.apply_sharing();
+    assert!(!ok(vec![Folder(shared_repo.clone())]));
+    assert!(ok(Vec::new()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_is_served_what_it_may_see_and_refused_the_rest_before_any_work() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    std::fs::write(std::path::Path::new(&shared_repo).join("a.txt"), "hello\n").unwrap();
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    // A file of the shared repository: to him only.
+    let open = Control::OpenFile {
+        worktree: shared_repo.clone(),
+        path: "a.txt".into(),
+        base: DiffBase::Head,
+    };
+    bob.1.send(Frame::control(0, &open)).await.unwrap();
+    let Control::File { content, .. } = next(&mut bob).await else {
+        panic!()
+    };
+    assert_eq!(content.as_deref(), Some("hello\n"));
+    // Every request that is the owner's alone, or a Collaborator's, refused by name; what a
+    // Collaborator may change in the shared repository too.
+    let save = Control::SaveFile {
+        worktree: shared_repo.clone(),
+        path: "b.txt".into(),
+        content: "x".into(),
+        version: None,
+    };
+    let requests = super::super::roles::tests::requests();
+    let refused = (requests.into_iter())
+        .filter(|(_, needs)| {
+            use super::super::roles::tests::Needs;
+            matches!(needs, Needs::Owner | Needs::Collaborator)
+        })
+        .map(|(request, _)| request)
+        .chain([save]);
+    for request in refused {
+        bob.1.send(Frame::control(0, &request)).await.unwrap();
+        let answer = next(&mut bob).await;
+        let name = super::roles::name(&request);
+        assert_eq!(answer, Control::NotAllowed { request: name }, "{request:?}");
+    }
+    assert!(!std::path::Path::new(&shared_repo).join("b.txt").exists());
+    // His typing goes nowhere: a Viewer has no terminal.
+    bob.1
+        .send(Frame::terminal(1, b"ls\n".to_vec()))
+        .await
+        .unwrap();
+    // The owner heard none of it.
+    let quiet = tokio::time::timeout(Duration::from_millis(200), alice.0.next()).await;
+    assert!(quiet.is_err(), "{quiet:?}");
+    let quiet = tokio::time::timeout(Duration::from_millis(100), bob.0.next()).await;
+    assert!(quiet.is_err(), "{quiet:?}");
+    state.end_sharing();
+}
+
+/// Runs git in `dir` (the test's own identity, no user config).
+fn git(dir: &str, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_collaborator_changes_the_shared_space_only_and_as_who_they_are() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, own) = two_spaces(tmp.path());
+    // The shared space's git identity, its commits' (21.5): the committer of his too.
+    let alice = hive_protocol::SpaceEnv {
+        git_name: Some("Alice".into()),
+        git_email: Some("alice@example.com".into()),
+        ..Default::default()
+    };
+    let default = crate::spaces::DEFAULT_ID;
+    let named = state
+        .projects
+        .change_spaces(|s| s.update(default, "Default", alice));
+    named.unwrap();
+    let bob = Person {
+        display: "Bob".into(),
+        git_name: "Bob B".into(),
+        git_email: "bob@example.com".into(),
+        ..person("bob", ShareRole::Collaborator)
+    };
+    sharing_with(&state, bob);
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let shared = std::path::Path::new(&shared_repo);
+    let save = |worktree: &str, path: &str| Control::SaveFile {
+        worktree: worktree.into(),
+        path: path.into(),
+        content: "by bob\n".into(),
+        version: None,
+    };
+    let ask = async |bob: &mut Client, request: &Control| {
+        bob.1.send(Frame::control(0, request)).await.unwrap();
+        next(bob).await
+    };
+    // His typing reaches only a terminal of his own (none yet: nothing happens).
+    bob.1
+        .send(Frame::terminal(3, b"ls\n".to_vec()))
+        .await
+        .unwrap();
+    // A file of the shared repository is saved.
+    let saved = ask(&mut bob, &save(&shared_repo, "b.txt")).await;
+    assert!(matches!(saved, Control::FileSaved { .. }), "{saved:?}");
+    assert_eq!(
+        std::fs::read_to_string(shared.join("b.txt")).unwrap(),
+        "by bob\n"
+    );
+    // Another space's, one through `..`, one through a link out: refused, nothing written.
+    std::os::unix::fs::symlink(&own, shared.join("out")).unwrap();
+    for request in [
+        save(&own, "c.txt"),
+        save(&shared_repo, "../own/c.txt"),
+        save(&shared_repo, "out/c.txt"),
+    ] {
+        let refused = Control::NotAllowed {
+            request: "save_file".into(),
+        };
+        assert_eq!(ask(&mut bob, &request).await, refused, "{request:?}");
+    }
+    assert!(!std::path::Path::new(&own).join("c.txt").exists());
+    std::fs::remove_file(shared.join("out")).unwrap();
+    // His commit is his, the committer the owner's.
+    let stage = Control::StageFiles {
+        worktree: shared_repo.clone(),
+        paths: vec!["b.txt".into()],
+        staged: true,
+    };
+    assert!(matches!(
+        ask(&mut bob, &stage).await,
+        Control::GitDone { .. }
+    ));
+    let commit = Control::Commit {
+        worktree: shared_repo.clone(),
+        message: "by bob".into(),
+    };
+    let done = ask(&mut bob, &commit).await;
+    assert!(matches!(done, Control::GitDone { .. }), "{done:?}");
+    let who = git(&shared_repo, &["log", "-1", "--format=%an <%ae> %cn <%ce>"]);
+    assert_eq!(
+        who.trim(),
+        "Bob B <bob@example.com> Alice <alice@example.com>"
+    );
+    // His comment is his, whatever the app would say.
+    let comment = Control::AddComment {
+        path: shared_repo.clone(),
+        file: "b.txt".into(),
+        from: 1,
+        to: 1,
+        body: "mine".into(),
+    };
+    let Control::Comments { comments, .. } = ask(&mut bob, &comment).await else {
+        panic!()
+    };
+    let by: Vec<_> = (comments.iter())
+        .map(|c| (c.author.as_str(), c.author_name.as_deref()))
+        .collect();
+    assert_eq!(by, [("bob", Some("Bob"))]);
+    // The shared space's branches; another's never, nor its space.
+    let branches = |project: &str| Control::ListBranches {
+        project: project.into(),
+    };
+    let listed = ask(&mut bob, &branches(&shared_repo)).await;
+    assert!(matches!(listed, Control::Branches { .. }), "{listed:?}");
+    let refused = Control::NotAllowed {
+        request: "list_branches".into(),
+    };
+    assert_eq!(ask(&mut bob, &branches(&own)).await, refused);
+    let own_space = space_id(&state, "Own");
+    let select = |id: &str| Control::SelectSpace { id: id.into() };
+    let refused = Control::NotAllowed {
+        request: "select_space".into(),
+    };
+    assert_eq!(ask(&mut bob, &select(&own_space)).await, refused);
+    // Selecting a shared one is his alone: his spaces and projects again, the owner's
+    // current space unchanged.
+    let Control::Spaces { current, .. } = ask(&mut bob, &select(crate::spaces::DEFAULT_ID)).await
+    else {
+        panic!()
+    };
+    assert_eq!(current, crate::spaces::DEFAULT_ID);
+    assert_eq!(
+        ids(&next(&mut bob).await),
+        std::slice::from_ref(&shared_repo)
+    );
+    let Control::Spaces { current, .. } = state.projects.spaces_message() else {
+        panic!()
+    };
+    assert_eq!(current, own_space);
+    // The sessions of the shared spaces (none here), and his own project list again.
+    let sessions = ask(&mut bob, &Control::ListSessions).await;
+    assert!(matches!(sessions, Control::Sessions { .. }), "{sessions:?}");
+    bob.1
+        .send(Frame::control(0, &Control::ListProjects))
+        .await
+        .unwrap();
+    nothing_but_the_shared_space(&mut bob).await;
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_terminals_and_commits_name_them_as_their_author() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _client) = guest_session(tmp.path(), "bob", ShareRole::Collaborator, &[]).await;
+    let bob = state.apps.all().into_iter().find(|s| !s.owner()).unwrap();
+    // No git name in his entry: none, the commit is the owner's.
+    assert!(state.git_author(&bob).is_empty());
+    let named = Person {
+        git_name: "Bob B".into(),
+        git_email: "bob@example.com".into(),
+        ..person("bob", ShareRole::Collaborator)
+    };
+    state.share.store.set(on(vec![named])).unwrap();
+    let author = [
+        ("GIT_AUTHOR_NAME", "Bob B".to_owned()),
+        ("GIT_AUTHOR_EMAIL", "bob@example.com".to_owned()),
+    ];
+    assert_eq!(state.git_author(&bob), author);
+    let (owner, _, _) = super::super::test_app(&state, None);
+    assert!(state.git_author(&owner).is_empty());
     state.end_sharing();
 }

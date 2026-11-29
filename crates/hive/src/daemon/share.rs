@@ -9,14 +9,15 @@
 //! ([`HELLO_LIMIT`]). A teammate's
 //! app is welcomed with who it is (`welcome.you`) and then served as a session of its own
 //! (29.13a, [`super::session`]): it is sent the shared spaces and their projects, its every
-//! request is checked against [`super::roles`] before any work (all `not_allowed` until 29.13b),
-//! and its queue and rate are capped (D29.10). Removing a person from the list, changing their
+//! request is checked against [`super::roles`] before any work, its role and every place it
+//! names in a shared space (29.13b), then done as the owner's would be, for its session only; and
+//! its queue and rate are capped (D29.10). Removing a person from the list, changing their
 //! role, the shared spaces or the group, or turning sharing off closes their connections at once:
 //! each connection belongs to the opening of the socket it came through (its generation), and
 //! only the current one seats anyone.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -34,10 +35,11 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 
 use super::State;
 use super::app::{Ended, Limits, MAX_APP_ID, out, write_prioritized};
-use super::roles::{self, Rule};
+use super::roles::{self, Place, Rule};
 use super::session::{GUEST_CAP, Rate, Scope, Session};
 use crate::VERSION;
 use crate::sharing::{self, Id, Store, Users};
+use crate::terminal::Input;
 
 /// Why a service cannot be shared: only a remote Linux one can (spike §3, Stage 26 Q5).
 pub const UNAVAILABLE: &str = "Only the Hive of a remote Linux host can be shared";
@@ -67,7 +69,7 @@ const LOG_EVERY: Duration = Duration::from_secs(60);
 /// The service's sharing: its settings, who is who, the open shared socket and the teammates
 /// connected through it.
 pub(super) struct Share {
-    store: Store,
+    pub(super) store: Store,
     users: Arc<dyn Users>,
     /// The owner's login name, looked up once (a lookup may block: sssd, LDAP).
     owner: String,
@@ -651,7 +653,7 @@ async fn served(
                     let _ = tokio::time::timeout(LIMIT_WAIT, &mut writing).await;
                     break Ended::Dropped;
                 }
-                if guest_frame(state, &session, &frame) {
+                if guest_frame(state, &session, frame).await {
                     break Ended::Bye { end: false };
                 }
             }
@@ -673,16 +675,29 @@ async fn served(
 const LIMIT_WAIT: Duration = Duration::from_secs(3);
 
 /// Acts on one frame of a teammate's `session`: every request is checked against the role
-/// table ([`roles::rule`]) before any work. True for its `bye`, the last one.
-fn guest_frame(state: &State, session: &Session, frame: &Frame) -> bool {
-    // Its terminal input: no terminal of its, until 29.14 (`watch_terminal`, the driver).
+/// table ([`roles::rule`]) and the shared spaces before any work, then done as the owner's is,
+/// for this session. True for its `bye`, the last one.
+async fn guest_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> bool {
+    let role = session.guest().map_or(ShareRole::Viewer, |g| g.role);
+    // Its terminal input: a Collaborator's, to its own terminals only (the channels it opened),
+    // until 29.14 hands others over.
     if frame.kind == FrameType::Terminal {
+        if role == ShareRole::Collaborator {
+            state.input(session, frame.channel, Input::Data(frame.payload));
+        }
         return false;
     }
     let refusal = match frame.to_control() {
         Ok(request) => match roles::rule(&request) {
             Rule::Bye => return true,
-            Rule::NotAllowed => {
+            Rule::Serve(need, places)
+                if may(role, need) && tokio::task::block_in_place(|| state.in_shared(&places)) =>
+            {
+                // Its `bye` is ruled above, so this is never the end of its session.
+                let _ = super::app::app_frame(state, session, frame).await;
+                return false;
+            }
+            Rule::Serve(..) | Rule::NotAllowed => {
                 let request = roles::name(&request);
                 let who = session.guest().map_or("", |g| g.name.as_str());
                 // At the default level (the service has no other), without the payload, at
@@ -703,6 +718,61 @@ fn guest_frame(state: &State, session: &Session, frame: &Frame) -> bool {
     false
 }
 
+/// Whether a teammate of `role` may do what needs `need` (§3: a Viewer's is everyone's).
+fn may(role: ShareRole, need: ShareRole) -> bool {
+    need == ShareRole::Viewer || role == ShareRole::Collaborator
+}
+
+/// Whether a relative `path` from an app stays in its folder: only names, no `..`, no root.
+fn relative(path: &str) -> bool {
+    (Path::new(path).components()).all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+/// Whether the resolved `folder` is in a worktree of a project `scope` holds: the one holding
+/// it most deeply, so a project of another space inside a shared one's folder stays out.
+fn held(projects: &[hive_protocol::Project], scope: &Scope, folder: &Path) -> bool {
+    crate::projects::holder(projects, folder).is_some_and(|(project, _)| scope.holds(project))
+}
+
+/// Whether `path` in `worktree` is in a shared project's worktree: relative with no `..`, and
+/// the deepest of its folders that is there (a link as itself, so a dangling one is refused
+/// when resolved) [`held`].
+fn inside(projects: &[hive_protocol::Project], scope: &Scope, worktree: &str, path: &str) -> bool {
+    if !relative(path) {
+        return false;
+    }
+    let full = Path::new(worktree).join(path);
+    let there = full.ancestors().find(|a| a.symlink_metadata().is_ok());
+    there.is_some_and(|there| held(projects, scope, there))
+}
+
+/// Whether a file's new `name` is one name: no folder, not `.` or `..`.
+fn one_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(_)), None)
+    ) && !name.contains(['/', '\\'])
+}
+
+impl State {
+    /// Whether every one of `places` a teammate's request names is in a shared space (spike
+    /// §8, service side 2). It lists the projects and resolves paths: off the frame loop.
+    fn in_shared(&self, places: &[Place]) -> bool {
+        let scope = self.shared_scope();
+        let projects = self.projects.list();
+        places.iter().all(|place| match place {
+            Place::Folder(path) => held(&projects, &scope, Path::new(path)),
+            Place::In(worktree, path) => inside(&projects, &scope, worktree, path),
+            Place::Name(name) => one_name(name),
+            Place::Project(id) => (projects.iter()).any(|p| p.id == *id && scope.holds(p)),
+            Place::Space(id) => scope.has_space(id),
+            Place::Token(token, path) => (self.projects.named(token))
+                .is_some_and(|worktree| inside(&projects, &scope, &worktree, path)),
+        })
+    }
+}
+
 fn unexpected() -> Control {
     Control::Error {
         message: "unexpected message from the app".to_owned(),
@@ -712,7 +782,7 @@ fn unexpected() -> Control {
 impl State {
     /// What a teammate's session gets when it joins: the shared spaces and their projects,
     /// with health. The statuses are not noted as sent: the other sessions may not have them.
-    fn welcome_guest(&self, session: &Session) {
+    pub(super) fn welcome_guest(&self, session: &Session) {
         let scope = self.scope_if(true);
         session.reply(0, &self.projects.spaces_message(), scope.as_ref());
         let mut projects = Control::Projects {

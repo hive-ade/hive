@@ -781,8 +781,11 @@ impl State {
             | Control::BroughtBack { project, .. } => (std::slice::from_mut(project), false),
             _ => return,
         };
+        // The owner's current space's, and each teammate's selected one's (29.13b).
+        let selected: Vec<String> = (self.apps.all().iter()).filter_map(|s| s.space()).collect();
         for project in projects {
-            if !every || self.projects.in_current(project) {
+            let shown = |space: &String| self.projects.in_space(project, space);
+            if !every || self.projects.in_current(project) || selected.iter().any(shown) {
                 health::fill(project);
             }
             if all {
@@ -792,6 +795,16 @@ impl State {
                 }
             }
         }
+    }
+
+    /// The git author of what a teammate's `session` commits (D29.2): their Sharing entry's
+    /// name and e-mail, set last so they win over the space's; none for the owner's.
+    fn git_author(&self, session: &Session) -> Vec<(&'static str, String)> {
+        #[cfg(unix)]
+        let author = (session.guest()).map(|guest| self.share.store.git_author_env(guest));
+        #[cfg(windows)]
+        let author = session.who.as_ref().map(|_| Vec::new());
+        author.unwrap_or_default()
     }
 
     /// Whether at most one app is connected: a reply to it goes to every app.
@@ -838,7 +851,12 @@ impl State {
 
     /// What the shared spaces hold, when `needed`.
     fn scope_if(&self, needed: bool) -> Option<Scope> {
-        needed.then(|| Scope::new(&self.projects.every_space(), &self.shared_spaces()))
+        needed.then(|| self.shared_scope())
+    }
+
+    /// What the shared spaces hold now.
+    fn shared_scope(&self) -> Scope {
+        Scope::new(&self.projects.every_space(), &self.shared_spaces())
     }
 
     /// The ids of the spaces shared with teammates (29.12); none on Windows.
@@ -1171,8 +1189,9 @@ impl State {
         let (state, session) = (self.clone(), session.clone());
         tokio::spawn(async move {
             let gh = state.gh().await;
+            let author = state.git_author(&session);
             let replies = tokio::task::block_in_place(|| {
-                crate::commit::answer(&gh, &state.projects, request)
+                crate::commit::answer(&gh, &state.projects, request, &author)
             });
             for reply in replies {
                 state.reply(&session, 0, &reply);

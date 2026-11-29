@@ -1,30 +1,334 @@
-//! What a teammate's session may ask for and what it is sent (29.13a, `docs/spike/multiplayer.md`
-//! §3's role table and §4's three kinds of message).
+//! What a teammate's session may ask for and what it is sent (29.13a and 29.13b,
+//! `docs/spike/multiplayer.md` §3's role table and §4's three kinds of message).
 //!
 //! Both tables name every `Control` variant, with no wildcard: a new message does not compile
-//! until it is sorted here, so nothing reaches a teammate, or is done for one, unclassified. Until
-//! 29.13b opens the role table, every request of a teammate's app is answered `not_allowed`
-//! before any work, and a teammate is sent only the handshake and refusals, the shared spaces,
-//! their projects and those projects' worktree statuses.
+//! until it is sorted here, so nothing reaches a teammate, or is done for one, unclassified.
+//! [`rule`] is checked before any work: what every role may do (see the shared spaces), what a
+//! Collaborator may also do (run code, change files and worktrees, commit), and the rest, the
+//! owner's alone (settings, accounts, `gh`, usage, diagnostics, the shared folder, Uninstall,
+//! projects and spaces; push, pull requests, runs and workflows, D29.4; deleting and moving
+//! sessions, D29.9), answered `not_allowed`. Every place a request names (a worktree, a file, a
+//! project, a space) must be in a shared space ([`Place`]). [`audience`] says how a teammate's
+//! session gets each message the service sends: filtered to what it may see.
 
 use hive_protocol::Control;
+#[cfg(unix)]
+use hive_protocol::ShareRole;
 
 /// What a teammate's request gets.
 #[cfg(unix)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Rule {
     /// `bye`: the end of their own session only (a guest's `end` is ignored, spike §4).
     Bye,
-    /// Refused before any work: `not_allowed {request}`.
+    /// Done for a teammate of at least this role (a Viewer: anyone), when every place is in a
+    /// shared space; else refused before any work, as `NotAllowed` is.
+    Serve(ShareRole, Vec<Place>),
+    /// The owner's alone: refused before any work, `not_allowed {request}`.
     NotAllowed,
     /// Not a request an app makes (a service → app message): refused as unexpected.
     Unexpected,
 }
 
+/// A place a teammate's request names, each one checked to be in a shared space before the
+/// request is done (spike §8, service side 2).
+#[cfg(unix)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Place {
+    /// A folder: a worktree, or one in it (a terminal's `cwd`). Resolved (`..` and links
+    /// followed), the worktree holding it most deeply (`projects::place`) must be of a project
+    /// of a shared space.
+    Folder(String),
+    /// A file or folder by its path in the worktree (the first): relative, with no `..`; the
+    /// deepest of its folders that exists is checked as a [`Place::Folder`] (a link out of
+    /// the worktree, or into another project's, is refused).
+    In(String, String),
+    /// A file's new name: one name, no folder.
+    Name(String),
+    /// A project, by its id.
+    Project(String),
+    /// A space, by its id.
+    Space(String),
+    /// `read_file`'s worktree, by its token (24.2), and the file in it, as [`Place::In`].
+    Token(String, String),
+}
+
+/// What every role may do: see.
+#[cfg(unix)]
+fn see(places: Vec<Place>) -> Rule {
+    Rule::Serve(ShareRole::Viewer, places)
+}
+
+/// What a Collaborator may also do: run code, change files and worktrees, commit.
+#[cfg(unix)]
+fn change(places: Vec<Place>) -> Rule {
+    Rule::Serve(ShareRole::Collaborator, places)
+}
+
+/// What a teammate's `request` gets (§3's role table, D29.4, D29.9).
+#[cfg(unix)]
+pub(super) fn rule(request: &Control) -> Rule {
+    use Place::{Name, Project, Space, Token};
+    let folder = |path: &String| Place::Folder(path.clone());
+    let within = |worktree: &String, path: &String| Place::In(worktree.clone(), path.clone());
+    let file = |worktree: &String, path: &String| vec![folder(worktree), within(worktree, path)];
+    match request {
+        Control::Bye { .. } => Rule::Bye,
+        // See the shared spaces: the tree, states, files, diffs, sessions, pull requests and
+        // runs; comments (§3's first two rows).
+        Control::ListProjects
+        | Control::UnwatchWorktree
+        | Control::View { .. }
+        | Control::ListSessions => see(Vec::new()),
+        Control::SelectSpace { id } => see(vec![Space(id.clone())]),
+        Control::WatchWorktree { path, .. }
+        | Control::ListChanges { path, .. }
+        | Control::ListCommits { path }
+        | Control::ListComments { path }
+        | Control::ResolveComment { path, .. }
+        | Control::ListScripts { path } => see(vec![folder(path)]),
+        Control::SearchFiles { worktree, .. } => see(vec![folder(worktree)]),
+        Control::ExpandIgnored { path, folders } => {
+            let inside = folders.iter().map(|f| within(path, f));
+            see(std::iter::once(folder(path)).chain(inside).collect())
+        }
+        Control::AddComment {
+            path, file: name, ..
+        } => see(file(path, name)),
+        Control::WhoWrote { worktree, path, .. }
+        | Control::OpenFile { worktree, path, .. }
+        | Control::OpenTable { worktree, path } => see(file(worktree, path)),
+        Control::ReadFile { token, path, .. } => see(vec![Token(token.clone(), path.clone())]),
+        Control::ListBranches { project }
+        | Control::ListPulls { project, .. }
+        | Control::OpenPull { project, .. }
+        | Control::ListRuns { project, .. }
+        | Control::OpenRun { project, .. }
+        | Control::OpenJobLog { project, .. } => see(vec![Project(project.clone())]),
+        // Open terminals and chats (as the owner, on the space's account: one chosen by its
+        // folder is the owner's to choose, §3), type in and close their own.
+        Control::OpenTerminal {
+            cwd, account: None, ..
+        } => change(vec![folder(cwd)]),
+        Control::Resize { .. }
+        | Control::CloseTerminal
+        | Control::Ack { .. }
+        | Control::AttachTerminal { .. } => change(Vec::new()),
+        // Save, create, rename, move and delete files; create, rename and remove worktrees;
+        // commit.
+        Control::ValidateWorktreeName { project, .. } | Control::CreateWorktree { project, .. } => {
+            change(vec![Project(project.clone())])
+        }
+        Control::RemoveWorktree { path, .. }
+        | Control::RenameWorktree { path, .. }
+        | Control::CreateReview { path }
+        | Control::PlanBringBack { path }
+        | Control::BringBack { path, .. }
+        | Control::DiscardReview { path, .. } => change(vec![folder(path)]),
+        Control::Commit { worktree, .. } => change(vec![folder(worktree)]),
+        Control::StageFiles {
+            worktree, paths, ..
+        } => {
+            let inside = paths.iter().map(|p| within(worktree, p));
+            change(std::iter::once(folder(worktree)).chain(inside).collect())
+        }
+        Control::SaveFile { worktree, path, .. }
+        | Control::EditTable { worktree, path, .. }
+        | Control::DeleteFile { worktree, path } => change(file(worktree, path)),
+        Control::CreateFile {
+            worktree,
+            folder: into,
+            name,
+        }
+        | Control::CreateFolder {
+            worktree,
+            folder: into,
+            name,
+        } => {
+            let mut places = file(worktree, into);
+            places.push(Name(name.clone()));
+            change(places)
+        }
+        Control::RenameFile {
+            worktree,
+            path,
+            name,
+        } => {
+            let mut places = file(worktree, path);
+            places.push(Name(name.clone()));
+            change(places)
+        }
+        Control::MoveFile {
+            worktree,
+            path,
+            folder: into,
+        } => {
+            let mut places = file(worktree, path);
+            places.push(within(worktree, into));
+            change(places)
+        }
+        // The owner's alone.
+        Control::OpenTerminal {
+            account: Some(_), ..
+        }
+        | Control::Hello { .. }
+        | Control::Hook { .. }
+        | Control::StatuslineUsage { .. }
+        | Control::AddProject { .. }
+        | Control::RemoveProject { .. }
+        | Control::InitGit { .. }
+        | Control::CreateProject { .. }
+        | Control::CreateDir { .. }
+        | Control::CreateSpace { .. }
+        | Control::UpdateSpace { .. }
+        | Control::DeleteSpace { .. }
+        | Control::ListClaudeLogins
+        | Control::ListGhAccounts { .. }
+        | Control::SwitchGhAccount { .. }
+        | Control::GetGhIdentity { .. }
+        | Control::ActOnPull { .. }
+        | Control::CreatePull { .. }
+        | Control::CreateIssueWorktree { .. }
+        | Control::ActOnRun { .. }
+        | Control::ListWorkflows { .. }
+        | Control::RunWorkflow { .. }
+        | Control::GetPushTarget { .. }
+        | Control::Push { .. }
+        | Control::MarkSeen { .. }
+        | Control::DeleteComment { .. }
+        | Control::LocateSession { .. }
+        | Control::DeleteSession { .. }
+        | Control::MoveSession { .. }
+        | Control::ListSessionFiles { .. }
+        | Control::ListDirs { .. }
+        | Control::OpenInEditor { .. }
+        | Control::GetSettings
+        | Control::Resync
+        | Control::SetSettings { .. }
+        | Control::CreateAccount { .. }
+        | Control::RemoveAccount { .. }
+        | Control::GetSharing
+        | Control::SetSharing { .. }
+        | Control::OpenSettingsFile
+        | Control::GetDiagnostics
+        | Control::GetShared
+        | Control::OpenShared
+        | Control::ListUninstall { .. }
+        | Control::Uninstall { .. }
+        | Control::ListAgents => Rule::NotAllowed,
+        Control::AgentListed { .. }
+        | Control::AgentsListed
+        | Control::Welcome { .. }
+        | Control::VersionMismatch { .. }
+        | Control::TerminalOpened { .. }
+        | Control::TerminalExited { .. }
+        | Control::TerminalsKept { .. }
+        | Control::TerminalReset { .. }
+        | Control::Badge { .. }
+        | Control::UnhookedAgent
+        | Control::TerminalProgress { .. }
+        | Control::CommandFinished { .. }
+        | Control::TerminalNotification { .. }
+        | Control::AgentDetected { .. }
+        | Control::AgentState { .. }
+        | Control::BackgroundFinished { .. }
+        | Control::SubagentWorktrees { .. }
+        | Control::AgentTitle { .. }
+        | Control::AgentUsage { .. }
+        | Control::SessionUsage { .. }
+        | Control::UsageAlert { .. }
+        | Control::AgentRemoved { .. }
+        | Control::Projects { .. }
+        | Control::ProjectAdded { .. }
+        | Control::AddProjectFailed { .. }
+        | Control::ProjectCreated { .. }
+        | Control::DirCreated { .. }
+        | Control::CreateDirFailed { .. }
+        | Control::ProjectRemoved { .. }
+        | Control::RemoveProjectFailed { .. }
+        | Control::Spaces { .. }
+        | Control::SpaceFailed { .. }
+        | Control::ClaudeLogins { .. }
+        | Control::GhAccounts { .. }
+        | Control::GhIdentity { .. }
+        | Control::GhIdentityFailed { .. }
+        | Control::Notice { .. }
+        | Control::Pulls { .. }
+        | Control::Pull { .. }
+        | Control::PullDone { .. }
+        | Control::PullFailed { .. }
+        | Control::PullEnded { .. }
+        | Control::Runs { .. }
+        | Control::Run { .. }
+        | Control::JobLog { .. }
+        | Control::RunDone { .. }
+        | Control::RunFailed { .. }
+        | Control::Workflows { .. }
+        | Control::WorkflowStarted { .. }
+        | Control::WorkflowFailed { .. }
+        | Control::PushTarget { .. }
+        | Control::GitDone { .. }
+        | Control::GitFailed { .. }
+        | Control::Branches { .. }
+        | Control::WorktreeNameValidated { .. }
+        | Control::WorktreeCreated { .. }
+        | Control::CreateWorktreeFailed { .. }
+        | Control::WorktreeRemoved { .. }
+        | Control::RemoveWorktreeFailed { .. }
+        | Control::WorktreeRenamed { .. }
+        | Control::RenameWorktreeFailed { .. }
+        | Control::BringBackPlan { .. }
+        | Control::BroughtBack { .. }
+        | Control::BringBackFailed { .. }
+        | Control::WorktreeStatus { .. }
+        | Control::Files { .. }
+        | Control::Changes { .. }
+        | Control::Comments { .. }
+        | Control::Commits { .. }
+        | Control::Scripts { .. }
+        | Control::Sessions { .. }
+        | Control::RestoreSessions { .. }
+        | Control::SessionLocated { .. }
+        | Control::SessionDeleted { .. }
+        | Control::DeleteSessionFailed { .. }
+        | Control::SessionMoved { .. }
+        | Control::MoveSessionFailed { .. }
+        | Control::LineAuthor { .. }
+        | Control::SessionFiles { .. }
+        | Control::SearchResults { .. }
+        | Control::Dirs { .. }
+        | Control::File { .. }
+        | Control::FileRange { .. }
+        | Control::Table { .. }
+        | Control::TableEdited { .. }
+        | Control::FileSaved { .. }
+        | Control::SaveFailed { .. }
+        | Control::FileCreated { .. }
+        | Control::FileRenamed { .. }
+        | Control::FolderCreated { .. }
+        | Control::FileDeleted { .. }
+        | Control::FileOpFailed { .. }
+        | Control::EditorTarget { .. }
+        | Control::Settings { .. }
+        | Control::SettingsFailed { .. }
+        | Control::Sharing { .. }
+        | Control::SharingFailed { .. }
+        | Control::Busy { .. }
+        | Control::NotAllowed { .. }
+        | Control::Limit { .. }
+        | Control::Diagnostics { .. }
+        | Control::Shared { .. }
+        | Control::UninstallList { .. }
+        | Control::Uninstalled { .. }
+        | Control::Error { .. } => Rule::Unexpected,
+    }
+}
+
 /// How a teammate's session gets a message the service sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Audience {
-    /// As it is: the handshake and refusals.
+    /// As it is: the handshake, refusals, and the replies that name nothing but the asker's own
+    /// request (a `read_file`'s range, a space it could not select).
     Pass,
     /// Only the shared spaces, without their environment (an account is never shown by its
     /// folder, spike §3), with the session's own selected space.
@@ -33,36 +337,36 @@ pub(super) enum Audience {
     Projects,
     /// Only for a worktree the session was sent.
     Status,
-    /// Never: the owner's alone (settings, accounts, usage, diagnostics, …), a reply only the
-    /// owner can ask for until 29.13b, or a message only an app sends.
+    /// Only on a terminal's channel the session knows it by: its own terminals' (until 29.14,
+    /// the orchestrator's default) and their agents'.
+    Terminal,
+    /// As [`Audience::Terminal`], never as an alert (`notify` false until 29.16, the
+    /// orchestrator's default).
+    Quiet,
+    /// Only of a worktree the session was sent (its `path` or `worktree`), of a shared space.
+    Worktree,
+    /// Only of a project of a shared space (the project it carries).
+    Project,
+    /// Only of a project of a shared space the session was sent (its id).
+    ProjectId,
+    /// The sessions of the shared spaces only, with no log path, account folder or resume
+    /// command (an account is never shown by its folder, §3).
+    Sessions,
+    /// Never: the owner's alone (settings, accounts, usage, diagnostics, …), the answer to a
+    /// request only the owner may make, or a message only an app sends.
     Never,
 }
 
-/// Defines [`rule`] and [`audience`] from one list of every variant, and [`RULES`] /
-/// [`AUDIENCES`], the same tables by name, for the tests.
+/// Defines [`audience`] from one list of every variant, and [`AUDIENCES`], the same table by
+/// name, for the tests.
 macro_rules! tables {
-    (
-        requests { $($request:ident: $($sent:ident)|+;)+ }
-        messages { $($audience:ident: $($received:ident)|+;)+ }
-    ) => {
-        /// What a teammate's `request` gets.
-        #[cfg(unix)]
-        pub(super) fn rule(request: &Control) -> Rule {
-            match request {
-                $($(Control::$sent { .. })|+ => Rule::$request,)+
-            }
-        }
-
+    (messages { $($audience:ident: $($received:ident)|+;)+ }) => {
         /// How a teammate's session gets `message`.
         pub(super) fn audience(message: &Control) -> Audience {
             match message {
                 $($(Control::$received { .. })|+ => Audience::$audience,)+
             }
         }
-
-        /// Every variant with its rule, by name.
-        #[cfg(all(test, unix))]
-        pub(super) const RULES: &[(&str, Rule)] = &[$($((stringify!($sent), Rule::$request),)+)+];
 
         /// Every variant with its audience, by name.
         #[cfg(test)]
@@ -72,51 +376,29 @@ macro_rules! tables {
 }
 
 tables! {
-    requests {
-        Bye: Bye;
-        NotAllowed:
-            Hello | OpenTerminal | Resize | CloseTerminal | Ack | AttachTerminal | Hook
-            | StatuslineUsage | ListProjects | AddProject | RemoveProject | InitGit | CreateProject
-            | CreateDir | CreateSpace | UpdateSpace | DeleteSpace | SelectSpace | ListClaudeLogins
-            | ListGhAccounts | SwitchGhAccount | GetGhIdentity | ListPulls | OpenPull | ActOnPull
-            | CreatePull | ListRuns | OpenRun | OpenJobLog | ActOnRun | ListWorkflows | RunWorkflow
-            | StageFiles | Commit | GetPushTarget | Push | ListBranches | ValidateWorktreeName
-            | CreateWorktree | CreateIssueWorktree | RemoveWorktree | RenameWorktree | CreateReview
-            | PlanBringBack | BringBack | DiscardReview | WatchWorktree | UnwatchWorktree
-            | ExpandIgnored | View | ListChanges | ListCommits | MarkSeen | ListComments
-            | AddComment | ResolveComment | DeleteComment | ListScripts | ListSessions
-            | LocateSession | DeleteSession | MoveSession | WhoWrote | ListSessionFiles
-            | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
-            | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
-            | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing
-            | SetSharing | OpenSettingsFile | GetDiagnostics | GetShared | OpenShared
-            | ListUninstall | Uninstall | ListAgents;
-        Unexpected:
-            AgentListed | AgentsListed | Welcome | VersionMismatch | TerminalOpened
-            | TerminalExited | TerminalsKept | TerminalReset | Badge | UnhookedAgent
-            | TerminalProgress | CommandFinished | TerminalNotification | AgentDetected
-            | AgentState | BackgroundFinished | SubagentWorktrees | AgentTitle | AgentUsage
-            | SessionUsage | UsageAlert | AgentRemoved | Projects | ProjectAdded | AddProjectFailed
-            | ProjectCreated | DirCreated | CreateDirFailed | ProjectRemoved | RemoveProjectFailed
-            | Spaces | SpaceFailed | ClaudeLogins | GhAccounts | GhIdentity | GhIdentityFailed
-            | Notice | Pulls | Pull | PullDone | PullFailed | PullEnded | Runs | Run | JobLog
-            | RunDone | RunFailed | Workflows | WorkflowStarted | WorkflowFailed | PushTarget
-            | GitDone | GitFailed | Branches | WorktreeNameValidated | WorktreeCreated
-            | CreateWorktreeFailed | WorktreeRemoved | RemoveWorktreeFailed | WorktreeRenamed
-            | RenameWorktreeFailed | BringBackPlan | BroughtBack | BringBackFailed | WorktreeStatus
-            | Files | Changes | Comments | Commits | Scripts | Sessions | RestoreSessions
-            | SessionLocated | SessionDeleted | DeleteSessionFailed | SessionMoved
-            | MoveSessionFailed | LineAuthor | SessionFiles | SearchResults | Dirs | File
-            | FileRange | Table | TableEdited | FileSaved | SaveFailed | FileCreated | FileRenamed
-            | FolderCreated | FileDeleted | FileOpFailed | EditorTarget | Settings | SettingsFailed
-            | Sharing | SharingFailed | Busy | NotAllowed | Limit | Diagnostics | Shared
-            | UninstallList | Uninstalled | Error;
-    }
     messages {
-        Pass: Welcome | VersionMismatch | Busy | NotAllowed | Limit | Error;
+        Pass: Welcome | VersionMismatch | Busy | NotAllowed | Limit | Error | FileRange | SpaceFailed;
         Spaces: Spaces;
         Projects: Projects;
         Status: WorktreeStatus;
+        Terminal:
+            TerminalOpened | TerminalExited | TerminalReset | Badge | UnhookedAgent
+            | TerminalProgress | CommandFinished | AgentDetected | AgentTitle | AgentUsage
+            | AgentRemoved;
+        Quiet: TerminalNotification | AgentState | BackgroundFinished;
+        Worktree:
+            Files | Changes | Commits | Comments | Scripts | LineAuthor | SearchResults | File
+            | Table | TableEdited | FileSaved | SaveFailed | FileCreated | FileRenamed
+            | FolderCreated | FileDeleted | FileOpFailed | GitDone | GitFailed
+            | RemoveWorktreeFailed | RenameWorktreeFailed | BringBackPlan | BringBackFailed
+            | PullEnded;
+        Project:
+            WorktreeCreated | WorktreeRemoved | WorktreeRenamed | BroughtBack | ProjectAdded
+            | ProjectCreated;
+        ProjectId:
+            Branches | WorktreeNameValidated | CreateWorktreeFailed | Pulls | Pull | PullFailed
+            | Runs | Run | JobLog | ProjectRemoved;
+        Sessions: Sessions;
         Never:
             Hello | Bye | OpenTerminal | Resize | CloseTerminal | Ack | AttachTerminal | Hook
             | StatuslineUsage | ListProjects | AddProject | RemoveProject | InitGit | CreateProject
@@ -133,24 +415,14 @@ tables! {
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing
             | SetSharing | OpenSettingsFile | GetDiagnostics | GetShared | OpenShared
-            | ListUninstall | Uninstall | ListAgents | AgentListed | AgentsListed | TerminalOpened
-            | TerminalExited | TerminalsKept | TerminalReset | Badge | UnhookedAgent
-            | TerminalProgress | CommandFinished | TerminalNotification | AgentDetected
-            | AgentState | BackgroundFinished | SubagentWorktrees | AgentTitle | AgentUsage
-            | SessionUsage | UsageAlert | AgentRemoved | ProjectAdded | AddProjectFailed
-            | ProjectCreated | DirCreated | CreateDirFailed | ProjectRemoved | RemoveProjectFailed
-            | SpaceFailed | ClaudeLogins | GhAccounts | GhIdentity | GhIdentityFailed | Notice
-            | Pulls | Pull | PullDone | PullFailed | PullEnded | Runs | Run | JobLog | RunDone
-            | RunFailed | Workflows | WorkflowStarted | WorkflowFailed | PushTarget | GitDone
-            | GitFailed | Branches | WorktreeNameValidated | WorktreeCreated
-            | CreateWorktreeFailed | WorktreeRemoved | RemoveWorktreeFailed | WorktreeRenamed
-            | RenameWorktreeFailed | BringBackPlan | BroughtBack | BringBackFailed | Files
-            | Changes | Comments | Commits | Scripts | Sessions | RestoreSessions | SessionLocated
-            | SessionDeleted | DeleteSessionFailed | SessionMoved | MoveSessionFailed | LineAuthor
-            | SessionFiles | SearchResults | Dirs | File | FileRange | Table | TableEdited
-            | FileSaved | SaveFailed | FileCreated | FileRenamed | FolderCreated | FileDeleted
-            | FileOpFailed | EditorTarget | Settings | SettingsFailed | Sharing | SharingFailed
-            | Diagnostics | Shared | UninstallList | Uninstalled;
+            | ListUninstall | Uninstall | ListAgents | AgentListed | AgentsListed | TerminalsKept
+            | SubagentWorktrees | SessionUsage | UsageAlert | AddProjectFailed | DirCreated
+            | CreateDirFailed | RemoveProjectFailed | ClaudeLogins | GhAccounts | GhIdentity
+            | GhIdentityFailed | Notice | PullDone | RunDone | RunFailed | Workflows
+            | WorkflowStarted | WorkflowFailed | PushTarget | RestoreSessions | SessionLocated
+            | SessionDeleted | DeleteSessionFailed | SessionMoved | MoveSessionFailed
+            | SessionFiles | Dirs | EditorTarget | Settings | SettingsFailed | Sharing
+            | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled;
     }
 }
 
@@ -162,81 +434,4 @@ pub(super) fn name(message: &Control) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn every_variant_has_one_rule_and_one_audience() {
-        let mut names: Vec<_> = RULES.iter().map(|(name, _)| *name).collect();
-        let count = names.len();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), count, "a variant listed twice");
-        let mut heard: Vec<_> = AUDIENCES.iter().map(|(name, _)| *name).collect();
-        heard.sort_unstable();
-        heard.dedup();
-        assert_eq!(heard, names, "the two tables name the same variants");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_teammate_may_ask_for_nothing_yet_but_its_goodbye() {
-        // Only `bye` is not refused; every message a service sends is unexpected from an app.
-        let bye = RULES.iter().filter(|(_, rule)| *rule == Rule::Bye);
-        assert_eq!(bye.map(|(name, _)| *name).collect::<Vec<_>>(), ["Bye"]);
-        let unexpected = RULES.iter().filter(|(_, rule)| *rule == Rule::Unexpected);
-        let unexpected: Vec<_> = unexpected.map(|(name, _)| *name).collect();
-        for name in ["AgentListed", "AgentsListed", "Welcome", "Error"] {
-            assert!(unexpected.contains(&name), "{name}");
-        }
-        assert!(!unexpected.contains(&"SaveFile") && !unexpected.contains(&"ListAgents"));
-        assert_eq!(rule(&Control::Bye { end: true }), Rule::Bye);
-        assert_eq!(rule(&Control::ListProjects), Rule::NotAllowed);
-        assert_eq!(rule(&Control::Resync), Rule::NotAllowed);
-        let error = Control::Error {
-            message: "x".into(),
-        };
-        assert_eq!(rule(&error), Rule::Unexpected);
-    }
-
-    #[test]
-    fn a_teammate_is_sent_only_the_handshake_refusals_and_the_shared_spaces() {
-        let shown: Vec<_> = AUDIENCES
-            .iter()
-            .filter(|(_, audience)| *audience != Audience::Never)
-            .map(|(name, _)| *name)
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                "Welcome",
-                "VersionMismatch",
-                "Busy",
-                "NotAllowed",
-                "Limit",
-                "Error",
-                "Spaces",
-                "Projects",
-                "WorktreeStatus"
-            ]
-        );
-        assert_eq!(audience(&Control::Resync), Audience::Never);
-        let settings = Control::Settings {
-            settings: Default::default(),
-            problems: Vec::new(),
-        };
-        assert_eq!(audience(&settings), Audience::Never);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_message_is_named_as_the_protocol_names_it() {
-        let save = Control::DeleteFile {
-            worktree: "/r".into(),
-            path: "a".into(),
-        };
-        assert_eq!(name(&save), "delete_file");
-        assert_eq!(name(&Control::ListProjects), "list_projects");
-    }
-}
+pub(super) mod tests;

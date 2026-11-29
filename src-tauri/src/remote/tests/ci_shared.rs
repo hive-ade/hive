@@ -13,6 +13,8 @@
 //! - `HIVE_CI_BUILDS`: the folder holding `hive-linux-x86_64`.
 //! - `HIVE_CI_ELSEWHERE`: the folder every user's sshd session sets `HIVE_SHARED_ROOT` to, which
 //!   a release build must never use.
+//!
+//! Each of 29.13b–29.17 adds what a teammate can do there once it merges (29.19b's plan).
 
 use super::*;
 
@@ -176,17 +178,16 @@ async fn alice_shares_bob_joins_carol_and_dave_are_refused() {
     );
     assert_eq!(planted, "");
 
-    // The teammates' Mac: another app, another HOME, the same build.
-    let guests = Arc::new(Remotes::new(
-        var("HIVE_CI_SSH_TEAM").into(),
-        builds,
-        Arc::default(),
-    ));
+    // The teammates' Mac: another app, another HOME, the same build; its requests go through
+    // its own links (`Hive::on`).
+    let team_hive = Hive::new("/nonexistent/hive-ci".into(), vec![])
+        .with_remote(var("HIVE_CI_SSH_TEAM").into(), builds);
+    let guests = team_hive.remotes().unwrap();
     assert_ne!(guests.app_id, alices.app_id);
     let (channel, mut team_rx) = ui();
 
     // bob joins over his own ssh: the kernel names him (`SO_PEERCRED`) and the service
-    // welcomes him as the Sharing list's Bob. Until 29.13 his app is held there.
+    // welcomes him as the Sharing list's Bob.
     guests.sync(team(&["bob-box"]), Some(&channel));
     let seen = reach(&mut team_rx, "alice@bob-box", "connected").await;
     assert_eq!(
@@ -264,12 +265,123 @@ async fn alice_shares_bob_joins_carol_and_dave_are_refused() {
     let dave = "hive: refused a connection on the shared socket (dave): dave is not on alice's Sharing list";
     assert!(log.lines().any(|line| line == dave), "{log:?}");
 
-    // bob is still there, held: neither refusal touched his link.
-    let link = guests.link("alice@bob-box").unwrap();
-    let held = link.lock().unwrap();
-    assert!(held.welcome.is_some());
-    assert_eq!(held.status.as_ref().unwrap()["state"], "connected");
-    drop(held);
+    // bob is still there: neither refusal touched his link.
+    {
+        let link = guests.link("alice@bob-box").unwrap();
+        let held = link.lock().unwrap();
+        assert!(held.welcome.is_some());
+        assert_eq!(held.status.as_ref().unwrap()["state"], "connected");
+    }
+
+    a_collaborator_works_in_the_shared_space_only(
+        (&hive, &mut alice_rx),
+        (&team_hive, &mut team_rx),
+        sharing,
+    )
+    .await;
     guests.end();
     alices.end();
+}
+
+/// The next `kind` message of `host` within [`LONG`], others passed over.
+async fn next_from(rx: &mut mpsc::UnboundedReceiver<Value>, host: &str, kind: &str) -> Value {
+    let found = tokio::time::timeout(LONG, async {
+        while let Some(message) = rx.recv().await {
+            if message["type"] == kind && message["host"] == host {
+                return message;
+            }
+        }
+        panic!("the UI channel closed")
+    });
+    found
+        .await
+        .unwrap_or_else(|_| panic!("no {kind} from {host} in {LONG:?}"))
+}
+
+/// 29.13b: alice shares a space holding a repository; bob, a Collaborator, sees it, reads and
+/// writes its files (as alice: the service is hers), and is refused what is outside it or
+/// hers alone, before any work.
+async fn a_collaborator_works_in_the_shared_space_only(
+    (hive, alice_rx): (&Hive, &mut mpsc::UnboundedReceiver<Value>),
+    (team_hive, team_rx): (&Hive, &mut mpsc::UnboundedReceiver<Value>),
+    sharing: hive_protocol::Sharing,
+) {
+    let home = ssh(
+        "HIVE_CI_SSH_ALICE",
+        "alice-box",
+        "set -e; cd; git init -q -b main shared; echo hello > shared/a.txt; \
+         mkdir -p private; echo secret > private/s.txt; pwd -P",
+    );
+    let home = home.trim();
+    let repo = format!("{home}/shared");
+    let owner = hive.on(Some("alice-box")).unwrap();
+    owner.add_project(repo.clone()).unwrap();
+    let added = next_from(alice_rx, "alice-box", "project_added").await;
+    assert_eq!(added["project"]["id"], repo.as_str(), "{added}");
+    // Sharing her default space (the repository's) closes bob's session: what he may see
+    // changed. His link joins again and is sent the shared space and its repository.
+    let shared = hive_protocol::Sharing {
+        spaces: vec!["default".into()],
+        ..sharing
+    };
+    owner.set_sharing(shared).unwrap();
+    let answer = next_from(alice_rx, "alice-box", "sharing").await;
+    assert_eq!(answer["error"], Value::Null, "{answer}");
+    let bob = "alice@bob-box";
+    reach(team_rx, bob, "connected").await;
+    let projects = loop {
+        let projects = next_from(team_rx, bob, "projects").await;
+        if projects["projects"]
+            .as_array()
+            .is_some_and(|p| !p.is_empty())
+        {
+            break projects;
+        }
+    };
+    let ids: Vec<_> = projects["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].clone())
+        .collect();
+    assert_eq!(ids, [Value::from(repo.as_str())], "{projects}");
+    let link = team_hive.on(Some(bob)).unwrap();
+
+    // He reads its file, and saves one: written by alice's service, so alice's.
+    link.open_file(repo.clone(), "a.txt".into(), hive_protocol::DiffBase::Head)
+        .unwrap();
+    let file = next_from(team_rx, bob, "file").await;
+    assert_eq!(file["content"], "hello\n", "{file}");
+    link.save_file(repo.clone(), "b.txt".into(), "by bob\n".into(), None)
+        .unwrap();
+    let saved = next_from(team_rx, bob, "file_saved").await;
+    assert_eq!(saved["path"], "b.txt", "{saved}");
+    let written = ssh(
+        "HIVE_CI_SSH_ALICE",
+        "alice-box",
+        "stat -c %U ~/shared/b.txt; cat ~/shared/b.txt",
+    );
+    assert_eq!(written, "alice\nby bob\n");
+
+    // Outside the shared space (a folder of alice's, a `..` out of the repository) and alice's
+    // own settings: refused before any work, by name, never its payload.
+    let private = format!("{home}/private");
+    link.open_file(private, "s.txt".into(), hive_protocol::DiffBase::Head)
+        .unwrap();
+    let refused = next_from(team_rx, bob, "not_allowed").await;
+    assert_eq!(refused["request"], "open_file", "{refused}");
+    link.open_file(
+        repo.clone(),
+        "../private/s.txt".into(),
+        hive_protocol::DiffBase::Head,
+    )
+    .unwrap();
+    let refused = next_from(team_rx, bob, "not_allowed").await;
+    assert_eq!(refused["request"], "open_file", "{refused}");
+    link.set_sharing(hive_protocol::Sharing::default()).unwrap();
+    let refused = next_from(team_rx, bob, "not_allowed").await;
+    assert_eq!(refused["request"], "set_sharing", "{refused}");
+    let untouched = ssh("HIVE_CI_SSH_ALICE", "alice-box", "cat ~/private/s.txt");
+    assert_eq!(untouched, "secret\n");
+    println!("multiplayer-ci: bob read and wrote the shared repository and was refused the rest");
 }

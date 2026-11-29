@@ -413,6 +413,15 @@ where
     state.unseat(&session, ended).await
 }
 
+/// Who writes `session`'s comments: the owner's user, or the teammate the kernel said, never a
+/// name the app sends (spike §8).
+fn author(session: &Session) -> comments::Author {
+    match &session.who {
+        Some(guest) => comments::Author::person(&guest.name, &guest.display),
+        None => comments::author(),
+    }
+}
+
 /// The app's uninstall choices; `app` is removed only when it is an app bundle.
 fn choice(keep_data: bool, accounts: bool, app: Option<String>) -> uninstall::Choice {
     uninstall::Choice {
@@ -431,7 +440,11 @@ async fn resync(state: &Arc<State>) {
 
 /// Acts on one frame of the owner's app's `session`; `Some(end)` for its `bye {end}`, the last
 /// one.
-async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> Option<bool> {
+pub(super) async fn app_frame(
+    state: &Arc<State>,
+    session: &Arc<Session>,
+    frame: Frame,
+) -> Option<bool> {
     // Hive is being uninstalled: nothing more is done for the app.
     if state.uninstalling().is_some() {
         return None;
@@ -609,6 +622,15 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
                     .map(ToString::to_string),
             };
             state.reply(session, 0, &diagnostics);
+        }
+        // A teammate's: the shared spaces and their projects, as at its welcome (nothing of the
+        // owner's lists is forgotten for it); its own selected space, among them (29.13b).
+        #[cfg(unix)]
+        Ok(Control::ListProjects) if !session.owner() => state.welcome_guest(session),
+        #[cfg(unix)]
+        Ok(Control::SelectSpace { id }) if !session.owner() => {
+            session.select(&id);
+            state.welcome_guest(session);
         }
         Ok(Control::ListProjects) => {
             *session.listed() = None;
@@ -856,7 +878,9 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
         }) => {
             // The merge commit has the space's git identity (21.5), as its terminals would.
             let space = tokio::task::block_in_place(|| state.projects.space_env(&path));
-            let env = crate::spaces::vars(&space);
+            let mut env = crate::spaces::vars(&space);
+            // A teammate's merge is theirs (D29.2).
+            env.extend(state.git_author(session));
             state.change_worktrees(session, move |projects| {
                 let shown = review::Shown {
                     into: &into,
@@ -914,7 +938,7 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
                 file,
                 lines: (from, to),
                 body,
-                author: comments::author(),
+                author: author(session),
                 ms: crate::hook::now_ms(),
             };
             state.comments(session, path, add);
