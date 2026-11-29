@@ -1958,11 +1958,28 @@ test("a shared terminal is watched read-only at its driver's size, and its tab's
   await new Promise((resolve) => setTimeout(resolve, 60));
   expect([term.cols, term.rows]).toEqual([shared.cols, shared.rows]);
   const pane = host.querySelector<HTMLElement>(`[data-terminal="${id}"]`);
-  expect(pane?.querySelector(".watched-label")?.textContent).toBe("120×40 · Alice");
+  const label = pane?.querySelector(".watched-label");
+  expect(label?.textContent).toBe("120×40 · Alice");
+  expect(label?.getAttribute("title")).toBe("120 columns, 40 rows · Alice is driving");
   // A region screen readers name; its screen is scaled to the pane, never its label.
   expect(pane?.getAttribute("role")).toBe("region");
   expect(pane?.getAttribute("aria-label")).toBe("Alice's terminal, read-only");
   expect(term.element?.style.transform).toStartWith("scale(");
+  expect(pane?.style.transform).toBe("");
+  // Its screen 960×640 px: in a pane half as wide, at half its size; in a larger one, at its own.
+  const sized = (el: Element | null | undefined, sizes: Record<string, number>) => {
+    for (const [key, value] of Object.entries(sizes)) {
+      Object.defineProperty(el, key, { configurable: true, value });
+    }
+  };
+  sized(pane?.querySelector(".xterm-screen"), { offsetWidth: 960, offsetHeight: 640 });
+  sized(pane?.parentElement, { clientWidth: 480, clientHeight: 2000 });
+  followWatched([shared], null);
+  expect(term.element?.style.transform).toBe("scale(0.5)");
+  expect(term.element?.style.transformOrigin).toBe("top left");
+  sized(pane?.parentElement, { clientWidth: 4000, clientHeight: 4000 });
+  followWatched([shared], null);
+  expect(term.element?.style.transform).toBe("scale(1)");
   expect(pane?.style.transform).toBe("");
   term.input("rm -rf /\r");
   term.resize(10, 5);

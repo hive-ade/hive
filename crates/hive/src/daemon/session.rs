@@ -294,7 +294,7 @@ impl Watched {
 
     /// Its writer wrote `bytes` of `channel`'s output; a channel no longer watched is forgotten
     /// once it is all written.
-    /// A watched one whose queue is all written is pumped again.
+    /// A terminal whose queue is all written is pumped again, watched on this channel or not.
     pub(super) fn written(&self, channel: u32, bytes: usize) {
         let mut watches = lock(&self.0);
         let Some(watch) = watches.get(&channel) else {
@@ -307,11 +307,12 @@ impl Watched {
         if watch.queued.load(Ordering::Relaxed) != 0 {
             return;
         }
+        // Live or not: a later watch of the terminal shares this count, and holds nothing back
+        // once it is written.
+        let output = watch.output.clone();
         if !watch.watching {
             watches.remove(&channel);
-            return;
         }
-        let output = watch.output.clone();
         drop(watches);
         if let Some(output) = output {
             output.drained();

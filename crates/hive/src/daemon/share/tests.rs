@@ -278,9 +278,12 @@ async fn anyone_not_on_the_list_a_hook_or_another_version_is_refused() {
         .store
         .set(on(vec![person("alice", ShareRole::Viewer)]))
         .unwrap();
-    // Saved but not applied yet: still refused (29.14a, not before its floor).
+    // Saved but not applied yet: busy, tried again later (29.14a, not before its floor).
     let (_, answer) = hello(&state, app()).await;
-    assert_eq!(answer, refusal("alice is not on alice's Sharing list"));
+    let applying = Control::Busy {
+        message: "alice's Hive is applying its Sharing list; trying again".into(),
+    };
+    assert_eq!(answer, applying);
     state.apply_sharing();
     settled(&state).await;
     let (_, answer) = hello(&state, Control::hello(Role::Hook, VERSION)).await;
@@ -465,12 +468,14 @@ async fn a_connection_made_before_its_socket_was_closed_is_never_seated() {
     assert!(lock(&state.share.guests).is_empty());
     // The same, step by step: an old opening is never listed nor seated; the current one is.
     let share = &state.share;
-    let gone = Err("bob's Hive is no longer shared".to_owned());
+    let gone = Err(Unlisted::Refused(
+        "bob's Hive is no longer shared".to_owned(),
+    ));
     assert_eq!(share.listed(Some("bob"), old), gone);
     let Outcome::Refused(why) = seat(&state, Some("bob"), old, Some(app())) else {
         panic!("an old opening seats no one")
     };
-    assert_eq!(Err(why), gone);
+    assert_eq!(Err(Unlisted::Refused(why)), gone);
     assert_eq!(
         share
             .listed(Some("bob"), generation(&state))

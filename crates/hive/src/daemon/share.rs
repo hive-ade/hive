@@ -227,17 +227,28 @@ impl Share {
 
     /// `name` as a teammate, while the socket's opening `generation` is the current one (so
     /// sharing is on) and they are on the list as last applied; else why not.
-    fn listed(&self, name: Option<&str>, generation: u64) -> Result<Guest, String> {
+    fn listed(&self, name: Option<&str>, generation: u64) -> Result<Guest, Unlisted> {
         let current = lock(&self.open).as_ref().map(|open| open.generation);
         if current != Some(generation) {
-            return Err(format!("{}'s Hive is no longer shared", self.owner));
+            let why = format!("{}'s Hive is no longer shared", self.owner);
+            return Err(Unlisted::Refused(why));
         }
-        // Only once the list that has them is applied (29.14a): someone just added never reads
-        // what the terminals printed before their floor.
-        let applied = |name: &&str| lock(&self.applied).contains(*name);
-        let guest = name.filter(applied).and_then(|name| self.store.guest(name));
         let who = name.unwrap_or("this user");
-        guest.ok_or_else(|| format!("{who} is not on {}'s Sharing list", self.owner))
+        let Some(guest) = name.and_then(|name| self.store.guest(name)) else {
+            let why = format!("{who} is not on {}'s Sharing list", self.owner);
+            return Err(Unlisted::Refused(why));
+        };
+        // Only once the list that has them is applied (29.14a): someone just added never reads
+        // what the terminals printed before their floor. Saved but not applied yet: busy, so
+        // their link tries again (the orchestrator's default).
+        if !lock(&self.applied).contains(&guest.name) {
+            let why = format!(
+                "{}'s Hive is applying its Sharing list; trying again",
+                self.owner
+            );
+            return Err(Unlisted::Applying(why));
+        }
+        Ok(guest)
     }
 
     /// Whether a refusal of `who` (a uid, or a person's request) is logged now: at most once
@@ -522,6 +533,24 @@ async fn read_hello(read: &mut OwnedReadHalf) -> Option<Control> {
     serde_json::from_slice(&payload).ok()
 }
 
+/// Why a connection is not a teammate's (`Share::listed`).
+#[derive(Debug, PartialEq)]
+enum Unlisted {
+    /// For good: sharing is off, or they are not on the Sharing list.
+    Refused(String),
+    /// Not yet: they are on the list as saved, not yet as applied.
+    Applying(String),
+}
+
+impl From<Unlisted> for Outcome {
+    fn from(unlisted: Unlisted) -> Self {
+        match unlisted {
+            Unlisted::Refused(why) => Self::Refused(why),
+            Unlisted::Applying(why) => Self::Busy(why),
+        }
+    }
+}
+
 /// How a connection on the shared socket ends its handshake.
 enum Outcome {
     /// Welcomed: its seat's id and close, who it is and its app launch's id.
@@ -551,7 +580,7 @@ async fn guest(stream: UnixStream, state: Arc<State>, generation: u64) {
     let (mut read, write) = stream.into_split();
     let writer = FramedWrite::new(write, FrameCodec);
     let outcome = match share.listed(name.as_deref(), generation) {
-        Err(why) => Outcome::Refused(why),
+        Err(unlisted) => unlisted.into(),
         Ok(_) => {
             let hello = tokio::time::timeout(HELLO_WAIT, read_hello(&mut read)).await;
             seat(&state, name.as_deref(), generation, hello.ok().flatten())
@@ -651,7 +680,7 @@ fn seat(state: &State, name: Option<&str>, generation: u64, hello: Option<Contro
             Outcome::Refused(format!("an app_id is at most {MAX_APP_ID} bytes"))
         }
         Some(Control::Hello { .. }) => match share.listed(name, generation) {
-            Err(why) => Outcome::Refused(why),
+            Err(unlisted) => unlisted.into(),
             Ok(guest) => {
                 // Taken over: its session leaves now (so its end says nothing of the service's
                 // life) and closes, and its seat is this one's.

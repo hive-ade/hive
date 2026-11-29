@@ -1352,6 +1352,16 @@ mod tests {
         assert!(output.send(b"cd").await);
         bob.spectating.written(1, 0);
         assert_eq!(drained(&mut bob_out).1, 0);
+        // Unwatched with some still queued, then watched again on another channel, sharing that
+        // count: once the old channel's is written, what the new watch held back goes out.
+        state.unwatch_terminal(&bob, 1);
+        state.watch_terminal(&bob, 2, (5, u64::MAX));
+        assert!(output.send(b"e").await);
+        assert_eq!(drained(&mut bob_out).1, 0);
+        assert!(bob.spectating.holds(1) && !bob.spectating.watches(1));
+        bob.spectating.written(1, 1);
+        assert_eq!(drained(&mut bob_out).1, 1);
+        assert!(!bob.spectating.holds(1));
     }
 
     #[cfg(unix)]
