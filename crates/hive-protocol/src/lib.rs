@@ -2929,6 +2929,10 @@ pub struct ReviewComment {
     pub resolved: bool,
     /// Its code is gone from the file (changed or deleted): it stays listed, at its last place.
     pub outdated: bool,
+    /// When its text was last edited (29.17), in milliseconds since the Unix epoch; `ms` stays
+    /// when it was written. Left out when never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<u64>,
     /// Whether the app it is sent to may edit it (its author's, 29.17) and delete it (its
     /// author's, or the owner's), set for each app by the service, never by an app, and never
     /// kept. Left out when false.
@@ -4355,6 +4359,7 @@ mod tests {
                 ms: 9,
                 resolved: false,
                 outdated: true,
+                edited: None,
                 can_edit: false,
                 can_delete: false,
             }],
@@ -4378,6 +4383,7 @@ mod tests {
             ms: 9,
             resolved: false,
             outdated: false,
+            edited: None,
             can_edit: false,
             can_delete: false,
         };
@@ -4396,13 +4402,14 @@ mod tests {
         assert_eq!(named.shown_author(), "Me Myself");
         // The rights the service gives the app it is sent to go along only when true.
         let mine = ReviewComment {
+            edited: Some(10),
             can_edit: true,
             can_delete: true,
             ..named.clone()
         };
         let json = serde_json::to_string(&mine).unwrap();
         assert!(
-            json.ends_with(r#""outdated":false,"can_edit":true,"can_delete":true}"#),
+            json.ends_with(r#""outdated":false,"edited":10,"can_edit":true,"can_delete":true}"#),
             "{json}"
         );
         assert_eq!(serde_json::from_str::<ReviewComment>(&json).unwrap(), mine);

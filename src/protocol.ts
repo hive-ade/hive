@@ -607,6 +607,8 @@ export type ReviewComment = {
   /** Their display name, set by the service (29.17); the login shows without one. */
   author_name?: string;
   ms: number;
+  /** When its text was last edited (29.17); `ms` stays when it was written. */
+  edited?: number;
   resolved: boolean;
   outdated: boolean;
   /** Whether this app may edit it (its author's) and delete it (also the owner's), 29.17. */

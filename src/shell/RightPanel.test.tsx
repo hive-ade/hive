@@ -608,12 +608,19 @@ test("a Viewer of a joined Hive reads a file, never edits it, and stages nothing
   expect(useHive.getState().edit).not.toBeNull();
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   expect(treeRow("a.ts").getAttribute("draggable")).not.toBe("true");
-  // The Diff tree has no box to stage it.
+  // Its own seen marks are a Viewer's too (29.17): the diff header's box.
+  const marked = spyOn(transport, "markSeen").mockImplementation(async () => {});
+  fireEvent.click(screen.getByRole("checkbox", { name: "Seen" }));
+  expect(marked).toHaveBeenLastCalledWith(fixLogin.path, "head", ["src/a.ts"], true);
+  // The Diff tree has no box to stage it, but each file's eye.
   act(() => setPanelView("changes"));
   cleanup();
   render(<RightPanel />);
   expand();
   expect(document.querySelector(".stage-box")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Seen: src/a.ts" }));
+  expect(marked).toHaveBeenCalledTimes(2);
+  marked.mockRestore();
 });
 
 test("review comments on the open file mark its lines and are listed under it", () => {

@@ -839,9 +839,14 @@ impl State {
 
     /// Who `session` is when it asks to change a comment (29.17).
     fn asking(&self, session: &Session) -> crate::comments::Asking {
+        let login = self.author(session).login;
+        // The owner's comments of before 29.17 are the service's user's (`USER`).
+        let before = crate::comments::author().login;
+        let also = (session.owner() && before != login).then_some(before);
         crate::comments::Asking {
-            login: self.author(session).login,
+            login,
             owner: session.owner(),
+            also,
         }
     }
 
@@ -1443,17 +1448,17 @@ impl State {
         path: String,
         request: crate::comments::Request,
     ) {
-        // A change (add, resolve, delete) is every session's (spike §4: comments are shared);
-        // the list the asker's.
+        // A change (add, resolve, delete, edit) is every session's (spike §4: comments are
+        // shared); the list, or a request that changed nothing (an unknown id), the asker's.
         let listed = matches!(request, crate::comments::Request::List);
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
-            let reply = tokio::task::block_in_place(|| {
+            let (reply, changed) = tokio::task::block_in_place(|| {
                 crate::comments::answer(&state.projects, &state.comments, path, request)
             });
-            match listed {
-                true => state.reply(&session, 0, &reply),
-                false => state.changed(&session, &reply).await,
+            match !listed && changed {
+                false => state.reply(&session, 0, &reply),
+                true => state.changed(&session, &reply).await,
             }
         });
     }
@@ -1668,7 +1673,7 @@ impl State {
         // Its comments move with their code (27.3).
         if tokio::task::block_in_place(|| self.comments.has(path)) {
             let list = crate::comments::Request::List;
-            let comments = tokio::task::block_in_place(|| {
+            let (comments, _) = tokio::task::block_in_place(|| {
                 crate::comments::answer(&self.projects, &self.comments, path.to_owned(), list)
             });
             self.reply(session, 0, &comments);

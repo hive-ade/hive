@@ -2196,7 +2196,9 @@ export function createMockTransport(
           message: "Cannot edit the comment: a comment needs some text",
         });
       reviewOp(path, (kept) =>
-        kept.map((c) => (c.id === id && c.author === "you" ? { ...c, body: text } : c)),
+        kept.map((c) =>
+          c.id === id && c.author === "you" ? { ...c, body: text, edited: Date.now() } : c,
+        ),
       );
     },
     async listCommits(path) {

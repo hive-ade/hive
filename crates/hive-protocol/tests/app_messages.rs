@@ -722,6 +722,7 @@ fn samples() -> Vec<Control> {
                 ms: 1_700_000_000_000,
                 resolved: false,
                 outdated: false,
+                edited: Some(1_700_000_100_000),
                 can_edit: true,
                 can_delete: true,
             }],

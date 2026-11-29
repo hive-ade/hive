@@ -141,11 +141,12 @@ pub enum Request {
         id: u64,
         by: Asking,
     },
-    /// Its author's only (29.17).
+    /// Its author's only (29.17), at `ms`.
     Edit {
         id: u64,
         body: String,
         by: Asking,
+        ms: u64,
     },
 }
 
@@ -155,12 +156,15 @@ pub enum Request {
 pub struct Asking {
     pub login: String,
     pub owner: bool,
+    /// Another login they wrote as: the owner's comments of before 29.17 are the service's
+    /// user's (`USER`, [`author`]), which may not be the owner's login looked up now.
+    pub also: Option<String>,
 }
 
 impl Asking {
     /// Whether they may edit `comment`: theirs.
     pub fn may_edit(&self, comment: &ReviewComment) -> bool {
-        comment.author == self.login
+        comment.author == self.login || self.also.as_ref() == Some(&comment.author)
     }
 
     /// Whether they may delete `comment`: theirs, or anyone's for the owner.
@@ -227,6 +231,18 @@ impl Comments {
         read: Read<'_>,
         request: Request,
     ) -> io::Result<Vec<ReviewComment>> {
+        self.handle_changed(worktree, read, request)
+            .map(|(comments, _)| comments)
+    }
+
+    /// [`Comments::handle`], and whether anything of them changed (moved, or changed by
+    /// `request`).
+    pub fn handle_changed(
+        &self,
+        worktree: &str,
+        read: Read<'_>,
+        request: Request,
+    ) -> io::Result<(Vec<ReviewComment>, bool)> {
         let _lock = self.lock();
         let before = self.store.get(worktree);
         let mut kept = before.clone();
@@ -262,7 +278,8 @@ impl Comments {
                 ..Kept::default()
             };
         }
-        if kept != before {
+        let changed = kept != before;
+        if changed {
             let saved = self.store.update(worktree, |data| *data = kept.clone());
             if !list {
                 saved?;
@@ -277,7 +294,7 @@ impl Comments {
                 "the comments are too long to list: delete some",
             ));
         }
-        Ok(comments)
+        Ok((comments, changed))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -315,14 +332,17 @@ fn apply(kept: &mut Kept, read: Read<'_>, request: Request, most: usize) -> io::
             kept.files.retain(|file, _| commented(file));
             kept.digests.retain(|file, _| commented(file));
         }
-        Request::Edit { id, body, by } => {
+        Request::Edit { id, body, by, ms } => {
             let body = checked(&body)?;
             let found = kept.comments.iter_mut().find(|c| c.comment.id == id);
             let stored = found.ok_or_else(|| io::Error::other("it was deleted"))?;
             if !by.may_edit(&stored.comment) {
                 return Err(io::Error::other("only its author may edit it"));
             }
-            stored.comment.body = body.to_owned();
+            if stored.comment.body != body {
+                stored.comment.body = body.to_owned();
+                stored.comment.edited = Some(ms);
+            }
         }
     }
     Ok(())
@@ -388,6 +408,7 @@ fn add(
         ms,
         resolved: false,
         outdated: false,
+        edited: None,
         can_edit: false,
         can_delete: false,
     };
@@ -541,8 +562,13 @@ fn read_file(dir: &Path, file: &str) -> io::Result<Option<Vec<u8>>> {
 }
 
 /// The answer to `request` on the comments of the worktree `path` of `projects`: `Comments`, or
-/// `Error` saying why not.
-pub fn answer(projects: &Projects, comments: &Comments, path: String, request: Request) -> Control {
+/// `Error` saying why not; and whether they changed.
+pub fn answer(
+    projects: &Projects,
+    comments: &Comments,
+    path: String,
+    request: Request,
+) -> (Control, bool) {
     let what = match request {
         Request::List => "list the review comments",
         Request::Add { .. } => "add the comment",
@@ -552,13 +578,14 @@ pub fn answer(projects: &Projects, comments: &Comments, path: String, request: R
     };
     let result = projects.worktree(&path).and_then(|dir| {
         let read = |file: &str| read_file(&dir, file);
-        comments.handle(&path, &read, request)
+        comments.handle_changed(&path, &read, request)
     });
     match result {
-        Ok(comments) => Control::Comments { path, comments },
-        Err(err) => Control::Error {
-            message: format!("Cannot {what}: {err}"),
-        },
+        Ok((comments, changed)) => (Control::Comments { path, comments }, changed),
+        Err(err) => {
+            let message = format!("Cannot {what}: {err}");
+            (Control::Error { message }, false)
+        }
     }
 }
 

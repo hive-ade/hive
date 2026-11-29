@@ -1353,7 +1353,17 @@ label:has(> input[type="checkbox"]:disabled) {
   line-height: 1;
 }
 
-.comment-edit {
+/* A comment's text is a textarea (29.17): Shift+Enter starts a new line. */
+textarea.comment-text {
+  height: auto;
+  min-height: 24px;
+  padding: 3px 8px;
+  font: inherit;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.comment-item textarea.comment-text {
   flex: none;
   width: 100%;
 }

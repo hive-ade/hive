@@ -2289,15 +2289,19 @@ fn alice_and_bob(dir: &std::path::Path) -> (Arc<State>, String) {
 }
 
 /// The next message `client` gets that `wanted` takes, the others skipped (statuses, the other
-/// sessions' changes).
+/// sessions' changes), among the next [`SKIPPED`] at most (each within `next`'s 5 s).
 async fn until(client: &mut Client, wanted: impl Fn(&Control) -> bool) -> Control {
-    loop {
+    for _ in 0..SKIPPED {
         let message = next(client).await;
         if wanted(&message) {
             return message;
         }
     }
+    panic!("none wanted among the next {SKIPPED} messages")
 }
+
+/// The most messages [`until`] reads.
+const SKIPPED: usize = 256;
 
 /// A `changes`, a `comments` or an `error`: the answer to a seen mark or a comment.
 fn reviewed(message: &Control) -> bool {
@@ -2434,10 +2438,19 @@ async fn comments_are_their_authors_to_edit_and_the_owners_to_delete_at_30_a_min
         row(2, "bob", "by bob, edited", true, true)
     );
     // Nor she his text; she deletes his comment.
-    let refused = until(&mut alice, |m| matches!(m, Control::Comments { .. })).await;
-    assert_eq!(rights(&refused).len(), 2);
+    let sent = until(&mut alice, |m| matches!(m, Control::Comments { .. })).await;
+    assert_eq!(
+        rights(&sent),
+        [
+            row(1, "alice", "by alice", true, true),
+            row(2, "bob", "by bob, edited", false, true)
+        ]
+    );
     let refused = review(&mut alice, &edit(2, "by alice")).await;
-    assert!(matches!(refused, Control::Error { .. }), "{refused:?}");
+    assert_eq!(
+        refused,
+        refusal("Cannot edit the comment: only its author may edit it")
+    );
     let left = review(&mut alice, &delete(2)).await;
     assert_eq!(rights(&left), [row(1, "alice", "by alice", true, true)]);
     // He wrote 3 (an add and two edits, one refused) of his 30 a minute: 27 more, then each add
@@ -2473,8 +2486,22 @@ async fn comments_are_their_authors_to_edit_and_the_owners_to_delete_at_30_a_min
     })
     .await;
     assert_eq!(rights(&hers).len(), 28);
-    let more = review(&mut alice, &add("still mine")).await;
-    assert_eq!(rights(&more).len(), 29);
+    // She writes more than 30 in the minute, every one kept.
+    for n in 0..COMMENTS_MOST + 1 {
+        let more = review(&mut alice, &add(&format!("still mine {n}"))).await;
+        assert_eq!(rights(&more).len(), 29 + n, "{more:?}");
+    }
+    let listed = review(
+        &mut alice,
+        &Control::ListComments {
+            path: shared_repo.clone(),
+        },
+    )
+    .await;
+    let hers = rights(&listed);
+    assert_eq!(hers.len(), 28 + COMMENTS_MOST + 1);
+    let mine = |c: &&(u64, String, String, bool, bool)| c.1 == "alice";
+    assert_eq!(hers.iter().filter(mine).count(), 1 + COMMENTS_MOST + 1);
     state.end_sharing();
 }
 
@@ -2519,5 +2546,33 @@ async fn a_person_whose_marks_cannot_be_dropped_still_leaves_the_list() {
     };
     assert!(sharing.people.is_empty());
     assert!(state.share.store.guest("bob").is_none());
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_request_that_changes_nothing_is_answered_to_its_asker_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let unknown = Control::DeleteComment {
+        path: shared_repo.clone(),
+        id: 9,
+    };
+    let answer = review(&mut bob, &unknown).await;
+    assert_eq!(rights(&answer), []);
+    let quiet = tokio::time::timeout(Duration::from_millis(200), alice.0.next()).await;
+    assert!(quiet.is_err(), "{quiet:?}");
+    // A change goes to everyone.
+    let add = Control::AddComment {
+        path: shared_repo.clone(),
+        file: "a.txt".into(),
+        from: 1,
+        to: 1,
+        body: "by bob".into(),
+    };
+    assert_eq!(rights(&review(&mut bob, &add).await).len(), 1);
+    assert_eq!(rights(&until(&mut alice, reviewed).await).len(), 1);
     state.end_sharing();
 }

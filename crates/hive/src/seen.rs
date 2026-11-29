@@ -82,6 +82,9 @@ pub struct Asker<'a> {
     pub seen: &'a Seen,
     pub person: Person<'a>,
     pub others: Vec<(Person<'a>, &'a str)>,
+    /// The logins on the Sharing list now, when known: a marking keeps only theirs
+    /// ([`Seen::mark_listed`]).
+    pub listed: Option<Vec<&'a str>>,
 }
 
 /// Who a `changes` is for, owned (29.17): the teammate asking (`None`: the owner), the owner's
@@ -108,6 +111,7 @@ impl Marking {
             seen,
             person,
             others: owner.into_iter().chain(people).collect(),
+            listed: Some(self.people.iter().map(String::as_str).collect()),
         }
     }
 }
@@ -119,6 +123,7 @@ impl<'a> From<&'a Seen> for Asker<'a> {
             seen,
             person: Person::Owner,
             others: Vec::new(),
+            listed: None,
         }
     }
 }
@@ -250,6 +255,7 @@ impl Seen {
             seen: self,
             person,
             others: Vec::new(),
+            listed: None,
         };
         self.apply_with(&asker, worktree, against, files);
     }
@@ -331,6 +337,21 @@ impl Seen {
         paths: &[String],
         seen: bool,
     ) -> io::Result<()> {
+        self.mark_listed((person, None), worktree, against, files, paths, seen)
+    }
+
+    /// [`Seen::mark_for`], with the logins on the Sharing list now when `people` (29.17): a
+    /// teammate not on it marks nothing (a request of theirs still at work when they were taken
+    /// off), and every teammate's marks not on it go with the change.
+    pub fn mark_listed(
+        &self,
+        (person, people): (Person<'_>, Option<&[&str]>),
+        worktree: &str,
+        against: &Against,
+        files: &[ChangedFile],
+        paths: &[String],
+        seen: bool,
+    ) -> io::Result<()> {
         let paths: HashSet<&str> = paths.iter().map(String::as_str).collect();
         let chosen: Vec<&ChangedFile> = files
             .iter()
@@ -347,6 +368,18 @@ impl Seen {
         let listed: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
         let base = key(against);
         self.store.update_all(&mut |worktrees| {
+            if let Some(people) = people {
+                if let Person::Guest(login) = person
+                    && !people.contains(&login)
+                {
+                    let why = format!("{login} is no longer on the Sharing list");
+                    return Err(io::Error::other(why));
+                }
+                for kept in worktrees.values_mut() {
+                    kept.guests
+                        .retain(|login, _| people.contains(&login.as_str()));
+                }
+            }
             let people = worktrees.entry(worktree.to_owned()).or_default();
             if people.later.is_some() {
                 let why =
@@ -1087,6 +1120,7 @@ mod tests {
             seen: &repo.seen,
             person,
             others,
+            listed: None,
         };
         let count = |name: &str, count| SeenBy {
             name: name.to_owned(),
@@ -1155,5 +1189,55 @@ mod tests {
             (Person::Guest("carol"), "carol"),
         ];
         assert_eq!(asker.others, others);
+    }
+
+    #[test]
+    fn only_the_people_on_the_list_keep_or_make_marks() {
+        let repo = Repo::new();
+        let head = repo.head();
+        repo.write("a", "a2");
+        mark_as(&repo, Person::Guest("bob"), &["a"], true);
+        mark_as(&repo, Person::Guest("carol"), &["a"], true);
+        let files = changes::list(&repo.dir, None).unwrap().files;
+        let path = repo.path();
+        let a = ["a".to_owned()];
+        // Bob is no longer on the list: his change is refused, nothing of it kept.
+        let listed: &[&str] = &["carol"];
+        let refused = (repo.seen)
+            .mark_listed(
+                (Person::Guest("bob"), Some(listed)),
+                &path,
+                &head,
+                &files,
+                &a,
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(refused.to_string(), "bob is no longer on the Sharing list");
+        assert_eq!(marks_of(&repo, Person::Guest("bob"), &head), [Some(Marked)]);
+        // Anyone's change prunes those not on it: the owner's here.
+        (repo.seen)
+            .mark_listed(
+                (Person::Owner, Some(listed)),
+                &path,
+                &head,
+                &files,
+                &a,
+                true,
+            )
+            .unwrap();
+        assert_eq!(marks_of(&repo, Person::Guest("bob"), &head), [None]);
+        assert_eq!(
+            marks_of(&repo, Person::Guest("carol"), &head),
+            [Some(Marked)]
+        );
+        assert_eq!(marks_of(&repo, Person::Owner, &head), [Some(Marked)]);
+        // A marking's asker carries the list.
+        let marking = Marking {
+            guest: Some("carol".into()),
+            owner: "alice".into(),
+            people: vec!["carol".into()],
+        };
+        assert_eq!(marking.asker(&repo.seen).listed, Some(vec!["carol"]));
     }
 }

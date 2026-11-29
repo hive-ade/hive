@@ -399,14 +399,14 @@ async fn a_collaborator_works_in_the_shared_space_only(
     println!("multiplayer-ci: bob read and wrote the shared repository and was refused the rest");
 }
 
-/// The next `comments` of `host` that lists `n` comments, within [`LONG`]: each comment's
-/// author, body and what that app may do to it.
+/// The next `comments` of `host` that lists `n` comments, among its next 64 (each within
+/// [`LONG`]): each comment's author, body and what that app may do to it.
 async fn comments_of(
     rx: &mut mpsc::UnboundedReceiver<Value>,
     host: &str,
     n: usize,
 ) -> Vec<(String, String, bool, bool)> {
-    loop {
+    for _ in 0..64 {
         let message = next_from(rx, host, "comments").await;
         let listed = message["comments"].as_array().cloned().unwrap_or_default();
         if listed.len() != n {
@@ -422,6 +422,7 @@ async fn comments_of(
             })
             .collect();
     }
+    panic!("no comments of {n} from {host} among its next 64")
 }
 
 /// 29.17a: in the shared repository, bob's seen marks are his own and alice sees his count;

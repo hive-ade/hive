@@ -95,6 +95,7 @@ fn ana() -> Asking {
     Asking {
         login: "ana".into(),
         owner: false,
+        also: None,
     }
 }
 
@@ -130,6 +131,7 @@ fn a_comment_keeps_its_lines_text_context_and_author_across_restarts() {
         ms: 42,
         resolved: false,
         outdated: false,
+        edited: None,
         can_edit: false,
         can_delete: false,
     };
@@ -647,16 +649,19 @@ fn only_its_author_edits_a_comment_and_its_author_or_the_owner_deletes_it() {
     let bob = Asking {
         login: "bob".into(),
         owner: false,
+        also: None,
     };
     let owner = Asking {
         login: "alice".into(),
         owner: true,
+        also: None,
     };
     let edit = |id, body: &str, by: &Asking| {
         fx.handle(Request::Edit {
             id,
             body: body.to_owned(),
             by: by.clone(),
+            ms: 77,
         })
     };
     let refused = |result: io::Result<Vec<ReviewComment>>| result.unwrap_err().to_string();
@@ -665,6 +670,27 @@ fn only_its_author_edits_a_comment_and_its_author_or_the_owner_deletes_it() {
     assert_eq!(edited[0].body, "one, again");
     assert_eq!((edited[0].from, edited[0].ms), (1, 42));
     assert_eq!(edited[0].author, "ana");
+    // It says when it was edited; the same text again changes nothing.
+    assert_eq!(edited[0].edited, Some(77));
+    let read = |file: &str| fx.files.read(file);
+    let same = Request::Edit {
+        id: 1,
+        body: "one, again".into(),
+        by: ana(),
+        ms: 99,
+    };
+    let (same, changed) = fx
+        .comments
+        .handle_changed(&fx.worktree, &read, same)
+        .unwrap();
+    assert_eq!((same[0].edited, changed), (Some(77), false));
+    // The owner's comments of before 29.17, under another login, are still theirs to edit.
+    let before = Asking {
+        login: "alice".into(),
+        owner: true,
+        also: Some("ana".into()),
+    };
+    assert!(before.may_edit(&same[0]));
     // Not someone else, not even the owner; nor empty, too long, or gone.
     assert_eq!(refused(edit(1, "x", &bob)), "only its author may edit it");
     assert_eq!(refused(edit(1, "x", &owner)), "only its author may edit it");
@@ -700,14 +726,41 @@ fn each_asker_is_told_what_it_may_do_to_each_comment() {
     let bob = Asking {
         login: "bob".into(),
         owner: false,
+        also: None,
     };
     assert_eq!(rights(bob, &mut comments), (false, false));
     let owner = Asking {
         login: "alice".into(),
         owner: true,
+        also: None,
     };
     assert_eq!(rights(owner, &mut comments), (false, true));
     // Never kept: what is saved has neither.
     let saved = std::fs::read_to_string(fx.store()).unwrap();
     assert!(!saved.contains("can_"), "{saved}");
+}
+
+#[test]
+fn a_request_that_changes_nothing_says_so() {
+    let fx = Fixture::new();
+    fx.files.set("a.rs", &text(&numbered(5)));
+    fx.add("a.rs", 1, 1, "one").unwrap();
+    let read = |file: &str| fx.files.read(file);
+    let handle = |request| {
+        fx.comments
+            .handle_changed(&fx.worktree, &read, request)
+            .unwrap()
+            .1
+    };
+    assert!(!handle(Request::Delete { id: 9, by: ana() }));
+    assert!(!handle(Request::Resolve {
+        id: 9,
+        resolved: true
+    }));
+    assert!(!handle(Request::List));
+    assert!(handle(Request::Resolve {
+        id: 1,
+        resolved: true
+    }));
+    assert!(handle(Request::Delete { id: 1, by: ana() }));
 }

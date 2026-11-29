@@ -945,7 +945,9 @@ pub(super) async fn app_frame(
         }
         Ok(Control::EditComment { path, id, body }) => {
             let by = state.asking(session);
-            state.comments(session, path, comments::Request::Edit { id, body, by });
+            let ms = crate::hook::now_ms();
+            let edit = comments::Request::Edit { id, body, by, ms };
+            state.comments(session, path, edit);
         }
         Ok(Control::ListScripts { path }) => state.list_scripts(session, path),
         Ok(Control::ListSessions) => {
@@ -1742,9 +1744,15 @@ mod tests {
         let (owner, _, _) = super::super::test_app(&state, None);
         let viewer = hive_protocol::ShareRole::Viewer;
         let (bob, _, _) = super::super::test_guest(&state, viewer, None);
+        let asking = state.asking(&owner);
         let owner = state.author(&owner);
         assert_eq!(owner.login, state.share.owner());
         assert_eq!(owner.name, None);
+        // Its comments of before 29.17 are the service's user's: still the owner's to edit.
+        let before = comments::author().login;
+        assert_eq!(asking.also, (before != owner.login).then_some(before));
+        assert!(asking.owner);
+        assert_eq!(state.asking(&bob).also, None);
         let his = state.author(&bob);
         assert_eq!(
             (his.login.as_str(), his.name.as_deref()),

@@ -320,12 +320,35 @@ test("only what the service allows shows: Edit for the author, Delete for the au
   fireEvent.keyDown(field(), { key: "Enter" });
   expect(edited).toHaveBeenCalledWith(wt, 5, "mine, again");
   expect(within(own as HTMLElement).getByText("mine")).toBeTruthy();
-  // Leaving the field ends it unsaved.
+  // Shift+Enter is a new line, not a save; leaving the field keeps it and its text, and so does
+  // the comment moving to another group (resolved).
   fireEvent.click(within(own as HTMLElement).getByRole("button", { name: "Edit" }));
+  expect(document.activeElement).toBe(field());
+  fireEvent.keyDown(field(), { key: "Enter", shiftKey: true });
+  fireEvent.change(field(), { target: { value: "two\nlines" } });
   fireEvent.blur(field());
-  expect(within(own as HTMLElement).queryByRole("textbox")).toBeNull();
+  expect((field() as HTMLTextAreaElement).value).toBe("two\nlines");
+  act(() => useHive.setState({ comments: { [wt]: [{ ...mine, resolved: true }, theirs] } }));
+  const moved = within(screen.getByRole("region", { name: "Resolved" })).getByRole("textbox", {
+    name: "Edit comment",
+  }) as HTMLTextAreaElement;
+  expect(moved.value).toBe("two\nlines");
   expect(edited).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(moved, { key: "Enter" });
+  expect(edited).toHaveBeenLastCalledWith(wt, 5, "two\nlines");
   edited.mockRestore();
+});
+
+test("an edited comment says so, with when as its tooltip", () => {
+  const was = comment({ id: 7, body: "again", edited: Date.now() - 60_000 });
+  act(() => useHive.setState({ comments: { [wt]: [was, a] } }));
+  render(<CommentsView worktree={wt} />);
+  const marks = document.querySelectorAll(".comment-edited");
+  expect(marks.length).toBe(1);
+  expect([marks[0]?.textContent, (marks[0] as HTMLElement).title]).toEqual([
+    " · edited",
+    "Edited 1m ago",
+  ]);
 });
 
 test("an edit sends only a new, non-empty text", () => {
