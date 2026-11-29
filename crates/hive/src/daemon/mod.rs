@@ -874,7 +874,7 @@ impl State {
     fn name_of(&self, session: &Session) -> String {
         match &session.who {
             Some(guest) => guest.display.clone(),
-            None => crate::comments::author().login,
+            None => self.owner_author().login,
         }
     }
 
@@ -882,7 +882,7 @@ impl State {
     fn login_of(&self, session: &Session) -> String {
         match &session.who {
             Some(guest) => guest.name.clone(),
-            None => crate::comments::author().login,
+            None => self.owner_author().login,
         }
     }
 
@@ -1075,7 +1075,7 @@ impl State {
 
     /// Whether the terminal `channel` (the service's id) is in view in a focused app window.
     fn watches(&self, channel: u32) -> bool {
-        channel != 0 && self.apps.all().iter().any(|s| s.watched() == channel)
+        !self.watchers(channel).is_empty()
     }
 
     /// The settings, then why the settings file was ignored, if it was, to `session`.

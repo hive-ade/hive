@@ -339,7 +339,9 @@ impl State {
             watching.task.abort();
         }
         self.revisible();
-        // Whom the others are alerted for may have changed: its person drove, or was followed.
+        // Whom the others are alerted for may have changed: its person drove, or was followed;
+        // and what the people no longer on the Sharing list saw is forgotten.
+        self.forget_unlisted().await;
         self.realert(None).await;
         match (ended, session.owner(), session.keep) {
             (Ended::Bye { end: true }, true, _) | (_, true, None) => Some(Gone::End),

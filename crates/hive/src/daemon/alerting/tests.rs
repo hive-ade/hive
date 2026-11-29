@@ -98,9 +98,9 @@ fn follow(state: &State, app: &App, whom: Option<(&str, &str)>) -> bool {
     state.presence_view(&app.session, viewed)
 }
 
-/// The owner's login as a terminal's driver (`login_of`).
-fn me() -> String {
-    crate::comments::author().login
+/// The owner's login as a terminal's driver (`login_of`): "alice", whoever runs the tests.
+fn me(state: &State) -> String {
+    state.owner_author().login
 }
 
 /// A shared service, owner "alice", sharing the default space with bob (Collaborator) and
@@ -233,7 +233,7 @@ async fn following_or_every_agent_never_sends_an_agent_a_session_may_not_see() {
     let (state, mut owner, mut bob, mut carol) = service(tmp.path());
     // The owner's terminal 8, in a space not shared: no teammate has or watches it. Carol
     // follows the owner and wants every agent; bob wants every agent.
-    listed(&state, 8, &me());
+    listed(&state, 8, &me(&state));
     owner.session.channels().map(1, 8);
     assert!(follow(&state, &carol, Some(("alice", "desk"))));
     carol.session.alert_for(true);
@@ -251,13 +251,13 @@ async fn each_session_sees_and_watches_the_agent_for_itself() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, mut owner, mut bob, _carol) = service(tmp.path());
     // The owner's terminal 8 (its own on 1), bob watching it, both alerted for every agent.
-    listed(&state, 8, &me());
+    listed(&state, 8, &me(&state));
     owner.session.channels().map(1, 8);
     bob.session.spectating.start(2, (8, None));
     bob.session.alert_for(true);
     let (mut agent, message) = finished(8);
     // In bob's view: seen by bob only, and a notification for the owner only.
-    agent.watch("s", HashSet::from([bob.session.id]));
+    agent.watch("s", HashSet::from([state.app_key(&bob.session)]));
     state.agent_out(&agent, &message, None);
     assert_eq!(got(&mut owner, 1), [ALERTED]);
     assert_eq!(got(&mut bob, 2), [(false, false, true)]);
@@ -293,7 +293,7 @@ async fn a_failed_background_command_alerts_only_the_recipients() {
     // Not a recipient: nothing (the state lists the command).
     assert_eq!(owner.alerts(), []);
     // In bob's view: in his inbox, no notification.
-    agent.viewed_by(HashSet::from([bob.session.id]));
+    agent.viewed_by(HashSet::from([state.app_key(&bob.session)]));
     state.agent_out(&agent, &failed, None);
     assert_eq!(bob.alerts(), [(2, false, false, true)]);
 }
@@ -374,4 +374,52 @@ fn only_an_agents_state_and_background_commands_alert() {
         notify: false,
     };
     assert_eq!(as_alerted(&removed, none), Some(removed));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_app_back_under_a_new_session_still_saw_the_agent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, owner, _bob, _carol) = service(tmp.path());
+    listed(&state, 8, &me(&state));
+    owner.session.channels().map(1, 8);
+    let (mut agent, _) = finished(8);
+    agent.watch("s", HashSet::from([state.app_key(&owner.session)]));
+    // The owner's app "desk" drops and comes back: a new session, the same app.
+    state.apps.lock().retain(|s| s.id != owner.session.id);
+    let mut again = seat(&state, None, "desk");
+    assert_ne!(again.session.id, owner.session.id);
+    again.session.channels().map(1, 8);
+    state.agent_out(&agent, &agent.message("s"), None);
+    assert_eq!(got(&mut again, 1), [(false, false, false)]);
+    assert!(
+        !state.listed_agent("s", &agent).pending,
+        "seen by the owner's app"
+    );
+    // Another app of the owner's never saw it.
+    let mut laptop = seat(&state, None, "laptop");
+    laptop.session.spectating.start(2, (8, None));
+    state.agent_out(&agent, &agent.message("s"), Some(laptop.session.id));
+    assert_eq!(got(&mut laptop, 2), [(true, false, false)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_look_never_makes_an_agent_seen_for_the_owner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, owner, bob, _carol) = service(tmp.path());
+    listed(&state, 8, &me(&state));
+    owner.session.channels().map(1, 8);
+    bob.session.spectating.start(2, (8, None));
+    let (mut agent, _) = finished(8);
+    agent.watch("s", HashSet::from([state.app_key(&bob.session)]));
+    assert!(state.listed_agent("s", &agent).pending);
+    // Bob is taken off the Sharing list: what his app saw is forgotten.
+    state.agents.lock().await.insert("s".into(), agent);
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![person("carol", ShareRole::Viewer)])
+    };
+    state.share.store.set(sharing).unwrap();
+    state.forget_unlisted().await;
+    let agents = state.agents.lock().await;
+    assert!(!agents["s"].seen_by(&state.app_key(&bob.session)));
 }

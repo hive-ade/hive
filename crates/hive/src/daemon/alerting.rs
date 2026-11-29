@@ -22,13 +22,27 @@ use crate::states::Agent;
 const CLI: u64 = u64::MAX;
 
 impl State {
-    /// The sessions whose focused window has the terminal `channel` (the service's id) in view.
-    pub(super) fn watchers(&self, channel: u32) -> HashSet<u64> {
+    /// The apps whose focused window has the terminal `channel` (the service's id) in view, by
+    /// their key ([`State::app_key`]).
+    pub(super) fn watchers(&self, channel: u32) -> HashSet<String> {
         let sessions = self.apps.all();
         let watching = sessions
             .iter()
             .filter(|s| channel != 0 && s.watched() == channel);
-        watching.map(|s| s.id).collect()
+        watching.map(|s| self.app_key(s)).collect()
+    }
+
+    /// Forgets what the apps of people no longer on the Sharing list saw (its sessions are
+    /// closed): an agent remembers only the owner's and the listed people's.
+    pub(super) async fn forget_unlisted(&self) {
+        let owner = self.owner_login();
+        let keep = |key: &str| {
+            let login = key.split('\n').next().unwrap_or_default();
+            login == owner || self.on_list(login)
+        };
+        for agent in self.agents.lock().await.values_mut() {
+            agent.forget_seen(&keep);
+        }
     }
 
     /// The login of who drives the terminal `terminal` (29.14a: its opener; 29.14b's hand over
@@ -53,12 +67,13 @@ impl State {
         sessions: &[Arc<Session>],
         cli: bool,
     ) -> Vec<Alerted> {
-        let owner = self.owner_login();
-        let author = crate::comments::author().login;
+        // One login for the owner, as the terminals list (`login_of`) and presence name them.
+        let owner = self.owner_author().login;
         let driver = self.driver_of(agent.channel);
         let followed: Vec<Option<String>> = sessions.iter().map(|s| self.follows(s.id)).collect();
-        let mut each: Vec<alerts::Session<'_, u64>> = (sessions.iter().zip(&followed))
-            .map(|(s, followed)| alerts::Session {
+        let keys: Vec<String> = sessions.iter().map(|s| self.app_key(s)).collect();
+        let mut each: Vec<alerts::Session<'_, u64>> = (sessions.iter().zip(&followed).zip(&keys))
+            .map(|((s, followed), key)| alerts::Session {
                 id: s.id,
                 person: s
                     .who
@@ -66,8 +81,8 @@ impl State {
                     .map_or(Person::Owner, |g| Person::Guest(&g.name)),
                 following: followed.as_deref().map(|login| Person::of(login, &owner)),
                 every: s.every(),
-                seen: agent.seen_by(s.id),
-                watched: agent.watchers.contains(&s.id),
+                seen: agent.seen_by(key),
+                watched: agent.watchers.contains(key),
             })
             .collect();
         // `hive agents` runs on the owner's socket: the owner, looking at nothing.
@@ -79,7 +94,7 @@ impl State {
             seen: false,
             watched: false,
         }));
-        let driver = driver.as_deref().map(|login| Person::of(login, &author));
+        let driver = driver.as_deref().map(|login| Person::of(login, &owner));
         let alerted = alerts::targets(alarm, driver, &each);
         alerted.into_iter().map(|(_, alerted)| alerted).collect()
     }
@@ -113,7 +128,8 @@ impl State {
     }
 
     /// The agent `id` for `hive agents` (28.10), on the owner's socket: pending only when the
-    /// owner is one of its recipients (29.16), as themself or through one of their apps.
+    /// owner is one of its recipients (29.16), as themself or through one of their apps, and no
+    /// app of the owner's saw it (a teammate's view never makes it seen for the owner).
     pub(super) fn listed_agent(&self, id: &str, agent: &Agent) -> ListedAgent {
         let mut listed = agent.listed(id);
         let sessions = self.apps.all();
@@ -121,7 +137,9 @@ impl State {
         let alerted = self.alerted(agent, Alarm::default(), &sent, true);
         let owners = (sent.iter().map(|s| s.owner())).chain([true]);
         let to_owner = owners.zip(&alerted).any(|(owner, a)| owner && a.recipient);
-        listed.pending &= to_owner;
+        let mine = format!("{}\n", self.owner_login());
+        let seen = agent.seen_where(&|key| key.starts_with(&mine));
+        listed.pending = listed.state.pending() && to_owner && !seen;
         listed
     }
 }

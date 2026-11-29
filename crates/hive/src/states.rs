@@ -10,6 +10,9 @@ use hive_protocol::{
 };
 use serde_json::Value;
 
+/// The apps an agent remembers having seen it (29.16): past it, the oldest is forgotten.
+pub const SEEN_MOST: usize = 64;
+
 /// Subagents kept per agent; later ones are ignored, so a message always fits in a frame.
 const MAX_SUBAGENTS: usize = 32;
 
@@ -65,18 +68,19 @@ pub struct Agent {
     /// Whether its terminal is the one in view in the focused app window (the app's `view`);
     /// the daemon keeps it current (`watch`).
     pub watched: bool,
-    /// The app sessions whose focused window has its terminal in view (29.16), by id: `watched`
-    /// is whether any has. The daemon keeps it current ([`Agent::viewed_by`]).
-    pub watchers: HashSet<u64>,
+    /// The apps whose focused window has its terminal in view (29.16), each by its key (its
+    /// person and app launch, so the same app reconnecting is the same): `watched` is whether
+    /// any has. The daemon keeps it current ([`Agent::viewed_by`]).
+    pub watchers: HashSet<String>,
     /// It waited for you while watched (15.6), was interrupted, or its turn ended with
     /// subagents still at work (13.3): not pending until its state changes.
     seen: bool,
     /// Seen for every session (29.16): interrupted, or waiting for you with a subagent still in
     /// its turn (13.3); until its state changes.
     seen_by_all: bool,
-    /// The sessions that saw it waiting for you in their own view (15.6, 29.16), until its
-    /// state changes.
-    seen_by: HashSet<u64>,
+    /// The apps that saw it waiting for you in their own view (15.6, 29.16), by key, oldest
+    /// first, at most [`SEEN_MOST`], until its state changes.
+    seen_by: Vec<String>,
     /// Its turn ended with subagents still at work, so the "finished" alert was held back: the
     /// next `Stop` with none at work gives it, even with nothing shown changing in between.
     held: bool,
@@ -122,7 +126,7 @@ impl Agent {
             watchers: HashSet::new(),
             seen: false,
             seen_by_all: false,
-            seen_by: HashSet::new(),
+            seen_by: Vec::new(),
             held: false,
             turn_ended: false,
             interrupted: false,
@@ -138,28 +142,44 @@ impl Agent {
     /// the others' (the apps' `view`). Waiting for you in view is seen (15.6), by each of them
     /// (29.16): not pending until its state changes; a dialog or an error stays pending.
     /// Returns the new message when it changed, or when a session saw it now.
-    pub fn watch(&mut self, id: &str, watchers: HashSet<u64>) -> Option<Control> {
-        let before = (self.message(id), self.seen_by.len());
+    pub fn watch(&mut self, id: &str, watchers: HashSet<String>) -> Option<Control> {
+        let before = (self.message(id), self.seen_by.clone());
         let waits = self.displayed() == AgentState::WaitingYou;
-        self.seen_by
-            .extend(watchers.iter().copied().filter(|_| waits));
+        for key in watchers.iter().filter(|_| waits) {
+            if !self.seen_by.contains(key) {
+                self.seen_by.push(key.clone());
+            }
+        }
+        let over = self.seen_by.len().saturating_sub(SEEN_MOST);
+        self.seen_by.drain(..over);
         self.viewed_by(watchers);
         self.seen |= self.watched && waits;
         let after = self.message(id);
-        (after != before.0 || self.seen_by.len() != before.1).then_some(after)
+        (after != before.0 || self.seen_by != before.1).then_some(after)
     }
 
     /// The sessions with its terminal in view now (29.16): nothing is sent, its next message
     /// says what changed.
-    pub fn viewed_by(&mut self, watchers: HashSet<u64>) {
+    pub fn viewed_by(&mut self, watchers: HashSet<String>) {
         self.watched = !watchers.is_empty();
         self.watchers = watchers;
     }
 
-    /// Whether the session `id` saw it waiting for you (15.6, in its own view), or it is seen
-    /// for everyone: not pending for that session (29.16).
-    pub fn seen_by(&self, id: u64) -> bool {
-        self.seen_by_all || self.seen_by.contains(&id)
+    /// Whether the app `key` saw it waiting for you (15.6, in its own view), or it is seen for
+    /// everyone: not pending for that app (29.16).
+    pub fn seen_by(&self, key: &str) -> bool {
+        self.seen_where(&|k| k == key)
+    }
+
+    /// Whether it is seen for everyone, or an app whose key `by` takes saw it.
+    pub fn seen_where(&self, by: &dyn Fn(&str) -> bool) -> bool {
+        self.seen_by_all || self.seen_by.iter().any(|k| by(k))
+    }
+
+    /// Forgets that the apps whose key `keep` refuses saw it (their person left the Sharing
+    /// list).
+    pub fn forget_seen(&mut self, keep: &dyn Fn(&str) -> bool) {
+        self.seen_by.retain(|k| keep(k));
     }
 
     /// The clocks agree again: `now` is `wall_ms` on the wall clock. The monotonic clock stops
@@ -648,7 +668,7 @@ impl Agent {
             self.held = early && !quiet;
             self.seen_by_all = self.interrupted || early;
             self.seen = self.seen_by_all || self.watched && waits;
-            self.seen_by = (self.watchers.iter().copied()).filter(|_| waits).collect();
+            self.seen_by = (self.watchers.iter()).filter(|_| waits).cloned().collect();
             self.since_ms = wall;
             // One expression: every instantiation of `changed` runs each of its lines.
             alert = if finished {
@@ -1606,36 +1626,60 @@ mod tests {
     }
 
     /// The sessions with the agent's terminal in view: session 1 when `watched`, else none.
-    fn by(watched: bool) -> HashSet<u64> {
-        (watched.then_some(1)).into_iter().collect()
+    /// The apps with the agent's terminal in view: app "1" when `watched`, else none.
+    fn by(watched: bool) -> HashSet<String> {
+        (watched.then(|| "1".to_owned())).into_iter().collect()
+    }
+
+    /// The apps `keys`.
+    fn apps(keys: &[&str]) -> HashSet<String> {
+        keys.iter().map(|k| (*k).to_owned()).collect()
     }
 
     #[test]
-    fn each_session_sees_an_agent_waiting_for_it_in_its_own_view() {
+    fn each_app_sees_an_agent_waiting_for_it_in_its_own_view() {
         let now = Instant::now();
         let mut agent = Agent::new(1, now, 0);
-        agent.viewed_by(HashSet::from([1]));
+        agent.viewed_by(apps(&["1"]));
         agent.feed("s", &hook("PreToolUse", None, json!({})), now);
-        // It finishes in session 1's view: seen there, not by session 2.
+        // It finishes in app 1's view: seen there, not by app 2.
         agent.feed("s", &hook("Stop", None, json!({})), now);
-        assert!(agent.watched && agent.seen_by(1) && !agent.seen_by(2));
-        // Session 2 looks too: seen by it now, its message unchanged but sent for it.
-        assert!(agent.watch("s", HashSet::from([2])).is_some());
-        assert!(agent.seen_by(2) && agent.seen_by(1));
-        assert!(agent.watchers == HashSet::from([2]));
+        assert!(agent.watched && agent.seen_by("1") && !agent.seen_by("2"));
+        // App 2 looks too: seen by it now, its message unchanged but sent for it.
+        assert!(agent.watch("s", apps(&["2"])).is_some());
+        assert!(agent.seen_by("2") && agent.seen_by("1"));
+        assert!(agent.watchers == apps(&["2"]));
+        assert!(agent.seen_where(&|k| k == "1") && !agent.seen_where(&|k| k == "3"));
         // Looking again sees nothing new.
-        assert_eq!(agent.watch("s", HashSet::from([2])), None);
+        assert_eq!(agent.watch("s", apps(&["2"])), None);
+        // Its person left the Sharing list: forgotten.
+        agent.forget_seen(&|k| k != "2");
+        assert!(agent.seen_by("1") && !agent.seen_by("2"));
         // Its next change is pending for both again; an interrupt is seen by everyone.
         agent.feed("s", &hook("PreToolUse", None, json!({})), now);
-        assert!(!agent.seen_by(1) && !agent.seen_by(2));
+        assert!(!agent.seen_by("1") && !agent.seen_by("2"));
         agent.viewed_by(HashSet::new());
         assert!(!agent.watched);
         agent.interrupt("s", now);
-        assert!(agent.seen_by(1) && agent.seen_by(3));
+        assert!(agent.seen_by("1") && agent.seen_by("3"));
         // A dialog in view is seen by no one.
         agent.feed("s", &hook("PermissionRequest", None, json!({})), now);
-        assert_eq!(agent.watch("s", HashSet::from([1])), None);
-        assert!(!agent.seen_by(1));
+        assert_eq!(agent.watch("s", apps(&["1"])), None);
+        assert!(!agent.seen_by("1"));
+    }
+
+    #[test]
+    fn an_agent_remembers_the_last_apps_that_saw_it_only() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &hook("PreToolUse", None, json!({})), now);
+        agent.feed("s", &hook("Stop", None, json!({})), now);
+        for i in 0..=SEEN_MOST {
+            agent.watch("s", apps(&[&i.to_string()]));
+        }
+        // The first is forgotten, the last ones kept.
+        assert!(!agent.seen_by("0"));
+        assert!(agent.seen_by("1") && agent.seen_by(&SEEN_MOST.to_string()));
     }
 
     fn interrupted(agent: &Agent) -> bool {

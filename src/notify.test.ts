@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { asMac } from "../test/mac";
+import { shouldBounce } from "./dock";
 import {
   alertText,
   backgroundText,
@@ -25,6 +26,7 @@ import {
   type HiveState,
   INBOX_LIMIT,
   initialState,
+  unseenPending,
   useHive,
 } from "./store";
 import { transport } from "./transport";
@@ -121,6 +123,20 @@ test("a tone for each alert; a message without one raises nothing", async () => 
   await settle();
   // Only the four alerts notify.
   expect([tones, useHive.getState().inbox.length, shown.length]).toEqual([4, 4, 4]);
+});
+
+test("an agent that alerts someone else gives this app no tone, inbox item, bell count or bounce (29.16)", async () => {
+  apply({ type: "agent_detected", channel: 1, id: "a", project: null, worktree: null, cwd: null });
+  // As the service sends it to an app that is not one of its recipients: the state, no alert.
+  const other = { ...state("a", "error", null), pending: false, notify: false };
+  notify(other, useHive.getState(), clock);
+  apply(other);
+  await settle();
+  expect([tones, useHive.getState().inbox.length, shown.length]).toEqual([0, 0, 0]);
+  expect(unseenPending(useHive.getState())).toBe(0);
+  expect(shouldBounce(other, { ...useHive.getState(), focused: false })).toBe(false);
+  // Its state still shows.
+  expect(useHive.getState().agentStates.a?.state).toBe("error");
 });
 
 test("the tone follows the volume setting; 0 plays none", () => {

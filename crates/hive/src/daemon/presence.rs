@@ -107,7 +107,7 @@ impl State {
     }
 
     /// Whether `person` may be followed: the owner, or a teammate on the Sharing list now.
-    fn on_list(&self, person: &str) -> bool {
+    pub(super) fn on_list(&self, person: &str) -> bool {
         #[cfg(unix)]
         return person == self.share.owner() || self.share.store.guest(person).is_some();
         #[cfg(windows)]
@@ -115,6 +115,13 @@ impl State {
             let _ = person;
             false
         };
+    }
+
+    /// The key an agent knows `session`'s app by (29.16): its person and app launch, as
+    /// presence names them, so the same app back after a drop (a takeover) is the same app.
+    pub(super) fn app_key(&self, session: &Session) -> String {
+        let named = self.named(session);
+        format!("{}\n{}", named.name, named.app)
     }
 
     /// The login of the person the session `id` follows (29.16 alerts it as that person is).

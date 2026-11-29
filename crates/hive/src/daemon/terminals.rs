@@ -1243,7 +1243,7 @@ mod tests {
         assert!(!bob.spectating.watches(7) && !state.listed().contains_key(&5));
         assert!(!alice.channels().maps(5));
         // The owner's own login names her terminals; a teammate's, theirs.
-        assert_eq!(state.login_of(&alice), crate::comments::author().login);
+        assert_eq!(state.login_of(&alice), state.owner_author().login);
         assert_eq!(state.login_of(&bob), "bob");
     }
 
@@ -1386,6 +1386,6 @@ mod tests {
         assert_eq!(drained(&mut bob_out), (Vec::new(), 0));
         // A teammate is named by the Sharing list's display name, the owner by her login.
         assert_eq!(state.name_of(&bob), "Bob");
-        assert_eq!(state.name_of(&alice), crate::comments::author().login);
+        assert_eq!(state.name_of(&alice), state.owner_author().login);
     }
 }
