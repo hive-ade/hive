@@ -279,6 +279,10 @@ export interface Transport {
    * when it is refused.
    */
   editComment(path: string, id: number, body: string): Promise<void>;
+  /**
+   * The user read their mention `id` on `host` (29.17, null: this Mac's); answered by `mentions`.
+   */
+  readMention(id: string, host: string | null): Promise<void>;
   /** The scripts of the worktree at `path` (23.4); answered by `scripts`. */
   listScripts(path: string): Promise<void>;
   /** Claude sessions of the followed projects; answered by `sessions`. */

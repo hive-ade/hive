@@ -44,6 +44,8 @@ pub(crate) const COMMITS: usize = 1000;
 /// The most review comments a remote's `comments` lists (27.3; its service keeps at most 500
 /// a worktree).
 pub(crate) const COMMENTS: usize = 1000;
+/// The most mentions a remote's `mentions` lists (29.17: its service keeps 100 a person).
+pub(crate) const MENTIONS: usize = hive_protocol::multiplayer::MENTIONS_MOST;
 /// The most items of any other list in a remote's message (its service lists at most 50,000
 /// files).
 pub(crate) const LIST: usize = 50_000;
@@ -83,6 +85,9 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("comments", "author"),
     ("comments", "author_name"),
     ("not_allowed", "request"),
+    ("mentions", "id"),
+    ("mentions", "by"),
+    ("mentions", "file"),
 ];
 /// The most characters of a remote's text in [`CLIPPED_LONG`] fields: a review comment's text
 /// is at most 4000.
@@ -251,6 +256,12 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
         if kind == list && len > most {
             return Err(format!("sent {len} {list}, over the {most} the app takes"));
         }
+    }
+    let mentions = message["items"].as_array().map_or(0, Vec::len);
+    if kind == "mentions" && mentions > MENTIONS {
+        return Err(format!(
+            "sent {mentions} mentions, over the {MENTIONS} the app takes"
+        ));
     }
     walk(message, &kind, "")
 }

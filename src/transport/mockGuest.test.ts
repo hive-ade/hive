@@ -199,3 +199,28 @@ test("a Collaborator's terminal runs there; alice's Hive drops this app past a c
   const comments = got.filter((m) => m.type === "comments" && m.host === ALICE).at(-1);
   expect(comments?.type === "comments" && comments.comments).toHaveLength(1);
 });
+
+test("alice's comment names this user: their mention comes at each join and is read once (29.17)", async () => {
+  const { transport, got } = await joined("viewer");
+  const mentions = () =>
+    got.flatMap((m) => (m.type === "mentions" && m.host === ALICE ? [m.items] : []));
+  const [first] = mentions();
+  expect(first?.map((m) => [m.by, m.file, m.line, m.read])).toEqual([
+    [MOCK_TEAMMATE, "README.md", 1, false],
+  ]);
+  got.length = 0;
+  await transport.readMention("1", ALICE);
+  await settle();
+  expect(mentions().map((items) => items[0]?.read)).toEqual([true]);
+  // Read already, or another id: nothing more.
+  await transport.readMention("1", ALICE);
+  await transport.readMention("9", ALICE);
+  await settle();
+  expect(mentions()).toHaveLength(1);
+  // This Mac's service and the remote's have none to read: nothing comes.
+  got.length = 0;
+  await transport.readMention("1", null);
+  await transport.readMention("1", MOCK_HOST);
+  await settle();
+  expect(got.filter((m) => m.type === "mentions")).toEqual([]);
+});

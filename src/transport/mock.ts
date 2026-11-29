@@ -2188,6 +2188,8 @@ export function createMockTransport(
     async deleteComment(path, id) {
       reviewOp(path, (kept) => kept.filter((c) => c.id !== id));
     },
+    // This Mac's service is the user's own: no one mentions them (29.17's are a joined Hive's).
+    async readMention() {},
     async editComment(path, id, body) {
       const text = body.trim();
       if (!text)

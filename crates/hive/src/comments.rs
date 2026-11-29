@@ -150,6 +150,26 @@ pub enum Request {
     },
 }
 
+/// Which comment a request's change to its text is of, for its mentions (29.17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Texted {
+    /// The one added: the newest.
+    Newest,
+    /// The one edited or deleted.
+    Id(u64),
+}
+
+impl Request {
+    /// The comment whose text (who it mentions) `self` changes, if any.
+    pub fn texted(&self) -> Option<Texted> {
+        match self {
+            Self::Add { .. } => Some(Texted::Newest),
+            Self::Edit { id, .. } | Self::Delete { id, .. } => Some(Texted::Id(*id)),
+            Self::List | Self::Resolve { .. } => None,
+        }
+    }
+}
+
 /// Who asks to change a comment (29.17): their login as an author ([`Author::login`]), and
 /// whether they are the owner, who may delete anyone's.
 #[derive(Debug, Clone, PartialEq, Eq)]

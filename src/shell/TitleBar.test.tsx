@@ -408,3 +408,47 @@ test("a host's summary after a reattach shows that host's spaces; its offer, its
   fireEvent.click(screen.getByRole("menuitem", { name: /#3 merged/ }));
   expect(useHive.getState()).toMatchObject({ host, modal: "remove-worktree" });
 });
+
+test("the user's mentions are in the inbox: counted, read on opening, a click goes to the comment (29.17)", () => {
+  const read = spyOn(transport, "readMention").mockResolvedValue();
+  render(<App />);
+  const mention = (id: string, ms: number, read: boolean) => ({
+    id,
+    worktree: "/r",
+    comment: 2,
+    file: "src/x.rs",
+    line: 12,
+    by: "bob",
+    ms,
+    read,
+  });
+  act(() => {
+    apply({ type: "welcome", version: "0.1.0", distro: null });
+    apply({ type: "mentions", items: [mention("1", Date.now() - 5_000, false)] });
+    apply({ type: "mentions", items: [mention("4", Date.now() - 60_000, true)], host: "gpu" });
+  });
+  const bell = document.querySelector(".pending-bell") as HTMLButtonElement;
+  // One unread: the badge counts it.
+  expect(bell.getAttribute("aria-label")).toBe("1 pending: notifications");
+  fireEvent.click(bell);
+  // Opening the inbox reads the unread ones, on their host.
+  expect(read.mock.calls).toEqual([["1", null]]);
+  const items = screen.getAllByRole("menuitem", { name: /mentioned you/ });
+  expect(items.map((i) => i.textContent)).toEqual([
+    "bob mentioned you in src/x.rs:125s ago",
+    "bob mentioned you in src/x.rs:12gpu · 1m ago",
+  ]);
+  expect(items[0]?.querySelector(".mention-unread")).not.toBeNull();
+  expect(items[1]?.querySelector(".mention-unread")).toBeNull();
+  // A click: its host, its file at its line, the Comments view.
+  fireEvent.click(items[0] as HTMLElement);
+  expect(screen.queryByRole("menu")).toBeNull();
+  const s = useHive.getState();
+  expect([s.host, s.openFile, s.panelView, s.rightPanel]).toEqual([
+    null,
+    { worktree: "/r", path: "src/x.rs" },
+    "comments",
+    "files",
+  ]);
+  read.mockRestore();
+});

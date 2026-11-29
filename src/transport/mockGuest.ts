@@ -3,6 +3,7 @@ import type {
   Guest,
   HostLink,
   HostMessage,
+  Mention,
   ReviewComment,
   ServiceMessage,
   ShareRole,
@@ -118,6 +119,11 @@ export function guestHive(service: Transport, links: GuestLinks) {
   /** Each worktree's comments as the service last sent them. */
   const known = new Map<string, ReviewComment[]>();
   const later = (message: HostMessage) => setTimeout(() => links.send(message), 0);
+  /** Alice's comment names this user (29.17): their one mention, sent after each join. */
+  let mention: Mention | null = null;
+  const sendMentions = () => {
+    if (mention) later({ type: "mentions", items: [mention], host } as HostMessage);
+  };
   const status = (link: HostLink) =>
     later({ type: "host_link", host, owner: links.owner, ...link } as HostMessage);
   const author = (path: string, c: ReviewComment) =>
@@ -151,10 +157,14 @@ export function guestHive(service: Transport, links: GuestLinks) {
       up = true;
       status({ state: "connecting" });
       await service.connect(fromService);
-      // Alice's own comment on her worktree, there before this user came.
-      if (seeded) return;
-      seeded = true;
-      await service.addComment(links.repo, "README.md", 1, 1, MOCK_ALICE_COMMENT);
+      // Alice's own comment on her worktree, there before this user came, naming them.
+      if (!seeded) {
+        seeded = true;
+        await service.addComment(links.repo, "README.md", 1, 1, MOCK_ALICE_COMMENT);
+        const at = { worktree: links.repo, comment: 1, file: "README.md", line: 1 };
+        mention = { id: "1", ...at, by: links.owner, ms: Date.now(), read: false };
+      }
+      sendMentions();
     },
     /** Alice's Hive drops this app past one of its caps (D29.10): it tries again, with why. */
     drop() {
@@ -170,6 +180,14 @@ export function guestHive(service: Transport, links: GuestLinks) {
     /** Asks `method` of alice's Hive, or answers `not_allowed` as its service would. */
     ask(method: keyof Transport, args: unknown[]): Promise<void> {
       if (!guestMay(links.role, method)) return Promise.resolve(refuse(method));
+      // Their own mention, read (29.17): alice's Hive keeps it so and says so.
+      if (method === "readMention") {
+        if (mention && mention.id === args[0] && !mention.read) {
+          mention = { ...mention, read: true };
+          sendMentions();
+        }
+        return Promise.resolve();
+      }
       // Someone else's comment: its author's to edit, its author's or the owner's to delete.
       if (method === "editComment" || method === "deleteComment") {
         const [path, id] = args as [string, number];

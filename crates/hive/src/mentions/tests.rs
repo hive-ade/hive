@@ -266,12 +266,15 @@ fn a_person_removed_or_a_worktree_gone_drops_their_mentions() {
     let saved = std::fs::read(fx.file()).unwrap();
     // Nothing of theirs: not written again.
     std::fs::write(fx.file(), b"untouched").unwrap();
-    fx.mentions.forget(|login, _| login == "nobody").unwrap();
+    let none = fx.mentions.forget(|login, _| login == "nobody").unwrap();
+    assert!(none.is_empty());
     assert_eq!(std::fs::read(fx.file()).unwrap(), b"untouched");
     std::fs::write(fx.file(), &saved).unwrap();
-    fx.mentions.forget(|login, _| login == "carol").unwrap();
+    let carol = fx.mentions.forget(|login, _| login == "carol").unwrap();
+    assert_eq!(carol, ["carol"]);
     assert_eq!(fx.mentions.list("carol"), []);
-    fx.mentions.forget(|_, m| m.worktree == "/r").unwrap();
+    let bob = fx.mentions.forget(|_, m| m.worktree == "/r").unwrap();
+    assert_eq!(bob, ["bob"]);
     assert_eq!(fx.of("bob"), [(1, false)]);
     assert_eq!(fx.again().list("bob")[0].worktree, "/s");
     assert!(

@@ -1,5 +1,11 @@
 import { agentHost, spaceLabel } from "./hosts";
-import type { AgentState, BackgroundStatus, HostMessage, ServiceMessage } from "./protocol";
+import type {
+  AgentState,
+  BackgroundStatus,
+  HostMessage,
+  Mention,
+  ServiceMessage,
+} from "./protocol";
 import { goToAgent } from "./shortcuts";
 import {
   activateTab,
@@ -133,6 +139,10 @@ export function notify(
     offerRemoval(s, message, wall);
     return;
   }
+  if (message.type === "mentions") {
+    mentioned(s, message, now);
+    return;
+  }
   if (message.type === "command_finished" || message.type === "terminal_notification") {
     const text = terminalAlertText(s, message);
     const failed = message.type === "command_finished" && !!message.exit;
@@ -157,6 +167,43 @@ export function notify(
   toneAt(s, now);
   if (message.notify) void transport.showNotification(text.title, text.body, id);
 }
+
+/** The mentions each host's app was told of, by host, since it was first told (29.17). */
+const knownMentions = new Map<string, Set<string>>();
+
+/** What a mention says (29.17): "bob mentioned you in src/x.rs:12". */
+export const mentionText = (m: Mention) => `${m.by} mentioned you in ${m.file}:${m.line}`;
+
+/**
+ * A host's mentions of the user came (29.17): the bell's inbox lists them as the service keeps
+ * them. One new and unread since the host's first list plays the tone and shows an OS
+ * notification (#5), except while its comment's file is shown on its host.
+ */
+function mentioned(s: HiveState, m: Extract<HostMessage, { type: "mentions" }>, now: number) {
+  const key = m.host ?? "";
+  const known = knownMentions.get(key);
+  knownMentions.set(key, new Set(m.items.map((item) => item.id)));
+  if (!known) return;
+  const fresh = m.items.filter((item) => !item.read && !known.has(item.id));
+  const shown = (item: Mention) =>
+    (s.host ?? "") === key &&
+    s.fileShown &&
+    s.openFile?.worktree === item.worktree &&
+    s.openFile.path === item.file;
+  const alerting = fresh.filter((item) => !shown(item));
+  const first = alerting[0];
+  if (!first) return;
+  toneAt(s, now);
+  const place = m.host === undefined ? "" : ` on ${m.host}`;
+  void transport.showNotification(
+    `${first.by} mentioned you`,
+    `${first.file}:${first.line}${place}`,
+    "",
+  );
+}
+
+/** Forgets the mentions known (tests). */
+export const forgetMentions = () => knownMentions.clear();
 
 type BackgroundFinished = Extract<ServiceMessage, { type: "background_finished" }>;
 

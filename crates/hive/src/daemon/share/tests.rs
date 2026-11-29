@@ -2576,3 +2576,169 @@ async fn a_comment_request_that_changes_nothing_is_answered_to_its_asker_only() 
     assert_eq!(rights(&until(&mut alice, reviewed).await).len(), 1);
     state.end_sharing();
 }
+
+/// The items of the next `mentions` `client` gets: each mention's comment, author, place and
+/// whether it was read.
+async fn mentions_of(client: &mut Client) -> Vec<(u64, String, String, u32, bool)> {
+    let message = until(client, |m| matches!(m, Control::Mentions { .. })).await;
+    let Control::Mentions { items } = message else {
+        unreachable!()
+    };
+    (items.into_iter())
+        .map(|m| (m.comment, m.by, m.file, m.line, m.read))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mention_reaches_its_person_live_and_at_welcome_and_follows_the_comment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let add = |body: &str| Control::AddComment {
+        path: shared_repo.clone(),
+        file: "a.txt".into(),
+        from: 1,
+        to: 1,
+        body: body.into(),
+    };
+    let edit = |id, body: &str| Control::EditComment {
+        path: shared_repo.clone(),
+        id,
+        body: body.into(),
+    };
+    let alices = |line| (1, "alice".to_owned(), "a.txt".to_owned(), line, false);
+    // Alice names bob: his apps are told; she is not (no one named her).
+    review(&mut alice, &add("@bob, a look?")).await;
+    assert_eq!(mentions_of(&mut bob).await, [alices(1)]);
+    // He names her back; naming himself is nothing.
+    review(&mut bob, &add("@alice yes, @bob here")).await;
+    let hers = mentions_of(&mut alice).await;
+    assert_eq!(hers, [(2, "bob".to_owned(), "a.txt".to_owned(), 1, false)]);
+    // Read: his apps are told so.
+    let id = state.mentions.list("bob")[0].id.clone();
+    bob.1
+        .send(Frame::control(0, &Control::ReadMention { id: id.clone() }))
+        .await
+        .unwrap();
+    let read = mentions_of(&mut bob).await;
+    assert!(read[0].4, "{read:?}");
+    // An edit that no longer names him takes it away; one naming him again gives a new one.
+    review(&mut alice, &edit(1, "no one")).await;
+    assert_eq!(mentions_of(&mut bob).await, []);
+    review(&mut alice, &edit(1, "@bob again")).await;
+    assert_eq!(mentions_of(&mut bob).await, [alices(1)]);
+    // A second app of his is sent them right after its welcome, after the shared space.
+    let (mut second, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut second).await;
+    assert_eq!(mentions_of(&mut second).await, [alices(1)]);
+    // The comment deleted, its mention goes.
+    let delete = Control::DeleteComment {
+        path: shared_repo.clone(),
+        id: 1,
+    };
+    review(&mut alice, &delete).await;
+    assert_eq!(mentions_of(&mut bob).await, []);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mentions_are_of_shared_spaces_and_listed_people_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    // Only a shared space's comments mention anyone: the owner and the people on the list.
+    let elsewhere = crate::paths::canonical(tmp.path())
+        .unwrap()
+        .display()
+        .to_string();
+    assert_eq!(state.mentionable(&elsewhere), None);
+    let people = state.mentionable(&shared_repo).unwrap();
+    let alice = ("alice".to_owned(), String::new());
+    assert_eq!(people, [("bob".to_owned(), String::new()), alice]);
+    let named = |id| crate::mentions::Commented {
+        worktree: &shared_repo,
+        id,
+        file: "a.txt",
+        line: 1,
+        by: "alice",
+        ms: 1,
+    };
+    let bob = ["bob".to_owned()];
+    state.mentions.set(&named(1), &bob).unwrap();
+    // The space shared no more: the mention goes.
+    let sharing = |spaces: Vec<String>, people| Sharing {
+        spaces,
+        ..on(people)
+    };
+    let viewer = |login| person(login, ShareRole::Viewer);
+    let unshared = sharing(vec![], vec![viewer("bob")]);
+    tokio::task::block_in_place(|| state.set_sharing(unshared));
+    assert!(state.mentions.list("bob").is_empty());
+    // Bob taken off the list: his go.
+    let shared = vec![crate::spaces::DEFAULT_ID.to_owned()];
+    tokio::task::block_in_place(|| state.set_sharing(sharing(shared.clone(), vec![viewer("bob")])));
+    state.mentions.set(&named(1), &bob).unwrap();
+    let carol = sharing(shared.clone(), vec![viewer("carol")]);
+    tokio::task::block_in_place(|| state.set_sharing(carol));
+    assert!(state.mentions.list("bob").is_empty());
+    // The worktree forgotten: its mentions go.
+    state
+        .mentions
+        .set(&named(2), &["carol".to_owned()])
+        .unwrap();
+    state.forget_comments(std::slice::from_ref(&shared_repo));
+    assert!(state.mentions.list("carol").is_empty());
+    state.end_sharing();
+}
+
+/// `client` gets nothing within 200 ms.
+async fn nothing_more(client: &mut Client) {
+    let next = tokio::time::timeout(Duration::from_millis(200), client.0.next()).await;
+    assert!(next.is_err(), "{next:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mentions_that_cannot_be_saved_change_nothing_and_a_read_of_none_says_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let named = crate::mentions::Commented {
+        worktree: &shared_repo,
+        id: 1,
+        file: "a.txt",
+        line: 1,
+        by: "alice",
+        ms: 1,
+    };
+    state.mentions.set(&named, &["bob".to_owned()]).unwrap();
+    let id = state.mentions.list("bob")[0].id.clone();
+    let read = |id: &str| Frame::control(0, &Control::ReadMention { id: id.into() });
+    // Not one of his: nothing.
+    bob.1.send(read("99")).await.unwrap();
+    nothing_more(&mut bob).await;
+    // The file cannot be written: a folder stands where it would be. Nothing changes.
+    let file = tmp.path().join("mentions.json");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    bob.1.send(read(&id)).await.unwrap();
+    nothing_more(&mut bob).await;
+    assert!(!state.mentions.list("bob")[0].read);
+    let add = Control::AddComment {
+        path: shared_repo.clone(),
+        file: "a.txt".into(),
+        from: 1,
+        to: 1,
+        body: "@alice see".into(),
+    };
+    review(&mut bob, &add).await;
+    assert!(state.mentions.list("alice").is_empty());
+    tokio::task::block_in_place(|| state.forget_people(&["bob".to_owned()]));
+    assert_eq!(state.mentions.list("bob").len(), 1);
+    // Once it can be written again, his go.
+    std::fs::remove_dir(&file).unwrap();
+    tokio::task::block_in_place(|| state.forget_people(&["bob".to_owned()]));
+    assert!(state.mentions.list("bob").is_empty());
+    state.end_sharing();
+}

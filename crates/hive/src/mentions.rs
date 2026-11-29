@@ -192,6 +192,11 @@ impl Mentions {
         }
     }
 
+    /// Whether no one has a mention.
+    pub fn is_empty(&self) -> bool {
+        self.lock().people.is_empty()
+    }
+
     /// `login`'s mentions, oldest first.
     pub fn list(&self, login: &str) -> Vec<Mention> {
         self.lock().people.get(login).cloned().unwrap_or_default()
@@ -266,18 +271,24 @@ impl Mentions {
     }
 
     /// Drops the mentions of the people `gone` says (removed from the Sharing list) and of the
-    /// worktrees it says (forgotten, or in a space no longer shared).
-    pub fn forget(&self, gone: impl Fn(&str, &Mention) -> bool) -> io::Result<()> {
+    /// worktrees it says (forgotten, or in a space no longer shared): the people who lost some,
+    /// to tell them.
+    pub fn forget(&self, gone: impl Fn(&str, &Mention) -> bool) -> io::Result<Vec<String>> {
         let mut kept = self.lock();
         let mut next = kept.clone();
+        let mut changed = Vec::new();
         for (login, list) in &mut next.people {
+            let before = list.len();
             list.retain(|m| !gone(login, m));
+            if list.len() != before {
+                changed.push(login.clone());
+            }
         }
-        next.people.retain(|_, list| !list.is_empty());
-        if next == *kept {
-            return Ok(());
+        if changed.is_empty() {
+            return Ok(changed);
         }
-        self.save(&mut kept, next)
+        self.save(&mut kept, next)?;
+        Ok(changed)
     }
 
     /// Saves `next` as `kept`, the oldest mentions dropped first while the file is over its

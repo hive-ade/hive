@@ -179,6 +179,18 @@ fn projects_sessions_commits_and_any_list_are_capped() {
         // Its own cap only in its own message.
         assert_eq!(check(&mut list("files", kind, most + 1)), Ok(()));
     }
+    // A person's mentions (29.17), in their `items`.
+    assert_eq!(check(&mut list("mentions", "items", MENTIONS)), Ok(()));
+    let over = format!(
+        "sent {} mentions, over the {MENTIONS} the app takes",
+        MENTIONS + 1
+    );
+    assert_eq!(
+        check(&mut list("mentions", "items", MENTIONS + 1)),
+        Err(over)
+    );
+    assert_eq!(check(&mut list("files", "items", MENTIONS + 1)), Ok(()));
+    assert_eq!(MENTIONS, 100);
     let over = format!(
         "sent a list of {} items, over the {LIST} the app takes",
         LIST + 1

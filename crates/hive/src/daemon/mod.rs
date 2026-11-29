@@ -494,6 +494,8 @@ struct State {
     seen: crate::seen::Seen,
     /// The review comments of each worktree (27.3).
     comments: crate::comments::Comments,
+    /// The people the review comments of shared spaces mention (29.17).
+    mentions: crate::mentions::Mentions,
     restore: Restore,
     /// The worktree statuses the apps have, so only changes are sent.
     sent: std::sync::Mutex<health::Sent>,
@@ -601,6 +603,7 @@ impl State {
             // In Hive's folder, with the open sessions: `<data>/seen.json`.
             seen: crate::seen::Seen::new(restore.file.with_file_name("seen.json")),
             comments: crate::comments::Comments::new(restore.file.with_file_name("comments.json")),
+            mentions: crate::mentions::Mentions::load(restore.file.with_file_name("mentions.json")),
             restore,
             sent: Default::default(),
             owned: Default::default(),
@@ -1438,6 +1441,114 @@ impl State {
         if let Err(err) = self.comments.forget(worktrees) {
             eprintln!("hive: warning: cannot drop the comments of removed worktrees: {err}");
         }
+        // Their comments' mentions go with them (29.17).
+        self.forget_mentions(&|_, m| worktrees.contains(&m.worktree));
+    }
+
+    /// Drops the mentions `gone` says (29.17), and tells the people who lost some.
+    fn forget_mentions(&self, gone: &dyn Fn(&str, &hive_protocol::multiplayer::Mention) -> bool) {
+        match self.mentions.forget(gone) {
+            Ok(changed) => self.send_mentions(&changed),
+            Err(err) => eprintln!("hive: warning: cannot drop mentions: {err}"),
+        }
+    }
+
+    /// Whose mentions `session` gets (29.17): its teammate's, or the owner's by their login.
+    fn mentioned_login(&self, session: &Session) -> String {
+        match &session.who {
+            Some(guest) => guest.name.clone(),
+            None => self.owner_author().login,
+        }
+    }
+
+    /// Sends every session of each of `logins` its person's mentions (29.17).
+    fn send_mentions(&self, logins: &[String]) {
+        if logins.is_empty() {
+            return;
+        }
+        for session in self.apps.all() {
+            let login = self.mentioned_login(&session);
+            if logins.contains(&login) {
+                let items = self.mentions.list(&login);
+                self.reply(&session, 0, &Control::Mentions { items });
+            }
+        }
+    }
+
+    /// A new app's mentions (29.17), after its `welcome`: when its person has some.
+    pub(super) fn welcome_mentions(&self, session: &Session) {
+        let items = self.mentions.list(&self.mentioned_login(session));
+        if !items.is_empty() {
+            self.reply(session, 0, &Control::Mentions { items });
+        }
+    }
+
+    /// `session`'s person read their mention `id` (29.17): their apps are told.
+    fn read_mention(&self, session: &Session, id: &str) {
+        let login = self.mentioned_login(session);
+        match self.mentions.read(&login, id) {
+            Ok(true) => self.send_mentions(&[login]),
+            Ok(false) => {}
+            Err(err) => eprintln!("hive: warning: cannot mark the mention read: {err}"),
+        }
+    }
+
+    /// After a change to the text of a comment of `path` (`texted`, among its `comments` now,
+    /// 29.17): who it mentions now, in a shared space only ([`State::mentionable`]); the people
+    /// whose mentions changed are told.
+    fn mentioned(
+        &self,
+        path: &str,
+        texted: crate::comments::Texted,
+        comments: &[hive_protocol::ReviewComment],
+    ) {
+        let id = match texted {
+            crate::comments::Texted::Newest => comments.iter().map(|c| c.id).max(),
+            crate::comments::Texted::Id(id) => Some(id),
+        };
+        let Some(id) = id else { return };
+        let comment = comments.iter().find(|c| c.id == id);
+        let people = comment
+            .and_then(|_| self.mentionable(path))
+            .unwrap_or_default();
+        let people: Vec<(&str, &str)> = (people.iter())
+            .map(|(login, display)| (login.as_str(), display.as_str()))
+            .collect();
+        let (logins, commented) = match comment {
+            Some(c) => (
+                crate::mentions::parse(&c.body, &people, &c.author),
+                crate::mentions::Commented {
+                    worktree: path,
+                    id,
+                    file: &c.file,
+                    line: c.from,
+                    by: &c.author,
+                    ms: c.edited.unwrap_or(c.ms),
+                },
+            ),
+            None => (
+                Vec::new(),
+                crate::mentions::Commented {
+                    worktree: path,
+                    id,
+                    file: "",
+                    line: 0,
+                    by: "",
+                    ms: 0,
+                },
+            ),
+        };
+        match self.mentions.set(&commented, &logins) {
+            Ok(changed) => self.send_mentions(&changed),
+            Err(err) => eprintln!("hive: warning: cannot keep the comment's mentions: {err}"),
+        }
+    }
+
+    /// Who a comment of the worktree `path` may mention (29.17), by login and display name: the
+    /// Sharing list's people and the owner, when `path` is in a shared space; else no one.
+    #[cfg(windows)]
+    fn mentionable(&self, _path: &str) -> Option<Vec<(String, String)>> {
+        None
     }
 
     /// Answers a request about the review comments of the worktree `path` (27.3) off the frame
@@ -1451,14 +1562,22 @@ impl State {
         // A change (add, resolve, delete, edit) is every session's (spike §4: comments are
         // shared); the list, or a request that changed nothing (an unknown id), the asker's.
         let listed = matches!(request, crate::comments::Request::List);
+        let texted = request.texted();
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
+            let worktree = path.clone();
             let (reply, changed) = tokio::task::block_in_place(|| {
                 crate::comments::answer(&state.projects, &state.comments, path, request)
             });
             match !listed && changed {
                 false => state.reply(&session, 0, &reply),
                 true => state.changed(&session, &reply).await,
+            }
+            // Who its text mentions (29.17), after everyone has the comments.
+            if let (Some(texted), Control::Comments { comments, .. }) = (texted, &reply)
+                && changed
+            {
+                tokio::task::block_in_place(|| state.mentioned(&worktree, texted, comments));
             }
         });
     }

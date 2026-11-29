@@ -430,6 +430,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         ? { claudeLogins: m.logins }
         : { hostClaude: { logins: m.logins, claude: m.claude } };
     // A host's own Settings → Sharing (29.12), kept by host whichever host is shown.
+    case "mentions":
+      return { mentions: { ...s.mentions, [hostKey(m.host)]: m.items } };
     case "sharing": {
       const { type: _, host, ...state } = m;
       const sharing = { ...s.sharing, [hostKey(host)]: { ...state, failed: null } };
@@ -901,6 +903,7 @@ const SHARED_FIELDS = [
   "pendingSeen",
   "claudeLogins",
   "sharing",
+  "mentions",
   "links",
 ] as const;
 

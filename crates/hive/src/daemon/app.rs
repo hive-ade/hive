@@ -389,6 +389,7 @@ where
         state.reply(&session, 0, &kept);
     }
     state.send_settings(&session).await;
+    state.welcome_mentions(&session);
     resync(state).await;
     // Only the first app after a restart resumes the sessions the last one left.
     let restore = std::mem::take(&mut *state.restore.pending.lock().await);
@@ -943,6 +944,7 @@ pub(super) async fn app_frame(
             let by = state.asking(session);
             state.comments(session, path, comments::Request::Delete { id, by });
         }
+        Ok(Control::ReadMention { id }) => state.read_mention(session, &id),
         Ok(Control::EditComment { path, id, body }) => {
             let by = state.asking(session);
             let ms = crate::hook::now_ms();

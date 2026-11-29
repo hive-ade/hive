@@ -284,6 +284,7 @@ async fn alice_shares_bob_joins_carol_and_dave_are_refused() {
         (&team_hive, &mut team_rx),
     )
     .await;
+    a_mention_reaches_bob_and_he_reads_it((&hive, &mut alice_rx), (&team_hive, &mut team_rx)).await;
     guests.end();
     alices.end();
 }
@@ -499,4 +500,37 @@ async fn the_review_is_shared_each_marking_and_writing_as_themselves(
     let left = comments_of(team_rx, bob, 1).await;
     assert_eq!(left, [mine("alice", "by alice", false, false)]);
     println!("multiplayer-ci: bob marked and commented as himself; alice saw his count");
+}
+
+/// 29.17b: alice names bob in a comment of the shared repository, by his display name: his app
+/// is told at once, with where; he reads it, and his app is told so.
+async fn a_mention_reaches_bob_and_he_reads_it(
+    (hive, _alice_rx): (&Hive, &mut mpsc::UnboundedReceiver<Value>),
+    (team_hive, team_rx): (&Hive, &mut mpsc::UnboundedReceiver<Value>),
+) {
+    let home = ssh("HIVE_CI_SSH_ALICE", "alice-box", "cd ~/shared; pwd -P");
+    let repo = home.trim().to_owned();
+    let owner = hive.on(Some("alice-box")).unwrap();
+    let bob = "alice@bob-box";
+    let link = team_hive.on(Some(bob)).unwrap();
+    owner
+        .add_comment(
+            repo.clone(),
+            "a.txt".into(),
+            (1, 1),
+            "@Bob please look".into(),
+        )
+        .unwrap();
+    let mentions = next_from(team_rx, bob, "mentions").await;
+    let item = &mentions["items"][0];
+    assert_eq!(
+        (&item["by"], &item["file"], &item["line"], &item["read"]),
+        (&json!("alice"), &json!("a.txt"), &json!(1), &json!(false)),
+        "{mentions}"
+    );
+    let id = item["id"].as_str().unwrap().to_owned();
+    link.read_mention(id).unwrap();
+    let read = next_from(team_rx, bob, "mentions").await;
+    assert_eq!(read["items"][0]["read"], true, "{read}");
+    println!("multiplayer-ci: alice mentioned bob, who got it at once and read it");
 }
