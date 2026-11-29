@@ -2386,6 +2386,26 @@ async fn a_malformed_stream_disconnects_with_the_protocol_error() {
 }
 
 #[tokio::test]
+async fn a_limit_from_the_local_service_ends_nothing() {
+    // Only a shared remote service drops a teammate's app with `limit` (29.13a); one from the
+    // local service is no link's end: the link stays and passes it on as any message.
+    let (_hive, mut service, mut rx) = welcomed().await;
+    let limit = Control::Limit {
+        message: "left more than 1024 messages unread".into(),
+    };
+    service.send(0, limit).await;
+    service.send(0, Control::ListSessions).await;
+    assert_eq!(
+        next(&mut rx).await,
+        json!({"type": "limit", "message": "left more than 1024 messages unread", "channel": 0})
+    );
+    assert_eq!(
+        next(&mut rx).await,
+        json!({"type": "list_sessions", "channel": 0})
+    );
+}
+
+#[tokio::test]
 async fn a_control_message_it_cannot_read_is_skipped() {
     let (_hive, mut service, mut rx) = welcomed().await;
     for payload in [&b"{"[..], b"[1]", br#"{"type":7}"#] {
