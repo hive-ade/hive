@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { PresencePerson, Project } from "../protocol";
 import { type HiveState, initialState, useHive } from "../store";
 import { paletteCommands } from "./Palette";
-import { FilePresence, TitlePresence, WorktreePresence } from "./Presence";
+import { FilePresence, TerminalPresence, TitlePresence, WorktreePresence } from "./Presence";
 
 // 29.15: the chips of the people on a shared Hive, and Follow.
 
@@ -105,6 +105,25 @@ test("a worktree's row and a file's tab mark who is there, named for a screen re
   expect(row?.querySelector(".presence-chip")?.getAttribute("title")).toBe(
     "Bob Lee · main · src/a.ts:3",
   );
+});
+
+test("a shared terminal's tab and agent row mark who is on it, by its id (29.14b)", () => {
+  render(
+    <>
+      <TerminalPresence id={42} />
+      <TerminalPresence id={undefined} />
+    </>,
+  );
+  act(() =>
+    joined([
+      person("bob", { tab: { kind: "terminal", id: 42 } }),
+      person("carol", { tab: { kind: "terminal", id: 7 } }),
+      person("dave", { tab: { kind: "terminal" } }),
+    ]),
+  );
+  expect(screen.getAllByRole("img").map((m) => m.getAttribute("aria-label"))).toEqual([
+    "Bob Lee is here",
+  ]);
 });
 
 test("the palette offers to follow each person", () => {

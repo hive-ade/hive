@@ -379,7 +379,8 @@ export type Guest = { name: string; display: string; role: ShareRole };
  * the worktree. Mirrors `hive_protocol::multiplayer::ViewTab`.
  */
 export type ViewTab =
-  | { kind: "terminal" }
+  // Its service-wide id when it is a shared one (29.14b): the service's, never the app's.
+  | { kind: "terminal"; id?: number | null }
   | { kind: "file"; path: string }
   | { kind: "diff"; path: string };
 

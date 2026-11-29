@@ -6165,8 +6165,7 @@ button.link:hover {
   border-radius: var(--radius-sm);
 }
 
-.drive-note button,
-.drive-ask button {
+.drive-action {
   padding: 0 4px;
   color: var(--accent);
   font: inherit;
@@ -6176,8 +6175,7 @@ button.link:hover {
   cursor: pointer;
 }
 
-.drive-note button:focus-visible,
-.drive-ask button:focus-visible {
+.drive-action:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }

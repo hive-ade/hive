@@ -460,9 +460,17 @@ export const watchTerminal = (
 ): Promise<number> =>
   startTerminal(
     shared.cwd,
-    (term, onData) => {
+    async (term, onData) => {
       term.resize(...watchSize(shared.cols, shared.rows));
-      return transport.watchTerminal(shared.id, shared.cwd, onData, host);
+      const id = await transport.watchTerminal(shared.id, shared.cwd, onData, host);
+      // Its service-wide id, as presence names it (29.14b).
+      useHive.setState((s) => {
+        const fresh = { id, exited: false, code: null, unhooked: false };
+        const known = s.terminals[id] ?? { ...fresh, worktree: null, account: null };
+        const terminal = { ...known, shared: shared.id };
+        return { terminals: { ...s.terminals, [id]: terminal } };
+      });
+      return id;
     },
     host,
     true,
@@ -1246,6 +1254,7 @@ function bar(entry: Entry, cls: string, label: string): HTMLElement {
 function barButton(text: string, act: () => void): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
+  button.className = "drive-action";
   button.textContent = text;
   button.addEventListener("click", act);
   return button;

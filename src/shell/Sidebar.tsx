@@ -57,7 +57,7 @@ import {
   STATE_LABEL,
   StateIcon,
 } from "./icons";
-import { WorktreePresence } from "./Presence";
+import { TerminalPresence, WorktreePresence } from "./Presence";
 import { PullBadge, usePullBadges } from "./PullsView";
 import { Counts } from "./RightPanel";
 import { RunBadge, useRunBadges } from "./RunsView";
@@ -550,6 +550,7 @@ function AgentRow({
   // The session's name, as on its tab; until it has one, "Claude".
   const name = useHive((s) => s.agentTitles[agent.id] ?? "Claude");
   const badge = useHive((s) => s.terminals[agent.terminal]?.badge);
+  const shared = useHive((s) => s.terminals[agent.terminal]?.shared);
   const account = useHive((s) => accountLine(s, agent.terminal));
   const show = () => tab && activateTab(tab);
   const row = useRef<HTMLDivElement>(null);
@@ -594,6 +595,7 @@ function AgentRow({
               {badge}
             </span>
           )}
+          <TerminalPresence id={shared} />
         </button>
       </div>
       {status && (status.subagents.length > 0 || !!status.background?.length) && (

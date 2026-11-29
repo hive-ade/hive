@@ -93,7 +93,7 @@ import {
   StateIcon,
   TerminalIcon,
 } from "./icons";
-import { FilePresence } from "./Presence";
+import { FilePresence, TerminalPresence } from "./Presence";
 import { closeFile, FileView } from "./RightPanel";
 import { ResizeHandle } from "./resize";
 import { TerminalSearch } from "./TerminalSearch";
@@ -266,6 +266,7 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
         </span>
       )}
       {state?.progress && <ProgressHint {...state.progress} />}
+      <TerminalPresence id={state?.shared} />
       {state?.driving && !state.driving.you && (
         <span className="tab-badge" title={`${state.driving.name} is driving this terminal`}>
           {state.driving.name} is typing

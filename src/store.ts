@@ -163,6 +163,8 @@ export type Terminal = {
   driving?: { driver: string; name: string; you: boolean };
   /** A teammate asking this app, its driver, to hand it over (29.14b, `drive_asked`). */
   asked?: { by: string; name: string };
+  /** The shared terminal it watches (29.14b): its service-wide id, as presence names it. */
+  shared?: number;
 };
 
 /** The file shown under the files tree, in the viewer or its diff. */
