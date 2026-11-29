@@ -52,6 +52,7 @@ import {
   isWorkbook,
   keepFile,
   mayChange,
+  mayOwn,
   type OpenFile,
   onRemote,
   openFileMenu,
@@ -924,6 +925,8 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
   // Its active row and scroll, as this view of this worktree was left (28.19).
   const host = useHive((s) => s.host);
   const change = useHive(mayChange);
+  // Seen marks are the owner's until a teammate's own are kept (29.13b).
+  const own = useHive(mayOwn);
   const place = viewKey(changedOnly ? "changes" : "files", host, worktree);
   const [, rendered] = useReducer((n: number) => n + 1, 0);
   const kept = viewPlace(place);
@@ -1027,7 +1030,7 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
           const row = rows[index] as FileRow;
           // A row's eye button (27.1, 28.20) marks its file, or unmarks it, and opens nothing.
           if (onSeenMark(e)) {
-            if (changes && row.kind === "file")
+            if (changes && own && row.kind === "file")
               markSeen(changes, [row.key], row.file.seen !== "seen");
           } else if ((e.target as Element).closest("[data-stage]")) toggleStage(row);
           else pick(row);
@@ -1066,7 +1069,7 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
               dropTarget={row.kind === "folder" && row.path === drag.over}
               movable={change && !changedOnly}
               stageable={change && changedOnly}
-              seenMark={changedOnly}
+              seenMark={own && changedOnly}
             />
           );
         })}
@@ -1391,8 +1394,10 @@ export function FileView(props: {
   useKeymap();
   const { worktree, file: own, pane } = props;
   const remote = useHive(onRemote);
-  // A Viewer of a joined Hive reads its files, never edits them (29.13c).
+  // A Viewer of a joined Hive reads its files, never edits them (29.13c); a teammate marks
+  // nothing seen (29.13b).
   const change = useHive(mayChange);
+  const owns = useHive(mayOwn);
   const openFile = usePane(own, (s) => s.openFile);
   const file = useHive((s) => s.changes[worktree]?.files.find((f) => f.path === openFile?.path));
   const text = usePane(own, (s) =>
@@ -1542,7 +1547,7 @@ export function FileView(props: {
         >
           <TerminalIcon />
         </SendButton>
-        {file && <HeaderSeenBox worktree={worktree} file={file} />}
+        {file && owns && <HeaderSeenBox worktree={worktree} file={file} />}
       </div>
       <CommentInput worktree={worktree} path={openFile.path} />
       {editorNotice && <div className="files-error">{editorNotice}</div>}

@@ -307,6 +307,16 @@ impl State {
     /// `keep_secs` (#18); else its terminals are kept for the owner's keep time once no session
     /// is left (spike §4).
     pub(super) async fn unseat(&self, session: &Session, ended: Ended) -> Option<Gone> {
+        // A teammate's terminals are no other session's, not even once it is gone (until 29.14);
+        // its work in flight stops and its terminals end with it (the orchestrator's default):
+        // they run as the owner, and nobody else may see them. Taken over (the same app back
+        // after a drop) too: the new session starts with none.
+        if !session.owner() {
+            let mine: Vec<u32> = session.channels().mapped().collect();
+            self.foreign().extend(mine.iter().copied());
+            session.stop_work();
+            self.end_terminals(&mine).await;
+        }
         if !self.apps.remove(session) {
             return None;
         }
@@ -326,7 +336,8 @@ impl State {
     }
 
     /// Whether an app window of the owner's is visible, from each of the owner's sessions' `view`
-    /// (none: as it was). A teammate's says nothing (its `view` is refused until 29.13b).
+    /// (none: as it was). A teammate's says nothing: its window's visibility pauses nothing of
+    /// the owner's.
     pub(super) fn revisible(&self) {
         let sessions = self.apps.all();
         let owners: Vec<_> = sessions.iter().filter(|s| s.owner()).collect();
@@ -413,6 +424,15 @@ where
     state.unseat(&session, ended).await
 }
 
+/// Who writes `session`'s comments: the owner's user, or the teammate the kernel said, never a
+/// name the app sends (spike §8).
+fn author(session: &Session) -> comments::Author {
+    match &session.who {
+        Some(guest) => comments::Author::person(&guest.name, &guest.display),
+        None => comments::author(),
+    }
+}
+
 /// The app's uninstall choices; `app` is removed only when it is an app bundle.
 fn choice(keep_data: bool, accounts: bool, app: Option<String>) -> uninstall::Choice {
     uninstall::Choice {
@@ -431,7 +451,11 @@ async fn resync(state: &Arc<State>) {
 
 /// Acts on one frame of the owner's app's `session`; `Some(end)` for its `bye {end}`, the last
 /// one.
-async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> Option<bool> {
+pub(super) async fn app_frame(
+    state: &Arc<State>,
+    session: &Arc<Session>,
+    frame: Frame,
+) -> Option<bool> {
     // Hive is being uninstalled: nothing more is done for the app.
     if state.uninstalling().is_some() {
         return None;
@@ -625,19 +649,19 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
             })
         }
         Ok(Control::AddProject { path }) => {
-            let (state, session) = (state.clone(), session.clone());
-            tokio::spawn(async move { state.add_project(&session, path).await });
+            let (state, session, work) = (state.clone(), session.clone(), session.clone());
+            work.spawn(async move { state.add_project(&session, path).await });
         }
         Ok(Control::CreateProject { parent, name, git }) => {
-            let (state, session) = (state.clone(), session.clone());
-            tokio::spawn(async move { state.create_project(&session, parent, name, git).await });
+            let (state, session, work) = (state.clone(), session.clone(), session.clone());
+            work.spawn(async move { state.create_project(&session, parent, name, git).await });
         }
         Ok(Control::CreateDir { parent, name }) => {
             state.projects(session, move |_| dirs::create(parent, name))
         }
         Ok(Control::InitGit { id }) => {
-            let (state, session) = (state.clone(), session.clone());
-            tokio::spawn(async move {
+            let (state, session, work) = (state.clone(), session.clone(), session.clone());
+            work.spawn(async move {
                 // The watch of its folder sees the `.git` made, and sends the projects.
                 let init = tokio::task::block_in_place(|| state.projects.init_git(&id));
                 if let Err(err) = init {
@@ -646,8 +670,8 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
             });
         }
         Ok(Control::RemoveProject { id }) => {
-            let (state, session) = (state.clone(), session.clone());
-            tokio::spawn(async move {
+            let (state, session, work) = (state.clone(), session.clone(), session.clone());
+            work.spawn(async move {
                 // In turn with git's registry, whose list may still have the project.
                 let _turn = state.changing.lock().await;
                 let terminals = state.terminals.lock().await;
@@ -747,8 +771,8 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
             name,
             base,
         }) => {
-            let (state, session) = (state.clone(), session.clone());
-            tokio::spawn(async move {
+            let (state, session, work) = (state.clone(), session.clone(), session.clone());
+            work.spawn(async move {
                 // A remote base is fetched first, outside the turn below, as the project's
                 // space's terminals would: with its identity and its GitHub account's token
                 // (9.30, 13.2).
@@ -856,7 +880,9 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
         }) => {
             // The merge commit has the space's git identity (21.5), as its terminals would.
             let space = tokio::task::block_in_place(|| state.projects.space_env(&path));
-            let env = crate::spaces::vars(&space);
+            let mut env = crate::spaces::vars(&space);
+            // A teammate's merge is theirs (D29.2).
+            env.extend(state.git_author(session));
             state.change_worktrees(session, move |projects| {
                 let shown = review::Shown {
                     into: &into,
@@ -914,7 +940,7 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
                 file,
                 lines: (from, to),
                 body,
-                author: comments::author(),
+                author: author(session),
                 ms: crate::hook::now_ms(),
             };
             state.comments(session, path, add);
@@ -1710,6 +1736,22 @@ mod tests {
         let writing = write_prioritized(writer, control_rx, terminal_rx, Some(limits));
         let waited = tokio::time::timeout(std::time::Duration::from_millis(100), writing).await;
         assert!(waited.is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_comment_is_written_by_who_the_session_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (owner, _, _) = super::super::test_app(&state, None);
+        let viewer = hive_protocol::ShareRole::Viewer;
+        let (bob, _, _) = super::super::test_guest(&state, viewer, None);
+        assert_eq!(author(&owner).login, comments::author().login);
+        let his = author(&bob);
+        assert_eq!(
+            (his.login.as_str(), his.name.as_deref()),
+            ("bob", Some("Bob"))
+        );
     }
 
     #[tokio::test]

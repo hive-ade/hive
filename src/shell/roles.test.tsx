@@ -209,7 +209,7 @@ test("a Viewer's Delete key in the Files tree asks nothing; a Collaborator's ask
     useHive.setState(initialState, true);
     return modal;
   };
-  expect(press("viewer")).not.toBe("confirm");
+  expect(press("viewer")).toBeNull();
   expect(press("collaborator")).toBe("confirm");
 });
 

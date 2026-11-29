@@ -3,6 +3,7 @@
 
 use super::*;
 use hive_protocol::{ShareRole, SpaceEnv, WorktreeStatus};
+use serde_json::json;
 
 fn guest() -> Who {
     Some(Guest {
@@ -375,4 +376,216 @@ fn a_queue_past_its_frames_or_bytes_is_over_its_cap() {
         GUEST_CAP.over(0, QUEUE_BYTES + 1),
         Some("left more than 64 MiB unread".into())
     );
+}
+
+/// A message of the service's from its JSON.
+fn message(json: serde_json::Value) -> Control {
+    serde_json::from_value(json).unwrap()
+}
+
+#[test]
+fn a_teammate_gets_its_terminals_worktrees_projects_and_sessions_its_way() {
+    let (bob, mut queued) = session(guest(), Some("work"));
+    let scope = scope();
+    let none = HashSet::new();
+    let to =
+        |message: &Control, terminal: u32| bob.deliver(terminal, message, (Some(&scope), &none));
+    let projects = Control::Projects {
+        projects: vec![
+            project("/r", None),
+            project("/g/a", Some("/g")),
+            project("/x", None),
+        ],
+    };
+    to(&projects, 0);
+    sent(&mut queued);
+    // Its own terminal's messages on its channel, an alert never an alert; of the service's
+    // channel (none of its terminals) nothing.
+    bob.channels().map(2, 7);
+    let opened = message(json!({"type": "terminal_opened", "worktree": "/r", "account": "Work"}));
+    let alert = Control::TerminalNotification {
+        title: "t".into(),
+        body: "b".into(),
+        notify: true,
+    };
+    let hushed = Control::TerminalNotification {
+        title: "t".into(),
+        body: "b".into(),
+        notify: false,
+    };
+    for message in [&opened, &alert] {
+        to(message, 7);
+        to(message, 0);
+    }
+    assert_eq!(sent(&mut queued), [(2, opened), (2, hushed)]);
+    let state = message(json!({
+        "type": "agent_state", "id": "s", "state": "working", "urgency": 2, "pending": true,
+        "interrupted": false, "alert": null, "notify": true, "subagents": [], "activity": null,
+        "since_ms": 0, "background": []
+    }));
+    to(&state, 7);
+    let Control::AgentState {
+        notify, pending, ..
+    } = &sent(&mut queued)[0].1
+    else {
+        panic!()
+    };
+    assert!(!notify && *pending);
+    // Of a worktree it was sent of a shared space only, a diff without the owner's seen marks.
+    let changes = |path: &str, seen: &str| {
+        message(json!({
+            "type": "changes", "path": path, "base": "head", "branch": null, "base_error": null,
+            "files": [{"path": "a", "status": "modified", "old_path": null, "added": 1,
+                       "removed": 0, "staged": null, "seen": seen}],
+            "added": 1, "removed": 0, "error": null, "turns": []
+        }))
+    };
+    let unseen = message(json!({
+        "type": "changes", "path": "/r", "base": "head", "branch": null, "base_error": null,
+        "files": [{"path": "a", "status": "modified", "old_path": null, "added": 1,
+                   "removed": 0, "staged": null}],
+        "added": 1, "removed": 0, "error": null, "turns": []
+    }));
+    to(&changes("/x", "seen"), 0);
+    to(&changes("/r", "seen"), 0);
+    let saved = Control::FileSaved {
+        worktree: "/g/a".into(),
+        path: "a".into(),
+        version: "1".into(),
+    };
+    to(&saved, 0);
+    assert_eq!(sent(&mut queued), [(0, unseen), (0, saved)]);
+    // A project of a shared space, by the project it carries or by an id it was sent.
+    let created = |id: &str| Control::WorktreeCreated {
+        project: project(id, None),
+        path: id.into(),
+        notes: vec![],
+    };
+    let branches = |id: &str| Control::Branches {
+        project: id.into(),
+        local: vec![],
+        remote: vec![],
+        current: None,
+        error: None,
+    };
+    for id in ["/x", "/r"] {
+        to(&created(id), 0);
+        to(&branches(id), 0);
+    }
+    to(&branches("/g/a"), 0);
+    assert_eq!(
+        sent(&mut queued),
+        [
+            (0, created("/r")),
+            (0, branches("/r")),
+            (0, branches("/g/a"))
+        ]
+    );
+    // The sessions of the shared spaces only, without their log, account folder or resume
+    // command.
+    let listed = |project: &str, log: &str, dir: Option<&str>, resume: Option<&str>| {
+        json!({
+            "id": project, "project": project, "worktree": project, "cwd": project,
+            "title": null, "last_role": null, "last_text": null, "messages": 1, "model": null,
+            "branch": null, "context_tokens": 0, "output_tokens": 0, "updated_ms": 0,
+            "log": log, "state": "idle", "running": false, "config_dir": dir,
+            "resume_command": resume, "files_changed": 0
+        })
+    };
+    let sessions = message(json!({
+        "type": "sessions",
+        "sessions": [
+            listed("/r", "/h/.claude/projects/r/s.jsonl", Some("/h/.hive/accounts/work"), Some("claude -r s")),
+            listed("/x", "/h/.claude/projects/x/s.jsonl", None, None),
+        ],
+        "error": null,
+        "truncated": false
+    }));
+    to(&sessions, 0);
+    let shown = message(json!({
+        "type": "sessions",
+        "sessions": [listed("/r", "", None, None)],
+        "error": null,
+        "truncated": false
+    }));
+    assert_eq!(sent(&mut queued), [(0, shown)]);
+    // Never the owner's alone, nor anything without the shared spaces but a refusal.
+    to(
+        &Control::Notice {
+            message: "m".into(),
+        },
+        0,
+    );
+    bob.deliver(0, &branches("/r"), (None, &none));
+    assert!(sent(&mut queued).is_empty());
+    // A message of no worktree or project is of none (the audiences never ask that of one).
+    assert_eq!(worktree_of(&Control::UnhookedAgent), None);
+    assert!(project_of(&Control::UnhookedAgent).is_none());
+    assert_eq!(project_id_of(&Control::UnhookedAgent), None);
+    assert_eq!(quiet(&Control::UnhookedAgent), Control::UnhookedAgent);
+    // A session's files of the worktrees it was sent only (D29.9).
+    let file = |worktree: &str| {
+        json!({"worktree": worktree, "path": "a", "edits": 1, "lines_now": 1,
+               "first_line": null, "last_ms": 0})
+    };
+    let files = |worktrees: &[&str]| {
+        let files: Vec<_> = worktrees.iter().map(|w| file(w)).collect();
+        message(json!({"type": "session_files", "id": "s", "files": files, "truncated": false}))
+    };
+    to(&files(&["/r", "/x"]), 0);
+    assert_eq!(sent(&mut queued), [(0, files(&["/r"]))]);
+    // A shared project it was sent leaving: told; one it was never sent, not.
+    let removed = |id: &str| Control::ProjectRemoved { id: id.into() };
+    to(&removed("/x"), 0);
+    to(&removed("/r"), 0);
+    assert_eq!(sent(&mut queued), [(0, removed("/r"))]);
+    // Its selected space is its own.
+    bob.select("home");
+    assert_eq!(bob.space().as_deref(), Some("home"));
+    assert!(scope.has_space("work") && !scope.has_space("home"));
+}
+
+#[tokio::test]
+async fn a_teammates_work_is_bounded_held_by_its_tasks_and_stopped_with_it() {
+    // A task stopped ends at once; one that does not, fails this test, never hangs it.
+    let ended = async |task: tokio::task::JoinHandle<()>| {
+        let ended = tokio::time::timeout(Duration::from_secs(5), task).await;
+        ended.expect("still running").unwrap_err().is_cancelled()
+    };
+    // A request that started no task gives its place back: with one place, the next is
+    // served only then.
+    let (one, _queued) = session(guest(), None);
+    let one = one.bounded(1);
+    assert!(one.begin());
+    assert!(!one.begin());
+    assert!(one.begin());
+    one.done();
+    assert!(one.begin());
+    one.done();
+    let (bob, _queued) = session(guest(), None);
+    let bob = bob.bounded(2);
+    // Two places: each request's task holds its own; a third is refused.
+    assert!(bob.begin());
+    let first = bob.spawn(std::future::pending());
+    assert!(bob.begin());
+    let second = bob.spawn(std::future::pending());
+    assert!(!bob.begin());
+    bob.done();
+    // Its session ends: its tasks are stopped, their places given back.
+    bob.stop_work();
+    assert!(ended(first).await);
+    assert!(ended(second).await);
+    assert!(bob.begin());
+    bob.done();
+    assert!(bob.begin());
+    assert!(bob.begin());
+    // A finished task's place is given back, and it is no longer tracked.
+    bob.spawn(async {}).await.unwrap();
+    assert!(bob.begin());
+    // The owner's is never bounded, nor its tasks stopped.
+    let (owner, _queued) = session(None, None);
+    assert!(owner.begin());
+    let running = owner.spawn(async {});
+    owner.stop_work();
+    running.await.unwrap();
 }

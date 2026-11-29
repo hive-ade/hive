@@ -4,7 +4,7 @@ import type { ReviewComment } from "../protocol";
 import { ago } from "../sessions";
 import { CloseIcon } from "../shell/icons";
 import { useKeptScroll, viewKey } from "../shell/panelPlace";
-import { type HiveState, panelWorktree, setOpenFile, useHive } from "../store";
+import { type HiveState, mayOwn, panelWorktree, setOpenFile, useHive } from "../store";
 import { pasteToTerminal, terminal } from "../terminals";
 import { transport } from "../transport";
 import { composing } from "../window";
@@ -111,6 +111,8 @@ export function CommentInput({ worktree, path }: { worktree: string; path: strin
 
 /** One comment: where it is (a click opens the file there), its code, text and actions. */
 function CommentItem({ worktree, comment: c }: { worktree: string; comment: ReviewComment }) {
+  // Deleting a comment is the owner's on a joined Hive (29.13b, until a teammate's own, 29.17).
+  const own = useHive(mayOwn);
   return (
     <li className="comment-item" data-outdated={c.outdated || undefined}>
       <div className="comment-head">
@@ -145,15 +147,17 @@ function CommentItem({ worktree, comment: c }: { worktree: string; comment: Revi
         >
           {c.resolved ? "Reopen" : "Resolve"}
         </button>
-        <button
-          type="button"
-          className="ghost comment-delete"
-          aria-label="Delete comment"
-          title="Delete comment"
-          onClick={() => void transport.deleteComment(worktree, c.id)}
-        >
-          <CloseIcon />
-        </button>
+        {own && (
+          <button
+            type="button"
+            className="ghost comment-delete"
+            aria-label="Delete comment"
+            title="Delete comment"
+            onClick={() => void transport.deleteComment(worktree, c.id)}
+          >
+            <CloseIcon />
+          </button>
+        )}
       </div>
     </li>
   );

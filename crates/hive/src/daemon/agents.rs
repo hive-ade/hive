@@ -270,6 +270,27 @@ impl State {
         self.owned_changed(&agents).await;
     }
 
+    /// A teammate's reload (`resync`, 29.13b): the live agents of its own terminals, to it
+    /// only; never the usage, nor anything to the other sessions.
+    #[cfg(unix)]
+    pub(super) async fn snapshot_for(&self, session: &super::session::Session) {
+        let agents = self.agents.lock().await;
+        let scope = self.scope_if(true);
+        let none = std::collections::HashSet::new();
+        for (id, agent) in agents.iter() {
+            let mut messages = vec![agent.detected(id), agent.message(id)];
+            let title = agent.title.clone();
+            messages.extend(title.map(|title| Control::AgentTitle {
+                id: id.clone(),
+                title,
+            }));
+            messages.extend(agent.usage.message(id));
+            for message in &messages {
+                session.deliver(agent.channel, message, (scope.as_ref(), &none));
+            }
+        }
+    }
+
     /// The agents' half of [`super::terminals::watch_terminals`]'s tick: applies the silence
     /// rule to agents whose terminal went quiet (`last_output`, by channel) and reads the
     /// transcripts due. Then holds or releases the power assertion: a state changed, or the
@@ -456,5 +477,33 @@ mod tests {
                 .turn_snapshot("s", Some(&id), &EventKind::TurnFinished)
                 .is_none()
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_prompt_in_a_followed_repository_takes_its_turns_snapshot_then_rewatches() {
+        // Covered here, not only by the integration tests: there the snapshot's task may still
+        // run when the service ends, so whether its end ran was a matter of timing.
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let repo = crate::paths::canonical(dir.path()).unwrap().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        crate::health::tests::run(&repo, &["init", "-q"]);
+        crate::health::tests::commit(&repo, "a");
+        let id = repo.display().to_string();
+        state.projects.add(&id).unwrap();
+        // An app whose files panel watches the repository: its changes are sent again.
+        let (app, _, _) = super::super::test_app(&state, None);
+        let (open, mut opened) = tokio::sync::watch::channel(Vec::new());
+        let watch = tokio::spawn(std::future::pending::<()>());
+        *app.watching.lock().await = Some(super::super::Watching {
+            path: id.clone(),
+            task: watch,
+            open,
+        });
+        opened.mark_unchanged();
+        let task = state.turn_snapshot("s", Some(&id), &EventKind::PromptSubmitted);
+        task.unwrap().await.unwrap();
+        assert_eq!(state.snapshots.turns(&repo, &id).len(), 1);
+        assert!(opened.has_changed().unwrap());
     }
 }

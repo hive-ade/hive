@@ -111,7 +111,7 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
     }
     // Its changes not seen yet (27.1), all marked at once.
     const changes = s.changes[worktree.path];
-    if (changes && unseenFiles(changes).length > 0) {
+    if (changes && own && unseenFiles(changes).length > 0) {
       const paths = changes.files.map((f) => f.path);
       extra.push({
         label: "Mark all as seen",
@@ -234,9 +234,11 @@ export function Palette() {
   );
   const { worktree, groups, searching } = paletteView(useHive.getState(), q);
   // The shown worktree's scripts, the repository's too (23.4).
+  // Not a Viewer's of a joined Hive (29.13b: a Collaborator's only).
+  const change = useHive(mayChange);
   useEffect(() => {
-    if (worktree) void transport.listScripts(worktree);
-  }, [worktree]);
+    if (worktree && change) void transport.listScripts(worktree);
+  }, [worktree, change]);
   useEffect(() => {
     if (!worktree || !q) return;
     const later = setTimeout(() => void transport.searchFiles(worktree, q), SEARCH_DELAY_MS);

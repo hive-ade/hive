@@ -27,6 +27,9 @@ export const MOCK_ALICE_COMMENT = "Keep the header sticky";
 /** The requests that change things (spike §3, rows 3 to 6): refused to a Viewer. */
 const CHANGES = [
   "openTerminal",
+  "listScripts",
+  "validateWorktreeName",
+  "planBringBack",
   "createWorktree",
   "createIssueWorktree",
   "removeWorktree",
@@ -51,6 +54,12 @@ const CHANGES = [
  */
 const OWNERS = [
   "listClaudeLogins",
+  "markSeen",
+  "deleteComment",
+  "listWorkflows",
+  "getPushTarget",
+  "listDirs",
+  "locateSession",
   "listGhAccounts",
   "getGhIdentity",
   "getSharing",
@@ -103,7 +112,7 @@ export function guestHive(service: Transport, links: GuestLinks) {
   let host: string | null = null;
   let up = false;
   let seeded = false;
-  /** The comments this user wrote, by worktree and id: theirs to delete. */
+  /** The comments this user wrote, by worktree and id: named theirs (deleting any is the owner's, 29.13b). */
   const mine = new Set<string>();
   /** Each worktree's comments as the service last sent them. */
   const known = new Map<string, ReviewComment[]>();
@@ -157,11 +166,6 @@ export function guestHive(service: Transport, links: GuestLinks) {
     /** Asks `method` of alice's Hive, or answers `not_allowed` as its service would. */
     ask(method: keyof Transport, args: unknown[]): Promise<void> {
       if (!guestMay(links.role, method)) return Promise.resolve(refuse(method));
-      if (method === "deleteComment") {
-        const [path, id] = args as [string, number];
-        const theirs = known.get(path)?.some((c) => c.id === id) && !mine.has(`${path}\n${id}`);
-        if (theirs) return Promise.resolve(refuse(method));
-      }
       if (method === "addComment") {
         const path = args[0] as string;
         const next = Math.max(0, ...(known.get(path) ?? []).map((c) => c.id)) + 1;

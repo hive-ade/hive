@@ -9,14 +9,15 @@
 //! ([`HELLO_LIMIT`]). A teammate's
 //! app is welcomed with who it is (`welcome.you`) and then served as a session of its own
 //! (29.13a, [`super::session`]): it is sent the shared spaces and their projects, its every
-//! request is checked against [`super::roles`] before any work (all `not_allowed` until 29.13b),
-//! and its queue and rate are capped (D29.10). Removing a person from the list, changing their
+//! request is checked against [`super::roles`] before any work, its role and every place it
+//! names in a shared space (29.13b), then done as the owner's would be, for its session only; and
+//! its queue and rate are capped (D29.10). Removing a person from the list, changing their
 //! role, the shared spaces or the group, or turning sharing off closes their connections at once:
 //! each connection belongs to the opening of the socket it came through (its generation), and
 //! only the current one seats anyone.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -34,10 +35,11 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 
 use super::State;
 use super::app::{Ended, Limits, MAX_APP_ID, out, write_prioritized};
-use super::roles::{self, Rule};
-use super::session::{GUEST_CAP, Rate, Scope, Session};
+use super::roles::{self, Place, Rule};
+use super::session::{GUEST_CAP, IN_FLIGHT, Rate, Scope, Session};
 use crate::VERSION;
 use crate::sharing::{self, Id, Store, Users};
+use crate::terminal::Input;
 
 /// Why a service cannot be shared: only a remote Linux one can (spike §3, Stage 26 Q5).
 pub const UNAVAILABLE: &str = "Only the Hive of a remote Linux host can be shared";
@@ -67,7 +69,7 @@ const LOG_EVERY: Duration = Duration::from_secs(60);
 /// The service's sharing: its settings, who is who, the open shared socket and the teammates
 /// connected through it.
 pub(super) struct Share {
-    store: Store,
+    pub(super) store: Store,
     users: Arc<dyn Users>,
     /// The owner's login name, looked up once (a lookup may block: sssd, LDAP).
     owner: String,
@@ -87,6 +89,34 @@ pub(super) struct Share {
     refusing: Mutex<HashMap<u32, usize>>,
     /// When each uid's refusal, or each person's request refused, was last logged.
     logged: Mutex<HashMap<String, Instant>>,
+    /// When each teammate (by login) last had `gh` run for them (29.13b), across their sessions
+    /// and reconnects.
+    asked: Mutex<HashMap<String, Instant>>,
+    /// The answers of the last pull requests, runs and job logs opened ([`OpenKey`]), for
+    /// [`GH_KEPT`]: a teammate is served from them.
+    answers: Mutex<HashMap<OpenKey, (Instant, Vec<Control>)>>,
+}
+
+/// How long a teammate waits between two GitHub requests (29.13b), whichever kind and project,
+/// from any of their apps: `gh` runs on the owner's login and its rate limit (5000 an hour).
+pub const GH_EVERY: Duration = Duration::from_secs(3);
+/// How long an opened pull request, run or job log is answered from what was fetched, to a
+/// teammate: the lists' own interval.
+pub const GH_KEPT: Duration = crate::pulls::INTERVAL;
+/// The most answers kept at once.
+const ANSWERS: usize = 256;
+
+/// What a pull request, run or job log opened is: its kind, its project and its number.
+pub(super) type OpenKey = (&'static str, String, u64);
+
+/// The key of `request`, when it opens a pull request, a run or a job log.
+pub(super) fn open_key(request: &Control) -> Option<OpenKey> {
+    match request {
+        Control::OpenPull { project, number } => Some(("pull", project.clone(), *number)),
+        Control::OpenRun { project, run } => Some(("run", project.clone(), *run)),
+        Control::OpenJobLog { project, job } => Some(("job", project.clone(), *job)),
+        _ => None,
+    }
 }
 
 /// The open shared socket: the group it was opened for, where, its accepting task, and which
@@ -167,6 +197,8 @@ impl Share {
             pending: Mutex::default(),
             refusing: Mutex::default(),
             logged: Mutex::default(),
+            asked: Mutex::default(),
+            answers: Mutex::default(),
         }
     }
 
@@ -205,6 +237,41 @@ impl Share {
     /// Whether a refusal of `who` (a uid, or a person's request) is logged now: at most once
     /// every [`LOG_EVERY`] each, so a peer that keeps connecting, or asking, cannot fill
     /// `daemon.log`.
+    /// Whether `gh` may run now for the teammate `login`: not within [`GH_EVERY`] of their last
+    /// one; if so, noted as now.
+    pub(super) fn github_due(&self, login: &str, now: Instant) -> bool {
+        let mut asked = lock(&self.asked);
+        let recent = |at: &Instant| now.saturating_duration_since(*at) < GH_EVERY;
+        // Bounded: only the teammates who asked within the last few seconds.
+        asked.retain(|_, at| recent(at));
+        let due = !asked.contains_key(login);
+        if due {
+            asked.insert(login.to_owned(), now);
+        }
+        due
+    }
+
+    /// The answers kept for `key`, fetched less than [`GH_KEPT`] before `now`.
+    pub(super) fn answered(&self, key: &OpenKey, now: Instant) -> Option<Vec<Control>> {
+        let answers = lock(&self.answers);
+        let (at, replies) = answers.get(key)?;
+        (now.saturating_duration_since(*at) < GH_KEPT).then(|| replies.clone())
+    }
+
+    /// Keeps `replies`, fetched at `now`, as the answers for `key`; the stale ones go, and the
+    /// oldest past [`ANSWERS`].
+    pub(super) fn keep_answers(&self, key: OpenKey, replies: Vec<Control>, now: Instant) {
+        let mut answers = lock(&self.answers);
+        answers.retain(|_, (at, _)| now.saturating_duration_since(*at) < GH_KEPT);
+        answers.insert(key, (now, replies));
+        // One more at a time: at most one past the cap.
+        if answers.len() > ANSWERS {
+            let oldest = answers.iter().min_by_key(|(_, (at, _))| *at);
+            let oldest = oldest.map(|(key, _)| key.clone());
+            answers.retain(|key, _| Some(key) != oldest.as_ref());
+        }
+    }
+
     fn log_now(&self, who: String, now: Instant) -> bool {
         let mut logged = lock(&self.logged);
         let recent = logged
@@ -630,7 +697,7 @@ async fn served(
         control_tx,
         terminal_tx,
     );
-    let session = Arc::new(session.closed_by(close));
+    let session = Arc::new(session.closed_by(close).bounded(IN_FLIGHT));
     state.apps.lock().push(session.clone());
     let limits = Limits {
         cap: GUEST_CAP,
@@ -651,7 +718,7 @@ async fn served(
                     let _ = tokio::time::timeout(LIMIT_WAIT, &mut writing).await;
                     break Ended::Dropped;
                 }
-                if guest_frame(state, &session, &frame) {
+                if guest_frame(state, &session, frame).await {
                     break Ended::Bye { end: false };
                 }
             }
@@ -673,16 +740,33 @@ async fn served(
 const LIMIT_WAIT: Duration = Duration::from_secs(3);
 
 /// Acts on one frame of a teammate's `session`: every request is checked against the role
-/// table ([`roles::rule`]) before any work. True for its `bye`, the last one.
-fn guest_frame(state: &State, session: &Session, frame: &Frame) -> bool {
-    // Its terminal input: no terminal of its, until 29.14 (`watch_terminal`, the driver).
+/// table ([`roles::rule`]) and the shared spaces before any work, then done as the owner's is,
+/// for this session. True for its `bye`, the last one.
+async fn guest_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> bool {
+    let role = session.guest().map_or(ShareRole::Viewer, |g| g.role);
+    // Its terminal input: a Collaborator's, to its own terminals only (the channels it opened),
+    // until 29.14 hands others over.
     if frame.kind == FrameType::Terminal {
+        if role == ShareRole::Collaborator {
+            state.input(session, frame.channel, Input::Data(frame.payload));
+        }
         return false;
     }
     let refusal = match frame.to_control() {
         Ok(request) => match roles::rule(&request) {
             Rule::Bye => return true,
-            Rule::NotAllowed => {
+            Rule::Serve(need, places)
+                if may(role, need) && tokio::task::block_in_place(|| state.in_shared(&places)) =>
+            {
+                match served_as(state, session, &request) {
+                    Some(refusal) => refusal,
+                    None => {
+                        serve(state, session, (frame.channel, request)).await;
+                        return false;
+                    }
+                }
+            }
+            Rule::Serve(..) | Rule::NotAllowed => {
                 let request = roles::name(&request);
                 let who = session.guest().map_or("", |g| g.name.as_str());
                 // At the default level (the service has no other), without the payload, at
@@ -703,6 +787,166 @@ fn guest_frame(state: &State, session: &Session, frame: &Frame) -> bool {
     false
 }
 
+/// Why a teammate's allowed `request` is not done now, if it is not: its session has
+/// [`IN_FLIGHT`] requests at work already, or it asked GitHub the same about the same project
+/// within [`GH_EVERY`] (`gh` runs on the owner's login and rate limit). Else its place is taken.
+fn served_as(state: &State, session: &Session, request: &Control) -> Option<Control> {
+    let now = Instant::now();
+    let kept = open_key(request).is_some_and(|key| state.share.answered(&key, now).is_some());
+    if asks_github(request) && !kept {
+        let login = session.guest().map_or("", |g| g.name.as_str());
+        if !state.share.github_due(login, now) {
+            let message = format!("you asked GitHub for something less than {GH_EVERY:?} ago");
+            return Some(Control::Busy { message });
+        }
+    }
+    if !session.begin() {
+        let message = format!("your app asked for more than {IN_FLIGHT} things at once");
+        return Some(Control::Busy { message });
+    }
+    None
+}
+
+/// Whether a teammate's request runs `gh`.
+fn asks_github(request: &Control) -> bool {
+    matches!(
+        request,
+        Control::ListPulls { .. }
+            | Control::OpenPull { .. }
+            | Control::ListRuns { .. }
+            | Control::OpenRun { .. }
+            | Control::OpenJobLog { .. }
+            | Control::CreateIssueWorktree { .. }
+    )
+}
+
+/// Does a teammate's allowed request, holding its place ([`Session::begin`]) in the task it
+/// starts, if any. Its selected space, its project list and its reload are its own session's:
+/// nothing of the owner's lists is forgotten or listed again for it (that is the owner's app's
+/// to ask), and nothing goes to the other sessions. Anything else is done as the owner's
+/// request is (`app::app_frame`), for this session.
+async fn serve(state: &Arc<State>, session: &Arc<Session>, (channel, request): (u32, Control)) {
+    match request {
+        Control::SelectSpace { id } => {
+            session.select(&id);
+            tokio::task::block_in_place(|| state.welcome_guest(session));
+        }
+        Control::ListProjects => tokio::task::block_in_place(|| state.welcome_guest(session)),
+        Control::Resync => state.snapshot_for(session).await,
+        // Its `bye` is ruled before, so this is never the end of its session. Its lists never
+        // skip their interval, and what it opens is answered from the last fetch within
+        // `GH_KEPT`: `gh` runs on the owner's login and rate limit.
+        request => {
+            match open_key(&request).and_then(|key| state.share.answered(&key, Instant::now())) {
+                Some(kept) => {
+                    for reply in &kept {
+                        state.reply(session, 0, reply);
+                    }
+                }
+                None => {
+                    let frame = Frame::control(channel, &super::unforced(request));
+                    let _ = super::app::app_frame(state, session, frame).await;
+                }
+            }
+        }
+    }
+    session.done();
+}
+
+impl State {
+    /// Keeps the `replies` of an open (`key`, [`open_key`]) for teammates; nothing for other
+    /// requests.
+    pub(super) fn keep_opened(&self, key: Option<OpenKey>, replies: &[Control]) {
+        if let Some(key) = key {
+            self.share
+                .keep_answers(key, replies.to_vec(), Instant::now());
+        }
+    }
+}
+
+/// Whether a teammate of `role` may do what needs `need` (§3: a Viewer's is everyone's).
+fn may(role: ShareRole, need: ShareRole) -> bool {
+    need == ShareRole::Viewer || role == ShareRole::Collaborator
+}
+
+/// Whether a relative `path` from an app stays in its folder: only names, no `..`, no root.
+fn relative(path: &str) -> bool {
+    (Path::new(path).components()).all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+/// The followed worktrees, each resolved once for a request, with whether a shared space
+/// holds its project.
+struct Resolved(Vec<(PathBuf, bool)>);
+
+impl Resolved {
+    fn new(projects: &[hive_protocol::Project], scope: &Scope) -> Self {
+        let worktrees = projects
+            .iter()
+            .flat_map(|p| p.worktrees.iter().map(move |w| (p, w)));
+        let resolved = worktrees.filter_map(|(project, worktree)| {
+            let real = crate::paths::canonical(Path::new(&worktree.path)).ok()?;
+            Some((real, scope.holds(project)))
+        });
+        Self(resolved.collect())
+    }
+
+    /// Whether `folder`, resolved (`..` and links followed), is in a shared worktree: the one
+    /// holding it most deeply (as `projects::place`) is a shared project's, and holds no
+    /// worktree of a project that is not (another space's project inside a shared one's
+    /// folder: its files would show through the shared one's listings, its search, its changes).
+    fn held(&self, folder: &Path) -> bool {
+        let Ok(folder) = crate::paths::canonical(folder) else {
+            return false;
+        };
+        let holders = self.0.iter().filter(|(real, _)| folder.starts_with(real));
+        let holder = holders.max_by_key(|(real, _)| real.as_os_str().len());
+        let unshared_in = |real: &PathBuf| {
+            (self.0.iter()).any(|(inner, shared)| !shared && inner.starts_with(real))
+        };
+        holder.is_some_and(|(real, shared)| *shared && !unshared_in(real))
+    }
+
+    /// Whether `path` in `worktree` is in a shared worktree: relative with no `..`, and the
+    /// deepest of its folders that is there (a link as itself, so a dangling one is refused when
+    /// resolved) [`Resolved::held`].
+    fn inside(&self, worktree: &str, path: &str) -> bool {
+        if !relative(path) {
+            return false;
+        }
+        let full = Path::new(worktree).join(path);
+        let there = full.ancestors().find(|a| a.symlink_metadata().is_ok());
+        there.is_some_and(|there| self.held(there))
+    }
+}
+
+/// Whether a file's new `name` is one name: no folder, not `.` or `..`.
+fn one_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(_)), None)
+    ) && !name.contains(['/', '\\'])
+}
+
+impl State {
+    /// Whether every one of `places` a teammate's request names is in a shared space (spike
+    /// §8, service side 2). It lists the projects and resolves paths: off the frame loop.
+    fn in_shared(&self, places: &[Place]) -> bool {
+        let scope = self.shared_scope();
+        let projects = self.projects.list();
+        let resolved = Resolved::new(&projects, &scope);
+        places.iter().all(|place| match place {
+            Place::Folder(path) => resolved.held(Path::new(path)),
+            Place::In(worktree, path) => resolved.inside(worktree, path),
+            Place::Name(name) => one_name(name),
+            Place::Project(id) => (projects.iter()).any(|p| p.id == *id && scope.holds(p)),
+            Place::Space(id) => scope.has_space(id),
+            Place::Token(token, path) => (self.projects.named(token))
+                .is_some_and(|worktree| resolved.inside(&worktree, path)),
+        })
+    }
+}
+
 fn unexpected() -> Control {
     Control::Error {
         message: "unexpected message from the app".to_owned(),
@@ -712,7 +956,7 @@ fn unexpected() -> Control {
 impl State {
     /// What a teammate's session gets when it joins: the shared spaces and their projects,
     /// with health. The statuses are not noted as sent: the other sessions may not have them.
-    fn welcome_guest(&self, session: &Session) {
+    pub(super) fn welcome_guest(&self, session: &Session) {
         let scope = self.scope_if(true);
         session.reply(0, &self.projects.spaces_message(), scope.as_ref());
         let mut projects = Control::Projects {

@@ -140,8 +140,8 @@ export function WorktreeMenu() {
   const path = menu && w?.path;
   // The repository's scripts too (23.4); the settings' until the service answers.
   useEffect(() => {
-    if (path) void transport.listScripts(path);
-  }, [path]);
+    if (path && change) void transport.listScripts(path);
+  }, [path, change]);
 
   if (!menu || !w) return null;
   const runs = worktreeScripts(listed, settings, project);

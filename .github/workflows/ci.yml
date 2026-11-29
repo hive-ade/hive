@@ -283,7 +283,7 @@ jobs:
           docker cp "$lab/host" hive-shared:/hive_host_key
           for user in alice bob carol dave; do docker cp "$lab/$user.pub" "hive-shared:/$user.pub"; done
           docker exec -i hive-shared bash -euo pipefail <<'SETUP'
-          dnf -y -q install openssh-server procps-ng
+          dnf -y -q install openssh-server procps-ng git
           install -m 600 -o root -g root /hive_host_key /etc/ssh/hive_host_key
           install -d -m 1777 /var/tmp/hive-elsewhere
           groupadd hive-team

@@ -43,7 +43,7 @@ for (const theme of ["one-dark", "one-light"]) {
     await page.getByRole("combobox", { name: "Space" }).click();
     await expect(page.getByRole("option", { name: "Edit space…" })).toHaveCount(0);
     await page.keyboard.press("Escape");
-    // Alice's comment is hers to delete: her Hive refuses, and the app says so.
+    // Alice's comment shows; deleting it is hers (29.13b): no Delete offered.
     const panel = page.getByRole("complementary", { name: "Side panel" });
     await panel
       .getByRole("tablist", { name: "Panel" })
@@ -51,9 +51,16 @@ for (const theme of ["one-dark", "one-light"]) {
       .click();
     const open = panel.getByRole("region", { name: "Open" });
     await expect(open.locator(".comment-body")).toHaveText(["Keep the header sticky"]);
+    await expect(open.getByRole("button", { name: "Delete comment" })).toHaveCount(0);
     // Nothing the app asked by itself was refused: no toast yet.
     await expect(page.locator(".toast")).toHaveCount(0);
-    await open.getByRole("button", { name: "Delete comment" }).click();
+    // A request the app would send all the same (from an app menu, say): her Hive refuses,
+    // and the app says so.
+    await page.evaluate(async () => {
+      const url = "/src/transport/index.ts";
+      const { transport } = await import(/* @vite-ignore */ url);
+      await transport.deleteComment("/home/alice/web", 1);
+    });
     await expect(page.locator(".toast-text", { hasText: "delete_comment" })).toHaveText(
       /alice@gpu-box: Your role \(Viewer\) does not allow delete_comment/,
     );

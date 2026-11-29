@@ -36,9 +36,12 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
     useShallow((s) => ({ scriptRuns: s.scriptRuns, tabs: s.tabs, terminals: s.terminals })),
   );
   const running = runningScripts(shown, path);
+  // A Viewer of a joined Hive is never sent its scripts (the owner's settings, run by a
+  // Collaborator only, spike §3): not asked.
+  const change = useHive(mayChange);
   useEffect(() => {
-    void transport.listScripts(path);
-  }, [path]);
+    if (change) void transport.listScripts(path);
+  }, [path, change]);
   const run = (script: Script) => showOpenFailure(runScript(path, script));
   const show = (id: number) => {
     const tab = useHive.getState().tabs.find((t) => t.id === id);
@@ -52,8 +55,6 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
   const port = listed?.port ?? null;
   // A remote's dev server is on its host, not this Mac's localhost (26.18): no preview.
   const remote = useHive(onRemote);
-  // A Viewer of a joined Hive runs and stops nothing (29.13c): the scripts show, not run.
-  const change = useHive(mayChange);
   // The previewed port's place in the block (24.4), and a count of reloads asked.
   const [preview, setPreview] = useState<number | null>(null);
   const [loads, setLoads] = useState(0);
@@ -121,7 +122,8 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
               </ul>
             </section>
           )}
-          {!listed && <div className="hint">Loading…</div>}
+          {!change && <div className="hint">A Viewer of this Hive runs no scripts.</div>}
+          {!listed && change && <div className="hint">Loading…</div>}
           {listed && groups.length === 0 && (
             <div className="hint scripts-empty">
               <span>
@@ -144,12 +146,7 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
                     <button
                       type="button"
                       className="script-main"
-                      title={
-                        change
-                          ? `Run in a new terminal: ${script.command}`
-                          : `A Viewer runs no script: ${script.command}`
-                      }
-                      disabled={!change}
+                      title={`Run in a new terminal: ${script.command}`}
                       onClick={() => run(script)}
                     >
                       <PlayIcon {...ICON} className="script-play" />

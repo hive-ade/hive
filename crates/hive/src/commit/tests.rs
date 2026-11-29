@@ -443,19 +443,19 @@ fn the_service_answers_only_its_git_requests_and_never_for_a_folder_project() {
         staged: false,
     };
     assert_eq!(
-        answer(&gh, &projects, unstage),
+        answer(&gh, &projects, unstage, &[]),
         [Control::GitFailed {
             worktree: id.clone(),
             action: GitAction::Unstage,
             message: format!("{id} is not a worktree of a followed project"),
         }]
     );
-    assert_eq!(answer(&gh, &projects, Control::ListProjects), []);
+    assert_eq!(answer(&gh, &projects, Control::ListProjects, &[]), []);
     // A repository's worktree: each request answers as its function does.
     let (_repo, dir) = repo(true);
     let root = projects.add(&dir.display().to_string()).unwrap().id;
     std::fs::write(Path::new(&root).join("a.txt"), "b\n").unwrap();
-    let ask = |request| answer(&gh, &projects, request);
+    let ask = |request| answer(&gh, &projects, request, &[]);
     let stage = Control::StageFiles {
         worktree: root.clone(),
         paths: vec!["a.txt".into()],
@@ -481,6 +481,30 @@ fn the_service_answers_only_its_git_requests_and_never_for_a_folder_project() {
             message: "A commit message is needed".into(),
         }]
     );
+    // A teammate's commit has their author, set over the space's; the committer stays.
+    git(Path::new(&root), &["config", "user.name", "Me"]);
+    git(Path::new(&root), &["config", "user.email", "me@x"]);
+    std::fs::write(Path::new(&root).join("a.txt"), "c\n").unwrap();
+    assert!(matches!(
+        &ask(Control::StageFiles {
+            worktree: root.clone(),
+            paths: vec!["a.txt".into()],
+            staged: true,
+        })[..],
+        [Control::GitDone { .. }]
+    ));
+    let commit = Control::Commit {
+        worktree: root.clone(),
+        message: "by bob".into(),
+    };
+    let author = [
+        ("GIT_AUTHOR_NAME", "Bob".to_owned()),
+        ("GIT_AUTHOR_EMAIL", "bob@example.com".to_owned()),
+    ];
+    let done = answer(&gh, &projects, commit, &author);
+    assert!(matches!(&done[..], [Control::GitDone { .. }]), "{done:?}");
+    let log = git(Path::new(&root), &["log", "-1", "--format=%an <%ae>"]);
+    assert_eq!(log.trim(), "Bob <bob@example.com>");
     let none = "main has no upstream and this repository has no remote origin";
     let target = Control::GetPushTarget {
         worktree: root.clone(),

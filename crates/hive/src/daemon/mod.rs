@@ -459,6 +459,10 @@ struct State {
     /// The owner's keep time (26.15), from the owner's last app: how long the terminals are
     /// kept once no session is left (spike §4).
     owner_keep: std::sync::Mutex<Option<Duration>>,
+    /// The terminals teammates opened (29.13b), by the service's id, until they exit: never
+    /// any other session's, not even once their session ended (the orchestrator's default until
+    /// 29.14).
+    foreign: std::sync::Mutex<HashSet<u32>>,
     /// Tells the service's life that a session ended (set by [`serve`]).
     life: std::sync::OnceLock<mpsc::Sender<Gone>>,
     /// Open terminals by the service's id, which is also the `HIVE_TERMINAL_ID`; each session
@@ -579,6 +583,7 @@ impl State {
             apps: Default::default(),
             next_session: AtomicU64::new(0),
             owner_keep: Default::default(),
+            foreign: Default::default(),
             life: Default::default(),
             terminals: Mutex::new(HashMap::new()),
             inputs: Default::default(),
@@ -781,8 +786,11 @@ impl State {
             | Control::BroughtBack { project, .. } => (std::slice::from_mut(project), false),
             _ => return,
         };
+        // The owner's current space's, and each teammate's selected one's (29.13b).
+        let selected: Vec<String> = (self.apps.all().iter()).filter_map(|s| s.space()).collect();
         for project in projects {
-            if !every || self.projects.in_current(project) {
+            let shown = |space: &String| self.projects.in_space(project, space);
+            if !every || self.projects.in_current(project) || selected.iter().any(shown) {
                 health::fill(project);
             }
             if all {
@@ -792,6 +800,22 @@ impl State {
                 }
             }
         }
+    }
+
+    fn foreign(&self) -> std::sync::MutexGuard<'_, HashSet<u32>> {
+        self.foreign
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The git author of what a teammate's `session` commits (D29.2): their Sharing entry's
+    /// name and e-mail, set last so they win over the space's; none for the owner's.
+    fn git_author(&self, session: &Session) -> Vec<(&'static str, String)> {
+        #[cfg(unix)]
+        let author = (session.guest()).map(|guest| self.share.store.git_author_env(guest));
+        #[cfg(windows)]
+        let author = session.who.as_ref().map(|_| Vec::new());
+        author.unwrap_or_default()
     }
 
     /// Whether at most one app is connected: a reply to it goes to every app.
@@ -838,7 +862,12 @@ impl State {
 
     /// What the shared spaces hold, when `needed`.
     fn scope_if(&self, needed: bool) -> Option<Scope> {
-        needed.then(|| Scope::new(&self.projects.every_space(), &self.shared_spaces()))
+        needed.then(|| self.shared_scope())
+    }
+
+    /// What the shared spaces hold now.
+    fn shared_scope(&self) -> Scope {
+        Scope::new(&self.projects.every_space(), &self.shared_spaces())
     }
 
     /// The ids of the spaces shared with teammates (29.12); none on Windows.
@@ -854,10 +883,12 @@ impl State {
     async fn to_app(&self, channel: u32, message: &Control) {
         let sessions = self.apps.all();
         let scope = self.scope(&sessions);
-        // The terminals some session has: only theirs get its messages.
-        let taken: HashSet<u32> = (sessions.iter())
+        // The terminals some session has, and the teammates' (29.13b): only theirs get its
+        // messages.
+        let mut taken: HashSet<u32> = (sessions.iter())
             .flat_map(|s| s.channels().mapped().collect::<Vec<_>>())
             .collect();
+        taken.extend(self.foreign().iter().copied());
         for session in &sessions {
             session.deliver(channel, message, (scope.as_ref(), &taken));
         }
@@ -928,8 +959,8 @@ impl State {
         session: &Arc<Session>,
         request: impl FnOnce(&Projects) -> Control + Send + 'static,
     ) {
-        let (state, session) = (self.clone(), session.clone());
-        tokio::spawn(async move { state.answer(&session, request).await });
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move { state.answer(&session, request).await });
     }
 
     /// Answers `read_file` (24.2) off the frame loop: its `file_range`, then the bytes in a data
@@ -940,8 +971,8 @@ impl State {
         (id, token, path): (u32, String, String),
         range: (u64, u32),
     ) {
-        let (state, session) = (self.clone(), session.clone());
-        tokio::spawn(async move {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
             let (reply, bytes) = tokio::task::block_in_place(|| {
                 crate::file::answer::read(&state.projects, id, &token, &path, range)
             });
@@ -960,8 +991,8 @@ impl State {
         session: &Arc<Session>,
         request: impl FnOnce(&Projects) -> Control + Send + 'static,
     ) {
-        let (state, session) = (self.clone(), session.clone());
-        tokio::spawn(async move {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
             let _turn = state.changing.lock().await;
             state.answer(&session, request).await;
         });
@@ -1026,12 +1057,18 @@ impl State {
         session: &Arc<Session>,
         request: impl FnOnce(&[Project], &Sessions, HashSet<String>) -> Control + Send + 'static,
     ) {
-        let (state, session) = (self.clone(), session.clone());
-        tokio::spawn(async move {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
             let agents = state.agents.lock().await.keys().cloned().collect();
             let asked = state.clone();
+            // A teammate's are its selected space's (D29.9), never the owner's current one.
+            let space = session.space();
             state.projects(&session, move |projects| {
-                request(&projects.current(), &asked.accounts_sessions(None), agents)
+                let shown = match &space {
+                    Some(space) => projects.of_space(space),
+                    None => projects.current(),
+                };
+                request(&shown, &asked.accounts_sessions(None), agents)
             });
         });
     }
@@ -1099,8 +1136,8 @@ impl State {
     /// Answers `claude_logins` (21.6) off the frame loop: each account's config file is read,
     /// with each account's name and whether a `claude` is found (27.11).
     fn claude_logins(self: &Arc<Self>, session: &Arc<Session>) {
-        let (state, session) = (self.clone(), session.clone());
-        tokio::spawn(async move {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
             let claude = state.user_claude().await.is_some();
             let dirs = state.settings.account_dirs();
             let logins = tokio::task::block_in_place(|| {
@@ -1120,8 +1157,8 @@ impl State {
         gh_config_dir: Option<String>,
         switch: Option<GhAccount>,
     ) {
-        let (state, session) = (self.clone(), session.clone());
-        tokio::spawn(async move {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
             let gh = state.gh().await;
             let (accounts, problem) = tokio::task::block_in_place(|| {
                 match crate::spaces::gh_config_dir(gh_config_dir.clone(), true) {
@@ -1146,8 +1183,8 @@ impl State {
         gh_config_dir: Option<String>,
         account: GhAccount,
     ) {
-        let (state, session) = (self.clone(), session.clone());
-        tokio::spawn(async move {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
             let gh = state.gh().await;
             let found = tokio::task::block_in_place(|| {
                 let dir = crate::spaces::gh_config_dir(gh_config_dir, true)?;
@@ -1168,11 +1205,12 @@ impl State {
     /// Answers a git request of the Changes panel (27.6) off the frame loop: git, its hooks and
     /// a push's network may take minutes. The files watch sends the changes it made.
     fn git(self: &Arc<Self>, session: &Arc<Session>, request: Control) {
-        let (state, session) = (self.clone(), session.clone());
-        tokio::spawn(async move {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
             let gh = state.gh().await;
+            let author = state.git_author(&session);
             let replies = tokio::task::block_in_place(|| {
-                crate::commit::answer(&gh, &state.projects, request)
+                crate::commit::answer(&gh, &state.projects, request, &author)
             });
             for reply in replies {
                 state.reply(&session, 0, &reply);
@@ -1183,8 +1221,11 @@ impl State {
     /// Answers a request of the pull requests (9.31) or Actions (9.32) view off the frame
     /// loop: `gh` asks GitHub.
     fn github(self: &Arc<Self>, session: &Arc<Session>, request: Control) {
-        let (state, session) = (self.clone(), session.clone());
-        tokio::spawn(async move {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            // What an open fetched is kept for teammates (29.13b).
+            #[cfg(unix)]
+            let key = share::open_key(&request);
             // A checkout or an issue makes a worktree: in turn with the registry watch, as
             // `change_worktrees`.
             let _turn = match request {
@@ -1213,15 +1254,28 @@ impl State {
                     .iter_mut()
                     .for_each(|reply| state.with_health(reply, state.alone()));
                 // The offers a list raised (17.27), before the replies.
-                let offers = replies.iter().flat_map(|reply| state.offers_of(reply));
-                let mut offers: Vec<Control> = offers.collect();
+                let mut offers = state.offers_for(&session, &replies);
                 offers.append(&mut replies);
                 offers
             });
+            #[cfg(unix)]
+            state.keep_opened(key, &replies);
             for reply in replies {
                 state.reply(&session, 0, &reply);
             }
         });
+    }
+
+    /// The offers `replies` raise, for `session`: the owner's alone, since raising them uses
+    /// them up and keeps what was offered (a teammate's list raises none, 29.13b).
+    fn offers_for(&self, session: &Session, replies: &[Control]) -> Vec<Control> {
+        if !session.owner() {
+            return Vec::new();
+        }
+        replies
+            .iter()
+            .flat_map(|reply| self.offers_of(reply))
+            .collect()
     }
 
     /// The offers to remove a worktree a `pulls` reply raises (17.27), against the project's
@@ -1332,8 +1386,8 @@ impl State {
         // A change (add, resolve, delete) is every session's (spike §4: comments are shared);
         // the list the asker's.
         let listed = matches!(request, crate::comments::Request::List);
-        let (state, session) = (self.clone(), session.clone());
-        tokio::spawn(async move {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
             let reply = tokio::task::block_in_place(|| {
                 crate::comments::answer(&state.projects, &state.comments, path, request)
             });
@@ -1420,8 +1474,8 @@ impl State {
 
     /// Answers `list_changes` off the frame loop.
     fn list_changes(self: &Arc<Self>, session: &Arc<Session>, path: String, base: DiffBase) {
-        let (state, session) = (self.clone(), session.clone());
-        tokio::spawn(async move {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
             let titles = state.titles().await;
             let reply = tokio::task::block_in_place(|| {
                 let projects = state.projects.list();
@@ -1439,8 +1493,8 @@ impl State {
         (path, base): (String, DiffBase),
         files: (Vec<String>, bool),
     ) {
-        let (state, session) = (self.clone(), session.clone());
-        tokio::spawn(async move {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
             let titles = state.titles().await;
             let reply = tokio::task::block_in_place(|| {
                 let projects = state.projects.list();
@@ -1478,8 +1532,8 @@ impl State {
     /// Answers `list_scripts` off the frame loop; the answer is remembered as what `session`
     /// has, so a change to those scripts is sent unasked ([`State::rescript`]).
     fn list_scripts(self: &Arc<Self>, session: &Arc<Session>, path: String) {
-        let (state, session) = (self.clone(), session.clone());
-        tokio::spawn(async move {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
             let reply = tokio::task::block_in_place(|| state.scripts(&path));
             *session.scripted() = scripts_only(reply.clone());
             state.reply(&session, 0, &reply);
@@ -1587,6 +1641,25 @@ impl State {
 fn new_to(session: &Session, reply: &Control) -> bool {
     !matches!(reply, Control::Sessions { .. })
         || session.listed().replace(reply.clone()).as_ref() != Some(reply)
+}
+
+/// A list of pull requests or runs as asked, but never forced past its interval.
+#[cfg(unix)]
+fn unforced(request: Control) -> Control {
+    match request {
+        Control::ListPulls { project, .. } => Control::ListPulls {
+            project,
+            force: false,
+        },
+        Control::ListRuns {
+            project, branch, ..
+        } => Control::ListRuns {
+            project,
+            branch,
+            force: false,
+        },
+        other => other,
+    }
 }
 
 /// Sends the worktree statuses that changed, every `interval` (first right away). Paused while
@@ -1785,6 +1858,39 @@ fn test_state_with(dir: &Path, power: Option<Box<dyn power::Power>>) -> Arc<Stat
     )
     .with_power(power);
     Arc::new(state)
+}
+
+/// A teammate's app (bob's, in `role`, `space` selected) connected to `state`, for a test, as
+/// [`test_app`].
+#[cfg(all(test, unix))]
+fn test_guest(
+    state: &State,
+    role: hive_protocol::ShareRole,
+    space: Option<&str>,
+) -> (
+    Arc<Session>,
+    mpsc::UnboundedReceiver<Frame>,
+    mpsc::UnboundedReceiver<Frame>,
+) {
+    let (control, control_rx) = mpsc::unbounded_channel();
+    let (terminal, terminal_rx) = mpsc::unbounded_channel();
+    let who = Some(hive_protocol::Guest {
+        name: "bob".into(),
+        display: "Bob".into(),
+        role,
+    });
+    let space = space.map(str::to_owned);
+    let session = Session::new(
+        state.session_id(),
+        who,
+        (None, None),
+        space,
+        control,
+        terminal,
+    );
+    let session = Arc::new(session.bounded(session::IN_FLIGHT));
+    state.apps.lock().push(session.clone());
+    (session, control_rx, terminal_rx)
 }
 
 /// An app of the owner's connected to `state`, for a test: its session, with `keep` (26.15),

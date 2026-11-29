@@ -1645,6 +1645,14 @@ async fn the_local_settings_link_the_hosts_and_requests_go_to_each_host_s_link()
     let failed = json!({"type": "sharing_failed", "message": "no"});
     remote.writer.send(raw(&failed)).await.unwrap();
     assert_eq!(next_of(&mut rx, "sharing_failed").await["host"], "gpu");
+    // A shared service's refusal of a teammate's request reaches the UI (29.13b), never silent.
+    let refused = json!({"type": "not_allowed", "request": "save_file"});
+    remote.writer.send(raw(&refused)).await.unwrap();
+    let shown = next_of(&mut rx, "not_allowed").await;
+    assert_eq!(
+        (&shown["host"], &shown["request"]),
+        (&json!("gpu"), &json!("save_file"))
+    );
     let state = |state: &str| json!({"type": "agent_state", "id": "a", "state": state, "urgency": 2, "pending": false, "interrupted": false, "alert": null, "notify": false, "subagents": [], "activity": null, "since_ms": 1});
     remote.writer.send(raw(&state("working"))).await.unwrap();
     assert_eq!(next_of(&mut rx, "agent_state").await["host"], "gpu");
