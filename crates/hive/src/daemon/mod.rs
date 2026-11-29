@@ -1529,10 +1529,9 @@ impl State {
         let comment = comments.iter().find(|c| c.id == id);
         // No one to mention on Windows: a service there is never shared.
         #[cfg(unix)]
-        let people = comment.and_then(|_| self.mentionable(path));
+        let people = (comment.and_then(|_| self.mentionable(path))).unwrap_or_default();
         #[cfg(windows)]
-        let people: Option<Vec<(String, String)>> = None;
-        let people = people.unwrap_or_default();
+        let people: Vec<(String, String)> = Vec::new();
         let people: Vec<(&str, &str)> = (people.iter())
             .map(|(login, display)| (login.as_str(), display.as_str()))
             .collect();
