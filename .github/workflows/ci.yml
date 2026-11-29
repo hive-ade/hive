@@ -236,7 +236,9 @@ jobs:
           export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
           HOME=$lab/home HIVE_CI_SSH=$lab/ssh HIVE_CI_BUILDS=$RUNNER_TEMP/builds HIVE_CI_RTT_MS=$RTT_MS \
             HIVE_CI_REPORT=$lab/report.md cargo test -p hive-app --features remote-ci --locked \
-            remote::tests::ci:: -- --nocapture
+            remote::tests::ci::a_real_remote_over_a_slow_lossy_link -- --exact --nocapture | tee "$lab/test.log"
+          # A renamed test matches nothing, and `cargo test` passes on nothing.
+          grep -q '^test result: ok\. 1 passed' "$lab/test.log"
       - if: always()
         run: cat "$RUNNER_TEMP/remote-lab/report.md" >> "$GITHUB_STEP_SUMMARY" || true
       - if: failure()
@@ -331,7 +333,10 @@ jobs:
           export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
           HOME=$lab/home HIVE_CI_SSH_ALICE=$lab/ssh-alice HIVE_CI_SSH_TEAM=$lab/ssh-team \
             HIVE_CI_BUILDS=$RUNNER_TEMP/builds HIVE_CI_ELSEWHERE=/var/tmp/hive-elsewhere \
-            cargo test -p hive-app --features remote-ci --locked remote::tests::ci_shared:: -- --nocapture
+            cargo test -p hive-app --features remote-ci --locked \
+            remote::tests::ci_shared::alice_shares_bob_joins_carol_and_dave_are_refused -- --exact --nocapture | tee "$lab/test.log"
+          # A renamed test matches nothing, and `cargo test` passes on nothing.
+          grep -q '^test result: ok\. 1 passed' "$lab/test.log"
       - if: failure()
         run: |
           docker exec hive-shared cat /var/log/sshd-hive.log || true

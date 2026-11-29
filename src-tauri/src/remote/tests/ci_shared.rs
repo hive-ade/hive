@@ -260,14 +260,16 @@ async fn alice_shares_bob_joins_carol_and_dave_are_refused() {
         "alice-box",
         "grep -F 'refused a connection on the shared socket' /tmp/hive-$(id -u)/daemon.log",
     );
-    assert_eq!(
-        log,
-        "hive: refused a connection on the shared socket (dave): dave is not on alice's Sharing list\n"
-    );
+    // dave's line, whatever other refusals the log holds.
+    let dave = "hive: refused a connection on the shared socket (dave): dave is not on alice's Sharing list";
+    assert!(log.lines().any(|line| line == dave), "{log:?}");
 
     // bob is still there, held: neither refusal touched his link.
     let link = guests.link("alice@bob-box").unwrap();
-    assert!(link.lock().unwrap().welcome.is_some());
+    let held = link.lock().unwrap();
+    assert!(held.welcome.is_some());
+    assert_eq!(held.status.as_ref().unwrap()["state"], "connected");
+    drop(held);
     guests.end();
     alices.end();
 }
