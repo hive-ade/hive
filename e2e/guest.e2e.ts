@@ -35,7 +35,7 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(tree.getByTitle(/Add project/)).toHaveCount(0);
     // (Shown on hover only: counted, not seen.)
     await expect(tree.locator(".new-chat")).toHaveCount(0);
-    await tree.getByRole("button", { name: "redesign" }).click({ button: "right" });
+    await tree.getByRole("button", { name: "redesign", exact: true }).click({ button: "right" });
     await expect(page.getByRole("menuitem")).toHaveText(["Copy path"]);
     await page.keyboard.press("Escape");
     await tree.getByRole("button", { name: "main", exact: true }).click();
@@ -105,7 +105,7 @@ for (const theme of ["one-dark", "one-light"]) {
     const bar = page.getByRole("contentinfo");
     await expect(bar.getByText("Dev · Collaborator on alice's Hive")).toBeVisible();
     await expect(tree.locator('.new-chat[aria-label="New chat in redesign"]')).toHaveCount(1);
-    await tree.getByRole("button", { name: "redesign" }).click({ button: "right" });
+    await tree.getByRole("button", { name: "redesign", exact: true }).click({ button: "right" });
     await expect(page.getByRole("menuitem", { name: "New terminal here" })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Push…" })).toHaveCount(0);
     await page.getByRole("menuitem", { name: "New terminal here" }).click();
