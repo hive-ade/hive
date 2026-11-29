@@ -59,6 +59,7 @@ export const REMOTE_TYPES = [
   "files",
   "changes",
   "comments",
+  "mentions",
   "commits",
   "scripts",
   "search_results",

@@ -352,6 +352,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Viewer,
         ),
         (Control::DeleteComment { path: w(), id: 1 }, Viewer),
+        (Control::ReadMention { id: "1".into() }, Viewer),
         (
             Control::EditComment {
                 path: w(),
@@ -611,6 +612,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Files",
     "Changes",
     "Comments",
+    "Mentions",
     "Commits",
     "Scripts",
     "Sessions",
@@ -758,13 +760,15 @@ fn every_place_a_request_names_is_checked() {
         }
         let json = serde_json::to_value(&request).unwrap();
         let fields = ["path", "worktree", "project", "cwd", "token", "id"];
-        // A session's id is no place: its files are filtered on the way out (D29.9). Nor is a
-        // `view`'s worktree: presence names it only when a shared space holds it (29.15).
-        let filtered = matches!(
-            request,
-            Control::ListSessionFiles { .. } | Control::View { .. }
-        );
-        let names = !filtered && fields.iter().any(|field| json.get(field).is_some());
+        // A session's id is no place: its files are filtered on the way out (D29.9).
+        let session = matches!(request, Control::ListSessionFiles { .. });
+        // A mention's id is its person's own, the person from the session (29.17).
+        let mention = matches!(request, Control::ReadMention { .. });
+        // Nor is a `view`'s worktree: presence names it only when a shared space holds it
+        // (29.15).
+        let view = matches!(request, Control::View { .. });
+        let unnamed = session || mention || view;
+        let names = !unnamed && fields.iter().any(|field| json.get(field).is_some());
         assert_eq!(!places(&request).is_empty(), names, "{request:?}");
     }
     let file = Control::SaveFile {
@@ -860,6 +864,7 @@ fn a_teammate_is_sent_only_what_its_audience_lets_it_see() {
             "Error",
             "FileRange",
             "SpaceFailed",
+            "Mentions",
             "Presence"
         ]
     );

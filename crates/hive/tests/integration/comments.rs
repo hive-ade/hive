@@ -109,6 +109,11 @@ async fn comments_follow_their_code_are_kept_and_go_with_the_worktree() {
             message: error.into()
         }
     );
+    // No one mentions the owner of an unshared service (29.17): reading one is nothing, and the
+    // next answer is the next request's.
+    conn.send(0, Control::ReadMention { id: "1".into() }).await;
+    let listed = ask(&mut conn, Control::ListComments { path: wt.clone() }).await;
+    assert_eq!(comments(listed, &wt).len(), 2);
     let delete = Control::DeleteComment {
         path: wt.clone(),
         id: 2,

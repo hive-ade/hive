@@ -408,14 +408,82 @@ impl State {
         self.sharing_message()
     }
 
-    /// The people `gone` from the Sharing list leave no seen marks (29.17): the owner's room in
-    /// `seen.json` counts on it.
+    /// The people `gone` from the Sharing list leave no seen marks and no mentions (29.17): the
+    /// owner's room in `seen.json` counts on it.
     fn forget_people(&self, gone: &[String]) {
         for login in gone {
             if let Err(err) = self.seen.forget_guest(login) {
                 eprintln!("hive: warning: cannot drop the seen marks of {login}: {err}");
             }
         }
+        self.forget_mentions(&|login, _| gone.iter().any(|g| g == login));
+    }
+
+    /// Who a comment of the worktree `path` may mention (29.17), by login and display name: the
+    /// Sharing list's people and the owner, when `path` is in a shared space; else no one.
+    pub(super) fn mentionable(&self, path: &str) -> Option<Vec<(String, String)>> {
+        // Nothing shared: nothing to resolve.
+        if self.share.spaces().is_empty() || !self.in_shared(&[Place::Folder(path.to_owned())]) {
+            return None;
+        }
+        let people = self.share.store.get().people.into_iter();
+        let people = people.map(|person| (person.login, person.display));
+        Some(
+            people
+                .chain([(self.owner_author().login, String::new())])
+                .collect(),
+        )
+    }
+
+    /// The mentions of `login` (`session`'s person) as `session` gets them (29.17): a
+    /// teammate's only of the shared spaces' worktrees, whatever the file holds (defence in
+    /// depth: the cleanup at a change of the Sharing list already drops the others).
+    pub(super) fn mentions_of(
+        &self,
+        session: &Session,
+        login: &str,
+    ) -> Vec<hive_protocol::multiplayer::Mention> {
+        let items = self.mentions.list(login);
+        if session.owner() || items.is_empty() {
+            return items;
+        }
+        let (shared, _) = self.shared_worktrees();
+        (items.into_iter())
+            .filter(|m| shared.contains(&m.worktree))
+            .collect()
+    }
+
+    /// The worktrees of the shared spaces' projects, by their paths as followed (never resolved:
+    /// a folder not there yet, a volume not mounted, keeps its mentions); and whether every one
+    /// of those projects was listed (one whose `git worktree list` failed lists none).
+    fn shared_worktrees(&self) -> (std::collections::HashSet<String>, bool) {
+        let scope = self.shared_scope();
+        let projects = self.projects.list();
+        let shared: Vec<_> = projects.iter().filter(|p| scope.holds(p)).collect();
+        let whole = shared.iter().all(|p| p.error.is_none());
+        let paths = (shared.iter()).flat_map(|p| p.worktrees.iter().map(|w| w.path.clone()));
+        (paths.collect(), whole)
+    }
+
+    /// Keeps only the mentions of people on the Sharing list now (and the owner's) in its
+    /// shared spaces' worktrees (29.17): a person removed, a space unshared or a worktree gone
+    /// takes theirs along.
+    fn prune_mentions(&self) {
+        // With none kept, nothing is listed (the projects' listing is not refreshed for it).
+        if self.mentions.is_empty() {
+            return;
+        }
+        let people: Vec<String> = (self.share.store.get().people.into_iter())
+            .map(|person| person.login)
+            .collect();
+        let owner = self.owner_author().login;
+        // A project whose worktrees could not be listed now (git failing, its folder away for a
+        // moment) keeps every mention: only people taken off the list lose theirs then.
+        let (shared, whole) = self.shared_worktrees();
+        self.forget_mentions(&|login, m| {
+            let listed = login == owner || people.iter().any(|p| p == login);
+            !listed || (whole && !shared.contains(&m.worktree))
+        });
     }
 
     /// Opens the shared socket when sharing is on (again, for another group: a new opening),
@@ -465,6 +533,7 @@ impl State {
         for seat in lock(&share.guests).iter().filter(|seat| !listed(seat)) {
             seat.close.notify_one();
         }
+        self.prune_mentions();
         // What presence names follows the shared spaces (29.15).
         self.reshow_presence();
     }
@@ -757,6 +826,7 @@ async fn served(
     let writing = write_prioritized(out(writer), control_rx, terminal_rx, Some(limits));
     let mut writing = tokio::spawn(writing);
     state.welcome_guest(&session);
+    tokio::task::block_in_place(|| state.welcome_mentions(&session));
     state.presence_join(&session);
     let mut reader = FramedRead::new(read, FrameCodec);
     let mut rate = Rate::default();
@@ -904,7 +974,11 @@ async fn serve(state: &Arc<State>, session: &Arc<Session>, (channel, request): (
             tokio::task::block_in_place(|| state.welcome_guest(session));
         }
         Control::ListProjects => tokio::task::block_in_place(|| state.welcome_guest(session)),
-        Control::Resync => state.snapshot_for(session).await,
+        Control::Resync => {
+            state.snapshot_for(session).await;
+            // A reloaded UI cleared its list with the welcome replayed (29.17).
+            tokio::task::block_in_place(|| state.welcome_mentions(session));
+        }
         // Its `bye` is ruled before, so this is never the end of its session. Its lists never
         // skip their interval, and what it opens is answered from the last fetch within
         // `GH_KEPT`: `gh` runs on the owner's login and rate limit.

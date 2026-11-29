@@ -772,6 +772,21 @@
     "error": null
   },
   {
+    "type": "mentions",
+    "items": [
+      {
+        "id": "7",
+        "worktree": "/r",
+        "comment": 1,
+        "file": "src/a.rs",
+        "line": 2,
+        "by": "bob",
+        "ms": 1700000000000,
+        "read": false
+      }
+    ]
+  },
+  {
     "type": "comments",
     "path": "/r",
     "comments": [

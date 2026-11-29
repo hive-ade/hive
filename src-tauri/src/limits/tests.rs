@@ -213,6 +213,18 @@ fn projects_sessions_commits_and_any_list_are_capped() {
     assert_eq!(check(&mut many), Err(over));
     assert_eq!(check(&mut list("files", "people", PEOPLE + 1)), Ok(()));
     assert_eq!(PEOPLE, 128);
+    // A person's mentions (29.17), in their `items`.
+    assert_eq!(check(&mut list("mentions", "items", MENTIONS)), Ok(()));
+    let over = format!(
+        "sent {} mentions, over the {MENTIONS} the app takes",
+        MENTIONS + 1
+    );
+    assert_eq!(
+        check(&mut list("mentions", "items", MENTIONS + 1)),
+        Err(over)
+    );
+    assert_eq!(check(&mut list("files", "items", MENTIONS + 1)), Ok(()));
+    assert_eq!(MENTIONS, 100);
     let over = format!(
         "sent a list of {} items, over the {LIST} the app takes",
         LIST + 1
@@ -401,4 +413,42 @@ fn only_https_urls_open_and_in_markdown_also_http_and_mail_addresses() {
     );
     let mail = openable("mailto:a@b.dev?subject=s&attach=/etc/passwd", true);
     assert_eq!(mail.as_deref(), Some("mailto:a@b.dev"));
+}
+
+#[test]
+fn a_mentions_list_counts_as_a_notification_only_with_an_unread_one_new_to_the_link() {
+    let start = Instant::now();
+    let list = |ids: &[(&str, bool)]| {
+        let items: Vec<Value> = (ids.iter())
+            .map(|(id, read)| json!({"id": id, "read": read}))
+            .collect();
+        json!({"type": "mentions", "items": items})
+    };
+    // The same unread one again and again (each read sends the list anew): never a flood.
+    let mut rate = Rate::default();
+    for _ in 0..3 * ALERTS {
+        assert_eq!(
+            rate.alert(start, &list(&[("1", false), ("2", true)])),
+            Ok(())
+        );
+    }
+    // A read one, or none, never counts; another kind with items neither.
+    let mut quiet = Rate::default();
+    for _ in 0..3 * ALERTS {
+        assert_eq!(quiet.alert(start, &list(&[("1", true)])), Ok(()));
+        assert_eq!(quiet.alert(start, &list(&[])), Ok(()));
+        let files = json!({"type": "files", "items": [{"id": "x", "read": false}]});
+        assert_eq!(quiet.alert(start, &files), Ok(()));
+    }
+    // A new unread one each time: past twenty, a flood.
+    let mut flood = Rate::default();
+    let ids: Vec<String> = (0..=ALERTS).map(|i| i.to_string()).collect();
+    for id in &ids[..ALERTS] {
+        assert_eq!(flood.alert(start, &list(&[(id, false)])), Ok(()));
+    }
+    let too_many = Err("sent more than 20 notifications in 10 seconds".to_owned());
+    assert_eq!(
+        flood.alert(start, &list(&[(&ids[ALERTS], false)])),
+        too_many
+    );
 }

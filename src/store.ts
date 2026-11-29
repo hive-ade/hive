@@ -52,6 +52,7 @@ import type {
   LineEdit,
   LineOrigin,
   LineSide,
+  Mention,
   NameCheck,
   NotificationPermission,
   PresencePerson,
@@ -620,6 +621,8 @@ export type HiveState = {
    * last save was refused (`failed`, null when it was not). A host is missing until asked.
    */
   sharing: Record<string, SharingView>;
+  /** Each host's mentions of the user (29.17), by host (`hostKey`), as its service last sent. */
+  mentions: Record<string, Mention[]>;
   /** The project a dialog opened for (e.g. the row's "New worktree"). */
   modalProject: string | null;
   /** The section Settings opens on (27.8: the hosts popover opens Hosts); null: its default. */
@@ -802,6 +805,7 @@ export const initialState: HiveState = {
   claudeLogins: null,
   hostClaude: null,
   sharing: {},
+  mentions: {},
   modalProject: null,
   settingsSection: null,
   modalWorktree: null,
@@ -2257,6 +2261,20 @@ export function pendingAgents(s: HiveState): Agent[] {
   return treeAgents(all).filter((a) => all.agentStates[a.id]?.pending);
 }
 /** Pending agents not seen since the bell was last opened: the bell's badge (8.5). */
+/** Every host's mentions of the user (29.17), the newest first, each with its host. */
+export function everyMention(
+  s: Pick<HiveState, "mentions">,
+): { host: string | null; mention: Mention }[] {
+  const all = Object.entries(s.mentions).flatMap(([key, items]) =>
+    items.map((mention) => ({ host: key === "" ? null : key, mention })),
+  );
+  return all.sort((a, b) => b.mention.ms - a.mention.ms);
+}
+
+/** How many mentions of the user are unread (29.17): the bell counts them. */
+export const unreadMentions = (s: HiveState): number =>
+  Object.values(s.mentions).reduce((n, items) => n + items.filter((m) => !m.read).length, 0);
+
 export function unseenPending(s: HiveState): number {
   const states = everyHost(s).agentStates;
   return pendingAgents(s).filter((a) => s.pendingSeen[a.id] !== states[a.id]?.state).length;

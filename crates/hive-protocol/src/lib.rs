@@ -1115,6 +1115,17 @@ pub enum Control {
         id: u64,
         body: String,
     },
+    /// The mentions kept for this app's person (29.17), oldest first, at most
+    /// [`multiplayer::MENTIONS_MOST`]: sent after `welcome` when there are some, and whenever
+    /// theirs change (a comment naming them added, edited or deleted, one read).
+    Mentions {
+        items: Vec<multiplayer::Mention>,
+    },
+    /// App → service (29.17): this app's person has read their mention `id` (the inbox was
+    /// opened). Answered by `Mentions` when it was unread.
+    ReadMention {
+        id: String,
+    },
     /// The review comments of the worktree `path` (27.3), oldest first, each where its code is
     /// now. Sent when asked, after a change to them, and after every refresh of the watched
     /// worktree while it has comments.
@@ -4463,6 +4474,18 @@ mod tests {
             "{json}"
         );
         assert_eq!(serde_json::from_str::<ReviewComment>(&json).unwrap(), mine);
+        let read = Control::ReadMention { id: "7".into() };
+        assert_eq!(
+            &Frame::control(0, &read).payload[..],
+            br#"{"type":"read_mention","id":"7"}"#
+        );
+        assert_eq!(Frame::control(0, &read).to_control().unwrap(), read);
+        let none = Control::Mentions { items: vec![] };
+        assert_eq!(
+            &Frame::control(0, &none).payload[..],
+            br#"{"type":"mentions","items":[]}"#
+        );
+        assert_eq!(Frame::control(0, &none).to_control().unwrap(), none);
         let edit = Control::EditComment {
             path: "/r".into(),
             id: 2,

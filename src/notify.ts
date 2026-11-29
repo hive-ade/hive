@@ -1,13 +1,26 @@
 import { agentHost, spaceLabel } from "./hosts";
-import type { AgentState, BackgroundStatus, HostMessage, ServiceMessage } from "./protocol";
+import type {
+  AgentState,
+  BackgroundStatus,
+  HostMessage,
+  Mention,
+  ServiceMessage,
+} from "./protocol";
 import { goToAgent } from "./shortcuts";
 import {
   activateTab,
   addToInbox,
+  endRestore,
   everyHost,
   findWorktree,
   type HiveState,
   hostView,
+  leaveSpace,
+  owner,
+  select,
+  setOpenFile,
+  showHost,
+  showPanelView,
   spaceOf,
   useHive,
 } from "./store";
@@ -133,6 +146,12 @@ export function notify(
     offerRemoval(s, message, wall);
     return;
   }
+  if (message.type === "mentions") {
+    mentioned(s, message, now);
+    return;
+  }
+  // A new service: its list comes again, first.
+  if (message.type === "welcome") forgetHostMentions(message.host);
   if (message.type === "command_finished" || message.type === "terminal_notification") {
     const text = terminalAlertText(s, message);
     const failed = message.type === "command_finished" && !!message.exit;
@@ -156,6 +175,91 @@ export function notify(
   addToInbox({ agent: id, state, at: wall, text: text.title, space: spaceName(s, id), ...host });
   toneAt(s, now);
   if (message.notify) void transport.showNotification(text.title, text.body, id);
+}
+
+/**
+ * The mentions each host's app was told of since its link last came up, by host (29.17): one
+ * an edit gave back (its id again) alerts no more.
+ */
+const knownMentions = new Map<string, Set<string>>();
+
+/** Characters a mention's file name never shows (29.17): control and bidirectional ones. */
+const UNSHOWN = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+/** The most characters of a mention's file name shown. */
+export const MENTION_FILE_CHARS = 200;
+
+/** A mention's file name as shown: without control or bidi characters, cut short. */
+export const mentionFile = (file: string) =>
+  Array.from(file.replace(UNSHOWN, "")).slice(0, MENTION_FILE_CHARS).join("");
+
+/** The most characters of a mention's author shown: a display name's. */
+export const MENTION_BY_CHARS = 40;
+
+/** A mention's author as shown: cleaned as its file name, cut at a display name's length. */
+export const mentionBy = (by: string) =>
+  Array.from(by.replace(UNSHOWN, "")).slice(0, MENTION_BY_CHARS).join("");
+
+/** What a mention says (29.17): "bob mentioned you in src/x.rs:12". */
+export const mentionText = (m: Mention) =>
+  `${mentionBy(m.by)} mentioned you in ${mentionFile(m.file)}:${m.line}`;
+
+/** What an OS notification of a mention carries as its `agent`, so its click finds it. */
+const MENTION_CLICK = "mention:";
+
+/**
+ * A host's mentions of the user came (29.17): the bell's inbox lists them as the service keeps
+ * them. One new and unread since the host's first list (after its link came up) plays the tone
+ * and shows an OS notification (#5), except while Hive's window has the focus and the comment's
+ * file is shown on its host.
+ */
+function mentioned(s: HiveState, m: Extract<HostMessage, { type: "mentions" }>, now: number) {
+  const key = m.host ?? "";
+  const known = knownMentions.get(key);
+  knownMentions.set(key, new Set([...(known ?? []), ...m.items.map((item) => item.id)]));
+  if (!known) return;
+  const fresh = m.items.filter((item) => !item.read && !known.has(item.id));
+  const inView = (item: Mention) =>
+    s.focused &&
+    (s.host ?? "") === key &&
+    s.fileShown &&
+    s.openFile?.worktree === item.worktree &&
+    s.openFile.path === item.file;
+  const first = fresh.find((item) => !inView(item));
+  if (!first) return;
+  toneAt(s, now);
+  const place = m.host === undefined ? "" : ` on ${m.host}`;
+  const where = [key, first.worktree, first.file, first.line].join("\n");
+  void transport.showNotification(
+    `${mentionBy(first.by)} mentioned you`,
+    `${mentionFile(first.file)}:${first.line}${place}`,
+    `${MENTION_CLICK}${where}`,
+  );
+}
+
+/** A host's link came up again, or went (29.17): its next list is its first. */
+export const forgetHostMentions = (host: string | undefined) => knownMentions.delete(host ?? "");
+
+/** Forgets the mentions known (tests). */
+export const forgetMentions = () => knownMentions.clear();
+
+/**
+ * Goes to a mention's comment (29.17): its host, its worktree selected (its space with it, as
+ * for an agent), its file at its line, and the Comments view.
+ */
+export function goToMention(host: string | null, worktree: string, file: string, line: number) {
+  endRestore();
+  showHost(host);
+  const s = useHive.getState();
+  const project = owner(s.projects, worktree);
+  const space = spaceOf(s, project?.id ?? null);
+  const away = space && space.id !== s.currentSpace;
+  if (away) {
+    void transport.selectSpace(space.id);
+    useHive.setState(leaveSpace(s));
+  }
+  if (findWorktree(s.projects, worktree)) select(worktree);
+  setOpenFile({ worktree, path: file }, false, line);
+  showPanelView("comments");
 }
 
 type BackgroundFinished = Extract<ServiceMessage, { type: "background_finished" }>;
@@ -296,6 +400,13 @@ export function terminalAlertText(s: HiveState, m: TerminalAlert): AlertText & {
  * nothing; the app side already brought the window up.
  */
 export function goToClicked(id: string): void {
+  if (id.startsWith(MENTION_CLICK)) {
+    const [host = "", worktree = "", file = "", line = "0"] = id
+      .slice(MENTION_CLICK.length)
+      .split("\n");
+    goToMention(host === "" ? null : host, worktree, file, Number(line));
+    return;
+  }
   const s = useHive.getState();
   const agent = everyHost(s).agents[id];
   const tab = s.tabs.find((t) => `${TERMINAL_CLICK}${t.id}` === id);
@@ -332,9 +443,11 @@ function linkChanged(s: HiveState, m: Extract<HostMessage, { type: "host_link" }
   if (m.state === "removed") {
     linked.delete(m.host);
     settling.delete(m.host);
+    forgetHostMentions(m.host);
     return;
   }
   if (m.state !== "connected" || s.links[m.host]?.state === "connected") return;
+  forgetHostMentions(m.host);
   if (!linked.has(m.host)) {
     linked.add(m.host);
     return;

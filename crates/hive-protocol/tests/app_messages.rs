@@ -87,6 +87,7 @@ sort! {
         | ResolveComment
         | DeleteComment
         | EditComment
+        | ReadMention
         | ListScripts
         | ListSessions
         | LocateSession
@@ -126,6 +127,7 @@ sort! {
         | AgentsListed;
     received:
         Welcome
+        | Mentions
         | VersionMismatch
         | TerminalOpened
         | TerminalExited
@@ -706,6 +708,18 @@ fn samples() -> Vec<Control> {
             }],
             truncated: false,
             error: None,
+        },
+        Mentions {
+            items: vec![multiplayer::Mention {
+                id: s("7"),
+                worktree: s("/r"),
+                comment: 1,
+                file: s("src/a.rs"),
+                line: 2,
+                by: s("bob"),
+                ms: 1_700_000_000_000,
+                read: false,
+            }],
         },
         Comments {
             path: s("/r"),

@@ -1799,6 +1799,8 @@ async fn a_collaborator_changes_the_shared_space_only_and_as_who_they_are() {
 async fn a_teammates_terminals_and_commits_name_them_as_their_author() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, _client) = guest_session(tmp.path(), "bob", ShareRole::Collaborator, &[]).await;
+    // Its welcome is written before its session is seated: wait for the session.
+    wait_until(|| state.apps.all().iter().any(|s| !s.owner())).await;
     let bob = state.apps.all().into_iter().find(|s| !s.owner()).unwrap();
     // No git name in his entry: none, the commit is the owner's.
     assert!(state.git_author(&bob).is_empty());
@@ -1960,6 +1962,8 @@ async fn a_teammates_requests_at_work_are_bounded_and_end_with_its_session() {
     let (state, mut client) = guest_session(tmp.path(), "bob", ShareRole::Viewer, &[default]).await;
     assert!(matches!(next(&mut client).await, Control::Spaces { .. }));
     assert!(matches!(next(&mut client).await, Control::Projects { .. }));
+    // Its welcome is written before its session is seated: wait for the session.
+    wait_until(|| state.apps.all().iter().any(|s| !s.owner())).await;
     let bob = state.apps.all().into_iter().find(|s| !s.owner()).unwrap();
     // As many requests at work as it may have: the next is answered `busy`, before any work.
     let mut held = Vec::new();
@@ -2602,5 +2606,374 @@ async fn a_comment_request_that_changes_nothing_is_answered_to_its_asker_only() 
     };
     assert_eq!(rights(&review(&mut bob, &add).await).len(), 1);
     assert_eq!(rights(&until(&mut alice, reviewed).await).len(), 1);
+    state.end_sharing();
+}
+
+/// The items of the next `mentions` `client` gets: each mention's comment, author, place and
+/// whether it was read.
+async fn mentions_of(client: &mut Client) -> Vec<(u64, String, String, u32, bool)> {
+    let message = until(client, |m| matches!(m, Control::Mentions { .. })).await;
+    let Control::Mentions { items } = message else {
+        unreachable!()
+    };
+    (items.into_iter())
+        .map(|m| (m.comment, m.by, m.file, m.line, m.read))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mention_reaches_its_person_live_and_at_welcome_and_follows_the_comment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let add = |body: &str| Control::AddComment {
+        path: shared_repo.clone(),
+        file: "a.txt".into(),
+        from: 1,
+        to: 1,
+        body: body.into(),
+    };
+    let edit = |id, body: &str| Control::EditComment {
+        path: shared_repo.clone(),
+        id,
+        body: body.into(),
+    };
+    let alices = |line| (1, "alice".to_owned(), "a.txt".to_owned(), line, false);
+    // Alice names bob: his apps are told; she is not (no one named her).
+    review(&mut alice, &add("@bob, a look?")).await;
+    assert_eq!(mentions_of(&mut bob).await, [alices(1)]);
+    // He names her back; naming himself is nothing.
+    review(&mut bob, &add("@alice yes, @bob here")).await;
+    let hers = mentions_of(&mut alice).await;
+    assert_eq!(hers, [(2, "bob".to_owned(), "a.txt".to_owned(), 1, false)]);
+    // Read: his apps are told so.
+    let id = state.mentions.list("bob")[0].id.clone();
+    bob.1
+        .send(Frame::control(0, &Control::ReadMention { id: id.clone() }))
+        .await
+        .unwrap();
+    let read = mentions_of(&mut bob).await;
+    assert_eq!(read, [(1, "alice".to_owned(), "a.txt".to_owned(), 1, true)]);
+    // An edit that no longer names him takes it away; one naming him again gives a new one.
+    review(&mut alice, &edit(1, "no one")).await;
+    assert_eq!(mentions_of(&mut bob).await, []);
+    review(&mut alice, &edit(1, "@bob again")).await;
+    assert_eq!(mentions_of(&mut bob).await, [alices(1)]);
+    // A second app of his is sent them right after its welcome, after the shared space.
+    let (mut second, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut second).await;
+    assert_eq!(mentions_of(&mut second).await, [alices(1)]);
+    // The comment deleted, its mention goes.
+    let delete = Control::DeleteComment {
+        path: shared_repo.clone(),
+        id: 1,
+    };
+    review(&mut alice, &delete).await;
+    assert_eq!(mentions_of(&mut bob).await, []);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mentions_are_of_shared_spaces_and_listed_people_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    // Only a shared space's comments mention anyone: the owner and the people on the list.
+    let elsewhere = crate::paths::canonical(tmp.path())
+        .unwrap()
+        .display()
+        .to_string();
+    assert_eq!(state.mentionable(&elsewhere), None);
+    let people = state.mentionable(&shared_repo).unwrap();
+    let alice = ("alice".to_owned(), String::new());
+    assert_eq!(people, [("bob".to_owned(), String::new()), alice]);
+    let named = |id| crate::mentions::Commented {
+        worktree: &shared_repo,
+        id,
+        file: "a.txt",
+        line: 1,
+        by: "alice",
+        ms: 1,
+    };
+    let bob = ["bob".to_owned()];
+    state.mentions.set(&named(1), &bob).unwrap();
+    // The space shared no more: the mention goes.
+    let sharing = |spaces: Vec<String>, people| Sharing {
+        spaces,
+        ..on(people)
+    };
+    let viewer = |login| person(login, ShareRole::Viewer);
+    let unshared = sharing(vec![], vec![viewer("bob")]);
+    tokio::task::block_in_place(|| state.set_sharing(unshared));
+    assert!(state.mentions.list("bob").is_empty());
+    // Bob taken off the list: his go.
+    let shared = vec![crate::spaces::DEFAULT_ID.to_owned()];
+    tokio::task::block_in_place(|| state.set_sharing(sharing(shared.clone(), vec![viewer("bob")])));
+    state.mentions.set(&named(1), &bob).unwrap();
+    let carol = sharing(shared.clone(), vec![viewer("carol")]);
+    tokio::task::block_in_place(|| state.set_sharing(carol));
+    assert!(state.mentions.list("bob").is_empty());
+    // The worktree forgotten: its mentions go.
+    state
+        .mentions
+        .set(&named(2), &["carol".to_owned()])
+        .unwrap();
+    state.forget_comments(std::slice::from_ref(&shared_repo));
+    assert!(state.mentions.list("carol").is_empty());
+    state.end_sharing();
+}
+
+/// `client` gets nothing within 200 ms, but `presence` (29.15's).
+async fn nothing_more(client: &mut Client) {
+    let next = quiet_for(client, Duration::from_millis(200)).await;
+    assert!(next.is_err(), "{next:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mentions_that_cannot_be_saved_change_nothing_and_a_read_of_none_says_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let named = crate::mentions::Commented {
+        worktree: &shared_repo,
+        id: 1,
+        file: "a.txt",
+        line: 1,
+        by: "alice",
+        ms: 1,
+    };
+    state.mentions.set(&named, &["bob".to_owned()]).unwrap();
+    let id = state.mentions.list("bob")[0].id.clone();
+    let read = |id: &str| Frame::control(0, &Control::ReadMention { id: id.into() });
+    // Not one of his: nothing.
+    bob.1.send(read("99")).await.unwrap();
+    nothing_more(&mut bob).await;
+    // The file cannot be written: a folder stands where it would be. Nothing changes.
+    let file = tmp.path().join("mentions.json");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    bob.1.send(read(&id)).await.unwrap();
+    nothing_more(&mut bob).await;
+    assert!(!state.mentions.list("bob")[0].read);
+    let add = Control::AddComment {
+        path: shared_repo.clone(),
+        file: "a.txt".into(),
+        from: 1,
+        to: 1,
+        body: "@alice see".into(),
+    };
+    review(&mut bob, &add).await;
+    assert!(state.mentions.list("alice").is_empty());
+    tokio::task::block_in_place(|| state.forget_people(&["bob".to_owned()]));
+    assert_eq!(state.mentions.list("bob").len(), 1);
+    // Once it can be written again, his go.
+    std::fs::remove_dir(&file).unwrap();
+    tokio::task::block_in_place(|| state.forget_people(&["bob".to_owned()]));
+    assert!(state.mentions.list("bob").is_empty());
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mentions_are_kept_with_the_comment_and_only_a_shared_spaces_reach_a_teammate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    // An unshared space's repository of alice's.
+    let env = hive_protocol::SpaceEnv::default();
+    state
+        .projects
+        .change_spaces(|s| s.create("Own", env))
+        .unwrap();
+    let own = repo(tmp.path(), "own");
+    std::fs::write(std::path::Path::new(&own).join("a.txt"), "hello\n").unwrap();
+    state.projects.add(&own).unwrap();
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let add = |path: &str, body: &str| Control::AddComment {
+        path: path.into(),
+        file: "a.txt".into(),
+        from: 1,
+        to: 1,
+        body: body.into(),
+    };
+    // Kept with the comment, before its answer: no later request can come between.
+    review(&mut bob, &add(&shared_repo, "@alice see")).await;
+    assert_eq!(state.mentions.list("alice").len(), 1);
+    assert_eq!(mentions_of(&mut alice).await.len(), 1);
+    // In the unshared repository, naming bob mentions no one, and nothing is sent.
+    review(&mut alice, &add(&own, "@bob see")).await;
+    assert!(state.mentions.list("bob").is_empty());
+    nothing_more(&mut bob).await;
+    // Bob reading alice's mention by its id: nothing, for anyone.
+    let hers = state.mentions.list("alice")[0].id.clone();
+    let read = Control::ReadMention { id: hers };
+    bob.1.send(Frame::control(0, &read)).await.unwrap();
+    nothing_more(&mut bob).await;
+    nothing_more(&mut alice).await;
+    assert!(!state.mentions.list("alice")[0].read);
+    // Even one kept of an unshared worktree (a race with an unsharing) never reaches him.
+    let named = |worktree, id| crate::mentions::Commented {
+        worktree,
+        id,
+        file: "a.txt",
+        line: 1,
+        by: "alice",
+        ms: 1,
+    };
+    let bobs = ["bob".to_owned()];
+    state.mentions.set(&named(&own, 9), &bobs).unwrap();
+    state.mentions.set(&named(&shared_repo, 8), &bobs).unwrap();
+    let (mut second, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut second).await;
+    let sent = mentions_of(&mut second).await;
+    assert_eq!(
+        sent,
+        [(8, "alice".to_owned(), "a.txt".to_owned(), 1, false)]
+    );
+    // The owner's own are all hers, wherever they are.
+    let hers = ["alice".to_owned()];
+    state.mentions.set(&named(&own, 7), &hers).unwrap();
+    let mut alice2 = owner(&state).await;
+    let all = mentions_of(&mut alice2).await;
+    assert_eq!(all.iter().map(|m| m.0).collect::<Vec<_>>(), [1, 7]);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worktree_removed_takes_its_mentions_and_a_restart_keeps_the_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    for (name, branch) in [("linked", "fix"), ("kept", "keep")] {
+        let at = tmp.path().join(name).display().to_string();
+        git(&shared_repo, &["worktree", "add", "-q", "-b", branch, &at]);
+    }
+    // Listed again, as the watch of its repository would.
+    state.projects.forget();
+    let project = state.projects.followed(&shared_repo).unwrap();
+    let linked = |name: &str| {
+        let found = project.worktrees.iter().find(|w| w.path.ends_with(name));
+        found.unwrap().path.clone()
+    };
+    let (path, kept) = (linked("/linked"), linked("/kept"));
+    for at in [&path, &kept] {
+        std::fs::write(std::path::Path::new(at).join("a.txt"), "hello\n").unwrap();
+    }
+    let mut alice = owner(&state).await;
+    let add = |path: &str| Control::AddComment {
+        path: path.into(),
+        file: "a.txt".into(),
+        from: 1,
+        to: 1,
+        body: "@bob see".into(),
+    };
+    review(&mut alice, &add(&path)).await;
+    review(&mut alice, &add(&shared_repo)).await;
+    review(&mut alice, &add(&kept)).await;
+    assert_eq!(state.mentions.list("bob").len(), 3);
+    let remove = Control::RemoveWorktree {
+        path: path.clone(),
+        force: true,
+    };
+    alice.1.send(Frame::control(0, &remove)).await.unwrap();
+    until(&mut alice, |m| matches!(m, Control::WorktreeRemoved { .. })).await;
+    let left: Vec<String> = (state.mentions.list("bob").into_iter())
+        .map(|m| m.worktree)
+        .collect();
+    assert_eq!(left, [shared_repo.clone(), kept.clone()]);
+    // Another run of the service over the same files: the shared repository's and its linked
+    // worktree's are kept.
+    drop(alice);
+    state.end_sharing();
+    drop(state);
+    std::fs::remove_dir_all(tmp.path().join("tmp")).unwrap();
+    let again = shared(tmp.path(), &[(me(), "bob")]);
+    let mut again = Arc::into_inner(again).unwrap();
+    again.share.owner = "alice".into();
+    let again = Arc::new(again);
+    again.apply_sharing();
+    let left: Vec<String> = (again.mentions.list("bob").into_iter())
+        .map(|m| m.worktree)
+        .collect();
+    assert_eq!(left, [shared_repo.clone(), kept.clone()]);
+    // A repository that cannot be listed for a moment keeps its mentions; a person taken off
+    // the list still loses theirs.
+    let git_dir = std::path::Path::new(&shared_repo).join(".git");
+    let away = tmp.path().join("git-away");
+    std::fs::rename(&git_dir, &away).unwrap();
+    again.projects.forget();
+    let listed = again.projects.list();
+    assert!(listed.iter().any(|p| p.error.is_some()), "{listed:?}");
+    again
+        .mentions
+        .set(&named_by(&kept, 9), &["carol".to_owned()])
+        .unwrap();
+    again.apply_sharing();
+    assert_eq!(again.mentions.list("bob").len(), 2);
+    assert!(again.mentions.list("carol").is_empty());
+    std::fs::rename(&away, &git_dir).unwrap();
+    again.end_sharing();
+}
+
+/// A mention of the comment `id` of `worktree`, by alice.
+fn named_by(worktree: &str, id: u64) -> crate::mentions::Commented<'_> {
+    crate::mentions::Commented {
+        worktree,
+        id,
+        file: "a.txt",
+        line: 1,
+        by: "alice",
+        ms: 1,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reloaded_ui_gets_its_mentions_again_on_resync() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    for login in ["alice", "bob"] {
+        let id = if login == "alice" { 1 } else { 2 };
+        state
+            .mentions
+            .set(&named_by(&shared_repo, id), &[login.to_owned()])
+            .unwrap();
+    }
+    // A reload replays the welcome (the app clears its list) then asks again: each is sent its own.
+    let resync = Frame::control(0, &Control::Resync);
+    alice.1.send(resync.clone()).await.unwrap();
+    let hers = mentions_of(&mut alice).await;
+    assert_eq!(
+        hers,
+        [(1, "alice".to_owned(), "a.txt".to_owned(), 1, false)]
+    );
+    bob.1.send(resync).await.unwrap();
+    let his = mentions_of(&mut bob).await;
+    assert_eq!(his, [(2, "alice".to_owned(), "a.txt".to_owned(), 1, false)]);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_the_sharing_list_keeps_the_owners_and_the_listed_peoples_mentions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let named = |id| crate::mentions::Commented {
+        worktree: &shared_repo,
+        id,
+        file: "a.txt",
+        line: 1,
+        by: "bob",
+        ms: 1,
+    };
+    for (id, login) in [(1, "alice"), (2, "bob"), (3, "carol")] {
+        state.mentions.set(&named(id), &[login.to_owned()]).unwrap();
+    }
+    // The list as it was: the owner's and bob's stay, carol (not on it) loses hers.
+    tokio::task::block_in_place(|| state.apply_sharing());
+    let counts = ["alice", "bob", "carol"].map(|login| state.mentions.list(login).len());
+    assert_eq!(counts, [1, 1, 0]);
     state.end_sharing();
 }
