@@ -607,15 +607,37 @@ fn project_id_of(message: &Control) -> Option<&str> {
 /// `message` without a diff's seen marks: a `changes` sent to every session carries someone
 /// else's (a reply carries the asker's own, 29.17).
 fn unmarked(message: &Control) -> Cow<'_, Control> {
-    let Control::Changes { .. } = message else {
+    let Control::Changes {
+        path,
+        base,
+        branch,
+        base_error,
+        files,
+        added,
+        removed,
+        error,
+        turns,
+        seen_by: _,
+    } = message
+    else {
         return Cow::Borrowed(message);
     };
-    let mut message = message.clone();
-    if let Control::Changes { files, seen_by, .. } = &mut message {
-        files.iter_mut().for_each(|file| file.seen = None);
-        seen_by.clear();
-    }
-    Cow::Owned(message)
+    let unseen = |file: &hive_protocol::ChangedFile| hive_protocol::ChangedFile {
+        seen: None,
+        ..file.clone()
+    };
+    Cow::Owned(Control::Changes {
+        path: path.clone(),
+        base: base.clone(),
+        branch: branch.clone(),
+        base_error: base_error.clone(),
+        files: files.iter().map(unseen).collect(),
+        added: *added,
+        removed: *removed,
+        error: error.clone(),
+        turns: turns.clone(),
+        seen_by: Vec::new(),
+    })
 }
 
 /// A teammate's copy of `message`, never an alert: `notify` false (until 29.16).

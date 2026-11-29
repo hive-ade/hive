@@ -4446,7 +4446,7 @@ mod tests {
 
     #[test]
     fn changes_are_tagged_json() {
-        let changes = Control::Changes {
+        let changes_by = |seen_by| Control::Changes {
             path: "/r".into(),
             base: DiffBase::Head,
             branch: Some("main".into()),
@@ -4469,8 +4469,9 @@ mod tests {
                 started_ms: 5,
                 late: true,
             }],
-            seen_by: Vec::new(),
+            seen_by,
         };
+        let changes = changes_by(Vec::new());
         assert_eq!(
             &Frame::control(0, &changes).payload[..],
             br#"{"type":"changes","path":"/r","base":"head","branch":"main","base_error":"e","files":[{"path":"b","status":"renamed","old_path":"a","added":1,"removed":null,"staged":"partly"}],"added":1,"removed":0,"error":null,"turns":[{"session":"s","title":"t","started_ms":5,"late":true}]}"#
@@ -4480,13 +4481,10 @@ mod tests {
         let old = serde_json::from_slice::<Control>(old).unwrap();
         assert!(matches!(old, Control::Changes { turns, .. } if turns.is_empty()));
         // Other people's counts (29.17) go along when there are some.
-        let mut seen = changes.clone();
-        if let Control::Changes { seen_by, .. } = &mut seen {
-            seen_by.push(multiplayer::SeenBy {
-                name: "bob".into(),
-                count: 1,
-            });
-        }
+        let seen = changes_by(vec![multiplayer::SeenBy {
+            name: "bob".into(),
+            count: 1,
+        }]);
         let json = serde_json::to_string(&seen).unwrap();
         assert!(
             json.ends_with(r#""seen_by":[{"name":"bob","count":1}]}"#),

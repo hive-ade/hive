@@ -2260,9 +2260,10 @@ async fn a_collaborators_merge_brought_back_is_theirs_and_committed_by_the_space
 
 /// A shareable service whose owner is `alice` (this user, renamed: the fake's users name it
 /// `bob` too), its `default` space holding the repository `shared`, shared with bob (this user)
-/// as a Viewer; the repository with the files `a.txt` and `b.txt`.
+/// as a Viewer (carol is a user of the host too); the repository with the files `a.txt` and
+/// `b.txt`.
 fn alice_and_bob(dir: &std::path::Path) -> (Arc<State>, String) {
-    let state = shared(dir, &[(me(), "bob")]);
+    let state = shared(dir, &[(me(), "bob"), (me() + 1, "carol")]);
     let mut state = Arc::into_inner(state).unwrap();
     state.share.owner = "alice".into();
     let state = Arc::new(state);
@@ -2370,7 +2371,7 @@ async fn each_person_marks_seen_for_themselves_and_sees_the_others_counts() {
     assert!(seen_json().contains("\"bob\""), "{}", seen_json());
     let sharing = Sharing {
         spaces: vec![crate::spaces::DEFAULT_ID.into()],
-        ..on(vec![])
+        ..on(vec![person("carol", ShareRole::Viewer)])
     };
     let answer = tokio::task::block_in_place(|| state.set_sharing(sharing));
     assert!(matches!(answer, Control::Sharing { .. }), "{answer:?}");
@@ -2499,4 +2500,24 @@ fn a_teammates_comments_are_counted_in_a_sliding_minute_across_their_apps() {
     assert!(state.share.comment_due("bob", later(90)));
     // Only those within the window are kept: carol's are gone.
     assert!(!lock(&state.share.written).contains_key("carol"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_whose_marks_cannot_be_dropped_still_leaves_the_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _repo) = alice_and_bob(tmp.path());
+    // The marks file cannot be written: a folder stands where it would be.
+    std::fs::create_dir(tmp.path().join("seen.json")).unwrap();
+    assert!(state.seen.forget_guest("bob").is_err());
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![])
+    };
+    let answer = tokio::task::block_in_place(|| state.set_sharing(sharing));
+    let Control::Sharing { sharing, .. } = answer else {
+        panic!("{answer:?}")
+    };
+    assert!(sharing.people.is_empty());
+    assert!(state.share.store.guest("bob").is_none());
+    state.end_sharing();
 }

@@ -239,13 +239,13 @@ fn marked(
             });
             let totals = totals.filter(|_| against.base == DiffBase::Head);
             let turns = turns(kept, titles);
-            let mut message = message(path, Some(against), listed, turns);
-            if let Control::Changes { seen_by: by, .. } = &mut message {
-                *by = seen_by;
-            }
+            let message = message(path, Some(against), listed, (turns, seen_by));
             (message, totals)
         }
-        Err(err) => (message(path, None, Err(err), Vec::new()), None),
+        Err(err) => (
+            message(path, None, Err(err), (Vec::new(), Vec::new())),
+            None,
+        ),
     }
 }
 
@@ -449,7 +449,7 @@ pub fn message(
     path: String,
     against: Option<Against>,
     listed: io::Result<Changes>,
-    turns: Vec<TurnBase>,
+    (turns, seen_by): (Vec<TurnBase>, Vec<hive_protocol::multiplayer::SeenBy>),
 ) -> Control {
     let (changes, error) = match listed {
         Ok(changes) => {
@@ -470,7 +470,7 @@ pub fn message(
         removed: changes.removed,
         error,
         turns,
-        seen_by: Vec::new(),
+        seen_by,
     }
 }
 
@@ -1659,7 +1659,12 @@ garbage\0\
             late: true,
         }];
         assert_eq!(
-            message("/w".into(), Some(against), Ok(changes), turns.clone()),
+            message(
+                "/w".into(),
+                Some(against),
+                Ok(changes),
+                (turns.clone(), vec![])
+            ),
             Control::Changes {
                 path: "/w".into(),
                 base: DiffBase::Branch,
@@ -1683,7 +1688,7 @@ garbage\0\
             ..Against::default()
         };
         assert_eq!(
-            message("/w".into(), Some(head), Ok(cut), vec![]),
+            message("/w".into(), Some(head), Ok(cut), (vec![], vec![])),
             Control::Changes {
                 path: "/w".into(),
                 base: DiffBase::Head,
@@ -1698,7 +1703,12 @@ garbage\0\
             }
         );
         assert_eq!(
-            message("/w".into(), None, Err(io::Error::other("nope")), vec![]),
+            message(
+                "/w".into(),
+                None,
+                Err(io::Error::other("nope")),
+                (vec![], vec![])
+            ),
             Control::Changes {
                 path: "/w".into(),
                 base: DiffBase::Head,
