@@ -163,6 +163,15 @@ impl Store {
         Ok(())
     }
 
+    /// Keeps `sharing` (a narrower list: shared less, never more), then saves it: kept even when
+    /// the save fails, so what is in use is never wider than it.
+    pub fn narrow(&self, sharing: Sharing) -> io::Result<()> {
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        *current = sharing;
+        let text = serde_json::to_vec_pretty(&*current).map_err(io::Error::other)?;
+        write_atomic(&self.file, &text, 0o600)
+    }
+
     /// The person on the list whose login is `name`, as a [`Guest`].
     pub fn guest(&self, name: &str) -> Option<Guest> {
         let sharing = self.current.lock().unwrap_or_else(PoisonError::into_inner);

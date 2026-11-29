@@ -225,7 +225,7 @@ impl State {
             .spaces
             .retain(|id| current.iter().any(|space| space.id == *id));
         if sharing.spaces.len() != before
-            && let Err(err) = self.share.store.set(sharing.clone())
+            && let Err(err) = self.share.store.narrow(sharing.clone())
         {
             eprintln!(
                 "hive: warning: cannot drop the spaces that are gone from the Sharing list: {err}"

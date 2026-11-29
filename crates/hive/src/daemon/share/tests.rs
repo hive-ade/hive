@@ -1144,8 +1144,30 @@ async fn ids_of_spaces_that_are_gone_leave_the_sharing_list_before_anyone_is_sea
     std::fs::remove_file(tmp.path().join("sharing.json")).unwrap();
     std::fs::create_dir(tmp.path().join("sharing.json")).unwrap();
     state.apply_sharing();
-    // His seat was of the same set as now in use: kept.
+    // His seat was of the same set as now in use: kept; and the list in use is the cut one.
     let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
     assert!(quiet.is_err(), "{quiet:?}");
+    assert_eq!(state.share.spaces(), [crate::spaces::DEFAULT_ID]);
+    // A `space-9` made afterwards is not shared either.
+    for name in ["D", "E", "F", "G", "H", "I"] {
+        let env = env.clone();
+        state
+            .projects
+            .change_spaces(|s| s.create(name, env))
+            .unwrap();
+    }
+    assert!(
+        state
+            .projects
+            .space_choices()
+            .iter()
+            .any(|s| s.id == "space-9")
+    );
+    state.to_app(0, &state.projects.spaces_message()).await;
+    let Control::Spaces { spaces, .. } = next(&mut bob).await else {
+        panic!()
+    };
+    let ids: Vec<_> = spaces.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, [crate::spaces::DEFAULT_ID]);
     state.end_sharing();
 }
