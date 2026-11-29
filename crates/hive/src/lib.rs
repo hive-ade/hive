@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod adapter;
+pub mod alerts;
 pub mod anchor;
 pub mod background;
 pub mod bridge;
@@ -14,6 +15,7 @@ pub mod commit;
 pub mod cow;
 pub mod daemon;
 pub mod dirs;
+pub mod fanout;
 #[cfg(unix)]
 pub mod fds;
 pub mod file;

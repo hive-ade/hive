@@ -48,6 +48,13 @@ impl Ring {
         let skip = usize::try_from(from.checked_sub(self.start())?).ok()?;
         (from <= self.end).then(|| self.bytes.range(skip..).copied().collect())
     }
+
+    /// At most `max` bytes from offset `from` on, when `from` is still held, as
+    /// [`Ring::since`]: a watcher's share of its window (29.14), never a copy of the whole ring.
+    pub fn read(&self, from: u64, max: usize) -> Option<Vec<u8>> {
+        let skip = usize::try_from(from.checked_sub(self.start())?).ok()?;
+        (from <= self.end).then(|| self.bytes.range(skip..).take(max).copied().collect())
+    }
 }
 
 #[cfg(test)]
@@ -77,6 +84,20 @@ mod tests {
         ring.push(b"ghijklm");
         assert_eq!((ring.start(), ring.end()), (9, 13));
         assert_eq!(ring.since(9).unwrap(), b"jklm");
+    }
+
+    #[test]
+    fn a_bounded_read_takes_at_most_its_share_of_what_is_held() {
+        let mut ring = Ring::new(4);
+        ring.push(b"abcdef");
+        assert_eq!((ring.start(), ring.end()), (2, 6));
+        assert_eq!(ring.read(2, 2).unwrap(), b"cd");
+        assert_eq!(ring.read(3, 10).unwrap(), b"def");
+        assert_eq!(ring.read(2, 0), Some(vec![]));
+        assert_eq!(ring.read(6, 4), Some(vec![]));
+        // Before the start, or past the end: not held.
+        assert_eq!(ring.read(1, 4), None);
+        assert_eq!(ring.read(7, 4), None);
     }
 
     #[test]
