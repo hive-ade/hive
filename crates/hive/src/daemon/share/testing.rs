@@ -83,17 +83,16 @@ pub async fn hello(state: &State, hello: Control) -> (Client, Control) {
     ((reader, writer), answer)
 }
 
+/// After a short wait, whether a connection of the shared socket is still pending.
+async fn still_pending(state: &State) -> bool {
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    !lock(&state.share.pending).is_empty()
+}
+
 /// Waits until no connection of the shared socket is pending (a refused one is counted until
 /// it closes), at most 5 s.
 pub async fn settled(state: &State) {
-    let wait = async {
-        loop {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            if lock(&state.share.pending).is_empty() {
-                break;
-            }
-        }
-    };
+    let wait = async { while still_pending(state).await {} };
     tokio::time::timeout(Duration::from_secs(5), wait)
         .await
         .unwrap();
@@ -123,10 +122,7 @@ pub async fn guest_session(
     state.apply_sharing();
     let (client, welcome) = hello(&state, app()).await;
     let welcomed = |you: &Guest| you.name == login && you.role == role;
-    let you = match &welcome {
-        Control::Welcome { you, .. } => you.as_ref(),
-        _ => None,
-    };
-    assert!(you.is_some_and(welcomed), "{welcome:?}");
+    let you = matches!(&welcome, Control::Welcome { you: Some(you), .. } if welcomed(you));
+    assert!(you, "{welcome:?}");
     (state, client)
 }
