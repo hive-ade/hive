@@ -67,6 +67,8 @@ export function followPanel(transport: Transport): () => void {
  */
 export function followView(transport: Transport): () => void {
   let sent: unknown[] = [];
+  /** The host last told where this app is, until it is told this app left it. */
+  let placed: string | null | undefined;
   const sync = (s: HiveState) => {
     // Where the UI is and whom it follows, for presence on a shared Hive (29.15).
     const following = s.following && s.following.host === s.host ? s.following : null;
@@ -82,12 +84,15 @@ export function followView(transport: Transport): () => void {
       s.host,
       JSON.stringify(at),
     ] as const;
+    // The host left (29.15), whether the one shown now is connected or not: its service hears
+    // this app is nowhere there, without the focus, so its person turns away there.
+    if (placed !== undefined && placed !== s.host) {
+      void transport.setView(null, false, s.visible, NOWHERE, placed);
+      placed = undefined;
+    }
     if (s.connection.status !== "connected" || view.every((v, i) => v === sent[i])) return;
-    // The host left (29.15): its service hears this app is nowhere there, without the focus,
-    // so its person turns away there.
-    const left = sent.length > 0 && sent[4] !== s.host ? (sent[4] as string | null) : undefined;
-    if (left !== undefined) void transport.setView(null, false, s.visible, NOWHERE, left);
     sent = [...view];
+    placed = s.host;
     void transport.setView(view[1], view[2], view[3], at);
   };
   sync(useHive.getState());

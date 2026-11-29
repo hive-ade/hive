@@ -27,7 +27,11 @@ import { addTab, type HiveState, initialState, useHive } from "./store";
 // 29.15: who else is on a shared Hive and where, as `presence` says; where this app is.
 
 beforeEach(() => useHive.setState(initialState, true));
-afterEach(() => useHive.setState(initialState, true));
+afterEach(() => {
+  // Whatever a test left (a failure too): real timers again.
+  jest.useRealTimers();
+  useHive.setState(initialState, true);
+});
 
 const bob = (more: Partial<PresencePerson> = {}): PresencePerson => ({
   name: "bob",
@@ -184,7 +188,6 @@ test("the first line in view is told once a scroll stops for LINE_WAIT, once per
   jest.advanceTimersByTime(LINE_WAIT);
   expect(useHive.getState().viewLine?.line).toBe(1);
   expect(LINE_WAIT).toBe(200);
-  jest.useRealTimers();
 });
 
 test("a view's first line is told at once and at each scroll, until untracked", () => {
@@ -217,7 +220,6 @@ test("a view's first line is told at once and at each scroll, until untracked", 
   expect(useHive.getState().viewLine).toEqual({ ...g, line: 4 });
   view.destroy();
   parent.remove();
-  jest.useRealTimers();
 });
 
 // The chips' colours (`--presence-0` to `-7`) carry their initials (`--presence-ink`) at AA in

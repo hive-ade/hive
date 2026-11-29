@@ -333,6 +333,31 @@ test("tells where the UI is and whom it follows on the host shown, as it changes
   stop();
 });
 
+test("a host left is told this app is nowhere there, even when the one shown is not connected yet", () => {
+  const setView = mock(
+    async (
+      _terminal: number | null,
+      _focused: boolean,
+      _visible: boolean,
+      _at: ViewAt,
+      _host?: string | null,
+    ) => {},
+  );
+  const stop = followView({ setView } as unknown as Transport);
+  welcome();
+  setFocused(true);
+  const told = setView.mock.calls.length;
+  // Showing a host whose link is still coming up: only the host left hears of it, once.
+  useHive.setState({
+    host: "gpu",
+    connection: { status: "connecting" } as HiveState["connection"],
+  });
+  expect(setView.mock.calls.slice(told)).toEqual([[null, false, true, NOWHERE, null]]);
+  setFocused(false);
+  expect(setView.mock.calls.length).toBe(told + 1);
+  stop();
+});
+
 test("asks for the open table file's table while it shows as one", () => {
   const openTable = mock(async (_worktree: string, _path: string) => {});
   setOpenFile({ worktree: "/w", path: "a.csv" });
