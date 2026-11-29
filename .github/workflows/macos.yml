@@ -82,6 +82,21 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Runs `cargo test --workspace` instrumented.
       - run: cargo llvm-cov --workspace --no-fail-fast --show-missing-lines --fail-under-lines 100 --ignore-filename-regex 'src-tauri/src/main\.rs'
+      # On a failure, the lines with no hits and the full export, as ci.yml's coverage job: a
+      # line one instantiation misses is counted but not listed above.
+      - if: failure()
+        run: |
+          cargo llvm-cov report --lcov --output-path lcov.info --ignore-filename-regex 'src-tauri/src/main\.rs'
+          awk -F'[:,]' '/^SF:/ { file = substr($0, 4) } /^DA:/ && $3 == 0 { print file ":" $2 }' lcov.info
+          cargo llvm-cov report --json --output-path coverage.json --ignore-filename-regex 'src-tauri/src/main\.rs'
+      - if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: lcov-macos
+          path: |
+            lcov.info
+            coverage.json
+          retention-days: 7
       # The diff's mutants (D2, D6), as mutants.yml on Linux: a file the branch did not change
       # runs none, and nothing runs on `main` (its commits come from tested branches); every
       # mutant runs weekly (mutants-full.yml). `--no-config`: `.cargo/mutants.toml` excludes
