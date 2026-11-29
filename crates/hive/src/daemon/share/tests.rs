@@ -2,6 +2,7 @@ use super::testing::*;
 use super::*;
 use hive_protocol::{Guest, ShareRole};
 use std::os::unix::fs::MetadataExt;
+use tokio::io::AsyncWriteExt;
 
 /// Waits until `ready`, at most 5 s.
 async fn wait_until(ready: impl Fn() -> bool) {
@@ -1276,31 +1277,46 @@ async fn a_refused_peer_that_writes_after_its_refusal_still_reads_it() {
     drop(writer);
     let end = tokio::time::timeout(Duration::from_secs(5), reader.next()).await;
     assert!(end.as_ref().unwrap().is_none(), "{end:?}");
-    // One that keeps sending is read no further than a hello's limit: it is closed at once,
-    // long before the refusal's wait is up.
-    let stream = UnixStream::connect(socket(&state)).await.unwrap();
-    let (read, write) = stream.into_split();
-    let mut writer = FramedWrite::new(write, FrameCodec);
-    let flood = tokio::spawn(async move {
-        for _ in 0..10_000 {
-            if writer.send(Frame::data(1, vec![b'y'; 4096])).await.is_err() {
-                break;
-            }
-        }
-    });
-    let started = std::time::Instant::now();
-    let mut reader = FramedRead::new(read, FrameCodec);
-    let ended = async { while let Some(Ok(_)) = reader.next().await {} };
-    tokio::time::timeout(Duration::from_secs(5), ended)
-        .await
-        .unwrap();
-    assert!(
-        started.elapsed() < REFUSAL_WAIT / 2,
-        "{:?}",
-        started.elapsed()
-    );
-    flood.abort();
     state.end_sharing();
+}
+
+#[tokio::test]
+async fn a_refusal_reads_at_most_a_hellos_worth_and_waits_no_longer_than_its_drain() {
+    let refused = refusal("no");
+    // Served as a refused connection is, with a drain far longer than the test.
+    let drained = |drain: Duration| {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let (read, write) = ours.into_split();
+        let writer = FramedWrite::new(write, FrameCodec);
+        let reply = refused.clone();
+        let task = tokio::spawn(async move { refuse(writer, read, &reply, drain).await });
+        (theirs, task)
+    };
+    let long = Duration::from_secs(60);
+    // Just under the limit, the peer still open: still read.
+    let (mut peer, task) = drained(long);
+    peer.write_all(&vec![b'x'; HELLO_LIMIT - 1]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!task.is_finished());
+    // One byte more reaches the limit: closed, though the drain is far from over.
+    peer.write_all(b"x").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
+    // The peer closing ends it too.
+    let (peer, task) = drained(long);
+    drop(peer);
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
+    // A silent peer is read no longer than the drain.
+    let (_peer, task) = drained(Duration::from_millis(50));
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1310,29 +1326,60 @@ async fn refused_connections_held_open_stay_counted_until_they_close() {
     let state = shared(tmp.path(), &[(me(), "alice")]);
     state.share.store.set(on(vec![])).unwrap();
     state.apply_sharing();
-    // Refused, and held open, saying nothing: each still holds its slot while it is read.
+    let why = refusal("alice is not on alice's Sharing list");
+    // Refused, and held open, saying nothing: each is counted among the refusals being read
+    // (no longer among the ones waiting to be seated).
     let mut held = Vec::new();
-    for _ in 0..PENDING_PER_UID {
+    for _ in 0..REFUSING_PER_UID {
         let mut client = silent(&state).await;
-        let refused = next(&mut client).await;
-        assert_eq!(refused, refusal("alice is not on alice's Sharing list"));
+        assert_eq!(next(&mut client).await, why);
         held.push(client);
     }
     assert_eq!(
-        lock(&state.share.pending).get(&me()),
-        Some(&PENDING_PER_UID)
+        lock(&state.share.refusing).get(&me()),
+        Some(&REFUSING_PER_UID)
     );
-    // Past them, one more is closed at once, unanswered: the count stays bounded.
+    assert!(lock(&state.share.pending).is_empty());
+    // Past them, the next ones are told why and closed at once: the count stays bounded.
     for _ in 0..PENDING {
         let mut over = silent(&state).await;
+        assert_eq!(next(&mut over).await, why);
         closed_at_once(&mut over).await;
     }
-    assert!(lock(&state.share.pending).values().sum::<usize>() <= PENDING);
-    // The drain ends (its wait), so does the count; a new one is refused with why again.
-    wait_until(|| lock(&state.share.pending).is_empty()).await;
-    let mut again = silent(&state).await;
-    let refused = next(&mut again).await;
-    assert_eq!(refused, refusal("alice is not on alice's Sharing list"));
+    assert_eq!(
+        lock(&state.share.refusing).get(&me()),
+        Some(&REFUSING_PER_UID)
+    );
+    // The drain ends (its wait), so does the count.
+    wait_until(|| lock(&state.share.refusing).is_empty()).await;
     drop(held);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refusals_being_read_never_take_a_listed_teammates_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut bob) = guest_session(tmp.path(), "bob", ShareRole::Viewer, &[]).await;
+    nothing_shared(&mut bob).await;
+    drop(bob);
+    settled(&state).await;
+    let share = &state.share;
+    // Strangers' refusals still read, as many as their pool holds: 3 per uid, 16 in all.
+    let mut held = Vec::new();
+    for uid in 1..=6 {
+        for _ in 0..REFUSING_PER_UID {
+            held.extend(share.refusing(uid));
+        }
+        assert!(share.refusing(uid).is_none() || held.len() == REFUSING);
+    }
+    assert_eq!(held.len(), REFUSING);
+    assert!(share.refusing(99).is_none());
+    // A listed teammate is admitted and seated all the same.
+    let (mut bob, answer) = hello(&state, app()).await;
+    assert!(matches!(answer, Control::Welcome { .. }), "{answer:?}");
+    nothing_shared(&mut bob).await;
+    // One let go is free again.
+    held.pop();
+    assert!(share.refusing(99).is_some());
     state.end_sharing();
 }

@@ -50,6 +50,11 @@ pub const PER_PERSON: usize = 2;
 pub const PENDING: usize = GUESTS + 4;
 /// The most of those of one uid.
 pub const PENDING_PER_UID: usize = PER_PERSON + 1;
+/// The most refused connections still read before they close ([`refuse`]): a pool of their
+/// own, so refusals never take a listed teammate's place among the [`PENDING`].
+pub const REFUSING: usize = 16;
+/// The most of those of one uid.
+pub const REFUSING_PER_UID: usize = 3;
 /// The largest `hello` read on the shared socket, in bytes: a real one is about 200.
 pub const HELLO_LIMIT: usize = 4096;
 /// How long a connection on the shared socket has to send its `hello`.
@@ -78,6 +83,8 @@ pub(super) struct Share {
     generation: AtomicU64,
     /// The connections not seated yet, by uid.
     pending: Mutex<HashMap<u32, usize>>,
+    /// The refused connections still read before they close, by uid.
+    refusing: Mutex<HashMap<u32, usize>>,
     /// When each uid's refusal, or each person's request refused, was last logged.
     logged: Mutex<HashMap<String, Instant>>,
 }
@@ -104,21 +111,38 @@ struct Seat {
     close: Arc<Notify>,
 }
 
-/// A connection not seated yet ([`Share::admit`]), counted until dropped.
+/// A connection counted in a pool of connections by uid ([`Share::admit`],
+/// [`Share::refusing`]) until dropped.
 struct Pending<'a> {
-    share: &'a Share,
+    pool: &'a Mutex<HashMap<u32, usize>>,
     uid: u32,
 }
 
 impl Drop for Pending<'_> {
     fn drop(&mut self) {
-        let mut pending = lock(&self.share.pending);
-        let count = pending.entry(self.uid).or_default();
+        let mut pool = lock(self.pool);
+        let count = pool.entry(self.uid).or_default();
         *count = count.saturating_sub(1);
         if *count == 0 {
-            pending.remove(&self.uid);
+            pool.remove(&self.uid);
         }
     }
+}
+
+/// A connection of `uid` counted in `pool`; `None` past `total` in all or `each` of that uid.
+fn count_in(
+    pool: &Mutex<HashMap<u32, usize>>,
+    uid: u32,
+    (total, each): (usize, usize),
+) -> Option<Pending<'_>> {
+    let mut counts = lock(pool);
+    let all: usize = counts.values().sum();
+    let mine = counts.get(&uid).copied().unwrap_or_default();
+    if all >= total || mine >= each {
+        return None;
+    }
+    *counts.entry(uid).or_default() += 1;
+    Some(Pending { pool, uid })
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -141,6 +165,7 @@ impl Share {
             guests: Mutex::default(),
             generation: AtomicU64::new(0),
             pending: Mutex::default(),
+            refusing: Mutex::default(),
             logged: Mutex::default(),
         }
     }
@@ -156,14 +181,13 @@ impl Share {
     /// A connection of `uid` not seated yet, counted; `None` past [`PENDING`] in all or
     /// [`PENDING_PER_UID`] of that uid.
     fn admit(&self, uid: u32) -> Option<Pending<'_>> {
-        let mut pending = lock(&self.pending);
-        let total: usize = pending.values().sum();
-        let mine = pending.get(&uid).copied().unwrap_or_default();
-        if total >= PENDING || mine >= PENDING_PER_UID {
-            return None;
-        }
-        *pending.entry(uid).or_default() += 1;
-        Some(Pending { share: self, uid })
+        count_in(&self.pending, uid, (PENDING, PENDING_PER_UID))
+    }
+
+    /// A refused connection of `uid` still read before it closes, counted; `None` past
+    /// [`REFUSING`] in all or [`REFUSING_PER_UID`] of that uid (it is then closed at once).
+    fn refusing(&self, uid: u32) -> Option<Pending<'_>> {
+        count_in(&self.refusing, uid, (REFUSING, REFUSING_PER_UID))
     }
 
     /// `name` as a teammate, while the socket's opening `generation` is the current one (so
@@ -464,17 +488,25 @@ async fn guest(stream: UnixStream, state: Arc<State>, generation: u64) {
         }
         Outcome::Busy(message) => Control::Busy { message },
     };
-    let _ = tokio::time::timeout(REFUSAL_WAIT, refuse(writer, read, &reply)).await;
-    // Counted until its socket is closed: a refused connection holds one, and a flood of them
-    // is bounded as the ones waiting for their hello are.
+    // Out of the pool of connections waiting to be seated; counted in the refused ones' until
+    // its socket is closed, so a flood of refusals is bounded and never takes a listed
+    // teammate's place. Past their bound, it is told why and closed at once.
     drop(pending);
+    let draining = share.refusing(uid);
+    let drain = if draining.is_some() {
+        DRAIN_WAIT
+    } else {
+        Duration::ZERO
+    };
+    let _ = tokio::time::timeout(REFUSAL_WAIT, refuse(writer, read, &reply, drain)).await;
+    drop(draining);
 }
 
 /// How long a refused connection is read after its refusal, at most.
 const DRAIN_WAIT: Duration = Duration::from_millis(300);
 
 /// Writes `reply`, ends the connection's writing (FIN), then reads what the peer still sends
-/// until it closes, at most [`HELLO_LIMIT`] bytes for at most [`DRAIN_WAIT`], all dropped. A refusal comes before a byte of
+/// until it closes, at most [`HELLO_LIMIT`] bytes for at most `drain`, all dropped. A refusal comes before a byte of
 /// the peer's is read, often before the joining bridge has written the app's `hello`; had the
 /// service closed at once, that write would fail (EPIPE) and end the bridge before it passed
 /// the refusal on to the app, which then saw the link drop with no reason.
@@ -482,6 +514,7 @@ async fn refuse(
     mut writer: FramedWrite<tokio::net::unix::OwnedWriteHalf, FrameCodec>,
     mut read: OwnedReadHalf,
     reply: &Control,
+    drain: Duration,
 ) {
     use tokio::io::AsyncWriteExt;
     if writer.send(Frame::control(0, reply)).await.is_err() {
@@ -498,7 +531,7 @@ async fn refuse(
             }
         }
     };
-    let _ = tokio::time::timeout(DRAIN_WAIT, drained).await;
+    let _ = tokio::time::timeout(drain, drained).await;
 }
 
 /// What `hello` earns a teammate `name` of the opening `generation`, checked again with the

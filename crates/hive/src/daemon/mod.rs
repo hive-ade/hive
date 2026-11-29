@@ -240,16 +240,30 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 /// The connection `accepted` gives, or `None` after a short wait when its failure passes (out
 /// of file descriptors for now, a peer gone before it was accepted: a flood of connections on
 /// the shared socket must never end the service and its terminals); any other failure ends it.
-async fn taken<S>(accepted: io::Result<S>) -> io::Result<Option<S>> {
+///
+/// The first such failure is logged, then at most once every [`ACCEPT_LOG_EVERY`] (`logged`: when
+/// one last was).
+async fn taken<S>(
+    accepted: io::Result<S>,
+    logged: &mut Option<std::time::Instant>,
+) -> io::Result<Option<S>> {
     match accepted {
         Ok(stream) => Ok(Some(stream)),
         Err(err) if transient(&err) => {
+            let now = std::time::Instant::now();
+            if logged.is_none_or(|at| now.saturating_duration_since(at) >= ACCEPT_LOG_EVERY) {
+                eprintln!("hive: cannot accept a connection ({err}); trying again");
+                *logged = Some(now);
+            }
             tokio::time::sleep(ACCEPT_RETRY).await;
             Ok(None)
         }
         Err(err) => Err(err),
     }
 }
+
+/// How often a failed accept that passes is logged at most.
+const ACCEPT_LOG_EVERY: Duration = Duration::from_secs(60);
 
 /// Whether an accept's failure `err` passes: `EMFILE`, `ENFILE`, `ECONNABORTED`.
 fn transient(err: &io::Error) -> bool {
@@ -306,6 +320,8 @@ async fn serve(
     tokio::pin!(terminated);
     // When the terminals kept after the app dropped end, unless an app is back by then.
     let mut kept_until: Option<tokio::time::Instant> = None;
+    // When a failed accept was last logged.
+    let mut accept_logged = None;
     let ended = async {
         loop {
             let until = kept_until;
@@ -316,7 +332,7 @@ async fn serve(
                 }
             };
             tokio::select! {
-                accepted = accept(&mut listener) => if let Some(stream) = taken(accepted).await? {
+                accepted = accept(&mut listener) => if let Some(stream) = taken(accepted, &mut accept_logged).await? {
                     tokio::spawn(connection(stream, state.clone(), app_gone.clone()));
                 },
                 _ = check.tick() => if let Some(bound) = hold.keep()? {
@@ -2025,21 +2041,42 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn an_accept_failure_that_passes_is_tried_again_and_any_other_ends_the_service() {
+        let mut logged = None;
         let (stream, _other) = UnixStream::pair().unwrap();
-        assert!(taken(Ok(stream)).await.unwrap().is_some());
-        let failed = |code| taken::<UnixStream>(Err(io::Error::from_raw_os_error(code)));
+        assert!(taken(Ok(stream), &mut logged).await.unwrap().is_some());
+        assert_eq!(logged, None);
+        let error = |code| Err::<UnixStream, _>(io::Error::from_raw_os_error(code));
         for code in [
             nix::libc::EMFILE,
             nix::libc::ENFILE,
             nix::libc::ECONNABORTED,
         ] {
             let started = std::time::Instant::now();
-            assert!(matches!(failed(code).await, Ok(None)), "{code}");
+            let mut fresh = None;
+            assert!(
+                matches!(taken(error(code), &mut fresh).await, Ok(None)),
+                "{code}"
+            );
             assert!(started.elapsed() >= ACCEPT_RETRY);
+            // Logged, the first time.
+            assert!(fresh.is_some_and(|at| at >= started), "{code}");
         }
-        let ended = failed(nix::libc::EACCES).await.unwrap_err();
+        // Logged at most once a minute.
+        let first = std::time::Instant::now();
+        taken(error(nix::libc::EMFILE), &mut logged).await.unwrap();
+        let at = logged.unwrap();
+        assert!(at >= first);
+        taken(error(nix::libc::EMFILE), &mut logged).await.unwrap();
+        assert_eq!(logged, Some(at));
+        let long_ago = at.checked_sub(ACCEPT_LOG_EVERY).unwrap();
+        logged = Some(long_ago);
+        taken(error(nix::libc::EMFILE), &mut logged).await.unwrap();
+        assert!(logged.unwrap() > at);
+        let ended = taken(error(nix::libc::EACCES), &mut logged)
+            .await
+            .unwrap_err();
         assert_eq!(ended.raw_os_error(), Some(nix::libc::EACCES));
-        let other = taken::<UnixStream>(Err(io::Error::other("x"))).await;
+        let other = taken::<UnixStream>(Err(io::Error::other("x")), &mut logged).await;
         assert_eq!(other.unwrap_err().to_string(), "x");
     }
 
