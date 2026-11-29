@@ -535,7 +535,7 @@ impl Session {
     }
 
     /// Whether it was sent the worktree `path`, of a project `scope` still holds when given.
-    fn sees(&self, path: &str, scope: Option<&Scope>) -> bool {
+    pub(super) fn sees(&self, path: &str, scope: Option<&Scope>) -> bool {
         let sent = self.worktrees_sent();
         let held = |id: &String, sent: &Sent| {
             scope.is_none_or(|scope| scope.holds_id(id, sent.parent.as_deref()))

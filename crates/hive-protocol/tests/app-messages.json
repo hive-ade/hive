@@ -1164,6 +1164,26 @@
     "message": "m"
   },
   {
+    "type": "presence",
+    "people": [
+      {
+        "name": "bob",
+        "display": "Bob",
+        "app": "a1",
+        "color": 3,
+        "worktree": "/r",
+        "tab": {
+          "kind": "file",
+          "path": "src/a.rs"
+        },
+        "line": 12,
+        "focused": true,
+        "away": false,
+        "reconnecting": false
+      }
+    ]
+  },
+  {
     "type": "diagnostics",
     "settings_file": "/h/.hive/settings.json",
     "wrapper": "/h/.hive/bin/claude",

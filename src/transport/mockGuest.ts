@@ -4,6 +4,7 @@ import type {
   HostLink,
   HostMessage,
   Mention,
+  PresencePerson,
   ReviewComment,
   ServiceMessage,
   ShareRole,
@@ -27,6 +28,43 @@ export const mockGuest = (name: string, role: ShareRole): Guest => ({
  * edits or deletes it (29.17).
  */
 export const MOCK_ALICE_COMMENT = "Keep the header sticky";
+
+/**
+ * Where alice goes in her Hive (29.15), one place after another (`mockPresence.next`): a file
+ * at its first line, further down it, the same file of another worktree, then a terminal there.
+ * Places in `repo`'s worktrees, as `presence` names them.
+ */
+export function mockAlicePlaces(repo: string): Pick<PresencePerson, "worktree" | "tab" | "line">[] {
+  const redesign = `${repo}/.claude/worktrees/redesign`;
+  const server = { kind: "file", path: "src/server.ts" } as const;
+  return [
+    { worktree: repo, tab: server, line: 1 },
+    { worktree: repo, tab: server, line: 200 },
+    { worktree: redesign, tab: { kind: "file", path: "README.md" }, line: 1 },
+    { worktree: redesign, tab: { kind: "terminal" }, line: null },
+  ];
+}
+
+/** Alice in presence at `place`: her app, focused. */
+export const mockAlice = (
+  owner: string,
+  place: Pick<PresencePerson, "worktree" | "tab" | "line">,
+): PresencePerson => ({
+  name: owner,
+  display: "Alice Liddell",
+  app: "alice-laptop",
+  color: 6,
+  ...place,
+  focused: true,
+  away: false,
+  reconnecting: false,
+});
+
+/**
+ * Moves alice to her next place (29.15) in the Hive joined last, for the e2e (a click or a key
+ * would stop a follow); nothing before one is joined.
+ */
+export const mockPresence = { next: () => {} };
 
 /** The requests that change things (spike §3, rows 3 to 6): refused to a Viewer. */
 const CHANGES = [
@@ -128,11 +166,23 @@ export function guestHive(service: Transport, links: GuestLinks) {
     later({ type: "host_link", host, owner: links.owner, ...link } as HostMessage);
   const author = (path: string, c: ReviewComment) =>
     mine.has(`${path}\n${c.id}`) ? links.login : links.owner;
+  // Where alice is (29.15): her places, one after another.
+  const places = mockAlicePlaces(links.repo);
+  let place = 0;
+  const presence = () => {
+    const people = [mockAlice(links.owner, places[place % places.length] as (typeof places)[0])];
+    later({ type: "presence", people, host } as HostMessage);
+  };
   const fromService = (message: ServiceMessage) => {
     if (!up || host === null) return;
     if (message.type === "welcome") {
       const you = mockGuest(links.login, links.role);
       status({ state: "connected", shared: true, you });
+      mockPresence.next = () => {
+        place += 1;
+        presence();
+      };
+      presence();
       // After its welcome, as the service sends them (29.17).
       return sendMentions();
     }

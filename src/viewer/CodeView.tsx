@@ -1,4 +1,6 @@
 import { useEffect, useRef } from "react";
+import { useFollowTop } from "../following";
+import { trackLine } from "../presence";
 import type { FileText } from "../protocol";
 import {
   clearGotoLine,
@@ -42,6 +44,8 @@ export function CodeView({ text, diff }: { text: FileText; diff: boolean }) {
     const created = createViewer(parent.current as HTMLDivElement, path, selectIn(file), menu);
     viewer.current = created;
     const untrack = trackView(file, created.view);
+    // Its first line in view, for presence on a shared Hive (29.15).
+    const unline = trackLine(created.view, file);
     saved.current = useHive.getState().openFiles.find((f) => isFor(f, file))?.view;
     place.current = takePlace(file);
     return () => {
@@ -49,6 +53,7 @@ export function CodeView({ text, diff }: { text: FileText; diff: boolean }) {
       saveFileView(file, left);
       leaveView(file, true, left.top);
       untrack();
+      unline();
       created.destroy();
       setSelectedLines(null);
     };
@@ -61,6 +66,8 @@ export function CodeView({ text, diff }: { text: FileText; diff: boolean }) {
     saved.current = null;
     place.current = undefined;
   }, [text, diff]);
+  // The top line of the person this app follows (29.15), once the text shows.
+  useFollowTop(() => viewer.current?.view, text, text);
   // A search result asked for a line: shown once this file's text is there.
   const goto = useHive((s) => s.gotoLine);
   useEffect(() => {

@@ -11,6 +11,7 @@ mod agents;
 mod app;
 #[cfg(unix)]
 mod claim;
+mod presence;
 mod roles;
 mod session;
 #[cfg(unix)]
@@ -559,6 +560,8 @@ struct State {
     /// Sharing with teammates (29.12): its settings, the shared socket and who is connected.
     #[cfg(unix)]
     share: share::Share,
+    /// Where each app is on a shared service, and what each was sent (29.15).
+    presence: presence::Presence,
 }
 
 /// An app connection's link (26.15): what its `hello` asked for.
@@ -652,6 +655,7 @@ impl State {
                 crate::sharing::root(|key| std::env::var_os(key)),
                 false,
             ),
+            presence: Default::default(),
         }
     }
 
@@ -1019,6 +1023,7 @@ impl State {
             let message = self.with_rights(session, message);
             session.deliver(channel, &message, (scope.as_ref(), &taken));
         }
+        self.presence_after(message);
     }
 
     /// `message` as `session` gets it: a worktree's comments each with what it may do to them
@@ -1039,8 +1044,9 @@ impl State {
     /// Answers a request of `session`'s on its own `channel`: to it only.
     fn reply(&self, session: &Session, channel: u32, message: &Control) {
         let scope = self.scope_if(!session.owner());
-        let message = self.with_rights(session, message);
-        session.reply(channel, &message, scope.as_ref());
+        let rights = self.with_rights(session, message);
+        session.reply(channel, &rights, scope.as_ref());
+        self.presence_after(message);
     }
 
     /// The answer to a request of `session`'s that changed what every session has (the spaces,

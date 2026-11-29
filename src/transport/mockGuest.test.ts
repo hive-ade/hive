@@ -1,8 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
+import { NOWHERE } from "../presence";
 import type { HostMessage, ShareRole } from "../protocol";
 import { initialState, useHive } from "../store";
 import { MOCK_OWNER } from "./mock";
-import { guestMay, MOCK_ALICE_COMMENT, requestType } from "./mockGuest";
+import {
+  guestMay,
+  MOCK_ALICE_COMMENT,
+  mockAlice,
+  mockAlicePlaces,
+  mockPresence,
+  requestType,
+} from "./mockGuest";
 import { createHostsTransport, MOCK_HOST, MOCK_SHARED_REPO, MOCK_TEAMMATE } from "./mockHosts";
 
 // `?mock=guest` (29.13c): alice's Hive on gpu-box, joined from the start, serving this user as
@@ -96,7 +104,7 @@ test("a Viewer's change is refused with not_allowed; a read is served", async ()
   // marks (29.17) are served.
   await transport.listScripts(MOCK_SHARED_REPO);
   await transport.markSeen(MOCK_SHARED_REPO, "head", ["README.md"], true);
-  await transport.setView(null, true, true);
+  await transport.setView(null, true, true, NOWHERE);
   await transport.listProjects();
   await settle();
   expect(refusals(got)).toEqual([
@@ -231,6 +239,35 @@ test("alice's Hive lists her shared terminals, watched on her Hive and unwatched
   expect(here).not.toBe("");
   await transport.unwatchTerminal(local);
   await transport.unwatchTerminal(9999);
+});
+
+test("alice is somewhere in her Hive, and goes from place to place (29.15)", async () => {
+  const { got } = await joined("viewer");
+  const where = () =>
+    got.flatMap((m) =>
+      m.type === "presence" && m.host === ALICE
+        ? m.people.map((p) => [p.name, p.worktree, p.tab, p.line])
+        : [],
+    );
+  const places = mockAlicePlaces(MOCK_SHARED_REPO).map((p) => [
+    MOCK_TEAMMATE,
+    p.worktree,
+    p.tab,
+    p.line,
+  ]);
+  expect(where()).toEqual([places[0]]);
+  for (let i = 1; i <= places.length; i++) {
+    mockPresence.next();
+    await settle();
+  }
+  // Round again after the last.
+  expect(where()).toEqual([...places, places[0]]);
+  expect(mockAlice("alice", { worktree: null, tab: null, line: null })).toMatchObject({
+    display: "Alice Liddell",
+    focused: true,
+    away: false,
+    reconnecting: false,
+  });
 });
 
 test("alice's comment names this user: their mention comes at each join and is read once (29.17)", async () => {

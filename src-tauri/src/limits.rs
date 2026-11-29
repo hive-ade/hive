@@ -58,6 +58,10 @@ pub(crate) const ROWS: (u64, u64) = (1, 500);
 /// A shared terminal's size fields, each with its bounds.
 const SIZES: &[(&str, &str, (u64, u64))] =
     &[("terminals", "cols", COLS), ("terminals", "rows", ROWS)];
+/// The most people a remote's `presence` lists (29.15; its service seats at most 2 apps of the
+/// owner's and 8 teammates' (`share::GUESTS`), and keeps at most 64 reconnecting
+/// (`presence::GRACE_MOST`)).
+pub(crate) const PEOPLE: usize = 128;
 /// The most mentions a remote's `mentions` lists (29.17: its service keeps 100 a person).
 pub(crate) const MENTIONS: usize = hive_protocol::multiplayer::MENTIONS_MOST;
 /// The most items of any other list in a remote's message (its service lists at most 50,000
@@ -99,6 +103,10 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("comments", "author"),
     ("comments", "author_name"),
     ("not_allowed", "request"),
+    ("presence", "display"),
+    ("presence", "app"),
+    ("presence", "worktree"),
+    ("presence", "path"),
     ("mentions", "id"),
     ("mentions", "by"),
     ("mentions", "file"),
@@ -110,7 +118,7 @@ pub(crate) const LONG_TEXT: usize = 4096;
 const CLIPPED_LONG: &[(&str, &str)] = &[("comments", "body")];
 /// People's names of one type's messages (29.14a): without control or bidirectional-override
 /// characters, at most [`PERSON`].
-const PEOPLE: &[(&str, &str)] = &[
+const NAMES: &[(&str, &str)] = &[
     ("terminals", "opener"),
     ("terminals", "opener_name"),
     ("terminals", "driver"),
@@ -210,7 +218,16 @@ pub(crate) fn typed(message: Value) -> Result<Value, String> {
     let kind = message["type"].as_str().unwrap_or_default().to_owned();
     let (channel, host) = (message["channel"].clone(), message["host"].clone());
     let control = serde_json::from_value::<Control>(message);
-    let control = control.map_err(|_| format!("sent a {kind} the app cannot read"))?;
+    let mut control = control.map_err(|_| format!("sent a {kind} the app cannot read"))?;
+    // The people in presence (29.15): only those whose login is one (a name shows when the
+    // display name is empty), their display names as `welcome`'s `you`'s, without control or
+    // invisible characters, at most 40 (spike §8, app side, point 2).
+    if let Control::Presence { people } = &mut control {
+        people.retain(|person| hive_protocol::check_login(&person.name).is_ok());
+        for person in people {
+            person.display = crate::remote::shown_name(&person.display);
+        }
+    }
     let mut typed = serde_json::to_value(control).unwrap_or_default();
     typed["channel"] = channel;
     typed["host"] = host;
@@ -294,6 +311,12 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
         ("comments", COMMENTS),
         ("terminals", TERMINALS),
     ];
+    let people = message["people"].as_array().map_or(0, Vec::len);
+    if kind == "presence" && people > PEOPLE {
+        return Err(format!(
+            "sent {people} people in presence, over the {PEOPLE} the app takes"
+        ));
+    }
     for (list, most) in lists {
         let len = message[list].as_array().map_or(0, Vec::len);
         if kind == list && len > most {
@@ -328,7 +351,7 @@ fn walk(value: &mut Value, kind: &str, key: &str) -> Result<(), String> {
             clip(text, LONG_TEXT);
             Ok(())
         }
-        Value::String(text) if PEOPLE.contains(&(kind, key)) => {
+        Value::String(text) if NAMES.contains(&(kind, key)) => {
             text.retain(|c| !c.is_control() && !bidi(c));
             clip(text, PERSON);
             Ok(())

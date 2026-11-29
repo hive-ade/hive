@@ -394,6 +394,7 @@ where
         let _ = writer.send(Frame::control(0, &message)).await;
         return None;
     }
+    state.presence_join(&session);
     // First after `welcome`: the terminals a dropped connection left, for the app to attach.
     if let Some(kept) = state.terminals_kept() {
         state.reply(&session, 0, &kept);
@@ -431,6 +432,7 @@ where
             output.detach(&terminal_tx);
         }
     }
+    state.presence_leave(&session, &ended);
     state.unseat(&session, ended).await
 }
 
@@ -500,7 +502,18 @@ pub(super) async fn app_frame(
             terminal,
             focused,
             visible,
+            worktree,
+            tab,
+            line,
+            following,
         }) => {
+            // (A teammate's past its rate never comes here: `share::guest_frame`, D29.10.)
+            // A tab whose path is not one presence passes on (29.15; a repository's own file
+            // names may hold anything) is no tab: the rest of the view still counts.
+            let checked = tab
+                .as_ref()
+                .is_none_or(|t| crate::presence::check_tab(t).is_ok());
+            let (tab, line) = if checked { (tab, line) } else { (None, None) };
             session
                 .visible
                 .store(visible, std::sync::atomic::Ordering::Relaxed);
@@ -508,6 +521,14 @@ pub(super) async fn app_frame(
             let shown = terminal.filter(|_| focused);
             session.watch(shown.and_then(|t| session.terminal_of(t)).unwrap_or(0));
             state.view().await;
+            let viewed = super::presence::Viewed {
+                worktree,
+                tab,
+                line,
+                focused,
+                following,
+            };
+            state.presence_view(session, viewed);
         }
         Ok(Control::GetSettings) => state.send_settings(session).await,
         #[cfg(unix)]

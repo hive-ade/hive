@@ -568,6 +568,8 @@ impl State {
         }
         *applied = now;
         self.prune_mentions();
+        // What presence names follows the shared spaces (29.15).
+        self.reshow_presence();
     }
 
     /// The shared socket for `group`, accepting teammates, as a new opening.
@@ -880,6 +882,7 @@ async fn served(
     // The terminals open, to watch (29.14a): of those projects' worktrees.
     state.terminals_to(&session);
     tokio::task::block_in_place(|| state.welcome_mentions(&session));
+    state.presence_join(&session);
     let mut reader = FramedRead::new(read, FrameCodec);
     let mut rate = Rate::default();
     let ended = loop {
@@ -903,6 +906,7 @@ async fn served(
     };
     writing.abort();
     lock(&state.share.guests).retain(|seat| seat.id != id);
+    state.presence_leave(&session, &ended);
     if let Some(gone) = state.unseat(&session, ended).await
         && let Some(life) = state.life.get()
     {
@@ -927,6 +931,8 @@ async fn guest_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -
         return false;
     }
     let refusal = match frame.to_control() {
+        // Its views past 20 a second are dropped, silently (29.15, D29.10).
+        Ok(Control::View { .. }) if !state.view_taken(session) => return false,
         Ok(request) => match roles::rule(&request) {
             Rule::Bye => return true,
             Rule::Serve(need, places)
@@ -1161,6 +1167,8 @@ impl State {
         };
         tokio::task::block_in_place(|| self.with_health(&mut projects, false));
         session.reply(0, &projects, scope.as_ref());
+        // What presence may name: the worktrees some app was sent (29.15).
+        self.reshow_presence();
     }
 }
 

@@ -337,6 +337,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::Busy { .. }
         | Control::NotAllowed { .. }
         | Control::Limit { .. }
+        | Control::Presence { .. }
         | Control::Diagnostics { .. }
         | Control::Shared { .. }
         | Control::UninstallList { .. }
@@ -349,7 +350,8 @@ pub(super) fn rule(request: &Control) -> Rule {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Audience {
     /// As it is: the handshake, refusals, and the replies that name nothing but the asker's own
-    /// request (a `read_file`'s range, a space it could not select).
+    /// request (a `read_file`'s range, a space it could not select), and `presence`, made for
+    /// each session already with nothing of an unshared space (29.15).
     Pass,
     /// Only the shared spaces, without their environment (an account is never shown by its
     /// folder, spike §3), with the session's own selected space.
@@ -402,10 +404,11 @@ macro_rules! tables {
 
 tables! {
     messages {
-        // `mentions` is sent only to its person's own sessions (29.17), never to every session.
+        // `mentions` is sent only to its person's own sessions (29.17), never to every session;
+        // `presence` is made for each session (29.15).
         Pass:
             Welcome | VersionMismatch | Busy | NotAllowed | Limit | Error | FileRange | SpaceFailed
-            | Mentions;
+            | Mentions | Presence;
         Spaces: Spaces;
         Projects: Projects;
         Status: WorktreeStatus;

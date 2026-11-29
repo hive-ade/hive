@@ -1,5 +1,7 @@
 // Keep the service following what the files panel shows: the worktree it lists and the open file.
 
+import { NOWHERE, viewAt } from "./presence";
+import type { ViewAt } from "./protocol";
 import {
   askBufferTable,
   baseKey,
@@ -65,16 +67,33 @@ export function followPanel(transport: Transport): () => void {
  */
 export function followView(transport: Transport): () => void {
   let sent: unknown[] = [];
+  /** The host last told where this app is, until it is told this app left it. */
+  let placed: string | null | undefined;
   const sync = (s: HiveState) => {
+    // Where the UI is and whom it follows, for presence on a shared Hive (29.15).
+    const following = s.following && s.following.host === s.host ? s.following : null;
+    const at: ViewAt = {
+      ...viewAt(s),
+      following: following && { name: following.name, app: following.app },
+    };
     const view = [
       s.connection,
       terminalShown(s) ? s.activeTab : null,
       s.focused,
       s.visible,
+      s.host,
+      JSON.stringify(at),
     ] as const;
+    // The host left (29.15), whether the one shown now is connected or not: its service hears
+    // this app is nowhere there, without the focus, so its person turns away there.
+    if (placed !== undefined && placed !== s.host) {
+      void transport.setView(null, false, s.visible, NOWHERE, placed);
+      placed = undefined;
+    }
     if (s.connection.status !== "connected" || view.every((v, i) => v === sent[i])) return;
     sent = [...view];
-    void transport.setView(view[1], view[2], view[3]);
+    placed = s.host;
+    void transport.setView(view[1], view[2], view[3], at);
   };
   sync(useHive.getState());
   return useHive.subscribe(sync);

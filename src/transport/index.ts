@@ -12,6 +12,7 @@ import type {
   Sharing,
   SpaceEnv,
   TableEdit,
+  ViewAt,
 } from "../protocol";
 import type { PullAction } from "../pulls";
 import type { RunAction } from "../runs";
@@ -262,8 +263,18 @@ export interface Transport {
    * service lists one level of each and watches it; answered by `files` when the list changes.
    */
   expandIgnored(path: string, folders: string[]): Promise<void>;
-  /** The terminal shown (null: none, or a file is), whether the window has the focus and is visible. */
-  setView(terminal: number | null, focused: boolean, visible: boolean): Promise<void>;
+  /**
+   * The terminal shown (null: none, or a file is), whether the window has the focus and is
+   * visible; and where the UI is and whom it follows, for presence on a shared service (29.15).
+   * To the shown host's service, or to `host`'s (null: this Mac's) when given.
+   */
+  setView(
+    terminal: number | null,
+    focused: boolean,
+    visible: boolean,
+    at: ViewAt,
+    host?: string | null,
+  ): Promise<void>;
   /** What differs from `base` in the worktree at `path`; answered by `changes`. */
   listChanges(path: string, base: DiffBase): Promise<void>;
   /** The commits of the worktree at `path` to compare with (27.2); answered by `commits`. */

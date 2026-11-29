@@ -316,6 +316,10 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
                 terminal: None,
                 focused: true,
                 visible: true,
+                worktree: Some(w()),
+                tab: None,
+                line: None,
+                following: None,
             },
             Viewer,
         ),
@@ -650,6 +654,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Busy",
     "NotAllowed",
     "Limit",
+    "Presence",
     "Diagnostics",
     "Shared",
     "UninstallList",
@@ -770,7 +775,10 @@ fn every_place_a_request_names_is_checked() {
         // person from the session (29.17).
         let watched = matches!(request, Control::WatchTerminal { .. });
         let mention = matches!(request, Control::ReadMention { .. });
-        let unnamed = session || mention;
+        // Nor is a `view`'s worktree: presence names it only when a shared space holds it
+        // (29.15).
+        let view = matches!(request, Control::View { .. });
+        let unnamed = session || mention || view;
         let named = fields.iter().any(|field| json.get(field).is_some());
         let names = watched || (!unnamed && named);
         assert_eq!(!places(&request).is_empty(), names, "{request:?}");
@@ -873,7 +881,8 @@ fn a_teammate_is_sent_only_what_its_audience_lets_it_see() {
             "Error",
             "FileRange",
             "SpaceFailed",
-            "Mentions"
+            "Mentions",
+            "Presence"
         ]
     );
     // Never the owner's alone: settings, accounts, `gh`, usage, diagnostics, the shared

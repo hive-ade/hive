@@ -60,6 +60,18 @@
   --state-idle: #a1c181;
   --state-ended: #878a98;
 
+  /* The avatar colours of presence (29.15): the service picks one of eight from a login; the
+     initials on each are --presence-ink, at WCAG AA (src/presence.test.ts reads these). */
+  --presence-0: #e06c75;
+  --presence-1: #d19a66;
+  --presence-2: #e5c07b;
+  --presence-3: #98c379;
+  --presence-4: #56b6c2;
+  --presence-5: #61afef;
+  --presence-6: #c678dd;
+  --presence-7: #f0a6ca;
+  --presence-ink: #1f2329;
+
   /* git status in the files panel */
   --git-modified: #dec184;
   --git-added: #a1c181;
@@ -149,6 +161,16 @@
   --state-subagents: #a449ab;
   --state-idle: #669f59;
   --state-ended: #7e8086;
+
+  --presence-0: #c0392b;
+  --presence-1: #a65c16;
+  --presence-2: #855a00;
+  --presence-3: #3d7a3c;
+  --presence-4: #0b6e99;
+  --presence-5: #2f5fd0;
+  --presence-6: #a626a4;
+  --presence-7: #5a5ea8;
+  --presence-ink: #f7f7f5;
 
   --git-modified: #a48819;
   --git-added: #669f59;
@@ -378,6 +400,96 @@ label:has(> input[type="checkbox"]:disabled) {
 .window-controls {
   display: flex;
   height: 100%;
+}
+
+/* Presence on a shared Hive (29.15): a chip per person, their initials on their colour. In the
+   title bar a chip follows its person; on a sidebar row and a tab it only marks them. */
+.titlebar-presence {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 8px;
+  font-size: var(--fs-small);
+  color: var(--text-2);
+}
+
+.presence-chips,
+.presence-marks {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.presence-chips {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.presence-chips li {
+  display: flex;
+}
+
+.presence-chip {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--chip);
+  color: var(--presence-ink);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* A chip that follows: at least 24 px to click (WCAG 2.5.8), its focus ring outside it. */
+button.presence-chip {
+  width: 24px;
+  height: 24px;
+}
+
+button.presence-chip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* Away for 5 minutes, or reconnecting: hollow, a ring of their colour round the initials. */
+.presence-chip[data-state] {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--chip);
+  color: var(--text);
+}
+
+.presence-marks .presence-chip {
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+}
+
+.tree-row .presence-marks {
+  margin-left: 4px;
+}
+
+.following-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text);
+}
+
+/* The bar's text colour, underlined: the accent is below AA on the title bar. */
+.following-stop {
+  padding: 2px 6px;
+  border-radius: var(--radius);
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.following-stop:hover {
+  background: var(--border);
 }
 
 /* The pending agents: a bell with their number (F8). */

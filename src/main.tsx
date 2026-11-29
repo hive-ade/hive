@@ -10,6 +10,7 @@ import {
   followTableEdits,
   followView,
 } from "./follow";
+import { followPerson, stopOnInput } from "./following";
 import { appliedTheme, setFocused, setSystemTheme, setVisible, useHive } from "./store";
 import { transport } from "./transport";
 import { followTray } from "./tray";
@@ -25,6 +26,9 @@ followPanel(transport);
 watchFocus(setFocused);
 watchVisible(setVisible);
 followView(transport);
+// Follow a person on a shared Hive (29.15), until a click, a key or a scroll.
+followPerson();
+stopOnInput();
 followDock();
 followTray();
 watchColorScheme(setSystemTheme);

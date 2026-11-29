@@ -994,10 +994,29 @@ pub enum Control {
     /// nothing, is), whether the app window has the focus and whether it is visible at all. An
     /// agent waiting for you in that terminal while the window has the focus was seen, so it is
     /// not pending (15.6). The worktree health check pauses while it is hidden (D18.11).
+    ///
+    /// On a shared service it is also the source of `presence` (29.15): the worktree shown, its
+    /// tab (a path the service checks: relative, no `..`, at most
+    /// [`multiplayer::VIEW_PATH_LIMIT`] bytes) and the first line in view, and the person this
+    /// app follows (kept by the service for 29.16's alerts, never sent to anyone).
     View {
         terminal: Option<u32>,
         focused: bool,
         visible: bool,
+        #[serde(default)]
+        worktree: Option<String>,
+        #[serde(default)]
+        tab: Option<multiplayer::ViewTab>,
+        #[serde(default)]
+        line: Option<u32>,
+        #[serde(default)]
+        following: Option<multiplayer::Following>,
+    },
+    /// Service → app on a shared service (29.15): where the other connected apps are, sent when
+    /// it changes, at most 4 a second. A place outside the shared spaces is never named
+    /// (worktree, tab and line null); a dropped app shows as `reconnecting` for 30 s.
+    Presence {
+        people: Vec<multiplayer::PresencePerson>,
     },
     /// Every file of the watched worktree `path` that git lists (tracked, and untracked but
     /// not ignored), as sorted `/`-separated relative paths.
@@ -4362,11 +4381,42 @@ mod tests {
             terminal: Some(3),
             focused: true,
             visible: false,
+            worktree: None,
+            tab: None,
+            line: None,
+            following: None,
         };
         assert_eq!(
             &Frame::control(0, &view).payload[..],
-            br#"{"type":"view","terminal":3,"focused":true,"visible":false}"#
+            br#"{"type":"view","terminal":3,"focused":true,"visible":false,"worktree":null,"tab":null,"line":null,"following":null}"#
         );
+        // An app that names no place: nothing of presence.
+        let bare = br#"{"type":"view","terminal":3,"focused":true,"visible":false}"#;
+        assert_eq!(serde_json::from_slice::<Control>(bare).unwrap(), view);
+        let placed = Control::View {
+            terminal: None,
+            focused: true,
+            visible: true,
+            worktree: Some("/r".into()),
+            tab: Some(multiplayer::ViewTab::File {
+                path: "src/a.rs".into(),
+            }),
+            line: Some(40),
+            following: Some(multiplayer::Following {
+                name: "bob".into(),
+                app: "a1".into(),
+            }),
+        };
+        let frame = Frame::control(0, &placed);
+        assert_eq!(
+            &frame.payload[..],
+            br#"{"type":"view","terminal":null,"focused":true,"visible":true,"worktree":"/r","tab":{"kind":"file","path":"src/a.rs"},"line":40,"following":{"name":"bob","app":"a1"}}"#
+        );
+        assert_eq!(frame.to_control().unwrap(), placed);
+        let presence = Control::Presence { people: vec![] };
+        let frame = Frame::control(0, &presence);
+        assert_eq!(&frame.payload[..], br#"{"type":"presence","people":[]}"#);
+        assert_eq!(frame.to_control().unwrap(), presence);
     }
 
     #[test]

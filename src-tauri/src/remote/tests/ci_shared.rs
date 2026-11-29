@@ -447,6 +447,106 @@ async fn a_collaborator_works_in_the_shared_space_only(
     assert!(!hers.contains("bob-42-typed"), "{hers:?}");
     team_hive.unwatch_terminal(watched).unwrap();
     println!("multiplayer-ci: bob watched alice's terminal read-only");
+    presence_in_the_shared_space_only((hive, alice_rx), (team_hive, team_rx), (&repo, home)).await;
+}
+
+/// The next `presence` of `host` in which `ready` holds of the person `name`, within [`LONG`]:
+/// that person.
+async fn present(
+    rx: &mut mpsc::UnboundedReceiver<Value>,
+    host: &str,
+    name: &str,
+    ready: impl Fn(&Value) -> bool,
+) -> Value {
+    loop {
+        let presence = next_from(rx, host, "presence").await;
+        let people = presence["people"].as_array().cloned().unwrap_or_default();
+        if let Some(person) = people.into_iter().find(|p| p["name"] == name && ready(p)) {
+            return person;
+        }
+    }
+}
+
+/// 29.15: alice and bob, each on their own app, see where the other is in the shared space,
+/// and nothing of what is outside it; bob's following of alice is the service's to keep, never
+/// shown to her; a tab naming a path out of its worktree is dropped, silently, the rest of the
+/// view still counting.
+async fn presence_in_the_shared_space_only(
+    (hive, alice_rx): (&Hive, &mut mpsc::UnboundedReceiver<Value>),
+    (team_hive, team_rx): (&Hive, &mut mpsc::UnboundedReceiver<Value>),
+    (repo, home): (&str, &str),
+) {
+    use hive_protocol::multiplayer::{Following, ViewAt, ViewTab};
+    let bob = "alice@bob-box";
+    let owner = hive.on(Some("alice-box")).unwrap();
+    let link = team_hive.on(Some(bob)).unwrap();
+    let file = |path: &str| ViewTab::File { path: path.into() };
+    // alice in a file of the shared repository: bob sees her there, at her line.
+    let at = ViewAt {
+        worktree: Some(repo.into()),
+        tab: Some(file("a.txt")),
+        line: Some(3),
+        following: None,
+    };
+    owner.set_view(None, (true, true), at).unwrap();
+    let alice = present(team_rx, bob, "alice", |p| p["line"] == 3).await;
+    assert_eq!(alice["worktree"], repo, "{alice}");
+    assert_eq!(
+        alice["tab"],
+        json!({"kind": "file", "path": "a.txt"}),
+        "{alice}"
+    );
+    assert_eq!(alice["focused"], true, "{alice}");
+    let alice_app = alice["app"].clone();
+    // alice in her private folder (no shared worktree): bob sees her, never where.
+    let private = ViewAt {
+        worktree: Some(format!("{home}/private")),
+        tab: Some(file("s.txt")),
+        line: Some(1),
+        following: None,
+    };
+    owner.set_view(None, (true, true), private).unwrap();
+    let alice = present(team_rx, bob, "alice", |p| p["worktree"].is_null()).await;
+    assert_eq!(
+        (&alice["tab"], &alice["line"]),
+        (&Value::Null, &Value::Null),
+        "{alice}"
+    );
+    // bob in the repository's diff, following alice: she sees him, as the Sharing list's Bob,
+    // and nothing says whom he follows.
+    let following = Following {
+        name: "alice".into(),
+        app: alice_app.as_str().unwrap_or_default().into(),
+    };
+    let diff = ViewAt {
+        worktree: Some(repo.into()),
+        tab: Some(ViewTab::Diff {
+            path: "b.txt".into(),
+        }),
+        line: Some(1),
+        following: Some(following),
+    };
+    link.set_view(None, (true, true), diff).unwrap();
+    let seen = present(alice_rx, "alice-box", "bob", |p| !p["tab"].is_null()).await;
+    assert_eq!(seen["display"], "Bob", "{seen}");
+    assert_eq!(
+        seen["tab"],
+        json!({"kind": "diff", "path": "b.txt"}),
+        "{seen}"
+    );
+    assert!(seen.get("following").is_none(), "{seen}");
+    // A tab out of its worktree is no tab: alice sees him in the repository, at no file.
+    let out = ViewAt {
+        worktree: Some(repo.into()),
+        tab: Some(file("../private/s.txt")),
+        line: Some(9),
+        following: None,
+    };
+    link.set_view(None, (true, true), out).unwrap();
+    let seen = present(alice_rx, "alice-box", "bob", |p| p["tab"].is_null()).await;
+    assert_eq!(seen["worktree"], repo, "{seen}");
+    assert_eq!(seen["line"], Value::Null, "{seen}");
+    println!("multiplayer-ci: alice and bob saw each other in the shared space only");
 }
 
 /// Whether what `rx` receives shows `text` within [`LONG`].

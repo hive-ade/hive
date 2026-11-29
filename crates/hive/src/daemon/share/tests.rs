@@ -58,10 +58,33 @@ async fn closed(client: &mut Client) {
     assert!(ended.unwrap(), "still open");
 }
 
-/// The next message `client` gets, at most 5 s from now.
+/// What `client` gets within `wait` but `presence` (29.15's, tested in `daemon::presence`):
+/// `Err` when nothing else came, as a timeout is.
+async fn quiet_for(client: &mut Client, wait: Duration) -> Result<String, ()> {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let Ok(next) = tokio::time::timeout_at(deadline, client.0.next()).await else {
+            return Err(());
+        };
+        let control = next
+            .as_ref()
+            .map(|frame| frame.as_ref().map(Frame::to_control));
+        if !matches!(control, Some(Ok(Ok(Control::Presence { .. })))) {
+            return Ok(format!("{next:?}"));
+        }
+    }
+}
+
+/// The next message `client` gets, at most 5 s from now, past any `presence` (29.15's, tested
+/// in `daemon::presence`: it comes whenever another app joins, leaves or moves).
 async fn next(client: &mut Client) -> Control {
-    let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
-    next.unwrap().unwrap().unwrap().to_control().unwrap()
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
+        let message = next.unwrap().unwrap().unwrap().to_control().unwrap();
+        if !matches!(message, Control::Presence { .. }) {
+            return message;
+        }
+    }
 }
 
 /// What a teammate's session is sent once welcomed, with no space shared: no spaces, no
@@ -198,7 +221,7 @@ async fn sharing_opens_the_group_socket_and_a_teammate_on_the_list_is_welcomed()
     let again = on(vec![person("bob", ShareRole::Collaborator)]);
     state.share.store.set(again).unwrap();
     state.apply_sharing();
-    let quiet = tokio::time::timeout(Duration::from_millis(200), client.0.next()).await;
+    let quiet = quiet_for(&mut client, Duration::from_millis(200)).await;
     assert!(quiet.is_err(), "still connected: {quiet:?}");
     let viewer = on(vec![person("bob", ShareRole::Viewer)]);
     state.share.store.set(viewer).unwrap();
@@ -797,7 +820,7 @@ async fn a_teammate_and_the_owner_get_their_own_replies_and_the_teammate_the_sha
     assert!(!std::path::Path::new(&shared_repo).join("a.txt").exists());
     alice.1.send(Frame::control(0, &save)).await.unwrap();
     assert!(matches!(next(&mut alice).await, Control::FileSaved { .. }));
-    let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
+    let quiet = quiet_for(&mut bob, Duration::from_millis(200)).await;
     assert!(quiet.is_err(), "{quiet:?}");
     // A second app of the owner's is seated while shared; a third is refused as before.
     let _second = owner(&state).await;
@@ -869,7 +892,11 @@ async fn a_teammate_past_a_thousand_messages_a_second_is_told_why_and_dropped() 
         while let Ok(Some(Ok(frame))) =
             tokio::time::timeout(Duration::from_secs(5), read.next()).await
         {
-            got.push(frame.to_control().unwrap());
+            // Past its first `presence` (29.15's).
+            let message = frame.to_control().unwrap();
+            if !matches!(message, Control::Presence { .. }) {
+                got.push(message);
+            }
         }
         got
     });
@@ -1042,7 +1069,7 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
         "{message}"
     );
     assert_eq!(state.share.spaces(), std::slice::from_ref(&first));
-    let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
+    let quiet = quiet_for(&mut bob, Duration::from_millis(200)).await;
     assert!(quiet.is_err(), "{quiet:?}");
     // Emptied and deleted: off the Sharing list, and bob's session, which could see it, closes.
     let remove = Control::RemoveProject { id: project };
@@ -1160,7 +1187,7 @@ async fn ids_of_spaces_that_are_gone_leave_the_sharing_list_before_anyone_is_sea
     std::fs::create_dir(tmp.path().join("sharing.json")).unwrap();
     state.apply_sharing();
     // His seat was of the same set as now in use: kept; and the list in use is the cut one.
-    let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
+    let quiet = quiet_for(&mut bob, Duration::from_millis(200)).await;
     assert!(quiet.is_err(), "{quiet:?}");
     assert_eq!(state.share.spaces(), [crate::spaces::DEFAULT_ID]);
     plant(&state, "space-9");
@@ -1596,9 +1623,9 @@ async fn a_viewer_is_served_what_it_may_see_and_refused_the_rest_before_any_work
         .await
         .unwrap();
     // The owner heard none of it.
-    let quiet = tokio::time::timeout(Duration::from_millis(200), alice.0.next()).await;
+    let quiet = quiet_for(&mut alice, Duration::from_millis(200)).await;
     assert!(quiet.is_err(), "{quiet:?}");
-    let quiet = tokio::time::timeout(Duration::from_millis(100), bob.0.next()).await;
+    let quiet = quiet_for(&mut bob, Duration::from_millis(100)).await;
     assert!(quiet.is_err(), "{quiet:?}");
     state.end_sharing();
 }
@@ -1653,6 +1680,7 @@ async fn a_collaborator_changes_the_shared_space_only_and_as_who_they_are() {
         next(bob).await
     };
     // His typing reaches a terminal of his own, by his channel; the owner's, by its id, never.
+    seated(&state).await;
     let session = state.apps.all().into_iter().find(|s| !s.owner()).unwrap();
     let terminal = |id: u32| {
         let (input, typed) = tokio::sync::mpsc::unbounded_channel();
@@ -2333,7 +2361,13 @@ async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners(
     // He watches it on a channel of his: told it is open there, then its output.
     let watch = |terminal| Control::WatchTerminal { terminal, from: 0 };
     bob.1.send(Frame::control(3, &watch(5))).await.unwrap();
-    let opened = next_frame(&mut bob).await;
+    // Past what the service sends on channel 0 meanwhile (presence, 29.15).
+    let opened = loop {
+        let frame = next_frame(&mut bob).await;
+        if frame.channel != 0 {
+            break frame;
+        }
+    };
     let account = "Default".to_owned();
     let worktree = Some(shared_repo.clone());
     let expected = Control::TerminalOpened { worktree, account };
@@ -2388,7 +2422,18 @@ async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners(
     assert!(quiet.is_err(), "{quiet:?}");
     // Watching again, then gone: the terminal stays alice's, running, hers to type in.
     bob.1.send(Frame::control(3, &watch(5))).await.unwrap();
-    assert_eq!(next_frame(&mut bob).await.channel, 3);
+    // Its `terminal_opened`, past what the service sends on channel 0 meanwhile (presence).
+    let opened = loop {
+        let frame = next_frame(&mut bob).await;
+        if frame.channel != 0 {
+            break frame;
+        }
+    };
+    let opened = (opened.channel, opened.to_control().unwrap());
+    assert!(
+        matches!(opened, (3, Control::TerminalOpened { .. })),
+        "{opened:?}"
+    );
     drop(bob);
     wait_until(|| state.apps.all().len() == 1).await;
     assert!(!state.foreign().contains(&5));
@@ -2863,7 +2908,18 @@ async fn a_watcher_that_stops_reading_never_stalls_the_terminal_and_is_reset_whe
         from: 0,
     };
     bob.1.send(Frame::control(3, &watch)).await.unwrap();
-    assert_eq!(next_frame(&mut bob).await.channel, 3);
+    // Its `terminal_opened`, past what the service sends on channel 0 meanwhile (presence).
+    let opened = loop {
+        let frame = next_frame(&mut bob).await;
+        if frame.channel != 0 {
+            break frame;
+        }
+    };
+    let opened = (opened.channel, opened.to_control().unwrap());
+    assert!(
+        matches!(opened, (3, Control::TerminalOpened { .. })),
+        "{opened:?}"
+    );
     // He reads nothing while the terminal prints three rings' worth: it never waits on him.
     let chunk = vec![b'x'; 64 * 1024];
     let printed = tokio::time::timeout(Duration::from_secs(10), async {
@@ -2937,7 +2993,18 @@ async fn a_short_burst_reaches_a_watcher_that_never_acknowledged_anything() {
         from: 0,
     };
     bob.1.send(Frame::control(3, &watch)).await.unwrap();
-    assert_eq!(next_frame(&mut bob).await.channel, 3);
+    // Its `terminal_opened`, past what the service sends on channel 0 meanwhile (presence).
+    let opened = loop {
+        let frame = next_frame(&mut bob).await;
+        if frame.channel != 0 {
+            break frame;
+        }
+    };
+    let opened = (opened.channel, opened.to_control().unwrap());
+    assert!(
+        matches!(opened, (3, Control::TerminalOpened { .. })),
+        "{opened:?}"
+    );
     // A first chunk, then a prompt and a question a moment apart; he acknowledges none of it.
     let mut seen = Vec::new();
     for chunk in [&b"ls\r\n"[..], b"$ ", b"Allow? [y/n]"] {
@@ -3136,7 +3203,7 @@ async fn a_comment_request_that_changes_nothing_is_answered_to_its_asker_only() 
     };
     let answer = review(&mut bob, &unknown).await;
     assert_eq!(rights(&answer), []);
-    let quiet = tokio::time::timeout(Duration::from_millis(200), alice.0.next()).await;
+    let quiet = quiet_for(&mut alice, Duration::from_millis(200)).await;
     assert!(quiet.is_err(), "{quiet:?}");
     // A change goes to everyone.
     let add = Control::AddComment {
@@ -3266,9 +3333,9 @@ async fn mentions_are_of_shared_spaces_and_listed_people_only() {
     state.end_sharing();
 }
 
-/// `client` gets nothing within 200 ms.
+/// `client` gets nothing within 200 ms, but `presence` (29.15's).
 async fn nothing_more(client: &mut Client) {
-    let next = tokio::time::timeout(Duration::from_millis(200), client.0.next()).await;
+    let next = quiet_for(client, Duration::from_millis(200)).await;
     assert!(next.is_err(), "{next:?}");
 }
 
@@ -3517,5 +3584,21 @@ async fn a_change_of_the_sharing_list_keeps_the_owners_and_the_listed_peoples_me
     tokio::task::block_in_place(|| state.apply_sharing());
     let counts = ["alice", "bob", "carol"].map(|login| state.mentions.list(login).len());
     assert_eq!(counts, [1, 1, 0]);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owners_init_git_of_a_project_that_is_no_folder_one_is_answered_with_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let mut alice = owner(&state).await;
+    let init = Control::InitGit {
+        id: shared_repo.clone(),
+    };
+    alice.1.send(Frame::control(0, &init)).await.unwrap();
+    let refused = Control::Error {
+        message: format!("{shared_repo} is not a folder project"),
+    };
+    while next(&mut alice).await != refused {}
     state.end_sharing();
 }

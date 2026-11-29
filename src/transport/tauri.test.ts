@@ -8,6 +8,14 @@ import { tauriTransport } from "./tauri";
 
 type Args = Record<string, unknown>;
 
+/** Where the UI is, for presence (29.15). */
+const AT = {
+  worktree: "/r",
+  tab: { kind: "file", path: "a.rs" },
+  line: 3,
+  following: { name: "bob", app: "a1" },
+} as const;
+
 function record(result: unknown = null) {
   const calls: [string, Args][] = [];
   mockIPC((cmd, args) => {
@@ -108,7 +116,10 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.watchWorktree("/r", "branch");
   await tauriTransport.unwatchWorktree();
   await tauriTransport.expandIgnored("/r", ["target"]);
-  await tauriTransport.setView(3, true, false);
+  await tauriTransport.setView(3, true, false, AT);
+  // To a host left (29.15), or this Mac's service, whichever is shown.
+  await tauriTransport.setView(null, false, true, AT, "gpu");
+  await tauriTransport.setView(null, false, true, AT, null);
   await tauriTransport.listChanges("/r", "head");
   await tauriTransport.markSeen("/r", "head", ["a"], true);
   await tauriTransport.listComments("/r");
@@ -189,7 +200,9 @@ test("terminal and project actions call their commands", async () => {
     ["watch_worktree", { path: "/r", base: "branch" }],
     ["unwatch_worktree", {}],
     ["expand_ignored", { path: "/r", folders: ["target"] }],
-    ["set_view", { terminal: 3, focused: true, visible: false }],
+    ["set_view", { terminal: 3, focused: true, visible: false, at: AT }],
+    ["set_view", { terminal: null, focused: false, visible: true, at: AT, host: "gpu" }],
+    ["set_view", { terminal: null, focused: false, visible: true, at: AT }],
     ["list_changes", { path: "/r", base: "head" }],
     ["mark_seen", { path: "/r", base: "head", files: ["a"], seen: true }],
     ["list_comments", { path: "/r" }],

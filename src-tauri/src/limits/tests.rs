@@ -31,6 +31,30 @@ fn a_refusal_names_a_request_type_only_never_the_remote_s_own_text() {
 }
 
 #[test]
+fn a_display_name_in_presence_loses_what_hides_or_reorders_text_and_is_clipped() {
+    let person = |display: &str| {
+        json!({"name": "bob", "display": display, "app": "a", "color": 1, "worktree": null,
+               "tab": null, "line": null, "focused": true, "away": false, "reconnecting": false})
+    };
+    let long = "b".repeat(50);
+    // A login that is none (a bidi, too long, upper case): that person is left out.
+    let named = |name: &str| {
+        let mut p = person("X");
+        p["name"] = name.into();
+        p
+    };
+    let message = json!({"type": "presence", "host": "a",
+        "people": [person("Bo\u{202E}b\u{200B}\n"), named("b\u{202E}ob"), named(&long),
+                   named("Bob"), person(&long)]});
+    let shown = typed(message).unwrap();
+    assert_eq!(shown["people"].as_array().unwrap().len(), 2);
+    assert_eq!(shown["people"][0]["display"], "Bob");
+    assert_eq!(shown["people"][1]["display"], "b".repeat(40));
+    assert_eq!(shown["people"][0]["name"], "bob");
+    assert_eq!(shown["host"], "a");
+}
+
+#[test]
 fn more_than_the_rate_in_a_second_is_a_flood() {
     let mut rate = Rate::default();
     let start = Instant::now();
@@ -180,6 +204,16 @@ fn projects_sessions_commits_and_any_list_are_capped() {
         // Its own cap only in its own message.
         assert_eq!(check(&mut list("files", kind, most + 1)), Ok(()));
     }
+    // The people in presence (29.15).
+    assert_eq!(check(&mut list("presence", "people", PEOPLE)), Ok(()));
+    let over = format!(
+        "sent {} people in presence, over the {PEOPLE} the app takes",
+        PEOPLE + 1
+    );
+    let mut many = list("presence", "people", PEOPLE + 1);
+    assert_eq!(check(&mut many), Err(over));
+    assert_eq!(check(&mut list("files", "people", PEOPLE + 1)), Ok(()));
+    assert_eq!(PEOPLE, 128);
     // A person's mentions (29.17), in their `items`.
     assert_eq!(check(&mut list("mentions", "items", MENTIONS)), Ok(()));
     let over = format!(
@@ -277,6 +311,22 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     let mut other = json!({"type": "error", "request": long});
     check(&mut other).unwrap();
     assert_eq!(other["request"], long);
+    // A person in presence (29.15): their display name, app and place.
+    let mut presence = json!({"type": "presence", "people": [{
+        "name": long, "display": long, "app": long, "worktree": long,
+        "tab": {"kind": "file", "path": long},
+    }]});
+    check(&mut presence).unwrap();
+    let person = &presence["people"][0];
+    for value in [
+        &person["name"],
+        &person["display"],
+        &person["app"],
+        &person["worktree"],
+        &person["tab"]["path"],
+    ] {
+        assert_eq!(value, &json!(clipped));
+    }
     let mut exact = json!({"type": "comments", "body": "a".repeat(LONG_TEXT)});
     check(&mut exact).unwrap();
     assert_eq!(exact["body"], "a".repeat(LONG_TEXT));
