@@ -457,4 +457,21 @@ mod tests {
                 .is_none()
         );
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_prompt_in_a_followed_repository_takes_its_turns_snapshot_then_rewatches() {
+        // Covered here, not only by the integration tests: there the snapshot's task may still
+        // run when the service ends, so whether its end ran was a matter of timing.
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let repo = crate::paths::canonical(dir.path()).unwrap().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        crate::health::tests::run(&repo, &["init", "-q"]);
+        crate::health::tests::commit(&repo, "a");
+        let id = repo.display().to_string();
+        state.projects.add(&id).unwrap();
+        let task = state.turn_snapshot("s", Some(&id), &EventKind::PromptSubmitted);
+        task.unwrap().await.unwrap();
+        assert_eq!(state.snapshots.turns(&repo, &id).len(), 1);
+    }
 }
