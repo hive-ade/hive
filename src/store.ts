@@ -45,6 +45,7 @@ import type {
   DiffBase,
   Dirs,
   FileText,
+  Following,
   GhAccounts,
   GhIdentity,
   HostLinkOf,
@@ -53,6 +54,7 @@ import type {
   LineSide,
   NameCheck,
   NotificationPermission,
+  PresencePerson,
   ProgressState,
   Project,
   ProjectScripts,
@@ -685,6 +687,17 @@ export type HiveState = {
   sessionsTruncated: boolean;
   /** A line to show once the open file's text is there (a search result), then cleared. */
   gotoLine: (OpenFile & { line: number }) | null;
+  /** The other apps of the host's shared service and where they are (29.15, `presence`). */
+  presence: PresencePerson[];
+  /**
+   * The app this one follows (29.15) on `host`: its worktree, tab and top line shown as they
+   * move, until a click, a key or a scroll (`src/following.ts`).
+   */
+  following: (Following & { host: string | null }) | null;
+  /** The first line in view of the file or diff shown, for presence (29.15). */
+  viewLine: (OpenFile & { line: number }) | null;
+  /** A line to bring to the top of a file's view, followed (29.15), then cleared. */
+  followTop: (OpenFile & { line: number }) | null;
   /** The last `pulls` of each project (9.31). */
   pulls: Record<string, Pulls>;
   /** The pull request whose details the Pull requests view shows, or null for the list. */
@@ -835,6 +848,10 @@ export const initialState: HiveState = {
   openSessionFiles: [],
   sessionFiles: {},
   gotoLine: null,
+  presence: [],
+  following: null,
+  viewLine: null,
+  followTop: null,
   pulls: {},
   openPull: null,
   pullBusy: null,
@@ -908,6 +925,8 @@ export const HOST_FIELDS = [
   "hostClaude",
   "ghAccounts",
   "ghIdentity",
+  // Who else is on its shared service (29.15).
+  "presence",
   // The host's open files (26.18 review): their tabs, edit buffers, table asks and pending
   // saves, the review comments and the trees' folders, by its paths. A file's requests go to
   // the host shown, so only the shown host's files are ever open or saved, and another host's

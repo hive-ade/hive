@@ -56,6 +56,7 @@ import {
   STATE_LABEL,
   StateIcon,
 } from "./icons";
+import { WorktreePresence } from "./Presence";
 import { PullBadge, usePullBadges } from "./PullsView";
 import { Counts } from "./RightPanel";
 import { RunBadge, useRunBadges } from "./RunsView";
@@ -362,6 +363,7 @@ const WorktreeNode = memo(function WorktreeNode({
             </span>
           )}
         </button>
+        <WorktreePresence path={w.path} />
         {w.status && <Health status={w.status} />}
         <PullBadge worktree={w.id} />
         <RunBadge worktree={w.id} />

@@ -163,6 +163,8 @@ export type ServiceMessage =
   | { type: "not_allowed"; request: string }
   // 29.13: a teammate's link went past a cap of the shared service; the app side acts on it.
   | { type: "limit"; message: string }
+  // 29.15: where the other apps connected to a shared service are (never this one).
+  | { type: "presence"; people: PresencePerson[] }
   | { type: "notice"; message: string }
   | ({ type: "pulls" } & Pulls)
   | { type: "pull"; project: string; number: number; pull: PullDetail | null; error: string | null }
@@ -361,6 +363,45 @@ export type Sharing = { on: boolean; group: string; spaces: string[]; people: Pe
 
 /** Who a joined Hive takes this app's user for (29.12). Mirrors `hive_protocol::Guest`. */
 export type Guest = { name: string; display: string; role: ShareRole };
+
+/**
+ * The tab a person has open (29.15): a terminal, a file or a file's diff, its path relative to
+ * the worktree. Mirrors `hive_protocol::multiplayer::ViewTab`.
+ */
+export type ViewTab =
+  | { kind: "terminal" }
+  | { kind: "file"; path: string }
+  | { kind: "diff"; path: string };
+
+/**
+ * One other app on a shared service (29.15): its person (login and display name), which of
+ * their apps, the avatar colour (0–7, a theme token) the service picked, where it is (null
+ * outside the shared spaces), and whether its window has the focus, has been away for 5
+ * minutes, or dropped and may come back. Mirrors `hive_protocol::multiplayer::PresencePerson`.
+ */
+export type PresencePerson = {
+  name: string;
+  display: string;
+  app: string;
+  color: number;
+  worktree: string | null;
+  tab: ViewTab | null;
+  line: number | null;
+  focused: boolean;
+  away: boolean;
+  reconnecting: boolean;
+};
+
+/** Whom this app follows (29.15): a person's login and which of their apps. */
+export type Following = { name: string; app: string };
+
+/** Where this app is, for presence (29.15): `view`'s new fields. */
+export type ViewAt = {
+  worktree: string | null;
+  tab: ViewTab | null;
+  line: number | null;
+  following: Following | null;
+};
 
 /**
  * A host's `sharing` (29.12): its settings, its owner's login name, the owner's groups, its

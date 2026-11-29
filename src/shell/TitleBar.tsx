@@ -37,6 +37,7 @@ import {
   TerminalIcon,
   WindowCloseIcon,
 } from "./icons";
+import { TitlePresence } from "./Presence";
 import { useElapsed } from "./Sidebar";
 import { ContextMenu } from "./WorktreeMenu";
 
@@ -68,6 +69,7 @@ export function TitleBar() {
         <HiveIcon />
         <span>Hive</span>
       </div>
+      <TitlePresence />
       <UpdateButton />
       <PendingBell />
       {!mac && <WindowControls />}

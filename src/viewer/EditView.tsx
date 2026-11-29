@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useFollowTop } from "../following";
+import { trackLine } from "../presence";
 import {
   clearGotoLine,
   leaveView,
@@ -54,17 +56,22 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     const untrack = trackView(file, created.view);
     // Shown again in its tab (8.21): as it was left.
     restoreView(created.view, openFiles.find((f) => isFor(f, file))?.view, takePlace(file));
+    // Its first line in view, for presence on a shared Hive (29.15).
+    const unline = trackLine(created.view, file);
     return () => {
       const left = snapshot(created.view);
       saveFileView(file, left);
       // Left for the rendered Markdown (21.3): it starts at the same line.
       leaveView(file, true, left.top);
       untrack();
+      unline();
       created.destroy();
       setSelectedLines(null);
     };
   }, [path]);
   useEffect(() => editor.current?.load(doc), [doc]);
+  // The top line of the person this app follows (29.15).
+  useFollowTop(() => editor.current?.view, edit, doc);
   // A search result asked for a line: shown once the buffer is there.
   const goto = useHive((s) => s.gotoLine);
   useEffect(() => {

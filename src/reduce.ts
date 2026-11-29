@@ -745,6 +745,9 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       if (s.notices.some((n) => n.text === shown)) return {};
       return withNotice(s, "error", text);
     }
+    // 29.15: who else is on the host's shared service, and where (the chips, Follow).
+    case "presence":
+      return { presence: m.people };
     case "usage_alert":
       // An inbox item and a notification (`notify`), nothing else.
       return {};

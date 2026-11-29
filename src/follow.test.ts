@@ -6,7 +6,8 @@ import {
   followTableEdits,
   followView,
 } from "./follow";
-import type { DiffBase } from "./protocol";
+import { NOWHERE } from "./presence";
+import type { DiffBase, PresencePerson, ViewAt } from "./protocol";
 import { apply } from "./reduce";
 import {
   addTab,
@@ -245,14 +246,15 @@ test("asks again when a save found a newer version on disk", () => {
 
 test("tells the service the terminal in view, the window focus and visibility, on any change", () => {
   const setView = mock(
-    async (_terminal: number | null, _focused: boolean, _visible: boolean) => {},
+    async (_terminal: number | null, _focused: boolean, _visible: boolean, _at: ViewAt) => {},
   );
   addTab(1, "/w");
   const stop = followView({ setView } as unknown as Transport);
   setFocused(true);
   expect(setView).not.toHaveBeenCalled(); // Not connected yet.
   welcome();
-  expect(setView.mock.calls).toEqual([[1, true, true]]);
+  const terminal: ViewAt = { ...NOWHERE, worktree: "/w", tab: { kind: "terminal" } };
+  expect(setView.mock.calls).toEqual([[1, true, true, terminal]]);
   // Other changes do not send it again.
   setRightPanel("files");
   select("/w");
@@ -261,7 +263,8 @@ test("tells the service the terminal in view, the window focus and visibility, o
   addTab(2, "/w");
   useHive.setState({ fileShown: true });
   setVisible(false);
-  expect(setView.mock.calls.slice(1)).toEqual([
+  const first3 = (calls: unknown[][]) => calls.map((c) => c.slice(0, 3));
+  expect(first3(setView.mock.calls.slice(1))).toEqual([
     [1, false, true],
     [2, false, true],
     [null, false, true],
@@ -269,17 +272,56 @@ test("tells the service the terminal in view, the window focus and visibility, o
   ]);
   setVisible(true);
   useHive.setState({ fileShown: false });
-  expect(setView.mock.calls.at(-1)).toEqual([2, false, true]);
+  expect(setView.mock.calls.at(-1)?.slice(0, 3)).toEqual([2, false, true]);
   useHive.setState({ fileShown: true });
   // A new service is told again once connected.
   apply({ type: "disconnected", reason: "gone", bundled: false });
   setFocused(true);
   expect(setView).toHaveBeenCalledTimes(8);
   welcome();
-  expect(setView.mock.calls.at(-1)).toEqual([null, true, true]);
+  expect(setView.mock.calls.at(-1)).toEqual([null, true, true, NOWHERE]);
   stop();
   setFocused(false);
   expect(setView).toHaveBeenCalledTimes(9);
+});
+
+test("tells where the UI is and whom it follows on the host shown, as it changes (29.15)", () => {
+  const setView = mock(
+    async (_terminal: number | null, _focused: boolean, _visible: boolean, _at: ViewAt) => {},
+  );
+  const stop = followView({ setView } as unknown as Transport);
+  welcome();
+  const at = () => setView.mock.calls.at(-1)?.[3];
+  expect(at()).toEqual(NOWHERE);
+  // A file shown: its tab, then its first line once told.
+  setOpenFile({ worktree: "/w", path: "a.rs" });
+  expect(at()).toEqual({ ...NOWHERE, worktree: "/w", tab: { kind: "file", path: "a.rs" } });
+  useHive.setState({ viewLine: { worktree: "/w", path: "a.rs", line: 7 } });
+  expect(at()?.line).toBe(7);
+  // Another file's line is not this one's.
+  useHive.setState({ viewLine: { worktree: "/w", path: "b.rs", line: 9 } });
+  expect(at()?.line).toBeNull();
+  const calls = setView.mock.calls.length;
+  // Following someone on another host says nothing to this one.
+  useHive.setState({ following: { host: "gpu", name: "bob", app: "a1" } });
+  expect(setView.mock.calls.length).toBe(calls);
+  // On a shared host, whom it follows (bob there, so the follow holds).
+  const links = { gpu: { state: "connected", since: 0 } } as unknown as HiveState["links"];
+  const bob: PresencePerson = {
+    name: "bob",
+    display: "Bob",
+    app: "a1",
+    color: 1,
+    worktree: null,
+    tab: null,
+    line: null,
+    focused: true,
+    away: false,
+    reconnecting: false,
+  };
+  useHive.setState({ host: "gpu", links, presence: [bob] });
+  expect(at()?.following).toEqual({ name: "bob", app: "a1" });
+  stop();
 });
 
 test("asks for the open table file's table while it shows as one", () => {

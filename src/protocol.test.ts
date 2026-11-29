@@ -117,6 +117,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   busy: { message: true },
   not_allowed: { request: true },
   limit: { message: true },
+  presence: { people: true },
   notice: { message: true },
   pulls: { project: true, repo: true, mine: true, review: true, fetched_ms: true, error: true },
   pull: { project: true, number: true, pull: true, error: true },

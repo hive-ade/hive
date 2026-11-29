@@ -93,6 +93,7 @@ import {
   StateIcon,
   TerminalIcon,
 } from "./icons";
+import { FilePresence } from "./Presence";
 import { closeFile, FileView } from "./RightPanel";
 import { ResizeHandle } from "./resize";
 import { TerminalSearch } from "./TerminalSearch";
@@ -340,6 +341,7 @@ function FileTab(props: { file: FileTabData; onMenu: (menu: TabMenu) => void; dr
       <span className="tab-name" data-preview={preview || undefined}>
         {name}
       </span>
+      <FilePresence file={file} />
     </TabItem>
   );
 }

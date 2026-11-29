@@ -1,7 +1,9 @@
 import { FileTextIcon, GitBranchIcon, type Icon, LightningIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { follow } from "../following";
 import { shortcutText } from "../keymap";
+import { people, placeText, shownName } from "../presence";
 import { whoWrote } from "../provenance";
 import { runScript, worktreeScripts } from "../scripts";
 import { COMMANDS, commandHolds, currentProject, goToAgent } from "../shortcuts";
@@ -146,6 +148,12 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
   // As the app menu's item (23.5): only macOS has an app to remove; Windows keeps its own
   // uninstaller.
   if (isMac()) extra.push({ label: "Uninstall Hive…", run: () => openModal("uninstall") });
+  // Follow… each other app on a shared Hive (29.15), as its title bar chip does (the key that
+  // opened the palette stopped any following).
+  for (const person of people(s)) {
+    const label = `Follow ${shownName(person)}`;
+    extra.push({ label, detail: placeText(s, person), run: () => follow(person) });
+  }
   // "Pin the tab" says what it does to the tab shown, and shows only with one (29.2).
   const tab = shownTab(s);
   const pin = tab && isPinned(s, tab) ? "Unpin the tab" : "Pin the tab";

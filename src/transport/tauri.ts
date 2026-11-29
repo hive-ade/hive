@@ -90,7 +90,8 @@ export const tauriTransport: Transport = {
   watchWorktree: (path, base) => hosted("watch_worktree", { path, base }),
   unwatchWorktree: () => hosted("unwatch_worktree"),
   expandIgnored: (path, folders) => hosted("expand_ignored", { path, folders }),
-  setView: (terminal, focused, visible) => hosted("set_view", { terminal, focused, visible }),
+  setView: (terminal, focused, visible, at) =>
+    hosted("set_view", { terminal, focused, visible, at }),
   listChanges: (path, base) => hosted("list_changes", { path, base }),
   listCommits: (path) => hosted("list_commits", { path }),
   markSeen: (path, base, files, seen) => hosted("mark_seen", { path, base, files, seen }),
