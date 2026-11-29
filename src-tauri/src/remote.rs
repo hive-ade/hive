@@ -25,7 +25,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hive_protocol::{check_host, check_login, Control, RemoteSettings, Role, PROTOCOL_VERSION};
+use hive_protocol::{
+    check_host, check_login, Control, RemoteSettings, Role, DISPLAY_LIMIT, PROTOCOL_VERSION,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::ipc::Channel;
@@ -693,9 +695,46 @@ fn status(link: &mut Link, mut fields: Value) {
 }
 
 /// The remote's service welcomed the link: it is connected. Its terminals kept across the drop
-/// reattach after the service's `terminals_kept` (26.16, `Link::kept`).
+/// reattach after the service's `terminals_kept` (26.16, `Link::kept`). The UI also gets
+/// whether that service is shared and, on a joined Hive, who it takes this user for (29.13c:
+/// `you`, read as its type, only on a joined link and with a valid login name; its display name
+/// without control or invisible characters, clipped again: spike §8, app side, point 2).
 pub(crate) fn welcomed(link: &mut Link) {
-    status(link, json!({"state": "connected"}));
+    let mut state = json!({"state": "connected"});
+    let welcome = link.welcome.clone().map(serde_json::from_value::<Control>);
+    if let Some(Ok(Control::Welcome { you, shared, .. })) = welcome {
+        state["shared"] = shared.into();
+        let joined = link.owner.is_some();
+        if let Some(you) = you.filter(|you| joined && check_login(&you.name).is_ok()) {
+            let shown = you.display.chars().filter(|&c| !invisible(c));
+            let display: String = shown.take(DISPLAY_LIMIT).collect();
+            state["you"] = json!({"name": you.name, "display": display, "role": you.role});
+        }
+    }
+    status(link, state);
+}
+
+/// Control characters, and the format characters that would make shown text invisible or
+/// reorder it (zero-width, bidi embeddings, overrides and isolates, separators, BOM, soft hyphen,
+/// variation selectors, tags): as `hive::adapter::invisible`, which this crate does not use.
+fn invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{00AD}'
+                | '\u{034F}'
+                | '\u{061C}'
+                | '\u{180B}'..='\u{180F}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{FEFF}'
+                | '\u{FFA0}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{E0000}'..='\u{E007F}'
+        )
 }
 
 /// Drives `remote`'s link until it is ended: connects, installs this app's `hive` when the host
@@ -746,7 +785,10 @@ async fn supervise(remotes: Arc<Remotes>, remote: Arc<Remote>) {
         match wait {
             Some(wait) => {
                 let secs = wait.as_secs();
-                let state = json!({"state": "reconnecting", "reason": reason, "retry_secs": secs});
+                // Its `kind` too (29.13c): a shared service's drop past one of its caps
+                // (`limit`) is shown as one, not as the network.
+                let kind = failure.kind();
+                let state = json!({"state": "reconnecting", "reason": reason, "retry_secs": secs, "kind": kind});
                 status(&mut remote.link(), state);
                 attempt += 1;
                 tokio::select! {

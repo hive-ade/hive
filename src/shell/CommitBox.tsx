@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { askCommit, openPush, stageFiles } from "../git";
 import type { Worktree } from "../protocol";
-import { owner, useHive } from "../store";
+import { mayChange, mayOwn, owner, useHive } from "../store";
 
 /**
  * The Changes panel's commit box (27.6, D27.3): how many of the files left to commit are staged,
  * with a box staging or unstaging them all, the commit message, "Commit" (asked first) and
  * "Push…" (its dialog). Each file's own box is on its row of the tree. The service runs git: a
  * failure shows here as git said it; the files watch brings the new changes. In a jj repository's
- * main worktree a note says jj owns the index there (28.26).
+ * main worktree a note says jj owns the index there (28.26). On a joined Hive (29.13c) a Viewer
+ * has none, and a Collaborator no "Push…" (spike §3's role table).
  */
 export function CommitBox({ worktree }: { worktree: Worktree }) {
   const path = worktree.path;
@@ -17,6 +18,8 @@ export function CommitBox({ worktree }: { worktree: Worktree }) {
   const project = useHive((s) => owner(s.projects, worktree.id)?.id);
   // jj resets git's index and moves its HEAD (28.26): only the main worktree is jj's.
   const jj = useHive((s) => worktree.main && owner(s.projects, worktree.id)?.jj === true);
+  const change = useHive(mayChange);
+  const own = useHive(mayOwn);
   const [message, setMessage] = useState("");
   const busy = git?.busy ?? null;
   // A commit that went through empties the message.
@@ -25,7 +28,7 @@ export function CommitBox({ worktree }: { worktree: Worktree }) {
     if (was.current === "commit" && busy === null && !git?.error) setMessage("");
     was.current = busy;
   }, [busy, git?.error]);
-  if (!changes) return null;
+  if (!changes || !change) return null;
   const open = changes.files.filter((f) => f.staged !== null);
   const staged = open.filter((f) => f.staged !== "no");
   const all = open.length > 0 && open.every((f) => f.staged === "yes");
@@ -73,15 +76,17 @@ export function CommitBox({ worktree }: { worktree: Worktree }) {
         >
           {busy === "commit" ? "Committing…" : "Commit"}
         </button>
-        <button
-          type="button"
-          className="secondary"
-          disabled={busy !== null || !worktree.branch || !project}
-          title={worktree.branch ? undefined : "This worktree is on no branch"}
-          onClick={() => openPush(project as string, worktree)}
-        >
-          Push…
-        </button>
+        {own && (
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy !== null || !worktree.branch || !project}
+            title={worktree.branch ? undefined : "This worktree is on no branch"}
+            onClick={() => openPush(project as string, worktree)}
+          >
+            Push…
+          </button>
+        )}
       </div>
       {error && (
         <pre className="field-error git-output" role="alert">

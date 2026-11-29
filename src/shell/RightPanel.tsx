@@ -52,6 +52,7 @@ import {
   isTable,
   isWorkbook,
   keepFile,
+  mayChange,
   type OpenFile,
   onRemote,
   openFileMenu,
@@ -345,6 +346,9 @@ function useShownWorktree() {
 }
 
 const NOTHING_SHOWN = "Select a project or agent to see its files.";
+
+/** Why a Viewer of a joined Hive edits no table (29.13c). */
+const VIEWER_READ_ONLY = "Read-only: a Viewer of this Hive edits nothing.";
 
 type PanelViewEntry = {
   view: PanelView;
@@ -920,6 +924,7 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
   );
   // Its active row and scroll, as this view of this worktree was left (28.19).
   const host = useHive((s) => s.host);
+  const change = useHive(mayChange);
   const place = viewKey(changedOnly ? "changes" : "files", host, worktree);
   const [, rendered] = useReducer((n: number) => n + 1, 0);
   const kept = viewPlace(place);
@@ -947,9 +952,10 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
           collapsed: withCollapsed(s.collapsed, { [row.key]: row.open }),
         }))
       : leaveFile({ worktree, path: row.key }, !changedOnly);
-  // The Diff tree's boxes stage a file or unstage it (27.6): what is left to commit only.
+  // The Diff tree's boxes stage a file or unstage it (27.6): what is left to commit only, and
+  // never a Viewer's (29.13c).
   const stageable = (row: FileRow | undefined) =>
-    changedOnly && row?.kind === "file" && row.file.staged !== null ? row.file : null;
+    change && changedOnly && row?.kind === "file" && row.file.staged !== null ? row.file : null;
   const toggleStage = (row: FileRow | undefined) => {
     const file = stageable(row);
     if (file) stageFiles(worktree, [file.path], file.staged !== "yes");
@@ -984,7 +990,8 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
     } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       if (row.kind === "folder" && row.open === (event.key === "ArrowLeft")) pick(row);
     } else if (event.key === "Delete" || (isMac() && event.metaKey && event.key === "Backspace")) {
-      askDelete(fileTarget(worktree, row));
+      // A Viewer of a joined Hive deletes nothing (29.13c).
+      if (change) askDelete(fileTarget(worktree, row));
     } else {
       return;
     }
@@ -1058,8 +1065,8 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
               active={item.index === at}
               selected={row.kind === "file" && row.key === open}
               dropTarget={row.kind === "folder" && row.path === drag.over}
-              movable={!changedOnly}
-              stageable={changedOnly}
+              movable={change && !changedOnly}
+              stageable={change && changedOnly}
               seenMark={changedOnly}
             />
           );
@@ -1385,6 +1392,9 @@ export function FileView(props: {
   useKeymap();
   const { worktree, file: own, pane } = props;
   const remote = useHive(onRemote);
+  // A Viewer of a joined Hive reads its files, never edits them (29.13c); every role marks its
+  // own seen (29.17).
+  const change = useHive(mayChange);
   const openFile = usePane(own, (s) => s.openFile);
   const file = useHive((s) => s.changes[worktree]?.files.find((f) => f.path === openFile?.path));
   const text = usePane(own, (s) =>
@@ -1434,7 +1444,7 @@ export function FileView(props: {
         </span>
         <span className="path">{openFile.path}</span>
         {file && <Counts added={file.added} removed={file.removed} />}
-        {edit && (
+        {edit && change && (
           <button
             type="button"
             className="ghost text"
@@ -1546,7 +1556,9 @@ export function FileView(props: {
               key={`${worktree}\n${openFile.path}`}
               table={table}
               text={text}
-              readOnly={why ? "Read-only: this file has no text to edit." : null}
+              readOnly={
+                why ? "Read-only: this file has no text to edit." : change ? null : VIEWER_READ_ONLY
+              }
             />
           )
         ) : rendered && page ? (
@@ -1563,8 +1575,10 @@ export function FileView(props: {
               />
             )
           )
-        ) : edit ? (
+        ) : edit && change ? (
           <EditView key={`${worktree}\n${openFile.path}`} edit={edit} />
+        ) : edit ? (
+          text && <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={false} />
         ) : (
           <>
             {!file && <div className="hint">No changes in this file.</div>}

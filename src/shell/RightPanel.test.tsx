@@ -567,6 +567,55 @@ test("the Files tree opens a changed file as editable text, the Diff tab as its 
   expect(body().querySelector(".cm-merge-b")).toBeNull();
 });
 
+test("a Viewer of a joined Hive reads a file, never edits it, and stages nothing (29.13c)", () => {
+  spyOn(transport, "listChanges").mockImplementation(async () => {});
+  const you = { name: "bob", display: "Bob", role: "viewer" } as const;
+  apply({ type: "projects", projects: [shop, api] });
+  act(() => select(fixLogin.id));
+  useHive.setState({
+    host: "alice@gpu",
+    links: { "alice@gpu": { state: "connected", since: 0, owner: "alice", you } },
+  });
+  render(
+    <>
+      <FilesView worktree={fixLogin.path} />
+      <TerminalArea />
+    </>,
+  );
+  const listed = { path: fixLogin.path, files: ["src/a.ts"], ignored: [], truncated: false };
+  act(() => apply({ type: "files", ...listed, host: "alice@gpu" }));
+  const staged = { ...file("src/a.ts"), staged: "no" as const };
+  act(() => apply({ type: "changes", ...changes(fixLogin.path, [staged]), host: "alice@gpu" }));
+  expand();
+  fireEvent.click(screen.getByRole("treeitem", { name: /a\.ts/ }));
+  const answer = { worktree: fixLogin.path, path: "src/a.ts", content: "new\n", base: "old\n" };
+  act(() =>
+    apply({
+      type: "file",
+      ...answer,
+      version: "v",
+      binary: false,
+      too_large: false,
+      error: null,
+      host: "alice@gpu",
+    }),
+  );
+  const body = () => document.querySelector(".file-view-body") as HTMLElement;
+  expect(body().textContent).toContain("new");
+  // Its text read-only, as a file with no changes shows: no editor, no Save.
+  const editor = body().querySelector(".cm-editor") as HTMLElement;
+  expect(EditorView.findFromDOM(editor)?.state.readOnly).toBe(true);
+  expect(useHive.getState().edit).not.toBeNull();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(treeRow("a.ts").getAttribute("draggable")).not.toBe("true");
+  // The Diff tree has no box to stage it.
+  act(() => setPanelView("changes"));
+  cleanup();
+  render(<RightPanel />);
+  expand();
+  expect(document.querySelector(".stage-box")).toBeNull();
+});
+
 test("review comments on the open file mark its lines and are listed under it", () => {
   panel();
   act(() => select(refactor.id));

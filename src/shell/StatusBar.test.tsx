@@ -436,3 +436,43 @@ test("a remote space shows its host's account and usage, and this Mac's comes ba
   expect(bar()).not.toContain("Server work");
   ask.mockRestore();
 });
+
+test("a joined Hive shown says who it takes the user for; its account is only a name (29.13c)", () => {
+  const ask = spyOn(transport, "listClaudeLogins").mockResolvedValue();
+  render(<StatusBar />);
+  const joined = (role: "viewer" | "collaborator") =>
+    apply({
+      type: "host_link",
+      host: REMOTE,
+      owner: "alice",
+      state: "connected",
+      you: { name: "bob", display: "Bob", role },
+    });
+  act(() => {
+    remoteShown();
+    joined("viewer");
+    hostLogins(true, true);
+  });
+  // Its Claude logins are alice's, never asked of her Hive (29.13c, spike §3), even on focus.
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(ask.mock.calls.filter(([host]) => host === REMOTE)).toEqual([]);
+  const who = screen.getByText("Bob · Viewer on alice's Hive");
+  expect(who.title).toBe(
+    "alice's Hive takes you for Bob (bob), a Viewer: you watch its shared spaces and comment; you change nothing",
+  );
+  // The owner's space and account: no button to change them.
+  expect(document.querySelector(".space-account")).toBeNull();
+  expect(screen.getByText("Default").className).toBe("space-account-note");
+  act(() => joined("collaborator"));
+  expect(screen.getByText("Bob · Collaborator on alice's Hive").title).toContain(
+    "you open terminals, edit files, make worktrees and commit, as them; you do not push",
+  );
+  // Down: nothing said of who the user is there.
+  act(() => {
+    apply({ type: "host_link", host: REMOTE, owner: "alice", state: "connecting" });
+  });
+  expect(bar()).not.toContain("on alice's Hive");
+  ask.mockRestore();
+});

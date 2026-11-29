@@ -156,3 +156,22 @@ test("a remote space's dev server is not previewed: it is not on this Mac's loca
   expect(within(view()).queryByRole("button", { name: "Preview" })).toBeNull();
   list.mockRestore();
 });
+
+test("a Viewer of a joined Hive is never sent its scripts: it asks none and says so (29.13c)", () => {
+  const list = spyOn(transport, "listScripts").mockResolvedValue();
+  const you = { name: "bob", display: "Bob", role: "viewer" } as const;
+  useHive.setState({
+    host: "alice@gpu",
+    links: { "alice@gpu": { state: "connected", since: 0, owner: "alice", you } },
+  });
+  render(<App />);
+  act(() => apply({ type: "projects", projects: [shop], host: "alice@gpu" }));
+  act(() => {
+    select(login.id);
+    setPanelView("scripts");
+  });
+  expect(within(view()).getByText("A Viewer of this Hive runs no scripts.")).toBeTruthy();
+  expect(within(view()).queryByText("Loading…")).toBeNull();
+  expect(list).not.toHaveBeenCalled();
+  list.mockRestore();
+});

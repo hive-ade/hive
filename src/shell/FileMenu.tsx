@@ -12,6 +12,7 @@ import {
   ask,
   type FileDialogKind,
   type FileTarget,
+  mayChange,
   onRemote,
   openFileDialog,
   openFileMenu,
@@ -32,7 +33,9 @@ export function FileMenu() {
   const menu = useHive((s) => s.fileMenu);
   // A remote space's files are not on this Mac (26.18).
   const remote = useHive(onRemote);
-  if (!menu) return null;
+  // A Viewer of a joined Hive changes no file; nothing on it opens here either (29.13c).
+  const change = useHive(mayChange);
+  if (!menu || !change) return null;
   const { x, y, ...target } = menu;
   const item = (Shape: Icon, label: string, kind: FileDialogKind) => (
     <button

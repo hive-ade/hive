@@ -4,6 +4,33 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 #[test]
+fn a_refusal_names_a_request_type_only_never_the_remote_s_own_text() {
+    // Known types, with fields or none, pass as they are (29.13c).
+    for request in ["save_file", "list_projects", "push"] {
+        assert_eq!(refused(request), request);
+    }
+    // Not a word of [a-z_], too long, empty, or no type of the protocol: "a request".
+    let long = "a".repeat(65);
+    for request in [
+        "",
+        "Save_file",
+        "save file",
+        "save_file\u{202E}",
+        "no_such_request",
+        &long,
+    ] {
+        assert_eq!(refused(request), "a request", "{request:?}");
+    }
+    // What the UI gets of a remote's `not_allowed`.
+    let message = json!({"type": "not_allowed", "request": "you have been hacked", "host": "a"});
+    assert_eq!(typed(message).unwrap()["request"], "a request");
+    let message = json!({"type": "not_allowed", "request": "save_file", "host": "a"});
+    assert_eq!(typed(message).unwrap()["request"], "save_file");
+    let other = json!({"type": "error", "message": "no_such_request", "host": "a"});
+    assert_eq!(typed(other).unwrap()["message"], "no_such_request");
+}
+
+#[test]
 fn more_than_the_rate_in_a_second_is_a_flood() {
     let mut rate = Rate::default();
     let start = Instant::now();
@@ -230,6 +257,13 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     assert_eq!(comment["author_name"], clipped);
     assert_eq!(comment["file"], long);
     assert_eq!(comment["body"], format!("{}…", "é".repeat(LONG_TEXT)));
+    // A refused request's type (29.13), shown in the UI's toast; only in a `not_allowed`.
+    let mut refused = json!({"type": "not_allowed", "request": long});
+    check(&mut refused).unwrap();
+    assert_eq!(refused["request"], clipped);
+    let mut other = json!({"type": "error", "request": long});
+    check(&mut other).unwrap();
+    assert_eq!(other["request"], long);
     let mut exact = json!({"type": "comments", "body": "a".repeat(LONG_TEXT)});
     check(&mut exact).unwrap();
     assert_eq!(exact["body"], "a".repeat(LONG_TEXT));

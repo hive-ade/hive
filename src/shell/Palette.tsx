@@ -7,6 +7,8 @@ import { runScript, worktreeScripts } from "../scripts";
 import { COMMANDS, commandHolds, currentProject, goToAgent } from "../shortcuts";
 import {
   type HiveState,
+  mayChange,
+  mayOwn,
   openModal,
   panelWorktree,
   select,
@@ -79,14 +81,17 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
   const extra: PaletteItem[] = [];
   // A group (14.1) has no worktrees; a group's repository leaves only with its group.
   const { group = false, folder = false, parent = null, name } = s.projects?.[project ?? ""] ?? {};
-  if (project && !group) {
+  // What the user's role on a joined Hive allows (29.13c): the rest is not offered.
+  const change = mayChange(s);
+  const own = mayOwn(s);
+  if (project && !group && change) {
     extra.push({
       label: "Remove merged worktrees…",
       detail: name,
       run: () => openModal("remove-merged", project),
     });
   }
-  if (project && !parent) {
+  if (project && !parent && own) {
     extra.push({
       label: group && !folder ? "Remove group…" : "Remove project…",
       detail: name,
@@ -97,14 +102,14 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
   if (place) {
     const { worktree } = place;
     const listed = s.scripts[worktree.path];
-    for (const script of worktreeScripts(listed, s.settings, place.project.id)) {
+    for (const script of change ? worktreeScripts(listed, s.settings, place.project.id) : []) {
       extra.push({
         label: `Run: ${script.name}`,
         detail: worktree.name,
         run: () => showOpenFailure(runScript(worktree.path, script)),
       });
     }
-    // Its changes not seen yet (27.1), all marked at once.
+    // Its changes not seen yet (27.1), all marked at once: by any role, as themselves (29.17).
     const changes = s.changes[worktree.path];
     if (changes && unseenFiles(changes).length > 0) {
       const paths = changes.files.map((f) => f.path);
@@ -229,9 +234,11 @@ export function Palette() {
   );
   const { worktree, groups, searching } = paletteView(useHive.getState(), q);
   // The shown worktree's scripts, the repository's too (23.4).
+  // Not a Viewer's of a joined Hive (29.13b: a Collaborator's only).
+  const change = useHive(mayChange);
   useEffect(() => {
-    if (worktree) void transport.listScripts(worktree);
-  }, [worktree]);
+    if (worktree && change) void transport.listScripts(worktree);
+  }, [worktree, change]);
   useEffect(() => {
     if (!worktree || !q) return;
     const later = setTimeout(() => void transport.searchFiles(worktree, q), SEARCH_DELAY_MS);

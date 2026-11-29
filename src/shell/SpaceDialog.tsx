@@ -6,6 +6,7 @@ import {
   DEFAULT_SETTINGS,
   type HostAccounts,
   hostAccounts,
+  mayOwn,
   openModal,
   spaceAccount,
   switchedHost,
@@ -73,10 +74,14 @@ export function useGhAccounts(): { dir: string | null; listed: GhAccounts | unde
   const dirs = useHive((s) => s.settings.gh.config_dirs);
   const answers = useHive((s) => s.ghAccounts);
   const asked = dirs.join("\n");
+  // A joined Hive's `gh` logins are its owner's, never shown to a teammate (29.13c, spike §3):
+  // not asked.
+  const own = useHive(mayOwn);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` says when to ask again.
   useEffect(() => {
+    if (!own) return;
     for (const dir of [null, ...dirs]) void transport.listGhAccounts(dir);
-  }, [asked]);
+  }, [asked, own]);
   return [null, ...dirs].map((dir) => ({ dir, listed: answers[dir ?? ""] }));
 }
 

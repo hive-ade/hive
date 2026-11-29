@@ -300,6 +300,50 @@ test("a link's text for each state", () => {
   expect(linkText({ state: "disconnected", reason: "x", kind: "version", since })).toBe(
     "disconnected: version ?, this app ?: restart the remote service to update it",
   );
+  // Who a joined Hive takes the user for, or the user's own shared now (29.13c).
+  expect(linkText({ state: "connected", since })).toBe("connected");
+  expect(linkText({ state: "connected", shared: false, since })).toBe("connected");
+  expect(linkText({ state: "connected", shared: true, since })).toBe("connected, shared");
+  const you = { name: "bob", display: "Bob", role: "viewer" } as const;
+  expect(linkText({ state: "connected", shared: true, you, since })).toBe(
+    "connected as Bob (Viewer)",
+  );
+  // Dropped by a shared service past a cap: said, with why.
+  const dropped = { state: "reconnecting", reason: "it left …", retry_secs: 1, since } as const;
+  expect(linkText({ ...dropped, kind: "limit" })).toBe("dropped, reconnecting: it left …");
+  expect(linkText({ ...dropped, kind: "network" })).toBe("reconnecting");
+});
+
+test("a joined Hive's link says who the user is and when it dropped them; it takes no space (29.13c)", () => {
+  const you = { name: "bob", display: "Bob", role: "collaborator" } as const;
+  link("gpu-box", { state: "connected", shared: true });
+  apply({ type: "host_link", host: "alice@gpu-box", owner: "alice", state: "connected", you });
+  render(<HostsItem />);
+  fireEvent.click(screen.getByTitle("Hosts: their links"));
+  const rows = () => screen.getAllByRole("listitem").map((r) => r.textContent);
+  expect(rows()).toContain("alice@gpu-boxconnected as Bob (Collaborator)");
+  expect(rows()).toContain("gpu-boxconnected, shared");
+  const reason =
+    "alice's Hive on gpu-box dropped this app: it left more than 1024 messages unread.";
+  act(() => {
+    apply({
+      type: "host_link",
+      host: "alice@gpu-box",
+      owner: "alice",
+      state: "reconnecting",
+      reason,
+      retry_secs: 2,
+      kind: "limit",
+    });
+  });
+  expect(rows().find((r) => r?.startsWith("alice@gpu-box"))).toMatch(
+    /^alice@gpu-boxdropped, reconnecting since/,
+  );
+  // A new space goes to the user's own hosts only.
+  cleanup();
+  render(<HostPicker value={null} onChange={() => {}} />);
+  const options = screen.getAllByRole("option").map((o) => o.textContent);
+  expect(options).toEqual(["This Mac", "gpu-box"]);
 });
 
 test("while the shown host is down, the sidebar and its terminals say so", () => {

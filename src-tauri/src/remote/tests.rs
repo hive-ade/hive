@@ -16,6 +16,103 @@ mod ci;
 #[cfg(feature = "remote-ci")]
 mod ci_shared;
 
+/// The `host_link` a link welcomed with `you` (as `name` and `display`) gets, `owner` its owner.
+fn welcomed_as(owner: Option<&str>, name: &str, display: &str) -> Value {
+    let you = hive_protocol::Guest {
+        name: name.into(),
+        display: display.into(),
+        role: hive_protocol::ShareRole::Viewer,
+    };
+    let welcome = Control::Welcome {
+        version: VERSION.into(),
+        distro: None,
+        warning: None,
+        you: Some(you),
+        shared: true,
+    };
+    let mut link = crate::Link {
+        welcome: Some(serde_json::to_value(welcome).unwrap()),
+        owner: owner.map(str::to_owned),
+        ..Default::default()
+    };
+    welcomed(&mut link);
+    link.status.clone().unwrap()
+}
+
+#[test]
+fn every_control_and_invisible_character_is_left_out_of_a_display_name() {
+    let invisible_ones = [
+        '\u{7}',
+        '\u{AD}',
+        '\u{34F}',
+        '\u{61C}',
+        '\u{180E}',
+        '\u{200D}',
+        '\u{202E}',
+        '\u{2066}',
+        '\u{3164}',
+        '\u{FE0F}',
+        '\u{FEFF}',
+        '\u{FFA0}',
+        '\u{FFFA}',
+        '\u{E0041}',
+    ];
+    for c in invisible_ones {
+        assert!(invisible(c), "{:x}", c as u32);
+    }
+    for c in ['a', 'é', '✓', ' ', '\u{2027}', '\u{FFFC}'] {
+        assert!(!invisible(c), "{:x}", c as u32);
+    }
+}
+
+#[test]
+fn who_a_joined_hive_takes_the_user_for_is_shown_only_when_it_is_fit_to_show() {
+    let ok = welcomed_as(Some("alice"), "bob", "Bob");
+    assert_eq!(
+        ok["you"],
+        json!({"name": "bob", "display": "Bob", "role": "viewer"})
+    );
+    assert_eq!(ok["owner"], "alice");
+    // Control, bidi and zero-width characters go: a display name cannot fake the role's text.
+    let tricky = welcomed_as(
+        Some("alice"),
+        "bob",
+        "B\u{202E}o\u{200B}b\t\u{2066}\u{FEFF}\u{1b}",
+    );
+    assert_eq!(tricky["you"]["display"], "Bob");
+    assert_eq!(
+        welcomed_as(Some("alice"), "bob", "Bé ✓")["you"]["display"],
+        "Bé ✓"
+    );
+    // A login name that is no login name, or a `you` on the user's own Hive: no `you`.
+    for (owner, name) in [
+        (Some("alice"), "Bob\u{202E}"),
+        (Some("alice"), ""),
+        (None, "bob"),
+    ] {
+        let state = welcomed_as(owner, name, "Bob");
+        assert!(state.get("you").is_none(), "{state}");
+        assert_eq!(state["shared"], true);
+    }
+}
+
+#[test]
+fn a_welcome_the_app_cannot_read_as_its_type_links_saying_nothing_of_who_or_shared() {
+    // A remote's `welcome` is the link's, read only for its `you` and `shared` (29.13c): one
+    // that is not a `Control::Welcome` still links, with neither.
+    let mut link = crate::Link {
+        welcome: Some(json!({"type": "welcome", "you": "bob", "shared": true})),
+        ..Default::default()
+    };
+    welcomed(&mut link);
+    let state = link.status.clone().unwrap();
+    assert_eq!(state["state"], "connected");
+    assert!(
+        state.get("you").is_none() && state.get("shared").is_none(),
+        "{state}"
+    );
+}
+
 #[test]
 fn the_ssh_command_is_fixed_options_then_the_alias_then_a_constant_command() {
     let alias = Alias::new("gpu-box".into()).unwrap();
@@ -721,6 +818,11 @@ async fn a_new_host_gets_this_app_s_hive_then_links_with_its_keep_time_and_app_i
         seen[1],
         json!({"type": "host_link", "host": "gpu", "state": "installing", "cpu": "x86_64"})
     );
+    // The user's own Hive, not shared (29.13c): no `you`.
+    assert_eq!(
+        seen[3],
+        json!({"type": "host_link", "host": "gpu", "state": "connected", "shared": false})
+    );
     // Its `welcome` is the link's, not the UI's (26.18 tells hosts apart).
     let quiet = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await;
     assert!(quiet.is_err(), "{quiet:?}");
@@ -1107,18 +1209,36 @@ async fn a_joined_hive_links_with_its_owner_and_its_owner_alone_restarts_it() {
         waiting["reason"],
         "alice's Hive on gpu has no room for you now: alice's Hive has 8 teammates connected already"
     );
+    assert_eq!(waiting["kind"], "network");
     // Welcomed, then dropped past a cap of alice's service (29.13a): tried again, with why.
     remotes.reconnect("alice@gpu").unwrap();
     let mut alices = Service::accept(&listener).await;
     alices.control().await;
+    // Who alice's Hive takes this user for reaches the UI with the link (29.13c), the display
+    // name clipped again at 40 characters.
+    let you = hive_protocol::Guest {
+        name: "bob".into(),
+        display: "B".repeat(hive_protocol::DISPLAY_LIMIT + 5),
+        role: hive_protocol::ShareRole::Collaborator,
+    };
     let welcome = Control::Welcome {
         version: VERSION.into(),
         distro: None,
         warning: None,
-        you: None,
+        you: Some(you),
         shared: true,
     };
     alices.send(0, welcome).await;
+    let connected = loop {
+        let message = next_of(&mut rx, "host_link").await;
+        if message["host"] == "alice@gpu" && message["state"] == "connected" {
+            break message;
+        }
+    };
+    let display = "B".repeat(hive_protocol::DISPLAY_LIMIT);
+    let you = json!({"name": "bob", "display": display, "role": "collaborator"});
+    assert_eq!(connected["you"], you);
+    assert_eq!(connected["shared"], true);
     let limit = Control::Limit {
         message: "left more than 1024 messages unread".into(),
     };
@@ -1133,6 +1253,7 @@ async fn a_joined_hive_links_with_its_owner_and_its_owner_alone_restarts_it() {
         dropped["reason"],
         "alice's Hive on gpu dropped this app: it left more than 1024 messages unread."
     );
+    assert_eq!(dropped["kind"], "limit");
     // A version only alice can update: no restart from here.
     assert_eq!(
         remotes.restart("alice@gpu"),

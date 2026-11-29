@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Project, Script, ScriptSource, Worktree } from "../protocol";
 import { runningScripts, runScript, stopScript } from "../scripts";
-import { activateTab, onRemote, openModal, useHive } from "../store";
+import { activateTab, mayChange, onRemote, openModal, useHive } from "../store";
 import { showOpenFailure } from "../terminals";
 import { transport } from "../transport";
 import { Select } from "../ui/Select";
@@ -36,9 +36,12 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
     useShallow((s) => ({ scriptRuns: s.scriptRuns, tabs: s.tabs, terminals: s.terminals })),
   );
   const running = runningScripts(shown, path);
+  // A Viewer of a joined Hive is never sent its scripts (the owner's settings, run by a
+  // Collaborator only, spike §3): not asked.
+  const change = useHive(mayChange);
   useEffect(() => {
-    void transport.listScripts(path);
-  }, [path]);
+    if (change) void transport.listScripts(path);
+  }, [path, change]);
   const run = (script: Script) => showOpenFailure(runScript(path, script));
   const show = (id: number) => {
     const tab = useHive.getState().tabs.find((t) => t.id === id);
@@ -104,20 +107,23 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
                     >
                       <TerminalWindowIcon {...ICON} />
                     </button>
-                    <button
-                      type="button"
-                      className="ghost icon"
-                      title={`Stop ${r.name} (sends Ctrl+C)`}
-                      onClick={() => stopScript(r.id)}
-                    >
-                      <StopIcon {...ICON} />
-                    </button>
+                    {change && (
+                      <button
+                        type="button"
+                        className="ghost icon"
+                        title={`Stop ${r.name} (sends Ctrl+C)`}
+                        onClick={() => stopScript(r.id)}
+                      >
+                        <StopIcon {...ICON} />
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
             </section>
           )}
-          {!listed && <div className="hint">Loading…</div>}
+          {!change && <div className="hint">A Viewer of this Hive runs no scripts.</div>}
+          {!listed && change && <div className="hint">Loading…</div>}
           {listed && groups.length === 0 && (
             <div className="hint scripts-empty">
               <span>
