@@ -5,14 +5,18 @@ import {
   joinedName,
   type ServiceMessage,
   type Settings,
+  type ShareRole,
   type Space,
 } from "../protocol";
 import { DEFAULT_SETTINGS, useHive } from "../store";
 import type { Transport } from ".";
+import { guestHive } from "./mockGuest";
 
 // `?mock=remote` (26.18): the fake service of this Mac and a second one standing in for the
 // remote host `gpu-box`, linked as the app side links one (26.17): its messages carry `host`,
-// and only those the app side passes reach the UI (`REMOTE_TYPES`).
+// and only those the app side passes reach the UI (`REMOTE_TYPES`). A third one is alice's
+// Hive on gpu-box, served to this user as a teammate once joined (29.13c, `mockGuest.ts`);
+// `?mock=guest` starts with it joined.
 
 /** The fake remote host's alias. */
 export const MOCK_HOST = "gpu-box";
@@ -24,10 +28,13 @@ export const MOCK_REMOTE_REPO = "/home/dev/models";
 export const MOCK_DROP_REASON = "Connection to gpu-box closed by remote host.";
 
 /**
- * The one teammate whose Hive the fake joins (29.12): joining `alice` on any host links, and
- * serves nothing yet (29.13); anyone else's refuses the user, who is not on their list.
+ * The one teammate whose Hive the fake joins (29.12): joining `alice` on any host links and
+ * serves her shared space (29.13c); anyone else's refuses the user, who is not on their list.
  */
 export const MOCK_TEAMMATE = "alice";
+
+/** The repository alice shares (29.13c, 29.14's shared terminals run in it). */
+export const MOCK_SHARED_REPO = `/home/${MOCK_TEAMMATE}/web`;
 
 /** The name of the `i`-th fake host after gpu-box (27.8, `&hosts=<n>`): `build-02` and on. */
 export const mockHostName = (i: number) => `build-${String(i).padStart(2, "0")}`;
@@ -145,10 +152,15 @@ const TERMINAL = [
  * (`reconnecting`, until Reconnect) and `stop-link` stops it (`disconnected`, a network failure).
  * With `count` above 1 (27.8), fake hosts `build-02` and on up to `count`, each linked in its
  * `mockLink` state with its `mockSpaces`, serving nothing else; Reconnect or a restart links one.
+ * Alice's Hive, once joined, takes this user for a `role` (29.13c); with `joinedFirst` it is joined
+ * from the start (`?mock=guest`). Typed in any terminal, `limit-link` makes it drop this app
+ * past one of its caps.
  */
 export async function createHostsTransport(
   cast: string | null = null,
   count = 1,
+  role: ShareRole = "viewer",
+  joinedFirst = false,
 ): Promise<Transport> {
   // Loaded as `index.ts` loads it: the fake service stays a chunk of its own (9.24).
   const { createMockTransport, mockProject, MOCK_OWNER } = await import("./mock");
@@ -161,6 +173,7 @@ export async function createHostsTransport(
   const onLine = (line: string) => {
     if (line === "drop-link" && up) drop("reconnecting");
     if (line === "stop-link" && up) drop("disconnected");
+    if (line === "limit-link") guest.drop();
     if (line === "no-claude") {
       // Claude Code gone from gpu-box (27.11): its service says so when asked, as now.
       remoteOptions.claude = false;
@@ -174,11 +187,27 @@ export async function createHostsTransport(
   }
   const settings: Settings = {
     ...DEFAULT_SETTINGS,
-    remote: { hosts: [MOCK_HOST, ...seeded.keys()], keep_minutes: 1440, joined: [] },
+    remote: {
+      hosts: [MOCK_HOST, ...seeded.keys()],
+      keep_minutes: 1440,
+      joined: joinedFirst ? [{ alias: MOCK_HOST, owner: MOCK_TEAMMATE }] : [],
+    },
   };
   const local = createMockTransport(null, cast, { ids, settings, onLine });
   const remoteOptions = { ids, repos, onLine, claude: true, shareable: true };
   const remote = createMockTransport(null, null, remoteOptions);
+  // Alice's Hive (29.13c): her `web`, served to this user as `role`.
+  const shared = [mockProject(MOCK_SHARED_REPO, "web", ["redesign"])];
+  const guestService = createMockTransport(null, null, { ids, onLine, repos: shared });
+  const guest = guestHive(guestService, {
+    send: (message) => send(message),
+    login: MOCK_OWNER,
+    role,
+    owner: MOCK_TEAMMATE,
+    repo: MOCK_SHARED_REPO,
+  });
+  /** Alice's Hive's terminals, by id (a Collaborator's). */
+  const guestIds = new Set<number>();
   /** The remote's terminals, by id. */
   const remoteIds = new Set<number>();
   const later = (message: HostMessage) => setTimeout(() => send(message), 0);
@@ -245,8 +274,8 @@ export async function createHostsTransport(
   const joinHive = (host: string, owner: string) => {
     const of = (link: HostLink) =>
       later({ type: "host_link", host, owner, ...link } as HostMessage);
+    if (owner === MOCK_TEAMMATE) return void guest.join(host);
     of({ state: "connecting" });
-    if (owner === MOCK_TEAMMATE) return of({ state: "connected" });
     const why = `${MOCK_OWNER}'s login is not on ${owner}'s Sharing list`;
     const reason = `${owner}'s Hive on ${host.slice(owner.length + 1)} refused you: ${why}`;
     of({ state: "disconnected", reason, kind: "denied" });
@@ -260,6 +289,7 @@ export async function createHostsTransport(
       (...args: unknown[]) => {
         const host = useHive.getState().host;
         if (host !== null && seeded.has(host)) return nowhere();
+        if (host !== null && host === guest.host()) return guest.ask(name, args);
         return ((shown() ? remote : local)[name] as (...args: unknown[]) => Promise<void>)(...args);
       },
     ]),
@@ -275,10 +305,11 @@ export async function createHostsTransport(
     TERMINAL.map((name) => [
       name,
       (id: number, ...args: unknown[]) =>
-        ((remoteIds.has(id) ? remote : local)[name] as (...args: unknown[]) => Promise<void>)(
-          id,
-          ...args,
-        ),
+        (
+          (guestIds.has(id) ? guestService : remoteIds.has(id) ? remote : local)[name] as (
+            ...args: unknown[]
+          ) => Promise<void>
+        )(id, ...args),
     ]),
   );
   return {
@@ -296,6 +327,12 @@ export async function createHostsTransport(
       });
     },
     async openTerminal(cwd, cols, rows, onData, account, host) {
+      const there = host === undefined ? useHive.getState().host : host;
+      if (there !== null && there === guest.host()) {
+        const id = await guest.openTerminal(cwd, cols, rows, onData, account);
+        guestIds.add(id);
+        return id;
+      }
       const remoteHost = host === undefined ? shown() : host === MOCK_HOST;
       if (!remoteHost) return local.openTerminal(cwd, cols, rows, onData, account);
       const id = await remote.openTerminal(cwd, cols, rows, onData, account);
@@ -318,6 +355,7 @@ export async function createHostsTransport(
     },
     async reconnectHost(host) {
       if (host === MOCK_HOST && !up && hosts.includes(host)) await connectRemote(true);
+      if (host === guest.host()) await guest.reconnect();
       relink(host);
     },
     async restartRemote(host) {

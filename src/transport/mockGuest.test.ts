@@ -1,0 +1,163 @@
+import { afterEach, expect, test } from "bun:test";
+import type { HostMessage, ShareRole } from "../protocol";
+import { initialState, useHive } from "../store";
+import { MOCK_OWNER } from "./mock";
+import { guestMay, MOCK_ALICE_COMMENT, requestType } from "./mockGuest";
+import { createHostsTransport, MOCK_HOST, MOCK_SHARED_REPO, MOCK_TEAMMATE } from "./mockHosts";
+
+// `?mock=guest` (29.13c): alice's Hive on gpu-box, joined from the start, serving this user as
+// a teammate of the role asked.
+
+const ALICE = `${MOCK_TEAMMATE}@${MOCK_HOST}`;
+
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+afterEach(() => useHive.setState(initialState, true));
+
+/** The hosts' fake with alice's Hive joined as `role`, shown. */
+async function joined(role: ShareRole) {
+  const got: HostMessage[] = [];
+  const transport = await createHostsTransport(null, 1, role, true);
+  await transport.connect((m) => got.push(m));
+  await settle();
+  useHive.setState({ host: ALICE });
+  return { transport, got };
+}
+
+const refusals = (got: HostMessage[]) =>
+  got.flatMap((m) => (m.type === "not_allowed" ? [[m.host, m.request]] : []));
+
+test("a request's type is its method's name in snake case", () => {
+  expect(requestType("saveFile")).toBe("save_file");
+  expect(requestType("createIssueWorktree")).toBe("create_issue_worktree");
+  expect(requestType("push")).toBe("push");
+});
+
+test("the fake's role table: a Viewer reads, a Collaborator changes, the owner's own is hers", () => {
+  expect(["listProjects", "addComment", "openFile"].map((m) => guestMay("viewer", m))).toEqual([
+    true,
+    true,
+    true,
+  ]);
+  expect(["saveFile", "openTerminal", "commit"].map((m) => guestMay("viewer", m))).toEqual([
+    false,
+    false,
+    false,
+  ]);
+  expect(["saveFile", "openTerminal", "commit"].map((m) => guestMay("collaborator", m))).toEqual([
+    true,
+    true,
+    true,
+  ]);
+  for (const role of ["viewer", "collaborator"] as const) {
+    expect(
+      ["push", "createPull", "deleteSession", "addProject"].map((m) => guestMay(role, m)),
+    ).toEqual([false, false, false, false]);
+  }
+});
+
+test("alice's Hive links with who it takes this user for, and serves her shared repository", async () => {
+  const { got } = await joined("viewer");
+  const links = got.filter((m) => m.type === "host_link" && m.host === ALICE);
+  expect(links.at(-1)).toEqual({
+    type: "host_link",
+    host: ALICE,
+    owner: MOCK_TEAMMATE,
+    state: "connected",
+    shared: true,
+    you: { name: MOCK_OWNER, display: "Dev", role: "viewer" },
+  });
+  const projects = got.find((m) => m.type === "projects" && m.host === ALICE);
+  expect(projects?.type === "projects" && projects.projects.map((p) => p.id)).toEqual([
+    MOCK_SHARED_REPO,
+  ]);
+  // Only what the app side passes: never its welcome or settings.
+  const types = got.filter((m) => m.host === ALICE).map((m) => m.type);
+  expect(types).not.toContain("welcome");
+  expect(types).not.toContain("settings");
+  // Her comment is hers.
+  const comments = got.find((m) => m.type === "comments" && m.host === ALICE);
+  expect(comments?.type === "comments" && comments.comments.map((c) => [c.body, c.author])).toEqual(
+    [[MOCK_ALICE_COMMENT, MOCK_TEAMMATE]],
+  );
+});
+
+test("a Viewer's change is refused with not_allowed; a read is served", async () => {
+  const { transport, got } = await joined("viewer");
+  got.length = 0;
+  await transport.saveFile(MOCK_SHARED_REPO, "README.md", "x", null);
+  await transport.push(MOCK_SHARED_REPO, "main", { remote: "origin", merge: "main" });
+  await expect(transport.openTerminal(MOCK_SHARED_REPO, 80, 24, () => {})).rejects.toThrow(
+    "Not allowed",
+  );
+  await transport.listProjects();
+  await settle();
+  expect(refusals(got)).toEqual([
+    [ALICE, "save_file"],
+    [ALICE, "push"],
+    [ALICE, "open_terminal"],
+  ]);
+  expect(got.some((m) => m.type === "projects" && m.host === ALICE)).toBe(true);
+});
+
+test("a teammate deletes their own comment, never alice's", async () => {
+  const { transport, got } = await joined("viewer");
+  await transport.listComments(MOCK_SHARED_REPO);
+  await settle();
+  got.length = 0;
+  await transport.deleteComment(MOCK_SHARED_REPO, 1);
+  await settle();
+  expect(refusals(got)).toEqual([[ALICE, "delete_comment"]]);
+  await transport.addComment(MOCK_SHARED_REPO, "README.md", 1, 1, "mine");
+  await settle();
+  const last = () => {
+    const all = got.filter((m) => m.type === "comments" && m.host === ALICE);
+    const m = all.at(-1);
+    return m?.type === "comments" ? m.comments.map((c) => [c.body, c.author]) : [];
+  };
+  expect(last()).toEqual([
+    [MOCK_ALICE_COMMENT, MOCK_TEAMMATE],
+    ["mine", MOCK_OWNER],
+  ]);
+  got.length = 0;
+  await transport.deleteComment(MOCK_SHARED_REPO, 2);
+  await settle();
+  expect(refusals(got)).toEqual([]);
+  expect(last()).toEqual([[MOCK_ALICE_COMMENT, MOCK_TEAMMATE]]);
+});
+
+test("a Collaborator's terminal runs there; alice's Hive drops this app past a cap and relinks", async () => {
+  const { transport, got } = await joined("collaborator");
+  const id = await transport.openTerminal(MOCK_SHARED_REPO, 80, 24, () => {});
+  await settle();
+  expect(got.some((m) => m.type === "terminal_opened" && m.host === ALICE)).toBe(true);
+  got.length = 0;
+  await transport.writeTerminal(id, "limit-link\r");
+  await settle();
+  const states = () => got.flatMap((m) => (m.type === "host_link" && m.host === ALICE ? [m] : []));
+  expect(states().at(-1)).toEqual({
+    type: "host_link",
+    host: ALICE,
+    owner: MOCK_TEAMMATE,
+    state: "reconnecting",
+    reason: `${MOCK_TEAMMATE}'s Hive on ${MOCK_HOST} dropped this app: it left more than 1024 messages unread.`,
+    retry_secs: 30,
+    kind: "limit",
+  });
+  // Down: nothing of it comes; dropped again, nothing more.
+  got.length = 0;
+  await transport.writeTerminal(id, "limit-link\r");
+  await transport.listProjects();
+  await settle();
+  expect(got.filter((m) => m.host === ALICE)).toEqual([]);
+  await transport.reconnectHost(ALICE);
+  await settle();
+  expect(states().map((m) => m.state)).toEqual(["connecting", "connected"]);
+  // Its comment stays one.
+  await transport.listComments(MOCK_SHARED_REPO);
+  await settle();
+  const comments = got.filter((m) => m.type === "comments" && m.host === ALICE).at(-1);
+  expect(comments?.type === "comments" && comments.comments).toHaveLength(1);
+});
