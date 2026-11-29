@@ -17,8 +17,8 @@ test("the shared terminals: one the teammate drives, one handed over to Bob, at 
   ]);
   // Each runs in its worktree, under the shared repository.
   for (const t of MOCK_SHARED_TERMINALS) {
-    expect(t.worktree.startsWith(MOCK_SHARED_REPO)).toBe(true);
-    expect(t.cwd.startsWith(t.worktree)).toBe(true);
+    expect(t.worktree?.startsWith(MOCK_SHARED_REPO)).toBe(true);
+    expect(t.cwd.startsWith(t.worktree ?? "")).toBe(true);
   }
 });
 

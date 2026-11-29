@@ -252,10 +252,27 @@ pub enum Control {
     },
     /// Service → app, on the terminal's channel (26.16): the output after the `from` of its
     /// `AttachTerminal` is no longer all held, so its screen is cleared; the output that
-    /// follows starts at `offset`, the oldest byte the ring still holds.
+    /// follows starts at `offset`, the oldest byte the ring still holds. Also to a watcher left
+    /// behind (29.14a): the output that follows starts at `offset`, the last window the ring
+    /// holds.
     TerminalReset {
         offset: u64,
     },
+    /// Service → app, on channel 0 (29.14a): every terminal of a shared service, at `welcome`
+    /// and when one opens, ends or is resized; a teammate's only of the shared spaces.
+    Terminals {
+        terminals: Vec<multiplayer::SharedTerminal>,
+    },
+    /// App → service, on a channel the app picks for it (29.14a): watch the terminal `terminal`
+    /// (a `terminals` id) read-only, from offset `from` (0: what the ring holds). Answered by
+    /// `terminal_opened` on that channel, then its output there; refused with `error` for a
+    /// terminal that is not open, not shared, or the app's own.
+    WatchTerminal {
+        terminal: u32,
+        from: u64,
+    },
+    /// App → service, on a watched terminal's channel (29.14a): stop watching it.
+    UnwatchTerminal,
     /// Raw hook payload from `hive hook`, tagged with the terminal it came from. `sent_ns` is
     /// `CLOCK_MONOTONIC` (shared by every process on the machine) when `hive hook` started:
     /// the service applies an agent's states in this order, not in arrival order.

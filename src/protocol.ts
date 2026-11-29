@@ -225,6 +225,8 @@ export type ServiceMessage =
   // `terminal_kept` or `terminal_reattached`, and clears a reset terminal's screen in its output.
   | { type: "terminals_kept"; terminals: KeptTerminal[] }
   | { type: "terminal_reset"; channel: number; offset: number }
+  // A shared service's terminals (29.14a), for the sidebar to watch them.
+  | { type: "terminals"; terminals: SharedTerminal[] }
   // Consumed by the Tauri side (the `hive-file:` scheme, 24.2), never forwarded to the UI.
   | {
       type: "file_range";
@@ -381,6 +383,24 @@ export type JoinedHost = { alias: string; owner: string };
  * `src/shell/Hosts.test.tsx` and the mock (`mockHosts.ts`) rely on that shape.
  */
 export const joinedName = (joined: JoinedHost) => `${joined.owner}@${joined.alias}`;
+
+/**
+ * Mirrors `hive_protocol::multiplayer::SharedTerminal` (29.14a): a terminal of a shared service,
+ * by its service-wide id, that the app may watch.
+ */
+export type SharedTerminal = {
+  id: number;
+  /** The logins of who opened it and who types in it (its opener until 29.14b). */
+  opener: string;
+  driver: string;
+  cwd: string;
+  worktree: string | null;
+  /** The PTY's size, the driver's (D29.7). */
+  cols: number;
+  rows: number;
+  /** The Claude account's name. */
+  account: string;
+};
 
 /** Mirrors `hive_protocol::KeptTerminal` (26.16): a terminal a remote service kept running. */
 export type KeptTerminal = {

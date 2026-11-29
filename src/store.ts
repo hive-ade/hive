@@ -63,6 +63,7 @@ import type {
   SessionWindow,
   Settings,
   Shared,
+  SharedTerminal,
   SharingState,
   Space,
   TableEdit,
@@ -676,6 +677,8 @@ export type HiveState = {
   searchResults: SearchResults | null;
   /** The last folder listing for "Add project". */
   dirs: Dirs | null;
+  /** A shared service's terminals (29.14a, `terminals`), to watch from the sidebar. */
+  sharedTerminals: SharedTerminal[];
   /** Claude sessions of the followed projects, the most recent first; null until listed. */
   sessions: Session[] | null;
   /** Why the service could not list them. */
@@ -825,6 +828,7 @@ export const initialState: HiveState = {
   editorNotice: null,
   searchResults: null,
   dirs: null,
+  sharedTerminals: [],
   sessions: null,
   sessionsError: null,
   sessionsTruncated: false,
@@ -865,6 +869,7 @@ export const HOST_FIELDS = [
   "agentTitles",
   "agentUsage",
   "subagentWorktrees",
+  "sharedTerminals",
   "sessions",
   "sessionsError",
   "sessionsTruncated",

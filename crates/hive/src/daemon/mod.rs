@@ -463,6 +463,12 @@ struct State {
     /// any other session's, not even once their session ended (the orchestrator's default until
     /// 29.14).
     foreign: std::sync::Mutex<HashSet<u32>>,
+    /// Every terminal open (29.14a), as `terminals` lists it.
+    listed: std::sync::Mutex<
+        std::collections::BTreeMap<u32, hive_protocol::multiplayer::SharedTerminal>,
+    >,
+    /// Every terminal id given while the service runs (29.14a): never given again.
+    issued: std::sync::Mutex<HashSet<u32>>,
     /// Tells the service's life that a session ended (set by [`serve`]).
     life: std::sync::OnceLock<mpsc::Sender<Gone>>,
     /// Open terminals by the service's id, which is also the `HIVE_TERMINAL_ID`; each session
@@ -584,6 +590,8 @@ impl State {
             next_session: AtomicU64::new(0),
             owner_keep: Default::default(),
             foreign: Default::default(),
+            listed: Default::default(),
+            issued: Default::default(),
             life: Default::default(),
             terminals: Mutex::new(HashMap::new()),
             inputs: Default::default(),
@@ -799,6 +807,39 @@ impl State {
                     sent.changed(&w.path, &w.status);
                 }
             }
+        }
+    }
+
+    fn listed(
+        &self,
+    ) -> std::sync::MutexGuard<
+        '_,
+        std::collections::BTreeMap<u32, hive_protocol::multiplayer::SharedTerminal>,
+    > {
+        self.listed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn issued(&self) -> std::sync::MutexGuard<'_, HashSet<u32>> {
+        self.issued
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether the service is shared now (29.12; never on Windows).
+    fn shared_now(&self) -> bool {
+        #[cfg(unix)]
+        return self.shared();
+        #[cfg(windows)]
+        return false;
+    }
+
+    /// Who `session` is, by login: a teammate's, or the owner's own.
+    fn login_of(&self, session: &Session) -> String {
+        match &session.who {
+            Some(guest) => guest.name.clone(),
+            None => crate::comments::author().login,
         }
     }
 

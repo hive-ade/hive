@@ -589,3 +589,57 @@ async fn a_teammates_work_is_bounded_held_by_its_tasks_and_stopped_with_it() {
     owner.stop_work();
     running.await.unwrap();
 }
+
+#[test]
+fn a_watched_terminal_counts_what_its_queue_holds_until_written() {
+    let watched = Watched::default();
+    assert!(!watched.watches(3) && !watched.stop(3));
+    let queued = watched.start(3);
+    queued.fetch_add(10, Ordering::Relaxed);
+    watched.written(3, 4);
+    assert_eq!(queued.load(Ordering::Relaxed), 6);
+    // More than it holds is all of it; another channel's, nothing.
+    watched.written(3, 100);
+    watched.written(4, 1);
+    assert_eq!(queued.load(Ordering::Relaxed), 0);
+    assert_eq!(watched.channels(), [3]);
+    assert!(watched.watches(3) && watched.stop(3) && !watched.watches(3));
+}
+
+#[test]
+fn a_teammate_is_told_of_the_terminals_of_the_worktrees_it_was_sent_only() {
+    let (bob, mut queued) = session(guest(), Some("work"));
+    let scope = scope();
+    let none = HashSet::new();
+    let projects = Control::Projects {
+        projects: vec![project("/r", None), project("/x", None)],
+    };
+    bob.deliver(0, &projects, (Some(&scope), &none));
+    sent(&mut queued);
+    let terminal = |id: u32, worktree: Option<&str>| hive_protocol::multiplayer::SharedTerminal {
+        id,
+        opener: "alice".into(),
+        driver: "alice".into(),
+        cwd: "/r".into(),
+        worktree: worktree.map(str::to_owned),
+        cols: 80,
+        rows: 24,
+        account: "Default".into(),
+    };
+    let all = Control::Terminals {
+        terminals: vec![
+            terminal(1, Some("/r")),
+            terminal(2, Some("/x")),
+            terminal(3, None),
+        ],
+    };
+    bob.deliver(0, &all, (Some(&scope), &none));
+    let shown = Control::Terminals {
+        terminals: vec![terminal(1, Some("/r"))],
+    };
+    assert_eq!(sent(&mut queued), [(0, shown)]);
+    // The owner's are all of them.
+    let (owner, mut mine) = session(None, None);
+    owner.deliver(0, &all, (Some(&scope), &none));
+    assert_eq!(sent(&mut mine), [(0, all)]);
+}

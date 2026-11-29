@@ -35,6 +35,8 @@ sort! {
         | CloseTerminal
         | Ack
         | AttachTerminal
+        | WatchTerminal
+        | UnwatchTerminal
         | Hook
         | StatuslineUsage
         | ListProjects
@@ -130,6 +132,7 @@ sort! {
         | TerminalExited
         | TerminalsKept
         | TerminalReset
+        | Terminals
         | Badge
         | UnhookedAgent
         | TerminalProgress
@@ -301,6 +304,18 @@ fn samples() -> Vec<Control> {
             }],
         },
         TerminalReset { offset: 1024 },
+        Terminals {
+            terminals: vec![multiplayer::SharedTerminal {
+                id: 7,
+                opener: s("alice"),
+                driver: s("alice"),
+                cwd: s("/r/src"),
+                worktree: Some(s("/r")),
+                cols: 120,
+                rows: 40,
+                account: s("Work"),
+            }],
+        },
         Badge { text: s("db") },
         UnhookedAgent,
         TerminalProgress {

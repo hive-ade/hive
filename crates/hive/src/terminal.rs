@@ -2,7 +2,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -23,6 +23,7 @@ use tokio::io::AsyncWriteExt;
 pub use tokio::process::Child;
 use tokio::sync::{mpsc, watch};
 
+use crate::fanout::{Fanout, Out, WINDOW};
 #[cfg(unix)]
 use crate::locale;
 #[cfg(unix)]
@@ -105,11 +106,64 @@ pub struct Output {
 }
 
 /// Where a terminal's output goes: the queue of the app connection attached, on the channel that
-/// connection knows it by (29.13: each has its own), and the ring of a kept terminal. Its std
-/// lock is never held across an await (9.13).
+/// connection knows it by (29.13: each has its own), the ring of a kept or shared terminal, and
+/// the apps watching it (29.14a). Its std lock is never held across an await (9.13).
 struct Sink {
     app: Option<(mpsc::UnboundedSender<Frame>, u32)>,
     ring: Option<Ring>,
+    /// Where each watcher is in the ring, by its session's id.
+    fanout: Fanout<u64>,
+    watchers: Vec<Watcher>,
+}
+
+/// An app watching a terminal without driving it (29.14a, [`Output::watch`]): its session's id,
+/// its queue, the channel it knows the terminal by, and how many bytes of this terminal that
+/// queue holds unwritten, as its writer counts them down ([`crate::fanout::Fanout::pump`]
+/// counts them as not acknowledged). That count is fed only from here.
+pub struct Watcher {
+    pub key: u64,
+    pub frames: mpsc::UnboundedSender<Frame>,
+    pub channel: u32,
+    pub queued: Arc<AtomicUsize>,
+}
+
+impl Watcher {
+    /// Queues what a pump gives it: a reset first, then the bytes, in frames of a PTY read.
+    fn send(&self, out: &Out) {
+        if let Out::Reset { offset, .. } = out {
+            let reset = hive_protocol::Control::TerminalReset { offset: *offset };
+            let _ = self.frames.send(Frame::control(self.channel, &reset));
+        }
+        for chunk in out.bytes().chunks(REPLAY_CHUNK) {
+            self.queued.fetch_add(chunk.len(), Ordering::Relaxed);
+            let frame = Frame::terminal(self.channel, Bytes::copy_from_slice(chunk));
+            let _ = self.frames.send(frame);
+        }
+    }
+}
+
+impl Sink {
+    /// Sends each watcher what it has room for of the ring ([`Fanout::pump`]).
+    fn pump(&mut self) {
+        let Self {
+            ring: Some(ring),
+            fanout,
+            watchers,
+            ..
+        } = self
+        else {
+            return;
+        };
+        let queued = |key: u64| {
+            let watcher = watchers.iter().find(|w| w.key == key);
+            watcher.map_or(0, |w| w.queued.load(Ordering::Relaxed))
+        };
+        for (key, out) in fanout.pump(ring, queued) {
+            if let Some(watcher) = watchers.iter().find(|w| w.key == key) {
+                watcher.send(&out);
+            }
+        }
+    }
 }
 
 impl Output {
@@ -119,6 +173,8 @@ impl Output {
         let sink = Sink {
             app: Some((frames, channel)),
             ring: kept.then(|| Ring::new(RING)),
+            fanout: Fanout::new(WINDOW),
+            watchers: Vec::new(),
         };
         Self {
             sink: Arc::new(std::sync::Mutex::new(sink)),
@@ -141,6 +197,8 @@ impl Output {
             if let Some(ring) = &mut sink.ring {
                 ring.push(bytes);
             }
+            // Its watchers never slow it: each gets what its window has room for.
+            sink.pump();
             let Some((app, channel)) = &sink.app else {
                 return sink.ring.is_some();
             };
@@ -217,6 +275,47 @@ impl Output {
         self.unacked.send_replace(replay.len());
         sink.app = Some((frames, channel));
         true
+    }
+
+    /// Gives the terminal a ring from now on, when it has none: a shared service's (29.14a), so
+    /// it can be watched.
+    pub fn ring(&self) {
+        let mut sink = self.sink();
+        if sink.ring.is_none() {
+            sink.ring = Some(Ring::new(RING));
+        }
+    }
+
+    /// `watcher` watches this terminal from offset `from` (past the ring's end: from its end),
+    /// sent what its window has room for at once; a session watching already is moved there.
+    /// False, and nothing sent, for a terminal with no ring.
+    pub fn watch(&self, watcher: Watcher, from: u64) -> bool {
+        let mut sink = self.sink();
+        let Some(ring) = &sink.ring else {
+            return false;
+        };
+        let from = from.min(ring.end());
+        let key = watcher.key;
+        sink.watchers.retain(|w| w.key != key);
+        sink.watchers.push(watcher);
+        sink.fanout.watch(key, from);
+        sink.pump();
+        true
+    }
+
+    /// The session `key` no longer watches this terminal.
+    pub fn unwatch(&self, key: u64) {
+        let mut sink = self.sink();
+        sink.fanout.unwatch(key);
+        sink.watchers.retain(|w| w.key != key);
+    }
+
+    /// The watcher `key`'s app wrote `bytes` of this terminal's output: it is sent more if it
+    /// has room now. Never the PTY's pace: only the driver's acknowledgements are ([`Output::ack`]).
+    pub fn watched(&self, key: u64, bytes: u32) {
+        let mut sink = self.sink();
+        sink.fanout.ack(key, bytes);
+        sink.pump();
     }
 
     /// What `read` makes of the ring of a kept terminal (its offsets and the bytes still held,
@@ -1491,5 +1590,65 @@ mod tests {
             path_command(Path::new("/it's a\\dir")),
             r"set -gx PATH '/it\'s a\\dir' $PATH"
         );
+    }
+
+    #[tokio::test]
+    async fn a_watcher_gets_what_its_window_holds_and_a_reset_when_left_behind() {
+        let (frames, mut driver) = mpsc::unbounded_channel();
+        let output = Output::new(1, frames, false);
+        let (to_watcher, mut watched) = mpsc::unbounded_channel();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let watcher = |queued: &Arc<AtomicUsize>| Watcher {
+            key: 9,
+            frames: to_watcher.clone(),
+            channel: 4,
+            queued: queued.clone(),
+        };
+        // No ring: nothing to watch.
+        assert!(!output.watch(watcher(&queued), 0));
+        output.ring();
+        output.ring();
+        assert!(output.send(b"hello").await);
+        // From the start (past the end: from the end): what the ring holds, on its channel.
+        assert!(output.watch(watcher(&queued), 0));
+        let frame = watched.try_recv().unwrap();
+        assert_eq!((frame.channel, &frame.payload[..]), (4, &b"hello"[..]));
+        assert_eq!(queued.load(Ordering::Relaxed), 5);
+        assert!(output.watch(watcher(&queued), 99));
+        assert!(watched.try_recv().is_err());
+        // A watcher that reads nothing never slows the driver: its own window fills, its queue
+        // holds at most that, and the PTY goes on as the driver acknowledges.
+        let chunk = vec![b'x'; 64 * 1024];
+        for _ in 0..(RING / chunk.len() + 16) {
+            assert!(output.send(&chunk).await);
+            output.ack(u32::MAX);
+        }
+        while driver.try_recv().is_ok() {}
+        let mut sent = 0;
+        while let Ok(frame) = watched.try_recv() {
+            sent += frame.payload.len();
+        }
+        // Its window counts what its queue holds unwritten: the "hello" too.
+        assert_eq!(sent, WINDOW - 5);
+        assert_eq!(queued.load(Ordering::Relaxed), WINDOW);
+        // Its queue written and its screen caught up: left behind, it is reset to the last
+        // window the ring holds.
+        queued.store(0, Ordering::Relaxed);
+        output.watched(9, u32::MAX);
+        let reset = watched.try_recv().unwrap().to_control().unwrap();
+        let end = (5 + (RING / chunk.len() + 16) * chunk.len()) as u64;
+        let offset = end - WINDOW as u64;
+        assert_eq!(reset, hive_protocol::Control::TerminalReset { offset });
+        let mut sent = 0;
+        while let Ok(frame) = watched.try_recv() {
+            assert_eq!(frame.channel, 4);
+            sent += frame.payload.len();
+        }
+        assert_eq!(sent, WINDOW);
+        // Stopped: nothing more.
+        output.unwatch(9);
+        assert!(output.send(b"more").await);
+        output.watched(9, u32::MAX);
+        assert!(watched.try_recv().is_err());
     }
 }

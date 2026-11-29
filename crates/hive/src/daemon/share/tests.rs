@@ -1756,9 +1756,7 @@ async fn a_collaborator_changes_the_shared_space_only_and_as_who_they_are() {
         panic!()
     };
     assert_eq!(current, own_space);
-    // The sessions of the shared spaces (none here), and his own project list again.
-    let sessions = ask(&mut bob, &Control::ListSessions).await;
-    assert!(matches!(sessions, Control::Sessions { .. }), "{sessions:?}");
+    // His own project list again.
     bob.1
         .send(Frame::control(0, &Control::ListProjects))
         .await
@@ -2255,5 +2253,231 @@ async fn a_collaborators_merge_brought_back_is_theirs_and_committed_by_the_space
         who.trim(),
         "Bob B <bob@example.com> Alice <alice@example.com>"
     );
+    state.end_sharing();
+}
+
+/// A terminal of the owner's `session` (on its `channel`) as the service's `id`, in `cwd`, with
+/// a ring, as a shared service opens one: what is typed in it, and its output.
+fn fake_terminal(
+    state: &State,
+    session: &Session,
+    (id, channel): (u32, u32),
+    cwd: &str,
+) -> (
+    tokio::sync::mpsc::UnboundedReceiver<crate::terminal::Input>,
+    crate::terminal::Output,
+) {
+    let output = crate::terminal::Output::new(channel, session.terminal.clone(), true);
+    let (input, typed) = tokio::sync::mpsc::unbounded_channel();
+    state.inputs().insert(id, (input, output.clone()));
+    session.channels().map(channel, id);
+    let entry = hive_protocol::multiplayer::SharedTerminal {
+        id,
+        opener: "alice".into(),
+        driver: "alice".into(),
+        cwd: cwd.into(),
+        worktree: Some(cwd.into()),
+        cols: 80,
+        rows: 24,
+        account: "Default".into(),
+    };
+    state.listed().insert(id, entry);
+    (typed, output)
+}
+
+/// The next frame `client` gets, at most 5 s from now.
+async fn next_frame(client: &mut Client) -> Frame {
+    let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
+    next.unwrap().unwrap().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, own) = two_spaces(tmp.path());
+    sharing_with(&state, person("bob", ShareRole::Collaborator));
+    let (alice, _alice_rx, _) = super::super::test_app(&state, None);
+    let (mut typed, output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    let _theirs = fake_terminal(&state, &alice, (6, 2), &own);
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    // The terminals of the shared space only.
+    let Control::Terminals { terminals } = next(&mut bob).await else {
+        panic!()
+    };
+    let ids: Vec<u32> = terminals.iter().map(|t| t.id).collect();
+    assert_eq!(ids, [5]);
+    // He watches it on a channel of his: told it is open there, then its output.
+    let watch = |terminal| Control::WatchTerminal { terminal, from: 0 };
+    bob.1.send(Frame::control(3, &watch(5))).await.unwrap();
+    let opened = next_frame(&mut bob).await;
+    let account = "Default".to_owned();
+    let worktree = Some(shared_repo.clone());
+    let expected = Control::TerminalOpened { worktree, account };
+    assert_eq!(
+        (opened.channel, opened.to_control().unwrap()),
+        (3, expected)
+    );
+    assert!(output.send(b"hello").await);
+    let shown = next_frame(&mut bob).await;
+    assert_eq!((shown.channel, &shown.payload[..]), (3, &b"hello"[..]));
+    // His typing, resize and close never reach it: it is alice's to drive.
+    bob.1
+        .send(Frame::terminal(3, b"rm -rf\r".to_vec()))
+        .await
+        .unwrap();
+    let resize = Control::Resize { cols: 10, rows: 5 };
+    bob.1.send(Frame::control(3, &resize)).await.unwrap();
+    bob.1
+        .send(Frame::control(3, &Control::CloseTerminal))
+        .await
+        .unwrap();
+    bob.1
+        .send(Frame::control(3, &Control::Ack { bytes: 5 }))
+        .await
+        .unwrap();
+    // Another space's terminal, or one not open: refused before any work.
+    for terminal in [6, 99] {
+        bob.1
+            .send(Frame::control(4, &watch(terminal)))
+            .await
+            .unwrap();
+        let refused = Control::NotAllowed {
+            request: "watch_terminal".into(),
+        };
+        assert_eq!(next(&mut bob).await, refused);
+    }
+    assert!(typed.try_recv().is_err());
+    assert_eq!(state.listed()[&5].cols, 80);
+    // Stopped watching: nothing more of it.
+    bob.1
+        .send(Frame::control(3, &Control::UnwatchTerminal))
+        .await
+        .unwrap();
+    // Answered after what came before it: frames are handled in order.
+    bob.1
+        .send(Frame::control(0, &Control::ListProjects))
+        .await
+        .unwrap();
+    nothing_but_the_shared_space(&mut bob).await;
+    assert!(output.send(b"more").await);
+    let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
+    assert!(quiet.is_err(), "{quiet:?}");
+    // Watching again, then gone: the terminal stays alice's, running, hers to type in.
+    bob.1.send(Frame::control(3, &watch(5))).await.unwrap();
+    assert_eq!(next_frame(&mut bob).await.channel, 3);
+    drop(bob);
+    wait_until(|| state.apps.all().len() == 1).await;
+    assert!(!state.foreign().contains(&5));
+    state.input(&alice, 1, crate::terminal::Input::Data("ls\r".into()));
+    assert!(typed.try_recv().is_ok());
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_is_refused_on_a_channel_in_use_for_a_terminal_of_ones_own_or_without_a_ring() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (alice, mut alice_rx, _) = super::super::test_app(&state, None);
+    let (second, mut second_rx, _) = super::super::test_app(&state, None);
+    let _hers = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    let (_typed, plain) = fake_terminal(&state, &second, (7, 2), &shared_repo);
+    let error = |message: &str| Control::Error {
+        message: message.into(),
+    };
+    let refusal = async |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Frame>| {
+        let frame = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await;
+        let frame = frame.unwrap().unwrap();
+        (frame.channel, frame.to_control().unwrap())
+    };
+    state.watch_terminal(&alice, 0, (7, 0));
+    let at_zero = (0, error("terminal channels start at 1"));
+    assert_eq!(refusal(&mut alice_rx).await, at_zero);
+    state.watch_terminal(&alice, 1, (7, 0));
+    assert_eq!(
+        refusal(&mut alice_rx).await,
+        (1, error("terminal 1 is already open"))
+    );
+    state.watch_terminal(&alice, 3, (5, 0));
+    assert_eq!(
+        refusal(&mut alice_rx).await,
+        (3, error("terminal 5 is yours already"))
+    );
+    state.watch_terminal(&second, 3, (7, 0));
+    let yours = (3, error("terminal 7 is yours already"));
+    assert_eq!(refusal(&mut second_rx).await, yours);
+    state.watch_terminal(&alice, 3, (99, 0));
+    assert_eq!(
+        refusal(&mut alice_rx).await,
+        (3, error("terminal 99 is not open"))
+    );
+    // One with no ring (opened before sharing, with no keep time): until sharing gives it one.
+    let output = crate::terminal::Output::new(2, second.terminal.clone(), false);
+    let (input, _) = tokio::sync::mpsc::unbounded_channel();
+    state.inputs().insert(7, (input, output));
+    state.watch_terminal(&alice, 3, (7, 0));
+    let opened = refusal(&mut alice_rx).await;
+    assert!(matches!(opened, (3, Control::TerminalOpened { .. })));
+    assert_eq!(
+        refusal(&mut alice_rx).await,
+        (3, error("terminal 7 is not shared"))
+    );
+    assert!(!alice.spectating.watches(3) && !alice.channels().maps(7));
+    state.ring_all();
+    state.watch_terminal(&alice, 3, (7, 0));
+    assert!(matches!(
+        refusal(&mut alice_rx).await,
+        (3, Control::TerminalOpened { .. })
+    ));
+    assert!(alice.spectating.watches(3));
+    // Unwatching what it does not watch does nothing.
+    state.unwatch_terminal(&alice, 9);
+    assert!(alice.spectating.watches(3));
+    drop(plain);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_driver_resizing_its_terminal_tells_every_app_and_a_watcher_never_does() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let mut alice = owner(&state).await;
+    let session = state.apps.all().into_iter().next().unwrap();
+    let (mut typed, _output) = fake_terminal(&state, &session, (5, 1), &shared_repo);
+    let resize = |cols, rows| Frame::control(1, &Control::Resize { cols, rows });
+    alice.1.send(resize(100, 30)).await.unwrap();
+    let Control::Terminals { terminals } = next(&mut alice).await else {
+        panic!()
+    };
+    assert_eq!((terminals[0].cols, terminals[0].rows), (100, 30));
+    assert!(matches!(
+        typed.recv().await,
+        Some(crate::terminal::Input::Resize {
+            cols: 100,
+            rows: 30
+        })
+    ));
+    // The same size again changes nothing to tell.
+    alice.1.send(resize(100, 30)).await.unwrap();
+    alice
+        .1
+        .send(Frame::control(0, &Control::GetSharing))
+        .await
+        .unwrap();
+    assert!(matches!(next(&mut alice).await, Control::Sharing { .. }));
+    // Of a terminal it does not have: nothing.
+    alice
+        .1
+        .send(Frame::control(9, &Control::Resize { cols: 1, rows: 1 }))
+        .await
+        .unwrap();
+    state.listed().remove(&5);
+    alice.1.send(resize(90, 20)).await.unwrap();
+    alice
+        .1
+        .send(Frame::control(0, &Control::GetSharing))
+        .await
+        .unwrap();
+    assert!(matches!(next(&mut alice).await, Control::Sharing { .. }));
     state.end_sharing();
 }

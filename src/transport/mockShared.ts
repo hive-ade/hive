@@ -1,23 +1,11 @@
+import type { SharedTerminal } from "../protocol";
 import { MOCK_TEAMMATE } from "./mockHosts";
 
 // The shared terminals of the teammate's Hive the mock joins (29.14, spike §5): what its
 // service will list in `terminals {…}` once 29.14 adds the message. Not wired into `mock.ts`
 // yet (29.13 is changing it): 29.14 serves these from there.
 
-/** One terminal of a shared space, as a watcher's app is told of it. */
-export type SharedTerminal = {
-  /** The service-wide terminal id. */
-  id: number;
-  /** Who opened it, and who types in it now (display names). */
-  opener: string;
-  driver: string;
-  /** The worktree it runs in, and its folder. */
-  worktree: string;
-  cwd: string;
-  /** The PTY's size: the driver's (D29.7). */
-  cols: number;
-  rows: number;
-};
+export type { SharedTerminal };
 
 /** The teammate's shared repository. */
 export const MOCK_SHARED_REPO = `/home/${MOCK_TEAMMATE}/web`;
@@ -38,6 +26,7 @@ export const MOCK_SHARED_TERMINALS: readonly SharedTerminal[] = [
     cwd: MOCK_SHARED_REPO,
     cols: 120,
     rows: 40,
+    account: "Default",
   },
   {
     id: 102,
@@ -47,6 +36,7 @@ export const MOCK_SHARED_TERMINALS: readonly SharedTerminal[] = [
     cwd: `${MOCK_SHARED_REPO}/.claude/worktrees/login/src`,
     cols: 80,
     rows: 24,
+    account: "Default",
   },
 ];
 

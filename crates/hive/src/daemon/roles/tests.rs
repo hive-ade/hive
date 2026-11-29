@@ -55,6 +55,14 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         (Control::Ack { bytes: 1 }, Collaborator),
         (Control::AttachTerminal { from: 0 }, Collaborator),
         (
+            Control::WatchTerminal {
+                terminal: 3,
+                from: 0,
+            },
+            Viewer,
+        ),
+        (Control::UnwatchTerminal, Viewer),
+        (
             Control::Hook {
                 event: "x".into(),
                 terminal_id: None,
@@ -539,6 +547,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "TerminalExited",
     "TerminalsKept",
     "TerminalReset",
+    "Terminals",
     "Badge",
     "UnhookedAgent",
     "TerminalProgress",
@@ -747,7 +756,11 @@ fn every_place_a_request_names_is_checked() {
         let fields = ["path", "worktree", "project", "cwd", "token", "id"];
         // A session's id is no place: its files are filtered on the way out (D29.9).
         let session = matches!(request, Control::ListSessionFiles { .. });
-        let names = !session && fields.iter().any(|field| json.get(field).is_some());
+        // A terminal by its id is a place; `view`'s is the session's own, no place.
+        let watched = matches!(request, Control::WatchTerminal { .. });
+        let view = matches!(request, Control::View { .. });
+        let named = fields.iter().any(|field| json.get(field).is_some());
+        let names = watched || (!session && !view && named);
         assert_eq!(!places(&request).is_empty(), names, "{request:?}");
     }
     let file = Control::SaveFile {
@@ -802,6 +815,11 @@ fn every_place_a_request_names_is_checked() {
         len: 1,
     };
     assert_eq!(places(&read), [Place::Token("t".into(), "a".into())]);
+    let watch = Control::WatchTerminal {
+        terminal: 3,
+        from: 0,
+    };
+    assert_eq!(places(&watch), [Place::Terminal(3)]);
     let select = Control::SelectSpace { id: "s".into() };
     assert_eq!(places(&select), [Place::Space("s".into())]);
     let pulls = Control::ListPulls {

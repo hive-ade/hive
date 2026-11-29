@@ -311,6 +311,8 @@ impl State {
         // its work in flight stops and its terminals end with it (the orchestrator's default):
         // they run as the owner, and nobody else may see them. Taken over (the same app back
         // after a drop) too: the new session starts with none.
+        // The terminals it watches stay their opener's (29.14a): it only stops watching them.
+        self.unwatch_all(session);
         if !session.owner() {
             let mine: Vec<u32> = session.channels().mapped().collect();
             self.foreign().extend(mine.iter().copied());
@@ -389,6 +391,10 @@ where
         state.reply(&session, 0, &kept);
     }
     state.send_settings(&session).await;
+    // The shared service's terminals (29.14a), for its sidebar.
+    if shared(state) {
+        state.terminals_to(&session);
+    }
     resync(state).await;
     // Only the first app after a restart resumes the sessions the last one left.
     let restore = std::mem::take(&mut *state.restore.pending.lock().await);
@@ -396,12 +402,9 @@ where
         let sessions = restore;
         state.reply(&session, 0, &Control::RestoreSessions { sessions });
     }
-    let writer = tokio::spawn(write_prioritized(
-        out(writer),
-        control_rx,
-        terminal_rx,
-        None,
-    ));
+    let watched = session.spectating.clone();
+    let writing = write_watched(out(writer), control_rx, terminal_rx, (None, watched));
+    let writer = tokio::spawn(writing);
     let ended = loop {
         let frame = tokio::select! {
             frame = reader.next() => frame,
@@ -480,9 +483,11 @@ pub(super) async fn app_frame(
             let size = (cols, rows);
             state.open(session, channel, &cwd, size, account).await;
         }
-        Ok(Control::Resize { cols, rows }) => {
-            state.input(session, channel, Input::Resize { cols, rows });
+        Ok(Control::Resize { cols, rows }) => state.resize(session, channel, (cols, rows)).await,
+        Ok(Control::WatchTerminal { terminal, from }) => {
+            state.watch_terminal(session, channel, (terminal, from));
         }
+        Ok(Control::UnwatchTerminal) => state.unwatch_terminal(session, channel),
         Ok(Control::Ack { bytes }) => state.ack(session, channel, bytes),
         Ok(Control::AttachTerminal { from }) => state.attach(session, channel, from).await,
         Ok(Control::CloseTerminal) => state.close(session, channel),
@@ -516,6 +521,8 @@ pub(super) async fn app_frame(
         Ok(Control::SetSharing { sharing }) => {
             let reply = tokio::task::block_in_place(|| state.set_sharing(sharing));
             state.changed(session, &reply).await;
+            // Shared now: the terminals open, for the owner's sidebars (29.14a).
+            state.terminals_changed().await;
         }
         Ok(Control::Resync) => resync(state).await,
         Ok(Control::SetSettings { settings }) => {
@@ -1203,11 +1210,24 @@ const LAST_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// written, so everything waiting is counted: past its cap, or once told to stop (its rate), the
 /// rest is dropped, the app is told why (`limit`, within [`LAST_WAIT`]) and writing ends, which
 /// ends the session. The others never wait on it.
+#[cfg(test)]
 pub(super) async fn write_prioritized(
+    writer: Out,
+    control: mpsc::UnboundedReceiver<Frame>,
+    terminal: mpsc::UnboundedReceiver<Frame>,
+    limits: Option<Limits>,
+) {
+    let watched = Arc::default();
+    write_watched(writer, control, terminal, (limits, watched)).await;
+}
+
+/// [`write_prioritized`], counting down what it writes of each terminal the session watches
+/// (`watched`, 29.14a): the count its fan-out is told is still queued.
+pub(super) async fn write_watched(
     mut writer: Out,
     mut control: mpsc::UnboundedReceiver<Frame>,
     mut terminal: mpsc::UnboundedReceiver<Frame>,
-    limits: Option<Limits>,
+    (limits, watched): (Option<Limits>, Arc<super::session::Watched>),
 ) {
     let (cap, mut stop) = match limits {
         Some(Limits { cap, stop }) => (Some(cap), Some(stop)),
@@ -1232,6 +1252,8 @@ pub(super) async fn write_prioritized(
             Ok(frame) => frame,
             Err(why) => return last(writer, why, (control, terminal)).await,
         };
+        let terminal_bytes = (frame.kind == FrameType::Terminal).then_some(frame.channel);
+        let length = frame.payload.len();
         let sent = {
             let send = writer.send(frame);
             tokio::pin!(send);
@@ -1256,6 +1278,9 @@ pub(super) async fn write_prioritized(
             }
             Ok(Err(_)) => return,
             Ok(Ok(())) => {}
+        }
+        if let Some(channel) = terminal_bytes {
+            watched.written(channel, length);
         }
     }
 }
@@ -1686,6 +1711,33 @@ mod tests {
         let writer = out(FramedWrite::new(server, FrameCodec));
         write_prioritized(writer, control_rx, terminal_rx, Some(limits)).await;
         assert_eq!(all_read(client).await, [Frame::control(0, &limit)]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_writer_counts_down_what_it_writes_of_each_watched_terminal() {
+        let (control_tx, control_rx) = mpsc::unbounded_channel();
+        let (terminal_tx, terminal_rx) = mpsc::unbounded_channel();
+        let watched = Arc::new(super::super::session::Watched::default());
+        let queued = watched.start(4);
+        queued.fetch_add(10, std::sync::atomic::Ordering::Relaxed);
+        terminal_tx
+            .send(Frame::terminal(4, b"abcdef".to_vec()))
+            .unwrap();
+        terminal_tx
+            .send(Frame::terminal(5, b"xyz".to_vec()))
+            .unwrap();
+        control_tx
+            .send(Frame::control(4, &Control::UnhookedAgent))
+            .unwrap();
+        drop((control_tx, terminal_tx));
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let reading = tokio::spawn(all_read(client));
+        let writer = out(FramedWrite::new(server, FrameCodec));
+        write_watched(writer, control_rx, terminal_rx, (None, watched)).await;
+        assert_eq!(reading.await.unwrap().len(), 3);
+        // Only its own channel's output, and never a control message.
+        assert_eq!(queued.load(std::sync::atomic::Ordering::Relaxed), 4);
     }
 
     #[cfg(unix)]

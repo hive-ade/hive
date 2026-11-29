@@ -34,7 +34,7 @@ use tokio::task::JoinHandle;
 use tokio_util::codec::{FramedRead, FramedWrite};
 
 use super::State;
-use super::app::{Ended, Limits, MAX_APP_ID, out, write_prioritized};
+use super::app::{Ended, Limits, MAX_APP_ID, out, write_watched};
 use super::roles::{self, Place, Rule};
 use super::session::{GUEST_CAP, IN_FLIGHT, Rate, Scope, Session};
 use crate::VERSION;
@@ -390,7 +390,11 @@ impl State {
                 *lock(&share.error) = None;
                 if let Some(group) = wanted {
                     match self.open_shared(group) {
-                        Ok(opened) => *open = Some(opened),
+                        Ok(opened) => {
+                            *open = Some(opened);
+                            // Its terminals can be watched from now on (29.14a).
+                            self.ring_all();
+                        }
                         Err(err) => {
                             eprintln!("hive: cannot share this Hive: {err}");
                             *lock(&share.error) = Some(err);
@@ -703,9 +707,12 @@ async fn served(
         cap: GUEST_CAP,
         stop,
     };
-    let writing = write_prioritized(out(writer), control_rx, terminal_rx, Some(limits));
+    let watched = (Some(limits), session.spectating.clone());
+    let writing = write_watched(out(writer), control_rx, terminal_rx, watched);
     let mut writing = tokio::spawn(writing);
     state.welcome_guest(&session);
+    // The terminals open, to watch (29.14a): of those projects' worktrees.
+    state.terminals_to(&session);
     let mut reader = FramedRead::new(read, FrameCodec);
     let mut rate = Rate::default();
     let ended = loop {
@@ -943,6 +950,9 @@ impl State {
             Place::Space(id) => scope.has_space(id),
             Place::Token(token, path) => (self.projects.named(token))
                 .is_some_and(|worktree| resolved.inside(&worktree, path)),
+            Place::Terminal(id) => {
+                (self.listed().get(id)).is_some_and(|listed| resolved.held(Path::new(&listed.cwd)))
+            }
         })
     }
 }

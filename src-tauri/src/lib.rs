@@ -3197,6 +3197,8 @@ const REMOTE_TO_UI: &[&str] = &[
     // A teammate's request its role may not make, or naming a place outside the shared spaces
     // (29.13b): the UI shows it (29.13c), never silent.
     "not_allowed",
+    // A shared service's terminals, to watch (29.14a).
+    "terminals",
 ];
 
 /// Whether `frame` is the service's `terminals_kept` (26.16), on channel 0.

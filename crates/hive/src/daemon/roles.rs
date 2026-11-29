@@ -51,6 +51,8 @@ pub(super) enum Place {
     Space(String),
     /// `read_file`'s worktree, by its token (24.2), and the file in it, as [`Place::In`].
     Token(String, String),
+    /// A terminal by its id (29.14a): one open, its `cwd` a [`Place::Folder`].
+    Terminal(u32),
 }
 
 /// The most places one request of a teammate's names (a `stage_files`' paths, an
@@ -94,6 +96,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::ListSessionFiles { .. }
         | Control::Resync => see(Vec::new()),
         Control::SelectSpace { id } => see(vec![Space(id.clone())]),
+        // Watch a terminal of a shared space, read-only (29.14a).
+        Control::WatchTerminal { terminal, .. } => see(vec![Place::Terminal(*terminal)]),
+        Control::UnwatchTerminal => see(Vec::new()),
         Control::WatchWorktree { path, .. }
         | Control::ListChanges { path, .. }
         | Control::ListCommits { path }
@@ -235,6 +240,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::TerminalExited { .. }
         | Control::TerminalsKept { .. }
         | Control::TerminalReset { .. }
+        | Control::Terminals { .. }
         | Control::Badge { .. }
         | Control::UnhookedAgent
         | Control::TerminalProgress { .. }
@@ -365,6 +371,8 @@ pub(super) enum Audience {
     Sessions,
     /// A session's files in the worktrees the session was sent only (D29.9's history).
     SessionFiles,
+    /// The terminals of the worktrees the session was sent only (29.14a).
+    Terminals,
     /// Never: the owner's alone (settings, accounts, usage, diagnostics, …), the answer to a
     /// request only the owner may make, or a message only an app sends.
     Never,
@@ -413,6 +421,7 @@ tables! {
             | Runs | Run | JobLog | ProjectRemoved;
         Sessions: Sessions;
         SessionFiles: SessionFiles;
+        Terminals: Terminals;
         Never:
             Hello | Bye | OpenTerminal | Resize | CloseTerminal | Ack | AttachTerminal | Hook
             | StatuslineUsage | ListProjects | AddProject | RemoveProject | InitGit | CreateProject
@@ -430,6 +439,7 @@ tables! {
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing
             | SetSharing | OpenSettingsFile | GetDiagnostics | GetShared | OpenShared
             | ListUninstall | Uninstall | ListAgents | AgentListed | AgentsListed | TerminalsKept
+            | WatchTerminal | UnwatchTerminal
             | SubagentWorktrees | SessionUsage | UsageAlert | AddProjectFailed | DirCreated
             | CreateDirFailed | RemoveProjectFailed | ClaudeLogins | GhAccounts | GhIdentity
             | GhIdentityFailed | Notice | PullDone | RunDone | RunFailed | Workflows

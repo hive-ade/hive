@@ -429,6 +429,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         ? { claudeLogins: m.logins }
         : { hostClaude: { logins: m.logins, claude: m.claude } };
     // A host's own Settings → Sharing (29.12), kept by host whichever host is shown.
+    case "terminals":
+      return { sharedTerminals: m.terminals };
     case "sharing": {
       const { type: _, host, ...state } = m;
       return { sharing: { ...s.sharing, [hostKey(host)]: { ...state, failed: null } } };

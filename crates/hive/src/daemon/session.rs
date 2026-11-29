@@ -193,6 +193,46 @@ pub(super) struct Session {
     space: Mutex<Option<String>>,
     /// A teammate's work in flight (29.13b): at most [`IN_FLIGHT`] of its requests at once.
     work: Work,
+    /// The terminals it watches (29.14a), by its channel, and what of each its queue holds.
+    pub(super) spectating: Arc<Watched>,
+}
+
+/// The terminals a session watches without driving (29.14a), by the channel it knows each by,
+/// each with the bytes of its output the session's queue holds unwritten: added as they are
+/// queued ([`crate::terminal::Watcher`]), taken off as its writer writes them.
+#[derive(Default)]
+pub(super) struct Watched(Mutex<HashMap<u32, Arc<std::sync::atomic::AtomicUsize>>>);
+
+impl Watched {
+    /// Starts counting what `channel`'s watched terminal queues: nothing yet.
+    pub(super) fn start(&self, channel: u32) -> Arc<std::sync::atomic::AtomicUsize> {
+        let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        lock(&self.0).insert(channel, queued.clone());
+        queued
+    }
+
+    /// Stops; false when `channel` was not watched.
+    pub(super) fn stop(&self, channel: u32) -> bool {
+        lock(&self.0).remove(&channel).is_some()
+    }
+
+    /// Whether `channel` names a watched terminal.
+    pub(super) fn watches(&self, channel: u32) -> bool {
+        lock(&self.0).contains_key(&channel)
+    }
+
+    /// The channels watched.
+    pub(super) fn channels(&self) -> Vec<u32> {
+        lock(&self.0).keys().copied().collect()
+    }
+
+    /// Its writer wrote `bytes` of `channel`'s output.
+    pub(super) fn written(&self, channel: u32, bytes: usize) {
+        if let Some(queued) = lock(&self.0).get(&channel) {
+            let less = |n: usize| Some(n.saturating_sub(bytes));
+            let _ = queued.try_update(Ordering::Relaxed, Ordering::Relaxed, less);
+        }
+    }
 }
 
 /// The most requests of a teammate's at work at once (29.13b): past it, `busy`.
@@ -235,6 +275,7 @@ impl Session {
             worktrees_sent: Mutex::default(),
             space: Mutex::new(space),
             work: Work::default(),
+            spectating: Arc::default(),
         }
     }
 
@@ -477,6 +518,12 @@ impl Session {
                     truncated: *truncated,
                 }
             }
+            (Audience::Terminals, Control::Terminals { terminals }) => Control::Terminals {
+                terminals: (terminals.iter())
+                    .filter(|t| (t.worktree.as_deref()).is_some_and(|w| self.sees(w, Some(scope))))
+                    .cloned()
+                    .collect(),
+            },
             (
                 Audience::SessionFiles,
                 Control::SessionFiles {

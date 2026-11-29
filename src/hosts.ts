@@ -97,6 +97,7 @@ export const REMOTE_TYPES = [
   "sharing",
   "sharing_failed",
   "not_allowed",
+  "terminals",
 ] as const satisfies readonly ServiceMessage["type"][];
 
 /** What the app side itself says of a remote link, tagged with its host (26.17). */

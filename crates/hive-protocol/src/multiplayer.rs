@@ -12,6 +12,27 @@ pub const COLORS: u8 = 8;
 /// The most mentions kept for one person (spike §7, the inbox's size).
 pub const MENTIONS_MOST: usize = 100;
 
+/// One terminal of a shared service (29.14a, spike §5), as `terminals` lists it: every app
+/// of the service may watch it from the sidebar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedTerminal {
+    /// Its id in the service (never given again while the service runs): what `watch_terminal`
+    /// names.
+    pub id: u32,
+    /// The login of who opened it.
+    pub opener: String,
+    /// The login of who types in it: its opener until 29.14b hands it over.
+    pub driver: String,
+    /// The folder it was opened in, and the worktree holding it, if any.
+    pub cwd: String,
+    pub worktree: Option<String>,
+    /// The PTY's size: its driver's (D29.7).
+    pub cols: u16,
+    pub rows: u16,
+    /// The Claude account it runs as, by its name (never its folder, spike §3).
+    pub account: String,
+}
+
 /// The tab a person has open in a `view` (29.15): a terminal, a file or a file's diff. A path is
 /// relative to the worktree, `/`-separated, at most [`VIEW_PATH_LIMIT`] bytes, with no `..`;
 /// the service checks its form only, never whether it exists.

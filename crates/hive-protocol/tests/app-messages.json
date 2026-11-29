@@ -43,6 +43,21 @@
     "offset": 1024
   },
   {
+    "type": "terminals",
+    "terminals": [
+      {
+        "id": 7,
+        "opener": "alice",
+        "driver": "alice",
+        "cwd": "/r/src",
+        "worktree": "/r",
+        "cols": 120,
+        "rows": 40,
+        "account": "Work"
+      }
+    ]
+  },
+  {
     "type": "badge",
     "text": "db"
   },

@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
+use hive_protocol::multiplayer::SharedTerminal;
 use hive_protocol::{AccountDir, Control, KeptTerminal, SpaceEnv};
 use tokio::io::AsyncReadExt;
 
@@ -12,6 +13,127 @@ use crate::terminal::{self, Child, Input};
 use crate::{osc, procs, projects, watch};
 
 impl State {
+    /// Every terminal open, as `terminals` lists them (29.14a), in id order.
+    pub(super) fn terminals_message(&self) -> Control {
+        let listed = self.listed();
+        let terminals = listed.values().cloned().collect();
+        Control::Terminals { terminals }
+    }
+
+    /// Tells a session that joins the terminals open, if any (29.14a; none: the app has none).
+    pub(super) fn terminals_to(&self, session: &Session) {
+        if !self.listed().is_empty() {
+            self.reply(session, 0, &self.terminals_message());
+        }
+    }
+
+    /// Tells every session the terminals open, while the service is shared (29.14a): a
+    /// teammate's of the shared spaces only.
+    pub(super) async fn terminals_changed(&self) {
+        if self.shared_now() {
+            self.to_app(0, &self.terminals_message()).await;
+        }
+    }
+
+    /// Gives every terminal open a ring (29.14a): the service is shared now, so they can be
+    /// watched.
+    #[cfg(unix)]
+    pub(super) fn ring_all(&self) {
+        for (_, output) in self.inputs().values() {
+            output.ring();
+        }
+    }
+
+    /// `session` watches the terminal `terminal` on its `channel` from offset `from` (29.14a):
+    /// `terminal_opened` there, then its output as its own window lets it. Refused with `error`
+    /// for a channel it uses, a terminal that is not open or is its own, or one with no ring
+    /// (a service not shared).
+    pub(super) fn watch_terminal(
+        &self,
+        session: &Session,
+        channel: u32,
+        (terminal, from): (u32, u64),
+    ) {
+        let refused = |message: String| self.reply(session, channel, &Control::Error { message });
+        if channel == 0 {
+            return refused("terminal channels start at 1".to_owned());
+        }
+        if session.channels().terminal(channel, false).is_some() {
+            return refused(format!("terminal {channel} is already open"));
+        }
+        if session.channels().maps(terminal) {
+            return refused(format!("terminal {terminal} is yours already"));
+        }
+        let listed = self.listed().get(&terminal).cloned();
+        let output = self
+            .inputs()
+            .get(&terminal)
+            .map(|(_, output)| output.clone());
+        let (Some(listed), Some(output)) = (listed, output) else {
+            return refused(format!("terminal {terminal} is not open"));
+        };
+        let queued = session.spectating.start(channel);
+        let watcher = terminal::Watcher {
+            key: session.id,
+            frames: session.terminal.clone(),
+            channel,
+            queued,
+        };
+        let opened = Control::TerminalOpened {
+            worktree: listed.worktree.clone(),
+            account: listed.account.clone(),
+        };
+        session.channels().map(channel, terminal);
+        self.reply(session, channel, &opened);
+        if !output.watch(watcher, from) {
+            session.spectating.stop(channel);
+            session.channels().unmap(terminal);
+            refused(format!("terminal {terminal} is not shared"));
+        }
+    }
+
+    /// `session` stops watching the terminal its `channel` names (29.14a); nothing for one it
+    /// does not watch.
+    pub(super) fn unwatch_terminal(&self, session: &Session, channel: u32) {
+        if !session.spectating.stop(channel) {
+            return;
+        }
+        let terminal = session.channels().terminal(channel, false);
+        if let Some(terminal) = terminal {
+            session.channels().unmap(terminal);
+            if let Some((_, output)) = self.inputs().get(&terminal) {
+                output.unwatch(session.id);
+            }
+        }
+    }
+
+    /// `session` stops watching every terminal it watches (its app is gone).
+    pub(super) fn unwatch_all(&self, session: &Session) {
+        for channel in session.spectating.channels() {
+            self.unwatch_terminal(session, channel);
+        }
+    }
+
+    /// The driver's resize of `session`'s terminal `channel` (a watcher's is never sent): the
+    /// PTY's, and `terminals` again (29.14a).
+    pub(super) async fn resize(&self, session: &Session, channel: u32, (cols, rows): (u16, u16)) {
+        let Some(terminal) = self.terminal_for(session, channel) else {
+            return;
+        };
+        self.input(session, channel, Input::Resize { cols, rows });
+        let changed = match self.listed().get_mut(&terminal) {
+            Some(listed) => {
+                let size = (listed.cols, listed.rows);
+                (listed.cols, listed.rows) = (cols, rows);
+                size != (cols, rows)
+            }
+            None => false,
+        };
+        if changed {
+            self.terminals_changed().await;
+        }
+    }
+
     /// Queues input or a resize of `session`'s terminal `channel`; ignored once the terminal is
     /// gone, or when the session does not know it.
     pub(super) fn input(&self, session: &Session, channel: u32, input: Input) {
@@ -24,8 +146,17 @@ impl State {
     }
 
     /// `session`'s app wrote `bytes` of its terminal `channel`'s output to its screen (9.19);
-    /// ignored once the terminal is gone.
+    /// ignored once the terminal is gone. A watcher's makes room in its own window only
+    /// (29.14a): only the driver's paces the PTY.
     pub(super) fn ack(&self, session: &Session, channel: u32, bytes: u32) {
+        if session.spectating.watches(channel) {
+            let terminal = session.channels().terminal(channel, false);
+            let output = terminal.and_then(|t| self.inputs().get(&t).map(|(_, o)| o.clone()));
+            if let Some(output) = output {
+                output.watched(session.id, bytes);
+            }
+            return;
+        }
         let Some(terminal) = self.terminal_for(session, channel) else {
             return;
         };
@@ -107,17 +238,30 @@ impl State {
         if mine.is_some_and(|t| open.contains(&t)) || (open.contains(&channel) && !others) {
             return Err(format!("terminal {channel} is already open"));
         }
-        if !open.contains(&channel) && !self.taken(channel, None) {
-            return Ok(channel);
-        }
-        let sessions = self.apps.all();
-        let mapped = sessions
-            .iter()
-            .flat_map(|s| s.channels().mapped().collect::<Vec<_>>());
-        let highest = open.iter().copied().chain(mapped).fold(channel, u32::max);
-        highest
-            .checked_add(1)
-            .ok_or_else(|| "no terminal id is left".to_owned())
+        let mut issued = self.issued();
+        // Never one given before while the service runs (29.14a).
+        let id =
+            if !open.contains(&channel) && !self.taken(channel, None) && !issued.contains(&channel)
+            {
+                channel
+            } else {
+                let sessions = self.apps.all();
+                let mapped = sessions
+                    .iter()
+                    .flat_map(|s| s.channels().mapped().collect::<Vec<_>>());
+                let given = issued.iter().copied();
+                let highest = open
+                    .iter()
+                    .copied()
+                    .chain(mapped)
+                    .chain(given)
+                    .fold(channel, u32::max);
+                highest
+                    .checked_add(1)
+                    .ok_or_else(|| "no terminal id is left".to_owned())?
+            };
+        issued.insert(id);
+        Ok(id)
     }
 
     /// Opens a terminal of `(cols, rows)` in `cwd` on `session`'s `channel`, as the `account`
@@ -185,8 +329,21 @@ impl State {
                             let session_id = terminal.session;
                             terminals.insert(id, terminal);
                             session.channels().map(channel, id);
-                            let output = terminal::Output::new(channel, frames, kept);
+                            // A shared service's terminal has a ring, to be watched (29.14a).
+                            let ring = kept || self.shared_now();
+                            let output = terminal::Output::new(channel, frames, ring);
                             self.inputs().insert(id, (input, output.clone()));
+                            let entry = SharedTerminal {
+                                id,
+                                opener: self.login_of(session),
+                                driver: self.login_of(session),
+                                cwd: cwd.to_owned(),
+                                worktree: worktree.clone(),
+                                cols,
+                                rows,
+                                account: account.clone(),
+                            };
+                            self.listed().insert(id, entry);
                             if kept {
                                 let place = KeptTerminal {
                                     channel: id,
@@ -215,6 +372,7 @@ impl State {
         };
         if opened.is_ok() {
             self.tick.notify_one();
+            self.terminals_changed().await;
         }
         let reply = match opened {
             Ok(()) => Control::TerminalOpened { worktree, account },
@@ -239,6 +397,10 @@ impl State {
     /// The terminal `session`'s `channel` names, as [`Session::terminal_of`]; never another
     /// session's, nor a teammate's whose session ended (29.13b).
     fn terminal_for(&self, session: &Session, channel: u32) -> Option<u32> {
+        // A watched terminal is the driver's: a watcher never types in it, resizes or closes it.
+        if session.spectating.watches(channel) {
+            return None;
+        }
         let terminal = session.terminal_of(channel)?;
         let mine = session.channels().maps(terminal);
         let theirs = self.foreign().contains(&terminal) || self.taken(terminal, Some(session));
@@ -388,11 +550,17 @@ async fn pump(
     state
         .to_app(channel, &Control::TerminalExited { code })
         .await;
-    // No session knows it any more; its id may be given again.
+    // No session knows it any more, nor watches it; its id is never given again (29.14a).
     for session in state.apps.all() {
+        let watched = session.channels().channel(channel, false);
+        if let Some(watched) = watched {
+            session.spectating.stop(watched);
+        }
         session.channels().unmap(channel);
     }
     state.foreign().remove(&channel);
+    state.listed().remove(&channel);
+    state.terminals_changed().await;
 }
 
 /// Copies PTY output to the app until the PTY closes or the app is gone. While the app is
@@ -724,8 +892,11 @@ mod tests {
         assert_eq!(state.new_terminal(&one, 2, &open), refused(2));
         two.channels().unmap(1);
         assert_eq!(state.new_terminal(&one, 1, &open), refused(1));
-        // An id another app maps, with no terminal open (yet): not given again.
-        assert_eq!(state.new_terminal(&one, 7, &none), Ok(8));
+        // An id another app maps, with no terminal open (yet), or one given before: not given
+        // again while the service runs (29.14a), though no terminal has it now.
+        assert_eq!(state.new_terminal(&one, 7, &none), Ok(9));
+        assert_eq!(state.new_terminal(&one, 3, &none), Ok(10));
+        assert_eq!(state.new_terminal(&one, 11, &none), Ok(11));
         // None is left past the last id.
         assert_eq!(
             state.new_terminal(&one, u32::MAX, &HashSet::from([u32::MAX])),
