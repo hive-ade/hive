@@ -12,11 +12,13 @@ import {
   CommentsView,
   commentsTarget,
   endComment,
+  endEdit,
   openComments,
   reviewText,
   sendable,
   sendComments,
   sendOpenComments,
+  shownAuthor,
   startComment,
 } from "./review";
 
@@ -47,6 +49,8 @@ const comment = (patch: Partial<ReviewComment>): ReviewComment => ({
   ms: Date.now() - 5 * 60_000,
   resolved: false,
   outdated: false,
+  // As the owner gets it: anyone's to delete.
+  can_delete: true,
   ...patch,
 });
 const a = comment({});
@@ -286,6 +290,54 @@ test("the list groups the comments and sends, resolves, reopens and deletes them
   );
   resolve.mockRestore();
   remove.mockRestore();
+});
+
+test("only what the service allows shows: Edit for the author, Delete for the author or the owner", () => {
+  const edited = spyOn(transport, "editComment").mockImplementation(async () => {});
+  const mine = comment({ id: 5, body: "mine", author: "bob", author_name: "Bob", can_edit: true });
+  const theirs = comment({ id: 6, body: "theirs", author: "alice", can_delete: false });
+  act(() => useHive.setState({ comments: { [wt]: [mine, theirs] } }));
+  render(<CommentsView worktree={wt} />);
+  const [own, other] = screen.getAllByRole("listitem") as HTMLElement[];
+  // The author by their display name, the login as its tooltip; else the login.
+  const meta = within(own as HTMLElement).getByText("Bob · 5m ago");
+  expect(meta.title).toBe("bob");
+  expect(within(other as HTMLElement).getByText("alice · 5m ago")).toBeTruthy();
+  expect(within(other as HTMLElement).queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(within(other as HTMLElement).queryByRole("button", { name: "Delete comment" })).toBeNull();
+  expect(within(own as HTMLElement).getByRole("button", { name: "Delete comment" })).toBeTruthy();
+  // Edit: the text in a field; Escape cancels, Enter saves the trimmed text.
+  fireEvent.click(within(own as HTMLElement).getByRole("button", { name: "Edit" }));
+  const field = () => within(own as HTMLElement).getByRole("textbox", { name: "Edit comment" });
+  expect((field() as HTMLInputElement).value).toBe("mine");
+  expect(within(own as HTMLElement).queryByRole("button", { name: "Edit" })).toBeNull();
+  fireEvent.keyDown(field(), { key: "Escape" });
+  expect(within(own as HTMLElement).queryByRole("textbox")).toBeNull();
+  expect(edited).not.toHaveBeenCalled();
+  fireEvent.click(within(own as HTMLElement).getByRole("button", { name: "Edit" }));
+  fireEvent.keyDown(field(), { key: "a" });
+  fireEvent.change(field(), { target: { value: "  mine, again " } });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(edited).toHaveBeenCalledWith(wt, 5, "mine, again");
+  expect(within(own as HTMLElement).getByText("mine")).toBeTruthy();
+  // Leaving the field ends it unsaved.
+  fireEvent.click(within(own as HTMLElement).getByRole("button", { name: "Edit" }));
+  fireEvent.blur(field());
+  expect(within(own as HTMLElement).queryByRole("textbox")).toBeNull();
+  expect(edited).toHaveBeenCalledTimes(1);
+  edited.mockRestore();
+});
+
+test("an edit sends only a new, non-empty text", () => {
+  const edited = spyOn(transport, "editComment").mockImplementation(async () => {});
+  endEdit(wt, a, "  ");
+  endEdit(wt, a, " why? ");
+  expect(edited).not.toHaveBeenCalled();
+  endEdit(wt, a, "why not?");
+  expect(edited).toHaveBeenCalledWith(wt, 1, "why not?");
+  expect(shownAuthor(a)).toBe("ana");
+  expect(shownAuthor({ ...a, author_name: "Ana S" })).toBe("Ana S");
+  edited.mockRestore();
 });
 
 test("comments added through the service are listed, moved and resolved", async () => {

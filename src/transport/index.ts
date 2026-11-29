@@ -269,8 +269,16 @@ export interface Transport {
   addComment(path: string, file: string, from: number, to: number, body: string): Promise<void>;
   /** Resolves the comment `id`, or opens it again (27.3); answered by `comments`. */
   resolveComment(path: string, id: number, resolved: boolean): Promise<void>;
-  /** Deletes the comment `id` (27.3); answered by `comments`. */
+  /**
+   * Deletes the comment `id` (27.3): the user's own, or anyone's for the owner (29.17); answered
+   * by `comments`, or `error` when it is refused.
+   */
   deleteComment(path: string, id: number): Promise<void>;
+  /**
+   * The comment `id`, the user's own, now says `body` (29.17); answered by `comments`, or `error`
+   * when it is refused.
+   */
+  editComment(path: string, id: number, body: string): Promise<void>;
   /** The scripts of the worktree at `path` (23.4); answered by `scripts`. */
   listScripts(path: string): Promise<void>;
   /** Claude sessions of the followed projects; answered by `sessions`. */

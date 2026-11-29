@@ -1330,6 +1330,34 @@ label:has(> input[type="checkbox"]:disabled) {
   color: var(--text-2);
 }
 
+/* The other people's counts of seen files (29.17), in the diff header: a chip each, its tooltip
+   "bob saw 4 of 9". */
+.seen-by {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.seen-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--selected);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.comment-edit {
+  flex: none;
+  width: 100%;
+}
+
 .file-row[data-deleted="true"]:not([aria-expanded]) .name {
   text-decoration: line-through;
 }

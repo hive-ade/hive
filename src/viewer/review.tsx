@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useKeymap, withKeys } from "../keymap";
 import type { ReviewComment } from "../protocol";
 import { ago } from "../sessions";
@@ -109,8 +109,46 @@ export function CommentInput({ worktree, path }: { worktree: string; path: strin
   );
 }
 
-/** One comment: where it is (a click opens the file there), its code, text and actions. */
+/** How a comment's author is shown: their display name, else their login (29.17). */
+export const shownAuthor = (c: ReviewComment) => c.author_name || c.author;
+
+/**
+ * Ends editing a comment: sends `text` (trimmed) as its new text unless it is empty or the same
+ * (29.17).
+ */
+export function endEdit(worktree: string, c: ReviewComment, text: string): void {
+  const body = text.trim();
+  if (body && body !== c.body) void transport.editComment(worktree, c.id, body);
+}
+
+/** A comment's text in a field while its author edits it: Enter saves, Esc cancels. */
+function EditBody(props: { worktree: string; comment: ReviewComment; onDone: () => void }) {
+  const { worktree, comment: c, onDone } = props;
+  return (
+    <input
+      className="comment-text comment-edit"
+      aria-label="Edit comment"
+      defaultValue={c.body}
+      // biome-ignore lint/a11y/noAutofocus: the field opens on the user's own action
+      autoFocus
+      onKeyDown={(event) => {
+        if (composing(event.nativeEvent)) return;
+        if (event.key === "Enter") {
+          endEdit(worktree, c, event.currentTarget.value);
+          onDone();
+        } else if (event.key === "Escape") onDone();
+      }}
+      onBlur={onDone}
+    />
+  );
+}
+
+/**
+ * One comment: where it is (a click opens the file there), its code, author, text and actions;
+ * Edit and Delete only when the service says this app may (29.17).
+ */
 function CommentItem({ worktree, comment: c }: { worktree: string; comment: ReviewComment }) {
+  const [editing, setEditing] = useState(false);
   return (
     <li className="comment-item" data-outdated={c.outdated || undefined}>
       <div className="comment-head">
@@ -122,10 +160,14 @@ function CommentItem({ worktree, comment: c }: { worktree: string; comment: Revi
         >
           {`${c.file}:${lines(c)}`}
         </button>
-        <span className="comment-meta">{`${c.author} · ${ago(c.ms)}`}</span>
+        <span className="comment-meta" title={c.author}>{`${shownAuthor(c)} · ${ago(c.ms)}`}</span>
       </div>
       {c.code.length > 0 && <pre className="comment-code">{c.code.join("\n")}</pre>}
-      <p className="comment-body">{c.body}</p>
+      {editing ? (
+        <EditBody worktree={worktree} comment={c} onDone={() => setEditing(false)} />
+      ) : (
+        <p className="comment-body">{c.body}</p>
+      )}
       <div className="comment-actions">
         {sendable(c) && (
           <SendButton
@@ -145,15 +187,22 @@ function CommentItem({ worktree, comment: c }: { worktree: string; comment: Revi
         >
           {c.resolved ? "Reopen" : "Resolve"}
         </button>
-        <button
-          type="button"
-          className="ghost comment-delete"
-          aria-label="Delete comment"
-          title="Delete comment"
-          onClick={() => void transport.deleteComment(worktree, c.id)}
-        >
-          <CloseIcon />
-        </button>
+        {c.can_edit && !editing && (
+          <button type="button" className="ghost text" onClick={() => setEditing(true)}>
+            Edit
+          </button>
+        )}
+        {c.can_delete && (
+          <button
+            type="button"
+            className="ghost comment-delete"
+            aria-label="Delete comment"
+            title="Delete comment"
+            onClick={() => void transport.deleteComment(worktree, c.id)}
+          >
+            <CloseIcon />
+          </button>
+        )}
       </div>
     </li>
   );

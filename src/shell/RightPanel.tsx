@@ -36,6 +36,7 @@ import type {
   FileText,
   Project,
   SearchMatch,
+  SeenBy,
   SeenMark,
   TableText,
   Worktree,
@@ -1585,12 +1586,38 @@ export function FileView(props: {
   );
 }
 
-/** The diff header's seen box (27.1), at its right end, for a file among the changes. */
+/** What a chip of `seen_by` says (29.17): "bob saw 4 of 9". */
+export const seenByLabel = (seen: SeenBy, total: number) =>
+  `${seen.name} saw ${seen.count} of ${total}`;
+
+/** The other people's counts of seen files (29.17), a chip each: their initial. */
+function SeenByChips({ changes }: { changes: Changes }) {
+  const seenBy = changes.seen_by ?? [];
+  if (seenBy.length === 0) return null;
+  return (
+    <span className="seen-by">
+      {seenBy.map((seen) => {
+        const label = seenByLabel(seen, changes.files.length);
+        return (
+          <span key={seen.name} className="seen-chip" role="img" aria-label={label} title={label}>
+            {seen.name.charAt(0).toUpperCase()}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+/**
+ * The diff header's seen box (27.1), at its right end, for a file among the changes, after the
+ * other people's counts (29.17).
+ */
 function HeaderSeenBox({ worktree, file }: { worktree: string; file: ChangedFile }) {
   const changes = useHive((s) => s.changes[worktree]) as Changes;
   const id = useId();
   return (
     <span className="seen-label">
+      <SeenByChips changes={changes} />
       <SeenBox file={file} id={id} onChange={(seen) => markSeen(changes, [file.path], seen)} />
       <label htmlFor={id}>Seen</label>
     </span>

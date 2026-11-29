@@ -1764,3 +1764,24 @@ test("the diff's header has the open file's seen box at its right end (27.1)", (
   act(() => setOpenFile({ worktree: fixLogin.path, path: "README.md" }));
   expect(screen.queryByRole("checkbox", { name: "Seen" })).toBeNull();
 });
+
+test("the diff's header shows a chip for each other person's count of seen files (29.17)", () => {
+  panel();
+  act(() => select(fixLogin.id));
+  const listed = changes(fixLogin.path, [file("a.ts"), file("b.ts")]);
+  act(() => apply({ type: "changes", ...listed }));
+  act(() => setOpenFile({ worktree: fixLogin.path, path: "a.ts" }));
+  expect(document.querySelector(".seen-by")).toBeNull();
+  const seenBy = [
+    { name: "bob", count: 2 },
+    { name: "carol", count: 1 },
+  ];
+  act(() => apply({ type: "changes", ...listed, seen_by: seenBy }));
+  const chips = screen.getAllByRole("img", { name: /saw/ });
+  expect(chips.map((c) => [c.textContent, c.title])).toEqual([
+    ["B", "bob saw 2 of 2"],
+    ["C", "carol saw 1 of 2"],
+  ]);
+  const label = document.querySelector(".seen-label") as HTMLElement;
+  expect(label.firstElementChild?.className).toBe("seen-by");
+});
