@@ -69,6 +69,14 @@ fn shared(state: &State) -> bool {
     };
 }
 
+/// The shared service's terminals (29.14a), for a welcomed app's sidebar: none while the
+/// service is not shared. Not generic, so every connection's kind runs the same code.
+fn shared_terminals(state: &State, session: &Session) {
+    if shared(state) {
+        state.terminals_to(session);
+    }
+}
+
 /// Reads the client's `Hello`; answers `Welcome`, or `VersionMismatch` (with the number of
 /// terminals restarting the service would end, 26.17) and gives up.
 async fn handshake<R, W>(
@@ -391,10 +399,7 @@ where
         state.reply(&session, 0, &kept);
     }
     state.send_settings(&session).await;
-    // The shared service's terminals (29.14a), for its sidebar.
-    if shared(state) {
-        state.terminals_to(&session);
-    }
+    shared_terminals(state, &session);
     resync(state).await;
     // Only the first app after a restart resumes the sessions the last one left.
     let restore = std::mem::take(&mut *state.restore.pending.lock().await);
