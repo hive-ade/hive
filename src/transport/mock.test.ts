@@ -45,6 +45,7 @@ import {
   mockSessionFiles,
   mockUninstall,
   mockVersion,
+  sharedHere,
 } from "./mock";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 
@@ -2241,8 +2242,13 @@ test("the mock's shared terminals are watched with what they printed, and unwatc
   const transport = createMockTransport();
   const seen: ServiceMessage[] = [];
   await transport.connect((m) => seen.push(m));
-  const [shared] = MOCK_SHARED_TERMINALS;
+  // In the first project's worktrees, as the service lists them.
+  const [shared] = sharedHere(MOCK_REPOS.slice(0, 2));
   if (!shared) throw new Error("no shared terminal");
+  expect(shared.worktree).toBe(MOCK_REPOS[0]?.worktrees[0]?.path ?? null);
+  expect(sharedHere([]).map((t) => t.worktree)).toEqual(
+    MOCK_SHARED_TERMINALS.map((t) => t.worktree),
+  );
   let printed = "";
   const id = await transport.watchTerminal(shared.id, shared.cwd, (b) => {
     printed += new TextDecoder().decode(b);
@@ -2255,6 +2261,13 @@ test("the mock's shared terminals are watched with what they printed, and unwatc
     account: shared.account,
   });
   expect(printed).toBe(mockSharedOutput(shared));
+  // "shared": they are listed at connect.
+  const listing = createMockTransport("shared");
+  const listed: ServiceMessage[] = [];
+  await listing.connect((m) => listed.push(m));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const terminals = sharedHere(MOCK_REPOS.slice(0, 2));
+  expect(listed).toContainEqual({ type: "terminals", terminals });
   await transport.unwatchTerminal(id);
   await expect(transport.watchTerminal(999, "/w", () => {})).rejects.toThrow(
     "terminal 999 is not open",

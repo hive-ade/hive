@@ -2350,6 +2350,16 @@ button.chevron:hover {
   flex: none;
 }
 
+/* A shared service's terminal under its worktree (29.14a): a target of at least 24 px, its
+   opener legible in both themes. */
+.shared-terminal .row-main {
+  min-height: 24px;
+}
+
+.tree-row .badge.opener-badge {
+  color: var(--text-2);
+}
+
 /* Git's own message, line by line (a conflict, 27.4). */
 .field-error.said {
   white-space: pre-wrap;

@@ -392,4 +392,65 @@ async fn a_collaborator_works_in_the_shared_space_only(
     let untouched = ssh("HIVE_CI_SSH_ALICE", "alice-box", "cat ~/private/s.txt");
     assert_eq!(untouched, "secret\n");
     println!("multiplayer-ci: bob read and wrote the shared repository and was refused the rest");
+
+    // 29.14a: alice opens a terminal in the shared repository; bob, told of it, watches it
+    // read-only: he sees what she types, and what he types never reaches it.
+    let (out, mut alice_out) = output();
+    let mine = owner
+        .open_terminal(repo.clone(), 80, 24, None, out)
+        .unwrap();
+    let listed = loop {
+        let listed = next_from(team_rx, bob, "terminals").await;
+        if listed["terminals"]
+            .as_array()
+            .is_some_and(|t| !t.is_empty())
+        {
+            break listed;
+        }
+    };
+    let shared = &listed["terminals"][0];
+    assert_eq!(
+        (&shared["opener"], &shared["cwd"]),
+        (&json!("alice"), &json!(repo)),
+        "{listed}"
+    );
+    let id = u32::try_from(shared["id"].as_u64().unwrap()).unwrap();
+    let (watched_out, mut bob_out) = output();
+    let watched = link.watch_terminal(id, repo.clone(), watched_out).unwrap();
+    hive.write_terminal(mine, "echo hive-$((6 * 7))-watched\r")
+        .unwrap();
+    let shown = seen_within(&mut bob_out, "hive-42-watched").await;
+    assert!(shown, "bob never saw alice's output");
+    team_hive
+        .write_terminal(watched, "echo bob-$((6 * 7))-typed\r")
+        .unwrap();
+    hive.write_terminal(mine, "echo alice-done\r").unwrap();
+    let mut hers = String::new();
+    let done = tokio::time::timeout(LONG, async {
+        while let Some(bytes) = alice_out.recv().await {
+            hers.push_str(&String::from_utf8_lossy(&bytes));
+            if hers.contains("alice-done\r\n") || hers.contains("alice-done\n") {
+                return;
+            }
+        }
+    });
+    done.await.unwrap();
+    assert!(!hers.contains("bob-42-typed"), "{hers:?}");
+    team_hive.unwatch_terminal(watched).unwrap();
+    println!("multiplayer-ci: bob watched alice's terminal read-only");
+}
+
+/// Whether what `rx` receives shows `text` within [`LONG`].
+async fn seen_within(rx: &mut mpsc::UnboundedReceiver<Vec<u8>>, text: &str) -> bool {
+    let mut seen = String::new();
+    let found = tokio::time::timeout(LONG, async {
+        while let Some(bytes) = rx.recv().await {
+            seen.push_str(&String::from_utf8_lossy(&bytes));
+            if seen.contains(text) {
+                return true;
+            }
+        }
+        false
+    });
+    found.await.unwrap_or(false)
 }

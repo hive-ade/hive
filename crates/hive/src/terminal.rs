@@ -159,7 +159,7 @@ impl Sink {
             watcher.map_or(0, |w| w.queued.load(Ordering::Relaxed))
         };
         for (key, out) in fanout.pump(ring, queued) {
-            if let Some(watcher) = watchers.iter().find(|w| w.key == key) {
+            for watcher in watchers.iter().filter(|w| w.key == key) {
                 watcher.send(&out);
             }
         }

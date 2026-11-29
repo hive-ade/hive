@@ -1012,8 +1012,8 @@ test("a shared service's terminals show under their worktree, tagged with their 
   render(<App />);
   act(() => apply({ type: "projects", projects: [shop] }));
   act(() => apply({ type: "terminals", terminals: [{ ...first, worktree: main }] }));
-  const row = within(tree()).getByRole("button", { name: "Watch alice's terminal" });
-  expect(row.textContent).toBe(`Terminal ${first.id}alice`);
+  const row = within(tree()).getByRole("button", { name: `Terminal ${first.id} alice` });
+  expect(row.title).toBe(`Watch terminal ${first.id}, opened by alice, read-only`);
   fireEvent.click(row);
   await waitFor(() => expect(watch).toHaveBeenCalled());
   expect(watch.mock.calls[0]?.slice(0, 2)).toEqual([first.id, first.cwd]);

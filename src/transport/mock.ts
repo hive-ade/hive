@@ -25,6 +25,7 @@ import type {
   Session,
   SessionFile,
   Settings,
+  SharedTerminal,
   Sharing,
   Space,
   SpaceEnv,
@@ -1067,7 +1068,8 @@ function nameError(project: Project, name: string): string | null {
  * Service messages arrive asynchronously, as they do from the real service.
  * `scenario` ("mismatch" or "disconnected") answers `connect` with that failure instead;
  * "choose" asks where the service runs first (`app_mode`, 12.5.4) and connects on `setMode`;
- * "empty" starts with no projects; "update" offers version 9.9.9, whose install fails; "states" adds `MOCK_STATES`' agents and the worktree one of their subagents owns. "load" (1.11) replays a recording into every terminal right
+ * "shared" (29.14a) lists `mockShared.ts`' terminals as the service's, in the first project's
+ * worktrees, to watch; "empty" starts with no projects; "update" offers version 9.9.9, whose install fails; "states" adds `MOCK_STATES`' agents and the worktree one of their subagents owns. "load" (1.11) replays a recording into every terminal right
  * after its prompt, at recorded timing, each terminal starting `LOAD_STAGGER_MS` later than
  * the previous one; `cast` is the URL of an asciinema recording to replay instead of the
  * generated one.
@@ -1108,6 +1110,18 @@ export function mockSharingError(sharing: Sharing): string | null {
     if (p.login === MOCK_OWNER) return `${p.login} is you: this Hive is yours`;
   }
   return null;
+}
+
+/**
+ * `MOCK_SHARED_TERMINALS` as the fake service lists them (29.14a): each in a worktree of the
+ * first project, in turn, so the sidebar shows them where the mock's projects are.
+ */
+export function sharedHere(projects: Project[]): SharedTerminal[] {
+  const worktrees = projects[0]?.worktrees ?? [];
+  return MOCK_SHARED_TERMINALS.map((t, i) => {
+    const worktree = worktrees[i % Math.max(worktrees.length, 1)]?.path ?? t.worktree;
+    return { ...t, worktree, cwd: worktree ?? t.cwd };
+  });
 }
 
 export function createMockTransport(
@@ -1596,6 +1610,7 @@ export function createMockTransport(
       for (const m of mockStates()) later(m);
       later({ type: "subagent_worktrees", worktrees: [MOCK_OWN_WORKTREE] });
     }
+    if (scenario === "shared") later({ type: "terminals", terminals: sharedHere(projects) });
     sendUsage(true);
   };
   // The current space's account's windows (12.1, 22.5), when they changed: the default
@@ -2354,7 +2369,7 @@ export function createMockTransport(
     },
     // A shared service's terminal (29.14a, `mockShared.ts`): read-only, what it printed.
     async watchTerminal(shared, cwd, onData) {
-      const watched = MOCK_SHARED_TERMINALS.find((t) => t.id === shared);
+      const watched = sharedHere(projects).find((t) => t.id === shared);
       if (!watched) throw new Error(`terminal ${shared} is not open`);
       const id = ++ids.last;
       terminals.set(id, { onData, line: "", cwd, agent: null, claude: null });

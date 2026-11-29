@@ -562,16 +562,22 @@ async fn pump(
     state
         .to_app(channel, &Control::TerminalExited { code })
         .await;
-    // No session knows it any more, nor watches it; its id is never given again (29.14a).
-    for session in state.apps.all() {
-        if let Some(watched) = session.spectating.channel_of(channel) {
-            session.spectating.stop(watched);
-        }
-        session.channels().unmap(channel);
-    }
-    state.foreign().remove(&channel);
-    state.listed().remove(&channel);
+    state.forget_terminal(channel);
     state.terminals_changed().await;
+}
+
+impl State {
+    /// The terminal `id` ended: no session knows it any more, nor watches it, and it is no
+    /// longer listed; its id is never given again (29.14a).
+    fn forget_terminal(&self, id: u32) {
+        for session in self.apps.all() {
+            let watched = session.spectating.channel_of(id);
+            watched.map(|channel| session.spectating.stop(channel));
+            session.channels().unmap(id);
+        }
+        self.foreign().remove(&id);
+        self.listed().remove(&id);
+    }
 }
 
 /// Copies PTY output to the app until the PTY closes or the app is gone. While the app is
@@ -1085,10 +1091,14 @@ mod tests {
         assert_eq!(drained(&mut to_bob).0, [(3, not_kept)]);
         // Alice's app back: offered the terminal, which she attaches, though he watches it.
         let (back, mut to_back, mut back_out) = super::super::test_app(&state, None);
-        let Some(Control::TerminalsKept { terminals }) = state.terminals_kept() else {
-            panic!("not offered")
+        let offered = |kept: Option<Control>| match kept {
+            Some(Control::TerminalsKept { terminals }) => {
+                terminals.iter().map(|t| t.channel).collect()
+            }
+            _ => Vec::new(),
         };
-        assert_eq!(terminals.iter().map(|t| t.channel).collect::<Vec<_>>(), [5]);
+        assert_eq!(offered(state.terminals_kept()), [5]);
+        assert!(offered(None).is_empty());
         state.attach(&back, 5, 0).await;
         assert!(drained(&mut to_back).0.is_empty());
         assert!(back.channels().maps(5));
@@ -1124,6 +1134,20 @@ mod tests {
         bob.spectating.written(1, crate::fanout::WINDOW);
         state.watch_terminal(&bob, 5, (5, 0));
         assert!(drained(&mut bob_out).1 > 0);
+        // The terminal gone: its acknowledgement and its unwatch do nothing; once it ended, no
+        // session watches it and it is no longer listed.
+        state.inputs().remove(&5);
+        state.ack(&bob, 5, 10);
+        state.unwatch_terminal(&bob, 5);
+        state.watch_terminal(&bob, 6, (5, 0));
+        assert!(!bob.spectating.watches(6));
+        bob.spectating.start(7, 5);
+        state.forget_terminal(5);
+        assert!(!bob.spectating.watches(7) && !state.listed().contains_key(&5));
+        assert!(!alice.channels().maps(5));
+        // The owner's own login names her terminals; a teammate's, theirs.
+        assert_eq!(state.login_of(&alice), crate::comments::author().login);
+        assert_eq!(state.login_of(&bob), "bob");
     }
 
     #[cfg(unix)]

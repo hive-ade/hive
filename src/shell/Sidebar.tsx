@@ -405,13 +405,11 @@ function SharedTerminalRow({ terminal: t }: { terminal: SharedTerminal }) {
         <button
           type="button"
           className="row-main"
-          aria-label={`Watch ${t.opener}'s terminal`}
+          title={`Watch terminal ${t.id}, opened by ${t.opener}, read-only`}
           onClick={() => showOpenFailure(watchTerminal(t))}
         >
-          <span className="label">Terminal {t.id}</span>
-          <span className="badge opener-badge" title={`Opened by ${t.opener}`}>
-            {t.opener}
-          </span>
+          <span className="label">Terminal {t.id}</span>{" "}
+          <span className="badge opener-badge">{t.opener}</span>
         </button>
       </div>
     </li>
