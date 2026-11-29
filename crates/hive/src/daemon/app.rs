@@ -239,7 +239,8 @@ async fn list_agents<W: AsyncWrite + Unpin>(
 ) {
     let mut agents: Vec<_> = {
         let agents = state.agents.lock().await;
-        agents.iter().map(|(id, agent)| agent.listed(id)).collect()
+        let listed = |(id, agent): (&String, &crate::states::Agent)| state.listed_agent(id, agent);
+        agents.iter().map(listed).collect()
     };
     agents.sort_by(|a, b| (a.terminal, &a.id).cmp(&(b.terminal, &b.id)));
     let messages = agents
@@ -338,6 +339,8 @@ impl State {
             watching.task.abort();
         }
         self.revisible();
+        // Whom the others are alerted for may have changed: its person drove, or was followed.
+        self.realert(None).await;
         match (ended, session.owner(), session.keep) {
             (Ended::Bye { end: true }, true, _) | (_, true, None) => Some(Gone::End),
             _ if !self.apps.lock().is_empty() => None,
@@ -528,7 +531,14 @@ pub(super) async fn app_frame(
                 focused,
                 following,
             };
-            state.presence_view(session, viewed);
+            if state.presence_view(session, viewed) {
+                state.realert(Some(session.id)).await;
+            }
+        }
+        Ok(Control::AlertFor { every }) => {
+            if session.alert_for(every) {
+                state.realert(Some(session.id)).await;
+            }
         }
         Ok(Control::GetSettings) => state.send_settings(session).await,
         #[cfg(unix)]

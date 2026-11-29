@@ -183,6 +183,8 @@ pub(super) struct Session {
     watched: AtomicU32,
     /// Whether its window is visible (`view`).
     pub(super) visible: AtomicBool,
+    /// Its "Alert me for: every shared agent" (`alert_for`, 29.16); false at first.
+    every: AtomicBool,
     /// The sessions list it has, so an unchanged one is not sent again.
     listed: Mutex<Option<Control>>,
     /// The scripts it has (23.4), so a change to them is sent unasked.
@@ -355,6 +357,7 @@ impl Session {
             watching: tokio::sync::Mutex::new(None),
             watched: AtomicU32::new(0),
             visible: AtomicBool::new(true),
+            every: AtomicBool::new(false),
             listed: Mutex::default(),
             scripted: Mutex::default(),
             worktrees_sent: Mutex::default(),
@@ -474,6 +477,16 @@ impl Session {
 
     pub(super) fn watch(&self, terminal: u32) {
         self.watched.store(terminal, Ordering::Relaxed);
+    }
+
+    /// Whether its app is alerted for every shared agent (`alert_for`, 29.16).
+    pub(super) fn every(&self) -> bool {
+        self.every.load(Ordering::Relaxed)
+    }
+
+    /// Its `alert_for {every}`: whether it changed.
+    pub(super) fn alert_for(&self, every: bool) -> bool {
+        self.every.swap(every, Ordering::Relaxed) != every
     }
 
     /// What it may see of `projects`: every one for the owner's, the shared spaces' for a
@@ -698,24 +711,27 @@ impl Session {
         message: &Control,
         (scope, taken): (Option<&Scope>, &HashSet<u32>),
     ) {
-        let channel = match terminal {
-            0 => Some(0),
-            terminal => {
-                // Its own, then one it watches (29.14a), then the owner's fallback.
-                let fallback = self.owner() && !taken.contains(&terminal);
-                let mapped = self.channels().channel(terminal, false);
-                let watched = || self.spectating.channel_of(terminal);
-                mapped
-                    .or_else(watched)
-                    .or_else(|| self.channels().channel(terminal, fallback))
-            }
-        };
-        if let Some(channel) = channel {
+        if let Some(channel) = self.channel_for(terminal, taken) {
             match self.who {
                 None => self.reply(channel, message, scope),
                 Some(_) => self.reply(channel, &unmarked(message), scope),
             }
         }
+    }
+
+    /// The channel it gets the messages of the service's `terminal` on (0: the service's own):
+    /// its own, then one it watches (29.14a), then, for an owner's, the terminal's id when no
+    /// session has it (not in `taken`); `None` when it gets none of them.
+    pub(super) fn channel_for(&self, terminal: u32, taken: &HashSet<u32>) -> Option<u32> {
+        if terminal == 0 {
+            return Some(0);
+        }
+        let fallback = self.owner() && !taken.contains(&terminal);
+        let mapped = self.channels().channel(terminal, false);
+        let watched = || self.spectating.channel_of(terminal);
+        mapped
+            .or_else(watched)
+            .or_else(|| self.channels().channel(terminal, fallback))
     }
 }
 
@@ -817,13 +833,11 @@ fn unmarked(message: &Control) -> Cow<'_, Control> {
     })
 }
 
-/// A teammate's copy of `message`, never an alert: `notify` false (until 29.16).
+/// A teammate's copy of a terminal's own notification: never an OS notification (`notify`
+/// false; an agent's alerts are each session's own, 29.16).
 fn quiet(message: &Control) -> Control {
     let mut message = message.clone();
-    if let Control::AgentState { notify, .. }
-    | Control::BackgroundFinished { notify, .. }
-    | Control::TerminalNotification { notify, .. } = &mut message
-    {
+    if let Control::TerminalNotification { notify, .. } = &mut message {
         *notify = false;
     }
     message

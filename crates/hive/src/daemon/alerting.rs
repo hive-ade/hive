@@ -1,0 +1,172 @@
+//! Each session's own alerts of an agent (29.16, D29.6, `docs/spike/multiplayer.md` §7): an
+//! agent's `agent_state` and `background_finished` go to every session that gets its terminal's
+//! messages, each with its own `pending`, `notify` and `alert` ([`alerts::targets`]).
+//!
+//! Only the sessions the agent is sent to are given to `targets` (its terminal's own, those
+//! watching it, an owner's for a terminal no session has): they are the ones that may see it, so
+//! following someone or "every shared agent" never reaches an agent of a space not shared with
+//! that session. A session that is not a recipient gets the state with no alert (`pending`,
+//! `notify` false and `alert` null: no tone, no notification, no bell count, #5), and no
+//! `background_finished` at all (it is only an alert; the state lists the command).
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use hive_protocol::{BackgroundAlert, Control, ListedAgent};
+
+use super::{Session, State};
+use crate::alerts::{self, Alarm, Alerted, Person};
+use crate::states::Agent;
+
+/// The id `hive agents` is counted by among the sessions: no session has it.
+const CLI: u64 = u64::MAX;
+
+impl State {
+    /// The sessions whose focused window has the terminal `channel` (the service's id) in view.
+    pub(super) fn watchers(&self, channel: u32) -> HashSet<u64> {
+        let sessions = self.apps.all();
+        let watching = sessions
+            .iter()
+            .filter(|s| channel != 0 && s.watched() == channel);
+        watching.map(|s| s.id).collect()
+    }
+
+    /// The login of who drives the terminal `terminal` (29.14a: its opener; 29.14b's hand over
+    /// changes who); `None` when no terminal of that id is open.
+    fn driver_of(&self, terminal: u32) -> Option<String> {
+        self.listed().get(&terminal).map(|t| t.driver.clone())
+    }
+
+    /// The sessions that get the messages of `agent`'s terminal: the only ones it alerts.
+    fn sent_to(&self, agent: &Agent, sessions: &[Arc<Session>]) -> Vec<Arc<Session>> {
+        let taken = self.held_terminals(sessions);
+        let gets = |s: &&Arc<Session>| s.channel_for(agent.channel, &taken).is_some();
+        sessions.iter().filter(gets).cloned().collect()
+    }
+
+    /// What each of `sessions` (those `agent` is sent to), then `hive agents` when `cli`, is
+    /// alerted of a change `alarm` says ([`alerts::targets`]), in their order.
+    fn alerted(
+        &self,
+        agent: &Agent,
+        alarm: Alarm,
+        sessions: &[Arc<Session>],
+        cli: bool,
+    ) -> Vec<Alerted> {
+        let owner = self.owner_login();
+        let author = crate::comments::author().login;
+        let driver = self.driver_of(agent.channel);
+        let followed: Vec<Option<String>> = sessions.iter().map(|s| self.follows(s.id)).collect();
+        let mut each: Vec<alerts::Session<'_, u64>> = (sessions.iter().zip(&followed))
+            .map(|(s, followed)| alerts::Session {
+                id: s.id,
+                person: s
+                    .who
+                    .as_ref()
+                    .map_or(Person::Owner, |g| Person::Guest(&g.name)),
+                following: followed.as_deref().map(|login| Person::of(login, &owner)),
+                every: s.every(),
+                seen: agent.seen_by(s.id),
+                watched: agent.watchers.contains(&s.id),
+            })
+            .collect();
+        // `hive agents` runs on the owner's socket: the owner, looking at nothing.
+        each.extend(cli.then_some(alerts::Session {
+            id: CLI,
+            person: Person::Owner,
+            following: None,
+            every: false,
+            seen: false,
+            watched: false,
+        }));
+        let driver = driver.as_deref().map(|login| Person::of(login, &author));
+        let alerted = alerts::targets(alarm, driver, &each);
+        alerted.into_iter().map(|(_, alerted)| alerted).collect()
+    }
+
+    /// Sends `message`, one of `agent`'s (`agent_state`, `background_finished`), to every
+    /// session that gets its terminal's messages (or only to the session `only`), each with its
+    /// own alerts.
+    pub(super) fn agent_out(&self, agent: &Agent, message: &Control, only: Option<u64>) {
+        let sessions = self.apps.all();
+        let scope = self.scope(&sessions);
+        let taken = self.held_terminals(&sessions);
+        let sent = self.sent_to(agent, &sessions);
+        let alerted = self.alerted(agent, alarm(message), &sent, false);
+        for (session, alerted) in sent.iter().zip(alerted) {
+            let shown =
+                as_alerted(message, alerted).filter(|_| only.is_none_or(|id| id == session.id));
+            if let Some(shown) = shown {
+                session.deliver(agent.channel, &shown, (scope.as_ref(), &taken));
+            }
+        }
+    }
+
+    /// Sends every live agent's state again, without an alert, to the session `only` or to
+    /// every session: what it is alerted of changed (its `alert_for`, whom it follows, a session
+    /// that left).
+    pub(super) async fn realert(&self, only: Option<u64>) {
+        let agents = self.agents.lock().await;
+        for (id, agent) in agents.iter() {
+            self.agent_out(agent, &agent.message(id), only);
+        }
+    }
+
+    /// The agent `id` for `hive agents` (28.10), on the owner's socket: pending only when the
+    /// owner is one of its recipients (29.16), as themself or through one of their apps.
+    pub(super) fn listed_agent(&self, id: &str, agent: &Agent) -> ListedAgent {
+        let mut listed = agent.listed(id);
+        let sessions = self.apps.all();
+        let sent = self.sent_to(agent, &sessions);
+        let alerted = self.alerted(agent, Alarm::default(), &sent, true);
+        let owners = (sent.iter().map(|s| s.owner())).chain([true]);
+        let to_owner = owners.zip(&alerted).any(|(owner, a)| owner && a.recipient);
+        listed.pending &= to_owner;
+        listed
+    }
+}
+
+/// What a change of `message` asks of its recipients: its state needs the user (an
+/// `agent_state`), or it alerts (one with an `alert`, a failed background command).
+fn alarm(message: &Control) -> Alarm {
+    match message {
+        Control::AgentState { state, alert, .. } => Alarm {
+            pending: state.pending(),
+            alert: alert.is_some(),
+        },
+        Control::BackgroundFinished { alert, .. } => Alarm {
+            pending: false,
+            alert: *alert == BackgroundAlert::Failed,
+        },
+        _ => Alarm::default(),
+    }
+}
+
+/// `message` as one session is sent it, `alerted` as it is; `None`: not sent to it.
+fn as_alerted(message: &Control, alerted: Alerted) -> Option<Control> {
+    let mut message = message.clone();
+    match &mut message {
+        Control::AgentState {
+            pending,
+            notify,
+            alert,
+            ..
+        } => {
+            *pending = alerted.pending;
+            *notify = alerted.notify;
+            *alert = alert.filter(|_| alerted.recipient);
+        }
+        Control::BackgroundFinished { notify, .. } => {
+            if !alerted.recipient {
+                return None;
+            }
+            *notify = alerted.notify;
+        }
+        _ => {}
+    }
+    Some(message)
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests;

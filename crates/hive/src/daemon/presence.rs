@@ -91,7 +91,7 @@ impl State {
     }
 
     /// The owner's login (the Sharing settings'); none on Windows, never shared.
-    fn owner_login(&self) -> String {
+    pub(super) fn owner_login(&self) -> String {
         #[cfg(unix)]
         return self.share.owner().to_owned();
         #[cfg(windows)]
@@ -115,6 +115,12 @@ impl State {
             let _ = person;
             false
         };
+    }
+
+    /// The login of the person the session `id` follows (29.16 alerts it as that person is).
+    pub(super) fn follows(&self, id: u64) -> Option<String> {
+        let room = self.presence.room();
+        room.following(id).map(|f| f.name.clone())
     }
 
     /// `session` connected: it is nowhere yet, and is sent where the others are.
@@ -151,8 +157,9 @@ impl State {
 
     /// `session`'s `view`: where it is (named only in a shared space: a worktree of a shared
     /// project it was sent, so nothing is listed) and whom it follows, when that is another app
-    /// connected now of the owner or of a teammate on the Sharing list (else nobody).
-    pub(super) fn presence_view(&self, session: &Session, viewed: Viewed) {
+    /// connected now of the owner or of a teammate on the Sharing list (else nobody). Whether
+    /// the person it follows changed (its alerts, 29.16).
+    pub(super) fn presence_view(&self, session: &Session, viewed: Viewed) -> bool {
         let shown = (viewed.worktree.as_deref()).is_some_and(self.shared_known());
         let following = viewed.following.filter(|f| {
             let others = self.apps.all();
@@ -168,8 +175,13 @@ impl State {
             line: viewed.line,
         };
         let now = Instant::now();
-        (self.presence.room()).view(session.id, (place, shown), viewed.focused, following, now);
+        let mut room = self.presence.room();
+        let before = room.following(session.id).map(|f| f.name.clone());
+        let after = following.as_ref().map(|f| f.name.clone());
+        room.view(session.id, (place, shown), viewed.focused, following, now);
+        drop(room);
         self.represence();
+        before != after
     }
 
     /// The Sharing settings or the projects changed: each app's worktree is named again only

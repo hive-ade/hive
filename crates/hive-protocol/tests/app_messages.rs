@@ -90,6 +90,7 @@ sort! {
         | DeleteComment
         | EditComment
         | ReadMention
+        | AlertFor
         | ListScripts
         | ListSessions
         | LocateSession

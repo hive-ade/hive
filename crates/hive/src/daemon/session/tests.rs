@@ -399,7 +399,7 @@ fn a_teammate_gets_its_terminals_worktrees_projects_and_sessions_its_way() {
     };
     to(&projects, 0);
     sent(&mut queued);
-    // Its own terminal's messages on its channel, an alert never an alert; of the service's
+    // Its own terminal's messages on its channel, a terminal's notification never an OS one; of the service's
     // channel (none of its terminals) nothing.
     bob.channels().map(2, 7);
     let opened = message(json!({"type": "terminal_opened", "worktree": "/r", "account": "Work"}));
@@ -423,14 +423,9 @@ fn a_teammate_gets_its_terminals_worktrees_projects_and_sessions_its_way() {
         "interrupted": false, "alert": null, "notify": true, "subagents": [], "activity": null,
         "since_ms": 0, "background": []
     }));
+    // An agent's state passes as it is: its alerts were made for this session (29.16).
     to(&state, 7);
-    let Control::AgentState {
-        notify, pending, ..
-    } = &sent(&mut queued)[0].1
-    else {
-        panic!()
-    };
-    assert!(!notify && *pending);
+    assert_eq!(sent(&mut queued), [(2, state)]);
     // Of a worktree it was sent of a shared space only; sent to every session, a diff without
     // anyone's seen marks or counts (they are someone else's).
     let changes = |path: &str, seen: &str| {

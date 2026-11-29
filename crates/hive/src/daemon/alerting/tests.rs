@@ -1,0 +1,377 @@
+//! Each session's own alerts, in-process (29.16): the owner's app and two teammates' (bob a
+//! Collaborator, carol a Viewer) seated on one shared service, with no sockets or PTYs: the
+//! terminals are listed and mapped by hand, as their sessions would have them.
+
+use std::collections::HashSet;
+use std::time::Instant;
+
+use hive_protocol::multiplayer::{Following, SharedTerminal};
+use hive_protocol::{
+    AgentState, Alert, BackgroundAlert, BackgroundKind, BackgroundStatus, Control, Frame, Guest,
+    ShareRole, Sharing,
+};
+use tokio::sync::mpsc;
+
+use super::super::presence::Viewed;
+use super::super::share::testing::*;
+use super::super::*;
+use super::{alarm, as_alerted};
+use crate::adapter::{Adapter, ClaudeCode};
+use crate::states::Agent;
+
+/// One app's session and what it is sent.
+struct App {
+    session: Arc<Session>,
+    sent: mpsc::UnboundedReceiver<Frame>,
+}
+
+impl App {
+    /// The agent messages it was sent since the last look: by channel, `pending`, `notify`, and
+    /// whether it alerts; a `background_finished` as (channel, false, notify, true).
+    fn alerts(&mut self) -> Vec<(u32, bool, bool, bool)> {
+        let mut out = Vec::new();
+        while let Ok(frame) = self.sent.try_recv() {
+            match frame.to_control().unwrap() {
+                Control::AgentState {
+                    pending,
+                    notify,
+                    alert,
+                    ..
+                } => out.push((frame.channel, pending, notify, alert.is_some())),
+                Control::BackgroundFinished { notify, .. } => {
+                    out.push((frame.channel, false, notify, true));
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+/// A session seated on `state`: the owner's (`who` none) or a teammate's, of the app `app`.
+fn seat(state: &Arc<State>, who: Option<(&str, ShareRole)>, app: &str) -> App {
+    let (control, sent) = mpsc::unbounded_channel();
+    let (terminal, _) = mpsc::unbounded_channel();
+    let who = who.map(|(name, role)| Guest {
+        name: name.into(),
+        display: name.into(),
+        role,
+    });
+    let link = (Some(app.to_owned()), None);
+    let session = Session::new(state.session_id(), who, link, None, control, terminal);
+    let session = Arc::new(session);
+    state.apps.lock().push(session.clone());
+    state.presence_join(&session);
+    App { session, sent }
+}
+
+/// The terminal `id`, driven by `driver` (a login).
+fn listed(state: &State, id: u32, driver: &str) {
+    let terminal = SharedTerminal {
+        id,
+        opener: driver.into(),
+        opener_name: driver.into(),
+        driver: driver.into(),
+        driver_name: driver.into(),
+        cwd: "/r".into(),
+        worktree: Some("/r".into()),
+        cols: 80,
+        rows: 24,
+        account: String::new(),
+    };
+    state.listed().insert(id, terminal);
+}
+
+/// `app` follows (`Some(login, app)`) or follows nobody: whether that changed.
+fn follow(state: &State, app: &App, whom: Option<(&str, &str)>) -> bool {
+    let following = whom.map(|(name, app)| Following {
+        name: name.into(),
+        app: app.into(),
+    });
+    let viewed = Viewed {
+        worktree: None,
+        tab: None,
+        line: None,
+        focused: true,
+        following,
+    };
+    state.presence_view(&app.session, viewed)
+}
+
+/// The owner's login as a terminal's driver (`login_of`).
+fn me() -> String {
+    crate::comments::author().login
+}
+
+/// A shared service, owner "alice", sharing the default space with bob (Collaborator) and
+/// carol (Viewer); the owner's app, bob's and carol's seated.
+fn service(dir: &std::path::Path) -> (Arc<State>, App, App, App) {
+    let state = shared_by(dir, "alice", "bob");
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![
+            person("bob", ShareRole::Collaborator),
+            person("carol", ShareRole::Viewer),
+        ])
+    };
+    state.share.store.set(sharing).unwrap();
+    let owner = seat(&state, None, "desk");
+    let bob = seat(&state, Some(("bob", ShareRole::Collaborator)), "b1");
+    let carol = seat(&state, Some(("carol", ShareRole::Viewer)), "c1");
+    (state, owner, bob, carol)
+}
+
+/// An agent of the terminal `channel` that just finished its turn: its `agent_state` alerts
+/// and is pending.
+fn finished(channel: u32) -> (Agent, Control) {
+    let now = Instant::now();
+    let mut agent = Agent::working(channel, now);
+    let stop = ClaudeCode.translate("Stop", Some(channel.to_string()), serde_json::json!({}));
+    let state = agent.apply("s", &stop, 1, now, &|_| None).unwrap();
+    let Control::AgentState {
+        state: shown,
+        alert,
+        ..
+    } = &state
+    else {
+        panic!("{state:?}")
+    };
+    assert_eq!(
+        (*shown, *alert),
+        (AgentState::WaitingYou, Some(Alert::Finished))
+    );
+    (agent, state)
+}
+
+const ALERTED: (bool, bool, bool) = (true, true, true);
+const QUIET: (bool, bool, bool) = (false, false, false);
+
+/// What `app` got: one message, on `channel`, as (pending, notify, alert).
+fn got(app: &mut App, channel: u32) -> Vec<(bool, bool, bool)> {
+    let alerts = app.alerts();
+    assert!(alerts.iter().all(|a| a.0 == channel), "{alerts:?}");
+    alerts.into_iter().map(|a| (a.1, a.2, a.3)).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_alerts_its_driver_and_whoever_follows_the_driver_or_wants_every_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob, mut carol) = service(tmp.path());
+    // Bob's terminal 7 (his channel 2); carol watches it on 3, the owner on 4.
+    listed(&state, 7, "bob");
+    bob.session.channels().map(2, 7);
+    carol.session.spectating.start(3, (7, None));
+    owner.session.spectating.start(4, (7, None));
+    let (agent, message) = finished(7);
+    state.agent_out(&agent, &message, None);
+    // Bob drives it; the others keep the state, with no alert.
+    assert_eq!(got(&mut bob, 2), [ALERTED]);
+    assert_eq!(got(&mut carol, 3), [QUIET]);
+    assert_eq!(got(&mut owner, 4), [QUIET]);
+    // Carol follows bob's app: alerted as he is.
+    assert!(follow(&state, &carol, Some(("bob", "b1"))));
+    assert!(!follow(&state, &carol, Some(("bob", "b1"))), "unchanged");
+    state.agent_out(&agent, &message, None);
+    assert_eq!(got(&mut carol, 3), [ALERTED]);
+    assert_eq!(got(&mut owner, 4), [QUIET]);
+    bob.alerts();
+    // The owner wants every shared agent.
+    assert!(owner.session.alert_for(true));
+    assert!(!owner.session.alert_for(true), "unchanged");
+    state.agent_out(&agent, &message, None);
+    assert_eq!(got(&mut owner, 4), [ALERTED]);
+    assert_eq!(got(&mut bob, 2), [ALERTED]);
+    carol.alerts();
+    // Carol follows nobody, the owner alerted for its own again: only bob.
+    assert!(follow(&state, &carol, None));
+    owner.session.alert_for(false);
+    state.agent_out(&agent, &message, None);
+    assert_eq!(got(&mut bob, 2), [ALERTED]);
+    assert_eq!(got(&mut carol, 3), [QUIET]);
+    assert_eq!(got(&mut owner, 4), [QUIET]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_driver_not_connected_hands_the_alerts_to_the_owner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob, mut carol) = service(tmp.path());
+    // Driven by dave, who is not connected (29.14b's hand over): the owner's, and the owner's
+    // followers'.
+    listed(&state, 7, "dave");
+    owner.session.channels().map(1, 7);
+    bob.session.spectating.start(2, (7, None));
+    carol.session.spectating.start(3, (7, None));
+    assert!(follow(&state, &carol, Some(("alice", "desk"))));
+    let (agent, message) = finished(7);
+    state.agent_out(&agent, &message, None);
+    assert_eq!(got(&mut owner, 1), [ALERTED]);
+    assert_eq!(got(&mut bob, 2), [QUIET]);
+    assert_eq!(got(&mut carol, 3), [ALERTED]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_with_no_terminal_listed_alerts_the_owner_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob, mut carol) = service(tmp.path());
+    // A terminal no session has (kept, not attached yet): the owner's by its id.
+    bob.session.alert_for(true);
+    let (agent, message) = finished(9);
+    state.agent_out(&agent, &message, None);
+    assert_eq!(got(&mut owner, 9), [ALERTED]);
+    assert_eq!(bob.alerts(), []);
+    assert_eq!(carol.alerts(), []);
+    // Watched by bob, who wants every agent: still the owner's only.
+    bob.session.spectating.start(5, (9, None));
+    state.agent_out(&agent, &message, None);
+    assert_eq!(got(&mut owner, 9), [ALERTED]);
+    assert_eq!(got(&mut bob, 5), [QUIET]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn following_or_every_agent_never_sends_an_agent_a_session_may_not_see() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob, mut carol) = service(tmp.path());
+    // The owner's terminal 8, in a space not shared: no teammate has or watches it. Carol
+    // follows the owner and wants every agent; bob wants every agent.
+    listed(&state, 8, &me());
+    owner.session.channels().map(1, 8);
+    assert!(follow(&state, &carol, Some(("alice", "desk"))));
+    carol.session.alert_for(true);
+    bob.session.alert_for(true);
+    let (agent, message) = finished(8);
+    state.agent_out(&agent, &message, None);
+    state.realert(None).await;
+    assert_eq!(got(&mut owner, 1), [ALERTED]);
+    assert_eq!(bob.alerts(), []);
+    assert_eq!(carol.alerts(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_session_sees_and_watches_the_agent_for_itself() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob, _carol) = service(tmp.path());
+    // The owner's terminal 8 (its own on 1), bob watching it, both alerted for every agent.
+    listed(&state, 8, &me());
+    owner.session.channels().map(1, 8);
+    bob.session.spectating.start(2, (8, None));
+    bob.session.alert_for(true);
+    let (mut agent, message) = finished(8);
+    // In bob's view: seen by bob only, and a notification for the owner only.
+    agent.watch("s", HashSet::from([bob.session.id]));
+    state.agent_out(&agent, &message, None);
+    assert_eq!(got(&mut owner, 1), [ALERTED]);
+    assert_eq!(got(&mut bob, 2), [(false, false, true)]);
+    // Its state again later (a resync, no alert): pending for the owner, not for bob.
+    state.agent_out(&agent, &agent.message("s"), Some(owner.session.id));
+    assert_eq!(got(&mut owner, 1), [(true, false, false)]);
+    assert_eq!(bob.alerts(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_background_command_alerts_only_the_recipients() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob, _carol) = service(tmp.path());
+    listed(&state, 7, "bob");
+    bob.session.channels().map(2, 7);
+    owner.session.spectating.start(4, (7, None));
+    let (mut agent, _) = finished(7);
+    let failed = Control::BackgroundFinished {
+        agent: "s".into(),
+        id: "b1".into(),
+        kind: BackgroundKind::Shell,
+        command: "make".into(),
+        description: None,
+        by: None,
+        status: BackgroundStatus::Failed,
+        exit: Some(2),
+        secs: 1,
+        alert: BackgroundAlert::Failed,
+        notify: true,
+    };
+    state.agent_out(&agent, &failed, None);
+    assert_eq!(bob.alerts(), [(2, false, true, true)]);
+    // Not a recipient: nothing (the state lists the command).
+    assert_eq!(owner.alerts(), []);
+    // In bob's view: in his inbox, no notification.
+    agent.viewed_by(HashSet::from([bob.session.id]));
+    state.agent_out(&agent, &failed, None);
+    assert_eq!(bob.alerts(), [(2, false, false, true)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn alert_for_and_a_new_follow_send_the_agents_again_to_that_app() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob, mut carol) = service(tmp.path());
+    listed(&state, 7, "bob");
+    bob.session.channels().map(2, 7);
+    owner.session.spectating.start(4, (7, None));
+    carol.session.spectating.start(3, (7, None));
+    let (agent, _) = finished(7);
+    state.agents.lock().await.insert("s".into(), agent);
+    let frame = |message: &Control| Frame::control(0, message);
+    let every = |every| frame(&Control::AlertFor { every });
+    // Every agent: the owner's app is sent the agents again, pending now; once only.
+    super::super::app::app_frame(&state, &owner.session, every(true)).await;
+    assert_eq!(got(&mut owner, 4), [(true, false, false)]);
+    super::super::app::app_frame(&state, &owner.session, every(true)).await;
+    assert_eq!(owner.alerts(), []);
+    assert_eq!(bob.alerts(), []);
+    // Carol follows bob: hers again, pending.
+    let following = Some(Following {
+        name: "bob".into(),
+        app: "b1".into(),
+    });
+    let view = Control::View {
+        terminal: None,
+        focused: true,
+        visible: true,
+        worktree: None,
+        tab: None,
+        line: None,
+        following,
+    };
+    super::super::app::app_frame(&state, &carol.session, frame(&view)).await;
+    assert_eq!(got(&mut carol, 3), [(true, false, false)]);
+    super::super::app::app_frame(&state, &carol.session, frame(&view)).await;
+    assert_eq!(carol.alerts(), []);
+    // Bob's session gone: everyone is sent them again (bob's terminal is the owner's to
+    // alert now).
+    state.unseat(&bob.session, app::Ended::Dropped).await;
+    assert_eq!(got(&mut owner, 4), [(true, false, false)]);
+    assert_eq!(got(&mut carol, 3), [(false, false, false)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hive_agents_lists_an_agent_pending_only_when_it_alerts_the_owner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, owner, bob, _carol) = service(tmp.path());
+    listed(&state, 7, "bob");
+    bob.session.channels().map(2, 7);
+    let (agent, _) = finished(7);
+    assert!(!state.listed_agent("s", &agent).pending, "bob's");
+    owner.session.alert_for(true);
+    assert!(
+        !state.listed_agent("s", &agent).pending,
+        "not sent to the owner's app"
+    );
+    owner.session.spectating.start(4, (7, None));
+    assert!(state.listed_agent("s", &agent).pending, "every agent");
+    // The owner's own, and one with no terminal listed.
+    let (mine, _) = finished(9);
+    assert!(state.listed_agent("s", &mine).pending);
+}
+
+#[test]
+fn only_an_agents_state_and_background_commands_alert() {
+    assert_eq!(
+        alarm(&Control::AgentRemoved { id: "s".into() }),
+        Default::default()
+    );
+    let removed = Control::AgentRemoved { id: "s".into() };
+    let none = crate::alerts::Alerted {
+        recipient: false,
+        pending: false,
+        notify: false,
+    };
+    assert_eq!(as_alerted(&removed, none), Some(removed));
+}

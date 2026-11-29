@@ -65,9 +65,18 @@ pub struct Agent {
     /// Whether its terminal is the one in view in the focused app window (the app's `view`);
     /// the daemon keeps it current (`watch`).
     pub watched: bool,
+    /// The app sessions whose focused window has its terminal in view (29.16), by id: `watched`
+    /// is whether any has. The daemon keeps it current ([`Agent::viewed_by`]).
+    pub watchers: HashSet<u64>,
     /// It waited for you while watched (15.6), was interrupted, or its turn ended with
     /// subagents still at work (13.3): not pending until its state changes.
     seen: bool,
+    /// Seen for every session (29.16): interrupted, or waiting for you with a subagent still in
+    /// its turn (13.3); until its state changes.
+    seen_by_all: bool,
+    /// The sessions that saw it waiting for you in their own view (15.6, 29.16), until its
+    /// state changes.
+    seen_by: HashSet<u64>,
     /// Its turn ended with subagents still at work, so the "finished" alert was held back: the
     /// next `Stop` with none at work gives it, even with nothing shown changing in between.
     held: bool,
@@ -110,7 +119,10 @@ impl Agent {
             last_event: now,
             stamps: HashMap::new(),
             watched: false,
+            watchers: HashSet::new(),
             seen: false,
+            seen_by_all: false,
+            seen_by: HashSet::new(),
             held: false,
             turn_ended: false,
             interrupted: false,
@@ -122,15 +134,32 @@ impl Agent {
         }
     }
 
-    /// Its terminal came into view in the focused window, or left it (the app's `view`).
-    /// Waiting for you in view is seen (15.6): not pending until its state changes; a dialog
-    /// or an error stays pending. Returns the new message when it changed.
-    pub fn watch(&mut self, id: &str, watched: bool) -> Option<Control> {
-        let before = self.message(id);
-        self.watched = watched;
-        self.seen |= watched && self.displayed() == AgentState::WaitingYou;
+    /// Its terminal came into view in the focused window of the sessions `watchers`, or left
+    /// the others' (the apps' `view`). Waiting for you in view is seen (15.6), by each of them
+    /// (29.16): not pending until its state changes; a dialog or an error stays pending.
+    /// Returns the new message when it changed, or when a session saw it now.
+    pub fn watch(&mut self, id: &str, watchers: HashSet<u64>) -> Option<Control> {
+        let before = (self.message(id), self.seen_by.len());
+        let waits = self.displayed() == AgentState::WaitingYou;
+        self.seen_by
+            .extend(watchers.iter().copied().filter(|_| waits));
+        self.viewed_by(watchers);
+        self.seen |= self.watched && waits;
         let after = self.message(id);
-        (after != before).then_some(after)
+        (after != before.0 || self.seen_by.len() != before.1).then_some(after)
+    }
+
+    /// The sessions with its terminal in view now (29.16): nothing is sent, its next message
+    /// says what changed.
+    pub fn viewed_by(&mut self, watchers: HashSet<u64>) {
+        self.watched = !watchers.is_empty();
+        self.watchers = watchers;
+    }
+
+    /// Whether the session `id` saw it waiting for you (15.6, in its own view), or it is seen
+    /// for everyone: not pending for that session (29.16).
+    pub fn seen_by(&self, id: u64) -> bool {
+        self.seen_by_all || self.seen_by.contains(&id)
     }
 
     /// The clocks agree again: `now` is `wall_ms` on the wall clock. The monotonic clock stops
@@ -617,7 +646,9 @@ impl Agent {
             self.interrupted = quiet && waits;
             let early = waits && self.delegating();
             self.held = early && !quiet;
-            self.seen = self.interrupted || early || self.watched && waits;
+            self.seen_by_all = self.interrupted || early;
+            self.seen = self.seen_by_all || self.watched && waits;
+            self.seen_by = (self.watchers.iter().copied()).filter(|_| waits).collect();
             self.since_ms = wall;
             // One expression: every instantiation of `changed` runs each of its lines.
             alert = if finished {
@@ -1574,6 +1605,39 @@ mod tests {
         assert_eq!(agent.reconcile("s", SILENCE, late, start), None);
     }
 
+    /// The sessions with the agent's terminal in view: session 1 when `watched`, else none.
+    fn by(watched: bool) -> HashSet<u64> {
+        (watched.then_some(1)).into_iter().collect()
+    }
+
+    #[test]
+    fn each_session_sees_an_agent_waiting_for_it_in_its_own_view() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        agent.viewed_by(HashSet::from([1]));
+        agent.feed("s", &hook("PreToolUse", None, json!({})), now);
+        // It finishes in session 1's view: seen there, not by session 2.
+        agent.feed("s", &hook("Stop", None, json!({})), now);
+        assert!(agent.watched && agent.seen_by(1) && !agent.seen_by(2));
+        // Session 2 looks too: seen by it now, its message unchanged but sent for it.
+        assert!(agent.watch("s", HashSet::from([2])).is_some());
+        assert!(agent.seen_by(2) && agent.seen_by(1));
+        assert!(agent.watchers == HashSet::from([2]));
+        // Looking again sees nothing new.
+        assert_eq!(agent.watch("s", HashSet::from([2])), None);
+        // Its next change is pending for both again; an interrupt is seen by everyone.
+        agent.feed("s", &hook("PreToolUse", None, json!({})), now);
+        assert!(!agent.seen_by(1) && !agent.seen_by(2));
+        agent.viewed_by(HashSet::new());
+        assert!(!agent.watched);
+        agent.interrupt("s", now);
+        assert!(agent.seen_by(1) && agent.seen_by(3));
+        // A dialog in view is seen by no one.
+        agent.feed("s", &hook("PermissionRequest", None, json!({})), now);
+        assert_eq!(agent.watch("s", HashSet::from([1])), None);
+        assert!(!agent.seen_by(1));
+    }
+
     fn interrupted(agent: &Agent) -> bool {
         matches!(
             agent.message("s"),
@@ -1642,7 +1706,7 @@ mod tests {
         agent.feed("s", &hook("Stop", None, json!({})), now);
         assert_eq!(agent.listed("s").state, WaitingYou);
         assert!(agent.listed("s").pending);
-        assert!(agent.watch("s", true).is_some());
+        assert!(agent.watch("s", by(true)).is_some());
         assert!(!agent.listed("s").pending);
     }
 
@@ -1673,21 +1737,21 @@ mod tests {
         let now = Instant::now();
         let mut agent = Agent::new(1, now, 0);
         // Not waiting for you: coming into view changes nothing.
-        assert_eq!(agent.watch("s", true), None);
-        assert_eq!(agent.watch("s", false), None);
+        assert_eq!(agent.watch("s", by(true)), None);
+        assert_eq!(agent.watch("s", by(false)), None);
         // It finishes out of view: pending.
         agent.feed("s", &hook("PreToolUse", None, json!({})), now);
         agent.feed("s", &hook("Stop", None, json!({})), now);
         assert!(pending(&agent));
-        assert_eq!(agent.watch("s", false), None);
+        assert_eq!(agent.watch("s", by(false)), None);
         // In view later: seen at once, its message says so; looking again sends nothing.
-        let sent = agent.watch("s", true);
+        let sent = agent.watch("s", by(true));
         assert!(agent.watched);
         assert_eq!(sent, Some(agent.message("s")));
         assert!(!pending(&agent));
-        assert_eq!(agent.watch("s", true), None);
+        assert_eq!(agent.watch("s", by(true)), None);
         // Out of view again: still seen.
-        assert_eq!(agent.watch("s", false), None);
+        assert_eq!(agent.watch("s", by(false)), None);
         assert!(!agent.watched && !pending(&agent));
         // Its next finish, out of view, is pending again.
         agent.feed("s", &hook("PreToolUse", None, json!({})), now);
@@ -1699,9 +1763,9 @@ mod tests {
             ("StopFailure", Error),
         ] {
             agent.feed("s", &hook(name, None, json!({})), now);
-            assert_eq!(agent.watch("s", true), None, "{name}");
+            assert_eq!(agent.watch("s", by(true)), None, "{name}");
             assert_eq!((shown(&agent).0, pending(&agent)), (state, true), "{name}");
-            agent.watch("s", false);
+            agent.watch("s", by(false));
         }
     }
 
