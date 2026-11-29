@@ -3194,6 +3194,9 @@ const REMOTE_TO_UI: &[&str] = &[
     // The host's own Settings → Sharing (29.12): only a remote Linux host's Hive is shared.
     "sharing",
     "sharing_failed",
+    // A teammate's request its role may not make, or naming a place outside the shared spaces
+    // (29.13b): the UI shows it (29.13c), never silent.
+    "not_allowed",
 ];
 
 /// Whether `frame` is the service's `terminals_kept` (26.16), on channel 0.

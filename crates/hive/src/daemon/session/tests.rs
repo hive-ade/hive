@@ -547,6 +547,21 @@ fn a_teammate_gets_its_terminals_worktrees_projects_and_sessions_its_way() {
 
 #[tokio::test]
 async fn a_teammates_work_is_bounded_held_by_its_tasks_and_stopped_with_it() {
+    // A task stopped ends at once; one that does not, fails this test, never hangs it.
+    let ended = async |task: tokio::task::JoinHandle<()>| {
+        let ended = tokio::time::timeout(Duration::from_secs(5), task).await;
+        ended.expect("still running").unwrap_err().is_cancelled()
+    };
+    // A request that started no task gives its place back: with one place, the next is
+    // served only then.
+    let (one, _queued) = session(guest(), None);
+    let one = one.bounded(1);
+    assert!(one.begin());
+    assert!(!one.begin());
+    assert!(one.begin());
+    one.done();
+    assert!(one.begin());
+    one.done();
     let (bob, _queued) = session(guest(), None);
     let bob = bob.bounded(2);
     // Two places: each request's task holds its own; a third is refused.
@@ -556,10 +571,10 @@ async fn a_teammates_work_is_bounded_held_by_its_tasks_and_stopped_with_it() {
     let second = bob.spawn(std::future::pending());
     assert!(!bob.begin());
     bob.done();
-    // A request that started no task gives its place back at once.
+    // Its session ends: its tasks are stopped, their places given back.
     bob.stop_work();
-    assert!(first.await.unwrap_err().is_cancelled());
-    assert!(second.await.unwrap_err().is_cancelled());
+    assert!(ended(first).await);
+    assert!(ended(second).await);
     assert!(bob.begin());
     bob.done();
     assert!(bob.begin());

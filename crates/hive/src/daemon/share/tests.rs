@@ -2044,7 +2044,6 @@ async fn an_open_pull_request_run_or_log_is_answered_to_a_teammate_from_the_last
     state.keep_opened(None, std::slice::from_ref(&fetched));
     assert!(state.share.answered(&key, Instant::now()).is_none());
     state.keep_opened(Some(key.clone()), std::slice::from_ref(&fetched));
-    let now = Instant::now();
     // Kept: no budget is used, and no `gh` runs (this test has none to run).
     assert_eq!(served_as(&state, &bob, &open), None);
     bob.done();
@@ -2061,17 +2060,44 @@ async fn an_open_pull_request_run_or_log_is_answered_to_a_teammate_from_the_last
         project: shared_repo.clone(),
         job: 4,
     };
-    assert_ne!(open_key(&run), Some(key.clone()));
-    assert_ne!(open_key(&job), open_key(&run));
+    let at = |kind, n| Some((kind, shared_repo.clone(), n));
+    assert_eq!(open_key(&open), at("pull", 4));
+    assert_eq!(open_key(&run), at("run", 4));
+    assert_eq!(open_key(&job), at("job", 4));
     assert_eq!(open_key(&Control::ListSessions), None);
+    // Answered until exactly `GH_KEPT` after the fetch, then not; dropped then too.
+    let now = Instant::now();
+    state
+        .share
+        .keep_answers(key.clone(), vec![fetched.clone()], now);
+    let just = now + GH_KEPT - Duration::from_millis(1);
+    assert_eq!(
+        state.share.answered(&key, just),
+        Some(vec![fetched.clone()])
+    );
     assert!(state.share.answered(&key, now + GH_KEPT).is_none());
+    let other = ("run", "/r".to_owned(), 1);
+    state.share.keep_answers(other.clone(), Vec::new(), just);
+    assert!(state.share.answered(&key, now).is_some());
+    state.share.keep_answers(other, Vec::new(), now + GH_KEPT);
+    assert!(state.share.answered(&key, now).is_none());
+    state
+        .share
+        .keep_answers(key.clone(), vec![fetched.clone()], now);
     assert_eq!(state.share.answered(&key, now), Some(vec![fetched.clone()]));
-    // At most `ANSWERS` kept: the oldest goes.
-    for n in 0..ANSWERS as u64 {
+    // At most `ANSWERS` kept (two are now: this one and the run's): at the cap all stay, one
+    // past it the oldest goes.
+    let others = ANSWERS as u64 - 2;
+    for n in 0..others {
         let other = ("job", "/r".to_owned(), n);
         let later = now + Duration::from_millis(n + 1);
         state.share.keep_answers(other, Vec::new(), later);
     }
+    assert!(state.share.answered(&key, now).is_some());
+    let last = ("job", "/r".to_owned(), others);
+    state
+        .share
+        .keep_answers(last, Vec::new(), now + Duration::from_millis(others + 1));
     assert!(state.share.answered(&key, now).is_none());
     assert!(
         state
