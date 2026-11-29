@@ -5,17 +5,26 @@
 //! - **Only the driver paces the PTY** (9.19's window, [`crate::terminal::Output`]). Nothing here
 //!   waits: a watcher whose window is full is skipped by [`Fanout::pump`] until it acknowledges,
 //!   so a slow watcher never slows the agent.
+//! - **Its acknowledgements are not trusted** for the service's memory: a watcher's app is a
+//!   teammate's (spike §8). [`Fanout::pump`] is told what each watcher's queue still holds,
+//!   unwritten, and that counts against the window whatever the watcher acknowledged, so an app
+//!   that acknowledges everything and reads nothing never gets more than a window queued.
 //! - **A watcher left behind** (its offset no longer in the ring, the program wrote more than the
-//!   ring holds while its window was full) gets a reset: the ring's start, then the ring from
-//!   there, as 26.16's reattach sends `terminal_reset`, and its xterm redraws.
+//!   ring holds while its window was full) gets a reset: `terminal_reset` at the last window of
+//!   output the ring holds (`max(start, end - window)`, so it sees what is recent), then the ring
+//!   from there, as 26.16's reattach does, and its xterm redraws.
+//! - **No low-water mark**: a full watcher is sent again as soon as it acknowledges. The app
+//!   acknowledges in 64 KiB batches (9.19's `ACK_BYTES`), so its frames are that large, not one
+//!   per small acknowledgement.
 //!
 //! Pure: the daemon calls [`Fanout::pump`] after each PTY read and each watcher's `ack`, and puts
 //! what it returns on each watcher's channel, cut into frames.
 
 use crate::ring::Ring;
 
-/// The output a watcher may have unacknowledged (9.19's [`crate::terminal::HIGH_WATER`]): what a
-/// watcher's queue holds at most.
+/// A watcher's window (9.19's [`crate::terminal::HIGH_WATER`]): it is sent nothing more while
+/// what it was sent and has not acknowledged, or what its queue still holds unwritten, reaches
+/// this. A pump sends at most the room left, so neither ever exceeds it.
 pub const WINDOW: usize = crate::terminal::HIGH_WATER;
 
 /// What one watcher is sent by a [`Fanout::pump`].
@@ -61,16 +70,19 @@ impl<K: Copy + Eq> Fanout<K> {
     }
 
     /// `key` watches from offset `from` on (the ring's end for an app that starts now, or the
-    /// offset its app last wrote for one that comes back), with a fresh window: a watcher that
-    /// was already there starts over, as a reattach does (26.16).
+    /// offset its app last wrote for one that comes back). A watcher already there only moves to
+    /// `from`: its window stays as full as it was, so watching again and again never sends more
+    /// than one window that was not acknowledged.
     pub fn watch(&mut self, key: K, from: u64) {
-        let reader = Reader {
-            offset: from,
-            unacked: 0,
-        };
         match self.readers.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, r)) => *r = reader,
-            None => self.readers.push((key, reader)),
+            Some((_, r)) => r.offset = from,
+            None => {
+                let reader = Reader {
+                    offset: from,
+                    unacked: 0,
+                };
+                self.readers.push((key, reader));
+            }
         }
     }
 
@@ -96,12 +108,16 @@ impl<K: Copy + Eq> Fanout<K> {
     }
 
     /// What each watcher is sent now from `ring`: what it has not been sent, as much as its
-    /// window has room for; a reset for one whose offset the ring no longer holds. A watcher
-    /// with a full window, or with nothing new, is skipped (no entry).
-    pub fn pump(&mut self, ring: &Ring) -> Vec<(K, Out)> {
+    /// window has room for; a reset to the last window the ring holds for one whose offset it no
+    /// longer holds. `queued`
+    /// names the bytes each watcher's queue still holds, not yet written to its connection: they
+    /// count as unacknowledged, whatever it acknowledged. A watcher with a full window, or with
+    /// nothing new, is skipped (no entry).
+    pub fn pump(&mut self, ring: &Ring, queued: impl Fn(K) -> usize) -> Vec<(K, Out)> {
         let window = self.window;
         let mut sent = Vec::new();
         for (key, r) in &mut self.readers {
+            r.unacked = r.unacked.max(queued(*key));
             let room = window.saturating_sub(r.unacked);
             if room == 0 {
                 continue;
@@ -110,7 +126,9 @@ impl<K: Copy + Eq> Fanout<K> {
                 Some(bytes) if bytes.is_empty() => continue,
                 Some(bytes) => Out::Bytes(bytes),
                 None => {
-                    r.offset = ring.start();
+                    // The last window it can be sent: the most recent output, as much as the
+                    // ring still holds.
+                    r.offset = ring.start().max(ring.end().saturating_sub(window as u64));
                     let bytes = ring.read(r.offset, room).unwrap_or_default();
                     Out::Reset {
                         offset: r.offset,
@@ -137,6 +155,11 @@ mod tests {
         ring
     }
 
+    /// Every watcher's queue written out: only its acknowledgements count.
+    fn none<K>(_: K) -> usize {
+        0
+    }
+
     fn bytes(text: &[u8]) -> Out {
         Out::Bytes(text.to_vec())
     }
@@ -150,25 +173,25 @@ mod tests {
     fn each_watcher_reads_from_its_own_offset_as_much_as_its_window_holds() {
         let mut ring = ring(16, b"abcdef");
         let mut fanout = Fanout::new(4);
-        assert_eq!(fanout.pump(&ring), vec![]);
+        assert_eq!(fanout.pump(&ring, none), vec![]);
         fanout.watch(1, 0);
         fanout.watch(2, 4);
         assert_eq!(
-            fanout.pump(&ring),
+            fanout.pump(&ring, none),
             vec![(1, bytes(b"abcd")), (2, bytes(b"ef"))]
         );
         assert_eq!((fanout.offset(1), fanout.offset(2)), (Some(4), Some(6)));
         // 1's window is full and 2 has nothing new: neither is sent anything.
-        assert_eq!(fanout.pump(&ring), vec![]);
+        assert_eq!(fanout.pump(&ring, none), vec![]);
         ring.push(b"gh");
         // 2 has room for 2 more.
-        assert_eq!(fanout.pump(&ring), vec![(2, bytes(b"gh"))]);
+        assert_eq!(fanout.pump(&ring, none), vec![(2, bytes(b"gh"))]);
         // An acknowledgement makes room for that much.
         fanout.ack(1, 3);
-        assert_eq!(fanout.pump(&ring), vec![(1, bytes(b"efg"))]);
+        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"efg"))]);
         fanout.ack(1, 1);
         fanout.ack(2, 4);
-        assert_eq!(fanout.pump(&ring), vec![(1, bytes(b"h"))]);
+        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"h"))]);
         assert_eq!((fanout.offset(1), fanout.offset(2)), (Some(8), Some(8)));
     }
 
@@ -177,42 +200,57 @@ mod tests {
         let ring = ring(16, b"abcdefgh");
         let mut fanout = Fanout::new(2);
         fanout.watch(1, 0);
-        assert_eq!(fanout.pump(&ring), vec![(1, bytes(b"ab"))]);
+        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"ab"))]);
         fanout.ack(1, u32::MAX);
-        assert_eq!(fanout.pump(&ring), vec![(1, bytes(b"cd"))]);
+        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"cd"))]);
         // A key that is not watching: nothing changes.
         fanout.ack(7, 2);
-        assert_eq!(fanout.pump(&ring), vec![]);
+        assert_eq!(fanout.pump(&ring, none), vec![]);
         assert_eq!(fanout.offset(7), None);
     }
 
     #[test]
-    fn a_watcher_left_behind_the_rings_start_is_reset_to_it() {
-        let mut ring = ring(4, b"ab");
+    fn a_watcher_left_behind_is_reset_to_the_last_window_the_ring_holds() {
+        let mut ring = ring(6, b"ab");
         let mut fanout = Fanout::new(2);
         fanout.watch(1, 0);
         fanout.watch(2, 0);
         assert_eq!(
-            fanout.pump(&ring),
+            fanout.pump(&ring, none),
             vec![(1, bytes(b"ab")), (2, bytes(b"ab"))]
         );
         // The program writes on while both windows are full: nothing is sent, nothing waits.
-        ring.push(b"cdefgh");
-        assert_eq!((ring.start(), ring.end()), (4, 8));
-        assert_eq!(fanout.pump(&ring), vec![]);
-        // 1 acknowledges: its offset 2 is gone, so it starts again at the ring's start.
+        ring.push(b"cdefghij");
+        assert_eq!((ring.start(), ring.end()), (4, 10));
+        assert_eq!(fanout.pump(&ring, none), vec![]);
+        // 1 acknowledges: its offset 2 is gone, so it starts again one window before the end
+        // (the most recent output), not at the ring's start.
         fanout.ack(1, 2);
         let reset = Out::Reset {
-            offset: 4,
-            bytes: b"ef".to_vec(),
+            offset: 8,
+            bytes: b"ij".to_vec(),
         };
-        assert_eq!(fanout.pump(&ring), vec![(1, reset)]);
-        assert_eq!(fanout.offset(1), Some(6));
+        assert_eq!(fanout.pump(&ring, none), vec![(1, reset)]);
+        assert_eq!(fanout.offset(1), Some(10));
         // Then on from there, never reset again while it keeps up.
+        ring.push(b"kl");
         fanout.ack(1, 2);
-        assert_eq!(fanout.pump(&ring), vec![(1, bytes(b"gh"))]);
+        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"kl"))]);
         // 2 is still full and still behind.
         assert_eq!(fanout.offset(2), Some(2));
+        // A window larger than what the ring still holds: the ring's start.
+        let mut ring = Ring::new(4);
+        ring.push(b"ab");
+        let mut fanout = Fanout::new(8);
+        fanout.watch(1, 0);
+        assert_eq!(fanout.pump(&ring, |_| 8), vec![]);
+        ring.push(b"cdefgh");
+        fanout.ack(1, u32::MAX);
+        let reset = Out::Reset {
+            offset: 4,
+            bytes: b"efgh".to_vec(),
+        };
+        assert_eq!(fanout.pump(&ring, none), vec![(1, reset)]);
     }
 
     #[test]
@@ -224,7 +262,7 @@ mod tests {
             offset: 0,
             bytes: b"abc".to_vec(),
         };
-        assert_eq!(fanout.pump(&ring), vec![(1, reset)]);
+        assert_eq!(fanout.pump(&ring, none), vec![(1, reset)]);
         // An empty ring resets too, with no bytes.
         let mut fanout = Fanout::new(8);
         fanout.watch(1, 1);
@@ -232,23 +270,71 @@ mod tests {
             offset: 0,
             bytes: vec![],
         };
-        assert_eq!(fanout.pump(&Ring::new(8)), vec![(1, reset)]);
+        assert_eq!(fanout.pump(&Ring::new(8), none), vec![(1, reset)]);
     }
 
     #[test]
-    fn watching_again_starts_over_and_unwatching_stops() {
+    fn watching_again_moves_the_offset_never_the_window_and_unwatching_stops() {
         let ring = ring(16, b"abcdef");
         let mut fanout = Fanout::new(4);
         fanout.watch(1, 0);
-        assert_eq!(fanout.pump(&ring), vec![(1, bytes(b"abcd"))]);
-        // Again, from another offset, with a fresh window (its full one forgotten).
-        fanout.watch(1, 1);
-        assert_eq!(fanout.pump(&ring), vec![(1, bytes(b"bcde"))]);
+        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"abcd"))]);
+        // Watching again, as often as it likes, moves it but leaves its window full: nothing
+        // more is sent until it acknowledges.
+        for _ in 0..100 {
+            fanout.watch(1, 1);
+            assert_eq!(fanout.pump(&ring, none), vec![]);
+        }
+        assert_eq!(fanout.offset(1), Some(1));
+        fanout.ack(1, 4);
+        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"bcde"))]);
         fanout.watch(2, 5);
         assert!(fanout.unwatch(1));
         assert!(!fanout.unwatch(1));
         assert_eq!(fanout.offset(1), None);
-        assert_eq!(fanout.pump(&ring), vec![(2, bytes(b"f"))]);
+        assert_eq!(fanout.pump(&ring, none), vec![(2, bytes(b"f"))]);
+    }
+
+    #[test]
+    fn a_watcher_that_acknowledges_without_reading_never_gets_more_than_its_queue_can_hold() {
+        let mut ring = ring(64, b"");
+        let mut fanout = Fanout::new(4);
+        fanout.watch(1, 0);
+        fanout.watch(2, 0);
+        // 1's connection reads nothing: its queue keeps what it was sent. 2's reads everything.
+        let mut queue = 0;
+        for _ in 0..10 {
+            ring.push(b"abcdefgh");
+            fanout.ack(1, u32::MAX);
+            fanout.ack(2, u32::MAX);
+            for (key, out) in fanout.pump(&ring, |key| if key == 1 { queue } else { 0 }) {
+                if key == 1 {
+                    queue += out.bytes().len();
+                }
+            }
+            assert!(queue <= 4, "queued {queue}");
+        }
+        assert_eq!((queue, fanout.offset(1)), (4, Some(4)));
+        // 2 kept up, a window per pump.
+        assert_eq!(fanout.offset(2), Some(40));
+        // Its queue written but for 3 bytes: 1 byte of room, whatever it acknowledged (and it is
+        // behind the ring's start by now).
+        fanout.ack(1, u32::MAX);
+        fanout.ack(2, u32::MAX);
+        let sent = fanout.pump(&ring, |key| if key == 1 { 3 } else { 0 });
+        let reset = Out::Reset {
+            offset: 76,
+            bytes: b"e".to_vec(),
+        };
+        assert_eq!(sent, vec![(1, reset), (2, bytes(b"abcd"))]);
+        // Acknowledging does not lower the window below what is still queued.
+        fanout.ack(1, u32::MAX);
+        assert_eq!(
+            fanout.pump(&ring, |key| if key == 1 { 4 } else { 0 }),
+            vec![]
+        );
+        // 2's own count stands too: it has not acknowledged its last window.
+        assert_eq!(fanout.offset(2), Some(44));
     }
 
     /// The window of the random runs: small, so it fills often.
@@ -306,9 +392,13 @@ mod tests {
                     3 => {
                         let from = ring.start() + rng.below(ring.end() - ring.start() + 1);
                         fanout.watch(key, from);
+                        // Watching again keeps what it has not acknowledged; its screen is
+                        // the output from there on.
+                        let unacked = screens[key].as_ref().map_or(0, |s| s.unacked);
                         screens[key] = Some(Screen {
                             start: from,
-                            ..Screen::default()
+                            bytes: Vec::new(),
+                            unacked,
                         });
                     }
                     4 => {
@@ -344,13 +434,14 @@ mod tests {
         screens: &mut [Option<Screen>; 3],
         log: &[u8],
     ) {
-        for (key, out) in fanout.pump(ring) {
+        for (key, out) in fanout.pump(ring, none) {
             let screen = screens[key]
                 .as_mut()
                 .expect("a pump sends to watchers only");
             assert!(!out.bytes().is_empty() || matches!(out, Out::Reset { .. }));
             if let Out::Reset { offset, .. } = out {
-                assert_eq!(offset, ring.start());
+                let last = ring.end().saturating_sub(TEST_WINDOW as u64);
+                assert_eq!(offset, ring.start().max(last));
                 screen.start = offset;
                 screen.bytes.clear();
             }
