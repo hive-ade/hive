@@ -800,6 +800,15 @@ struct Term {
 }
 
 impl Term {
+    /// What ends it on the service: a watch's unwatch (29.14a; a watched terminal is its
+    /// driver's), else `close_terminal`.
+    fn ending(&self) -> Control {
+        match self.watched {
+            Some(_) => Control::UnwatchTerminal,
+            None => Control::CloseTerminal,
+        }
+    }
+
     fn new(ui: u32, output: Option<Channel<InvokeResponseBody>>, cwd: String) -> Self {
         Self {
             ui,
@@ -1793,8 +1802,8 @@ impl Hive {
         // After a WebContent crash the agents in them live on: the UI reattaches (18.21).
         let crashed = std::mem::take(&mut link.crashed);
         if !crashed {
-            for id in std::mem::take(&mut link.terminals).into_keys() {
-                let _ = link.send(id, &Control::CloseTerminal);
+            for (id, term) in std::mem::take(&mut link.terminals) {
+                let _ = link.send(id, &term.ending());
             }
         }
         // The remote links (26.17) give the same UI their own.
@@ -1930,8 +1939,12 @@ impl Hive {
 
     pub fn close_terminal(&self, id: u32) -> Result<(), String> {
         let (host, channel) = self.terminal(id);
-        let sent = host.link().send(channel, &Control::CloseTerminal);
-        sent
+        let link = host.link();
+        let ending = link
+            .terminals
+            .get(&channel)
+            .map_or(Control::CloseTerminal, Term::ending);
+        link.send(channel, &ending)
     }
 
     /// Stops watching terminal `id` (29.14a): the service sends nothing more of it, and its

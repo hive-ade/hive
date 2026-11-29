@@ -342,6 +342,30 @@ fn a_shared_services_terminals_show_people_and_paths_cut_and_never_disguised() {
             "{field}"
         );
     }
+    // Marks of direction and characters of no width are gone too.
+    let mut marked = json!({"type": "terminals", "terminals": [{"opener":
+        "a\u{200E}l\u{200F}i\u{061C}c\u{200B}e\u{200C}\u{200D}\u{FEFF}"}]});
+    assert_eq!(check(&mut marked), Ok(()));
+    assert_eq!(marked["terminals"][0]["opener"], "alice");
+    // A size the page could not show is kept within bounds, never 0, never huge.
+    let sized = |cols: Value, rows: Value| {
+        let mut message = json!({"type": "terminals", "terminals": [{"cols": cols, "rows": rows}]});
+        assert_eq!(check(&mut message), Ok(()));
+        let t = &message["terminals"][0];
+        (t["cols"].clone(), t["rows"].clone())
+    };
+    assert_eq!(sized(json!(65535), json!(65535)), (json!(1000), json!(500)));
+    assert_eq!(sized(json!(0), json!(0)), (json!(2), json!(1)));
+    assert_eq!(sized(json!(-3), json!(2.5)), (json!(2), json!(1)));
+    assert_eq!(sized(json!(120), json!(40)), (json!(120), json!(40)));
+    assert_eq!((COLS, ROWS), ((2, 1000), (1, 500)));
+    // Elsewhere, the same field names are left as they were.
+    let mut resized = json!({"type": "terminal_resized", "cols": 65535, "rows": 0});
+    assert_eq!(check(&mut resized), Ok(()));
+    assert_eq!(
+        (&resized["cols"], &resized["rows"]),
+        (&json!(65535), &json!(0))
+    );
     // Only in `terminals`: another message's `cwd` and `opener` are as they were.
     let mut other = json!({"type": "agent_detected", "cwd": path, "opener": "a\u{202E}b"});
     assert_eq!(check(&mut other), Ok(()));

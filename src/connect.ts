@@ -52,7 +52,7 @@ export function onMessage(received: HostMessage): void {
     );
   }
   // A watched terminal follows its driver's size (29.14a).
-  if (message.type === "terminals") followWatched(message.terminals);
+  if (message.type === "terminals") followWatched(message.terminals, message.host ?? null);
   if (message.type === "terminal_reattached") redrawTerminal(message.channel);
 }
 

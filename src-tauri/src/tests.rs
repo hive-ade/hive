@@ -1814,7 +1814,9 @@ async fn a_ui_reloaded_after_a_web_content_crash_keeps_its_terminals() {
     ];
     closed.sort_by_key(|(channel, _)| *channel);
     let close = |channel| (channel, Control::CloseTerminal);
-    assert_eq!(closed, [close(1), close(2), close(watched)]);
+    // The watched one is unwatched: a watch never closes its driver's terminal (29.14a).
+    let unwatch = (watched, Control::UnwatchTerminal);
+    assert_eq!(closed, [close(1), close(2), unwatch]);
 }
 
 /// A terminal of the service's `terminals_kept` (26.16).
@@ -5055,4 +5057,20 @@ fn an_item_is_found_in_whichever_submenu_holds_it_and_a_missing_one_said() {
         Err("the app has no menu".into())
     );
     assert_eq!(menu::MenuKeys::post(&NoMenu, Box::new(|| {})), Ok(()));
+}
+
+#[tokio::test]
+async fn a_watched_tab_closed_unwatches_and_never_closes_the_drivers_terminal() {
+    let (hive, mut service, _rx) = welcomed().await;
+    let watched = hive.watch_terminal(9, "/s".into(), output().0).unwrap();
+    let watch = Control::WatchTerminal {
+        terminal: 9,
+        from: 0,
+    };
+    assert_eq!(service.control().await, (watched, watch));
+    hive.close_terminal(watched).unwrap();
+    assert_eq!(service.control().await, (watched, Control::UnwatchTerminal));
+    // One of its own still closes.
+    hive.close_terminal(7).unwrap();
+    assert_eq!(service.control().await, (7, Control::CloseTerminal));
 }

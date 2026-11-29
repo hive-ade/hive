@@ -5980,19 +5980,8 @@ button.link:hover {
   white-space: nowrap;
 }
 
-/* A watched terminal (29.14, D29.7): the driver's screen scaled down to fit, never above 100 %,
-   its size and driver in the corner. */
-.watched-terminal {
-  position: relative;
-  overflow: hidden;
-  width: 100%;
-  height: 100%;
-}
-
-.watched-screen {
-  transform-origin: top left;
-}
-
+/* A watched terminal (29.14a, D29.7): its size and driver in the corner of its pane; its screen
+   is scaled in `src/terminals.ts`. */
 .watched-label {
   position: absolute;
   right: 6px;

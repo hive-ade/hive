@@ -51,6 +51,13 @@ pub(crate) const TERMINALS: usize = 1000;
 pub(crate) const PERSON: usize = 40;
 /// The most characters of a path a remote's `terminals` shows (29.14a).
 pub(crate) const PATH: usize = 4096;
+/// The columns and rows a shared terminal's size is kept within (29.14a): a watched tab is
+/// that size, and a huge one (or none) would bring the page down; 2 columns is xterm's least.
+pub(crate) const COLS: (u64, u64) = (2, 1000);
+pub(crate) const ROWS: (u64, u64) = (1, 500);
+/// A shared terminal's size fields, each with its bounds.
+const SIZES: &[(&str, &str, (u64, u64))] =
+    &[("terminals", "cols", COLS), ("terminals", "rows", ROWS)];
 /// The most items of any other list in a remote's message (its service lists at most 50,000
 /// files).
 pub(crate) const LIST: usize = 50_000;
@@ -279,14 +286,32 @@ fn walk(value: &mut Value, kind: &str, key: &str) -> Result<(), String> {
             clip(text, PATH);
             Ok(())
         }
+        Value::Number(n) => {
+            let size = SIZES
+                .iter()
+                .find(|(k, field, _)| (*k, *field) == (kind, key));
+            if let Some((_, _, (least, most))) = size {
+                let clamped = n.as_u64().unwrap_or(*least).clamp(*least, *most);
+                *value = Value::from(clamped);
+            }
+            Ok(())
+        }
         _ => Ok(()),
     }
 }
 
-/// Whether `c` overrides the text's direction (U+202A–202E, U+2066–2069), which would let a
-/// name show as another.
+/// Whether `c` overrides or marks the text's direction (U+202A–202E, U+2066–2069, U+200E,
+/// U+200F, U+061C) or has no width (U+200B–200D, U+FEFF), which would let a name show as
+/// another.
 fn bidi(c: char) -> bool {
-    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    matches!(
+        c,
+        '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{061C}'
+            | '\u{FEFF}'
+    )
 }
 
 /// Cuts `text` at `most` characters, marked with an ellipsis.

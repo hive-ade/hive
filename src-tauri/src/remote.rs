@@ -508,8 +508,8 @@ impl Remotes {
             let mut link = lock(&remote.link);
             link.ui = ui.clone();
             if !crashed {
-                for channel in std::mem::take(&mut link.terminals).into_keys() {
-                    let _ = link.send(channel, &hive_protocol::Control::CloseTerminal);
+                for (channel, term) in std::mem::take(&mut link.terminals) {
+                    let _ = link.send(channel, &term.ending());
                 }
             }
             if let Some(status) = link.status.clone() {

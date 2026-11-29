@@ -1,13 +1,7 @@
-import { afterEach, expect, test } from "bun:test";
-import { cleanup, render, screen } from "@testing-library/react";
-import { MOCK_SHARED_TERMINALS, type SharedTerminal } from "../transport/mockShared";
-import { NAME_LIMIT, WatchedTerminal, watchLabel, watchScale } from "./WatchedTerminal";
+import { expect, test } from "bun:test";
+import { COLS, NAME_LIMIT, ROWS, watchLabel, watchScale, watchSize } from "./watched";
 
-// 29.14, D29.7: a watched terminal at its driver's size, scaled down to fit, never up.
-
-afterEach(cleanup);
-
-const CELL = { width: 8, height: 16 };
+// 29.14a, D29.7: a watched terminal at its driver's size, scaled down to fit, never up.
 
 test("a screen larger than the pane is scaled down by its tighter side, never above 100 %", () => {
   const screen = { width: 960, height: 640 };
@@ -34,28 +28,14 @@ test('the label is "120×40 · alice", a long name cut to the limit', () => {
   expect(NAME_LIMIT).toBe(40);
 });
 
-test("the frame draws the driver's screen scaled to the pane, with its size and driver", () => {
-  const { cols, rows, driver } = MOCK_SHARED_TERMINALS[0] as SharedTerminal;
-  const view = (pane: { width: number; height: number }) =>
-    render(
-      <WatchedTerminal cols={cols} rows={rows} driver={driver} cell={CELL} pane={pane}>
-        <div data-testid="xterm" />
-      </WatchedTerminal>,
-    );
-  // 120×40 cells of 8×16 px: 960×640, in a pane half as wide.
-  const { unmount } = view({ width: 480, height: 640 });
-  const frame = screen.getByRole("region", { name: "alice's terminal, read-only" });
-  const drawn = screen.getByTestId("xterm").parentElement as HTMLElement;
-  expect(frame.contains(drawn)).toBe(true);
-  expect([drawn.style.width, drawn.style.height, drawn.style.transform]).toEqual([
-    "960px",
-    "640px",
-    "scale(0.5)",
+test("a size a shared service sends is kept within 2–1000 columns and 1–500 rows", () => {
+  expect(watchSize(120, 40)).toEqual([120, 40]);
+  expect(watchSize(65535, 65535)).toEqual([COLS.most, ROWS.most]);
+  expect(watchSize(0, -4)).toEqual([2, 1]);
+  expect(watchSize(Number.NaN, Number.POSITIVE_INFINITY)).toEqual([2, 1]);
+  expect(watchSize(80.7, 24.2)).toEqual([80, 24]);
+  expect([COLS, ROWS]).toEqual([
+    { least: 2, most: 1000 },
+    { least: 1, most: 500 },
   ]);
-  const label = screen.getByText("120×40 · alice");
-  expect(label.getAttribute("title")).toBe("120 columns, 40 rows · alice is driving");
-  unmount();
-  // A pane larger than the screen: never above 100 %.
-  view({ width: 4000, height: 4000 });
-  expect(screen.getByTestId("xterm").parentElement?.style.transform).toBe("scale(1)");
 });

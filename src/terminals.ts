@@ -7,7 +7,6 @@ import LIGATURES from "./assets/fonts/ligatures.json";
 import { Marks } from "./marks";
 import type { AccountDir, SharedTerminal } from "./protocol";
 import { openLink, safeUrl } from "./shell/Markdown";
-import { watchLabel, watchScale } from "./shell/WatchedTerminal";
 import {
   type AppliedTheme,
   addTab,
@@ -34,6 +33,7 @@ import {
   tabWorktree,
 } from "./tabs";
 import { transport } from "./transport";
+import { watchLabel, watchScale, watchSize } from "./watched";
 import { commandKey, composing, isMac } from "./window";
 
 // xterm.js lives here, outside React (#30): one Terminal per terminal id, fed straight from
@@ -233,6 +233,8 @@ type Entry = {
    * scaled to its pane, never refitted.
    */
   watched?: SharedTerminal;
+  /** The host of the service it watches on (null: this Mac's), whose `terminals` it follows. */
+  watchedOn?: string | null;
 };
 
 const entries = new Map<number, Entry>();
@@ -305,7 +307,7 @@ export const reattachTerminal = (
   startTerminal(
     cwd,
     async (term, onData) => {
-      if (watched) term.resize(watched.cols, watched.rows);
+      if (watched) term.resize(...watchSize(watched.cols, watched.rows));
       await transport.attachTerminal(id, onData);
       if (!watched) redraw(id, term);
       return id;
@@ -432,7 +434,8 @@ async function startTerminal(
   // Before xterm's own listener, on its textarea inside the pane.
   el.addEventListener("paste", (event) => onPaste(term, event), { capture: true });
   copyOnSelect(term, el);
-  entries.set(id, { term, fit, search, el, webgl: null, marks, watched });
+  const watchedOn = watched ? host : undefined;
+  entries.set(id, { term, fit, search, el, webgl: null, marks, watched, watchedOn });
   if (watched) {
     // Read-only: what is typed goes nowhere, and its size is its driver's.
     term.options.disableStdin = true;
@@ -454,7 +457,7 @@ export const watchTerminal = (
   startTerminal(
     shared.cwd,
     (term, onData) => {
-      term.resize(shared.cols, shared.rows);
+      term.resize(...watchSize(shared.cols, shared.rows));
       return transport.watchTerminal(shared.id, shared.cwd, onData, host);
     },
     host,
@@ -1198,9 +1201,10 @@ function fitEntry(entry: Entry): void {
   xterm.style.transform = `scale(${scale})`;
 }
 
-/** The label and the name a watched terminal's pane shows of `watched` (`WatchedTerminal`). */
+/** The region name and the label a watched terminal's pane shows of `watched`. */
 function labelWatched(el: HTMLElement, watched: SharedTerminal): void {
-  const { cols, rows, driver_name: driver } = watched;
+  const [cols, rows] = watchSize(watched.cols, watched.rows);
+  const driver = watched.driver_name;
   el.setAttribute("role", "region");
   el.setAttribute("aria-label", `${driver}'s terminal, read-only`);
   const label = el.querySelector<HTMLElement>(".watched-label") ?? document.createElement("span");
@@ -1211,15 +1215,17 @@ function labelWatched(el: HTMLElement, watched: SharedTerminal): void {
 }
 
 /**
- * A shared service's `terminals` (29.14a): each terminal this page watches follows its
- * driver's size (and name) from now on, scaled again to its pane.
+ * The `terminals` of the shared service on `host` (29.14a; null: this Mac's): each terminal
+ * this page watches there follows its driver's size (and name) from now on, scaled again to
+ * its pane. Another host's ids are another host's terminals.
  */
-export function followWatched(terminals: SharedTerminal[]): void {
+export function followWatched(terminals: SharedTerminal[], host: string | null): void {
   for (const entry of entries.values()) {
-    const now = entry.watched && terminals.find((t) => t.id === entry.watched?.id);
+    const there = entry.watched && entry.watchedOn === host;
+    const now = there && terminals.find((t) => t.id === entry.watched?.id);
     if (!now) continue;
     entry.watched = now;
-    entry.term.resize(now.cols, now.rows);
+    entry.term.resize(...watchSize(now.cols, now.rows));
     labelWatched(entry.el, now);
     fitEntry(entry);
   }

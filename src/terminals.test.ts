@@ -1970,9 +1970,19 @@ test("a shared terminal is watched read-only at its driver's size, and its tab's
   expect(resize).not.toHaveBeenCalled();
   // Its driver resized it, or another drives it now: it follows, at once; another
   // terminal's listing changes nothing of it.
-  followWatched([{ ...shared, id: shared.id + 100, cols: 1, rows: 1 }]);
+  followWatched([{ ...shared, id: shared.id + 100, cols: 1, rows: 1 }], null);
   expect([term.cols, term.rows]).toEqual([10, 5]);
-  followWatched([{ ...shared, cols: 100, rows: 30, driver: "bob", driver_name: "Bob" }]);
+  // Another host's terminal with the same id is another terminal.
+  followWatched([{ ...shared, cols: 2, rows: 2, driver_name: "Eve" }], "gpu");
+  expect([term.cols, term.rows]).toEqual([10, 5]);
+  expect(pane?.getAttribute("aria-label")).toBe("Alice's terminal, read-only");
+  // A size the page could not show is kept within bounds: never huge, never 0.
+  followWatched([{ ...shared, cols: 65535, rows: 65535 }], null);
+  expect([term.cols, term.rows]).toEqual([1000, 500]);
+  expect(pane?.querySelector(".watched-label")?.textContent).toBe("1000×500 · Alice");
+  followWatched([{ ...shared, cols: 0, rows: 0 }], null);
+  expect([term.cols, term.rows]).toEqual([2, 1]);
+  followWatched([{ ...shared, cols: 100, rows: 30, driver: "bob", driver_name: "Bob" }], null);
   expect([term.cols, term.rows]).toEqual([100, 30]);
   expect(pane?.querySelectorAll(".watched-label").length).toBe(1);
   expect(pane?.querySelector(".watched-label")?.textContent).toBe("100×30 · Bob");
