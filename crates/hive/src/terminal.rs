@@ -291,6 +291,11 @@ impl Output {
         }
     }
 
+    /// Whether it has a ring, so it can be watched (29.14a).
+    pub fn has_ring(&self) -> bool {
+        self.sink().ring.is_some()
+    }
+
     /// No watcher reads what this terminal wrote until now (29.14a): its space is shared from
     /// now on.
     pub fn floor(&self) {

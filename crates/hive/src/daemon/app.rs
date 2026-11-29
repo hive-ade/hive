@@ -1036,6 +1036,7 @@ pub(super) async fn app_frame(
         }
         Ok(Control::MoveSession { id, config_dir }) => {
             let known = state.settings.account_dirs();
+            let procs = state.clone();
             state.sessions(session, move |projects, sessions, mut running| {
                 // Only into an account's folder; and a session running outside Hive too keeps
                 // writing its log (#20).
@@ -1045,7 +1046,7 @@ pub(super) async fn app_frame(
                     }
                     _ => {
                         let records = sessions.records();
-                        running.extend(procs::claude_sessions(procs::Source::System, &records));
+                        running.extend(procs::claude_sessions(procs.procs(), &records));
                         let dir = config_dir.as_deref();
                         sessions.move_to(projects, &id, dir, &running, &crate::sessions::System)
                     }

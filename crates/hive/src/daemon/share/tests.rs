@@ -1756,7 +1756,12 @@ async fn a_collaborator_changes_the_shared_space_only_and_as_who_they_are() {
         panic!()
     };
     assert_eq!(current, own_space);
-    // His own project list again.
+    // The sessions of his selected space, from the service's own logs (the test's: no
+    // `~/.claude`, no real processes), and his own project list again.
+    let sessions = ask(&mut bob, &Control::ListSessions).await;
+    let listed =
+        matches!(&sessions, Control::Sessions { sessions, error: None, .. } if sessions.is_empty());
+    assert!(listed, "{sessions:?}");
     bob.1
         .send(Frame::control(0, &Control::ListProjects))
         .await
@@ -2123,6 +2128,8 @@ async fn a_teammates_pull_request_list_raises_no_offer_of_the_owners() {
             &linked.display().to_string(),
         ],
     );
+    // Listed afresh, as the registry watch would.
+    state.projects.forget();
     let project = state.projects.followed(&shared_repo).unwrap();
     let worktree = project
         .worktrees
@@ -2274,7 +2281,9 @@ fn fake_terminal(
     let entry = hive_protocol::multiplayer::SharedTerminal {
         id,
         opener: "alice".into(),
+        opener_name: "Alice".into(),
         driver: "alice".into(),
+        driver_name: "Alice".into(),
         cwd: cwd.into(),
         worktree: Some(cwd.into()),
         cols: 80,
@@ -2299,6 +2308,7 @@ async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners(
     let (alice, _alice_rx, _) = super::super::test_app(&state, None);
     let (mut typed, output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
     let _theirs = fake_terminal(&state, &alice, (6, 2), &own);
+    state.rescope(true);
     let (mut bob, _) = hello(&state, app()).await;
     nothing_but_the_shared_space(&mut bob).await;
     // The terminals of the shared space only.
@@ -2370,7 +2380,8 @@ async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners(
     wait_until(|| state.apps.all().len() == 1).await;
     assert!(!state.foreign().contains(&5));
     state.input(&alice, 1, crate::terminal::Input::Data("ls\r".into()));
-    assert!(typed.try_recv().is_ok());
+    let typed = typed.try_recv();
+    assert!(matches!(typed, Ok(crate::terminal::Input::Data(ref bytes)) if bytes == "ls\r"));
     state.end_sharing();
 }
 
@@ -2416,8 +2427,6 @@ async fn a_watch_is_refused_on_a_channel_in_use_for_a_terminal_of_ones_own_or_wi
     let (input, _) = tokio::sync::mpsc::unbounded_channel();
     state.inputs().insert(7, (input, output));
     state.watch_terminal(&alice, 3, (7, 0));
-    let opened = refusal(&mut alice_rx).await;
-    assert!(matches!(opened, (3, Control::TerminalOpened { .. })));
     assert_eq!(
         refusal(&mut alice_rx).await,
         (3, error("terminal 7 is not shared"))
@@ -2444,12 +2453,18 @@ async fn the_driver_resizing_its_terminal_tells_every_app_and_a_watcher_never_do
     let mut alice = owner(&state).await;
     let session = state.apps.all().into_iter().next().unwrap();
     let (mut typed, _output) = fake_terminal(&state, &session, (5, 1), &shared_repo);
+    // Her other app is told of it; hers, of none of its own.
+    let mut other = owner(&state).await;
+    let size = |message: Control| match message {
+        Control::Terminals { terminals } => {
+            terminals.iter().map(|t| (t.id, t.cols, t.rows)).collect()
+        }
+        _ => Vec::new(),
+    };
+    assert_eq!(size(next(&mut other).await), [(5, 80, 24)]);
     let resize = |cols, rows| Frame::control(1, &Control::Resize { cols, rows });
     alice.1.send(resize(100, 30)).await.unwrap();
-    let Control::Terminals { terminals } = next(&mut alice).await else {
-        panic!()
-    };
-    assert_eq!((terminals[0].cols, terminals[0].rows), (100, 30));
+    assert_eq!(size(next(&mut other).await), [(5, 100, 30)]);
     assert!(matches!(
         typed.recv().await,
         Some(crate::terminal::Input::Resize {
@@ -2479,5 +2494,251 @@ async fn the_driver_resizing_its_terminal_tells_every_app_and_a_watcher_never_do
         .await
         .unwrap();
     assert!(matches!(next(&mut alice).await, Control::Sharing { .. }));
+    // Sharing off: told there are none, so no list goes stale; once, not again.
+    let fake = fake_terminal(&state, &session, (6, 2), &shared_repo);
+    state.terminals_changed().await;
+    assert_eq!(size(next(&mut other).await), [(6, 80, 24)]);
+    let off = Sharing {
+        on: false,
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(off).unwrap();
+    state.apply_sharing();
+    state.terminals_changed().await;
+    state.terminals_changed().await;
+    let none = Control::Terminals { terminals: vec![] };
+    assert_eq!(next(&mut other).await, none);
+    drop(fake);
+    alice
+        .1
+        .send(Frame::control(0, &Control::GetSharing))
+        .await
+        .unwrap();
+    assert!(matches!(next(&mut alice).await, Control::Sharing { .. }));
+    state.end_sharing();
+}
+
+/// What `rx` holds now: its controls, and its terminal output joined.
+fn drained_frames(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<Frame>,
+) -> (Vec<(u32, Control)>, Vec<u8>) {
+    let (mut controls, mut bytes) = (Vec::new(), Vec::new());
+    while let Ok(frame) = rx.try_recv() {
+        match frame.kind {
+            hive_protocol::FrameType::Terminal => bytes.extend_from_slice(&frame.payload),
+            _ => controls.push((frame.channel, frame.to_control().unwrap())),
+        }
+    }
+    (controls, bytes)
+}
+
+/// The Sharing list with `spaces` shared and bob a Viewer.
+fn shared_spaces(spaces: &[&str]) -> Sharing {
+    Sharing {
+        spaces: spaces.iter().map(|s| (*s).to_owned()).collect(),
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_entering_the_shared_scope_is_floored_and_one_leaving_it_is_unwatched() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, own) = two_spaces(tmp.path());
+    let (alice, _, _) = super::super::test_app(&state, None);
+    // A terminal in the other space's repository, which prints before that space is shared.
+    let (_typed, output) = fake_terminal(&state, &alice, (5, 1), &own);
+    state.rescope(true);
+    let (bob, mut to_bob, mut bob_out) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    bob.sent_worktree(&own);
+    // Not in the shared scope: never his to watch, by guessing its id or otherwise.
+    state.watch_terminal(&bob, 3, (5, 0));
+    let unknown = Control::Error {
+        message: "terminal 5 is not open".into(),
+    };
+    assert_eq!(drained_frames(&mut to_bob).0, [(3, unknown)]);
+    assert!(output.send(b"before").await);
+    output.ack(u32::MAX);
+    // Its space shared: it enters the scope, floored there.
+    let own_space = space_id(&state, "Own");
+    let both = shared_spaces(&[crate::spaces::DEFAULT_ID, &own_space]);
+    state.share.store.set(both).unwrap();
+    state.apply_sharing();
+    assert!(output.send(b"after").await);
+    state.watch_terminal(&bob, 3, (5, 0));
+    assert!(matches!(
+        drained_frames(&mut to_bob).0[..],
+        [(3, Control::TerminalOpened { .. })]
+    ));
+    assert_eq!(drained_frames(&mut bob_out).1, b"after");
+    // The same spaces in another order: nothing floored, nothing unwatched.
+    let reordered = shared_spaces(&[&own_space, crate::spaces::DEFAULT_ID]);
+    state.share.store.set(reordered).unwrap();
+    state.apply_sharing();
+    assert!(output.send(b"more").await);
+    bob.spectating.written(3, 5);
+    state.ack(&bob, 3, 5);
+    assert_eq!(drained_frames(&mut bob_out).1, b"more");
+    assert!(drained_frames(&mut to_bob).0.is_empty());
+    // Unshared again: it leaves the scope, and his watch ends there, told so.
+    let first = shared_spaces(&[crate::spaces::DEFAULT_ID]);
+    state.share.store.set(first).unwrap();
+    state.apply_sharing();
+    let ended = Control::TerminalExited { code: None };
+    assert_eq!(drained_frames(&mut to_bob).0, [(3, ended)]);
+    assert!(!bob.spectating.watches(3));
+    let _ = shared_repo;
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sharing_turned_on_rings_running_terminals_and_floors_them_and_so_does_someone_added() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    // Sharing off, with a kept terminal that printed and one with no ring.
+    let off = Sharing {
+        on: false,
+        ..shared_spaces(&[crate::spaces::DEFAULT_ID])
+    };
+    state.share.store.set(off).unwrap();
+    state.apply_sharing();
+    let (alice, _, _) = super::super::test_app(&state, None);
+    let (_kept_typed, kept) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    let plain = crate::terminal::Output::new(2, alice.terminal.clone(), false);
+    let (input, _plain_typed) = tokio::sync::mpsc::unbounded_channel();
+    state.inputs().insert(6, (input, plain.clone()));
+    assert!(kept.send(b"private").await);
+    kept.ack(u32::MAX);
+    assert!(!plain.has_ring());
+    // On: the plain one gets a ring, and no teammate reads what the kept one printed.
+    state
+        .share
+        .store
+        .set(shared_spaces(&[crate::spaces::DEFAULT_ID]))
+        .unwrap();
+    state.apply_sharing();
+    assert!(plain.has_ring());
+    let (bob, _, mut bob_out) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    bob.sent_worktree(&shared_repo);
+    assert!(kept.send(b"shared").await);
+    kept.ack(u32::MAX);
+    state.watch_terminal(&bob, 3, (5, 0));
+    assert_eq!(drained_frames(&mut bob_out).1, b"shared");
+    // Someone added to the list never reads what was printed before.
+    assert!(kept.send(b"old").await);
+    kept.ack(u32::MAX);
+    let more = Sharing {
+        people: vec![
+            person("bob", ShareRole::Viewer),
+            person("carol", ShareRole::Viewer),
+        ],
+        ..shared_spaces(&[crate::spaces::DEFAULT_ID])
+    };
+    state.share.store.set(more).unwrap();
+    state.apply_sharing();
+    state.unwatch_terminal(&bob, 3);
+    bob.spectating.written(3, 6);
+    state.watch_terminal(&bob, 4, (5, 0));
+    assert!(drained_frames(&mut bob_out).1.is_empty());
+    // Someone removed floors nothing more.
+    assert!(kept.send(b"new").await);
+    kept.ack(u32::MAX);
+    state
+        .share
+        .store
+        .set(shared_spaces(&[crate::spaces::DEFAULT_ID]))
+        .unwrap();
+    state.apply_sharing();
+    assert_eq!(drained_frames(&mut bob_out).1, b"new");
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_whose_watch_output_is_still_queued_is_no_other_terminals() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (alice, _, _) = super::super::test_app(&state, None);
+    let (_one_typed, one) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    let _two = fake_terminal(&state, &alice, (7, 2), &shared_repo);
+    state.rescope(true);
+    let (bob, mut to_bob, mut bob_out) =
+        super::super::test_guest(&state, ShareRole::Collaborator, None);
+    bob.sent_worktree(&shared_repo);
+    assert!(one.send(b"queued").await);
+    state.watch_terminal(&bob, 1, (5, 0));
+    assert_eq!(drained_frames(&mut bob_out).1, b"queued");
+    state.unwatch_terminal(&bob, 1);
+    drained_frames(&mut to_bob);
+    // Unwatched, its output still queued: no other watch, terminal or attach takes it.
+    state.watch_terminal(&bob, 1, (7, 0));
+    let open = Control::Error {
+        message: "terminal 1 is already open".into(),
+    };
+    assert_eq!(drained_frames(&mut to_bob).0, [(1, open)]);
+    let none = std::collections::HashSet::new();
+    assert_eq!(
+        state.new_terminal(&bob, 1, &none),
+        Err("terminal 1 is already open".into())
+    );
+    state.attach(&bob, 1, 0).await;
+    let not_kept = Control::Error {
+        message: "terminal 1 is not kept".into(),
+    };
+    assert_eq!(drained_frames(&mut to_bob).0, [(1, not_kept)]);
+    // Written out: the channel is free again, and its new watch counts from nothing.
+    bob.spectating.written(1, 6);
+    state.watch_terminal(&bob, 1, (7, 0));
+    assert!(matches!(
+        drained_frames(&mut to_bob).0[..],
+        [(1, Control::TerminalOpened { .. })]
+    ));
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watcher_that_stops_reading_never_stalls_the_terminal_and_is_reset_when_it_reads_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (alice, _alice_rx, _alice_out) = super::super::test_app(&state, None);
+    let (_typed, output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    assert!(matches!(next(&mut bob).await, Control::Terminals { .. }));
+    let watch = Control::WatchTerminal {
+        terminal: 5,
+        from: 0,
+    };
+    bob.1.send(Frame::control(3, &watch)).await.unwrap();
+    assert_eq!(next_frame(&mut bob).await.channel, 3);
+    // He reads nothing while the terminal prints three rings' worth: it never waits on him.
+    let chunk = vec![b'x'; 64 * 1024];
+    let printed = tokio::time::timeout(Duration::from_secs(10), async {
+        for _ in 0..48 {
+            assert!(output.send(&chunk).await);
+            output.ack(u32::MAX);
+        }
+    });
+    assert!(printed.await.is_ok(), "the terminal waited on its watcher");
+    // He reads again, acknowledging: left behind, he is reset to the last window.
+    let reset = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let frame = next_frame(&mut bob).await;
+            match frame.kind {
+                FrameType::Terminal => {
+                    let bytes = u32::try_from(frame.payload.len()).unwrap();
+                    let ack = Frame::control(3, &Control::Ack { bytes });
+                    bob.1.send(ack).await.unwrap();
+                }
+                _ => {
+                    if let Ok(Control::TerminalReset { offset }) = frame.to_control() {
+                        return offset;
+                    }
+                }
+            }
+        }
+    });
+    let offset = reset.await.expect("never reset");
+    let end = 48 * 64 * 1024u64;
+    assert_eq!(offset, end - crate::fanout::WINDOW as u64);
     state.end_sharing();
 }

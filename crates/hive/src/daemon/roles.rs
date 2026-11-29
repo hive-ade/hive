@@ -98,7 +98,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         Control::SelectSpace { id } => see(vec![Space(id.clone())]),
         // Watch a terminal of a shared space, read-only (29.14a).
         Control::WatchTerminal { terminal, .. } => see(vec![Place::Terminal(*terminal)]),
-        Control::UnwatchTerminal => see(Vec::new()),
+        // A watcher's acknowledgements make room in its own window (a driver's pace its PTY).
+        Control::UnwatchTerminal | Control::Ack { .. } => see(Vec::new()),
         Control::WatchWorktree { path, .. }
         | Control::ListChanges { path, .. }
         | Control::ListCommits { path }
@@ -127,10 +128,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         Control::OpenTerminal {
             cwd, account: None, ..
         } => change(vec![folder(cwd)]),
-        Control::Resize { .. }
-        | Control::CloseTerminal
-        | Control::Ack { .. }
-        | Control::AttachTerminal { .. } => change(Vec::new()),
+        Control::Resize { .. } | Control::CloseTerminal | Control::AttachTerminal { .. } => {
+            change(Vec::new())
+        }
         // Save, create, rename, move and delete files; create, rename and remove worktrees;
         // commit.
         Control::ValidateWorktreeName { project, .. }

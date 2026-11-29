@@ -469,6 +469,11 @@ struct State {
     >,
     /// Every terminal id given while the service runs (29.14a): never given again.
     issued: std::sync::Mutex<HashSet<u32>>,
+    /// Where the sessions list reads which `claude` runs: this machine's processes, else (tests)
+    /// a `/proc`-shaped folder, never the real process table.
+    procs_dir: Option<PathBuf>,
+    /// The terminals in the shared scope (29.14a, [`State::rescope`]).
+    in_scope: std::sync::Mutex<HashSet<u32>>,
     /// Tells the service's life that a session ended (set by [`serve`]).
     life: std::sync::OnceLock<mpsc::Sender<Gone>>,
     /// Open terminals by the service's id, which is also the `HIVE_TERMINAL_ID`; each session
@@ -592,6 +597,8 @@ impl State {
             foreign: Default::default(),
             listed: Default::default(),
             issued: Default::default(),
+            in_scope: Default::default(),
+            procs_dir: None,
             life: Default::default(),
             terminals: Mutex::new(HashMap::new()),
             inputs: Default::default(),
@@ -670,6 +677,14 @@ impl State {
     fn with_power(mut self, power: Option<Box<dyn power::Power>>) -> Self {
         self.awake = std::sync::Mutex::new(power::Awake::new(power));
         self
+    }
+
+    /// The processes the sessions list reads: this machine's, or (tests) `dir`'s.
+    fn procs(&self) -> procs::Source<'_> {
+        match &self.procs_dir {
+            Some(dir) => procs::Source::Dir(dir),
+            None => procs::Source::System,
+        }
     }
 
     /// Starts from `usage`'s windows, kept across restarts (21.8).
@@ -821,6 +836,12 @@ impl State {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn in_scope(&self) -> std::sync::MutexGuard<'_, HashSet<u32>> {
+        self.in_scope
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn issued(&self) -> std::sync::MutexGuard<'_, HashSet<u32>> {
         self.issued
             .lock()
@@ -833,6 +854,15 @@ impl State {
         return self.shared();
         #[cfg(windows)]
         return false;
+    }
+
+    /// Who `session` is, by name: a teammate's display name (the Sharing list's), or the owner's
+    /// login.
+    fn name_of(&self, session: &Session) -> String {
+        match &session.who {
+            Some(guest) => guest.display.clone(),
+            None => crate::comments::author().login,
+        }
     }
 
     /// Who `session` is, by login: a teammate's, or the owner's own.
@@ -952,6 +982,11 @@ impl State {
             | Control::Comments { .. } => self.to_app(0, message).await,
             _ => self.reply(session, 0, message),
         }
+        // What the shared spaces hold may have changed: so may the terminals teammates watch
+        // (29.14a).
+        if matches!(message, Control::Spaces { .. }) {
+            self.terminals_changed().await;
+        }
     }
 
     /// Whether the terminal `channel` (the service's id) is in view in a focused app window.
@@ -1064,7 +1099,7 @@ impl State {
             let provenance = &state.provenance;
             // Claude keeps a record of each running `claude` beside its projects folder.
             let records = sessions.records();
-            running.extend(procs::claude_sessions(procs::Source::System, &records));
+            running.extend(procs::claude_sessions(state.procs(), &records));
             let (mut sessions, truncated, error) = sessions.list(projects, &running);
             let changed = provenance.files_changed(projects, hook::now_ms());
             for session in &mut sessions {
@@ -1888,16 +1923,21 @@ fn test_state_with(dir: &Path, power: Option<Box<dyn power::Power>>) -> Arc<Stat
         pending: Mutex::new(Vec::new()),
     };
     let projects = Projects::load(dir.join("spaces.json"), &dir.join("projects.json"));
-    let state = State::new(
+    // Its sessions' logs and processes are the test's own, never `~/.claude` nor the real
+    // process table.
+    let mut state = State::new(
         dir.into(),
         projects,
-        Sessions::new(None),
+        Sessions::new(Some(dir.join("claude-projects"))),
         settings::Store::load(dir.join("settings.json")),
         Ports::new(dir.join("ports.json")),
         crate::offers::Offers::new(dir.join("offered-pulls.json")),
         restore,
     )
     .with_power(power);
+    let procs = dir.join("procs");
+    let _ = std::fs::create_dir_all(&procs);
+    state.procs_dir = Some(procs);
     Arc::new(state)
 }
 
@@ -2165,7 +2205,14 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(matches!(frame.to_control(), Ok(Control::Sessions { .. })));
+        // The test's own logs and processes (none), never `~/.claude` nor the process table.
+        let sessions = frame.to_control();
+        let none = Control::Sessions {
+            sessions: Vec::new(),
+            error: None,
+            truncated: false,
+        };
+        assert_eq!(sessions.ok(), Some(none));
         tokio::time::sleep(wait).await;
         assert!(frames.try_recv().is_err());
         assert!(not_listed.try_recv().is_err());

@@ -308,7 +308,9 @@ fn samples() -> Vec<Control> {
             terminals: vec![multiplayer::SharedTerminal {
                 id: 7,
                 opener: s("alice"),
+                opener_name: s("Alice"),
                 driver: s("alice"),
+                driver_name: s("Alice"),
                 cwd: s("/r/src"),
                 worktree: Some(s("/r")),
                 cols: 120,

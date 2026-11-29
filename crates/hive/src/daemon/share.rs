@@ -92,7 +92,7 @@ pub(super) struct Share {
     /// When each teammate (by login) last had `gh` run for them (29.13b), across their sessions
     /// and reconnects.
     asked: Mutex<HashMap<String, Instant>>,
-    /// The spaces shared as last applied (29.14a): a change floors every terminal's watchers.
+    /// The people listed, as last applied (29.14a): someone added floors every terminal.
     applied: Mutex<std::collections::BTreeSet<String>>,
     /// The answers of the last pull requests, runs and job logs opened ([`OpenKey`]), for
     /// [`GH_KEPT`]: a teammate is served from them.
@@ -392,12 +392,12 @@ impl State {
                 }
                 *lock(&share.error) = None;
                 if let Some(group) = wanted {
+                    // Its terminals can be watched once it accepts anyone, never what they
+                    // printed before (29.14a).
+                    self.ring_all();
+                    self.rescope(true);
                     match self.open_shared(group) {
-                        Ok(opened) => {
-                            *open = Some(opened);
-                            // Its terminals can be watched from now on (29.14a).
-                            self.ring_all();
-                        }
+                        Ok(opened) => *open = Some(opened),
                         Err(err) => {
                             eprintln!("hive: cannot share this Hive: {err}");
                             *lock(&share.error) = Some(err);
@@ -423,17 +423,19 @@ impl State {
         for seat in lock(&share.guests).iter().filter(|seat| !listed(seat)) {
             seat.close.notify_one();
         }
-        // Shared now, or other spaces are: no teammate reads what the terminals printed before
-        // (29.14a, the orchestrator's default).
-        let shared = match current {
-            Some(_) => spaces(&sharing.spaces),
+        // Terminals entering the shared scope are floored, those leaving it unwatched by
+        // teammates (29.14a); someone newly listed never reads what was printed before (the
+        // orchestrator's defaults).
+        self.rescope(current.is_some());
+        let now: std::collections::BTreeSet<String> = match current {
+            Some(_) => sharing.people.iter().map(|p| p.login.clone()).collect(),
             None => std::collections::BTreeSet::new(),
         };
         let mut applied = lock(&share.applied);
-        if *applied != shared {
+        if now.difference(&applied).next().is_some() {
             self.floor_all();
-            *applied = shared;
         }
+        *applied = now;
     }
 
     /// The shared socket for `group`, accepting teammates, as a new opening.
@@ -964,9 +966,8 @@ impl State {
             Place::Space(id) => scope.has_space(id),
             Place::Token(token, path) => (self.projects.named(token))
                 .is_some_and(|worktree| resolved.inside(&worktree, path)),
-            Place::Terminal(id) => {
-                (self.listed().get(id)).is_some_and(|listed| resolved.held(Path::new(&listed.cwd)))
-            }
+            // In the shared scope now (`rescope`): the session's own rule is the watch's.
+            Place::Terminal(id) => self.in_scope().contains(id),
         })
     }
 }

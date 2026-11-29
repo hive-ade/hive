@@ -48,7 +48,9 @@
       {
         "id": 7,
         "opener": "alice",
+        "opener_name": "Alice",
         "driver": "alice",
+        "driver_name": "Alice",
         "cwd": "/r/src",
         "worktree": "/r",
         "cols": 120,

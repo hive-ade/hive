@@ -195,6 +195,8 @@ pub(super) struct Session {
     work: Work,
     /// The terminals it watches (29.14a), by its channel, and what of each its queue holds.
     pub(super) spectating: Arc<Watched>,
+    /// The `terminals` it was last told (29.14a): none at first.
+    terminals_told: Mutex<Vec<hive_protocol::multiplayer::SharedTerminal>>,
 }
 
 /// The terminals a session watches without driving (29.14a), by the channel it knows each by,
@@ -255,6 +257,12 @@ impl Watched {
     /// Whether `channel` names a watched terminal.
     pub(super) fn watches(&self, channel: u32) -> bool {
         self.terminal(channel).is_some()
+    }
+
+    /// Whether `channel` is a watch's, or an earlier one's whose output its queue still holds:
+    /// not to be given to another watch, whose count it would take.
+    pub(super) fn holds(&self, channel: u32) -> bool {
+        lock(&self.0).contains_key(&channel)
     }
 
     /// The channel `terminal` is watched on.
@@ -334,6 +342,7 @@ impl Session {
             space: Mutex::new(space),
             work: Work::default(),
             spectating: Arc::default(),
+            terminals_told: Mutex::default(),
         }
     }
 
@@ -513,6 +522,45 @@ impl Session {
             scope.is_none_or(|scope| scope.holds_id(id, sent.parent.as_deref()))
         };
         (sent.iter()).any(|(id, s)| held(id, s) && s.worktrees.iter().any(|w| w.path == path))
+    }
+
+    /// Whether `terminals` is news to it (not what it was last told, none at first); noted as
+    /// told when it is.
+    pub(super) fn tell_terminals(
+        &self,
+        terminals: &[hive_protocol::multiplayer::SharedTerminal],
+    ) -> bool {
+        let mut told = lock(&self.terminals_told);
+        let news = told.as_slice() != terminals;
+        if news {
+            *told = terminals.to_vec();
+        }
+        news
+    }
+
+    /// Notes it was sent the worktree `path` (a test's shortcut for a `projects` it was sent).
+    #[cfg(test)]
+    pub(super) fn sent_worktree(&self, path: &str) {
+        let worktree = Worktree {
+            id: path.into(),
+            name: path.into(),
+            path: path.into(),
+            branch: None,
+            main: true,
+            claude: false,
+            status: None,
+            review_of: None,
+        };
+        let sent = Sent {
+            parent: None,
+            worktrees: vec![worktree],
+        };
+        self.worktrees_sent().insert(path.into(), sent);
+    }
+
+    /// Whether it was sent the worktree `path` (29.14a: a terminal it may watch is in one).
+    pub(super) fn sees_worktree(&self, path: &str) -> bool {
+        self.sees(path, None)
     }
 
     /// Whether it was sent the project `id`, of a shared space (`scope`).

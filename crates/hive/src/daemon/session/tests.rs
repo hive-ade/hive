@@ -634,7 +634,9 @@ fn a_teammate_is_told_of_the_terminals_of_the_worktrees_it_was_sent_only() {
     let terminal = |id: u32, worktree: Option<&str>| hive_protocol::multiplayer::SharedTerminal {
         id,
         opener: "alice".into(),
+        opener_name: "Alice".into(),
         driver: "alice".into(),
+        driver_name: "Alice".into(),
         cwd: "/r".into(),
         worktree: worktree.map(str::to_owned),
         cols: 80,

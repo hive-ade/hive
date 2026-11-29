@@ -19,10 +19,13 @@ pub struct SharedTerminal {
     /// Its id in the service (never given again while the service runs): what `watch_terminal`
     /// names.
     pub id: u32,
-    /// The login of who opened it.
+    /// The login of who opened it, and their display name (the Sharing list's, else the login).
     pub opener: String,
-    /// The login of who types in it: its opener until 29.14b hands it over.
+    pub opener_name: String,
+    /// The login of who types in it, and their display name: its opener until 29.14b hands it
+    /// over.
     pub driver: String,
+    pub driver_name: String,
     /// The folder it was opened in, and the worktree holding it, if any.
     pub cwd: String,
     pub worktree: Option<String>,

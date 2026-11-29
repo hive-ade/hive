@@ -61,6 +61,9 @@ pub struct Fanout<K> {
     /// No watcher reads before this offset (29.14a): what was written before the terminal was
     /// shared.
     floor: u64,
+    /// The least a watcher not caught up is sent at once (a 32nd of its window): a slow one is
+    /// sent a few large frames, never so many small ones that its queue's frame cap drops it.
+    least: usize,
 }
 
 impl<K: Copy + Eq> Fanout<K> {
@@ -70,6 +73,7 @@ impl<K: Copy + Eq> Fanout<K> {
             window,
             readers: Vec::new(),
             floor: 0,
+            least: window / 32,
         }
     }
 
@@ -139,6 +143,8 @@ impl<K: Copy + Eq> Fanout<K> {
             }
             let out = match ring.read(r.offset, room) {
                 Some(bytes) if bytes.is_empty() => continue,
+                // Not caught up: it waits for more, so its frames stay large.
+                Some(bytes) if bytes.len() < self.least && r.unacked > 0 => continue,
                 Some(bytes) => Out::Bytes(bytes),
                 None => {
                     // The last window it can be sent: the most recent output, as much as the
@@ -497,5 +503,27 @@ mod tests {
         behind.floor(12);
         assert_eq!(behind.offset(1), Some(12));
         assert_eq!(behind.pump(&ring, none), vec![(1, bytes(b"xxxx"))]);
+    }
+
+    #[test]
+    fn a_watcher_not_caught_up_is_sent_large_frames_one_caught_up_any() {
+        let mut ring = ring(256, b"a");
+        let mut fanout = Fanout::new(64);
+        fanout.watch(1, 0);
+        // Caught up: what there is, however little.
+        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"a"))]);
+        // Not caught up: nothing under a 32nd of its window (2 bytes), then all of it.
+        ring.push(b"b");
+        assert_eq!(fanout.pump(&ring, none), vec![]);
+        ring.push(b"c");
+        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"bc"))]);
+        // Its queue counts too.
+        fanout.ack(1, 3);
+        ring.push(b"d");
+        assert_eq!(fanout.pump(&ring, |_| 1), vec![]);
+        assert_eq!(fanout.pump(&ring, none), vec![]);
+        fanout.ack(1, 1);
+        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"d"))]);
+        assert_eq!(Fanout::<u8>::new(WINDOW).least, 16 * 1024);
     }
 }

@@ -13,25 +13,91 @@ use crate::terminal::{self, Child, Input};
 use crate::{osc, procs, projects, watch};
 
 impl State {
-    /// Every terminal open, as `terminals` lists them (29.14a), in id order.
-    pub(super) fn terminals_message(&self) -> Control {
-        let listed = self.listed();
-        let terminals = listed.values().cloned().collect();
-        Control::Terminals { terminals }
+    /// Whether `session` may watch the terminal `terminal` (29.14a): one open, not its own; a
+    /// teammate's only in the shared scope, in a worktree it was sent. One rule for the list
+    /// and the watch.
+    pub(super) fn lists(&self, session: &Session, terminal: &SharedTerminal) -> bool {
+        let shared = || {
+            let worktree = terminal.worktree.as_deref();
+            self.in_scope().contains(&terminal.id)
+                && worktree.is_some_and(|w| session.sees_worktree(w))
+        };
+        !session.channels().maps(terminal.id) && (session.owner() || shared())
     }
 
-    /// Tells a session that joins the terminals open, if any (29.14a; none: the app has none).
+    /// The terminals `session` may watch, in id order.
+    pub(super) fn terminals_for(&self, session: &Session) -> Vec<SharedTerminal> {
+        let listed: Vec<SharedTerminal> = self.listed().values().cloned().collect();
+        listed
+            .into_iter()
+            .filter(|t| self.lists(session, t))
+            .collect()
+    }
+
+    /// Tells `session` the terminals it may watch, when that is news to it (29.14a; at first it
+    /// has none).
     pub(super) fn terminals_to(&self, session: &Session) {
-        if !self.listed().is_empty() {
-            self.reply(session, 0, &self.terminals_message());
+        let terminals = self.terminals_for(session);
+        if session.tell_terminals(&terminals) {
+            self.reply(session, 0, &Control::Terminals { terminals });
         }
     }
 
-    /// Tells every session the terminals open, while the service is shared (29.14a): a
-    /// teammate's of the shared spaces only.
+    /// Tells every session the terminals it may watch, when that changed (29.14a): none once
+    /// sharing turns off, so no list goes stale.
     pub(super) async fn terminals_changed(&self) {
-        if self.shared_now() {
-            self.to_app(0, &self.terminals_message()).await;
+        let shared = self.shared_now();
+        self.rescope(shared);
+        for session in self.apps.all() {
+            let terminals = match shared {
+                true => self.terminals_for(&session),
+                false => Vec::new(),
+            };
+            if session.tell_terminals(&terminals) {
+                self.reply(&session, 0, &Control::Terminals { terminals });
+            }
+        }
+    }
+
+    /// Which terminals are in the shared scope now (29.14a): each in a worktree of a project
+    /// of a shared space, while `shared`. One newly in is floored (no teammate reads what it
+    /// printed before, the orchestrator's default); one that left is unwatched by every
+    /// teammate watching it, told it ended there.
+    pub(super) fn rescope(&self, shared: bool) {
+        let listed: Vec<SharedTerminal> = self.listed().values().cloned().collect();
+        let now: HashSet<u32> = match shared {
+            true => {
+                let scope = self.shared_scope();
+                let projects = tokio::task::block_in_place(|| self.projects.list());
+                let held = |worktree: &str| {
+                    let holding = |p: &&hive_protocol::Project| {
+                        p.worktrees.iter().any(|w| w.path == worktree)
+                    };
+                    projects
+                        .iter()
+                        .find(holding)
+                        .is_some_and(|p| scope.holds(p))
+                };
+                let inside = listed
+                    .iter()
+                    .filter(|t| t.worktree.as_deref().is_some_and(held));
+                inside.map(|t| t.id).collect()
+            }
+            false => HashSet::new(),
+        };
+        let was = std::mem::replace(&mut *self.in_scope(), now.clone());
+        for id in now.difference(&was) {
+            if let Some((_, output)) = self.inputs().get(id) {
+                output.floor();
+            }
+        }
+        for id in was.difference(&now) {
+            for session in self.apps.all().iter().filter(|s| !s.owner()) {
+                if let Some(channel) = session.spectating.channel_of(*id) {
+                    self.unwatch_terminal(session, channel);
+                    self.reply(session, channel, &Control::TerminalExited { code: None });
+                }
+            }
         }
     }
 
@@ -45,8 +111,7 @@ impl State {
     }
 
     /// From now on no watcher of any terminal reads what it wrote before (29.14a, the
-    /// orchestrator's default): what a terminal printed before its space was shared stays the
-    /// owner's.
+    /// orchestrator's default): someone newly listed never reads what was printed before.
     #[cfg(unix)]
     pub(super) fn floor_all(&self) {
         for (_, output) in self.inputs().values() {
@@ -69,7 +134,7 @@ impl State {
             return refused("terminal channels start at 1".to_owned());
         }
         if session.channels().terminal(channel, false).is_some()
-            || session.spectating.watches(channel)
+            || session.spectating.holds(channel)
         {
             return refused(format!("terminal {channel} is already open"));
         }
@@ -84,6 +149,13 @@ impl State {
         let (Some(listed), Some(output)) = (listed, output) else {
             return refused(format!("terminal {terminal} is not open"));
         };
+        // The same rule as its list: never one it may not see.
+        if !self.lists(session, &listed) {
+            return refused(format!("terminal {terminal} is not open"));
+        }
+        if !output.has_ring() {
+            return refused(format!("terminal {terminal} is not shared"));
+        }
         let queued = session.spectating.start(channel, terminal);
         let watcher = terminal::Watcher {
             key: session.id,
@@ -96,10 +168,8 @@ impl State {
             account: listed.account.clone(),
         };
         self.reply(session, channel, &opened);
-        if !output.watch(watcher, from) {
-            session.spectating.stop(channel);
-            refused(format!("terminal {terminal} is not shared"));
-        }
+        // It has a ring (above), and rings are never taken away.
+        let _ = output.watch(watcher, from);
     }
 
     /// `session` stops watching the terminal its `channel` names (29.14a); nothing for one it
@@ -206,8 +276,9 @@ impl State {
     /// `terminal_exited` (its exit went to no app); one that is not kept, or that another
     /// session has, an error.
     pub(super) async fn attach(&self, session: &Session, channel: u32, from: u64) {
-        // A watched terminal is its driver's to attach (29.14a): never a watcher's.
-        if session.spectating.watches(channel) {
+        // A watched terminal is its driver's to attach (29.14a): never a watcher's, nor on a
+        // channel whose watch's output its queue still holds.
+        if session.spectating.holds(channel) {
             let message = format!("terminal {channel} is not kept");
             return self.reply(session, channel, &Control::Error { message });
         }
@@ -234,7 +305,7 @@ impl State {
     /// The service's id for a terminal `session` opens on its `channel`: the channel itself,
     /// as with one app, unless another session has a terminal by that id; then the next id no
     /// terminal and no session has. Called with the terminals held.
-    fn new_terminal(
+    pub(super) fn new_terminal(
         &self,
         session: &Session,
         channel: u32,
@@ -242,6 +313,10 @@ impl State {
     ) -> Result<u32, String> {
         if channel == 0 {
             return Err("terminal channels start at 1".to_owned());
+        }
+        // A channel a watch has, or had with output still queued (29.14a).
+        if session.spectating.holds(channel) {
+            return Err(format!("terminal {channel} is already open"));
         }
         let mine = session.channels().terminal(channel, false);
         let others = self.taken(channel, Some(session));
@@ -348,7 +423,9 @@ impl State {
                             let entry = SharedTerminal {
                                 id,
                                 opener: self.login_of(session),
+                                opener_name: self.name_of(session),
                                 driver: self.login_of(session),
+                                driver_name: self.name_of(session),
                                 cwd: cwd.to_owned(),
                                 worktree: worktree.clone(),
                                 cols,
@@ -976,7 +1053,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_teammates_terminal_names_them_as_its_commits_author_over_the_space() {
         use hive_protocol::ShareRole;
         let dir = tempfile::tempdir().unwrap();
@@ -1038,7 +1115,9 @@ mod tests {
         let entry = SharedTerminal {
             id,
             opener: "alice".into(),
+            opener_name: "Alice".into(),
             driver: "alice".into(),
+            driver_name: "Alice".into(),
             cwd: cwd.into(),
             worktree: Some(cwd.into()),
             cols: 80,
@@ -1078,6 +1157,9 @@ mod tests {
         // Bob watches it.
         let viewer = ShareRole::Collaborator;
         let (bob, mut to_bob, mut bob_out) = super::super::test_guest(&state, viewer, None);
+        // In a shared space's worktree it was sent (29.14a).
+        state.in_scope().insert(5);
+        bob.sent_worktree("/r");
         state.watch_terminal(&bob, 3, (5, 0));
         assert!(matches!(
             drained(&mut to_bob).0[..],
@@ -1123,6 +1205,9 @@ mod tests {
         }
         let viewer = ShareRole::Viewer;
         let (bob, _, mut bob_out) = super::super::test_guest(&state, viewer, None);
+        // In a shared space's worktree it was sent (29.14a).
+        state.in_scope().insert(5);
+        bob.sent_worktree("/r");
         let mut queued = 0;
         for channel in 1..=4 {
             state.watch_terminal(&bob, channel, (5, 0));
@@ -1133,12 +1218,14 @@ mod tests {
         // Written out, it is sent more.
         bob.spectating.written(1, crate::fanout::WINDOW);
         state.watch_terminal(&bob, 5, (5, 0));
-        assert!(drained(&mut bob_out).1 > 0);
-        // The terminal gone: its acknowledgement and its unwatch do nothing; once it ended, no
-        // session watches it and it is no longer listed.
+        assert_eq!(drained(&mut bob_out).1, crate::fanout::WINDOW);
+        // The terminal gone: its acknowledgement sends nothing, its unwatch still stops the
+        // watch; once it ended, no session watches it and it is no longer listed.
         state.inputs().remove(&5);
         state.ack(&bob, 5, 10);
+        assert_eq!(drained(&mut bob_out), (Vec::new(), 0));
         state.unwatch_terminal(&bob, 5);
+        assert!(!bob.spectating.watches(5));
         state.watch_terminal(&bob, 6, (5, 0));
         assert!(!bob.spectating.watches(6));
         bob.spectating.start(7, 5);
@@ -1164,6 +1251,9 @@ mod tests {
         assert!(output.send(b"shared").await);
         let viewer = ShareRole::Viewer;
         let (bob, _, mut bob_out) = super::super::test_guest(&state, viewer, None);
+        // In a shared space's worktree it was sent (29.14a).
+        state.in_scope().insert(5);
+        bob.sent_worktree("/r");
         state.watch_terminal(&bob, 1, (5, 0));
         let mut got = Vec::new();
         while let Ok(frame) = bob_out.try_recv() {
@@ -1196,5 +1286,34 @@ mod tests {
         assert!(!probe(&fresh));
         fresh.ring_if(true);
         assert!(probe(&fresh));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_watchers_acknowledgement_through_the_service_makes_room_in_its_window_only() {
+        use hive_protocol::ShareRole;
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let (alice, _, _) = super::super::test_app(&state, None);
+        let (_typed, output) = shared_terminal(&state, &alice, 5, "/r");
+        let chunk = vec![b'x'; 64 * 1024];
+        for _ in 0..16 {
+            assert!(output.send(&chunk).await);
+            output.ack(u32::MAX);
+        }
+        let viewer = ShareRole::Viewer;
+        let (bob, _, mut bob_out) = super::super::test_guest(&state, viewer, None);
+        state.in_scope().insert(5);
+        bob.sent_worktree("/r");
+        state.watch_terminal(&bob, 1, (5, 0));
+        assert_eq!(drained(&mut bob_out).1, crate::fanout::WINDOW);
+        // Written out but not acknowledged: its window is still full.
+        bob.spectating.written(1, crate::fanout::WINDOW);
+        assert!(output.send(&chunk).await);
+        output.ack(u32::MAX);
+        assert_eq!(drained(&mut bob_out).1, 0);
+        // Acknowledged through the service: as much again.
+        state.ack(&bob, 1, u32::try_from(crate::fanout::WINDOW).unwrap());
+        assert_eq!(drained(&mut bob_out).1, crate::fanout::WINDOW);
     }
 }
