@@ -496,6 +496,9 @@ struct State {
     comments: crate::comments::Comments,
     /// The people the review comments of shared spaces mention (29.17).
     mentions: crate::mentions::Mentions,
+    /// Held from listing a person's mentions to queuing them (29.17): two sends never pass each
+    /// other, so an app's last list is the newest.
+    mentions_sent: std::sync::Mutex<()>,
     restore: Restore,
     /// The worktree statuses the apps have, so only changes are sent.
     sent: std::sync::Mutex<health::Sent>,
@@ -604,6 +607,7 @@ impl State {
             seen: crate::seen::Seen::new(restore.file.with_file_name("seen.json")),
             comments: crate::comments::Comments::new(restore.file.with_file_name("comments.json")),
             mentions: crate::mentions::Mentions::load(restore.file.with_file_name("mentions.json")),
+            mentions_sent: std::sync::Mutex::default(),
             restore,
             sent: Default::default(),
             owned: Default::default(),
@@ -1466,6 +1470,8 @@ impl State {
         if logins.is_empty() {
             return;
         }
+        let _sending =
+            (self.mentions_sent.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
         for session in self.apps.all() {
             let login = self.mentioned_login(&session);
             if logins.contains(&login) {

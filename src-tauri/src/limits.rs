@@ -126,6 +126,9 @@ pub(crate) struct Rate {
     frames: Window,
     bytes: Window,
     alerts: Window,
+    /// The mention ids of the link's last `mentions` (29.17, at most [`MENTIONS`]): a list
+    /// counts as a notification only with an unread one not among them, as the UI alerts.
+    mentions: Vec<String>,
 }
 
 impl Rate {
@@ -143,7 +146,7 @@ impl Rate {
     /// `message`, read at `now`, would show an OS notification ([`alerting`]); an error once
     /// there were too many.
     pub(crate) fn alert(&mut self, now: Instant, message: &Value) -> Result<(), String> {
-        let n = usize::from(alerting(message));
+        let n = usize::from(alerting(message) || self.new_mention(message));
         if self.alerts.add(now, ALERT_WINDOW, n) > ALERTS {
             return Err(format!(
                 "sent more than {ALERTS} notifications in 10 seconds"
@@ -153,15 +156,28 @@ impl Rate {
     }
 }
 
-/// Whether the UI may show an OS notification for `message` (`src/notify.ts`): a command that
-/// finished, a program's notification, a usage alert, an agent's state or background command
-/// (28.8) that says `notify`, or a person's mentions with one unread (29.17).
+impl Rate {
+    /// Whether `message` is a `mentions` (29.17) with an unread mention the link's last one did
+    /// not hold, which the UI alerts on; its ids are kept for the next.
+    fn new_mention(&mut self, message: &Value) -> bool {
+        if message["type"] != "mentions" {
+            return false;
+        }
+        let items = message["items"].as_array().map_or(&[][..], Vec::as_slice);
+        let id = |m: &Value| m["id"].as_str().unwrap_or_default().to_owned();
+        let fresh = (items.iter()).any(|m| m["read"] == false && !self.mentions.contains(&id(m)));
+        self.mentions = items.iter().take(MENTIONS).map(id).collect();
+        fresh
+    }
+}
+
+/// Whether the UI shows an OS notification for `message` (`src/notify.ts`): a command that
+/// finished, a program's notification, a usage alert, or an agent's state or background command
+/// (28.8) that says `notify`. A `mentions` is counted apart ([`Rate::alert`]).
 pub(crate) fn alerting(message: &Value) -> bool {
     let kind = message["type"].as_str().unwrap_or_default();
     let always = ["command_finished", "terminal_notification", "usage_alert"];
-    let items = message["items"].as_array();
-    let unread = items.is_some_and(|items| items.iter().any(|m| m["read"] == false));
-    always.contains(&kind) || message["notify"] == true || (kind == "mentions" && unread)
+    always.contains(&kind) || message["notify"] == true
 }
 
 /// A remote's `message` for the UI as its own type would write it (`Control`): a field of

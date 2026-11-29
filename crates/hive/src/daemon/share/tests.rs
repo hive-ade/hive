@@ -2917,7 +2917,11 @@ async fn a_reloaded_ui_gets_its_mentions_again_on_resync() {
     // A reload replays the welcome (the app clears its list) then asks again: each is sent its own.
     let resync = Frame::control(0, &Control::Resync);
     alice.1.send(resync.clone()).await.unwrap();
-    assert_eq!(mentions_of(&mut alice).await.len(), 1);
+    let hers = mentions_of(&mut alice).await;
+    assert_eq!(
+        hers,
+        [(1, "alice".to_owned(), "a.txt".to_owned(), 1, false)]
+    );
     bob.1.send(resync).await.unwrap();
     let his = mentions_of(&mut bob).await;
     assert_eq!(his, [(2, "alice".to_owned(), "a.txt".to_owned(), 1, false)]);
