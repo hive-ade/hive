@@ -924,6 +924,37 @@ mod tests {
     }
 
     #[test]
+    fn a_teammate_s_size_counts_at_least_what_they_take_in_the_file() {
+        let repo = Repo::new();
+        let head = repo.head();
+        repo.write("a", "a2");
+        repo.mark(&head, &["a"], true);
+        let without = std::fs::read(&repo.file).unwrap().len() as u64;
+        mark_as(&repo, Person::Guest("bob"), &["a"], true);
+        let with = std::fs::read(&repo.file).unwrap().len() as u64;
+        let all = repo.seen.store.all();
+        let size = guest_size(&all, "bob");
+        let marks = serde_json::to_vec(&all[&repo.path()].guests["bob"]).unwrap();
+        assert_eq!(size, (marks.len() + 3 + repo.path().len() + 32) as u64);
+        assert!(size >= with - without, "{size} {with} {without}");
+        // Exactly at the room: kept, nothing of theirs goes.
+        let exact = Seen::with_limits(repo.file.clone(), FILE_LIMIT, size);
+        let files = changes::list(&repo.dir, None).unwrap().files;
+        let path = repo.path();
+        let bob = Person::Guest("bob");
+        exact
+            .mark_for(bob, &path, &head, &files, &["a".into()], true)
+            .unwrap();
+        assert_eq!(marks_of(&repo, bob, &head), [Some(Marked)]);
+        let small = Seen::with_limits(repo.file.clone(), FILE_LIMIT, size - 1);
+        assert!(
+            small
+                .mark_for(bob, &path, &head, &files, &["a".into()], true)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn a_worktree_removed_forgets_its_marks_and_the_file_is_capped() {
         let repo = Repo::new();
         let head = repo.head();
