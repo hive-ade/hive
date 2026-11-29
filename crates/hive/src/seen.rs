@@ -4,6 +4,10 @@
 //! (`git hash-object --no-filters`). A file whose identity changed since is "changed since seen",
 //! unseen again. Marks live in `<data>/seen.json` ([`WorktreeStore`]), never inside `.git`
 //! (#56), and go with the worktree.
+//!
+//! Marks are per person (29.17): the owner's, and each teammate's by login. A worktree's entry
+//! has a format version (`"v": 2`); one without (written before 29.17, when only the owner
+//! marked) is read as the owner's marks, and saved in the new form at its next change.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
@@ -11,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use hive_protocol::{ChangedFile, DiffBase, SeenMark};
+use serde::{Deserialize, Serialize};
 
 use crate::changes::{self, Against};
 use crate::git;
@@ -26,9 +31,91 @@ const NONE: &str = "-";
 /// A worktree's marks: by base, each marked file's diff identity.
 type Marks = BTreeMap<String, BTreeMap<String, String>>;
 
+/// The format of a worktree's entry.
+const VERSION: u8 = 2;
+
+/// Whose marks (29.17): the owner's, or a teammate's by login. The owner is never named in the
+/// file, so marks made before sharing are theirs whatever their login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Person<'a> {
+    Owner,
+    Guest(&'a str),
+}
+
+/// A worktree's marks by person.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Entry")]
+struct People {
+    #[serde(rename = "v")]
+    version: u8,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    owner: Marks,
+    /// By login.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    guests: BTreeMap<String, Marks>,
+}
+
+impl Default for People {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            owner: Marks::new(),
+            guests: BTreeMap::new(),
+        }
+    }
+}
+
+impl People {
+    fn of(&mut self, person: Person<'_>) -> &mut Marks {
+        match person {
+            Person::Owner => &mut self.owner,
+            Person::Guest(login) => self.guests.entry(login.to_owned()).or_default(),
+        }
+    }
+
+    fn take(mut self, person: Person<'_>) -> Marks {
+        match person {
+            Person::Owner => self.owner,
+            Person::Guest(login) => self.guests.remove(login).unwrap_or_default(),
+        }
+    }
+}
+
+/// A worktree's entry as read: versioned, or the marks of before 29.17 (the owner's).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Entry {
+    Current {
+        /// Only told apart: every version so far is read alike.
+        #[serde(rename = "v")]
+        _version: u8,
+        #[serde(default)]
+        owner: Marks,
+        #[serde(default)]
+        guests: BTreeMap<String, Marks>,
+    },
+    Old(Marks),
+}
+
+impl From<Entry> for People {
+    fn from(entry: Entry) -> Self {
+        match entry {
+            Entry::Current { owner, guests, .. } => Self {
+                owner,
+                guests,
+                ..Self::default()
+            },
+            Entry::Old(owner) => Self {
+                owner,
+                ..Self::default()
+            },
+        }
+    }
+}
+
 /// The seen marks of every worktree.
 pub struct Seen {
-    store: WorktreeStore<Marks>,
+    store: WorktreeStore<People>,
 }
 
 impl Seen {
@@ -47,11 +134,23 @@ impl Seen {
         self.store.forget(worktrees)
     }
 
-    /// Sets the mark of each of `files` (the worktree's changes `against` its base) that has one:
-    /// seen while its diff is the one it was marked on, else changed (also when git cannot
-    /// tell: a seen file is never shown seen unchecked).
+    /// Sets the owner's marks on `files`: [`Seen::apply_for`] the owner.
     pub fn apply(&self, worktree: &str, against: &Against, files: &mut [ChangedFile]) {
-        let Some(marks) = self.store.get(worktree).remove(&key(against)) else {
+        self.apply_for(Person::Owner, worktree, against, files);
+    }
+
+    /// Sets `person`'s mark of each of `files` (the worktree's changes `against` its base) that
+    /// has one: seen while its diff is the one it was marked on, else changed (also when git
+    /// cannot tell: a seen file is never shown seen unchecked).
+    pub fn apply_for(
+        &self,
+        person: Person<'_>,
+        worktree: &str,
+        against: &Against,
+        files: &mut [ChangedFile],
+    ) {
+        let mut marks = self.store.get(worktree).take(person);
+        let Some(marks) = marks.remove(&key(against)) else {
             return;
         };
         let marked: Vec<&ChangedFile> = files
@@ -74,11 +173,24 @@ impl Seen {
         }
     }
 
-    /// Marks the `paths` among `files` (the worktree's changes `against` its base) as seen as
-    /// they are now, or not (`seen` false); other paths are ignored. The marks of files no longer
-    /// changed go too.
+    /// Marks files as the owner: [`Seen::mark_for`] the owner.
     pub fn mark(
         &self,
+        worktree: &str,
+        against: &Against,
+        files: &[ChangedFile],
+        paths: &[String],
+        seen: bool,
+    ) -> io::Result<()> {
+        self.mark_for(Person::Owner, worktree, against, files, paths, seen)
+    }
+
+    /// Marks, as `person`, the `paths` among `files` (the worktree's changes `against` its base)
+    /// as seen as they are now, or not (`seen` false); other paths are ignored. Their marks of
+    /// files no longer changed go too.
+    pub fn mark_for(
+        &self,
+        person: Person<'_>,
         worktree: &str,
         against: &Against,
         files: &[ChangedFile],
@@ -99,7 +211,8 @@ impl Seen {
             HashMap::new()
         };
         let listed: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
-        self.store.update(worktree, |all| {
+        self.store.update(worktree, |people| {
+            let all = people.of(person);
             let marks = all.entry(key(against)).or_default();
             marks.retain(|path, _| listed.contains(path.as_str()));
             for file in chosen {
@@ -110,6 +223,11 @@ impl Seen {
             }
             if marks.is_empty() {
                 all.remove(&key(against));
+            }
+            if let Person::Guest(login) = person
+                && people.guests.get(login).is_some_and(BTreeMap::is_empty)
+            {
+                people.guests.remove(login);
             }
         })
     }
@@ -509,6 +627,99 @@ mod tests {
         assert_eq!(ids["c"], "2".repeat(40));
         assert_eq!(ids["n"], z);
         assert!(!ids.contains_key("b"));
+    }
+
+    /// `person`'s marks of the changes against `against`.
+    fn marks_of(repo: &Repo, person: Person<'_>, against: &Against) -> Vec<Option<SeenMark>> {
+        let mut files = changes::list(&repo.dir, against.commit.as_deref())
+            .unwrap()
+            .files;
+        repo.seen
+            .apply_for(person, &repo.path(), against, &mut files);
+        files.into_iter().map(|f| f.seen).collect()
+    }
+
+    fn mark_as(repo: &Repo, person: Person<'_>, paths: &[&str], seen: bool) {
+        let head = repo.head();
+        let files = changes::list(&repo.dir, None).unwrap().files;
+        let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
+        let path = repo.path();
+        repo.seen
+            .mark_for(person, &path, &head, &files, &paths, seen)
+            .unwrap();
+    }
+
+    fn json(repo: &Repo) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(&repo.file).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn each_person_has_their_own_marks() {
+        let repo = Repo::new();
+        let head = repo.head();
+        repo.write("a", "a2");
+        repo.write("b", "b2");
+        let bob = Person::Guest("bob");
+        mark_as(&repo, bob, &["a"], true);
+        mark_as(&repo, Person::Guest("carol"), &["b"], true);
+        repo.mark(&head, &["a", "b"], true);
+        assert_eq!(marks_of(&repo, bob, &head), [Some(Marked), None]);
+        assert_eq!(
+            marks_of(&repo, Person::Guest("carol"), &head),
+            [None, Some(Marked)]
+        );
+        assert_eq!(marks_of(&repo, Person::Owner, &head), [Some(Marked); 2]);
+        assert_eq!(marks_of(&repo, Person::Guest("dave"), &head), [None, None]);
+        // Versioned, the owner unnamed, teammates by login.
+        let worktree = &json(&repo)[repo.path()];
+        assert_eq!(worktree["v"], 2);
+        assert_eq!(worktree["owner"]["head"].as_object().unwrap().len(), 2);
+        let guests: Vec<&String> = worktree["guests"].as_object().unwrap().keys().collect();
+        assert_eq!(guests, ["bob", "carol"]);
+        // A teammate's last mark gone: their key goes; the others' marks stay.
+        mark_as(&repo, bob, &["a"], false);
+        let worktree = &json(&repo)[repo.path()];
+        let guests: Vec<&String> = worktree["guests"].as_object().unwrap().keys().collect();
+        assert_eq!(guests, ["carol"]);
+        assert_eq!(marks_of(&repo, Person::Owner, &head), [Some(Marked); 2]);
+        mark_as(&repo, Person::Guest("carol"), &["b"], false);
+        let worktree = &json(&repo)[repo.path()];
+        assert!(worktree.get("guests").is_none(), "{worktree}");
+        // The owner's last ones too: nothing is left of the worktree.
+        repo.mark(&head, &["a", "b"], false);
+        assert_eq!(std::fs::read_to_string(&repo.file).unwrap(), "{}");
+    }
+
+    #[test]
+    fn marks_from_before_people_are_the_owner_s() {
+        let repo = Repo::new();
+        let head = repo.head();
+        repo.write("a", "a2");
+        repo.write("b", "b2");
+        repo.mark(&head, &["a"], true);
+        // Today's file without people: `{worktree: {base: {path: id}}}`.
+        let mut all = json(&repo);
+        let worktree = all[repo.path()]["owner"].take();
+        all[repo.path()] = worktree;
+        std::fs::write(&repo.file, all.to_string()).unwrap();
+        assert!(all[repo.path()].get("v").is_none(), "{all}");
+        assert_eq!(marks_of(&repo, Person::Owner, &head), [Some(Marked), None]);
+        assert_eq!(marks_of(&repo, Person::Guest("bob"), &head), [None, None]);
+        // A teammate's mark saves the new form, the owner's marks kept as theirs.
+        mark_as(&repo, Person::Guest("bob"), &["b"], true);
+        let worktree = &json(&repo)[repo.path()];
+        assert_eq!(worktree["v"], 2);
+        assert_eq!(worktree["owner"]["head"].as_object().unwrap().len(), 1);
+        assert_eq!(marks_of(&repo, Person::Owner, &head), [Some(Marked), None]);
+        assert_eq!(
+            marks_of(&repo, Person::Guest("bob"), &head),
+            [None, Some(Marked)]
+        );
+        // A later version's entry is read alike.
+        let mut all = json(&repo);
+        all[repo.path()]["v"] = 3.into();
+        std::fs::write(&repo.file, all.to_string()).unwrap();
+        assert_eq!(marks_of(&repo, Person::Owner, &head), [Some(Marked), None]);
     }
 
     #[test]
