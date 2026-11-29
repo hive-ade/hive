@@ -22,10 +22,10 @@ test("the shared terminals: one the teammate drives, one handed over to Bob, at 
   }
 });
 
-test("a shared terminal's output fills its rows but the last, under its driver's prompt", () => {
+test("a shared terminal's output fills its rows but the last, under the owner's prompt, whoever drives (D29.2)", () => {
   const bob = MOCK_SHARED_TERMINALS[1] as SharedTerminal;
   const lines = mockSharedOutput(bob).split("\r\n");
-  expect(lines[0]).toBe("bob@shared /home/alice/web/.claude/worktrees/login/src % claude");
+  expect(lines[0]).toBe("alice@shared /home/alice/web/.claude/worktrees/login/src % claude");
   // The prompt line, a line per row but the last two, and the cursor's empty one.
   expect(lines).toHaveLength(24);
   expect(lines.slice(1, -1).every((line) => line === "Working…")).toBe(true);

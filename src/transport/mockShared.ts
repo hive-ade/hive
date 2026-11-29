@@ -50,8 +50,11 @@ export const MOCK_SHARED_TERMINALS: readonly SharedTerminal[] = [
   },
 ];
 
-/** What a watched terminal of the mock has printed: its driver's prompt and a line per row. */
+/**
+ * What a watched terminal of the mock has printed: the owner's prompt, whoever drives (every
+ * shared terminal runs as the owner, D29.2), and a line per row.
+ */
 export function mockSharedOutput(terminal: SharedTerminal): string {
-  const prompt = `${terminal.driver}@shared ${terminal.cwd} % `;
+  const prompt = `${MOCK_TEAMMATE}@shared ${terminal.cwd} % `;
   return `${prompt}claude\r\n${"Working…\r\n".repeat(terminal.rows - 2)}`;
 }

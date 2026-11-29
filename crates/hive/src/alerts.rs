@@ -54,7 +54,9 @@ pub struct Alerted {
 }
 
 /// The agent's `pending` and `notify` for each of `sessions`, in their order. `driver` is its
-/// terminal's driver, `None` for an agent with no terminal.
+/// terminal's driver, `None` for an agent with no terminal. The daemon passes only the sessions
+/// this agent is sent to (the owner's, and the teammates' whose shared spaces hold it): `every`
+/// never reaches past what a session may see.
 pub fn targets<S: Copy>(
     alarm: Alarm,
     driver: Option<Person<'_>>,
