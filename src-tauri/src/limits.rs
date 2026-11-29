@@ -170,7 +170,14 @@ pub(crate) fn typed(message: Value) -> Result<Value, String> {
     let kind = message["type"].as_str().unwrap_or_default().to_owned();
     let (channel, host) = (message["channel"].clone(), message["host"].clone());
     let control = serde_json::from_value::<Control>(message);
-    let control = control.map_err(|_| format!("sent a {kind} the app cannot read"))?;
+    let mut control = control.map_err(|_| format!("sent a {kind} the app cannot read"))?;
+    // The display names in presence (29.15), as `welcome`'s `you`: without control or invisible
+    // characters, at most 40 (spike §8, app side, point 2).
+    if let Control::Presence { people } = &mut control {
+        for person in people {
+            person.display = crate::remote::shown_name(&person.display);
+        }
+    }
     let mut typed = serde_json::to_value(control).unwrap_or_default();
     typed["channel"] = channel;
     typed["host"] = host;

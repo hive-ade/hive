@@ -31,6 +31,22 @@ fn a_refusal_names_a_request_type_only_never_the_remote_s_own_text() {
 }
 
 #[test]
+fn a_display_name_in_presence_loses_what_hides_or_reorders_text_and_is_clipped() {
+    let person = |display: &str| {
+        json!({"name": "bob", "display": display, "app": "a", "color": 1, "worktree": null,
+               "tab": null, "line": null, "focused": true, "away": false, "reconnecting": false})
+    };
+    let long = "b".repeat(50);
+    let message = json!({"type": "presence", "host": "a",
+        "people": [person("Bo\u{202E}b\u{200B}\n"), person(&long)]});
+    let shown = typed(message).unwrap();
+    assert_eq!(shown["people"][0]["display"], "Bob");
+    assert_eq!(shown["people"][1]["display"], "b".repeat(40));
+    assert_eq!(shown["people"][0]["name"], "bob");
+    assert_eq!(shown["host"], "a");
+}
+
+#[test]
 fn more_than_the_rate_in_a_second_is_a_flood() {
     let mut rate = Rate::default();
     let start = Instant::now();

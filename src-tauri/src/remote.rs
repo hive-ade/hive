@@ -706,12 +706,18 @@ pub(crate) fn welcomed(link: &mut Link) {
         state["shared"] = shared.into();
         let joined = link.owner.is_some();
         if let Some(you) = you.filter(|you| joined && check_login(&you.name).is_ok()) {
-            let shown = you.display.chars().filter(|&c| !invisible(c));
-            let display: String = shown.take(DISPLAY_LIMIT).collect();
+            let display = shown_name(&you.display);
             state["you"] = json!({"name": you.name, "display": display, "role": you.role});
         }
     }
     status(link, state);
+}
+
+/// A display name a shared service sent, as the UI shows it: without control or invisible
+/// characters, clipped again at [`DISPLAY_LIMIT`] (spike §8, app side, point 2).
+pub(crate) fn shown_name(display: &str) -> String {
+    let shown = display.chars().filter(|&c| !invisible(c));
+    shown.take(DISPLAY_LIMIT).collect()
 }
 
 /// Control characters, and the format characters that would make shown text invisible or

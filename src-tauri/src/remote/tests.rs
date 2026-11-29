@@ -1653,6 +1653,15 @@ async fn the_local_settings_link_the_hosts_and_requests_go_to_each_host_s_link()
         (&shown["host"], &shown["request"]),
         (&json!("gpu"), &json!("save_file"))
     );
+    // Where the others are on a shared service (29.15), its display names shown plainly.
+    let presence = json!({"type": "presence", "people": [{"name": "bob", "display": "B\u{202E}ob",
+        "app": "a1", "color": 2, "worktree": "/r", "tab": {"kind": "diff", "path": "a.rs"},
+        "line": 4, "focused": true, "away": false, "reconnecting": false}]});
+    remote.writer.send(raw(&presence)).await.unwrap();
+    let shown = next_of(&mut rx, "presence").await;
+    assert_eq!(shown["host"], "gpu");
+    assert_eq!(shown["people"][0]["display"], "Bob");
+    assert_eq!(shown["people"][0]["tab"]["path"], "a.rs");
     let state = |state: &str| json!({"type": "agent_state", "id": "a", "state": state, "urgency": 2, "pending": false, "interrupted": false, "alert": null, "notify": false, "subagents": [], "activity": null, "since_ms": 1});
     remote.writer.send(raw(&state("working"))).await.unwrap();
     assert_eq!(next_of(&mut rx, "agent_state").await["host"], "gpu");
