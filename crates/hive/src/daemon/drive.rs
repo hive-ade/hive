@@ -82,8 +82,13 @@ impl Drives {
 
     /// Nobody connected drives `terminal` now (its app left, or dropped): its driver's login
     /// and `app_id` are kept, so the same app back drives it again.
-    fn orphan(&self, terminal: u32) {
-        if let Some(drive) = lock(&self.drives).get_mut(&terminal) {
+    /// Only while `session` drives it: one given to another app meanwhile stays theirs.
+    pub(super) fn orphan(&self, terminal: u32, session: u64) {
+        let mut drives = lock(&self.drives);
+        let drive = drives
+            .get_mut(&terminal)
+            .filter(|d| d.session == Some(session));
+        if let Some(drive) = drive {
             drive.session = None;
         }
     }
@@ -195,10 +200,9 @@ impl State {
 
     /// Tells every app with a channel for `terminal` who drives it (`driving`).
     pub(super) fn tell_driving(&self, terminal: u32) {
-        let Some(drive) = self.drives.get(terminal) else {
+        if self.drives.get(terminal).is_none() {
             return;
-        };
-        let _ = drive;
+        }
         for session in self.apps.all() {
             self.tell_driving_to(&session, terminal);
         }
@@ -390,8 +394,9 @@ impl State {
                 "{to} is no Collaborator watching terminal {terminal}"
             )),
             [one] => {
-                // It cannot fail: they watch it, so it is open, with a ring.
-                let _ = self.set_driver_now(terminal, one);
+                if let Err(message) = self.set_driver_now(terminal, one) {
+                    return refused(message);
+                }
                 self.handed_to(terminal, one);
                 self.terminals_changed().await;
             }
@@ -493,7 +498,7 @@ impl State {
         for terminal in self.drives.driven_by(session.id) {
             // Its own: nobody drives it until an app of its opener's attaches it again.
             if session.channels().maps(terminal) {
-                self.drives.orphan(terminal);
+                self.drives.orphan(terminal, session.id);
                 continue;
             }
             match dropped && !session.owner() {
@@ -510,7 +515,7 @@ impl State {
         if let Some(output) = output {
             output.detach(&session.terminal);
         }
-        self.drives.orphan(terminal);
+        self.drives.orphan(terminal, session.id);
     }
 
     /// An app of the opener's attaching `terminal` again on its `channel` (26.16) while another
@@ -539,7 +544,6 @@ impl State {
             queued,
         };
         let _ = output.watch(watcher, from);
-        let _ = drive;
         self.tell_driving_to(session, terminal);
         true
     }
@@ -559,8 +563,9 @@ impl State {
         }
     }
 
-    /// `session` watches `terminal` now (it was told who drives it at its `terminal_opened`): and drives it again when it
-    /// is the app that drove it before it dropped (the same login and `app_id`).
+    /// `session` watches `terminal` now (it was told who drives it at its `terminal_opened`):
+    /// it drives it again when it is the app that drove it before it dropped (the same login
+    /// and `app_id`).
     pub(super) async fn watching_started(&self, session: &Session, terminal: u32) {
         let Some(drive) = self.drives.get(terminal) else {
             return;

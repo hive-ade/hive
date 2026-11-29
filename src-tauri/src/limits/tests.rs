@@ -455,6 +455,16 @@ fn a_shared_services_terminals_show_people_and_paths_cut_and_never_disguised() {
     assert_eq!(sized(json!(-3), json!(2.5)), (json!(2), json!(1)));
     assert_eq!(sized(json!(120), json!(40)), (json!(120), json!(40)));
     assert_eq!((COLS, ROWS), ((2, 1000), (1, 500)));
+    // A `driving`'s size too (29.14b), and a `drive_asked`'s app is clipped as a presence's.
+    let mut driving = json!({"type": "driving", "cols": 65535, "rows": 0});
+    assert_eq!(check(&mut driving), Ok(()));
+    assert_eq!(
+        (&driving["cols"], &driving["rows"]),
+        (&json!(1000), &json!(1))
+    );
+    let mut asked = json!({"type": "drive_asked", "app": "x".repeat(TEXT + 10)});
+    assert_eq!(check(&mut asked), Ok(()));
+    assert_eq!(asked["app"].as_str().unwrap().chars().count(), TEXT + 1);
     // Elsewhere, the same field names are left as they were.
     let mut resized = json!({"type": "terminal_resized", "cols": 65535, "rows": 0});
     assert_eq!(check(&mut resized), Ok(()));

@@ -56,8 +56,12 @@ pub(crate) const PATH: usize = 4096;
 pub(crate) const COLS: (u64, u64) = (2, 1000);
 pub(crate) const ROWS: (u64, u64) = (1, 500);
 /// A shared terminal's size fields, each with its bounds.
-const SIZES: &[(&str, &str, (u64, u64))] =
-    &[("terminals", "cols", COLS), ("terminals", "rows", ROWS)];
+const SIZES: &[(&str, &str, (u64, u64))] = &[
+    ("terminals", "cols", COLS),
+    ("terminals", "rows", ROWS),
+    ("driving", "cols", COLS),
+    ("driving", "rows", ROWS),
+];
 /// The most people a remote's `presence` lists (29.15; its service seats at most 2 apps of the
 /// owner's and 8 teammates' (`share::GUESTS`), and keeps at most 64 reconnecting
 /// (`presence::GRACE_MOST`)).
@@ -105,6 +109,7 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("not_allowed", "request"),
     ("presence", "display"),
     ("presence", "app"),
+    ("drive_asked", "app"),
     ("presence", "worktree"),
     ("presence", "path"),
     ("mentions", "id"),

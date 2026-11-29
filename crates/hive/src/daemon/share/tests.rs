@@ -4132,7 +4132,7 @@ async fn drivings_edges_answer_nothing_wrong_and_change_nothing_they_should_not(
     let tmp = tempfile::tempdir().unwrap();
     let (state, shared_repo, _own) = two_spaces(tmp.path());
     let (alice, mut to_alice, _alice_out) = super::super::test_app(&state, None);
-    let (_typed, _output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    let (mut _typed, _output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
     state.rescope(true);
     let collaborator = ShareRole::Collaborator;
     let (bob, mut to_bob, _) = super::super::test_guest(&state, collaborator, None);
@@ -4148,8 +4148,11 @@ async fn drivings_edges_answer_nothing_wrong_and_change_nothing_they_should_not(
     alice.channels().map(8, 8);
     assert!(state.set_driver_now(8, &alice).is_err());
     // One with no listing still changes driver; with nobody driving, nothing to tell.
+    drained_frames(&mut to_alice);
     state.tell_driving(77);
     state.give_back_now(77);
+    assert!(state.drives.get(77).is_none());
+    assert!(drained_frames(&mut to_alice).0.is_empty());
     // Its opener taking back what it drives already: nothing; its owner's other app with no
     // channel for it: refused.
     drained_frames(&mut to_alice);
@@ -4179,6 +4182,15 @@ async fn drivings_edges_answer_nothing_wrong_and_change_nothing_they_should_not(
     // A close on its watch's channel never reaches it (`terminal_for` of a watched channel).
     state.close(&bob, 3);
     state.resize(&bob, 30, (90, 20)).await;
+    assert!(typed_now(&mut _typed).is_empty());
+    assert_eq!(
+        state.listed().get(&5).map(|t| (t.cols, t.rows)),
+        Some((80, 24))
+    );
+    // It only stopped his watch.
+    assert!(!bob.spectating.watches(3) && state.inputs().contains_key(&5));
+    // Carl, the owner's app that never had it, was told nothing of it.
+    assert!(driving_on(&drained_frames(&mut to_carl).0, 5).is_empty());
     // A teammate in two apps: one leaving keeps their asks; one that drove a terminal gone
     // drops, nothing to detach.
     let (bob2, _, _) = super::super::test_guest(&state, collaborator, None);
@@ -4221,5 +4233,49 @@ async fn a_terminal_opened_while_shared_tells_its_opener_its_id_and_driver() {
     let owner = crate::comments::author().login;
     assert_eq!(driving_on(&told, 4), [(owner, true)]);
     state.close(&alice, 4);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_driver_made_a_viewer_then_taken_over_keeps_no_drive_and_a_failed_hand_over_says_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    state
+        .share
+        .store
+        .set(bob_as(ShareRole::Collaborator))
+        .unwrap();
+    state.apply_sharing();
+    let (alice, mut to_alice, _alice_out) = super::super::test_app(&state, None);
+    let _terminal = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let app_id = Some("bobs-mac".to_owned());
+    let collaborator = ShareRole::Collaborator;
+    let (bob, _, _) = super::super::test_guest_app(&state, collaborator, (None, app_id.clone()));
+    bob.sent_worktree(&shared_repo);
+    state.watch(&bob, 3, (5, 0)).await;
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    // Made a Viewer while driving: back to alice; then taken over, nothing of his comes back.
+    state.share.store.set(bob_as(ShareRole::Viewer)).unwrap();
+    state.apply_sharing();
+    state.unseat(&bob, super::super::app::Ended::Replaced).await;
+    assert!(state.drives(&alice, 5));
+    let (back, _, _) = super::super::test_guest_app(&state, collaborator, (None, app_id));
+    back.sent_worktree(&shared_repo);
+    state.watch(&back, 3, (5, 0)).await;
+    assert!(state.drives(&alice, 5) && !state.drives(&back, 5));
+    // Orphaned for an app that no longer drives it (a late `drives_end`): still alice's.
+    state.drives.orphan(5, back.id);
+    assert!(state.drives(&alice, 5));
+    // Its ring gone from under it (a terminal no longer shared): the hand over says why.
+    let plain = crate::terminal::Output::new(1, alice.terminal.clone(), false);
+    let (input, _plain_typed) = tokio::sync::mpsc::unbounded_channel();
+    state.inputs().insert(5, (input, plain));
+    drained_frames(&mut to_alice);
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    let why = Control::Error {
+        message: "terminal 5 is not shared".into(),
+    };
+    assert_eq!(drained_frames(&mut to_alice).0, [(1, why)]);
     state.end_sharing();
 }
