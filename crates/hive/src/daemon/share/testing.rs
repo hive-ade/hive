@@ -133,5 +133,18 @@ pub async fn guest_session(
     let welcomed = |you: &Guest| you.name == login && you.role == role;
     let you = matches!(&welcome, Control::Welcome { you: Some(you), .. } if welcomed(you));
     assert!(you, "{welcome:?}");
+    seated(&state).await;
     (state, client)
+}
+
+/// Waits, at most 5 s, until a teammate's session is seated among the service's sessions: its
+/// `welcome` goes out before it is.
+pub async fn seated(state: &State) {
+    // A look after each short wait, the first one included.
+    let ticks =
+        futures_util::stream::repeat(()).then(|()| tokio::time::sleep(Duration::from_millis(5)));
+    let unseated = |_: &()| std::future::ready(state.apps.all().iter().all(|s| s.owner()));
+    let mut seated = std::pin::pin!(ticks.skip_while(unseated));
+    let next = tokio::time::timeout(Duration::from_secs(5), seated.next());
+    assert_eq!(next.await, Ok(Some(())));
 }

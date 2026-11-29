@@ -291,6 +291,11 @@ async fn a_view_is_checked_and_whom_it_follows_kept_never_sent() {
             .await
             .unwrap();
     }
+    // Only the owner and the people on the Sharing list may be followed.
+    assert!(state.on_list("alice"));
+    assert!(state.on_list("bob"));
+    assert!(!state.on_list("carol"));
+    assert!(!state.on_list(""));
     // Bob follows alice, the owner: kept too.
     let sessions = state.apps.all();
     let bob_id = sessions.iter().find(|s| !s.owner()).unwrap().id;

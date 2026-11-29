@@ -142,10 +142,11 @@ impl State {
         self.represence();
     }
 
-    /// Whether a `view` of `session`'s arriving now is taken: a teammate's past 20 a second is
-    /// dropped (D29.10); the owner's apps are not counted.
+    /// Whether a teammate's `view` arriving now is taken: past 20 a second it is dropped,
+    /// silently (D29.10; the owner's apps are not counted).
+    #[cfg(unix)]
     pub(super) fn view_taken(&self, session: &Session) -> bool {
-        session.owner() || self.presence.room().take(session.id, Instant::now())
+        self.presence.room().take(session.id, Instant::now())
     }
 
     /// `session`'s `view`: where it is (named only in a shared space: a worktree of a shared

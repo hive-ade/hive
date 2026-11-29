@@ -1671,6 +1671,7 @@ async fn a_collaborator_changes_the_shared_space_only_and_as_who_they_are() {
         next(bob).await
     };
     // His typing reaches a terminal of his own, by his channel; the owner's, by its id, never.
+    seated(&state).await;
     let session = state.apps.all().into_iter().find(|s| !s.owner()).unwrap();
     let terminal = |id: u32| {
         let (input, typed) = tokio::sync::mpsc::unbounded_channel();

@@ -495,10 +495,7 @@ pub(super) async fn app_frame(
             line,
             following,
         }) => {
-            // A teammate's past its rate is dropped, silently (D29.10).
-            if !state.view_taken(session) {
-                return None;
-            }
+            // (A teammate's past its rate never comes here: `share::guest_frame`, D29.10.)
             // A tab whose path is not one presence passes on (29.15; a repository's own file
             // names may hold anything) is no tab: the rest of the view still counts.
             let checked = tab

@@ -806,6 +806,8 @@ async fn guest_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -
         return false;
     }
     let refusal = match frame.to_control() {
+        // Its views past 20 a second are dropped, silently (29.15, D29.10).
+        Ok(Control::View { .. }) if !state.view_taken(session) => return false,
         Ok(request) => match roles::rule(&request) {
             Rule::Bye => return true,
             Rule::Serve(need, places)
