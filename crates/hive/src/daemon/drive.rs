@@ -298,7 +298,8 @@ impl State {
         (to, app): (String, Option<String>),
     ) {
         let refused = |message: String| self.reply(session, channel, &Control::Error { message });
-        let Some(terminal) = self.terminal_typed(session, channel) else {
+        let open = |t: &u32| self.inputs().contains_key(t);
+        let Some(terminal) = self.terminal_typed(session, channel).filter(open) else {
             return refused(format!("terminal {channel} is not open"));
         };
         if !self.drives(session, terminal) {
@@ -324,11 +325,7 @@ impl State {
                 if let Err(message) = self.set_driver_now(terminal, one) {
                     return refused(message);
                 }
-                // Gone meanwhile (its session ended as it was handed over): back to its opener.
-                let here = self.apps.all().iter().any(|s| s.id == one.id);
-                if !here || one.spectating.channel_of(terminal).is_none() {
-                    self.give_back_now(terminal);
-                }
+                self.handed_to(terminal, one);
                 self.terminals_changed().await;
             }
             _ => refused(format!(
@@ -337,11 +334,22 @@ impl State {
         }
     }
 
+    /// `terminal` was just handed to `to`: when `to` is gone meanwhile (its session ended, or it
+    /// stopped watching, as it was handed over), it goes back to its opener, so no app that is
+    /// gone drives it and its PTY never waits for one.
+    pub(super) fn handed_to(&self, terminal: u32, to: &Session) {
+        let here = self.apps.all().iter().any(|s| s.id == to.id);
+        if !here || to.spectating.channel_of(terminal).is_none() {
+            self.give_back_now(terminal);
+        }
+    }
+
     /// `session`'s `take_back` on its `channel`: its opener or the owner drives the terminal
     /// from now on; its driver gives it back to its opener.
     pub(super) async fn take_back(&self, session: &Session, channel: u32) {
         let refused = |message: String| self.reply(session, channel, &Control::Error { message });
-        let Some(terminal) = self.terminal_typed(session, channel) else {
+        let open = |t: &u32| self.inputs().contains_key(t);
+        let Some(terminal) = self.terminal_typed(session, channel).filter(open) else {
             return refused(format!("terminal {channel} is not open"));
         };
         let opener = session.channels().maps(terminal);

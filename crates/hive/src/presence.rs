@@ -454,7 +454,7 @@ pub fn color(login: &str) -> u8 {
 /// Whether it exists is never checked.
 pub fn check_tab(tab: &ViewTab) -> Result<(), String> {
     let path = match tab {
-        ViewTab::Terminal => return Ok(()),
+        ViewTab::Terminal { .. } => return Ok(()),
         ViewTab::File { path } | ViewTab::Diff { path } => path,
     };
     if path.is_empty() {
@@ -650,7 +650,7 @@ mod tests {
     fn a_tab_s_path_is_relative_short_and_plain() {
         let file = |path: &str| ViewTab::File { path: path.into() };
         let diff = |path: &str| ViewTab::Diff { path: path.into() };
-        assert_eq!(check_tab(&ViewTab::Terminal), Ok(()));
+        assert_eq!(check_tab(&ViewTab::Terminal { id: None }), Ok(()));
         let long = "a/".repeat(VIEW_PATH_LIMIT / 2 - 1) + "bc";
         assert_eq!(long.len(), VIEW_PATH_LIMIT);
         for good in [
@@ -724,7 +724,7 @@ mod tests {
             let tab = match &p.tab {
                 Some(ViewTab::File { path }) => path.clone(),
                 Some(ViewTab::Diff { path }) => format!("diff {path}"),
-                Some(ViewTab::Terminal) => "terminal".into(),
+                Some(ViewTab::Terminal { .. }) => "terminal".into(),
                 None => "-".into(),
             };
             let state = match (p.reconnecting, p.away, p.focused) {
@@ -812,7 +812,7 @@ mod tests {
         );
         let terminal = Place {
             worktree: Some("/r".into()),
-            tab: Some(ViewTab::Terminal),
+            tab: Some(ViewTab::Terminal { id: None }),
             line: None,
         };
         room.view(2, (terminal, true), true, None, t0 + ms(1600));

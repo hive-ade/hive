@@ -3957,3 +3957,55 @@ async fn a_hand_over_to_someone_watching_in_two_apps_names_which() {
     assert!(state.drives(&one, 5) && !state.drives(&two, 5));
     state.end_sharing();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_handed_to_an_app_gone_meanwhile_goes_back_to_its_opener() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (alice, _to_alice, _alice_out) = super::super::test_app(&state, None);
+    let (mut typed, _output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let (bob, _, _) = super::super::test_guest(&state, ShareRole::Collaborator, None);
+    bob.sent_worktree(&shared_repo);
+    state.watch(&bob, 3, (5, 0)).await;
+    // Still here and watching: he keeps it.
+    state.set_driver_now(5, &bob).unwrap();
+    state.handed_to(5, &bob);
+    assert!(state.drives(&bob, 5));
+    // His watch gone as it was handed over: back to alice.
+    state.unwatch_terminal(&bob, 3);
+    state.handed_to(5, &bob);
+    assert!(state.drives(&alice, 5));
+    // His session gone: the same.
+    state.watch(&bob, 4, (5, 0)).await;
+    state.set_driver_now(5, &bob).unwrap();
+    state.apps.remove(&bob);
+    state.handed_to(5, &bob);
+    assert!(state.drives(&alice, 5));
+    state.input(&bob, 4, crate::terminal::Input::Data("late".into()));
+    assert!(typed_now(&mut typed).is_empty());
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_apps_driving_requests_reach_the_service_as_frames_and_are_answered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _shared_repo, _own) = two_spaces(tmp.path());
+    let (owner, mut owner_rx, _) = super::super::test_app(&state, None);
+    let over = Control::HandOver {
+        to: "bob".into(),
+        app: None,
+    };
+    for (request, why) in [
+        (over, "terminal 10 is not open"),
+        (Control::TakeBack, "terminal 10 is not open"),
+        (Control::AskToDrive, "terminal 10 is not watched"),
+    ] {
+        super::super::app::app_frame(&state, &owner, Frame::control(10, &request)).await;
+        let refused = Control::Error {
+            message: why.into(),
+        };
+        assert_eq!(drained_frames(&mut owner_rx).0, [(10, refused)]);
+    }
+    state.end_sharing();
+}

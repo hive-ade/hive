@@ -528,6 +528,7 @@ pub(super) async fn app_frame(
             session.watch(shown.and_then(|t| session.terminal_of(t)).unwrap_or(0));
             state.view().await;
             let viewed = super::presence::Viewed {
+                terminal,
                 worktree,
                 tab,
                 line,

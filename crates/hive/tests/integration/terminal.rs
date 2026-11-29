@@ -274,6 +274,22 @@ async fn invalid_open_requests_are_answered_with_errors() {
     };
     assert_eq!(app.control().await, (10, unknown));
     app.send(10, Control::UnwatchTerminal).await;
+    // Who drives (29.14b): of a channel that names no terminal, refused, each answered.
+    let over = Control::HandOver {
+        to: "bob".into(),
+        app: None,
+    };
+    for (request, why) in [
+        (over, "terminal 10 is not open"),
+        (Control::TakeBack, "terminal 10 is not open"),
+        (Control::AskToDrive, "terminal 10 is not watched"),
+    ] {
+        app.send(10, request).await;
+        let refused = Control::Error {
+            message: why.into(),
+        };
+        assert_eq!(app.control().await, (10, refused));
+    }
     app.send(
         10,
         Control::WatchTerminal {

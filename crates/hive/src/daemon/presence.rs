@@ -46,6 +46,8 @@ impl Presence {
 
 /// What a `view` says of where its app is (29.15).
 pub(super) struct Viewed {
+    /// The channel of the terminal its app shows, if any (`view.terminal`).
+    pub(super) terminal: Option<u32>,
     pub(super) worktree: Option<String>,
     pub(super) tab: Option<ViewTab>,
     pub(super) line: Option<u32>,
@@ -162,9 +164,21 @@ impl State {
                 .any(|n| n.name == f.name && n.app == f.app);
             connected && self.on_list(&f.name)
         });
+        // A terminal tab is named by the shared terminal it shows (29.14b): its own or one it
+        // watches, listed in the shared scope; never an id the app gave.
+        let tab = match viewed.tab {
+            Some(ViewTab::Terminal { .. }) => {
+                let shown = viewed
+                    .terminal
+                    .and_then(|c| self.terminal_typed(session, c));
+                let id = shown.filter(|t| self.in_scope().contains(t));
+                Some(ViewTab::Terminal { id })
+            }
+            tab => tab,
+        };
         let place = Place {
             worktree: viewed.worktree,
-            tab: viewed.tab,
+            tab,
             line: viewed.line,
         };
         let now = Instant::now();
