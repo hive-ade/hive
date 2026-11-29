@@ -973,8 +973,7 @@ async fn changing_the_shared_spaces_closes_every_teammate_who_then_sees_the_new_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
     let tmp = tempfile::tempdir().unwrap();
-    // `space-1` shared before it exists; the owner then makes it.
-    let (state, mut bob) = guest_session(tmp.path(), "bob", ShareRole::Viewer, &["space-1"]).await;
+    let (state, mut bob) = guest_session(tmp.path(), "bob", ShareRole::Viewer, &[]).await;
     let none = Control::Spaces {
         spaces: vec![],
         current: String::new(),
@@ -993,14 +992,46 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
         .await
         .unwrap();
     assert!(matches!(next(&mut alice).await, Control::Spaces { .. }));
+    assert_eq!(next(&mut bob).await, none);
+    // `space-1` shared: bob rejoins and sees it, with its project.
+    let shared = Sharing {
+        spaces: vec!["space-1".into()],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(shared).unwrap();
+    state.apply_sharing();
+    closed(&mut bob).await;
+    let project = repo(tmp.path(), "shared");
+    state.projects.add(&project).unwrap();
+    let (mut bob, _) = hello(&state, app()).await;
     let Control::Spaces { spaces, .. } = next(&mut bob).await else {
         panic!()
     };
     assert_eq!(spaces[0].id, "space-1");
-    // Deleted: off the Sharing list, and bob's session, which could see it, closes.
+    assert_eq!(ids(&next(&mut bob).await), std::slice::from_ref(&project));
+    // A delete refused (it still has a project) unshares nothing: bob stays.
     let delete = Control::DeleteSpace {
         id: "space-1".into(),
     };
+    alice.1.send(Frame::control(0, &delete)).await.unwrap();
+    let Control::SpaceFailed { message } = next(&mut alice).await else {
+        panic!()
+    };
+    assert!(
+        message.ends_with("only an empty space can be deleted"),
+        "{message}"
+    );
+    assert_eq!(state.share.spaces(), ["space-1"]);
+    let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
+    assert!(quiet.is_err(), "{quiet:?}");
+    // Emptied and deleted: off the Sharing list, and bob's session, which could see it, closes.
+    let remove = Control::RemoveProject { id: project };
+    alice.1.send(Frame::control(0, &remove)).await.unwrap();
+    assert!(matches!(next(&mut alice).await, Control::Spaces { .. }));
+    assert!(matches!(
+        next(&mut alice).await,
+        Control::ProjectRemoved { .. }
+    ));
     alice.1.send(Frame::control(0, &delete)).await.unwrap();
     assert!(matches!(next(&mut alice).await, Control::Spaces { .. }));
     closed(&mut bob).await;
@@ -1035,14 +1066,20 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
     };
     assert!(spaces.iter().all(|s| s.id != "space-2"));
     // A shared space whose removal from the list cannot be saved is not deleted.
+    alice
+        .1
+        .send(Frame::control(0, &create("Again")))
+        .await
+        .unwrap();
+    assert!(matches!(next(&mut alice).await, Control::Spaces { .. }));
     let again = Sharing {
-        spaces: vec!["space-1".into()],
+        spaces: vec!["space-2".into()],
         ..on(vec![person("bob", ShareRole::Viewer)])
     };
     state.share.store.set(again).unwrap();
     std::fs::remove_file(tmp.path().join("sharing.json")).unwrap();
     std::fs::create_dir(tmp.path().join("sharing.json")).unwrap();
-    alice.1.send(Frame::control(0, &delete)).await.unwrap();
+    alice.1.send(Frame::control(0, &empty)).await.unwrap();
     let Control::SpaceFailed { message } = next(&mut alice).await else {
         panic!()
     };
@@ -1055,7 +1092,60 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
             .projects
             .space_choices()
             .iter()
-            .any(|s| s.id == "space-1")
+            .any(|s| s.id == "space-2")
     );
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ids_of_spaces_that_are_gone_leave_the_sharing_list_before_anyone_is_seated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = shared(tmp.path(), &[(me(), "bob")]);
+    // A hand-edited list, or a spaces file started again: `space-3` names no space (yet).
+    let stale = Sharing {
+        spaces: vec!["space-3".into(), crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(stale).unwrap();
+    // As at the service's start: dropped, and saved so.
+    state.apply_sharing();
+    assert_eq!(state.share.spaces(), [crate::spaces::DEFAULT_ID]);
+    let saved = Store::load(tmp.path().join("sharing.json")).get();
+    assert_eq!(saved.spaces, [crate::spaces::DEFAULT_ID]);
+    // A space made later with that id is not shared.
+    let env = hive_protocol::SpaceEnv::default();
+    for name in ["A", "B", "C"] {
+        let env = env.clone();
+        state
+            .projects
+            .change_spaces(|s| s.create(name, env))
+            .unwrap();
+    }
+    assert!(
+        state
+            .projects
+            .space_choices()
+            .iter()
+            .any(|s| s.id == "space-3")
+    );
+    let (mut bob, _) = hello(&state, app()).await;
+    let Control::Spaces { spaces, .. } = next(&mut bob).await else {
+        panic!()
+    };
+    let ids: Vec<_> = spaces.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, [crate::spaces::DEFAULT_ID]);
+    assert!(matches!(next(&mut bob).await, Control::Projects { .. }));
+    // A list that cannot be saved is still cut where it is used, with a warning.
+    let stale = Sharing {
+        spaces: vec!["space-9".into(), crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(stale).unwrap();
+    std::fs::remove_file(tmp.path().join("sharing.json")).unwrap();
+    std::fs::create_dir(tmp.path().join("sharing.json")).unwrap();
+    state.apply_sharing();
+    // His seat was of the same set as now in use: kept.
+    let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
+    assert!(quiet.is_err(), "{quiet:?}");
     state.end_sharing();
 }

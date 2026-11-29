@@ -215,6 +215,25 @@ impl State {
 
     /// Checks and saves `sharing`, then opens, changes or closes the shared socket to match:
     /// the reply for the app. It looks up users and groups: run it off the async threads.
+    /// `sharing` without the ids of spaces that are gone (a hand-edited list, a spaces file
+    /// started again): a space made later may get such an id, and must never be shared unasked.
+    /// The list is saved without them; when it cannot be, a warning says so.
+    fn pruned(&self, mut sharing: Sharing) -> Sharing {
+        let current = self.projects.space_choices();
+        let before = sharing.spaces.len();
+        sharing
+            .spaces
+            .retain(|id| current.iter().any(|space| space.id == *id));
+        if sharing.spaces.len() != before
+            && let Err(err) = self.share.store.set(sharing.clone())
+        {
+            eprintln!(
+                "hive: warning: cannot drop the spaces that are gone from the Sharing list: {err}"
+            );
+        }
+        sharing
+    }
+
     /// The space `id` is being deleted: it leaves the Sharing list first, saved, and every
     /// teammate who could see it is closed, so a space made later with its id (they are given
     /// again) is never shared unasked. Why not, when the list cannot be saved: the space is then
@@ -260,7 +279,7 @@ impl State {
     /// async threads.
     pub(super) fn apply_sharing(self: &Arc<Self>) {
         let share = &self.share;
-        let sharing = share.store.get();
+        let sharing = self.pruned(share.store.get());
         let wanted = (share.unavailable.is_none() && sharing.on).then_some(&sharing.group);
         let current = {
             let mut open = lock(&share.open);

@@ -669,11 +669,14 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
                 .await
         }
         Ok(Control::DeleteSpace { id }) => {
-            // Off the Sharing list first (29.13a): its id is given again to a new space.
+            // One that can go leaves the Sharing list first (29.13a): its id is given again to a
+            // new space. A refused delete unshares nothing.
+            let deletable = state.projects.deletable(&id);
             #[cfg(unix)]
-            let unshared = tokio::task::block_in_place(|| state.unshare_space(&id));
+            let unshared =
+                deletable.and_then(|()| tokio::task::block_in_place(|| state.unshare_space(&id)));
             #[cfg(windows)]
-            let unshared: Result<(), String> = Ok(());
+            let unshared = deletable;
             match unshared {
                 Ok(()) => state.change_spaces(session, |s| s.delete(&id)).await,
                 Err(message) => state.reply(session, 0, &Control::SpaceFailed { message }),

@@ -324,6 +324,12 @@ impl Projects {
         }
     }
 
+    /// Why the space `id` cannot be deleted now, if it cannot (`Spaces::delete`'s checks, run
+    /// on a copy: nothing changes).
+    pub fn deletable(&self, id: &str) -> Result<(), String> {
+        self.spaces().clone().delete(id)
+    }
+
     /// Every space, as `spaces` gives them (29.13a: what a teammate sees of them is cut from
     /// these).
     pub fn every_space(&self) -> Vec<hive_protocol::Space> {
