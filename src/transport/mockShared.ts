@@ -1,5 +1,10 @@
 import type { SharedTerminal } from "../protocol";
-import { MOCK_TEAMMATE } from "./mockHosts";
+
+/**
+ * The one teammate whose Hive the fake joins (29.12, `mockHosts.ts`): joining `alice` on any host
+ * links, and lists these terminals; anyone else's refuses the user, who is not on their list.
+ */
+export const MOCK_TEAMMATE = "alice";
 
 // The shared terminals of the teammate's Hive the mock joins (29.14, spike §5): what its
 // service will list in `terminals {…}` once 29.14 adds the message. Not wired into `mock.ts`

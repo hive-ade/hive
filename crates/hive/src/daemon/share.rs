@@ -92,6 +92,8 @@ pub(super) struct Share {
     /// When each teammate (by login) last had `gh` run for them (29.13b), across their sessions
     /// and reconnects.
     asked: Mutex<HashMap<String, Instant>>,
+    /// The spaces shared as last applied (29.14a): a change floors every terminal's watchers.
+    applied: Mutex<std::collections::BTreeSet<String>>,
     /// The answers of the last pull requests, runs and job logs opened ([`OpenKey`]), for
     /// [`GH_KEPT`]: a teammate is served from them.
     answers: Mutex<HashMap<OpenKey, (Instant, Vec<Control>)>>,
@@ -199,6 +201,7 @@ impl Share {
             logged: Mutex::default(),
             asked: Mutex::default(),
             answers: Mutex::default(),
+            applied: Mutex::default(),
         }
     }
 
@@ -419,6 +422,17 @@ impl State {
         };
         for seat in lock(&share.guests).iter().filter(|seat| !listed(seat)) {
             seat.close.notify_one();
+        }
+        // Shared now, or other spaces are: no teammate reads what the terminals printed before
+        // (29.14a, the orchestrator's default).
+        let shared = match current {
+            Some(_) => spaces(&sharing.spaces),
+            None => std::collections::BTreeSet::new(),
+        };
+        let mut applied = lock(&share.applied);
+        if *applied != shared {
+            self.floor_all();
+            *applied = shared;
         }
     }
 

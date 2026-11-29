@@ -9,6 +9,7 @@ import {
 } from "../protocol";
 import { DEFAULT_SETTINGS, useHive } from "../store";
 import type { Transport } from ".";
+import { MOCK_SHARED_TERMINALS, MOCK_TEAMMATE } from "./mockShared";
 
 // `?mock=remote` (26.18): the fake service of this Mac and a second one standing in for the
 // remote host `gpu-box`, linked as the app side links one (26.17): its messages carry `host`,
@@ -23,11 +24,8 @@ export const MOCK_REMOTE_REPO = "/home/dev/models";
 /** Why the fake link dropped (`drop-link` typed in a terminal). */
 export const MOCK_DROP_REASON = "Connection to gpu-box closed by remote host.";
 
-/**
- * The one teammate whose Hive the fake joins (29.12): joining `alice` on any host links, and
- * serves nothing yet (29.13); anyone else's refuses the user, who is not on their list.
- */
-export const MOCK_TEAMMATE = "alice";
+// The one teammate whose Hive the fake joins (29.12), kept with its shared terminals.
+export { MOCK_TEAMMATE };
 
 /** The name of the `i`-th fake host after gpu-box (27.8, `&hosts=<n>`): `build-02` and on. */
 export const mockHostName = (i: number) => `build-${String(i).padStart(2, "0")}`;
@@ -246,7 +244,12 @@ export async function createHostsTransport(
     const of = (link: HostLink) =>
       later({ type: "host_link", host, owner, ...link } as HostMessage);
     of({ state: "connecting" });
-    if (owner === MOCK_TEAMMATE) return of({ state: "connected" });
+    if (owner === MOCK_TEAMMATE) {
+      of({ state: "connected" });
+      // Its shared terminals, to watch from the sidebar (29.14a).
+      later({ type: "terminals", terminals: [...MOCK_SHARED_TERMINALS], host } as HostMessage);
+      return;
+    }
     const why = `${MOCK_OWNER}'s login is not on ${owner}'s Sharing list`;
     const reason = `${owner}'s Hive on ${host.slice(owner.length + 1)} refused you: ${why}`;
     of({ state: "disconnected", reason, kind: "denied" });

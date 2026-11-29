@@ -2531,6 +2531,8 @@ fn commands_reach_the_managed_hive() {
             write_terminal,
             resize_terminal,
             close_terminal,
+            watch_terminal,
+            unwatch_terminal,
             ack_terminal,
             list_projects,
             add_project,
@@ -2646,6 +2648,16 @@ fn commands_reach_the_managed_hive() {
         not_connected
     );
     assert_eq!(invoke(&webview, "ack_terminal", ack.clone()), not_connected);
+    let spectate = json!({"terminal": 7, "cwd": "/r", "onData": "__CHANNEL__:2"});
+    let unwatch = json!({"id": 1});
+    assert_eq!(
+        invoke(&webview, "watch_terminal", spectate.clone()),
+        not_connected
+    );
+    assert_eq!(
+        invoke(&webview, "unwatch_terminal", unwatch.clone()),
+        not_connected
+    );
     let attach = json!({"id": 1, "onData": "__CHANNEL__:2"});
     assert_eq!(
         invoke(&webview, "attach_terminal", attach),
@@ -2843,6 +2855,11 @@ fn commands_reach_the_managed_hive() {
     assert_eq!(invoke(&webview, "resize_terminal", resize), Ok(Value::Null));
     assert_eq!(invoke(&webview, "close_terminal", close), Ok(Value::Null));
     assert_eq!(invoke(&webview, "ack_terminal", ack), Ok(Value::Null));
+    assert_eq!(invoke(&webview, "watch_terminal", spectate), Ok(json!(3)));
+    assert_eq!(
+        invoke(&webview, "unwatch_terminal", json!({"id": 3})),
+        Ok(Value::Null)
+    );
     assert_eq!(
         invoke(&webview, "list_projects", json!({})),
         Ok(Value::Null)

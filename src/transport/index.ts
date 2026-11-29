@@ -64,6 +64,19 @@ export interface Transport {
    * open.
    */
   attachTerminal(id: number, onData: (bytes: Uint8Array) => void): Promise<void>;
+  /**
+   * Watches a shared service's terminal `terminal` (29.14a, a `terminals` id) read-only, its
+   * output in `onData`, and resolves with the id the page knows it by. It runs on `host` (the
+   * shared service's link), else the host shown.
+   */
+  watchTerminal(
+    terminal: number,
+    cwd: string,
+    onData: (bytes: Uint8Array) => void,
+    host?: string | null,
+  ): Promise<number>;
+  /** Stops watching terminal `id` (29.14a): nothing more of it arrives. */
+  unwatchTerminal(id: number): Promise<void>;
   writeTerminal(id: number, data: string): Promise<void>;
   resizeTerminal(id: number, cols: number, rows: number): Promise<void>;
   closeTerminal(id: number): Promise<void>;

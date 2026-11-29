@@ -17,6 +17,7 @@ import type {
   BackgroundCommand,
   Doing,
   Project,
+  SharedTerminal,
   Subagent,
   Worktree,
   WorktreeStatus,
@@ -40,7 +41,7 @@ import {
   toggleCollapsed,
   useHive,
 } from "../store";
-import { openClaude, showOpenFailure } from "../terminals";
+import { openClaude, showOpenFailure, watchTerminal } from "../terminals";
 import { transport } from "../transport";
 import { HostDown } from "./Hosts";
 import {
@@ -315,6 +316,7 @@ const WorktreeNode = memo(function WorktreeNode({
 }) {
   const agents = useAgentsIn(w.id);
   const reviews = useHive(useShallow((s) => reviewsOf(s, w.id)));
+  const shared = useHive(useShallow((s) => sharedIn(s.sharedTerminals, w.path)));
   const open = useHive((s) => !s.collapsed[`worktree:${w.id}`]);
   const selected = useHive((s) => s.selection === w.id);
   // Agents move only among their worktree's: the service places each by its cwd (8.2).
@@ -324,7 +326,7 @@ const WorktreeNode = memo(function WorktreeNode({
       <div className="tree-row worktree" title={w.path} data-selected={selected}>
         {/* One fixed box with or without agents, so every worktree's icon lines up (7.13). */}
         <span className="chevron-box">
-          {agents.length + reviews.length > 0 && (
+          {agents.length + reviews.length + shared.length > 0 && (
             <button
               type="button"
               className="chevron"
@@ -377,11 +379,44 @@ const WorktreeNode = memo(function WorktreeNode({
           {reviews.map((r) => (
             <WorktreeNode key={r.id} worktree={r} reviewed={w.name} />
           ))}
+          {shared.map((t) => (
+            <SharedTerminalRow key={t.id} terminal={t} />
+          ))}
         </ul>
       )}
     </li>
   );
 });
+
+/** The terminals of a shared service in the worktree `path` (29.14a), by id. */
+export function sharedIn(terminals: SharedTerminal[], path: string): SharedTerminal[] {
+  return terminals.filter((t) => t.worktree === path);
+}
+
+/**
+ * A shared service's terminal under its worktree (29.14a), tagged with who opened it: a click
+ * watches it read-only in a tab of its own.
+ */
+function SharedTerminalRow({ terminal: t }: { terminal: SharedTerminal }) {
+  return (
+    <li>
+      <div className="tree-row shared-terminal" title={t.cwd}>
+        <span className="chevron-box" />
+        <button
+          type="button"
+          className="row-main"
+          aria-label={`Watch ${t.opener}'s terminal`}
+          onClick={() => showOpenFailure(watchTerminal(t))}
+        >
+          <span className="label">Terminal {t.id}</span>
+          <span className="badge opener-badge" title={`Opened by ${t.opener}`}>
+            {t.opener}
+          </span>
+        </button>
+      </div>
+    </li>
+  );
+}
 
 /** How long a state has lasted, from its start and now (ms): "12s", "3m", "1h". */
 export function elapsed(since: number, now: number): string {

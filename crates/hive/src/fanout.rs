@@ -58,6 +58,9 @@ struct Reader {
 pub struct Fanout<K> {
     window: usize,
     readers: Vec<(K, Reader)>,
+    /// No watcher reads before this offset (29.14a): what was written before the terminal was
+    /// shared.
+    floor: u64,
 }
 
 impl<K: Copy + Eq> Fanout<K> {
@@ -66,6 +69,17 @@ impl<K: Copy + Eq> Fanout<K> {
         Self {
             window,
             readers: Vec::new(),
+            floor: 0,
+        }
+    }
+
+    /// No watcher reads before `offset` from now on: one watching from earlier, or reset, starts
+    /// there.
+    pub fn floor(&mut self, offset: u64) {
+        self.floor = self.floor.max(offset);
+        let floor = self.floor;
+        for (_, r) in &mut self.readers {
+            r.offset = r.offset.max(floor);
         }
     }
 
@@ -74,6 +88,7 @@ impl<K: Copy + Eq> Fanout<K> {
     /// `from`: its window stays as full as it was, so watching again and again never sends more
     /// than one window that was not acknowledged.
     pub fn watch(&mut self, key: K, from: u64) {
+        let from = from.max(self.floor);
         match self.readers.iter_mut().find(|(k, _)| *k == key) {
             Some((_, r)) => r.offset = from,
             None => {
@@ -128,6 +143,8 @@ impl<K: Copy + Eq> Fanout<K> {
                 None => {
                     // The last window it can be sent: the most recent output, as much as the
                     // ring still holds.
+                    // Never below the floor: a reader is at it or past it, and behind the ring's
+                    // start only when the floor is too.
                     r.offset = ring.start().max(ring.end().saturating_sub(window as u64));
                     let bytes = ring.read(r.offset, room).unwrap_or_default();
                     Out::Reset {
@@ -457,5 +474,28 @@ mod tests {
                 assert_eq!(fanout.offset(key), Some(next));
             }
         }
+    }
+
+    #[test]
+    fn no_watcher_reads_below_the_floor_nor_is_reset_below_it() {
+        let mut ring = ring(16, b"abcdef");
+        let mut fanout = Fanout::new(4);
+        fanout.watch(1, 0);
+        // The floor moves a watcher already there, and any that starts.
+        fanout.floor(4);
+        fanout.floor(2);
+        fanout.watch(2, 1);
+        assert_eq!((fanout.offset(1), fanout.offset(2)), (Some(4), Some(4)));
+        assert_eq!(
+            fanout.pump(&ring, none),
+            vec![(1, bytes(b"ef")), (2, bytes(b"ef"))]
+        );
+        // A floor past the ring's start: one behind is reset at or past it.
+        ring.push(&[b'x'; 20]);
+        let mut behind = Fanout::new(4);
+        behind.watch(1, 0);
+        behind.floor(12);
+        assert_eq!(behind.offset(1), Some(12));
+        assert_eq!(behind.pump(&ring, none), vec![(1, bytes(b"xxxx"))]);
     }
 }

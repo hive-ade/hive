@@ -169,6 +169,8 @@ Hive uses your config as it is, including `ControlMaster` (it does not set it). 
 
 > **`ForwardAgent` warning.** Hive never forwards your ssh agent: it runs `ssh` with `ForwardAgent=no`, which wins over a `ForwardAgent yes` in your config. Your own `ssh <alias>` sessions still follow your config: with `ForwardAgent yes`, anyone who controls the remote host (root there, or a compromised account) can use your keys while such a session is open. Avoid it for a host you add to Hive.
 
+**Sharing** (a remote Linux host's Hive, Settings → Sharing): teammates who join it see the shared spaces and may watch their terminals from the sidebar, read-only. A watcher sees everything that terminal shows, even after a `cd` out of the project; only what it printed before its space was shared stays the owner's.
+
 Not supported for now: other operating systems as hosts, passwords and other interactive logins, port forwarding (so no dev-server preview), and two Macs on one host at the same time. One terminal flooding output on a host slows the echo of that host's other terminals, since they share one ssh connection.
 
 ## How it works

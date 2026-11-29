@@ -280,10 +280,23 @@ impl Output {
     /// Gives the terminal a ring from now on, when it has none: a shared service's (29.14a), so
     /// it can be watched.
     pub fn ring(&self) {
+        self.ring_if(true);
+    }
+
+    /// [`Output::ring`], when `wanted`.
+    pub fn ring_if(&self, wanted: bool) {
         let mut sink = self.sink();
-        if sink.ring.is_none() {
+        if wanted && sink.ring.is_none() {
             sink.ring = Some(Ring::new(RING));
         }
+    }
+
+    /// No watcher reads what this terminal wrote until now (29.14a): its space is shared from
+    /// now on.
+    pub fn floor(&self) {
+        let mut sink = self.sink();
+        let end = sink.ring.as_ref().map_or(0, Ring::end);
+        sink.fanout.floor(end);
     }
 
     /// `watcher` watches this terminal from offset `from` (past the ring's end: from its end),

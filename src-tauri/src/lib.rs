@@ -1265,6 +1265,21 @@ impl Host {
         link.terminals.insert(id, Term::new(id, Some(output), cwd));
         Ok(id)
     }
+
+    /// Watches the shared service's terminal `terminal` (29.14a, a `terminals` id) read-only on
+    /// a new channel, from offset 0 (what its ring holds); its output goes to `output`. Returns
+    /// the id the UI knows it by.
+    pub fn watch_terminal(
+        &self,
+        terminal: u32,
+        cwd: String,
+        output: Channel<InvokeResponseBody>,
+    ) -> Result<u32, String> {
+        let mut link = self.link();
+        let id = link.open(&Control::WatchTerminal { terminal, from: 0 })?;
+        link.terminals.insert(id, Term::new(id, Some(output), cwd));
+        Ok(id)
+    }
 }
 
 impl std::ops::Deref for Hive {
@@ -1907,6 +1922,16 @@ impl Hive {
         let (host, channel) = self.terminal(id);
         let sent = host.link().send(channel, &Control::CloseTerminal);
         sent
+    }
+
+    /// Stops watching terminal `id` (29.14a): the service sends nothing more of it, and its
+    /// output goes nowhere from now on.
+    pub fn unwatch_terminal(&self, id: u32) -> Result<(), String> {
+        let (host, channel) = self.terminal(id);
+        let mut link = host.link();
+        link.send(channel, &Control::UnwatchTerminal)?;
+        link.terminals.remove(&channel);
+        Ok(())
     }
 
     /// `bytes` more of terminal `id`'s output were written to its screen (9.19).
@@ -3411,6 +3436,23 @@ pub mod commands {
         on_data: Channel<InvokeResponseBody>,
     ) -> Result<(), String> {
         hive.attach_terminal(id, on_data)
+    }
+
+    #[tauri::command]
+    pub fn watch_terminal(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        terminal: u32,
+        cwd: String,
+        on_data: Channel<InvokeResponseBody>,
+    ) -> Result<u32, String> {
+        hive.on(host.as_deref())?
+            .watch_terminal(terminal, cwd, on_data)
+    }
+
+    #[tauri::command]
+    pub fn unwatch_terminal(hive: State<'_, Hive>, id: u32) -> Result<(), String> {
+        hive.unwatch_terminal(id)
     }
 
     #[tauri::command]

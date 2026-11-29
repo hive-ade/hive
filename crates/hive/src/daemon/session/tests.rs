@@ -593,17 +593,32 @@ async fn a_teammates_work_is_bounded_held_by_its_tasks_and_stopped_with_it() {
 #[test]
 fn a_watched_terminal_counts_what_its_queue_holds_until_written() {
     let watched = Watched::default();
-    assert!(!watched.watches(3) && !watched.stop(3));
-    let queued = watched.start(3);
+    assert!(!watched.watches(3) && watched.stop(3).is_none());
+    let queued = watched.start(3, 7);
+    assert_eq!(
+        (watched.terminal(3), watched.channel_of(7)),
+        (Some(7), Some(3))
+    );
     queued.fetch_add(10, Ordering::Relaxed);
     watched.written(3, 4);
     assert_eq!(queued.load(Ordering::Relaxed), 6);
-    // More than it holds is all of it; another channel's, nothing.
-    watched.written(3, 100);
+    // Another channel's, nothing.
     watched.written(4, 1);
-    assert_eq!(queued.load(Ordering::Relaxed), 0);
     assert_eq!(watched.channels(), [3]);
-    assert!(watched.watches(3) && watched.stop(3) && !watched.watches(3));
+    // Unwatched with some still queued: still counted, and a new watch of that terminal (on
+    // any channel) goes on from there.
+    assert_eq!(watched.stop(3), Some(7));
+    assert!(!watched.watches(3) && watched.stop(3).is_none());
+    assert_eq!((watched.terminal(3), watched.channel_of(7)), (None, None));
+    assert!(watched.channels().is_empty());
+    let again = watched.start(5, 7);
+    assert_eq!(again.load(Ordering::Relaxed), 6);
+    // Written out, the old channel is forgotten; more than it holds is all of it.
+    watched.written(3, 100);
+    assert_eq!(again.load(Ordering::Relaxed), 0);
+    assert_eq!(watched.stop(5), Some(7));
+    assert!(watched.start(6, 7).load(Ordering::Relaxed) == 0);
+    assert_eq!(watched.channels(), [6]);
 }
 
 #[test]

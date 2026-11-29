@@ -43,6 +43,20 @@ test("each terminal gets its own byte channel", async () => {
   expect(calls[1]?.[1]).toMatchObject({ cwd: "/w", account: { config_dir: "/c" } });
 });
 
+test("a shared terminal is watched on a channel of its own, and unwatched (29.14a)", async () => {
+  const calls = record(7);
+  const received: Uint8Array[] = [];
+  expect(await tauriTransport.watchTerminal(7, "/w", (b) => received.push(b))).toBe(7);
+  const [[cmd, { onData, ...args }]] = calls;
+  expect([cmd, args]).toEqual(["watch_terminal", { terminal: 7, cwd: "/w" }]);
+  (onData as Channel<ArrayBuffer>).onmessage(new Uint8Array([104]).buffer);
+  expect(received).toEqual([new Uint8Array([104])]);
+  await tauriTransport.watchTerminal(7, "/w", () => {}, "gpu");
+  expect(calls[1]?.[1]).toMatchObject({ host: "gpu", terminal: 7 });
+  await tauriTransport.unwatchTerminal(3);
+  expect(calls[2]).toEqual(["unwatch_terminal", { id: 3 }]);
+});
+
 test("a page reloaded after a WebContent crash takes a kept terminal's bytes (18.21)", async () => {
   const calls = record();
   const received: Uint8Array[] = [];
@@ -266,6 +280,7 @@ test("a command that fails shows why as an error toast, and rejects already hand
     "connect",
     "openTerminal",
     "attachTerminal",
+    "watchTerminal",
     "saveFile",
     "playTone",
     "setTray",

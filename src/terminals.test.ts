@@ -21,6 +21,7 @@ import { DEFAULT_SETTINGS, initialState, setSystemTheme, setWidth, useHive } fro
 import { shownTerminals } from "./tabs";
 import { transport } from "./transport";
 import { agentStatus } from "./transport/mock";
+import { MOCK_SHARED_TERMINALS } from "./transport/mockShared";
 
 detachAfterAll();
 
@@ -88,6 +89,7 @@ const {
   terminal,
   terminalAction,
   terminalAt,
+  watchTerminal,
   zoomTerminals,
 } = await import("./terminals");
 
@@ -1936,4 +1938,34 @@ test("splitting this Mac's terminal while a remote shows opens a tab of this Mac
   expect([right?.id === id, right?.host]).toEqual([false, undefined]);
   opened.push(right?.id as number);
   opens.mockRestore();
+});
+
+test("a shared terminal is watched read-only at its driver's size, and its tab's close unwatches it", async () => {
+  const shared = MOCK_SHARED_TERMINALS[0];
+  if (!shared) throw new Error("no shared terminal");
+  const write = spyOn(transport, "writeTerminal");
+  const resize = spyOn(transport, "resizeTerminal");
+  const unwatch = spyOn(transport, "unwatchTerminal");
+  const close = spyOn(transport, "closeTerminal");
+  const id = await watchTerminal(shared, null);
+  const term = terminal(id) as Terminal;
+  // At its driver's size, whatever its pane, and it takes no input: it is its driver's.
+  expect([term.cols, term.rows]).toEqual([shared.cols, shared.rows]);
+  expect(term.options.disableStdin).toBe(true);
+  showTerminal(id);
+  observed?.fire();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect([term.cols, term.rows]).toEqual([shared.cols, shared.rows]);
+  const pane = host.querySelector<HTMLElement>(`[data-terminal="${id}"]`);
+  expect(pane?.querySelector(".watched-label")?.textContent).toBe("120×40 · alice");
+  term.input("rm -rf /\r");
+  term.resize(10, 5);
+  expect(write).not.toHaveBeenCalled();
+  expect(resize).not.toHaveBeenCalled();
+  // Closing its tab stops watching it; it is never closed.
+  closeTerminal(id);
+  expect(unwatch).toHaveBeenCalledWith(id);
+  expect(close).not.toHaveBeenCalled();
+  expect(useHive.getState().tabs).toEqual([]);
+  for (const spy of [write, resize, unwatch, close]) spy.mockRestore();
 });

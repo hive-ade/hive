@@ -44,6 +44,16 @@ impl State {
         }
     }
 
+    /// From now on no watcher of any terminal reads what it wrote before (29.14a, the
+    /// orchestrator's default): what a terminal printed before its space was shared stays the
+    /// owner's.
+    #[cfg(unix)]
+    pub(super) fn floor_all(&self) {
+        for (_, output) in self.inputs().values() {
+            output.floor();
+        }
+    }
+
     /// `session` watches the terminal `terminal` on its `channel` from offset `from` (29.14a):
     /// `terminal_opened` there, then its output as its own window lets it. Refused with `error`
     /// for a channel it uses, a terminal that is not open or is its own, or one with no ring
@@ -58,10 +68,12 @@ impl State {
         if channel == 0 {
             return refused("terminal channels start at 1".to_owned());
         }
-        if session.channels().terminal(channel, false).is_some() {
+        if session.channels().terminal(channel, false).is_some()
+            || session.spectating.watches(channel)
+        {
             return refused(format!("terminal {channel} is already open"));
         }
-        if session.channels().maps(terminal) {
+        if session.channels().maps(terminal) || session.spectating.channel_of(terminal).is_some() {
             return refused(format!("terminal {terminal} is yours already"));
         }
         let listed = self.listed().get(&terminal).cloned();
@@ -72,7 +84,7 @@ impl State {
         let (Some(listed), Some(output)) = (listed, output) else {
             return refused(format!("terminal {terminal} is not open"));
         };
-        let queued = session.spectating.start(channel);
+        let queued = session.spectating.start(channel, terminal);
         let watcher = terminal::Watcher {
             key: session.id,
             frames: session.terminal.clone(),
@@ -83,11 +95,9 @@ impl State {
             worktree: listed.worktree.clone(),
             account: listed.account.clone(),
         };
-        session.channels().map(channel, terminal);
         self.reply(session, channel, &opened);
         if !output.watch(watcher, from) {
             session.spectating.stop(channel);
-            session.channels().unmap(terminal);
             refused(format!("terminal {terminal} is not shared"));
         }
     }
@@ -95,15 +105,11 @@ impl State {
     /// `session` stops watching the terminal its `channel` names (29.14a); nothing for one it
     /// does not watch.
     pub(super) fn unwatch_terminal(&self, session: &Session, channel: u32) {
-        if !session.spectating.stop(channel) {
+        let Some(terminal) = session.spectating.stop(channel) else {
             return;
-        }
-        let terminal = session.channels().terminal(channel, false);
-        if let Some(terminal) = terminal {
-            session.channels().unmap(terminal);
-            if let Some((_, output)) = self.inputs().get(&terminal) {
-                output.unwatch(session.id);
-            }
+        };
+        if let Some((_, output)) = self.inputs().get(&terminal) {
+            output.unwatch(session.id);
         }
     }
 
@@ -149,9 +155,8 @@ impl State {
     /// ignored once the terminal is gone. A watcher's makes room in its own window only
     /// (29.14a): only the driver's paces the PTY.
     pub(super) fn ack(&self, session: &Session, channel: u32, bytes: u32) {
-        if session.spectating.watches(channel) {
-            let terminal = session.channels().terminal(channel, false);
-            let output = terminal.and_then(|t| self.inputs().get(&t).map(|(_, o)| o.clone()));
+        if let Some(terminal) = session.spectating.terminal(channel) {
+            let output = self.inputs().get(&terminal).map(|(_, o)| o.clone());
             if let Some(output) = output {
                 output.watched(session.id, bytes);
             }
@@ -201,6 +206,11 @@ impl State {
     /// `terminal_exited` (its exit went to no app); one that is not kept, or that another
     /// session has, an error.
     pub(super) async fn attach(&self, session: &Session, channel: u32, from: u64) {
+        // A watched terminal is its driver's to attach (29.14a): never a watcher's.
+        if session.spectating.watches(channel) {
+            let message = format!("terminal {channel} is not kept");
+            return self.reply(session, channel, &Control::Error { message });
+        }
         let terminal = session.terminal_of(channel);
         let output = terminal.and_then(|t| self.inputs().get(&t).map(|(_, output)| output.clone()));
         let reply = match (terminal, output) {
@@ -329,10 +339,12 @@ impl State {
                             let session_id = terminal.session;
                             terminals.insert(id, terminal);
                             session.channels().map(channel, id);
-                            // A shared service's terminal has a ring, to be watched (29.14a).
-                            let ring = kept || self.shared_now();
-                            let output = terminal::Output::new(channel, frames, ring);
+                            let output = terminal::Output::new(channel, frames, kept);
                             self.inputs().insert(id, (input, output.clone()));
+                            // A shared service's has a ring, to be watched (29.14a): asked once
+                            // it is in `inputs`, so sharing turning on meanwhile (`ring_all`)
+                            // misses none.
+                            output.ring_if(self.shared_now());
                             let entry = SharedTerminal {
                                 id,
                                 opener: self.login_of(session),
@@ -552,8 +564,7 @@ async fn pump(
         .await;
     // No session knows it any more, nor watches it; its id is never given again (29.14a).
     for session in state.apps.all() {
-        let watched = session.channels().channel(channel, false);
-        if let Some(watched) = watched {
+        if let Some(watched) = session.spectating.channel_of(channel) {
             session.spectating.stop(watched);
         }
         session.channels().unmap(channel);
@@ -1002,5 +1013,164 @@ mod tests {
         let hers = state.terminal_vars(&owner, &space);
         assert_eq!(last(&hers, "GIT_AUTHOR_NAME").as_deref(), Some("Alice"));
         state.end_sharing();
+    }
+
+    /// A terminal `id` opened on `session`'s channel `id`, kept (a ring), in the shared folder
+    /// `cwd` as `terminals` lists it: its input's receiving end and its output.
+    #[cfg(unix)]
+    fn shared_terminal(
+        state: &State,
+        session: &Session,
+        id: u32,
+        cwd: &str,
+    ) -> (mpsc::UnboundedReceiver<Input>, terminal::Output) {
+        let output = terminal::Output::new(id, session.terminal.clone(), true);
+        let (input, typed) = mpsc::unbounded_channel();
+        state.inputs().insert(id, (input, output.clone()));
+        state.kept().insert(id, place(id, 0));
+        session.channels().map(id, id);
+        let entry = SharedTerminal {
+            id,
+            opener: "alice".into(),
+            driver: "alice".into(),
+            cwd: cwd.into(),
+            worktree: Some(cwd.into()),
+            cols: 80,
+            rows: 24,
+            account: "Default".into(),
+        };
+        state.listed().insert(id, entry);
+        (typed, output)
+    }
+
+    /// What `rx` holds now: each control message, and how many terminal bytes.
+    #[cfg(unix)]
+    fn drained(rx: &mut mpsc::UnboundedReceiver<Frame>) -> (Vec<(u32, Control)>, usize) {
+        let mut controls = Vec::new();
+        let mut bytes = 0;
+        while let Ok(frame) = rx.try_recv() {
+            match frame.kind {
+                hive_protocol::FrameType::Terminal => bytes += frame.payload.len(),
+                _ => controls.push((frame.channel, frame.to_control().unwrap())),
+            }
+        }
+        (controls, bytes)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_watcher_never_takes_a_terminal_over_nor_keeps_its_driver_from_it() {
+        use hive_protocol::ShareRole;
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let (alice, _, _) = super::super::test_app(&state, Some(Duration::from_secs(60)));
+        let (_typed, output) = shared_terminal(&state, &alice, 5, "/r");
+        // Alice's app drops: the terminal is kept, its output detached.
+        output.detach(&alice.terminal);
+        let gone = super::super::app::Ended::Dropped;
+        state.unseat(&alice, gone).await;
+        // Bob watches it.
+        let viewer = ShareRole::Collaborator;
+        let (bob, mut to_bob, mut bob_out) = super::super::test_guest(&state, viewer, None);
+        state.watch_terminal(&bob, 3, (5, 0));
+        assert!(matches!(
+            drained(&mut to_bob).0[..],
+            [(3, Control::TerminalOpened { .. })]
+        ));
+        // He cannot attach it on his watch's channel: it is not his to take.
+        state.attach(&bob, 3, 0).await;
+        let not_kept = Control::Error {
+            message: "terminal 3 is not kept".into(),
+        };
+        assert_eq!(drained(&mut to_bob).0, [(3, not_kept)]);
+        // Alice's app back: offered the terminal, which she attaches, though he watches it.
+        let (back, mut to_back, mut back_out) = super::super::test_app(&state, None);
+        let Some(Control::TerminalsKept { terminals }) = state.terminals_kept() else {
+            panic!("not offered")
+        };
+        assert_eq!(terminals.iter().map(|t| t.channel).collect::<Vec<_>>(), [5]);
+        state.attach(&back, 5, 0).await;
+        assert!(drained(&mut to_back).0.is_empty());
+        assert!(back.channels().maps(5));
+        // Her output reaches her app, and his watch.
+        assert!(output.send(b"ok").await);
+        assert_eq!(drained(&mut back_out).1, 2);
+        assert_eq!(drained(&mut bob_out).1, 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn watching_again_and_again_with_nothing_written_queues_one_window_in_all() {
+        use hive_protocol::ShareRole;
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let (alice, _, _) = super::super::test_app(&state, None);
+        let (_typed, output) = shared_terminal(&state, &alice, 5, "/r");
+        let chunk = vec![b'x'; 64 * 1024];
+        for _ in 0..16 {
+            assert!(output.send(&chunk).await);
+            output.ack(u32::MAX);
+        }
+        let viewer = ShareRole::Viewer;
+        let (bob, _, mut bob_out) = super::super::test_guest(&state, viewer, None);
+        let mut queued = 0;
+        for channel in 1..=4 {
+            state.watch_terminal(&bob, channel, (5, 0));
+            queued += drained(&mut bob_out).1;
+            state.unwatch_terminal(&bob, channel);
+        }
+        assert_eq!(queued, crate::fanout::WINDOW);
+        // Written out, it is sent more.
+        bob.spectating.written(1, crate::fanout::WINDOW);
+        state.watch_terminal(&bob, 5, (5, 0));
+        assert!(drained(&mut bob_out).1 > 0);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn no_watcher_reads_what_a_terminal_printed_before_it_was_shared() {
+        use hive_protocol::ShareRole;
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let (alice, _, _) = super::super::test_app(&state, None);
+        let (_typed, output) = shared_terminal(&state, &alice, 5, "/r");
+        assert!(output.send(b"the owner's own").await);
+        output.ack(u32::MAX);
+        state.floor_all();
+        assert!(output.send(b"shared").await);
+        let viewer = ShareRole::Viewer;
+        let (bob, _, mut bob_out) = super::super::test_guest(&state, viewer, None);
+        state.watch_terminal(&bob, 1, (5, 0));
+        let mut got = Vec::new();
+        while let Ok(frame) = bob_out.try_recv() {
+            got.extend_from_slice(&frame.payload);
+        }
+        assert_eq!(got, b"shared");
+        // Asked for again from 0, still from there.
+        state.unwatch_terminal(&bob, 1);
+        bob.spectating.written(1, 6);
+        state.watch_terminal(&bob, 2, (5, 0));
+        let again: Vec<u8> = std::iter::from_fn(|| bob_out.try_recv().ok())
+            .flat_map(|frame| frame.payload.to_vec())
+            .collect();
+        assert_eq!(again, b"shared");
+        // A terminal opened while shared rings from its start.
+        let fresh = terminal::Output::new(9, alice.terminal.clone(), false);
+        fresh.ring_if(false);
+        let (watcher, _rx) = mpsc::unbounded_channel();
+        let probe = |output: &terminal::Output| {
+            output.watch(
+                terminal::Watcher {
+                    key: 1,
+                    frames: watcher.clone(),
+                    channel: 1,
+                    queued: Default::default(),
+                },
+                0,
+            )
+        };
+        assert!(!probe(&fresh));
+        fresh.ring_if(true);
+        assert!(probe(&fresh));
     }
 }

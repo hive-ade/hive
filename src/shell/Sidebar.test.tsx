@@ -14,9 +14,10 @@ import { initialState, setVisible, useHive } from "../store";
 import { closeTerminal } from "../terminals";
 import { transport } from "../transport";
 import { agentStatus, MOCK_FOLDER, MOCK_GROUP, MOCK_REPOS } from "../transport/mock";
+import { MOCK_SHARED_TERMINALS } from "../transport/mockShared";
 import * as icons from "./icons";
 import { STATE_LABEL } from "./icons";
-import { elapsed } from "./Sidebar";
+import { elapsed, sharedIn } from "./Sidebar";
 
 afterEach(() => {
   cleanup();
@@ -1001,4 +1002,23 @@ test("a group shows its own agents, then its projects one level in; collapsed, t
   expect(open.mock.calls[0]?.[0]).toBe(group.path);
   closeTerminal(4);
   for (const spy of [pulls, open, write]) spy.mockRestore();
+});
+
+test("a shared service's terminals show under their worktree, tagged with their opener, to watch", async () => {
+  const [first] = MOCK_SHARED_TERMINALS;
+  if (!shop || !first) throw new Error("no fixture");
+  const main = shop.worktrees[0]?.path as string;
+  const watch = spyOn(transport, "watchTerminal").mockResolvedValue(42);
+  render(<App />);
+  act(() => apply({ type: "projects", projects: [shop] }));
+  act(() => apply({ type: "terminals", terminals: [{ ...first, worktree: main }] }));
+  const row = within(tree()).getByRole("button", { name: "Watch alice's terminal" });
+  expect(row.textContent).toBe(`Terminal ${first.id}alice`);
+  fireEvent.click(row);
+  await waitFor(() => expect(watch).toHaveBeenCalled());
+  expect(watch.mock.calls[0]?.slice(0, 2)).toEqual([first.id, first.cwd]);
+  watch.mockRestore();
+  // Only a worktree's own.
+  expect(sharedIn(MOCK_SHARED_TERMINALS.slice(), main)).toEqual([]);
+  closeTerminal(42);
 });

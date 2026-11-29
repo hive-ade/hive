@@ -46,6 +46,7 @@ import {
   mockUninstall,
   mockVersion,
 } from "./mock";
+import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const tick = () => wait(0);
@@ -2234,4 +2235,28 @@ test("a session's changed files (27.5): counted in its listing, listed when aske
     first_line: null,
   });
   expect(mockSessionFiles("nope")).toEqual([]);
+});
+
+test("the mock's shared terminals are watched with what they printed, and unwatched (29.14a)", async () => {
+  const transport = createMockTransport();
+  const seen: ServiceMessage[] = [];
+  await transport.connect((m) => seen.push(m));
+  const [shared] = MOCK_SHARED_TERMINALS;
+  if (!shared) throw new Error("no shared terminal");
+  let printed = "";
+  const id = await transport.watchTerminal(shared.id, shared.cwd, (b) => {
+    printed += new TextDecoder().decode(b);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(seen).toContainEqual({
+    type: "terminal_opened",
+    channel: id,
+    worktree: shared.worktree,
+    account: shared.account,
+  });
+  expect(printed).toBe(mockSharedOutput(shared));
+  await transport.unwatchTerminal(id);
+  await expect(transport.watchTerminal(999, "/w", () => {})).rejects.toThrow(
+    "terminal 999 is not open",
+  );
 });

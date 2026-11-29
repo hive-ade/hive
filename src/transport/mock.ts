@@ -41,6 +41,7 @@ import type { Transport } from ".";
 import { createMockGit } from "./mockGit";
 import { createMockPulls } from "./mockPulls";
 import { createMockRuns } from "./mockRuns";
+import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { loadReplay, type ReplayEvent } from "./replay";
 
 /** The mock shell's prompt, marked as fish 4 marks it (OSC 133 `A`, 17.25). */
@@ -2350,6 +2351,24 @@ export function createMockTransport(
       const terminal = terminals.get(id);
       if (!terminal) throw new Error("no such terminal");
       terminal.onData = onData;
+    },
+    // A shared service's terminal (29.14a, `mockShared.ts`): read-only, what it printed.
+    async watchTerminal(shared, cwd, onData) {
+      const watched = MOCK_SHARED_TERMINALS.find((t) => t.id === shared);
+      if (!watched) throw new Error(`terminal ${shared} is not open`);
+      const id = ++ids.last;
+      terminals.set(id, { onData, line: "", cwd, agent: null, claude: null });
+      later({
+        type: "terminal_opened",
+        channel: id,
+        worktree: watched.worktree,
+        account: watched.account,
+      });
+      setTimeout(() => print(id, mockSharedOutput(watched)), 0);
+      return id;
+    },
+    async unwatchTerminal(id) {
+      terminals.delete(id);
     },
     async writeTerminal(id, data) {
       const terminal = terminals.get(id);

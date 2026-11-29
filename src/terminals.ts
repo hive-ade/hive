@@ -5,8 +5,9 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, type ITheme, Terminal } from "@xterm/xterm";
 import LIGATURES from "./assets/fonts/ligatures.json";
 import { Marks } from "./marks";
-import type { AccountDir } from "./protocol";
+import type { AccountDir, SharedTerminal } from "./protocol";
 import { openLink, safeUrl } from "./shell/Markdown";
+import { watchLabel, watchScale } from "./shell/WatchedTerminal";
 import {
   type AppliedTheme,
   addTab,
@@ -227,6 +228,11 @@ type Entry = {
   webgl: WebglAddon | null;
   /** Its prompts (17.25), for ⌘↑ / ⌘↓. */
   marks: Marks;
+  /**
+   * A shared service's terminal this app watches (29.14a): read-only, at its driver's size,
+   * scaled to its pane, never refitted.
+   */
+  watched?: SharedTerminal;
 };
 
 const entries = new Map<number, Entry>();
@@ -328,6 +334,8 @@ async function startTerminal(
   host: string | null,
   // Whether its tab takes the focus (`addTab`).
   focus = true,
+  // A shared service's terminal it only watches (29.14a): read-only, at its driver's size.
+  watched?: SharedTerminal,
 ): Promise<number> {
   const term = new Terminal({
     lineHeight: 1.2,
@@ -368,11 +376,14 @@ async function startTerminal(
     const s = useHive.getState();
     const data = held.through(accent.through(typed));
     // A remote's terminal takes no input while its link is down (26.18): its overlay says so.
-    if (data && !s.terminals[id]?.exited && !linkDown(s, host)) {
+    // A watched one never does: it is its driver's (29.14a).
+    if (data && !watched && !s.terminals[id]?.exited && !linkDown(s, host)) {
       void transport.writeTerminal(id, data);
     }
   });
-  term.onResize(({ cols, rows }) => void transport.resizeTerminal(id, cols, rows));
+  term.onResize(({ cols, rows }) => {
+    if (!watched) void transport.resizeTerminal(id, cols, rows);
+  });
   term.attachCustomKeyEventHandler((event) => {
     held.key(event);
     return keys(term, marks, accent, event);
@@ -413,10 +424,39 @@ async function startTerminal(
   // Before xterm's own listener, on its textarea inside the pane.
   el.addEventListener("paste", (event) => onPaste(term, event), { capture: true });
   copyOnSelect(term, el);
-  entries.set(id, { term, fit, search, el, webgl: null, marks });
+  entries.set(id, { term, fit, search, el, webgl: null, marks, watched });
+  if (watched) {
+    // Read-only: what is typed goes nowhere, and its size is its driver's.
+    term.options.disableStdin = true;
+    const label = document.createElement("span");
+    label.className = "watched-label";
+    label.textContent = watchLabel(watched.cols, watched.rows, watched.driver);
+    label.title = `${watched.cols} columns, ${watched.rows} rows · ${watched.driver} is driving`;
+    el.append(label);
+  }
   addTab(id, cwd, host ?? undefined, focus);
   return id;
 }
+
+/**
+ * Watches `shared`, a shared service's terminal (29.14a), read-only in a tab of its own: its
+ * screen at its driver's size, scaled to fit, with "120×40 · alice". Closing the tab stops
+ * watching it; the terminal stays its driver's.
+ */
+export const watchTerminal = (
+  shared: SharedTerminal,
+  host: string | null = useHive.getState().host,
+): Promise<number> =>
+  startTerminal(
+    shared.cwd,
+    (term, onData) => {
+      term.resize(shared.cols, shared.rows);
+      return transport.watchTerminal(shared.id, shared.cwd, onData, host);
+    },
+    host,
+    true,
+    shared,
+  );
 
 /**
  * A new "chat": a terminal in `cwd` with `claude` (and `args`, e.g. `--resume <id>`) typed
@@ -1067,8 +1107,10 @@ export const paneOf = (id: number): HTMLElement | undefined => entries.get(id)?.
 
 /** Ends the terminal (unless it already exited), drops its xterm instance and its tab. */
 export function closeTerminal(id: number): void {
-  if (!useHive.getState().terminals[id]?.exited) void transport.closeTerminal(id);
   const entry = entries.get(id);
+  // A watched one is its driver's: this app only stops watching it (29.14a).
+  if (entry?.watched) void transport.unwatchTerminal(id);
+  else if (!useHive.getState().terminals[id]?.exited) void transport.closeTerminal(id);
   entry?.term.dispose();
   entry?.el.remove();
   entries.delete(id);
@@ -1101,7 +1143,7 @@ export function showTerminals(ids: number[], focus: number | null): void {
       entry.term.registerCharacterJoiner(ligatureRanges);
     }
     if (!entry.webgl) entry.webgl = webgl(entry);
-    entry.fit.fit();
+    fitEntry(entry);
   }
   outline();
   if (focus !== null) entries.get(focus)?.term.focus();
@@ -1124,7 +1166,30 @@ function outline(): void {
 
 /** Refits every shown terminal to its pane. */
 function fitShown(): void {
-  for (const id of shown) entries.get(id)?.fit.fit();
+  for (const id of shown) {
+    const entry = entries.get(id);
+    if (entry) fitEntry(entry);
+  }
+}
+
+/**
+ * Fits a terminal to its pane; a watched one keeps its driver's size, scaled down to fit the
+ * pane, never above 100 % (29.14a, `watchScale`).
+ */
+function fitEntry(entry: Entry): void {
+  if (!entry.watched) {
+    entry.fit.fit();
+    return;
+  }
+  const screen = entry.el.querySelector<HTMLElement>(".xterm-screen");
+  const pane = entry.el.parentElement;
+  if (!screen || !pane) return;
+  const scale = watchScale(
+    { width: pane.clientWidth, height: pane.clientHeight },
+    { width: screen.offsetWidth, height: screen.offsetHeight },
+  );
+  entry.el.style.transformOrigin = "top left";
+  entry.el.style.transform = `scale(${scale})`;
 }
 
 /**
