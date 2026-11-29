@@ -28,6 +28,8 @@ import {
   type HiveState,
   inAgentOrder,
   linkDown,
+  mayChange,
+  mayOwn,
   mostUrgent,
   moveAgent,
   muted,
@@ -103,6 +105,8 @@ export function Sidebar() {
   // A group's repositories show under it.
   const list = all.filter((p) => !p.parent);
   const inside = (group: Project) => all.filter((p) => p.parent === group.id);
+  // Projects are the owner's to add (29.13c, spike §3's role table).
+  const own = useHive(mayOwn);
   return (
     <nav className="sidebar" aria-label="Projects" onKeyDown={moveInTree} style={{ width }}>
       <ResizeHandle side="sidebar" />
@@ -117,15 +121,17 @@ export function Sidebar() {
           >
             <RefreshIcon />
           </button>
-          <button
-            type="button"
-            className="ghost"
-            title={withKeys("Add project", "add-project")}
-            onClick={() => openModal("add-project")}
-          >
-            <PlusIcon />
-            <span>Project</span>
-          </button>
+          {own && (
+            <button
+              type="button"
+              className="ghost"
+              title={withKeys("Add project", "add-project")}
+              onClick={() => openModal("add-project")}
+            >
+              <PlusIcon />
+              <span>Project</span>
+            </button>
+          )}
         </div>
       </div>
       <HostDown />
@@ -167,6 +173,8 @@ function ProjectNode({
   );
   // Collapsed, it shows the most urgent state of every agent inside, its repositories' too.
   const places = new Set([project, ...inside].flatMap((p) => p.worktrees.map((w) => w.id)));
+  // A Viewer opens no chat (29.13c).
+  const change = useHive(mayChange);
   return (
     <li className={inGroup ? "in-group" : undefined}>
       <div
@@ -201,7 +209,7 @@ function ProjectNode({
           <span className="label">{project.name}</span>
           {!open && <Rollup agents={(a) => places.has(a.worktree ?? "")} />}
         </button>
-        {project.group && (
+        {project.group && change && (
           <button
             type="button"
             className="new-chat"
@@ -319,6 +327,8 @@ const WorktreeNode = memo(function WorktreeNode({
   const selected = useHive((s) => s.selection === w.id);
   // Agents move only among their worktree's: the service places each by its cwd (8.2).
   const drag = useReorder(`agents:${w.id}`, moveAgent);
+  // A Viewer opens no chat (29.13c).
+  const change = useHive(mayChange);
   return (
     <li className={reviewed ? "in-review" : undefined}>
       <div className="tree-row worktree" title={w.path} data-selected={selected}>
@@ -359,15 +369,17 @@ const WorktreeNode = memo(function WorktreeNode({
         {!open && (
           <Rollup agents={(a) => a.worktree === w.id || reviews.some((r) => r.id === a.worktree)} />
         )}
-        <button
-          type="button"
-          className="new-chat"
-          title="New chat: a terminal running claude"
-          aria-label={`New chat in ${w.name}`}
-          onClick={() => showOpenFailure(openClaude(w.path))}
-        >
-          <NewChatIcon size={12} weight="bold" aria-hidden="true" />
-        </button>
+        {change && (
+          <button
+            type="button"
+            className="new-chat"
+            title="New chat: a terminal running claude"
+            aria-label={`New chat in ${w.name}`}
+            onClick={() => showOpenFailure(openClaude(w.path))}
+          >
+            <NewChatIcon size={12} weight="bold" aria-hidden="true" />
+          </button>
+        )}
       </div>
       {open && (
         <ul>

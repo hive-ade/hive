@@ -156,3 +156,26 @@ test("a remote space's dev server is not previewed: it is not on this Mac's loca
   expect(within(view()).queryByRole("button", { name: "Preview" })).toBeNull();
   list.mockRestore();
 });
+
+test("a Viewer of a joined Hive sees its scripts and runs none (29.13c)", () => {
+  const list = spyOn(transport, "listScripts").mockResolvedValue();
+  const open = spyOn(transport, "openTerminal").mockResolvedValue(1);
+  show();
+  listed(scripts);
+  const you = { name: "bob", display: "Bob", role: "viewer" } as const;
+  act(() =>
+    useHive.setState({
+      host: "alice@gpu",
+      links: { "alice@gpu": { state: "connected", since: 0, owner: "alice", you } },
+    }),
+  );
+  const dev = within(view()).getByRole("button", { name: /^dev/ }) as HTMLButtonElement;
+  expect([dev.disabled, dev.title]).toEqual([
+    true,
+    "A Viewer runs no script: pnpm dev --port $PORT",
+  ]);
+  fireEvent.click(dev);
+  expect(open).not.toHaveBeenCalled();
+  list.mockRestore();
+  open.mockRestore();
+});

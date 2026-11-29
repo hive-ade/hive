@@ -96,6 +96,8 @@ export const REMOTE_TYPES = [
   // The host's own Settings → Sharing (29.12), kept by host in `sharing`.
   "sharing",
   "sharing_failed",
+  // A request this user's role on a joined Hive may not make (29.13): a toast says so.
+  "not_allowed",
 ] as const satisfies readonly ServiceMessage["type"][];
 
 /** What the app side itself says of a remote link, tagged with its host (26.17). */

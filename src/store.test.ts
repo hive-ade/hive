@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "bun:test";
 import { renderHook } from "@testing-library/react";
 import { notice, noticeKind } from "../test/notice";
-import type { AgentState, FileText, ServiceMessage } from "./protocol";
+import type { AgentState, FileText, ServiceMessage, ShareRole } from "./protocol";
 import { apply } from "./reduce";
 import {
   accountLine,
@@ -11,6 +11,8 @@ import {
   dismissNotice,
   initialState,
   keepFile,
+  mayChange,
+  mayOwn,
   NOTICE_LIMIT,
   openFileDialog,
   openFileMenu,
@@ -26,6 +28,7 @@ import {
   setRightPanel,
   showFailure,
   showNotice,
+  shownRole,
   toggleCollapsed,
   useHive,
   useTerminal,
@@ -762,12 +765,107 @@ test("sessions are stored as listed; a deleted one leaves, a refused delete says
   expect([notice(), noticeKind()]).toEqual(["Cannot delete the session: busy", "error"]);
 });
 
-test("a shared service's busy, limit and not_allowed change nothing the UI shows yet (29.13a)", () => {
+test("a shared service's busy and limit change nothing the UI shows: the link acts on them (29.13a)", () => {
   const before = useHive.getState();
   apply({ type: "busy", message: "full" });
   apply({ type: "limit", message: "left more than 1024 messages unread" });
-  apply({ type: "not_allowed", request: "save_file" });
   expect(useHive.getState()).toEqual(before);
+});
+
+/** A joined Hive `alice@gpu` linked, `you` the `role` there, shown or not. */
+const joinedAs = (role: ShareRole | null, shown = true) =>
+  useHive.setState({
+    host: shown ? "alice@gpu" : null,
+    links: {
+      "alice@gpu": {
+        state: "connected",
+        owner: "alice",
+        since: 0,
+        ...(role ? { you: { name: "bob", display: "Bob", role } } : {}),
+      },
+    },
+  });
+
+test("who the user is on the shown host: its owner, else the role a joined Hive named (29.13c)", () => {
+  const roles = () => {
+    const s = useHive.getState();
+    return [shownRole(s), mayChange(s), mayOwn(s)];
+  };
+  expect(roles()).toEqual(["owner", true, true]);
+  // The user's own remote host, shown: theirs.
+  useHive.setState({ host: "gpu", links: { gpu: { state: "connected", since: 0 } } });
+  expect(roles()).toEqual(["owner", true, true]);
+  joinedAs("viewer");
+  expect(roles()).toEqual(["viewer", false, false]);
+  joinedAs("collaborator");
+  expect(roles()).toEqual(["collaborator", true, false]);
+  // Not welcomed yet, or the link down: the least, a Viewer's.
+  joinedAs(null);
+  expect(roles()).toEqual(["viewer", false, false]);
+  useHive.setState((s) => ({
+    links: { "alice@gpu": { ...s.links["alice@gpu"], state: "connecting", since: 0 } },
+  }));
+  expect(roles()).toEqual(["viewer", false, false]);
+  // Another host shown: that one's.
+  joinedAs("viewer", false);
+  expect(roles()).toEqual(["owner", true, true]);
+});
+
+test("a request the role may not make is a toast naming it and the role, never silent (29.13c)", () => {
+  joinedAs("viewer");
+  apply({ type: "not_allowed", request: "save_file", host: "alice@gpu" });
+  expect([notice(), noticeKind()]).toEqual([
+    "alice@gpu: Your role (Viewer) does not allow save_file",
+    "error",
+  ]);
+  // From a joined Hive not shown: its toast all the same, its role's.
+  joinedAs("collaborator", false);
+  apply({ type: "not_allowed", request: "push", host: "alice@gpu" });
+  expect(notice()).toBe("alice@gpu: Your role (Collaborator) does not allow push");
+  // From the user's own Hive (none sends one): no role to name.
+  apply({ type: "not_allowed", request: "push" });
+  expect(notice()).toBe("This Hive does not allow push");
+});
+
+test("a link dropped by a shared service past a cap is a toast once, while it tries again (29.13c)", () => {
+  const reason = "alice's Hive on gpu dropped this app: it left more than 1024 messages unread.";
+  joinedAs("viewer");
+  const dropped = { type: "host_link", host: "alice@gpu", owner: "alice" } as const;
+  apply({ ...dropped, state: "reconnecting", reason, retry_secs: 2, kind: "limit" });
+  expect([notice(), noticeKind()]).toEqual([`alice@gpu: ${reason} Reconnecting…`, "error"]);
+  // Its next tries on the ladder say nothing more.
+  apply({ ...dropped, state: "reconnecting", reason, retry_secs: 4, kind: "limit" });
+  expect(useHive.getState().notices).toHaveLength(1);
+  // A network drop is the link's dot and text only.
+  joinedAs("viewer");
+  apply({ ...dropped, state: "reconnecting", reason: "gone", retry_secs: 2, kind: "network" });
+  expect(useHive.getState().notices).toHaveLength(1);
+});
+
+test("whether a host is shared follows its Sharing settings once linked (29.13c)", () => {
+  const shared = () => {
+    const link = useHive.getState().links.gpu;
+    return link?.state === "connected" ? link.shared : link?.state;
+  };
+  useHive.setState({ links: { gpu: { state: "connected", shared: false, since: 0 } } });
+  const state = { owner: "dev", groups: ["team"], spaces: [], unavailable: null, error: null };
+  const on = { on: true, group: "team", spaces: ["default"], people: [] };
+  apply({ type: "sharing", ...state, sharing: on, host: "gpu" });
+  expect(shared()).toBe(true);
+  // Its socket could not open: not shared.
+  apply({ type: "sharing", ...state, error: "in use", sharing: on, host: "gpu" });
+  expect(shared()).toBe(false);
+  apply({ type: "sharing", ...state, unavailable: "not Linux", sharing: on, host: "gpu" });
+  expect(shared()).toBe(false);
+  apply({ type: "sharing", ...state, sharing: { ...on, on: false }, host: "gpu" });
+  expect(shared()).toBe(false);
+  // A link not up keeps its state; this Mac's own Sharing changes no link.
+  useHive.setState({ links: { gpu: { state: "connecting", since: 0 } } });
+  apply({ type: "sharing", ...state, sharing: on, host: "gpu" });
+  expect(shared()).toBe("connecting");
+  apply({ type: "sharing", ...state, sharing: on });
+  expect(shared()).toBe("connecting");
+  expect(useHive.getState().sharing[""]).toMatchObject({ sharing: on, failed: null });
 });
 
 test("a notice from the service is an error toast: it stays until dismissed", () => {

@@ -19,8 +19,10 @@ import {
   type OpenFile,
   owner,
   type Question,
+  ROLE_NAME,
   runsKey,
   selected,
+  shownRole,
   spacePlace,
   switchedHost,
   type Terminal,
@@ -431,7 +433,12 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     // A host's own Settings → Sharing (29.12), kept by host whichever host is shown.
     case "sharing": {
       const { type: _, host, ...state } = m;
-      return { sharing: { ...s.sharing, [hostKey(host)]: { ...state, failed: null } } };
+      const sharing = { ...s.sharing, [hostKey(host)]: { ...state, failed: null } };
+      // Whether its socket is open now (29.13c), as `welcome.shared` said it when it linked.
+      const link = host === undefined ? undefined : s.links[host];
+      if (host === undefined || link?.state !== "connected") return { sharing };
+      const shared = state.sharing.on && state.error === null && state.unavailable === null;
+      return { sharing, links: { ...s.links, [host]: { ...link, shared } } };
     }
     case "sharing_failed": {
       const known = s.sharing[hostKey(m.host)];
@@ -723,10 +730,13 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "busy":
     case "limit":
       return {};
-    // 29.13: a request the role may not make. Shown by 29.13c; until then every request of a
-    // teammate's app is refused.
-    case "not_allowed":
-      return {};
+    // 29.13: a request the role may not make, never silent (29.13c): a toast names it, and the
+    // role the service gave (`s` is the message's host's view).
+    case "not_allowed": {
+      const role = shownRole(s);
+      const who = role === "owner" ? "This Hive" : `Your role (${ROLE_NAME[role]})`;
+      return withNotice(s, "error", `${who} does not allow ${m.request}`);
+    }
     case "usage_alert":
       // An inbox item and a notification (`notify`), nothing else.
       return {};
@@ -874,10 +884,17 @@ function fileDialogDone(s: HiveState, worktree: string): Partial<HiveState> {
  * The app's own fields a message of a host not shown may change (26.18): its terminals, the
  * toasts, the bell's seen agents (keyed apart by host, `agentKey`), and this Mac's account
  * logins (27.11: only this Mac's `claude_logins` sets them), and every host's Settings → Sharing
- * (29.12, keyed by host). The rest of what it changes is that
- * host's data, kept in `stash`.
+ * (29.12, keyed by host) with whether its link's service is shared now (29.13c). The rest of what
+ * it changes is that host's data, kept in `stash`.
  */
-const SHARED_FIELDS = ["terminals", "notices", "pendingSeen", "claudeLogins", "sharing"] as const;
+const SHARED_FIELDS = [
+  "terminals",
+  "notices",
+  "pendingSeen",
+  "claudeLogins",
+  "sharing",
+  "links",
+] as const;
 
 /**
  * `m` applied to the store: to its host's data (26.18), the shown one's or the one kept in
@@ -931,7 +948,12 @@ function hostLinked(
   }
   const was = s.links[host];
   const since = was?.state === link.state ? was.since : Date.now();
-  return { links: { ...s.links, [host]: { ...link, since } } };
+  const links = { ...s.links, [host]: { ...link, since } };
+  // A shared service dropped this app past one of its caps (29.13c): never only a dot, a toast
+  // says why while the link tries again.
+  const dropped = link.state === "reconnecting" && link.kind === "limit";
+  if (!dropped || was?.state === "reconnecting") return { links };
+  return { links, ...withNotice(s, "error", `${host}: ${link.reason} Reconnecting…`) };
 }
 
 /** The only way service data enters the store. */

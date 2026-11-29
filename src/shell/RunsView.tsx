@@ -19,7 +19,7 @@ import {
   words,
 } from "../runs";
 import { ago, copy } from "../sessions";
-import { ask, runsKey, select, setPanelView, setRightPanel, useHive } from "../store";
+import { ask, mayOwn, runsKey, select, setPanelView, setRightPanel, useHive } from "../store";
 import { transport } from "../transport";
 import { Select } from "../ui/Select";
 import { ExternalIcon, RefreshIcon } from "./icons";
@@ -72,6 +72,8 @@ function RunList(props: {
 }) {
   const { project, branch } = props;
   const list = useHive((s) => s.runs[runsKey(project.id, branch)]);
+  // Runs and workflows go with the owner's `gh` login: the owner's only (29.13c, D29.4).
+  const acts = useHive(mayOwn);
   // The shown worktree's branch first, then the project's other worktrees'.
   const branches = new Set([props.worktree.branch, ...project.worktrees.map((w) => w.branch)]);
   const options = [...branches]
@@ -98,15 +100,17 @@ function RunList(props: {
         >
           <RefreshIcon />
         </button>
-        <button
-          type="button"
-          className="ghost icon"
-          aria-label="Run workflow…"
-          title="Run workflow… (one that can be run by hand: workflow_dispatch)"
-          onClick={() => openRunWorkflow(project.id, props.worktree)}
-        >
-          <PlayIcon size={14} aria-hidden="true" />
-        </button>
+        {acts && (
+          <button
+            type="button"
+            className="ghost icon"
+            aria-label="Run workflow…"
+            title="Run workflow… (one that can be run by hand: workflow_dispatch)"
+            onClick={() => openRunWorkflow(project.id, props.worktree)}
+          >
+            <PlayIcon size={14} aria-hidden="true" />
+          </button>
+        )}
       </div>
       {list?.error && (
         <p className="pulls-error" role="alert">
@@ -150,6 +154,8 @@ function RunList(props: {
 function RunDetails({ open, branch }: { open: OpenRun; branch: string | null }) {
   const { project, run, detail: d } = open;
   const busy = useHive((s) => s.runBusy?.project === project && s.runBusy.run === run);
+  // The owner's only on a joined Hive (29.13c, D29.4): a teammate reads it.
+  const acts = useHive(mayOwn);
   const failed = useHive((s) =>
     s.runError?.project === project && s.runError.run === run ? s.runError.message : null,
   );
@@ -223,7 +229,7 @@ function RunDetails({ open, branch }: { open: OpenRun; branch: string | null }) 
               Open on GitHub
             </button>
           )}
-          {running ? (
+          {!acts ? null : running ? (
             <button type="button" className="secondary danger" disabled={busy} onClick={cancel}>
               Cancel
             </button>

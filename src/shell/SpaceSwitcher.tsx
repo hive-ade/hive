@@ -8,6 +8,7 @@ import {
   hostView,
   knownHosts,
   linkDown,
+  mayOwn,
   openModal,
   showHost,
   useHive,
@@ -121,6 +122,9 @@ export function SpaceSwitcher() {
   const links = useHive((s) => s.links);
   const connection = useHive((s) => s.connection);
   const shown = useHive((s) => s.host);
+  // A joined Hive's spaces are its owner's to make and edit (29.13c, spike §3's role table); a
+  // new space goes to the host shown.
+  const own = useHive(mayOwn);
   const current = useHive((s) => s.currentSpace);
   const label = useHive((s) =>
     spaceLabel(
@@ -147,8 +151,7 @@ export function SpaceSwitcher() {
         ? x.spaces.map((space) => ({ kind: "space" as const, host: x.host, id: space.id }))
         : []),
     ]),
-    { kind: "new" },
-    { kind: "edit" },
+    ...(own ? [{ kind: "new" as const }, { kind: "edit" as const }] : []),
   ];
   const at = (item: Item) => items.findIndex((i) => itemKey(i) === itemKey(item));
   const currentAt = Math.max(0, at({ kind: "space", host: shown, id: current ?? "" }));
@@ -387,9 +390,13 @@ export function SpaceSwitcher() {
               </fieldset>
             ))}
             {sections.length === 0 && <div className="space-hint">No space or host matches</div>}
-            <hr />
-            {action("new")}
-            {action("edit")}
+            {own && (
+              <>
+                <hr />
+                {action("new")}
+                {action("edit")}
+              </>
+            )}
           </div>
         </div>
       )}

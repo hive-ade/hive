@@ -26,6 +26,8 @@ import type { Worktree } from "../protocol";
 import { runScript, worktreeScripts } from "../scripts";
 import {
   findWorktree,
+  mayChange,
+  mayOwn,
   onRemote,
   openMenu,
   openModal,
@@ -132,6 +134,9 @@ export function WorktreeMenu() {
   const settings = useHive((s) => s.settings);
   // A remote space's folder is not on this Mac (26.18).
   const remote = useHive(onRemote);
+  // What the user's role on a joined Hive allows (29.13c): the rest is not offered.
+  const change = useHive(mayChange);
+  const own = useHive(mayOwn);
   const path = menu && w?.path;
   // The repository's scripts too (23.4); the settings' until the service answers.
   useEffect(() => {
@@ -149,22 +154,19 @@ export function WorktreeMenu() {
       .writeText(w.path)
       .then(() => showNotice("info", `Copied ${w.path}`))
       .catch((error) => showNotice("error", `Cannot copy the path: ${error}`));
-  const renameWhy = w.main
-    ? "The main worktree cannot be renamed"
-    : !w.claude
-      ? "Only worktrees under .claude/worktrees can be renamed"
-      : undefined;
   return (
     <ContextMenu at={menu} label={`Worktree ${w.name}`} onClose={closeMenu}>
-      <button
-        type="button"
-        role="menuitem"
-        onClick={act(() => showOpenFailure(openTerminal(w.path)))}
-      >
-        <TerminalWindowIcon {...ICON} />
-        New terminal here
-      </button>
-      {runs.map((run) => (
+      {change && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={act(() => showOpenFailure(openTerminal(w.path)))}
+        >
+          <TerminalWindowIcon {...ICON} />
+          New terminal here
+        </button>
+      )}
+      {(change ? runs : []).map((run) => (
         <button
           type="button"
           role="menuitem"
@@ -188,16 +190,38 @@ export function WorktreeMenu() {
         </button>
       )}
       {/* 27.6: asked in its dialog, never forced. */}
-      <button
-        type="button"
-        role="menuitem"
-        disabled={!w.branch || !project}
-        title={w.branch ? undefined : "This worktree is on no branch"}
-        onClick={act(() => openPush(project as string, w))}
-      >
-        <ArrowUpIcon {...ICON} />
-        Push…
-      </button>
+      {own && (
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!w.branch || !project}
+          title={w.branch ? undefined : "This worktree is on no branch"}
+          onClick={act(() => openPush(project as string, w))}
+        >
+          <ArrowUpIcon {...ICON} />
+          Push…
+        </button>
+      )}
+      {change && <WorktreeChanges worktree={w} act={act} />}
+    </ContextMenu>
+  );
+}
+
+/** What a worktree's menu offers to change it (a Viewer's has none, 29.13c). */
+function WorktreeChanges({
+  worktree: w,
+  act,
+}: {
+  worktree: Worktree;
+  act: (action: () => void) => () => void;
+}) {
+  const renameWhy = w.main
+    ? "The main worktree cannot be renamed"
+    : !w.claude
+      ? "Only worktrees under .claude/worktrees can be renamed"
+      : undefined;
+  return (
+    <>
       <hr />
       <button
         type="button"
@@ -252,7 +276,7 @@ export function WorktreeMenu() {
         <TrashIcon {...ICON} />
         Delete…
       </button>
-    </ContextMenu>
+    </>
   );
 }
 
@@ -263,18 +287,22 @@ export function ProjectMenu() {
   const menu = useHive((s) => s.projectMenu);
   const project = useHive((s) => s.projects?.[menu?.project ?? ""]);
   const newKeys = useShortcut("new-worktree");
-  if (!menu) return null;
-  const dialog = (modal: "new-worktree" | "remove-merged") => () => {
-    closeProjectMenu();
-    openModal(modal, menu.project);
-  };
+  // What the user's role on a joined Hive allows (29.13c): a Viewer's menu has nothing, nor a
+  // Collaborator's of a group.
+  const change = useHive(mayChange);
+  const own = useHive(mayOwn);
   // A group (14.1) has no worktrees; a group's repository leaves only with its group. A folder
   // project (23.1) can become a repository.
   const group = !!project?.group;
   const folder = !!project?.folder;
+  if (!menu || !change || (group && !own)) return null;
+  const dialog = (modal: "new-worktree" | "remove-merged") => () => {
+    closeProjectMenu();
+    openModal(modal, menu.project);
+  };
   return (
     <ContextMenu at={menu} label="Project" onClose={closeProjectMenu}>
-      {folder && (
+      {folder && own && (
         <>
           <button
             type="button"
@@ -303,7 +331,7 @@ export function ProjectMenu() {
           </button>
         </>
       )}
-      {!project?.parent && (
+      {!project?.parent && own && (
         <>
           {!group && <hr />}
           <button

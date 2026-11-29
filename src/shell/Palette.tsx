@@ -7,6 +7,8 @@ import { runScript, worktreeScripts } from "../scripts";
 import { COMMANDS, commandHolds, currentProject, goToAgent } from "../shortcuts";
 import {
   type HiveState,
+  mayChange,
+  mayOwn,
   openModal,
   panelWorktree,
   select,
@@ -79,14 +81,17 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
   const extra: PaletteItem[] = [];
   // A group (14.1) has no worktrees; a group's repository leaves only with its group.
   const { group = false, folder = false, parent = null, name } = s.projects?.[project ?? ""] ?? {};
-  if (project && !group) {
+  // What the user's role on a joined Hive allows (29.13c): the rest is not offered.
+  const change = mayChange(s);
+  const own = mayOwn(s);
+  if (project && !group && change) {
     extra.push({
       label: "Remove merged worktrees…",
       detail: name,
       run: () => openModal("remove-merged", project),
     });
   }
-  if (project && !parent) {
+  if (project && !parent && own) {
     extra.push({
       label: group && !folder ? "Remove group…" : "Remove project…",
       detail: name,
@@ -97,7 +102,7 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
   if (place) {
     const { worktree } = place;
     const listed = s.scripts[worktree.path];
-    for (const script of worktreeScripts(listed, s.settings, place.project.id)) {
+    for (const script of change ? worktreeScripts(listed, s.settings, place.project.id) : []) {
       extra.push({
         label: `Run: ${script.name}`,
         detail: worktree.name,

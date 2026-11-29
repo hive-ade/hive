@@ -3474,8 +3474,10 @@ button.chevron:hover {
   font-size: var(--fs-small);
 }
 
-/* A remote host without Claude Code (27.11): said as quietly, never a button. */
-.statusbar .space-account-note {
+/* A remote host without Claude Code (27.11): said as quietly, never a button. Who a joined
+   Hive takes the user for (29.13c), as quietly. */
+.statusbar .space-account-note,
+.statusbar .joined-as {
   padding: 0 8px;
   color: var(--text-2);
   font-size: var(--fs-small);

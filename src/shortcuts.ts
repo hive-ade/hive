@@ -10,6 +10,8 @@ import {
   type HiveState,
   leaveSpace,
   markdownShown,
+  mayChange,
+  mayOwn,
   openModal,
   owner,
   pendingAgents,
@@ -158,8 +160,20 @@ const HOLDS: Record<Context, (s: HiveState) => boolean> = {
   markdown: markdownShown,
 };
 
-/** Whether the command `c` may run now, in its context. */
-export const commandHolds = (c: Command, s: HiveState) => HOLDS[c.context](s);
+/**
+ * What the user's role on a joined Hive must allow for a command (29.13c, spike §3's role
+ * table): opening terminals and worktrees needs a Collaborator, adding a project the owner.
+ */
+const NEEDS: Partial<Record<string, (s: HiveState) => boolean>> = {
+  "new-terminal": mayChange,
+  "split-terminal": mayChange,
+  "new-worktree": mayChange,
+  "add-project": mayOwn,
+};
+
+/** Whether the command `c` may run now, in its context and the user's role. */
+export const commandHolds = (c: Command, s: HiveState) =>
+  HOLDS[c.context](s) && (NEEDS[c.id]?.(s) ?? true);
 
 /** What each command of `COMMAND_TABLE` does, by id. */
 const RUNS: Record<string, () => void> = {
@@ -248,7 +262,7 @@ export function shortcut(event: KeyboardEvent): (() => void) | null {
   if (dead || commandsBlocked(s) || fieldsOwn(event) || altGr(event)) return null;
   const of = effective();
   const pressed = COMMANDS.filter(
-    (c) => HOLDS[c.context](s) && (of.get(c.id)?.chords ?? []).some((k) => presses(k, event)),
+    (c) => commandHolds(c, s) && (of.get(c.id)?.chords ?? []).some((k) => presses(k, event)),
   );
   const command = pressed.find((c) => of.get(c.id)?.user) ?? pressed[0];
   return command?.run ?? null;

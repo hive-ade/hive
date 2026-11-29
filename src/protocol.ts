@@ -323,8 +323,11 @@ export type HostFailure =
 export type HostLink =
   | { state: "connecting" }
   | { state: "installing"; cpu: string }
-  | { state: "connected" }
-  | { state: "reconnecting"; reason: string; retry_secs: number }
+  // 29.13c: from its service's `welcome`, whether it is shared now and, on a joined Hive, who
+  // it takes this user for.
+  | { state: "connected"; shared?: boolean; you?: Guest }
+  // `kind` (29.13c): why, as `disconnected`'s; `limit` is a shared service's drop past a cap.
+  | { state: "reconnecting"; reason: string; retry_secs: number; kind?: HostFailure }
   | {
       state: "disconnected";
       reason: string;

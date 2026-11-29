@@ -22,7 +22,7 @@ import {
 import { useRefresh } from "../refresh";
 import { showRun } from "../runs";
 import { ago } from "../sessions";
-import { ask, scriptsOf, select, setPanelView, setRightPanel, useHive } from "../store";
+import { ask, mayOwn, scriptsOf, select, setPanelView, setRightPanel, useHive } from "../store";
 import { openWith, showOpenFailure } from "../terminals";
 import { transport } from "../transport";
 import { Select } from "../ui/Select";
@@ -120,6 +120,8 @@ function useCheckedOut() {
 function PullList({ project, worktree }: { project: Project; worktree: Worktree }) {
   const pulls = useHive((s) => s.pulls[project.id]);
   const own = useHive((s) => pullOf(s, worktree.id).length > 0);
+  // Pull requests are acted on with the owner's `gh` login: the owner's only (29.13c, D29.4).
+  const acts = useHive(mayOwn);
   const section = (title: string, list: PullSummary[], by: boolean) => (
     <section aria-label={title}>
       <h3 className="pulls-head">{title}</h3>
@@ -165,7 +167,7 @@ function PullList({ project, worktree }: { project: Project; worktree: Worktree 
           {pulls.error}
         </p>
       )}
-      {pulls?.repo && worktree.branch && !own && (
+      {pulls?.repo && worktree.branch && !own && acts && (
         <button
           type="button"
           className="secondary pulls-create"
@@ -212,6 +214,8 @@ function PullRow(props: { project: string; pull: PullSummary; by: boolean; here:
 function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) {
   const { project, number, detail: d } = open;
   const busy = useHive((s) => s.pullBusy?.project === project && s.pullBusy.number === number);
+  // The owner's only on a joined Hive (29.13c, D29.4): a teammate reads it.
+  const acts = useHive(mayOwn);
   const failed = useHive((s) =>
     s.pullError?.project === project && s.pullError.number === number ? s.pullError.message : null,
   );
@@ -293,7 +297,8 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
               Show its worktree
             </button>
           ) : (
-            live && (
+            live &&
+            acts && (
               <button
                 type="button"
                 className="secondary"
@@ -305,7 +310,7 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
               </button>
             )
           )}
-          {p.state === "draft" && (
+          {p.state === "draft" && acts && (
             <button
               type="button"
               className="secondary"
@@ -315,7 +320,7 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
               Ready for review
             </button>
           )}
-          {p.state === "open" && methods.length > 0 && (
+          {p.state === "open" && methods.length > 0 && acts && (
             <span className="pull-merge">
               <Select
                 aria-label="Merge method"
@@ -329,7 +334,7 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
               </button>
             </span>
           )}
-          {live && (
+          {live && acts && (
             <button type="button" className="secondary danger" disabled={busy} onClick={close}>
               Close
             </button>
