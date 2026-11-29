@@ -2562,12 +2562,24 @@ async fn a_terminal_entering_the_shared_scope_is_floored_and_one_leaving_it_is_u
     assert_eq!(drained_frames(&mut to_bob).0, [(3, unknown)]);
     assert!(output.send(b"before").await);
     output.ack(u32::MAX);
-    // Its space shared: it enters the scope, floored there.
+    // Its space shared: it enters the scope, floored there; one listed whose PTY is gone yet
+    // enters it too.
+    let mut gone = state.listed().get(&5).cloned().unwrap();
+    gone.id = 8;
+    state.listed().insert(8, gone);
     let own_space = space_id(&state, "Own");
     let both = shared_spaces(&[crate::spaces::DEFAULT_ID, &own_space]);
     state.share.store.set(both).unwrap();
     state.apply_sharing();
+    assert!(state.in_scope().contains(&8));
     assert!(output.send(b"after").await);
+    // Never to a teammate not sent its worktree.
+    let (carol, mut to_carol, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    state.watch_terminal(&carol, 3, (5, 0));
+    let unknown = Control::Error {
+        message: "terminal 5 is not open".into(),
+    };
+    assert_eq!(drained_frames(&mut to_carol).0, [(3, unknown)]);
     state.watch_terminal(&bob, 3, (5, 0));
     assert!(matches!(
         drained_frames(&mut to_bob).0[..],
@@ -2590,6 +2602,8 @@ async fn a_terminal_entering_the_shared_scope_is_floored_and_one_leaving_it_is_u
     let ended = Control::TerminalExited { code: None };
     assert_eq!(drained_frames(&mut to_bob).0, [(3, ended)]);
     assert!(!bob.spectating.watches(3));
+    // Carol watched nothing: nothing is ended of hers.
+    assert!(drained_frames(&mut to_carol).0.is_empty());
     let _ = shared_repo;
     state.end_sharing();
 }

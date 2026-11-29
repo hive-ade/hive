@@ -1353,4 +1353,29 @@ mod tests {
         bob.spectating.written(1, 0);
         assert_eq!(drained(&mut bob_out).1, 0);
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_session_gone_stops_every_watch_it_had_and_names_are_display_names() {
+        use hive_protocol::ShareRole;
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let (alice, _, _) = super::super::test_app(&state, None);
+        let (_one, one) = shared_terminal(&state, &alice, 5, "/r");
+        let (_two, two) = shared_terminal(&state, &alice, 6, "/r");
+        let viewer = ShareRole::Viewer;
+        let (bob, _, mut bob_out) = super::super::test_guest(&state, viewer, None);
+        state.in_scope().extend([5, 6]);
+        bob.sent_worktree("/r");
+        state.watch_terminal(&bob, 1, (5, 0));
+        state.watch_terminal(&bob, 2, (6, 0));
+        assert!(bob.spectating.watches(1) && bob.spectating.watches(2));
+        state.unwatch_all(&bob);
+        assert!(!bob.spectating.watches(1) && !bob.spectating.watches(2));
+        assert!(one.send(b"x").await && two.send(b"y").await);
+        assert_eq!(drained(&mut bob_out), (Vec::new(), 0));
+        // A teammate is named by the Sharing list's display name, the owner by her login.
+        assert_eq!(state.name_of(&bob), "Bob");
+        assert_eq!(state.name_of(&alice), crate::comments::author().login);
+    }
 }

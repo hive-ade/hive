@@ -1669,10 +1669,20 @@ mod tests {
             sent += frame.payload.len();
         }
         assert_eq!(sent, WINDOW);
-        // Stopped: nothing more.
+        // Stopped: nothing more; another watcher goes on.
+        let (to_other, mut other) = mpsc::unbounded_channel();
+        let another = Watcher {
+            key: 7,
+            frames: to_other,
+            channel: 2,
+            queued: Arc::default(),
+        };
+        assert!(output.watch(another, u64::MAX));
         output.unwatch(9);
         assert!(output.send(b"more").await);
         output.watched(9, u32::MAX);
         assert!(watched.try_recv().is_err());
+        let frame = other.try_recv().unwrap();
+        assert_eq!((frame.channel, &frame.payload[..]), (2, &b"more"[..]));
     }
 }
