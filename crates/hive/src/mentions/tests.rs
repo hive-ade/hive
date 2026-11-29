@@ -261,8 +261,10 @@ fn reading_a_mention_is_per_person() {
 #[test]
 fn a_person_removed_or_a_worktree_gone_drops_their_mentions() {
     let fx = Fixture::new();
+    assert!(fx.mentions.is_empty());
     fx.set("/r", 1, &["bob", "carol"]);
     fx.set("/s", 1, &["bob"]);
+    assert!(!fx.mentions.is_empty());
     let saved = std::fs::read(fx.file()).unwrap();
     // Nothing of theirs: not written again.
     std::fs::write(fx.file(), b"untouched").unwrap();

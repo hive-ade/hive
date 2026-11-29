@@ -522,6 +522,11 @@ async fn a_mention_reaches_bob_and_he_reads_it(
         )
         .unwrap();
     let mentions = next_from(team_rx, bob, "mentions").await;
+    assert_eq!(
+        mentions["items"].as_array().map(Vec::len),
+        Some(1),
+        "{mentions}"
+    );
     let item = &mentions["items"][0];
     assert_eq!(
         (&item["by"], &item["file"], &item["line"], &item["read"]),
@@ -531,6 +536,7 @@ async fn a_mention_reaches_bob_and_he_reads_it(
     let id = item["id"].as_str().unwrap().to_owned();
     link.read_mention(id).unwrap();
     let read = next_from(team_rx, bob, "mentions").await;
+    assert_eq!(read["items"].as_array().map(Vec::len), Some(1), "{read}");
     assert_eq!(read["items"][0]["read"], true, "{read}");
     println!("multiplayer-ci: alice mentioned bob, who got it at once and read it");
 }

@@ -2623,7 +2623,7 @@ async fn a_mention_reaches_its_person_live_and_at_welcome_and_follows_the_commen
         .await
         .unwrap();
     let read = mentions_of(&mut bob).await;
-    assert!(read[0].4, "{read:?}");
+    assert_eq!(read, [(1, "alice".to_owned(), "a.txt".to_owned(), 1, true)]);
     // An edit that no longer names him takes it away; one naming him again gives a new one.
     review(&mut alice, &edit(1, "no one")).await;
     assert_eq!(mentions_of(&mut bob).await, []);
