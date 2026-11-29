@@ -1104,6 +1104,7 @@ mod tests {
         };
         mark_as(&repo, Person::Guest("bob"), &["a", "b"], true);
         mark_as(&repo, Person::Guest("carol"), &["c"], true);
+        mark_as(&repo, Person::Guest("gus"), &["b"], true);
         mark_as(&repo, Person::Owner, &["a", "b", "c"], true);
         // Dave's marks are of another base: not counted here.
         let files = changes::list(&repo.dir, branch.commit.as_deref())
@@ -1132,10 +1133,11 @@ mod tests {
             (Person::Guest("carol"), "carol"),
             (Person::Guest("dave"), "dave"),
             (Person::Guest("erin"), "erin"),
+            (Person::Guest("gus"), "gus"),
         ];
         let bob = asker(Person::Guest("bob"), others);
         let seen_by = (repo.seen).apply_with(&bob, &path, &head, &mut files);
-        // The most first; dave and erin have none here.
+        // The most first; dave and erin have none here, gus none as it is now.
         assert_eq!(seen_by, [count("alice", 2), count("carol", 1)]);
         let marks: Vec<_> = files.iter().map(|f| f.seen).collect();
         assert_eq!(marks, [Some(Marked), Some(Changed), None]);
