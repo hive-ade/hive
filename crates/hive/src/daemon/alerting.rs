@@ -127,6 +127,38 @@ impl State {
         }
     }
 
+    /// Every live agent of `agents` for `hive agents` ([`State::listed_agent`]).
+    pub(super) fn listed_agents(
+        &self,
+        agents: &std::collections::HashMap<String, Agent>,
+    ) -> Vec<ListedAgent> {
+        let listed = |(id, agent): (&String, &Agent)| self.listed_agent(id, agent);
+        agents.iter().map(listed).collect()
+    }
+
+    /// `session`'s `view` (29.15's presence): when whom it follows changed, it is sent the
+    /// agents again with its alerts.
+    pub(super) async fn viewed(&self, session: &Session, viewed: super::presence::Viewed) {
+        if self.presence_view(session, viewed) {
+            self.realert(Some(session.id)).await;
+        }
+    }
+
+    /// `session`'s `alert_for {every}`: when it changed, it is sent the agents again with its
+    /// alerts.
+    pub(super) async fn alert_for(&self, session: &Session, every: bool) {
+        if session.alert_for(every) {
+            self.realert(Some(session.id)).await;
+        }
+    }
+
+    /// A session left: whom the others are alerted for may have changed (its person drove, or
+    /// was followed), and what the people no longer on the Sharing list saw is forgotten.
+    pub(super) async fn alerts_after_leaving(&self) {
+        self.forget_unlisted().await;
+        self.realert(None).await;
+    }
+
     /// The agent `id` for `hive agents` (28.10), on the owner's socket: pending only when the
     /// owner is one of its recipients (29.16), as themself or through one of their apps, and no
     /// app of the owner's saw it (a teammate's view never makes it seen for the owner).

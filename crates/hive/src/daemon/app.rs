@@ -239,8 +239,7 @@ async fn list_agents<W: AsyncWrite + Unpin>(
 ) {
     let mut agents: Vec<_> = {
         let agents = state.agents.lock().await;
-        let listed = |(id, agent): (&String, &crate::states::Agent)| state.listed_agent(id, agent);
-        agents.iter().map(listed).collect()
+        state.listed_agents(&agents)
     };
     agents.sort_by(|a, b| (a.terminal, &a.id).cmp(&(b.terminal, &b.id)));
     let messages = agents
@@ -339,10 +338,7 @@ impl State {
             watching.task.abort();
         }
         self.revisible();
-        // Whom the others are alerted for may have changed: its person drove, or was followed;
-        // and what the people no longer on the Sharing list saw is forgotten.
-        self.forget_unlisted().await;
-        self.realert(None).await;
+        self.alerts_after_leaving().await;
         match (ended, session.owner(), session.keep) {
             (Ended::Bye { end: true }, true, _) | (_, true, None) => Some(Gone::End),
             _ if !self.apps.lock().is_empty() => None,
@@ -533,15 +529,9 @@ pub(super) async fn app_frame(
                 focused,
                 following,
             };
-            if state.presence_view(session, viewed) {
-                state.realert(Some(session.id)).await;
-            }
+            state.viewed(session, viewed).await;
         }
-        Ok(Control::AlertFor { every }) => {
-            if session.alert_for(every) {
-                state.realert(Some(session.id)).await;
-            }
-        }
+        Ok(Control::AlertFor { every }) => state.alert_for(session, every).await,
         Ok(Control::GetSettings) => state.send_settings(session).await,
         #[cfg(unix)]
         Ok(Control::GetSharing) => {
