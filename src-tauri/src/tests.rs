@@ -2171,10 +2171,7 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     );
     assert_eq!(hive.resolve_comment("/r".into(), 1, false), not_connected);
     assert_eq!(hive.delete_comment("/r".into(), 1), not_connected);
-    assert_eq!(
-        hive.edit_comment("/r".into(), 1, "b".into()),
-        not_connected
-    );
+    assert_eq!(hive.edit_comment("/r".into(), 1, "b".into()), not_connected);
     assert_eq!(hive.list_scripts("/r".into()), not_connected);
     assert_eq!(
         hive.open_file("/r".into(), "a".into(), DiffBase::Head),
