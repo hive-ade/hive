@@ -3,9 +3,10 @@
 //!
 //! A connection there is a teammate's only when the kernel's peer uid names a login on the
 //! Sharing list ([`crate::sharing::Store::guest`]) while sharing is on; anyone else is refused
-//! before a byte of theirs is read, and so is `role: hook` (hook events come only through the
-//! owner's own `0600` socket). Connections not seated yet are bounded ([`PENDING`],
-//! [`PENDING_PER_UID`]), and a `hello` is read with a small limit ([`HELLO_LIMIT`]). A teammate's
+//! before anything of theirs is read as a message, and so is `role: hook` (hook events come only
+//! through the owner's own `0600` socket). Connections not seated yet, refused ones until closed,
+//! are bounded ([`PENDING`], [`PENDING_PER_UID`]), and a `hello` is read with a small limit
+//! ([`HELLO_LIMIT`]). A teammate's
 //! app is welcomed with who it is (`welcome.you`) and then served as a session of its own
 //! (29.13a, [`super::session`]): it is sent the shared spaces and their projects, its every
 //! request is checked against [`super::roles`] before any work (all `not_allowed` until 29.13b),
@@ -442,9 +443,9 @@ async fn guest(stream: UnixStream, state: Arc<State>, generation: u64) {
             seat(&state, name.as_deref(), generation, hello.ok().flatten())
         }
     };
-    drop(pending);
     let reply = match outcome {
         Outcome::Seated(id, close, you, app_id) => {
+            drop(pending);
             return served(&state, writer, read, (id, close, you, app_id)).await;
         }
         Outcome::Mismatch => Control::VersionMismatch {
@@ -464,10 +465,16 @@ async fn guest(stream: UnixStream, state: Arc<State>, generation: u64) {
         Outcome::Busy(message) => Control::Busy { message },
     };
     let _ = tokio::time::timeout(REFUSAL_WAIT, refuse(writer, read, &reply)).await;
+    // Counted until its socket is closed: a refused connection holds one, and a flood of them
+    // is bounded as the ones waiting for their hello are.
+    drop(pending);
 }
 
+/// How long a refused connection is read after its refusal, at most.
+const DRAIN_WAIT: Duration = Duration::from_millis(300);
+
 /// Writes `reply`, ends the connection's writing (FIN), then reads what the peer still sends
-/// until it closes, at most [`HELLO_LIMIT`] bytes, all dropped. A refusal comes before a byte of
+/// until it closes, at most [`HELLO_LIMIT`] bytes for at most [`DRAIN_WAIT`], all dropped. A refusal comes before a byte of
 /// the peer's is read, often before the joining bridge has written the app's `hello`; had the
 /// service closed at once, that write would fail (EPIPE) and end the bridge before it passed
 /// the refusal on to the app, which then saw the link drop with no reason.
@@ -481,14 +488,17 @@ async fn refuse(
         return;
     }
     let _ = writer.get_mut().shutdown().await;
-    let mut buf = [0u8; 512];
-    let mut left = HELLO_LIMIT;
-    while left > 0 {
-        match read.read(&mut buf).await {
-            Ok(n @ 1..) => left = left.saturating_sub(n),
-            _ => return,
+    let drained = async {
+        let mut buf = [0u8; 512];
+        let mut left = HELLO_LIMIT;
+        while left > 0 {
+            match read.read(&mut buf).await {
+                Ok(n @ 1..) => left = left.saturating_sub(n),
+                _ => return,
+            }
         }
-    }
+    };
+    let _ = tokio::time::timeout(DRAIN_WAIT, drained).await;
 }
 
 /// What `hello` earns a teammate `name` of the opening `generation`, checked again with the

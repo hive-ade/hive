@@ -262,7 +262,8 @@ async fn anyone_not_on_the_list_a_hook_or_another_version_is_refused() {
     let reply = state.set_sharing(on(vec![]));
     assert!(matches!(reply, Control::Sharing { .. }), "{reply:?}");
     // The owner's own user is not on the list (it cannot be): refused like a stranger.
-    let (_c, answer) = hello(&state, app()).await;
+    settled(&state).await;
+    let (_, answer) = hello(&state, app()).await;
     assert_eq!(answer, refusal("alice is not on alice's Sharing list"));
     // A teammate's hook, or an app of another version.
     state
@@ -270,12 +271,14 @@ async fn anyone_not_on_the_list_a_hook_or_another_version_is_refused() {
         .store
         .set(on(vec![person("alice", ShareRole::Viewer)]))
         .unwrap();
-    let (_c, answer) = hello(&state, Control::hello(Role::Hook, VERSION)).await;
+    settled(&state).await;
+    let (_, answer) = hello(&state, Control::hello(Role::Hook, VERSION)).await;
     assert_eq!(
         answer,
         refusal("hook events come only through the owner's own socket")
     );
-    let (_c, answer) = hello(&state, Control::hello(Role::App, "0.0.1")).await;
+    settled(&state).await;
+    let (_, answer) = hello(&state, Control::hello(Role::App, "0.0.1")).await;
     let mismatch = Control::VersionMismatch {
         protocol: PROTOCOL_VERSION,
         version: VERSION.into(),
@@ -283,7 +286,8 @@ async fn anyone_not_on_the_list_a_hook_or_another_version_is_refused() {
     };
     assert_eq!(answer, mismatch);
     // Something else than a hello.
-    let (_c, answer) = hello(&state, Control::ListProjects).await;
+    settled(&state).await;
+    let (_, answer) = hello(&state, Control::ListProjects).await;
     assert_eq!(answer, refusal("expected a hello message"));
     // No name for the uid.
     let other = tmp.path().join("n");
@@ -1260,15 +1264,14 @@ async fn a_refused_peer_that_writes_after_its_refusal_still_reads_it() {
     // peer closes, so the write succeeds and the refusal is read.
     let stream = UnixStream::connect(socket(&state)).await.unwrap();
     let (read, write) = stream.into_split();
-    wait_until(|| lock(&state.share.pending).is_empty()).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let mut writer = FramedWrite::new(write, FrameCodec);
-    writer.send(Frame::control(0, &app())).await.unwrap();
-    writer.send(Frame::data(1, vec![b'x'; 2000])).await.unwrap();
+    // The refusal is there before anything is written.
     let mut reader = FramedRead::new(read, FrameCodec);
     let next = tokio::time::timeout(Duration::from_secs(5), reader.next()).await;
     let answer = next.unwrap().unwrap().unwrap().to_control().unwrap();
     assert_eq!(answer, refusal("alice is not on alice's Sharing list"));
+    let mut writer = FramedWrite::new(write, FrameCodec);
+    writer.send(Frame::control(0, &app())).await.unwrap();
+    writer.send(Frame::data(1, vec![b'x'; 2000])).await.unwrap();
     // Then the service's end of the connection: it said all it had to.
     drop(writer);
     let end = tokio::time::timeout(Duration::from_secs(5), reader.next()).await;
@@ -1297,5 +1300,39 @@ async fn a_refused_peer_that_writes_after_its_refusal_still_reads_it() {
         started.elapsed()
     );
     flood.abort();
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_connections_held_open_stay_counted_until_they_close() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Not on the list: every connection of this uid is refused.
+    let state = shared(tmp.path(), &[(me(), "alice")]);
+    state.share.store.set(on(vec![])).unwrap();
+    state.apply_sharing();
+    // Refused, and held open, saying nothing: each still holds its slot while it is read.
+    let mut held = Vec::new();
+    for _ in 0..PENDING_PER_UID {
+        let mut client = silent(&state).await;
+        let refused = next(&mut client).await;
+        assert_eq!(refused, refusal("alice is not on alice's Sharing list"));
+        held.push(client);
+    }
+    assert_eq!(
+        lock(&state.share.pending).get(&me()),
+        Some(&PENDING_PER_UID)
+    );
+    // Past them, one more is closed at once, unanswered: the count stays bounded.
+    for _ in 0..PENDING {
+        let mut over = silent(&state).await;
+        closed_at_once(&mut over).await;
+    }
+    assert!(lock(&state.share.pending).values().sum::<usize>() <= PENDING);
+    // The drain ends (its wait), so does the count; a new one is refused with why again.
+    wait_until(|| lock(&state.share.pending).is_empty()).await;
+    let mut again = silent(&state).await;
+    let refused = next(&mut again).await;
+    assert_eq!(refused, refusal("alice is not on alice's Sharing list"));
+    drop(held);
     state.end_sharing();
 }

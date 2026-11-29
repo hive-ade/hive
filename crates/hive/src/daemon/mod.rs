@@ -234,6 +234,32 @@ async fn accept(listener: &mut Listener) -> io::Result<UnixStream> {
     listener.accept().await.map(|(stream, _)| stream)
 }
 
+/// How long a failed accept on the owner's socket waits before the next.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
+/// The connection `accepted` gives, or `None` after a short wait when its failure passes (out
+/// of file descriptors for now, a peer gone before it was accepted: a flood of connections on
+/// the shared socket must never end the service and its terminals); any other failure ends it.
+async fn taken<S>(accepted: io::Result<S>) -> io::Result<Option<S>> {
+    match accepted {
+        Ok(stream) => Ok(Some(stream)),
+        Err(err) if transient(&err) => {
+            tokio::time::sleep(ACCEPT_RETRY).await;
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Whether an accept's failure `err` passes: `EMFILE`, `ENFILE`, `ECONNABORTED`.
+fn transient(err: &io::Error) -> bool {
+    #[cfg(unix)]
+    let passing = [nix::libc::EMFILE, nix::libc::ENFILE].contains(&err.raw_os_error().unwrap_or(0));
+    #[cfg(windows)]
+    let passing = false;
+    passing || err.kind() == io::ErrorKind::ConnectionAborted
+}
+
 /// How an app connection ended, for the service's life.
 #[derive(Debug, PartialEq)]
 enum Gone {
@@ -290,9 +316,9 @@ async fn serve(
                 }
             };
             tokio::select! {
-                accepted = accept(&mut listener) => {
-                    tokio::spawn(connection(accepted?, state.clone(), app_gone.clone()));
-                }
+                accepted = accept(&mut listener) => if let Some(stream) = taken(accepted).await? {
+                    tokio::spawn(connection(stream, state.clone(), app_gone.clone()));
+                },
                 _ = check.tick() => if let Some(bound) = hold.keep()? {
                     listener = bound;
                 },
@@ -1994,6 +2020,27 @@ mod tests {
         state.to_app(9, &Control::UnhookedAgent).await;
         assert_eq!(sent(&mut to_one), [(9, Control::UnhookedAgent)]);
         assert_eq!(sent(&mut to_two), [(9, Control::UnhookedAgent)]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_accept_failure_that_passes_is_tried_again_and_any_other_ends_the_service() {
+        let (stream, _other) = UnixStream::pair().unwrap();
+        assert!(taken(Ok(stream)).await.unwrap().is_some());
+        let failed = |code| taken::<UnixStream>(Err(io::Error::from_raw_os_error(code)));
+        for code in [
+            nix::libc::EMFILE,
+            nix::libc::ENFILE,
+            nix::libc::ECONNABORTED,
+        ] {
+            let started = std::time::Instant::now();
+            assert!(matches!(failed(code).await, Ok(None)), "{code}");
+            assert!(started.elapsed() >= ACCEPT_RETRY);
+        }
+        let ended = failed(nix::libc::EACCES).await.unwrap_err();
+        assert_eq!(ended.raw_os_error(), Some(nix::libc::EACCES));
+        let other = taken::<UnixStream>(Err(io::Error::other("x"))).await;
+        assert_eq!(other.unwrap_err().to_string(), "x");
     }
 
     #[tokio::test]

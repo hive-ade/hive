@@ -58,16 +58,44 @@ pub async fn join(
 /// Connects stdio to `stream` until either side closes.
 async fn relay<S>(stream: S) -> io::Result<()>
 where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite,
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
 {
-    let (mut from_daemon, mut to_daemon) = tokio::io::split(stream);
-    let mut stdin = tokio::io::stdin();
-    let mut stdout = tokio::io::stdout();
-    // The handshake and everything after it pass through unchanged.
-    // Either side closing (app gone, or service refused the handshake) ends the bridge.
+    let (from_daemon, to_daemon) = tokio::io::split(stream);
+    let up: Ends = (Box::pin(tokio::io::stdin()), Box::pin(to_daemon));
+    let down: Ends = (Box::pin(from_daemon), Box::pin(tokio::io::stdout()));
+    relay_ends(up, down, DRAIN).await
+}
+
+/// A side's ends, boxed: one relay for every kind of stream (so line coverage counts one
+/// instantiation).
+type Ends = (
+    std::pin::Pin<Box<dyn tokio::io::AsyncRead + Send>>,
+    std::pin::Pin<Box<dyn tokio::io::AsyncWrite + Send>>,
+);
+
+/// How long what the service still sends is passed on once the app's side failed.
+const DRAIN: Duration = Duration::from_millis(500);
+
+/// Copies `up` (the app to the service) and `down` (the service to the app) until either side
+/// closes. The handshake and everything after it pass through unchanged. Either side closing
+/// (the app gone, or the service refused the handshake) ends the bridge; but when writing to
+/// the service fails (it closed: a refusal, 29.12), what it sent before is still passed on, for
+/// at most `drain`, so the app always gets the reason it was refused.
+async fn relay_ends(up: Ends, down: Ends, drain: Duration) -> io::Result<()> {
+    let (mut stdin, mut to_daemon) = up;
+    let (mut from_daemon, mut stdout) = down;
+    let up = pipe(&mut stdin, &mut to_daemon);
+    let down = pipe(&mut from_daemon, &mut stdout);
+    tokio::pin!(up, down);
     tokio::select! {
-        result = pipe(&mut stdin, &mut to_daemon) => result.map(drop),
-        result = pipe(&mut from_daemon, &mut stdout) => result.map(drop),
+        result = &mut up => match result {
+            Ok(_) => Ok(()),
+            Err(err) => {
+                let _ = tokio::time::timeout(drain, &mut down).await;
+                Err(err)
+            }
+        },
+        result = &mut down => result.map(drop),
     }
 }
 
@@ -191,6 +219,60 @@ async fn connect_when_ready(paths: &Paths) -> io::Result<crate::paths::Stream> {
 mod tests {
     use super::*;
     use std::io::Write;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// The ends of a relay over pipes: the app's (what it sends, what it reads), the
+    /// service's (what it reads, what it sends).
+    fn pipes() -> (
+        (Ends, Ends),
+        (tokio::io::DuplexStream, tokio::io::DuplexStream),
+        (tokio::io::DuplexStream, tokio::io::DuplexStream),
+    ) {
+        let (app_in, stdin) = tokio::io::duplex(1024);
+        let (stdout, app_out) = tokio::io::duplex(1024);
+        let (to_daemon, daemon_in) = tokio::io::duplex(1024);
+        let (daemon_out, from_daemon) = tokio::io::duplex(1024);
+        let up: Ends = (Box::pin(stdin), Box::pin(to_daemon));
+        let down: Ends = (Box::pin(from_daemon), Box::pin(stdout));
+        ((up, down), (app_in, app_out), (daemon_in, daemon_out))
+    }
+
+    #[tokio::test]
+    async fn a_refusal_the_service_sent_reaches_the_app_though_writing_to_it_failed() {
+        let ((up, down), (mut app_in, mut app_out), (daemon_in, mut daemon_out)) = pipes();
+        // The service said why and stopped reading (it closed); it never closes its end.
+        daemon_out.write_all(b"why").await.unwrap();
+        drop(daemon_in);
+        app_in.write_all(b"hello").await.unwrap();
+        let drain = Duration::from_millis(200);
+        let relayed = tokio::time::timeout(Duration::from_secs(5), relay_ends(up, down, drain));
+        let ended = relayed.await.unwrap();
+        assert_eq!(ended.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+        let mut got = [0; 3];
+        app_out.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got, b"why");
+        drop(daemon_out);
+    }
+
+    #[tokio::test]
+    async fn either_side_closing_ends_the_relay_at_once() {
+        // The app gone: no wait for the service.
+        let ((up, down), (app_in, _app_out), (_daemon_in, _daemon_out)) = pipes();
+        drop(app_in);
+        let relayed = relay_ends(up, down, Duration::from_secs(60));
+        let ended = tokio::time::timeout(Duration::from_secs(5), relayed).await;
+        assert!(ended.unwrap().is_ok());
+        // The service gone: what it sent is passed on, then the relay ends.
+        let ((up, down), (_app_in, mut app_out), (_daemon_in, mut daemon_out)) = pipes();
+        daemon_out.write_all(b"bye").await.unwrap();
+        drop(daemon_out);
+        let relayed = relay_ends(up, down, Duration::from_secs(60));
+        let ended = tokio::time::timeout(Duration::from_secs(5), relayed).await;
+        assert!(ended.unwrap().is_ok());
+        let mut got = Vec::new();
+        app_out.read_to_end(&mut got).await.unwrap();
+        assert_eq!(got, b"bye");
+    }
 
     /// A reader of `data` that records the largest read it was offered.
     struct Recorder<'a> {

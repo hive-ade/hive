@@ -83,6 +83,19 @@ pub async fn hello(state: &State, hello: Control) -> (Client, Control) {
     ((reader, writer), answer)
 }
 
+/// Waits until no connection of the shared socket is pending (a refused one is counted until
+/// it closes), at most 5 s.
+pub async fn settled(state: &State) {
+    let wait = async {
+        while !lock(&state.share.pending).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), wait)
+        .await
+        .unwrap();
+}
+
 pub fn app() -> Control {
     Control::hello(Role::App, VERSION)
 }
