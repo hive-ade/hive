@@ -46,6 +46,16 @@ fn a_display_name_counts_when_spaceless_unique_and_not_a_login() {
 }
 
 #[test]
+fn the_longest_name_that_ends_there_wins() {
+    // "@bo.b" is bo then text, unless someone is shown as "Bo.b".
+    assert_eq!(found("@bo.b"), ["bo"]);
+    let dotted = [("bo", ""), ("hal", "Bo.b")];
+    assert_eq!(parse("@bo.b", &dotted, "x"), ["hal"]);
+    let reversed = [("hal", "Bo.b"), ("bo", "")];
+    assert_eq!(parse("@bo.b and @bo", &reversed, "x"), ["hal", "bo"]);
+}
+
+#[test]
 fn self_mentions_repeats_and_names_past_eight_are_left_out() {
     assert_eq!(found("@alice @Alice @bob @bob @Bobby"), ["bob"]);
     let many: Vec<(String, String)> = (0..12).map(|i| (format!("u{i}"), String::new())).collect();

@@ -90,17 +90,12 @@ fn names<'a>(people: &[(&'a str, &'a str)]) -> Vec<Name<'a>> {
 
 /// The login of the longest of `names` that `rest` starts with and that ends there.
 fn named<'a>(rest: &str, names: &[Name<'a>]) -> Option<&'a str> {
-    let mut best: Option<(usize, &'a str)> = None;
-    for name in names {
-        let Some(len) = prefix(rest, name) else {
-            continue;
-        };
+    let ending = names.iter().filter_map(|name| {
+        let len = prefix(rest, name)?;
         let ends = !rest[len..].chars().next().is_some_and(is_name);
-        if ends && best.is_none_or(|(longest, _)| len > longest) {
-            best = Some((len, name.login));
-        }
-    }
-    best.map(|(_, login)| login)
+        ends.then_some((len, name.login))
+    });
+    ending.max_by_key(|(len, _)| *len).map(|(_, login)| login)
 }
 
 /// How many bytes of `rest` `name` takes when `rest` starts with it.
