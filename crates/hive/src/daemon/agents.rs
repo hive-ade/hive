@@ -470,8 +470,19 @@ mod tests {
         crate::health::tests::commit(&repo, "a");
         let id = repo.display().to_string();
         state.projects.add(&id).unwrap();
+        // An app whose files panel watches the repository: its changes are sent again.
+        let (app, _, _) = super::super::test_app(&state, None);
+        let (open, mut opened) = tokio::sync::watch::channel(Vec::new());
+        let watch = tokio::spawn(std::future::pending::<()>());
+        *app.watching.lock().await = Some(super::super::Watching {
+            path: id.clone(),
+            task: watch,
+            open,
+        });
+        opened.mark_unchanged();
         let task = state.turn_snapshot("s", Some(&id), &EventKind::PromptSubmitted);
         task.unwrap().await.unwrap();
         assert_eq!(state.snapshots.turns(&repo, &id).len(), 1);
+        assert!(opened.has_changed().unwrap());
     }
 }

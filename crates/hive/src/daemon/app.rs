@@ -623,10 +623,8 @@ pub(super) async fn app_frame(
             };
             state.reply(session, 0, &diagnostics);
         }
-        // A teammate's: the shared spaces and their projects, as at its welcome (nothing of the
-        // owner's lists is forgotten for it); its own selected space, among them (29.13b).
-        #[cfg(unix)]
-        Ok(Control::ListProjects) if !session.owner() => state.welcome_guest(session),
+        // A teammate's selected space is its own, among the shared ones (29.13b): the shared
+        // spaces and their projects again, as at its welcome, never the owner's saved choice.
         #[cfg(unix)]
         Ok(Control::SelectSpace { id }) if !session.owner() => {
             session.select(&id);

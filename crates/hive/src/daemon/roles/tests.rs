@@ -652,6 +652,36 @@ fn camel(tag: &str) -> String {
 
 #[cfg(unix)]
 #[test]
+fn every_service_message_is_unexpected_from_an_app() {
+    // The protocol's sample of every message the app receives (9.25), each ruled here.
+    let mut samples: Vec<Control> = serde_json::from_str(include_str!(
+        "../../../../hive-protocol/tests/app-messages.json"
+    ))
+    .unwrap();
+    // And `hive agents`' answer, which only the hook socket's CLI receives.
+    let agent = serde_json::json!({
+        "type": "agent_listed",
+        "agent": {"id": "s", "terminal": 2, "project": null, "worktree": null, "cwd": null,
+                  "title": null, "state": "idle", "pending": false, "since_ms": 0,
+                  "activity": null, "subagents": [], "usage": null}
+    });
+    samples.extend([
+        serde_json::from_value(agent).unwrap(),
+        Control::AgentsListed,
+    ]);
+    let mut names = Vec::new();
+    for message in &samples {
+        assert_eq!(rule(message), Rule::Unexpected, "{message:?}");
+        names.push(camel(&name(message)));
+    }
+    names.sort();
+    let mut listed: Vec<String> = SERVICE_MESSAGES.iter().map(|n| (*n).to_owned()).collect();
+    listed.sort();
+    assert_eq!(names, listed);
+}
+
+#[cfg(unix)]
+#[test]
 fn every_variant_is_a_request_with_its_row_or_a_service_message() {
     // A new variant fails here until it has its sample and its row (or is the service's).
     let mut named: Vec<String> = requests()

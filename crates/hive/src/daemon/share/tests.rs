@@ -1480,6 +1480,8 @@ async fn every_place_a_teammate_names_is_checked_to_be_in_a_shared_space() {
         Folder(at("nope")),
         within("../own/a"),
         within("src/../../own"),
+        // A `..` is refused even when it would stay inside.
+        within("src/../src/a.txt"),
         within("/etc/passwd"),
         In(own.clone(), "a".into()),
     ] {
@@ -1722,10 +1724,13 @@ async fn a_collaborator_changes_the_shared_space_only_and_as_who_they_are() {
         panic!()
     };
     assert_eq!(current, crate::spaces::DEFAULT_ID);
-    assert_eq!(
-        ids(&next(&mut bob).await),
-        std::slice::from_ref(&shared_repo)
-    );
+    // With its health: his selected space's, though it is not the owner's current one.
+    let listed = next(&mut bob).await;
+    assert_eq!(ids(&listed), std::slice::from_ref(&shared_repo));
+    let Control::Projects { projects } = listed else {
+        panic!()
+    };
+    assert!(projects[0].worktrees[0].status.is_some(), "{projects:?}");
     let Control::Spaces { current, .. } = state.projects.spaces_message() else {
         panic!()
     };
