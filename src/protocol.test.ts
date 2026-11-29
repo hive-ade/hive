@@ -42,6 +42,8 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   terminal_reattached: { channel: true },
   terminals_kept: { terminals: true },
   terminal_reset: { channel: true, offset: true },
+  driving: { channel: true, driver: true, driver_name: true, you: true },
+  drive_asked: { channel: true, terminal: true, by: true, by_name: true },
   terminals: { terminals: true },
   version_mismatch: {
     protocol: true,

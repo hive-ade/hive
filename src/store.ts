@@ -156,6 +156,13 @@ export type Terminal = {
    * path of that host's, never matched against another host's (`tabWorktree`).
    */
   host?: string;
+  /**
+   * Who drives it on a shared service (29.14b, `driving`): a login, their display name, and
+   * whether it is this app. Absent while nothing was said (this app's own, driven by it).
+   */
+  driving?: { driver: string; name: string; you: boolean };
+  /** A teammate asking this app, its driver, to hand it over (29.14b, `drive_asked`). */
+  asked?: { by: string; name: string };
 };
 
 /** The file shown under the files tree, in the viewer or its diff. */

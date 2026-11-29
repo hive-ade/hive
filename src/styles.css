@@ -6144,6 +6144,44 @@ button.link:hover {
 
 /* A watched terminal (29.14a, D29.7): its size and driver in the corner of its pane; its screen
    is scaled in `src/terminals.ts`. */
+/* Who drives a shared terminal (29.14b): a watcher's quiet note on a key, and the driver's
+   ask from a teammate, one line in the pane's top-right corner. */
+.drive-note,
+.drive-ask {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  max-width: calc(100% - 12px);
+  padding: 2px 6px;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.drive-note button,
+.drive-ask button {
+  padding: 0 4px;
+  color: var(--accent);
+  font: inherit;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.drive-note button:focus-visible,
+.drive-ask button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
 .watched-label {
   position: absolute;
   right: 6px;

@@ -1233,6 +1233,12 @@ export function createMockTransport(
     claude: string | null;
   };
   const terminals = new Map<number, MockTerminal>();
+  /** The shared terminals this app watches (29.14a), by the id it knows each by. */
+  const watching = new Map<number, SharedTerminal>();
+  /** Tells the UI who drives terminal `id` now (29.14b). */
+  const drove = (id: number, driver: string, name: string, you: boolean) => {
+    later({ type: "driving", channel: id, driver, driver_name: name, you });
+  };
   const encoder = new TextEncoder();
   const later = (message: ServiceMessage) => setTimeout(() => send(message), 0);
   /** Its Sharing settings (29.12). */
@@ -2407,10 +2413,26 @@ export function createMockTransport(
         account: watched.account,
       });
       setTimeout(() => print(id, mockSharedOutput(watched)), 0);
+      watching.set(id, watched);
+      drove(id, watched.driver, watched.driver_name, false);
       return id;
     },
     async unwatchTerminal(id) {
       terminals.delete(id);
+      watching.delete(id);
+    },
+    // Who drives (29.14b): a watched terminal's driver hands it over when asked; this app gives
+    // it back; one of its own goes to whoever it hands it to, and comes back when taken.
+    async handOver(id, to) {
+      if (terminals.has(id) && !watching.has(id)) drove(id, to, to, false);
+    },
+    async takeBack(id) {
+      const watched = watching.get(id);
+      if (watched) drove(id, watched.driver, watched.driver_name, false);
+      else if (terminals.has(id)) drove(id, MOCK_OWNER, "Dev", true);
+    },
+    async askToDrive(id) {
+      if (watching.has(id)) drove(id, MOCK_OWNER, "Dev", true);
     },
     async writeTerminal(id, data) {
       const terminal = terminals.get(id);

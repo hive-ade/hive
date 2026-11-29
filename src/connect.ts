@@ -9,10 +9,12 @@ import { requestQuit } from "./shell/CloseAppDialog";
 import { onUninstalled } from "./shell/UninstallDialog";
 import { hostView, reattachDone, reattachStarted, useHive } from "./store";
 import {
+  applyDriving,
   dropFiles,
   followWatched,
   reattachTerminal,
   redrawTerminal,
+  showAsk,
   showOpenFailure,
 } from "./terminals";
 import { transport } from "./transport";
@@ -51,6 +53,9 @@ export function onMessage(received: HostMessage): void {
       reattachTerminal(message.channel, message.cwd, message.host, watched).finally(reattachDone),
     );
   }
+  // Who drives a terminal, and a teammate asking to (29.14b).
+  if (message.type === "driving") applyDriving(message.channel);
+  if (message.type === "drive_asked") showAsk(message.channel);
   // A watched terminal follows its driver's size (29.14a).
   if (message.type === "terminals") followWatched(message.terminals, message.host ?? null);
   if (message.type === "terminal_reattached") redrawTerminal(message.channel);

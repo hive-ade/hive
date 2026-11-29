@@ -266,6 +266,11 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
         </span>
       )}
       {state?.progress && <ProgressHint {...state.progress} />}
+      {state?.driving && !state.driving.you && (
+        <span className="tab-badge" title={`${state.driving.name} is driving this terminal`}>
+          {state.driving.name} is typing
+        </span>
+      )}
       {state?.exited && (
         <span className="tab-badge" title={`Exit code: ${state.code ?? "none (killed)"}`}>
           exited

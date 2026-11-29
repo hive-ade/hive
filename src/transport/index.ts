@@ -78,6 +78,12 @@ export interface Transport {
   ): Promise<number>;
   /** Stops watching terminal `id` (29.14a): nothing more of it arrives. */
   unwatchTerminal(id: number): Promise<void>;
+  /** Hands terminal `id` over to the teammate `to` (29.14b), their app `app` when they have two. */
+  handOver(id: number, to: string, app?: string | null): Promise<void>;
+  /** Takes terminal `id` back, or gives it back from its driver (29.14b). */
+  takeBack(id: number): Promise<void>;
+  /** Asks terminal `id`'s driver to hand it over (29.14b). */
+  askToDrive(id: number): Promise<void>;
   writeTerminal(id: number, data: string): Promise<void>;
   resizeTerminal(id: number, cols: number, rows: number): Promise<void>;
   closeTerminal(id: number): Promise<void>;

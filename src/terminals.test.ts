@@ -77,13 +77,16 @@ afterAll(() => Reflect.deleteProperty(document, "fonts"));
 
 const {
   ACK_BYTES,
+  applyDriving,
   closeTerminal,
+  drivesIt,
   dropFiles,
   followWatched,
   interceptKeys,
   ligatureRanges,
   mountTerminals,
   openTerminal,
+  showAsk,
   showTerminal,
   showTerminals,
   splitTerminal,
@@ -2011,4 +2014,89 @@ test("a shared terminal is watched read-only at its driver's size, and its tab's
   expect(close).not.toHaveBeenCalled();
   expect(useHive.getState().tabs).toEqual([]);
   for (const spy of [write, resize, unwatch, close]) spy.mockRestore();
+});
+
+// 29.14b: who drives a shared terminal, as the service says (`driving`).
+test("a watched terminal says who drives it, asks to drive, and becomes this app's when handed over", async () => {
+  const shared = MOCK_SHARED_TERMINALS[0];
+  if (!shared) throw new Error("no shared terminal");
+  const ask = spyOn(transport, "askToDrive");
+  const write = spyOn(transport, "writeTerminal");
+  const resize = spyOn(transport, "resizeTerminal");
+  const id = await watchTerminal(shared, null);
+  const term = terminal(id) as Terminal;
+  showTerminal(id);
+  const pane = host.querySelector<HTMLElement>(`[data-terminal="${id}"]`);
+  // Watched, nothing said: not this app's.
+  expect(drivesIt(id)).toBe(false);
+  apply({ type: "driving", channel: id, driver: "alice", driver_name: "Alice", you: false });
+  applyDriving(id);
+  expect(term.options.disableStdin).toBe(true);
+  // A key pressed there says who drives, with "Ask to drive".
+  term.textarea?.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", bubbles: true }));
+  expect(pane?.querySelector(".drive-note")).toBeNull();
+  term.textarea?.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+  const note = pane?.querySelector(".drive-note");
+  expect(note?.textContent).toBe("Alice is drivingAsk to drive");
+  note?.querySelector("button")?.click();
+  expect(ask).toHaveBeenCalledWith(id);
+  // Handed over: it takes input, at this pane's size, told to the service; the note and the
+  // driver's label go.
+  apply({ type: "driving", channel: id, driver: "dev", driver_name: "Dev", you: true });
+  applyDriving(id);
+  expect(term.options.disableStdin).toBe(false);
+  expect(resize).toHaveBeenCalledWith(id, term.cols, term.rows);
+  expect(pane?.querySelector(".drive-note")).toBeNull();
+  expect(pane?.querySelector<HTMLElement>(".watched-label")?.hidden).toBe(true);
+  term.input("ls\r");
+  expect(write).toHaveBeenCalledWith(id, "ls\r");
+  // Given back: read-only again, at its driver's size.
+  apply({ type: "driving", channel: id, driver: "alice", driver_name: "Alice", you: false });
+  applyDriving(id);
+  expect([term.cols, term.rows, term.options.disableStdin]).toEqual([
+    shared.cols,
+    shared.rows,
+    true,
+  ]);
+  applyDriving(9999);
+  closeTerminal(id);
+  for (const spy of [ask, write, resize]) spy.mockRestore();
+});
+
+test("this app's own terminal another app drives offers Take back, and an ask to drive it Hand over", async () => {
+  const take = spyOn(transport, "takeBack");
+  const over = spyOn(transport, "handOver");
+  const id = await openTerminal("/w");
+  showTerminal(id);
+  const pane = host.querySelector<HTMLElement>(`[data-terminal="${id}"]`);
+  // Its own, nothing said: it drives it; no note, no ask.
+  expect(drivesIt(id)).toBe(true);
+  showAsk(id);
+  expect(pane?.querySelector(".drive-ask")).toBeNull();
+  // Bob asks: "Bob asks to drive · Hand over · Ignore".
+  apply({ type: "drive_asked", channel: id, terminal: 5, by: "bob", by_name: "Bob" });
+  showAsk(id);
+  const asked = pane?.querySelector(".drive-ask");
+  expect(asked?.textContent).toBe("Bob asks to driveHand overIgnore");
+  const [hand, ignore] = Array.from(asked?.querySelectorAll("button") ?? []);
+  ignore?.click();
+  expect(pane?.querySelector(".drive-ask")).toBeNull();
+  showAsk(id);
+  pane?.querySelector<HTMLButtonElement>(".drive-ask button")?.click();
+  expect(over).toHaveBeenCalledWith(id, "bob");
+  expect(pane?.querySelector(".drive-ask")).toBeNull();
+  // Bob drives it: read-only here, and a key offers to take it back.
+  apply({ type: "driving", channel: id, driver: "bob", driver_name: "Bob", you: false });
+  applyDriving(id);
+  const term = terminal(id) as Terminal;
+  expect(term.options.disableStdin).toBe(true);
+  term.textarea?.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true }));
+  const note = pane?.querySelector(".drive-note");
+  expect(note?.textContent).toBe("Bob is drivingTake back");
+  note?.querySelector("button")?.click();
+  expect(take).toHaveBeenCalledWith(id);
+  expect(hand).toBeDefined();
+  closeTerminal(id);
+  take.mockRestore();
+  over.mockRestore();
 });

@@ -63,6 +63,17 @@ test("a shared terminal is watched on a channel of its own, and unwatched (29.14
   expect(calls[1]?.[1]).toMatchObject({ host: "gpu", terminal: 7 });
   await tauriTransport.unwatchTerminal(3);
   expect(calls[2]).toEqual(["unwatch_terminal", { id: 3 }]);
+  // Who drives it (29.14b).
+  await tauriTransport.handOver(3, "bob");
+  await tauriTransport.handOver(3, "bob", "bobs-mac");
+  await tauriTransport.takeBack(3);
+  await tauriTransport.askToDrive(3);
+  expect(calls.slice(3)).toEqual([
+    ["hand_over", { id: 3, to: "bob", app: null }],
+    ["hand_over", { id: 3, to: "bob", app: "bobs-mac" }],
+    ["take_back", { id: 3 }],
+    ["ask_to_drive", { id: 3 }],
+  ]);
 });
 
 test("a page reloaded after a WebContent crash takes a kept terminal's bytes (18.21)", async () => {

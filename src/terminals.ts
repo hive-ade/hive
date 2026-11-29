@@ -221,6 +221,8 @@ export const ACK_BYTES = 64 * 1024;
 export const RESIZE_DEBOUNCE_MS = 50;
 
 type Entry = {
+  /** The id its tab knows it by. */
+  id: number;
   term: Terminal;
   fit: FitAddon;
   search: SearchAddon;
@@ -386,16 +388,18 @@ async function startTerminal(
     const s = useHive.getState();
     const data = held.through(accent.through(typed));
     // A remote's terminal takes no input while its link is down (26.18): its overlay says so.
-    // A watched one never does: it is its driver's (29.14a).
-    if (data && !watched && !s.terminals[id]?.exited && !linkDown(s, host)) {
+    // Only its driver's reaches it (29.14a, 29.14b): a watcher's goes nowhere.
+    if (data && drivesIt(id) && !s.terminals[id]?.exited && !linkDown(s, host)) {
       void transport.writeTerminal(id, data);
     }
   });
   term.onResize(({ cols, rows }) => {
-    if (!watched) void transport.resizeTerminal(id, cols, rows);
+    if (drivesIt(id)) void transport.resizeTerminal(id, cols, rows);
   });
   term.attachCustomKeyEventHandler((event) => {
     held.key(event);
+    // A key pressed in a terminal another app drives says who does (29.14b).
+    if (event.type === "keydown" && !MODIFIERS.has(event.key) && !drivesIt(id)) driveNote(id);
     return keys(term, marks, accent, event);
   });
   const el = document.createElement("div");
@@ -435,7 +439,7 @@ async function startTerminal(
   el.addEventListener("paste", (event) => onPaste(term, event), { capture: true });
   copyOnSelect(term, el);
   const watchedOn = watched ? host : undefined;
-  entries.set(id, { term, fit, search, el, webgl: null, marks, watched, watchedOn });
+  entries.set(id, { id, term, fit, search, el, webgl: null, marks, watched, watchedOn });
   if (watched) {
     // Read-only: what is typed goes nowhere, and its size is its driver's.
     term.options.disableStdin = true;
@@ -1184,7 +1188,7 @@ function fitShown(): void {
  * pane, never above 100 % (29.14a, `watchScale`).
  */
 function fitEntry(entry: Entry): void {
-  if (!entry.watched) {
+  if (!entry.watched || drivesIt(entry.id)) {
     entry.fit.fit();
     return;
   }
@@ -1212,6 +1216,102 @@ function labelWatched(el: HTMLElement, watched: SharedTerminal): void {
   label.textContent = watchLabel(cols, rows, driver);
   label.title = `${cols} columns, ${rows} rows · ${driver} is driving`;
   el.append(label);
+}
+
+/** The keys that alone type nothing: pressed in a terminal it does not drive, they say nothing. */
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
+
+/**
+ * Whether this app drives terminal `id` (29.14b): as the service last said (`driving`); with
+ * no word of it, its own does and a watched one never.
+ */
+export function drivesIt(id: number): boolean {
+  const driving = useHive.getState().terminals[id]?.driving;
+  return driving ? driving.you : !entries.get(id)?.watched;
+}
+
+/** `cls`'s bar in terminal `id`'s pane, made empty, or a new one. */
+function bar(entry: Entry, cls: string, label: string): HTMLElement {
+  const old = entry.el.querySelector<HTMLElement>(`.${cls}`);
+  const el = old ?? document.createElement("div");
+  el.className = cls;
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-label", label);
+  el.replaceChildren();
+  entry.el.append(el);
+  return el;
+}
+
+/** A button of a pane's bar: `text`, doing `act`. */
+function barButton(text: string, act: () => void): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = text;
+  button.addEventListener("click", act);
+  return button;
+}
+
+/**
+ * The quiet note in terminal `id`'s pane when a key is pressed there and another app drives it
+ * (29.14b, spike §5.1): "Alice is driving · Ask to drive" in a terminal it watches, "· Take
+ * back" in one of its own.
+ */
+export function driveNote(id: number): void {
+  const entry = entries.get(id);
+  const driving = useHive.getState().terminals[id]?.driving;
+  if (!entry || !driving) return;
+  const note = bar(entry, "drive-note", "Who drives");
+  const who = document.createElement("span");
+  who.textContent = `${driving.name} is driving`;
+  const act = entry.watched
+    ? barButton("Ask to drive", () => void transport.askToDrive(id))
+    : barButton("Take back", () => void transport.takeBack(id));
+  note.append(who, act);
+}
+
+/**
+ * A teammate asks to drive terminal `id`, which this app drives (29.14b, `drive_asked`):
+ * "Bob asks to drive · Hand over · Ignore" in its pane.
+ */
+export function showAsk(id: number): void {
+  const entry = entries.get(id);
+  const asked = useHive.getState().terminals[id]?.asked;
+  if (!entry || !asked) return;
+  const ask = bar(entry, "drive-ask", "Asked to drive");
+  const who = document.createElement("span");
+  who.textContent = `${asked.name} asks to drive`;
+  const over = barButton("Hand over", () => {
+    ask.remove();
+    void transport.handOver(id, asked.by);
+  });
+  ask.append(
+    who,
+    over,
+    barButton("Ignore", () => ask.remove()),
+  );
+}
+
+/**
+ * Who drives terminal `id` changed (29.14b, `driving`): driven by this app, it takes input, is
+ * fitted to its pane and says its size (the PTY keeps the old one until then); else it is
+ * read-only, a watched one at its driver's size. The notes and the ask go.
+ */
+export function applyDriving(id: number): void {
+  const entry = entries.get(id);
+  if (!entry) return;
+  const you = drivesIt(id);
+  entry.term.options.disableStdin = !you;
+  for (const el of entry.el.querySelectorAll(".drive-note, .drive-ask")) el.remove();
+  const label = entry.el.querySelector<HTMLElement>(".watched-label");
+  if (label) label.hidden = you;
+  if (you) {
+    if (entry.term.element) entry.term.element.style.transform = "";
+    entry.fit.fit();
+    void transport.resizeTerminal(id, entry.term.cols, entry.term.rows);
+  } else if (entry.watched) {
+    entry.term.resize(...watchSize(entry.watched.cols, entry.watched.rows));
+    fitEntry(entry);
+  }
 }
 
 /**

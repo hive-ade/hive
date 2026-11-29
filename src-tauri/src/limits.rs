@@ -119,6 +119,10 @@ const CLIPPED_LONG: &[(&str, &str)] = &[("comments", "body")];
 /// People's names of one type's messages (29.14a): without control or bidirectional-override
 /// characters, at most [`PERSON`].
 const NAMES: &[(&str, &str)] = &[
+    ("driving", "driver"),
+    ("driving", "driver_name"),
+    ("drive_asked", "by"),
+    ("drive_asked", "by_name"),
     ("terminals", "opener"),
     ("terminals", "opener_name"),
     ("terminals", "driver"),

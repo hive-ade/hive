@@ -2598,6 +2598,9 @@ fn commands_reach_the_managed_hive() {
             close_terminal,
             watch_terminal,
             unwatch_terminal,
+            hand_over,
+            take_back,
+            ask_to_drive,
             ack_terminal,
             list_projects,
             add_project,
@@ -2929,6 +2932,16 @@ fn commands_reach_the_managed_hive() {
     assert_eq!(invoke(&webview, "watch_terminal", spectate), Ok(json!(3)));
     assert_eq!(
         invoke(&webview, "unwatch_terminal", json!({"id": 3})),
+        Ok(Value::Null)
+    );
+    let over = json!({"id": 1, "to": "bob", "app": null});
+    assert_eq!(invoke(&webview, "hand_over", over), Ok(Value::Null));
+    assert_eq!(
+        invoke(&webview, "take_back", json!({"id": 1})),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        invoke(&webview, "ask_to_drive", json!({"id": 1})),
         Ok(Value::Null)
     );
     assert_eq!(

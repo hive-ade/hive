@@ -44,6 +44,9 @@ export const tauriTransport: Transport = {
     return invoke<number>("watch_terminal", { host, terminal, cwd, onData: channel });
   },
   unwatchTerminal: (id) => send("unwatch_terminal", { id }),
+  handOver: (id, to, app) => send("hand_over", { id, to, app: app ?? null }),
+  takeBack: (id) => send("take_back", { id }),
+  askToDrive: (id) => send("ask_to_drive", { id }),
   writeTerminal: (id, data) => send("write_terminal", { id, data }),
   resizeTerminal: (id, cols, rows) => send("resize_terminal", { id, cols, rows }),
   closeTerminal: (id) => send("close_terminal", { id }),
