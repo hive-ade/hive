@@ -259,9 +259,13 @@ fn new_id(nanos: u128, random: u64, spaces: &[Space]) -> String {
 }
 
 /// `n` in base 36, lowercase.
+/// The most base-36 digits of a `u128`.
+const BASE36_DIGITS: usize = 25;
+
 fn base36(mut n: u128) -> String {
     let mut digits = Vec::new();
-    loop {
+    // At most the 25 digits a `u128` has: bounded whatever the arithmetic does.
+    for _ in 0..BASE36_DIGITS {
         digits.push(char::from_digit((n % 36) as u32, 36).unwrap_or('0'));
         n /= 36;
         if n == 0 {
@@ -545,7 +549,8 @@ mod tests {
         assert_eq!(base36(0), "0");
         assert_eq!(base36(35), "z");
         assert_eq!(base36(36), "10");
-        assert_eq!(base36(u128::MAX).len(), 25);
+        assert_eq!(base36(u128::MAX), "f5lxx1zz5pnorynqglhzmsp33");
+        assert_eq!(base36(u128::MAX).len(), BASE36_DIGITS);
         let space = |id: &str| Space {
             id: id.into(),
             name: id.into(),
