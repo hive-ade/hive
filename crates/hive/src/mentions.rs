@@ -256,13 +256,11 @@ impl Mentions {
             if let Some(at) = again {
                 let (_, _, mention) = taken.remove(at);
                 // In its place among the oldest first (ids only grow).
-                let number = |m: &Mention| m.id.parse::<u64>().unwrap_or(0);
-                let place = list.partition_point(|m| number(m) < number(&mention));
-                let back = Mention {
+                list.push(Mention {
                     read: false,
                     ..mention
-                };
-                list.insert(place, back);
+                });
+                list.sort_by_key(|m| m.id.parse::<u64>().unwrap_or(0));
                 if list.len() > MENTIONS_MOST {
                     drop_oldest(list);
                 }

@@ -1771,6 +1771,8 @@ async fn a_collaborator_changes_the_shared_space_only_and_as_who_they_are() {
 async fn a_teammates_terminals_and_commits_name_them_as_their_author() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, _client) = guest_session(tmp.path(), "bob", ShareRole::Collaborator, &[]).await;
+    // Its welcome is written before its session is seated: wait for the session.
+    wait_until(|| state.apps.all().iter().any(|s| !s.owner())).await;
     let bob = state.apps.all().into_iter().find(|s| !s.owner()).unwrap();
     // No git name in his entry: none, the commit is the owner's.
     assert!(state.git_author(&bob).is_empty());
@@ -1932,6 +1934,8 @@ async fn a_teammates_requests_at_work_are_bounded_and_end_with_its_session() {
     let (state, mut client) = guest_session(tmp.path(), "bob", ShareRole::Viewer, &[default]).await;
     assert!(matches!(next(&mut client).await, Control::Spaces { .. }));
     assert!(matches!(next(&mut client).await, Control::Projects { .. }));
+    // Its welcome is written before its session is seated: wait for the session.
+    wait_until(|| state.apps.all().iter().any(|s| !s.owner())).await;
     let bob = state.apps.all().into_iter().find(|s| !s.owner()).unwrap();
     // As many requests at work as it may have: the next is answered `busy`, before any work.
     let mut held = Vec::new();
@@ -2800,6 +2804,12 @@ async fn mentions_are_kept_with_the_comment_and_only_a_shared_spaces_reach_a_tea
         sent,
         [(8, "alice".to_owned(), "a.txt".to_owned(), 1, false)]
     );
+    // The owner's own are all hers, wherever they are.
+    let hers = ["alice".to_owned()];
+    state.mentions.set(&named(&own, 7), &hers).unwrap();
+    let mut alice2 = owner(&state).await;
+    let all = mentions_of(&mut alice2).await;
+    assert_eq!(all.iter().map(|m| m.0).collect::<Vec<_>>(), [1, 7]);
     state.end_sharing();
 }
 

@@ -596,6 +596,11 @@ fn a_person_named_again_soon_gets_their_mention_back_unread() {
     for comment in &full {
         set(*comment, &["dave"], 2500);
     }
+    // Back to a list one short: all kept, it in its place.
+    set(500, &[], 2500);
+    set(500, &["dave"], 2500);
+    let list = fx.mentions.list("dave");
+    assert_eq!((list.len(), list[0].comment), (MENTIONS_MOST, 500));
     set(500, &[], 2500);
     set(1000, &["dave"], 2500);
     set(500, &["dave"], 2500);
