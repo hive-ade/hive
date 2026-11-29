@@ -3026,7 +3026,7 @@ async fn pump(link: &Mutex<Link>, mut frames: FramedRead<Reader<'_>, FrameCodec>
             "busy" => continue,
             // A shared service dropped this teammate's link past one of its caps (29.13): the
             // link's own state, as one past the app's caps (26.19).
-            "limit" if remote => {
+            "limit" => {
                 link.frames = None;
                 let message = value["message"].as_str().unwrap_or_default();
                 return End::Dropped(message.to_owned());

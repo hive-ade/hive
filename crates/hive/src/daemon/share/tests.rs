@@ -1383,3 +1383,51 @@ async fn refusals_being_read_never_take_a_listed_teammates_place() {
     assert!(share.refusing(99).is_some());
     state.end_sharing();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_space_unshared_leaves_the_other_shared_ones_shared() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = shared(tmp.path(), &[(me(), "bob")]);
+    let env = hive_protocol::SpaceEnv::default();
+    for name in ["A", "B"] {
+        let env = env.clone();
+        state
+            .projects
+            .change_spaces(|s| s.create(name, env))
+            .unwrap();
+    }
+    let (a, b) = (space_id(&state, "A"), space_id(&state, "B"));
+    let both = Sharing {
+        spaces: vec![a.clone(), b.clone()],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(both).unwrap();
+    state.unshare_space(&a).unwrap();
+    assert_eq!(state.share.spaces(), [b]);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_id_of_128_bytes_is_taken() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _bob) = guest_session(tmp.path(), "bob", ShareRole::Viewer, &[]).await;
+    let launch = match app() {
+        Control::Hello {
+            protocol,
+            version,
+            role,
+            keep_secs,
+            ..
+        } => Control::Hello {
+            protocol,
+            version,
+            role,
+            keep_secs,
+            app_id: Some("x".repeat(128)),
+        },
+        other => other,
+    };
+    let (_long, answer) = hello(&state, launch).await;
+    assert!(matches!(answer, Control::Welcome { .. }), "{answer:?}");
+    state.end_sharing();
+}

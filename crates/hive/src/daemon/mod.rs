@@ -250,10 +250,8 @@ async fn taken<S>(
     match accepted {
         Ok(stream) => Ok(Some(stream)),
         Err(err) if transient(&err) => {
-            let now = std::time::Instant::now();
-            if logged.is_none_or(|at| now.saturating_duration_since(at) >= ACCEPT_LOG_EVERY) {
+            if log_due(logged, std::time::Instant::now()) {
                 eprintln!("hive: cannot accept a connection ({err}); trying again");
-                *logged = Some(now);
             }
             tokio::time::sleep(ACCEPT_RETRY).await;
             Ok(None)
@@ -264,6 +262,16 @@ async fn taken<S>(
 
 /// How often a failed accept that passes is logged at most.
 const ACCEPT_LOG_EVERY: Duration = Duration::from_secs(60);
+
+/// Whether a failed accept at `now` is logged: the first, then one [`ACCEPT_LOG_EVERY`] or more
+/// after the last logged (`logged`, noted when it is).
+fn log_due(logged: &mut Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    let due = logged.is_none_or(|at| now.saturating_duration_since(at) >= ACCEPT_LOG_EVERY);
+    if due {
+        *logged = Some(now);
+    }
+    due
+}
 
 /// Whether an accept's failure `err` passes: `EMFILE`, `ENFILE`, `ECONNABORTED`.
 fn transient(err: &io::Error) -> bool {
@@ -332,9 +340,10 @@ async fn serve(
                 }
             };
             tokio::select! {
-                accepted = accept(&mut listener) => if let Some(stream) = taken(accepted, &mut accept_logged).await? {
-                    tokio::spawn(connection(stream, state.clone(), app_gone.clone()));
-                },
+                accepted = accept(&mut listener) => {
+                    let stream = taken(accepted, &mut accept_logged).await?;
+                    let _ = stream.map(|s| tokio::spawn(connection(s, state.clone(), app_gone.clone())));
+                }
                 _ = check.tick() => if let Some(bound) = hold.keep()? {
                     listener = bound;
                 },
@@ -838,12 +847,9 @@ impl State {
         let sessions = self.apps.all();
         let scope = self.scope(&sessions);
         // The terminals some session has: only theirs get its messages.
-        let taken: HashSet<u32> = match channel {
-            0 => HashSet::new(),
-            _ => (sessions.iter())
-                .flat_map(|s| s.channels().mapped().collect::<Vec<_>>())
-                .collect(),
-        };
+        let taken: HashSet<u32> = (sessions.iter())
+            .flat_map(|s| s.channels().mapped().collect::<Vec<_>>())
+            .collect();
         for session in &sessions {
             session.deliver(channel, message, (scope.as_ref(), &taken));
         }
@@ -2036,6 +2042,64 @@ mod tests {
         state.to_app(9, &Control::UnhookedAgent).await;
         assert_eq!(sent(&mut to_one), [(9, Control::UnhookedAgent)]);
         assert_eq!(sent(&mut to_two), [(9, Control::UnhookedAgent)]);
+    }
+
+    #[test]
+    fn a_failed_accept_is_logged_first_then_once_a_minute_at_most() {
+        let mut logged = None;
+        let start = std::time::Instant::now();
+        assert!(log_due(&mut logged, start));
+        assert_eq!(logged, Some(start));
+        let tick = Duration::from_millis(1);
+        assert!(!log_due(&mut logged, start + ACCEPT_LOG_EVERY - tick));
+        assert_eq!(logged, Some(start));
+        assert!(log_due(&mut logged, start + ACCEPT_LOG_EVERY));
+        assert_eq!(logged, Some(start + ACCEPT_LOG_EVERY));
+        // A clock gone back logs nothing.
+        assert!(!log_due(&mut logged, start));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn statuses_sent_to_some_apps_only_are_not_taken_as_every_apps() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::paths::canonical(dir.path()).unwrap().join("r");
+        std::fs::create_dir(&root).unwrap();
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["init", "-q", "-b", "main"])
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let state = test_state(dir.path());
+        state.projects.add(&root.display().to_string()).unwrap();
+        let projects = state.projects.list();
+        // One app has the projects already, the other not: only the other is sent them, so
+        // the statuses they carry are not the apps' yet.
+        let (known, _, _) = test_app(&state, None);
+        known.reply(
+            0,
+            &Control::Projects {
+                projects: projects.clone(),
+            },
+            None,
+        );
+        let (_new, mut to_new, _) = test_app(&state, None);
+        state.worktrees_changed().await;
+        assert!(to_new.try_recv().is_ok());
+        let unsent = tokio::task::block_in_place(|| state.health_changed(&projects, None));
+        assert_eq!(unsent.len(), 1, "{unsent:?}");
+        // Every app sent them: they are.
+        let dir = tempfile::tempdir().unwrap();
+        let alone = test_state(dir.path());
+        alone.projects.add(&root.display().to_string()).unwrap();
+        let (_only, mut to_only, _) = test_app(&alone, None);
+        alone.worktrees_changed().await;
+        assert!(to_only.try_recv().is_ok());
+        let unsent = tokio::task::block_in_place(|| alone.health_changed(&projects, None));
+        assert_eq!(unsent, []);
     }
 
     #[cfg(unix)]

@@ -1345,16 +1345,14 @@ impl Turns {
             .map(|(c, _)| c)
             .or_else(first)?;
         let queue = self.queues.get_mut(&channel)?;
-        let frame = queue.pop_front();
+        let frame = queue.pop_front()?;
         if queue.is_empty() {
             self.queues.remove(&channel);
         }
         self.last = channel;
-        if let Some(frame) = &frame {
-            self.frames -= 1;
-            self.bytes -= frame.payload.len();
-        }
-        frame
+        self.frames -= 1;
+        self.bytes -= frame.payload.len();
+        Some(frame)
     }
 }
 
@@ -1505,6 +1503,41 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(10), read)
             .await
             .unwrap()
+    }
+
+    #[test]
+    fn what_waits_is_counted_as_it_comes_and_goes() {
+        let cap = |frames, bytes| Some(Cap { frames, bytes });
+        let mut queued = Queued::default();
+        queued.control(Frame::data(0, vec![0; 10]));
+        queued.control(Frame::data(0, vec![0; 20]));
+        queued.turns.push(Frame::terminal(1, vec![0; 5]));
+        queued.turns.push(Frame::terminal(2, vec![0; 7]));
+        assert_eq!(
+            (
+                queued.control_bytes,
+                queued.turns.frames,
+                queued.turns.bytes
+            ),
+            (30, 2, 12)
+        );
+        // 4 frames, 42 bytes: past a cap of 41 bytes or 3 frames, not at 42 and 4.
+        assert!(queued.over(cap(4, 42)).is_none());
+        assert!(queued.over(cap(4, 41)).is_some());
+        assert!(queued.over(cap(3, 42)).is_some());
+        assert!(queued.over(None).is_none());
+        // A control frame written: 3 frames, 32 bytes.
+        assert_eq!(queued.next().unwrap().payload.len(), 10);
+        assert_eq!(queued.control_bytes, 20);
+        assert!(queued.over(cap(3, 32)).is_none());
+        assert!(queued.over(cap(3, 31)).is_some());
+        queued.next().unwrap();
+        // Then the terminals' in turns: 2 frames, 12 bytes, then 1 of 7, then none.
+        assert_eq!(queued.next().unwrap().channel, 1);
+        assert_eq!((queued.turns.frames, queued.turns.bytes), (1, 7));
+        assert_eq!(queued.next().unwrap().channel, 2);
+        assert_eq!((queued.turns.frames, queued.turns.bytes), (0, 0));
+        assert!(queued.next().is_none());
     }
 
     #[cfg(unix)]

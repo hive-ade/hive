@@ -87,8 +87,11 @@ pub async fn hello(state: &State, hello: Control) -> (Client, Control) {
 /// it closes), at most 5 s.
 pub async fn settled(state: &State) {
     let wait = async {
-        while !lock(&state.share.pending).is_empty() {
+        loop {
             tokio::time::sleep(Duration::from_millis(10)).await;
+            if lock(&state.share.pending).is_empty() {
+                break;
+            }
         }
     };
     tokio::time::timeout(Duration::from_secs(5), wait)
@@ -119,9 +122,11 @@ pub async fn guest_session(
     state.share.store.set(sharing).unwrap();
     state.apply_sharing();
     let (client, welcome) = hello(&state, app()).await;
-    let Control::Welcome { you: Some(you), .. } = welcome else {
-        panic!("{welcome:?}")
+    let welcomed = |you: &Guest| you.name == login && you.role == role;
+    let you = match &welcome {
+        Control::Welcome { you, .. } => you.as_ref(),
+        _ => None,
     };
-    assert_eq!((you.name.as_str(), you.role), (login, role));
+    assert!(you.is_some_and(welcomed), "{welcome:?}");
     (state, client)
 }
