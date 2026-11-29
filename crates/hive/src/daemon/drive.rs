@@ -20,7 +20,8 @@ pub(super) const ASK_EVERY: Duration = Duration::from_secs(10);
 /// login and `app_id` too, so the same app back after a drop drives it again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Drive {
-    pub(super) session: u64,
+    /// Its session; `None` while no connected app drives it (nobody types in it).
+    pub(super) session: Option<u64>,
     pub(super) login: String,
     pub(super) name: String,
     pub(super) app_id: Option<String>,
@@ -76,7 +77,7 @@ impl Drives {
     /// The terminals `session` drives.
     fn driven_by(&self, session: u64) -> Vec<u32> {
         let drives = lock(&self.drives);
-        let mine = drives.iter().filter(|(_, d)| d.session == session);
+        let mine = drives.iter().filter(|(_, d)| d.session == Some(session));
         mine.map(|(terminal, _)| *terminal).collect()
     }
 }
@@ -85,7 +86,7 @@ impl State {
     /// `session` as a terminal's driver.
     fn drive_of(&self, session: &Session) -> Drive {
         Drive {
-            session: session.id,
+            session: Some(session.id),
             login: self.login_of(session),
             name: self.name_of(session),
             app_id: session.app_id.clone(),
@@ -101,7 +102,7 @@ impl State {
     /// acknowledgements pace it. One with no driver known is its opener's: the session mapping it.
     pub(super) fn drives(&self, session: &Session, terminal: u32) -> bool {
         match self.drives.get(terminal) {
-            Some(drive) => drive.session == session.id,
+            Some(drive) => drive.session == Some(session.id),
             None => session.spectating.channel_of(terminal).is_none(),
         }
     }
@@ -139,7 +140,7 @@ impl State {
         };
         let was = self.drives.get(terminal);
         let sessions = self.apps.all();
-        let was = was.and_then(|d| sessions.iter().find(|s| s.id == d.session).cloned());
+        let was = was.and_then(|d| sessions.iter().find(|s| Some(s.id) == d.session).cloned());
         let was = was.filter(|was| was.id != to.id);
         let watcher = was.as_ref().and_then(|was| {
             let channel = self.channel_for(was, terminal)?;
@@ -185,7 +186,7 @@ impl State {
                 let driving = Control::Driving {
                     driver: drive.login.clone(),
                     driver_name: drive.name.clone(),
-                    you: drive.session == session.id,
+                    you: drive.session == Some(session.id),
                 };
                 self.reply(&session, channel, &driving);
             }
@@ -236,8 +237,11 @@ impl State {
     /// `session` stops watching its `channel`'s terminal; one it drove goes back to its opener.
     pub(super) async fn unwatch(&self, session: &Session, channel: u32) {
         let terminal = session.spectating.terminal(channel);
-        let drove =
-            terminal.filter(|t| self.drives.get(*t).is_some_and(|d| d.session == session.id));
+        let drove = terminal.filter(|t| {
+            self.drives
+                .get(*t)
+                .is_some_and(|d| d.session == Some(session.id))
+        });
         self.unwatch_terminal(session, channel);
         if let Some(terminal) = drove {
             self.give_back(terminal).await;
@@ -251,7 +255,7 @@ impl State {
             return;
         };
         let sessions = self.apps.all();
-        if let Some(driver) = sessions.iter().find(|s| s.id == drive.session) {
+        if let Some(driver) = sessions.iter().find(|s| Some(s.id) == drive.session) {
             let output = self.inputs().get(&terminal).map(|(_, o)| o.clone());
             if let Some(output) = output {
                 output.detach(&driver.terminal);
@@ -260,12 +264,27 @@ impl State {
         let listed = self.listed().get(&terminal).cloned();
         if let Some(listed) = listed {
             let opener = Drive {
-                session: 0,
+                session: None,
                 login: listed.opener,
                 name: listed.opener_name,
                 app_id: None,
             };
             self.drives.set(terminal, opener);
+        }
+    }
+
+    /// The Sharing list changed (29.14b): every terminal a teammate drives, connected or
+    /// dropped, whose login is no longer a listed Collaborator goes back to its opener.
+    #[cfg(unix)]
+    pub(super) fn drives_listed(&self, collaborators: &std::collections::HashSet<String>) {
+        let owner = crate::comments::author().login;
+        let all: Vec<(u32, Drive)> = lock(&self.drives.drives).clone().into_iter().collect();
+        for (terminal, drive) in all {
+            let opener = self.listed().get(&terminal).map(|t| t.opener.clone());
+            let theirs = opener.as_deref() == Some(drive.login.as_str());
+            if drive.login != owner && !theirs && !collaborators.contains(&drive.login) {
+                self.give_back_now(terminal);
+            }
         }
     }
 
@@ -302,9 +321,15 @@ impl State {
                 "{to} is no Collaborator watching terminal {terminal}"
             )),
             [one] => {
-                if let Err(message) = self.set_driver(terminal, one).await {
-                    refused(message);
+                if let Err(message) = self.set_driver_now(terminal, one) {
+                    return refused(message);
                 }
+                // Gone meanwhile (its session ended as it was handed over): back to its opener.
+                let here = self.apps.all().iter().any(|s| s.id == one.id);
+                if !here || one.spectating.channel_of(terminal).is_none() {
+                    self.give_back_now(terminal);
+                }
+                self.terminals_changed().await;
             }
             _ => refused(format!(
                 "{to} watches terminal {terminal} in more than one app: name it"
@@ -350,7 +375,7 @@ impl State {
             return;
         };
         let sessions = self.apps.all();
-        let Some(driver) = sessions.iter().find(|s| s.id == drive.session) else {
+        let Some(driver) = sessions.iter().find(|s| Some(s.id) == drive.session) else {
             return refused(format!("nobody drives terminal {terminal} now"));
         };
         let login = self.login_of(session);
@@ -419,8 +444,8 @@ impl State {
         let Some(drive) = self.drives.get(terminal) else {
             return false;
         };
-        let connected = self.apps.all().iter().any(|s| s.id == drive.session);
-        if drive.session == session.id || !connected {
+        let connected = self.apps.all().iter().any(|s| Some(s.id) == drive.session);
+        if drive.session == Some(session.id) || !connected {
             return false;
         }
         session.channels().map(channel, terminal);
@@ -446,7 +471,7 @@ impl State {
         if self
             .drives
             .get(terminal)
-            .is_some_and(|d| d.session != session.id)
+            .is_some_and(|d| d.session != Some(session.id))
         {
             self.opened_by(terminal, session);
             // Only a shared service's apps may have been told another drove it.
@@ -462,8 +487,14 @@ impl State {
         let Some(drive) = self.drives.get(terminal) else {
             return;
         };
-        let connected = self.apps.all().iter().any(|s| s.id == drive.session);
-        let same = drive.login == self.login_of(session)
+        let connected = self.apps.all().iter().any(|s| Some(s.id) == drive.session);
+        // Only an app that may drive: a teammate demoted to Viewer meanwhile never does again.
+        let may = session
+            .who
+            .as_ref()
+            .is_none_or(|g| g.role == ShareRole::Collaborator);
+        let same = may
+            && drive.login == self.login_of(session)
             && drive.app_id.is_some()
             && drive.app_id == session.app_id;
         if same && !connected {

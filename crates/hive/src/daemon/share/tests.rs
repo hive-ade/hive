@@ -3780,3 +3780,180 @@ async fn a_teammate_driver_that_drops_drives_again_from_the_same_app_and_one_tha
     assert!(state.drives(&alice, 5));
     state.end_sharing();
 }
+
+/// The Sharing list with bob as `role`, the default space shared.
+fn bob_as(role: ShareRole) -> Sharing {
+    Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![person("bob", role)])
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_drives_a_terminal_its_opener_left_not_even_the_first_session_of_all() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    // Bob's app is the service's first session (its id 0).
+    let collaborator = ShareRole::Collaborator;
+    let (bob, mut to_bob, _) = super::super::test_guest_app(&state, collaborator, (None, None));
+    assert_eq!(bob.id, 0);
+    bob.sent_worktree(&shared_repo);
+    let (alice, _to_alice, _alice_out) = super::super::test_app(&state, None);
+    let (mut typed, _output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    state.watch(&bob, 3, (5, 0)).await;
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    // Alice's app leaves; Bob stops watching: it goes back to her, who is not here, so nobody
+    // drives it, not Bob, whose session id is 0.
+    state
+        .unseat(&alice, super::super::app::Ended::Bye { end: false })
+        .await;
+    state.unwatch(&bob, 3).await;
+    assert_eq!(state.drives.get(5).map(|d| d.session), Some(None));
+    state.watch(&bob, 3, (5, 0)).await;
+    drained_frames(&mut to_bob);
+    assert!(!state.drives(&bob, 5));
+    state.input(&bob, 3, crate::terminal::Input::Data("x".into()));
+    assert!(typed_now(&mut typed).is_empty());
+    state.ask_to_drive(&bob, 3);
+    let nobody = Control::Error {
+        message: "nobody drives terminal 5 now".into(),
+    };
+    assert_eq!(drained_frames(&mut to_bob).0, [(3, nobody)]);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_driver_demoted_to_viewer_drives_nothing_dropped_or_connected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    state
+        .share
+        .store
+        .set(bob_as(ShareRole::Collaborator))
+        .unwrap();
+    state.apply_sharing();
+    let (alice, _to_alice, _alice_out) = super::super::test_app(&state, None);
+    let (_typed, _output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let app_id = Some("bobs-mac".to_owned());
+    let collaborator = ShareRole::Collaborator;
+    let (bob, _, _) = super::super::test_guest_app(&state, collaborator, (None, app_id.clone()));
+    bob.sent_worktree(&shared_repo);
+    state.watch(&bob, 3, (5, 0)).await;
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    // Dropped, then made a Viewer: it goes back to alice; back as a Viewer, he drives nothing.
+    state.unseat(&bob, super::super::app::Ended::Dropped).await;
+    state.share.store.set(bob_as(ShareRole::Viewer)).unwrap();
+    state.apply_sharing();
+    assert!(state.drives(&alice, 5));
+    let viewer = ShareRole::Viewer;
+    let (back, _, _) = super::super::test_guest_app(&state, viewer, (None, app_id.clone()));
+    back.sent_worktree(&shared_repo);
+    state.watch(&back, 3, (5, 0)).await;
+    assert!(!state.drives(&back, 5) && state.drives(&alice, 5));
+    // Even if his drive was kept, back as a Viewer he would not take it.
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    assert!(state.drives(&alice, 5));
+    // A connected Collaborator driving, made a Viewer: back to alice at once.
+    state
+        .share
+        .store
+        .set(bob_as(ShareRole::Collaborator))
+        .unwrap();
+    state.apply_sharing();
+    let (carl, _, _) = super::super::test_guest_app(&state, collaborator, (None, None));
+    carl.sent_worktree(&shared_repo);
+    state.watch(&carl, 4, (5, 0)).await;
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    assert!(state.drives(&carl, 5));
+    state.share.store.set(bob_as(ShareRole::Viewer)).unwrap();
+    state.apply_sharing();
+    assert!(state.drives(&alice, 5));
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_drivers_size_is_kept_within_what_a_page_shows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (alice, _to_alice, _alice_out) = super::super::test_app(&state, None);
+    let (mut typed, _output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let (bob, _, _) = super::super::test_guest(&state, ShareRole::Collaborator, None);
+    bob.sent_worktree(&shared_repo);
+    state.watch(&bob, 3, (5, 0)).await;
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    state.resize(&bob, 3, (0, 0)).await;
+    state.resize(&bob, 3, (65535, 65535)).await;
+    assert_eq!(typed_now(&mut typed), ["2x1", "1000x500"]);
+    let size = state.listed().get(&5).map(|t| (t.cols, t.rows));
+    assert_eq!(size, Some((1000, 500)));
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owners_app_attaching_a_terminal_a_teammate_drives_watches_it_and_unsharing_gives_it_back()
+ {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (alice, _to_alice, _alice_out) = super::super::test_app(&state, None);
+    let (mut typed, output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let (bob, _, mut bob_out) = super::super::test_guest(&state, ShareRole::Collaborator, None);
+    bob.sent_worktree(&shared_repo);
+    state.watch(&bob, 3, (5, 0)).await;
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    // Her app leaves, another of hers attaches it (by its id, as `terminals_kept` lists it): Bob
+    // still drives, it watches.
+    state
+        .unseat(&alice, super::super::app::Ended::Bye { end: false })
+        .await;
+    let (again, mut to_again, mut again_out) = super::super::test_app(&state, None);
+    state.attach(&again, 5, 0).await;
+    let told = drained_frames(&mut to_again).0;
+    assert_eq!(driving_on(&told, 5).len(), 1);
+    assert!(!driving_on(&told, 5)[0].1);
+    state.input(&again, 5, crate::terminal::Input::Data("hers".into()));
+    assert!(typed_now(&mut typed).is_empty());
+    drained_frames(&mut bob_out);
+    drained_frames(&mut again_out);
+    assert!(output.send(b"both").await);
+    assert_eq!(drained_frames(&mut bob_out).1, b"both");
+    assert_eq!(drained_frames(&mut again_out).1, b"both");
+    // Its space unshared: Bob no longer sees it, and it goes back to her app.
+    let off = Sharing {
+        spaces: vec![],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(off).unwrap();
+    state.apply_sharing();
+    assert!(state.drives(&again, 5));
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hand_over_to_someone_watching_in_two_apps_names_which() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (alice, mut to_alice, _alice_out) = super::super::test_app(&state, None);
+    let _terminal = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let collaborator = ShareRole::Collaborator;
+    let mac = Some("mac".to_owned());
+    let (one, _, _) = super::super::test_guest_app(&state, collaborator, (None, mac.clone()));
+    let (two, _, _) = super::super::test_guest_app(&state, collaborator, (None, Some("pc".into())));
+    for (session, channel) in [(&one, 3), (&two, 4)] {
+        session.sent_worktree(&shared_repo);
+        state.watch(session, channel, (5, 0)).await;
+    }
+    drained_frames(&mut to_alice);
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    let which = Control::Error {
+        message: "bob watches terminal 5 in more than one app: name it".into(),
+    };
+    assert_eq!(drained_frames(&mut to_alice).0, [(1, which)]);
+    state.hand_over(&alice, 1, ("bob".into(), mac)).await;
+    assert!(state.drives(&one, 5) && !state.drives(&two, 5));
+    state.end_sharing();
+}

@@ -100,7 +100,7 @@ impl State {
                     let drove = self
                         .drives
                         .get(*id)
-                        .is_some_and(|d| d.session == session.id);
+                        .is_some_and(|d| d.session == Some(session.id));
                     self.unwatch_terminal(session, channel);
                     if drove {
                         self.give_back_now(*id);
@@ -205,6 +205,9 @@ impl State {
     /// The driver's resize of `session`'s terminal `channel` (a watcher's is never sent): the
     /// PTY's, and `terminals` again (29.14a).
     pub(super) async fn resize(&self, session: &Session, channel: u32, (cols, rows): (u16, u16)) {
+        // Within what a watcher's page shows (29.14a's limits): a teammate driving it never sets
+        // the owner's PTY to nothing or to a huge size.
+        let (cols, rows) = (cols.clamp(2, 1000), rows.clamp(1, 500));
         let Some(terminal) = self.terminal_typed(session, channel) else {
             return;
         };

@@ -558,6 +558,15 @@ impl State {
         // teammates (29.14a); someone newly listed never reads what was printed before (the
         // orchestrator's defaults).
         self.rescope(current.is_some());
+        // A teammate no longer a listed Collaborator drives nothing (29.14b).
+        let collaborators: std::collections::HashSet<String> = match current {
+            Some(_) => (sharing.people.iter())
+                .filter(|p| p.role == ShareRole::Collaborator)
+                .map(|p| p.login.clone())
+                .collect(),
+            None => std::collections::HashSet::new(),
+        };
+        self.drives_listed(&collaborators);
         let now: std::collections::BTreeSet<String> = match current {
             Some(_) => sharing.people.iter().map(|p| p.login.clone()).collect(),
             None => std::collections::BTreeSet::new(),
