@@ -372,10 +372,7 @@ async fn serve(
     hold.release();
     #[cfg(unix)]
     state.end_sharing();
-    let mut files = Vec::new();
-    for session in state.apps.all() {
-        files.extend(session.watching.lock().await.take().map(|files| files.task));
-    }
+    let files = watches_left(&state).await;
     for task in [watcher, health, registry, logs, provenance]
         .into_iter()
         .chain(files)
@@ -409,6 +406,17 @@ async fn serve(
     }
     // The lock goes last, with `hold`.
     ended
+}
+
+/// The tasks of the files panels' watches still running as the service ends (a session still
+/// connected, e.g. at a SIGTERM), taken from their sessions, to stop.
+async fn watches_left(state: &State) -> Vec<tokio::task::JoinHandle<()>> {
+    let mut tasks = Vec::new();
+    for session in state.apps.all() {
+        let watching = session.watching.lock().await.take();
+        tasks.extend(watching.map(|watching| watching.task));
+    }
+    tasks
 }
 
 /// Writes the line provenance store's changes every [`PROVENANCE_FLUSH`] (27.5).
@@ -2044,6 +2052,28 @@ mod tests {
         assert_eq!(sent(&mut to_two), [(9, Control::UnhookedAgent)]);
     }
 
+    #[tokio::test]
+    async fn the_watches_still_running_at_the_end_are_taken_to_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (watching, _, _) = test_app(&state, None);
+        let (_idle, _, _) = test_app(&state, None);
+        let (open, _) = tokio::sync::watch::channel(Vec::new());
+        let task = tokio::spawn(std::future::pending::<()>());
+        *watching.watching.lock().await = Some(Watching {
+            path: "/r".into(),
+            task,
+            open,
+        });
+        let left = watches_left(&state).await;
+        assert_eq!(left.len(), 1);
+        assert!(watching.watching.lock().await.is_none());
+        for task in left {
+            stop(task).await;
+        }
+        assert!(watches_left(&state).await.is_empty());
+    }
+
     #[test]
     fn a_failed_accept_is_logged_first_then_once_a_minute_at_most() {
         let mut logged = None;
@@ -2177,6 +2207,24 @@ mod tests {
         state.changed(&one, &refused).await;
         assert_eq!(to_one.try_recv().unwrap().to_control().unwrap(), refused);
         assert!(to_two.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_reply_with_no_projects_is_given_no_health() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let mut reply = Control::ListSessions;
+        state.with_health(&mut reply, true);
+        assert_eq!(reply, Control::ListSessions);
+        // One project's: its health, not noted as every app's when it is not.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let folder = crate::paths::canonical(elsewhere.path()).unwrap().join("f");
+        std::fs::create_dir(&folder).unwrap();
+        let project = state.projects.add(&folder.display().to_string()).unwrap();
+        let mut added = Control::ProjectAdded { project };
+        state.with_health(&mut added, false);
+        assert!(matches!(added, Control::ProjectAdded { .. }));
+        assert!(state.sent().changed(&folder.display().to_string(), &None));
     }
 
     #[test]

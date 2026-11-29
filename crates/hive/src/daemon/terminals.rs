@@ -659,6 +659,16 @@ mod tests {
         assert!(typed.try_recv().is_err());
         state.input(&app, 5, Input::Data("y".into()));
         assert!(matches!(typed.try_recv(), Ok(Input::Data(bytes)) if bytes == "y"));
+        // Its acknowledgement reaches the terminal's output; one of a terminal gone, nothing.
+        assert!(kept.send(b"zz").await);
+        state.ack(&app, 5, 2);
+        state.input(&app, 6, Input::Data("lost".into()));
+        state.ack(&app, 6, 1);
+        // Its close ends the terminal's processes, off the frame loop (none here: nothing to
+        // end).
+        state.close(&app, 5);
+        tokio::task::yield_now().await;
+        assert!(typed.try_recv().is_err());
     }
 
     #[tokio::test]

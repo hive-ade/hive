@@ -1410,7 +1410,13 @@ async fn a_space_unshared_leaves_the_other_shared_ones_shared() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_app_id_of_128_bytes_is_taken() {
     let tmp = tempfile::tempdir().unwrap();
-    let (state, _bob) = guest_session(tmp.path(), "bob", ShareRole::Viewer, &[]).await;
+    let (state, _bob) = guest_session(
+        tmp.path(),
+        "bob",
+        ShareRole::Viewer,
+        &[crate::spaces::DEFAULT_ID],
+    )
+    .await;
     let launch = match app() {
         Control::Hello {
             protocol,

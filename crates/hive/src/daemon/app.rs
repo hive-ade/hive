@@ -1683,6 +1683,22 @@ mod tests {
         )
         .await;
         assert_eq!(reading.await.unwrap().len(), 2049);
+        // Through a pipe far smaller than its frames, read as it comes: every one arrives, the
+        // writer waiting on each with nothing that can stop it.
+        let (control_tx, control_rx) = mpsc::unbounded_channel();
+        let (terminal_tx, terminal_rx) = mpsc::unbounded_channel();
+        let big = Control::Error {
+            message: "z".repeat(500),
+        };
+        for _ in 0..3 {
+            control_tx.send(Frame::control(0, &big)).unwrap();
+        }
+        drop((control_tx, terminal_tx));
+        let (client, server) = tokio::io::duplex(64);
+        let reading = tokio::spawn(all_read(client));
+        let writer = out(FramedWrite::new(server, FrameCodec));
+        write_prioritized(writer, control_rx, terminal_rx, None).await;
+        assert_eq!(reading.await.unwrap(), vec![Frame::control(0, &big); 3]);
         // A teammate's with its senders gone and nothing to stop it waits, never ends by
         // itself (its session aborts it).
         let (control_tx, control_rx) = mpsc::unbounded_channel::<Frame>();
@@ -1819,9 +1835,19 @@ mod tests {
         hide(&two, false);
         state.revisible();
         assert!(!*state.visible.borrow());
-        // A hidden one leaving leaves the others' say.
+        // A hidden one leaving leaves the others' say; its files panel's watch stops with it.
         hide(&two, true);
+        let (open, _) = tokio::sync::watch::channel(Vec::new());
+        let task = tokio::spawn(std::future::pending::<()>());
+        let watched = task.abort_handle();
+        *one.watching.lock().await = Some(super::super::Watching {
+            path: "/r".into(),
+            task,
+            open,
+        });
         assert_eq!(state.unseat(&one, Ended::Dropped).await, None);
+        tokio::task::yield_now().await;
+        assert!(watched.is_finished());
         assert!(*state.visible.borrow());
         // A teammate's session (always "visible": its `view` is refused) says nothing: the
         // owner's hidden window pauses the health check all the same (D18.11).
