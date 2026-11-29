@@ -1,0 +1,138 @@
+//! Payloads of a shared service's multiplayer messages (Stage 29, `docs/spike/multiplayer.md`
+//! §6 and §7): what presence says a person has open, and a mention kept for a person. The
+//! `Control` messages carrying them come with 29.15 and 29.17.
+
+use serde::{Deserialize, Serialize};
+
+/// The longest path a [`ViewTab`] names, in bytes (29.15).
+pub const VIEW_PATH_LIMIT: usize = 1024;
+/// The avatar colours presence picks from (29.15): `0..COLORS`, mapped to theme tokens by the
+/// app.
+pub const COLORS: u8 = 8;
+/// The most mentions kept for one person (spike §7, the inbox's size).
+pub const MENTIONS_MOST: usize = 100;
+
+/// The tab a person has open in a `view` (29.15): a terminal, a file or a file's diff. A path is
+/// relative to the worktree, `/`-separated, at most [`VIEW_PATH_LIMIT`] bytes, with no `..`;
+/// the service checks its form only, never whether it exists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ViewTab {
+    /// A terminal; its service-wide id comes with 29.14.
+    Terminal,
+    File {
+        path: String,
+    },
+    Diff {
+        path: String,
+    },
+}
+
+/// One person in a `presence` message (29.15): where one of their apps is in a shared space.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresencePerson {
+    /// Their login name.
+    pub name: String,
+    /// Their display name, else the login.
+    pub display: String,
+    /// Which of their apps (their `app_id`): a person may have two.
+    pub app: String,
+    /// Their avatar colour, `0..`[`COLORS`], picked by the service from the login.
+    pub color: u8,
+    /// The worktree they are on, the tab they have open and the first line in view; `None`
+    /// outside the shared spaces.
+    pub worktree: Option<String>,
+    pub tab: Option<ViewTab>,
+    pub line: Option<u32>,
+    pub focused: bool,
+    pub away: bool,
+}
+
+/// A mention kept for a person (29.17): a comment that names them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mention {
+    /// Given by the service, unique among the mentions it keeps.
+    pub id: String,
+    /// The worktree of the comment, and its id there.
+    pub worktree: String,
+    pub comment: u64,
+    /// The comment's author's login.
+    pub by: String,
+    /// When the comment was written (or last edited), in milliseconds since the Unix epoch.
+    pub ms: u64,
+    /// Whether that person has read it (opened the inbox).
+    pub read: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn round_trip<T>(value: &T, json: &str)
+    where
+        T: Serialize + for<'de> Deserialize<'de> + PartialEq + std::fmt::Debug,
+    {
+        assert_eq!(serde_json::to_string(value).unwrap(), json);
+        assert_eq!(&serde_json::from_str::<T>(json).unwrap(), value);
+    }
+
+    #[test]
+    fn tabs_are_tagged_by_kind() {
+        round_trip(&ViewTab::Terminal, r#"{"kind":"terminal"}"#);
+        let path = "src/a.rs".to_owned();
+        round_trip(
+            &ViewTab::File { path: path.clone() },
+            r#"{"kind":"file","path":"src/a.rs"}"#,
+        );
+        round_trip(
+            &ViewTab::Diff { path },
+            r#"{"kind":"diff","path":"src/a.rs"}"#,
+        );
+        assert!(serde_json::from_str::<ViewTab>(r#"{"kind":"browser"}"#).is_err());
+    }
+
+    #[test]
+    fn a_person_in_presence_round_trips() {
+        let person = PresencePerson {
+            name: "bob".into(),
+            display: "Bob".into(),
+            app: "a1".into(),
+            color: 3,
+            worktree: Some("/r".into()),
+            tab: Some(ViewTab::Terminal),
+            line: Some(12),
+            focused: true,
+            away: false,
+        };
+        round_trip(
+            &person,
+            r#"{"name":"bob","display":"Bob","app":"a1","color":3,"worktree":"/r","tab":{"kind":"terminal"},"line":12,"focused":true,"away":false}"#,
+        );
+        let nowhere = PresencePerson {
+            worktree: None,
+            tab: None,
+            line: None,
+            ..person
+        };
+        round_trip(
+            &nowhere,
+            r#"{"name":"bob","display":"Bob","app":"a1","color":3,"worktree":null,"tab":null,"line":null,"focused":true,"away":false}"#,
+        );
+    }
+
+    #[test]
+    fn a_mention_round_trips() {
+        let mention = Mention {
+            id: "7".into(),
+            worktree: "/r".into(),
+            comment: 2,
+            by: "alice".into(),
+            ms: 9,
+            read: false,
+        };
+        round_trip(
+            &mention,
+            r#"{"id":"7","worktree":"/r","comment":2,"by":"alice","ms":9,"read":false}"#,
+        );
+    }
+}
