@@ -81,11 +81,16 @@ export function followPerson(): () => void {
 
 /**
  * Stops following at the user's own move in `target`: a click, a key or a scroll (a wheel or a
- * touch; the scrolls following makes are none of these). Returns the unsubscribe.
+ * touch; the scrolls following makes are none of these), except in the "Following … · Stop" bar
+ * (`data-following`), whose Stop does it. Returns the unsubscribe.
  */
 export function stopOnInput(target: Window = window): () => void {
   const events = ["pointerdown", "keydown", "wheel", "touchmove"] as const;
-  const stop = () => stopFollowing();
+  const stop = (event: Event) => {
+    const at = event.target;
+    if (at instanceof Element && at.closest("[data-following]")) return;
+    stopFollowing();
+  };
   for (const e of events) target.addEventListener(e, stop, { capture: true, passive: true });
   return () => {
     for (const e of events) target.removeEventListener(e, stop, { capture: true });

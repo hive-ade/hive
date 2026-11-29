@@ -58,7 +58,7 @@ test("the title bar has a chip per person; a click follows them, Stop ends it", 
   const chips = screen.getByRole("list", { name: "People here" });
   const [bob, carol] = Array.from(chips.querySelectorAll("button"));
   expect(bob?.textContent).toBe("BL");
-  expect(bob?.getAttribute("aria-label")).toBe("Follow Bob Lee · main · src/a.ts:3");
+  expect(bob?.getAttribute("aria-label")).toBe("Follow Bob Lee · main · src/a.ts:3 · BL");
   expect(bob?.getAttribute("title")).toBe("Bob Lee · main · src/a.ts:3\nClick to follow");
   expect(bob?.style.getPropertyValue("--chip")).toBe("var(--presence-2)");
   expect(bob?.dataset.state).toBeUndefined();

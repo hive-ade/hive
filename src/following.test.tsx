@@ -133,7 +133,8 @@ test("a followed person's moves are followed; gone, they are followed no more", 
 test("a click, a key or a scroll stops following; stopping twice is nothing", () => {
   joined([bob()]);
   // A page of its own: the app's (`main.tsx`, which another test loads) listens on `window`.
-  const page = new EventTarget() as unknown as Window;
+  const root = document.createElement("div");
+  const page = root as unknown as Window;
   const unsubscribe = stopOnInput(page);
   for (const event of [
     new Event("pointerdown"),
@@ -149,6 +150,19 @@ test("a click, a key or a scroll stops following; stopping twice is nothing", ()
   const before = useHive.getState();
   stopFollowing();
   expect(useHive.getState()).toBe(before);
+  // In the "Following … · Stop" bar: its Stop does it (the bar stays until its click).
+  const bar = document.createElement("span");
+  bar.dataset.following = "";
+  const stopButton = document.createElement("button");
+  bar.append(stopButton);
+  root.append(bar);
+  follow(bob());
+  stopButton.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  stopButton.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(useHive.getState().following).not.toBeNull();
+  // Anywhere else in the page, it stops.
+  root.dispatchEvent(new Event("pointerdown"));
+  expect(useHive.getState().following).toBeNull();
   unsubscribe();
   follow(bob());
   page.dispatchEvent(new Event("pointerdown"));

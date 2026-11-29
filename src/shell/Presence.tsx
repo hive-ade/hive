@@ -37,7 +37,8 @@ function Chip({ person, still = false }: { person: PresencePerson; still?: boole
       style={style}
       data-state={state}
       title={`${tip}\nClick to follow`}
-      aria-label={`Follow ${tip}`}
+      // The initials shown are in the name too (WCAG 2.5.3, label in name).
+      aria-label={`Follow ${tip} · ${initials(person)}`}
       onClick={() => follow(person)}
     >
       {initials(person)}
@@ -88,7 +89,7 @@ export function TitlePresence() {
   return (
     <div className="titlebar-presence">
       {leader && (
-        <span className="following-bar" role="status">
+        <span className="following-bar" role="status" data-following>
           Following {shownName(leader)}
           <span aria-hidden> · </span>
           <button type="button" className="following-stop" onClick={stopFollowing}>

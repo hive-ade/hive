@@ -480,10 +480,12 @@ button.presence-chip:focus-visible {
   color: var(--text);
 }
 
+/* The bar's text colour, underlined: the accent is below AA on the title bar. */
 .following-stop {
   padding: 2px 6px;
   border-radius: var(--radius);
-  color: var(--accent);
+  color: var(--text);
+  text-decoration: underline;
 }
 
 .following-stop:hover {
