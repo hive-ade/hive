@@ -511,3 +511,44 @@ test("Mark all as seen marks the shown worktree's changed files while one is uns
   expect(command()).toBeUndefined();
   marked.mockRestore();
 });
+
+test("a Viewer of a joined Hive marks all as seen too: their own marks (29.17)", () => {
+  render(<App />);
+  const you = { name: "bob", display: "Bob", role: "viewer" } as const;
+  act(() =>
+    useHive.setState({
+      host: "alice@gpu",
+      links: { "alice@gpu": { state: "connected", since: 0, owner: "alice", you } },
+    }),
+  );
+  act(() => apply({ type: "projects", projects: [shop, api], host: "alice@gpu" }));
+  act(() => useHive.setState({ selection: fixLogin.id }));
+  const files = [
+    {
+      path: "a",
+      status: "modified" as const,
+      old_path: null,
+      added: 1,
+      removed: 0,
+      staged: null,
+    },
+  ];
+  act(() =>
+    apply({
+      type: "changes",
+      path: fixLogin.path,
+      base: "head",
+      branch: "main",
+      base_error: null,
+      files,
+      added: 1,
+      removed: 0,
+      error: null,
+      host: "alice@gpu",
+    }),
+  );
+  const labels = paletteCommands(useHive.getState()).map((c) => c.label);
+  expect(labels).toContain("Mark all as seen");
+  // What a Viewer may not do stays out.
+  expect(labels).not.toContain("Remove project…");
+});

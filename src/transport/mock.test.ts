@@ -1027,6 +1027,18 @@ test("files marked seen stay seen until written again, per base (27.1)", async (
   expect(seen().filter(([, mark]) => mark)).toEqual([["package.json", "changed"]]);
 });
 
+test("a teammate's count of seen files comes with a listing that has changes (29.17)", async () => {
+  const { transport, messages } = await connected();
+  const checkout = MOCK_REPOS[0].worktrees[2].path;
+  await transport.listChanges(checkout, "head");
+  await tick();
+  const last = messages.filter((m) => m.type === "changes").at(-1);
+  expect(last).toMatchObject({ path: checkout, seen_by: [{ name: "bob", count: 1 }] });
+  await transport.listChanges(MOCK_REPOS[0].path, "head");
+  await tick();
+  expect(messages.filter((m) => m.type === "changes").at(-1)).not.toHaveProperty("seen_by");
+});
+
 test("review comments are kept, follow their text and go outdated without it (27.3)", async () => {
   const { transport, messages } = await connected();
   const refactor = (MOCK_REPOS[1] as Project).worktrees[1]?.path as string;
@@ -1053,6 +1065,17 @@ test("review comments are kept, follow their text and go outdated without it (27
   await tick();
   const [added] = comments();
   expect(added).toMatchObject({ id: 1, from: 1, to: 1, body: "intro?", outdated: false });
+  // The user is the owner (29.17): theirs to edit and delete.
+  expect(added).toMatchObject({ author: "you", can_edit: true, can_delete: true });
+  await transport.editComment(refactor, 1, "  intro, really?  ");
+  await tick();
+  expect(comments()[0]?.body).toBe("intro, really?");
+  await transport.editComment(refactor, 1, "  ");
+  await tick();
+  expect(last()).toEqual({
+    type: "error",
+    message: "Cannot edit the comment: a comment needs some text",
+  });
   // Written without its line: outdated; with it again: placed.
   const id = await transport.openTerminal(refactor, 80, 24, () => {});
   await transport.watchWorktree(refactor, "branch");

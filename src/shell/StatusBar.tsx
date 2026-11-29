@@ -1,7 +1,16 @@
 import { WarningCircleIcon } from "@phosphor-icons/react";
 import { useEffect } from "react";
 import { version } from "../../package.json";
-import { currentSpace, openModal, remoteAccount, spaceAccount, useHive } from "../store";
+import type { ShareRole } from "../protocol";
+import {
+  currentSpace,
+  mayOwn,
+  openModal,
+  ROLE_NAME,
+  remoteAccount,
+  spaceAccount,
+  useHive,
+} from "../store";
 import { transport } from "../transport";
 import { usageLines } from "../usage";
 import { isMac } from "../window";
@@ -71,6 +80,9 @@ function AccountName(props: {
 }) {
   const { name, title, dir } = props;
   const logIn = useLogIn(dir);
+  // On a joined Hive (29.13c) the space and its account are the owner's: only its name.
+  const own = useHive(mayOwn);
+  if (!own) return <span className="space-account-note">{name}</span>;
   return (
     <span className="space-account-wrap">
       <button
@@ -108,13 +120,15 @@ function AccountName(props: {
 function useHostClaude() {
   const host = useHive((s) => s.host);
   const linked = useHive((s) => s.host !== null && s.links[s.host]?.state === "connected");
+  // A joined Hive's Claude logins are its owner's, never shown to a teammate (29.13c, §3).
+  const own = useHive(mayOwn);
   useEffect(() => {
-    if (host === null || !linked) return;
+    if (host === null || !linked || !own) return;
     const ask = () => void transport.listClaudeLogins(host);
     ask();
     window.addEventListener("focus", ask);
     return () => window.removeEventListener("focus", ask);
-  }, [host, linked]);
+  }, [host, linked, own]);
 }
 
 // The place and connection state (#141), the space's Claude account (22.5) with its session usage
@@ -153,11 +167,35 @@ export function StatusBar() {
         </span>
       ) : null}
       <div className="statusbar-account">
+        <JoinedAs />
         <SpaceAccount />
         <SessionUsage />
       </div>
       <span className="app-version">v{version}</span>
     </footer>
+  );
+}
+
+/** What each role may do on a joined Hive, as its tooltip says it (spike §3's role table). */
+const ROLE_HELP: Record<ShareRole, string> = {
+  viewer: "you watch its shared spaces and comment; you change nothing",
+  collaborator:
+    "you open terminals, edit files, make worktrees and commit, as them; you do not push",
+};
+
+/**
+ * Who the joined Hive shown takes the user for (29.13c): "Bob · Viewer on alice's Hive", its
+ * service's `welcome.you`, while its link is up.
+ */
+function JoinedAs() {
+  const link = useHive((s) => (s.host === null ? undefined : s.links[s.host]));
+  if (!link?.owner || link.state !== "connected" || !link.you) return null;
+  const { display, name, role } = link.you;
+  const title = `${link.owner}'s Hive takes you for ${display} (${name}), a ${ROLE_NAME[role]}: ${ROLE_HELP[role]}`;
+  return (
+    <span className="joined-as" title={title}>
+      {`${display} · ${ROLE_NAME[role]} on ${link.owner}'s Hive`}
+    </span>
   );
 }
 

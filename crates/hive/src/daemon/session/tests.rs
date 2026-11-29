@@ -431,13 +431,15 @@ fn a_teammate_gets_its_terminals_worktrees_projects_and_sessions_its_way() {
         panic!()
     };
     assert!(!notify && *pending);
-    // Of a worktree it was sent of a shared space only, a diff without the owner's seen marks.
+    // Of a worktree it was sent of a shared space only; sent to every session, a diff without
+    // anyone's seen marks or counts (they are someone else's).
     let changes = |path: &str, seen: &str| {
         message(json!({
             "type": "changes", "path": path, "base": "head", "branch": null, "base_error": null,
             "files": [{"path": "a", "status": "modified", "old_path": null, "added": 1,
                        "removed": 0, "staged": null, "seen": seen}],
-            "added": 1, "removed": 0, "error": null, "turns": []
+            "added": 1, "removed": 0, "error": null, "turns": [],
+            "seen_by": [{"name": "alice", "count": 1}]
         }))
     };
     let unseen = message(json!({
@@ -455,6 +457,10 @@ fn a_teammate_gets_its_terminals_worktrees_projects_and_sessions_its_way() {
     };
     to(&saved, 0);
     assert_eq!(sent(&mut queued), [(0, unseen), (0, saved)]);
+    // A reply to its own request carries its own marks and the others' counts, as computed.
+    let own = changes("/r", "changed");
+    bob.reply(0, &own, Some(&scope));
+    assert_eq!(sent(&mut queued), [(0, own)]);
     // A project of a shared space, by the project it carries or by an id it was sent.
     let created = |id: &str| Control::WorktreeCreated {
         project: project(id, None),

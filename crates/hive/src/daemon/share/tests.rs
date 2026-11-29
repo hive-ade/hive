@@ -2613,6 +2613,133 @@ async fn a_terminal_entering_the_shared_scope_is_floored_and_one_leaving_it_is_u
     state.end_sharing();
 }
 
+/// A shareable service whose owner is `alice` (this user, renamed: the fake's users name it
+/// `bob` too), its `default` space holding the repository `shared`, shared with bob (this user)
+/// as a Viewer (carol is a user of the host too); the repository with the files `a.txt` and
+/// `b.txt`.
+fn alice_and_bob(dir: &std::path::Path) -> (Arc<State>, String) {
+    let state = shared(dir, &[(me(), "bob"), (me() + 1, "carol")]);
+    let mut state = Arc::into_inner(state).unwrap();
+    state.share.owner = "alice".into();
+    let state = Arc::new(state);
+    let shared_repo = repo(dir, "shared");
+    state.projects.add(&shared_repo).unwrap();
+    std::fs::write(std::path::Path::new(&shared_repo).join("base"), "base\n").unwrap();
+    git(&shared_repo, &["add", "base"]);
+    let me = [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-qm",
+        "base",
+    ];
+    git(&shared_repo, &me);
+    for name in ["a.txt", "b.txt"] {
+        std::fs::write(std::path::Path::new(&shared_repo).join(name), "hello\n").unwrap();
+    }
+    sharing_with(&state, person("bob", ShareRole::Viewer));
+    (state, shared_repo)
+}
+
+/// The next message `client` gets that `wanted` takes, the others skipped (statuses, the other
+/// sessions' changes), among the next [`SKIPPED`] at most (each within `next`'s 5 s).
+async fn until(client: &mut Client, wanted: impl Fn(&Control) -> bool) -> Control {
+    for _ in 0..SKIPPED {
+        let message = next(client).await;
+        if wanted(&message) {
+            return message;
+        }
+    }
+    panic!("none wanted among the next {SKIPPED} messages")
+}
+
+/// The most messages [`until`] reads.
+const SKIPPED: usize = 256;
+
+/// A `changes`, a `comments` or an `error`: the answer to a seen mark or a comment.
+fn reviewed(message: &Control) -> bool {
+    matches!(
+        message,
+        Control::Changes { .. } | Control::Comments { .. } | Control::Error { .. }
+    )
+}
+
+/// Sends `request` and waits for its answer, a [`reviewed`] one.
+async fn review(client: &mut Client, request: &Control) -> Control {
+    client.1.send(Frame::control(0, request)).await.unwrap();
+    until(client, reviewed).await
+}
+
+/// Each file's own mark, and the others' counts, of a `changes`.
+fn marks(changes: &Control) -> (Vec<Option<hive_protocol::SeenMark>>, Vec<(String, u32)>) {
+    let Control::Changes { files, seen_by, .. } = changes else {
+        panic!("{changes:?}")
+    };
+    let own = files.iter().map(|f| f.seen).collect();
+    let by = seen_by.iter().map(|s| (s.name.clone(), s.count)).collect();
+    (own, by)
+}
+
+/// Each comment's id, author, body and what the app it was sent to may do to it.
+fn rights(comments: &Control) -> Vec<(u64, String, String, bool, bool)> {
+    let Control::Comments { comments, .. } = comments else {
+        panic!("{comments:?}")
+    };
+    (comments.iter())
+        .map(|c| {
+            let (id, author, body) = (c.id, c.author.clone(), c.body.clone());
+            (id, author, body, c.can_edit, c.can_delete)
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_person_marks_seen_for_themselves_and_sees_the_others_counts() {
+    use hive_protocol::SeenMark::Seen as Marked;
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let mark = |files: &[&str]| Control::MarkSeen {
+        path: shared_repo.clone(),
+        base: DiffBase::Head,
+        files: files.iter().map(|f| (*f).to_owned()).collect(),
+        seen: true,
+    };
+    let list = Control::ListChanges {
+        path: shared_repo.clone(),
+        base: DiffBase::Head,
+    };
+    // A Viewer marks his own: his marks, no one else's counted yet.
+    let his = review(&mut bob, &mark(&["a.txt"])).await;
+    assert_eq!(marks(&his), (vec![Some(Marked), None], vec![]));
+    // The owner's own are none of his, and she sees his count.
+    let hers = review(&mut alice, &list).await;
+    assert_eq!(marks(&hers), (vec![None, None], vec![("bob".into(), 1)]));
+    let hers = review(&mut alice, &mark(&["a.txt", "b.txt"])).await;
+    let both = vec![Some(Marked), Some(Marked)];
+    assert_eq!(marks(&hers), (both, vec![("bob".into(), 1)]));
+    let his = review(&mut bob, &list).await;
+    let counted = vec![("alice".into(), 2)];
+    assert_eq!(marks(&his), (vec![Some(Marked), None], counted));
+    // Someone no longer on the list is not counted, and their marks go.
+    let seen_json = || std::fs::read_to_string(tmp.path().join("seen.json")).unwrap();
+    assert!(seen_json().contains("\"bob\""), "{}", seen_json());
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![person("carol", ShareRole::Viewer)])
+    };
+    let answer = tokio::task::block_in_place(|| state.set_sharing(sharing));
+    assert!(matches!(answer, Control::Sharing { .. }), "{answer:?}");
+    assert!(!seen_json().contains("\"bob\""), "{}", seen_json());
+    let hers = review(&mut alice, &list).await;
+    assert_eq!(marks(&hers).1, vec![]);
+    state.end_sharing();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn sharing_turned_on_rings_running_terminals_and_floors_them_and_so_does_someone_added() {
     let tmp = tempfile::tempdir().unwrap();
@@ -2825,5 +2952,197 @@ async fn a_short_burst_reaches_a_watcher_that_never_acknowledged_anything() {
         assert!(shown.await.is_ok(), "held back: {seen:?}");
     }
     assert_eq!(seen, b"ls\r\n$ Allow? [y/n]");
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn comments_are_their_authors_to_edit_and_the_owners_to_delete_at_30_a_minute() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let add = |body: &str| Control::AddComment {
+        path: shared_repo.clone(),
+        file: "a.txt".into(),
+        from: 1,
+        to: 1,
+        body: body.into(),
+    };
+    let edit = |id, body: &str| Control::EditComment {
+        path: shared_repo.clone(),
+        id,
+        body: body.into(),
+    };
+    let delete = |id| Control::DeleteComment {
+        path: shared_repo.clone(),
+        id,
+    };
+    let row = |id, author: &str, body: &str, edit, delete| {
+        (id, author.to_owned(), body.to_owned(), edit, delete)
+    };
+    // The owner's comment: hers to edit and delete; not his.
+    let hers = review(&mut alice, &add("by alice")).await;
+    assert_eq!(rights(&hers), [row(1, "alice", "by alice", true, true)]);
+    let sent = until(&mut bob, reviewed).await;
+    assert_eq!(rights(&sent), [row(1, "alice", "by alice", false, false)]);
+    // His: his to edit and delete; the owner's to delete only.
+    let his = review(&mut bob, &add("by bob")).await;
+    assert_eq!(rights(&his)[1], row(2, "bob", "by bob", true, true));
+    let sent = until(&mut alice, reviewed).await;
+    assert_eq!(rights(&sent)[1], row(2, "bob", "by bob", false, true));
+    // He may neither edit nor delete hers; he edits his own.
+    let refused = review(&mut bob, &edit(1, "mine now")).await;
+    assert_eq!(
+        refused,
+        refusal("Cannot edit the comment: only its author may edit it")
+    );
+    let refused = review(&mut bob, &delete(1)).await;
+    assert_eq!(
+        refused,
+        refusal("Cannot delete the comment: only its author or the owner may delete it")
+    );
+    let edited = review(&mut bob, &edit(2, "by bob, edited")).await;
+    assert_eq!(
+        rights(&edited)[1],
+        row(2, "bob", "by bob, edited", true, true)
+    );
+    // Nor she his text; she deletes his comment.
+    let sent = until(&mut alice, |m| matches!(m, Control::Comments { .. })).await;
+    assert_eq!(
+        rights(&sent),
+        [
+            row(1, "alice", "by alice", true, true),
+            row(2, "bob", "by bob, edited", false, true)
+        ]
+    );
+    let refused = review(&mut alice, &edit(2, "by alice")).await;
+    assert_eq!(
+        refused,
+        refusal("Cannot edit the comment: only its author may edit it")
+    );
+    let left = review(&mut alice, &delete(2)).await;
+    assert_eq!(rights(&left), [row(1, "alice", "by alice", true, true)]);
+    // He wrote 3 (an add and two edits, one refused) of his 30 a minute: 27 more, then each add
+    // or edit is refused with the comment's own failure, his session kept.
+    let _ = until(&mut bob, |m| matches!(m, Control::Comments { .. })).await;
+    for n in 0..27 {
+        let added = review(&mut bob, &add(&format!("{n}"))).await;
+        assert!(matches!(added, Control::Comments { .. }), "{n}: {added:?}");
+    }
+    let past = format!(
+        "you wrote {COMMENTS_MOST} in the last {} seconds; wait a little",
+        COMMENTS_WINDOW.as_secs()
+    );
+    let refused = review(&mut bob, &add("one more")).await;
+    assert_eq!(refused, refusal(&format!("Cannot add the comment: {past}")));
+    let refused = review(&mut bob, &edit(3, "again")).await;
+    assert_eq!(
+        refused,
+        refusal(&format!("Cannot edit the comment: {past}"))
+    );
+    let listed = review(
+        &mut bob,
+        &Control::ListComments {
+            path: shared_repo.clone(),
+        },
+    )
+    .await;
+    assert_eq!(rights(&listed).len(), 28);
+    // The owner is not capped.
+    let hers = until(&mut alice, |m| match m {
+        Control::Comments { comments, .. } => comments.len() == 28,
+        _ => false,
+    })
+    .await;
+    assert_eq!(rights(&hers).len(), 28);
+    // She writes more than 30 in the minute, every one kept.
+    for n in 0..COMMENTS_MOST + 1 {
+        let more = review(&mut alice, &add(&format!("still mine {n}"))).await;
+        assert_eq!(rights(&more).len(), 29 + n, "{more:?}");
+    }
+    let listed = review(
+        &mut alice,
+        &Control::ListComments {
+            path: shared_repo.clone(),
+        },
+    )
+    .await;
+    let hers = rights(&listed);
+    assert_eq!(hers.len(), 28 + COMMENTS_MOST + 1);
+    let mine = |c: &&(u64, String, String, bool, bool)| c.1 == "alice";
+    assert_eq!(hers.iter().filter(mine).count(), 1 + COMMENTS_MOST + 1);
+    state.end_sharing();
+}
+
+#[test]
+fn a_teammates_comments_are_counted_in_a_sliding_minute_across_their_apps() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = shared(tmp.path(), &[(me(), "bob")]);
+    let at = Instant::now();
+    let later = |secs| at + Duration::from_secs(secs);
+    for _ in 0..COMMENTS_MOST - 1 {
+        assert!(state.share.comment_due("bob", at));
+    }
+    assert!(state.share.comment_due("bob", later(30)));
+    assert!(!state.share.comment_due("bob", later(30)));
+    // Another person's are their own.
+    assert!(state.share.comment_due("carol", later(30)));
+    // A minute after the first ones, they leave the window; the one at 30 s stays.
+    for _ in 0..COMMENTS_MOST - 1 {
+        assert!(state.share.comment_due("bob", later(60)));
+    }
+    assert!(!state.share.comment_due("bob", later(60)));
+    assert!(!state.share.comment_due("bob", later(89)));
+    assert!(state.share.comment_due("bob", later(90)));
+    // Only those within the window are kept: carol's are gone.
+    assert!(!lock(&state.share.written).contains_key("carol"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_whose_marks_cannot_be_dropped_still_leaves_the_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _repo) = alice_and_bob(tmp.path());
+    // The marks file cannot be written: a folder stands where it would be.
+    std::fs::create_dir(tmp.path().join("seen.json")).unwrap();
+    assert!(state.seen.forget_guest("bob").is_err());
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![])
+    };
+    let answer = tokio::task::block_in_place(|| state.set_sharing(sharing));
+    let Control::Sharing { sharing, .. } = answer else {
+        panic!("{answer:?}")
+    };
+    assert!(sharing.people.is_empty());
+    assert!(state.share.store.guest("bob").is_none());
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_request_that_changes_nothing_is_answered_to_its_asker_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let unknown = Control::DeleteComment {
+        path: shared_repo.clone(),
+        id: 9,
+    };
+    let answer = review(&mut bob, &unknown).await;
+    assert_eq!(rights(&answer), []);
+    let quiet = tokio::time::timeout(Duration::from_millis(200), alice.0.next()).await;
+    assert!(quiet.is_err(), "{quiet:?}");
+    // A change goes to everyone.
+    let add = Control::AddComment {
+        path: shared_repo.clone(),
+        file: "a.txt".into(),
+        from: 1,
+        to: 1,
+        body: "by bob".into(),
+    };
+    assert_eq!(rights(&review(&mut bob, &add).await).len(), 1);
+    assert_eq!(rights(&until(&mut alice, reviewed).await).len(), 1);
     state.end_sharing();
 }

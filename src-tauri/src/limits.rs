@@ -83,7 +83,7 @@ const CLIPPED: &[&str] = &[
 /// Fields clipped only in one type's messages: `body` is also a pull request's description.
 /// A review comment's lines (27.3) are cut at 200 characters by its service, its author's
 /// display name (29.17) at 40, a background command's line and description (28.8) at 1000 and
-/// 200.
+/// 200; a refused request's type (29.13) is the service's word for it.
 const CLIPPED_IN: &[(&str, &str)] = &[
     ("terminal_notification", "body"),
     ("agent_state", "command"),
@@ -96,6 +96,7 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("comments", "after"),
     ("comments", "author"),
     ("comments", "author_name"),
+    ("not_allowed", "request"),
 ];
 /// The most characters of a remote's text in [`CLIPPED_LONG`] fields: a review comment's text
 /// is at most 4000.
@@ -190,7 +191,28 @@ pub(crate) fn typed(message: Value) -> Result<Value, String> {
     let mut typed = serde_json::to_value(control).unwrap_or_default();
     typed["channel"] = channel;
     typed["host"] = host;
+    if kind == "not_allowed" {
+        let request = typed["request"].as_str().unwrap_or_default();
+        typed["request"] = refused(request).into();
+    }
     Ok(typed)
+}
+
+/// What a remote's `not_allowed` (29.13c) is shown to name: the request's type when it is one
+/// (`^[a-z_]{1,64}$`, a message type of the protocol), else "a request", never the remote's own
+/// text.
+pub(crate) fn refused(request: &str) -> String {
+    let word = request.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    // Read as a message of that type with no fields: one that is not a type is an unknown
+    // variant; any other refusal is a known type's missing field. Every type is a word of 1 to
+    // 64 of these characters, so neither an empty one nor a longer one is known.
+    let read = serde_json::from_value::<Control>(serde_json::json!({ "type": request }));
+    let known = read.map_or_else(|e| !e.to_string().contains("unknown variant"), |_| true);
+    if word && known {
+        request.to_owned()
+    } else {
+        "a request".to_owned()
+    }
 }
 
 /// The frames a connection's writer has not written yet; capped on a remote's link

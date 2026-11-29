@@ -127,3 +127,29 @@ test("in a jj repository a note shows by the main worktree's Stage/Commit only",
   act(() => apply({ type: "projects", projects: [shop] }));
   expect(note()).toBeNull();
 });
+
+test("on a joined Hive (29.13c) a Viewer gets no commit box, a Collaborator no Push…", () => {
+  const as = (role: "viewer" | "collaborator") =>
+    useHive.setState({
+      host: "alice@gpu",
+      links: {
+        "alice@gpu": {
+          state: "connected",
+          since: 0,
+          owner: "alice",
+          you: { name: "bob", display: "Bob", role },
+        },
+      },
+    });
+  as("viewer");
+  const host = "alice@gpu";
+  apply({ type: "projects", projects: [shop], host });
+  const changes = { path: login.path, base: "head", branch: null, base_error: null } as const;
+  const files = [file("a", "yes")];
+  apply({ type: "changes", ...changes, files, added: 1, removed: 0, error: null, host });
+  render(<CommitBox worktree={login} />);
+  expect(screen.queryByRole("region", { name: "Commit" })).toBeNull();
+  act(() => as("collaborator"));
+  expect(button("Commit")).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Push…" })).toBeNull();
+});

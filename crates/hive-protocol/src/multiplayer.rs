@@ -1,6 +1,7 @@
 //! Payloads of a shared service's multiplayer messages (Stage 29, `docs/spike/multiplayer.md`
-//! §6 and §7): what presence says a person has open, and a mention kept for a person. The
-//! `Control` messages carrying them come with 29.15 and 29.17.
+//! §6 and §7): what presence says a person has open, how many of a diff's files another person
+//! saw, and a mention kept for a person. The `Control` messages carrying presence and mentions
+//! come with 29.15 and 29.17b.
 
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +12,18 @@ pub const VIEW_PATH_LIMIT: usize = 1024;
 pub const COLORS: u8 = 8;
 /// The most mentions kept for one person (spike §7, the inbox's size).
 pub const MENTIONS_MOST: usize = 100;
+/// The most other people a `changes` names in its `seen_by` (spike §7).
+pub const SEEN_BY_MOST: usize = 8;
+
+/// Another person's seen marks in a `changes` (29.17): how many of its files they saw as they
+/// are now, against the same base. Only the owner and people on the Sharing list, each with at
+/// least one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenBy {
+    /// Their login name.
+    pub name: String,
+    pub count: u32,
+}
 
 /// One terminal of a shared service (29.14a, spike §5), as `terminals` lists it: every app
 /// of the service may watch it from the sidebar.
@@ -146,6 +159,15 @@ mod tests {
             &nowhere,
             r#"{"name":"bob","display":"Bob","app":"a1","color":3,"worktree":null,"tab":null,"line":null,"focused":true,"away":false}"#,
         );
+    }
+
+    #[test]
+    fn seen_by_round_trips() {
+        let seen = SeenBy {
+            name: "bob".into(),
+            count: 4,
+        };
+        round_trip(&seen, r#"{"name":"bob","count":4}"#);
     }
 
     #[test]

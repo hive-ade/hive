@@ -14,6 +14,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use hive_protocol::multiplayer::{SEEN_BY_MOST, SeenBy};
 use hive_protocol::{ChangedFile, DiffBase, PEOPLE_LIMIT, SeenMark};
 use serde::{Deserialize, Serialize};
 
@@ -67,10 +68,62 @@ impl People {
         }
     }
 
-    fn take(mut self, person: Person<'_>) -> Marks {
+    fn get(&self, person: Person<'_>) -> Option<&Marks> {
         match person {
-            Person::Owner => self.owner,
-            Person::Guest(login) => self.guests.remove(login).unwrap_or_default(),
+            Person::Owner => Some(&self.owner),
+            Person::Guest(login) => self.guests.get(login),
+        }
+    }
+}
+
+/// Who a `changes` is for (29.17): the asker, whose own marks it carries, and the other people
+/// whose counts it names (`seen_by`), each with the name it names them by.
+pub struct Asker<'a> {
+    pub seen: &'a Seen,
+    pub person: Person<'a>,
+    pub others: Vec<(Person<'a>, &'a str)>,
+    /// The logins on the Sharing list now, when known: a marking keeps only theirs
+    /// ([`Seen::mark_listed`]).
+    pub listed: Option<Vec<&'a str>>,
+}
+
+/// Who a `changes` is for, owned (29.17): the teammate asking (`None`: the owner), the owner's
+/// login, and the logins on the Sharing list now (only theirs and the owner's are counted).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Marking {
+    pub guest: Option<String>,
+    pub owner: String,
+    pub people: Vec<String>,
+}
+
+impl Marking {
+    /// The [`Asker`]: the teammate or the owner, and everyone else.
+    pub fn asker<'a>(&'a self, seen: &'a Seen) -> Asker<'a> {
+        let person = match &self.guest {
+            Some(login) => Person::Guest(login),
+            None => Person::Owner,
+        };
+        let owner = (self.guest.is_some()).then_some((Person::Owner, self.owner.as_str()));
+        let people = (self.people.iter())
+            .filter(|login| self.guest.as_ref() != Some(*login))
+            .map(|login| (Person::Guest(login), login.as_str()));
+        Asker {
+            seen,
+            person,
+            others: owner.into_iter().chain(people).collect(),
+            listed: Some(self.people.iter().map(String::as_str).collect()),
+        }
+    }
+}
+
+impl<'a> From<&'a Seen> for Asker<'a> {
+    /// The owner, with no one else's counts.
+    fn from(seen: &'a Seen) -> Self {
+        Self {
+            seen,
+            person: Person::Owner,
+            others: Vec::new(),
+            listed: None,
         }
     }
 }
@@ -198,28 +251,66 @@ impl Seen {
         against: &Against,
         files: &mut [ChangedFile],
     ) {
-        let mut marks = self.store.get(worktree).take(person);
-        let Some(marks) = marks.remove(&key(against)) else {
-            return;
+        let asker = Asker {
+            seen: self,
+            person,
+            others: Vec::new(),
+            listed: None,
         };
-        let marked: Vec<&ChangedFile> = files
-            .iter()
-            .filter(|f| marks.contains_key(&f.path))
+        self.apply_with(&asker, worktree, against, files);
+    }
+
+    /// Sets the `asker`'s own marks on `files`, as [`Seen::apply_for`]; how many of them each of
+    /// its others saw as they are now against the same base, those with at least one, the most
+    /// first (then by name), at most [`SEEN_BY_MOST`]. One git run tells every identity.
+    pub fn apply_with(
+        &self,
+        asker: &Asker<'_>,
+        worktree: &str,
+        against: &Against,
+        files: &mut [ChangedFile],
+    ) -> Vec<SeenBy> {
+        let people = self.store.get(worktree);
+        let base = key(against);
+        let of = |person| people.get(person).and_then(|marks| marks.get(&base));
+        let own = of(asker.person);
+        let others: Vec<(&str, &BTreeMap<String, String>)> = (asker.others.iter())
+            .filter_map(|(person, name)| Some((*name, of(*person)?)))
             .collect();
+        let marked_by = |path: &String| {
+            own.is_some_and(|m| m.contains_key(path))
+                || others.iter().any(|(_, m)| m.contains_key(path))
+        };
+        let marked: Vec<&ChangedFile> = files.iter().filter(|f| marked_by(&f.path)).collect();
         if marked.is_empty() {
-            return;
+            return Vec::new();
         }
         let now = identities(against, &marked).unwrap_or_default();
+        let same = |marks: &BTreeMap<String, String>, path: &String| {
+            marks
+                .get(path)
+                .is_some_and(|mark| now.get(path) == Some(mark))
+        };
+        let mut seen_by: Vec<SeenBy> = (others.iter())
+            .map(|(name, marks)| SeenBy {
+                name: (*name).to_owned(),
+                count: files.iter().filter(|f| same(marks, &f.path)).count() as u32,
+            })
+            .filter(|seen| seen.count > 0)
+            .collect();
+        seen_by.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+        seen_by.truncate(SEEN_BY_MOST);
         for file in files.iter_mut() {
-            if let Some(mark) = marks.get(&file.path) {
-                let same = now.get(&file.path) == Some(mark);
-                file.seen = Some(if same {
-                    SeenMark::Seen
-                } else {
-                    SeenMark::Changed
-                });
-            }
+            let Some(marks) = own.filter(|m| m.contains_key(&file.path)) else {
+                continue;
+            };
+            file.seen = Some(if same(marks, &file.path) {
+                SeenMark::Seen
+            } else {
+                SeenMark::Changed
+            });
         }
+        seen_by
     }
 
     /// Marks files as the owner: [`Seen::mark_for`] the owner.
@@ -246,6 +337,21 @@ impl Seen {
         paths: &[String],
         seen: bool,
     ) -> io::Result<()> {
+        self.mark_listed((person, None), worktree, against, files, paths, seen)
+    }
+
+    /// [`Seen::mark_for`], with the logins on the Sharing list now when `people` (29.17): a
+    /// teammate not on it marks nothing (a request of theirs still at work when they were taken
+    /// off), and every teammate's marks not on it go with the change.
+    pub fn mark_listed(
+        &self,
+        (person, people): (Person<'_>, Option<&[&str]>),
+        worktree: &str,
+        against: &Against,
+        files: &[ChangedFile],
+        paths: &[String],
+        seen: bool,
+    ) -> io::Result<()> {
         let paths: HashSet<&str> = paths.iter().map(String::as_str).collect();
         let chosen: Vec<&ChangedFile> = files
             .iter()
@@ -262,6 +368,18 @@ impl Seen {
         let listed: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
         let base = key(against);
         self.store.update_all(&mut |worktrees| {
+            if let Some(people) = people {
+                if let Person::Guest(login) = person
+                    && !people.contains(&login)
+                {
+                    let why = format!("{login} is no longer on the Sharing list");
+                    return Err(io::Error::other(why));
+                }
+                for kept in worktrees.values_mut() {
+                    kept.guests
+                        .retain(|login, _| people.contains(&login.as_str()));
+                }
+            }
             let people = worktrees.entry(worktree.to_owned()).or_default();
             if people.later.is_some() {
                 let why =
@@ -969,5 +1087,159 @@ mod tests {
             .mark(&repo.path(), &head, &files, &["a".into()], true)
             .unwrap_err();
         assert_eq!(err.to_string(), "seen.json would be over 16 bytes");
+    }
+
+    #[test]
+    fn the_others_counts_are_of_their_seen_files_against_the_same_base() {
+        let repo = Repo::new();
+        let head = repo.head();
+        let fork = changes::head(&repo.dir).unwrap();
+        repo.write("a", "a2");
+        repo.write("b", "b2");
+        repo.write("c", "new");
+        let branch = Against {
+            commit: Some(fork),
+            base: DiffBase::Branch,
+            ..repo.head()
+        };
+        mark_as(&repo, Person::Guest("bob"), &["a", "b"], true);
+        mark_as(&repo, Person::Guest("carol"), &["c"], true);
+        mark_as(&repo, Person::Guest("gus"), &["b"], true);
+        mark_as(&repo, Person::Owner, &["a", "b", "c"], true);
+        // Dave's marks are of another base: not counted here.
+        let files = changes::list(&repo.dir, branch.commit.as_deref())
+            .unwrap()
+            .files;
+        let path = repo.path();
+        let dave = Person::Guest("dave");
+        (repo.seen)
+            .mark_for(dave, &path, &branch, &files, &["a".into()], true)
+            .unwrap();
+        // Bob's "b" changed since he saw it: not counted, and his own mark says so.
+        repo.write("b", "b3");
+        let asker = |person, others| Asker {
+            seen: &repo.seen,
+            person,
+            others,
+            listed: None,
+        };
+        let count = |name: &str, count| SeenBy {
+            name: name.to_owned(),
+            count,
+        };
+        let mut files = changes::list(&repo.dir, None).unwrap().files;
+        let others = vec![
+            (Person::Owner, "alice"),
+            (Person::Guest("carol"), "carol"),
+            (Person::Guest("dave"), "dave"),
+            (Person::Guest("erin"), "erin"),
+            (Person::Guest("gus"), "gus"),
+        ];
+        let bob = asker(Person::Guest("bob"), others);
+        let seen_by = (repo.seen).apply_with(&bob, &path, &head, &mut files);
+        // The most first; dave and erin have none here, gus none as it is now.
+        assert_eq!(seen_by, [count("alice", 2), count("carol", 1)]);
+        let marks: Vec<_> = files.iter().map(|f| f.seen).collect();
+        assert_eq!(marks, [Some(Marked), Some(Changed), None]);
+        // With no marks of anyone's in the list, none are named.
+        let mut none = changes::list(&repo.dir, None).unwrap().files;
+        let nobody = asker(Person::Guest("erin"), vec![(Person::Guest("zed"), "zed")]);
+        let named = (repo.seen).apply_with(&nobody, &path, &head, &mut none);
+        assert!(named.is_empty());
+        assert!(none.iter().all(|f| f.seen.is_none()));
+        // At most eight are named, ties by name.
+        let logins: Vec<String> = (0..10).map(|i| format!("p{i}")).collect();
+        for login in &logins {
+            mark_as(&repo, Person::Guest(login), &["a"], true);
+        }
+        let many = (logins.iter())
+            .map(|l| (Person::Guest(l), l.as_str()))
+            .collect();
+        let mut files = changes::list(&repo.dir, None).unwrap().files;
+        let owner = asker(Person::Owner, many);
+        let seen_by = (repo.seen).apply_with(&owner, &path, &head, &mut files);
+        let names: Vec<&str> = seen_by.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"]);
+        // A plain `Seen` asks as the owner, with no one else's counts.
+        let plain: Asker = (&repo.seen).into();
+        assert_eq!(plain.person, Person::Owner);
+        assert!(plain.others.is_empty());
+    }
+
+    #[test]
+    fn a_marking_asks_as_its_person_counting_everyone_else() {
+        let seen = Seen::new(PathBuf::from("/nowhere/seen.json"));
+        let people = vec!["bob".to_owned(), "carol".to_owned()];
+        let bob = Marking {
+            guest: Some("bob".into()),
+            owner: "alice".into(),
+            people: people.clone(),
+        };
+        let asker = bob.asker(&seen);
+        assert_eq!(asker.person, Person::Guest("bob"));
+        let others = [(Person::Owner, "alice"), (Person::Guest("carol"), "carol")];
+        assert_eq!(asker.others, others);
+        let owner = Marking {
+            guest: None,
+            owner: "alice".into(),
+            people,
+        };
+        let asker = owner.asker(&seen);
+        assert_eq!(asker.person, Person::Owner);
+        let others = [
+            (Person::Guest("bob"), "bob"),
+            (Person::Guest("carol"), "carol"),
+        ];
+        assert_eq!(asker.others, others);
+    }
+
+    #[test]
+    fn only_the_people_on_the_list_keep_or_make_marks() {
+        let repo = Repo::new();
+        let head = repo.head();
+        repo.write("a", "a2");
+        mark_as(&repo, Person::Guest("bob"), &["a"], true);
+        mark_as(&repo, Person::Guest("carol"), &["a"], true);
+        let files = changes::list(&repo.dir, None).unwrap().files;
+        let path = repo.path();
+        let a = ["a".to_owned()];
+        // Bob is no longer on the list: his change is refused, nothing of it kept.
+        let listed: &[&str] = &["carol"];
+        let refused = (repo.seen)
+            .mark_listed(
+                (Person::Guest("bob"), Some(listed)),
+                &path,
+                &head,
+                &files,
+                &a,
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(refused.to_string(), "bob is no longer on the Sharing list");
+        assert_eq!(marks_of(&repo, Person::Guest("bob"), &head), [Some(Marked)]);
+        // Anyone's change prunes those not on it: the owner's here.
+        (repo.seen)
+            .mark_listed(
+                (Person::Owner, Some(listed)),
+                &path,
+                &head,
+                &files,
+                &a,
+                true,
+            )
+            .unwrap();
+        assert_eq!(marks_of(&repo, Person::Guest("bob"), &head), [None]);
+        assert_eq!(
+            marks_of(&repo, Person::Guest("carol"), &head),
+            [Some(Marked)]
+        );
+        assert_eq!(marks_of(&repo, Person::Owner, &head), [Some(Marked)]);
+        // A marking's asker carries the list.
+        let marking = Marking {
+            guest: Some("carol".into()),
+            owner: "alice".into(),
+            people: vec!["carol".into()],
+        };
+        assert_eq!(marking.asker(&repo.seen).listed, Some(vec!["carol"]));
     }
 }

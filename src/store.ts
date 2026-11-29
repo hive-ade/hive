@@ -64,6 +64,7 @@ import type {
   Settings,
   Shared,
   SharedTerminal,
+  ShareRole,
   SharingState,
   Space,
   TableEdit,
@@ -1841,6 +1842,37 @@ export function switchedHost(s: HiveState, host: string | null): Partial<HiveSta
  * or reveals one, and no dev server of it is previewed.
  */
 export const onRemote = (s: Pick<HiveState, "host">): boolean => s.host !== null;
+
+/**
+ * Who the user is on the shown host (29.13c): its owner, but on a joined Hive the role its
+ * service named in `welcome.you`, and a Viewer's until it did (the least, while the link is not
+ * up). The service refuses whatever the role may not do; this only hides it.
+ */
+export function shownRole(s: Pick<HiveState, "host" | "links">): "owner" | ShareRole {
+  const link = s.host === null ? undefined : s.links[s.host];
+  if (!link?.owner) return "owner";
+  return (link.state === "connected" && link.you?.role) || "viewer";
+}
+
+/** A role as the UI names it. */
+export const ROLE_NAME: Record<ShareRole, string> = {
+  viewer: "Viewer",
+  collaborator: "Collaborator",
+};
+
+/**
+ * Whether the shown host lets the user change things (spike §3's role table, rows 3 to 6):
+ * type in and open terminals and chats, save, create, rename, move and delete files, make,
+ * rename and remove worktrees, run scripts, commit. Not a Viewer.
+ */
+export const mayChange = (s: Pick<HiveState, "host" | "links">): boolean =>
+  shownRole(s) !== "viewer";
+
+/**
+ * Whether the shown host is the user's own (spike §3, rows 7 and 8): push, pull requests, runs
+ * and workflows, its spaces and projects, deleting and moving sessions. A teammate never.
+ */
+export const mayOwn = (s: Pick<HiveState, "host" | "links">): boolean => shownRole(s) === "owner";
 
 /** Shows `host`'s spaces (26.18). */
 export const showHost = (host: string | null) => useHive.setState((s) => switchedHost(s, host));

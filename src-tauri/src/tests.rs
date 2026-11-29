@@ -1325,6 +1325,13 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         id: 4,
     };
     assert_eq!(service.control().await, (0, delete));
+    hive.edit_comment("/r".into(), 4, "b2".into()).unwrap();
+    let edited = Control::EditComment {
+        path: "/r".into(),
+        id: 4,
+        body: "b2".into(),
+    };
+    assert_eq!(service.control().await, (0, edited));
     hive.list_scripts("/r".into()).unwrap();
     let scripts = Control::ListScripts { path: "/r".into() };
     assert_eq!(service.control().await, (0, scripts));
@@ -2181,6 +2188,7 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     );
     assert_eq!(hive.resolve_comment("/r".into(), 1, false), not_connected);
     assert_eq!(hive.delete_comment("/r".into(), 1), not_connected);
+    assert_eq!(hive.edit_comment("/r".into(), 1, "b".into()), not_connected);
     assert_eq!(hive.list_scripts("/r".into()), not_connected);
     assert_eq!(
         hive.open_file("/r".into(), "a".into(), DiffBase::Head),
@@ -2574,6 +2582,7 @@ fn commands_reach_the_managed_hive() {
             add_comment,
             resolve_comment,
             delete_comment,
+            edit_comment,
             list_scripts,
             open_file,
             open_table,
@@ -2705,6 +2714,7 @@ fn commands_reach_the_managed_hive() {
     let add_comment = json!({"path": "/r", "file": "a", "from": 1, "to": 2, "body": "b"});
     let resolve_comment = json!({"path": "/r", "id": 1, "resolved": true});
     let delete_comment = json!({"path": "/r", "id": 1});
+    let edit_comment = json!({"path": "/r", "id": 1, "body": "b"});
     let scripts = json!({"path": "/r"});
     let file = json!({"worktree": "/r", "path": "a", "base": "head"});
     let table = json!({"worktree": "/r", "path": "a.csv"});
@@ -2772,6 +2782,7 @@ fn commands_reach_the_managed_hive() {
         ("add_comment", &add_comment),
         ("resolve_comment", &resolve_comment),
         ("delete_comment", &delete_comment),
+        ("edit_comment", &edit_comment),
         ("list_scripts", &scripts),
         ("open_file", &file),
         ("open_table", &table),
@@ -2903,6 +2914,7 @@ fn commands_reach_the_managed_hive() {
         ("add_comment", add_comment),
         ("resolve_comment", resolve_comment),
         ("delete_comment", delete_comment),
+        ("edit_comment", edit_comment),
         ("list_scripts", scripts),
         ("open_file", file.clone()),
         ("open_table", table),

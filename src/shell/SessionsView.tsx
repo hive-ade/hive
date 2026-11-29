@@ -30,6 +30,8 @@ import {
 } from "../sessions";
 import {
   type HiveState,
+  mayChange,
+  mayOwn,
   onRemote,
   openSessionMenu,
   type SessionFocus,
@@ -234,8 +236,15 @@ function SessionRow({ session: x, live, worktree, index, measure, top }: RowProp
   const menu = menuAt(x);
   // The account it last ran as (its log's folder), when there is more than one.
   const account = useHive((s) => accountName(s.settings.claude, x));
+  // A Viewer of a joined Hive resumes nothing (29.13c, D29.9); one shown still shows.
+  const change = useHive(mayChange);
+  const acts = live || change;
   // Running outside Hive: nothing to do here, and nothing said.
-  const title = live ? "Show its terminal" : x.running ? undefined : "Resume in its worktree";
+  const title = live
+    ? "Show its terminal"
+    : x.running || !change
+      ? undefined
+      : "Resume in its worktree";
   // The edit "Who wrote this line?" found (27.5), and whether its files are listed.
   const focus = useHive((s) => (s.sessionFocus?.edit.session === x.id ? s.sessionFocus : null));
   const open = useHive((s) => s.openSessionFiles.includes(x.id));
@@ -254,7 +263,7 @@ function SessionRow({ session: x, live, worktree, index, measure, top }: RowProp
         type="button"
         className="session-main"
         title={title}
-        onClick={() => void resume(x)}
+        onClick={acts ? () => void resume(x) : undefined}
         onContextMenu={menu}
       >
         <span className="session-title">
@@ -458,6 +467,10 @@ export function SessionMenu() {
   const x = useHive((s) => s.sessions?.find((y) => y.id === s.sessionMenu?.session));
   const live = useHive((s) => !!x && !!s.agents[agentKey(s.host, x.id)]);
   const remote = useHive(onRemote);
+  // What the user's role on a joined Hive allows (29.13c, D29.9): a Viewer copies, a
+  // Collaborator resumes, only the owner deletes.
+  const change = useHive(mayChange);
+  const own = useHive(mayOwn);
   if (!menu || !x) return null;
   // Running outside Hive: not resumed or deleted here, with no text.
   const outside = x.running && !live;
@@ -477,13 +490,14 @@ export function SessionMenu() {
   );
   return (
     <ContextMenu at={menu} label={`Session ${sessionName(x)}`} onClose={closeMenu}>
-      {item(
-        live ? TerminalWindowIcon : PlayIcon,
-        live ? "Show Its Terminal" : "Resume in Worktree",
-        () => void resume(x),
-        { disabled: outside },
-      )}
-      {item(ArrowBendUpRightIcon, "Continue in New Session", () => void resume(x, true))}
+      {(live || change) &&
+        item(
+          live ? TerminalWindowIcon : PlayIcon,
+          live ? "Show Its Terminal" : "Resume in Worktree",
+          () => void resume(x),
+          { disabled: outside },
+        )}
+      {change && item(ArrowBendUpRightIcon, "Continue in New Session", () => void resume(x, true))}
       {/* A remote's log does not move to another account (26.18 review): its service is not asked. */}
       {!remote && <ContinueIn session={x} disabled={live || x.running} />}
 
@@ -504,12 +518,13 @@ export function SessionMenu() {
       <hr />
       {item(CopyIcon, "Copy Session ID", () => void copy(x.id, "session id"))}
       {item(CopyIcon, "Copy Log Path", () => void copy(x.log, "log path"))}
-      <hr />
-      {item(TrashIcon, "Delete", () => remove(x), {
-        className: "danger",
-        disabled: live || outside,
-        title: live ? "End the session before deleting it" : undefined,
-      })}
+      {own && <hr />}
+      {own &&
+        item(TrashIcon, "Delete", () => remove(x), {
+          className: "danger",
+          disabled: live || outside,
+          title: live ? "End the session before deleting it" : undefined,
+        })}
     </ContextMenu>
   );
 }

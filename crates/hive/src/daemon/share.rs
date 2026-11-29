@@ -97,6 +97,9 @@ pub(super) struct Share {
     /// The answers of the last pull requests, runs and job logs opened ([`OpenKey`]), for
     /// [`GH_KEPT`]: a teammate is served from them.
     answers: Mutex<HashMap<OpenKey, (Instant, Vec<Control>)>>,
+    /// When each teammate (by login) wrote or edited their comments within the last
+    /// [`COMMENTS_WINDOW`] (D29.10), across their sessions and reconnects.
+    written: Mutex<HashMap<String, Vec<Instant>>>,
 }
 
 /// How long a teammate waits between two GitHub requests (29.13b), whichever kind and project,
@@ -202,6 +205,7 @@ impl Share {
             asked: Mutex::default(),
             answers: Mutex::default(),
             applied: Mutex::default(),
+            written: Mutex::default(),
         }
     }
 
@@ -304,7 +308,36 @@ impl Share {
     pub(super) fn spaces(&self) -> Vec<String> {
         self.store.get().spaces
     }
+
+    /// The owner's login name.
+    pub(super) fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    /// Whether the teammate `login` may write a comment now (D29.10): fewer than
+    /// [`COMMENTS_MOST`] within the [`COMMENTS_WINDOW`] before `now`, across their sessions and
+    /// reconnects; if so, counted.
+    pub(super) fn comment_due(&self, login: &str, now: Instant) -> bool {
+        let mut written = lock(&self.written);
+        let recent = |at: &Instant| now.saturating_duration_since(*at) < COMMENTS_WINDOW;
+        // Bounded: only the times within the window, at most `COMMENTS_MOST` a person.
+        for times in written.values_mut() {
+            times.retain(recent);
+        }
+        written.retain(|_, times| !times.is_empty());
+        let times = written.entry(login.to_owned()).or_default();
+        let due = times.len() < COMMENTS_MOST;
+        if due {
+            times.push(now);
+        }
+        due
+    }
 }
+
+/// The most comments one teammate writes or edits in [`COMMENTS_WINDOW`] (D29.10).
+pub const COMMENTS_MOST: usize = 30;
+/// The sliding window of [`COMMENTS_MOST`].
+pub const COMMENTS_WINDOW: Duration = Duration::from_secs(60);
 
 impl State {
     /// Settings → Sharing as it is now. It looks up the owner's groups: run it off the async
@@ -379,11 +412,27 @@ impl State {
         if let Err(message) = sharing::check(&sharing, &context) {
             return failed(message);
         }
+        let before = share.store.get().people;
+        let gone: Vec<String> = (before.into_iter())
+            .filter(|was| !sharing.people.iter().any(|p| p.login == was.login))
+            .map(|person| person.login)
+            .collect();
         if let Err(err) = share.store.set(sharing) {
             return failed(format!("Cannot save the Sharing settings: {err}"));
         }
         self.apply_sharing();
+        self.forget_people(&gone);
         self.sharing_message()
+    }
+
+    /// The people `gone` from the Sharing list leave no seen marks (29.17): the owner's room in
+    /// `seen.json` counts on it.
+    fn forget_people(&self, gone: &[String]) {
+        for login in gone {
+            if let Err(err) = self.seen.forget_guest(login) {
+                eprintln!("hive: warning: cannot drop the seen marks of {login}: {err}");
+            }
+        }
     }
 
     /// Opens the shared socket when sharing is on (again, for another group: a new opening),
@@ -858,6 +907,23 @@ fn served_as(state: &State, session: &Session, request: &Control) -> Option<Cont
     if !session.begin() {
         let message = format!("your app asked for more than {IN_FLIGHT} things at once");
         return Some(Control::Busy { message });
+    }
+    // Past the cap, the comment's own failure, as the app shows any other (D29.10).
+    let what = match request {
+        Control::AddComment { .. } => Some("add"),
+        Control::EditComment { .. } => Some("edit"),
+        _ => None,
+    };
+    if let Some(what) = what {
+        let login = session.guest().map_or("", |g| g.name.as_str());
+        if !state.share.comment_due(login, now) {
+            session.done();
+            let minute = COMMENTS_WINDOW.as_secs();
+            let message = format!(
+                "Cannot {what} the comment: you wrote {COMMENTS_MOST} in the last {minute} seconds; wait a little"
+            );
+            return Some(Control::Error { message });
+        }
     }
     None
 }

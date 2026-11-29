@@ -78,6 +78,7 @@ async fn a_worktree_lists_what_differs_from_head() {
             removed: 0,
             error: Some(error),
             turns: vec![],
+            seen_by: vec![],
         }
     );
     follow(&mut conn, &root).await;
@@ -110,6 +111,7 @@ async fn a_worktree_lists_what_differs_from_head() {
             removed: 2,
             error: None,
             turns: vec![],
+            seen_by: vec![],
         }
     );
 
@@ -138,6 +140,7 @@ async fn a_worktree_lists_what_differs_from_head() {
             removed: 0,
             error: None,
             turns: vec![],
+            seen_by: vec![],
         }
     );
 

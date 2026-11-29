@@ -92,6 +92,23 @@ async fn comments_follow_their_code_are_kept_and_go_with_the_worktree() {
     // A second one, deleted.
     let second = comments(ask(&mut conn, add(&wt, "main.rs", 1, 1, "x")).await, &wt);
     assert_eq!(second.len(), 2);
+    // The owner's own (29.17): theirs to edit and delete, the rights said to the app.
+    assert!(second[1].can_edit && second[1].can_delete);
+    let edit = |body: &str| Control::EditComment {
+        path: wt.clone(),
+        id: 2,
+        body: body.to_owned(),
+    };
+    let edited = comments(ask(&mut conn, edit(" x, again ")).await, &wt);
+    assert_eq!(edited[1].body, "x, again");
+    let refused = ask(&mut conn, edit(" ")).await;
+    let error = "Cannot edit the comment: a comment needs some text";
+    assert_eq!(
+        refused,
+        Control::Error {
+            message: error.into()
+        }
+    );
     let delete = Control::DeleteComment {
         path: wt.clone(),
         id: 2,

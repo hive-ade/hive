@@ -282,8 +282,16 @@ export interface Transport {
   addComment(path: string, file: string, from: number, to: number, body: string): Promise<void>;
   /** Resolves the comment `id`, or opens it again (27.3); answered by `comments`. */
   resolveComment(path: string, id: number, resolved: boolean): Promise<void>;
-  /** Deletes the comment `id` (27.3); answered by `comments`. */
+  /**
+   * Deletes the comment `id` (27.3): the user's own, or anyone's for the owner (29.17); answered
+   * by `comments`, or `error` when it is refused.
+   */
   deleteComment(path: string, id: number): Promise<void>;
+  /**
+   * The comment `id`, the user's own, now says `body` (29.17); answered by `comments`, or `error`
+   * when it is refused.
+   */
+  editComment(path: string, id: number, body: string): Promise<void>;
   /** The scripts of the worktree at `path` (23.4); answered by `scripts`. */
   listScripts(path: string): Promise<void>;
   /** Claude sessions of the followed projects; answered by `sessions`. */
@@ -445,7 +453,9 @@ export interface Transport {
  * `?mock=mismatch` / `?mock=disconnected` make the fake service fail the connection;
  * `?mock=empty` starts it with no projects; `?mock=remote` links it to a second fake service, the
  * remote host `gpu-box` (26.18, `mockHosts.ts`), and `&hosts=<n>` adds fake hosts up to n in
- * every link state (27.8); `?mock=choose` first asks where the service runs (12.5.4); `?mock=update` offers an update that fails; `?mock=states` adds agents in every state;
+ * every link state (27.8); `?mock=guest` also starts with alice's Hive on gpu-box joined, which
+ * takes this user for a Viewer, or with `&role=collaborator` a Collaborator (29.13c, in
+ * `?mock=remote` too once joined); `?mock=choose` first asks where the service runs (12.5.4); `?mock=update` offers an update that fails; `?mock=states` adds agents in every state;
  * `?mock=load[&cast=<url>]` replays a recording into
  * every terminal (the load test, 1.11). The fake service is a chunk of its own, loaded only
  * then (9.24): the app's startup bundle does not carry it.
@@ -457,9 +467,11 @@ export async function pickTransport(
   const params = new URLSearchParams(search);
   const mock = params.get("mock");
   if (tauri && mock === null) return tauriTransport;
-  if (mock === "remote") {
+  if (mock === "remote" || mock === "guest") {
     const { createHostsTransport } = await import("./mockHosts");
-    return createHostsTransport(params.get("cast"), Number(params.get("hosts") ?? 1));
+    const role = params.get("role") === "collaborator" ? "collaborator" : "viewer";
+    const hosts = Number(params.get("hosts") ?? 1);
+    return createHostsTransport(params.get("cast"), hosts, role, mock === "guest");
   }
   const { createMockTransport } = await import("./mock");
   return createMockTransport(mock, params.get("cast"));

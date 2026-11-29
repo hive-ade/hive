@@ -432,15 +432,6 @@ where
     state.unseat(&session, ended).await
 }
 
-/// Who writes `session`'s comments: the owner's user, or the teammate the kernel said, never a
-/// name the app sends (spike §8).
-fn author(session: &Session) -> comments::Author {
-    match &session.who {
-        Some(guest) => comments::Author::person(&guest.name, &guest.display),
-        None => comments::author(),
-    }
-}
-
 /// The app's uninstall choices; `app` is removed only when it is an app bundle.
 fn choice(keep_data: bool, accounts: bool, app: Option<String>) -> uninstall::Choice {
     uninstall::Choice {
@@ -952,7 +943,7 @@ pub(super) async fn app_frame(
                 file,
                 lines: (from, to),
                 body,
-                author: author(session),
+                author: state.author(session),
                 ms: crate::hook::now_ms(),
             };
             state.comments(session, path, add);
@@ -961,7 +952,14 @@ pub(super) async fn app_frame(
             state.comments(session, path, comments::Request::Resolve { id, resolved });
         }
         Ok(Control::DeleteComment { path, id }) => {
-            state.comments(session, path, comments::Request::Delete { id });
+            let by = state.asking(session);
+            state.comments(session, path, comments::Request::Delete { id, by });
+        }
+        Ok(Control::EditComment { path, id, body }) => {
+            let by = state.asking(session);
+            let ms = crate::hook::now_ms();
+            let edit = comments::Request::Edit { id, body, by, ms };
+            state.comments(session, path, edit);
         }
         Ok(Control::ListScripts { path }) => state.list_scripts(session, path),
         Ok(Control::ListSessions) => {
@@ -1804,8 +1802,16 @@ mod tests {
         let (owner, _, _) = super::super::test_app(&state, None);
         let viewer = hive_protocol::ShareRole::Viewer;
         let (bob, _, _) = super::super::test_guest(&state, viewer, None);
-        assert_eq!(author(&owner).login, comments::author().login);
-        let his = author(&bob);
+        let asking = state.asking(&owner);
+        let owner = state.author(&owner);
+        assert_eq!(owner.login, state.share.owner());
+        assert_eq!(owner.name, None);
+        // Its comments of before 29.17 are the service's user's: still the owner's to edit.
+        let before = comments::author().login;
+        assert_eq!(asking.also, (before != owner.login).then_some(before));
+        assert!(asking.owner);
+        assert_eq!(state.asking(&bob).also, None);
+        let his = state.author(&bob);
         assert_eq!(
             (his.login.as_str(), his.name.as_deref()),
             ("bob", Some("Bob"))

@@ -6,6 +6,7 @@ import {
   hostKey,
   type LinkState,
   linkDown,
+  ROLE_NAME,
   useHive,
 } from "../store";
 import { transport } from "../transport";
@@ -45,10 +46,15 @@ export function linkText(link: LinkState): string {
       return "connecting";
     case "installing":
       return `installing Hive (${link.cpu})`;
+    // Who a joined Hive takes the user for (29.13c), or the user's own Hive shared now.
     case "connected":
-      return "connected";
+      return link.you
+        ? `connected as ${link.you.display} (${ROLE_NAME[link.you.role]})`
+        : link.shared
+          ? "connected, shared"
+          : "connected";
     case "reconnecting":
-      return "reconnecting";
+      return link.kind === "limit" ? `dropped, reconnecting: ${link.reason}` : "reconnecting";
     case "disconnected":
       // A joined Hive's version is its owner's to update (29.12): its reason says so.
       return link.kind === "version" && !link.owner
@@ -67,9 +73,12 @@ export const LOCAL_LABEL: Record<Connection["status"], string> = {
   disconnected: "disconnected",
 };
 
-/** "reconnecting since 12s", counted as it goes. */
-function Since({ since }: { since: number }) {
-  return <>{`reconnecting since ${useElapsed(since)}`}</>;
+/**
+ * "reconnecting since 12s", counted as it goes; "dropped, reconnecting since 12s" after a shared
+ * service dropped this app past one of its caps (29.13c).
+ */
+function Since({ since, dropped }: { since: number; dropped: boolean }) {
+  return <>{`${dropped ? "dropped, " : ""}reconnecting since ${useElapsed(since)}`}</>;
 }
 
 /** The dot of a host: this Mac's service connection, or a remote's link (`hostStatus`). */
@@ -271,7 +280,11 @@ function HostRow({ host, link, shown }: { host: string; link: LinkState; shown: 
         className="connection-state"
         title={link.state === "reconnecting" ? link.reason : linkText(link)}
       >
-        {link.state === "reconnecting" ? <Since since={link.since} /> : linkText(link)}
+        {link.state === "reconnecting" ? (
+          <Since since={link.since} dropped={link.kind === "limit"} />
+        ) : (
+          linkText(link)
+        )}
       </span>
       {shown && <span className="hosts-popover-shown">shown</span>}
       <HostActions host={host} link={link} />
@@ -326,7 +339,8 @@ export function HostPicker({
 }) {
   const links = useHive((s) => s.links);
   const [query, setQuery] = useState("");
-  const remotes = Object.keys(links);
+  // A joined Hive's spaces are its owner's to make (29.13c): only the user's own hosts.
+  const remotes = Object.keys(links).filter((h) => !links[h].owner);
   const many = remotes.length > MANY_HOSTS;
   const hosts = [null, ...remotes].filter((h) => !many || matches(hostName(h), query));
   const usable = hosts.filter((h) => !linkDown({ links }, h));

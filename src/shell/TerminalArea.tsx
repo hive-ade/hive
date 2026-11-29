@@ -34,6 +34,7 @@ import {
   type FileTab as FileTabData,
   type HiveState,
   keepFile,
+  mayChange,
   moveTab,
   muted,
   openFileDialog,
@@ -693,18 +694,22 @@ const leftShare = (s: HiveState) => (shownSplit(s) ? s.splitPercent / 100 : 0.5)
 /** A worktree without terminals yet: its tab bar is empty. */
 function NoTerminals({ worktree }: { worktree: string }) {
   const name = useHive((s) => worktreeAt(s, worktree)?.worktree.name ?? worktree);
+  // A Viewer opens no terminal (29.13c).
+  const change = useHive(mayChange);
   return (
     <div className="empty-state">
       <div className="empty-state-content centered">
         <TerminalWindowIcon size={32} weight="light" aria-hidden="true" />
         <p>No terminal in {name}</p>
-        <button
-          type="button"
-          className="primary"
-          onClick={() => showOpenFailure(openTerminal(worktree))}
-        >
-          New terminal
-        </button>
+        {change && (
+          <button
+            type="button"
+            className="primary"
+            onClick={() => showOpenFailure(openTerminal(worktree))}
+          >
+            New terminal
+          </button>
+        )}
       </div>
     </div>
   );
@@ -729,6 +734,9 @@ function NewTabButton({ worktree }: { worktree: string | null }) {
     close();
     action(worktree as string);
   };
+  // A Viewer opens no terminal and makes no file (29.13c).
+  const change = useHive(mayChange);
+  if (!change) return null;
   return (
     <>
       <button

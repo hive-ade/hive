@@ -567,6 +567,62 @@ test("the Files tree opens a changed file as editable text, the Diff tab as its 
   expect(body().querySelector(".cm-merge-b")).toBeNull();
 });
 
+test("a Viewer of a joined Hive reads a file, never edits it, and stages nothing (29.13c)", () => {
+  spyOn(transport, "listChanges").mockImplementation(async () => {});
+  const you = { name: "bob", display: "Bob", role: "viewer" } as const;
+  apply({ type: "projects", projects: [shop, api] });
+  act(() => select(fixLogin.id));
+  useHive.setState({
+    host: "alice@gpu",
+    links: { "alice@gpu": { state: "connected", since: 0, owner: "alice", you } },
+  });
+  render(
+    <>
+      <FilesView worktree={fixLogin.path} />
+      <TerminalArea />
+    </>,
+  );
+  const listed = { path: fixLogin.path, files: ["src/a.ts"], ignored: [], truncated: false };
+  act(() => apply({ type: "files", ...listed, host: "alice@gpu" }));
+  const staged = { ...file("src/a.ts"), staged: "no" as const };
+  act(() => apply({ type: "changes", ...changes(fixLogin.path, [staged]), host: "alice@gpu" }));
+  expand();
+  fireEvent.click(screen.getByRole("treeitem", { name: /a\.ts/ }));
+  const answer = { worktree: fixLogin.path, path: "src/a.ts", content: "new\n", base: "old\n" };
+  act(() =>
+    apply({
+      type: "file",
+      ...answer,
+      version: "v",
+      binary: false,
+      too_large: false,
+      error: null,
+      host: "alice@gpu",
+    }),
+  );
+  const body = () => document.querySelector(".file-view-body") as HTMLElement;
+  expect(body().textContent).toContain("new");
+  // Its text read-only, as a file with no changes shows: no editor, no Save.
+  const editor = body().querySelector(".cm-editor") as HTMLElement;
+  expect(EditorView.findFromDOM(editor)?.state.readOnly).toBe(true);
+  expect(useHive.getState().edit).not.toBeNull();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(treeRow("a.ts").getAttribute("draggable")).not.toBe("true");
+  // Its own seen marks are a Viewer's too (29.17): the diff header's box.
+  const marked = spyOn(transport, "markSeen").mockImplementation(async () => {});
+  fireEvent.click(screen.getByRole("checkbox", { name: "Seen" }));
+  expect(marked).toHaveBeenLastCalledWith(fixLogin.path, "head", ["src/a.ts"], true);
+  // The Diff tree has no box to stage it, but each file's eye.
+  act(() => setPanelView("changes"));
+  cleanup();
+  render(<RightPanel />);
+  expand();
+  expect(document.querySelector(".stage-box")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Seen: src/a.ts" }));
+  expect(marked).toHaveBeenCalledTimes(2);
+  marked.mockRestore();
+});
+
 test("review comments on the open file mark its lines and are listed under it", () => {
   panel();
   act(() => select(refactor.id));
@@ -1763,4 +1819,25 @@ test("the diff's header has the open file's seen box at its right end (27.1)", (
   // A file not among the changes has no box.
   act(() => setOpenFile({ worktree: fixLogin.path, path: "README.md" }));
   expect(screen.queryByRole("checkbox", { name: "Seen" })).toBeNull();
+});
+
+test("the diff's header shows a chip for each other person's count of seen files (29.17)", () => {
+  panel();
+  act(() => select(fixLogin.id));
+  const listed = changes(fixLogin.path, [file("a.ts"), file("b.ts")]);
+  act(() => apply({ type: "changes", ...listed }));
+  act(() => setOpenFile({ worktree: fixLogin.path, path: "a.ts" }));
+  expect(document.querySelector(".seen-by")).toBeNull();
+  const seenBy = [
+    { name: "bob", count: 2 },
+    { name: "carol", count: 1 },
+  ];
+  act(() => apply({ type: "changes", ...listed, seen_by: seenBy }));
+  const chips = screen.getAllByRole("img", { name: /saw/ });
+  expect(chips.map((c) => [c.textContent, c.title])).toEqual([
+    ["B", "bob saw 2 of 2"],
+    ["C", "carol saw 1 of 2"],
+  ]);
+  const label = document.querySelector(".seen-label") as HTMLElement;
+  expect(label.firstElementChild?.className).toBe("seen-by");
 });
