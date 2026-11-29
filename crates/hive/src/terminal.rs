@@ -127,6 +127,14 @@ pub struct Watcher {
     pub queued: Arc<AtomicUsize>,
 }
 
+/// The app that drives a terminal (29.14b, [`Output::drive`]): its session's id, its queue and
+/// the channel it knows the terminal by.
+pub struct Driver {
+    pub key: u64,
+    pub frames: mpsc::UnboundedSender<Frame>,
+    pub channel: u32,
+}
+
 impl Watcher {
     /// Queues what a pump gives it: a reset first, then the bytes, in frames of a PTY read.
     fn send(&self, out: &Out) {
@@ -274,6 +282,42 @@ impl Output {
         }
         self.unacked.send_replace(replay.len());
         sink.app = Some((frames, channel));
+        true
+    }
+
+    /// `to` drives this terminal from now on (29.14b): it is sent what its watch was not, from
+    /// its offset there (from the ring's end when it did not watch it; a reset first, then the
+    /// whole ring, when the ring no longer holds it), and only its acknowledgements pace the PTY;
+    /// the app that drove, `was`, watches it from the ring's end, having been sent all of it.
+    /// False, and nothing changed, for a terminal with no ring.
+    pub fn drive(&self, to: Driver, was: Option<Watcher>) -> bool {
+        let mut sink = self.sink();
+        let Some(ring) = &sink.ring else {
+            return false;
+        };
+        let (start, end) = (ring.start(), ring.end());
+        let from = sink.fanout.offset(to.key).unwrap_or(end);
+        let replay = match ring.since(from) {
+            Some(replay) => replay,
+            None => {
+                let reset = hive_protocol::Control::TerminalReset { offset: start };
+                let _ = to.frames.send(Frame::control(to.channel, &reset));
+                ring.since(start).unwrap_or_default()
+            }
+        };
+        sink.fanout.unwatch(to.key);
+        sink.watchers.retain(|w| w.key != to.key);
+        for chunk in replay.chunks(REPLAY_CHUNK) {
+            let chunk = Bytes::copy_from_slice(chunk);
+            let _ = to.frames.send(Frame::terminal(to.channel, chunk));
+        }
+        self.unacked.send_replace(replay.len());
+        sink.app = Some((to.frames, to.channel));
+        if let Some(was) = was {
+            sink.fanout.watch(was.key, end);
+            sink.watchers.retain(|w| w.key != was.key);
+            sink.watchers.push(was);
+        }
         true
     }
 

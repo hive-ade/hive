@@ -43,6 +43,18 @@
     "offset": 1024
   },
   {
+    "type": "driving",
+    "driver": "bob",
+    "driver_name": "Bob",
+    "you": false
+  },
+  {
+    "type": "drive_asked",
+    "terminal": 7,
+    "by": "bob",
+    "by_name": "Bob"
+  },
+  {
     "type": "terminals",
     "terminals": [
       {

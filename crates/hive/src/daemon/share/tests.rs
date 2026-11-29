@@ -2332,6 +2332,8 @@ fn fake_terminal(
         account: "Default".into(),
     };
     state.listed().insert(id, entry);
+    // Its opener drives it (29.14b).
+    state.opened_by(id, session);
     (typed, output)
 }
 
@@ -2374,6 +2376,13 @@ async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners(
     assert_eq!(
         (opened.channel, opened.to_control().unwrap()),
         (3, expected)
+    );
+    // Then who drives it (29.14b): alice, not this app.
+    let driving = next_frame(&mut bob).await;
+    let driving = (driving.channel, driving.to_control().unwrap());
+    assert!(
+        matches!(driving, (3, Control::Driving { you: false, .. })),
+        "{driving:?}"
     );
     assert!(output.send(b"hello").await);
     let shown = next_frame(&mut bob).await;
@@ -2433,6 +2442,13 @@ async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners(
     assert!(
         matches!(opened, (3, Control::TerminalOpened { .. })),
         "{opened:?}"
+    );
+    // Then who drives it (29.14b).
+    let driving = next_frame(&mut bob).await;
+    let driving = (driving.channel, driving.to_control().unwrap());
+    assert!(
+        matches!(driving, (3, Control::Driving { you: false, .. })),
+        "{driving:?}"
     );
     drop(bob);
     wait_until(|| state.apps.all().len() == 1).await;
@@ -2920,6 +2936,13 @@ async fn a_watcher_that_stops_reading_never_stalls_the_terminal_and_is_reset_whe
         matches!(opened, (3, Control::TerminalOpened { .. })),
         "{opened:?}"
     );
+    // Then who drives it (29.14b).
+    let driving = next_frame(&mut bob).await;
+    let driving = (driving.channel, driving.to_control().unwrap());
+    assert!(
+        matches!(driving, (3, Control::Driving { you: false, .. })),
+        "{driving:?}"
+    );
     // He reads nothing while the terminal prints three rings' worth: it never waits on him.
     let chunk = vec![b'x'; 64 * 1024];
     let printed = tokio::time::timeout(Duration::from_secs(10), async {
@@ -3004,6 +3027,13 @@ async fn a_short_burst_reaches_a_watcher_that_never_acknowledged_anything() {
     assert!(
         matches!(opened, (3, Control::TerminalOpened { .. })),
         "{opened:?}"
+    );
+    // Then who drives it (29.14b).
+    let driving = next_frame(&mut bob).await;
+    let driving = (driving.channel, driving.to_control().unwrap());
+    assert!(
+        matches!(driving, (3, Control::Driving { you: false, .. })),
+        "{driving:?}"
     );
     // A first chunk, then a prompt and a question a moment apart; he acknowledges none of it.
     let mut seen = Vec::new();
@@ -3600,5 +3630,153 @@ async fn the_owners_init_git_of_a_project_that_is_no_folder_one_is_answered_with
         message: format!("{shared_repo} is not a folder project"),
     };
     while next(&mut alice).await != refused {}
+    state.end_sharing();
+}
+
+/// What `typed` holds now.
+fn typed_now(
+    typed: &mut tokio::sync::mpsc::UnboundedReceiver<crate::terminal::Input>,
+) -> Vec<String> {
+    let mut all = Vec::new();
+    while let Ok(input) = typed.try_recv() {
+        all.push(match input {
+            crate::terminal::Input::Data(data) => String::from_utf8_lossy(&data).into_owned(),
+            crate::terminal::Input::Resize { cols, rows } => format!("{cols}x{rows}"),
+        });
+    }
+    all
+}
+
+/// The `driving` (who, and whether it is this app) among `controls`, on `channel`.
+fn driving_on(controls: &[(u32, Control)], channel: u32) -> Vec<(String, bool)> {
+    let on = controls.iter().filter(|(c, _)| *c == channel);
+    on.filter_map(|(_, m)| match m {
+        Control::Driving { driver, you, .. } => Some((driver.clone(), *you)),
+        _ => None,
+    })
+    .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_driver_hands_a_terminal_over_and_its_driver_opener_or_owner_takes_it_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (alice, mut to_alice, mut alice_out) = super::super::test_app(&state, None);
+    let (mut typed, output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let collaborator = ShareRole::Collaborator;
+    let (bob, mut to_bob, mut bob_out) = super::super::test_guest(&state, collaborator, None);
+    bob.sent_worktree(&shared_repo);
+    let alice_login = crate::comments::author().login;
+    // Bob watches it: told alice drives; his keys and size never reach it.
+    state.watch(&bob, 3, (5, 0)).await;
+    let told = drained_frames(&mut to_bob).0;
+    assert_eq!(driving_on(&told, 3), [(alice_login.clone(), false)]);
+    state.input(&bob, 3, crate::terminal::Input::Data("rm -rf /".into()));
+    state.resize(&bob, 3, (10, 5)).await;
+    assert!(typed_now(&mut typed).is_empty());
+    // Only alice's driver hands it over, and only to a Collaborator watching it.
+    state.hand_over(&bob, 3, ("bob".into(), None)).await;
+    let refused = Control::Error {
+        message: "only its driver hands terminal 5 over".into(),
+    };
+    assert_eq!(drained_frames(&mut to_bob).0, [(3, refused)]);
+    state.hand_over(&alice, 1, ("carol".into(), None)).await;
+    let nobody = Control::Error {
+        message: "carol is no Collaborator watching terminal 5".into(),
+    };
+    assert!(drained_frames(&mut to_alice).0.contains(&(1, nobody)));
+    // He asks; alice's app is told, once within 10 s.
+    state.ask_to_drive(&bob, 3);
+    state.ask_to_drive(&bob, 3);
+    let asked = Control::DriveAsked {
+        terminal: 5,
+        by: "bob".into(),
+        by_name: "Bob".into(),
+    };
+    assert_eq!(drained_frames(&mut to_alice).0, [(1, asked)]);
+    let again = Control::Error {
+        message: "you asked to drive terminal 5 already".into(),
+    };
+    assert_eq!(drained_frames(&mut to_bob).0, [(3, again)]);
+    // Handed over: he drives, at his size once he says it, and his app paces it; alice watches.
+    assert!(output.send(b"before").await);
+    output.ack(u32::MAX);
+    drained_frames(&mut alice_out);
+    drained_frames(&mut bob_out);
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    assert_eq!(
+        driving_on(&drained_frames(&mut to_bob).0, 3),
+        [("bob".into(), true)]
+    );
+    let alice_told = drained_frames(&mut to_alice).0;
+    assert_eq!(driving_on(&alice_told, 1), [("bob".into(), false)]);
+    assert_eq!(state.listed()[&5].driver_name, "Bob");
+    state.input(&alice, 1, crate::terminal::Input::Data("mine".into()));
+    state.input(&bob, 3, crate::terminal::Input::Data("ls\r".into()));
+    state.resize(&bob, 3, (100, 30)).await;
+    assert_eq!(typed_now(&mut typed), ["ls\r", "100x30"]);
+    assert!(output.send(b"after").await);
+    assert_eq!(drained_frames(&mut bob_out).1, b"after");
+    assert_eq!(drained_frames(&mut alice_out).1, b"after");
+    // Alice, its opener, takes it back at once.
+    state.take_back(&alice, 1).await;
+    assert_eq!(
+        driving_on(&drained_frames(&mut to_alice).0, 1),
+        [(alice_login.clone(), true)]
+    );
+    state.input(&bob, 3, crate::terminal::Input::Data("x".into()));
+    state.input(&alice, 1, crate::terminal::Input::Data("y".into()));
+    assert_eq!(typed_now(&mut typed), ["y"]);
+    // Handed over again, its driver gives it back; then, handed over, his unwatch does.
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    state.take_back(&bob, 3).await;
+    assert!(state.drives(&alice, 5));
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    state.unwatch(&bob, 3).await;
+    assert!(state.drives(&alice, 5));
+    // A Viewer may not take it back, nor anyone neither driving, opening it nor the owner.
+    let viewer = ShareRole::Viewer;
+    let (carol, mut to_carol, _) = super::super::test_guest(&state, viewer, None);
+    carol.sent_worktree(&shared_repo);
+    state.watch(&carol, 4, (5, 0)).await;
+    drained_frames(&mut to_carol);
+    state.take_back(&carol, 4).await;
+    let not_hers = Control::Error {
+        message: "only its driver, its opener or the owner takes terminal 5 back".into(),
+    };
+    assert_eq!(drained_frames(&mut to_carol).0, [(4, not_hers)]);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_driver_that_drops_drives_again_from_the_same_app_and_one_that_leaves_gives_it_back()
+ {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (alice, _to_alice, _alice_out) = super::super::test_app(&state, None);
+    let (mut typed, _output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let app_id = Some("bobs-mac".to_owned());
+    let (bob, _to_bob, _) =
+        super::super::test_guest_app(&state, ShareRole::Collaborator, (None, app_id.clone()));
+    bob.sent_worktree(&shared_repo);
+    state.watch(&bob, 3, (5, 0)).await;
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    // Dropped: nobody drives it; the same app back watching it drives it again.
+    state.unseat(&bob, super::super::app::Ended::Dropped).await;
+    assert!(!state.drives(&alice, 5));
+    let (again, _to_again, _) =
+        super::super::test_guest_app(&state, ShareRole::Collaborator, (None, app_id));
+    again.sent_worktree(&shared_repo);
+    state.watch(&again, 3, (5, 0)).await;
+    assert!(state.drives(&again, 5));
+    state.input(&again, 3, crate::terminal::Input::Data("back".into()));
+    assert_eq!(typed_now(&mut typed), ["back"]);
+    // Gone for good (a goodbye): back to its opener.
+    state
+        .unseat(&again, super::super::app::Ended::Bye { end: false })
+        .await;
+    assert!(state.drives(&alice, 5));
     state.end_sharing();
 }

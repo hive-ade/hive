@@ -214,6 +214,10 @@ struct Watch {
     terminal: u32,
     queued: Arc<std::sync::atomic::AtomicUsize>,
     watching: bool,
+    /// Whether it is the session's own terminal (its opener's channel), watched while another
+    /// app drives it (29.14b): never a watch of the others' sort, since the channel stays the
+    /// opener's mapping.
+    own: bool,
     /// The terminal's output, pumped again once its queue is written: what it held back while
     /// the queue held some goes out then.
     output: Option<crate::terminal::Output>,
@@ -234,17 +238,60 @@ impl Watched {
             terminal,
             queued: queued.clone(),
             watching: true,
+            own: false,
             output,
         };
         watches.insert(channel, watch);
         queued
     }
 
+    /// The session's own terminal `terminal`, on its `channel`, watched while another app drives
+    /// it (29.14b): counting what its queue holds of it, as a watch does, from what it already
+    /// counts there.
+    pub(super) fn own(
+        &self,
+        channel: u32,
+        (terminal, output): (u32, crate::terminal::Output),
+    ) -> Arc<std::sync::atomic::AtomicUsize> {
+        let mut watches = lock(&self.0);
+        let earlier = watches.get(&channel).filter(|w| w.terminal == terminal);
+        let queued = earlier.map(|w| w.queued.clone()).unwrap_or_default();
+        let watch = Watch {
+            terminal,
+            queued: queued.clone(),
+            watching: true,
+            own: true,
+            output: Some(output),
+        };
+        watches.insert(channel, watch);
+        queued
+    }
+
+    /// Its own terminal on `channel` is no longer only watched (29.14b): it drives it again, or
+    /// it is gone. What its queue still holds stays counted until written.
+    pub(super) fn disown(&self, channel: u32) {
+        let mut watches = lock(&self.0);
+        if let Some(watch) = watches.get_mut(&channel).filter(|w| w.own) {
+            watch.watching = false;
+            watch.own = false;
+            if watch.queued.load(Ordering::Relaxed) == 0 {
+                watches.remove(&channel);
+            }
+        }
+    }
+
+    /// The channels of its own terminals it only watches (29.14b), with their terminals.
+    pub(super) fn owned(&self) -> Vec<(u32, u32)> {
+        let watches = lock(&self.0);
+        let own = watches.iter().filter(|(_, w)| w.watching && w.own);
+        own.map(|(channel, w)| (*channel, w.terminal)).collect()
+    }
+
     /// Stops watching `channel`'s terminal: which one, `None` when none was. What its queue
     /// still holds stays counted until written.
     pub(super) fn stop(&self, channel: u32) -> Option<u32> {
         let mut watches = lock(&self.0);
-        let watch = watches.get_mut(&channel).filter(|w| w.watching)?;
+        let watch = watches.get_mut(&channel).filter(|w| w.watching && !w.own)?;
         watch.watching = false;
         let terminal = watch.terminal;
         if watch.queued.load(Ordering::Relaxed) == 0 {
@@ -258,7 +305,7 @@ impl Watched {
         let watches = lock(&self.0);
         watches
             .get(&channel)
-            .filter(|w| w.watching)
+            .filter(|w| w.watching && !w.own)
             .map(|w| w.terminal)
     }
 
@@ -278,7 +325,7 @@ impl Watched {
         let watches = lock(&self.0);
         let watching = watches
             .iter()
-            .find(|(_, w)| w.watching && w.terminal == terminal);
+            .find(|(_, w)| w.watching && !w.own && w.terminal == terminal);
         watching.map(|(channel, _)| *channel)
     }
 
@@ -287,7 +334,7 @@ impl Watched {
         let watches = lock(&self.0);
         watches
             .iter()
-            .filter(|(_, w)| w.watching)
+            .filter(|(_, w)| w.watching && !w.own)
             .map(|(channel, _)| *channel)
             .collect()
     }

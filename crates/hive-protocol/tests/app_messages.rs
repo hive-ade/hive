@@ -37,6 +37,9 @@ sort! {
         | AttachTerminal
         | WatchTerminal
         | UnwatchTerminal
+        | HandOver
+        | TakeBack
+        | AskToDrive
         | Hook
         | StatuslineUsage
         | ListProjects
@@ -135,6 +138,8 @@ sort! {
         | TerminalExited
         | TerminalsKept
         | TerminalReset
+        | Driving
+        | DriveAsked
         | Terminals
         | Badge
         | UnhookedAgent
@@ -308,6 +313,16 @@ fn samples() -> Vec<Control> {
             }],
         },
         TerminalReset { offset: 1024 },
+        Driving {
+            driver: s("bob"),
+            driver_name: s("Bob"),
+            you: false,
+        },
+        DriveAsked {
+            terminal: 7,
+            by: s("bob"),
+            by_name: s("Bob"),
+        },
         Terminals {
             terminals: vec![multiplayer::SharedTerminal {
                 id: 7,

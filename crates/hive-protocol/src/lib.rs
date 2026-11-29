@@ -273,6 +273,33 @@ pub enum Control {
     },
     /// App → service, on a watched terminal's channel (29.14a): stop watching it.
     UnwatchTerminal,
+    /// App → service, on the channel of a terminal its app drives (29.14b): the teammate `to`
+    /// (a login, a Collaborator watching it) drives it from now on; `app` names which of their
+    /// apps when they have two. Refused with `error` otherwise.
+    HandOver {
+        to: String,
+        app: Option<String>,
+    },
+    /// App → service, on a terminal's channel (29.14b): its opener or the owner drives it from
+    /// now on; from its driver, it goes back to its opener.
+    TakeBack,
+    /// App → service, on a watched terminal's channel (29.14b, a Collaborator's): asks its
+    /// driver to hand it over, as `drive_asked`.
+    AskToDrive,
+    /// Service → app, on a terminal's channel (29.14b): who drives it now (a login and the
+    /// display name), and whether it is this app; at a watch, an open and each change.
+    Driving {
+        driver: String,
+        driver_name: String,
+        you: bool,
+    },
+    /// Service → the driving app, on that terminal's channel (29.14b): the teammate `by` (a
+    /// login; `by_name`, their display name) asks to drive the terminal `terminal`.
+    DriveAsked {
+        terminal: u32,
+        by: String,
+        by_name: String,
+    },
     /// Raw hook payload from `hive hook`, tagged with the terminal it came from. `sent_ns` is
     /// `CLOCK_MONOTONIC` (shared by every process on the machine) when `hive hook` started:
     /// the service applies an agent's states in this order, not in arrival order.

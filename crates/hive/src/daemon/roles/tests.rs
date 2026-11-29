@@ -55,6 +55,15 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         (Control::Ack { bytes: 1 }, Viewer),
         (Control::AttachTerminal { from: 0 }, Collaborator),
         (
+            Control::HandOver {
+                to: "carol".into(),
+                app: None,
+            },
+            Collaborator,
+        ),
+        (Control::TakeBack, Collaborator),
+        (Control::AskToDrive, Collaborator),
+        (
             Control::WatchTerminal {
                 terminal: 3,
                 from: 0,
@@ -560,6 +569,8 @@ const SERVICE_MESSAGES: &[&str] = &[
     "TerminalExited",
     "TerminalsKept",
     "TerminalReset",
+    "Driving",
+    "DriveAsked",
     "Terminals",
     "Badge",
     "UnhookedAgent",

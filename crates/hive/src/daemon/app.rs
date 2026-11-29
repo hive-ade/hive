@@ -321,6 +321,9 @@ impl State {
         // after a drop) too: the new session starts with none.
         // The terminals it watches stay their opener's (29.14a): it only stops watching them.
         self.unwatch_all(session);
+        // The terminals it drove go back to their openers, but a dropped teammate's (29.14b).
+        self.drives_end(session, matches!(ended, Ended::Dropped))
+            .await;
         if !session.owner() {
             let mine: Vec<u32> = session.channels().mapped().collect();
             self.foreign().extend(mine.iter().copied());
@@ -485,12 +488,15 @@ pub(super) async fn app_frame(
         }
         Ok(Control::Resize { cols, rows }) => state.resize(session, channel, (cols, rows)).await,
         Ok(Control::WatchTerminal { terminal, from }) => {
-            state.watch_terminal(session, channel, (terminal, from));
+            state.watch(session, channel, (terminal, from)).await;
         }
-        Ok(Control::UnwatchTerminal) => state.unwatch_terminal(session, channel),
+        Ok(Control::UnwatchTerminal) => state.unwatch(session, channel).await,
         Ok(Control::Ack { bytes }) => state.ack(session, channel, bytes),
         Ok(Control::AttachTerminal { from }) => state.attach(session, channel, from).await,
-        Ok(Control::CloseTerminal) => state.close(session, channel),
+        Ok(Control::CloseTerminal) => state.close_terminal(session, channel).await,
+        Ok(Control::HandOver { to, app }) => state.hand_over(session, channel, (to, app)).await,
+        Ok(Control::TakeBack) => state.take_back(session, channel).await,
+        Ok(Control::AskToDrive) => state.ask_to_drive(session, channel),
         Ok(Control::WatchWorktree { path, base }) => {
             state.watch_worktree(session, Some((path, base))).await;
         }

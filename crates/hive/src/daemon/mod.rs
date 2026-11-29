@@ -11,6 +11,7 @@ mod agents;
 mod app;
 #[cfg(unix)]
 mod claim;
+mod drive;
 mod presence;
 mod roles;
 mod session;
@@ -471,6 +472,8 @@ struct State {
     >,
     /// Every terminal id given while the service runs (29.14a): never given again.
     issued: std::sync::Mutex<HashSet<u32>>,
+    /// Who drives each terminal, and the asks to (29.14b).
+    drives: drive::Drives,
     /// Where the sessions list reads which `claude` runs: this machine's processes, else (tests)
     /// a `/proc`-shaped folder, never the real process table.
     procs_dir: Option<PathBuf>,
@@ -606,6 +609,7 @@ impl State {
             foreign: Default::default(),
             listed: Default::default(),
             issued: Default::default(),
+            drives: Default::default(),
             in_scope: Default::default(),
             procs_dir: None,
             life: Default::default(),
@@ -2169,6 +2173,20 @@ fn test_guest(
     mpsc::UnboundedReceiver<Frame>,
     mpsc::UnboundedReceiver<Frame>,
 ) {
+    test_guest_app(state, role, (space, None))
+}
+
+/// [`test_guest`], its app's launch `app_id` given (29.14b).
+#[cfg(all(test, unix))]
+fn test_guest_app(
+    state: &State,
+    role: hive_protocol::ShareRole,
+    (space, app_id): (Option<&str>, Option<String>),
+) -> (
+    Arc<Session>,
+    mpsc::UnboundedReceiver<Frame>,
+    mpsc::UnboundedReceiver<Frame>,
+) {
     let (control, control_rx) = mpsc::unbounded_channel();
     let (terminal, terminal_rx) = mpsc::unbounded_channel();
     let who = Some(hive_protocol::Guest {
@@ -2180,7 +2198,7 @@ fn test_guest(
     let session = Session::new(
         state.session_id(),
         who,
-        (None, None),
+        (app_id, None),
         space,
         control,
         terminal,

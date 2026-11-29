@@ -96,7 +96,15 @@ impl State {
         for id in was.difference(&now) {
             for session in self.apps.all().iter().filter(|s| !s.owner()) {
                 if let Some(channel) = session.spectating.channel_of(*id) {
+                    // A teammate driving it no longer may: it goes back to its opener (29.14b).
+                    let drove = self
+                        .drives
+                        .get(*id)
+                        .is_some_and(|d| d.session == session.id);
                     self.unwatch_terminal(session, channel);
+                    if drove {
+                        self.give_back_now(*id);
+                    }
                     self.reply(session, channel, &Control::TerminalExited { code: None });
                 }
             }
@@ -197,9 +205,12 @@ impl State {
     /// The driver's resize of `session`'s terminal `channel` (a watcher's is never sent): the
     /// PTY's, and `terminals` again (29.14a).
     pub(super) async fn resize(&self, session: &Session, channel: u32, (cols, rows): (u16, u16)) {
-        let Some(terminal) = self.terminal_for(session, channel) else {
+        let Some(terminal) = self.terminal_typed(session, channel) else {
             return;
         };
+        if !self.drives(session, terminal) {
+            return;
+        }
         self.input(session, channel, Input::Resize { cols, rows });
         let changed = match self.listed().get_mut(&terminal) {
             Some(listed) => {
@@ -217,9 +228,13 @@ impl State {
     /// Queues input or a resize of `session`'s terminal `channel`; ignored once the terminal is
     /// gone, or when the session does not know it.
     pub(super) fn input(&self, session: &Session, channel: u32, input: Input) {
-        let Some(terminal) = self.terminal_for(session, channel) else {
+        // Only its driver's reaches it (29.14b): anyone else's is dropped.
+        let Some(terminal) = self.terminal_typed(session, channel) else {
             return;
         };
+        if !self.drives(session, terminal) {
+            return;
+        }
         if let Some((terminal, _)) = self.inputs().get(&terminal) {
             let _ = terminal.send(input);
         }
@@ -229,18 +244,16 @@ impl State {
     /// ignored once the terminal is gone. A watcher's makes room in its own window only
     /// (29.14a): only the driver's paces the PTY.
     pub(super) fn ack(&self, session: &Session, channel: u32, bytes: u32) {
-        if let Some(terminal) = session.spectating.terminal(channel) {
-            let output = self.inputs().get(&terminal).map(|(_, o)| o.clone());
-            if let Some(output) = output {
-                output.watched(session.id, bytes);
-            }
-            return;
-        }
-        let Some(terminal) = self.terminal_for(session, channel) else {
+        let Some(terminal) = self.terminal_typed(session, channel) else {
             return;
         };
-        if let Some((_, output)) = self.inputs().get(&terminal) {
-            output.ack(bytes);
+        let output = self.inputs().get(&terminal).map(|(_, o)| o.clone());
+        let Some(output) = output else {
+            return;
+        };
+        match self.drives(session, terminal) {
+            true => output.ack(bytes),
+            false => output.watched(session.id, bytes),
         }
     }
 
@@ -290,8 +303,13 @@ impl State {
         let output = terminal.and_then(|t| self.inputs().get(&t).map(|(_, output)| output.clone()));
         let reply = match (terminal, output) {
             (Some(terminal), Some(output)) if !self.taken(terminal, Some(session)) => {
+                // Another app drives it now (29.14b): this one watches it, as its opener's.
+                if self.attach_watching(session, (channel, terminal), &output, from) {
+                    return;
+                }
                 if output.reattach(session.terminal.clone(), channel, from) {
                     session.channels().map(channel, terminal);
+                    self.reattached(terminal, session);
                     return;
                 }
                 Control::Error {
@@ -437,6 +455,8 @@ impl State {
                                 account: account.clone(),
                             };
                             self.listed().insert(id, entry);
+                            // Its opener drives it (29.14b).
+                            self.opened_by(id, session);
                             if kept {
                                 let place = KeptTerminal {
                                     channel: id,
@@ -489,7 +509,7 @@ impl State {
 
     /// The terminal `session`'s `channel` names, as [`Session::terminal_of`]; never another
     /// session's, nor a teammate's whose session ended (29.13b).
-    fn terminal_for(&self, session: &Session, channel: u32) -> Option<u32> {
+    pub(super) fn terminal_for(&self, session: &Session, channel: u32) -> Option<u32> {
         // A watched terminal is the driver's: a watcher never types in it, resizes or closes it.
         if session.spectating.watches(channel) {
             return None;
@@ -664,6 +684,7 @@ impl State {
         }
         self.foreign().remove(&id);
         self.listed().remove(&id);
+        self.drives.forget(id);
     }
 }
 
