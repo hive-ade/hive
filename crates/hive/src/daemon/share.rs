@@ -226,13 +226,16 @@ impl Share {
     }
 
     /// `name` as a teammate, while the socket's opening `generation` is the current one (so
-    /// sharing is on) and they are on the list; else why not.
+    /// sharing is on) and they are on the list as last applied; else why not.
     fn listed(&self, name: Option<&str>, generation: u64) -> Result<Guest, String> {
         let current = lock(&self.open).as_ref().map(|open| open.generation);
         if current != Some(generation) {
             return Err(format!("{}'s Hive is no longer shared", self.owner));
         }
-        let guest = name.and_then(|name| self.store.guest(name));
+        // Only once the list that has them is applied (29.14a): someone just added never reads
+        // what the terminals printed before their floor.
+        let applied = |name: &&str| lock(&self.applied).contains(*name);
+        let guest = name.filter(applied).and_then(|name| self.store.guest(name));
         let who = name.unwrap_or("this user");
         guest.ok_or_else(|| format!("{who} is not on {}'s Sharing list", self.owner))
     }

@@ -278,6 +278,10 @@ async fn anyone_not_on_the_list_a_hook_or_another_version_is_refused() {
         .store
         .set(on(vec![person("alice", ShareRole::Viewer)]))
         .unwrap();
+    // Saved but not applied yet: still refused (29.14a, not before its floor).
+    let (_, answer) = hello(&state, app()).await;
+    assert_eq!(answer, refusal("alice is not on alice's Sharing list"));
+    state.apply_sharing();
     settled(&state).await;
     let (_, answer) = hello(&state, Control::hello(Role::Hook, VERSION)).await;
     assert_eq!(
@@ -2740,5 +2744,67 @@ async fn a_watcher_that_stops_reading_never_stalls_the_terminal_and_is_reset_whe
     let offset = reset.await.expect("never reset");
     let end = 48 * 64 * 1024u64;
     assert_eq!(offset, end - crate::fanout::WINDOW as u64);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watchers_close_on_its_watch_channel_only_stops_watching() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (alice, _, _) = super::super::test_app(&state, None);
+    let (_typed, output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let role = ShareRole::Collaborator;
+    let (bob, mut to_bob, mut bob_out) = super::super::test_guest(&state, role, None);
+    bob.sent_worktree(&shared_repo);
+    state.watch_terminal(&bob, 3, (5, 0));
+    assert!(matches!(
+        drained_frames(&mut to_bob).0[..],
+        [(3, Control::TerminalOpened { .. })]
+    ));
+    state.close(&bob, 3);
+    // Unwatched: nothing more reaches him, and the terminal is still hers, running.
+    assert!(!bob.spectating.watches(3));
+    assert!(output.send(b"after").await);
+    assert!(drained_frames(&mut bob_out).1.is_empty());
+    assert!(state.inputs().contains_key(&5));
+    assert!(alice.channels().maps(5));
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_burst_reaches_a_watcher_that_never_acknowledged_anything() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (alice, _alice_rx, _alice_out) = super::super::test_app(&state, None);
+    let (_typed, output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    assert!(matches!(next(&mut bob).await, Control::Terminals { .. }));
+    let watch = Control::WatchTerminal {
+        terminal: 5,
+        from: 0,
+    };
+    bob.1.send(Frame::control(3, &watch)).await.unwrap();
+    assert_eq!(next_frame(&mut bob).await.channel, 3);
+    // A first chunk, then a prompt and a question a moment apart; he acknowledges none of it.
+    let mut seen = Vec::new();
+    for chunk in [&b"ls\r\n"[..], b"$ ", b"Allow? [y/n]"] {
+        assert!(output.send(chunk).await);
+        output.ack(u32::MAX);
+        let shown = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let frame = next_frame(&mut bob).await;
+                assert_eq!((frame.kind, frame.channel), (FrameType::Terminal, 3));
+                seen.extend_from_slice(&frame.payload);
+                if seen.ends_with(chunk) {
+                    return;
+                }
+            }
+        });
+        assert!(shown.await.is_ok(), "held back: {seen:?}");
+    }
+    assert_eq!(seen, b"ls\r\n$ Allow? [y/n]");
     state.end_sharing();
 }

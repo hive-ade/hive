@@ -85,12 +85,14 @@ impl State {
             }
             false => HashSet::new(),
         };
-        let was = std::mem::replace(&mut *self.in_scope(), now.clone());
+        // Floored before it is in the scope, so no watch of it reads below the floor.
+        let was = self.in_scope().clone();
         for id in now.difference(&was) {
             if let Some((_, output)) = self.inputs().get(id) {
                 output.floor();
             }
         }
+        *self.in_scope() = now.clone();
         for id in was.difference(&now) {
             for session in self.apps.all().iter().filter(|s| !s.owner()) {
                 if let Some(channel) = session.spectating.channel_of(*id) {
@@ -156,7 +158,9 @@ impl State {
         if !output.has_ring() {
             return refused(format!("terminal {terminal} is not shared"));
         }
-        let queued = session.spectating.start(channel, terminal);
+        let queued = session
+            .spectating
+            .start(channel, (terminal, Some(output.clone())));
         let watcher = terminal::Watcher {
             key: session.id,
             frames: session.terminal.clone(),
@@ -510,8 +514,14 @@ impl State {
     }
 
     /// Ends the processes of `session`'s terminal `channel`, off the frame loop; its exit is
-    /// reported by [`pump`].
+    /// reported by [`pump`]. On a channel it watches, it only stops watching.
     pub(super) fn close(self: &Arc<Self>, session: &Session, channel: u32) {
+        // On a watch's channel it stops watching (29.14a): a watched terminal is its driver's
+        // to end.
+        if session.spectating.watches(channel) {
+            self.unwatch_terminal(session, channel);
+            return;
+        }
         let Some(id) = self.terminal_for(session, channel) else {
             return;
         };
@@ -1228,7 +1238,7 @@ mod tests {
         assert!(!bob.spectating.watches(5));
         state.watch_terminal(&bob, 6, (5, 0));
         assert!(!bob.spectating.watches(6));
-        bob.spectating.start(7, 5);
+        bob.spectating.start(7, (5, None));
         state.forget_terminal(5);
         assert!(!bob.spectating.watches(7) && !state.listed().contains_key(&5));
         assert!(!alice.channels().maps(5));
@@ -1315,5 +1325,32 @@ mod tests {
         // Acknowledged through the service: as much again.
         state.ack(&bob, 1, u32::try_from(crate::fanout::WINDOW).unwrap());
         assert_eq!(drained(&mut bob_out).1, crate::fanout::WINDOW);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn what_was_held_back_while_a_watchers_queue_held_some_goes_out_once_it_is_written() {
+        use hive_protocol::ShareRole;
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let (alice, _, _) = super::super::test_app(&state, None);
+        let (_typed, output) = shared_terminal(&state, &alice, 5, "/r");
+        let viewer = ShareRole::Viewer;
+        let (bob, _, mut bob_out) = super::super::test_guest(&state, viewer, None);
+        state.in_scope().insert(5);
+        bob.sent_worktree("/r");
+        state.watch_terminal(&bob, 1, (5, 0));
+        assert!(output.send(b"a").await);
+        assert_eq!(drained(&mut bob_out).1, 1);
+        // Still queued (not written): a small chunk waits.
+        assert!(output.send(b"b").await);
+        assert_eq!(drained(&mut bob_out).1, 0);
+        // Written: it goes out, nothing acknowledged.
+        bob.spectating.written(1, 1);
+        assert_eq!(drained(&mut bob_out).1, 1);
+        // Written only in part: nothing more yet.
+        assert!(output.send(b"cd").await);
+        bob.spectating.written(1, 0);
+        assert_eq!(drained(&mut bob_out).1, 0);
     }
 }

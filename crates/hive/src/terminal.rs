@@ -328,6 +328,12 @@ impl Output {
         sink.watchers.retain(|w| w.key != key);
     }
 
+    /// A watcher's queue was all written: what was held back while it held some goes out now
+    /// (29.14a).
+    pub fn drained(&self) {
+        self.sink().pump();
+    }
+
     /// The watcher `key`'s app wrote `bytes` of this terminal's output: it is sent more if it
     /// has room now. Never the PTY's pace: only the driver's acknowledgements are ([`Output::ack`]).
     pub fn watched(&self, key: u64, bytes: u32) {

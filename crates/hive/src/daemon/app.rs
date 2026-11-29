@@ -1720,7 +1720,7 @@ mod tests {
         let (control_tx, control_rx) = mpsc::unbounded_channel();
         let (terminal_tx, terminal_rx) = mpsc::unbounded_channel();
         let watched = Arc::new(super::super::session::Watched::default());
-        let queued = watched.start(4, 9);
+        let queued = watched.start(4, (9, None));
         queued.fetch_add(10, std::sync::atomic::Ordering::Relaxed);
         terminal_tx
             .send(Frame::terminal(4, b"abcdef".to_vec()))

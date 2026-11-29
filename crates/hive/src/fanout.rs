@@ -61,8 +61,10 @@ pub struct Fanout<K> {
     /// No watcher reads before this offset (29.14a): what was written before the terminal was
     /// shared.
     floor: u64,
-    /// The least a watcher not caught up is sent at once (a 32nd of its window): a slow one is
-    /// sent a few large frames, never so many small ones that its queue's frame cap drops it.
+    /// The least a watcher whose queue still holds some of its output is sent at once (a 32nd
+    /// of its window): a slow one is sent a few large frames, never so many small ones that its
+    /// queue's frame cap drops it. Once its queue is written it is sent the rest, however
+    /// little.
     least: usize,
 }
 
@@ -136,15 +138,17 @@ impl<K: Copy + Eq> Fanout<K> {
         let window = self.window;
         let mut sent = Vec::new();
         for (key, r) in &mut self.readers {
-            r.unacked = r.unacked.max(queued(*key));
+            let unwritten = queued(*key);
+            r.unacked = r.unacked.max(unwritten);
             let room = window.saturating_sub(r.unacked);
             if room == 0 {
                 continue;
             }
             let out = match ring.read(r.offset, room) {
                 Some(bytes) if bytes.is_empty() => continue,
-                // Not caught up: it waits for more, so its frames stay large.
-                Some(bytes) if bytes.len() < self.least && r.unacked > 0 => continue,
+                // Its queue still holds some: it waits for more, so its frames stay large
+                // (pumped again once its queue is written, so the tail always goes out).
+                Some(bytes) if bytes.len() < self.least && unwritten > 0 => continue,
                 Some(bytes) => Out::Bytes(bytes),
                 None => {
                     // The last window it can be sent: the most recent output, as much as the
@@ -506,24 +510,23 @@ mod tests {
     }
 
     #[test]
-    fn a_watcher_not_caught_up_is_sent_large_frames_one_caught_up_any() {
+    fn a_watcher_whose_queue_holds_some_is_sent_large_frames_and_the_tail_once_written() {
         let mut ring = ring(256, b"a");
         let mut fanout = Fanout::new(64);
         fanout.watch(1, 0);
-        // Caught up: what there is, however little.
+        // Its queue written: what there is, however little, unacknowledged or not.
         assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"a"))]);
-        // Not caught up: nothing under a 32nd of its window (2 bytes), then all of it.
         ring.push(b"b");
-        assert_eq!(fanout.pump(&ring, none), vec![]);
+        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"b"))]);
+        // Its queue holding some: nothing under a 32nd of its window (2 bytes), then all of it.
         ring.push(b"c");
-        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"bc"))]);
-        // Its queue counts too.
-        fanout.ack(1, 3);
-        ring.push(b"d");
         assert_eq!(fanout.pump(&ring, |_| 1), vec![]);
-        assert_eq!(fanout.pump(&ring, none), vec![]);
-        fanout.ack(1, 1);
-        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"d"))]);
+        ring.push(b"d");
+        assert_eq!(fanout.pump(&ring, |_| 1), vec![(1, bytes(b"cd"))]);
+        // The tail goes out once its queue is written, with nothing more acknowledged.
+        ring.push(b"e");
+        assert_eq!(fanout.pump(&ring, |_| 1), vec![]);
+        assert_eq!(fanout.pump(&ring, none), vec![(1, bytes(b"e"))]);
         assert_eq!(Fanout::<u8>::new(WINDOW).least, 16 * 1024);
     }
 }

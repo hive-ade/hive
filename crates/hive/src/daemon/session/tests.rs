@@ -594,7 +594,7 @@ async fn a_teammates_work_is_bounded_held_by_its_tasks_and_stopped_with_it() {
 fn a_watched_terminal_counts_what_its_queue_holds_until_written() {
     let watched = Watched::default();
     assert!(!watched.watches(3) && watched.stop(3).is_none());
-    let queued = watched.start(3, 7);
+    let queued = watched.start(3, (7, None));
     assert_eq!(
         (watched.terminal(3), watched.channel_of(7)),
         (Some(7), Some(3))
@@ -611,13 +611,13 @@ fn a_watched_terminal_counts_what_its_queue_holds_until_written() {
     assert!(!watched.watches(3) && watched.stop(3).is_none());
     assert_eq!((watched.terminal(3), watched.channel_of(7)), (None, None));
     assert!(watched.channels().is_empty());
-    let again = watched.start(5, 7);
+    let again = watched.start(5, (7, None));
     assert_eq!(again.load(Ordering::Relaxed), 6);
     // Written out, the old channel is forgotten; more than it holds is all of it.
     watched.written(3, 100);
     assert_eq!(again.load(Ordering::Relaxed), 0);
     assert_eq!(watched.stop(5), Some(7));
-    assert!(watched.start(6, 7).load(Ordering::Relaxed) == 0);
+    assert!(watched.start(6, (7, None)).load(Ordering::Relaxed) == 0);
     assert_eq!(watched.channels(), [6]);
 }
 

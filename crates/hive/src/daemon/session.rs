@@ -214,12 +214,19 @@ struct Watch {
     terminal: u32,
     queued: Arc<std::sync::atomic::AtomicUsize>,
     watching: bool,
+    /// The terminal's output, pumped again once its queue is written: what it held back while
+    /// the queue held some goes out then.
+    output: Option<crate::terminal::Output>,
 }
 
 impl Watched {
     /// `channel` watches `terminal` from now on: counting what its queue holds of it, from what
     /// it still holds of an earlier watch.
-    pub(super) fn start(&self, channel: u32, terminal: u32) -> Arc<std::sync::atomic::AtomicUsize> {
+    pub(super) fn start(
+        &self,
+        channel: u32,
+        (terminal, output): (u32, Option<crate::terminal::Output>),
+    ) -> Arc<std::sync::atomic::AtomicUsize> {
         let mut watches = lock(&self.0);
         let earlier = watches.values().find(|w| w.terminal == terminal);
         let queued = earlier.map(|w| w.queued.clone()).unwrap_or_default();
@@ -227,6 +234,7 @@ impl Watched {
             terminal,
             queued: queued.clone(),
             watching: true,
+            output,
         };
         watches.insert(channel, watch);
         queued
@@ -286,6 +294,7 @@ impl Watched {
 
     /// Its writer wrote `bytes` of `channel`'s output; a channel no longer watched is forgotten
     /// once it is all written.
+    /// A watched one whose queue is all written is pumped again.
     pub(super) fn written(&self, channel: u32, bytes: usize) {
         let mut watches = lock(&self.0);
         let Some(watch) = watches.get(&channel) else {
@@ -295,8 +304,17 @@ impl Watched {
         let _ = watch
             .queued
             .try_update(Ordering::Relaxed, Ordering::Relaxed, less);
-        if !watch.watching && watch.queued.load(Ordering::Relaxed) == 0 {
+        if watch.queued.load(Ordering::Relaxed) != 0 {
+            return;
+        }
+        if !watch.watching {
             watches.remove(&channel);
+            return;
+        }
+        let output = watch.output.clone();
+        drop(watches);
+        if let Some(output) = output {
+            output.drained();
         }
     }
 }
@@ -539,7 +557,7 @@ impl Session {
     }
 
     /// Notes it was sent the worktree `path` (a test's shortcut for a `projects` it was sent).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn sent_worktree(&self, path: &str) {
         let worktree = Worktree {
             id: path.into(),
