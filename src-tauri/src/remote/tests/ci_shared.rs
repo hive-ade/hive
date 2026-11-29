@@ -453,12 +453,13 @@ async fn a_collaborator_works_in_the_shared_space_only(
     };
     hive.drive_terminal(mine, &over).unwrap();
     // Past the `driving` his watch was told at its start (alice's).
-    let driving = loop {
-        let driving = next_from(team_rx, bob, "driving").await;
+    let mut driving = Value::Null;
+    for _ in 0..8 {
+        driving = next_from(team_rx, bob, "driving").await;
         if driving["you"] == json!(true) {
-            break driving;
+            break;
         }
-    };
+    }
     assert_eq!(
         (&driving["driver"], &driving["you"]),
         (&json!("bob"), &json!(true)),

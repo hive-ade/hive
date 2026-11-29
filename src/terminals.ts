@@ -20,6 +20,7 @@ import {
   setSplit,
   showFailure,
   showNotice,
+  shownRole,
   unsplit,
   useHive,
 } from "./store";
@@ -1196,7 +1197,9 @@ function fitShown(): void {
  * pane, never above 100 % (29.14a, `watchScale`).
  */
 function fitEntry(entry: Entry): void {
-  if (!entry.watched || drivesIt(entry.id)) {
+  // One it drives fits its pane; one another app drives keeps the driver's size (29.14b).
+  const driven = !!useHive.getState().terminals[entry.id]?.driving;
+  if (drivesIt(entry.id) || (!entry.watched && !driven)) {
     entry.fit.fit();
     return;
   }
@@ -1272,10 +1275,11 @@ export function driveNote(id: number): void {
   const note = bar(entry, "drive-note", "Who drives");
   const who = document.createElement("span");
   who.textContent = `${driving.name} is driving`;
-  const act = entry.watched
-    ? barButton("Ask to drive", () => void transport.askToDrive(id))
-    : barButton("Take back", () => void transport.takeBack(id));
-  note.append(who, act);
+  note.append(who);
+  // A Viewer never drives (29.13c's role): no "Ask to drive".
+  const viewer = shownRole(useHive.getState()) === "viewer";
+  if (!entry.watched) note.append(barButton("Take back", () => void transport.takeBack(id)));
+  else if (!viewer) note.append(barButton("Ask to drive", () => void transport.askToDrive(id)));
 }
 
 /**
@@ -1291,7 +1295,7 @@ export function showAsk(id: number): void {
   who.textContent = `${asked.name} asks to drive`;
   const over = barButton("Hand over", () => {
     ask.remove();
-    void transport.handOver(id, asked.by);
+    void transport.handOver(id, asked.by, asked.app);
   });
   ask.append(
     who,
@@ -1309,16 +1313,36 @@ export function applyDriving(id: number): void {
   const entry = entries.get(id);
   if (!entry) return;
   const you = drivesIt(id);
+  const driving = useHive.getState().terminals[id]?.driving;
   entry.term.options.disableStdin = !you;
   for (const el of entry.el.querySelectorAll(".drive-note, .drive-ask")) el.remove();
   const label = entry.el.querySelector<HTMLElement>(".watched-label");
   if (label) label.hidden = you;
+  if (entry.watched && driving) {
+    // Its region says whose it is and who drives it.
+    const owner = entry.watched.opener_name;
+    entry.el.setAttribute(
+      "aria-label",
+      you ? `${owner}'s terminal, you are driving` : `${driving.name}'s terminal, read-only`,
+    );
+  }
   if (you) {
     if (entry.term.element) entry.term.element.style.transform = "";
     entry.fit.fit();
     void transport.resizeTerminal(id, entry.term.cols, entry.term.rows);
-  } else if (entry.watched) {
-    entry.term.resize(...watchSize(entry.watched.cols, entry.watched.rows));
+    // Handed one it watches, it may give it back (29.14b).
+    if (entry.watched) {
+      const give = bar(entry, "drive-note", "Who drives");
+      const text = document.createElement("span");
+      text.textContent = "You are driving";
+      give.append(
+        text,
+        barButton("Give back", () => void transport.takeBack(id)),
+      );
+    }
+  } else if (driving) {
+    // At its driver's size (the PTY's), scaled to the pane, its own one too (spike §5.2).
+    entry.term.resize(...watchSize(driving.cols, driving.rows));
     fitEntry(entry);
   }
 }

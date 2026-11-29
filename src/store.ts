@@ -160,9 +160,9 @@ export type Terminal = {
    * Who drives it on a shared service (29.14b, `driving`): a login, their display name, and
    * whether it is this app. Absent while nothing was said (this app's own, driven by it).
    */
-  driving?: { driver: string; name: string; you: boolean };
+  driving?: { driver: string; name: string; you: boolean; cols: number; rows: number };
   /** A teammate asking this app, its driver, to hand it over (29.14b, `drive_asked`). */
-  asked?: { by: string; name: string };
+  asked?: { by: string; name: string; app: string | null };
   /** The shared terminal it watches (29.14b): its service-wide id, as presence names it. */
   shared?: number;
 };

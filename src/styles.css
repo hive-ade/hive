@@ -6165,6 +6165,11 @@ button.link:hover {
   border-radius: var(--radius-sm);
 }
 
+/* Under the note when both show (the driver's "Give back" and an ask). */
+.drive-ask {
+  top: 34px;
+}
+
 .drive-action {
   padding: 0 4px;
   color: var(--accent);

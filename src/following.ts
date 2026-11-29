@@ -31,6 +31,9 @@ export const stopFollowing = () => {
   if (useHive.getState().following) useHive.setState({ following: null });
 };
 
+/** The shared terminals a follow is opening a watch of (29.14b), by their id. */
+const opening = new Set<number>();
+
 /** Shows where `p` is, of what this app was sent: their worktree, then their tab and line. */
 function move(p: PresencePerson): void {
   const s = useHive.getState();
@@ -52,7 +55,11 @@ function move(p: PresencePerson): void {
   );
   const shared = s.sharedTerminals.find((t) => id != null && t.id === id);
   if (watching) activateTab(watching);
-  else if (shared) void watchTerminal(shared, s.host);
+  else if (shared && !opening.has(shared.id)) {
+    // One watch at a time: a move while it opens starts no second one.
+    opening.add(shared.id);
+    void watchTerminal(shared, s.host).finally(() => opening.delete(shared.id));
+  }
   if (watching || shared) return;
   const own = s.tabs.find(
     (t) => (t.host ?? null) === s.host && tabWorktree(s, t) === worktree.path,

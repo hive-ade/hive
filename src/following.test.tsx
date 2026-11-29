@@ -120,8 +120,11 @@ test("a shared terminal they are on is watched, or its tab shown when this app w
   };
   useHive.setState({ sharedTerminals: [shared] });
   const watch = spyOn(transport, "watchTerminal").mockResolvedValue(77);
+  // Moving again while the watch opens starts no second one.
   follow(bob({ worktree: x, tab: { kind: "terminal", id: 42 }, line: null }));
+  follow(bob({ worktree: x, tab: { kind: "terminal", id: 42 }, line: 1 }));
   await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(watch).toHaveBeenCalledTimes(1);
   expect(watch).toHaveBeenCalledWith(42, x, expect.any(Function), "gpu");
   watch.mockRestore();
   // Watched now, in a tab here: that tab shows, with no second watch.

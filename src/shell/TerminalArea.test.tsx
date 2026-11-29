@@ -189,10 +189,32 @@ test("tabs switch and show exit and missing hooks", () => {
 test("a terminal another app drives says who types on its tab (29.14b)", () => {
   show();
   act(() => addTab(2, shopMain.path));
-  act(() => apply({ type: "driving", channel: 2, driver: "bob", driver_name: "Bob", you: false }));
+  act(() =>
+    apply({
+      type: "driving",
+      channel: 2,
+      driver: "bob",
+      driver_name: "Bob",
+      you: false,
+      terminal: 101,
+      cols: 100,
+      rows: 30,
+    }),
+  );
   const badge = screen.getByText("Bob is typing");
   expect(badge.getAttribute("title")).toBe("Bob is driving this terminal");
-  act(() => apply({ type: "driving", channel: 2, driver: "dev", driver_name: "Dev", you: true }));
+  act(() =>
+    apply({
+      type: "driving",
+      channel: 2,
+      driver: "dev",
+      driver_name: "Dev",
+      you: true,
+      terminal: 101,
+      cols: 100,
+      rows: 30,
+    }),
+  );
   expect(screen.queryByText("Dev is typing")).toBeNull();
 });
 
