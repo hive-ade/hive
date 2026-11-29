@@ -100,6 +100,28 @@ export function followView(transport: Transport): () => void {
 }
 
 /**
+ * Tells each remote host's service what this app is alerted for (29.16, `alert_for`): after
+ * every welcome there (its link coming up) and whenever the setting changes. This Mac's own
+ * service is never shared. Returns the unsubscribe.
+ */
+export function followAlertFor(transport: Transport): () => void {
+  const told = new Map<string, string>();
+  const sync = (s: HiveState) => {
+    for (const [host, link] of Object.entries(s.links)) {
+      const key = link.state === "connected" ? `${link.since}:${s.alertEvery}` : undefined;
+      if (told.get(host) === key) continue;
+      if (key === undefined) told.delete(host);
+      else {
+        told.set(host, key);
+        void transport.alertFor(s.alertEvery, host);
+      }
+    }
+  };
+  sync(useHive.getState());
+  return useHive.subscribe(sync);
+}
+
+/**
  * Keeps the open file's text current: asks the service for it when it opens, whenever a new
  * list of its worktree's changes arrives (the file may have changed with it) or its base
  * changes, after a new `welcome`, and when a save found a newer version on disk. Returns the

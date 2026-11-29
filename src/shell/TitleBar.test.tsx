@@ -519,3 +519,27 @@ test("a host's mentions go at its welcome, a new link and its removal; the other
   act(() => apply({ type: "host_link", host: "box", state: "removed" }));
   expect(keys()).toEqual([]);
 });
+
+test("on a shared Hive the bell's menu switches alerts for every shared agent (29.16)", () => {
+  render(<App />);
+  act(() => apply({ type: "welcome", version: "0.1.0", distro: null }));
+  const bell = document.querySelector(".pending-bell") as HTMLButtonElement;
+  const setting = () => screen.queryByRole("menuitemcheckbox", { name: /every shared agent/ });
+  // No shared host: nothing to choose.
+  fireEvent.click(bell);
+  expect(setting()).toBeNull();
+  fireEvent.click(bell);
+  act(() => apply({ type: "host_link", host: "gpu", state: "connected", shared: true }));
+  fireEvent.click(bell);
+  const item = setting() as HTMLButtonElement;
+  expect(item.getAttribute("aria-checked")).toBe("false");
+  // The keys reach it as any item.
+  fireEvent.keyDown(item, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(item);
+  // Switched on, the menu stays open; off again.
+  fireEvent.click(item);
+  expect(useHive.getState().alertEvery).toBe(true);
+  expect(setting()?.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(setting() as HTMLButtonElement);
+  expect(useHive.getState().alertEvery).toBe(false);
+});

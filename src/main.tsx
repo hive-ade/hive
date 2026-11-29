@@ -4,6 +4,7 @@ import { App } from "./App";
 import { connect } from "./connect";
 import { followDock } from "./dock";
 import {
+  followAlertFor,
   followOpenFile,
   followOpenTable,
   followPanel,
@@ -26,6 +27,7 @@ followPanel(transport);
 watchFocus(setFocused);
 watchVisible(setVisible);
 followView(transport);
+followAlertFor(transport);
 // Follow a person on a shared Hive (29.15), until a click, a key or a scroll.
 followPerson();
 stopOnInput();

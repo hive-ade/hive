@@ -340,6 +340,10 @@ export async function createHostsTransport(
     async unwatchTerminal(id) {
       return (guestIds.has(id) ? guestService : local).unwatchTerminal(id);
     },
+    async alertFor(every, host) {
+      if (host === guest.host()) return guest.ask("alertFor", [every, host]);
+      return remote.alertFor(every, host);
+    },
     async readMention(id, host) {
       if (host !== null && host === guest.host()) return guest.ask("readMention", [id, null]);
       return (host === MOCK_HOST ? remote : local).readMention(id, null);

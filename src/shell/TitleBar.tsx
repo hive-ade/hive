@@ -2,6 +2,7 @@ import {
   ArrowCircleUpIcon,
   AtIcon,
   BellIcon,
+  CheckIcon,
   GaugeIcon,
   GitMergeIcon,
   GitPullRequestIcon,
@@ -204,6 +205,11 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
     onClose();
     if (agent) goToAgent(agent);
   };
+  // On a shared Hive (29.16): alerted for every shared agent, or only for my agents.
+  const shared = useHive((s) =>
+    Object.values(s.links).some((link) => link.state === "connected" && link.shared),
+  );
+  const every = useHive((s) => s.alertEvery);
   return (
     <ContextMenu at={at} label="Notifications" onClose={onClose} anchor={bell} className="inbox">
       {pending.map((a, i) => {
@@ -319,6 +325,21 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
         <button type="button" role="menuitem" disabled>
           No notifications
         </button>
+      )}
+      {shared && (
+        <>
+          <hr />
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={every}
+            title="Off: only the agents of the terminals you drive, and of the person you follow"
+            onClick={() => useHive.setState({ alertEvery: !every })}
+          >
+            <CheckIcon size={14} weight="bold" aria-hidden="true" />
+            <span className="label">Alert me for every shared agent</span>
+          </button>
+        </>
       )}
     </ContextMenu>
   );

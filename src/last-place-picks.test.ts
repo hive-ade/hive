@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { stubStorage } from "../test/storage";
 import {
   PLACES_LIMIT,
+  saveAlertEvery,
+  savedAlertEvery,
   savedLayout,
   savedSpacePlaces,
   savedUnseenOnly,
@@ -88,6 +90,23 @@ test("Unseen only is kept between runs (row 8)", () => {
   expect(s().unseenOnly).toBe(true);
   const write = stubStorage();
   saveUnseenOnly({ ...s() }, s());
+  expect(write).not.toHaveBeenCalled();
+});
+
+test("Alert me for every shared agent is kept between runs (29.16)", () => {
+  expect(savedAlertEvery()).toBe(false);
+  useHive.setState({ alertEvery: true });
+  expect(savedAlertEvery()).toBe(true);
+  useHive.setState({ alertEvery: false });
+  expect(savedAlertEvery()).toBe(false);
+  expect(savedAlertEvery(null)).toBe(false);
+  expect(savedAlertEvery(blocked)).toBe(false);
+  const full = stubStorage(true);
+  useHive.setState({ alertEvery: true });
+  expect(full).toHaveBeenCalledWith("hive.alertEvery", "true");
+  expect(s().alertEvery).toBe(true);
+  const write = stubStorage();
+  saveAlertEvery({ ...s() }, s());
   expect(write).not.toHaveBeenCalled();
 });
 

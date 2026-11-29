@@ -10,7 +10,9 @@ import {
   remembered,
   type Side,
   saveAgentOrder,
+  saveAlertEvery,
   savedAgentOrder,
+  savedAlertEvery,
   savedHostPlaces,
   savedLayout,
   savedPlaces,
@@ -660,6 +662,11 @@ export type HiveState = {
   diffBases: Record<string, DiffBase>;
   /** The Diff view lists only the files not marked seen (27.1; kept between runs, 28.27). */
   unseenOnly: boolean;
+  /**
+   * "Alert me for every shared agent" (29.16, the bell's menu): this app's own setting, kept
+   * between runs and sent to each remote host as `alert_for`; off: only my agents.
+   */
+  alertEvery: boolean;
   /** The last `file` the service sent; shown only while it is the open file. */
   file: FileText | null;
   /** The last `table` the service sent (23.6); shown only while it is the open file's. */
@@ -836,6 +843,7 @@ export const initialState: HiveState = {
   changesSeen: {},
   diffBases: {},
   unseenOnly: false,
+  alertEvery: false,
   file: null,
   table: null,
   tableAsks: [],
@@ -1159,6 +1167,7 @@ export const useHive = create<HiveState>()(() => ({
   ...savedWidths(),
   ...savedLayout(),
   unseenOnly: savedUnseenOnly(),
+  alertEvery: savedAlertEvery(),
   // The theme of the last run until the service sends the settings, so it launches in it.
   settings: {
     ...DEFAULT_SETTINGS,
@@ -1179,6 +1188,7 @@ useHive.subscribe(saveAgentOrder);
 useHive.subscribe(saveTheme);
 useHive.subscribe(saveLayout);
 useHive.subscribe(saveUnseenOnly);
+useHive.subscribe(saveAlertEvery);
 useHive.subscribe(followSpacePlaces);
 useHive.subscribe(saveHosts);
 useHive.subscribe(followPairs);

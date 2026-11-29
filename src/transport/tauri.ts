@@ -109,6 +109,7 @@ export const tauriTransport: Transport = {
   deleteComment: (path, id) => hosted("delete_comment", { path, id }),
   editComment: (path, id, body) => hosted("edit_comment", { path, id, body }),
   readMention: (id, host) => send("read_mention", { id, host: host ?? undefined }),
+  alertFor: (every, host) => send("alert_for", { every, host }),
   listScripts: (path) => hosted("list_scripts", { path }),
   listSessions: () => hosted("list_sessions"),
   locateSession: (id, target) => hosted("locate_session", { id, target }),

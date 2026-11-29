@@ -307,6 +307,11 @@ export interface Transport {
    * The user read their mention `id` on `host` (29.17, null: this Mac's); answered by `mentions`.
    */
   readMention(id: string, host: string | null): Promise<void>;
+  /**
+   * What this app is alerted for on `host`'s shared service (29.16): `every` shared agent, or
+   * only the agents its user drives and those of the person followed. No answer.
+   */
+  alertFor(every: boolean, host: string): Promise<void>;
   /** The scripts of the worktree at `path` (23.4); answered by `scripts`. */
   listScripts(path: string): Promise<void>;
   /** Claude sessions of the followed projects; answered by `sessions`. */

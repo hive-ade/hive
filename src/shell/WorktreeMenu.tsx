@@ -47,10 +47,11 @@ const closeMenu = () => openMenu(null);
 const close = () => openModal(null);
 
 /** Up/down move between the menu's enabled items, wrapping around; Esc and Tab close it. */
+/** A menu's enabled items: actions, and settings it switches (the bell's, 29.16). */
+const ITEMS = "[role=menuitem]:not(:disabled), [role=menuitemcheckbox]:not(:disabled)";
+
 function moveInMenu(event: KeyboardEvent<HTMLElement>, onClose: () => void): void {
-  const items = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled)"),
-  ];
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>(ITEMS)];
   const at = items.indexOf(document.activeElement as HTMLElement);
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
   if (event.key === "Escape" || event.key === "Tab") onClose();
@@ -106,7 +107,7 @@ export function ContextMenu(props: {
     el.style.left = `${Math.max(0, Math.min(at.x, window.innerWidth - el.offsetWidth))}px`;
     el.style.top = `${Math.max(0, Math.min(at.y, window.innerHeight - el.offsetHeight))}px`;
     // A disabled item cannot take the focus (the terminal menu's Copy with no selection).
-    el.querySelector<HTMLElement>("[role=menuitem]:not(:disabled)")?.focus();
+    el.querySelector<HTMLElement>(ITEMS)?.focus();
   }, [at]);
   return (
     <div
