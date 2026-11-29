@@ -747,6 +747,12 @@
         "started_ms": 1,
         "late": false
       }
+    ],
+    "seen_by": [
+      {
+        "name": "bob",
+        "count": 1
+      }
     ]
   },
   {
@@ -786,9 +792,12 @@
           "}"
         ],
         "author": "me",
+        "author_name": "Me",
         "ms": 1700000000000,
         "resolved": false,
-        "outdated": false
+        "outdated": false,
+        "can_edit": true,
+        "can_delete": true
       }
     ]
   },

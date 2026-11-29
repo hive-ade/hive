@@ -98,7 +98,10 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::ListChanges { path, .. }
         | Control::ListCommits { path }
         | Control::ListComments { path }
-        | Control::ResolveComment { path, .. } => see(vec![folder(path)]),
+        | Control::ResolveComment { path, .. }
+        | Control::MarkSeen { path, .. }
+        | Control::DeleteComment { path, .. }
+        | Control::EditComment { path, .. } => see(vec![folder(path)]),
         Control::SearchFiles { worktree, .. } => see(vec![folder(worktree)]),
         Control::ExpandIgnored { path, folders } => {
             let inside = folders.iter().map(|f| within(path, f));
@@ -207,8 +210,6 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::RunWorkflow { .. }
         | Control::GetPushTarget { .. }
         | Control::Push { .. }
-        | Control::MarkSeen { .. }
-        | Control::DeleteComment { .. }
         | Control::LocateSession { .. }
         | Control::DeleteSession { .. }
         | Control::MoveSession { .. }
@@ -423,7 +424,7 @@ tables! {
             | CreateWorktree | CreateIssueWorktree | RemoveWorktree | RenameWorktree | CreateReview
             | PlanBringBack | BringBack | DiscardReview | WatchWorktree | UnwatchWorktree
             | ExpandIgnored | View | ListChanges | ListCommits | MarkSeen | ListComments
-            | AddComment | ResolveComment | DeleteComment | ListScripts | ListSessions
+            | AddComment | ResolveComment | DeleteComment | EditComment | ListScripts | ListSessions
             | LocateSession | DeleteSession | MoveSession | WhoWrote | ListSessionFiles
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor

@@ -18,6 +18,7 @@ mod share;
 mod terminals;
 mod usage;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{File, TryLockError};
@@ -818,6 +819,48 @@ impl State {
         author.unwrap_or_default()
     }
 
+    /// Who writes `session`'s comments (29.17): the teammate the kernel said, or the owner by
+    /// their login (`Share.owner`; the service's user on Windows), never a name the app sends
+    /// (spike §8).
+    fn author(&self, session: &Session) -> crate::comments::Author {
+        match &session.who {
+            Some(guest) => crate::comments::Author::person(&guest.name, &guest.display),
+            None => self.owner_author(),
+        }
+    }
+
+    /// The owner as an author: their login, with no display name.
+    fn owner_author(&self) -> crate::comments::Author {
+        #[cfg(unix)]
+        return crate::comments::Author::person(self.share.owner(), "");
+        #[cfg(windows)]
+        return crate::comments::author();
+    }
+
+    /// Who `session` is when it asks to change a comment (29.17).
+    fn asking(&self, session: &Session) -> crate::comments::Asking {
+        crate::comments::Asking {
+            login: self.author(session).login,
+            owner: session.owner(),
+        }
+    }
+
+    /// Whose seen marks `session`'s `changes` carry (29.17), and whose are counted: the owner's
+    /// and those of the people on the Sharing list now.
+    fn marking(&self, session: &Session) -> crate::seen::Marking {
+        #[cfg(unix)]
+        let people = (self.share.store.get().people.into_iter())
+            .map(|person| person.login)
+            .collect();
+        #[cfg(windows)]
+        let people = Vec::new();
+        crate::seen::Marking {
+            guest: session.who.as_ref().map(|guest| guest.name.clone()),
+            owner: self.owner_author().login,
+            people,
+        }
+    }
+
     /// Whether at most one app is connected: a reply to it goes to every app.
     fn alone(&self) -> bool {
         self.apps.lock().len() <= 1
@@ -890,14 +933,31 @@ impl State {
             .collect();
         taken.extend(self.foreign().iter().copied());
         for session in &sessions {
-            session.deliver(channel, message, (scope.as_ref(), &taken));
+            let message = self.with_rights(session, message);
+            session.deliver(channel, &message, (scope.as_ref(), &taken));
         }
+    }
+
+    /// `message` as `session` gets it: a worktree's comments each with what it may do to them
+    /// (29.17); anything else as it is.
+    fn with_rights<'m>(&self, session: &Session, message: &'m Control) -> Cow<'m, Control> {
+        let Control::Comments { path, comments } = message else {
+            return Cow::Borrowed(message);
+        };
+        let by = self.asking(session);
+        let mut comments = comments.clone();
+        by.rights(&mut comments);
+        Cow::Owned(Control::Comments {
+            path: path.clone(),
+            comments,
+        })
     }
 
     /// Answers a request of `session`'s on its own `channel`: to it only.
     fn reply(&self, session: &Session, channel: u32, message: &Control) {
         let scope = self.scope_if(!session.owner());
-        session.reply(channel, message, scope.as_ref());
+        let message = self.with_rights(session, message);
+        session.reply(channel, &message, scope.as_ref());
     }
 
     /// The answer to a request of `session`'s that changed what every session has (the spaces,
@@ -1475,12 +1535,14 @@ impl State {
     /// Answers `list_changes` off the frame loop.
     fn list_changes(self: &Arc<Self>, session: &Arc<Session>, path: String, base: DiffBase) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        let marking = self.marking(&session);
         work.spawn(async move {
             let titles = state.titles().await;
             let reply = tokio::task::block_in_place(|| {
                 let projects = state.projects.list();
                 let snapshots = &state.snapshots;
-                changes::answer(&projects, snapshots, path, &base, &titles, &state.seen).0
+                let asker = marking.asker(&state.seen);
+                changes::answer(&projects, snapshots, path, &base, &titles, asker).0
             });
             state.reply(&session, 0, &reply);
         });
@@ -1494,13 +1556,15 @@ impl State {
         files: (Vec<String>, bool),
     ) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        let marking = self.marking(&session);
         work.spawn(async move {
             let titles = state.titles().await;
             let reply = tokio::task::block_in_place(|| {
                 let projects = state.projects.list();
                 let turned = (state.snapshots.as_ref(), &titles);
                 let marks = (files.0.as_slice(), files.1);
-                changes::mark(&projects, turned, path, &base, &state.seen, marks)
+                let asker = marking.asker(&state.seen);
+                changes::mark(&projects, turned, path, &base, asker, marks)
             });
             state.reply(&session, 0, &reply);
         });
@@ -1611,6 +1675,7 @@ impl State {
         }
         let Some(base) = base else { return };
         let titles = self.titles().await;
+        let marking = self.marking(session);
         // One listing of the projects gives both the changes' base and the status, and one
         // `git status` both the changes and the status's count (9.14).
         let (changes, statuses) = tokio::task::block_in_place(|| {
@@ -1622,7 +1687,7 @@ impl State {
                 path.to_owned(),
                 base,
                 &titles,
-                &self.seen,
+                marking.asker(&self.seen),
             );
             (
                 changes,

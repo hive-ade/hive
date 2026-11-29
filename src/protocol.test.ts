@@ -166,6 +166,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     removed: true,
     error: true,
     turns: true,
+    seen_by: true,
   },
   comments: { path: true, comments: true },
   commits: { path: true, commits: true, truncated: true, error: true },

@@ -14,7 +14,7 @@ use hive_protocol::{
 
 use crate::git::{self, read_limited};
 use crate::projects;
-use crate::seen::Seen;
+use crate::seen::Asker;
 use crate::snapshot::{self, Since, Snapshots, Turn};
 
 /// Untracked files larger than this are not counted (their lines show as unknown).
@@ -169,31 +169,38 @@ const NO_BRANCH: &str = "No branch to compare with: this is the main worktree, o
 const GONE: &str = "This commit is not in the repository";
 
 /// The `changes` answer for the worktree `path` of `projects` against `asked`, each file with
-/// its mark of `seen` (27.1), and, when it was listed against `HEAD`, its [`Totals`]. Its
+/// its asker's mark of `seen` (27.1, 29.17) and the others' counts, and, when it was listed against `HEAD`, its [`Totals`]. Its
 /// `turns` are the agents' of the worktree with a snapshot in `snapshots`, named by `titles` (by
 /// session).
-pub fn answer(
+pub fn answer<'s>(
     projects: &[Project],
     snapshots: &Snapshots,
     path: String,
     asked: &DiffBase,
     titles: &HashMap<String, String>,
-    seen: &Seen,
+    seen: impl Into<Asker<'s>>,
 ) -> (Control, Option<Totals>) {
-    marked(projects, (snapshots, titles), path, asked, seen, None)
+    marked(
+        projects,
+        (snapshots, titles),
+        path,
+        asked,
+        &seen.into(),
+        None,
+    )
 }
 
 /// The `mark_seen` answer (27.1): the `files` of the worktree `path` marked seen or not
 /// (`marks`) against `asked`, then its `changes`; `error` when the marks cannot be saved.
-pub fn mark(
+pub fn mark<'s>(
     projects: &[Project],
     turned: (&Snapshots, &HashMap<String, String>),
     path: String,
     asked: &DiffBase,
-    seen: &Seen,
+    seen: impl Into<Asker<'s>>,
     files: (&[String], bool),
 ) -> Control {
-    marked(projects, turned, path, asked, seen, Some(files)).0
+    marked(projects, turned, path, asked, &seen.into(), Some(files)).0
 }
 
 /// [`answer`], first marking `files` seen or not when given.
@@ -202,7 +209,7 @@ fn marked(
     (snapshots, titles): (&Snapshots, &HashMap<String, String>),
     path: String,
     asked: &DiffBase,
-    seen: &Seen,
+    asker: &Asker<'_>,
     files: Option<(&[String], bool)>,
 ) -> (Control, Option<Totals>) {
     let followed = projects::followed(projects, &path).map(|(dir, branch)| {
@@ -213,14 +220,17 @@ fn marked(
     match followed {
         Ok((mut against, mut kept)) => {
             let mut listed = listing(&mut against, &mut kept);
+            let mut seen_by = Vec::new();
             if let Ok(changes) = &mut listed {
-                let marking = files
-                    .map(|(paths, marks)| seen.mark(&path, &against, &changes.files, paths, marks));
+                let (seen, person) = (asker.seen, asker.person);
+                let marking = files.map(|(paths, marks)| {
+                    seen.mark_for(person, &path, &against, &changes.files, paths, marks)
+                });
                 if let Some(Err(err)) = marking {
                     let message = format!("Cannot mark the files as seen: {err}");
                     return (Control::Error { message }, None);
                 }
-                seen.apply(&path, &against, &mut changes.files);
+                seen_by = seen.apply_with(asker, &path, &against, &mut changes.files);
             }
             let totals = listed.as_ref().ok().map(|c| Totals {
                 files: c.changed,
@@ -229,7 +239,11 @@ fn marked(
             });
             let totals = totals.filter(|_| against.base == DiffBase::Head);
             let turns = turns(kept, titles);
-            (message(path, Some(against), listed, turns), totals)
+            let mut message = message(path, Some(against), listed, turns);
+            if let Control::Changes { seen_by: by, .. } = &mut message {
+                *by = seen_by;
+            }
+            (message, totals)
         }
         Err(err) => (message(path, None, Err(err), Vec::new()), None),
     }
@@ -456,6 +470,7 @@ pub fn message(
         removed: changes.removed,
         error,
         turns,
+        seen_by: Vec::new(),
     }
 }
 
@@ -696,6 +711,7 @@ fn git(dir: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::health::tests::{commit, run, worktree};
+    use crate::seen::Seen;
 
     fn file(path: &str, status: FileStatus, counts: (Option<u64>, Option<u64>)) -> ChangedFile {
         ChangedFile {
@@ -1012,6 +1028,7 @@ garbage\0\
             files,
             error: None,
             turns: vec![],
+            seen_by: vec![],
         }
     }
 
@@ -1286,6 +1303,7 @@ garbage\0\
                 removed: 0,
                 error: Some(why),
                 turns: vec![],
+                seen_by: vec![],
             }
         );
 
@@ -1310,6 +1328,7 @@ garbage\0\
                     removed: 0,
                     error: Some("/nope is not a worktree of a followed project".into()),
                     turns: vec![],
+                    seen_by: vec![],
                 },
                 None
             )
@@ -1393,6 +1412,7 @@ garbage\0\
             files,
             error: None,
             turns,
+            seen_by: vec![],
         };
         assert_eq!((listed, totals), (expected, None));
         // Marked seen against the turn (27.1): kept under that base, changed by a new edit.
@@ -1650,6 +1670,7 @@ garbage\0\
                 removed: 0,
                 error: None,
                 turns,
+                seen_by: vec![],
             }
         );
         let cut = Changes {
@@ -1673,6 +1694,7 @@ garbage\0\
                 removed: 0,
                 error: Some("too many changes: 7 files not shown".into()),
                 turns: vec![],
+                seen_by: vec![],
             }
         );
         assert_eq!(
@@ -1687,6 +1709,7 @@ garbage\0\
                 removed: 0,
                 error: Some("nope".into()),
                 turns: vec![],
+                seen_by: vec![],
             }
         );
     }

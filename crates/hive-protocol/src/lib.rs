@@ -1008,8 +1008,9 @@ pub enum Control {
         base: DiffBase,
     },
     /// App → service (27.1): mark the files `files` (paths of its `Changes`) of a worktree of a
-    /// followed project as seen in its diff against `base`, or not (`seen` false). Answered by
-    /// `Changes`, or `Error` when the marks cannot be kept.
+    /// followed project as seen in its diff against `base`, or not (`seen` false). The marks are
+    /// the asker's own (29.17): the person comes from its session. Answered by `Changes`, or
+    /// `Error` when the marks cannot be kept.
     MarkSeen {
         path: String,
         base: DiffBase,
@@ -1038,6 +1039,11 @@ pub enum Control {
         /// first.
         #[serde(default)]
         turns: Vec<TurnBase>,
+        /// How many of `files` each other person saw against this base (29.17), the most first,
+        /// at most [`multiplayer::SEEN_BY_MOST`]; `files[].seen` are the asker's own marks. Left
+        /// out when empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        seen_by: Vec<multiplayer::SeenBy>,
     },
     /// App → service: the commits of a worktree of a followed project to compare with (27.2),
     /// answered by `Commits`.
@@ -1076,11 +1082,19 @@ pub enum Control {
         id: u64,
         resolved: bool,
     },
-    /// App → service (27.3): deletes the comment `id` of the worktree `path`. Answered by
-    /// `Comments`.
+    /// App → service (27.3): deletes the comment `id` of the worktree `path`: its author's own,
+    /// or anyone's for the owner (29.17). Answered by `Comments`, or `Error` when it is refused.
     DeleteComment {
         path: String,
         id: u64,
+    },
+    /// App → service (29.17): the comment `id` of the worktree `path` now says `body`; its
+    /// author's only. Answered by `Comments`, or `Error` when it is refused (not theirs, gone, a
+    /// limit).
+    EditComment {
+        path: String,
+        id: u64,
+        body: String,
     },
     /// The review comments of the worktree `path` (27.3), oldest first, each where its code is
     /// now. Sent when asked, after a change to them, and after every refresh of the watched
@@ -2915,6 +2929,13 @@ pub struct ReviewComment {
     pub resolved: bool,
     /// Its code is gone from the file (changed or deleted): it stays listed, at its last place.
     pub outdated: bool,
+    /// Whether the app it is sent to may edit it (its author's, 29.17) and delete it (its
+    /// author's, or the owner's), set for each app by the service, never by an app, and never
+    /// kept. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_edit: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_delete: bool,
 }
 
 impl ReviewComment {
@@ -4334,6 +4355,8 @@ mod tests {
                 ms: 9,
                 resolved: false,
                 outdated: true,
+                can_edit: false,
+                can_delete: false,
             }],
         };
         assert_eq!(
@@ -4355,6 +4378,8 @@ mod tests {
             ms: 9,
             resolved: false,
             outdated: false,
+            can_edit: false,
+            can_delete: false,
         };
         assert_eq!(comment.shown_author(), "me");
         // A display name set by the service goes along and is what is shown.
@@ -4369,6 +4394,28 @@ mod tests {
         );
         assert_eq!(serde_json::from_str::<ReviewComment>(&json).unwrap(), named);
         assert_eq!(named.shown_author(), "Me Myself");
+        // The rights the service gives the app it is sent to go along only when true.
+        let mine = ReviewComment {
+            can_edit: true,
+            can_delete: true,
+            ..named.clone()
+        };
+        let json = serde_json::to_string(&mine).unwrap();
+        assert!(
+            json.ends_with(r#""outdated":false,"can_edit":true,"can_delete":true}"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<ReviewComment>(&json).unwrap(), mine);
+        let edit = Control::EditComment {
+            path: "/r".into(),
+            id: 2,
+            body: "b2".into(),
+        };
+        assert_eq!(
+            &Frame::control(0, &edit).payload[..],
+            br#"{"type":"edit_comment","path":"/r","id":2,"body":"b2"}"#
+        );
+        assert_eq!(Frame::control(0, &edit).to_control().unwrap(), edit);
         let add = Control::AddComment {
             path: "/r".into(),
             file: "a.rs".into(),
@@ -4422,6 +4469,7 @@ mod tests {
                 started_ms: 5,
                 late: true,
             }],
+            seen_by: Vec::new(),
         };
         assert_eq!(
             &Frame::control(0, &changes).payload[..],
@@ -4431,6 +4479,20 @@ mod tests {
         let old = br#"{"type":"changes","path":"/r","base":"branch","branch":null,"base_error":null,"files":[],"added":0,"removed":0,"error":null}"#;
         let old = serde_json::from_slice::<Control>(old).unwrap();
         assert!(matches!(old, Control::Changes { turns, .. } if turns.is_empty()));
+        // Other people's counts (29.17) go along when there are some.
+        let mut seen = changes.clone();
+        if let Control::Changes { seen_by, .. } = &mut seen {
+            seen_by.push(multiplayer::SeenBy {
+                name: "bob".into(),
+                count: 1,
+            });
+        }
+        let json = serde_json::to_string(&seen).unwrap();
+        assert!(
+            json.ends_with(r#""seen_by":[{"name":"bob","count":1}]}"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<Control>(&json).unwrap(), seen);
         let list = Control::ListChanges {
             path: "/r".into(),
             base: DiffBase::Branch,

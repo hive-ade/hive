@@ -443,7 +443,7 @@ impl Session {
                     .collect(),
             },
             (Audience::Status | Audience::Worktree, message) => match worktree_of(message) {
-                Some(path) if self.sees(path, Some(scope)) => unmarked(message),
+                Some(path) if self.sees(path, Some(scope)) => message.clone(),
                 _ => return None,
             },
             (Audience::Terminal, _) if channel != 0 => message.clone(),
@@ -534,7 +534,10 @@ impl Session {
             }
         };
         if let Some(channel) = channel {
-            self.reply(channel, message, scope);
+            match self.who {
+                None => self.reply(channel, message, scope),
+                Some(_) => self.reply(channel, &unmarked(message), scope),
+            }
         }
     }
 }
@@ -601,16 +604,18 @@ fn project_id_of(message: &Control) -> Option<&str> {
     }
 }
 
-/// A teammate's copy of `message`: a diff's seen marks are the owner's, never shown (a
-/// teammate's own come with 29.17).
-fn unmarked(message: &Control) -> Control {
+/// `message` without a diff's seen marks: a `changes` sent to every session carries someone
+/// else's (a reply carries the asker's own, 29.17).
+fn unmarked(message: &Control) -> Cow<'_, Control> {
+    let Control::Changes { .. } = message else {
+        return Cow::Borrowed(message);
+    };
     let mut message = message.clone();
-    if let Control::Changes { files, .. } = &mut message {
-        for file in files {
-            file.seen = None;
-        }
+    if let Control::Changes { files, seen_by, .. } = &mut message {
+        files.iter_mut().for_each(|file| file.seen = None);
+        seen_by.clear();
     }
-    message
+    Cow::Owned(message)
 }
 
 /// A teammate's copy of `message`, never an alert: `notify` false (until 29.16).

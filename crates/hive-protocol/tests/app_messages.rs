@@ -86,6 +86,7 @@ sort! {
         | AddComment
         | ResolveComment
         | DeleteComment
+        | EditComment
         | ListScripts
         | ListSessions
         | LocateSession
@@ -687,6 +688,10 @@ fn samples() -> Vec<Control> {
                 started_ms: 1,
                 late: false,
             }],
+            seen_by: vec![multiplayer::SeenBy {
+                name: s("bob"),
+                count: 1,
+            }],
         },
         Commits {
             path: s("/r"),
@@ -713,10 +718,12 @@ fn samples() -> Vec<Control> {
                 before: vec![s("fn f() {")],
                 after: vec![s("}")],
                 author: s("me"),
-                author_name: None,
+                author_name: Some(s("Me")),
                 ms: 1_700_000_000_000,
                 resolved: false,
                 outdated: false,
+                can_edit: true,
+                can_delete: true,
             }],
         },
         Scripts {

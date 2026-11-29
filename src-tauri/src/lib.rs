@@ -2248,6 +2248,12 @@ impl Host {
         self.link().send(0, &Control::DeleteComment { path, id })
     }
 
+    /// Edits a review comment of the user's own (29.17); the answer arrives as `comments`.
+    pub fn edit_comment(&self, path: String, id: u64, body: String) -> Result<(), String> {
+        self.link()
+            .send(0, &Control::EditComment { path, id, body })
+    }
+
     /// The answer arrives as `scripts` (23.4).
     pub fn list_scripts(&self, path: String) -> Result<(), String> {
         self.link().send(0, &Control::ListScripts { path })
@@ -3778,6 +3784,17 @@ pub mod commands {
         id: u64,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.delete_comment(path, id)
+    }
+
+    #[tauri::command]
+    pub fn edit_comment(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        path: String,
+        id: u64,
+        body: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.edit_comment(path, id, body)
     }
 
     #[tauri::command]

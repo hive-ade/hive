@@ -326,7 +326,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
                 files: vec![p()],
                 seen: true,
             },
-            Owner,
+            Viewer,
         ),
         (Control::ListComments { path: w() }, Viewer),
         (
@@ -347,7 +347,15 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             },
             Viewer,
         ),
-        (Control::DeleteComment { path: w(), id: 1 }, Owner),
+        (Control::DeleteComment { path: w(), id: 1 }, Viewer),
+        (
+            Control::EditComment {
+                path: w(),
+                id: 1,
+                body: "b".into(),
+            },
+            Viewer,
+        ),
         (Control::ListScripts { path: w() }, Collaborator),
         (Control::ListSessions, Viewer),
         (
