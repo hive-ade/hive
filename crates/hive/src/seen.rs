@@ -170,7 +170,7 @@ impl Seen {
 
     /// Drops every mark of the teammate `login` (removed from the Sharing list).
     pub fn forget_guest(&self, login: &str) -> io::Result<()> {
-        self.store.update_all(|all| {
+        self.store.update_all(&mut |all| {
             for people in all.values_mut() {
                 people.guests.remove(login);
             }
@@ -261,7 +261,7 @@ impl Seen {
         };
         let listed: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
         let base = key(against);
-        self.store.update_all(|worktrees| {
+        self.store.update_all(&mut |worktrees| {
             let people = worktrees.entry(worktree.to_owned()).or_default();
             if people.later.is_some() {
                 let why =
@@ -272,7 +272,7 @@ impl Seen {
             let all = people.of(person);
             let marks = all.entry(key(against)).or_default();
             marks.retain(|path, _| listed.contains(path.as_str()));
-            for file in chosen {
+            for file in &chosen {
                 match now.get(&file.path) {
                     Some(id) => marks.insert(file.path.clone(), id.clone()),
                     None => marks.remove(&file.path),

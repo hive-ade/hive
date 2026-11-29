@@ -66,7 +66,8 @@ impl<T: Serialize + DeserializeOwned + Default + PartialEq> WorktreeStore<T> {
     /// Nothing is saved when `change` fails, or the file would be over its cap.
     pub fn update_all(
         &self,
-        change: impl FnOnce(&mut BTreeMap<String, T>) -> io::Result<()>,
+        // Not generic over the change: one copy per `T` (and so one coverage record).
+        change: &mut dyn FnMut(&mut BTreeMap<String, T>) -> io::Result<()>,
     ) -> io::Result<()> {
         let _lock = self.lock();
         let mut all = self.read();
@@ -211,6 +212,19 @@ mod tests {
     }
 
     #[test]
+    fn one_change_can_keep_or_leave_a_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = folder(&tmp, "a");
+        let store = Store::new(tmp.path().join("store.json"), 4096);
+        // The same change, once with data and once without (as a caller setting a value does).
+        let set = |pairs: &[(&str, &str)]| store.update(&a, |d| *d = data(pairs)).unwrap();
+        set(&[("x", "1")]);
+        assert_eq!(store.get(&a), data(&[("x", "1")]));
+        set(&[]);
+        assert!(store.all().is_empty());
+    }
+
+    #[test]
     fn every_worktree_changes_at_once() {
         let tmp = tempfile::tempdir().unwrap();
         let (a, b) = (folder(&tmp, "a"), folder(&tmp, "b"));
@@ -219,7 +233,7 @@ mod tests {
         store.update(&a, |d| d.extend(data(&[("x", "1")]))).unwrap();
         store.update(&b, |d| d.extend(data(&[("y", "2")]))).unwrap();
         // A failing change saves nothing.
-        let failed = store.update_all(|all| {
+        let failed = store.update_all(&mut |all| {
             all.clear();
             Err(io::Error::other("no"))
         });
@@ -230,7 +244,7 @@ mod tests {
         std::fs::remove_dir(&b).unwrap();
         let c = folder(&tmp, "c");
         store
-            .update_all(|all| {
+            .update_all(&mut |all| {
                 assert!(!all.contains_key(&b));
                 all.insert(a.clone(), data(&[]));
                 all.insert(c.clone(), data(&[("z", "3")]));
