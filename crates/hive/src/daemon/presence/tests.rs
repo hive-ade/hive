@@ -461,3 +461,20 @@ async fn an_app_that_joins_while_lists_go_out_is_never_taken_for_one_closed() {
     }
     state.end_sharing();
 }
+
+#[tokio::test]
+async fn the_presence_task_wakes_and_ends_with_its_service() {
+    let presence = super::Presence::default();
+    let wake = presence.wake.clone();
+    // As `tick` waits with nothing due.
+    let waiting = tokio::spawn(async move { wake.notified().await });
+    tokio::task::yield_now().await;
+    drop(presence);
+    let woken = tokio::time::timeout(Duration::from_secs(5), waiting).await;
+    assert!(matches!(woken, Ok(Ok(()))), "{woken:?}");
+    // The task itself: woken, it finds no service and returns.
+    let gone = std::sync::Weak::<State>::new();
+    let ended =
+        tokio::time::timeout(Duration::from_secs(5), super::tick(gone, Arc::default())).await;
+    assert!(ended.is_ok());
+}
