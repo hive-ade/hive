@@ -172,11 +172,12 @@ impl Spaces {
     /// A new, empty space, made the current one.
     pub fn create(&mut self, name: &str, env: SpaceEnv) -> Result<(), String> {
         let (name, env) = (check_name(name)?, check_env(env, true)?);
-        // One of these is free: there are more of them than spaces.
-        let id = (1..=self.spaces.len() + 1)
-            .map(|n| format!("space-{n}"))
-            .find(|id| self.spaces.iter().all(|s| s.id != *id))
-            .unwrap_or_default();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        // The OS's randomness, through the hasher keys std seeds from it.
+        let random = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), ());
+        let id = new_id(nanos, random, &self.spaces);
         self.current = id.clone();
         let projects = Vec::new();
         self.spaces.push(Space {
@@ -235,6 +236,39 @@ impl Spaces {
         self.current = id.to_owned();
         Ok(())
     }
+}
+
+/// A new space's id, made at `nanos` since the epoch with `random` bits:
+/// `space-<nanos in base 36>-<6 random base-36 digits>`, so an id is never given twice, even
+/// after the spaces file was started again or restored (a Sharing list naming an old id never
+/// shares a new space, 29.13a). Ids made before (`space-<n>`) are kept as they are. One of
+/// `spaces` already (never seen in practice) gets `-<n>` after it, the first that is free.
+fn new_id(nanos: u128, random: u64, spaces: &[Space]) -> String {
+    let random = base36(u128::from(random));
+    let id = format!("space-{}-{}", base36(nanos), &random[..random.len().min(6)]);
+    let taken = |id: &String| spaces.iter().any(|s| s.id == *id);
+    // One of these is free: there are more of them than spaces.
+    let ids = (0..=spaces.len()).map(|n| {
+        if n == 0 {
+            id.clone()
+        } else {
+            format!("{id}-{n}")
+        }
+    });
+    ids.into_iter().find(|id| !taken(id)).unwrap_or(id)
+}
+
+/// `n` in base 36, lowercase.
+fn base36(mut n: u128) -> String {
+    let mut digits = Vec::new();
+    loop {
+        digits.push(char::from_digit((n % 36) as u32, 36).unwrap_or('0'));
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    digits.iter().rev().collect()
 }
 
 fn unknown(id: &str) -> String {
@@ -425,7 +459,9 @@ mod tests {
     fn spaces_are_created_selected_renamed_and_deleted() {
         let mut spaces = Spaces::with(vec!["/a".into()]);
         spaces.create(" Work ", SpaceEnv::default()).unwrap();
-        assert_eq!(spaces.current, "space-1");
+        let work = spaces.spaces[1].id.clone();
+        assert_eq!(spaces.current, work);
+        assert!(work.starts_with("space-"), "{work}");
         assert_eq!(spaces.spaces[1].name, "Work");
         spaces.add("/b".into()).unwrap();
         // Once only; never into a second space.
@@ -440,20 +476,23 @@ mod tests {
         let all: Vec<&String> = spaces.projects().collect();
         assert_eq!(all, ["/a", "/b"]);
 
-        // Ids are never reused while taken.
+        // Ids are never given twice, not even a deleted one's (29.13a).
         spaces.create("Other", SpaceEnv::default()).unwrap();
+        let other = spaces.spaces[2].id.clone();
         spaces.select("default").unwrap();
-        spaces.delete("space-1").unwrap_err();
+        spaces.delete(&work).unwrap_err();
         spaces.spaces[1].projects.clear();
-        spaces.delete("space-1").unwrap();
+        spaces.delete(&work).unwrap();
         spaces.create("Third", SpaceEnv::default()).unwrap();
+        let third = spaces.spaces[2].id.clone();
         let ids: Vec<&str> = spaces.spaces.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["default", "space-2", "space-1"]);
+        assert_eq!(ids, ["default", other.as_str(), third.as_str()]);
+        assert!(third != work && third != other);
 
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_str().unwrap();
         spaces
-            .update("space-2", "Renamed", env(Some(dir), Some(" Me ")))
+            .update(&other, "Renamed", env(Some(dir), Some(" Me ")))
             .unwrap();
         let renamed = &spaces.spaces[1];
         assert_eq!(renamed.name, "Renamed");
@@ -464,18 +503,18 @@ mod tests {
         );
 
         // Deleting the current space makes the first one current.
-        assert_eq!(spaces.current, "space-1");
-        spaces.delete("space-1").unwrap();
+        assert_eq!(spaces.current, third);
+        spaces.delete(&third).unwrap();
         assert_eq!(spaces.current, "default");
-        spaces.select("space-2").unwrap();
+        spaces.select(&other).unwrap();
         spaces.delete("default").unwrap_err();
         assert_eq!(spaces.select("nope"), Err(unknown("nope")));
         assert_eq!(spaces.delete("nope"), Err(unknown("nope")));
         spaces.spaces[0].projects.clear();
         spaces.delete("default").unwrap();
-        assert_eq!(spaces.current, "space-2");
+        assert_eq!(spaces.current, other);
         assert_eq!(
-            spaces.delete("space-2"),
+            spaces.delete(&other),
             Err("the last space cannot be deleted".to_owned())
         );
     }
@@ -484,14 +523,15 @@ mod tests {
     fn a_removed_project_leaves_its_space_which_can_then_be_deleted() {
         let mut spaces = Spaces::with(vec!["/a".into(), "/b".into()]);
         spaces.create("Work", SpaceEnv::default()).unwrap();
+        let work = spaces.spaces[1].id.clone();
         spaces.add("/c".into()).unwrap();
         spaces.remove("/a").unwrap();
         assert_eq!(spaces.spaces[0].projects, ["/b"]);
         // From a space that is not the current one too.
-        assert_eq!(spaces.current, "space-1");
+        assert_eq!(spaces.current, work);
         spaces.remove("/c").unwrap();
         assert!(spaces.spaces[1].projects.is_empty());
-        spaces.delete("space-1").unwrap();
+        spaces.delete(&work).unwrap();
         let before = spaces.clone();
         assert_eq!(
             spaces.remove("/a"),
@@ -501,13 +541,29 @@ mod tests {
     }
 
     #[test]
-    fn a_new_id_is_found_even_when_every_lower_one_is_taken() {
+    fn a_new_id_is_its_time_and_random_digits_and_never_one_taken() {
+        assert_eq!(base36(0), "0");
+        assert_eq!(base36(35), "z");
+        assert_eq!(base36(36), "10");
+        assert_eq!(base36(u128::MAX).len(), 25);
+        let space = |id: &str| Space {
+            id: id.into(),
+            name: id.into(),
+            projects: vec![],
+            groups: vec![],
+            env: SpaceEnv::default(),
+        };
+        // Time, then at most 6 random digits.
+        assert_eq!(new_id(36, 35, &[]), "space-10-z");
+        assert_eq!(new_id(0, u64::MAX, &[]), "space-0-3w5e11");
+        // Taken already (an old file, a clock gone back): the first free `-<n>` after it.
+        let taken = [space("space-10-z"), space("space-10-z-1")];
+        assert_eq!(new_id(36, 35, &taken), "space-10-z-2");
+        // Two made at once differ.
         let mut spaces = Spaces::with(vec![]);
         spaces.create("One", SpaceEnv::default()).unwrap();
-        spaces.delete("default").unwrap();
-        // Only "space-1" is left: the next one is "space-2".
         spaces.create("Two", SpaceEnv::default()).unwrap();
-        assert_eq!(spaces.current, "space-2");
+        assert_ne!(spaces.spaces[1].id, spaces.spaces[2].id);
     }
 
     #[test]

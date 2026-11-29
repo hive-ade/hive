@@ -681,10 +681,8 @@ async fn app_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> 
                 Ok(()) => state.change_spaces(session, |s| s.delete(&id)).await,
                 Err(message) => state.reply(session, 0, &Control::SpaceFailed { message }),
             }
-            // Pruned again once it is gone: another app of the owner's may have shared it again
-            // meanwhile.
             #[cfg(unix)]
-            tokio::task::block_in_place(|| state.apply_sharing());
+            tokio::task::block_in_place(|| state.after_space_deleted());
         }
         Ok(Control::SelectSpace { id }) => state.change_spaces(session, |s| s.select(&id)).await,
         Ok(Control::ListGhAccounts { gh_config_dir }) => {

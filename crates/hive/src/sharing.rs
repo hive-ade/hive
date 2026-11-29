@@ -163,11 +163,16 @@ impl Store {
         Ok(())
     }
 
-    /// Keeps `sharing` (a narrower list: shared less, never more), then saves it: kept even when
-    /// the save fails, so what is in use is never wider than it.
-    pub fn narrow(&self, sharing: Sharing) -> io::Result<()> {
+    /// Keeps only the shared spaces `kept` keeps (shared less, never more), under the list's own
+    /// lock, so a `set` meanwhile is never lost; then, when that changed it, saves it. The
+    /// narrower list is kept even when the save fails, so what is in use is never wider than it.
+    pub fn narrow(&self, kept: impl Fn(&str) -> bool) -> io::Result<()> {
         let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
-        *current = sharing;
+        let before = current.spaces.len();
+        current.spaces.retain(|id| kept(id));
+        if current.spaces.len() == before {
+            return Ok(());
+        }
         let text = serde_json::to_vec_pretty(&*current).map_err(io::Error::other)?;
         write_atomic(&self.file, &text, 0o600)
     }

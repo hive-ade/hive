@@ -97,28 +97,32 @@ async fn spaces_group_projects_and_give_their_terminals_an_identity() {
         gh_account: None,
         claude_account: None,
     };
+    let create = Control::CreateSpace {
+        name: "Work".into(),
+        env: env.clone(),
+    };
+    // Its id is new (29.13a: never one given before), and it is the current space.
+    let created = ask(&mut app, create).await;
+    let Control::Spaces { spaces: made, .. } = &created else {
+        panic!("{created:?}")
+    };
+    let work_id = made[1].id.clone();
+    assert!(work_id.starts_with("space-"), "{work_id}");
     let mut work = Space {
-        id: "space-1".into(),
+        id: work_id.clone(),
         name: "Work".into(),
         projects: vec![],
         groups: vec![],
-        env: env.clone(),
-    };
-    let create = Control::CreateSpace {
-        name: "Work".into(),
         env,
     };
-    assert_eq!(
-        ask(&mut app, create).await,
-        spaces(&[&default, &work], "space-1")
-    );
+    assert_eq!(created, spaces(&[&default, &work], &work_id));
 
     // A new project joins the current space.
     let add = |path: &str| Control::AddProject { path: path.into() };
     work.projects.push(root.clone());
     assert_eq!(
         ask(&mut app, add(&root)).await,
-        spaces(&[&default, &work], "space-1")
+        spaces(&[&default, &work], &work_id)
     );
     let added = app.control().await.1;
     assert!(matches!(added, Control::ProjectAdded { .. }), "{added:?}");
@@ -166,17 +170,17 @@ async fn spaces_group_projects_and_give_their_terminals_an_identity() {
     };
     assert_eq!(refused, other);
     // Adding it again to its own space changes nothing.
-    ask_past_sessions(&mut app, select("space-1")).await;
+    ask_past_sessions(&mut app, select(&work_id)).await;
     assert_eq!(
         ask_past_sessions(&mut app, add(&root)).await,
-        spaces(&[&default, &work], "space-1")
+        spaces(&[&default, &work], &work_id)
     );
     let again = past_sessions(&mut app).await;
     assert!(matches!(again, Control::ProjectAdded { .. }), "{again:?}");
 
     // Only an empty space can be deleted.
     let delete = |id: &str| Control::DeleteSpace { id: id.into() };
-    let kept = ask_past_sessions(&mut app, delete("space-1")).await;
+    let kept = ask_past_sessions(&mut app, delete(&work_id)).await;
     assert_eq!(
         kept,
         failed("Work has projects: only an empty space can be deleted")
@@ -189,11 +193,11 @@ async fn spaces_group_projects_and_give_their_terminals_an_identity() {
     default.name = "Personal".into();
     assert_eq!(
         ask_past_sessions(&mut app, rename).await,
-        spaces(&[&default, &work], "space-1")
+        spaces(&[&default, &work], &work_id)
     );
     assert_eq!(
         ask_past_sessions(&mut app, delete("default")).await,
-        spaces(&[&work], "space-1")
+        spaces(&[&work], &work_id)
     );
     drop(app);
     assert!(daemon.wait_exit().success());
@@ -213,7 +217,7 @@ async fn spaces_group_projects_and_give_their_terminals_an_identity() {
     );
     assert_eq!(
         ask(&mut app, Control::ListProjects).await,
-        spaces(&[&work], "space-1")
+        spaces(&[&work], &work_id)
     );
     drop(app);
     assert!(daemon.wait_exit().success());
@@ -413,8 +417,9 @@ async fn each_space_gives_its_terminals_its_own_github_account() {
         app.output_until(channel, &expected).await;
     }
     // An account gh has no token for: the terminal opens anyway, and the human is told.
+    let work_id = spaces[1].id.clone();
     let gone = Control::UpdateSpace {
-        id: "space-1".into(),
+        id: work_id,
         name: "Work".into(),
         env: space("octo-gone"),
     };

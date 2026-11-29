@@ -1588,7 +1588,8 @@ mod tests {
         assert_eq!(kept, r#"["/a", "/b c", "/a"]"#);
         let again = load(tmp.path());
         assert_eq!(*again.spaces(), *projects.spaces());
-        assert_eq!(again.spaces().current, "space-1");
+        let made = again.spaces().spaces[1].id.clone();
+        assert_eq!(again.spaces().current, made);
         assert_eq!(again.current(), vec![]);
     }
 

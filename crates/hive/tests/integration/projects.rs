@@ -859,7 +859,10 @@ async fn a_removed_project_takes_its_settings_and_ports_along_and_leaves_its_fil
         env: SpaceEnv::default(),
     };
     app.send(0, create).await;
-    app.any_control().await;
+    let Control::Spaces { spaces, .. } = app.any_control().await.1 else {
+        panic!("expected the spaces")
+    };
+    let work_id = spaces[1].id.clone();
     let ports = repo.env.path("data/hive/ports.json");
     // Where the settings and the ports are written before they replace their files.
     let blockers = [
@@ -943,9 +946,7 @@ async fn a_removed_project_takes_its_settings_and_ports_along_and_leaves_its_fil
     // Its files and worktrees stay; its space, empty now, can go.
     assert!(std::path::Path::new(&wt).join(".git").exists());
     assert_eq!(repo.git(&["worktree", "list"]).lines().count(), 2);
-    let delete = Control::DeleteSpace {
-        id: "space-1".into(),
-    };
+    let delete = Control::DeleteSpace { id: work_id };
     app.send(0, delete).await;
     let Control::Spaces { spaces, .. } = app.any_control().await.1 else {
         panic!("expected the spaces")

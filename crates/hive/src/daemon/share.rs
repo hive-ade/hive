@@ -215,23 +215,19 @@ impl State {
 
     /// Checks and saves `sharing`, then opens, changes or closes the shared socket to match:
     /// the reply for the app. It looks up users and groups: run it off the async threads.
-    /// `sharing` without the ids of spaces that are gone (a hand-edited list, a spaces file
-    /// started again): a space made later may get such an id, and must never be shared unasked.
-    /// The list is saved without them; when it cannot be, a warning says so.
-    fn pruned(&self, mut sharing: Sharing) -> Sharing {
+    /// The Sharing list without the ids of spaces that are gone (a hand-edited list, a spaces
+    /// file restored): defence in depth, as a new space's id is never an old one's. The list is
+    /// saved without them; when it cannot be, a warning says so, and the cut list is still the
+    /// one in use.
+    fn pruned(&self) -> Sharing {
         let current = self.projects.space_choices();
-        let before = sharing.spaces.len();
-        sharing
-            .spaces
-            .retain(|id| current.iter().any(|space| space.id == *id));
-        if sharing.spaces.len() != before
-            && let Err(err) = self.share.store.narrow(sharing.clone())
-        {
+        let kept = |id: &str| current.iter().any(|space| space.id == id);
+        if let Err(err) = self.share.store.narrow(kept) {
             eprintln!(
                 "hive: warning: cannot drop the spaces that are gone from the Sharing list: {err}"
             );
         }
-        sharing
+        self.share.store.get()
     }
 
     /// The space `id` is being deleted: it leaves the Sharing list first, saved, and every
@@ -248,6 +244,14 @@ impl State {
             .map_err(|err| format!("Cannot take the space off the Sharing list: {err}"))?;
         self.apply_sharing();
         Ok(())
+    }
+
+    /// A space delete was answered: the Sharing list is applied again, so an id another app of
+    /// the owner's shared again meanwhile (between [`State::unshare_space`] and the delete) is
+    /// dropped and the teammates who could see it are closed. It saves a file: run it off the
+    /// async threads.
+    pub(super) fn after_space_deleted(self: &Arc<Self>) {
+        self.apply_sharing();
     }
 
     pub(super) fn set_sharing(self: &Arc<Self>, sharing: Sharing) -> Control {
@@ -279,7 +283,7 @@ impl State {
     /// async threads.
     pub(super) fn apply_sharing(self: &Arc<Self>) {
         let share = &self.share;
-        let sharing = self.pruned(share.store.get());
+        let sharing = self.pruned();
         let wanted = (share.unavailable.is_none() && sharing.on).then_some(&sharing.group);
         let current = {
             let mut open = lock(&share.open);

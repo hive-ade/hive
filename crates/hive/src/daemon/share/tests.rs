@@ -715,13 +715,14 @@ async fn a_teammate_and_the_owner_get_their_own_replies_and_the_teammate_the_sha
         std::slice::from_ref(&shared_repo)
     );
     // The owner's reply is the owner's: every project, bob gets none of it.
+    let own_space = space_id(&state, "Own");
     let mut alice = owner(&state).await;
     let list = Frame::control(0, &Control::ListProjects);
     alice.1.send(list).await.unwrap();
     let Control::Spaces { spaces, current } = next(&mut alice).await else {
         panic!()
     };
-    assert_eq!((spaces.len(), current.as_str()), (2, "space-1"));
+    assert_eq!((spaces.len(), current.as_str()), (2, own_space.as_str()));
     let mut listed = ids(&next(&mut alice).await);
     listed.sort();
     let mut both = vec![shared_repo.clone(), own.clone()];
@@ -737,13 +738,13 @@ async fn a_teammate_and_the_owner_get_their_own_replies_and_the_teammate_the_sha
     };
     assert_eq!(current, "default");
     let back = Control::SelectSpace {
-        id: "space-1".into(),
+        id: own_space.clone(),
     };
     alice.1.send(Frame::control(0, &back)).await.unwrap();
     let Control::Spaces { current, .. } = next(&mut alice).await else {
         panic!()
     };
-    assert_eq!(current, "space-1");
+    assert_eq!(current, own_space);
     for _ in 0..2 {
         let Control::Spaces { spaces, current } = next(&mut bob).await else {
             panic!()
@@ -955,7 +956,7 @@ async fn changing_the_shared_spaces_closes_every_teammate_who_then_sees_the_new_
     let (mut bob, _) = hello(&state, app()).await;
     nothing_but_the_shared_space(&mut bob).await;
     let sharing = Sharing {
-        spaces: vec!["space-1".into()],
+        spaces: vec![space_id(&state, "Own")],
         ..on(vec![person("bob", ShareRole::Viewer)])
     };
     state.share.store.set(sharing).unwrap();
@@ -965,7 +966,7 @@ async fn changing_the_shared_spaces_closes_every_teammate_who_then_sees_the_new_
     let Control::Spaces { current, .. } = next(&mut bob).await else {
         panic!()
     };
-    assert_eq!(current, "space-1");
+    assert_eq!(current, space_id(&state, "Own"));
     assert_eq!(ids(&next(&mut bob).await), [own]);
     state.end_sharing();
 }
@@ -993,9 +994,10 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
         .unwrap();
     assert!(matches!(next(&mut alice).await, Control::Spaces { .. }));
     assert_eq!(next(&mut bob).await, none);
-    // `space-1` shared: bob rejoins and sees it, with its project.
+    let first = space_id(&state, "Shared");
+    // It is shared: bob rejoins and sees it, with its project.
     let shared = Sharing {
-        spaces: vec!["space-1".into()],
+        spaces: vec![first.clone()],
         ..on(vec![person("bob", ShareRole::Viewer)])
     };
     state.share.store.set(shared).unwrap();
@@ -1007,12 +1009,10 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
     let Control::Spaces { spaces, .. } = next(&mut bob).await else {
         panic!()
     };
-    assert_eq!(spaces[0].id, "space-1");
+    assert_eq!(spaces[0].id, first);
     assert_eq!(ids(&next(&mut bob).await), std::slice::from_ref(&project));
     // A delete refused (it still has a project) unshares nothing: bob stays.
-    let delete = Control::DeleteSpace {
-        id: "space-1".into(),
-    };
+    let delete = Control::DeleteSpace { id: first.clone() };
     alice.1.send(Frame::control(0, &delete)).await.unwrap();
     let Control::SpaceFailed { message } = next(&mut alice).await else {
         panic!()
@@ -1021,7 +1021,7 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
         message.ends_with("only an empty space can be deleted"),
         "{message}"
     );
-    assert_eq!(state.share.spaces(), ["space-1"]);
+    assert_eq!(state.share.spaces(), std::slice::from_ref(&first));
     let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
     assert!(quiet.is_err(), "{quiet:?}");
     // Emptied and deleted: off the Sharing list, and bob's session, which could see it, closes.
@@ -1036,7 +1036,8 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
     assert!(matches!(next(&mut alice).await, Control::Spaces { .. }));
     closed(&mut bob).await;
     assert_eq!(state.share.spaces(), Vec::<String>::new());
-    // A private space made next gets its id again, and its project: bob sees none of it.
+    // A private space made next gets an id of its own (never a deleted one's): bob sees none of
+    // it.
     alice
         .1
         .send(Frame::control(0, &create("Private")))
@@ -1045,7 +1046,7 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
     let Control::Spaces { current, .. } = next(&mut alice).await else {
         panic!()
     };
-    assert_eq!(current, "space-1");
+    assert_ne!(current, first);
     state.projects.add(&repo(tmp.path(), "private")).unwrap();
     let (mut bob, _) = hello(&state, app()).await;
     assert_eq!(next(&mut bob).await, none);
@@ -1058,13 +1059,13 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
         .unwrap();
     assert!(matches!(next(&mut alice).await, Control::Spaces { .. }));
     let empty = Control::DeleteSpace {
-        id: "space-2".into(),
+        id: space_id(&state, "Empty"),
     };
     alice.1.send(Frame::control(0, &empty)).await.unwrap();
     let Control::Spaces { spaces, .. } = next(&mut alice).await else {
         panic!()
     };
-    assert!(spaces.iter().all(|s| s.id != "space-2"));
+    assert!(spaces.iter().all(|s| s.name != "Empty"));
     // A shared space whose removal from the list cannot be saved is not deleted.
     alice
         .1
@@ -1072,14 +1073,22 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
         .await
         .unwrap();
     assert!(matches!(next(&mut alice).await, Control::Spaces { .. }));
+    let again_id = space_id(&state, "Again");
     let again = Sharing {
-        spaces: vec!["space-2".into()],
+        spaces: vec![again_id.clone()],
         ..on(vec![person("bob", ShareRole::Viewer)])
     };
     state.share.store.set(again).unwrap();
     std::fs::remove_file(tmp.path().join("sharing.json")).unwrap();
     std::fs::create_dir(tmp.path().join("sharing.json")).unwrap();
-    alice.1.send(Frame::control(0, &empty)).await.unwrap();
+    let delete_again = Control::DeleteSpace {
+        id: again_id.clone(),
+    };
+    alice
+        .1
+        .send(Frame::control(0, &delete_again))
+        .await
+        .unwrap();
     let Control::SpaceFailed { message } = next(&mut alice).await else {
         panic!()
     };
@@ -1092,7 +1101,7 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
             .projects
             .space_choices()
             .iter()
-            .any(|s| s.id == "space-2")
+            .any(|s| s.id == again_id)
     );
     state.end_sharing();
 }
@@ -1101,7 +1110,7 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
 async fn ids_of_spaces_that_are_gone_leave_the_sharing_list_before_anyone_is_seated() {
     let tmp = tempfile::tempdir().unwrap();
     let state = shared(tmp.path(), &[(me(), "bob")]);
-    // A hand-edited list, or a spaces file started again: `space-3` names no space (yet).
+    // A hand-edited list, or a spaces file restored: `space-3` names no space (yet).
     let stale = Sharing {
         spaces: vec!["space-3".into(), crate::spaces::DEFAULT_ID.into()],
         ..on(vec![person("bob", ShareRole::Viewer)])
@@ -1112,22 +1121,8 @@ async fn ids_of_spaces_that_are_gone_leave_the_sharing_list_before_anyone_is_sea
     assert_eq!(state.share.spaces(), [crate::spaces::DEFAULT_ID]);
     let saved = Store::load(tmp.path().join("sharing.json")).get();
     assert_eq!(saved.spaces, [crate::spaces::DEFAULT_ID]);
-    // A space made later with that id is not shared.
-    let env = hive_protocol::SpaceEnv::default();
-    for name in ["A", "B", "C"] {
-        let env = env.clone();
-        state
-            .projects
-            .change_spaces(|s| s.create(name, env))
-            .unwrap();
-    }
-    assert!(
-        state
-            .projects
-            .space_choices()
-            .iter()
-            .any(|s| s.id == "space-3")
-    );
+    // A space with that id coming back (an older spaces file restored) is not shared.
+    plant(&state, "space-3");
     let (mut bob, _) = hello(&state, app()).await;
     let Control::Spaces { spaces, .. } = next(&mut bob).await else {
         panic!()
@@ -1148,26 +1143,106 @@ async fn ids_of_spaces_that_are_gone_leave_the_sharing_list_before_anyone_is_sea
     let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
     assert!(quiet.is_err(), "{quiet:?}");
     assert_eq!(state.share.spaces(), [crate::spaces::DEFAULT_ID]);
-    // A `space-9` made afterwards is not shared either.
-    for name in ["D", "E", "F", "G", "H", "I"] {
-        let env = env.clone();
-        state
-            .projects
-            .change_spaces(|s| s.create(name, env))
-            .unwrap();
-    }
-    assert!(
-        state
-            .projects
-            .space_choices()
-            .iter()
-            .any(|s| s.id == "space-9")
-    );
+    plant(&state, "space-9");
     state.to_app(0, &state.projects.spaces_message()).await;
     let Control::Spaces { spaces, .. } = next(&mut bob).await else {
         panic!()
     };
     let ids: Vec<_> = spaces.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(ids, [crate::spaces::DEFAULT_ID]);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_failed_save_a_space_made_then_is_never_shared_at_the_next_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = shared(tmp.path(), &[(me(), "bob")]);
+    // A stale id the cut list could not be saved without: the file keeps it.
+    let stale = Sharing {
+        spaces: vec!["space-1".into()],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(stale).unwrap();
+    std::fs::remove_file(tmp.path().join("sharing.json")).unwrap();
+    std::fs::create_dir(tmp.path().join("sharing.json")).unwrap();
+    state.apply_sharing();
+    std::fs::remove_dir(tmp.path().join("sharing.json")).unwrap();
+    let wide = serde_json::to_vec(&Sharing {
+        spaces: vec!["space-1".into()],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    });
+    std::fs::write(tmp.path().join("sharing.json"), wide.unwrap()).unwrap();
+    // The owner makes a space during the run: it gets an id of its own, never the stale one.
+    let env = hive_protocol::SpaceEnv::default();
+    state
+        .projects
+        .change_spaces(|s| s.create("Private", env))
+        .unwrap();
+    let private = space_id(&state, "Private");
+    assert_ne!(private, "space-1");
+    // The next start reads the wider list again and applies it: the new space is not shared.
+    let reloaded = Store::load(tmp.path().join("sharing.json"));
+    assert_eq!(reloaded.get().spaces, ["space-1"]);
+    state.share.store.set(reloaded.get()).unwrap();
+    state.apply_sharing();
+    assert_eq!(state.share.spaces(), Vec::<String>::new());
+    let (mut bob, _) = hello(&state, app()).await;
+    let Control::Spaces { spaces, .. } = next(&mut bob).await else {
+        panic!()
+    };
+    assert!(spaces.is_empty(), "{spaces:?}");
+    state.end_sharing();
+}
+
+/// A space `id` put back in the spaces, as an older spaces file restored would.
+fn plant(state: &State, id: &str) {
+    let space = hive_protocol::Space {
+        id: id.into(),
+        name: id.into(),
+        projects: vec![],
+        groups: vec![],
+        env: Default::default(),
+    };
+    let planted = |s: &mut crate::spaces::Spaces| {
+        s.spaces.push(space);
+        Ok(())
+    };
+    state.projects.change_spaces(planted).unwrap();
+}
+
+/// The id of the space named `name`.
+fn space_id(state: &State, name: &str) -> String {
+    let choices = state.projects.space_choices();
+    choices.into_iter().find(|s| s.name == name).unwrap().id
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_space_shared_again_while_it_was_deleted_leaves_the_list_after_the_delete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut bob) = guest_session(tmp.path(), "bob", ShareRole::Viewer, &[]).await;
+    let env = hive_protocol::SpaceEnv::default();
+    state
+        .projects
+        .change_spaces(|s| s.create("Shared", env))
+        .unwrap();
+    let id = space_id(&state, "Shared");
+    let shared = Sharing {
+        spaces: vec![id.clone()],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(shared.clone()).unwrap();
+    state.apply_sharing();
+    closed(&mut bob).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    let Control::Spaces { spaces, .. } = next(&mut bob).await else {
+        panic!()
+    };
+    assert_eq!(spaces[0].id, id);
+    // As the race leaves it: unshared, then shared again by another app, then deleted.
+    state.projects.change_spaces(|s| s.delete(&id)).unwrap();
+    state.share.store.set(shared).unwrap();
+    state.after_space_deleted();
+    assert_eq!(state.share.spaces(), Vec::<String>::new());
+    closed(&mut bob).await;
     state.end_sharing();
 }
