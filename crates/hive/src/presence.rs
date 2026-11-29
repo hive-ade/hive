@@ -232,10 +232,9 @@ pub struct Room {
 
 impl Room {
     /// `member` connected at `now`: nowhere yet, without the focus; back within its grace, it
-    /// no longer shows as reconnecting.
+    /// no longer shows as reconnecting (its display name goes at the next [`Room::due`]).
     pub fn join(&mut self, member: Member<'_>, now: Instant) {
         self.grace.back(member.name, member.app, now);
-        (self.displays).remove(&(member.name.to_owned(), member.app.to_owned()));
         let app = App {
             place: Place::default(),
             shown: false,
@@ -284,18 +283,6 @@ impl Room {
         for app in self.apps.values_mut() {
             app.shown = app.place.worktree.as_deref().is_some_and(&shown);
         }
-    }
-
-    /// The worktrees the apps are on, for [`Room::reshow`].
-    pub fn worktrees(&self) -> Vec<String> {
-        let places = self
-            .apps
-            .values()
-            .filter_map(|app| app.place.worktree.clone());
-        let mut worktrees: Vec<String> = places.collect();
-        worktrees.sort_unstable();
-        worktrees.dedup();
-        worktrees
     }
 
     /// `member` left at `now`, as `left` says.
@@ -383,10 +370,9 @@ impl Room {
         now: Instant,
     ) -> Vec<(u64, Vec<PresencePerson>)> {
         for (name, app) in self.grace.expire(now) {
-            self.displays.remove(&(name.clone(), app.clone()));
             self.unfollow(&name, &app);
         }
-        // Those the caps pushed out of the grace.
+        // The display names of the apps no longer waiting: over, back, or pushed out by a cap.
         let waiting: Vec<(String, String)> = (self.grace.waiting(now))
             .map(|(name, app)| (name.to_owned(), app.to_owned()))
             .collect();
@@ -772,7 +758,6 @@ mod tests {
             sent(&mut room, &both, t0 + ms(700)),
             [(1, list(&["Bob laptop - - - focused"]))]
         );
-        assert_eq!(room.worktrees(), ["/private"]);
         // Shared since: named, as the Sharing list now says.
         room.reshow(|worktree| worktree == "/private");
         assert_eq!(

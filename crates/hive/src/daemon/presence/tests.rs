@@ -353,6 +353,4 @@ async fn an_unshared_service_sends_no_presence() {
         next_of(&mut alice, people).await
     });
     assert!(quiet.await.is_err());
-    // It was taken all the same: the room has her worktree, never named.
-    assert_eq!(state.presence.room().worktrees(), [own]);
 }

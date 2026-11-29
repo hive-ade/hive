@@ -147,7 +147,7 @@ impl State {
     /// now (else nobody).
     pub(super) async fn presence_view(self: &Arc<Self>, session: &Session, viewed: Viewed) {
         let shown = match &viewed.worktree {
-            Some(worktree) if self.sharing_on() => {
+            Some(worktree) => {
                 let state = self.clone();
                 let worktree = worktree.clone();
                 let shared = tokio::task::spawn_blocking(move || {
@@ -155,7 +155,7 @@ impl State {
                 });
                 shared.await.unwrap_or(false)
             }
-            _ => false,
+            None => false,
         };
         let following = viewed.following.filter(|f| {
             let others = self.apps.all();
@@ -178,12 +178,8 @@ impl State {
     /// space still holds it, and an empty list goes out once sharing is off. It lists the
     /// projects: off the async threads.
     pub(super) fn reshow_presence(&self) {
-        if !self.presence.room().worktrees().is_empty() {
-            let shared = self.shared_worktrees();
-            self.presence
-                .room()
-                .reshow(|worktree| shared.contains(worktree));
-        }
+        let shared = self.shared_worktrees();
+        (self.presence.room()).reshow(|worktree| shared.contains(worktree));
         self.represence();
     }
 
