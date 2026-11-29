@@ -911,6 +911,31 @@ mod tests {
                 (3, list(&["alice mac - - - focused"]))
             ]
         );
+        // Another app of the person followed (or another person's of that app id) says goodbye:
+        // still followed.
+        let carol = Member {
+            id: 5,
+            name: "carol",
+            display: "Carol",
+            app: "desk",
+        };
+        room.join(carol, t1 + ms(2500));
+        let other = Member {
+            id: 6,
+            app: "phone",
+            ..BOB
+        };
+        room.join(other, t1 + ms(2500));
+        room.view(
+            1,
+            (Place::default(), false),
+            true,
+            follows(desk),
+            t1 + ms(2500),
+        );
+        room.leave(other, Left::Bye, t1 + ms(2600));
+        room.leave(carol, Left::Bye, t1 + ms(2600));
+        assert_eq!(room.following(1), follows(desk).as_ref());
         // Gone with `bye`: at once, and nobody follows it.
         room.view(
             1,
