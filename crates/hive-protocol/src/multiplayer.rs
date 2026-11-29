@@ -1,6 +1,7 @@
 //! Payloads of a shared service's multiplayer messages (Stage 29, `docs/spike/multiplayer.md`
-//! §6 and §7): what presence says a person has open, whom an app follows, and a mention kept for
-//! a person: `view` and `presence` (29.15) carry the first ones.
+//! §6 and §7): what presence says a person has open and whom an app follows (`view` and
+//! `presence`, 29.15), how many of a diff's files another person saw, and a mention kept for a
+//! person (its `Control` messages come with 29.17b).
 
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +12,18 @@ pub const VIEW_PATH_LIMIT: usize = 1024;
 pub const COLORS: u8 = 8;
 /// The most mentions kept for one person (spike §7, the inbox's size).
 pub const MENTIONS_MOST: usize = 100;
+/// The most other people a `changes` names in its `seen_by` (spike §7).
+pub const SEEN_BY_MOST: usize = 8;
+
+/// Another person's seen marks in a `changes` (29.17): how many of its files they saw as they
+/// are now, against the same base. Only the owner and people on the Sharing list, each with at
+/// least one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenBy {
+    /// Their login name.
+    pub name: String,
+    pub count: u32,
+}
 
 /// The tab a person has open in a `view` (29.15): a terminal, a file or a file's diff. A path is
 /// relative to the worktree, `/`-separated, at most [`VIEW_PATH_LIMIT`] bytes, with no `..`;
@@ -165,6 +178,15 @@ mod tests {
             &at,
             r#"{"worktree":"/r","tab":{"kind":"terminal"},"line":3,"following":null}"#,
         );
+    }
+
+    #[test]
+    fn seen_by_round_trips() {
+        let seen = SeenBy {
+            name: "bob".into(),
+            count: 4,
+        };
+        round_trip(&seen, r#"{"name":"bob","count":4}"#);
     }
 
     #[test]

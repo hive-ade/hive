@@ -136,9 +136,49 @@ pub enum Request {
         id: u64,
         resolved: bool,
     },
+    /// Its author's, or anyone's for the owner (29.17).
     Delete {
         id: u64,
+        by: Asking,
     },
+    /// Its author's only (29.17), at `ms`.
+    Edit {
+        id: u64,
+        body: String,
+        by: Asking,
+        ms: u64,
+    },
+}
+
+/// Who asks to change a comment (29.17): their login as an author ([`Author::login`]), and
+/// whether they are the owner, who may delete anyone's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asking {
+    pub login: String,
+    pub owner: bool,
+    /// Another login they wrote as: the owner's comments of before 29.17 are the service's
+    /// user's (`USER`, [`author`]), which may not be the owner's login looked up now.
+    pub also: Option<String>,
+}
+
+impl Asking {
+    /// Whether they may edit `comment`: theirs.
+    pub fn may_edit(&self, comment: &ReviewComment) -> bool {
+        comment.author == self.login || self.also.as_ref() == Some(&comment.author)
+    }
+
+    /// Whether they may delete `comment`: theirs, or anyone's for the owner.
+    pub fn may_delete(&self, comment: &ReviewComment) -> bool {
+        self.owner || self.may_edit(comment)
+    }
+
+    /// `comments` as sent to them: each with what they may do to it.
+    pub fn rights(&self, comments: &mut [ReviewComment]) {
+        for comment in comments {
+            comment.can_edit = self.may_edit(comment);
+            comment.can_delete = self.may_delete(comment);
+        }
+    }
 }
 
 /// The review comments of every worktree.
@@ -191,6 +231,18 @@ impl Comments {
         read: Read<'_>,
         request: Request,
     ) -> io::Result<Vec<ReviewComment>> {
+        self.handle_changed(worktree, read, request)
+            .map(|(comments, _)| comments)
+    }
+
+    /// [`Comments::handle`], and whether anything of them changed (moved, or changed by
+    /// `request`).
+    pub fn handle_changed(
+        &self,
+        worktree: &str,
+        read: Read<'_>,
+        request: Request,
+    ) -> io::Result<(Vec<ReviewComment>, bool)> {
         let _lock = self.lock();
         let before = self.store.get(worktree);
         let mut kept = before.clone();
@@ -226,7 +278,8 @@ impl Comments {
                 ..Kept::default()
             };
         }
-        if kept != before {
+        let changed = kept != before;
+        if changed {
             let saved = self.store.update(worktree, |data| *data = kept.clone());
             if !list {
                 saved?;
@@ -241,7 +294,7 @@ impl Comments {
                 "the comments are too long to list: delete some",
             ));
         }
-        Ok(comments)
+        Ok((comments, changed))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -266,15 +319,47 @@ fn apply(kept: &mut Kept, read: Read<'_>, request: Request, most: usize) -> io::
                 stored.comment.resolved = resolved;
             }
         }
-        Request::Delete { id } => {
+        Request::Delete { id, by } => {
+            let found = kept.comments.iter().find(|c| c.comment.id == id);
+            if found.is_some_and(|stored| !by.may_delete(&stored.comment)) {
+                return Err(io::Error::other(
+                    "only its author or the owner may delete it",
+                ));
+            }
             kept.comments.retain(|c| c.comment.id != id);
             let comments = &kept.comments;
             let commented = |file: &String| comments.iter().any(|c| &c.comment.file == file);
             kept.files.retain(|file, _| commented(file));
             kept.digests.retain(|file, _| commented(file));
         }
+        Request::Edit { id, body, by, ms } => {
+            let body = checked(&body)?;
+            let found = kept.comments.iter_mut().find(|c| c.comment.id == id);
+            let stored = found.ok_or_else(|| io::Error::other("it was deleted"))?;
+            if !by.may_edit(&stored.comment) {
+                return Err(io::Error::other("only its author may edit it"));
+            }
+            if stored.comment.body != body {
+                stored.comment.body = body.to_owned();
+                stored.comment.edited = Some(ms);
+            }
+        }
     }
     Ok(())
+}
+
+/// A comment's text, trimmed: some, and at most [`BODY_MOST`] characters.
+fn checked(body: &str) -> io::Result<&str> {
+    let body = body.trim();
+    if body.is_empty() {
+        return Err(io::Error::other("a comment needs some text"));
+    }
+    if body.chars().count() > BODY_MOST {
+        return Err(io::Error::other(format!(
+            "a comment is at most {BODY_MOST} characters"
+        )));
+    }
+    Ok(body)
 }
 
 /// Adds a comment `body` on the lines `from` to `to` (1-based) of `file` as it is now.
@@ -285,15 +370,7 @@ fn add(
     body: String,
     (author, ms, most): (Author, u64, usize),
 ) -> io::Result<()> {
-    let body = body.trim();
-    if body.is_empty() {
-        return Err(io::Error::other("a comment needs some text"));
-    }
-    if body.chars().count() > BODY_MOST {
-        return Err(io::Error::other(format!(
-            "a comment is at most {BODY_MOST} characters"
-        )));
-    }
+    let body = checked(&body)?;
     if kept.comments.len() >= most {
         return Err(io::Error::other(format!(
             "a worktree has at most {most} comments: delete some first"
@@ -331,6 +408,9 @@ fn add(
         ms,
         resolved: false,
         outdated: false,
+        edited: None,
+        can_edit: false,
+        can_delete: false,
     };
     let mut stored = Stored {
         comment,
@@ -482,23 +562,30 @@ fn read_file(dir: &Path, file: &str) -> io::Result<Option<Vec<u8>>> {
 }
 
 /// The answer to `request` on the comments of the worktree `path` of `projects`: `Comments`, or
-/// `Error` saying why not.
-pub fn answer(projects: &Projects, comments: &Comments, path: String, request: Request) -> Control {
+/// `Error` saying why not; and whether they changed.
+pub fn answer(
+    projects: &Projects,
+    comments: &Comments,
+    path: String,
+    request: Request,
+) -> (Control, bool) {
     let what = match request {
         Request::List => "list the review comments",
         Request::Add { .. } => "add the comment",
         Request::Resolve { .. } => "change the comment",
         Request::Delete { .. } => "delete the comment",
+        Request::Edit { .. } => "edit the comment",
     };
     let result = projects.worktree(&path).and_then(|dir| {
         let read = |file: &str| read_file(&dir, file);
-        comments.handle(&path, &read, request)
+        comments.handle_changed(&path, &read, request)
     });
     match result {
-        Ok(comments) => Control::Comments { path, comments },
-        Err(err) => Control::Error {
-            message: format!("Cannot {what}: {err}"),
-        },
+        Ok((comments, changed)) => (Control::Comments { path, comments }, changed),
+        Err(err) => {
+            let message = format!("Cannot {what}: {err}");
+            (Control::Error { message }, false)
+        }
     }
 }
 

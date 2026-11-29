@@ -643,11 +643,22 @@ export type ReviewComment = {
   code: string[];
   before: string[];
   after: string[];
+  /** Their login. */
   author: string;
+  /** Their display name, set by the service (29.17); the login shows without one. */
+  author_name?: string;
   ms: number;
+  /** When its text was last edited (29.17); `ms` stays when it was written. */
+  edited?: number;
   resolved: boolean;
   outdated: boolean;
+  /** Whether this app may edit it (its author's) and delete it (also the owner's), 29.17. */
+  can_edit?: boolean;
+  can_delete?: boolean;
 };
+
+/** Mirrors `hive_protocol::multiplayer::SeenBy`: how many of a diff's files another person saw. */
+export type SeenBy = { name: string; count: number };
 
 /** Mirrors `hive_protocol::SeenMark`. */
 export type SeenMark = "seen" | "changed";
@@ -706,6 +717,8 @@ export type Changes = {
   error: string | null;
   /** The agents whose last turn can be compared with, the latest first (absent before 27.2). */
   turns?: TurnBase[];
+  /** The other people's counts of seen files against this base, the most first (29.17). */
+  seen_by?: SeenBy[];
 };
 
 /**

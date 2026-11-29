@@ -100,7 +100,8 @@ test("a Viewer's change is refused with not_allowed; a read is served", async ()
   await expect(transport.openTerminal(MOCK_SHARED_REPO, 80, 24, () => {})).rejects.toThrow(
     "Not allowed",
   );
-  // As 29.13b's service: its scripts are a Collaborator's, seen marks the owner's; `view` is served.
+  // As 29.13b's service: its scripts are a Collaborator's; `view` and the Viewer's own seen
+  // marks (29.17) are served.
   await transport.listScripts(MOCK_SHARED_REPO);
   await transport.markSeen(MOCK_SHARED_REPO, "head", ["README.md"], true);
   await transport.setView(null, true, true, NOWHERE);
@@ -111,8 +112,8 @@ test("a Viewer's change is refused with not_allowed; a read is served", async ()
     [ALICE, "push"],
     [ALICE, "open_terminal"],
     [ALICE, "list_scripts"],
-    [ALICE, "mark_seen"],
   ]);
+  expect(got.some((m) => m.type === "changes" && m.host === ALICE)).toBe(true);
   expect(got.some((m) => m.type === "projects" && m.host === ALICE)).toBe(true);
 });
 
@@ -137,29 +138,40 @@ test("what §3 never shows a teammate is refused to every role", async () => {
   }
 });
 
-test("a teammate comments as themself, and deletes no comment: that is the owner's (29.13b)", async () => {
+test("a teammate comments as themself, and edits and deletes only their own (29.17)", async () => {
   const { transport, got } = await joined("viewer");
   await transport.listComments(MOCK_SHARED_REPO);
   await settle();
   got.length = 0;
+  const errors = () =>
+    got.flatMap((m) => (m.type === "error" && m.host === ALICE ? [m.message] : []));
   await transport.deleteComment(MOCK_SHARED_REPO, 1);
+  await transport.editComment(MOCK_SHARED_REPO, 1, "hers, mine now");
   await settle();
-  expect(refusals(got)).toEqual([[ALICE, "delete_comment"]]);
+  expect(errors()).toEqual([
+    "Cannot delete the comment: only its author or the owner may delete it",
+    "Cannot edit the comment: only its author may edit it",
+  ]);
   await transport.addComment(MOCK_SHARED_REPO, "README.md", 1, 1, "mine");
   await settle();
   const last = () => {
     const all = got.filter((m) => m.type === "comments" && m.host === ALICE);
     const m = all.at(-1);
-    return m?.type === "comments" ? m.comments.map((c) => [c.body, c.author]) : [];
+    return m?.type === "comments"
+      ? m.comments.map((c) => [c.body, c.author, !!c.can_edit, !!c.can_delete])
+      : [];
   };
   expect(last()).toEqual([
-    [MOCK_ALICE_COMMENT, MOCK_TEAMMATE],
-    ["mine", MOCK_OWNER],
+    [MOCK_ALICE_COMMENT, MOCK_TEAMMATE, false, false],
+    ["mine", MOCK_OWNER, true, true],
   ]);
-  got.length = 0;
+  await transport.editComment(MOCK_SHARED_REPO, 2, "mine, edited");
+  await settle();
+  expect(last()[1]).toEqual(["mine, edited", MOCK_OWNER, true, true]);
   await transport.deleteComment(MOCK_SHARED_REPO, 2);
   await settle();
-  expect(refusals(got)).toEqual([[ALICE, "delete_comment"]]);
+  expect(last()).toEqual([[MOCK_ALICE_COMMENT, MOCK_TEAMMATE, false, false]]);
+  expect(refusals(got)).toEqual([]);
 });
 
 test("a Collaborator's terminal runs there; alice's Hive drops this app past a cap and relinks", async () => {

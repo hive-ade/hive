@@ -279,6 +279,11 @@ async fn alice_shares_bob_joins_carol_and_dave_are_refused() {
         sharing,
     )
     .await;
+    the_review_is_shared_each_marking_and_writing_as_themselves(
+        (&hive, &mut alice_rx),
+        (&team_hive, &mut team_rx),
+    )
+    .await;
     guests.end();
     alices.end();
 }
@@ -491,4 +496,106 @@ async fn presence_in_the_shared_space_only(
     assert_eq!(seen["worktree"], repo, "{seen}");
     assert_eq!(seen["line"], Value::Null, "{seen}");
     println!("multiplayer-ci: alice and bob saw each other in the shared space only");
+}
+
+/// The next `comments` of `host` that lists `n` comments, among its next 64 (each within
+/// [`LONG`]): each comment's author, body and what that app may do to it.
+async fn comments_of(
+    rx: &mut mpsc::UnboundedReceiver<Value>,
+    host: &str,
+    n: usize,
+) -> Vec<(String, String, bool, bool)> {
+    for _ in 0..64 {
+        let message = next_from(rx, host, "comments").await;
+        let listed = message["comments"].as_array().cloned().unwrap_or_default();
+        if listed.len() != n {
+            continue;
+        }
+        let flag = |c: &Value, key: &str| c[key].as_bool().unwrap_or(false);
+        return (listed.iter())
+            .map(|c| {
+                let author = c["author_name"].as_str().or(c["author"].as_str());
+                let body = c["body"].as_str().unwrap_or_default().to_owned();
+                let author = author.unwrap_or_default().to_owned();
+                (author, body, flag(c, "can_edit"), flag(c, "can_delete"))
+            })
+            .collect();
+    }
+    panic!("no comments of {n} from {host} among its next 64")
+}
+
+/// 29.17a: in the shared repository, bob's seen marks are his own and alice sees his count;
+/// each comment names its writer, its author alone edits it, and the owner deletes anyone's.
+async fn the_review_is_shared_each_marking_and_writing_as_themselves(
+    (hive, alice_rx): (&Hive, &mut mpsc::UnboundedReceiver<Value>),
+    (team_hive, team_rx): (&Hive, &mut mpsc::UnboundedReceiver<Value>),
+) {
+    let home = ssh(
+        "HIVE_CI_SSH_ALICE",
+        "alice-box",
+        "set -e; cd ~/shared; git add a.txt; \
+         git -c user.name=Alice -c user.email=alice@example.com commit -qm a; \
+         echo more >> a.txt; pwd -P",
+    );
+    let repo = home.trim().to_owned();
+    let owner = hive.on(Some("alice-box")).unwrap();
+    let bob = "alice@bob-box";
+    let link = team_hive.on(Some(bob)).unwrap();
+    let head = hive_protocol::DiffBase::Head;
+    // bob marks a.txt seen: his mark, no one else's counted.
+    link.mark_seen(repo.clone(), head.clone(), vec!["a.txt".into()], true)
+        .unwrap();
+    let his = next_from(team_rx, bob, "changes").await;
+    let a = &his["files"][0];
+    assert_eq!(
+        (&a["path"], &a["seen"]),
+        (&json!("a.txt"), &json!("seen")),
+        "{his}"
+    );
+    assert_eq!(his.get("seen_by"), None, "{his}");
+    // alice's own marks are none, and she sees that bob saw one.
+    owner.list_changes(repo.clone(), head.clone()).unwrap();
+    let hers = next_from(alice_rx, "alice-box", "changes").await;
+    assert_eq!(hers["files"][0].get("seen"), None, "{hers}");
+    assert_eq!(
+        hers["seen_by"],
+        json!([{"name": "bob", "count": 1}]),
+        "{hers}"
+    );
+
+    // bob's comment is his, by his display name: his to edit and delete, alice's to delete.
+    link.add_comment(repo.clone(), "a.txt".into(), (1, 1), "by bob".into())
+        .unwrap();
+    let mine =
+        |author: &str, body: &str, edit, delete| (author.to_owned(), body.to_owned(), edit, delete);
+    assert_eq!(
+        comments_of(team_rx, bob, 1).await,
+        [mine("Bob", "by bob", true, true)]
+    );
+    assert_eq!(
+        comments_of(alice_rx, "alice-box", 1).await,
+        [mine("Bob", "by bob", false, true)]
+    );
+    // alice's is hers alone.
+    owner
+        .add_comment(repo.clone(), "a.txt".into(), (1, 1), "by alice".into())
+        .unwrap();
+    let both = comments_of(team_rx, bob, 2).await;
+    assert_eq!(both[1], mine("alice", "by alice", false, false));
+    // bob may not delete hers; he edits his own.
+    link.delete_comment(repo.clone(), 2).unwrap();
+    let refused = next_from(team_rx, bob, "error").await;
+    assert_eq!(
+        refused["message"], "Cannot delete the comment: only its author or the owner may delete it",
+        "{refused}"
+    );
+    link.edit_comment(repo.clone(), 1, "by bob, edited".into())
+        .unwrap();
+    let edited = comments_of(team_rx, bob, 2).await;
+    assert_eq!(edited[0], mine("Bob", "by bob, edited", true, true));
+    // alice deletes his.
+    owner.delete_comment(repo.clone(), 1).unwrap();
+    let left = comments_of(team_rx, bob, 1).await;
+    assert_eq!(left, [mine("alice", "by alice", false, false)]);
+    println!("multiplayer-ci: bob marked and commented as himself; alice saw his count");
 }

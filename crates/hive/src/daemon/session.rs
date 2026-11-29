@@ -443,7 +443,7 @@ impl Session {
                     .collect(),
             },
             (Audience::Status | Audience::Worktree, message) => match worktree_of(message) {
-                Some(path) if self.sees(path, Some(scope)) => unmarked(message),
+                Some(path) if self.sees(path, Some(scope)) => message.clone(),
                 _ => return None,
             },
             (Audience::Terminal, _) if channel != 0 => message.clone(),
@@ -534,7 +534,10 @@ impl Session {
             }
         };
         if let Some(channel) = channel {
-            self.reply(channel, message, scope);
+            match self.who {
+                None => self.reply(channel, message, scope),
+                Some(_) => self.reply(channel, &unmarked(message), scope),
+            }
         }
     }
 }
@@ -601,16 +604,40 @@ fn project_id_of(message: &Control) -> Option<&str> {
     }
 }
 
-/// A teammate's copy of `message`: a diff's seen marks are the owner's, never shown (a
-/// teammate's own come with 29.17).
-fn unmarked(message: &Control) -> Control {
-    let mut message = message.clone();
-    if let Control::Changes { files, .. } = &mut message {
-        for file in files {
-            file.seen = None;
-        }
-    }
-    message
+/// `message` without a diff's seen marks: a `changes` sent to every session carries someone
+/// else's (a reply carries the asker's own, 29.17).
+fn unmarked(message: &Control) -> Cow<'_, Control> {
+    let Control::Changes {
+        path,
+        base,
+        branch,
+        base_error,
+        files,
+        added,
+        removed,
+        error,
+        turns,
+        seen_by: _,
+    } = message
+    else {
+        return Cow::Borrowed(message);
+    };
+    let unseen = |file: &hive_protocol::ChangedFile| hive_protocol::ChangedFile {
+        seen: None,
+        ..file.clone()
+    };
+    Cow::Owned(Control::Changes {
+        path: path.clone(),
+        base: base.clone(),
+        branch: branch.clone(),
+        base_error: base_error.clone(),
+        files: files.iter().map(unseen).collect(),
+        added: *added,
+        removed: *removed,
+        error: error.clone(),
+        turns: turns.clone(),
+        seen_by: Vec::new(),
+    })
 }
 
 /// A teammate's copy of `message`, never an alert: `notify` false (until 29.16).

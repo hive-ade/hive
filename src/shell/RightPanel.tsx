@@ -36,6 +36,7 @@ import type {
   FileText,
   Project,
   SearchMatch,
+  SeenBy,
   SeenMark,
   TableText,
   Worktree,
@@ -52,7 +53,6 @@ import {
   isWorkbook,
   keepFile,
   mayChange,
-  mayOwn,
   type OpenFile,
   onRemote,
   openFileMenu,
@@ -925,8 +925,6 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
   // Its active row and scroll, as this view of this worktree was left (28.19).
   const host = useHive((s) => s.host);
   const change = useHive(mayChange);
-  // Seen marks are the owner's until a teammate's own are kept (29.13b).
-  const own = useHive(mayOwn);
   const place = viewKey(changedOnly ? "changes" : "files", host, worktree);
   const [, rendered] = useReducer((n: number) => n + 1, 0);
   const kept = viewPlace(place);
@@ -1030,7 +1028,7 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
           const row = rows[index] as FileRow;
           // A row's eye button (27.1, 28.20) marks its file, or unmarks it, and opens nothing.
           if (onSeenMark(e)) {
-            if (changes && own && row.kind === "file")
+            if (changes && row.kind === "file")
               markSeen(changes, [row.key], row.file.seen !== "seen");
           } else if ((e.target as Element).closest("[data-stage]")) toggleStage(row);
           else pick(row);
@@ -1069,7 +1067,7 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
               dropTarget={row.kind === "folder" && row.path === drag.over}
               movable={change && !changedOnly}
               stageable={change && changedOnly}
-              seenMark={own && changedOnly}
+              seenMark={changedOnly}
             />
           );
         })}
@@ -1394,10 +1392,9 @@ export function FileView(props: {
   useKeymap();
   const { worktree, file: own, pane } = props;
   const remote = useHive(onRemote);
-  // A Viewer of a joined Hive reads its files, never edits them (29.13c); a teammate marks
-  // nothing seen (29.13b).
+  // A Viewer of a joined Hive reads its files, never edits them (29.13c); every role marks its
+  // own seen (29.17).
   const change = useHive(mayChange);
-  const owns = useHive(mayOwn);
   const openFile = usePane(own, (s) => s.openFile);
   const file = useHive((s) => s.changes[worktree]?.files.find((f) => f.path === openFile?.path));
   const text = usePane(own, (s) =>
@@ -1547,7 +1544,7 @@ export function FileView(props: {
         >
           <TerminalIcon />
         </SendButton>
-        {file && owns && <HeaderSeenBox worktree={worktree} file={file} />}
+        {file && <HeaderSeenBox worktree={worktree} file={file} />}
       </div>
       <CommentInput worktree={worktree} path={openFile.path} />
       {editorNotice && <div className="files-error">{editorNotice}</div>}
@@ -1603,12 +1600,38 @@ export function FileView(props: {
   );
 }
 
-/** The diff header's seen box (27.1), at its right end, for a file among the changes. */
+/** What a chip of `seen_by` says (29.17): "bob saw 4 of 9". */
+export const seenByLabel = (seen: SeenBy, total: number) =>
+  `${seen.name} saw ${seen.count} of ${total}`;
+
+/** The other people's counts of seen files (29.17), a chip each: their initial. */
+function SeenByChips({ changes }: { changes: Changes }) {
+  const seenBy = changes.seen_by ?? [];
+  if (seenBy.length === 0) return null;
+  return (
+    <span className="seen-by">
+      {seenBy.map((seen) => {
+        const label = seenByLabel(seen, changes.files.length);
+        return (
+          <span key={seen.name} className="seen-chip" role="img" aria-label={label} title={label}>
+            {seen.name.charAt(0).toUpperCase()}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+/**
+ * The diff header's seen box (27.1), at its right end, for a file among the changes, after the
+ * other people's counts (29.17).
+ */
 function HeaderSeenBox({ worktree, file }: { worktree: string; file: ChangedFile }) {
   const changes = useHive((s) => s.changes[worktree]) as Changes;
   const id = useId();
   return (
     <span className="seen-label">
+      <SeenByChips changes={changes} />
       <SeenBox file={file} id={id} onChange={(seen) => markSeen(changes, [file.path], seen)} />
       <label htmlFor={id}>Seen</label>
     </span>

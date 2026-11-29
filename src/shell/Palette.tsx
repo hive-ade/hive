@@ -111,9 +111,9 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         run: () => showOpenFailure(runScript(worktree.path, script)),
       });
     }
-    // Its changes not seen yet (27.1), all marked at once.
+    // Its changes not seen yet (27.1), all marked at once: by any role, as themselves (29.17).
     const changes = s.changes[worktree.path];
-    if (changes && own && unseenFiles(changes).length > 0) {
+    if (changes && unseenFiles(changes).length > 0) {
       const paths = changes.files.map((f) => f.path);
       extra.push({
         label: "Mark all as seen",

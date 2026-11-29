@@ -43,7 +43,7 @@ for (const theme of ["one-dark", "one-light"]) {
     await page.getByRole("combobox", { name: "Space" }).click();
     await expect(page.getByRole("option", { name: "Edit space…" })).toHaveCount(0);
     await page.keyboard.press("Escape");
-    // Alice's comment shows; deleting it is hers (29.13b): no Delete offered.
+    // Alice's comment shows; editing or deleting it is hers (29.17): neither is offered.
     const panel = page.getByRole("complementary", { name: "Side panel" });
     await panel
       .getByRole("tablist", { name: "Panel" })
@@ -52,6 +52,7 @@ for (const theme of ["one-dark", "one-light"]) {
     const open = panel.getByRole("region", { name: "Open" });
     await expect(open.locator(".comment-body")).toHaveText(["Keep the header sticky"]);
     await expect(open.getByRole("button", { name: "Delete comment" })).toHaveCount(0);
+    await expect(open.getByRole("button", { name: "Edit" })).toHaveCount(0);
     // Nothing the app asked by itself was refused: no toast yet.
     await expect(page.locator(".toast")).toHaveCount(0);
     // A request the app would send all the same (from an app menu, say): her Hive refuses,
@@ -59,11 +60,27 @@ for (const theme of ["one-dark", "one-light"]) {
     await page.evaluate(async () => {
       const url = "/src/transport/index.ts";
       const { transport } = await import(/* @vite-ignore */ url);
-      await transport.deleteComment("/home/alice/web", 1);
+      await transport.listScripts("/home/alice/web");
     });
-    await expect(page.locator(".toast-text", { hasText: "delete_comment" })).toHaveText(
-      /alice@gpu-box: Your role \(Viewer\) does not allow delete_comment/,
+    await expect(page.locator(".toast-text", { hasText: "list_scripts" })).toHaveText(
+      /alice@gpu-box: Your role \(Viewer\) does not allow list_scripts/,
     );
+    // A comment of a Viewer's own (29.17): theirs to edit and delete.
+    await page.evaluate(async () => {
+      const url = "/src/transport/index.ts";
+      const { transport } = await import(/* @vite-ignore */ url);
+      await transport.addComment("/home/alice/web", "README.md", 1, 1, "mine");
+    });
+    await expect(open.locator(".comment-body")).toHaveText(["Keep the header sticky", "mine"]);
+    const mine = open.getByRole("listitem").nth(1);
+    await mine.getByRole("button", { name: "Edit" }).click();
+    await mine.getByRole("textbox", { name: "Edit comment" }).fill("mine, edited");
+    await page.keyboard.press("Enter");
+    await expect(open.locator(".comment-body")).toHaveText([
+      "Keep the header sticky",
+      "mine, edited",
+    ]);
+    await mine.getByRole("button", { name: "Delete comment" }).click();
     await expect(open.locator(".comment-body")).toHaveText(["Keep the header sticky"]);
     await page.screenshot({ path: `target/e2e/guest-viewer-${theme}.png` });
     await expectNoAxeViolations(page, AXE_GUEST);

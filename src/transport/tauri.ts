@@ -101,6 +101,7 @@ export const tauriTransport: Transport = {
   addComment: (path, file, from, to, body) => hosted("add_comment", { path, file, from, to, body }),
   resolveComment: (path, id, resolved) => hosted("resolve_comment", { path, id, resolved }),
   deleteComment: (path, id) => hosted("delete_comment", { path, id }),
+  editComment: (path, id, body) => hosted("edit_comment", { path, id, body }),
   listScripts: (path) => hosted("list_scripts", { path }),
   listSessions: () => hosted("list_sessions"),
   locateSession: (id, target) => hosted("locate_session", { id, target }),

@@ -22,7 +22,10 @@ export const mockGuest = (name: string, role: ShareRole): Guest => ({
   role,
 });
 
-/** The review comment alice left on her worktree (29.13c): only she, the owner, deletes it. */
+/**
+ * The review comment alice left on her worktree (29.13c): only she, its author and the owner,
+ * edits or deletes it (29.17).
+ */
 export const MOCK_ALICE_COMMENT = "Keep the header sticky";
 
 /**
@@ -92,8 +95,6 @@ const CHANGES = [
  */
 const OWNERS = [
   "listClaudeLogins",
-  "markSeen",
-  "deleteComment",
   "listWorkflows",
   "getPushTarget",
   "listDirs",
@@ -150,7 +151,7 @@ export function guestHive(service: Transport, links: GuestLinks) {
   let host: string | null = null;
   let up = false;
   let seeded = false;
-  /** The comments this user wrote, by worktree and id: named theirs (deleting any is the owner's, 29.13b). */
+  /** The comments this user wrote, by worktree and id: theirs to edit and delete (29.17). */
   const mine = new Set<string>();
   /** Each worktree's comments as the service last sent them. */
   const known = new Map<string, ReviewComment[]>();
@@ -180,7 +181,10 @@ export function guestHive(service: Transport, links: GuestLinks) {
     if (!(REMOTE_TYPES as readonly string[]).includes(message.type)) return;
     if (message.type === "comments") {
       known.set(message.path, message.comments);
-      const comments = message.comments.map((c) => ({ ...c, author: author(message.path, c) }));
+      const comments = message.comments.map((c) => {
+        const own = mine.has(`${message.path}\n${c.id}`);
+        return { ...c, author: author(message.path, c), can_edit: own, can_delete: own };
+      });
       return links.send({ ...message, comments, host });
     }
     links.send({ ...message, host });
@@ -216,6 +220,18 @@ export function guestHive(service: Transport, links: GuestLinks) {
     /** Asks `method` of alice's Hive, or answers `not_allowed` as its service would. */
     ask(method: keyof Transport, args: unknown[]): Promise<void> {
       if (!guestMay(links.role, method)) return Promise.resolve(refuse(method));
+      // Someone else's comment: its author's to edit, its author's or the owner's to delete.
+      if (method === "editComment" || method === "deleteComment") {
+        const [path, id] = args as [string, number];
+        if (!mine.has(`${path}\n${id}`)) {
+          const message =
+            method === "editComment"
+              ? "Cannot edit the comment: only its author may edit it"
+              : "Cannot delete the comment: only its author or the owner may delete it";
+          later({ type: "error", message, host } as HostMessage);
+          return Promise.resolve();
+        }
+      }
       if (method === "addComment") {
         const path = args[0] as string;
         const next = Math.max(0, ...(known.get(path) ?? []).map((c) => c.id)) + 1;

@@ -1,10 +1,10 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useKeymap, withKeys } from "../keymap";
 import type { ReviewComment } from "../protocol";
 import { ago } from "../sessions";
 import { CloseIcon } from "../shell/icons";
 import { useKeptScroll, viewKey } from "../shell/panelPlace";
-import { type HiveState, mayOwn, panelWorktree, setOpenFile, useHive } from "../store";
+import { type HiveState, panelWorktree, setOpenFile, useHive } from "../store";
 import { pasteToTerminal, terminal } from "../terminals";
 import { transport } from "../transport";
 import { composing } from "../window";
@@ -93,26 +93,82 @@ export function CommentInput({ worktree, path }: { worktree: string; path: strin
   return (
     <div className="comment-input">
       <label htmlFor="comment-text">{`Line${at.from === at.to ? "" : "s"} ${lines(at)}`}</label>
-      <input
+      <TextField
         id="comment-text"
-        className="comment-text"
-        // biome-ignore lint/a11y/noAutofocus: the input opens on the user's own action
-        autoFocus
-        placeholder="Comment for the agent… (Enter saves, Esc cancels)"
-        onKeyDown={(event) => {
-          if (composing(event.nativeEvent)) return;
-          if (event.key === "Enter") endComment(event.currentTarget.value);
-          else if (event.key === "Escape") endComment();
-        }}
+        placeholder="Comment for the agent… (Enter saves, Shift+Enter a new line, Esc cancels)"
+        onSave={endComment}
+        onCancel={() => endComment()}
       />
     </div>
   );
 }
 
-/** One comment: where it is (a click opens the file there), its code, text and actions. */
+/**
+ * A comment's text field, focused when it opens (on the user's own action): Enter saves,
+ * Shift+Enter starts a new line, Escape cancels; leaving it keeps what was typed.
+ */
+function TextField(props: {
+  id?: string;
+  label?: string;
+  placeholder?: string;
+  value?: string;
+  onInput?: (text: string) => void;
+  onSave: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => field.current?.focus(), []);
+  return (
+    <textarea
+      ref={field}
+      id={props.id}
+      className="comment-text"
+      aria-label={props.label}
+      rows={2}
+      placeholder={props.placeholder}
+      defaultValue={props.value}
+      onChange={(event) => props.onInput?.(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (composing(event.nativeEvent)) return;
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          props.onSave(event.currentTarget.value);
+        } else if (event.key === "Escape") props.onCancel();
+      }}
+    />
+  );
+}
+
+/** How a comment's author is shown: their display name, else their login (29.17). */
+export const shownAuthor = (c: ReviewComment) => c.author_name || c.author;
+
+/**
+ * Ends editing a comment: sends `text` (trimmed) as its new text unless it is empty or the same
+ * (29.17).
+ */
+export function endEdit(worktree: string, c: ReviewComment, text: string): void {
+  const body = text.trim();
+  if (body && body !== c.body) void transport.editComment(worktree, c.id, body);
+}
+
+/**
+ * The comments being edited, by worktree and id, with their text so far: kept outside the item,
+ * so an edit goes on when its comment moves to another group (resolved, outdated).
+ */
+const drafts = new Map<string, string>();
+
+/**
+ * One comment: where it is (a click opens the file there), its code, author, text and actions;
+ * Edit and Delete only when the service says this app may (29.17).
+ */
 function CommentItem({ worktree, comment: c }: { worktree: string; comment: ReviewComment }) {
-  // Deleting a comment is the owner's on a joined Hive (29.13b, until a teammate's own, 29.17).
-  const own = useHive(mayOwn);
+  const key = `${worktree}\n${c.id}`;
+  const [editing, setShown] = useState(() => drafts.has(key));
+  const setEditing = (on: boolean) => {
+    if (on) drafts.set(key, drafts.get(key) ?? c.body);
+    else drafts.delete(key);
+    setShown(on);
+  };
   return (
     <li className="comment-item" data-outdated={c.outdated || undefined}>
       <div className="comment-head">
@@ -124,10 +180,30 @@ function CommentItem({ worktree, comment: c }: { worktree: string; comment: Revi
         >
           {`${c.file}:${lines(c)}`}
         </button>
-        <span className="comment-meta">{`${c.author} · ${ago(c.ms)}`}</span>
+        <span className="comment-meta" title={c.author}>
+          {`${shownAuthor(c)} · ${ago(c.ms)}`}
+          {c.edited != null && (
+            <span className="comment-edited" title={`Edited ${ago(c.edited)}`}>
+              {" · edited"}
+            </span>
+          )}
+        </span>
       </div>
       {c.code.length > 0 && <pre className="comment-code">{c.code.join("\n")}</pre>}
-      <p className="comment-body">{c.body}</p>
+      {editing ? (
+        <TextField
+          label="Edit comment"
+          value={drafts.get(key)}
+          onInput={(text) => drafts.set(key, text)}
+          onSave={(text) => {
+            endEdit(worktree, c, text);
+            setEditing(false);
+          }}
+          onCancel={() => setEditing(false)}
+        />
+      ) : (
+        <p className="comment-body">{c.body}</p>
+      )}
       <div className="comment-actions">
         {sendable(c) && (
           <SendButton
@@ -147,7 +223,12 @@ function CommentItem({ worktree, comment: c }: { worktree: string; comment: Revi
         >
           {c.resolved ? "Reopen" : "Resolve"}
         </button>
-        {own && (
+        {c.can_edit && !editing && (
+          <button type="button" className="ghost text" onClick={() => setEditing(true)}>
+            Edit
+          </button>
+        )}
+        {c.can_delete && (
           <button
             type="button"
             className="ghost comment-delete"

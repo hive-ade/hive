@@ -112,6 +112,7 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.addComment("/r", "a", 1, 2, "b");
   await tauriTransport.resolveComment("/r", 3, true);
   await tauriTransport.deleteComment("/r", 3);
+  await tauriTransport.editComment("/r", 3, "b2");
   await tauriTransport.listScripts("/r");
   await tauriTransport.listSessions();
   await tauriTransport.locateSession("s", "log");
@@ -193,6 +194,7 @@ test("terminal and project actions call their commands", async () => {
     ["add_comment", { path: "/r", file: "a", from: 1, to: 2, body: "b" }],
     ["resolve_comment", { path: "/r", id: 3, resolved: true }],
     ["delete_comment", { path: "/r", id: 3 }],
+    ["edit_comment", { path: "/r", id: 3, body: "b2" }],
     ["list_scripts", { path: "/r" }],
     ["list_sessions", {}],
     ["locate_session", { id: "s", target: "log" }],

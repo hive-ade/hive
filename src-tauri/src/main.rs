@@ -238,6 +238,7 @@ fn main() {
             commands::add_comment,
             commands::resolve_comment,
             commands::delete_comment,
+            commands::edit_comment,
             commands::list_scripts,
             commands::open_file,
             commands::open_table,

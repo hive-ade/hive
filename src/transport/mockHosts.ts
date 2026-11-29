@@ -118,6 +118,7 @@ const HOSTED = [
   "addComment",
   "resolveComment",
   "deleteComment",
+  "editComment",
   "listScripts",
   "listSessions",
   "locateSession",

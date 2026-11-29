@@ -21,6 +21,7 @@ import type {
   ReviewCommit,
   SaveError,
   Script,
+  SeenBy,
   ServiceMessage,
   Session,
   SessionFile,
@@ -255,6 +256,14 @@ export const MOCK_CHANGES: Record<string, ChangedFile[]> = {
     change("src/legacy/jwt.ts", "deleted", 0, 30),
     change("src/middleware/auth.ts", "modified", 21, 17),
   ],
+};
+
+/**
+ * Another person's counts of seen files (29.17), by worktree: a teammate saw one of
+ * feat-checkout's changes against any base.
+ */
+export const MOCK_SEEN_BY: Record<string, SeenBy[]> = {
+  "/home/user/projects/shop/.claude/worktrees/feat-checkout": [{ name: "bob", count: 1 }],
 };
 
 /** The lines `files` add or remove, as the service totals them (a binary file adds none). */
@@ -1480,7 +1489,8 @@ export function createMockTransport(
       if (mark === undefined) return f;
       return { ...f, seen: mark === textOf(path, f.path) ? "seen" : "changed" };
     });
-    return { ...listed, files };
+    const seenBy = MOCK_SEEN_BY[path];
+    return { ...listed, files, ...(seenBy && listed.files.length > 0 && { seen_by: seenBy }) };
   };
   // A stand-in for `hive::comments` (27.3): by worktree, its comments; each listing looks for a
   // comment's lines in the file's text now, nearest to where they were, else it is outdated.
@@ -1501,7 +1511,9 @@ export function createMockTransport(
       return { ...c, from: at + 1, to: at + n, outdated: false };
     });
     comments.set(worktree, kept);
-    return { type: "comments" as const, path: worktree, comments: kept };
+    // The user is the owner here (29.17): theirs to edit, anyone's to delete.
+    const sent = kept.map((c) => ({ ...c, can_edit: c.author === "you", can_delete: true }));
+    return { type: "comments" as const, path: worktree, comments: sent };
   };
   const reviewOp = (worktree: string, change: (kept: ReviewComment[]) => ReviewComment[]) => {
     if (!holder(worktree)) {
@@ -2175,6 +2187,19 @@ export function createMockTransport(
     },
     async deleteComment(path, id) {
       reviewOp(path, (kept) => kept.filter((c) => c.id !== id));
+    },
+    async editComment(path, id, body) {
+      const text = body.trim();
+      if (!text)
+        return void later({
+          type: "error",
+          message: "Cannot edit the comment: a comment needs some text",
+        });
+      reviewOp(path, (kept) =>
+        kept.map((c) =>
+          c.id === id && c.author === "you" ? { ...c, body: text, edited: Date.now() } : c,
+        ),
+      );
     },
     async listCommits(path) {
       const followed = worktreeAt(path);

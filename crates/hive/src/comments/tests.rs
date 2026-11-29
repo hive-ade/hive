@@ -90,6 +90,15 @@ impl Fixture {
     }
 }
 
+/// Ana, who writes the fixture's comments, not the owner.
+fn ana() -> Asking {
+    Asking {
+        login: "ana".into(),
+        owner: false,
+        also: None,
+    }
+}
+
 /// `n` lines `line 1` … `line n`, each with enough text to be found on its own.
 fn numbered(n: usize) -> Vec<String> {
     (1..=n).map(|i| format!("let line_{i} = {i};")).collect()
@@ -122,6 +131,9 @@ fn a_comment_keeps_its_lines_text_context_and_author_across_restarts() {
         ms: 42,
         resolved: false,
         outdated: false,
+        edited: None,
+        can_edit: false,
+        can_delete: false,
     };
     assert_eq!(added, vec![expected.clone()]);
     assert!(fx.comments.has(&fx.worktree));
@@ -320,8 +332,11 @@ fn resolved_comments_stay_listed_and_deleted_ones_go() {
         .unwrap(),
         open
     );
-    assert_eq!(fx.handle(Request::Delete { id: 9 }).unwrap(), open);
-    let left = fx.handle(Request::Delete { id: 2 }).unwrap();
+    assert_eq!(
+        fx.handle(Request::Delete { id: 9, by: ana() }).unwrap(),
+        open
+    );
+    let left = fx.handle(Request::Delete { id: 2, by: ana() }).unwrap();
     assert_eq!(left.iter().map(|c| c.id).collect::<Vec<_>>(), [1]);
     // The deleted comment's file is no longer followed.
     assert!(
@@ -329,7 +344,11 @@ fn resolved_comments_stay_listed_and_deleted_ones_go() {
             .unwrap()
             .contains("b.rs")
     );
-    assert!(fx.handle(Request::Delete { id: 1 }).unwrap().is_empty());
+    assert!(
+        fx.handle(Request::Delete { id: 1, by: ana() })
+            .unwrap()
+            .is_empty()
+    );
     assert!(!fx.comments.has(&fx.worktree));
     // Only the last id is left: a late request about a deleted comment never hits a new one.
     let empty = serde_json::json!({ &fx.worktree: { "next": 2, "comments": [], "files": {}, "digests": {} } });
@@ -619,4 +638,129 @@ fn comments_too_long_to_list_are_refused() {
         "the comments are too long to list: delete some"
     );
     assert_eq!((READ_BUDGET, LIST_LIMIT), (64 << 20, 3 << 20));
+}
+
+#[test]
+fn only_its_author_edits_a_comment_and_its_author_or_the_owner_deletes_it() {
+    let fx = Fixture::new();
+    fx.files.set("a.rs", &text(&numbered(5)));
+    fx.add("a.rs", 1, 1, "one").unwrap();
+    fx.add("a.rs", 2, 2, "two").unwrap();
+    let bob = Asking {
+        login: "bob".into(),
+        owner: false,
+        also: None,
+    };
+    let owner = Asking {
+        login: "alice".into(),
+        owner: true,
+        also: None,
+    };
+    let edit = |id, body: &str, by: &Asking| {
+        fx.handle(Request::Edit {
+            id,
+            body: body.to_owned(),
+            by: by.clone(),
+            ms: 77,
+        })
+    };
+    let refused = |result: io::Result<Vec<ReviewComment>>| result.unwrap_err().to_string();
+    // Its author edits it, trimmed; its place, author and time stay.
+    let edited = edit(1, " one, again \n", &ana()).unwrap();
+    assert_eq!(edited[0].body, "one, again");
+    assert_eq!((edited[0].from, edited[0].ms), (1, 42));
+    assert_eq!(edited[0].author, "ana");
+    // It says when it was edited; the same text again changes nothing.
+    assert_eq!(edited[0].edited, Some(77));
+    let read = |file: &str| fx.files.read(file);
+    let same = Request::Edit {
+        id: 1,
+        body: "one, again".into(),
+        by: ana(),
+        ms: 99,
+    };
+    let (same, changed) = fx
+        .comments
+        .handle_changed(&fx.worktree, &read, same)
+        .unwrap();
+    assert_eq!((same[0].edited, changed), (Some(77), false));
+    // The owner's comments of before 29.17, under another login, are still theirs to edit.
+    let before = Asking {
+        login: "alice".into(),
+        owner: true,
+        also: Some("ana".into()),
+    };
+    assert!(before.may_edit(&same[0]));
+    // Not someone else, not even the owner; nor empty, too long, or gone.
+    assert_eq!(refused(edit(1, "x", &bob)), "only its author may edit it");
+    assert_eq!(refused(edit(1, "x", &owner)), "only its author may edit it");
+    assert_eq!(refused(edit(1, "  ", &ana())), "a comment needs some text");
+    let long = "x".repeat(BODY_MOST + 1);
+    assert_eq!(
+        refused(edit(1, &long, &ana())),
+        format!("a comment is at most {BODY_MOST} characters")
+    );
+    assert_eq!(refused(edit(9, "x", &ana())), "it was deleted");
+    assert_eq!(fx.list()[0].body, "one, again");
+    // Bob may not delete Ana's; the owner may, and Ana hers.
+    let delete = |id, by: &Asking| fx.handle(Request::Delete { id, by: by.clone() });
+    assert_eq!(
+        refused(delete(1, &bob)),
+        "only its author or the owner may delete it"
+    );
+    assert_eq!(fx.list().len(), 2);
+    assert_eq!(delete(1, &owner).unwrap().len(), 1);
+    assert!(delete(2, &ana()).unwrap().is_empty());
+}
+
+#[test]
+fn each_asker_is_told_what_it_may_do_to_each_comment() {
+    let fx = Fixture::new();
+    fx.files.set("a.rs", &text(&numbered(5)));
+    let mut comments = fx.add("a.rs", 1, 1, "one").unwrap();
+    let rights = |by: Asking, comments: &mut Vec<ReviewComment>| {
+        by.rights(comments);
+        (comments[0].can_edit, comments[0].can_delete)
+    };
+    assert_eq!(rights(ana(), &mut comments), (true, true));
+    let bob = Asking {
+        login: "bob".into(),
+        owner: false,
+        also: None,
+    };
+    assert_eq!(rights(bob, &mut comments), (false, false));
+    let owner = Asking {
+        login: "alice".into(),
+        owner: true,
+        also: None,
+    };
+    assert_eq!(rights(owner, &mut comments), (false, true));
+    // Never kept: what is saved has neither.
+    let saved = std::fs::read_to_string(fx.store()).unwrap();
+    assert!(!saved.contains("can_"), "{saved}");
+}
+
+#[test]
+fn a_request_that_changes_nothing_says_so() {
+    let fx = Fixture::new();
+    fx.files.set("a.rs", &text(&numbered(5)));
+    fx.add("a.rs", 1, 1, "one").unwrap();
+    let read = |file: &str| fx.files.read(file);
+    let handle = |request| {
+        fx.comments
+            .handle_changed(&fx.worktree, &read, request)
+            .unwrap()
+            .1
+    };
+    assert!(!handle(Request::Delete { id: 9, by: ana() }));
+    assert!(!handle(Request::Resolve {
+        id: 9,
+        resolved: true
+    }));
+    assert!(!handle(Request::List));
+    assert!(handle(Request::Resolve {
+        id: 1,
+        resolved: true
+    }));
+    assert!(handle(Request::Delete { id: 1, by: ana() }));
 }

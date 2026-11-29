@@ -608,12 +608,19 @@ test("a Viewer of a joined Hive reads a file, never edits it, and stages nothing
   expect(useHive.getState().edit).not.toBeNull();
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   expect(treeRow("a.ts").getAttribute("draggable")).not.toBe("true");
-  // The Diff tree has no box to stage it.
+  // Its own seen marks are a Viewer's too (29.17): the diff header's box.
+  const marked = spyOn(transport, "markSeen").mockImplementation(async () => {});
+  fireEvent.click(screen.getByRole("checkbox", { name: "Seen" }));
+  expect(marked).toHaveBeenLastCalledWith(fixLogin.path, "head", ["src/a.ts"], true);
+  // The Diff tree has no box to stage it, but each file's eye.
   act(() => setPanelView("changes"));
   cleanup();
   render(<RightPanel />);
   expand();
   expect(document.querySelector(".stage-box")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Seen: src/a.ts" }));
+  expect(marked).toHaveBeenCalledTimes(2);
+  marked.mockRestore();
 });
 
 test("review comments on the open file mark its lines and are listed under it", () => {
@@ -1812,4 +1819,25 @@ test("the diff's header has the open file's seen box at its right end (27.1)", (
   // A file not among the changes has no box.
   act(() => setOpenFile({ worktree: fixLogin.path, path: "README.md" }));
   expect(screen.queryByRole("checkbox", { name: "Seen" })).toBeNull();
+});
+
+test("the diff's header shows a chip for each other person's count of seen files (29.17)", () => {
+  panel();
+  act(() => select(fixLogin.id));
+  const listed = changes(fixLogin.path, [file("a.ts"), file("b.ts")]);
+  act(() => apply({ type: "changes", ...listed }));
+  act(() => setOpenFile({ worktree: fixLogin.path, path: "a.ts" }));
+  expect(document.querySelector(".seen-by")).toBeNull();
+  const seenBy = [
+    { name: "bob", count: 2 },
+    { name: "carol", count: 1 },
+  ];
+  act(() => apply({ type: "changes", ...listed, seen_by: seenBy }));
+  const chips = screen.getAllByRole("img", { name: /saw/ });
+  expect(chips.map((c) => [c.textContent, c.title])).toEqual([
+    ["B", "bob saw 2 of 2"],
+    ["C", "carol saw 1 of 2"],
+  ]);
+  const label = document.querySelector(".seen-label") as HTMLElement;
+  expect(label.firstElementChild?.className).toBe("seen-by");
 });
