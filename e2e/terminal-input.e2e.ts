@@ -280,3 +280,45 @@ test("the dead ~ before a key it does not combine with reaches the PTY as ~, a p
   }, id);
   await expect.poll(() => sent(page, id)).toBe("cd ~/~/ã˜");
 });
+
+test("every dead key's accent keeps the key after it, ^ as ^, and a held ~ goes before a paste (29.23)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Projects" })
+    .getByRole("button", { name: "fix-login" })
+    .click();
+  await page.getByTitle("New terminal or file").click();
+  await page.getByRole("menuitem", { name: "Terminal" }).click();
+  await expect(page.locator(".terminal-pane:not([hidden]) .xterm-helper-textarea")).toBeFocused();
+  const id = await focused(page);
+
+  // The Brazilian layout's ^ commits ˆ (U+02C6, a modifier letter): ^ then / was ˆˆ; it types ^,
+  // as the dead ~ types ~ (29.22). The key before and after xterm sent the ˆ; ¨ and ` then / too;
+  // ^ then a stays â.
+  await deadKey(page, "ˆ", 222, "/");
+  await deadKey(page, "ˆ", 222, "/", "", true);
+  await deadKey(page, "¨", 54, "/");
+  await deadKey(page, "`", 222, "/");
+  await deadKey(page, "ˆ", 222, "a", "â");
+  await expect.poll(() => sent(page, id)).toBe("^/^/¨/`/â");
+  // The dead ~ xterm sent, then a paste before any key: the layout's ˜ first, then the paste,
+  // whose ˆ is left as it is.
+  await page.evaluate(async () => {
+    const area = document.activeElement as HTMLTextAreaElement;
+    const composition = (type: string, data: string) =>
+      area.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }));
+    composition("compositionstart", "");
+    composition("compositionupdate", "˜");
+    area.value += "˜";
+    composition("compositionend", "˜");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await page.evaluate(async (id) => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    terminal(id).paste("xˆ");
+  }, id);
+  await expect.poll(() => sent(page, id)).toBe("^/^/¨/`/â˜xˆ");
+});

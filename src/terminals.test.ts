@@ -118,6 +118,8 @@ afterEach(async () => {
   host.remove();
   interceptKeys(() => false);
   zoomTerminals(0);
+  // A test that failed before its own restore leaves no spy for the next.
+  (transport.writeTerminal as { mockRestore?: () => void }).mockRestore?.();
   // The mock's answers to `connect` (welcome, projects) arrive on later ticks: let them land
   // now, then reset, so none leaks into the next test file.
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1312,7 +1314,155 @@ test("a key taken after an accent is never lost or reordered, however fast the n
   write.mockRestore();
 });
 
-test("on macOS the dead ~ before a key it does not combine with types ~, not the layout's ˜ (29.22)", async () => {
+test("on macOS the dead ~ and ^ before a key they do not combine with type ~ and ^, not the layout's ˜ and ˆ (29.22, 29.23)", async () => {
+  const write = spyOn(transport, "writeTerminal");
+  const { id, term } = await open();
+  showTerminal(id);
+  const sent = () => write.mock.calls.map(([, data]) => data).join("");
+  const area = term.textarea as HTMLTextAreaElement;
+  const key = (key: string, keyCode: number) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    Object.defineProperty(event, "keyCode", { value: keyCode });
+    area.dispatchEvent(event);
+  };
+  // The Brazilian layout's ~ commits ˜ (U+02DC) and its ^ ˆ (U+02C6), which xterm sends on a
+  // later task, as a WKWebView does before the next key's keydown (traced, 29.22).
+  for (const [accent, typed] of [
+    ["˜", "~"],
+    ["ˆ", "^"],
+  ] as const) {
+    asMac();
+    write.mockClear();
+    const dead = async () => {
+      for (const [type, data] of [
+        ["compositionstart", ""],
+        ["compositionupdate", accent],
+      ]) {
+        const event = new CompositionEvent(type, { bubbles: true });
+        Object.defineProperty(event, "data", { value: data });
+        area.dispatchEvent(event);
+      }
+      await settle();
+      area.value += accent;
+      const end = new CompositionEvent("compositionend", { bubbles: true });
+      Object.defineProperty(end, "data", { value: accent });
+      area.dispatchEvent(end);
+      await settle();
+    };
+    // Then /, then t: the mapped accent and the key, once each; nothing went out before the key.
+    await dead();
+    expect(sent()).toBe("");
+    key(`${accent}/`, 191);
+    await dead();
+    key(`${accent}t`, 84);
+    expect(sent()).toBe(`${typed}/${typed}t`);
+    write.mockClear();
+    // Before xterm sent it (the key in the same task): mapped too.
+    await deadKey(term, accent, 192, "/");
+    expect(sent()).toBe(`${typed}/`);
+    write.mockClear();
+    // Any other key, a second dead key, focus loss or a click: the accent as the layout gave it.
+    await dead();
+    key("Backspace", 8);
+    await dead();
+    key("Dead", 229);
+    for (const close of ["focusout", "mousedown"]) {
+      await dead();
+      area.dispatchEvent(new Event(close, { bubbles: true }));
+    }
+    expect(sent()).toBe(`${accent}\x7f${accent}${accent}${accent}`);
+    write.mockClear();
+    // Pasted or typed any other way it is left alone, and so is another accent.
+    term.paste(`${accent}/`);
+    term.input(accent);
+    await deadKey(term, '"', 222, "/");
+    expect(sent()).toBe(`${accent}/${accent}"/`);
+    write.mockClear();
+    // Off macOS xterm's own handling.
+    Object.defineProperty(navigator, "userAgent", { value: "Linux", configurable: true });
+    await dead();
+    expect(sent()).toBe(accent);
+  }
+  write.mockRestore();
+});
+
+test("on macOS every spacing accent a dead key commits keeps the key after it (29.23)", async () => {
+  const write = spyOn(transport, "writeTerminal");
+  const { id, term } = await open();
+  showTerminal(id);
+  asMac();
+  const sent = () => write.mock.calls.map(([, data]) => data).join("");
+  // The Brazilian layout's ^ commits ˆ (U+02C6, a modifier letter): ^/ was ˆˆ, the / lost; it
+  // now types ^ as the dead ~ types ~ (29.22).
+  await deadKey(term, "ˆ", 222, "/");
+  expect(sent()).toBe("^/");
+  await deadKey(term, "¨", 54, "/");
+  await deadKey(term, "`", 222, "/");
+  await deadKey(term, "´", 222, "/");
+  expect(sent()).toBe("^/¨/`/´/");
+  write.mockClear();
+  // Other layouts' dead keys: ˇ ˉ ˘ ˙ ˚ ˛ ˝ (each U+02xx, a modifier symbol or letter).
+  for (const accent of ["ˇ", "ˉ", "˘", "˙", "˚", "˛", "˝"]) await deadKey(term, accent, 222, "/");
+  expect(sent()).toBe("ˇ/ˉ/˘/˙/˚/˛/˝/");
+  write.mockClear();
+  // An IME's letter commit stays xterm's, a modifier letter (ー, U+30FC; ʰ, U+02B0) too.
+  const area = term.textarea as HTMLTextAreaElement;
+  for (const letter of ["ー", "ʰ"]) {
+    for (const type of ["compositionstart", "compositionend"]) {
+      const event = new CompositionEvent(type, { bubbles: true });
+      Object.defineProperty(event, "data", { value: type === "compositionend" ? letter : "" });
+      if (type === "compositionend") area.value += letter;
+      area.dispatchEvent(event);
+    }
+    await settle();
+    const none = { ctrlKey: false, shiftKey: false, keyCode: 222 };
+    expect(press(term, `${letter}x`, none).defaultPrevented).toBe(false);
+  }
+  // Only xterm's own sends: each commit once, no key Hive took after it.
+  expect(sent()).toBe("ーʰ");
+  write.mockRestore();
+});
+
+test("on macOS the held dead ~ goes out before any other data xterm sends after it (29.23)", async () => {
+  const write = spyOn(transport, "writeTerminal");
+  const { id, term } = await open();
+  showTerminal(id);
+  asMac();
+  const sent = () => write.mock.calls.map(([, data]) => data).join("");
+  const area = term.textarea as HTMLTextAreaElement;
+  // The dead ~'s composition committed as `text` in the field, which xterm sends a task later.
+  const tilde = async (text = "˜") => {
+    for (const [type, data] of [
+      ["compositionstart", ""],
+      ["compositionupdate", "˜"],
+    ]) {
+      const event = new CompositionEvent(type, { bubbles: true });
+      Object.defineProperty(event, "data", { value: data });
+      area.dispatchEvent(event);
+    }
+    await settle();
+    area.value += text;
+    const end = new CompositionEvent("compositionend", { bubbles: true });
+    Object.defineProperty(end, "data", { value: "˜" });
+    area.dispatchEvent(end);
+    await settle();
+  };
+  // Held, then a paste and a focus report: the ˜ first, as the layout gave it.
+  await tilde();
+  expect(sent()).toBe("");
+  term.paste("ab");
+  expect(sent()).toBe("˜ab");
+  await tilde();
+  term.input("\x1b[O");
+  expect(sent()).toBe("˜ab˜\x1b[O");
+  write.mockClear();
+  // xterm sends the ˜ with more after it in one piece: nothing held, in order.
+  await tilde("˜x");
+  expect(sent()).toBe("˜x");
+  write.mockRestore();
+});
+
+test("on macOS a dead ~ xterm never sends still types ~ with the key taken after it (29.23)", async () => {
   const write = spyOn(transport, "writeTerminal");
   const { id, term } = await open();
   showTerminal(id);
@@ -1323,58 +1473,47 @@ test("on macOS the dead ~ before a key it does not combine with types ~, not the
     const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
     Object.defineProperty(event, "keyCode", { value: keyCode });
     area.dispatchEvent(event);
+    return event;
   };
-  // The dead ~ committed as the layout's ˜ (U+02DC), which xterm sends on a later task, as a
-  // WKWebView with a Brazilian layout does before the next key's keydown (traced, 29.22).
-  const tilde = async () => {
+  // A dead key's composition committed as `text`, the next key in the same task.
+  const accent = (text: string) => {
+    key("Dead", 229);
     for (const [type, data] of [
       ["compositionstart", ""],
-      ["compositionupdate", "˜"],
+      ["compositionupdate", text],
     ]) {
       const event = new CompositionEvent(type, { bubbles: true });
       Object.defineProperty(event, "data", { value: data });
       area.dispatchEvent(event);
     }
-    await settle();
-    area.value += "˜";
+    area.value += text;
     const end = new CompositionEvent("compositionend", { bubbles: true });
-    Object.defineProperty(end, "data", { value: "˜" });
+    Object.defineProperty(end, "data", { value: text });
     area.dispatchEvent(end);
-    await settle();
   };
-  // ~ then /, then t: ~ and the key, once each; nothing went out before the key.
-  await tilde();
-  expect(sent()).toBe("");
-  key("˜/", 191);
-  await tilde();
-  key("˜t", 84);
-  expect(sent()).toBe("~/~t");
-  write.mockClear();
-  // Before xterm sent it (the key in the same task): ~ too.
-  await deadKey(term, "˜", 192, "/");
+  // ~ then /, its ˜ gone from the field before xterm sends it: ~/ all the same.
+  accent("˜");
+  expect(key("˜/", 191).defaultPrevented).toBe(true);
+  area.value = area.value.slice(0, -1);
+  await settle();
+  await settle();
   expect(sent()).toBe("~/");
   write.mockClear();
-  // Any other key, a second dead key, focus loss or a click: the ˜ as the layout gave it, first.
-  await tilde();
-  key("Backspace", 8);
-  await tilde();
-  key("Dead", 229);
-  for (const close of ["focusout", "mousedown"]) {
-    await tilde();
-    area.dispatchEvent(new Event(close, { bubbles: true }));
-  }
-  expect(sent()).toBe("˜\x7f˜˜˜");
+  // The dead ^ the same: ^/.
+  accent("ˆ");
+  key("ˆ/", 191);
+  area.value = area.value.slice(0, -1);
+  await settle();
+  await settle();
+  expect(sent()).toBe("^/");
   write.mockClear();
-  // A ˜ pasted or typed any other way is left alone, and so is another accent.
-  term.paste("˜/");
-  term.input("˜");
-  await deadKey(term, '"', 222, "/");
-  expect(sent()).toBe(`˜/˜"/`);
-  write.mockClear();
-  // Off macOS xterm's own handling.
-  Object.defineProperty(navigator, "userAgent", { value: "Linux", configurable: true });
-  await tilde();
-  expect(sent()).toBe("˜");
+  // Another accent xterm never sends as it was went out otherwise: only its key.
+  accent("'");
+  key("'t", 222);
+  area.value = area.value.slice(0, -1);
+  await settle();
+  await settle();
+  expect(sent()).toBe("t");
   write.mockRestore();
 });
 
