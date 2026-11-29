@@ -308,6 +308,10 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
                 terminal: None,
                 focused: true,
                 visible: true,
+                worktree: Some(w()),
+                tab: None,
+                line: None,
+                following: None,
             },
             Viewer,
         ),
@@ -631,6 +635,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Busy",
     "NotAllowed",
     "Limit",
+    "Presence",
     "Diagnostics",
     "Shared",
     "UninstallList",
@@ -745,9 +750,13 @@ fn every_place_a_request_names_is_checked() {
         }
         let json = serde_json::to_value(&request).unwrap();
         let fields = ["path", "worktree", "project", "cwd", "token", "id"];
-        // A session's id is no place: its files are filtered on the way out (D29.9).
-        let session = matches!(request, Control::ListSessionFiles { .. });
-        let names = !session && fields.iter().any(|field| json.get(field).is_some());
+        // A session's id is no place: its files are filtered on the way out (D29.9). Nor is a
+        // `view`'s worktree: presence names it only when a shared space holds it (29.15).
+        let filtered = matches!(
+            request,
+            Control::ListSessionFiles { .. } | Control::View { .. }
+        );
+        let names = !filtered && fields.iter().any(|field| json.get(field).is_some());
         assert_eq!(!places(&request).is_empty(), names, "{request:?}");
     }
     let file = Control::SaveFile {
@@ -842,7 +851,8 @@ fn a_teammate_is_sent_only_what_its_audience_lets_it_see() {
             "Limit",
             "Error",
             "FileRange",
-            "SpaceFailed"
+            "SpaceFailed",
+            "Presence"
         ]
     );
     // Never the owner's alone: settings, accounts, `gh`, usage, diagnostics, the shared

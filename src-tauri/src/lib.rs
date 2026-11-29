@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::{FutureExt, SinkExt, Stream, StreamExt};
 use hive_protocol::keymap::Keymap;
+use hive_protocol::multiplayer::ViewAt;
 use hive_protocol::{
     AccountDir, AgentState, Control, DiffBase, Frame, FrameCodec, FrameError, FrameType, GhAccount,
     LineSide, PullAction, PullForm, PushAt, Role, RunAction, SessionTarget, Settings, SpaceEnv,
@@ -2135,17 +2136,22 @@ impl Host {
             .send(0, &Control::ExpandIgnored { path, folders })
     }
 
-    /// The terminal shown, whether the window has the focus and whether it is visible.
+    /// The terminal shown, whether the window has the focus and whether it is visible; and,
+    /// for presence on a shared service (29.15), where the app is and whom it follows.
     pub fn set_view(
         &self,
         terminal: Option<u32>,
-        focused: bool,
-        visible: bool,
+        (focused, visible): (bool, bool),
+        at: ViewAt,
     ) -> Result<(), String> {
         let view = Control::View {
             terminal,
             focused,
             visible,
+            worktree: at.worktree,
+            tab: at.tab,
+            line: at.line,
+            following: at.following,
         };
         self.link().send(0, &view)
     }
@@ -3197,6 +3203,8 @@ const REMOTE_TO_UI: &[&str] = &[
     // A teammate's request its role may not make, or naming a place outside the shared spaces
     // (29.13b): the UI shows it (29.13c), never silent.
     "not_allowed",
+    // Where the others are on a shared Hive (29.15): the chips, and Follow.
+    "presence",
 ];
 
 /// Whether `frame` is the service's `terminals_kept` (26.16), on channel 0.
@@ -3699,9 +3707,10 @@ pub mod commands {
         terminal: Option<u32>,
         focused: bool,
         visible: bool,
+        at: Option<ViewAt>,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?
-            .set_view(terminal, focused, visible)
+            .set_view(terminal, (focused, visible), at.unwrap_or_default())
     }
 
     #[tauri::command]

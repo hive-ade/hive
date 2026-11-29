@@ -1,6 +1,6 @@
 //! Payloads of a shared service's multiplayer messages (Stage 29, `docs/spike/multiplayer.md`
-//! §6 and §7): what presence says a person has open, and a mention kept for a person. The
-//! `Control` messages carrying them come with 29.15 and 29.17.
+//! §6 and §7): what presence says a person has open, whom an app follows, and a mention kept for
+//! a person: `view` and `presence` (29.15) carry the first ones.
 
 use serde::{Deserialize, Serialize};
 
@@ -45,7 +45,28 @@ pub struct PresencePerson {
     pub tab: Option<ViewTab>,
     pub line: Option<u32>,
     pub focused: bool,
+    /// Its window has had no focus for 5 minutes (the service's clock).
     pub away: bool,
+    /// This app dropped less than 30 s ago and may come back; no other app of theirs is
+    /// connected.
+    pub reconnecting: bool,
+}
+
+/// Where the UI is, the part of a `view` presence comes from (29.15), as the app's UI hands it
+/// to the app side: the worktree shown, its tab, the first line in view and whom it follows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewAt {
+    pub worktree: Option<String>,
+    pub tab: Option<ViewTab>,
+    pub line: Option<u32>,
+    pub following: Option<Following>,
+}
+
+/// Whom an app follows (29.15's `view.following`): a person's login and which of their apps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Following {
+    pub name: String,
+    pub app: String,
 }
 
 /// A mention kept for a person (29.17): a comment that names them.
@@ -107,10 +128,11 @@ mod tests {
             line: Some(12),
             focused: true,
             away: false,
+            reconnecting: false,
         };
         round_trip(
             &person,
-            r#"{"name":"bob","display":"Bob","app":"a1","color":3,"worktree":"/r","tab":{"kind":"terminal"},"line":12,"focused":true,"away":false}"#,
+            r#"{"name":"bob","display":"Bob","app":"a1","color":3,"worktree":"/r","tab":{"kind":"terminal"},"line":12,"focused":true,"away":false,"reconnecting":false}"#,
         );
         let nowhere = PresencePerson {
             worktree: None,
@@ -120,7 +142,28 @@ mod tests {
         };
         round_trip(
             &nowhere,
-            r#"{"name":"bob","display":"Bob","app":"a1","color":3,"worktree":null,"tab":null,"line":null,"focused":true,"away":false}"#,
+            r#"{"name":"bob","display":"Bob","app":"a1","color":3,"worktree":null,"tab":null,"line":null,"focused":true,"away":false,"reconnecting":false}"#,
+        );
+        round_trip(
+            &Following {
+                name: "bob".into(),
+                app: "a1".into(),
+            },
+            r#"{"name":"bob","app":"a1"}"#,
+        );
+        round_trip(
+            &ViewAt::default(),
+            r#"{"worktree":null,"tab":null,"line":null,"following":null}"#,
+        );
+        let at = ViewAt {
+            worktree: Some("/r".into()),
+            tab: Some(ViewTab::Terminal),
+            line: Some(3),
+            following: None,
+        };
+        round_trip(
+            &at,
+            r#"{"worktree":"/r","tab":{"kind":"terminal"},"line":3,"following":null}"#,
         );
     }
 

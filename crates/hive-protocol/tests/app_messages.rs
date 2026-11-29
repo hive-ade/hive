@@ -222,6 +222,7 @@ sort! {
         | Busy
         | NotAllowed
         | Limit
+        | Presence
         | Diagnostics
         | Shared
         | UninstallList
@@ -929,6 +930,22 @@ fn samples() -> Vec<Control> {
             request: s("save_file"),
         },
         Limit { message: m() },
+        Presence {
+            people: vec![multiplayer::PresencePerson {
+                name: s("bob"),
+                display: s("Bob"),
+                app: s("a1"),
+                color: 3,
+                worktree: Some(s("/r")),
+                tab: Some(multiplayer::ViewTab::File {
+                    path: s("src/a.rs"),
+                }),
+                line: Some(12),
+                focused: true,
+                away: false,
+                reconnecting: false,
+            }],
+        },
         Diagnostics {
             settings_file: s("/h/.hive/settings.json"),
             wrapper: s("/h/.hive/bin/claude"),

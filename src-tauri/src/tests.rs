@@ -1274,11 +1274,44 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         folders: vec!["target".into()],
     };
     assert_eq!(service.control().await, (0, expand));
-    hive.set_view(Some(2), true, false).unwrap();
+    hive.set_view(Some(2), (true, false), ViewAt::default())
+        .unwrap();
     let view = Control::View {
         terminal: Some(2),
         focused: true,
         visible: false,
+        worktree: None,
+        tab: None,
+        line: None,
+        following: None,
+    };
+    assert_eq!(service.control().await, (0, view));
+    // Where the UI is, for presence (29.15), as it is.
+    let at = ViewAt {
+        worktree: Some("/r".into()),
+        tab: Some(hive_protocol::multiplayer::ViewTab::Diff {
+            path: "a.rs".into(),
+        }),
+        line: Some(7),
+        following: Some(hive_protocol::multiplayer::Following {
+            name: "bob".into(),
+            app: "a1".into(),
+        }),
+    };
+    hive.set_view(None, (false, true), at).unwrap();
+    let view = Control::View {
+        terminal: None,
+        focused: false,
+        visible: true,
+        worktree: Some("/r".into()),
+        tab: Some(hive_protocol::multiplayer::ViewTab::Diff {
+            path: "a.rs".into(),
+        }),
+        line: Some(7),
+        following: Some(hive_protocol::multiplayer::Following {
+            name: "bob".into(),
+            app: "a1".into(),
+        }),
     };
     assert_eq!(service.control().await, (0, view));
     hive.list_changes("/r".into(), DiffBase::Branch).unwrap();
@@ -2147,7 +2180,10 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     );
     assert_eq!(hive.unwatch_worktree(), not_connected);
     assert_eq!(hive.expand_ignored("/r".into(), vec![]), not_connected);
-    assert_eq!(hive.set_view(None, false, true), not_connected);
+    assert_eq!(
+        hive.set_view(None, (false, true), ViewAt::default()),
+        not_connected
+    );
     assert_eq!(
         hive.list_changes("/r".into(), DiffBase::Head),
         not_connected

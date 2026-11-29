@@ -44,6 +44,9 @@ pub(crate) const COMMITS: usize = 1000;
 /// The most review comments a remote's `comments` lists (27.3; its service keeps at most 500
 /// a worktree).
 pub(crate) const COMMENTS: usize = 1000;
+/// The most people a remote's `presence` lists (29.15; its service names at most 2 apps of the
+/// owner's, 8 of teammates and 64 reconnecting).
+pub(crate) const PEOPLE: usize = 128;
 /// The most items of any other list in a remote's message (its service lists at most 50,000
 /// files).
 pub(crate) const LIST: usize = 50_000;
@@ -83,6 +86,10 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("comments", "author"),
     ("comments", "author_name"),
     ("not_allowed", "request"),
+    ("presence", "display"),
+    ("presence", "app"),
+    ("presence", "worktree"),
+    ("presence", "path"),
 ];
 /// The most characters of a remote's text in [`CLIPPED_LONG`] fields: a review comment's text
 /// is at most 4000.
@@ -246,6 +253,12 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
         ("commits", COMMITS),
         ("comments", COMMENTS),
     ];
+    let people = message["people"].as_array().map_or(0, Vec::len);
+    if kind == "presence" && people > PEOPLE {
+        return Err(format!(
+            "sent {people} people in presence, over the {PEOPLE} the app takes"
+        ));
+    }
     for (list, most) in lists {
         let len = message[list].as_array().map_or(0, Vec::len);
         if kind == list && len > most {

@@ -38,6 +38,15 @@ pub fn shared(dir: &std::path::Path, users: &[(u32, &str)]) -> Arc<State> {
     Arc::new(state)
 }
 
+/// [`shared`] with this process's user standing for the teammate `login`, its owner named
+/// `owner` (29.15: presence tells the owner from a teammate by login).
+pub fn shared_by(dir: &std::path::Path, owner: &str, login: &str) -> Arc<State> {
+    let state = shared(dir, &[(me(), login)]);
+    let mut state = Arc::into_inner(state).unwrap();
+    state.share.owner = owner.to_owned();
+    Arc::new(state)
+}
+
 pub fn person(login: &str, role: ShareRole) -> Person {
     Person {
         login: login.into(),

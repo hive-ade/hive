@@ -11,6 +11,7 @@ mod agents;
 mod app;
 #[cfg(unix)]
 mod claim;
+mod presence;
 mod roles;
 mod session;
 #[cfg(unix)]
@@ -542,6 +543,8 @@ struct State {
     /// Sharing with teammates (29.12): its settings, the shared socket and who is connected.
     #[cfg(unix)]
     share: share::Share,
+    /// Where each app is on a shared service, and what each was sent (29.15).
+    presence: presence::Presence,
 }
 
 /// An app connection's link (26.15): what its `hello` asked for.
@@ -629,6 +632,7 @@ impl State {
                 crate::sharing::root(|key| std::env::var_os(key)),
                 false,
             ),
+            presence: Default::default(),
         }
     }
 

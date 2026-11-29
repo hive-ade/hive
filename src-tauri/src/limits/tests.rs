@@ -179,6 +179,16 @@ fn projects_sessions_commits_and_any_list_are_capped() {
         // Its own cap only in its own message.
         assert_eq!(check(&mut list("files", kind, most + 1)), Ok(()));
     }
+    // The people in presence (29.15).
+    assert_eq!(check(&mut list("presence", "people", PEOPLE)), Ok(()));
+    let over = format!(
+        "sent {} people in presence, over the {PEOPLE} the app takes",
+        PEOPLE + 1
+    );
+    let mut many = list("presence", "people", PEOPLE + 1);
+    assert_eq!(check(&mut many), Err(over));
+    assert_eq!(check(&mut list("files", "people", PEOPLE + 1)), Ok(()));
+    assert_eq!(PEOPLE, 128);
     let over = format!(
         "sent a list of {} items, over the {LIST} the app takes",
         LIST + 1
@@ -264,6 +274,22 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     let mut other = json!({"type": "error", "request": long});
     check(&mut other).unwrap();
     assert_eq!(other["request"], long);
+    // A person in presence (29.15): their display name, app and place.
+    let mut presence = json!({"type": "presence", "people": [{
+        "name": long, "display": long, "app": long, "worktree": long,
+        "tab": {"kind": "file", "path": long},
+    }]});
+    check(&mut presence).unwrap();
+    let person = &presence["people"][0];
+    for value in [
+        &person["name"],
+        &person["display"],
+        &person["app"],
+        &person["worktree"],
+        &person["tab"]["path"],
+    ] {
+        assert_eq!(value, &json!(clipped));
+    }
     let mut exact = json!({"type": "comments", "body": "a".repeat(LONG_TEXT)});
     check(&mut exact).unwrap();
     assert_eq!(exact["body"], "a".repeat(LONG_TEXT));

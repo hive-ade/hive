@@ -707,6 +707,10 @@ async fn the_health_check_runs_no_git_while_the_window_is_hidden() {
             terminal,
             focused,
             visible,
+            worktree: None,
+            tab: None,
+            line: None,
+            following: None,
         }
     };
     let start = ticks();

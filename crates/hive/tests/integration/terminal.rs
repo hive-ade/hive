@@ -633,6 +633,10 @@ async fn shell_marks_progress_and_notifications_reach_the_app() {
         terminal: Some(terminal),
         focused: true,
         visible: true,
+        worktree: None,
+        tab: None,
+        line: None,
+        following: None,
     };
     app.send(0, view(2)).await;
     // A program's notification where an agent runs: dropped (its alert is checked off the

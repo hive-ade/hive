@@ -287,6 +287,11 @@ impl Share {
     pub(super) fn spaces(&self) -> Vec<String> {
         self.store.get().spaces
     }
+
+    /// The owner's login name.
+    pub(super) fn owner(&self) -> &str {
+        &self.owner
+    }
 }
 
 impl State {
@@ -416,6 +421,8 @@ impl State {
         for seat in lock(&share.guests).iter().filter(|seat| !listed(seat)) {
             seat.close.notify_one();
         }
+        // What presence names follows the shared spaces (29.15).
+        self.reshow_presence();
     }
 
     /// The shared socket for `group`, accepting teammates, as a new opening.
@@ -706,6 +713,7 @@ async fn served(
     let writing = write_prioritized(out(writer), control_rx, terminal_rx, Some(limits));
     let mut writing = tokio::spawn(writing);
     state.welcome_guest(&session);
+    state.presence_join(&session);
     let mut reader = FramedRead::new(read, FrameCodec);
     let mut rate = Rate::default();
     let ended = loop {
@@ -729,6 +737,7 @@ async fn served(
     };
     writing.abort();
     lock(&state.share.guests).retain(|seat| seat.id != id);
+    state.presence_leave(&session, &ended);
     if let Some(gone) = state.unseat(&session, ended).await
         && let Some(life) = state.life.get()
     {

@@ -58,10 +58,33 @@ async fn closed(client: &mut Client) {
     assert!(ended.unwrap(), "still open");
 }
 
-/// The next message `client` gets, at most 5 s from now.
+/// What `client` gets within `wait` but `presence` (29.15's, tested in `daemon::presence`):
+/// `Err` when nothing else came, as a timeout is.
+async fn quiet_for(client: &mut Client, wait: Duration) -> Result<String, ()> {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let Ok(next) = tokio::time::timeout_at(deadline, client.0.next()).await else {
+            return Err(());
+        };
+        let control = next
+            .as_ref()
+            .map(|frame| frame.as_ref().map(Frame::to_control));
+        if !matches!(control, Some(Ok(Ok(Control::Presence { .. })))) {
+            return Ok(format!("{next:?}"));
+        }
+    }
+}
+
+/// The next message `client` gets, at most 5 s from now, past any `presence` (29.15's, tested
+/// in `daemon::presence`: it comes whenever another app joins, leaves or moves).
 async fn next(client: &mut Client) -> Control {
-    let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
-    next.unwrap().unwrap().unwrap().to_control().unwrap()
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
+        let message = next.unwrap().unwrap().unwrap().to_control().unwrap();
+        if !matches!(message, Control::Presence { .. }) {
+            return message;
+        }
+    }
 }
 
 /// What a teammate's session is sent once welcomed, with no space shared: no spaces, no
@@ -198,7 +221,7 @@ async fn sharing_opens_the_group_socket_and_a_teammate_on_the_list_is_welcomed()
     let again = on(vec![person("bob", ShareRole::Collaborator)]);
     state.share.store.set(again).unwrap();
     state.apply_sharing();
-    let quiet = tokio::time::timeout(Duration::from_millis(200), client.0.next()).await;
+    let quiet = quiet_for(&mut client, Duration::from_millis(200)).await;
     assert!(quiet.is_err(), "still connected: {quiet:?}");
     let viewer = on(vec![person("bob", ShareRole::Viewer)]);
     state.share.store.set(viewer).unwrap();
@@ -788,7 +811,7 @@ async fn a_teammate_and_the_owner_get_their_own_replies_and_the_teammate_the_sha
     assert!(!std::path::Path::new(&shared_repo).join("a.txt").exists());
     alice.1.send(Frame::control(0, &save)).await.unwrap();
     assert!(matches!(next(&mut alice).await, Control::FileSaved { .. }));
-    let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
+    let quiet = quiet_for(&mut bob, Duration::from_millis(200)).await;
     assert!(quiet.is_err(), "{quiet:?}");
     // A second app of the owner's is seated while shared; a third is refused as before.
     let _second = owner(&state).await;
@@ -1033,7 +1056,7 @@ async fn a_deleted_shared_spaces_id_given_again_is_never_shared_unasked() {
         "{message}"
     );
     assert_eq!(state.share.spaces(), std::slice::from_ref(&first));
-    let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
+    let quiet = quiet_for(&mut bob, Duration::from_millis(200)).await;
     assert!(quiet.is_err(), "{quiet:?}");
     // Emptied and deleted: off the Sharing list, and bob's session, which could see it, closes.
     let remove = Control::RemoveProject { id: project };
@@ -1151,7 +1174,7 @@ async fn ids_of_spaces_that_are_gone_leave_the_sharing_list_before_anyone_is_sea
     std::fs::create_dir(tmp.path().join("sharing.json")).unwrap();
     state.apply_sharing();
     // His seat was of the same set as now in use: kept; and the list in use is the cut one.
-    let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
+    let quiet = quiet_for(&mut bob, Duration::from_millis(200)).await;
     assert!(quiet.is_err(), "{quiet:?}");
     assert_eq!(state.share.spaces(), [crate::spaces::DEFAULT_ID]);
     plant(&state, "space-9");
@@ -1587,9 +1610,9 @@ async fn a_viewer_is_served_what_it_may_see_and_refused_the_rest_before_any_work
         .await
         .unwrap();
     // The owner heard none of it.
-    let quiet = tokio::time::timeout(Duration::from_millis(200), alice.0.next()).await;
+    let quiet = quiet_for(&mut alice, Duration::from_millis(200)).await;
     assert!(quiet.is_err(), "{quiet:?}");
-    let quiet = tokio::time::timeout(Duration::from_millis(100), bob.0.next()).await;
+    let quiet = quiet_for(&mut bob, Duration::from_millis(100)).await;
     assert!(quiet.is_err(), "{quiet:?}");
     state.end_sharing();
 }
