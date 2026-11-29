@@ -2307,6 +2307,12 @@ impl Host {
         self.link().send(0, &Control::ReadMention { id })
     }
 
+    /// What this app is alerted for on a shared service (29.16): `every` shared agent, or only
+    /// its person's and the person it follows. No answer.
+    pub fn alert_for(&self, every: bool) -> Result<(), String> {
+        self.link().send(0, &Control::AlertFor { every })
+    }
+
     /// Edits a review comment of the user's own (29.17); the answer arrives as `comments`.
     pub fn edit_comment(&self, path: String, id: u64, body: String) -> Result<(), String> {
         self.link()
@@ -3875,6 +3881,15 @@ pub mod commands {
         id: String,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.read_mention(id)
+    }
+
+    #[tauri::command]
+    pub fn alert_for(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        every: bool,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.alert_for(every)
     }
 
     #[tauri::command]

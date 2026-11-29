@@ -242,6 +242,7 @@ fn main() {
             commands::delete_comment,
             commands::edit_comment,
             commands::read_mention,
+            commands::alert_for,
             commands::list_scripts,
             commands::open_file,
             commands::open_table,

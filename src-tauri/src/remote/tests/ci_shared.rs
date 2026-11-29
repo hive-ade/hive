@@ -703,4 +703,21 @@ async fn a_mention_reaches_bob_and_he_reads_it(
     assert_eq!(read["items"].as_array().map(Vec::len), Some(1), "{read}");
     assert_eq!(read["items"][0]["read"], true, "{read}");
     println!("multiplayer-ci: alice mentioned bob, who got it at once and read it");
+    // 29.16: bob's app is alerted for every shared agent: any role's to say, so no refusal
+    // comes before the comments he asks for next.
+    link.alert_for(true).unwrap();
+    link.list_comments(repo).unwrap();
+    let answered = tokio::time::timeout(LONG, async {
+        while let Some(message) = team_rx.recv().await {
+            if message["host"] != bob {
+                continue;
+            }
+            assert_ne!(message["type"], "not_allowed", "{message}");
+            if message["type"] == "comments" {
+                return;
+            }
+        }
+    });
+    answered.await.unwrap();
+    println!("multiplayer-ci: bob's app is alerted for every shared agent");
 }
