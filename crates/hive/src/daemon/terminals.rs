@@ -772,8 +772,10 @@ mod tests {
         state.input(&owner, 5, Input::Data("theirs".into()));
         state.close(&owner, 5);
         assert!(typed.try_recv().is_err());
-        // His session ends: so does his terminal, and what it says reaches nobody else.
-        let ended = super::super::app::Ended::Dropped;
+        // His session ends, taken over by his app back after a drop (it was taken out of the
+        // sessions first): so does his terminal, and what it says reaches nobody else.
+        assert!(state.apps.remove_id(bob.id));
+        let ended = super::super::app::Ended::Replaced;
         assert_eq!(state.unseat(&bob, ended).await, None);
         let ended = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
         assert!(ended.is_ok(), "still running");

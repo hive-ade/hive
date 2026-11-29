@@ -307,10 +307,15 @@ impl State {
     /// `keep_secs` (#18); else its terminals are kept for the owner's keep time once no session
     /// is left (spike §4).
     pub(super) async fn unseat(&self, session: &Session, ended: Ended) -> Option<Gone> {
-        // A teammate's terminals are no other session's, not even once it is gone (until 29.14).
-        let mine: Vec<u32> = session.channels().mapped().collect();
+        // A teammate's terminals are no other session's, not even once it is gone (until 29.14);
+        // its work in flight stops and its terminals end with it (the orchestrator's default):
+        // they run as the owner, and nobody else may see them. Taken over (the same app back
+        // after a drop) too: the new session starts with none.
         if !session.owner() {
+            let mine: Vec<u32> = session.channels().mapped().collect();
             self.foreign().extend(mine.iter().copied());
+            session.stop_work();
+            self.end_terminals(&mine).await;
         }
         if !self.apps.remove(session) {
             return None;
@@ -321,12 +326,6 @@ impl State {
         }
         if let Some(watching) = session.watching.lock().await.take() {
             watching.task.abort();
-        }
-        // A teammate's work in flight stops, and its terminals end with it (the orchestrator's
-        // default until 29.14): they run as the owner, and nobody else may see them.
-        session.stop_work();
-        if !session.owner() {
-            self.end_terminals(&mine).await;
         }
         self.revisible();
         match (ended, session.owner(), session.keep) {

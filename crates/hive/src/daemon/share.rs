@@ -36,7 +36,7 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 use super::State;
 use super::app::{Ended, Limits, MAX_APP_ID, out, write_prioritized};
 use super::roles::{self, Place, Rule};
-use super::session::{GH_EVERY, GUEST_CAP, IN_FLIGHT, Rate, Scope, Session};
+use super::session::{GUEST_CAP, IN_FLIGHT, Rate, Scope, Session};
 use crate::VERSION;
 use crate::sharing::{self, Id, Store, Users};
 use crate::terminal::Input;
@@ -89,6 +89,34 @@ pub(super) struct Share {
     refusing: Mutex<HashMap<u32, usize>>,
     /// When each uid's refusal, or each person's request refused, was last logged.
     logged: Mutex<HashMap<String, Instant>>,
+    /// When each teammate (by login) last had `gh` run for them (29.13b), across their sessions
+    /// and reconnects.
+    asked: Mutex<HashMap<String, Instant>>,
+    /// The answers of the last pull requests, runs and job logs opened ([`OpenKey`]), for
+    /// [`GH_KEPT`]: a teammate is served from them.
+    answers: Mutex<HashMap<OpenKey, (Instant, Vec<Control>)>>,
+}
+
+/// How long a teammate waits between two GitHub requests (29.13b), whichever kind and project,
+/// from any of their apps: `gh` runs on the owner's login and its rate limit (5000 an hour).
+pub const GH_EVERY: Duration = Duration::from_secs(3);
+/// How long an opened pull request, run or job log is answered from what was fetched, to a
+/// teammate: the lists' own interval.
+pub const GH_KEPT: Duration = crate::pulls::INTERVAL;
+/// The most answers kept at once.
+const ANSWERS: usize = 256;
+
+/// What a pull request, run or job log opened is: its kind, its project and its number.
+pub(super) type OpenKey = (&'static str, String, u64);
+
+/// The key of `request`, when it opens a pull request, a run or a job log.
+pub(super) fn open_key(request: &Control) -> Option<OpenKey> {
+    match request {
+        Control::OpenPull { project, number } => Some(("pull", project.clone(), *number)),
+        Control::OpenRun { project, run } => Some(("run", project.clone(), *run)),
+        Control::OpenJobLog { project, job } => Some(("job", project.clone(), *job)),
+        _ => None,
+    }
 }
 
 /// The open shared socket: the group it was opened for, where, its accepting task, and which
@@ -169,6 +197,8 @@ impl Share {
             pending: Mutex::default(),
             refusing: Mutex::default(),
             logged: Mutex::default(),
+            asked: Mutex::default(),
+            answers: Mutex::default(),
         }
     }
 
@@ -207,6 +237,41 @@ impl Share {
     /// Whether a refusal of `who` (a uid, or a person's request) is logged now: at most once
     /// every [`LOG_EVERY`] each, so a peer that keeps connecting, or asking, cannot fill
     /// `daemon.log`.
+    /// Whether `gh` may run now for the teammate `login`: not within [`GH_EVERY`] of their last
+    /// one; if so, noted as now.
+    pub(super) fn github_due(&self, login: &str, now: Instant) -> bool {
+        let mut asked = lock(&self.asked);
+        let recent = |at: &Instant| now.saturating_duration_since(*at) < GH_EVERY;
+        // Bounded: only the teammates who asked within the last few seconds.
+        asked.retain(|_, at| recent(at));
+        let due = !asked.contains_key(login);
+        if due {
+            asked.insert(login.to_owned(), now);
+        }
+        due
+    }
+
+    /// The answers kept for `key`, fetched less than [`GH_KEPT`] before `now`.
+    pub(super) fn answered(&self, key: &OpenKey, now: Instant) -> Option<Vec<Control>> {
+        let answers = lock(&self.answers);
+        let (at, replies) = answers.get(key)?;
+        (now.saturating_duration_since(*at) < GH_KEPT).then(|| replies.clone())
+    }
+
+    /// Keeps `replies`, fetched at `now`, as the answers for `key`; the stale ones go, and the
+    /// oldest past [`ANSWERS`].
+    pub(super) fn keep_answers(&self, key: OpenKey, replies: Vec<Control>, now: Instant) {
+        let mut answers = lock(&self.answers);
+        answers.retain(|_, (at, _)| now.saturating_duration_since(*at) < GH_KEPT);
+        answers.insert(key, (now, replies));
+        // One more at a time: at most one past the cap.
+        if answers.len() > ANSWERS {
+            let oldest = answers.iter().min_by_key(|(_, (at, _))| *at);
+            let oldest = oldest.map(|(key, _)| key.clone());
+            answers.retain(|key, _| Some(key) != oldest.as_ref());
+        }
+    }
+
     fn log_now(&self, who: String, now: Instant) -> bool {
         let mut logged = lock(&self.logged);
         let recent = logged
@@ -693,7 +758,7 @@ async fn guest_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -
             Rule::Serve(need, places)
                 if may(role, need) && tokio::task::block_in_place(|| state.in_shared(&places)) =>
             {
-                match served_as(session, &request) {
+                match served_as(state, session, &request) {
                     Some(refusal) => refusal,
                     None => {
                         serve(state, session, (frame.channel, request)).await;
@@ -725,11 +790,13 @@ async fn guest_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -
 /// Why a teammate's allowed `request` is not done now, if it is not: its session has
 /// [`IN_FLIGHT`] requests at work already, or it asked GitHub the same about the same project
 /// within [`GH_EVERY`] (`gh` runs on the owner's login and rate limit). Else its place is taken.
-fn served_as(session: &Session, request: &Control) -> Option<Control> {
-    if let Some(project) = github_project(request) {
-        let kind = roles::name(request);
-        if !session.may_ask_github(&kind, project, Instant::now()) {
-            let message = format!("you asked GitHub for this less than {GH_EVERY:?} ago");
+fn served_as(state: &State, session: &Session, request: &Control) -> Option<Control> {
+    let now = Instant::now();
+    let kept = open_key(request).is_some_and(|key| state.share.answered(&key, now).is_some());
+    if asks_github(request) && !kept {
+        let login = session.guest().map_or("", |g| g.name.as_str());
+        if !state.share.github_due(login, now) {
+            let message = format!("you asked GitHub for something less than {GH_EVERY:?} ago");
             return Some(Control::Busy { message });
         }
     }
@@ -740,17 +807,17 @@ fn served_as(session: &Session, request: &Control) -> Option<Control> {
     None
 }
 
-/// The project a teammate's GitHub request is about (one that runs `gh`).
-fn github_project(request: &Control) -> Option<&str> {
-    match request {
-        Control::ListPulls { project, .. }
-        | Control::OpenPull { project, .. }
-        | Control::ListRuns { project, .. }
-        | Control::OpenRun { project, .. }
-        | Control::OpenJobLog { project, .. }
-        | Control::CreateIssueWorktree { project, .. } => Some(project),
-        _ => None,
-    }
+/// Whether a teammate's request runs `gh`.
+fn asks_github(request: &Control) -> bool {
+    matches!(
+        request,
+        Control::ListPulls { .. }
+            | Control::OpenPull { .. }
+            | Control::ListRuns { .. }
+            | Control::OpenRun { .. }
+            | Control::OpenJobLog { .. }
+            | Control::CreateIssueWorktree { .. }
+    )
 }
 
 /// Does a teammate's allowed request, holding its place ([`Session::begin`]) in the task it
@@ -767,13 +834,34 @@ async fn serve(state: &Arc<State>, session: &Arc<Session>, (channel, request): (
         Control::ListProjects => tokio::task::block_in_place(|| state.welcome_guest(session)),
         Control::Resync => state.snapshot_for(session).await,
         // Its `bye` is ruled before, so this is never the end of its session. Its lists never
-        // skip their interval: `gh` runs on the owner's login and rate limit.
+        // skip their interval, and what it opens is answered from the last fetch within
+        // `GH_KEPT`: `gh` runs on the owner's login and rate limit.
         request => {
-            let frame = Frame::control(channel, &super::unforced(request));
-            let _ = super::app::app_frame(state, session, frame).await;
+            match open_key(&request).and_then(|key| state.share.answered(&key, Instant::now())) {
+                Some(kept) => {
+                    for reply in &kept {
+                        state.reply(session, 0, reply);
+                    }
+                }
+                None => {
+                    let frame = Frame::control(channel, &super::unforced(request));
+                    let _ = super::app::app_frame(state, session, frame).await;
+                }
+            }
         }
     }
     session.done();
+}
+
+impl State {
+    /// Keeps the `replies` of an open (`key`, [`open_key`]) for teammates; nothing for other
+    /// requests.
+    pub(super) fn keep_opened(&self, key: Option<OpenKey>, replies: &[Control]) {
+        if let Some(key) = key {
+            self.share
+                .keep_answers(key, replies.to_vec(), Instant::now());
+        }
+    }
 }
 
 /// Whether a teammate of `role` may do what needs `need` (§3: a Viewer's is everyone's).

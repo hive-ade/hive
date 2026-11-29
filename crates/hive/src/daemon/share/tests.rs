@@ -1955,43 +1955,131 @@ async fn a_teammates_requests_at_work_are_bounded_and_end_with_its_session() {
     state.end_sharing();
 }
 
-#[test]
-fn a_teammates_github_request_waits_its_interval_and_holds_a_place() {
-    let (control, _queued) = tokio::sync::mpsc::unbounded_channel();
-    let (terminal, _) = tokio::sync::mpsc::unbounded_channel();
-    let who = Some(Guest {
-        name: "bob".into(),
-        display: "Bob".into(),
-        role: ShareRole::Viewer,
-    });
-    let bob = Session::new(1, who, (None, None), None, control, terminal).bounded(1);
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_github_budget_is_theirs_across_sessions_and_reconnects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _shared_repo, _own) = two_spaces(tmp.path());
+    let viewer = ShareRole::Viewer;
+    let (one, _, _) = super::super::test_guest(&state, viewer, None);
+    let (two, _, _) = super::super::test_guest(&state, viewer, None);
     let open = |project: &str| Control::OpenPull {
         project: project.into(),
         number: 1,
     };
-    // `gh` runs once for it; the same again is refused, before any `gh`; another project's, or
-    // another kind, is not.
-    assert_eq!(served_as(&bob, &open("/r")), None);
-    bob.done();
-    let busy = format!("you asked GitHub for this less than {GH_EVERY:?} ago");
-    assert_eq!(
-        served_as(&bob, &open("/r")),
-        Some(Control::Busy { message: busy })
-    );
-    assert_eq!(served_as(&bob, &open("/x")), None);
-    // Its one place is held: the next request is `busy`, then served once it is given back.
-    let refused = served_as(&bob, &Control::ListSessions);
-    assert!(matches!(refused, Some(Control::Busy { .. })), "{refused:?}");
-    bob.done();
-    assert_eq!(served_as(&bob, &Control::ListSessions), None);
-    bob.done();
+    let busy = Some(Control::Busy {
+        message: format!("you asked GitHub for something less than {GH_EVERY:?} ago"),
+    });
+    // `gh` runs once for bob; any other GitHub request of his, of any kind or project, from
+    // any of his apps, waits: nothing runs.
+    assert_eq!(served_as(&state, &one, &open("/r")), None);
+    one.done();
     let runs = Control::ListRuns {
-        project: "/r".into(),
+        project: "/x".into(),
         branch: None,
         force: true,
     };
-    assert_eq!(served_as(&bob, &runs), None);
-    assert_eq!(github_project(&Control::ListSessions), None);
+    for (session, request) in [(&one, open("/r")), (&two, open("/x")), (&two, runs)] {
+        assert_eq!(served_as(&state, session, &request), busy, "{request:?}");
+    }
+    // Back after a drop, a new session: still his budget.
+    assert!(
+        state
+            .unseat(&one, super::super::app::Ended::Dropped)
+            .await
+            .is_none()
+    );
+    let (again, _, _) = super::super::test_guest(&state, viewer, None);
+    assert_eq!(served_as(&state, &again, &open("/r")), busy);
+    // Nothing of GitHub's waits; his place is held until given back.
+    assert_eq!(served_as(&state, &again, &Control::ListSessions), None);
+    again.done();
+    assert!(!asks_github(&Control::ListSessions));
+    // The budget, by time: once per person every `GH_EVERY`.
+    let now = Instant::now();
+    assert!(state.share.github_due("carol", now));
+    let soon = now + GH_EVERY - Duration::from_millis(1);
+    assert!(!state.share.github_due("carol", soon));
+    assert!(state.share.github_due("dave", soon));
+    assert!(state.share.github_due("carol", now + GH_EVERY));
+    // A place, too: at most `IN_FLIGHT` at once.
+    let (control, _queued) = tokio::sync::mpsc::unbounded_channel();
+    let (terminal, _) = tokio::sync::mpsc::unbounded_channel();
+    let who = Some(Guest {
+        name: "erin".into(),
+        display: "Erin".into(),
+        role: viewer,
+    });
+    let erin = Session::new(99, who, (None, None), None, control, terminal).bounded(1);
+    assert_eq!(served_as(&state, &erin, &Control::ListSessions), None);
+    let refused = served_as(&state, &erin, &Control::ListSessions);
+    assert!(matches!(refused, Some(Control::Busy { .. })), "{refused:?}");
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_pull_request_run_or_log_is_answered_to_a_teammate_from_the_last_fetch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (bob, mut bob_rx, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    // He was sent the shared project.
+    bob.reply(
+        0,
+        &Control::Projects {
+            projects: state.projects.list(),
+        },
+        state.scope_if(true).as_ref(),
+    );
+    queued(&mut bob_rx).await;
+    let open = Control::OpenPull {
+        project: shared_repo.clone(),
+        number: 4,
+    };
+    let fetched = Control::Pull {
+        project: shared_repo.clone(),
+        number: 4,
+        pull: None,
+        error: Some("fetched".into()),
+    };
+    let key = open_key(&open).unwrap();
+    state.keep_opened(None, std::slice::from_ref(&fetched));
+    assert!(state.share.answered(&key, Instant::now()).is_none());
+    state.keep_opened(Some(key.clone()), std::slice::from_ref(&fetched));
+    let now = Instant::now();
+    // Kept: no budget is used, and no `gh` runs (this test has none to run).
+    assert_eq!(served_as(&state, &bob, &open), None);
+    bob.done();
+    assert_eq!(served_as(&state, &bob, &open), None);
+    bob.done();
+    serve(&state, &bob, (0, open.clone())).await;
+    assert_eq!(queued(&mut bob_rx).await, (0, fetched.clone()));
+    // Each open by its kind, project and number; kept for the lists' interval only.
+    let run = Control::OpenRun {
+        project: shared_repo.clone(),
+        run: 4,
+    };
+    let job = Control::OpenJobLog {
+        project: shared_repo.clone(),
+        job: 4,
+    };
+    assert_ne!(open_key(&run), Some(key.clone()));
+    assert_ne!(open_key(&job), open_key(&run));
+    assert_eq!(open_key(&Control::ListSessions), None);
+    assert!(state.share.answered(&key, now + GH_KEPT).is_none());
+    assert_eq!(state.share.answered(&key, now), Some(vec![fetched.clone()]));
+    // At most `ANSWERS` kept: the oldest goes.
+    for n in 0..ANSWERS as u64 {
+        let other = ("job", "/r".to_owned(), n);
+        let later = now + Duration::from_millis(n + 1);
+        state.share.keep_answers(other, Vec::new(), later);
+    }
+    assert!(state.share.answered(&key, now).is_none());
+    assert!(
+        state
+            .share
+            .answered(&("job", "/r".to_owned(), 0), now)
+            .is_some()
+    );
+    state.end_sharing();
 }
 
 #[tokio::test(flavor = "multi_thread")]

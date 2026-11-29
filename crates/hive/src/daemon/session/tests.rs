@@ -574,15 +574,3 @@ async fn a_teammates_work_is_bounded_held_by_its_tasks_and_stopped_with_it() {
     owner.stop_work();
     running.await.unwrap();
 }
-
-#[test]
-fn a_teammates_github_request_runs_at_most_once_in_its_interval() {
-    let (bob, _queued) = session(guest(), None);
-    let now = Instant::now();
-    assert!(bob.may_ask_github("open_pull", "/r", now));
-    assert!(!bob.may_ask_github("open_pull", "/r", now + GH_EVERY - Duration::from_millis(1)));
-    assert!(bob.may_ask_github("open_run", "/r", now));
-    assert!(bob.may_ask_github("open_pull", "/x", now));
-    assert!(bob.may_ask_github("open_pull", "/r", now + GH_EVERY));
-    assert!(!bob.may_ask_github("open_pull", "/r", now + GH_EVERY));
-}

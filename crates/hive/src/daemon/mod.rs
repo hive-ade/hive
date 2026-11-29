@@ -1223,6 +1223,9 @@ impl State {
     fn github(self: &Arc<Self>, session: &Arc<Session>, request: Control) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
+            // What an open fetched is kept for teammates (29.13b).
+            #[cfg(unix)]
+            let key = share::open_key(&request);
             // A checkout or an issue makes a worktree: in turn with the registry watch, as
             // `change_worktrees`.
             let _turn = match request {
@@ -1255,6 +1258,8 @@ impl State {
                 offers.append(&mut replies);
                 offers
             });
+            #[cfg(unix)]
+            state.keep_opened(key, &replies);
             for reply in replies {
                 state.reply(&session, 0, &reply);
             }
