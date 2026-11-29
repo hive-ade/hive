@@ -4,8 +4,8 @@ import { App } from "../App";
 import type { ShareRole } from "../protocol";
 import { apply } from "../reduce";
 import { COMMANDS, commandHolds } from "../shortcuts";
-import { initialState, useHive } from "../store";
-import { MOCK_REPOS } from "../transport/mock";
+import { initialState, openFileMenu, openSessionMenu, select, useHive } from "../store";
+import { MOCK_REPOS, MOCK_SESSIONS } from "../transport/mock";
 import { paletteCommands } from "./Palette";
 
 // 29.13c: on a joined Hive the app hides what the user's role may not do (spike §3's role
@@ -18,6 +18,7 @@ afterEach(() => {
 
 const HOST = "alice@gpu";
 const [shop] = MOCK_REPOS;
+const login = shop.worktrees[1];
 
 /** The App on alice's Hive, joined as `role` (null: the user's own Hive), its `shop` shown. */
 function showAs(role: ShareRole | null) {
@@ -28,7 +29,12 @@ function showAs(role: ShareRole | null) {
     links: { [HOST]: { state: "connected", since: 0, ...owner, ...you } },
   });
   render(<App />);
-  act(() => apply({ type: "projects", projects: [shop], host: HOST }));
+  const env = { git_name: null, git_email: null, gh_account: null, claude_account: null };
+  const space = { id: "default", name: "Default", projects: [shop.id], env };
+  act(() => {
+    apply({ type: "spaces", spaces: [space], current: "default", host: HOST });
+    apply({ type: "projects", projects: [shop], host: HOST });
+  });
 }
 
 const tree = () => within(screen.getByRole("navigation", { name: "Projects" }));
@@ -86,6 +92,40 @@ test("a Collaborator changes worktrees and opens chats, but pushes and removes n
   const labels = paletteCommands(s).map((c) => c.label);
   expect(labels).toContain("Remove merged worktrees…");
   expect(labels).not.toContain("Remove project…");
+});
+
+test("a teammate edits no space, a Viewer opens no tab, touches no file, resumes no session", () => {
+  showAs("viewer");
+  const space = screen.getByRole("combobox", { name: "Space" });
+  fireEvent.click(space);
+  expect(screen.queryByRole("option", { name: "New space…" })).toBeNull();
+  expect(screen.queryByRole("option", { name: "Edit space…" })).toBeNull();
+  fireEvent.click(space);
+  act(() => select(login.id));
+  expect(screen.queryByRole("button", { name: "New terminal or file" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "New terminal" })).toBeNull();
+  act(() => openFileMenu({ worktree: login.path, folder: "", path: "a.ts", x: 1, y: 1 }));
+  expect(screen.queryByRole("menu")).toBeNull();
+  const [session] = MOCK_SESSIONS;
+  act(() => {
+    apply({ type: "sessions", sessions: [session], error: null, truncated: false, host: HOST });
+    openSessionMenu({ session: session.id, x: 1, y: 1 });
+  });
+  expect(items()).not.toContain("Resume in Worktree");
+  expect(items()).not.toContain("Continue in New Session");
+  expect(items()).not.toContain("Delete");
+  expect(items()).toContain("Copy Session ID");
+});
+
+test("a Collaborator resumes a session but deletes none", () => {
+  showAs("collaborator");
+  const [session] = MOCK_SESSIONS;
+  act(() => {
+    apply({ type: "sessions", sessions: [session], error: null, truncated: false, host: HOST });
+    openSessionMenu({ session: session.id, x: 1, y: 1 });
+  });
+  expect(items()).toContain("Resume in Worktree");
+  expect(items()).not.toContain("Delete");
 });
 
 test("the user's own remote host offers everything, as before", () => {

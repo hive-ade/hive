@@ -66,7 +66,7 @@ for (const theme of ["one-dark", "one-light"]) {
     const tree = await joined(page, "collaborator", theme);
     const bar = page.getByRole("contentinfo");
     await expect(bar.getByText("Dev · Collaborator on alice's Hive")).toBeVisible();
-    await expect(tree.locator(".new-chat[aria-label=\"New chat in redesign\"]")).toHaveCount(1);
+    await expect(tree.locator('.new-chat[aria-label="New chat in redesign"]')).toHaveCount(1);
     await tree.getByRole("button", { name: "redesign" }).click({ button: "right" });
     await expect(page.getByRole("menuitem", { name: "New terminal here" })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Push…" })).toHaveCount(0);
