@@ -405,13 +405,16 @@ async fn the_same_app_back_under_a_new_session_still_saw_the_agent() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_teammates_look_never_makes_an_agent_seen_for_the_owner() {
     let tmp = tempfile::tempdir().unwrap();
-    let (state, owner, bob, _carol) = service(tmp.path());
+    let (state, owner, bob, carol) = service(tmp.path());
     listed(&state, 8, &me(&state));
     owner.session.channels().map(1, 8);
     bob.session.spectating.start(2, (8, None));
     let (mut agent, _) = finished(8);
     agent.watch("s", HashSet::from([state.app_key(&bob.session)]));
     assert!(state.listed_agent("s", &agent).pending);
+    // Carol's and the owner's apps see it too.
+    let (carols, owners) = (state.app_key(&carol.session), state.app_key(&owner.session));
+    agent.watch("s", HashSet::from([carols.clone(), owners.clone()]));
     // Bob is taken off the Sharing list: what his app saw is forgotten.
     state.agents.lock().await.insert("s".into(), agent);
     let sharing = Sharing {
@@ -422,4 +425,30 @@ async fn a_teammates_look_never_makes_an_agent_seen_for_the_owner() {
     state.forget_unlisted().await;
     let agents = state.agents.lock().await;
     assert!(!agents["s"].seen_by(&state.app_key(&bob.session)));
+    // Carol's and the owner's marks stay.
+    assert!(agents["s"].seen_by(&carols) && agents["s"].seen_by(&owners));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_named_as_the_tests_user_is_not_the_owner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = shared_by(tmp.path(), "alice", "bob");
+    // Whoever runs the tests ($USER) joins as a teammate: the owner is the OS login, "alice".
+    let login = crate::comments::author().login;
+    assert_ne!(login, "alice");
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![person(&login, ShareRole::Collaborator)])
+    };
+    state.share.store.set(sharing).unwrap();
+    let mut owner = seat(&state, None, "desk");
+    let mut guest = seat(&state, Some((&login, ShareRole::Collaborator)), "g1");
+    // Its terminal: its alerts, not the owner's.
+    listed(&state, 7, &login);
+    guest.session.channels().map(2, 7);
+    owner.session.spectating.start(4, (7, None));
+    let (agent, message) = finished(7);
+    state.agent_out(&agent, &message, None);
+    assert_eq!(got(&mut guest, 2), [ALERTED]);
+    assert_eq!(got(&mut owner, 4), [QUIET]);
 }

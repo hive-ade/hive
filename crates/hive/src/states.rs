@@ -13,6 +13,15 @@ use serde_json::Value;
 /// The apps an agent remembers having seen it (29.16): past it, the oldest is forgotten.
 pub const SEEN_MOST: usize = 64;
 
+/// The apps of one person an agent remembers having seen it (29.16): past it, that person's
+/// oldest is forgotten, so one teammate cycling app ids never pushes out the others' marks.
+pub const SEEN_PER_PERSON: usize = 8;
+
+/// The person of an app's key (`login\napp`).
+fn person_of(key: &str) -> &str {
+    key.split('\n').next().unwrap_or_default()
+}
+
 /// Subagents kept per agent; later ones are ignored, so a message always fits in a frame.
 const MAX_SUBAGENTS: usize = 32;
 
@@ -146,16 +155,30 @@ impl Agent {
         let before = (self.message(id), self.seen_by.clone());
         let waits = self.displayed() == AgentState::WaitingYou;
         for key in watchers.iter().filter(|_| waits) {
-            if !self.seen_by.contains(key) {
-                self.seen_by.push(key.clone());
-            }
+            self.remember(key);
         }
-        let over = self.seen_by.len().saturating_sub(SEEN_MOST);
-        self.seen_by.drain(..over);
         self.viewed_by(watchers);
         self.seen |= self.watched && waits;
         let after = self.message(id);
         (after != before.0 || self.seen_by != before.1).then_some(after)
+    }
+
+    /// The app `key` saw it: remembered, within [`SEEN_PER_PERSON`] and [`SEEN_MOST`].
+    fn remember(&mut self, key: &str) {
+        if self.seen_by.iter().any(|k| k == key) {
+            return;
+        }
+        let person = person_of(key);
+        let theirs: Vec<usize> = (self.seen_by.iter().enumerate())
+            .filter(|(_, k)| person_of(k) == person)
+            .map(|(i, _)| i)
+            .collect();
+        if theirs.len() >= SEEN_PER_PERSON {
+            self.seen_by.remove(theirs[0]);
+        }
+        self.seen_by.push(key.to_owned());
+        let over = self.seen_by.len().saturating_sub(SEEN_MOST);
+        self.seen_by.drain(..over);
     }
 
     /// The sessions with its terminal in view now (29.16): nothing is sent, its next message
@@ -1680,6 +1703,17 @@ mod tests {
         // The first is forgotten, the last ones kept.
         assert!(!agent.seen_by("0"));
         assert!(agent.seen_by("1") && agent.seen_by(&SEEN_MOST.to_string()));
+        // One person's apps: their oldest goes past their share, nobody else's.
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &hook("PreToolUse", None, json!({})), now);
+        agent.feed("s", &hook("Stop", None, json!({})), now);
+        agent.watch("s", apps(&["carol\nc1"]));
+        for i in 0..=SEEN_PER_PERSON {
+            agent.watch("s", apps(&[&format!("bob\nb{i}")]));
+        }
+        assert!(!agent.seen_by("bob\nb0") && agent.seen_by("bob\nb1"));
+        assert!(agent.seen_by(&format!("bob\nb{SEEN_PER_PERSON}")));
+        assert!(agent.seen_by("carol\nc1"));
     }
 
     fn interrupted(agent: &Agent) -> bool {
