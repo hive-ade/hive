@@ -66,11 +66,16 @@ jobs:
         run: |
           cargo llvm-cov report --lcov --output-path lcov.info --ignore-filename-regex 'src-tauri/src/main\.rs|crates/hive/src/macos\.rs|crates/hive/src/windows[^/]*\.rs'
           awk -F'[:,]' '/^SF:/ { file = substr($0, 4) } /^DA:/ && $3 == 0 { print file ":" $2 }' lcov.info
+          # The table can count a line lcov leaves out (its line has only a region of no hits
+          # inside a covered one): the full export has every region, for `segments`.
+          cargo llvm-cov report --json --output-path coverage.json --ignore-filename-regex 'src-tauri/src/main\.rs|crates/hive/src/macos\.rs|crates/hive/src/windows[^/]*\.rs'
       - if: failure()
         uses: actions/upload-artifact@v6
         with:
           name: lcov
-          path: lcov.info
+          path: |
+            lcov.info
+            coverage.json
           retention-days: 7
 
   # The diff's mutants, sharded by their number (mutants.yml, TODO 7.1). `mutants-base` re-runs
