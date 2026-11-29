@@ -3,7 +3,7 @@ import { expectNoAxeViolations } from "./axe";
 
 // 29.14a: a shared service's terminals under their worktree in the sidebar (`?mock=shared`,
 // `mockShared.ts`), each tagged with who opened it; a click watches it read-only in a tab of its
-// own, at its driver's size, scaled to its pane, with "120×40 · alice".
+// own, at its driver's size, its screen scaled to its pane, with "120×40 · Alice".
 
 /** What terminal `id` was sent, every write joined, as the mock recorded it. */
 function sent(page: Page, id: number): Promise<string> {
@@ -25,11 +25,15 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(row).toContainText("alice");
     await row.click();
     const pane = page.locator(".terminal-pane:not([hidden])");
-    await expect(pane.locator(".watched-label")).toHaveText("120×40 · alice");
-    // Never above 100 %, and its screen keeps the driver's columns whatever the pane.
-    const scale = await pane.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
+    await expect(page.getByRole("region", { name: "Alice's terminal, read-only" })).toBeVisible();
+    await expect(pane.locator(".watched-label")).toHaveText("120×40 · Alice");
+    // Its screen is scaled, never above 100 %; its label is not.
+    const scaled = (selector: string) =>
+      pane.locator(selector).evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
+    const scale = await scaled(".xterm");
     expect(scale).toBeGreaterThan(0);
     expect(scale).toBeLessThanOrEqual(1);
+    expect(await scaled(".watched-label")).toBe(1);
     // What is typed goes nowhere: it is its driver's.
     const id = Number(await pane.getAttribute("data-terminal"));
     await pane.click();

@@ -26,7 +26,9 @@ export const MOCK_SHARED_TERMINALS: readonly SharedTerminal[] = [
   {
     id: 101,
     opener: MOCK_TEAMMATE,
+    opener_name: "Alice",
     driver: MOCK_TEAMMATE,
+    driver_name: "Alice",
     worktree: MOCK_SHARED_REPO,
     cwd: MOCK_SHARED_REPO,
     cols: 120,
@@ -36,7 +38,9 @@ export const MOCK_SHARED_TERMINALS: readonly SharedTerminal[] = [
   {
     id: 102,
     opener: MOCK_TEAMMATE,
+    opener_name: "Alice",
     driver: MOCK_COLLABORATOR,
+    driver_name: "Bob",
     worktree: `${MOCK_SHARED_REPO}/.claude/worktrees/login`,
     cwd: `${MOCK_SHARED_REPO}/.claude/worktrees/login/src`,
     cols: 80,

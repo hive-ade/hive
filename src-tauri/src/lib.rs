@@ -794,6 +794,9 @@ struct Term {
     /// How many of those the UI has not acknowledged yet (9.19): capped for a remote's
     /// ([`limits::UNACKED`], 26.19).
     unacked: u64,
+    /// The shared service's terminal it watches (29.14a), read-only: told again to a reloaded
+    /// UI, whose tab stays read-only.
+    watched: Option<u32>,
 }
 
 impl Term {
@@ -806,6 +809,7 @@ impl Term {
             account: Value::Null,
             received: 0,
             unacked: 0,
+            watched: None,
         }
     }
 }
@@ -1073,7 +1077,11 @@ impl Link {
         kept.sort_by_key(|term| term.ui);
         for term in kept {
             let (id, cwd, worktree, account) = (term.ui, &term.cwd, &term.worktree, &term.account);
-            let message = json!({"type": "terminal_kept", "channel": id, "cwd": cwd, "worktree": worktree, "account": account});
+            let mut message = json!({"type": "terminal_kept", "channel": id, "cwd": cwd, "worktree": worktree, "account": account});
+            // One it watches is told so: its tab stays read-only (29.14a).
+            if let Some(watched) = term.watched {
+                message["watched"] = json!(watched);
+            }
             self.to_ui(self.tagged(message));
         }
     }
@@ -1277,7 +1285,9 @@ impl Host {
     ) -> Result<u32, String> {
         let mut link = self.link();
         let id = link.open(&Control::WatchTerminal { terminal, from: 0 })?;
-        link.terminals.insert(id, Term::new(id, Some(output), cwd));
+        let mut term = Term::new(id, Some(output), cwd);
+        term.watched = Some(terminal);
+        link.terminals.insert(id, term);
         Ok(id)
     }
 }

@@ -424,6 +424,9 @@ async fn a_collaborator_works_in_the_shared_space_only(
     team_hive
         .write_terminal(watched, "echo bob-$((6 * 7))-typed\r")
         .unwrap();
+    // A round trip on his link: his keystrokes reached her service before she types again.
+    link.list_projects().unwrap();
+    next_from(team_rx, bob, "projects").await;
     hive.write_terminal(mine, "echo alice-done\r").unwrap();
     let mut hers = String::new();
     let done = tokio::time::timeout(LONG, async {

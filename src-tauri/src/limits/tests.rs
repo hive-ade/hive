@@ -144,6 +144,7 @@ fn projects_sessions_commits_and_any_list_are_capped() {
         ("sessions", SESSIONS),
         ("commits", COMMITS),
         ("comments", COMMENTS),
+        ("terminals", TERMINALS),
     ];
     for (kind, most) in lists {
         assert_eq!(check(&mut list(kind, kind, most)), Ok(()));
@@ -317,4 +318,37 @@ fn only_https_urls_open_and_in_markdown_also_http_and_mail_addresses() {
     );
     let mail = openable("mailto:a@b.dev?subject=s&attach=/etc/passwd", true);
     assert_eq!(mail.as_deref(), Some("mailto:a@b.dev"));
+}
+
+#[test]
+fn a_shared_services_terminals_show_people_and_paths_cut_and_never_disguised() {
+    // A name with controls and direction overrides, past 40 characters; paths past the limit.
+    let name = format!("al\u{202E}ice\u{7}{}", "x".repeat(60));
+    let path = format!("/{}", "p".repeat(PATH + 10));
+    let mut message = json!({
+        "type": "terminals",
+        "terminals": [{"id": 1, "opener": name, "driver": "bob\u{2066}", "cwd": path,
+                       "worktree": path, "cols": 80, "rows": 24, "account": "Work"}]
+    });
+    assert_eq!(check(&mut message), Ok(()));
+    let terminal = &message["terminals"][0];
+    let opener = terminal["opener"].as_str().unwrap();
+    assert_eq!(opener, format!("alice{}…", "x".repeat(PERSON - 5)));
+    assert_eq!(terminal["driver"], "bob");
+    for field in ["cwd", "worktree"] {
+        assert_eq!(
+            terminal[field].as_str().unwrap().chars().count(),
+            PATH + 1,
+            "{field}"
+        );
+    }
+    // Only in `terminals`: another message's `cwd` and `opener` are as they were.
+    let mut other = json!({"type": "agent_detected", "cwd": path, "opener": "a\u{202E}b"});
+    assert_eq!(check(&mut other), Ok(()));
+    assert_eq!(
+        (other["cwd"].as_str().unwrap().len(), &other["opener"]),
+        (PATH + 11, &json!("a\u{202E}b"))
+    );
+    assert_eq!((TERMINALS, PERSON, PATH), (1000, 40, 4096));
+    assert!(bidi('\u{202A}') && bidi('\u{2069}') && !bidi('\u{2029}') && !bidi('a'));
 }

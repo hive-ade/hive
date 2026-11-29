@@ -79,6 +79,7 @@ const {
   ACK_BYTES,
   closeTerminal,
   dropFiles,
+  followWatched,
   interceptKeys,
   ligatureRanges,
   mountTerminals,
@@ -1957,10 +1958,25 @@ test("a shared terminal is watched read-only at its driver's size, and its tab's
   await new Promise((resolve) => setTimeout(resolve, 60));
   expect([term.cols, term.rows]).toEqual([shared.cols, shared.rows]);
   const pane = host.querySelector<HTMLElement>(`[data-terminal="${id}"]`);
-  expect(pane?.querySelector(".watched-label")?.textContent).toBe("120×40 · alice");
+  expect(pane?.querySelector(".watched-label")?.textContent).toBe("120×40 · Alice");
+  // A region screen readers name; its screen is scaled to the pane, never its label.
+  expect(pane?.getAttribute("role")).toBe("region");
+  expect(pane?.getAttribute("aria-label")).toBe("Alice's terminal, read-only");
+  expect(term.element?.style.transform).toStartWith("scale(");
+  expect(pane?.style.transform).toBe("");
   term.input("rm -rf /\r");
   term.resize(10, 5);
   expect(write).not.toHaveBeenCalled();
+  expect(resize).not.toHaveBeenCalled();
+  // Its driver resized it, or another drives it now: it follows, at once; another
+  // terminal's listing changes nothing of it.
+  followWatched([{ ...shared, id: shared.id + 100, cols: 1, rows: 1 }]);
+  expect([term.cols, term.rows]).toEqual([10, 5]);
+  followWatched([{ ...shared, cols: 100, rows: 30, driver: "bob", driver_name: "Bob" }]);
+  expect([term.cols, term.rows]).toEqual([100, 30]);
+  expect(pane?.querySelectorAll(".watched-label").length).toBe(1);
+  expect(pane?.querySelector(".watched-label")?.textContent).toBe("100×30 · Bob");
+  expect(pane?.getAttribute("aria-label")).toBe("Bob's terminal, read-only");
   expect(resize).not.toHaveBeenCalled();
   // Closing its tab stops watching it; it is never closed.
   closeTerminal(id);

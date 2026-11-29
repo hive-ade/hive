@@ -74,6 +74,8 @@ export type ServiceMessage =
       cwd: string;
       worktree: string | null;
       account: string | null;
+      /** The shared service's terminal it watched (29.14a): read-only again. */
+      watched?: number | null;
     }
   // From the app side (Rust): a terminal the UI shows was attached again after a reconnect
   // (26.16); the UI redraws it.
@@ -393,6 +395,9 @@ export type SharedTerminal = {
   /** The logins of who opened it and who types in it (its opener until 29.14b). */
   opener: string;
   driver: string;
+  /** Their display names (the Sharing list's, else the login). */
+  opener_name: string;
+  driver_name: string;
   cwd: string;
   worktree: string | null;
   /** The PTY's size, the driver's (D29.7). */

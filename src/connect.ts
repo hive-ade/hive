@@ -7,8 +7,14 @@ import { apply } from "./reduce";
 import { onMoved, openLocated, restore } from "./sessions";
 import { requestQuit } from "./shell/CloseAppDialog";
 import { onUninstalled } from "./shell/UninstallDialog";
-import { reattachDone, reattachStarted } from "./store";
-import { dropFiles, reattachTerminal, redrawTerminal, showOpenFailure } from "./terminals";
+import { hostView, reattachDone, reattachStarted, useHive } from "./store";
+import {
+  dropFiles,
+  followWatched,
+  reattachTerminal,
+  redrawTerminal,
+  showOpenFailure,
+} from "./terminals";
 import { transport } from "./transport";
 import { openTarget } from "./viewer/external";
 
@@ -40,11 +46,38 @@ export function onMessage(received: HostMessage): void {
   if (message.type === "terminal_kept") {
     // The launch restore ends once its kept terminals are reattached (28.27).
     reattachStarted();
+    const watched = keptWatch(message);
     showOpenFailure(
-      reattachTerminal(message.channel, message.cwd, message.host).finally(reattachDone),
+      reattachTerminal(message.channel, message.cwd, message.host, watched).finally(reattachDone),
     );
   }
+  // A watched terminal follows its driver's size (29.14a).
+  if (message.type === "terminals") followWatched(message.terminals);
   if (message.type === "terminal_reattached") redrawTerminal(message.channel);
+}
+
+/**
+ * The shared terminal a kept one was watching (29.14a, `terminal_kept.watched`): as its host's
+ * `terminals` last listed it, else at the size it had, until the next `terminals` says.
+ */
+function keptWatch(message: Extract<HostMessage, { type: "terminal_kept" }>) {
+  if (message.watched == null) return undefined;
+  const s = useHive.getState();
+  const listed = hostView(s, message.host ?? null).sharedTerminals;
+  const known = listed.find((t) => t.id === message.watched);
+  const unknown = {
+    id: message.watched,
+    opener: "",
+    opener_name: "",
+    driver: "",
+    driver_name: "",
+    cwd: message.cwd,
+    worktree: message.worktree,
+    cols: 80,
+    rows: 24,
+    account: message.account ?? "",
+  };
+  return known ?? unknown;
 }
 
 /** Connects to the service, at startup and on "Reconnect", always with the same handler. */

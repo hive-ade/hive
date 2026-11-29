@@ -44,6 +44,13 @@ pub(crate) const COMMITS: usize = 1000;
 /// The most review comments a remote's `comments` lists (27.3; its service keeps at most 500
 /// a worktree).
 pub(crate) const COMMENTS: usize = 1000;
+/// The most terminals in a shared service's `terminals` (29.14a).
+pub(crate) const TERMINALS: usize = 1000;
+/// The most characters of a person's name a remote's `terminals` shows (29.14a: the service's
+/// display-name limit, spike §8).
+pub(crate) const PERSON: usize = 40;
+/// The most characters of a path a remote's `terminals` shows (29.14a).
+pub(crate) const PATH: usize = 4096;
 /// The most items of any other list in a remote's message (its service lists at most 50,000
 /// files).
 pub(crate) const LIST: usize = 50_000;
@@ -88,6 +95,16 @@ const CLIPPED_IN: &[(&str, &str)] = &[
 pub(crate) const LONG_TEXT: usize = 4096;
 /// Fields of one type's messages clipped at [`LONG_TEXT`].
 const CLIPPED_LONG: &[(&str, &str)] = &[("comments", "body")];
+/// People's names of one type's messages (29.14a): without control or bidirectional-override
+/// characters, at most [`PERSON`].
+const PEOPLE: &[(&str, &str)] = &[
+    ("terminals", "opener"),
+    ("terminals", "opener_name"),
+    ("terminals", "driver"),
+    ("terminals", "driver_name"),
+];
+/// Paths of one type's messages (29.14a), at most [`PATH`].
+const PATHS: &[(&str, &str)] = &[("terminals", "cwd"), ("terminals", "worktree")];
 
 /// Why the link was dropped once its remote stopped reading what the app sends.
 pub(crate) const QUEUE_FULL: &str = "stopped reading what the app sends";
@@ -223,6 +240,7 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
         ("sessions", SESSIONS),
         ("commits", COMMITS),
         ("comments", COMMENTS),
+        ("terminals", TERMINALS),
     ];
     for (list, most) in lists {
         let len = message[list].as_array().map_or(0, Vec::len);
@@ -252,8 +270,23 @@ fn walk(value: &mut Value, kind: &str, key: &str) -> Result<(), String> {
             clip(text, LONG_TEXT);
             Ok(())
         }
+        Value::String(text) if PEOPLE.contains(&(kind, key)) => {
+            text.retain(|c| !c.is_control() && !bidi(c));
+            clip(text, PERSON);
+            Ok(())
+        }
+        Value::String(text) if PATHS.contains(&(kind, key)) => {
+            clip(text, PATH);
+            Ok(())
+        }
         _ => Ok(()),
     }
+}
+
+/// Whether `c` overrides the text's direction (U+202A–202E, U+2066–2069), which would let a
+/// name show as another.
+fn bidi(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 /// Cuts `text` at `most` characters, marked with an ellipsis.

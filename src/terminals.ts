@@ -295,16 +295,24 @@ export const openTerminal = (
  * redrawn ({@link redraw}) and resized again once its pane is fitted. Its tab takes no focus
  * (28.27: `addTab`).
  */
-export const reattachTerminal = (id: number, cwd: string, host?: string): Promise<number> =>
+export const reattachTerminal = (
+  id: number,
+  cwd: string,
+  host?: string,
+  // A terminal it watched (29.14a): read-only again, its size its driver's.
+  watched?: SharedTerminal,
+): Promise<number> =>
   startTerminal(
     cwd,
     async (term, onData) => {
+      if (watched) term.resize(watched.cols, watched.rows);
       await transport.attachTerminal(id, onData);
-      redraw(id, term);
+      if (!watched) redraw(id, term);
       return id;
     },
     host ?? null,
     false,
+    watched,
   );
 
 /**
@@ -428,11 +436,7 @@ async function startTerminal(
   if (watched) {
     // Read-only: what is typed goes nowhere, and its size is its driver's.
     term.options.disableStdin = true;
-    const label = document.createElement("span");
-    label.className = "watched-label";
-    label.textContent = watchLabel(watched.cols, watched.rows, watched.driver);
-    label.title = `${watched.cols} columns, ${watched.rows} rows · ${watched.driver} is driving`;
-    el.append(label);
+    labelWatched(el, watched);
   }
   addTab(id, cwd, host ?? undefined, focus);
   return id;
@@ -1182,14 +1186,43 @@ function fitEntry(entry: Entry): void {
     return;
   }
   const screen = entry.el.querySelector<HTMLElement>(".xterm-screen");
+  const xterm = entry.term.element;
   const pane = entry.el.parentElement;
-  if (!screen || !pane) return;
+  if (!screen || !xterm || !pane) return;
   const scale = watchScale(
     { width: pane.clientWidth, height: pane.clientHeight },
     { width: screen.offsetWidth, height: screen.offsetHeight },
   );
-  entry.el.style.transformOrigin = "top left";
-  entry.el.style.transform = `scale(${scale})`;
+  // The screen is scaled, never its label.
+  xterm.style.transformOrigin = "top left";
+  xterm.style.transform = `scale(${scale})`;
+}
+
+/** The label and the name a watched terminal's pane shows of `watched` (`WatchedTerminal`). */
+function labelWatched(el: HTMLElement, watched: SharedTerminal): void {
+  const { cols, rows, driver_name: driver } = watched;
+  el.setAttribute("role", "region");
+  el.setAttribute("aria-label", `${driver}'s terminal, read-only`);
+  const label = el.querySelector<HTMLElement>(".watched-label") ?? document.createElement("span");
+  label.className = "watched-label";
+  label.textContent = watchLabel(cols, rows, driver);
+  label.title = `${cols} columns, ${rows} rows · ${driver} is driving`;
+  el.append(label);
+}
+
+/**
+ * A shared service's `terminals` (29.14a): each terminal this page watches follows its
+ * driver's size (and name) from now on, scaled again to its pane.
+ */
+export function followWatched(terminals: SharedTerminal[]): void {
+  for (const entry of entries.values()) {
+    const now = entry.watched && terminals.find((t) => t.id === entry.watched?.id);
+    if (!now) continue;
+    entry.watched = now;
+    entry.term.resize(now.cols, now.rows);
+    labelWatched(entry.el, now);
+    fitEntry(entry);
+  }
 }
 
 /**

@@ -3,11 +3,12 @@ import type { Terminal } from "@xterm/xterm";
 import { notice } from "../test/notice";
 import { detachAfterAll } from "../test/transport";
 import { connect } from "./connect";
-import type { ServiceMessage } from "./protocol";
+import type { ServiceMessage, SharedTerminal } from "./protocol";
 import { initialState, useHive } from "./store";
 import { closeTerminal, openTerminal, terminal } from "./terminals";
 import { transport } from "./transport";
 import { MOCK_REPOS } from "./transport/mock";
+import { MOCK_SHARED_TERMINALS } from "./transport/mockShared";
 
 detachAfterAll();
 
@@ -156,4 +157,40 @@ test("a terminal the page shows, attached again, is redrawn one column wider and
   expect(resized).not.toHaveBeenCalled();
   resized.mockRestore();
   closeTerminal(id);
+});
+
+// 29.14a: a terminal the crashed page watched comes back read-only, at its driver's size as its
+// host's `terminals` last listed it (else 80x24 until the next `terminals` says), and follows it.
+test("a kept watched terminal comes back read-only at its driver's size, and follows it", async () => {
+  useHive.setState(initialState, true);
+  const shop = MOCK_REPOS[0] as (typeof MOCK_REPOS)[number];
+  const known = await transport.openTerminal(shop.path, 80, 24, () => {});
+  const unknown = await transport.openTerminal(shop.path, 80, 24, () => {});
+  await settle();
+  const onMessage = await connected();
+  const listed = { ...(MOCK_SHARED_TERMINALS[0] as SharedTerminal), cwd: shop.path };
+  onMessage({ type: "terminals", terminals: [listed] });
+  const resized = spyOn(transport, "resizeTerminal");
+  const kept = { type: "terminal_kept", cwd: shop.path, worktree: shop.path, account: "Work" };
+  onMessage({ ...kept, channel: known, watched: listed.id } as ServiceMessage);
+  onMessage({ ...kept, channel: unknown, watched: listed.id + 1 } as ServiceMessage);
+  await settle();
+  const watched = terminal(known) as Terminal;
+  const other = terminal(unknown) as Terminal;
+  expect([watched.cols, watched.rows, watched.options.disableStdin]).toEqual([
+    listed.cols,
+    listed.rows,
+    true,
+  ]);
+  expect([other.cols, other.rows, other.options.disableStdin]).toEqual([80, 24, true]);
+  // Never redrawn by resizing it: its size is its driver's.
+  expect(resized).not.toHaveBeenCalled();
+  // The next `terminals` sizes it.
+  const resizedThere = { ...listed, id: listed.id + 1, cols: 90, rows: 20 };
+  onMessage({ type: "terminals", terminals: [listed, resizedThere] });
+  expect([other.cols, other.rows]).toEqual([90, 20]);
+  expect(resized).not.toHaveBeenCalled();
+  resized.mockRestore();
+  closeTerminal(known);
+  closeTerminal(unknown);
 });

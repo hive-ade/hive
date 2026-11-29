@@ -37,7 +37,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   update_checked: { error: true },
   tray_clicked: { agent: true },
   files_dropped: { text: true, x: true, y: true },
-  terminal_kept: { channel: true, cwd: true, worktree: true, account: true },
+  terminal_kept: { channel: true, cwd: true, worktree: true, account: true, watched: true },
   host_link: { host: true, owner: true, state: true },
   terminal_reattached: { channel: true },
   terminals_kept: { terminals: true },

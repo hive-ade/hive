@@ -1766,6 +1766,13 @@ async fn a_ui_reloaded_after_a_web_content_crash_keeps_its_terminals() {
     };
     service.send(1, opened).await;
     assert_eq!(next(&mut old).await["type"], "terminal_opened");
+    // And a shared service's terminal it watches, read-only (29.14a).
+    let watched = hive.watch_terminal(9, "/s".into(), output().0).unwrap();
+    let watch = Control::WatchTerminal {
+        terminal: 9,
+        from: 0,
+    };
+    assert_eq!(service.control().await, (watched, watch));
 
     hive.web_content_terminated();
     let (channel, mut rx) = ui();
@@ -1776,6 +1783,10 @@ async fn a_ui_reloaded_after_a_web_content_crash_keeps_its_terminals() {
     let work = json!("Work");
     assert_eq!(next(&mut rx).await, kept(1, "/w", json!("/r"), work));
     assert_eq!(next(&mut rx).await, kept(2, "/v", Value::Null, Value::Null));
+    // The watched one stays read-only.
+    let mut read_only = kept(watched, "/s", Value::Null, Value::Null);
+    read_only["watched"] = json!(9);
+    assert_eq!(next(&mut rx).await, read_only);
     // None closes: the settings, the projects and the live agents come again.
     assert_eq!(service.control().await, (0, Control::GetSettings));
     assert_eq!(service.control().await, (0, Control::ListProjects));
@@ -1789,17 +1800,21 @@ async fn a_ui_reloaded_after_a_web_content_crash_keeps_its_terminals() {
     service.writer.send(Frame::terminal(1, "x")).await.unwrap();
     assert_eq!(next(&mut bytes).await, b"x");
     assert_eq!(
-        hive.attach_terminal(3, output().0),
+        hive.attach_terminal(4, output().0),
         Err("no such terminal".into())
     );
 
     // The next reload is an ordinary one: it closes them.
     let (channel, _rx) = ui();
     hive.connect(channel);
-    let mut closed = [service.control().await, service.control().await];
+    let mut closed = [
+        service.control().await,
+        service.control().await,
+        service.control().await,
+    ];
     closed.sort_by_key(|(channel, _)| *channel);
     let close = |channel| (channel, Control::CloseTerminal);
-    assert_eq!(closed, [close(1), close(2)]);
+    assert_eq!(closed, [close(1), close(2), close(watched)]);
 }
 
 /// A terminal of the service's `terminals_kept` (26.16).

@@ -2269,6 +2269,8 @@ test("the mock's shared terminals are watched with what they printed, and unwatc
   const terminals = sharedHere(MOCK_REPOS.slice(0, 2));
   expect(listed).toContainEqual({ type: "terminals", terminals });
   await transport.unwatchTerminal(id);
+  // Unwatched: it is gone.
+  await expect(transport.attachTerminal(id, () => {})).rejects.toThrow("no such terminal");
   await expect(transport.watchTerminal(999, "/w", () => {})).rejects.toThrow(
     "terminal 999 is not open",
   );
