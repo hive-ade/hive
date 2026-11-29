@@ -713,6 +713,7 @@ fn samples() -> Vec<Control> {
                 before: vec![s("fn f() {")],
                 after: vec![s("}")],
                 author: s("me"),
+                author_name: None,
                 ms: 1_700_000_000_000,
                 resolved: false,
                 outdated: false,

@@ -75,7 +75,7 @@ impl Fixture {
             file: file.to_owned(),
             lines: (from, to),
             body: body.to_owned(),
-            author: "ana".to_owned(),
+            author: Author::person("ana", ""),
             ms: 42,
         })
     }
@@ -118,6 +118,7 @@ fn a_comment_keeps_its_lines_text_context_and_author_across_restarts() {
         before: strings(&["let line_1 = 1;", "let line_2 = 2;", "let line_3 = 3;"]),
         after: strings(&["let line_6 = 6;", "let line_7 = 7;", "let line_8 = 8;"]),
         author: "ana".into(),
+        author_name: None,
         ms: 42,
         resolved: false,
         outdated: false,
@@ -456,7 +457,88 @@ fn the_author_is_the_user_without_control_characters() {
     assert_eq!(author_from(None), "you");
     assert_eq!(author_from(Some("z".repeat(100))).len(), AUTHOR_CHARS);
     let user = std::env::var("USER").or(std::env::var("USERNAME"));
-    assert_eq!(author(), author_from(user.ok()));
+    let login = author_from(user.ok());
+    assert_eq!(author(), Author { login, name: None });
+}
+
+#[test]
+fn a_person_is_their_login_and_display_name_cleaned() {
+    let named = |name: &str| Some(name.to_owned());
+    assert_eq!(
+        Author::person("bob", " Bob\u{1b} B. "),
+        Author {
+            login: "bob".into(),
+            name: named("Bob B."),
+        }
+    );
+    // No display name, or nothing left of it: the login is shown.
+    for display in ["", "  ", "\n\u{7}"] {
+        let author = Author::person("bob", display);
+        assert_eq!(author.name, None, "{display:?}");
+    }
+    assert_eq!(Author::person("", "x").login, "you");
+    assert_eq!(AUTHOR_CHARS, 40);
+    let long = Author::person("bob", &"é".repeat(100));
+    assert_eq!(long.name.unwrap().chars().count(), AUTHOR_CHARS);
+}
+
+#[test]
+fn a_comment_stored_before_display_names_shows_its_login() {
+    let fx = Fixture::new();
+    fx.files.set("a.rs", "x\n");
+    // As 27.3 wrote it: no `author_name`.
+    let stored = serde_json::json!({ fx.worktree.clone(): {
+        "next": 1,
+        "comments": [{
+            "id": 1, "file": "a.rs", "from": 1, "to": 1, "body": "old", "code": ["x"],
+            "before": [], "after": [], "author": "ana", "ms": 5, "resolved": false,
+            "outdated": false, "hashes": "", "above": "", "below": "",
+        }],
+        "files": {},
+    }});
+    std::fs::create_dir_all(fx.store().parent().unwrap()).unwrap();
+    std::fs::write(fx.store(), stored.to_string()).unwrap();
+    let listed = fx.list();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        (listed[0].author.as_str(), listed[0].author_name.as_deref()),
+        ("ana", None)
+    );
+    assert_eq!(listed[0].shown_author(), "ana");
+}
+
+#[test]
+fn the_author_s_display_name_is_kept_and_old_comments_keep_theirs() {
+    let fx = Fixture::new();
+    fx.files.set("a.rs", &text(&numbered(3)));
+    fx.add("a.rs", 1, 1, "old").unwrap();
+    let request = Request::Add {
+        file: "a.rs".into(),
+        lines: (2, 2),
+        body: "new".into(),
+        author: Author::person("bob", "Bob"),
+        ms: 43,
+    };
+    let listed = fx.handle(request).unwrap();
+    let shown: Vec<(&str, Option<&str>, &str)> = listed
+        .iter()
+        .map(|c| {
+            (
+                c.author.as_str(),
+                c.author_name.as_deref(),
+                c.shown_author(),
+            )
+        })
+        .collect();
+    assert_eq!(shown, [("ana", None, "ana"), ("bob", Some("Bob"), "Bob")]);
+    // A file written before display names (no `author_name`) reads back with the login shown.
+    let kept = std::fs::read_to_string(fx.store()).unwrap();
+    assert_eq!(kept.matches("author_name").count(), 1, "{kept}");
+    let again = Comments::new(fx.store());
+    let read = |file: &str| fx.files.read(file);
+    let listed = again.handle(&fx.worktree, &read, Request::List).unwrap();
+    assert_eq!(listed[0].shown_author(), "ana");
+    assert_eq!(listed[1].shown_author(), "Bob");
 }
 
 #[test]

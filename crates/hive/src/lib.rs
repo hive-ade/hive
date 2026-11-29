@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod adapter;
+pub mod alerts;
 pub mod anchor;
 pub mod background;
 pub mod bridge;
@@ -14,6 +15,7 @@ pub mod commit;
 pub mod cow;
 pub mod daemon;
 pub mod dirs;
+pub mod fanout;
 #[cfg(unix)]
 pub mod fds;
 pub mod file;
@@ -30,11 +32,13 @@ pub mod login_path;
 pub mod logins;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod mentions;
 pub mod mode;
 pub mod offers;
 pub mod osc;
 pub mod paths;
 pub mod power;
+pub mod presence;
 pub mod procs;
 pub mod projects;
 pub mod provenance;

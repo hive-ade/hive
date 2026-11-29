@@ -214,9 +214,11 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     let mut commits = json!({"type": "commits", "commits": [{"short": long}]});
     check(&mut commits).unwrap();
     assert_eq!(commits["commits"][0]["short"], clipped);
-    // A review comment's lines and author (27.3), and its text at 4096 characters.
+    // A review comment's lines, author and author's display name (27.3, 29.17), and its text
+    // at 4096 characters.
     let mut comments = json!({"type": "comments", "comments": [{
         "code": [long], "before": [long], "after": [long], "author": long, "file": long,
+        "author_name": long,
         "body": "é".repeat(LONG_TEXT + 1),
     }]});
     check(&mut comments).unwrap();
@@ -225,6 +227,7 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
         assert_eq!(comment[key][0], clipped, "{key}");
     }
     assert_eq!(comment["author"], clipped);
+    assert_eq!(comment["author_name"], clipped);
     assert_eq!(comment["file"], long);
     assert_eq!(comment["body"], format!("{}…", "é".repeat(LONG_TEXT)));
     let mut exact = json!({"type": "comments", "body": "a".repeat(LONG_TEXT)});

@@ -47,8 +47,8 @@ const CONTEXT: usize = 3;
 const QUOTE_LINES: usize = 20;
 /// Most characters kept of each line shown.
 const QUOTE_CHARS: usize = 200;
-/// Most characters of an author's name.
-const AUTHOR_CHARS: usize = 64;
+/// Most characters of an author's name: a display name's (spike §8.2).
+const AUTHOR_CHARS: usize = hive_protocol::DISPLAY_LIMIT;
 
 /// A worktree's comments.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -129,7 +129,7 @@ pub enum Request {
         file: String,
         lines: (u32, u32),
         body: String,
-        author: String,
+        author: Author,
         ms: u64,
     },
     Resolve {
@@ -283,7 +283,7 @@ fn add(
     read: Read<'_>,
     (file, (from, to)): (String, (u32, u32)),
     body: String,
-    (author, ms, most): (String, u64, usize),
+    (author, ms, most): (Author, u64, usize),
 ) -> io::Result<()> {
     let body = body.trim();
     if body.is_empty() {
@@ -326,7 +326,8 @@ fn add(
         code: Vec::new(),
         before: Vec::new(),
         after: Vec::new(),
-        author,
+        author: author.login,
+        author_name: author.name,
         ms,
         resolved: false,
         outdated: false,
@@ -420,26 +421,55 @@ fn snapshot(kept: &mut Kept, file: &str, now: &Lines) {
     }
 }
 
-/// Who writes comments here: the service's user (`USER`, `USERNAME` on Windows), "you"
-/// without one. Stage 28 shares comments between people.
-pub fn author() -> String {
+/// Who writes a comment (29.17): set by the service, never by the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Author {
+    /// Their login ([`ReviewComment::author`]).
+    pub login: String,
+    /// Their display name; `None` shows the login.
+    pub name: Option<String>,
+}
+
+impl Author {
+    /// A person by their `login` and `display` name (the owner's from `Share.owner`, a
+    /// teammate's from the Sharing list), each cleaned as [`author_from`] cleans a name; a
+    /// display name with nothing left is none.
+    pub fn person(login: &str, display: &str) -> Self {
+        let name = Some(cleaned(display)).filter(|name| !name.is_empty());
+        Self {
+            login: author_from(Some(login.to_owned())),
+            name,
+        }
+    }
+}
+
+/// Who writes comments here until sharing is wired: the service's user (`USER`, `USERNAME` on
+/// Windows), "you" without one, with no display name. Comments already kept keep their author.
+pub fn author() -> Author {
     let user = std::env::var("USER").or(std::env::var("USERNAME"));
-    author_from(user.ok())
+    Author {
+        login: author_from(user.ok()),
+        name: None,
+    }
 }
 
 /// `name` as an author: without control characters, at most [`AUTHOR_CHARS`] characters;
 /// "you" when nothing is left.
 fn author_from(name: Option<String>) -> String {
+    match cleaned(&name.unwrap_or_default()) {
+        name if name.is_empty() => "you".to_owned(),
+        name => name,
+    }
+}
+
+/// `name` without control characters, at most [`AUTHOR_CHARS`] characters, trimmed.
+fn cleaned(name: &str) -> String {
     let name: String = name
-        .unwrap_or_default()
         .chars()
         .filter(|c| !c.is_control())
         .take(AUTHOR_CHARS)
         .collect();
-    match name.trim() {
-        "" => "you".to_owned(),
-        name => name.to_owned(),
-    }
+    name.trim().to_owned()
 }
 
 /// The file `file` of the worktree at `dir`, checked as `open_file` checks it (relative, inside

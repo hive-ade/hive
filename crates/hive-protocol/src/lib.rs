@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::codec::{Decoder, Encoder};
 
 pub mod keymap;
+pub mod multiplayer;
 
 /// Bumped on every incompatible change to frames or control messages.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -2902,13 +2903,25 @@ pub struct ReviewComment {
     pub code: Vec<String>,
     pub before: Vec<String>,
     pub after: Vec<String>,
-    /// Who wrote it: the service's user for now; Stage 28 shares comments.
+    /// Who wrote it: their login (the service's user before 29.17).
     pub author: String,
+    /// Their display name, set by the service (29.17); `None` on a comment written before it,
+    /// or by someone with none: [`ReviewComment::shown_author`] is then the login. Left out
+    /// when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_name: Option<String>,
     /// When it was written, in milliseconds since the Unix epoch.
     pub ms: u64,
     pub resolved: bool,
     /// Its code is gone from the file (changed or deleted): it stays listed, at its last place.
     pub outdated: bool,
+}
+
+impl ReviewComment {
+    /// How its author is shown: their display name, else their login.
+    pub fn shown_author(&self) -> &str {
+        self.author_name.as_deref().unwrap_or(&self.author)
+    }
 }
 
 /// A changed file marked seen (27.1).
@@ -4317,6 +4330,7 @@ mod tests {
                 before: vec![],
                 after: vec!["y".into()],
                 author: "me".into(),
+                author_name: None,
                 ms: 9,
                 resolved: false,
                 outdated: true,
@@ -4327,6 +4341,34 @@ mod tests {
             br#"{"type":"comments","path":"/r","comments":[{"id":7,"file":"a.rs","from":2,"to":3,"body":"why?","code":["x"],"before":[],"after":["y"],"author":"me","ms":9,"resolved":false,"outdated":true}]}"#
         );
         assert_eq!(Frame::control(0, &comments).to_control().unwrap(), comments);
+        let comment = ReviewComment {
+            id: 7,
+            file: "a.rs".into(),
+            from: 2,
+            to: 3,
+            body: "why?".into(),
+            code: vec![],
+            before: vec![],
+            after: vec![],
+            author: "me".into(),
+            author_name: None,
+            ms: 9,
+            resolved: false,
+            outdated: false,
+        };
+        assert_eq!(comment.shown_author(), "me");
+        // A display name set by the service goes along and is what is shown.
+        let named = ReviewComment {
+            author_name: Some("Me Myself".into()),
+            ..comment
+        };
+        let json = serde_json::to_string(&named).unwrap();
+        assert!(
+            json.contains(r#""author":"me","author_name":"Me Myself","ms":9"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<ReviewComment>(&json).unwrap(), named);
+        assert_eq!(named.shown_author(), "Me Myself");
         let add = Control::AddComment {
             path: "/r".into(),
             file: "a.rs".into(),
