@@ -58,6 +58,8 @@ pub(crate) const ROWS: (u64, u64) = (1, 500);
 /// A shared terminal's size fields, each with its bounds.
 const SIZES: &[(&str, &str, (u64, u64))] =
     &[("terminals", "cols", COLS), ("terminals", "rows", ROWS)];
+/// The most mentions a remote's `mentions` lists (29.17: its service keeps 100 a person).
+pub(crate) const MENTIONS: usize = hive_protocol::multiplayer::MENTIONS_MOST;
 /// The most items of any other list in a remote's message (its service lists at most 50,000
 /// files).
 pub(crate) const LIST: usize = 50_000;
@@ -97,6 +99,9 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("comments", "author"),
     ("comments", "author_name"),
     ("not_allowed", "request"),
+    ("mentions", "id"),
+    ("mentions", "by"),
+    ("mentions", "file"),
 ];
 /// The most characters of a remote's text in [`CLIPPED_LONG`] fields: a review comment's text
 /// is at most 4000.
@@ -145,6 +150,9 @@ pub(crate) struct Rate {
     frames: Window,
     bytes: Window,
     alerts: Window,
+    /// The mention ids of the link's last `mentions` (29.17, at most [`MENTIONS`]): a list
+    /// counts as a notification only with an unread one not among them, as the UI alerts.
+    mentions: Vec<String>,
 }
 
 impl Rate {
@@ -162,7 +170,7 @@ impl Rate {
     /// `message`, read at `now`, would show an OS notification ([`alerting`]); an error once
     /// there were too many.
     pub(crate) fn alert(&mut self, now: Instant, message: &Value) -> Result<(), String> {
-        let n = usize::from(alerting(message));
+        let n = usize::from(alerting(message) || self.new_mention(message));
         if self.alerts.add(now, ALERT_WINDOW, n) > ALERTS {
             return Err(format!(
                 "sent more than {ALERTS} notifications in 10 seconds"
@@ -172,9 +180,24 @@ impl Rate {
     }
 }
 
+impl Rate {
+    /// Whether `message` is a `mentions` (29.17) with an unread mention the link's last one did
+    /// not hold, which the UI alerts on; its ids are kept for the next.
+    fn new_mention(&mut self, message: &Value) -> bool {
+        if message["type"] != "mentions" {
+            return false;
+        }
+        let items = message["items"].as_array().map_or(&[][..], Vec::as_slice);
+        let id = |m: &Value| m["id"].as_str().unwrap_or_default().to_owned();
+        let fresh = (items.iter()).any(|m| m["read"] == false && !self.mentions.contains(&id(m)));
+        self.mentions = items.iter().take(MENTIONS).map(id).collect();
+        fresh
+    }
+}
+
 /// Whether the UI shows an OS notification for `message` (`src/notify.ts`): a command that
 /// finished, a program's notification, a usage alert, or an agent's state or background command
-/// (28.8) that says `notify`.
+/// (28.8) that says `notify`. A `mentions` is counted apart ([`Rate::alert`]).
 pub(crate) fn alerting(message: &Value) -> bool {
     let kind = message["type"].as_str().unwrap_or_default();
     let always = ["command_finished", "terminal_notification", "usage_alert"];
@@ -276,6 +299,12 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
         if kind == list && len > most {
             return Err(format!("sent {len} {list}, over the {most} the app takes"));
         }
+    }
+    let mentions = message["items"].as_array().map_or(0, Vec::len);
+    if kind == "mentions" && mentions > MENTIONS {
+        return Err(format!(
+            "sent {mentions} mentions, over the {MENTIONS} the app takes"
+        ));
     }
     walk(message, &kind, "")
 }

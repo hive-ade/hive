@@ -94,7 +94,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::View { .. }
         | Control::ListSessions
         | Control::ListSessionFiles { .. }
-        | Control::Resync => see(Vec::new()),
+        | Control::Resync
+        // Its own mentions (29.17): the person comes from the session.
+        | Control::ReadMention { .. } => see(Vec::new()),
         Control::SelectSpace { id } => see(vec![Space(id.clone())]),
         // Watch a terminal of a shared space, read-only (29.14a).
         Control::WatchTerminal { terminal, .. } => see(vec![Place::Terminal(*terminal)]),
@@ -302,6 +304,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::Files { .. }
         | Control::Changes { .. }
         | Control::Comments { .. }
+        | Control::Mentions { .. }
         | Control::Commits { .. }
         | Control::Scripts { .. }
         | Control::Sessions { .. }
@@ -399,7 +402,10 @@ macro_rules! tables {
 
 tables! {
     messages {
-        Pass: Welcome | VersionMismatch | Busy | NotAllowed | Limit | Error | FileRange | SpaceFailed;
+        // `mentions` is sent only to its person's own sessions (29.17), never to every session.
+        Pass:
+            Welcome | VersionMismatch | Busy | NotAllowed | Limit | Error | FileRange | SpaceFailed
+            | Mentions;
         Spaces: Spaces;
         Projects: Projects;
         Status: WorktreeStatus;
@@ -433,7 +439,8 @@ tables! {
             | CreateWorktree | CreateIssueWorktree | RemoveWorktree | RenameWorktree | CreateReview
             | PlanBringBack | BringBack | DiscardReview | WatchWorktree | UnwatchWorktree
             | ExpandIgnored | View | ListChanges | ListCommits | MarkSeen | ListComments
-            | AddComment | ResolveComment | DeleteComment | EditComment | ListScripts | ListSessions
+            | AddComment | ResolveComment | DeleteComment | EditComment | ReadMention | ListScripts
+            | ListSessions
             | LocateSession | DeleteSession | MoveSession | WhoWrote | ListSessionFiles
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor

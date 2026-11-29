@@ -473,6 +473,16 @@ label:has(> input[type="checkbox"]:disabled) {
   color: var(--state-error);
 }
 
+/* A mention of the user (29.17): unread ones in the text colour, read ones muted. */
+.inbox-mention {
+  flex: none;
+  color: var(--accent);
+}
+
+.mention-unread {
+  font-weight: 600;
+}
+
 /* A program's OSC 9;4 progress on its terminal's tab (17.25). */
 .tab-progress {
   --fill: var(--state-working);

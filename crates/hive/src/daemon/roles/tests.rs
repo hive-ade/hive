@@ -356,6 +356,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Viewer,
         ),
         (Control::DeleteComment { path: w(), id: 1 }, Viewer),
+        (Control::ReadMention { id: "1".into() }, Viewer),
         (
             Control::EditComment {
                 path: w(),
@@ -616,6 +617,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Files",
     "Changes",
     "Comments",
+    "Mentions",
     "Commits",
     "Scripts",
     "Sessions",
@@ -764,10 +766,13 @@ fn every_place_a_request_names_is_checked() {
         let fields = ["path", "worktree", "project", "cwd", "token", "id"];
         // A session's id is no place: its files are filtered on the way out (D29.9).
         let session = matches!(request, Control::ListSessionFiles { .. });
-        // A terminal watched by its id is a place.
+        // A terminal watched by its id is a place; a mention's id is its person's own, the
+        // person from the session (29.17).
         let watched = matches!(request, Control::WatchTerminal { .. });
+        let mention = matches!(request, Control::ReadMention { .. });
+        let unnamed = session || mention;
         let named = fields.iter().any(|field| json.get(field).is_some());
-        let names = watched || (!session && named);
+        let names = watched || (!unnamed && named);
         assert_eq!(!places(&request).is_empty(), names, "{request:?}");
     }
     let file = Control::SaveFile {
@@ -867,7 +872,8 @@ fn a_teammate_is_sent_only_what_its_audience_lets_it_see() {
             "Limit",
             "Error",
             "FileRange",
-            "SpaceFailed"
+            "SpaceFailed",
+            "Mentions"
         ]
     );
     // Never the owner's alone: settings, accounts, `gh`, usage, diagnostics, the shared

@@ -82,6 +82,18 @@ for (const theme of ["one-dark", "one-light"]) {
     ]);
     await mine.getByRole("button", { name: "Delete comment" }).click();
     await expect(open.locator(".comment-body")).toHaveText(["Keep the header sticky"]);
+    // Alice's comment names this user (29.17): the bell counts it, its inbox item goes there.
+    const bell = page.locator(".pending-bell");
+    await expect(bell).toHaveAttribute("aria-label", "1 pending: notifications");
+    await bell.click();
+    const mention = page.getByRole("menuitem", { name: /alice mentioned you in README\.md:1/ });
+    await expect(mention).toBeVisible();
+    // The new item, its icon and text (its time is the inbox's muted `--text-3`, below AA since
+    // stage 6: on the checkpoint list, as `.connection-state`'s).
+    await expectNoAxeViolations(page, [".inbox .label", ".inbox .inbox-mention"]);
+    await mention.click();
+    await expect(bell).toHaveAttribute("aria-label", "Notifications");
+    await expect(page.getByRole("region", { name: "README.md" })).toBeVisible();
     await page.screenshot({ path: `target/e2e/guest-viewer-${theme}.png` });
     await expectNoAxeViolations(page, AXE_GUEST);
   });

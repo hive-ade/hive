@@ -4,7 +4,13 @@ import {
   alertText,
   backgroundText,
   duration,
+  forgetMentions,
   goToClicked,
+  MENTION_BY_CHARS,
+  MENTION_FILE_CHARS,
+  mentionBy,
+  mentionFile,
+  mentionText,
   notify,
   TONE_GAP_MS,
   terminalAlertText,
@@ -542,4 +548,83 @@ test("clicking a terminal's notification shows that terminal while it is open", 
   useHive.setState({ activeTab: 8 });
   for (const id of ["terminal:9", "terminal:", "7", "gone-agent"]) goToClicked(id);
   expect(useHive.getState().activeTab).toBe(8);
+});
+
+test("a new unread mention plays the tone and notifies, unless its file is in view (29.17)", () => {
+  forgetMentions();
+  const item = (id: string, read = false) => ({
+    id,
+    worktree: "/r",
+    comment: 1,
+    file: "a.rs",
+    line: 3,
+    by: "bob",
+    ms: 1,
+    read,
+  });
+  const mentions = (items: ReturnType<typeof item>[], host?: string) => {
+    const m: HostMessage = { type: "mentions", items, ...(host ? { host } : {}) };
+    notify(m, useHive.getState(), clock);
+    clock += 10 * TONE_GAP_MS;
+  };
+  // A host's first list (at its welcome) only fills the inbox.
+  mentions([item("1")]);
+  expect([tones, shown.length]).toEqual([0, 0]);
+  // A new unread one alerts; one already known, or read, does not.
+  mentions([item("1"), item("2"), item("3", true)]);
+  const click = "mention:\n/r\na.rs\n3";
+  expect([tones, shown]).toEqual([
+    1,
+    [{ title: "bob mentioned you", body: "a.rs:3", agent: click }],
+  ]);
+  mentions([item("1"), item("2")]);
+  expect(tones).toBe(1);
+  // One taken away and given back (its id again, an edit within ten minutes): no more alert.
+  mentions([item("1")]);
+  mentions([item("1"), item("2")]);
+  expect(tones).toBe(1);
+  // A remote's names its host.
+  mentions([], "gpu");
+  mentions([item("5")], "gpu");
+  expect(shown.at(-1)?.body).toBe("a.rs:3 on gpu");
+  // Its file shown on its host, the window not focused: it alerts; focused: nothing.
+  useHive.setState({ openFile: { worktree: "/r", path: "a.rs" }, fileShown: true, focused: false });
+  mentions([item("1"), item("2"), item("6")]);
+  expect(tones).toBe(3);
+  useHive.setState({ focused: true });
+  mentions([item("1"), item("2"), item("6"), item("7")]);
+  expect(tones).toBe(3);
+  // Its link up again (or a new service here): its next list is its first.
+  notify({ type: "welcome", version: "1", distro: null }, useHive.getState(), clock);
+  useHive.setState({ focused: false });
+  mentions([item("8")]);
+  expect(tones).toBe(3);
+  expect(mentionText(item("1"))).toBe("bob mentioned you in a.rs:3");
+});
+
+test("a mention's file name shows without control or bidi characters, at most 200 (29.17)", () => {
+  expect(mentionFile("a\u202eb\u0007c\u2066.rs")).toBe("abc.rs");
+  expect(Array.from(mentionFile("é".repeat(300))).length).toBe(MENTION_FILE_CHARS);
+  expect(MENTION_FILE_CHARS).toBe(200);
+  // Its author too, at most a display name's 40.
+  expect(mentionBy("b\u202eo\u0000b")).toBe("bob");
+  expect(mentionBy("x".repeat(50))).toBe("x".repeat(MENTION_BY_CHARS));
+  const at = { id: "1", worktree: "/r", comment: 1, file: "a.rs", line: 3, ms: 1, read: false };
+  expect(mentionText({ ...at, by: "b\u2066ob" })).toBe("bob mentioned you in a.rs:3");
+});
+
+test("a mention's OS notification, clicked, goes to its comment (29.17)", () => {
+  apply({ type: "projects", projects: MOCK_REPOS });
+  const [shop] = MOCK_REPOS;
+  const worktree = shop?.worktrees[1]?.path as string;
+  goToClicked(`mention:\n${worktree}\nsrc/a.ts\n4`);
+  const s = useHive.getState();
+  expect([s.selection, s.openFile, s.panelView]).toEqual([
+    worktree,
+    { worktree, path: "src/a.ts" },
+    "comments",
+  ]);
+  // A remote's: its host shows.
+  goToClicked("mention:gpu\n/r\na.rs\n1");
+  expect(useHive.getState().host).toBe("gpu");
 });

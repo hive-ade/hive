@@ -261,17 +261,22 @@ fn reading_a_mention_is_per_person() {
 #[test]
 fn a_person_removed_or_a_worktree_gone_drops_their_mentions() {
     let fx = Fixture::new();
+    assert!(fx.mentions.is_empty());
     fx.set("/r", 1, &["bob", "carol"]);
     fx.set("/s", 1, &["bob"]);
+    assert!(!fx.mentions.is_empty());
     let saved = std::fs::read(fx.file()).unwrap();
     // Nothing of theirs: not written again.
     std::fs::write(fx.file(), b"untouched").unwrap();
-    fx.mentions.forget(|login, _| login == "nobody").unwrap();
+    let none = fx.mentions.forget(|login, _| login == "nobody").unwrap();
+    assert!(none.is_empty());
     assert_eq!(std::fs::read(fx.file()).unwrap(), b"untouched");
     std::fs::write(fx.file(), &saved).unwrap();
-    fx.mentions.forget(|login, _| login == "carol").unwrap();
+    let carol = fx.mentions.forget(|login, _| login == "carol").unwrap();
+    assert_eq!(carol, ["carol"]);
     assert_eq!(fx.mentions.list("carol"), []);
-    fx.mentions.forget(|_, m| m.worktree == "/r").unwrap();
+    let bob = fx.mentions.forget(|_, m| m.worktree == "/r").unwrap();
+    assert_eq!(bob, ["bob"]);
     assert_eq!(fx.of("bob"), [(1, false)]);
     assert_eq!(fx.again().list("bob")[0].worktree, "/s");
     assert!(
@@ -551,4 +556,82 @@ fn any_sequence_of_changes_keeps_the_caps_and_reads_back() {
             }
         }
     }
+}
+
+#[test]
+fn a_person_named_again_soon_gets_their_mention_back_unread() {
+    let fx = Fixture::new();
+    let start = std::time::Instant::now();
+    let set = |comment, logins: &[&str], secs| {
+        let logins: Vec<String> = logins.iter().map(|l| (*l).to_owned()).collect();
+        let now = start + std::time::Duration::from_secs(secs);
+        fx.mentions
+            .set_at(&at("/r", comment), &logins, now)
+            .unwrap()
+    };
+    set(1, &["bob"], 0);
+    set(2, &["bob"], 0);
+    let first = fx.mentions.list("bob")[0].id.clone();
+    fx.mentions.read("bob", &first).unwrap();
+    // An edit takes bob away, another names him again within ten minutes: the same mention, in
+    // its place, unread again.
+    assert_eq!(set(1, &[], 10), ["bob"]);
+    assert_eq!(set(1, &["bob"], 20), ["bob"]);
+    let ids: Vec<(String, bool)> = (fx.mentions.list("bob").into_iter())
+        .map(|m| (m.id, m.read))
+        .collect();
+    assert_eq!(ids, [(first.clone(), false), ("2".to_owned(), false)]);
+    // Later than that: a new one.
+    set(1, &[], 30);
+    set(1, &["bob"], 30 + AGAIN.as_secs());
+    let last = fx.mentions.list("bob").pop().unwrap();
+    assert_eq!((last.comment, last.id), (1, "3".to_owned()));
+    // Another comment's mention is never his back.
+    set(2, &[], 2000);
+    set(3, &["bob"], 2001);
+    let ids: Vec<String> = fx.mentions.list("bob").into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, ["3", "4"]);
+    // Given back to a full list: its oldest goes, as for a new one.
+    let full: Vec<u64> = (500..500 + MENTIONS_MOST as u64).collect();
+    for comment in &full {
+        set(*comment, &["dave"], 2500);
+    }
+    // Back to a list one short: all kept, it in its place.
+    set(500, &[], 2500);
+    set(500, &["dave"], 2500);
+    let list = fx.mentions.list("dave");
+    assert_eq!((list.len(), list[0].comment), (MENTIONS_MOST, 500));
+    set(500, &[], 2500);
+    set(1000, &["dave"], 2500);
+    set(500, &["dave"], 2500);
+    let list = fx.mentions.list("dave");
+    assert_eq!(list.len(), MENTIONS_MOST);
+    assert_eq!(list[0].comment, 501);
+    // Only the last few hundred are remembered.
+    for comment in 10..10 + 300 {
+        set(comment, &["carol"], 3000);
+        set(comment, &[], 3000);
+    }
+    set(10, &["carol"], 3001);
+    assert_ne!(fx.mentions.list("carol")[0].id, "5");
+}
+
+#[test]
+fn a_change_that_cannot_be_saved_leaves_what_is_remembered_as_it_was() {
+    let fx = Fixture::new();
+    let start = std::time::Instant::now();
+    let set = |logins: &[&str]| {
+        let logins: Vec<String> = logins.iter().map(|l| (*l).to_owned()).collect();
+        fx.mentions.set_at(&at("/r", 1), &logins, start)
+    };
+    set(&["bob"]).unwrap();
+    let first = fx.mentions.list("bob")[0].id.clone();
+    set(&[]).unwrap();
+    // Naming him again cannot be saved: his taken mention is still remembered.
+    std::fs::remove_file(fx.file()).unwrap();
+    std::fs::create_dir(fx.file()).unwrap();
+    assert!(set(&["bob"]).is_err());
+    std::fs::remove_dir(fx.file()).unwrap();
+    set(&["bob"]).unwrap();
+    assert_eq!(fx.mentions.list("bob")[0].id, first);
 }

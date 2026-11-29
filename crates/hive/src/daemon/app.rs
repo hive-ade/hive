@@ -400,6 +400,8 @@ where
     }
     state.send_settings(&session).await;
     shared_terminals(state, &session);
+    // The owner's: from memory, nothing to list (a teammate's are sent from `share`).
+    state.welcome_mentions(&session);
     resync(state).await;
     // Only the first app after a restart resumes the sessions the last one left.
     let restore = std::mem::take(&mut *state.restore.pending.lock().await);
@@ -520,7 +522,12 @@ pub(super) async fn app_frame(
             // Shared now: the terminals open, for the owner's sidebars (29.14a).
             state.terminals_changed().await;
         }
-        Ok(Control::Resync) => resync(state).await,
+        Ok(Control::Resync) => {
+            resync(state).await;
+            // A reloaded UI cleared its list with the welcome replayed (29.17); the owner's are
+            // from memory (a teammate's `resync` is answered in `share`).
+            state.welcome_mentions(session);
+        }
         Ok(Control::SetSettings { settings }) => {
             let using = |dir: &str| state.projects.using(dir);
             let using_gh = |dir: &str| state.projects.using_gh(dir);
@@ -955,6 +962,7 @@ pub(super) async fn app_frame(
             let by = state.asking(session);
             state.comments(session, path, comments::Request::Delete { id, by });
         }
+        Ok(Control::ReadMention { id }) => state.read_mention(session, id),
         Ok(Control::EditComment { path, id, body }) => {
             let by = state.asking(session);
             let ms = crate::hook::now_ms();

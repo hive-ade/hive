@@ -11,6 +11,8 @@ import {
   CommentInput,
   CommentsView,
   commentsTarget,
+  drafting,
+  dropGoneDrafts,
   endComment,
   endEdit,
   openComments,
@@ -397,4 +399,19 @@ test("the Comment button needs selected lines and opens the input", () => {
   expect(button.title).toBe("Comment on the selected lines (Ctrl+Shift+M)");
   fireEvent.click(button);
   expect(useHive.getState().commenting).toEqual({ worktree: wt, path: "src/a.ts", from: 4, to: 4 });
+});
+
+test("an edit is kept by host and comment, and goes with a comment deleted (29.17)", () => {
+  const mine = comment({ id: 8, body: "mine", can_edit: true });
+  act(() => useHive.setState({ comments: { [wt]: [mine] }, host: "gpu" }));
+  render(<CommentsView worktree={wt} />);
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect([drafting("gpu", wt, 8), drafting(null, wt, 8)]).toEqual([true, false]);
+  // Another worktree's, or another host's, comments leave it.
+  dropGoneDrafts("gpu", "/other", []);
+  dropGoneDrafts(null, wt, []);
+  expect(drafting("gpu", wt, 8)).toBe(true);
+  // Deleted: its edit goes.
+  act(() => useHive.setState({ comments: { [wt]: [] } }));
+  expect(drafting("gpu", wt, 8)).toBe(false);
 });

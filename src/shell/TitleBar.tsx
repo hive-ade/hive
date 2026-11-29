@@ -1,19 +1,21 @@
 import {
   ArrowCircleUpIcon,
+  AtIcon,
   BellIcon,
   GaugeIcon,
   GitMergeIcon,
   GitPullRequestIcon,
 } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useShortcut } from "../keymap";
-import { spaceName } from "../notify";
+import { goToMention, mentionText, spaceName } from "../notify";
 import type { Agent } from "../protocol";
 import { goToAgent } from "../shortcuts";
 import {
   activateTab,
   everyHost,
+  everyMention,
   findWorktree,
   hostView,
   type InboxItem,
@@ -22,9 +24,11 @@ import {
   pendingAgents,
   type RemoveOffer,
   showHost,
+  unreadMentions,
   unseenPending,
   useHive,
 } from "../store";
+import { transport } from "../transport";
 import { isMac, titleBarDoubleClick, watchFullscreen, windowAction } from "../window";
 import { requestUpdate } from "./CloseAppDialog";
 import {
@@ -130,7 +134,8 @@ function UpdateButton() {
  * again on a new alert. F8 (⇧⌘J on macOS) still goes to the next pending agent.
  */
 function PendingBell() {
-  const count = useHive(unseenPending);
+  // The pending agents not seen yet and the unread mentions (29.17).
+  const count = useHive((s) => unseenPending(s) + unreadMentions(s));
   // The bell itself, once rendered: the inbox hangs under it.
   const [bell, setBell] = useState<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
@@ -138,7 +143,10 @@ function PendingBell() {
   const label = count === 0 ? "Notifications" : `${count} pending: notifications`;
   const next = useShortcut("next-pending");
   const toggle = () => {
-    if (!open) markInboxRead();
+    if (!open) {
+      markInboxRead();
+      readMentions();
+    }
     setOpen(!open);
   };
   return (
@@ -162,13 +170,22 @@ function PendingBell() {
   );
 }
 
+/** Opening the inbox reads every mention of the user (29.17): each host's service is told. */
+function readMentions(): void {
+  for (const { host, mention } of everyMention(useHive.getState())) {
+    if (!mention.read) void transport.readMention(mention.id, host);
+  }
+}
+
 /**
  * The bell's dropdown, a menu (arrows move, Enter goes to the agent, Esc closes it): the pending
- * agents first, then the alerts raised, the newest first.
+ * agents first, then the mentions of the user (29.17), then the alerts raised, the newest first.
  */
 function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void }) {
   const pending = useHive(useShallow(pendingAgents));
   const inbox = useHive((s) => s.inbox);
+  const byHost = useHive((s) => s.mentions);
+  const mentions = useMemo(() => everyMention({ mentions: byHost }), [byHost]);
   // Every host's (26.18): their keys never clash (`agentKey`).
   const agents = useHive(useShallow((s) => everyHost(s).agents));
   const tabs = useHive((s) => s.tabs);
@@ -199,7 +216,27 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
           </button>
         );
       })}
-      {pending.length > 0 && inbox.length > 0 && <hr />}
+      {pending.length > 0 && mentions.length > 0 && <hr />}
+      {mentions.map(({ host, mention: m }) => (
+        <button
+          key={`${host ?? ""}\n${m.id}`}
+          type="button"
+          role="menuitem"
+          data-unread={!m.read || undefined}
+          onClick={() => {
+            onClose();
+            goToMention(host, m.worktree, m.file, m.line);
+          }}
+        >
+          <AtIcon className="inbox-mention" size={14} weight="bold" aria-hidden="true" />
+          <span className={m.read ? "label" : "label mention-unread"}>{mentionText(m)}</span>
+          <span className="inbox-meta">
+            {host && `${host} · `}
+            <Ago at={m.ms} />
+          </span>
+        </button>
+      ))}
+      {pending.length + mentions.length > 0 && inbox.length > 0 && <hr />}
       {inbox.map((item) => {
         if ("offer" in item) return <OfferItem key={item.id} item={item} onClose={onClose} />;
         if ("summary" in item) {
@@ -276,7 +313,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
           </button>
         );
       })}
-      {pending.length === 0 && inbox.length === 0 && (
+      {pending.length === 0 && mentions.length === 0 && inbox.length === 0 && (
         <button type="button" role="menuitem" disabled>
           No notifications
         </button>

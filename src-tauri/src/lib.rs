@@ -2296,6 +2296,11 @@ impl Host {
         self.link().send(0, &Control::DeleteComment { path, id })
     }
 
+    /// The user read their mention `id` (29.17); the answer arrives as `mentions`.
+    pub fn read_mention(&self, id: String) -> Result<(), String> {
+        self.link().send(0, &Control::ReadMention { id })
+    }
+
     /// Edits a review comment of the user's own (29.17); the answer arrives as `comments`.
     pub fn edit_comment(&self, path: String, id: u64, body: String) -> Result<(), String> {
         self.link()
@@ -3210,6 +3215,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "files",
     "changes",
     "comments",
+    "mentions",
     "commits",
     "scripts",
     "search_results",
@@ -3851,6 +3857,15 @@ pub mod commands {
         id: u64,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.delete_comment(path, id)
+    }
+
+    #[tauri::command]
+    pub fn read_mention(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.read_mention(id)
     }
 
     #[tauri::command]

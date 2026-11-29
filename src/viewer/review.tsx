@@ -152,17 +152,36 @@ export function endEdit(worktree: string, c: ReviewComment, text: string): void 
 }
 
 /**
- * The comments being edited, by worktree and id, with their text so far: kept outside the item,
- * so an edit goes on when its comment moves to another group (resolved, outdated).
+ * The comments being edited, by host, worktree and id (`draftKey`), with their text so far: kept
+ * outside the item, so an edit goes on when its comment moves to another group (resolved,
+ * outdated).
  */
 const drafts = new Map<string, string>();
+
+/** A comment's key among the `drafts`. */
+const draftKey = (host: string | null, worktree: string, id: number) =>
+  `${host ?? ""}\n${worktree}\n${id}`;
+
+/** Drops the drafts of `host`'s `worktree` whose comment is no longer in `comments` (deleted). */
+export function dropGoneDrafts(host: string | null, worktree: string, comments: ReviewComment[]) {
+  const prefix = draftKey(host, worktree, 0).slice(0, -1);
+  const kept = new Set(comments.map((c) => draftKey(host, worktree, c.id)));
+  for (const key of [...drafts.keys()]) {
+    if (key.startsWith(prefix) && !kept.has(key)) drafts.delete(key);
+  }
+}
+
+/** Whether a comment's edit is open (tests). */
+export const drafting = (host: string | null, worktree: string, id: number) =>
+  drafts.has(draftKey(host, worktree, id));
 
 /**
  * One comment: where it is (a click opens the file there), its code, author, text and actions;
  * Edit and Delete only when the service says this app may (29.17).
  */
 function CommentItem({ worktree, comment: c }: { worktree: string; comment: ReviewComment }) {
-  const key = `${worktree}\n${c.id}`;
+  const host = useHive((s) => s.host);
+  const key = draftKey(host, worktree, c.id);
   const [editing, setShown] = useState(() => drafts.has(key));
   const setEditing = (on: boolean) => {
     if (on) drafts.set(key, drafts.get(key) ?? c.body);
@@ -272,6 +291,8 @@ export function CommentsView({ worktree }: { worktree: string }) {
   const open = comments.filter(sendable);
   // Its scroll, as this worktree's comments were left (28.19).
   const host = useHive((s) => s.host);
+  // A comment deleted takes its edit along.
+  useEffect(() => dropGoneDrafts(host, worktree, comments), [host, worktree, comments]);
   const scroller = useRef<HTMLDivElement>(null);
   const onScroll = useKeptScroll(
     viewKey("comments", host, worktree),

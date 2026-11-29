@@ -220,6 +220,8 @@ export type ServiceMessage =
   | { type: "error"; message: string }
   | ({ type: "changes" } & Changes)
   | { type: "comments"; path: string; comments: ReviewComment[] }
+  // 29.17: this app's person's mentions, all of them, oldest first.
+  | { type: "mentions"; items: Mention[] }
   | ({ type: "commits" } & Commits)
   | ({ type: "scripts" } & WorktreeScripts)
   | ({ type: "file" } & FileText)
@@ -639,6 +641,22 @@ export type ReviewComment = {
   /** Whether this app may edit it (its author's) and delete it (also the owner's), 29.17. */
   can_edit?: boolean;
   can_delete?: boolean;
+};
+
+/**
+ * Mirrors `hive_protocol::multiplayer::Mention` (29.17): a comment that names this app's person,
+ * with its file and first line when it named them.
+ */
+export type Mention = {
+  id: string;
+  worktree: string;
+  comment: number;
+  file: string;
+  line: number;
+  /** Its author's login. */
+  by: string;
+  ms: number;
+  read: boolean;
 };
 
 /** Mirrors `hive_protocol::multiplayer::SeenBy`: how many of a diff's files another person saw. */

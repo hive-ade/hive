@@ -340,6 +340,10 @@ export async function createHostsTransport(
     async unwatchTerminal(id) {
       return (guestIds.has(id) ? guestService : local).unwatchTerminal(id);
     },
+    async readMention(id, host) {
+      if (host !== null && host === guest.host()) return guest.ask("readMention", [id, null]);
+      return (host === MOCK_HOST ? remote : local).readMention(id, null);
+    },
     async openTerminal(cwd, cols, rows, onData, account, host) {
       const there = host === undefined ? useHive.getState().host : host;
       if (there !== null && there === guest.host()) {
