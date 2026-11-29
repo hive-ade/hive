@@ -122,6 +122,20 @@ fn is_name(c: char) -> bool {
     is_word(c) || c == '-'
 }
 
+/// A comment that may mention people: where it is and who wrote it when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Commented<'a> {
+    pub worktree: &'a str,
+    /// Its id in its worktree.
+    pub id: u64,
+    /// Its file and first line now.
+    pub file: &'a str,
+    pub line: u32,
+    /// Its author's login, and when it was written or edited.
+    pub by: &'a str,
+    pub ms: u64,
+}
+
 /// The mentions file's content.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Kept {
@@ -139,8 +153,9 @@ pub struct Mentions {
 }
 
 impl Mentions {
-    /// Reads `file`; a missing one is no mentions, an unreadable, invalid or oversized one is
-    /// moved aside to `mentions.json.corrupt` with a warning, and none are kept.
+    /// Reads `file`; a missing one is no mentions, an unreadable, invalid, oversized or
+    /// inconsistent one ([`check`]) is moved aside to `mentions.json.corrupt` with a warning,
+    /// and none are kept.
     pub fn load(file: PathBuf) -> Self {
         Self::with_limit(file, FILE_LIMIT)
     }
@@ -149,18 +164,20 @@ impl Mentions {
     pub fn with_limit(file: PathBuf, limit: u64) -> Self {
         let read = std::fs::File::open(&file)
             .and_then(|mut f| crate::git::read_limited(&mut f, limit))
-            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other));
+            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other))
+            .and_then(|kept: Kept| check(&kept).map(|()| kept).map_err(io::Error::other));
         let kept = match read {
             Ok(kept) => kept,
             Err(err) => {
                 if err.kind() != io::ErrorKind::NotFound {
                     let aside = file.with_extension("json.corrupt");
+                    let moved =
+                        std::fs::rename(&file, &aside).map(|()| aside.display().to_string());
+                    let moved = moved.unwrap_or_else(|err| format!("nowhere ({err})"));
                     eprintln!(
-                        "hive: warning: ignoring {} ({err}); moved to {}",
-                        file.display(),
-                        aside.display()
+                        "hive: warning: {} is ignored, moved to {moved}: {err}",
+                        file.display()
                     );
-                    let _ = std::fs::rename(&file, aside);
                 }
                 Kept::default()
             }
@@ -177,20 +194,13 @@ impl Mentions {
         self.lock().people.get(login).cloned().unwrap_or_default()
     }
 
-    /// Sets who the comment `comment` of `worktree`, by `by` at `ms`, mentions: `logins` (from
-    /// [`parse`]; none for a comment deleted). Those it no longer names lose its mention, those
-    /// it names anew get one, the others keep theirs as it was. The people whose mentions
-    /// changed, to tell them.
-    pub fn set(
-        &self,
-        worktree: &str,
-        comment: u64,
-        (by, ms): (&str, u64),
-        logins: &[String],
-    ) -> io::Result<Vec<String>> {
+    /// Sets who `comment` mentions: `logins` (from [`parse`]; none for a comment deleted).
+    /// Those it no longer names lose its mention, those it names anew get one, the others keep
+    /// theirs as it was. The people whose mentions changed, to tell them.
+    pub fn set(&self, comment: &Commented<'_>, logins: &[String]) -> io::Result<Vec<String>> {
         let mut kept = self.lock();
         let mut next = kept.clone();
-        let of = |m: &Mention| m.worktree == worktree && m.comment == comment;
+        let of = |m: &Mention| m.worktree == comment.worktree && m.comment == comment.id;
         let mut changed = Vec::new();
         for (login, list) in &mut next.people {
             let before = list.len();
@@ -206,18 +216,22 @@ impl Mentions {
             if list.iter().any(of) {
                 continue;
             }
-            next.next += 1;
+            next.next = next
+                .next
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("no mention ids are left"))?;
             list.push(Mention {
                 id: next.next.to_string(),
-                worktree: worktree.to_owned(),
-                comment,
-                by: by.to_owned(),
-                ms,
+                worktree: comment.worktree.to_owned(),
+                comment: comment.id,
+                file: comment.file.to_owned(),
+                line: comment.line,
+                by: comment.by.to_owned(),
+                ms: comment.ms,
                 read: false,
             });
             if list.len() > MENTIONS_MOST {
-                let oldest = list.iter().position(|m| m.read).unwrap_or(0);
-                list.remove(oldest);
+                drop_oldest(list);
             }
             changed.push(login.clone());
         }
@@ -274,7 +288,7 @@ impl Mentions {
                 *kept = next;
                 return Ok(());
             }
-            drop_oldest(&mut next);
+            drop_from_most(&mut next);
         }
         Err(io::Error::other(format!(
             "mentions.json would be over {} bytes",
@@ -287,27 +301,48 @@ impl Mentions {
     }
 }
 
-/// Drops the oldest mention of `kept`, a read one if any.
-fn drop_oldest(kept: &mut Kept) {
-    // Ids count up: the shorter is the older, then the smaller.
-    let age = |m: &Mention| (m.id.len(), m.id.clone());
-    let oldest = |read: bool| {
-        let all = kept.people.iter().flat_map(|(login, list)| {
-            let at = list
-                .iter()
-                .enumerate()
-                .filter(move |(_, m)| m.read || !read);
-            at.map(move |(i, m)| (age(m), login.clone(), i))
-        });
-        all.min()
-    };
-    let Some((_, login, at)) = oldest(true).or_else(|| oldest(false)) else {
+/// Drops a mention of whoever has the most (the first of them by login), so no one's
+/// mentions push out another's.
+fn drop_from_most(kept: &mut Kept) {
+    let most = kept.people.iter().rev().max_by_key(|(_, list)| list.len());
+    let Some(login) = most.map(|(login, _)| login.clone()) else {
         return;
     };
     if let Some(list) = kept.people.get_mut(&login) {
-        list.remove(at);
+        drop_oldest(list);
     }
     kept.people.retain(|_, list| !list.is_empty());
+}
+
+/// Drops the oldest of `list`'s mentions, a read one if any.
+fn drop_oldest(list: &mut Vec<Mention>) {
+    let at = list.iter().position(|m| m.read).unwrap_or(0);
+    list.drain(at..list.len().min(at + 1));
+}
+
+/// Whether `kept`, as read from the file, holds together: every person a valid login with at
+/// most [`MENTIONS_MOST`] mentions, every id a number up to `next`, given once.
+fn check(kept: &Kept) -> Result<(), String> {
+    let mut ids = std::collections::BTreeSet::new();
+    for (login, list) in &kept.people {
+        check_login(login)?;
+        if list.len() > MENTIONS_MOST {
+            return Err(format!("{login} has more than {MENTIONS_MOST} mentions"));
+        }
+        for mention in list {
+            let id: u64 = mention
+                .id
+                .parse()
+                .map_err(|_| format!("the mention id {:?} is not a number", mention.id))?;
+            if id > kept.next {
+                return Err(format!("the mention id {id} is past the last one given"));
+            }
+            if !ids.insert(id) {
+                return Err(format!("the mention id {id} is given twice"));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

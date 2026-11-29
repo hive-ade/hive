@@ -47,8 +47,8 @@ const CONTEXT: usize = 3;
 const QUOTE_LINES: usize = 20;
 /// Most characters kept of each line shown.
 const QUOTE_CHARS: usize = 200;
-/// Most characters of an author's name.
-const AUTHOR_CHARS: usize = 64;
+/// Most characters of an author's name: a display name's (spike §8.2).
+const AUTHOR_CHARS: usize = hive_protocol::DISPLAY_LIMIT;
 
 /// A worktree's comments.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -55,6 +55,27 @@ impl<T: Serialize + DeserializeOwned + Default + PartialEq> WorktreeStore<T> {
         self.write(&all)
     }
 
+    /// Every worktree's data.
+    pub fn all(&self) -> BTreeMap<String, T> {
+        let _lock = self.lock();
+        self.read()
+    }
+
+    /// Changes every worktree's data with `change` and saves it, as [`WorktreeStore::update`]
+    /// does: the worktrees whose folder is gone and those left with the default are left out.
+    /// Nothing is saved when `change` fails, or the file would be over its cap.
+    pub fn update_all(
+        &self,
+        change: impl FnOnce(&mut BTreeMap<String, T>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let _lock = self.lock();
+        let mut all = self.read();
+        all.retain(|path, _| Path::new(path).is_dir());
+        change(&mut all)?;
+        all.retain(|_, data| *data != T::default());
+        self.write(&all)
+    }
+
     /// Drops the data of `worktrees` (removed ones); nothing is written when none has any.
     pub fn forget(&self, worktrees: &[String]) -> io::Result<()> {
         let _lock = self.lock();
@@ -187,6 +208,38 @@ mod tests {
         store.forget(&[a.clone(), "/x".into()]).unwrap();
         assert_eq!(store.get(&a), data(&[]));
         assert_eq!(store.get(&b), data(&[("k", "v")]));
+    }
+
+    #[test]
+    fn every_worktree_changes_at_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (folder(&tmp, "a"), folder(&tmp, "b"));
+        let file = tmp.path().join("store.json");
+        let store = Store::new(file.clone(), 4096);
+        store.update(&a, |d| d.extend(data(&[("x", "1")]))).unwrap();
+        store.update(&b, |d| d.extend(data(&[("y", "2")]))).unwrap();
+        // A failing change saves nothing.
+        let failed = store.update_all(|all| {
+            all.clear();
+            Err(io::Error::other("no"))
+        });
+        assert_eq!(failed.unwrap_err().to_string(), "no");
+        assert_eq!(store.get(&a), data(&[("x", "1")]));
+        assert_eq!(store.all().len(), 2);
+        // Emptied and gone worktrees are left out; the others are saved.
+        std::fs::remove_dir(&b).unwrap();
+        let c = folder(&tmp, "c");
+        store
+            .update_all(|all| {
+                assert!(!all.contains_key(&b));
+                all.insert(a.clone(), data(&[]));
+                all.insert(c.clone(), data(&[("z", "3")]));
+                Ok(())
+            })
+            .unwrap();
+        let saved: BTreeMap<String, BTreeMap<String, String>> =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved.into_keys().collect::<Vec<_>>(), [c]);
     }
 
     #[test]

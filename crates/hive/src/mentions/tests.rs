@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 
 /// The people of these tests: logins and display names.
@@ -138,6 +140,18 @@ fn any_body_names_only_listed_people_once_at_most_eight_never_the_author() {
     }
 }
 
+/// The comment `id` of `worktree`, by alice at 7 ms, on `a.rs` line 3.
+fn at(worktree: &str, id: u64) -> Commented<'_> {
+    Commented {
+        worktree,
+        id,
+        file: "a.rs",
+        line: 3,
+        by: "alice",
+        ms: 7,
+    }
+}
+
 struct Fixture {
     tmp: tempfile::TempDir,
     mentions: Mentions,
@@ -160,9 +174,7 @@ impl Fixture {
 
     fn set(&self, worktree: &str, comment: u64, logins: &[&str]) -> Vec<String> {
         let logins: Vec<String> = logins.iter().map(|l| (*l).to_owned()).collect();
-        self.mentions
-            .set(worktree, comment, ("alice", 7), &logins)
-            .unwrap()
+        self.mentions.set(&at(worktree, comment), &logins).unwrap()
     }
 
     /// `login`'s mentions as (comment, read).
@@ -190,6 +202,8 @@ fn a_comment_s_mentions_are_kept_per_person_across_restarts() {
             id: "1".into(),
             worktree: "/r".into(),
             comment: 1,
+            file: "a.rs".into(),
+            line: 3,
             by: "alice".into(),
             ms: 7,
             read: false,
@@ -227,7 +241,7 @@ fn an_edit_adds_and_removes_mentions_and_a_delete_removes_them_all() {
     let json = std::fs::read_to_string(fx.file()).unwrap();
     assert_eq!(
         json,
-        r#"{"next":4,"people":{"bob":[{"id":"3","worktree":"/r","comment":2,"by":"alice","ms":7,"read":false}]}}"#
+        r#"{"next":4,"people":{"bob":[{"id":"3","worktree":"/r","comment":2,"file":"a.rs","line":3,"by":"alice","ms":7,"read":false}]}}"#
     );
 }
 
@@ -292,7 +306,7 @@ fn a_person_keeps_a_hundred_the_oldest_read_going_first() {
 }
 
 #[test]
-fn the_file_is_capped_the_oldest_read_going_first() {
+fn the_file_is_capped_from_whoever_has_the_most() {
     let fx = Fixture::new();
     fx.set("/r", 1, &["bob"]);
     let one = std::fs::read(fx.file()).unwrap().len() as u64;
@@ -313,8 +327,15 @@ fn the_file_is_capped_the_oldest_read_going_first() {
         all.sort();
         all
     };
-    // The read one (3) went first, then the oldest (1).
-    assert_eq!(all(&fx), [2, 4, 5]);
+    // Bob's read one (3) went first, then carol's own oldest (2): never another's.
+    assert_eq!(all(&fx), [1, 4, 5]);
+    // Dave, now with the most, gives up his own.
+    fx.set("/r", 6, &["dave"]);
+    assert_eq!(all(&fx), [1, 5, 6]);
+    // A tie: the first by login gives one up (bob, carol and dave have one each).
+    fx.set("/r", 7, &["erin"]);
+    assert_eq!(all(&fx), [5, 6]);
+    assert_eq!(fx.of("erin"), [(7, false)]);
     assert!(std::fs::read(fx.file()).unwrap().len() as u64 <= one * 3);
     // Too small for even one: it goes at once, the ids still counting.
     let small = Fixture::with_limit(one - 1);
@@ -326,7 +347,7 @@ fn the_file_is_capped_the_oldest_read_going_first() {
     let tiny = Fixture::with_limit(json.len() as u64 - 1);
     let err = tiny
         .mentions
-        .set("/r", 1, ("alice", 7), &["bob".to_owned()])
+        .set(&at("/r", 1), &["bob".to_owned()])
         .unwrap_err();
     assert_eq!(err.to_string(), "mentions.json would be over 21 bytes");
     assert_eq!(tiny.mentions.list("bob"), []);
@@ -350,17 +371,96 @@ fn a_corrupt_file_is_moved_aside_and_none_are_kept() {
         let aside = fx.file().with_extension("json.corrupt");
         assert_eq!(std::fs::read(aside).unwrap(), bad);
         // Kept anew from there.
-        mentions
-            .set("/r", 1, ("alice", 7), &["bob".to_owned()])
-            .unwrap();
+        mentions.set(&at("/r", 1), &["bob".to_owned()]).unwrap();
         assert_eq!(fx.again().list("bob")[0].id, "1");
         std::fs::remove_file(fx.file()).unwrap();
     }
     // A folder that cannot be written: the change is refused and not kept.
     let blocked = Mentions::load(fx.file().join("x/mentions.json"));
     std::fs::write(fx.file(), b"").unwrap();
-    assert!(blocked.set("/r", 1, ("a", 1), &["bob".into()]).is_err());
+    assert!(blocked.set(&at("/r", 1), &["bob".into()]).is_err());
     assert_eq!(blocked.list("bob"), []);
+}
+
+/// A mentions file of `next` and `people`, each mention by its id.
+fn file_of(next: u64, people: &[(&str, &[&str])]) -> Vec<u8> {
+    let mention = |id: &str| Mention {
+        id: id.to_owned(),
+        worktree: "/r".into(),
+        comment: 1,
+        file: "a.rs".into(),
+        line: 3,
+        by: "alice".into(),
+        ms: 7,
+        read: false,
+    };
+    let people: BTreeMap<&str, Vec<Mention>> = people
+        .iter()
+        .map(|(login, ids)| (*login, ids.iter().map(|id| mention(id)).collect()))
+        .collect();
+    serde_json::to_vec(&serde_json::json!({"next": next, "people": people})).unwrap()
+}
+
+#[test]
+fn a_file_that_does_not_hold_together_is_corrupt() {
+    let fx = Fixture::new();
+    std::fs::create_dir_all(fx.file().parent().unwrap()).unwrap();
+    let hundred: Vec<String> = (1..=MENTIONS_MOST + 1).map(|i| i.to_string()).collect();
+    let hundred: Vec<&str> = hundred.iter().map(String::as_str).collect();
+    let bad = [
+        // An id past the last one given, an id given twice (for one person or two), one that is
+        // not a number, a login that is not one, too many mentions.
+        file_of(1, &[("bob", &["2"])]),
+        file_of(2, &[("bob", &["1", "1"])]),
+        file_of(2, &[("bob", &["1"]), ("carol", &["1"])]),
+        file_of(2, &[("bob", &["x"])]),
+        file_of(2, &[("Bob", &["1"])]),
+        file_of(200, &[("bob", &hundred)]),
+    ];
+    for bad in bad {
+        std::fs::write(fx.file(), &bad).unwrap();
+        assert_eq!(
+            fx.again().list("bob"),
+            [],
+            "{}",
+            String::from_utf8_lossy(&bad)
+        );
+        assert!(!fx.file().exists());
+    }
+    // At the edges: the last id given, and a hundred.
+    let good = [
+        file_of(2, &[("bob", &["1"]), ("carol", &["2"])]),
+        file_of(200, &[("bob", &hundred[..MENTIONS_MOST])]),
+    ];
+    for good in good {
+        std::fs::write(fx.file(), &good).unwrap();
+        assert!(!fx.again().list("bob").is_empty());
+        assert_eq!(std::fs::read(fx.file()).unwrap(), good);
+    }
+}
+
+#[test]
+fn ids_never_wrap() {
+    let fx = Fixture::new();
+    std::fs::create_dir_all(fx.file().parent().unwrap()).unwrap();
+    let full = file_of(u64::MAX, &[("bob", &["1"])]);
+    std::fs::write(fx.file(), &full).unwrap();
+    let mentions = fx.again();
+    let err = mentions.set(&at("/s", 2), &["carol".into()]).unwrap_err();
+    assert_eq!(err.to_string(), "no mention ids are left");
+    assert_eq!(mentions.list("carol"), []);
+    assert_eq!(std::fs::read(fx.file()).unwrap(), full);
+}
+
+#[test]
+fn a_corrupt_file_that_cannot_be_moved_stays() {
+    let fx = Fixture::new();
+    // Its aside name taken by a folder that is not empty: the rename fails.
+    let aside = fx.file().with_extension("json.corrupt");
+    std::fs::create_dir_all(aside.join("x")).unwrap();
+    std::fs::write(fx.file(), b"{").unwrap();
+    assert_eq!(fx.again().list("bob"), []);
+    assert_eq!(std::fs::read(fx.file()).unwrap(), b"{");
 }
 
 #[test]

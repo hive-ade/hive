@@ -56,6 +56,10 @@ pub struct Mention {
     /// The worktree of the comment, and its id there.
     pub worktree: String,
     pub comment: u64,
+    /// The comment's file and first line when it mentioned them (they may have moved since),
+    /// so the inbox reads "bob mentioned you in src/x.rs:12".
+    pub file: String,
+    pub line: u32,
     /// The comment's author's login.
     pub by: String,
     /// When the comment was written (or last edited), in milliseconds since the Unix epoch.
@@ -126,13 +130,15 @@ mod tests {
             id: "7".into(),
             worktree: "/r".into(),
             comment: 2,
+            file: "src/x.rs".into(),
+            line: 12,
             by: "alice".into(),
             ms: 9,
             read: false,
         };
         round_trip(
             &mention,
-            r#"{"id":"7","worktree":"/r","comment":2,"by":"alice","ms":9,"read":false}"#,
+            r#"{"id":"7","worktree":"/r","comment":2,"file":"src/x.rs","line":12,"by":"alice","ms":9,"read":false}"#,
         );
     }
 }

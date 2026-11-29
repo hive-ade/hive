@@ -16,6 +16,9 @@ pub const VIEWS_PER_SECOND: usize = 20;
 pub const GRACE: Duration = Duration::from_secs(30);
 /// The most dropped apps waiting at once; past it, the one that left first goes.
 pub const GRACE_MOST: usize = 64;
+/// The most dropped apps of one person waiting at once (an `app_id` is the app's to pick);
+/// past it, their app that left first goes.
+pub const PERSON_GRACE_MOST: usize = 4;
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -99,13 +102,27 @@ impl Grace {
     /// `person`'s app `app` dropped at `now`.
     pub fn left(&mut self, person: &str, app: &str, now: Instant) {
         let key = (person.to_owned(), app.to_owned());
-        if !self.left.contains_key(&key) && self.left.len() >= GRACE_MOST {
-            let first = self.left.iter().min_by_key(|(_, at)| **at);
-            if let Some(key) = first.map(|(key, _)| key.clone()) {
-                self.left.remove(&key);
+        if !self.left.contains_key(&key) {
+            let theirs = self.left.keys().filter(|(who, _)| who == person).count();
+            if theirs >= PERSON_GRACE_MOST {
+                self.drop_first(|who| who == person);
+            } else if self.left.len() >= GRACE_MOST {
+                self.drop_first(|_| true);
             }
         }
         self.left.insert(key, now);
+    }
+
+    /// Forgets the app that left first among those of the people `whose` says.
+    fn drop_first(&mut self, whose: impl Fn(&str) -> bool) {
+        let first = self
+            .left
+            .iter()
+            .filter(|((who, _), _)| whose(who))
+            .min_by_key(|(_, at)| **at);
+        if let Some(key) = first.map(|(key, _)| key.clone()) {
+            self.left.remove(&key);
+        }
     }
 
     /// `person`'s app `app` connected again: whether it was still within its grace.
@@ -295,20 +312,42 @@ mod tests {
     fn at_most_so_many_apps_wait() {
         let t0 = Instant::now();
         let mut grace = Grace::default();
+        let who = |i: u64| format!("p{i:03}");
         for i in 0..GRACE_MOST as u64 + 2 {
-            grace.left("bob", &format!("app{i:03}"), t0 + ms(i));
+            grace.left(&who(i), "app", t0 + ms(i));
         }
         assert_eq!(grace.left.len(), GRACE_MOST);
         // The two that left first went.
-        assert!(!grace.back("bob", "app000", t0));
-        assert!(!grace.back("bob", "app001", t0));
-        assert!(grace.back("bob", "app002", t0));
+        assert!(!grace.back(&who(0), "app", t0));
+        assert!(!grace.back(&who(1), "app", t0));
+        assert!(grace.back(&who(2), "app", t0));
         // The same app leaving again is one entry, at its new time, and pushes none out.
-        grace.left("bob", "app002", t0 + ms(400));
-        grace.left("bob", "app003", t0 + ms(500));
+        grace.left(&who(2), "app", t0 + ms(400));
+        grace.left(&who(3), "app", t0 + ms(500));
         assert_eq!(grace.left.len(), GRACE_MOST);
-        assert!(grace.back("bob", "app003", t0 + ms(500) + GRACE - ms(1)));
-        assert!(grace.back("bob", "app004", t0));
+        assert!(grace.back(&who(3), "app", t0 + ms(500) + GRACE - ms(1)));
+        assert!(grace.back(&who(4), "app", t0));
+    }
+
+    #[test]
+    fn one_person_s_fresh_apps_push_out_only_their_own() {
+        let t0 = Instant::now();
+        let mut grace = Grace::default();
+        grace.left("carol", "laptop", t0);
+        for i in 0..10u64 {
+            grace.left("bob", &format!("app{i}"), t0 + ms(i + 1));
+        }
+        assert_eq!(grace.left.len(), PERSON_GRACE_MOST + 1);
+        assert!(grace.back("carol", "laptop", t0));
+        // Bob's last four wait; again with one of them, nothing goes.
+        grace.left("bob", "app9", t0 + ms(20));
+        assert_eq!(grace.left.len(), PERSON_GRACE_MOST);
+        for i in 0..6 {
+            assert!(!grace.back("bob", &format!("app{i}"), t0), "{i}");
+        }
+        for i in 6..10 {
+            assert!(grace.back("bob", &format!("app{i}"), t0), "{i}");
+        }
     }
 
     #[test]

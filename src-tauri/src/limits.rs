@@ -68,7 +68,7 @@ const CLIPPED: &[&str] = &[
 ];
 /// Fields clipped only in one type's messages: `body` is also a pull request's description.
 /// A review comment's lines (27.3) are cut at 200 characters by its service, its author's
-/// display name (29.17) at 64, a background command's line and description (28.8) at 1000 and
+/// display name (29.17) at 40, a background command's line and description (28.8) at 1000 and
 /// 200.
 const CLIPPED_IN: &[(&str, &str)] = &[
     ("terminal_notification", "body"),

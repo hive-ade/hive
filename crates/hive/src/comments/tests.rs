@@ -477,8 +477,34 @@ fn a_person_is_their_login_and_display_name_cleaned() {
         assert_eq!(author.name, None, "{display:?}");
     }
     assert_eq!(Author::person("", "x").login, "you");
+    assert_eq!(AUTHOR_CHARS, 40);
     let long = Author::person("bob", &"é".repeat(100));
     assert_eq!(long.name.unwrap().chars().count(), AUTHOR_CHARS);
+}
+
+#[test]
+fn a_comment_stored_before_display_names_shows_its_login() {
+    let fx = Fixture::new();
+    fx.files.set("a.rs", "x\n");
+    // As 27.3 wrote it: no `author_name`.
+    let stored = serde_json::json!({ fx.worktree.clone(): {
+        "next": 1,
+        "comments": [{
+            "id": 1, "file": "a.rs", "from": 1, "to": 1, "body": "old", "code": ["x"],
+            "before": [], "after": [], "author": "ana", "ms": 5, "resolved": false,
+            "outdated": false, "hashes": "", "above": "", "below": "",
+        }],
+        "files": {},
+    }});
+    std::fs::create_dir_all(fx.store().parent().unwrap()).unwrap();
+    std::fs::write(fx.store(), stored.to_string()).unwrap();
+    let listed = fx.list();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        (listed[0].author.as_str(), listed[0].author_name.as_deref()),
+        ("ana", None)
+    );
+    assert_eq!(listed[0].shown_author(), "ana");
 }
 
 #[test]
