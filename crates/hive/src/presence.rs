@@ -98,13 +98,14 @@ pub struct Grace {
 impl Grace {
     /// `person`'s app `app` dropped at `now`.
     pub fn left(&mut self, person: &str, app: &str, now: Instant) {
-        if self.left.len() >= GRACE_MOST {
+        let key = (person.to_owned(), app.to_owned());
+        if !self.left.contains_key(&key) && self.left.len() >= GRACE_MOST {
             let first = self.left.iter().min_by_key(|(_, at)| **at);
             if let Some(key) = first.map(|(key, _)| key.clone()) {
                 self.left.remove(&key);
             }
         }
-        self.left.insert((person.to_owned(), app.to_owned()), now);
+        self.left.insert(key, now);
     }
 
     /// `person`'s app `app` connected again: whether it was still within its grace.
@@ -302,10 +303,12 @@ mod tests {
         assert!(!grace.back("bob", "app000", t0));
         assert!(!grace.back("bob", "app001", t0));
         assert!(grace.back("bob", "app002", t0));
-        // The same app leaving again is one entry, at its new time.
+        // The same app leaving again is one entry, at its new time, and pushes none out.
+        grace.left("bob", "app002", t0 + ms(400));
         grace.left("bob", "app003", t0 + ms(500));
-        assert_eq!(grace.left.len(), GRACE_MOST - 1);
+        assert_eq!(grace.left.len(), GRACE_MOST);
         assert!(grace.back("bob", "app003", t0 + ms(500) + GRACE - ms(1)));
+        assert!(grace.back("bob", "app004", t0));
     }
 
     #[test]
