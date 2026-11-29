@@ -419,7 +419,8 @@ async fn present(
 
 /// 29.15: alice and bob, each on their own app, see where the other is in the shared space,
 /// and nothing of what is outside it; bob's following of alice is the service's to keep, never
-/// shown to her; a tab naming a path out of its worktree is refused.
+/// shown to her; a tab naming a path out of its worktree is dropped, silently, the rest of the
+/// view still counting.
 async fn presence_in_the_shared_space_only(
     (hive, alice_rx): (&Hive, &mut mpsc::UnboundedReceiver<Value>),
     (team_hive, team_rx): (&Hive, &mut mpsc::UnboundedReceiver<Value>),

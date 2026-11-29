@@ -211,15 +211,18 @@ impl State {
 
     /// Sends each session what is due for it now ([`Room::due`]); when the next is due.
     fn send_presence(&self) -> Option<Instant> {
+        let now = Instant::now();
+        let on = self.sharing_on();
+        // The sessions as they are under the room's lock: one that joins (its `apps` first,
+        // then the room, under that lock) is never seen in the room but not among them, which
+        // would make it leave as closed. Nothing holds `apps` while taking the room.
+        let mut room = self.presence.room();
         let sessions = self.apps.all();
         let named: Vec<Named> = sessions.iter().map(|s| self.named(s)).collect();
         let members: Vec<Member<'_>> = named.iter().map(Named::member).collect();
-        let now = Instant::now();
-        let (due, next) = {
-            let mut room = self.presence.room();
-            let due = room.due(&members, self.sharing_on(), now);
-            (due, room.next(now))
-        };
+        let due = room.due(&members, on, now);
+        let next = room.next(now);
+        drop(room);
         for (id, people) in due {
             if let Some(session) = sessions.iter().find(|s| s.id == id) {
                 self.reply(session, 0, &Control::Presence { people });

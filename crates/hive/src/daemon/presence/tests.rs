@@ -388,3 +388,45 @@ async fn an_unshared_service_sends_no_presence() {
     });
     assert!(quiet.await.is_err());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_app_that_joins_while_lists_go_out_is_never_taken_for_one_closed() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _, _) = service(tmp.path());
+    // Lists going out all the while, on other threads: a join lands between a sender's look at
+    // the sessions and its look at the room, unless both are under one lock.
+    let stop = Arc::new(AtomicBool::new(false));
+    let senders: Vec<_> = (0..3)
+        .map(|_| {
+            let (state, stop) = (state.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    state.send_presence();
+                }
+            })
+        })
+        .collect();
+    let mut joined = Vec::new();
+    for _ in 0..200 {
+        // As a connection joins: in the sessions, then in the room.
+        let (session, _, _) = super::super::test_app(&state, None);
+        state.presence_join(&session);
+        joined.push(session);
+        tokio::task::yield_now().await;
+    }
+    stop.store(true, Ordering::Relaxed);
+    for sender in senders {
+        sender.join().unwrap();
+    }
+    // Every one of them is still in the room: its views are taken.
+    let now = std::time::Instant::now();
+    for session in &joined {
+        assert!(
+            state.presence.room().take(session.id, now),
+            "{}",
+            session.id
+        );
+    }
+    state.end_sharing();
+}
