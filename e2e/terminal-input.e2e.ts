@@ -281,7 +281,7 @@ test("the dead ~ before a key it does not combine with reaches the PTY as ~, a p
   await expect.poll(() => sent(page, id)).toBe("cd ~/~/ã˜");
 });
 
-test("the dead ^ before a key it does not combine with keeps that key in the PTY (29.23)", async ({
+test("every dead key's accent keeps the key after it, and a held ~ goes before a paste (29.23)", async ({
   page,
 }) => {
   await page.goto("/");
@@ -295,9 +295,28 @@ test("the dead ^ before a key it does not combine with keeps that key in the PTY
   const id = await focused(page);
 
   // The Brazilian layout's ^ commits ˆ (U+02C6, a modifier letter): ^ then / was ˆˆ. The key
-  // before and after xterm sent the ˆ; ^ then a stays â.
+  // before and after xterm sent the ˆ; ¨ and ` then / too; ^ then a stays â.
   await deadKey(page, "ˆ", 222, "/");
   await deadKey(page, "ˆ", 222, "/", "", true);
+  await deadKey(page, "¨", 54, "/");
+  await deadKey(page, "`", 222, "/");
   await deadKey(page, "ˆ", 222, "a", "â");
-  await expect.poll(() => sent(page, id)).toBe("ˆ/ˆ/â");
+  await expect.poll(() => sent(page, id)).toBe("ˆ/ˆ/¨/`/â");
+  // The dead ~ xterm sent, then a paste before any key: the layout's ˜ first, then the paste.
+  await page.evaluate(async () => {
+    const area = document.activeElement as HTMLTextAreaElement;
+    const composition = (type: string, data: string) =>
+      area.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }));
+    composition("compositionstart", "");
+    composition("compositionupdate", "˜");
+    area.value += "˜";
+    composition("compositionend", "˜");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await page.evaluate(async (id) => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    terminal(id).paste("x");
+  }, id);
+  await expect.poll(() => sent(page, id)).toBe("ˆ/ˆ/¨/`/â˜x");
 });
