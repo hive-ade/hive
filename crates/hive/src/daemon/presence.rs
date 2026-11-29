@@ -223,10 +223,10 @@ impl State {
         let due = room.due(&members, on, now);
         let next = room.next(now);
         drop(room);
-        for (id, people) in due {
-            if let Some(session) = sessions.iter().find(|s| s.id == id) {
-                self.reply(session, 0, &Control::Presence { people });
-            }
+        // Each of them among `sessions` (the members `due` was given).
+        let to = |(id, people)| Some((sessions.iter().find(|s| s.id == id)?, people));
+        for (session, people) in due.into_iter().filter_map(to) {
+            self.reply(session, 0, &Control::Presence { people });
         }
         next
     }
@@ -252,5 +252,7 @@ async fn tick(state: Weak<State>, wake: Arc<Notify>) {
     }
 }
 
+// Over a shared service: Unix only, as `share::testing` is.
 #[cfg(test)]
+#[cfg(unix)]
 mod tests;

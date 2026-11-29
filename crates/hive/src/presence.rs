@@ -834,6 +834,7 @@ mod tests {
 
     #[test]
     fn a_window_without_the_focus_for_five_minutes_is_away() {
+        assert_eq!(AWAY, Duration::from_secs(300));
         let t0 = Instant::now();
         let mut room = Room::default();
         let both = [ALICE, BOB];

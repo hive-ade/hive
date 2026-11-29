@@ -166,6 +166,16 @@ async fn the_owner_and_a_teammate_see_where_each_other_is_in_the_shared_spaces_o
         (&seen[0].worktree, &seen[0].tab, seen[0].line),
         (&None, &None, None)
     );
+    // The shared repository gone from what the apps were sent: bob's place is named no more.
+    let removed = Control::ProjectRemoved {
+        id: shared_repo.clone(),
+    };
+    state.to_app(0, &removed).await;
+    let seen = settled(&mut alice, |p| {
+        p.first().is_some_and(|p| p.worktree.is_none())
+    })
+    .await;
+    assert_eq!((&seen[0].tab, seen[0].line), (&None, None));
     // Alice's own space shared too: named at once, from her last view.
     let both = Sharing {
         spaces: vec![crate::spaces::DEFAULT_ID.into(), space(&state, "Own")],
@@ -281,6 +291,22 @@ async fn a_view_is_checked_and_whom_it_follows_kept_never_sent() {
             .await
             .unwrap();
     }
+    // Bob follows alice, the owner: kept too.
+    let sessions = state.apps.all();
+    let bob_id = sessions.iter().find(|s| !s.owner()).unwrap().id;
+    bob.1
+        .send(Frame::control(0, &follow("alice", &alice_app)))
+        .await
+        .unwrap();
+    let kept = || state.presence.room().following(bob_id).is_some();
+    let wait = async {
+        while !kept() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), wait)
+        .await
+        .unwrap();
     // Bob off the Sharing list: his app is closed, and followed no more.
     state.share.store.set(on(Vec::new())).unwrap();
     tokio::task::block_in_place(|| state.apply_sharing());

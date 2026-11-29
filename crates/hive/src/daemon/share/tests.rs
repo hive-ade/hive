@@ -2589,7 +2589,7 @@ async fn a_comment_request_that_changes_nothing_is_answered_to_its_asker_only() 
     };
     let answer = review(&mut bob, &unknown).await;
     assert_eq!(rights(&answer), []);
-    let quiet = tokio::time::timeout(Duration::from_millis(200), alice.0.next()).await;
+    let quiet = quiet_for(&mut alice, Duration::from_millis(200)).await;
     assert!(quiet.is_err(), "{quiet:?}");
     // A change goes to everyone.
     let add = Control::AddComment {
