@@ -40,6 +40,32 @@ fn welcomed_as(owner: Option<&str>, name: &str, display: &str) -> Value {
 }
 
 #[test]
+fn every_control_and_invisible_character_is_left_out_of_a_display_name() {
+    let invisible_ones = [
+        '\u{7}',
+        '\u{AD}',
+        '\u{34F}',
+        '\u{61C}',
+        '\u{180E}',
+        '\u{200D}',
+        '\u{202E}',
+        '\u{2066}',
+        '\u{3164}',
+        '\u{FE0F}',
+        '\u{FEFF}',
+        '\u{FFA0}',
+        '\u{FFFA}',
+        '\u{E0041}',
+    ];
+    for c in invisible_ones {
+        assert!(invisible(c), "{:x}", c as u32);
+    }
+    for c in ['a', 'é', '✓', ' ', '\u{2027}', '\u{FFFC}'] {
+        assert!(!invisible(c), "{:x}", c as u32);
+    }
+}
+
+#[test]
 fn who_a_joined_hive_takes_the_user_for_is_shown_only_when_it_is_fit_to_show() {
     let ok = welcomed_as(Some("alice"), "bob", "Bob");
     assert_eq!(
