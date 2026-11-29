@@ -315,6 +315,33 @@ test("an OSC 8 link opens outside the app, only when safe; never a browser dialo
   openSpy.mockRestore();
 });
 
+test("no OSC 52 handler: what a terminal prints never writes the clipboard (spike §8)", async () => {
+  // A teammate may drive a terminal (29.14): a clipboard handler (xterm's ClipboardAddon) would
+  // let them write the owner's clipboard. Adding one must fail this test.
+  const writeSpy = spyOn(navigator.clipboard, "writeText");
+  const { term } = await open();
+  // xterm's OSC parser, every handler registered on the terminal the app made: xterm's own
+  // (OSC 8 links among them) and the prompt marks' 133, never 52.
+  type Parser = { _handlers: Record<string, unknown[]> };
+  const core = (
+    term as unknown as { _core: { _inputHandler: { _parser: { _oscParser: Parser } } } }
+  )._core;
+  const handlers = core._inputHandler._parser._oscParser._handlers;
+  const registered = Object.keys(handlers).filter((id) => (handlers[id]?.length ?? 0) > 0);
+  expect(registered).toContain("8");
+  expect(registered).toContain("133");
+  expect(registered).not.toContain("52");
+  term.write("\x1b]52;c;aGVsbG8=\x07");
+  await written(term);
+  expect(writeSpy).not.toHaveBeenCalled();
+  writeSpy.mockRestore();
+  // Nor is the addon a dependency.
+  const { dependencies, devDependencies } = await import("../package.json");
+  expect(Object.keys({ ...dependencies, ...devDependencies })).not.toContain(
+    "@xterm/addon-clipboard",
+  );
+});
+
 test("a refused open leaves no terminal and no tab", async () => {
   const openSpy = spyOn(transport, "openTerminal").mockRejectedValue(new Error("disconnected"));
   await expect(openTerminal("/w")).rejects.toThrow("disconnected");
