@@ -560,16 +560,19 @@ class AccentKey {
    * as it is, and the accents keep waiting. The dead ~'s `˜` is held back (`tilde`).
    */
   through(data: string): string {
-    let out = "";
+    // Whatever xterm sends after the held `˜` (a paste, its own reports) goes after it (29.23).
+    let out = this.tilde ? DEAD_TILDE : "";
+    this.tilde = false;
     let left = data;
     while (this.waiting[0] && left.startsWith(this.waiting[0].accent)) {
       const { accent, out: sent, rest } = this.waiting.shift() as AccentWaiting;
       out += sent + rest;
       left = left.slice(accent.length);
     }
-    if (isMac() && this.unsent === DEAD_TILDE && left.startsWith(DEAD_TILDE)) {
+    // The `˜` alone only: held back with more after it, it would go after that.
+    if (isMac() && this.unsent === DEAD_TILDE && left === DEAD_TILDE) {
       this.tilde = true;
-      left = left.slice(DEAD_TILDE.length);
+      left = "";
     }
     // The last accent is sent (with others xterm sends in one piece, or after them).
     if (this.unsent && (this.tilde || left.includes(this.unsent))) this.unsent = "";
@@ -620,9 +623,14 @@ class AccentKey {
     return true;
   }
 
-  /** Sends what is still waiting, in order (`keydown`). */
+  /**
+   * Sends what is still waiting, in order (`keydown`): each key, with the `~` of a dead ~ xterm
+   * never sent (29.23); any other accent xterm sent otherwise (not first in its data) went as it was.
+   */
   private flush(): void {
-    const rests = this.waiting.splice(0).map(({ rest }) => rest);
+    const rests = this.waiting
+      .splice(0)
+      .map(({ accent, out, rest }) => (out === accent ? rest : out + rest));
     if (rests.join("")) this.term.input(rests.join(""));
   }
 
@@ -731,8 +739,15 @@ const DEAD_TILDE = "˜";
 /** At most that many keys wait for their accents (`AccentKey`); far more than a task takes. */
 const MAX_WAITING = 64;
 
-/** Whether a composition's text is an accent: one code point, not a letter (an IME's are). */
-const accentText = (text: string) => [...text].length === 1 && !/\p{L}/u.test(text);
+/** The spacing accents macOS' dead keys commit (^ commits `ˆ`, a modifier letter, 29.23). */
+const SPACING_ACCENTS = new Set(["ˆ", "˜", "´", "¨", "`"]);
+
+/**
+ * Whether a composition's text is an accent: one code point, not a letter (an IME's are), or a
+ * spacing accent a dead key commits (`SPACING_ACCENTS`).
+ */
+const accentText = (text: string) =>
+  [...text].length === 1 && (SPACING_ACCENTS.has(text) || !/\p{L}/u.test(text));
 
 /** The Option keys held down (`AltLeft`, `AltRight`), for `optionMeta`. */
 const optionsDown = new Set<string>();

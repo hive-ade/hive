@@ -280,3 +280,24 @@ test("the dead ~ before a key it does not combine with reaches the PTY as ~, a p
   }, id);
   await expect.poll(() => sent(page, id)).toBe("cd ~/~/ã˜");
 });
+
+test("the dead ^ before a key it does not combine with keeps that key in the PTY (29.23)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Projects" })
+    .getByRole("button", { name: "fix-login" })
+    .click();
+  await page.getByTitle("New terminal or file").click();
+  await page.getByRole("menuitem", { name: "Terminal" }).click();
+  await expect(page.locator(".terminal-pane:not([hidden]) .xterm-helper-textarea")).toBeFocused();
+  const id = await focused(page);
+
+  // The Brazilian layout's ^ commits ˆ (U+02C6, a modifier letter): ^ then / was ˆˆ. The key
+  // before and after xterm sent the ˆ; ^ then a stays â.
+  await deadKey(page, "ˆ", 222, "/");
+  await deadKey(page, "ˆ", 222, "/", "", true);
+  await deadKey(page, "ˆ", 222, "a", "â");
+  await expect.poll(() => sent(page, id)).toBe("ˆ/ˆ/â");
+});
