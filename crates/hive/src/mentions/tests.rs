@@ -66,9 +66,9 @@ fn self_mentions_repeats_and_names_past_eight_are_left_out() {
     let named = parse(&body, &people, "u11");
     let expected: Vec<String> = (2..11).rev().map(|i| format!("u{i}")).collect();
     assert_eq!(named, expected[..PER_COMMENT]);
-    // An invalid login on the list is never a name; its display name still is.
+    // An invalid login on the list is never a name, nor is its display name.
     let odd = [("Bad Login", "Odd"), ("x", "")];
-    assert_eq!(parse("@Bad @Odd @x", &odd, "nobody"), ["Bad Login", "x"]);
+    assert_eq!(parse("@Bad @Odd @x", &odd, "nobody"), ["x"]);
 }
 
 /// A small deterministic generator for the property tests (no `proptest` in the workspace).
@@ -414,7 +414,6 @@ fn a_file_that_does_not_hold_together_is_corrupt() {
         file_of(2, &[("bob", &["1", "1"])]),
         file_of(2, &[("bob", &["1"]), ("carol", &["1"])]),
         file_of(2, &[("bob", &["x"])]),
-        file_of(2, &[("Bob", &["1"])]),
         file_of(200, &[("bob", &hundred)]),
     ];
     for bad in bad {
@@ -437,6 +436,40 @@ fn a_file_that_does_not_hold_together_is_corrupt() {
         assert!(!fx.again().list("bob").is_empty());
         assert_eq!(std::fs::read(fx.file()).unwrap(), good);
     }
+}
+
+#[test]
+fn a_login_that_is_not_one_is_never_mentioned_nor_kept() {
+    // The owner's login on a directory-backed host, say.
+    let people = [("john.doe", "John"), ("bob", "Bobby")];
+    assert_eq!(parse("@John @john.doe @Bobby", &people, "x"), ["bob"]);
+    // Its display name is no one's then: it clashes with nothing.
+    let clash = [("John", "bob2"), ("carol", "John")];
+    assert_eq!(parse("@john @bob2", &clash, "x"), ["carol"]);
+    let fx = Fixture::new();
+    let err = fx
+        .mentions
+        .set(&at("/r", 1), &["bob".into(), "john.doe".into()])
+        .unwrap_err();
+    assert!(err.to_string().contains("john.doe"), "{err}");
+    assert_eq!(fx.mentions.list("bob"), []);
+    assert!(!fx.file().exists());
+    // One in the file: only theirs go, everyone else's stay, the file in place.
+    std::fs::create_dir_all(fx.file().parent().unwrap()).unwrap();
+    let file = file_of(
+        3,
+        &[("bob", &["1"]), ("John.Doe", &["2"]), ("carol", &["3"])],
+    );
+    std::fs::write(fx.file(), &file).unwrap();
+    let mentions = fx.again();
+    assert_eq!(mentions.list("bob")[0].id, "1");
+    assert_eq!(mentions.list("carol")[0].id, "3");
+    assert_eq!(mentions.list("John.Doe"), []);
+    assert_eq!(std::fs::read(fx.file()).unwrap(), file);
+    assert!(!fx.file().with_extension("json.corrupt").exists());
+    mentions.set(&at("/r", 9), &["bob".into()]).unwrap();
+    let saved = std::fs::read_to_string(fx.file()).unwrap();
+    assert!(!saved.contains("John.Doe"), "{saved}");
 }
 
 #[test]

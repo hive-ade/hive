@@ -59,23 +59,26 @@ struct Name<'a> {
     display: bool,
 }
 
-/// What `people` may be named by: each valid login, and each display name that has no space,
-/// is no one else's (letter case aside) and is not another person's login.
+/// What `people` may be named by: each person whose login is valid ([`check_login`]; any
+/// other, the owner's on a directory-backed host say, is never mentioned), by their login and
+/// by their display name when it has no space, is no one else's (letter case aside) and is not
+/// another person's login.
 fn names<'a>(people: &[(&'a str, &'a str)]) -> Vec<Name<'a>> {
     let mut names = Vec::new();
     for &(login, display) in people {
-        if check_login(login).is_ok() {
-            names.push(Name {
-                text: login.to_owned(),
-                login,
-                display: false,
-            });
+        if check_login(login).is_err() {
+            continue;
         }
+        names.push(Name {
+            text: login.to_owned(),
+            login,
+            display: false,
+        });
         let lower = display.trim().to_lowercase();
         let spaceless = !lower.is_empty() && !lower.chars().any(char::is_whitespace);
         let theirs = |(other, shown): &(&str, &str)| {
             let same = shown.trim().to_lowercase() == lower || other.to_lowercase() == lower;
-            *other != login && same
+            *other != login && same && check_login(other).is_ok()
         };
         if spaceless && !people.iter().any(theirs) {
             names.push(Name {
@@ -165,7 +168,7 @@ impl Mentions {
         let read = std::fs::File::open(&file)
             .and_then(|mut f| crate::git::read_limited(&mut f, limit))
             .and_then(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other))
-            .and_then(|kept: Kept| check(&kept).map(|()| kept).map_err(io::Error::other));
+            .and_then(|kept: Kept| check(valid(kept)).map_err(io::Error::other));
         let kept = match read {
             Ok(kept) => kept,
             Err(err) => {
@@ -198,6 +201,9 @@ impl Mentions {
     /// Those it no longer names lose its mention, those it names anew get one, the others keep
     /// theirs as it was. The people whose mentions changed, to tell them.
     pub fn set(&self, comment: &Commented<'_>, logins: &[String]) -> io::Result<Vec<String>> {
+        for login in logins {
+            check_login(login).map_err(io::Error::other)?;
+        }
         let mut kept = self.lock();
         let mut next = kept.clone();
         let of = |m: &Mention| m.worktree == comment.worktree && m.comment == comment.id;
@@ -304,13 +310,11 @@ impl Mentions {
 /// Drops a mention of whoever has the most (the first of them by login), so no one's
 /// mentions push out another's.
 fn drop_from_most(kept: &mut Kept) {
-    let most = kept.people.iter().rev().max_by_key(|(_, list)| list.len());
-    let Some(login) = most.map(|(login, _)| login.clone()) else {
+    let most = kept.people.values_mut().rev().max_by_key(|list| list.len());
+    let Some(list) = most else {
         return;
     };
-    if let Some(list) = kept.people.get_mut(&login) {
-        drop_oldest(list);
-    }
+    drop_oldest(list);
     kept.people.retain(|_, list| !list.is_empty());
 }
 
@@ -320,12 +324,24 @@ fn drop_oldest(list: &mut Vec<Mention>) {
     list.drain(at..list.len().min(at + 1));
 }
 
-/// Whether `kept`, as read from the file, holds together: every person a valid login with at
-/// most [`MENTIONS_MOST`] mentions, every id a number up to `next`, given once.
-fn check(kept: &Kept) -> Result<(), String> {
+/// `kept` as read from the file without the people whose login is not one ([`check_login`]),
+/// with a warning: theirs alone are dropped.
+fn valid(mut kept: Kept) -> Kept {
+    kept.people.retain(|login, _| {
+        let valid = check_login(login);
+        if let Err(why) = &valid {
+            eprintln!("hive: warning: mentions.json: dropping the mentions of {login:?}: {why}");
+        }
+        valid.is_ok()
+    });
+    kept
+}
+
+/// `kept`, as read from the file, when it holds together: every person with at most
+/// [`MENTIONS_MOST`] mentions, every id a number up to `next`, given once.
+fn check(kept: Kept) -> Result<Kept, String> {
     let mut ids = std::collections::BTreeSet::new();
     for (login, list) in &kept.people {
-        check_login(login)?;
         if list.len() > MENTIONS_MOST {
             return Err(format!("{login} has more than {MENTIONS_MOST} mentions"));
         }
@@ -342,7 +358,7 @@ fn check(kept: &Kept) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    Ok(kept)
 }
 
 #[cfg(test)]

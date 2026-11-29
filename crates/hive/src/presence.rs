@@ -119,10 +119,9 @@ impl Grace {
             .left
             .iter()
             .filter(|((who, _), _)| whose(who))
-            .min_by_key(|(_, at)| **at);
-        if let Some(key) = first.map(|(key, _)| key.clone()) {
-            self.left.remove(&key);
-        }
+            .min_by_key(|(_, at)| **at)
+            .map(|(key, _)| key.clone());
+        self.left.retain(|key, _| Some(key) != first.as_ref());
     }
 
     /// `person`'s app `app` connected again: whether it was still within its grace.

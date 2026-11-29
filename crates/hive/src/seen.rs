@@ -318,9 +318,10 @@ fn budget(
             )));
         };
         let theirs = worktrees.get_mut(&worktree);
-        if let Some(marks) = theirs.and_then(|people| people.guests.get_mut(login)) {
+        let marks = theirs.and_then(|people| people.guests.get_mut(login));
+        marks.into_iter().for_each(|marks| {
             marks.remove(&base);
-        }
+        });
     }
     for people in worktrees.values_mut() {
         people.guests.retain(|_, marks| !marks.is_empty());

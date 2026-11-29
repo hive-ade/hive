@@ -4307,14 +4307,26 @@ mod tests {
             br#"{"type":"comments","path":"/r","comments":[{"id":7,"file":"a.rs","from":2,"to":3,"body":"why?","code":["x"],"before":[],"after":["y"],"author":"me","ms":9,"resolved":false,"outdated":true}]}"#
         );
         assert_eq!(Frame::control(0, &comments).to_control().unwrap(), comments);
-        let Control::Comments { comments: list, .. } = &comments else {
-            unreachable!()
+        let comment = ReviewComment {
+            id: 7,
+            file: "a.rs".into(),
+            from: 2,
+            to: 3,
+            body: "why?".into(),
+            code: vec![],
+            before: vec![],
+            after: vec![],
+            author: "me".into(),
+            author_name: None,
+            ms: 9,
+            resolved: false,
+            outdated: false,
         };
-        assert_eq!(list[0].shown_author(), "me");
+        assert_eq!(comment.shown_author(), "me");
         // A display name set by the service goes along and is what is shown.
         let named = ReviewComment {
             author_name: Some("Me Myself".into()),
-            ..list[0].clone()
+            ..comment
         };
         let json = serde_json::to_string(&named).unwrap();
         assert!(
