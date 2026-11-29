@@ -1378,6 +1378,8 @@ test("on macOS every spacing accent a dead key commits keeps the key after it, ^
     const none = { ctrlKey: false, shiftKey: false, keyCode: 222 };
     expect(press(term, `${letter}x`, none).defaultPrevented).toBe(false);
   }
+  // Only xterm's own sends: each commit once, no key Hive took after it.
+  expect(sent()).toBe("ーʰ");
   write.mockRestore();
 });
 
