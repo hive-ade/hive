@@ -191,6 +191,29 @@ pub(super) struct Session {
     worktrees_sent: Mutex<HashMap<String, Sent>>,
     /// A teammate's selected space; the owner's is the service's current one.
     space: Mutex<Option<String>>,
+    /// A teammate's work in flight (29.13b): at most [`IN_FLIGHT`] of its requests at once.
+    work: Work,
+}
+
+/// The most requests of a teammate's at work at once (29.13b): past it, `busy`.
+#[cfg(unix)]
+pub const IN_FLIGHT: usize = 16;
+
+/// How long a teammate waits between two of its GitHub requests of one kind about one project
+/// (29.13b): they run `gh` on the owner's login and rate limit.
+#[cfg(unix)]
+pub const GH_EVERY: Duration = Duration::from_secs(2);
+
+/// A teammate's requests at work: the permits they hold, the tasks they run (aborted when the
+/// session ends), and when each kind of GitHub request last ran.
+#[derive(Default)]
+struct Work {
+    permits: Option<Arc<tokio::sync::Semaphore>>,
+    /// The permit of the request being handled, for the task it starts.
+    held: Mutex<Option<tokio::sync::OwnedSemaphorePermit>>,
+    tasks: Mutex<Vec<tokio::task::AbortHandle>>,
+    #[cfg(unix)]
+    asked: Mutex<HashMap<(String, String), Instant>>,
 }
 
 impl Session {
@@ -218,6 +241,7 @@ impl Session {
             scripted: Mutex::default(),
             worktrees_sent: Mutex::default(),
             space: Mutex::new(space),
+            work: Work::default(),
         }
     }
 
@@ -226,6 +250,75 @@ impl Session {
     pub(super) fn closed_by(mut self, close: Arc<Notify>) -> Self {
         self.close = close;
         self
+    }
+
+    /// The same session, with at most `requests` at work at once (a teammate's, [`IN_FLIGHT`]).
+    #[cfg(unix)]
+    pub(super) fn bounded(mut self, requests: usize) -> Self {
+        self.work.permits = Some(Arc::new(tokio::sync::Semaphore::new(requests)));
+        self
+    }
+
+    /// Takes a place for one more request at work: false when it has [`IN_FLIGHT`] already.
+    /// Unbounded (the owner's), always true. The place is held by the task the request starts
+    /// ([`Session::spawn`]), else given back by [`Session::done`].
+    #[cfg(unix)]
+    pub(super) fn begin(&self) -> bool {
+        let Some(permits) = &self.work.permits else {
+            return true;
+        };
+        let permit = permits.clone().try_acquire_owned();
+        let taken = permit.is_ok();
+        *lock(&self.work.held) = permit.ok();
+        taken
+    }
+
+    /// The request handled started no task: its place is given back.
+    #[cfg(unix)]
+    pub(super) fn done(&self) {
+        lock(&self.work.held).take();
+    }
+
+    /// Runs `work`, a request's, as a task: holding the request's place; a bounded session's
+    /// is aborted when the session ends ([`Session::stop_work`]).
+    pub(super) fn spawn<F>(&self, work: F) -> tokio::task::JoinHandle<()>
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let permit = lock(&self.work.held).take();
+        let task = tokio::spawn(async move {
+            let _permit = permit;
+            work.await;
+        });
+        if self.work.permits.is_some() {
+            let mut tasks = lock(&self.work.tasks);
+            tasks.retain(|task| !task.is_finished());
+            tasks.push(task.abort_handle());
+        }
+        task
+    }
+
+    /// Ends the work its requests left running (its session ended).
+    pub(super) fn stop_work(&self) {
+        for task in lock(&self.work.tasks).drain(..) {
+            task.abort();
+        }
+    }
+
+    /// Whether a GitHub request of `kind` about `project` may run now: none of its ran within
+    /// [`GH_EVERY`] before `now`; if so, noted as running now.
+    #[cfg(unix)]
+    pub(super) fn may_ask_github(&self, kind: &str, project: &str, now: Instant) -> bool {
+        let mut asked = lock(&self.work.asked);
+        let key = (kind.to_owned(), project.to_owned());
+        let due = asked
+            .get(&key)
+            .is_none_or(|last| now.saturating_duration_since(*last) >= GH_EVERY);
+        if due {
+            // Bounded: one entry per kind and project of the shared spaces it asked about.
+            asked.insert(key, now);
+        }
+        due
     }
 
     pub(super) fn owner(&self) -> bool {
@@ -407,6 +500,21 @@ impl Session {
                     truncated: *truncated,
                 }
             }
+            (
+                Audience::SessionFiles,
+                Control::SessionFiles {
+                    id,
+                    files,
+                    truncated,
+                },
+            ) => Control::SessionFiles {
+                id: id.clone(),
+                files: (files.iter())
+                    .filter(|file| self.sees(&file.worktree, Some(scope)))
+                    .cloned()
+                    .collect(),
+                truncated: *truncated,
+            },
             _ => return None,
         };
         Some(shown)

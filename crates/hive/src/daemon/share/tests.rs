@@ -1500,11 +1500,6 @@ async fn every_place_a_teammate_names_is_checked_to_be_in_a_shared_space() {
     ] {
         assert!(!ok(vec![refused.clone()]), "{refused:?}");
     }
-    // A repository of another space inside the shared one's folder: its own, not shared.
-    let inner = repo(shared, "inner");
-    state.projects.add(&inner).unwrap();
-    assert!(!ok(vec![Folder(inner.clone())]));
-    assert!(!ok(vec![within("inner/x")]));
     // One name, a shared project by its id, a shared space.
     assert!(ok(vec![Name("n.txt".into()), Name(".hidden".into())]));
     for name in ["a/b", "..", ".", "", "a\\b"] {
@@ -1524,6 +1519,15 @@ async fn every_place_a_teammate_names_is_checked_to_be_in_a_shared_space() {
     assert!(!ok(vec![Token("nope".into(), "a".into())]));
     // Every place, all of them: one out is enough to refuse.
     assert!(!ok(vec![Folder(shared_repo.clone()), Folder(own.clone())]));
+    // A repository of another space inside the shared one's folder: its own, not shared, and
+    // the shared one, which would show its files (its listing, its search, its changes), is
+    // refused whole while it is there.
+    let inner = repo(shared, "inner");
+    state.projects.add(&inner).unwrap();
+    assert!(!ok(vec![Folder(inner.clone())]));
+    assert!(!ok(vec![within("inner/x")]));
+    assert!(!ok(vec![Folder(shared_repo.clone())]));
+    assert!(!ok(vec![within("src/a.txt")]));
     // Nothing is in a shared space once none is shared.
     state
         .share
@@ -1639,11 +1643,28 @@ async fn a_collaborator_changes_the_shared_space_only_and_as_who_they_are() {
         bob.1.send(Frame::control(0, request)).await.unwrap();
         next(bob).await
     };
-    // His typing reaches only a terminal of his own (none yet: nothing happens).
-    bob.1
-        .send(Frame::terminal(3, b"ls\n".to_vec()))
-        .await
-        .unwrap();
+    // His typing reaches a terminal of his own, by his channel; the owner's, by its id, never.
+    let session = state.apps.all().into_iter().find(|s| !s.owner()).unwrap();
+    let terminal = |id: u32| {
+        let (input, typed) = tokio::sync::mpsc::unbounded_channel();
+        let (frames, _) = tokio::sync::mpsc::unbounded_channel();
+        let output = crate::terminal::Output::new(id, frames, false);
+        state.inputs().insert(id, (input, output));
+        typed
+    };
+    let (mut his, mut hers) = (terminal(7), terminal(9));
+    session.channels().map(3, 7);
+    for (channel, text) in [(3, "ls\n"), (9, "rm\n"), (7, "id\n")] {
+        let typed = Frame::terminal(channel, text.as_bytes().to_vec());
+        bob.1.send(typed).await.unwrap();
+    }
+    let typed = tokio::time::timeout(Duration::from_secs(5), his.recv()).await;
+    let ls = matches!(typed, Ok(Some(crate::terminal::Input::Data(ref bytes))) if bytes == "ls\n");
+    assert!(ls);
+    // A request after them is answered after they were handled.
+    let refused = ask(&mut bob, &save(&own, "c.txt")).await;
+    assert!(matches!(refused, Control::NotAllowed { .. }));
+    assert!(hers.try_recv().is_err() && his.try_recv().is_err());
     // A file of the shared repository is saved.
     let saved = ask(&mut bob, &save(&shared_repo, "b.txt")).await;
     assert!(matches!(saved, Control::FileSaved { .. }), "{saved:?}");
@@ -1766,5 +1787,359 @@ async fn a_teammates_terminals_and_commits_name_them_as_their_author() {
     assert_eq!(state.git_author(&bob), author);
     let (owner, _, _) = super::super::test_app(&state, None);
     assert!(state.git_author(&owner).is_empty());
+    state.end_sharing();
+}
+
+/// The next message `rx` (a session's control queue) gets, at most 5 s from now.
+async fn queued(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Frame>) -> (u32, Control) {
+    let next = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await;
+    let frame = next.unwrap().unwrap();
+    (frame.channel, frame.to_control().unwrap())
+}
+
+/// git in `dir`, with an identity of its own.
+fn commit(dir: &str, message: &str) {
+    git(
+        dir,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            message,
+        ],
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_sessions_are_its_selected_spaces_never_the_owners_current_ones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, own) = two_spaces(tmp.path());
+    let default = Some(crate::spaces::DEFAULT_ID);
+    let (bob, mut bob_rx, _) = super::super::test_guest(&state, ShareRole::Viewer, default);
+    let (alice, mut alice_rx, _) = super::super::test_app(&state, None);
+    // What each is answered from: the projects its sessions list is of (D29.9).
+    let listed = |projects: &[hive_protocol::Project], _: &crate::sessions::Sessions, _| {
+        let ids: Vec<_> = projects.iter().map(|p| p.id.clone()).collect();
+        Control::Error {
+            message: ids.join(","),
+        }
+    };
+    state.sessions(&bob, listed);
+    state.sessions(&alice, listed);
+    let error = |message: &str| Control::Error {
+        message: message.into(),
+    };
+    assert_eq!(queued(&mut bob_rx).await, (0, error(&shared_repo)));
+    assert_eq!(queued(&mut alice_rx).await, (0, error(&own)));
+    // A project is in its own space only.
+    let theirs = state.projects.followed(&own).unwrap();
+    assert!(state.projects.in_space(&theirs, &space_id(&state, "Own")));
+    assert!(!state.projects.in_space(&theirs, crate::spaces::DEFAULT_ID));
+    assert!(!state.projects.in_space(&theirs, "gone"));
+    assert!(state.projects.of_space("gone").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_reload_projects_and_space_are_its_own_sessions_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (bob, mut bob_rx, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    let (_alice, mut alice_rx, _) = super::super::test_app(&state, None);
+    // An agent in a terminal of his, and one in the owner's.
+    bob.channels().map(1, 7);
+    let mut agents = state.agents.lock().await;
+    let mut his = crate::states::Agent::new(7, Instant::now(), 0);
+    his.title = Some("claude-3".into());
+    agents.insert("his".into(), his);
+    agents.insert(
+        "hers".into(),
+        crate::states::Agent::new(3, Instant::now(), 0),
+    );
+    drop(agents);
+    let ask = |request: &Control| (0, request.clone());
+    // His reload: his own agent, on his channel; nothing to the owner, no usage.
+    serve(&state, &bob, ask(&Control::Resync)).await;
+    let (channel, detected) = queued(&mut bob_rx).await;
+    assert!(matches!(detected, Control::AgentDetected { ref id, .. } if id == "his"));
+    assert_eq!(channel, 1);
+    assert!(matches!(
+        queued(&mut bob_rx).await,
+        (1, Control::AgentState { .. })
+    ));
+    let (_, title) = queued(&mut bob_rx).await;
+    assert!(matches!(title, Control::AgentTitle { .. }), "{title:?}");
+    assert!(bob_rx.try_recv().is_err());
+    assert!(alice_rx.try_recv().is_err());
+    // His projects as at his welcome: the shared space's, and nothing of the owner's lists
+    // started again for him (the sessions list he has is still his: the owner's own ask resets
+    // its app's).
+    let sessions = Control::Sessions {
+        sessions: Vec::new(),
+        error: None,
+        truncated: false,
+    };
+    *bob.listed() = Some(sessions.clone());
+    serve(&state, &bob, ask(&Control::ListProjects)).await;
+    assert!(matches!(
+        queued(&mut bob_rx).await,
+        (0, Control::Spaces { .. })
+    ));
+    let (_, listed) = queued(&mut bob_rx).await;
+    assert_eq!(ids(&listed), std::slice::from_ref(&shared_repo));
+    assert_eq!(*bob.listed(), Some(sessions.clone()));
+    assert!(alice_rx.try_recv().is_err());
+    // His select: his own, among the shared spaces; the owner's stays.
+    let default = crate::spaces::DEFAULT_ID;
+    let own_space = space_id(&state, "Own");
+    serve(
+        &state,
+        &bob,
+        ask(&Control::SelectSpace { id: default.into() }),
+    )
+    .await;
+    let (_, spaces) = queued(&mut bob_rx).await;
+    assert!(matches!(spaces, Control::Spaces { ref current, .. } if current == default));
+    assert!(matches!(
+        queued(&mut bob_rx).await,
+        (0, Control::Projects { .. })
+    ));
+    let Control::Spaces { current, .. } = state.projects.spaces_message() else {
+        panic!()
+    };
+    assert_eq!(current, own_space);
+    assert!(alice_rx.try_recv().is_err());
+    // The owner's own ask starts its app's lists again.
+    let (owner, mut owner_rx, _) = super::super::test_app(&state, None);
+    *owner.listed() = Some(sessions);
+    let list = Frame::control(0, &Control::ListProjects);
+    super::super::app::app_frame(&state, &owner, list).await;
+    assert!(matches!(
+        queued(&mut owner_rx).await,
+        (0, Control::Spaces { .. })
+    ));
+    assert!(owner.listed().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_requests_at_work_are_bounded_and_end_with_its_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let default = crate::spaces::DEFAULT_ID;
+    let (state, mut client) = guest_session(tmp.path(), "bob", ShareRole::Viewer, &[default]).await;
+    assert!(matches!(next(&mut client).await, Control::Spaces { .. }));
+    assert!(matches!(next(&mut client).await, Control::Projects { .. }));
+    let bob = state.apps.all().into_iter().find(|s| !s.owner()).unwrap();
+    // As many requests at work as it may have: the next is answered `busy`, before any work.
+    let mut held = Vec::new();
+    for _ in 0..super::super::session::IN_FLIGHT {
+        assert!(bob.begin());
+        held.push(bob.spawn(std::future::pending()));
+    }
+    let list = Frame::control(0, &Control::ListSessions);
+    client.1.send(list).await.unwrap();
+    let busy = format!(
+        "your app asked for more than {} things at once",
+        super::super::session::IN_FLIGHT
+    );
+    assert_eq!(next(&mut client).await, Control::Busy { message: busy });
+    // Its session ends: so does its work.
+    drop(client);
+    for task in held {
+        let ended = tokio::time::timeout(Duration::from_secs(5), task).await;
+        assert!(ended.unwrap().unwrap_err().is_cancelled());
+    }
+    state.end_sharing();
+}
+
+#[test]
+fn a_teammates_github_request_waits_its_interval_and_holds_a_place() {
+    let (control, _queued) = tokio::sync::mpsc::unbounded_channel();
+    let (terminal, _) = tokio::sync::mpsc::unbounded_channel();
+    let who = Some(Guest {
+        name: "bob".into(),
+        display: "Bob".into(),
+        role: ShareRole::Viewer,
+    });
+    let bob = Session::new(1, who, (None, None), None, control, terminal).bounded(1);
+    let open = |project: &str| Control::OpenPull {
+        project: project.into(),
+        number: 1,
+    };
+    // `gh` runs once for it; the same again is refused, before any `gh`; another project's, or
+    // another kind, is not.
+    assert_eq!(served_as(&bob, &open("/r")), None);
+    bob.done();
+    let busy = format!("you asked GitHub for this less than {GH_EVERY:?} ago");
+    assert_eq!(
+        served_as(&bob, &open("/r")),
+        Some(Control::Busy { message: busy })
+    );
+    assert_eq!(served_as(&bob, &open("/x")), None);
+    // Its one place is held: the next request is `busy`, then served once it is given back.
+    let refused = served_as(&bob, &Control::ListSessions);
+    assert!(matches!(refused, Some(Control::Busy { .. })), "{refused:?}");
+    bob.done();
+    assert_eq!(served_as(&bob, &Control::ListSessions), None);
+    bob.done();
+    let runs = Control::ListRuns {
+        project: "/r".into(),
+        branch: None,
+        force: true,
+    };
+    assert_eq!(served_as(&bob, &runs), None);
+    assert_eq!(github_project(&Control::ListSessions), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_pull_request_list_raises_no_offer_of_the_owners() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    commit(&shared_repo, "a");
+    let linked = tmp.path().join("linked");
+    git(
+        &shared_repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "fix",
+            &linked.display().to_string(),
+        ],
+    );
+    let project = state.projects.followed(&shared_repo).unwrap();
+    let worktree = project
+        .worktrees
+        .iter()
+        .find(|w| !w.main)
+        .unwrap()
+        .id
+        .clone();
+    let merged = hive_protocol::PullSummary {
+        number: 4,
+        title: "T".into(),
+        url: String::new(),
+        state: hive_protocol::PullState::Merged,
+        branch: "fix".into(),
+        base: "main".into(),
+        author: "me".into(),
+        review: None,
+        checks: None,
+        updated_at: String::new(),
+        worktree: Some(worktree),
+    };
+    let pulls = Control::Pulls {
+        project: shared_repo.clone(),
+        repo: Some(hive_protocol::PullRepo {
+            name: "o/r".into(),
+            url: String::new(),
+            merge_methods: Vec::new(),
+            default_merge: None,
+        }),
+        mine: vec![merged],
+        review: Vec::new(),
+        fetched_ms: 1,
+        error: None,
+    };
+    let (bob, _, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    let (alice, _, _) = super::super::test_app(&state, None);
+    // His raises none and uses none up: the owner's then still gets it.
+    assert!(
+        state
+            .offers_for(&bob, std::slice::from_ref(&pulls))
+            .is_empty()
+    );
+    let offered = state.offers_for(&alice, std::slice::from_ref(&pulls));
+    assert!(
+        matches!(offered[..], [Control::PullEnded { number: 4, .. }]),
+        "{offered:?}"
+    );
+    // A list is never forced past its interval for him.
+    let forced = |force| Control::ListPulls {
+        project: "/r".into(),
+        force,
+    };
+    assert_eq!(super::super::unforced(forced(true)), forced(false));
+    let runs = |force| Control::ListRuns {
+        project: "/r".into(),
+        branch: Some("main".into()),
+        force,
+    };
+    assert_eq!(super::super::unforced(runs(true)), runs(false));
+    assert_eq!(
+        super::super::unforced(Control::ListSessions),
+        Control::ListSessions
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_collaborators_merge_brought_back_is_theirs_and_committed_by_the_space() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    commit(&shared_repo, "first");
+    let alice = hive_protocol::SpaceEnv {
+        git_name: Some("Alice".into()),
+        git_email: Some("alice@example.com".into()),
+        ..Default::default()
+    };
+    let default = crate::spaces::DEFAULT_ID;
+    let named = state
+        .projects
+        .change_spaces(|s| s.update(default, "Default", alice));
+    named.unwrap();
+    let bob = Person {
+        git_name: "Bob B".into(),
+        git_email: "bob@example.com".into(),
+        ..person("bob", ShareRole::Collaborator)
+    };
+    sharing_with(&state, bob);
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let ask = async |bob: &mut Client, request: &Control| {
+        bob.1.send(Frame::control(0, request)).await.unwrap();
+        next(bob).await
+    };
+    let review = Control::CreateReview {
+        path: shared_repo.clone(),
+    };
+    let Control::WorktreeCreated { path: review, .. } = ask(&mut bob, &review).await else {
+        panic!()
+    };
+    // A commit on each side: bringing it back is a merge.
+    commit(&review, "reviewed");
+    commit(&shared_repo, "meanwhile");
+    let plan = Control::PlanBringBack {
+        path: review.clone(),
+    };
+    let Control::BringBackPlan {
+        plan: Some(plan), ..
+    } = ask(&mut bob, &plan).await
+    else {
+        panic!()
+    };
+    let back = Control::BringBack {
+        path: review.clone(),
+        into: plan.into,
+        base: plan.base,
+        tip: plan.tip,
+    };
+    let brought = ask(&mut bob, &back).await;
+    let merged = matches!(
+        brought,
+        Control::BroughtBack {
+            fast_forward: false,
+            ..
+        }
+    );
+    assert!(merged, "{brought:?}");
+    let who = git(&shared_repo, &["log", "-1", "--format=%an <%ae> %cn <%ce>"]);
+    assert_eq!(
+        who.trim(),
+        "Bob B <bob@example.com> Alice <alice@example.com>"
+    );
     state.end_sharing();
 }

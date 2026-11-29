@@ -324,7 +324,7 @@ async fn a_collaborator_works_in_the_shared_space_only(
         spaces: vec!["default".into()],
         ..sharing
     };
-    owner.set_sharing(shared).unwrap();
+    owner.set_sharing(shared.clone()).unwrap();
     let answer = next_from(alice_rx, "alice-box", "sharing").await;
     assert_eq!(answer["error"], Value::Null, "{answer}");
     let bob = "alice@bob-box";
@@ -381,6 +381,14 @@ async fn a_collaborator_works_in_the_shared_space_only(
     link.set_sharing(hive_protocol::Sharing::default()).unwrap();
     let refused = next_from(team_rx, bob, "not_allowed").await;
     assert_eq!(refused["request"], "set_sharing", "{refused}");
+    // Her Sharing settings are as she left them.
+    owner.get_sharing().unwrap();
+    let kept = next_from(alice_rx, "alice-box", "sharing").await;
+    assert_eq!(
+        kept["sharing"],
+        serde_json::to_value(&shared).unwrap(),
+        "{kept}"
+    );
     let untouched = ssh("HIVE_CI_SSH_ALICE", "alice-box", "cat ~/private/s.txt");
     assert_eq!(untouched, "secret\n");
     println!("multiplayer-ci: bob read and wrote the shared repository and was refused the rest");

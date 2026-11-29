@@ -53,6 +53,11 @@ pub(super) enum Place {
     Token(String, String),
 }
 
+/// The most places one request of a teammate's names (a `stage_files`' paths, an
+/// `expand_ignored`'s folders), as many as `stage_files` takes at all.
+#[cfg(unix)]
+pub(super) const PLACES: usize = 10_000;
+
 /// What every role may do: see.
 #[cfg(unix)]
 fn see(places: Vec<Place>) -> Rule {
@@ -74,19 +79,26 @@ pub(super) fn rule(request: &Control) -> Rule {
     let file = |worktree: &String, path: &String| vec![folder(worktree), within(worktree, path)];
     match request {
         Control::Bye { .. } => Rule::Bye,
+        // More places than a request needs: refused before any is resolved.
+        Control::ExpandIgnored { folders: many, .. } | Control::StageFiles { paths: many, .. }
+            if many.len() > PLACES =>
+        {
+            Rule::NotAllowed
+        }
         // See the shared spaces: the tree, states, files, diffs, sessions, pull requests and
         // runs; comments (§3's first two rows).
         Control::ListProjects
         | Control::UnwatchWorktree
         | Control::View { .. }
-        | Control::ListSessions => see(Vec::new()),
+        | Control::ListSessions
+        | Control::ListSessionFiles { .. }
+        | Control::Resync => see(Vec::new()),
         Control::SelectSpace { id } => see(vec![Space(id.clone())]),
         Control::WatchWorktree { path, .. }
         | Control::ListChanges { path, .. }
         | Control::ListCommits { path }
         | Control::ListComments { path }
-        | Control::ResolveComment { path, .. }
-        | Control::ListScripts { path } => see(vec![folder(path)]),
+        | Control::ResolveComment { path, .. } => see(vec![folder(path)]),
         Control::SearchFiles { worktree, .. } => see(vec![folder(worktree)]),
         Control::ExpandIgnored { path, folders } => {
             let inside = folders.iter().map(|f| within(path, f));
@@ -116,9 +128,11 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::AttachTerminal { .. } => change(Vec::new()),
         // Save, create, rename, move and delete files; create, rename and remove worktrees;
         // commit.
-        Control::ValidateWorktreeName { project, .. } | Control::CreateWorktree { project, .. } => {
-            change(vec![Project(project.clone())])
-        }
+        Control::ValidateWorktreeName { project, .. }
+        | Control::CreateWorktree { project, .. }
+        | Control::CreateIssueWorktree { project, .. } => change(vec![Project(project.clone())]),
+        // Its run scripts are the owner's settings (§3), and only a Collaborator may run them.
+        Control::ListScripts { path } => change(vec![folder(path)]),
         Control::RemoveWorktree { path, .. }
         | Control::RenameWorktree { path, .. }
         | Control::CreateReview { path }
@@ -188,7 +202,6 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::GetGhIdentity { .. }
         | Control::ActOnPull { .. }
         | Control::CreatePull { .. }
-        | Control::CreateIssueWorktree { .. }
         | Control::ActOnRun { .. }
         | Control::ListWorkflows { .. }
         | Control::RunWorkflow { .. }
@@ -199,11 +212,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::LocateSession { .. }
         | Control::DeleteSession { .. }
         | Control::MoveSession { .. }
-        | Control::ListSessionFiles { .. }
         | Control::ListDirs { .. }
         | Control::OpenInEditor { .. }
         | Control::GetSettings
-        | Control::Resync
         | Control::SetSettings { .. }
         | Control::CreateAccount { .. }
         | Control::RemoveAccount { .. }
@@ -352,6 +363,8 @@ pub(super) enum Audience {
     /// The sessions of the shared spaces only, with no log path, account folder or resume
     /// command (an account is never shown by its folder, §3).
     Sessions,
+    /// A session's files in the worktrees the session was sent only (D29.9's history).
+    SessionFiles,
     /// Never: the owner's alone (settings, accounts, usage, diagnostics, …), the answer to a
     /// request only the owner may make, or a message only an app sends.
     Never,
@@ -399,6 +412,7 @@ tables! {
             Branches | WorktreeNameValidated | CreateWorktreeFailed | Pulls | Pull | PullFailed
             | Runs | Run | JobLog | ProjectRemoved;
         Sessions: Sessions;
+        SessionFiles: SessionFiles;
         Never:
             Hello | Bye | OpenTerminal | Resize | CloseTerminal | Ack | AttachTerminal | Hook
             | StatuslineUsage | ListProjects | AddProject | RemoveProject | InitGit | CreateProject
@@ -421,7 +435,7 @@ tables! {
             | GhIdentityFailed | Notice | PullDone | RunDone | RunFailed | Workflows
             | WorkflowStarted | WorkflowFailed | PushTarget | RestoreSessions | SessionLocated
             | SessionDeleted | DeleteSessionFailed | SessionMoved | MoveSessionFailed
-            | SessionFiles | Dirs | EditorTarget | Settings | SettingsFailed | Sharing
+            | Dirs | EditorTarget | Settings | SettingsFailed | Sharing
             | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled;
     }
 }

@@ -254,7 +254,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
                 number: 1,
                 base: None,
             },
-            Owner,
+            Collaborator,
         ),
         (
             Control::RemoveWorktree {
@@ -348,7 +348,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Viewer,
         ),
         (Control::DeleteComment { path: w(), id: 1 }, Owner),
-        (Control::ListScripts { path: w() }, Viewer),
+        (Control::ListScripts { path: w() }, Collaborator),
         (Control::ListSessions, Viewer),
         (
             Control::LocateSession {
@@ -375,7 +375,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             },
             Viewer,
         ),
-        (Control::ListSessionFiles { id: "s".into() }, Owner),
+        (Control::ListSessionFiles { id: "s".into() }, Viewer),
         (
             Control::SearchFiles {
                 worktree: w(),
@@ -482,7 +482,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Owner,
         ),
         (Control::GetSettings, Owner),
-        (Control::Resync, Owner),
+        (Control::Resync, Viewer),
         (
             Control::SetSettings {
                 settings: Default::default(),
@@ -745,7 +745,9 @@ fn every_place_a_request_names_is_checked() {
         }
         let json = serde_json::to_value(&request).unwrap();
         let fields = ["path", "worktree", "project", "cwd", "token", "id"];
-        let names = fields.iter().any(|field| json.get(field).is_some());
+        // A session's id is no place: its files are filtered on the way out (D29.9).
+        let session = matches!(request, Control::ListSessionFiles { .. });
+        let names = !session && fields.iter().any(|field| json.get(field).is_some());
         assert_eq!(!places(&request).is_empty(), names, "{request:?}");
     }
     let file = Control::SaveFile {
@@ -860,7 +862,6 @@ fn a_teammate_is_sent_only_what_its_audience_lets_it_see() {
         "Workflows",
         "Dirs",
         "EditorTarget",
-        "SessionFiles",
         "RestoreSessions",
         "TerminalsKept",
         "SubagentWorktrees",
@@ -886,4 +887,24 @@ fn a_message_is_named_as_the_protocol_names_it() {
     assert_eq!(name(&save), "delete_file");
     assert_eq!(name(&Control::ListProjects), "list_projects");
     assert_eq!(camel("delete_file"), "DeleteFile");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_request_naming_more_places_than_any_needs_is_refused_before_they_are_resolved() {
+    let names = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>();
+    let stage = |n| Control::StageFiles {
+        worktree: "/r".into(),
+        paths: names(n),
+        staged: true,
+    };
+    let expand = |n| Control::ExpandIgnored {
+        path: "/r".into(),
+        folders: names(n),
+    };
+    for request in [stage(PLACES), expand(PLACES)] {
+        assert!(matches!(rule(&request), Rule::Serve(..)), "{request:?}");
+    }
+    assert_eq!(rule(&stage(PLACES + 1)), Rule::NotAllowed);
+    assert_eq!(rule(&expand(PLACES + 1)), Rule::NotAllowed);
 }

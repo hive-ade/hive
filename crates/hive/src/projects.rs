@@ -368,6 +368,17 @@ impl Projects {
         entries.into_iter().map(|e| self.build(e)).collect()
     }
 
+    /// The projects of the space `id`, as [`Projects::current`] lists the current one's; none
+    /// for a space that is not there.
+    pub fn of_space(&self, id: &str) -> Vec<Project> {
+        let spaces = self.spaces();
+        let space = spaces.spaces.iter().find(|s| s.id == id);
+        let paths = space.map(|s| s.projects.clone()).unwrap_or_default();
+        drop(spaces);
+        let entries = self.entries(&paths);
+        entries.into_iter().map(|e| self.build(e)).collect()
+    }
+
     /// Whether `project` is in the current space (a group's repository is in its group's).
     pub fn in_current(&self, project: &Project) -> bool {
         let (paths, _) = self.spaces().current();

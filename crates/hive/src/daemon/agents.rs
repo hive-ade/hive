@@ -270,6 +270,27 @@ impl State {
         self.owned_changed(&agents).await;
     }
 
+    /// A teammate's reload (`resync`, 29.13b): the live agents of its own terminals, to it
+    /// only; never the usage, nor anything to the other sessions.
+    #[cfg(unix)]
+    pub(super) async fn snapshot_for(&self, session: &super::session::Session) {
+        let agents = self.agents.lock().await;
+        let scope = self.scope_if(true);
+        let none = std::collections::HashSet::new();
+        for (id, agent) in agents.iter() {
+            let mut messages = vec![agent.detected(id), agent.message(id)];
+            let title = agent.title.clone();
+            messages.extend(title.map(|title| Control::AgentTitle {
+                id: id.clone(),
+                title,
+            }));
+            messages.extend(agent.usage.message(id));
+            for message in &messages {
+                session.deliver(agent.channel, message, (scope.as_ref(), &none));
+            }
+        }
+    }
+
     /// The agents' half of [`super::terminals::watch_terminals`]'s tick: applies the silence
     /// rule to agents whose terminal went quiet (`last_output`, by channel) and reads the
     /// transcripts due. Then holds or releases the power assertion: a state changed, or the

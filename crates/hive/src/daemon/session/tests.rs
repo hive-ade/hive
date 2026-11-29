@@ -523,6 +523,17 @@ fn a_teammate_gets_its_terminals_worktrees_projects_and_sessions_its_way() {
     assert!(project_of(&Control::UnhookedAgent).is_none());
     assert_eq!(project_id_of(&Control::UnhookedAgent), None);
     assert_eq!(quiet(&Control::UnhookedAgent), Control::UnhookedAgent);
+    // A session's files of the worktrees it was sent only (D29.9).
+    let file = |worktree: &str| {
+        json!({"worktree": worktree, "path": "a", "edits": 1, "lines_now": 1,
+               "first_line": null, "last_ms": 0})
+    };
+    let files = |worktrees: &[&str]| {
+        let files: Vec<_> = worktrees.iter().map(|w| file(w)).collect();
+        message(json!({"type": "session_files", "id": "s", "files": files, "truncated": false}))
+    };
+    to(&files(&["/r", "/x"]), 0);
+    assert_eq!(sent(&mut queued), [(0, files(&["/r"]))]);
     // A shared project it was sent leaving: told; one it was never sent, not.
     let removed = |id: &str| Control::ProjectRemoved { id: id.into() };
     to(&removed("/x"), 0);
@@ -532,4 +543,46 @@ fn a_teammate_gets_its_terminals_worktrees_projects_and_sessions_its_way() {
     bob.select("home");
     assert_eq!(bob.space().as_deref(), Some("home"));
     assert!(scope.has_space("work") && !scope.has_space("home"));
+}
+
+#[tokio::test]
+async fn a_teammates_work_is_bounded_held_by_its_tasks_and_stopped_with_it() {
+    let (bob, _queued) = session(guest(), None);
+    let bob = bob.bounded(2);
+    // Two places: each request's task holds its own; a third is refused.
+    assert!(bob.begin());
+    let first = bob.spawn(std::future::pending());
+    assert!(bob.begin());
+    let second = bob.spawn(std::future::pending());
+    assert!(!bob.begin());
+    bob.done();
+    // A request that started no task gives its place back at once.
+    bob.stop_work();
+    assert!(first.await.unwrap_err().is_cancelled());
+    assert!(second.await.unwrap_err().is_cancelled());
+    assert!(bob.begin());
+    bob.done();
+    assert!(bob.begin());
+    assert!(bob.begin());
+    // A finished task's place is given back, and it is no longer tracked.
+    bob.spawn(async {}).await.unwrap();
+    assert!(bob.begin());
+    // The owner's is never bounded, nor its tasks stopped.
+    let (owner, _queued) = session(None, None);
+    assert!(owner.begin());
+    let running = owner.spawn(async {});
+    owner.stop_work();
+    running.await.unwrap();
+}
+
+#[test]
+fn a_teammates_github_request_runs_at_most_once_in_its_interval() {
+    let (bob, _queued) = session(guest(), None);
+    let now = Instant::now();
+    assert!(bob.may_ask_github("open_pull", "/r", now));
+    assert!(!bob.may_ask_github("open_pull", "/r", now + GH_EVERY - Duration::from_millis(1)));
+    assert!(bob.may_ask_github("open_run", "/r", now));
+    assert!(bob.may_ask_github("open_pull", "/x", now));
+    assert!(bob.may_ask_github("open_pull", "/r", now + GH_EVERY));
+    assert!(!bob.may_ask_github("open_pull", "/r", now + GH_EVERY));
 }

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use hive_protocol::{AccountDir, Control, KeptTerminal};
+use hive_protocol::{AccountDir, Control, KeptTerminal, SpaceEnv};
 use tokio::io::AsyncReadExt;
 
 use super::{Session, State};
@@ -15,7 +15,7 @@ impl State {
     /// Queues input or a resize of `session`'s terminal `channel`; ignored once the terminal is
     /// gone, or when the session does not know it.
     pub(super) fn input(&self, session: &Session, channel: u32, input: Input) {
-        let Some(terminal) = session.terminal_of(channel) else {
+        let Some(terminal) = self.terminal_for(session, channel) else {
             return;
         };
         if let Some((terminal, _)) = self.inputs().get(&terminal) {
@@ -26,7 +26,7 @@ impl State {
     /// `session`'s app wrote `bytes` of its terminal `channel`'s output to its screen (9.19);
     /// ignored once the terminal is gone.
     pub(super) fn ack(&self, session: &Session, channel: u32, bytes: u32) {
-        let Some(terminal) = session.terminal_of(channel) else {
+        let Some(terminal) = self.terminal_for(session, channel) else {
             return;
         };
         if let Some((_, output)) = self.inputs().get(&terminal) {
@@ -149,13 +149,7 @@ impl State {
             Err(message) => return self.reply(session, channel, &Control::Error { message }),
         };
         let claude_dir = space.claude_account.clone();
-        // Only a terminal gets `CLAUDE_CONFIG_DIR`, checked above: never git or `gh`.
-        let claude = claude_dir
-            .iter()
-            .map(|dir| ("CLAUDE_CONFIG_DIR", dir.clone()));
-        let mut env: Vec<_> = claude.chain(crate::spaces::vars(&space)).collect();
-        // A teammate's terminal names them as its commits' author (D29.2), over the space's.
-        env.extend(self.git_author(session));
+        let mut env = self.terminal_vars(session, &space);
         if space.gh_account.is_some() {
             let gh = self.gh().await;
             match tokio::task::block_in_place(|| gh.vars(&space)) {
@@ -232,10 +226,42 @@ impl State {
         self.owned_changed(&agents).await;
     }
 
+    /// A terminal's variables from its space (6.14): its Claude account (`CLAUDE_CONFIG_DIR`,
+    /// a terminal's only: never git's or `gh`'s), its git identity and GitHub folder; for a
+    /// teammate's, their git author (D29.2), after the space's so it wins.
+    fn terminal_vars(&self, session: &Session, space: &SpaceEnv) -> Vec<(&'static str, String)> {
+        let claude = (space.claude_account.iter()).map(|dir| ("CLAUDE_CONFIG_DIR", dir.clone()));
+        let mut env: Vec<_> = claude.chain(crate::spaces::vars(space)).collect();
+        env.extend(self.git_author(session));
+        env
+    }
+
+    /// The terminal `session`'s `channel` names, as [`Session::terminal_of`]; never another
+    /// session's, nor a teammate's whose session ended (29.13b).
+    fn terminal_for(&self, session: &Session, channel: u32) -> Option<u32> {
+        let terminal = session.terminal_of(channel)?;
+        let mine = session.channels().maps(terminal);
+        let theirs = self.foreign().contains(&terminal) || self.taken(terminal, Some(session));
+        (mine || !theirs).then_some(terminal)
+    }
+
+    /// Ends the processes of the terminals `ids` (the service's), each exit reported by
+    /// [`pump`].
+    pub(super) async fn end_terminals(&self, ids: &[u32]) {
+        let terminals = self.terminals.lock().await;
+        let sessions: Vec<i32> = ids
+            .iter()
+            .filter_map(|id| terminals.get(id))
+            .map(|t| t.session)
+            .collect();
+        drop(terminals);
+        terminal::end_sessions(&sessions).await;
+    }
+
     /// Ends the processes of `session`'s terminal `channel`, off the frame loop; its exit is
     /// reported by [`pump`].
     pub(super) fn close(self: &Arc<Self>, session: &Session, channel: u32) {
-        let Some(id) = session.terminal_of(channel) else {
+        let Some(id) = self.terminal_for(session, channel) else {
             return;
         };
         let state = self.clone();
@@ -366,6 +392,7 @@ async fn pump(
     for session in state.apps.all() {
         session.channels().unmap(channel);
     }
+    state.foreign().remove(&channel);
 }
 
 /// Copies PTY output to the app until the PTY closes or the app is gone. While the app is
@@ -710,5 +737,97 @@ mod tests {
             state.new_terminal(&one, 4, &HashSet::from([4])),
             Err("no terminal id is left".into())
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_teammates_terminals_end_with_its_session_and_reach_no_other_session() {
+        use hive_protocol::ShareRole;
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let (owner, mut owner_rx, _) = super::super::test_app(&state, None);
+        let (bob, _, _) = super::super::test_guest(&state, ShareRole::Collaborator, None);
+        // A process leading its own session, as a terminal's shell does.
+        let (_pty, pts) = pty_process::open().unwrap();
+        let mut child = pty_process::Command::new("sleep")
+            .arg("30")
+            .spawn(pts)
+            .unwrap();
+        let pid = child.id().unwrap();
+        let terminal = terminal::Terminal {
+            session: i32::try_from(pid).unwrap(),
+            watch: watch::Watch::default(),
+            last_output: terminal::LastOutput::new(),
+            claude_dir: None,
+        };
+        state.terminals.lock().await.insert(5, terminal);
+        let (input, mut typed) = mpsc::unbounded_channel();
+        let (frames, _) = mpsc::unbounded_channel();
+        let output = terminal::Output::new(1, frames, false);
+        state.inputs().insert(5, (input, output));
+        bob.channels().map(1, 5);
+        // His own typing reaches it; the owner's, by its id, never: nor its close.
+        state.input(&bob, 1, Input::Data("mine".into()));
+        assert!(matches!(typed.try_recv(), Ok(Input::Data(bytes)) if bytes == "mine"));
+        state.input(&owner, 5, Input::Data("theirs".into()));
+        state.close(&owner, 5);
+        assert!(typed.try_recv().is_err());
+        // His session ends: so does his terminal, and what it says reaches nobody else.
+        let ended = super::super::app::Ended::Dropped;
+        assert_eq!(state.unseat(&bob, ended).await, None);
+        let ended = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
+        assert!(ended.is_ok(), "still running");
+        state
+            .to_app(5, &Control::TerminalExited { code: None })
+            .await;
+        state.input(&owner, 5, Input::Data("late".into()));
+        assert!(typed.try_recv().is_err());
+        assert!(owner_rx.try_recv().is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_teammates_terminal_names_them_as_its_commits_author_over_the_space() {
+        use hive_protocol::ShareRole;
+        let dir = tempfile::tempdir().unwrap();
+        let (state, _client) = crate::daemon::share::testing::guest_session(
+            dir.path(),
+            "bob",
+            ShareRole::Collaborator,
+            &[],
+        )
+        .await;
+        let named = hive_protocol::Person {
+            git_name: "Bob B".into(),
+            git_email: "bob@example.com".into(),
+            ..crate::daemon::share::testing::person("bob", ShareRole::Collaborator)
+        };
+        let sharing = crate::daemon::share::testing::on(vec![named]);
+        state.share.store.set(sharing).unwrap();
+        let bob = state.apps.all().into_iter().find(|s| !s.owner()).unwrap();
+        let (owner, _, _) = super::super::test_app(&state, None);
+        let space = SpaceEnv {
+            git_name: Some("Alice".into()),
+            git_email: Some("alice@example.com".into()),
+            claude_account: Some("/h/.hive/accounts/work".into()),
+            ..SpaceEnv::default()
+        };
+        // The last of each name wins, as `Command::env` sets them in turn.
+        let last = |env: &[(&str, String)], name: &str| {
+            let set = env.iter().rev().find(|(key, _)| *key == name);
+            set.map(|(_, value)| value.clone())
+        };
+        let his = state.terminal_vars(&bob, &space);
+        assert_eq!(last(&his, "GIT_AUTHOR_NAME").as_deref(), Some("Bob B"));
+        assert_eq!(
+            last(&his, "GIT_AUTHOR_EMAIL").as_deref(),
+            Some("bob@example.com")
+        );
+        assert_eq!(last(&his, "GIT_COMMITTER_NAME").as_deref(), Some("Alice"));
+        let config = last(&his, "CLAUDE_CONFIG_DIR");
+        assert_eq!(config.as_deref(), Some("/h/.hive/accounts/work"));
+        let hers = state.terminal_vars(&owner, &space);
+        assert_eq!(last(&hers, "GIT_AUTHOR_NAME").as_deref(), Some("Alice"));
+        state.end_sharing();
     }
 }

@@ -36,7 +36,7 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 use super::State;
 use super::app::{Ended, Limits, MAX_APP_ID, out, write_prioritized};
 use super::roles::{self, Place, Rule};
-use super::session::{GUEST_CAP, Rate, Scope, Session};
+use super::session::{GH_EVERY, GUEST_CAP, IN_FLIGHT, Rate, Scope, Session};
 use crate::VERSION;
 use crate::sharing::{self, Id, Store, Users};
 use crate::terminal::Input;
@@ -632,7 +632,7 @@ async fn served(
         control_tx,
         terminal_tx,
     );
-    let session = Arc::new(session.closed_by(close));
+    let session = Arc::new(session.closed_by(close).bounded(IN_FLIGHT));
     state.apps.lock().push(session.clone());
     let limits = Limits {
         cap: GUEST_CAP,
@@ -693,9 +693,13 @@ async fn guest_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -
             Rule::Serve(need, places)
                 if may(role, need) && tokio::task::block_in_place(|| state.in_shared(&places)) =>
             {
-                // Its `bye` is ruled above, so this is never the end of its session.
-                let _ = super::app::app_frame(state, session, frame).await;
-                return false;
+                match served_as(session, &request) {
+                    Some(refusal) => refusal,
+                    None => {
+                        serve(state, session, (frame.channel, request)).await;
+                        return false;
+                    }
+                }
             }
             Rule::Serve(..) | Rule::NotAllowed => {
                 let request = roles::name(&request);
@@ -718,6 +722,60 @@ async fn guest_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -
     false
 }
 
+/// Why a teammate's allowed `request` is not done now, if it is not: its session has
+/// [`IN_FLIGHT`] requests at work already, or it asked GitHub the same about the same project
+/// within [`GH_EVERY`] (`gh` runs on the owner's login and rate limit). Else its place is taken.
+fn served_as(session: &Session, request: &Control) -> Option<Control> {
+    if let Some(project) = github_project(request) {
+        let kind = roles::name(request);
+        if !session.may_ask_github(&kind, project, Instant::now()) {
+            let message = format!("you asked GitHub for this less than {GH_EVERY:?} ago");
+            return Some(Control::Busy { message });
+        }
+    }
+    if !session.begin() {
+        let message = format!("your app asked for more than {IN_FLIGHT} things at once");
+        return Some(Control::Busy { message });
+    }
+    None
+}
+
+/// The project a teammate's GitHub request is about (one that runs `gh`).
+fn github_project(request: &Control) -> Option<&str> {
+    match request {
+        Control::ListPulls { project, .. }
+        | Control::OpenPull { project, .. }
+        | Control::ListRuns { project, .. }
+        | Control::OpenRun { project, .. }
+        | Control::OpenJobLog { project, .. }
+        | Control::CreateIssueWorktree { project, .. } => Some(project),
+        _ => None,
+    }
+}
+
+/// Does a teammate's allowed request, holding its place ([`Session::begin`]) in the task it
+/// starts, if any. Its selected space, its project list and its reload are its own session's:
+/// nothing of the owner's lists is forgotten or listed again for it (that is the owner's app's
+/// to ask), and nothing goes to the other sessions. Anything else is done as the owner's
+/// request is (`app::app_frame`), for this session.
+async fn serve(state: &Arc<State>, session: &Arc<Session>, (channel, request): (u32, Control)) {
+    match request {
+        Control::SelectSpace { id } => {
+            session.select(&id);
+            tokio::task::block_in_place(|| state.welcome_guest(session));
+        }
+        Control::ListProjects => tokio::task::block_in_place(|| state.welcome_guest(session)),
+        Control::Resync => state.snapshot_for(session).await,
+        // Its `bye` is ruled before, so this is never the end of its session. Its lists never
+        // skip their interval: `gh` runs on the owner's login and rate limit.
+        request => {
+            let frame = Frame::control(channel, &super::unforced(request));
+            let _ = super::app::app_frame(state, session, frame).await;
+        }
+    }
+    session.done();
+}
+
 /// Whether a teammate of `role` may do what needs `need` (§3: a Viewer's is everyone's).
 fn may(role: ShareRole, need: ShareRole) -> bool {
     need == ShareRole::Viewer || role == ShareRole::Collaborator
@@ -728,22 +786,49 @@ fn relative(path: &str) -> bool {
     (Path::new(path).components()).all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
-/// Whether the resolved `folder` is in a worktree of a project `scope` holds: the one holding
-/// it most deeply, so a project of another space inside a shared one's folder stays out.
-fn held(projects: &[hive_protocol::Project], scope: &Scope, folder: &Path) -> bool {
-    crate::projects::holder(projects, folder).is_some_and(|(project, _)| scope.holds(project))
-}
+/// The followed worktrees, each resolved once for a request, with whether a shared space
+/// holds its project.
+struct Resolved(Vec<(PathBuf, bool)>);
 
-/// Whether `path` in `worktree` is in a shared project's worktree: relative with no `..`, and
-/// the deepest of its folders that is there (a link as itself, so a dangling one is refused
-/// when resolved) [`held`].
-fn inside(projects: &[hive_protocol::Project], scope: &Scope, worktree: &str, path: &str) -> bool {
-    if !relative(path) {
-        return false;
+impl Resolved {
+    fn new(projects: &[hive_protocol::Project], scope: &Scope) -> Self {
+        let worktrees = projects
+            .iter()
+            .flat_map(|p| p.worktrees.iter().map(move |w| (p, w)));
+        let resolved = worktrees.filter_map(|(project, worktree)| {
+            let real = crate::paths::canonical(Path::new(&worktree.path)).ok()?;
+            Some((real, scope.holds(project)))
+        });
+        Self(resolved.collect())
     }
-    let full = Path::new(worktree).join(path);
-    let there = full.ancestors().find(|a| a.symlink_metadata().is_ok());
-    there.is_some_and(|there| held(projects, scope, there))
+
+    /// Whether `folder`, resolved (`..` and links followed), is in a shared worktree: the one
+    /// holding it most deeply (as `projects::place`) is a shared project's, and holds no
+    /// worktree of a project that is not (another space's project inside a shared one's
+    /// folder: its files would show through the shared one's listings, its search, its changes).
+    fn held(&self, folder: &Path) -> bool {
+        let Ok(folder) = crate::paths::canonical(folder) else {
+            return false;
+        };
+        let holders = self.0.iter().filter(|(real, _)| folder.starts_with(real));
+        let holder = holders.max_by_key(|(real, _)| real.as_os_str().len());
+        let unshared_in = |real: &PathBuf| {
+            (self.0.iter()).any(|(inner, shared)| !shared && inner.starts_with(real))
+        };
+        holder.is_some_and(|(real, shared)| *shared && !unshared_in(real))
+    }
+
+    /// Whether `path` in `worktree` is in a shared worktree: relative with no `..`, and the
+    /// deepest of its folders that is there (a link as itself, so a dangling one is refused when
+    /// resolved) [`Resolved::held`].
+    fn inside(&self, worktree: &str, path: &str) -> bool {
+        if !relative(path) {
+            return false;
+        }
+        let full = Path::new(worktree).join(path);
+        let there = full.ancestors().find(|a| a.symlink_metadata().is_ok());
+        there.is_some_and(|there| self.held(there))
+    }
 }
 
 /// Whether a file's new `name` is one name: no folder, not `.` or `..`.
@@ -761,14 +846,15 @@ impl State {
     fn in_shared(&self, places: &[Place]) -> bool {
         let scope = self.shared_scope();
         let projects = self.projects.list();
+        let resolved = Resolved::new(&projects, &scope);
         places.iter().all(|place| match place {
-            Place::Folder(path) => held(&projects, &scope, Path::new(path)),
-            Place::In(worktree, path) => inside(&projects, &scope, worktree, path),
+            Place::Folder(path) => resolved.held(Path::new(path)),
+            Place::In(worktree, path) => resolved.inside(worktree, path),
             Place::Name(name) => one_name(name),
             Place::Project(id) => (projects.iter()).any(|p| p.id == *id && scope.holds(p)),
             Place::Space(id) => scope.has_space(id),
             Place::Token(token, path) => (self.projects.named(token))
-                .is_some_and(|worktree| inside(&projects, &scope, &worktree, path)),
+                .is_some_and(|worktree| resolved.inside(&worktree, path)),
         })
     }
 }
