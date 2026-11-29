@@ -16,6 +16,60 @@ mod ci;
 #[cfg(feature = "remote-ci")]
 mod ci_shared;
 
+/// The `host_link` a link welcomed with `you` (as `name` and `display`) gets, `owner` its owner.
+fn welcomed_as(owner: Option<&str>, name: &str, display: &str) -> Value {
+    let you = hive_protocol::Guest {
+        name: name.into(),
+        display: display.into(),
+        role: hive_protocol::ShareRole::Viewer,
+    };
+    let welcome = Control::Welcome {
+        version: VERSION.into(),
+        distro: None,
+        warning: None,
+        you: Some(you),
+        shared: true,
+    };
+    let mut link = crate::Link {
+        welcome: Some(serde_json::to_value(welcome).unwrap()),
+        owner: owner.map(str::to_owned),
+        ..Default::default()
+    };
+    welcomed(&mut link);
+    link.status.clone().unwrap()
+}
+
+#[test]
+fn who_a_joined_hive_takes_the_user_for_is_shown_only_when_it_is_fit_to_show() {
+    let ok = welcomed_as(Some("alice"), "bob", "Bob");
+    assert_eq!(
+        ok["you"],
+        json!({"name": "bob", "display": "Bob", "role": "viewer"})
+    );
+    assert_eq!(ok["owner"], "alice");
+    // Control, bidi and zero-width characters go: a display name cannot fake the role's text.
+    let tricky = welcomed_as(
+        Some("alice"),
+        "bob",
+        "B\u{202E}o\u{200B}b\t\u{2066}\u{FEFF}\u{1b}",
+    );
+    assert_eq!(tricky["you"]["display"], "Bob");
+    assert_eq!(
+        welcomed_as(Some("alice"), "bob", "Bé ✓")["you"]["display"],
+        "Bé ✓"
+    );
+    // A login name that is no login name, or a `you` on the user's own Hive: no `you`.
+    for (owner, name) in [
+        (Some("alice"), "Bob\u{202E}"),
+        (Some("alice"), ""),
+        (None, "bob"),
+    ] {
+        let state = welcomed_as(owner, name, "Bob");
+        assert!(state.get("you").is_none(), "{state}");
+        assert_eq!(state["shared"], true);
+    }
+}
+
 #[test]
 fn a_welcome_the_app_cannot_read_as_its_type_links_saying_nothing_of_who_or_shared() {
     // A remote's `welcome` is the link's, read only for its `you` and `shared` (29.13c): one

@@ -102,6 +102,27 @@ test("a Viewer's change is refused with not_allowed; a read is served", async ()
   expect(got.some((m) => m.type === "projects" && m.host === ALICE)).toBe(true);
 });
 
+test("what §3 never shows a teammate is refused to every role", async () => {
+  for (const role of ["viewer", "collaborator"] as const) {
+    const { transport, got } = await joined(role);
+    got.length = 0;
+    await transport.listClaudeLogins(ALICE);
+    await transport.listGhAccounts(null);
+    await transport.getGhIdentity(null, { host: "github.com", login: "alice" });
+    await transport.getSharing(ALICE);
+    await transport.setSharing(ALICE, { on: false, group: "", spaces: [], people: [] });
+    await settle();
+    expect(refusals(got).map(([, request]) => request)).toEqual([
+      "list_claude_logins",
+      "list_gh_accounts",
+      "get_gh_identity",
+      "get_sharing",
+      "set_sharing",
+    ]);
+    expect(got.some((m) => m.type === "claude_logins" || m.type === "gh_accounts")).toBe(false);
+  }
+});
+
 test("a teammate deletes their own comment, never alice's", async () => {
   const { transport, got } = await joined("viewer");
   await transport.listComments(MOCK_SHARED_REPO);

@@ -51,6 +51,8 @@ for (const theme of ["one-dark", "one-light"]) {
       .click();
     const open = panel.getByRole("region", { name: "Open" });
     await expect(open.locator(".comment-body")).toHaveText(["Keep the header sticky"]);
+    // Nothing the app asked by itself was refused: no toast yet.
+    await expect(page.locator(".toast")).toHaveCount(0);
     await open.getByRole("button", { name: "Delete comment" }).click();
     await expect(page.locator(".toast-text", { hasText: "delete_comment" })).toHaveText(
       /alice@gpu-box: Your role \(Viewer\) does not allow delete_comment/,
@@ -72,6 +74,7 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(page.getByRole("menuitem", { name: "Push…" })).toHaveCount(0);
     await page.getByRole("menuitem", { name: "New terminal here" }).click();
     await expect(page.locator(".terminal-pane:visible textarea")).toBeFocused();
+    await expect(page.locator(".toast")).toHaveCount(0);
     // Alice's Hive drops this app past one of its caps: a toast says why while it retries.
     await page.keyboard.type("limit-link");
     await page.keyboard.press("Enter");

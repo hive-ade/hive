@@ -825,6 +825,22 @@ test("a request the role may not make is a toast naming it and the role, never s
   // From the user's own Hive (none sends one): no role to name.
   apply({ type: "not_allowed", request: "push" });
   expect(notice()).toBe("This Hive does not allow push");
+  // The same refusal again while its toast shows: no second toast.
+  const count = () => useHive.getState().notices.length;
+  const before = count();
+  apply({ type: "not_allowed", request: "push" });
+  apply({ type: "not_allowed", request: "push", host: "alice@gpu" });
+  expect(count()).toBe(before);
+  // Once its link left `connected` its role is not known: none named.
+  useHive.setState((s) => ({
+    links: { "alice@gpu": { ...s.links["alice@gpu"], state: "connecting", since: 0 } },
+  }));
+  apply({ type: "not_allowed", request: "commit", host: "alice@gpu" });
+  expect(notice()).toBe("alice@gpu: Your role does not allow commit");
+  // The user's own remote host: no role either.
+  useHive.setState({ links: { gpu: { state: "connected", since: 0 } } });
+  apply({ type: "not_allowed", request: "commit", host: "gpu" });
+  expect(notice()).toBe("gpu: This Hive does not allow commit");
 });
 
 test("a link dropped by a shared service past a cap is a toast once, while it tries again (29.13c)", () => {

@@ -167,7 +167,28 @@ pub(crate) fn typed(message: Value) -> Result<Value, String> {
     let mut typed = serde_json::to_value(control).unwrap_or_default();
     typed["channel"] = channel;
     typed["host"] = host;
+    if kind == "not_allowed" {
+        let request = typed["request"].as_str().unwrap_or_default();
+        typed["request"] = refused(request).into();
+    }
     Ok(typed)
+}
+
+/// What a remote's `not_allowed` (29.13c) is shown to name: the request's type when it is one
+/// (`^[a-z_]{1,64}$`, a message type of the protocol), else "a request", never the remote's own
+/// text.
+pub(crate) fn refused(request: &str) -> String {
+    let word = request.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    // Read as a message of that type with no fields: one that is not a type is an unknown
+    // variant; any other refusal is a known type's missing field. Every type is a word of 1 to
+    // 64 of these characters, so neither an empty one nor a longer one is known.
+    let read = serde_json::from_value::<Control>(serde_json::json!({ "type": request }));
+    let known = read.map_or_else(|e| !e.to_string().contains("unknown variant"), |_| true);
+    if word && known {
+        request.to_owned()
+    } else {
+        "a request".to_owned()
+    }
 }
 
 /// The frames a connection's writer has not written yet; capped on a remote's link

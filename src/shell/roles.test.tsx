@@ -1,15 +1,49 @@
-import { afterEach, expect, test } from "bun:test";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeAll, expect, spyOn, test } from "bun:test";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from "@testing-library/react";
 import { App } from "../App";
 import type { ShareRole } from "../protocol";
 import { apply } from "../reduce";
 import { COMMANDS, commandHolds } from "../shortcuts";
-import { initialState, openFileMenu, openSessionMenu, select, useHive } from "../store";
+import {
+  initialState,
+  openFileMenu,
+  openSessionMenu,
+  select,
+  setPanelView,
+  setRightPanel,
+  useHive,
+} from "../store";
+import { transport } from "../transport";
 import { MOCK_REPOS, MOCK_SESSIONS } from "../transport/mock";
 import { paletteCommands } from "./Palette";
+import { useGhAccounts } from "./SpaceDialog";
 
 // 29.13c: on a joined Hive the app hides what the user's role may not do (spike §3's role
 // table); the service refuses it all the same (`not_allowed`, `store.test.ts`).
+
+beforeAll(() => {
+  // happy-dom has no layout: give the files tree its size so the virtualizer shows rows.
+  for (const [key, size] of [
+    ["clientHeight", 400],
+    ["clientWidth", 380],
+  ] as const) {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, key)?.get;
+    Object.defineProperty(HTMLElement.prototype, key, {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains("files-tree") ? size : original?.call(this);
+      },
+    });
+  }
+});
 
 afterEach(() => {
   cleanup();
@@ -45,6 +79,23 @@ const row = (name: string) =>
 const items = () => screen.queryAllByRole("menuitem").map((i) => i.textContent);
 const rightClick = (name: string) => fireEvent.contextMenu(row(name), { clientX: 4, clientY: 6 });
 const project = () => tree().queryByTitle(/Add project/);
+/** The palette's commands for a Viewer of alice's Hive, with nothing selected. */
+const VIEWER_PALETTE = [
+  "Open settings",
+  "Keyboard shortcuts",
+  "Show or hide the side panel's view",
+  "Send the selected lines' reference to the agent",
+  "Comment on the selected lines",
+  "Go to the next pending agent",
+  "Close the tab",
+  "Show the next tab",
+  "Show the previous tab",
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `Show tab ${n}`),
+  "Make the terminal font bigger",
+  "Make the terminal font smaller",
+  "Terminal font at the settings' size",
+  ...["Files", "Diff", "Comments", "Scripts", "PRs", "Actions", "Sessions"].map((v) => `Show ${v}`),
+];
 const chats = () => tree().queryAllByRole("button", { name: /^New chat in/ });
 
 test("a Viewer is offered nothing that changes alice's Hive", () => {
@@ -67,14 +118,19 @@ test("a Viewer is offered nothing that changes alice's Hive", () => {
     false,
   ]);
   expect(held("palette")).toBe(true);
-  const labels = paletteCommands(s).map((c) => c.label);
-  expect(labels.some((l) => /^(Remove|Run:)/.test(l))).toBe(false);
+  // The palette's own commands: what only shows, and the app's.
+  expect(paletteCommands(s).map((c) => c.label)).toEqual(VIEWER_PALETTE);
 });
 
 test("a Collaborator changes worktrees and opens chats, but pushes and removes nothing", () => {
   showAs("collaborator");
   expect(project()).toBeNull();
-  expect(chats().length).toBeGreaterThan(0);
+  // One for each of shop's worktrees.
+  expect(chats().map((b) => b.getAttribute("aria-label"))).toEqual([
+    "New chat in main",
+    "New chat in fix-login",
+    "New chat in feat-checkout",
+  ]);
   rightClick("fix-login");
   expect(items()).toEqual([
     "New terminal here",
@@ -97,10 +153,10 @@ test("a Collaborator changes worktrees and opens chats, but pushes and removes n
 test("a teammate edits no space, a Viewer opens no tab, touches no file, resumes no session", () => {
   showAs("viewer");
   const space = screen.getByRole("combobox", { name: "Space" });
-  fireEvent.click(space);
-  expect(screen.queryByRole("option", { name: "New space…" })).toBeNull();
+  fireEvent.mouseDown(space);
+  expect(screen.getByRole("option", { name: "New space…" })).toBeTruthy();
   expect(screen.queryByRole("option", { name: "Edit space…" })).toBeNull();
-  fireEvent.click(space);
+  fireEvent.keyDown(space, { key: "Escape" });
   act(() => select(login.id));
   expect(screen.queryByRole("button", { name: "New terminal or file" })).toBeNull();
   expect(screen.queryByRole("button", { name: "New terminal" })).toBeNull();
@@ -128,6 +184,35 @@ test("a Collaborator resumes a session but deletes none", () => {
   expect(items()).not.toContain("Delete");
 });
 
+test("a new space made while alice's Hive shows goes to the user's own: this Mac shows", () => {
+  showAs("viewer");
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Space" }));
+  fireEvent.click(screen.getByRole("option", { name: "New space…" }));
+  expect([useHive.getState().host, useHive.getState().modal]).toEqual([null, "new-space"]);
+});
+
+test("a Viewer's Delete key in the Files tree asks nothing; a Collaborator's asks", () => {
+  const press = (role: ShareRole) => {
+    showAs(role);
+    act(() => {
+      select(login.id);
+      setPanelView("files");
+      setRightPanel("files");
+      const files = { path: login.path, files: ["a.ts"], ignored: [], truncated: false };
+      apply({ type: "files", ...files, host: HOST });
+    });
+    const files = screen.getByRole("tree", { name: "Files" });
+    fireEvent.click(within(files).getByRole("treeitem", { name: /a\.ts/ }));
+    fireEvent.keyDown(files, { key: "Delete" });
+    const modal = useHive.getState().modal;
+    cleanup();
+    useHive.setState(initialState, true);
+    return modal;
+  };
+  expect(press("viewer")).not.toBe("confirm");
+  expect(press("collaborator")).toBe("confirm");
+});
+
 test("the user's own remote host offers everything, as before", () => {
   showAs(null);
   expect(project()).not.toBeNull();
@@ -136,4 +221,23 @@ test("the user's own remote host offers everything, as before", () => {
   fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
   rightClick("shop");
   expect(items()).toContain("Remove project…");
+});
+
+test("a joined Hive is never asked for its gh accounts: they are its owner's (spike §3)", () => {
+  const asked = spyOn(transport, "listGhAccounts").mockResolvedValue();
+  const ask = (role: ShareRole | null) => {
+    asked.mockClear();
+    const you = role ? { you: { name: "bob", display: "Bob", role } } : {};
+    const owner = role ? { owner: "alice" } : {};
+    useHive.setState({
+      host: HOST,
+      links: { [HOST]: { state: "connected", since: 0, ...owner, ...you } },
+    });
+    renderHook(() => useGhAccounts()).unmount();
+    return asked.mock.calls.length;
+  };
+  expect(ask("collaborator")).toBe(0);
+  expect(ask("viewer")).toBe(0);
+  expect(ask(null)).toBe(1);
+  asked.mockRestore();
 });

@@ -341,15 +341,18 @@ export async function createHostsTransport(
     },
     // This Mac's accounts, or a host's own (27.11); a fake host after gpu-box answers none.
     async listClaudeLogins(host) {
+      if (host !== undefined && host === guest.host()) return guest.ask("listClaudeLogins", [host]);
       if (host === undefined) return local.listClaudeLogins();
       if (host === MOCK_HOST) return remote.listClaudeLogins();
     },
     // A host's own Settings → Sharing (29.12): gpu-box's may be shared, this Mac's never is.
     async getSharing(host) {
+      if (host === guest.host()) return guest.ask("getSharing", [host]);
       if (host === MOCK_HOST) return remote.getSharing(host);
       if (!seeded.has(host) && !joined.has(host)) return local.getSharing(host);
     },
     async setSharing(host, sharing) {
+      if (host === guest.host()) return guest.ask("setSharing", [host, sharing]);
       if (host === MOCK_HOST) return remote.setSharing(host, sharing);
       if (!seeded.has(host) && !joined.has(host)) return local.setSharing(host, sharing);
     },

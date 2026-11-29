@@ -120,13 +120,15 @@ function AccountName(props: {
 function useHostClaude() {
   const host = useHive((s) => s.host);
   const linked = useHive((s) => s.host !== null && s.links[s.host]?.state === "connected");
+  // A joined Hive's Claude logins are its owner's, never shown to a teammate (29.13c, §3).
+  const own = useHive(mayOwn);
   useEffect(() => {
-    if (host === null || !linked) return;
+    if (host === null || !linked || !own) return;
     const ask = () => void transport.listClaudeLogins(host);
     ask();
     window.addEventListener("focus", ask);
     return () => window.removeEventListener("focus", ask);
-  }, [host, linked]);
+  }, [host, linked, own]);
 }
 
 // The place and connection state (#141), the space's Claude account (22.5) with its session usage

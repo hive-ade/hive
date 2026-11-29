@@ -4,6 +4,33 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 #[test]
+fn a_refusal_names_a_request_type_only_never_the_remote_s_own_text() {
+    // Known types, with fields or none, pass as they are (29.13c).
+    for request in ["save_file", "list_projects", "push"] {
+        assert_eq!(refused(request), request);
+    }
+    // Not a word of [a-z_], too long, empty, or no type of the protocol: "a request".
+    let long = "a".repeat(65);
+    for request in [
+        "",
+        "Save_file",
+        "save file",
+        "save_file\u{202E}",
+        "no_such_request",
+        &long,
+    ] {
+        assert_eq!(refused(request), "a request", "{request:?}");
+    }
+    // What the UI gets of a remote's `not_allowed`.
+    let message = json!({"type": "not_allowed", "request": "you have been hacked", "host": "a"});
+    assert_eq!(typed(message).unwrap()["request"], "a request");
+    let message = json!({"type": "not_allowed", "request": "save_file", "host": "a"});
+    assert_eq!(typed(message).unwrap()["request"], "save_file");
+    let other = json!({"type": "error", "message": "no_such_request", "host": "a"});
+    assert_eq!(typed(other).unwrap()["message"], "no_such_request");
+}
+
+#[test]
 fn more_than_the_rate_in_a_second_is_a_flood() {
     let mut rate = Rate::default();
     let start = Instant::now();

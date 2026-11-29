@@ -453,6 +453,11 @@ test("a joined Hive shown says who it takes the user for; its account is only a 
     joined("viewer");
     hostLogins(true, true);
   });
+  // Its Claude logins are alice's, never asked of her Hive (29.13c, spike §3), even on focus.
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(ask.mock.calls.filter(([host]) => host === REMOTE)).toEqual([]);
   const who = screen.getByText("Bob · Viewer on alice's Hive");
   expect(who.title).toBe(
     "alice's Hive takes you for Bob (bob), a Viewer: you watch its shared spaces and comment; you change nothing",

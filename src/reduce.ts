@@ -22,7 +22,6 @@ import {
   ROLE_NAME,
   runsKey,
   selected,
-  shownRole,
   spacePlace,
   switchedHost,
   type Terminal,
@@ -731,11 +730,20 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "limit":
       return {};
     // 29.13: a request the role may not make, never silent (29.13c): a toast names it, and the
-    // role the service gave (`s` is the message's host's view).
+    // role its link was welcomed with while it still is (none once it left `connected`). The
+    // same refusal of the same host while its toast shows adds none.
     case "not_allowed": {
-      const role = shownRole(s);
-      const who = role === "owner" ? "This Hive" : `Your role (${ROLE_NAME[role]})`;
-      return withNotice(s, "error", `${who} does not allow ${m.request}`);
+      const link = m.host === undefined ? undefined : s.links[m.host];
+      const role = link?.state === "connected" ? link.you?.role : undefined;
+      const who = !link?.owner
+        ? "This Hive"
+        : role
+          ? `Your role (${ROLE_NAME[role]})`
+          : "Your role";
+      const text = `${who} does not allow ${m.request}`;
+      const shown = m.host === undefined ? text : `${m.host}: ${text}`;
+      if (s.notices.some((n) => n.text === shown)) return {};
+      return withNotice(s, "error", text);
     }
     case "usage_alert":
       // An inbox item and a notification (`notify`), nothing else.

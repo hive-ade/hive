@@ -45,8 +45,16 @@ const CHANGES = [
   "editTable",
 ] as const satisfies readonly (keyof Transport)[];
 
-/** The owner's own requests (spike §3, rows 7 and 8, D29.4, D29.9): refused to every teammate. */
+/**
+ * The owner's own requests (spike §3, rows 7 and 8, D29.4, D29.9), and what §3 never shows a
+ * teammate (Claude logins, `gh` accounts, Settings → Sharing): refused to every teammate.
+ */
 const OWNERS = [
+  "listClaudeLogins",
+  "listGhAccounts",
+  "getGhIdentity",
+  "getSharing",
+  "setSharing",
   "addProject",
   "removeProject",
   "initGit",

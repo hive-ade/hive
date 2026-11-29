@@ -166,6 +166,7 @@ const HOLDS: Record<Context, (s: HiveState) => boolean> = {
  */
 const NEEDS: Partial<Record<string, (s: HiveState) => boolean>> = {
   "new-terminal": mayChange,
+  "worktree-picker": mayChange,
   "split-terminal": mayChange,
   "new-worktree": mayChange,
   "add-project": mayOwn,

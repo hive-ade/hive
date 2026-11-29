@@ -122,8 +122,8 @@ export function SpaceSwitcher() {
   const links = useHive((s) => s.links);
   const connection = useHive((s) => s.connection);
   const shown = useHive((s) => s.host);
-  // A joined Hive's spaces are its owner's to make and edit (29.13c, spike §3's role table); a
-  // new space goes to the host shown.
+  // A joined Hive's spaces are its owner's to edit (29.13c, spike §3's role table); a new space
+  // made while it shows goes to this Mac (the dialog's picker offers the user's own hosts).
   const own = useHive(mayOwn);
   const current = useHive((s) => s.currentSpace);
   const label = useHive((s) =>
@@ -151,7 +151,8 @@ export function SpaceSwitcher() {
         ? x.spaces.map((space) => ({ kind: "space" as const, host: x.host, id: space.id }))
         : []),
     ]),
-    ...(own ? [{ kind: "new" as const }, { kind: "edit" as const }] : []),
+    { kind: "new" },
+    ...(own ? [{ kind: "edit" as const }] : []),
   ];
   const at = (item: Item) => items.findIndex((i) => itemKey(i) === itemKey(item));
   const currentAt = Math.max(0, at({ kind: "space", host: shown, id: current ?? "" }));
@@ -174,7 +175,11 @@ export function SpaceSwitcher() {
     if (item.kind === "host") return toggle(item.host);
     hide(true);
     if (item.kind === "space") pickSpace(item.host, item.id);
-    else openModal(item.kind === "new" ? "new-space" : "edit-space");
+    else if (item.kind === "edit") openModal("edit-space");
+    else {
+      if (!own) showHost(null);
+      openModal("new-space");
+    }
   };
 
   useLayoutEffect(() => {
@@ -390,13 +395,9 @@ export function SpaceSwitcher() {
               </fieldset>
             ))}
             {sections.length === 0 && <div className="space-hint">No space or host matches</div>}
-            {own && (
-              <>
-                <hr />
-                {action("new")}
-                {action("edit")}
-              </>
-            )}
+            <hr />
+            {action("new")}
+            {own && action("edit")}
           </div>
         </div>
       )}
