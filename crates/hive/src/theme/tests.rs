@@ -752,6 +752,8 @@ fn numbers_take_only_the_decimals_their_scale_allows() {
     assert_eq!(decimals(12.55, 10), None);
     assert_eq!(decimals(12.50001, 10), None);
     assert_eq!(decimals(1e9, 10), None);
+    assert_eq!(decimals(1e8, 10), None);
+    assert_eq!(decimals(1e8 - 0.1, 10), Some(999_999_999));
     assert_eq!(decimals(99_999_999.0, 10), Some(999_999_990));
     assert_eq!(decimals(f64::NAN, 10), None);
 }
@@ -819,6 +821,28 @@ fn a_tint_is_composited_over_the_surface_under_it_before_the_ratio() {
         dark.iter()
             .all(|w| w.text == "colors.text" && w.ratio < Some(4.5))
     );
+}
+
+#[test]
+fn only_the_built_ins_own_pairs_are_accepted_not_another_pair_left_unchanged() {
+    // A One Dark whose `text-3` fails, taken as the built-in itself: the pair is not one it
+    // accepts, so it warns though both colours are the built-in's.
+    let mut values = builtin_values(ONE_DARK);
+    values.insert("colors.text-3", Value::Color([0x44, 0x44, 0x44], 255));
+    let found: Vec<(String, String)> = warnings(&values, ONE_DARK, &values)
+        .into_iter()
+        .map(|w| (w.text, w.background))
+        .collect();
+    let pair = |text: &str, on: &str| (text.to_string(), on.to_string());
+    assert_eq!(
+        found,
+        [
+            pair("colors.text-3", "colors.bg"),
+            pair("colors.text-3", "colors.panel")
+        ]
+    );
+    // The same pairs under another root are not accepted.
+    assert_eq!(warnings(&values, ONE_LIGHT, &values).len(), 6);
 }
 
 #[test]

@@ -426,18 +426,16 @@ fn read_file(path: &Path) -> Result<Vec<u8>, Unusable> {
     read_limited(&mut opened, FILE_LIMIT).map_err(|e| fail(e.to_string()))
 }
 
-#[cfg(unix)]
+/// `path` opened for reading; on Unix a link swapped in after the check is refused too.
 fn open(path: &Path) -> io::Result<fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
-        .open(path)
-}
-
-#[cfg(not(unix))]
-fn open(path: &Path) -> io::Result<fs::File> {
-    fs::File::open(path)
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::libc::O_NOFOLLOW);
+    }
+    options.open(path)
 }
 
 /// The theme `id` from its file's `bytes`.
@@ -572,11 +570,10 @@ fn color(text: &str) -> Option<Value> {
     ))
 }
 
-/// `number` in `scale`ths when it has no finer part (with a float's slack).
+/// `number` in `scale`ths when it has no finer part: the whole number divided back gives it.
 fn decimals(number: f64, scale: i64) -> Option<i64> {
-    let scaled = number * scale as f64;
-    let whole = scaled.round();
-    ((scaled - whole).abs() < 1e-6 && whole.abs() < 1e9).then_some(whole as i64)
+    let whole = (number * scale as f64).round();
+    (whole / scale as f64 == number && whole.abs() < 1e9).then_some(whole as i64)
 }
 
 /// A CSS font family list written again: each name bare (letters, digits, spaces, `-`) or
@@ -710,7 +707,7 @@ fn warnings(
             contrast::AA_TEXT
         };
         let ratio = contrast::ratio(text, (under, base.1));
-        if ratio.is_none_or(|ratio| ratio < needs) {
+        if !ratio.is_some_and(|ratio| ratio >= needs) {
             warnings.push(ContrastWarning {
                 text: pair.text.clone(),
                 background: pair.on.join(" + "),
