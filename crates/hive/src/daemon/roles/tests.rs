@@ -556,12 +556,62 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Owner,
         ),
         (Control::ListAgents, Owner),
+        // Code intelligence runs the project's build tools on the owner's trust (30.2a).
+        (
+            Control::CodeOpen {
+                worktree: "/r".into(),
+                path: "a.rs".into(),
+                version: None,
+            },
+            Owner,
+        ),
+        (
+            Control::CodeEdit {
+                worktree: "/r".into(),
+                path: "a.rs".into(),
+                seq: 1,
+                changes: vec![],
+            },
+            Owner,
+        ),
+        (
+            Control::CodeClose {
+                worktree: "/r".into(),
+                path: "a.rs".into(),
+            },
+            Owner,
+        ),
+        (
+            Control::RestartCodeServer {
+                worktree: "/r".into(),
+                language: "rust".into(),
+            },
+            Owner,
+        ),
+        (
+            Control::TrustProject {
+                project: "/r".into(),
+                allowed: true,
+            },
+            Owner,
+        ),
+        (
+            Control::GetCodeLog {
+                worktree: "/r".into(),
+                language: "rust".into(),
+            },
+            Owner,
+        ),
+        (Control::ListCodeServers, Owner),
     ]
 }
 
 /// The messages only the service sends, by name: an app sending one is unexpected.
 #[cfg(unix)]
 const SERVICE_MESSAGES: &[&str] = &[
+    "CodeStatus",
+    "CodeLog",
+    "CodeServers",
     "AgentListed",
     "AgentsListed",
     "Welcome",

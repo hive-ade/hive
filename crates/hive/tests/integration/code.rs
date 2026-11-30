@@ -1,0 +1,329 @@
+//! Code intelligence's language servers through the service (30.2a): a fake server
+//! (`tests/fixtures/fake_lsp.c`) started for an allowed project, fed the editor's buffer and
+//! ended with the service; TypeScript 7's own server on a temp project when it is installed.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use hive_protocol::{CodeChange, CodeServerSetting, CodeState, Control, ProjectSettings, Settings};
+use serde_json::{Value, json};
+
+use crate::common::{Conn, Env, TIMEOUT, stop, wait_until};
+use crate::worktree::Repo;
+
+/// The fake language server, built with `cc` at `<env>/fake-lsp`.
+fn fake_server(env: &Env) -> PathBuf {
+    let path = env.path("fake-lsp");
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_lsp.c");
+    let cc = std::process::Command::new("cc")
+        .arg("-o")
+        .arg(&path)
+        .arg(source)
+        .status();
+    assert!(cc.unwrap().success());
+    path
+}
+
+/// Every message the fake server logged.
+fn logged(log: &Path) -> Vec<Value> {
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    text.lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+/// The params of each `method` the fake server logged, once there are `count`.
+fn wait_logged(log: &Path, method: &str, count: usize) -> Vec<Value> {
+    let of = || -> Vec<Value> {
+        (logged(log).into_iter())
+            .filter(|l| l["method"] == method)
+            .map(|l| l["params"].clone())
+            .collect()
+    };
+    wait_until(|| of().len() >= count);
+    of()
+}
+
+/// The next `code_status`, skipping other messages; with `path` when it answers `code_open`.
+async fn status(app: &mut Conn) -> Control {
+    loop {
+        let message = app.control().await.1;
+        if matches!(message, Control::CodeStatus { .. }) {
+            return message;
+        }
+    }
+}
+
+/// Waits for a status of `state` (the one every app is sent, or an answer).
+async fn reaches(app: &mut Conn, state: CodeState) -> Control {
+    loop {
+        let message = status(app).await;
+        if let Control::CodeStatus { state: got, .. } = &message {
+            if *got == state {
+                return message;
+            }
+        }
+    }
+}
+
+async fn follow(app: &mut Conn, root: &str) {
+    app.send(0, Control::AddProject { path: root.into() }).await;
+    loop {
+        if let Control::ProjectAdded { .. } = app.control().await.1 {
+            return;
+        }
+    }
+}
+
+fn open(root: &str, path: &str) -> Control {
+    Control::CodeOpen {
+        worktree: root.into(),
+        path: path.into(),
+        version: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the_service() {
+    let repo = Repo::new();
+    repo.write("a.fk", "hello\nworld\n");
+    std::fs::write(repo.root.join("b.fk"), [b'x', 0, b'y']).unwrap();
+    let root = repo.root.to_string_lossy().into_owned();
+    let fake = fake_server(&repo.env);
+    let log = repo.env.path("lsp.log");
+    let daemon = repo.env.daemon();
+    let mut app = repo.env.app().await;
+    // Not followed: nothing is started.
+    app.send(0, open(&root, "a.fk")).await;
+    let refused = format!("{root} is not a worktree of a followed project");
+    assert_eq!(app.control().await.1, Control::Error { message: refused });
+    follow(&mut app, &root).await;
+    let mut settings = Settings::default();
+    settings.code.servers = vec![CodeServerSetting {
+        language: "fake".into(),
+        files: vec!["*.fk".into()],
+        program: fake.to_string_lossy().into_owned(),
+        args: vec!["progress-end".into(), format!("log={}", log.display())],
+    }];
+    app.send(
+        0,
+        Control::SetSettings {
+            settings: settings.clone(),
+        },
+    )
+    .await;
+    assert!(matches!(app.control().await.1, Control::Settings { .. }));
+    // Never asked: the app asks.
+    app.send(0, open(&root, "a.fk")).await;
+    let asked = status(&mut app).await;
+    assert_eq!(
+        asked,
+        Control::CodeStatus {
+            worktree: root.clone(),
+            project: root.clone(),
+            path: Some("a.fk".into()),
+            language: Some("fake".into()),
+            state: CodeState::Ask,
+            message: Some("Code intelligence runs this project's build tools".into()),
+            progress: None,
+        }
+    );
+    // An unfollowed project's answer is refused.
+    let trust = |project: &str, allowed| Control::TrustProject {
+        project: project.into(),
+        allowed,
+    };
+    app.send(0, trust("/nowhere", true)).await;
+    assert!(matches!(
+        app.control().await.1,
+        Control::SettingsFailed { .. }
+    ));
+    app.send(0, trust(&root, true)).await;
+    let Control::Settings {
+        settings: saved, ..
+    } = app.control().await.1
+    else {
+        panic!("no settings");
+    };
+    assert_eq!(saved.projects[&root].code, Some(true));
+    reaches(&mut app, CodeState::Indexing).await;
+    reaches(&mut app, CodeState::Ready).await;
+    let opened = wait_logged(&log, "textDocument/didOpen", 1);
+    assert_eq!(opened[0]["textDocument"]["text"], json!("hello\nworld\n"));
+    assert_eq!(
+        logged(&log)[0]["params"]["rootUri"],
+        json!(format!("file://{root}"))
+    );
+    let edit = Control::CodeEdit {
+        worktree: root.clone(),
+        path: "a.fk".into(),
+        seq: 1,
+        changes: vec![CodeChange {
+            from: 6,
+            to: 11,
+            text: "there".into(),
+        }],
+    };
+    app.send(0, edit).await;
+    let changed = wait_logged(&log, "textDocument/didChange", 1);
+    let range = &changed[0]["contentChanges"][0]["range"];
+    assert_eq!(range["start"], json!({"line": 1, "character": 0}));
+    // A file that is not text is never handed over; one not there yet is empty.
+    app.send(0, open(&root, "b.fk")).await;
+    reaches(&mut app, CodeState::Ready).await;
+    app.send(0, open(&root, "new.fk")).await;
+    reaches(&mut app, CodeState::Ready).await;
+    let opened = wait_logged(&log, "textDocument/didOpen", 2);
+    assert_eq!(opened[1]["textDocument"]["text"], json!(""));
+    app.send(0, open(&root, "../x.fk")).await;
+    let outside = "not a relative path inside the worktree".to_owned();
+    assert_eq!(app.control().await.1, Control::Error { message: outside });
+    app.send(
+        0,
+        Control::CodeClose {
+            worktree: root.clone(),
+            path: "b.fk".into(),
+        },
+    )
+    .await;
+    let log_request = Control::GetCodeLog {
+        worktree: root.clone(),
+        language: "fake".into(),
+    };
+    app.send(0, log_request).await;
+    let Control::CodeLog { text, language, .. } = app.control().await.1 else {
+        panic!("no log");
+    };
+    assert_eq!((text.as_str(), language.as_str()), ("", "fake"));
+    app.send(0, Control::ListCodeServers).await;
+    let Control::CodeServers { servers } = app.control().await.1 else {
+        panic!("no servers");
+    };
+    assert_eq!(servers[0].program, fake.to_string_lossy());
+    assert_eq!(servers[0].path.as_deref(), Some(&*fake.to_string_lossy()));
+    assert!(servers.iter().any(|s| s.program == "rust-analyzer"));
+    let restart = Control::RestartCodeServer {
+        worktree: root.clone(),
+        language: "fake".into(),
+    };
+    app.send(0, restart).await;
+    reaches(&mut app, CodeState::Starting).await;
+    reaches(&mut app, CodeState::Ready).await;
+    wait_logged(&log, "initialize", 2);
+    // Not allowed any more: it stops.
+    settings.projects.insert(
+        root.clone(),
+        ProjectSettings {
+            code: Some(false),
+            ..Default::default()
+        },
+    );
+    app.send(0, Control::SetSettings { settings }).await;
+    reaches(&mut app, CodeState::NotTrusted).await;
+    wait_logged(&log, "exit", 2);
+    app.send(0, trust(&root, true)).await;
+    reaches(&mut app, CodeState::Ready).await;
+    let initialized = wait_logged(&log, "initialize", 3).len();
+    stop(daemon);
+    // The service's end ended it.
+    wait_logged(&log, "exit", 3);
+    assert_eq!(wait_logged(&log, "initialize", 3).len(), initialized);
+    wait_until(|| repo.env.processes().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let package = format!(
+        "{}/../../node_modules/@typescript",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let installed = std::fs::read_dir(&package).ok().and_then(|mut entries| {
+        entries.find_map(|e| {
+            let path = e.ok()?.path();
+            let name = path.file_name()?.to_str()?.to_owned();
+            (name.starts_with("typescript-") && path.join("lib/tsc").is_file()).then_some(path)
+        })
+    });
+    let settings = Settings::default();
+    let empty = std::ffi::OsStr::new("");
+    let Some(installed) = installed else {
+        // Not installed: no server is found in a project without it either.
+        let found = hive::code::discover::find(&settings.code, "typescript", &root, empty);
+        assert_eq!(found, None);
+        eprintln!("TypeScript 7 is not installed: its server was not started");
+        return;
+    };
+    let modules = root.join("node_modules/@typescript");
+    std::fs::create_dir_all(&modules).unwrap();
+    let name = installed.file_name().unwrap();
+    std::os::unix::fs::symlink(&installed, modules.join(name)).unwrap();
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions": {"strict": true}}"#,
+    )
+    .unwrap();
+    let text = "export function hello() {}\nhello();\nhello();\n";
+    std::fs::write(root.join("a.ts"), text).unwrap();
+    let found = hive::code::discover::find(&settings.code, "typescript", &root, empty);
+    assert!(found.is_some_and(|f| f.args == ["--lsp", "--stdio"]));
+    let (tx, mut statuses) = tokio::sync::mpsc::unbounded_channel();
+    let (manager, driver) = hive::code::Manager::system(tx);
+    let running = manager.clone();
+    let driving = tokio::spawn(async move { running.run(driver).await });
+    let worktree = root.to_string_lossy().into_owned();
+    let mut allowed = Settings::default();
+    allowed.projects.insert(
+        worktree.clone(),
+        ProjectSettings {
+            code: Some(true),
+            ..Default::default()
+        },
+    );
+    let place = (worktree.as_str(), worktree.as_str(), "a.ts");
+    let opened = manager.open(place, Some(text.into()), &allowed, empty.into());
+    assert!(matches!(
+        opened,
+        Control::CodeStatus {
+            state: CodeState::Starting,
+            ..
+        }
+    ));
+    let start = Instant::now();
+    loop {
+        let next = tokio::time::timeout(TIMEOUT * 6, statuses.recv())
+            .await
+            .unwrap();
+        if let Some(Control::CodeStatus {
+            state: CodeState::Ready,
+            ..
+        }) = next
+        {
+            break;
+        }
+        assert!(start.elapsed() < TIMEOUT * 6, "never ready: {next:?}");
+    }
+    // The three places `hello` is named, by the real server.
+    let at = json!({"position": {"line": 1, "character": 1}});
+    let mut answer = Value::Null;
+    for _ in 0..50 {
+        let asked = manager.request(
+            (&worktree, "a.ts"),
+            "textDocument/documentHighlight",
+            at.clone(),
+            None,
+        );
+        answer = asked.await.unwrap();
+        if answer.as_array().is_some_and(|a| a.len() == 3) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let lines: Vec<u64> = (answer.as_array().unwrap().iter())
+        .filter_map(|h| h["range"]["start"]["line"].as_u64())
+        .collect();
+    assert_eq!(lines, [0, 1, 2]);
+    manager.shutdown().await;
+    driving.abort();
+}
