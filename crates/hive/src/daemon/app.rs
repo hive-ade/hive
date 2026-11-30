@@ -327,15 +327,17 @@ impl State {
             session.stop_work();
             self.end_terminals(&mine).await;
         }
+        // Its files watch ends with it, taken over (already out of the sessions) too (29.18):
+        // else its watcher and its listings would run on, outside every budget.
+        if let Some(watching) = session.watching.lock().await.take() {
+            watching.task.abort();
+        }
         if !self.apps.remove(session) {
             return None;
         }
         // The keep time is the one the owner's app that left last gave (spike §4).
         if session.owner() {
             *self.owner_keep() = session.keep;
-        }
-        if let Some(watching) = session.watching.lock().await.take() {
-            watching.task.abort();
         }
         self.revisible();
         self.alerts_after_leaving().await;

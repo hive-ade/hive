@@ -469,6 +469,41 @@ async fn an_oversize_or_broken_frame_drops_only_that_teammates_session() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_files_watch_ends_with_its_session_taken_over() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut lab = Lab::new(tmp.path(), ShareRole::Viewer).await;
+    let state = lab.state.clone();
+    let mut watches = Vec::new();
+    // Watching, then back with the same app launch, again and again: each watch of a session
+    // taken over ends.
+    for _ in 0..3 {
+        let mut hostile = lab.hostile().await;
+        let watch = Control::WatchWorktree {
+            path: lab.shared_repo.clone(),
+            base: DiffBase::Head,
+        };
+        assert!(hostile.send(&watch).await);
+        hostile
+            .until(|m| matches!(m, Control::Changes { .. }))
+            .await;
+        let mine = |s: &Arc<Session>| s.app_id.as_deref() == Some("hostile");
+        let session = state.apps.all().into_iter().find(mine).unwrap();
+        let task = session
+            .watching
+            .lock()
+            .await
+            .as_ref()
+            .map(|w| w.task.abort_handle());
+        watches.push(task.unwrap());
+    }
+    let (last, older) = watches.split_last().unwrap();
+    eventually(|| older.iter().all(tokio::task::AbortHandle::is_finished)).await;
+    assert!(!last.is_finished());
+    lab.unharmed().await;
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_reconnect_storm_leaves_no_seat_and_a_third_app_or_a_removed_person_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let mut lab = Lab::new(tmp.path(), ShareRole::Viewer).await;
