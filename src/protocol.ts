@@ -31,6 +31,17 @@ export type ServiceMessage =
   // A refused `set_settings`, or a settings file the service ignored (then `settings` holds
   // the defaults).
   | { type: "settings_failed"; message: string }
+  // 30.5: the themes Settings → Appearance lists, and the folder's problems. Not sent before
+  // 30.5c; the app uses them from 30.5d.
+  | { type: "themes"; themes: ThemeInfo[]; problems: string[] }
+  // 30.5: the theme to show, resolved by the service: the slot of a named theme's appearance,
+  // or both with `system`.
+  | {
+      type: "theme";
+      shown: "dark" | "light" | "system";
+      dark?: ResolvedTheme;
+      light?: ResolvedTheme;
+    }
   | ({ type: "diagnostics" } & Diagnostics)
   | ({ type: "shared" } & Shared)
   // 23.5: what uninstalling with these choices removes, and the account folders Hive made.
@@ -1208,4 +1219,36 @@ export type Shared = {
   mcp_servers: string[];
   /** Why the folder could not be made or read, or its `.mcp.json` was not understood. */
   error: string | null;
+};
+
+/** A theme of the list (30.5): built-ins first, then `~/.hive/themes/<id>.json` by id. */
+export type ThemeInfo = {
+  id: string;
+  name: string;
+  appearance: "dark" | "light";
+  builtin: boolean;
+  /** Its count of errors. */
+  problems: number;
+};
+
+/** A theme ready to apply (30.5): every value checked and written by the service. */
+export type ResolvedTheme = {
+  id: string;
+  name: string;
+  appearance: "dark" | "light";
+  /** CSS custom properties by name (`--bg`). */
+  vars: Record<string, string>;
+  /** The ones that replace `vars` with `diff_colors: color-blind`. */
+  colorblind_vars: Record<string, string>;
+  terminal: {
+    /** xterm's `ITheme` and search colours by their xterm names. */
+    colors: Record<string, string>;
+    line_height: number;
+    font_family: string;
+    font_size: number;
+  };
+  fallback: boolean;
+  problems: string[];
+  hints: string[];
+  warnings: { text: string; background: string; ratio: number | null; needs: number }[];
 };

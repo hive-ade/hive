@@ -341,6 +341,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::EditorTarget { .. }
         | Control::Settings { .. }
         | Control::SettingsFailed { .. }
+        | Control::Themes { .. }
+        | Control::Theme { .. }
         | Control::Sharing { .. }
         | Control::SharingFailed { .. }
         | Control::Busy { .. }
@@ -471,7 +473,7 @@ tables! {
             | GhIdentityFailed | Notice | PullDone | RunDone | RunFailed | Workflows
             | WorkflowStarted | WorkflowFailed | PushTarget | RestoreSessions | SessionLocated
             | SessionDeleted | DeleteSessionFailed | SessionMoved | MoveSessionFailed
-            | Dirs | EditorTarget | Settings | SettingsFailed | Sharing
+            | Dirs | EditorTarget | Settings | SettingsFailed | Themes | Theme | Sharing
             | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled;
     }
 }

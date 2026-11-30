@@ -229,6 +229,8 @@ sort! {
         | EditorTarget
         | Settings
         | SettingsFailed
+        | Themes
+        | Theme
         | Sharing
         | SharingFailed
         | Busy
@@ -961,6 +963,58 @@ fn samples() -> Vec<Control> {
             problems: vec![m()],
         },
         SettingsFailed { message: m() },
+        Themes {
+            themes: vec![theme::ThemeInfo {
+                id: s("dusk"),
+                name: s("Dusk"),
+                appearance: theme::Appearance::Dark,
+                builtin: false,
+                problems: 1,
+            }],
+            problems: vec![m()],
+        },
+        Theme {
+            shown: theme::Shown::System,
+            dark: Some(Box::new(theme::ResolvedTheme {
+                id: s("dusk"),
+                name: s("Dusk"),
+                appearance: theme::Appearance::Dark,
+                vars: [(s("--bg"), s("#1e2127"))].into(),
+                colorblind_vars: [(s("--diff-added"), s("#85beff"))].into(),
+                terminal: theme::ThemeTerminal {
+                    colors: [(s("background"), s("#1e2127"))].into(),
+                    line_height: 1.2,
+                    font_family: s("monospace"),
+                    font_size: 13.0,
+                },
+                fallback: false,
+                problems: vec![m()],
+                hints: vec![m()],
+                warnings: vec![theme::ContrastWarning {
+                    text: s("colors.text-2"),
+                    background: s("colors.selected"),
+                    ratio: Some(4.03),
+                    needs: 4.5,
+                }],
+            })),
+            light: Some(Box::new(theme::ResolvedTheme {
+                id: s("gone"),
+                name: s("gone"),
+                appearance: theme::Appearance::Light,
+                vars: [(s("--bg"), s("#f0f0ee"))].into(),
+                colorblind_vars: [].into(),
+                terminal: theme::ThemeTerminal {
+                    colors: [(s("background"), s("#f0f0ee"))].into(),
+                    line_height: 1.2,
+                    font_family: s("monospace"),
+                    font_size: 13.0,
+                },
+                fallback: true,
+                problems: vec![m()],
+                hints: vec![],
+                warnings: vec![],
+            })),
+        },
         Sharing {
             sharing: hive_protocol::Sharing {
                 on: true,

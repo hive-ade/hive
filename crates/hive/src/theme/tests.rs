@@ -1,0 +1,1076 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use hive_protocol::theme::{Appearance, ContrastWarning, ResolvedTheme, Shown};
+use hive_protocol::{AppearanceSettings, Control};
+use serde_json::json;
+
+use super::keys::{self, Kind, Out};
+use super::*;
+
+/// A folder holding `files` (name → contents).
+fn folder(files: &[(&str, String)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, contents) in files {
+        std::fs::write(dir.path().join(name), contents).unwrap();
+    }
+    dir
+}
+
+/// The catalog of a folder holding one `dusk.json`.
+fn dusk(theme: serde_json::Value) -> (tempfile::TempDir, Catalog) {
+    let dir = folder(&[("dusk.json", theme.to_string())]);
+    let catalog = Catalog::read(dir.path());
+    (dir, catalog)
+}
+
+fn resolve(catalog: &Catalog, id: &str) -> ResolvedTheme {
+    catalog.resolve(id, Appearance::Dark)
+}
+
+fn builtin_values(id: &str) -> BTreeMap<&'static str, Value> {
+    let index = builtin(id).unwrap();
+    parse(id, BUILTINS[index].1.as_bytes()).unwrap().values
+}
+
+/// The custom properties of the rule of `src/styles.css` whose selector is `selector`, as the
+/// theme writes them (hex and `rgba(…)` as `#rrggbb[aa]`).
+fn css(selector: &str) -> BTreeMap<String, String> {
+    let sheet = include_str!("../../../../src/styles.css");
+    let start = sheet.find(&format!("\n{selector} {{\n")).unwrap();
+    let body = &sheet[start..start + sheet[start..].find("\n}").unwrap()];
+    let mut vars = BTreeMap::new();
+    for line in body.lines() {
+        let Some((name, value)) = line.trim().split_once(": ") else {
+            continue;
+        };
+        let value = value.split(';').next().unwrap().trim();
+        let written = match value.strip_prefix("rgba(") {
+            Some(rgba) => {
+                let parts: Vec<f64> = rgba
+                    .trim_end_matches(')')
+                    .split(',')
+                    .map(|p| p.trim().parse().unwrap())
+                    .collect();
+                let alpha = (parts[3] * 255.0).round() as u8;
+                format!(
+                    "{}{alpha:02x}",
+                    contrast::to_hex([parts[0] as u8, parts[1] as u8, parts[2] as u8])
+                )
+            }
+            None => value.to_owned(),
+        };
+        if name.starts_with("--") {
+            vars.insert(name.to_owned(), written);
+        }
+    }
+    vars
+}
+
+#[test]
+fn the_built_ins_have_no_problem_no_hint_and_only_their_accepted_warnings() {
+    let catalog = Catalog::default();
+    for (id, name, appearance) in [
+        (ONE_DARK, "One Dark", Appearance::Dark),
+        (ONE_LIGHT, "One Light", Appearance::Light),
+    ] {
+        let theme = resolve(&catalog, id);
+        assert_eq!(
+            (theme.id.as_str(), theme.name.as_str(), theme.appearance),
+            (id, name, appearance)
+        );
+        assert!(!theme.fallback);
+        assert_eq!(theme.problems, Vec::<String>::new(), "{id}");
+        assert_eq!(theme.hints, Vec::<String>::new(), "{id}");
+        assert_eq!(theme.warnings, Vec::new(), "{id}");
+        // Every key but the optional colour-blind ones and the linked ones is set by the file.
+        let values = builtin_values(id);
+        for key in keys::all().filter(|key| !matches!(key.out, Out::Colorblind(_))) {
+            if !matches!(key.kind, Kind::Flag(_)) {
+                assert_eq!(
+                    values.contains_key(key.path),
+                    key.link.is_none(),
+                    "{id} {}",
+                    key.path
+                );
+            }
+        }
+    }
+    // One Dark's four pairs under AA are accepted (Q10): without that, exactly these.
+    let raw = |id: &str| warnings(&builtin_values(id), "none", &BTreeMap::new());
+    let warning = |text: &str, background: &str, ratio: f64, needs: f64| ContrastWarning {
+        text: text.into(),
+        background: background.into(),
+        ratio: Some(ratio),
+        needs,
+    };
+    assert_eq!(
+        raw(ONE_DARK),
+        vec![
+            warning("colors.text-2", "colors.selected", 4.03, 4.5),
+            warning("syntax.name", "colors.bg", 4.39, 4.5),
+            warning("syntax.comment", "colors.bg", 3.73, 4.5),
+            warning("colors.focus", "colors.bg", 2.47, 3.0),
+        ]
+    );
+    assert_eq!(raw(ONE_LIGHT), Vec::new());
+}
+
+#[test]
+fn one_dark_is_todays_style_sheet_and_one_light_differs_only_where_it_passes_aa_now() {
+    let catalog = Catalog::default();
+    let dark = resolve(&catalog, ONE_DARK);
+    let root = css(":root");
+    let mut compared = 0;
+    for (name, value) in &dark.vars {
+        if let Some(today) = root.get(name) {
+            assert_eq!(value, today, "{name}");
+            compared += 1;
+        }
+    }
+    assert_eq!(compared, 71);
+    let light = resolve(&catalog, ONE_LIGHT);
+    let mut today = root.clone();
+    today.extend(css(r#":root[data-theme="one-light"]"#));
+    // Q10: One Light's syntax, state, git and on-accent colours (and its focus ring) adjusted
+    // to pass WCAG AA on its own surfaces.
+    let adjusted: BTreeMap<&str, (&str, &str)> = [
+        ("--focus", ("#7d82e8", "#7b80e8")),
+        ("--on-accent", ("#f7f7f5", "#121417")),
+        ("--state-permission", ("#a48819", "#9b8118")),
+        ("--state-error", ("#d36151", "#d36050")),
+        ("--state-idle", ("#669f59", "#5d9051")),
+        ("--git-modified", ("#a48819", "#9b8118")),
+        ("--git-added", ("#669f59", "#5d9051")),
+        ("--git-deleted", ("#d36151", "#d36050")),
+        ("--syn-name", ("#e45649", "#cf2d1f")),
+        ("--syn-function", ("#4078f2", "#2162f0")),
+        ("--syn-constant", ("#986801", "#a05a00")),
+        ("--syn-type", ("#c18401", "#856800")),
+        ("--syn-operator", ("#0184bc", "#0174a5")),
+        ("--syn-comment", ("#a0a1a7", "#6c6d75")),
+        ("--syn-string", ("#50a14f", "#3c7a3c")),
+    ]
+    .into_iter()
+    .collect();
+    for (name, value) in &light.vars {
+        let Some(today) = today.get(name) else {
+            continue;
+        };
+        match adjusted.get(name.as_str()) {
+            Some((was, now)) => assert_eq!((today.as_str(), value.as_str()), (*was, *now)),
+            None => assert_eq!(value, today, "{name}"),
+        }
+    }
+    // The colour-blind diff colours are 28.6's.
+    for (theme, selector) in [
+        (&dark, r#":root[data-diff-colors="color-blind"]"#),
+        (
+            &light,
+            r#":root[data-theme="one-light"][data-diff-colors="color-blind"]"#,
+        ),
+    ] {
+        let blind: BTreeMap<String, String> = css(selector);
+        assert_eq!(theme.colorblind_vars, blind);
+    }
+}
+
+#[test]
+fn a_built_in_is_written_out_through_the_fixed_table() {
+    let dark = resolve(&Catalog::default(), ONE_DARK);
+    let var = |name: &str| dark.vars.get(name).map(String::as_str);
+    assert_eq!(var("--bg"), Some("#282c33"));
+    assert_eq!(var("--active-line"), Some("#ffffff0a"));
+    assert_eq!(var("--radius"), Some("4px"));
+    assert_eq!(var("--fs-mono"), Some("12.5px"));
+    assert_eq!(var("--lh-code"), Some("18px"));
+    assert_eq!(var("--space-1"), Some("2px"));
+    assert_eq!(var("--bar-h"), Some("34px"));
+    assert_eq!(var("--focus-w"), Some("1px"));
+    assert_eq!(var("--syn-comment"), Some("#7f848e"));
+    assert_eq!(var("--syn-comment-style"), Some("italic"));
+    assert_eq!(var("--syn-comment-weight"), Some("normal"));
+    assert_eq!(var("--syn-keyword-style"), Some("normal"));
+    assert_eq!(
+        var("--font-code"),
+        Some(r#""Hive Mono", "Symbols Nerd Font", monospace"#)
+    );
+    assert_eq!(
+        var("--font-sans"),
+        Some(r#""IBM Plex Sans", system-ui, sans-serif"#)
+    );
+    // One variable per key, but the terminal's and the colour-blind ones.
+    let vars = keys::all()
+        .filter(|key| matches!(key.out, Out::Var(_)))
+        .count();
+    assert_eq!(dark.vars.len(), vars);
+    assert_eq!(dark.colorblind_vars.len(), 8);
+    let term = &dark.terminal;
+    let colour = |field: &str| term.colors.get(field).map(String::as_str);
+    // The linked keys follow the colours (§4.1).
+    assert_eq!(colour("background"), Some("#282c33"));
+    assert_eq!(colour("cursorAccent"), Some("#282c33"));
+    assert_eq!(colour("foreground"), Some("#dce0e5"));
+    assert_eq!(colour("scrollbarSliderHoverBackground"), Some("#4f5563"));
+    assert_eq!(colour("scrollbarSliderActiveBackground"), Some("#4f5563"));
+    assert_eq!(colour("brightWhite"), Some("#dce0e5"));
+    assert_eq!(colour("activeMatchColorOverviewRuler"), Some("#e08a5a"));
+    assert_eq!(term.colors.len(), 29);
+    assert_eq!(term.line_height, 1.2);
+    assert_eq!(term.font_size, 13.0);
+    assert_eq!(
+        term.font_family,
+        r#""Hive Mono", "Symbols Nerd Font", monospace"#
+    );
+    let light = resolve(&Catalog::default(), ONE_LIGHT);
+    assert_eq!(
+        light
+            .terminal
+            .colors
+            .get("scrollbarSliderBackground")
+            .unwrap(),
+        "#383a414c"
+    );
+}
+
+#[test]
+fn a_theme_sets_only_what_it_changes_and_the_rest_is_its_parents() {
+    let (_dir, catalog) = dusk(json!({
+        "$schema": 1,
+        "name": "  Dusk  ",
+        "appearance": "dark",
+        "colors": {"bg": "#1E2127", "accent": "#abc"},
+        "syntax": {"comment": "#6b7280", "keyword": {"bold": true}},
+        "radius": {"md": 8.5},
+        "fonts": {"ui": {"family": "Inter, 'Helvetica Neue' ,system-ui"}, "terminal": {"size": 14.5}},
+        "terminal": {"line-height": 1.25, "foreground": "#ffffff"},
+    }));
+    let theme = resolve(&catalog, "dusk");
+    assert_eq!((theme.name.as_str(), theme.fallback), ("Dusk", false));
+    assert_eq!(theme.problems, Vec::<String>::new());
+    assert_eq!(theme.hints, Vec::<String>::new());
+    let var = |name: &str| theme.vars[name].as_str();
+    assert_eq!(var("--bg"), "#1e2127");
+    assert_eq!(var("--accent"), "#aabbcc");
+    assert_eq!(var("--panel"), "#2f343e");
+    // A syntax colour given alone keeps the parent's italic.
+    assert_eq!(var("--syn-comment"), "#6b7280");
+    assert_eq!(var("--syn-comment-style"), "italic");
+    assert_eq!(var("--syn-keyword"), "#c678dd");
+    assert_eq!(var("--syn-keyword-weight"), "bold");
+    assert_eq!(var("--radius-md"), "8.5px");
+    assert_eq!(var("--font-sans"), r#"Inter, "Helvetica Neue", system-ui"#);
+    let term = &theme.terminal;
+    assert_eq!((term.font_size, term.line_height), (14.5, 1.25));
+    assert_eq!(term.colors["background"], "#1e2127");
+    assert_eq!(term.colors["cursorAccent"], "#1e2127");
+    assert_eq!(term.colors["foreground"], "#ffffff");
+}
+
+#[test]
+fn extends_resolves_the_chain_key_by_key_and_links_follow_the_nearest_colour() {
+    let dir = folder(&[
+        (
+            "base.json",
+            json!({"appearance": "light", "colors": {"bg": "#fafafa", "text": "#111111"},
+                   "terminal": {"background": "#ffffff"}})
+            .to_string(),
+        ),
+        (
+            "child.json",
+            json!({"extends": "base", "colors": {"bg": "#eeeeee"}}).to_string(),
+        ),
+        (
+            "dark-child.json",
+            json!({"extends": "base", "appearance": "dark"}).to_string(),
+        ),
+        (
+            "of-builtin.json",
+            json!({"extends": "one-light", "colors": {"accent": "#000000"}}).to_string(),
+        ),
+    ]);
+    let catalog = Catalog::read(dir.path());
+    let child = resolve(&catalog, "child");
+    assert_eq!(child.name, "child");
+    assert_eq!(child.appearance, Appearance::Light);
+    assert_eq!(child.vars["--bg"], "#eeeeee");
+    assert_eq!(child.vars["--text"], "#111111");
+    // One Light's, under base.
+    assert_eq!(child.vars["--panel"], "#e6e6e3");
+    // base set the terminal's background: it no longer follows `colors.bg`.
+    assert_eq!(child.terminal.colors["background"], "#ffffff");
+    assert_eq!(child.terminal.colors["cursorAccent"], "#eeeeee");
+    assert_eq!(child.terminal.colors["foreground"], "#111111");
+    assert_eq!(resolve(&catalog, "dark-child").appearance, Appearance::Dark);
+    let of_builtin = resolve(&catalog, "of-builtin");
+    assert_eq!(of_builtin.appearance, Appearance::Light);
+    assert_eq!(of_builtin.vars["--accent"], "#000000");
+    assert_eq!(of_builtin.vars["--bg"], "#f0f0ee");
+}
+
+#[test]
+fn a_theme_that_cannot_be_used_shows_the_built_in_of_its_appearance_with_the_reason() {
+    let file = |extends: &str| json!({"name": "Name", "extends": extends}).to_string();
+    let mut files = vec![
+        (
+            "broken.json",
+            "{\n  \"name\": \"x\"\n  \"b\": 1}".to_string(),
+        ),
+        ("list.json", "[]".to_string()),
+        (
+            "odd.json",
+            json!({"name": "Odd", "appearance": "dim"}).to_string(),
+        ),
+        ("nothing.json", json!({"name": "No look"}).to_string()),
+        (
+            "bad-parent.json",
+            json!({"appearance": "light", "extends": "Up"}).to_string(),
+        ),
+        (
+            "orphan.json",
+            json!({"appearance": "light", "extends": "gone"}).to_string(),
+        ),
+        (
+            "on-broken.json",
+            json!({"extends": "broken", "appearance": "light"}).to_string(),
+        ),
+        ("self.json", file("self")),
+        (
+            "a.json",
+            json!({"extends": "b", "appearance": "light"}).to_string(),
+        ),
+        ("b.json", file("a")),
+    ];
+    // Nine themes in a row (`deep-1` extends `deep-2` … `deep-9` extends One Light).
+    let deep: Vec<(String, String)> = (1..=9)
+        .map(|i| {
+            let parent = if i == 9 {
+                "one-light".to_string()
+            } else {
+                format!("deep-{}", i + 1)
+            };
+            (
+                format!("deep-{i}.json"),
+                json!({"extends": parent}).to_string(),
+            )
+        })
+        .collect();
+    for (name, contents) in &deep {
+        files.push((name.as_str(), contents.clone()));
+    }
+    let dir = folder(&files);
+    let catalog = Catalog::read(dir.path());
+    let fallback = |id: &str| {
+        let theme = resolve(&catalog, id);
+        assert!(theme.fallback, "{id}");
+        assert_eq!(theme.id, id);
+        assert_eq!(theme.problems.len(), 1, "{id}");
+        assert_eq!(theme.hints, Vec::<String>::new());
+        assert_eq!(theme.warnings, Vec::new());
+        (
+            theme.problems[0].clone(),
+            theme.appearance,
+            theme.name,
+            theme.vars["--bg"].clone(),
+        )
+    };
+    let dark = |problem: &str, name: &str| {
+        (
+            problem.to_string(),
+            Appearance::Dark,
+            name.to_string(),
+            "#282c33".to_string(),
+        )
+    };
+    let light = |problem: &str, name: &str| {
+        (
+            problem.to_string(),
+            Appearance::Light,
+            name.to_string(),
+            "#f0f0ee".to_string(),
+        )
+    };
+    assert_eq!(
+        fallback("broken"),
+        dark(
+            "broken can't be used: broken.json line 3, column 3: expected `,` or `}`. Showing One Dark.",
+            "broken"
+        )
+    );
+    assert_eq!(
+        fallback("list"),
+        dark(
+            "list can't be used: list.json: a theme is a JSON object. Showing One Dark.",
+            "list"
+        )
+    );
+    assert_eq!(
+        fallback("odd"),
+        dark(
+            "Odd can't be used: odd.json: appearance must be \"dark\" or \"light\" (got \"dim\"). Showing One Dark.",
+            "Odd"
+        )
+    );
+    assert_eq!(
+        fallback("nothing"),
+        dark(
+            "No look can't be used: nothing.json: a theme without \"extends\" needs \"appearance\": \"dark\" or \"light\". Showing One Dark.",
+            "No look"
+        )
+    );
+    assert_eq!(
+        fallback("bad-parent"),
+        light(
+            "bad-parent can't be used: bad-parent.json: extends must be a theme's id (got \"Up\"). Showing One Light.",
+            "bad-parent"
+        )
+    );
+    assert_eq!(
+        fallback("orphan"),
+        light(
+            "orphan can't be used: orphan.json: extends gone, which is not a theme. Showing One Light.",
+            "orphan"
+        )
+    );
+    assert_eq!(
+        fallback("on-broken"),
+        light(
+            "on-broken can't be used: on-broken.json: extends broken, which can't be used. Showing One Light.",
+            "on-broken"
+        )
+    );
+    assert_eq!(
+        fallback("self"),
+        dark(
+            "Name can't be used: \"extends\" goes round: self → self. Showing One Dark.",
+            "Name"
+        )
+    );
+    // The cycle's appearance is the nearest one known.
+    assert_eq!(
+        fallback("b"),
+        light(
+            "Name can't be used: \"extends\" goes round: b → a → b. Showing One Light.",
+            "Name"
+        )
+    );
+    assert_eq!(
+        fallback("deep-1"),
+        dark(
+            "deep-1 can't be used: more than 8 themes extend each other. Showing One Dark.",
+            "deep-1"
+        )
+    );
+    // Eight in a row are fine.
+    let deep_2 = resolve(&catalog, "deep-2");
+    assert!(!deep_2.fallback);
+    assert_eq!(deep_2.appearance, Appearance::Light);
+    // A theme that is not there: the appearance asked for.
+    let gone = catalog.resolve("gone", Appearance::Light);
+    assert!(gone.fallback);
+    assert_eq!(
+        gone.problems,
+        ["gone can't be used: there is no gone.json in ~/.hive/themes. Showing One Light."]
+    );
+    assert_eq!(gone.vars["--bg"], "#f0f0ee");
+    let long = "x".repeat(QUOTE_LIMIT + 1);
+    let clipped = format!("{}…", "x".repeat(QUOTE_LIMIT));
+    assert_eq!(
+        resolve(&catalog, &long).problems,
+        [format!(
+            "{clipped} can't be used: there is no {clipped}.json in ~/.hive/themes. Showing One Dark."
+        )]
+    );
+    assert_eq!(resolve(&catalog, &long).id, long);
+}
+
+#[test]
+fn a_bad_value_keeps_its_parents_and_the_rest_of_the_theme_applies() {
+    let (_dir, catalog) = dusk(json!({
+        "name": 7,
+        "appearance": "dark",
+        "colors": {"accent": "blu", "bg": "#000000", "bgg": "#000000"},
+        "radius": {"md": 99},
+        "states": 3,
+        "syntax": {"comment": {"color": "#123456", "italic": "yes", "underline": true}},
+        "fonts": {"code": {"family": "url(x)"}, "nope": {"family": "x"}},
+        "terminal": {"search-match": "#11223344"},
+        "colorblind": {"git": {"added": "#0000ff"}, "foo": {"a": 1}},
+        "colours": {"bg": "#000"},
+    }));
+    let theme = resolve(&catalog, "dusk");
+    assert!(!theme.fallback);
+    assert_eq!(theme.name, "dusk");
+    assert_eq!(theme.vars["--accent"], "#74ade8");
+    assert_eq!(theme.vars["--bg"], "#000000");
+    assert_eq!(theme.vars["--radius-md"], "6px");
+    assert_eq!(theme.vars["--syn-comment"], "#123456");
+    assert_eq!(theme.vars["--syn-comment-style"], "italic");
+    assert_eq!(theme.terminal.colors["matchBackground"], "#5f594b");
+    assert_eq!(theme.colorblind_vars["--git-added"], "#0000ff");
+    assert_eq!(
+        theme.problems,
+        [
+            "dusk.json: name must be 1 to 64 characters, without control characters (got 7)",
+            "dusk.json: colors.accent must be a colour like #rrggbb (got \"blu\")",
+            "dusk.json: fonts.code.family must be font families separated by commas, each a plain name or quoted, at most 256 bytes (got \"url(x)\")",
+            "dusk.json: radius.md must be a number from 0 to 16, whole or with one decimal (got 99)",
+            "dusk.json: states must be an object",
+            "dusk.json: syntax.comment.italic must be true or false (got \"yes\")",
+            "dusk.json: terminal.search-match must be an opaque colour like #rrggbb (got \"#11223344\")",
+        ]
+    );
+    assert_eq!(
+        theme.hints,
+        [
+            "dusk.json: colorblind.foo is not a theme key",
+            "dusk.json: colors.bgg is not a theme key",
+            "dusk.json: colours is not a theme key",
+            "dusk.json: fonts.nope is not a theme key",
+            "dusk.json: syntax.comment.underline is not a theme key",
+        ]
+    );
+    // The list counts errors only.
+    let Control::Themes { themes, problems } = catalog.list() else {
+        panic!()
+    };
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(themes[2].problems, 7);
+}
+
+#[test]
+fn problems_and_hints_of_a_file_stop_at_their_limit() {
+    let many: serde_json::Map<String, serde_json::Value> = (0..NOTE_LIMIT + 5)
+        .map(|i| (format!("k{i}"), json!(1)))
+        .collect();
+    // Every colour of `colors` and `states` wrong: more than the limit.
+    let mut bad = json!({"appearance": "dark"});
+    let mut count = 0;
+    for key in keys::all() {
+        if let Some((section @ ("colors" | "states"), name)) = key.path.split_once('.') {
+            bad[section][name] = json!("x");
+            count += 1;
+        }
+    }
+    assert!(count > NOTE_LIMIT);
+    bad["radius"] = json!(many);
+    let (_dir, catalog) = dusk(bad);
+    let theme = resolve(&catalog, "dusk");
+    assert_eq!(theme.hints.len(), NOTE_LIMIT);
+    assert_eq!(theme.problems.len(), NOTE_LIMIT);
+    // In the file's key order: k0, k1, k10 to k19, k2, k20 and so on.
+    assert_eq!(
+        theme.hints[NOTE_LIMIT - 1],
+        "dusk.json: radius.k4 is not a theme key"
+    );
+    // An unknown section is one hint, however much it holds.
+    let (_dir, catalog) = dusk(json!({"appearance": "dark", "x": many}));
+    assert_eq!(
+        resolve(&catalog, "dusk").hints,
+        ["dusk.json: x is not a theme key"]
+    );
+}
+
+#[test]
+fn every_key_takes_its_range_and_type_only() {
+    for key in keys::all() {
+        let layer = |value: serde_json::Value| {
+            let mut layer = Layer {
+                file: "t.json".into(),
+                ..Layer::default()
+            };
+            layer.set(key, &value);
+            (layer.values.get(key.path).cloned(), layer.problems.len())
+        };
+        let kept = |value: serde_json::Value| {
+            let (kept, problems) = layer(value.clone());
+            assert_eq!(problems, 0, "{} {value}", key.path);
+            kept.map(|v| text(key.kind, &v))
+        };
+        let refused = |value: serde_json::Value| {
+            assert_eq!(layer(value.clone()), (None, 1), "{} {value}", key.path);
+        };
+        match key.kind {
+            Kind::Px { min, max } => {
+                assert_eq!(kept(json!(min)), Some(format!("{min}px")));
+                assert_eq!(kept(json!(max)), Some(format!("{max}px")));
+                assert_eq!(kept(json!(min as f64 + 0.5)), Some(format!("{min}.5px")));
+                refused(json!(min as f64 - 0.1));
+                refused(json!(max as f64 + 0.1));
+                refused(json!(min as f64 + 0.25));
+                refused(json!(format!("{min}")));
+            }
+            Kind::LineHeight => {
+                assert_eq!(kept(json!(1)), Some("1".into()));
+                assert_eq!(kept(json!(2.0)), Some("2".into()));
+                assert_eq!(kept(json!(1.25)), Some("1.25".into()));
+                refused(json!(0.99));
+                refused(json!(2.01));
+                refused(json!(1.234));
+                refused(json!("1.2"));
+            }
+            Kind::Color | Kind::Opaque => {
+                assert_eq!(kept(json!("#ABC")), Some("#aabbcc".into()));
+                assert_eq!(kept(json!("#123456ff")), Some("#123456".into()));
+                for bad in [
+                    json!("blu"),
+                    json!("#12345"),
+                    json!("rgb(1,2,3)"),
+                    json!(12),
+                ] {
+                    refused(bad);
+                }
+                let translucent = [json!("#abcd"), json!("#11223344")];
+                if key.kind == Kind::Color {
+                    assert_eq!(kept(translucent[0].clone()), Some("#aabbccdd".into()));
+                    assert_eq!(kept(translucent[1].clone()), Some("#11223344".into()));
+                } else {
+                    translucent.into_iter().for_each(refused);
+                }
+            }
+            Kind::Family => {
+                assert_eq!(kept(json!("monospace")), Some("monospace".into()));
+                refused(json!(3));
+            }
+            Kind::Flag(word) => {
+                assert_eq!(kept(json!(true)), Some(word.into()));
+                assert_eq!(kept(json!(false)), Some("normal".into()));
+                refused(json!("true"));
+            }
+        }
+    }
+}
+
+#[test]
+fn colours_are_parsed_in_their_four_forms_only() {
+    let parsed = |text: &str| color(text).map(|value| text_of(&value));
+    fn text_of(value: &Value) -> String {
+        text(Kind::Color, value)
+    }
+    assert_eq!(parsed("#fff").as_deref(), Some("#ffffff"));
+    assert_eq!(parsed("#FFF0").as_deref(), Some("#ffffff00"));
+    assert_eq!(parsed("#0a0B0c").as_deref(), Some("#0a0b0c"));
+    assert_eq!(parsed("#0a0b0c0d").as_deref(), Some("#0a0b0c0d"));
+    for bad in [
+        "",
+        "#",
+        "#f",
+        "#ff",
+        "#fffff",
+        "#fffffff",
+        "#fffffffff",
+        "fff",
+        " #fff",
+        "#ggg",
+        "#ｆｆｆ",
+    ] {
+        assert_eq!(parsed(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn a_font_family_is_names_bare_or_quoted_and_nothing_that_leaves_the_declaration() {
+    assert_eq!(
+        family(r#" "IBM Plex Sans" ,system-ui,  'Fira Code'"#).as_deref(),
+        Some(r#""IBM Plex Sans", system-ui, "Fira Code""#)
+    );
+    assert_eq!(
+        family("Hive Mono-2, ünï").as_deref(),
+        Some("Hive Mono-2, ünï")
+    );
+    let longest = format!("\"{}\"", "a".repeat(FAMILY_LIMIT - 2));
+    assert_eq!(family(&longest), Some(longest.clone()));
+    for bad in [
+        "",
+        "a,,b",
+        "a, ",
+        "url(x)",
+        "a; color: red",
+        "\"a",
+        "'a\"",
+        "\"\"",
+        "\" \"",
+        "\"a\\\"",
+        "\"a;b\"",
+        "\"a{b\"",
+        "\"a}b\"",
+        "\"</style>\"",
+        "\"a'b\"",
+        "\"a\u{7}b\"",
+        "a_b",
+        "a.b",
+        &format!("{longest}a"),
+    ] {
+        assert_eq!(family(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn ids_names_and_quotes_have_their_limits() {
+    for good in ["a", "0", "dusk", "my.theme_2-x", &"a".repeat(NAME_LIMIT)] {
+        assert!(is_id(good), "{good}");
+    }
+    for bad in [
+        "",
+        ".a",
+        "-a",
+        "_a",
+        "A",
+        "dusK",
+        "a b",
+        "a/b",
+        "á",
+        &"a".repeat(NAME_LIMIT + 1),
+    ] {
+        assert!(!is_id(bad), "{bad}");
+    }
+    assert_eq!(name(&json!(" Dusk ")).as_deref(), Some("Dusk"));
+    assert_eq!(
+        name(&json!("é".repeat(NAME_LIMIT))),
+        Some("é".repeat(NAME_LIMIT))
+    );
+    for bad in [
+        json!(""),
+        json!("  "),
+        json!("a\tb"),
+        json!(1),
+        json!("é".repeat(NAME_LIMIT + 1)),
+    ] {
+        assert_eq!(name(&bad), None, "{bad}");
+    }
+    let exact = "é".repeat(QUOTE_LIMIT);
+    assert_eq!(clip(&exact), exact);
+    assert_eq!(clip(&format!("{exact}z")), format!("{exact}…"));
+}
+
+#[test]
+fn numbers_take_only_the_decimals_their_scale_allows() {
+    assert_eq!(decimals(12.5, 10), Some(125));
+    assert_eq!(decimals(0.3, 10), Some(3));
+    assert_eq!(decimals(1.15, 100), Some(115));
+    assert_eq!(decimals(-2.0, 10), Some(-20));
+    assert_eq!(decimals(12.55, 10), None);
+    assert_eq!(decimals(12.50001, 10), None);
+    assert_eq!(decimals(1e9, 10), None);
+    assert_eq!(decimals(99_999_999.0, 10), Some(999_999_990));
+    assert_eq!(decimals(f64::NAN, 10), None);
+}
+
+#[test]
+fn contrast_warnings_name_the_pair_its_ratio_and_threshold() {
+    let (_dir, catalog) = dusk(json!({
+        "extends": "one-dark",
+        "colors": {"text-3": "#444444", "text-2": "#a9afbd", "hover": "#36383d80"},
+        "syntax": {"name": "#e06c76"},
+        "diff": {"hunk-text": "#74ade8", "hunk": "#74ade8"},
+    }));
+    let theme = resolve(&catalog, "dusk");
+    let found: Vec<(&str, &str, Option<f64>, f64)> = theme
+        .warnings
+        .iter()
+        .map(|w| (w.text.as_str(), w.background.as_str(), w.ratio, w.needs))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("colors.text", "colors.hover", None, 4.5),
+            ("colors.text-2", "colors.hover", None, 4.5),
+            // `text-2` changed: One Dark's accepted pair no longer is.
+            ("colors.text-2", "colors.selected", Some(4.04), 4.5),
+            ("diff.added", "colors.hover", None, 4.5),
+            ("diff.modified", "colors.hover", None, 4.5),
+            ("diff.removed", "colors.hover", None, 4.5),
+            ("diff.renamed", "colors.hover", None, 4.5),
+            ("colorblind.diff.added", "colors.hover", None, 4.5),
+            ("colorblind.diff.modified", "colors.hover", None, 4.5),
+            ("colorblind.diff.removed", "colors.hover", None, 4.5),
+            ("colorblind.diff.renamed", "colors.hover", None, 4.5),
+            ("syntax.name", "colors.bg", Some(4.39), 4.5),
+            ("colors.text-3", "colors.bg", Some(1.44), 3.0),
+            ("colors.text-3", "colors.panel", Some(1.28), 3.0),
+            ("diff.hunk-text", "colors.bg + diff.hunk", Some(1.0), 3.0),
+        ]
+    );
+}
+
+#[test]
+fn a_tint_is_composited_over_the_surface_under_it_before_the_ratio() {
+    let theme = |line: &str| {
+        let (_dir, catalog) = dusk(json!({
+            "extends": "one-light",
+            "diff": {"added-line": line, "added-text": "#00000000"},
+            "colorblind": {"diff": {"added-line": line}},
+        }));
+        resolve(&catalog, "dusk").warnings
+    };
+    assert_eq!(theme("#00000000"), Vec::new());
+    let dark = theme("#000000cc");
+    let backgrounds: Vec<&str> = dark.iter().map(|w| w.background.as_str()).collect();
+    assert_eq!(
+        backgrounds,
+        [
+            "colors.bg + diff.added-line",
+            "colors.bg + diff.added-line + diff.added-text",
+            "colors.bg + colorblind.diff.added-line",
+            "colors.bg + colorblind.diff.added-line + colorblind.diff.added-text",
+        ]
+    );
+    assert!(
+        dark.iter()
+            .all(|w| w.text == "colors.text" && w.ratio < Some(4.5))
+    );
+}
+
+#[test]
+fn a_pair_whose_colours_are_missing_is_not_checked() {
+    assert_eq!(
+        warnings(&BTreeMap::new(), ONE_DARK, &BTreeMap::new()),
+        Vec::new()
+    );
+    let mut values = BTreeMap::new();
+    values.insert("colors.text", Value::Color([0, 0, 0], 255));
+    values.insert("colors.bg", Value::Tenths(3));
+    assert_eq!(warnings(&values, ONE_DARK, &BTreeMap::new()), Vec::new());
+    assert_eq!(get(&values, "colors.nope"), None);
+}
+
+#[test]
+fn the_folder_reads_json_files_named_as_ids_and_lists_the_rest_as_problems() {
+    let theme = json!({"appearance": "light"}).to_string();
+    let dir = folder(&[
+        (
+            "zeta.json",
+            json!({"name": "Zeta", "extends": "one-dark"}).to_string(),
+        ),
+        ("alpha.json", theme.clone()),
+        ("Solarized.json", theme.clone()),
+        ("one-dark.json", theme.clone()),
+        (".hidden.json", theme.clone()),
+        ("README.md", "x".into()),
+        ("notes.txt", "x".into()),
+    ]);
+    std::fs::create_dir(dir.path().join("folder.json")).unwrap();
+    let catalog = Catalog::read(dir.path());
+    let Control::Themes { themes, problems } = catalog.list() else {
+        panic!()
+    };
+    let listed: Vec<(&str, &str, Appearance, bool, u32)> = themes
+        .iter()
+        .map(|t| {
+            (
+                t.id.as_str(),
+                t.name.as_str(),
+                t.appearance,
+                t.builtin,
+                t.problems,
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("one-dark", "One Dark", Appearance::Dark, true, 0),
+            ("one-light", "One Light", Appearance::Light, true, 0),
+            ("alpha", "alpha", Appearance::Light, false, 0),
+            ("folder", "folder", Appearance::Dark, false, 1),
+            ("zeta", "Zeta", Appearance::Dark, false, 0),
+        ]
+    );
+    assert_eq!(
+        problems,
+        [
+            "Solarized.json: a theme's file name is lower case letters, digits, '.', '_' and '-'",
+            "one-dark is a built-in theme: name yours otherwise and set \"extends\": \"one-dark\"",
+        ]
+    );
+    assert_eq!(
+        resolve(&catalog, "folder").problems,
+        [
+            "folder can't be used: folder.json: not a regular file (links are not followed). Showing One Dark."
+        ]
+    );
+    assert!(catalog.has("alpha") && catalog.has("folder") && catalog.has(ONE_LIGHT));
+    assert!(!catalog.has("Solarized") && !catalog.has("readme") && !catalog.has(".hidden"));
+}
+
+#[test]
+fn a_missing_folder_has_only_the_built_ins_and_an_unreadable_one_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = Catalog::read(&dir.path().join("themes"));
+    let Control::Themes { themes, problems } = missing.list() else {
+        panic!()
+    };
+    assert_eq!((themes.len(), problems.len()), (2, 0));
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    let Control::Themes { themes, problems } = Catalog::read(&file).list() else {
+        panic!()
+    };
+    assert_eq!(themes.len(), 2);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].starts_with(&format!("Can't read {}: ", file.display())));
+    let Control::Themes { themes, .. } = Catalog::default().list() else {
+        panic!()
+    };
+    assert_eq!(themes.len(), 2);
+}
+
+#[test]
+fn only_the_first_64_themes_are_read() {
+    let files: Vec<(String, String)> = (0..=THEME_LIMIT)
+        .map(|i| {
+            (
+                format!("t{i:02}.json"),
+                json!({"appearance": "dark"}).to_string(),
+            )
+        })
+        .collect();
+    let named: Vec<(&str, String)> = files.iter().map(|(n, c)| (n.as_str(), c.clone())).collect();
+    let dir = folder(&named);
+    let catalog = Catalog::read(dir.path());
+    let Control::Themes { themes, problems } = catalog.list() else {
+        panic!()
+    };
+    assert_eq!(themes.len(), 2 + THEME_LIMIT);
+    assert_eq!(themes.last().unwrap().id, "t63");
+    assert_eq!(problems, ["Only 64 themes are read: t64 ignored"]);
+    assert!(!catalog.has("t64"));
+    // Exactly 64: no problem.
+    std::fs::remove_file(dir.path().join("t64.json")).unwrap();
+    let Control::Themes { problems, .. } = Catalog::read(dir.path()).list() else {
+        panic!()
+    };
+    assert_eq!(problems, Vec::<String>::new());
+}
+
+#[test]
+fn a_file_of_64_kib_is_read_and_one_byte_more_is_not() {
+    let theme = json!({"appearance": "light"}).to_string();
+    let pad = |size: usize| format!("{theme}{}", " ".repeat(size - theme.len()));
+    let dir = folder(&[
+        ("exact.json", pad(FILE_LIMIT as usize)),
+        ("over.json", pad(FILE_LIMIT as usize + 1)),
+    ]);
+    let catalog = Catalog::read(dir.path());
+    assert!(!resolve(&catalog, "exact").fallback);
+    assert_eq!(
+        resolve(&catalog, "over").problems,
+        ["over can't be used: over.json: input larger than 65536 bytes. Showing One Dark."]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_never_followed_and_an_unreadable_file_says_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let theme = json!({"appearance": "light", "colors": {"bg": "#123456"}}).to_string();
+    let dir = folder(&[("real.json", theme.clone()), ("locked.json", theme)]);
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("t.json"), "{}").unwrap();
+    std::os::unix::fs::symlink(dir.path().join("real.json"), dir.path().join("link.json")).unwrap();
+    let locked = dir.path().join("locked.json");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let catalog = Catalog::read(dir.path());
+    assert_eq!(
+        resolve(&catalog, "link").problems,
+        [
+            "link can't be used: link.json: not a regular file (links are not followed). Showing One Dark."
+        ]
+    );
+    assert_eq!(resolve(&catalog, "real").vars["--bg"], "#123456");
+    let problem = &resolve(&catalog, "locked").problems[0];
+    assert!(
+        problem.starts_with("locked can't be used: locked.json: Permission denied"),
+        "{problem}"
+    );
+    // A file gone between the listing and the read.
+    let gone = read_file(&dir.path().join("gone.json")).unwrap_err();
+    assert!(
+        gone.reason.starts_with("gone.json: No such file"),
+        "{}",
+        gone.reason
+    );
+    // A link swapped in after the check is not opened either.
+    let swapped = open(&dir.path().join("link.json")).unwrap_err();
+    assert_eq!(swapped.raw_os_error(), Some(nix::libc::ELOOP));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[test]
+fn the_theme_message_fills_the_slot_of_the_theme_shown() {
+    let (_dir, catalog) = dusk(json!({"extends": "one-light"}));
+    let settings = |theme: &str| AppearanceSettings {
+        theme: theme.into(),
+        dark_theme: "dusk".into(),
+        light_theme: "gone".into(),
+        ..AppearanceSettings::default()
+    };
+    let slots = |message: Control| match message {
+        Control::Theme { shown, dark, light } => (
+            shown,
+            dark.map(|t| (t.id, t.appearance, t.fallback)),
+            light.map(|t| (t.id, t.appearance, t.fallback)),
+        ),
+        _ => panic!(),
+    };
+    assert_eq!(
+        slots(catalog.message(&settings(ONE_DARK))),
+        (
+            Shown::Dark,
+            Some((ONE_DARK.into(), Appearance::Dark, false)),
+            None
+        )
+    );
+    assert_eq!(
+        slots(catalog.message(&settings("dusk"))),
+        (
+            Shown::Light,
+            None,
+            Some(("dusk".into(), Appearance::Light, false))
+        )
+    );
+    assert_eq!(
+        slots(catalog.message(&settings("gone"))),
+        (
+            Shown::Dark,
+            Some(("gone".into(), Appearance::Dark, true)),
+            None
+        )
+    );
+    // With `system` both, each from its setting; a missing one is the built-in of its slot.
+    assert_eq!(
+        slots(catalog.message(&settings(SYSTEM))),
+        (
+            Shown::System,
+            Some(("dusk".into(), Appearance::Light, false)),
+            Some(("gone".into(), Appearance::Light, true)),
+        )
+    );
+    let defaults = slots(catalog.message(&AppearanceSettings {
+        theme: SYSTEM.into(),
+        ..AppearanceSettings::default()
+    }));
+    assert_eq!(
+        defaults,
+        (
+            Shown::System,
+            Some((ONE_DARK.into(), Appearance::Dark, false)),
+            Some((ONE_LIGHT.into(), Appearance::Light, false)),
+        )
+    );
+}
+
+#[test]
+fn the_built_ins_are_read_from_their_files_not_the_folder() {
+    let dir = folder(&[("one-light.json", json!({"appearance": "dark"}).to_string())]);
+    let catalog = Catalog::read(dir.path());
+    assert_eq!(resolve(&catalog, ONE_LIGHT).appearance, Appearance::Light);
+    assert_eq!(builtin(ONE_DARK), Some(0));
+    assert_eq!(builtin(ONE_LIGHT), Some(1));
+    assert_eq!(builtin("system"), None);
+    assert!(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("themes/one-dark.json")
+            .is_file()
+    );
+}
