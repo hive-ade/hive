@@ -661,43 +661,6 @@ async fn the_spaces_are_offered_by_id_and_name() {
 }
 
 /// A git repository `name` in `dir`, by its canonical path.
-fn repo(dir: &std::path::Path, name: &str) -> String {
-    let root = crate::paths::canonical(dir).unwrap().join(name);
-    std::fs::create_dir(&root).unwrap();
-    let status = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&root)
-        .args(["init", "-q", "-b", "main"])
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .status()
-        .unwrap();
-    assert!(status.success());
-    root.display().to_string()
-}
-
-/// A shareable service whose `default` space holds the repository `shared` and a second space
-/// (current) the repository `own`; sharing on for `default`, with bob (this user) a Viewer.
-fn two_spaces(dir: &std::path::Path) -> (Arc<State>, String, String) {
-    let state = shared(dir, &[(me(), "bob")]);
-    let shared_repo = repo(dir, "shared");
-    state.projects.add(&shared_repo).unwrap();
-    let env = hive_protocol::SpaceEnv::default();
-    state
-        .projects
-        .change_spaces(|s| s.create("Own", env))
-        .unwrap();
-    let own = repo(dir, "own");
-    state.projects.add(&own).unwrap();
-    let sharing = Sharing {
-        spaces: vec![crate::spaces::DEFAULT_ID.into()],
-        ..on(vec![person("bob", ShareRole::Viewer)])
-    };
-    state.share.store.set(sharing).unwrap();
-    state.apply_sharing();
-    (state, shared_repo, own)
-}
-
 /// The owner's app, connected through its own socket (a pair): its client end, after its
 /// `welcome` and `settings`.
 async fn owner(state: &Arc<State>) -> Client {
@@ -1776,7 +1739,9 @@ async fn a_collaborator_changes_the_shared_space_only_and_as_who_they_are() {
     };
     assert_eq!(ask(&mut bob, &select(&own_space)).await, refused);
     // Selecting a shared one is his alone: his spaces and projects again, the owner's
-    // current space unchanged.
+    // current space unchanged. (What was read for his welcome, before the commit, is given
+    // again for `HEALTH_KEPT`, 29.18: past it.)
+    lock(&state.share.health).clear();
     let Control::Spaces { current, .. } = ask(&mut bob, &select(crate::spaces::DEFAULT_ID)).await
     else {
         panic!()
@@ -2000,6 +1965,114 @@ async fn a_teammates_requests_at_work_are_bounded_and_end_with_its_session() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_requests_reading_git_are_at_most_two_at_work_across_their_apps() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (first, _first_rx, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    let (second, _second_rx, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    let git = |path: &str| Control::ListChanges {
+        path: path.into(),
+        base: DiffBase::Head,
+    };
+    // One of his apps' request reading git is at work, and the other's: the budget is his.
+    assert_eq!(served_as(&state, &first, &git(&shared_repo)), None);
+    let first_task = first.spawn(std::future::pending());
+    assert_eq!(served_as(&state, &second, &git(&shared_repo)), None);
+    let second_task = second.spawn(std::future::pending());
+    let busy = Control::Busy {
+        message: "you have 2 requests reading git at work already".into(),
+    };
+    for request in [
+        git(&shared_repo),
+        Control::MarkSeen {
+            path: shared_repo.clone(),
+            base: DiffBase::Head,
+            files: vec!["a".into(); 5000],
+            seen: true,
+        },
+        Control::ListCommits {
+            path: shared_repo.clone(),
+        },
+    ] {
+        assert_eq!(served_as(&state, &first, &request), Some(busy.clone()));
+    }
+    // Refused, it holds no place of its app's: anything else is served.
+    assert_eq!(served_as(&state, &first, &Control::ListSessions), None);
+    first.done();
+    // One ends: the next is taken; another person's budget is their own.
+    first_task.abort();
+    let _ = first_task.await;
+    assert_eq!(served_as(&state, &second, &git(&shared_repo)), None);
+    second.done();
+    assert!(state.share.git_place("carol").is_some());
+    second_task.abort();
+    let _ = second_task.await;
+    // Only the people with some at work are kept.
+    let place = state.share.git_place("dave");
+    assert!(place.is_some());
+    drop(place);
+    let _ = state.share.git_place("erin");
+    assert_eq!(lock(&state.share.git).len(), 1);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blame_or_a_watch_starting_holds_its_place_in_the_git_budget_until_it_is_done() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    commit(&shared_repo, "one");
+    let (first, mut first_rx, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    let (second, mut second_rx, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    // Each was sent the shared project.
+    let projects = Control::Projects {
+        projects: state.projects.list(),
+    };
+    for (session, rx) in [(&first, &mut first_rx), (&second, &mut second_rx)] {
+        session.reply(0, &projects, state.scope_if(true).as_ref());
+        queued(rx).await;
+    }
+    let who = Control::WhoWrote {
+        worktree: shared_repo.clone(),
+        path: "a.txt".into(),
+        line: 1,
+        side: hive_protocol::LineSide::Worktree,
+        base: DiffBase::Head,
+    };
+    let watch = Control::WatchWorktree {
+        path: shared_repo.clone(),
+        base: DiffBase::Head,
+    };
+    let busy = Control::Busy {
+        message: "you have 2 requests reading git at work already".into(),
+    };
+    let changes = Control::ListChanges {
+        path: shared_repo.clone(),
+        base: DiffBase::Head,
+    };
+    // While the agents are locked, the blame and the watch's first listing wait at work, each
+    // in the task that holds its places (never a task of its own, which would hold none).
+    let agents = state.agents.lock().await;
+    assert_eq!(served_as(&state, &first, &who), None);
+    serve(&state, &first, (0, who.clone())).await;
+    assert_eq!(served_as(&state, &second, &watch), None);
+    serve(&state, &second, (0, watch.clone())).await;
+    for session in [&first, &second] {
+        assert_eq!(served_as(&state, session, &changes), Some(busy.clone()));
+    }
+    drop(agents);
+    // Done: answered, and their places back.
+    while !matches!(queued(&mut first_rx).await.1, Control::LineAuthor { .. }) {}
+    while !matches!(queued(&mut second_rx).await.1, Control::Changes { .. }) {}
+    wait_until(|| {
+        let place = state.share.git_place("bob");
+        let other = state.share.git_place("bob");
+        place.is_some() && other.is_some()
+    })
+    .await;
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_teammates_github_budget_is_theirs_across_sessions_and_reconnects() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, _shared_repo, _own) = two_spaces(tmp.path());
@@ -2148,6 +2221,48 @@ async fn an_open_pull_request_run_or_log_is_answered_to_a_teammate_from_the_last
             .share
             .answered(&("job", "/r".to_owned(), 0), now)
             .is_some()
+    );
+    // At most `ANSWER_BYTES` kept in all (29.18): four answers of nearly 4 MiB fit, a fifth
+    // takes the oldest's place, and one larger than the whole cap is not kept at all.
+    let heavy = |n: usize| {
+        vec![Control::Pull {
+            project: "/r".into(),
+            number: 1,
+            pull: None,
+            error: Some("e".repeat(n)),
+        }]
+    };
+    lock(&state.share.answers).clear();
+    let big = (ANSWER_BYTES / 4) - 1024;
+    let later = now + Duration::from_secs(1);
+    for n in 0..5u64 {
+        let at = later + Duration::from_millis(n);
+        state
+            .share
+            .keep_answers(("pull", "/big".into(), n), heavy(big), at);
+    }
+    let kept = |n: u64| (state.share.answered(&("pull", "/big".into(), n), later)).is_some();
+    assert_eq!(
+        (0..5).map(kept).collect::<Vec<_>>(),
+        [false, true, true, true, true]
+    );
+    assert!(lock(&state.share.answers).len() <= ANSWERS);
+    let huge = ("pull", "/huge".to_owned(), 0);
+    let at = later + Duration::from_secs(1);
+    (state.share).keep_answers(huge.clone(), heavy(ANSWER_BYTES), at);
+    assert!(state.share.answered(&huge, at).is_none());
+    // ...and takes none of the others' places.
+    assert_eq!((1..5).map(kept).collect::<Vec<_>>(), [true; 4]);
+    // One of exactly the cap is kept, alone.
+    let exact = heavy(ANSWER_BYTES - answer_bytes(&heavy(0)));
+    assert_eq!(answer_bytes(&exact), ANSWER_BYTES);
+    let whole = ("pull", "/whole".to_owned(), 0);
+    (state.share).keep_answers(whole.clone(), exact, at);
+    assert!(state.share.answered(&whole, at).is_some());
+    assert_eq!(lock(&state.share.answers).len(), 1);
+    assert_eq!(
+        answer_bytes(&heavy(10)),
+        serde_json::to_vec(&heavy(10)).unwrap().len()
     );
     state.end_sharing();
 }
@@ -2302,39 +2417,6 @@ async fn a_collaborators_merge_brought_back_is_theirs_and_committed_by_the_space
         "Bob B <bob@example.com> Alice <alice@example.com>"
     );
     state.end_sharing();
-}
-
-/// A terminal of the owner's `session` (on its `channel`) as the service's `id`, in `cwd`, with
-/// a ring, as a shared service opens one: what is typed in it, and its output.
-fn fake_terminal(
-    state: &State,
-    session: &Session,
-    (id, channel): (u32, u32),
-    cwd: &str,
-) -> (
-    tokio::sync::mpsc::UnboundedReceiver<crate::terminal::Input>,
-    crate::terminal::Output,
-) {
-    let output = crate::terminal::Output::new(channel, session.terminal.clone(), true);
-    let (input, typed) = tokio::sync::mpsc::unbounded_channel();
-    state.inputs().insert(id, (input, output.clone()));
-    session.channels().map(channel, id);
-    let entry = hive_protocol::multiplayer::SharedTerminal {
-        id,
-        opener: "alice".into(),
-        opener_name: "Alice".into(),
-        driver: "alice".into(),
-        driver_name: "Alice".into(),
-        cwd: cwd.into(),
-        worktree: Some(cwd.into()),
-        cols: 80,
-        rows: 24,
-        account: "Default".into(),
-    };
-    state.listed().insert(id, entry);
-    // Its opener drives it (29.14b).
-    state.opened_by(id, session);
-    (typed, output)
 }
 
 /// The next frame `client` gets, at most 5 s from now.
@@ -3663,6 +3745,118 @@ async fn the_owners_init_git_of_a_project_that_is_no_folder_one_is_answered_with
         message: format!("{shared_repo} is not a folder project"),
     };
     while next(&mut alice).await != refused {}
+    state.end_sharing();
+}
+
+/// The changes count of the first worktree of `projects`' only project.
+fn changes_shown(message: &Control) -> Option<u64> {
+    let Control::Projects { projects } = message else {
+        panic!("{message:?}")
+    };
+    let [project] = projects.as_slice() else {
+        panic!("{projects:?}")
+    };
+    project.worktrees[0].status.as_ref().map(|s| s.changes)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_project_list_reads_the_health_of_its_selected_space_not_every_shared_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, own) = two_spaces(tmp.path());
+    commit(&shared_repo, "one");
+    commit(&own, "one");
+    // Both spaces shared; he joins on the first, `default`.
+    let both = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into(), space_id(&state, "Own")],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(both).unwrap();
+    state.apply_sharing();
+    let (mut bob, _) = hello(&state, app()).await;
+    assert!(matches!(next(&mut bob).await, Control::Spaces { .. }));
+    assert!(matches!(next(&mut bob).await, Control::Projects { .. }));
+    let read: Vec<String> = lock(&state.share.health).keys().cloned().collect();
+    assert_eq!(read, std::slice::from_ref(&shared_repo));
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_project_lists_read_the_health_of_its_space_only_and_at_most_once_in_a_while() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, own) = two_spaces(tmp.path());
+    commit(&shared_repo, "one");
+    commit(&own, "one");
+    let (mut bob, _) = hello(&state, app()).await;
+    assert!(matches!(next(&mut bob).await, Control::Spaces { .. }));
+    assert_eq!(changes_shown(&next(&mut bob).await), Some(0));
+    // Only his space's worktree was read: never the owner's current space's (29.18).
+    let read: Vec<String> = lock(&state.share.health).keys().cloned().collect();
+    assert_eq!(read, std::slice::from_ref(&shared_repo));
+    // Asked again and again within `HEALTH_KEPT`: what was read then, no git run.
+    std::fs::write(std::path::Path::new(&shared_repo).join("new.txt"), "x\n").unwrap();
+    for _ in 0..3 {
+        bob.1
+            .send(Frame::control(0, &Control::ListProjects))
+            .await
+            .unwrap();
+        assert!(matches!(next(&mut bob).await, Control::Spaces { .. }));
+        assert_eq!(changes_shown(&next(&mut bob).await), Some(0));
+    }
+    // A status sent to the apps meanwhile is what his list gives from then on; the owner's
+    // other worktrees' are not kept.
+    for path in [&shared_repo, &own] {
+        let status = Control::WorktreeStatus {
+            path: path.clone(),
+            status: None,
+        };
+        state.to_app(0, &status).await;
+    }
+    bob.1
+        .send(Frame::control(0, &Control::ListProjects))
+        .await
+        .unwrap();
+    while !matches!(next(&mut bob).await, Control::Spaces { .. }) {}
+    assert_eq!(changes_shown(&next(&mut bob).await), None);
+    assert_eq!(lock(&state.share.health).len(), 1);
+    // Past it, read again; and only what was read within it is kept.
+    let mut projects = state.projects.list();
+    projects.retain(|p| p.id == shared_repo);
+    let later = Instant::now() + HEALTH_KEPT;
+    state.share.health(projects.iter_mut().collect(), later);
+    let fresh = Control::Projects {
+        projects: projects.clone(),
+    };
+    assert_eq!(changes_shown(&fresh), Some(1));
+    let just = later + HEALTH_KEPT - Duration::from_millis(1);
+    state.share.health(Vec::new(), just);
+    assert_eq!(lock(&state.share.health).len(), 1);
+    state.share.health(Vec::new(), later + HEALTH_KEPT);
+    assert!(lock(&state.share.health).is_empty());
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_with_health_notes_its_statuses_as_sent_only_when_every_app_gets_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _shared_repo, own) = two_spaces(tmp.path());
+    commit(&own, "one");
+    let status = |reply: &Control| {
+        let Control::Projects { projects } = reply else {
+            panic!("{reply:?}")
+        };
+        let own = projects.iter().find(|p| p.id == own).unwrap();
+        own.worktrees[0].status.clone()
+    };
+    // The owner's current space's project gets its status; noted as sent only for every app.
+    for all in [false, true] {
+        let mut reply = Control::Projects {
+            projects: state.projects.list(),
+        };
+        state.with_health(&mut reply, all);
+        let filled = status(&reply);
+        assert!(filled.is_some());
+        assert_eq!(state.sent().changed(&own, &filled), !all, "{all}");
+    }
     state.end_sharing();
 }
 

@@ -82,10 +82,19 @@ pub struct Asker<'a> {
     pub seen: &'a Seen,
     pub person: Person<'a>,
     pub others: Vec<(Person<'a>, &'a str)>,
-    /// The logins on the Sharing list now, when known: a marking keeps only theirs
-    /// ([`Seen::mark_listed`]).
-    pub listed: Option<Vec<&'a str>>,
+    /// The logins on the Sharing list, when known, read as a marking is written: it keeps
+    /// only theirs ([`Seen::mark_listed`]).
+    pub listed: Option<Listed<'a>>,
 }
+
+/// The logins on the Sharing list, read under the seen marks' lock as a marking is written, so
+/// a person taken off the list meanwhile (whose marks then go) never marks again (29.18).
+pub trait Roster: Sync {
+    fn people(&self) -> Vec<String>;
+}
+
+/// Where a marking reads the logins on the Sharing list ([`Roster`]).
+pub type Listed<'a> = &'a dyn Roster;
 
 /// Who a `changes` is for, owned (29.17): the teammate asking (`None`: the owner), the owner's
 /// login, and the logins on the Sharing list now (only theirs and the owner's are counted).
@@ -97,8 +106,9 @@ pub struct Marking {
 }
 
 impl Marking {
-    /// The [`Asker`]: the teammate or the owner, and everyone else.
-    pub fn asker<'a>(&'a self, seen: &'a Seen) -> Asker<'a> {
+    /// The [`Asker`]: the teammate or the owner, and everyone else; its marks kept to the
+    /// people `listed` reads.
+    pub fn asker<'a>(&'a self, seen: &'a Seen, listed: Listed<'a>) -> Asker<'a> {
         let person = match &self.guest {
             Some(login) => Person::Guest(login),
             None => Person::Owner,
@@ -111,7 +121,7 @@ impl Marking {
             seen,
             person,
             others: owner.into_iter().chain(people).collect(),
-            listed: Some(self.people.iter().map(String::as_str).collect()),
+            listed: Some(listed),
         }
     }
 }
@@ -345,7 +355,7 @@ impl Seen {
     /// off), and every teammate's marks not on it go with the change.
     pub fn mark_listed(
         &self,
-        (person, people): (Person<'_>, Option<&[&str]>),
+        (person, people): (Person<'_>, Option<Listed<'_>>),
         worktree: &str,
         against: &Against,
         files: &[ChangedFile],
@@ -368,16 +378,17 @@ impl Seen {
         let listed: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
         let base = key(against);
         self.store.update_all(&mut |worktrees| {
-            if let Some(people) = people {
+            // Read now, under the marks' lock (29.18).
+            if let Some(people) = people.map(Roster::people) {
+                let on = |login: &str| people.iter().any(|p| p == login);
                 if let Person::Guest(login) = person
-                    && !people.contains(&login)
+                    && !on(login)
                 {
                     let why = format!("{login} is no longer on the Sharing list");
                     return Err(io::Error::other(why));
                 }
                 for kept in worktrees.values_mut() {
-                    kept.guests
-                        .retain(|login, _| people.contains(&login.as_str()));
+                    kept.guests.retain(|login, _| on(login));
                 }
             }
             let people = worktrees.entry(worktree.to_owned()).or_default();
@@ -576,6 +587,26 @@ fn parse_ids(out: &[u8]) -> HashMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The logins a marking reads, as given.
+    struct Listing(Vec<String>);
+
+    impl Roster for Listing {
+        fn people(&self) -> Vec<String> {
+            self.0.clone()
+        }
+    }
+
+    /// No logins, and how many times they were read.
+    #[derive(Default)]
+    struct Counted(std::sync::atomic::AtomicUsize);
+
+    impl Roster for Counted {
+        fn people(&self) -> Vec<String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Vec::new()
+        }
+    }
     use crate::health::tests::{commit, run};
 
     struct Repo {
@@ -1175,7 +1206,8 @@ mod tests {
             owner: "alice".into(),
             people: people.clone(),
         };
-        let asker = bob.asker(&seen);
+        let listed = Listing(Vec::new());
+        let asker = bob.asker(&seen, &listed);
         assert_eq!(asker.person, Person::Guest("bob"));
         let others = [(Person::Owner, "alice"), (Person::Guest("carol"), "carol")];
         assert_eq!(asker.others, others);
@@ -1184,7 +1216,7 @@ mod tests {
             owner: "alice".into(),
             people,
         };
-        let asker = owner.asker(&seen);
+        let asker = owner.asker(&seen, &listed);
         assert_eq!(asker.person, Person::Owner);
         let others = [
             (Person::Guest("bob"), "bob"),
@@ -1204,10 +1236,10 @@ mod tests {
         let path = repo.path();
         let a = ["a".to_owned()];
         // Bob is no longer on the list: his change is refused, nothing of it kept.
-        let listed: &[&str] = &["carol"];
+        let listed = Listing(vec!["carol".to_owned()]);
         let refused = (repo.seen)
             .mark_listed(
-                (Person::Guest("bob"), Some(listed)),
+                (Person::Guest("bob"), Some(&listed)),
                 &path,
                 &head,
                 &files,
@@ -1220,7 +1252,7 @@ mod tests {
         // Anyone's change prunes those not on it: the owner's here.
         (repo.seen)
             .mark_listed(
-                (Person::Owner, Some(listed)),
+                (Person::Owner, Some(&listed)),
                 &path,
                 &head,
                 &files,
@@ -1234,12 +1266,34 @@ mod tests {
             [Some(Marked)]
         );
         assert_eq!(marks_of(&repo, Person::Owner, &head), [Some(Marked)]);
-        // A marking's asker carries the list.
+        // A marking's asker reads the list as it writes, not as it was made (29.18): carol,
+        // listed when her request came, taken off before its marking is written, marks nothing.
         let marking = Marking {
             guest: Some("carol".into()),
             owner: "alice".into(),
             people: vec!["carol".into()],
         };
-        assert_eq!(marking.asker(&repo.seen).listed, Some(vec!["carol"]));
+        let now = Counted::default();
+        let asker = marking.asker(&repo.seen, &now);
+        assert_eq!(now.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+        let refused = (repo.seen)
+            .mark_listed(
+                (asker.person, asker.listed),
+                &path,
+                &head,
+                &files,
+                &a,
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "carol is no longer on the Sharing list"
+        );
+        assert_eq!(now.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(
+            marks_of(&repo, Person::Guest("carol"), &head),
+            [Some(Marked)]
+        );
     }
 }

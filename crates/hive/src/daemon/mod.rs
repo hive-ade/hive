@@ -833,12 +833,15 @@ impl State {
             if !every || self.projects.in_current(project) || selected.iter().any(shown) {
                 health::fill(project);
             }
-            if all {
-                let mut sent = self.sent();
-                for w in &project.worktrees {
-                    sent.changed(&w.path, &w.status);
-                }
-            }
+            all.then(|| self.note_sent(project));
+        }
+    }
+
+    /// The statuses of `project`'s worktrees are the apps' from now on.
+    fn note_sent(&self, project: &Project) {
+        let mut sent = self.sent();
+        for w in &project.worktrees {
+            sent.changed(&w.path, &w.status);
         }
     }
 
@@ -940,17 +943,21 @@ impl State {
     /// Whose seen marks `session`'s `changes` carry (29.17), and whose are counted: the owner's
     /// and those of the people on the Sharing list now.
     fn marking(&self, session: &Session) -> crate::seen::Marking {
-        #[cfg(unix)]
-        let people = (self.share.store.get().people.into_iter())
-            .map(|person| person.login)
-            .collect();
-        #[cfg(windows)]
-        let people = Vec::new();
         crate::seen::Marking {
             guest: session.who.as_ref().map(|guest| guest.name.clone()),
             owner: self.owner_author().login,
-            people,
+            people: self.listed_people(),
         }
+    }
+
+    /// The logins on the Sharing list now (none on Windows, never shared).
+    fn listed_people(&self) -> Vec<String> {
+        #[cfg(unix)]
+        return (self.share.store.get().people.into_iter())
+            .map(|person| person.login)
+            .collect();
+        #[cfg(windows)]
+        return Vec::new();
     }
 
     /// Whether at most one app is connected: a reply to it goes to every app.
@@ -1024,6 +1031,19 @@ impl State {
             session.deliver(channel, &message, (scope.as_ref(), &taken));
         }
         self.presence_after(message);
+        self.health_after(message);
+    }
+
+    /// `message` went to the apps: a worktree's status sent is the one a teammate's project
+    /// list gives from then on (29.18), never an older one read before.
+    fn health_after(&self, message: &Control) {
+        #[cfg(unix)]
+        if let Control::WorktreeStatus { path, status } = message {
+            self.share
+                .health_sent(path, status, std::time::Instant::now());
+        }
+        #[cfg(windows)]
+        let _ = message;
     }
 
     /// The terminals some of `sessions` has, and the teammates' (29.13b): only theirs get its
@@ -1057,6 +1077,7 @@ impl State {
         let rights = self.with_rights(session, message);
         session.reply(channel, &rights, scope.as_ref());
         self.presence_after(message);
+        self.health_after(message);
     }
 
     /// The answer to a request of `session`'s that changed what every session has (the spaces,
@@ -1221,19 +1242,24 @@ impl State {
         session: &Arc<Session>,
         request: impl FnOnce(&[Project], &Sessions, HashSet<String>) -> Control + Send + 'static,
     ) {
+        self.sessions_answer(session, Box::new(request));
+    }
+
+    /// [`State::sessions`]' work, one copy for every request (one coverage record).
+    fn sessions_answer(self: &Arc<Self>, session: &Arc<Session>, request: SessionsRequest) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
             let agents = state.agents.lock().await.keys().cloned().collect();
             let asked = state.clone();
             // A teammate's are its selected space's (D29.9), never the owner's current one.
             let space = session.space();
-            state.projects(&session, move |projects| {
-                let shown = match &space {
-                    Some(space) => projects.of_space(space),
-                    None => projects.current(),
-                };
+            // In this task, which holds the request's places (its app's, its person's git
+            // budget's, 29.18): never a task of its own.
+            let answer = move |projects: &Projects| {
+                let shown = space_projects(projects, space.as_deref());
                 request(&shown, &asked.accounts_sessions(None), agents)
-            });
+            };
+            state.answer(&session, answer).await;
         });
     }
 
@@ -1741,9 +1767,12 @@ impl State {
         if let Some(old) = watching.take() {
             old.task.abort();
         }
+        // A teammate's places (its app's, its person's git budget's, 29.18) are held while the
+        // watch starts: its first listing runs git.
+        let held = session.take_held();
         *watching = path.map(|(path, base)| {
             let (open, folders) = tokio::sync::watch::channel(Vec::new());
-            let watched = (self.clone(), session.clone());
+            let watched = (self.clone(), session.clone(), held);
             let task = tokio::spawn(watch_files(watched, path.clone(), base, folders));
             Watching { path, task, open }
         });
@@ -1778,7 +1807,7 @@ impl State {
             let reply = tokio::task::block_in_place(|| {
                 let projects = state.projects.list();
                 let snapshots = &state.snapshots;
-                let asker = marking.asker(&state.seen);
+                let asker = marking.asker(&state.seen, state.as_ref());
                 changes::answer(&projects, snapshots, path, &base, &titles, asker).0
             });
             state.reply(&session, 0, &reply);
@@ -1800,7 +1829,7 @@ impl State {
                 let projects = state.projects.list();
                 let turned = (state.snapshots.as_ref(), &titles);
                 let marks = (files.0.as_slice(), files.1);
-                let asker = marking.asker(&state.seen);
+                let asker = marking.asker(&state.seen, state.as_ref());
                 changes::mark(&projects, turned, path, &base, asker, marks)
             });
             state.reply(&session, 0, &reply);
@@ -1924,7 +1953,7 @@ impl State {
                 path.to_owned(),
                 base,
                 &titles,
-                marking.asker(&self.seen),
+                marking.asker(&self.seen, self),
             );
             (
                 changes,
@@ -1987,7 +2016,11 @@ async fn watch_health(state: Arc<State>, interval: std::time::Duration) {
 /// its tree, for a session's files panel, until aborted or the watch fails. Git and inotify run
 /// on a blocking thread, off the frame loop.
 async fn watch_files(
-    (state, session): (Arc<State>, Arc<Session>),
+    (state, session, mut held): (
+        Arc<State>,
+        Arc<Session>,
+        Vec<tokio::sync::OwnedSemaphorePermit>,
+    ),
     path: String,
     base: DiffBase,
     mut open: tokio::sync::watch::Receiver<Vec<String>>,
@@ -2021,6 +2054,8 @@ async fn watch_files(
         }
         // Its scripts (23.4), when the app has them, read again after every change.
         state.rescript(Some(&path)).await;
+        // Started: the places it held while it did go back.
+        held.clear();
         // A folder opened or closed mid-burst ends the wait too: the re-list covers both, and
         // the changes go with it as after any change.
         watching = tokio::select! {
@@ -2028,6 +2063,24 @@ async fn watch_files(
             // Never an error: the sender outlives this task.
             Ok(()) = open.changed() => Ok(()),
         };
+    }
+}
+
+/// A request [`State::sessions`] answers: from the projects shown, the sessions and the agents.
+type SessionsRequest =
+    Box<dyn FnOnce(&[Project], &Sessions, HashSet<String>) -> Control + Send + 'static>;
+
+/// The projects of the space `space` (a teammate's selected one), else of the current one.
+fn space_projects(projects: &Projects, space: Option<&str>) -> Vec<Project> {
+    match space {
+        Some(space) => projects.of_space(space),
+        None => projects.current(),
+    }
+}
+
+impl crate::seen::Roster for State {
+    fn people(&self) -> Vec<String> {
+        self.listed_people()
     }
 }
 

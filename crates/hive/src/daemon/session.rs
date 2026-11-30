@@ -378,8 +378,9 @@ pub const IN_FLIGHT: usize = 16;
 #[derive(Default)]
 struct Work {
     permits: Option<Arc<tokio::sync::Semaphore>>,
-    /// The permit of the request being handled, for the task it starts.
-    held: Mutex<Option<tokio::sync::OwnedSemaphorePermit>>,
+    /// The permits of the request being handled (its place, and its person's git budget's when
+    /// it runs git, 29.18), for the task it starts.
+    held: Mutex<Vec<tokio::sync::OwnedSemaphorePermit>>,
     tasks: Mutex<Vec<tokio::task::AbortHandle>>,
 }
 
@@ -439,14 +440,27 @@ impl Session {
         };
         let permit = permits.clone().try_acquire_owned();
         let taken = permit.is_ok();
-        *lock(&self.work.held) = permit.ok();
+        *lock(&self.work.held) = permit.into_iter().collect();
         taken
+    }
+
+    /// The request handled also holds `permit` (its person's git budget's, 29.18) until it is
+    /// done, or the task it starts ends.
+    #[cfg(unix)]
+    pub(super) fn hold(&self, permit: tokio::sync::OwnedSemaphorePermit) {
+        lock(&self.work.held).push(permit);
+    }
+
+    /// The places the request handled holds, for the work it starts to hold until it ends
+    /// (none: an owner's, or a request that holds none).
+    pub(super) fn take_held(&self) -> Vec<tokio::sync::OwnedSemaphorePermit> {
+        std::mem::take(&mut *lock(&self.work.held))
     }
 
     /// The request handled started no task: its place is given back.
     #[cfg(unix)]
     pub(super) fn done(&self) {
-        lock(&self.work.held).take();
+        lock(&self.work.held).clear();
     }
 
     /// Runs `work`, a request's, as a task: holding the request's place; a bounded session's
@@ -455,7 +469,7 @@ impl Session {
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        let permit = lock(&self.work.held).take();
+        let permit = self.take_held();
         let task = tokio::spawn(async move {
             let _permit = permit;
             work.await;

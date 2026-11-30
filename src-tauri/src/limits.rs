@@ -231,11 +231,28 @@ pub(crate) fn typed(message: Value) -> Result<Value, String> {
     // The people in presence (29.15): only those whose login is one (a name shows when the
     // display name is empty), their display names as `welcome`'s `you`'s, without control or
     // invisible characters, at most 40 (spike §8, app side, point 2).
-    if let Control::Presence { people } = &mut control {
-        people.retain(|person| hive_protocol::check_login(&person.name).is_ok());
-        for person in people {
-            person.display = crate::remote::shown_name(&person.display);
+    // A comment's author and a mention's (29.18): the same, so a teammate's name never shows
+    // as another's.
+    let shown = crate::remote::shown_name;
+    match &mut control {
+        Control::Presence { people } => {
+            people.retain(|person| hive_protocol::check_login(&person.name).is_ok());
+            for person in people {
+                person.display = shown(&person.display);
+            }
         }
+        Control::Comments { comments, .. } => {
+            for comment in comments {
+                comment.author = shown(&comment.author);
+                comment.author_name = comment.author_name.as_deref().map(shown);
+            }
+        }
+        Control::Mentions { items } => {
+            for mention in items {
+                mention.by = shown(&mention.by);
+            }
+        }
+        _ => {}
     }
     let mut typed = serde_json::to_value(control).unwrap_or_default();
     typed["channel"] = channel;

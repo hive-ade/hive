@@ -475,3 +475,35 @@ async fn a_terminal_handed_over_alerts_its_new_driver_and_the_owner_once_he_drop
     assert_eq!(got(&mut owner, 1), [ALERTED]);
     assert_eq!(got(&mut bob, 2), [QUIET]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_with_the_owners_login_driving_is_alerted_as_the_teammate() {
+    let tmp = tempfile::tempdir().unwrap();
+    // A teammate logged in as "alice" too (a directory-backed host): never taken for the owner.
+    let state = shared_by(tmp.path(), "alice", "alice");
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![person("alice", ShareRole::Collaborator)])
+    };
+    state.share.store.set(sharing).unwrap();
+    let mut owner = seat(&state, None, "desk");
+    let mut twin = seat(&state, Some(("alice", ShareRole::Collaborator)), "t1");
+    // The teammate's terminal, the owner watching it: the teammate's alert, not the owner's.
+    listed(&state, 7, "alice");
+    twin.session.channels().map(2, 7);
+    owner.session.spectating.start(4, (7, None));
+    state.opened_by(7, &twin.session);
+    let (agent, message) = finished(7);
+    state.agent_out(&agent, &message, None);
+    assert_eq!(got(&mut twin, 2), [ALERTED]);
+    assert_eq!(got(&mut owner, 4), [QUIET]);
+    // An owner's terminal the teammate watches: the owner's.
+    listed(&state, 8, "alice");
+    owner.session.channels().map(5, 8);
+    twin.session.spectating.start(3, (8, None));
+    state.opened_by(8, &owner.session);
+    let (agent, message) = finished(8);
+    state.agent_out(&agent, &message, None);
+    assert_eq!(got(&mut owner, 5), [ALERTED]);
+    assert_eq!(got(&mut twin, 3), [QUIET]);
+}

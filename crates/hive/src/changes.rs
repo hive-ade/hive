@@ -222,7 +222,7 @@ fn marked(
             let mut listed = listing(&mut against, &mut kept);
             let mut seen_by = Vec::new();
             if let Ok(changes) = &mut listed {
-                let (seen, person) = (asker.seen, (asker.person, asker.listed.as_deref()));
+                let (seen, person) = (asker.seen, (asker.person, asker.listed));
                 let marking = files.map(|(paths, marks)| {
                     seen.mark_listed(person, &path, &against, &changes.files, paths, marks)
                 });

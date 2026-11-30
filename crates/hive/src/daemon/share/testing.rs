@@ -148,3 +148,295 @@ pub async fn seated(state: &State) {
     let next = tokio::time::timeout(Duration::from_secs(5), seated.next());
     assert_eq!(next.await, Ok(Some(())));
 }
+
+/// How long the owner's service has to answer while a teammate attacks it (29.18): never a
+/// timing number, only "it still answers".
+pub const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// An app on any `UnixStream` (29.18): a teammate's on the shared socket, hostile or not, or
+/// the owner's on its own socket. It writes what a hostile app would, frames the codec refuses
+/// included, and reads past `presence` unless asked for it.
+pub struct GuestClient {
+    pub reader: FramedRead<tokio::net::unix::OwnedReadHalf, FrameCodec>,
+    pub writer: FramedWrite<tokio::net::unix::OwnedWriteHalf, FrameCodec>,
+}
+
+impl GuestClient {
+    pub fn over(stream: UnixStream) -> Self {
+        let (read, write) = stream.into_split();
+        Self {
+            reader: FramedRead::new(read, FrameCodec),
+            writer: FramedWrite::new(write, FrameCodec),
+        }
+    }
+
+    /// A connection to `state`'s shared socket, nothing said yet.
+    pub async fn connect(state: &State) -> Self {
+        Self::over(UnixStream::connect(socket(state)).await.unwrap())
+    }
+
+    /// A teammate's app of the launch `app_id` (none: `None`), welcomed: its `welcome`.
+    pub async fn join(state: &State, app_id: Option<&str>) -> (Self, Control) {
+        let mut client = Self::connect(state).await;
+        let hello = Control::Hello {
+            protocol: PROTOCOL_VERSION,
+            version: VERSION.to_owned(),
+            role: Role::App,
+            keep_secs: None,
+            app_id: app_id.map(str::to_owned),
+        };
+        let welcome = client.hello(&hello).await;
+        (client, welcome)
+    }
+
+    /// The owner's app on its own socket (a pair), welcomed: past its `welcome` and `settings`.
+    pub async fn owner(state: &Arc<State>) -> Self {
+        let (theirs, ours) = UnixStream::pair().unwrap();
+        let (gone, gone_rx) = tokio::sync::mpsc::channel(1);
+        // Kept open while the service runs: its end says nothing of the test's.
+        std::mem::forget(gone_rx);
+        tokio::spawn(super::super::app::connection(ours, state.clone(), gone));
+        let mut owner = Self::over(theirs);
+        owner.send(&app()).await;
+        assert!(matches!(owner.next().await, Control::Welcome { .. }));
+        assert!(matches!(owner.next().await, Control::Settings { .. }));
+        owner
+    }
+
+    /// Says `hello`: the first answer.
+    pub async fn hello(&mut self, hello: &Control) -> Control {
+        self.send(hello).await;
+        self.next().await
+    }
+
+    /// Sends `message` on channel 0: whether it was written (a dropped session's is not).
+    pub async fn send(&mut self, message: &Control) -> bool {
+        self.frame(Frame::control(0, message)).await
+    }
+
+    /// Sends `frame`: whether it was written.
+    /// A write the service never takes (it neither reads nor closes) fails the test after
+    /// [`TIMEOUT`].
+    pub async fn frame(&mut self, frame: Frame) -> bool {
+        let sent = tokio::time::timeout(TIMEOUT, self.writer.send(frame)).await;
+        sent.expect("a write taken in time").is_ok()
+    }
+
+    /// Sends `json` as a control frame on `channel`, whatever it holds.
+    pub async fn raw(&mut self, channel: u32, json: &serde_json::Value) -> bool {
+        let payload = serde_json::to_vec(json).unwrap();
+        let kind = FrameType::Control;
+        self.frame(Frame {
+            kind,
+            channel,
+            payload: payload.into(),
+        })
+        .await
+    }
+
+    /// Sends `frames` again and again, `total` in all, as fast as they are written: how many
+    /// were (the service may close the connection meanwhile).
+    pub async fn flood(&mut self, frames: &[Frame], total: usize) -> usize {
+        let mut written = 0;
+        for frame in frames.iter().cycle().take(total) {
+            written += usize::from(self.frame(frame.clone()).await);
+        }
+        written
+    }
+
+    /// The next frame, at most [`TIMEOUT`] from now; `None` once the connection is closed.
+    pub async fn next_frame(&mut self) -> Option<Frame> {
+        let next = tokio::time::timeout(TIMEOUT, self.reader.next()).await;
+        next.expect("an answer in time").and_then(Result::ok)
+    }
+
+    /// The next message past `presence`, at most [`TIMEOUT`] from now.
+    pub async fn next(&mut self) -> Control {
+        self.until(|_| true).await
+    }
+
+    /// The next message `wanted` takes, past every other (and `presence`).
+    /// At most [`TIMEOUT`] in all, however many others come meanwhile.
+    pub async fn until(&mut self, wanted: impl Fn(&Control) -> bool) -> Control {
+        let found = async {
+            loop {
+                let frame = self.next_frame().await.expect("still connected");
+                let taken = |m: &Control| !matches!(m, Control::Presence { .. }) && wanted(m);
+                if let Some(message) = frame.to_control().ok().filter(taken) {
+                    return message;
+                }
+            }
+        };
+        let found = tokio::time::timeout(TIMEOUT, found).await;
+        found.expect("the message wanted in time")
+    }
+
+    /// `request` is refused as not allowed, by its name.
+    pub async fn expect_not_allowed(&mut self, request: &Control) {
+        let name = super::super::roles::name(request);
+        let refused = Control::NotAllowed { request: name };
+        assert_eq!(self.next().await, refused, "{request:?}");
+    }
+
+    /// The next person in a `presence` it gets whom `wanted` takes, past every other message.
+    pub async fn presence(
+        &mut self,
+        wanted: impl Fn(&hive_protocol::multiplayer::PresencePerson) -> bool,
+    ) -> hive_protocol::multiplayer::PresencePerson {
+        use hive_protocol::multiplayer::PresencePerson;
+        let found = (&mut self.reader).filter_map(|frame| {
+            let value = frame.ok().map(|f| serde_json::from_slice(&f.payload));
+            let value: serde_json::Value = value.and_then(Result::ok).unwrap_or_default();
+            let people = serde_json::from_value::<Vec<PresencePerson>>(value["people"].clone());
+            std::future::ready(people.unwrap_or_default().into_iter().find(&wanted))
+        });
+        let mut found = std::pin::pin!(found);
+        let next = tokio::time::timeout(TIMEOUT, found.next()).await;
+        next.expect("in time").expect("still connected")
+    }
+
+    /// The next terminal output it gets, past every other frame.
+    pub async fn output(&mut self) -> Frame {
+        let output = |frame: &Result<Frame, _>| {
+            let output = matches!(
+                frame,
+                Ok(Frame {
+                    kind: FrameType::Terminal,
+                    ..
+                })
+            );
+            std::future::ready(output)
+        };
+        let mut outputs = (&mut self.reader).filter(output);
+        let next = tokio::time::timeout(TIMEOUT, outputs.next()).await;
+        next.expect("in time").expect("still connected").unwrap()
+    }
+}
+
+/// Waits until `done`, at most [`TIMEOUT`], looking again every few milliseconds.
+pub async fn eventually(done: impl Fn() -> bool) {
+    let ticks =
+        futures_util::stream::repeat(()).then(|()| tokio::time::sleep(Duration::from_millis(5)));
+    let mut ready = std::pin::pin!(ticks.skip_while(|()| std::future::ready(!done())));
+    let next = tokio::time::timeout(TIMEOUT, ready.next());
+    assert_eq!(next.await, Ok(Some(())));
+}
+
+impl GuestClient {
+    /// Its reading end, to read on its own (a task of its own), and the client that writes:
+    /// whose own reading end is a spare one nothing writes to.
+    pub fn split(self) -> (Self, Self) {
+        let (spare, _) = UnixStream::pair().unwrap();
+        let spare = Self::over(spare);
+        let reading = Self {
+            reader: self.reader,
+            writer: spare.writer,
+        };
+        let writing = Self {
+            reader: spare.reader,
+            writer: self.writer,
+        };
+        (reading, writing)
+    }
+
+    /// The next `comments` it gets: the comments.
+    pub async fn comments(&mut self) -> Vec<hive_protocol::ReviewComment> {
+        let listed = self.until(|m| matches!(m, Control::Comments { .. })).await;
+        let listed = serde_json::to_value(listed).unwrap();
+        serde_json::from_value(listed["comments"].clone()).unwrap()
+    }
+
+    /// Reads until the service closes the connection: the last message it sent.
+    /// At most [`TIMEOUT`] in all.
+    pub async fn closed(&mut self) -> Option<Control> {
+        let closed = async {
+            let mut last = None;
+            while let Some(frame) = self.next_frame().await {
+                last = frame.to_control().ok().or(last);
+            }
+            last
+        };
+        let closed = tokio::time::timeout(TIMEOUT, closed).await;
+        closed.expect("closed in time")
+    }
+
+    /// The service still serves this app (the owner's): a request answered within
+    /// [`TIMEOUT`].
+    pub async fn still_served(&mut self) {
+        assert!(
+            self.send(&Control::GetSharing).await,
+            "the owner's link closed"
+        );
+        self.until(|m| matches!(m, Control::Sharing { .. })).await;
+    }
+}
+
+pub fn repo(dir: &std::path::Path, name: &str) -> String {
+    let root = crate::paths::canonical(dir).unwrap().join(name);
+    std::fs::create_dir(&root).unwrap();
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["init", "-q", "-b", "main"])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    root.display().to_string()
+}
+
+/// A shareable service whose `default` space holds the repository `shared` and a second space
+/// (current) the repository `own`; sharing on for `default`, with bob (this user) a Viewer.
+pub fn two_spaces(dir: &std::path::Path) -> (Arc<State>, String, String) {
+    let state = shared(dir, &[(me(), "bob")]);
+    let shared_repo = repo(dir, "shared");
+    state.projects.add(&shared_repo).unwrap();
+    let env = hive_protocol::SpaceEnv::default();
+    state
+        .projects
+        .change_spaces(|s| s.create("Own", env))
+        .unwrap();
+    let own = repo(dir, "own");
+    state.projects.add(&own).unwrap();
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(sharing).unwrap();
+    state.apply_sharing();
+    (state, shared_repo, own)
+}
+
+/// A terminal of the owner's `session` (on its `channel`) as the service's `id`, in `cwd`, with
+/// a ring, as a shared service opens one: what is typed in it, and its output.
+pub fn fake_terminal(
+    state: &State,
+    session: &Session,
+    (id, channel): (u32, u32),
+    cwd: &str,
+) -> (
+    tokio::sync::mpsc::UnboundedReceiver<crate::terminal::Input>,
+    crate::terminal::Output,
+) {
+    let output = crate::terminal::Output::new(channel, session.terminal.clone(), true);
+    let (input, typed) = tokio::sync::mpsc::unbounded_channel();
+    state.inputs().insert(id, (input, output.clone()));
+    session.channels().map(channel, id);
+    let entry = hive_protocol::multiplayer::SharedTerminal {
+        id,
+        opener: "alice".into(),
+        opener_name: "Alice".into(),
+        driver: "alice".into(),
+        driver_name: "Alice".into(),
+        cwd: cwd.into(),
+        worktree: Some(cwd.into()),
+        cols: 80,
+        rows: 24,
+        account: "Default".into(),
+    };
+    state.listed().insert(id, entry);
+    // Its opener drives it (29.14b).
+    state.opened_by(id, session);
+    (typed, output)
+}
