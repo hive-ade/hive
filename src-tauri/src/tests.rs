@@ -2728,6 +2728,9 @@ fn commands_reach_the_managed_hive() {
         invoke(&webview, "unwatch_terminal", unwatch.clone()),
         not_connected
     );
+    // Who drives (29.14b): nothing to ask while not connected.
+    let over = json!({"id": 1, "to": "bob", "app": null});
+    assert_eq!(invoke(&webview, "hand_over", over), not_connected);
     let attach = json!({"id": 1, "onData": "__CHANNEL__:2"});
     assert_eq!(
         invoke(&webview, "attach_terminal", attach),

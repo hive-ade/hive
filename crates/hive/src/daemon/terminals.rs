@@ -519,12 +519,9 @@ impl State {
     }
 
     /// The terminal `session`'s `channel` names, as [`Session::terminal_of`]; never another
-    /// session's, nor a teammate's whose session ended (29.13b).
+    /// session's, nor a teammate's whose session ended (29.13b). A channel it watches a
+    /// terminal on is its callers' to tell apart first (`close`, `terminal_typed`).
     pub(super) fn terminal_for(&self, session: &Session, channel: u32) -> Option<u32> {
-        // A watched terminal is the driver's: a watcher never types in it, resizes or closes it.
-        if session.spectating.watches(channel) {
-            return None;
-        }
         let terminal = session.terminal_of(channel)?;
         let mine = session.channels().maps(terminal);
         let theirs = self.foreign().contains(&terminal) || self.taken(terminal, Some(session));

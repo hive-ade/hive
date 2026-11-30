@@ -585,3 +585,27 @@ impl State {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_person_asks_to_drive_one_terminal_once_per_ten_seconds() {
+        let drives = Drives::default();
+        let now = Instant::now();
+        assert!(drives.ask(5, "bob", now));
+        assert!(!drives.ask(5, "bob", now + ASK_EVERY - Duration::from_millis(1)));
+        // Another terminal, or another person: theirs to ask.
+        assert!(drives.ask(6, "bob", now) && drives.ask(5, "carol", now));
+        // Ten seconds on, again.
+        assert!(drives.ask(5, "bob", now + ASK_EVERY));
+        let mut left = drives.left("bob");
+        left.sort_unstable();
+        assert_eq!(left, [5, 6]);
+        // Nothing to orphan of a terminal nobody drives.
+        drives.orphan(7, 1);
+        assert!(drives.get(7).is_none());
+        assert_eq!(ASK_EVERY, Duration::from_secs(10));
+    }
+}

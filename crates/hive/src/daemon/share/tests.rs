@@ -3759,6 +3759,8 @@ async fn the_driver_hands_a_terminal_over_and_its_driver_opener_or_owner_takes_i
     assert_eq!(drained_frames(&mut alice_out).1, b"after");
     // Alice, its opener, takes it back at once.
     state.take_back(&alice, 1).await;
+    // Hers again, she no longer only watches it.
+    assert!(alice.spectating.owned().is_empty());
     assert_eq!(
         driving_on(&drained_frames(&mut to_alice).0, 1),
         [(alice_login.clone(), true)]
@@ -4277,5 +4279,40 @@ async fn a_driver_made_a_viewer_then_taken_over_keeps_no_drive_and_a_failed_hand
         message: "terminal 5 is not shared".into(),
     };
     assert_eq!(drained_frames(&mut to_alice).0, [(1, why)]);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn giving_back_what_nobody_can_have_changes_nothing_else() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (alice, _to_alice, _alice_out) = super::super::test_app(&state, None);
+    // A terminal that is not listed: its driver changes, no listing to name him in.
+    let (_typed, _output) = fake_terminal(&state, &alice, (6, 6), &shared_repo);
+    state.listed().remove(&6);
+    let (other, _, _) = super::super::test_app(&state, None);
+    other.channels().map(16, 6);
+    assert!(state.set_driver_now(6, &other).is_ok());
+    assert!(state.drives(&other, 6) && state.listed().get(&6).is_none());
+    // Given back with its opener gone: its driver connected but its output gone, or its driver
+    // gone, and no listing: nobody drives it.
+    let collaborator = ShareRole::Collaborator;
+    let (bob, _, _) = super::super::test_guest(&state, collaborator, None);
+    state.opened_by(78, &bob);
+    state.give_back_now(78);
+    assert_eq!(state.drives.get(78).map(|d| d.session), Some(Some(bob.id)));
+    let (gone, _, _) = super::super::test_guest(&state, collaborator, None);
+    state.opened_by(79, &gone);
+    state.apps.remove(&gone);
+    state.give_back_now(79);
+    assert_eq!(state.drives.get(79).map(|d| d.session), Some(Some(gone.id)));
+    // An app that only watched its own terminal, gone after it: nothing left to unwatch.
+    let (owner, _, _) = super::super::test_app(&state, None);
+    let plain = crate::terminal::Output::new(7, owner.terminal.clone(), true);
+    let _ = owner.spectating.own(7, (88, plain));
+    state
+        .unseat(&owner, super::super::app::Ended::Bye { end: false })
+        .await;
+    assert!(owner.spectating.owned().is_empty());
     state.end_sharing();
 }
