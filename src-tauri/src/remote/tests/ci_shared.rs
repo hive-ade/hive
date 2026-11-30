@@ -870,9 +870,8 @@ async fn bob_drops_and_rejoins(
         .write_terminal(watched, "echo bob-$((6 * 7))-before\r")
         .unwrap();
     shown_until(&mut alice_out, "bob-42-before").await;
-    let here = present(alice_rx, "alice-box", "bob", |p| p["reconnecting"] == false).await;
-    let his_app = here["app"].clone();
-    assert_eq!(his_app, json!(guests.app_id), "{here}");
+    // alice's presence already shows him (29.15's scenario): his app is the teammates' Mac's.
+    let his_app = json!(guests.app_id);
 
     // His link drops: alice sees him reconnecting, as the same app.
     drop_bobs_link();
