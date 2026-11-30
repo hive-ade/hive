@@ -1241,13 +1241,16 @@ impl State {
             let asked = state.clone();
             // A teammate's are its selected space's (D29.9), never the owner's current one.
             let space = session.space();
-            state.projects(&session, move |projects| {
+            // In this task, which holds the request's places (its app's, its person's git
+            // budget's, 29.18): never a task of its own.
+            let answer = move |projects: &Projects| {
                 let shown = match &space {
                     Some(space) => projects.of_space(space),
                     None => projects.current(),
                 };
                 request(&shown, &asked.accounts_sessions(None), agents)
-            });
+            };
+            state.answer(&session, answer).await;
         });
     }
 
@@ -1755,9 +1758,12 @@ impl State {
         if let Some(old) = watching.take() {
             old.task.abort();
         }
+        // A teammate's places (its app's, its person's git budget's, 29.18) are held while the
+        // watch starts: its first listing runs git.
+        let held = session.take_held();
         *watching = path.map(|(path, base)| {
             let (open, folders) = tokio::sync::watch::channel(Vec::new());
-            let watched = (self.clone(), session.clone());
+            let watched = (self.clone(), session.clone(), held);
             let task = tokio::spawn(watch_files(watched, path.clone(), base, folders));
             Watching { path, task, open }
         });
@@ -1792,8 +1798,7 @@ impl State {
             let reply = tokio::task::block_in_place(|| {
                 let projects = state.projects.list();
                 let snapshots = &state.snapshots;
-                let listed = || state.listed_people();
-                let asker = marking.asker(&state.seen, &listed);
+                let asker = marking.asker(&state.seen, state.as_ref());
                 changes::answer(&projects, snapshots, path, &base, &titles, asker).0
             });
             state.reply(&session, 0, &reply);
@@ -1815,8 +1820,7 @@ impl State {
                 let projects = state.projects.list();
                 let turned = (state.snapshots.as_ref(), &titles);
                 let marks = (files.0.as_slice(), files.1);
-                let listed = || state.listed_people();
-                let asker = marking.asker(&state.seen, &listed);
+                let asker = marking.asker(&state.seen, state.as_ref());
                 changes::mark(&projects, turned, path, &base, asker, marks)
             });
             state.reply(&session, 0, &reply);
@@ -1934,14 +1938,13 @@ impl State {
         let (changes, statuses) = tokio::task::block_in_place(|| {
             let projects = self.projects.list();
             let snapshots = &self.snapshots;
-            let listed = || self.listed_people();
             let (changes, totals) = changes::answer(
                 &projects,
                 snapshots,
                 path.to_owned(),
                 base,
                 &titles,
-                marking.asker(&self.seen, &listed),
+                marking.asker(&self.seen, self),
             );
             (
                 changes,
@@ -2004,7 +2007,11 @@ async fn watch_health(state: Arc<State>, interval: std::time::Duration) {
 /// its tree, for a session's files panel, until aborted or the watch fails. Git and inotify run
 /// on a blocking thread, off the frame loop.
 async fn watch_files(
-    (state, session): (Arc<State>, Arc<Session>),
+    (state, session, mut held): (
+        Arc<State>,
+        Arc<Session>,
+        Vec<tokio::sync::OwnedSemaphorePermit>,
+    ),
     path: String,
     base: DiffBase,
     mut open: tokio::sync::watch::Receiver<Vec<String>>,
@@ -2038,6 +2045,8 @@ async fn watch_files(
         }
         // Its scripts (23.4), when the app has them, read again after every change.
         state.rescript(Some(&path)).await;
+        // Started: the places it held while it did go back.
+        held.clear();
         // A folder opened or closed mid-burst ends the wait too: the re-list covers both, and
         // the changes go with it as after any change.
         watching = tokio::select! {
@@ -2045,6 +2054,12 @@ async fn watch_files(
             // Never an error: the sender outlives this task.
             Ok(()) = open.changed() => Ok(()),
         };
+    }
+}
+
+impl crate::seen::Roster for State {
+    fn people(&self) -> Vec<String> {
+        self.listed_people()
     }
 }
 

@@ -108,7 +108,8 @@ pub(super) struct Share {
 }
 
 /// The most requests that run git over a worktree (changes, seen marks, commits, blame,
-/// search, branches) one teammate has at work at once, across their apps (29.18): each is a
+/// search, branches, a file's base, a session's files, a watch starting) one teammate has at
+/// work at once, across their apps (29.18): each is a
 /// `git status` and more, so eight teammates with 16 each would be 128 at once.
 pub const GIT_PER_PERSON: usize = 2;
 
@@ -122,6 +123,11 @@ fn runs_git(request: &Control) -> bool {
             | Control::WhoWrote { .. }
             | Control::SearchFiles { .. }
             | Control::ListBranches { .. }
+            // Its base read through git (a merge base, a blob, a rename).
+            | Control::OpenFile { .. }
+            | Control::ListSessionFiles { .. }
+            // Held while the watch starts: a watcher, a listing and a `git status`.
+            | Control::WatchWorktree { .. }
     )
 }
 

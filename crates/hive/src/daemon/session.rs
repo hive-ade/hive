@@ -404,6 +404,12 @@ impl Session {
         lock(&self.work.held).push(permit);
     }
 
+    /// The places the request handled holds, for the work it starts to hold until it ends
+    /// (none: an owner's, or a request that holds none).
+    pub(super) fn take_held(&self) -> Vec<tokio::sync::OwnedSemaphorePermit> {
+        std::mem::take(&mut *lock(&self.work.held))
+    }
+
     /// The request handled started no task: its place is given back.
     #[cfg(unix)]
     pub(super) fn done(&self) {
@@ -416,7 +422,7 @@ impl Session {
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        let permit = std::mem::take(&mut *lock(&self.work.held));
+        let permit = self.take_held();
         let task = tokio::spawn(async move {
             let _permit = permit;
             work.await;

@@ -236,7 +236,7 @@ They run as the owner, so they get the owner's `claude` login and the owner's fi
 - A Collaborator runs code as the owner. That is what the role is.
 - The host's root, and anyone who can become the owner, sees everything.
 - A teammate with their own shell on the host sees what Unix lets them see: files the owner made group- or world-readable.
-- A teammate who can also **write** in a shared worktree through Unix (the owner made it group-writable) can swap a folder for a link between the service's check of a path and its use, and so reach a file outside the shared spaces through their Hive (29.18). The service checks every path resolved, and refuses a shared worktree that holds another space's project; it does not open each path again at the point of use. Keep shared worktrees writable by the owner only.
+- A teammate who can also **write** in a shared worktree through Unix (the owner made it group-writable) can swap a folder for a link between the service's check of a path and its use (29.18, 29.18.1). Plain reads and saves are safe (they open with `O_NOFOLLOW` from the worktree's real folder); git-backed reads, folder listings, and creating, renaming, moving or deleting by path are not. For a Viewer this means reading files outside the shared spaces; a Collaborator already runs code as the owner. Keep shared worktrees writable by the owner only.
 
 ### No new port (#14)
 

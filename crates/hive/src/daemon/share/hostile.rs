@@ -132,12 +132,7 @@ async fn a_forged_hello_role_app_or_author_is_never_believed() {
         "body": "mine", "author": "alice", "author_name": "Alice",
     });
     assert!(forged.raw(0, &comment).await);
-    let Control::Comments { comments, .. } = forged
-        .until(|m| matches!(m, Control::Comments { .. }))
-        .await
-    else {
-        panic!()
-    };
+    let comments = forged.comments().await;
     let by: Vec<_> = (comments.iter())
         .map(|c| (c.author.as_str(), c.author_name.as_deref()))
         .collect();
@@ -276,7 +271,22 @@ fn files(shared_repo: &str) -> Vec<Frame> {
         path: shared_repo.to_owned(),
         folders: vec![".".into()],
     };
-    vec![Frame::control(0, &open), Frame::control(0, &tree)]
+    let who = Control::WhoWrote {
+        worktree: shared_repo.to_owned(),
+        path: "a.txt".into(),
+        line: 1,
+        side: hive_protocol::LineSide::Worktree,
+        base: DiffBase::Head,
+    };
+    // A real watch (a watcher, a listing, `git status`), again and again.
+    let watch = Control::WatchWorktree {
+        path: shared_repo.to_owned(),
+        base: DiffBase::Head,
+    };
+    [open, tree, who, watch, Control::UnwatchWorktree]
+        .iter()
+        .map(|m| Frame::control(0, m))
+        .collect()
 }
 
 /// A pull request of the shared repository opened.
@@ -319,13 +329,7 @@ async fn floods_of_everything_a_teammate_may_send_leave_the_owner_served() {
         path: lab.shared_repo.clone(),
     };
     assert!(lab.owner.send(&list).await);
-    let Control::Comments { comments, .. } = lab
-        .owner
-        .until(|m| matches!(m, Control::Comments { .. }))
-        .await
-    else {
-        panic!()
-    };
+    let comments = lab.owner.comments().await;
     assert!(comments.len() <= COMMENTS_MOST, "{}", comments.len());
     // The mentions: at most one a comment of each person named.
     for login in ["alice", "bob"] {
@@ -370,33 +374,47 @@ async fn a_teammate_past_the_rate_is_dropped_and_one_just_under_it_never_holds_t
         .flat_map(|(_, frames)| frames)
         .collect();
     let reader = tokio::spawn(async move { reading.closed().await });
+    let flooding = std::sync::atomic::AtomicBool::new(true);
     let pace = async {
-        // 80 every 100 ms for 2.5 s: 800 a second, under the 1000.
+        // 80 every 100 ms for 3 s: 800 a second, under the 1000. Every one is taken.
         let mut tick = tokio::time::interval(Duration::from_millis(100));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut each = mixed.iter().cycle();
-        for _ in 0..25 {
+        let mut written = 0;
+        for _ in 0..30 {
             tick.tick().await;
             for frame in each.by_ref().take(80) {
-                writing.frame(frame.clone()).await;
+                written += usize::from(writing.frame(frame.clone()).await);
             }
         }
-        Instant::now()
+        flooding.store(false, std::sync::atomic::Ordering::SeqCst);
+        written
     };
     let owner = async {
+        // Once the flood is under way, again and again until it ends: the owner's changes,
+        // its terminal's output, the teammate's calm app.
+        tokio::time::sleep(Duration::from_millis(300)).await;
         let changes = Control::ListChanges {
             path: lab.shared_repo.clone(),
             base: DiffBase::Head,
         };
-        assert!(lab.owner.send(&changes).await);
-        lab.owner
-            .until(|m| matches!(m, Control::Changes { .. }))
-            .await;
-        lab.unharmed().await;
-        Instant::now()
+        let mut during = 0;
+        while flooding.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(lab.owner.send(&changes).await);
+            lab.owner
+                .until(|m| matches!(m, Control::Changes { .. }))
+                .await;
+            lab.unharmed().await;
+            during += usize::from(flooding.load(std::sync::atomic::Ordering::SeqCst));
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        during
     };
-    let (flood_ended, owner_served) = tokio::join!(pace, owner);
-    assert!(owner_served < flood_ended);
+    let (written, during) = tokio::join!(pace, owner);
+    assert_eq!(written, 30 * 80);
+    assert!(during >= 2, "{during}");
+    // The teammate was never closed for it.
+    assert!(!reader.is_finished());
     drop(writing);
     reader.abort();
     lab.unharmed().await;

@@ -2017,6 +2017,62 @@ async fn a_teammates_requests_reading_git_are_at_most_two_at_work_across_their_a
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_blame_or_a_watch_starting_holds_its_place_in_the_git_budget_until_it_is_done() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    commit(&shared_repo, "one");
+    let (first, mut first_rx, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    let (second, mut second_rx, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    // Each was sent the shared project.
+    let projects = Control::Projects {
+        projects: state.projects.list(),
+    };
+    for (session, rx) in [(&first, &mut first_rx), (&second, &mut second_rx)] {
+        session.reply(0, &projects, state.scope_if(true).as_ref());
+        queued(rx).await;
+    }
+    let who = Control::WhoWrote {
+        worktree: shared_repo.clone(),
+        path: "a.txt".into(),
+        line: 1,
+        side: hive_protocol::LineSide::Worktree,
+        base: DiffBase::Head,
+    };
+    let watch = Control::WatchWorktree {
+        path: shared_repo.clone(),
+        base: DiffBase::Head,
+    };
+    let busy = Control::Busy {
+        message: "you have 2 requests reading git at work already".into(),
+    };
+    let changes = Control::ListChanges {
+        path: shared_repo.clone(),
+        base: DiffBase::Head,
+    };
+    // While the agents are locked, the blame and the watch's first listing wait at work, each
+    // in the task that holds its places (never a task of its own, which would hold none).
+    let agents = state.agents.lock().await;
+    assert_eq!(served_as(&state, &first, &who), None);
+    serve(&state, &first, (0, who.clone())).await;
+    assert_eq!(served_as(&state, &second, &watch), None);
+    serve(&state, &second, (0, watch.clone())).await;
+    for session in [&first, &second] {
+        assert_eq!(served_as(&state, session, &changes), Some(busy.clone()));
+    }
+    drop(agents);
+    // Done: answered, and their places back.
+    while !matches!(queued(&mut first_rx).await.1, Control::LineAuthor { .. }) {}
+    while !matches!(queued(&mut second_rx).await.1, Control::Changes { .. }) {}
+    wait_until(|| {
+        let place = state.share.git_place("bob");
+        let other = state.share.git_place("bob");
+        place.is_some() && other.is_some()
+    })
+    .await;
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_teammates_github_budget_is_theirs_across_sessions_and_reconnects() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, _shared_repo, _own) = two_spaces(tmp.path());

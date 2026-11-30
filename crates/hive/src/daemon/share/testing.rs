@@ -331,6 +331,13 @@ impl GuestClient {
         (reading, writing)
     }
 
+    /// The next `comments` it gets: the comments.
+    pub async fn comments(&mut self) -> Vec<hive_protocol::ReviewComment> {
+        let listed = self.until(|m| matches!(m, Control::Comments { .. })).await;
+        let listed = serde_json::to_value(listed).unwrap();
+        serde_json::from_value(listed["comments"].clone()).unwrap()
+    }
+
     /// Reads until the service closes the connection: the last message it sent.
     pub async fn closed(&mut self) -> Option<Control> {
         let mut last = None;
