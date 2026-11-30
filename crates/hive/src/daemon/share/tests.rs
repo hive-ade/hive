@@ -2380,7 +2380,7 @@ async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners(
     // Then who drives it (29.14b): alice, not this app.
     let driving = next_frame(&mut bob).await;
     let driving = (driving.channel, driving.to_control().unwrap());
-    let owner = crate::comments::author().login;
+    let owner = state.owner_author().login;
     let alice_drives = Control::Driving {
         terminal: 5,
         driver: owner.clone(),
@@ -2452,7 +2452,7 @@ async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners(
     // Then who drives it (29.14b).
     let driving = next_frame(&mut bob).await;
     let driving = (driving.channel, driving.to_control().unwrap());
-    let owner = crate::comments::author().login;
+    let owner = state.owner_author().login;
     let alice_drives = Control::Driving {
         terminal: 5,
         driver: owner.clone(),
@@ -2957,7 +2957,7 @@ async fn a_watcher_that_stops_reading_never_stalls_the_terminal_and_is_reset_whe
     // Then who drives it (29.14b).
     let driving = next_frame(&mut bob).await;
     let driving = (driving.channel, driving.to_control().unwrap());
-    let owner = crate::comments::author().login;
+    let owner = state.owner_author().login;
     let alice_drives = Control::Driving {
         terminal: 5,
         driver: owner.clone(),
@@ -3058,7 +3058,7 @@ async fn a_short_burst_reaches_a_watcher_that_never_acknowledged_anything() {
     // Then who drives it (29.14b).
     let driving = next_frame(&mut bob).await;
     let driving = (driving.channel, driving.to_control().unwrap());
-    let owner = crate::comments::author().login;
+    let owner = state.owner_author().login;
     let alice_drives = Control::Driving {
         terminal: 5,
         driver: owner.clone(),
@@ -3700,7 +3700,7 @@ async fn the_driver_hands_a_terminal_over_and_its_driver_opener_or_owner_takes_i
     let collaborator = ShareRole::Collaborator;
     let (bob, mut to_bob, mut bob_out) = super::super::test_guest(&state, collaborator, None);
     bob.sent_worktree(&shared_repo);
-    let alice_login = crate::comments::author().login;
+    let alice_login = state.owner_author().login;
     // Bob watches it: told alice drives; his keys and size never reach it.
     state.watch(&bob, 3, (5, 0)).await;
     let told = drained_frames(&mut to_bob).0;
@@ -4121,7 +4121,7 @@ async fn an_ask_names_the_app_asking_and_its_driver_is_told_once_the_asker_left(
     state
         .unseat(&bob, super::super::app::Ended::Bye { end: false })
         .await;
-    let owner = crate::comments::author().login;
+    let owner = state.owner_author().login;
     assert_eq!(
         driving_on(&drained_frames(&mut to_alice).0, 1),
         [(owner, true)]
@@ -4217,7 +4217,7 @@ async fn an_owners_app_attaching_its_terminal_nobody_drives_drives_it_and_says_s
     let (again, mut to_again, _again_out) = super::super::test_app(&state, None);
     state.attach(&again, 5, 0).await;
     assert!(state.drives(&again, 5));
-    let owner = crate::comments::author().login;
+    let owner = state.owner_author().login;
     assert_eq!(
         driving_on(&drained_frames(&mut to_again).0, 5),
         [(owner, true)]
@@ -4232,7 +4232,7 @@ async fn a_terminal_opened_while_shared_tells_its_opener_its_id_and_driver() {
     let (alice, mut to_alice, _alice_out) = super::super::test_app(&state, None);
     state.open(&alice, 4, &shared_repo, (80, 24), None).await;
     let told = drained_frames(&mut to_alice).0;
-    let owner = crate::comments::author().login;
+    let owner = state.owner_author().login;
     assert_eq!(driving_on(&told, 4), [(owner, true)]);
     state.close(&alice, 4);
     state.end_sharing();

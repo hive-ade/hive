@@ -89,6 +89,7 @@ fn follow(state: &State, app: &App, whom: Option<(&str, &str)>) -> bool {
         app: app.into(),
     });
     let viewed = Viewed {
+        terminal: None,
         worktree: None,
         tab: None,
         line: None,
@@ -451,4 +452,26 @@ async fn a_teammate_named_as_the_tests_user_is_not_the_owner() {
     state.agent_out(&agent, &message, None);
     assert_eq!(got(&mut guest, 2), [ALERTED]);
     assert_eq!(got(&mut owner, 4), [QUIET]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_handed_over_alerts_its_new_driver_and_the_owner_once_he_dropped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob, _carol) = service(tmp.path());
+    // The owner's terminal 7 (her channel 1), bob watching it on 2, handed over to him.
+    listed(&state, 7, &me(&state));
+    owner.session.channels().map(1, 7);
+    bob.session.spectating.start(2, (7, None));
+    state.opened_by(7, &owner.session);
+    state.opened_by(7, &bob.session);
+    let (agent, message) = finished(7);
+    state.agent_out(&agent, &message, None);
+    assert_eq!(got(&mut bob, 2), [ALERTED]);
+    assert_eq!(got(&mut owner, 1), [QUIET]);
+    // His app dropped: nobody connected drives it, so the owner is alerted.
+    state.drives_end(&bob.session, true).await;
+    assert_eq!(state.drives.get(7).map(|d| d.session), Some(None));
+    state.agent_out(&agent, &message, None);
+    assert_eq!(got(&mut owner, 1), [ALERTED]);
+    assert_eq!(got(&mut bob, 2), [QUIET]);
 }

@@ -25,6 +25,8 @@ pub(super) struct Drive {
     pub(super) login: String,
     pub(super) name: String,
     pub(super) app_id: Option<String>,
+    /// Whether a teammate drives it (else an app of the owner's).
+    pub(super) guest: bool,
 }
 
 /// The drivers of the terminals open, and the asks to drive them (29.14b).
@@ -109,6 +111,7 @@ impl State {
             login: self.login_of(session),
             name: self.name_of(session),
             app_id: session.app_id.clone(),
+            guest: session.who.is_some(),
         }
     }
 
@@ -299,9 +302,8 @@ impl State {
         let Some(drive) = self.drives.get(terminal) else {
             return;
         };
-        let owner = crate::comments::author().login;
         let opener = self.listed().get(&terminal).map(|t| t.opener.clone());
-        if drive.login != owner && opener.as_deref() != Some(drive.login.as_str()) {
+        if drive.guest && opener.as_deref() != Some(drive.login.as_str()) {
             self.give_back_now(terminal);
         }
     }
@@ -340,6 +342,7 @@ impl State {
                 login: listed.opener,
                 name: listed.opener_name,
                 app_id: None,
+                guest: false,
             };
             self.drives.set(terminal, opener);
         }
@@ -349,12 +352,11 @@ impl State {
     /// dropped, whose login is no longer a listed Collaborator goes back to its opener.
     #[cfg(unix)]
     pub(super) fn drives_listed(&self, collaborators: &std::collections::HashSet<String>) {
-        let owner = crate::comments::author().login;
         let all: Vec<(u32, Drive)> = lock(&self.drives.drives).clone().into_iter().collect();
         for (terminal, drive) in all {
             let opener = self.listed().get(&terminal).map(|t| t.opener.clone());
             let theirs = opener.as_deref() == Some(drive.login.as_str());
-            if drive.login != owner && !theirs && !collaborators.contains(&drive.login) {
+            if drive.guest && !theirs && !collaborators.contains(&drive.login) {
                 self.give_back_now(terminal);
             }
         }
@@ -488,7 +490,12 @@ impl State {
         let login = self.login_of(session);
         if !others
             .iter()
-            .any(|s| s.id != session.id && self.login_of(s) == login)
+            // The same person: a teammate's other app, or another of the owner's.
+            .any(|s| {
+                s.id != session.id
+                    && s.who.is_some() == session.who.is_some()
+                    && self.login_of(s) == login
+            })
         {
             // Their asks go: each driver is told again, so its "asks to drive" clears.
             for terminal in self.drives.left(&login) {
