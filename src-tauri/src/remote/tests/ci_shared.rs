@@ -918,8 +918,11 @@ async fn bob_drops_and_rejoins(
     shown_until(&mut alice_out, "bob-42-again").await;
     println!("multiplayer-ci: bob's link dropped and came back; he drives alice's terminal again");
 
-    // Dropped again, and made a Viewer meanwhile: the drive he had goes back to alice.
+    // Dropped again, and made a Viewer meanwhile: the drive he had goes back to alice. Her
+    // service has seen the drop (he is reconnecting) before she changes his role.
     drop_bobs_link();
+    let away = present(alice_rx, "alice-box", "bob", |p| p["reconnecting"] == true).await;
+    assert_eq!(away["app"], his_app, "{away}");
     owner.get_sharing().unwrap();
     let current = next_from(alice_rx, "alice-box", "sharing").await;
     let mut sharing: hive_protocol::Sharing =
