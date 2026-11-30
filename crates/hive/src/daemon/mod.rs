@@ -829,12 +829,15 @@ impl State {
             if !every || self.projects.in_current(project) || selected.iter().any(shown) {
                 health::fill(project);
             }
-            if all {
-                let mut sent = self.sent();
-                for w in &project.worktrees {
-                    sent.changed(&w.path, &w.status);
-                }
-            }
+            all.then(|| self.note_sent(project));
+        }
+    }
+
+    /// The statuses of `project`'s worktrees are the apps' from now on.
+    fn note_sent(&self, project: &Project) {
+        let mut sent = self.sent();
+        for w in &project.worktrees {
+            sent.changed(&w.path, &w.status);
         }
     }
 

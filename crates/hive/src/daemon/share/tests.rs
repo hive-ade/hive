@@ -3773,3 +3773,28 @@ async fn a_teammates_project_lists_read_the_health_of_its_space_only_and_at_most
     assert!(lock(&state.share.health).is_empty());
     state.end_sharing();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_with_health_notes_its_statuses_as_sent_only_when_every_app_gets_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, _shared_repo, own) = two_spaces(tmp.path());
+    commit(&own, "one");
+    let status = |reply: &Control| {
+        let Control::Projects { projects } = reply else {
+            panic!("{reply:?}")
+        };
+        let own = projects.iter().find(|p| p.id == own).unwrap();
+        own.worktrees[0].status.clone()
+    };
+    // The owner's current space's project gets its status; noted as sent only for every app.
+    for all in [false, true] {
+        let mut reply = Control::Projects {
+            projects: state.projects.list(),
+        };
+        state.with_health(&mut reply, all);
+        let filled = status(&reply);
+        assert!(filled.is_some());
+        assert_eq!(state.sent().changed(&own, &filled), !all, "{all}");
+    }
+    state.end_sharing();
+}
