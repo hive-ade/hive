@@ -730,7 +730,9 @@ mod tests {
         listed(&state, 6);
         state.opened_by(6, &twin);
         state.give_back_guest(6);
-        assert!(state.drives.get(6).unwrap().guest);
+        state.drives_listed(&std::collections::HashSet::new());
+        let kept = state.drives.get(6).unwrap();
+        assert_eq!((kept.session, kept.guest), (Some(twin.id), true));
         state.give_back_now(6);
         let back = state.drives.get(6).unwrap();
         assert_eq!((back.session, back.guest), (None, true));

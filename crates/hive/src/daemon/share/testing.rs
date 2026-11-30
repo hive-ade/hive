@@ -215,8 +215,11 @@ impl GuestClient {
     }
 
     /// Sends `frame`: whether it was written.
+    /// A write the service never takes (it neither reads nor closes) fails the test after
+    /// [`TIMEOUT`].
     pub async fn frame(&mut self, frame: Frame) -> bool {
-        self.writer.send(frame).await.is_ok()
+        let sent = tokio::time::timeout(TIMEOUT, self.writer.send(frame)).await;
+        sent.expect("a write taken in time").is_ok()
     }
 
     /// Sends `json` as a control frame on `channel`, whatever it holds.
@@ -253,14 +256,19 @@ impl GuestClient {
     }
 
     /// The next message `wanted` takes, past every other (and `presence`).
+    /// At most [`TIMEOUT`] in all, however many others come meanwhile.
     pub async fn until(&mut self, wanted: impl Fn(&Control) -> bool) -> Control {
-        loop {
-            let frame = self.next_frame().await.expect("still connected");
-            let taken = |m: &Control| !matches!(m, Control::Presence { .. }) && wanted(m);
-            if let Some(message) = frame.to_control().ok().filter(taken) {
-                return message;
+        let found = async {
+            loop {
+                let frame = self.next_frame().await.expect("still connected");
+                let taken = |m: &Control| !matches!(m, Control::Presence { .. }) && wanted(m);
+                if let Some(message) = frame.to_control().ok().filter(taken) {
+                    return message;
+                }
             }
-        }
+        };
+        let found = tokio::time::timeout(TIMEOUT, found).await;
+        found.expect("the message wanted in time")
     }
 
     /// `request` is refused as not allowed, by its name.
@@ -339,12 +347,17 @@ impl GuestClient {
     }
 
     /// Reads until the service closes the connection: the last message it sent.
+    /// At most [`TIMEOUT`] in all.
     pub async fn closed(&mut self) -> Option<Control> {
-        let mut last = None;
-        while let Some(frame) = self.next_frame().await {
-            last = frame.to_control().ok().or(last);
-        }
-        last
+        let closed = async {
+            let mut last = None;
+            while let Some(frame) = self.next_frame().await {
+                last = frame.to_control().ok().or(last);
+            }
+            last
+        };
+        let closed = tokio::time::timeout(TIMEOUT, closed).await;
+        closed.expect("closed in time")
     }
 
     /// The service still serves this app (the owner's): a request answered within

@@ -373,7 +373,8 @@ async fn a_teammate_past_the_rate_is_dropped_and_one_just_under_it_never_holds_t
         .into_iter()
         .flat_map(|(_, frames)| frames)
         .collect();
-    let reader = tokio::spawn(async move { reading.closed().await });
+    // Read as it comes, for as long as the session lasts.
+    let reader = tokio::spawn(async move { while reading.reader.next().await.is_some() {} });
     let flooding = std::sync::atomic::AtomicBool::new(true);
     let pace = async {
         // 80 every 100 ms for 3 s: 800 a second, under the 1000. Every one is taken.
