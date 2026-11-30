@@ -116,7 +116,10 @@ mod tests {
         let message = serde_json::json!({"jsonrpc": "2.0", "id": 1, "result": null});
         Codec.encode(message.clone(), &mut buf).unwrap();
         let body = message.to_string();
-        assert_eq!(buf, format!("Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes());
+        assert_eq!(
+            buf,
+            format!("Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes()
+        );
         let mut half = BytesMut::from(&buf[..buf.len() - 1]);
         assert_eq!(Codec.decode(&mut half).unwrap(), None);
         half.extend_from_slice(&buf[buf.len() - 1..]);

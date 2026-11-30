@@ -329,7 +329,11 @@ fn progress_tokens_begin_report_and_end_and_the_first_line_shows() {
     }
     assert_eq!(reading.progress.len(), TOKENS);
     assert_eq!(texts(&mut events).len(), TOKENS - 1);
-    let longest = reading.progress.values().map(|(_, line)| line.chars().count()).max();
+    let longest = reading
+        .progress
+        .values()
+        .map(|(_, line)| line.chars().count())
+        .max();
     assert_eq!(longest, Some(PROGRESS_TEXT));
 }
 

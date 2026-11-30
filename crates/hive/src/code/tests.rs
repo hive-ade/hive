@@ -723,7 +723,9 @@ fn memory_shows_in_gib_with_one_decimal() {
 async fn the_system_manager_reads_this_machines_memory() {
     let (tx, _rx) = mpsc::unbounded_channel();
     let (manager, _) = Manager::system(tx);
-    assert!((manager.inner.memory)(nix::unistd::getpgrp().as_raw().unsigned_abs()) > 0 || cfg!(windows));
+    assert!(
+        (manager.inner.memory)(nix::unistd::getpgrp().as_raw().unsigned_abs()) > 0 || cfg!(windows)
+    );
     assert!(manager.inner.clock.now() <= Instant::now());
     assert_eq!(manager.inner.config.grace, Duration::from_secs(2));
 }
