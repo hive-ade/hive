@@ -192,19 +192,19 @@ Only people on the owner's **Sharing list** get in: being in the group lets the 
 - Not in the group, or not on the Sharing list ("alice's Hive on gpu-box refused you: bob is not on alice's Sharing list"): not retried; ask the owner, then **Reconnect**.
 - "alice's Hive is 0.33.0, yours is 0.34.0; ask alice to update": every app and the owner's service must be the same version. Restarting the owner's service is the owner's alone.
 
-When a teammate's link drops, it comes back on its own as any host's does; the others see them as reconnecting for 30 s. A terminal they were driving keeps running with nobody typing in it, and is theirs again when they watch it again, if they are still a Collaborator; else it goes back to its opener.
+When a teammate's link drops, it comes back on its own as any host's does; the others see them as reconnecting for 30 s. The terminals they opened end with the dropped connection, with their agents. A terminal someone else handed to them keeps running with nobody typing in it, and is theirs again when they watch it again, if they are still a Collaborator; else it goes back to its opener. Their watched tabs show as ended: click the terminal in the sidebar to watch it again.
 
 **Roles.** The service checks every request against the role, and the app hides what the role cannot do:
 
 | | Owner | Collaborator | Viewer |
 |---|---|---|---|
 | See the shared spaces: their projects, files, changes, commits, agents' states, sessions, pull requests and runs; watch their terminals | ✓ | ✓ | ✓ |
-| Presence and Follow; their own seen marks; comments (add, resolve, edit and delete their own) and `@name` mentions | ✓ | ✓ | ✓ |
+| Presence and Follow; their own seen marks; comments (add, resolve, reopen, edit and delete their own) and `@name` mentions | ✓ | ✓ | ✓ |
 | Open terminals and chats (they run as the owner, on the owner's `claude` login, with the collaborator as git author), drive a terminal handed over, resume sessions | ✓ | ✓ | — |
-| Save, create, rename, move and delete files; create and remove worktrees; run project scripts; stage and commit | ✓ | ✓ | — |
-| Push, pull requests, runs and workflows (the owner's `gh`); projects and spaces; settings, accounts, usage and diagnostics; delete anyone's comment; take any terminal back | ✓ | — | — |
+| Save, create, rename, move and delete files; create, rename and remove worktrees; run project scripts; stage and commit | ✓ | ✓ | — |
+| Push, pull requests, runs and workflows (the owner's `gh`); projects and spaces; settings, accounts, usage and diagnostics; delete or move sessions; delete anyone's comment; take any terminal back; end the service | ✓ | — | — |
 
-- **Terminals.** Each shared space's terminals are listed under their worktree in everyone's sidebar, tagged with who opened them; clicking one watches it read-only, at its driver's size, scaled down to fit. Only its **driver** types: at first whoever opened it. The driver can **Hand over** to a Collaborator watching it, who may **Ask to drive**; the driver, the opener and the owner **Take back** at once. The tab says who is typing ("Bob is typing").
+- **Terminals.** Each shared space's terminals are listed under their worktree in everyone's sidebar, tagged with who opened them; clicking one watches it read-only, at its driver's size, scaled down to fit. Only its **driver** types: at first whoever opened it. The driver can **Hand over** to a Collaborator watching it, who may **Ask to drive**; the opener and the owner **Take back** at once, and the driver gives it back to its opener the same way. The tab says who is typing ("Bob is typing").
 - **Presence.** The title bar shows a chip for each other person connected, and their marks on the worktree, file or terminal they are on (only inside the shared spaces); click a chip, or use the palette's "Follow <name>", to follow them until you click, type or scroll.
 - **Review.** Seen marks are each person's own, with the others' counts in the diff's header; comments name their writer; `@Bob` or `@bob` in a comment puts a mention in Bob's inbox, at once or when he next joins.
 - **Alerts.** An agent alerts its terminal's driver and whoever follows the driver; everyone else sees its state only. The bell's menu has "Alert me for every shared agent".
@@ -215,7 +215,7 @@ When a teammate's link drops, it comes back on its own as any host's does; the o
 - The host's root, and anyone who can become the owner, sees everything.
 - A teammate with their own shell on the host sees what Unix lets them see: any file the owner made readable to the group or to everyone.
 - A watcher sees everything a terminal shows from then on, even after a `cd` out of the shared project. Only what it printed before its space was shared stays the owner's.
-- A teammate who can also **write** in a shared worktree through Unix (the owner made it group-writable) can swap a folder for a link between Hive's check of a path and its use. Plain reads and saves are safe; git-backed reads, folder listings, and creating, renaming, moving or deleting by path are not, so a Viewer could read files outside the shared spaces. Keep shared worktrees writable by the owner only.
+- **Not yet prevented** (pending the decision of TODO 29.18.1): a teammate who can also **write** in a shared worktree through Unix (the owner made it group-writable) can swap a folder for a link between Hive's check of a path and its use. Plain reads and saves are safe; git-backed reads, folder listings, and creating, renaming, moving or deleting by path are not, so a Viewer could read files outside the shared spaces. Keep shared worktrees writable by the owner only.
 
 **Your Claude plan.** Every agent on a shared Hive, a teammate's included, runs on the **owner's** `claude` login. Check that your plan allows that: consumer plans are for one person, and a team may need a Team or Enterprise seat, or an API key, on the owner's account. A team that wants agents on a team login makes the owner a dedicated account (e.g. `hive-team`) that someone logs in to once to start its Hive. Hive never chooses, copies or stores credentials.
 
