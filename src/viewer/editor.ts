@@ -1,6 +1,5 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { HighlightStyle, LanguageDescription, syntaxHighlighting } from "@codemirror/language";
-import { languages } from "@codemirror/language-data";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { unifiedMergeView } from "@codemirror/merge";
 import { search, searchKeymap } from "@codemirror/search";
 import {
@@ -25,6 +24,7 @@ import {
 import { tags as t } from "@lezer/highlight";
 import type { Lines } from "../store";
 import { changeMarkers } from "./gutterMarkers";
+import { languageFor } from "./languages";
 import { createSearchPanel } from "./searchPanel";
 
 /** What the viewer shows: `content`, and as a unified diff against `original` when given. */
@@ -172,7 +172,7 @@ function highlighting(view: EditorView, path: string) {
   const language = new Compartment();
   let support: Extension = [];
   let destroyed = false;
-  const found = LanguageDescription.matchFilename(languages, path.split("/").pop() ?? path);
+  const found = languageFor(path);
   void found?.load().then((loaded) => {
     support = loaded;
     if (!destroyed) view.dispatch({ effects: language.reconfigure(loaded) });

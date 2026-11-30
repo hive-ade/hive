@@ -1,0 +1,11 @@
+# Runs the gates.
+set shell := ["bash", "-c"]
+version := `git describe`
+
+[private]
+build target='debug':
+    cargo build --profile {{target}}
+    echo "built" # done
+
+@test: build
+    if os() == "macos" { "mac" } else { "other" }

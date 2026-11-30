@@ -1,0 +1,334 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ensureSyntaxTree } from "@codemirror/language";
+import { EditorState } from "@codemirror/state";
+import { highlightTree, tags as t, tagHighlighter } from "@lezer/highlight";
+import { languageFor } from "./languages";
+
+const fixture = (name: string) => readFileSync(join(import.meta.dir, "fixtures", name), "utf8");
+
+/** Each standard tag the tests look for, by name; the most specific one names a token. */
+const names = tagHighlighter([
+  { tag: t.keyword, class: "keyword" },
+  { tag: t.controlKeyword, class: "controlKeyword" },
+  { tag: t.comment, class: "comment" },
+  { tag: t.string, class: "string" },
+  { tag: t.special(t.string), class: "special(string)" },
+  { tag: t.number, class: "number" },
+  { tag: t.bool, class: "bool" },
+  { tag: t.null, class: "null" },
+  { tag: t.propertyName, class: "propertyName" },
+  { tag: t.definition(t.propertyName), class: "definition(propertyName)" },
+  { tag: t.typeName, class: "typeName" },
+  { tag: t.annotation, class: "annotation" },
+  { tag: t.labelName, class: "labelName" },
+  { tag: t.variableName, class: "variableName" },
+  { tag: t.definition(t.variableName), class: "definition(variableName)" },
+  { tag: t.function(t.variableName), class: "function(variableName)" },
+  { tag: t.constant(t.variableName), class: "constant(variableName)" },
+  { tag: t.special(t.variableName), class: "special(variableName)" },
+  { tag: t.operator, class: "operator" },
+  { tag: t.escape, class: "escape" },
+  { tag: t.meta, class: "meta" },
+  { tag: t.content, class: "content" },
+  { tag: t.heading, class: "heading" },
+  { tag: t.brace, class: "brace" },
+  { tag: t.squareBracket, class: "squareBracket" },
+  { tag: t.paren, class: "paren" },
+  { tag: t.separator, class: "separator" },
+  { tag: t.tagName, class: "tagName" },
+]);
+
+/** The language `path` gets, loaded, or a failed test. */
+async function load(path: string) {
+  const description = languageFor(path);
+  if (!description) throw new Error(`no language for ${path}`);
+  return { name: description.name, support: await description.load() };
+}
+
+/** Every highlighted stretch of `text` read as the file at `path`: [its text, its tag's name]. */
+async function tokens(path: string, text: string): Promise<[string, string][]> {
+  const { support } = await load(path);
+  const state = EditorState.create({ doc: text, extensions: support });
+  const tree = ensureSyntaxTree(state, state.doc.length, 5000);
+  if (!tree) throw new Error(`${path} did not parse`);
+  const found: [string, string][] = [];
+  highlightTree(tree, names, (from, to, name) => found.push([text.slice(from, to), name]));
+  return found;
+}
+
+test("each file name gets its language, Hive's before language-data's (30.1)", () => {
+  const cases: [string, string | null][] = [
+    ["README.md", "Markdown"],
+    ["docs/notes.markdown", "Markdown"],
+    [".github/workflows/ci.yml", "YAML"],
+    ["compose.yaml", "YAML"],
+    ["tsconfig.json", "JSONC"],
+    ["packages/app/tsconfig.build.json", "JSONC"],
+    ["jsconfig.json", "JSONC"],
+    ["deno.jsonc", "JSONC"],
+    ["bun.lock", "JSONC"],
+    [".vscode/settings.json", "JSONC"],
+    ["/home/me/repo/.vscode/launch.json", "JSONC"],
+    ["package.json", "JSON"],
+    ["vscode/settings.json", "JSON"],
+    [".vscode/notes/a.json", "JSON"],
+    ["prisma/schema.prisma", "Prisma"],
+    ["schema.graphql", "GraphQL"],
+    ["queries/user.gql", "GraphQL"],
+    [".gitignore", "Ignore"],
+    [".dockerignore", "Ignore"],
+    [".npmignore", "Ignore"],
+    ["Makefile", "Makefile"],
+    ["makefile", "Makefile"],
+    ["GNUmakefile", "Makefile"],
+    ["rules.mk", "Makefile"],
+    ["justfile", "Justfile"],
+    ["Justfile", "Justfile"],
+    [".justfile", "Justfile"],
+    ["tasks.just", "Justfile"],
+    ["Cargo.lock", "TOML"],
+    ["uv.lock", "TOML"],
+    ["Cargo.toml", "TOML"],
+    [".env", "Properties files"],
+    [".env.example", "Properties files"],
+    [".env.local", "Properties files"],
+    ["Dockerfile", "Dockerfile"],
+    ["Dockerfile.dev", "Dockerfile"],
+    ["api.Dockerfile", "Dockerfile"],
+    ["Containerfile", "Dockerfile"],
+    ["Containerfile.prod", "Dockerfile"],
+    [".zshrc", "Shell"],
+    [".bashrc", "Shell"],
+    [".bash_profile", "Shell"],
+    [".profile", "Shell"],
+    [".zprofile", "Shell"],
+    [".envrc", "Shell"],
+    ["prompt.zsh", "Shell"],
+    ["gates.sh", "Shell"],
+    ["Info.plist", "XML"],
+    ["App.csproj", "XML"],
+    ["src/main.rs", "Rust"],
+    ["notes.unknown-extension", null],
+    ["package-lock.lock", null],
+  ];
+  for (const [path, name] of cases) {
+    expect([path, languageFor(path)?.name ?? null]).toEqual([path, name]);
+  }
+});
+
+/** Expects `found` to hold each of `expected`, in this order (other tokens may come between). */
+function expectInOrder(found: [string, string][], expected: [string, string][]) {
+  let at = 0;
+  for (const token of expected) {
+    const next = found.findIndex((f, i) => i >= at && f[0] === token[0] && f[1] === token[1]);
+    expect([token, next >= 0]).toEqual([token, true]);
+    at = next + 1;
+  }
+}
+
+test("YAML: keys, plain values and block scalars as content, comments (30.1)", async () => {
+  const found = await tokens("ci.yml", fixture("ci.yml"));
+  expectInOrder(found, [
+    ["# The checks of every push.", "comment"],
+    ["name", "definition(propertyName)"],
+    ["ci", "content"],
+    ["main", "content"],
+    ["ubuntu-latest", "content"],
+    ["30", "content"],
+    ["actions/checkout@v4", "content"],
+    ['"Install"', "string"],
+    ["|", "special(string)"],
+    ["          bun install --frozen-lockfile\n          bun test", "content"],
+  ]);
+});
+
+test("Markdown: fenced code in the fence's language, prose plain (30.1)", async () => {
+  // A fence's language is used once it has loaded.
+  await load("a.ts");
+  await load("a.yml");
+  const found = await tokens("README.md", fixture("README.md"));
+  expectInOrder(found, [
+    [" Sample", "heading"],
+    ["Some prose stays plain.", "content"],
+    ["const", "keyword"],
+    ["42", "number"],
+    ["mode", "definition(propertyName)"],
+    ["fast", "content"],
+    ["model", "keyword"],
+    ["User", "typeName"],
+    ["@id", "annotation"],
+  ]);
+});
+
+test("JSONC: comments, keys, values and trailing commas, as JSON is coloured (30.1)", async () => {
+  const found = await tokens("tsconfig.json", fixture("tsconfig.txt"));
+  expectInOrder(found, [
+    ["{", "brace"],
+    ["// The compiler's options.", "comment"],
+    ['"compilerOptions"', "propertyName"],
+    [":", "separator"],
+    ["true", "bool"],
+    ["/* no implicit any */", "comment"],
+    ['"ES2022"', "string"],
+    ["[", "squareBracket"],
+    [",", "separator"],
+    ["]", "squareBracket"],
+    ["null", "null"],
+    ["-1.5e2", "number"],
+    ["/* a comment", "comment"],
+    ["     over two lines */", "comment"],
+    ['"include"', "propertyName"],
+  ]);
+  expectInOrder(await tokens("bun.lock", '{\n  "lockfileVersion": 1,\n}\n'), [
+    ['"lockfileVersion"', "propertyName"],
+    ["1", "number"],
+  ]);
+});
+
+test("Prisma: blocks, fields, types, attributes, functions, enum values (30.1)", async () => {
+  const found = await tokens("schema.prisma", fixture("schema.prisma"));
+  expectInOrder(found, [
+    ["// The database.", "comment"],
+    ["datasource", "keyword"],
+    ["db", "typeName"],
+    ["provider", "propertyName"],
+    ["=", "operator"],
+    ['"postgresql"', "string"],
+    ["env", "function(variableName)"],
+    ["/// A person who signs in.", "comment"],
+    ["model", "keyword"],
+    ["User", "typeName"],
+    ["id", "propertyName"],
+    ["Int", "typeName"],
+    ["@id", "annotation"],
+    ["autoincrement", "function(variableName)"],
+    ["@db.VarChar", "annotation"],
+    ["255", "number"],
+    ["false", "bool"],
+    ["Post", "typeName"],
+    ["[]", "operator"],
+    ["?", "operator"],
+    ["fields", "propertyName"],
+    ["managerId", "variableName"],
+    ["-1.5", "number"],
+    ["@@index", "annotation"],
+    ["enum", "keyword"],
+    ["Role", "typeName"],
+    ["USER", "constant(variableName)"],
+  ]);
+});
+
+test("GraphQL: keywords, types, fields, variables, directives, block strings (30.1)", async () => {
+  const found = await tokens("schema.graphql", fixture("schema.graphql"));
+  expectInOrder(found, [
+    ["# The schema.", "comment"],
+    ['"""', "string"],
+    ["A person who signs in.", "string"],
+    ['"""', "string"],
+    ["type", "keyword"],
+    ["User", "typeName"],
+    ["implements", "keyword"],
+    ["@key", "annotation"],
+    ['"id"', "string"],
+    ["id", "propertyName"],
+    ["!", "operator"],
+    ["10", "number"],
+    ["query", "keyword"],
+    ["$id", "variableName"],
+    ["true", "bool"],
+    ["...", "operator"],
+    ["-1.5", "number"],
+    ["null", "null"],
+    ["union", "keyword"],
+    ["|", "operator"],
+  ]);
+});
+
+test("ignore files: comments, negation, wildcards, escapes (30.1)", async () => {
+  expect(await tokens(".gitignore", fixture("gitignore.txt"))).toEqual([
+    ["# Build output", "comment"],
+    ["*", "operator"],
+    ["**", "operator"],
+    ["!", "operator"],
+    ["?", "operator"],
+    ["[Tt]", "operator"],
+    ["\\#", "escape"],
+  ]);
+});
+
+test("Makefiles: directives, variables, targets, recipes (30.1)", async () => {
+  const found = await tokens("Makefile", fixture("Makefile.txt"));
+  expectInOrder(found, [
+    ["# Builds the app.", "comment"],
+    ["CC", "definition(variableName)"],
+    [":=", "operator"],
+    ["?=", "operator"],
+    [".PHONY", "labelName"],
+    ["all", "labelName"],
+    [":", "operator"],
+    ["\t@", "operator"],
+    ['"building $(CC)"', "string"],
+    ["$(FLAGS)", "special(variableName)"],
+    ["$@", "special(variableName)"],
+    ["\t-", "operator"],
+    ["'out.o'", "string"],
+    ["# cleanup", "comment"],
+    ["include", "keyword"],
+    ["ifeq", "keyword"],
+    ["$(OS)", "special(variableName)"],
+    ["EXE", "definition(variableName)"],
+    ["endif", "keyword"],
+  ]);
+});
+
+test("justfiles: settings, variables, attributes, recipes, interpolation (30.1)", async () => {
+  const found = await tokens("justfile", fixture("justfile.txt"));
+  expectInOrder(found, [
+    ["# Runs the gates.", "comment"],
+    ["set", "keyword"],
+    ['"bash"', "string"],
+    ["version", "definition(variableName)"],
+    ["`git describe`", "special(string)"],
+    ["[private]", "meta"],
+    ["build", "labelName"],
+    ["'debug'", "string"],
+    ["{{", "meta"],
+    ["}}", "meta"],
+    ["# done", "comment"],
+    ["@test", "labelName"],
+    ["if", "controlKeyword"],
+    ["==", "operator"],
+    ["else", "controlKeyword"],
+  ]);
+});
+
+test("the file names that reuse a language get its tokens (30.1)", async () => {
+  const cases: [string, string, [string, string]][] = [
+    ["Cargo.lock", 'version = 4\n[[package]]\nname = "hive"\n', ['"hive"', "string"]],
+    [".env.example", "# The token.\nAPI_TOKEN=secret\n", ["# The token.", "comment"]],
+    ["Dockerfile.dev", "FROM rust:1.90\nRUN cargo build\n", ["RUN", "keyword"]],
+    [".zshrc", 'export EDITOR="vim"\n', ['"vim"', "string"]],
+    ["Info.plist", "<plist><key>A</key></plist>\n", ["key", "tagName"]],
+  ];
+  for (const [path, text, token] of cases) {
+    expect([path, await tokens(path, text)]).toEqual([path, expect.arrayContaining([token])]);
+  }
+});
+
+test("a stray character is plain in Hive's modes; an open comment runs to the end (30.1)", async () => {
+  expect(await tokens("a.jsonc", "nope ~")).toEqual([]);
+  expect(await tokens("a.prisma", "~ <")).toEqual([]);
+  expect(await tokens("a.graphql", "~ <")).toEqual([]);
+  expect(await tokens("a.just", "    ~ x")).toEqual([]);
+  expect(await tokens("a.mk", "\t~ x")).toEqual([]);
+  expect(await tokens("a.jsonc", "/* open\nstill")).toEqual([
+    ["/* open", "comment"],
+    ["still", "comment"],
+  ]);
+  expect(await tokens("a.graphql", '"""open\nstill')).toEqual([
+    ['"""open', "string"],
+    ["still", "string"],
+  ]);
+});
