@@ -1235,6 +1235,11 @@ impl State {
         session: &Arc<Session>,
         request: impl FnOnce(&[Project], &Sessions, HashSet<String>) -> Control + Send + 'static,
     ) {
+        self.sessions_answer(session, Box::new(request));
+    }
+
+    /// [`State::sessions`]' work, one copy for every request (one coverage record).
+    fn sessions_answer(self: &Arc<Self>, session: &Arc<Session>, request: SessionsRequest) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
             let agents = state.agents.lock().await.keys().cloned().collect();
@@ -2053,6 +2058,10 @@ async fn watch_files(
         };
     }
 }
+
+/// A request [`State::sessions`] answers: from the projects shown, the sessions and the agents.
+type SessionsRequest =
+    Box<dyn FnOnce(&[Project], &Sessions, HashSet<String>) -> Control + Send + 'static>;
 
 /// The projects of the space `space` (a teammate's selected one), else of the current one.
 fn space_projects(projects: &Projects, space: Option<&str>) -> Vec<Project> {
