@@ -494,11 +494,12 @@ async fn a_files_watch_ends_with_its_session_taken_over() {
             .await
             .as_ref()
             .map(|w| w.task.abort_handle());
-        watches.push(task.unwrap());
+        // Its connection stays open: only the takeover ends its session.
+        watches.push((task.unwrap(), hostile));
     }
     let (last, older) = watches.split_last().unwrap();
-    eventually(|| older.iter().all(tokio::task::AbortHandle::is_finished)).await;
-    assert!(!last.is_finished());
+    eventually(|| older.iter().all(|(task, _)| task.is_finished())).await;
+    assert!(!last.0.is_finished());
     lab.unharmed().await;
     state.end_sharing();
 }

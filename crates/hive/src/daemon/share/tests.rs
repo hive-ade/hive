@@ -3692,6 +3692,27 @@ fn changes_shown(message: &Control) -> Option<u64> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_project_list_reads_the_health_of_its_selected_space_not_every_shared_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, own) = two_spaces(tmp.path());
+    commit(&shared_repo, "one");
+    commit(&own, "one");
+    // Both spaces shared; he joins on the first, `default`.
+    let both = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into(), space_id(&state, "Own")],
+        ..on(vec![person("bob", ShareRole::Viewer)])
+    };
+    state.share.store.set(both).unwrap();
+    state.apply_sharing();
+    let (mut bob, _) = hello(&state, app()).await;
+    assert!(matches!(next(&mut bob).await, Control::Spaces { .. }));
+    assert!(matches!(next(&mut bob).await, Control::Projects { .. }));
+    let read: Vec<String> = lock(&state.share.health).keys().cloned().collect();
+    assert_eq!(read, std::slice::from_ref(&shared_repo));
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_teammates_project_lists_read_the_health_of_its_space_only_and_at_most_once_in_a_while() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, shared_repo, own) = two_spaces(tmp.path());

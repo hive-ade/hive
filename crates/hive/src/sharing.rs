@@ -723,6 +723,14 @@ mod tests {
             let shown = Store::load(hand_file).guest("carol");
             assert_eq!(shown, guest("carol", "carol", ShareRole::Viewer), "{bad:?}");
         }
+        // One at the limit is shown as it is.
+        let mut hand = sharing.clone();
+        let longest = "C".repeat(DISPLAY_LIMIT);
+        hand.people[1].display = longest.clone();
+        let hand_file = tmp.path().join("hand.json");
+        std::fs::write(&hand_file, serde_json::to_vec(&hand).unwrap()).unwrap();
+        let shown = Store::load(hand_file).guest("carol");
+        assert_eq!(shown, guest("carol", &longest, ShareRole::Viewer));
         // A file as large as the limit is read.
         let mut text = serde_json::to_vec(&sharing).unwrap();
         text.resize(FILE_LIMIT as usize, b' ');
