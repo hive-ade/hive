@@ -2253,6 +2253,13 @@ async fn an_open_pull_request_run_or_log_is_answered_to_a_teammate_from_the_last
     assert!(state.share.answered(&huge, at).is_none());
     // ...and takes none of the others' places.
     assert_eq!((1..5).map(kept).collect::<Vec<_>>(), [true; 4]);
+    // One of exactly the cap is kept, alone.
+    let exact = heavy(ANSWER_BYTES - answer_bytes(&heavy(0)));
+    assert_eq!(answer_bytes(&exact), ANSWER_BYTES);
+    let whole = ("pull", "/whole".to_owned(), 0);
+    (state.share).keep_answers(whole.clone(), exact, at);
+    assert!(state.share.answered(&whole, at).is_some());
+    assert_eq!(lock(&state.share.answers).len(), 1);
     assert_eq!(
         answer_bytes(&heavy(10)),
         serde_json::to_vec(&heavy(10)).unwrap().len()

@@ -1244,10 +1244,7 @@ impl State {
             // In this task, which holds the request's places (its app's, its person's git
             // budget's, 29.18): never a task of its own.
             let answer = move |projects: &Projects| {
-                let shown = match &space {
-                    Some(space) => projects.of_space(space),
-                    None => projects.current(),
-                };
+                let shown = space_projects(projects, space.as_deref());
                 request(&shown, &asked.accounts_sessions(None), agents)
             };
             state.answer(&session, answer).await;
@@ -2054,6 +2051,14 @@ async fn watch_files(
             // Never an error: the sender outlives this task.
             Ok(()) = open.changed() => Ok(()),
         };
+    }
+}
+
+/// The projects of the space `space` (a teammate's selected one), else of the current one.
+fn space_projects(projects: &Projects, space: Option<&str>) -> Vec<Project> {
+    match space {
+        Some(space) => projects.of_space(space),
+        None => projects.current(),
     }
 }
 
