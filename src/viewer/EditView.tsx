@@ -1,3 +1,4 @@
+import type { ChangeSet } from "@codemirror/state";
 import { useEffect, useRef, useState } from "react";
 import { useFollowTop } from "../following";
 import { trackLine } from "../presence";
@@ -13,7 +14,9 @@ import {
   useHive,
 } from "../store";
 import { paneState } from "../tabs";
-import { type EditBuffer, isFor, resolve } from "./buffer";
+import { transport } from "../transport";
+import { type EditBuffer, isDirty, isFor, resolve } from "./buffer";
+import { type CodeSync, startCodeSync } from "./codeSync";
 import { createEditor, type Editor, restoreView, revealLine, snapshot } from "./editor";
 import { lineMenu, trackView } from "./lineAuthor";
 import { saveOpenFile } from "./save";
@@ -39,6 +42,9 @@ function changed(f: OpenFile, doc: EditBuffer["doc"]): void {
 export function EditView({ edit }: { edit: EditBuffer }) {
   const parent = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor | null>(null);
+  // The buffer handed to the file's language server (30.2a), and the version it last opened.
+  const sync = useRef<CodeSync | null>(null);
+  const opened = useRef(edit.version);
   const [comparing, setComparing] = useState(false);
   const { path, doc, conflict } = edit;
   const latest = useRef(edit);
@@ -46,7 +52,26 @@ export function EditView({ edit }: { edit: EditBuffer }) {
   useEffect(() => {
     const { openFiles } = useHive.getState();
     const file = latest.current;
-    const events = { change: (doc: EditBuffer["doc"]) => changed(file, doc), save: saveOpenFile };
+    const { worktree } = file;
+    opened.current = file.version;
+    const code = startCodeSync(
+      {
+        open: (version) => void transport.codeOpen(worktree, path, version),
+        edit: (seq, changes) => void transport.codeEdit(worktree, path, seq, changes),
+        close: () => void transport.codeClose(worktree, path),
+      },
+      file.version,
+      file.doc,
+      file.saved,
+    );
+    sync.current = code;
+    const events = {
+      change: (doc: EditBuffer["doc"], changes: ChangeSet) => {
+        code.edit(changes);
+        changed(file, doc);
+      },
+      save: saveOpenFile,
+    };
     // "View diff" compares with the disk's text, not the base: its removed lines are not asked
     // about (27.5).
     const menu = lineMenu(file, false);
@@ -67,8 +92,16 @@ export function EditView({ edit }: { edit: EditBuffer }) {
       unline();
       created.destroy();
       setSelectedLines(null);
+      code.close();
     };
   }, [path]);
+  // The buffer is the disk's text at a new version (a save, a reload): its server reads it anew.
+  const clean = !isDirty(edit);
+  useEffect(() => {
+    if (!clean || edit.version === opened.current) return;
+    opened.current = edit.version;
+    sync.current?.reopen(edit.version);
+  }, [clean, edit.version]);
   useEffect(() => editor.current?.load(doc), [doc]);
   // The top line of the person this app follows (29.15).
   useFollowTop(() => editor.current?.view, edit, doc);

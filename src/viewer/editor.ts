@@ -4,6 +4,7 @@ import { languages } from "@codemirror/language-data";
 import { unifiedMergeView } from "@codemirror/merge";
 import { search, searchKeymap } from "@codemirror/search";
 import {
+  type ChangeSet,
   Compartment,
   EditorSelection,
   EditorState,
@@ -373,8 +374,8 @@ export const editorSearchKeymap = searchKeymap.filter((b) => b.key !== "Mod-Shif
 
 /** What the editable view tells its owner. */
 export type EditorEvents = {
-  /** The user changed the text. */
-  change(doc: Text): void;
+  /** The user changed the text: `changes` from the text before (30.2a's sync). */
+  change(doc: Text, changes: ChangeSet): void;
   /** Ctrl+S, only while the editor has the focus (never the terminal's key). */
   save(): void;
   /** The selected lines (null when none), for the terminal reference (3.4). */
@@ -446,7 +447,7 @@ export function createEditor(
         comparing.of([]),
         extra,
         EditorView.updateListener.of((u) => {
-          if (u.docChanged) on.change(u.state.doc);
+          if (u.docChanged) on.change(u.state.doc, u.changes);
           if (u.selectionSet) on.select(selectedLines(u.state));
         }),
       ],

@@ -235,3 +235,25 @@ test("a remote space's file has no external editor here (26.18)", () => {
   act(() => useHive.setState({ host: "gpu-box" }));
   expect(screen.queryByRole("button", { name: "Open in external editor" })).toBeNull();
 });
+
+test("the buffer reaches its language server: opened, edited, opened anew when clean, closed", async () => {
+  const opens = spyOn(transport, "codeOpen").mockImplementation(async () => {});
+  const edits = spyOn(transport, "codeEdit").mockImplementation(async () => {});
+  const closes = spyOn(transport, "codeClose").mockImplementation(async () => {});
+  editing();
+  expect(opens.mock.calls).toEqual([[worktree, "a.ts", "v:one\n"]]);
+  type("two\n");
+  const replaced = [{ from: 0, to: 4, text: "two\n" }];
+  await waitFor(() => expect(edits.mock.calls).toEqual([[worktree, "a.ts", 1, replaced]]));
+  // Saved: the disk has the buffer's text at a new version.
+  fireEvent.click(button("Save"));
+  act(() => apply({ type: "file_saved", worktree, path: "a.ts", version: "v:two\n" }));
+  expect(opens.mock.calls.at(-1)).toEqual([worktree, "a.ts", "v:two\n"]);
+  // Keep mine: the buffer is not the disk's, so nothing opens anew.
+  type("mine\n");
+  act(() => answer("agent\n"));
+  fireEvent.click(button("Keep mine"));
+  expect(opens).toHaveBeenCalledTimes(2);
+  cleanup();
+  expect(closes.mock.calls).toEqual([[worktree, "a.ts"]]);
+});
