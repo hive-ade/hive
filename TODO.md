@@ -1042,6 +1042,10 @@ Today: two built-in themes, One Dark and One Light (#23), chosen in Settings (6.
 
 - [ ] **30.10 Terminal output while Hive is hidden.** · 3 pts *(Was 28.29, earlier 26.4, earlier 25.5 and 18.31.)* Output is acknowledged after xterm parses it (`terminals.ts:233-245`, 64 KiB batches; the service stops reading at 512 KiB unacknowledged, 9.19), and WebKit slows timers of a hidden page (App Nap, seen in 17.19). Measure `yes | head -c 50M` visible, minimized and on another Space; report the numbers. Only if hidden is clearly slower, propose (human decision: touches 9.19 or private WebKit API) acknowledging on receipt while hidden or turning off the hidden-page timer throttling for the webview.
 
+### Added by the human
+
+- [ ] **30.11 The menu bar icon is a single hexagon again.** · 1 pt `main` — The human, 2026-11-30 (screenshot of the menu bar, v0.34.0): "before it was just a hexagon, I want it back, I liked it better". Since 740e6b5f (v0.17.0) `tray::icon` draws the honeycomb's seven cells (`cells`, `coverage` in `src-tauri/src/tray.rs`); before, it drew one pointy-top hexagon outline (`git show 740e6b5f^:src-tauri/src/tray.rs`). Bring that outline back for the menu bar icon only (the app icon, the title bar's logo and `Assets.car` keep the honeycomb), with everything else unchanged: 36×36 px, a template when calm, the same outline in the state's colour when urgent (18.5: only the colour changes, never a fill), drawn only when `urgent` changes (19.11). Update `docs/architecture.md`'s menu bar item if its wording no longer matches. Tests: Rust, `tray/tests.rs` (the outline's pixels: the centre empty, the edge covered, the template and tinted cases).
+
 ## Stage 31 — Plugins
 
 ≈ 97 points, 89 of them reserved for the plugin work 30.7 approves. D34.3.
