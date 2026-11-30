@@ -135,9 +135,14 @@ pub(super) fn rule(request: &Control) -> Rule {
         Control::OpenTerminal {
             cwd, account: None, ..
         } => change(vec![folder(cwd)]),
-        Control::Resize { .. } | Control::CloseTerminal | Control::AttachTerminal { .. } => {
-            change(Vec::new())
-        }
+        // Hand over, take back and ask to drive (29.14b): a Viewer never drives; the service
+        // checks who drives, opened or watches the terminal.
+        Control::Resize { .. }
+        | Control::CloseTerminal
+        | Control::AttachTerminal { .. }
+        | Control::HandOver { .. }
+        | Control::TakeBack
+        | Control::AskToDrive => change(Vec::new()),
         // Save, create, rename, move and delete files; create, rename and remove worktrees;
         // commit.
         Control::ValidateWorktreeName { project, .. }
@@ -245,6 +250,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::TerminalExited { .. }
         | Control::TerminalsKept { .. }
         | Control::TerminalReset { .. }
+        | Control::Driving { .. }
+        | Control::DriveAsked { .. }
         | Control::Terminals { .. }
         | Control::Badge { .. }
         | Control::UnhookedAgent
@@ -416,7 +423,8 @@ tables! {
         Projects: Projects;
         Status: WorktreeStatus;
         Terminal:
-            TerminalOpened | TerminalExited | TerminalReset | Badge | UnhookedAgent
+            TerminalOpened | TerminalExited | TerminalReset | Driving | DriveAsked | Badge
+            | UnhookedAgent
             | TerminalProgress | CommandFinished | AgentDetected | AgentTitle | AgentUsage
             | AgentRemoved
             // Their `pending`, `notify` and `alert` already the session's own (29.16).
@@ -438,7 +446,8 @@ tables! {
         SessionFiles: SessionFiles;
         Terminals: Terminals;
         Never:
-            Hello | Bye | OpenTerminal | Resize | CloseTerminal | Ack | AttachTerminal | Hook
+            Hello | Bye | OpenTerminal | Resize | CloseTerminal | Ack | AttachTerminal | HandOver
+            | TakeBack | AskToDrive | Hook
             | StatuslineUsage | ListProjects | AddProject | RemoveProject | InitGit | CreateProject
             | CreateDir | CreateSpace | UpdateSpace | DeleteSpace | SelectSpace | ListClaudeLogins
             | ListGhAccounts | SwitchGhAccount | GetGhIdentity | ListPulls | OpenPull | ActOnPull

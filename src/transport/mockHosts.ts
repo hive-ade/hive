@@ -147,6 +147,10 @@ const TERMINAL = [
   "resizeTerminal",
   "closeTerminal",
   "ackTerminal",
+  // Who drives it (29.14b): asked of the service it runs on.
+  "handOver",
+  "takeBack",
+  "askToDrive",
 ] as const satisfies readonly (keyof Transport)[];
 
 /**

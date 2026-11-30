@@ -321,6 +321,10 @@ impl State {
         // after a drop) too: the new session starts with none.
         // The terminals it watches stay their opener's (29.14a): it only stops watching them.
         self.unwatch_all(session);
+        // The terminals it drove go back to their openers, but a dropped teammate's (29.14b), or
+        // one taken over by the same app (a silent drop come back).
+        let dropped = matches!(ended, Ended::Dropped | Ended::Replaced);
+        self.drives_end(session, dropped).await;
         if !session.owner() {
             let mine: Vec<u32> = session.channels().mapped().collect();
             self.foreign().extend(mine.iter().copied());
@@ -488,12 +492,15 @@ pub(super) async fn app_frame(
         }
         Ok(Control::Resize { cols, rows }) => state.resize(session, channel, (cols, rows)).await,
         Ok(Control::WatchTerminal { terminal, from }) => {
-            state.watch_terminal(session, channel, (terminal, from));
+            state.watch(session, channel, (terminal, from)).await;
         }
-        Ok(Control::UnwatchTerminal) => state.unwatch_terminal(session, channel),
+        Ok(Control::UnwatchTerminal) => state.unwatch(session, channel).await,
         Ok(Control::Ack { bytes }) => state.ack(session, channel, bytes),
         Ok(Control::AttachTerminal { from }) => state.attach(session, channel, from).await,
-        Ok(Control::CloseTerminal) => state.close(session, channel),
+        Ok(Control::CloseTerminal) => state.close_terminal(session, channel).await,
+        Ok(Control::HandOver { to, app }) => state.hand_over(session, channel, (to, app)).await,
+        Ok(Control::TakeBack) => state.take_back(session, channel).await,
+        Ok(Control::AskToDrive) => state.ask_to_drive(session, channel),
         Ok(Control::WatchWorktree { path, base }) => {
             state.watch_worktree(session, Some((path, base))).await;
         }
@@ -525,6 +532,7 @@ pub(super) async fn app_frame(
             session.watch(shown.and_then(|t| session.terminal_of(t)).unwrap_or(0));
             state.view().await;
             let viewed = super::presence::Viewed {
+                terminal,
                 worktree,
                 tab,
                 line,
@@ -550,8 +558,9 @@ pub(super) async fn app_frame(
         Ok(Control::Resync) => {
             resync(state).await;
             // A reloaded UI cleared its list with the welcome replayed (29.17); the owner's are
-            // from memory (a teammate's `resync` is answered in `share`).
-            state.welcome_mentions(session);
+            // from memory (a teammate's `resync` is answered in `share`); and who drives each
+            // shared terminal it has (29.14b).
+            state.resynced(session);
         }
         Ok(Control::SetSettings { settings }) => {
             let using = |dir: &str| state.projects.using(dir);

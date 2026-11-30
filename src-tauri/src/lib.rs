@@ -1958,6 +1958,14 @@ impl Hive {
         Ok(())
     }
 
+    /// Terminal `id`'s driving (29.14b): `hand_over`, `take_back` or `ask_to_drive`, on its
+    /// channel; the service checks who may.
+    pub fn drive_terminal(&self, id: u32, request: &Control) -> Result<(), String> {
+        let (host, channel) = self.terminal(id);
+        let sent = host.link().send(channel, request);
+        sent
+    }
+
     /// `bytes` more of terminal `id`'s output were written to its screen (9.19).
     pub fn ack_terminal(&self, id: u32, bytes: u32) -> Result<(), String> {
         let (host, channel) = self.terminal(id);
@@ -3269,8 +3277,10 @@ const REMOTE_TO_UI: &[&str] = &[
     // A teammate's request its role may not make, or naming a place outside the shared spaces
     // (29.13b): the UI shows it (29.13c), never silent.
     "not_allowed",
-    // A shared service's terminals, to watch (29.14a).
+    // A shared service's terminals, to watch (29.14a), and who drives each (29.14b).
     "terminals",
+    "driving",
+    "drive_asked",
     // Where the others are on a shared Hive (29.15): the chips, and Follow.
     "presence",
 ];
@@ -3502,6 +3512,29 @@ pub mod commands {
     #[tauri::command]
     pub fn unwatch_terminal(hive: State<'_, Hive>, id: u32) -> Result<(), String> {
         hive.unwatch_terminal(id)
+    }
+
+    /// Hands terminal `id` over to the teammate `to` (29.14b), their app `app` when they have two.
+    #[tauri::command]
+    pub fn hand_over(
+        hive: State<'_, Hive>,
+        id: u32,
+        to: String,
+        app: Option<String>,
+    ) -> Result<(), String> {
+        hive.drive_terminal(id, &Control::HandOver { to, app })
+    }
+
+    /// Takes terminal `id` back (29.14b), or gives it back from its driver.
+    #[tauri::command]
+    pub fn take_back(hive: State<'_, Hive>, id: u32) -> Result<(), String> {
+        hive.drive_terminal(id, &Control::TakeBack)
+    }
+
+    /// Asks terminal `id`'s driver to hand it over (29.14b).
+    #[tauri::command]
+    pub fn ask_to_drive(hive: State<'_, Hive>, id: u32) -> Result<(), String> {
+        hive.drive_terminal(id, &Control::AskToDrive)
     }
 
     #[tauri::command]

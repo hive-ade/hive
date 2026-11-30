@@ -622,6 +622,15 @@ impl State {
         // teammates (29.14a); someone newly listed never reads what was printed before (the
         // orchestrator's defaults).
         self.rescope(current.is_some());
+        // A teammate no longer a listed Collaborator drives nothing (29.14b).
+        let collaborators: std::collections::HashSet<String> = match current {
+            Some(_) => (sharing.people.iter())
+                .filter(|p| p.role == ShareRole::Collaborator)
+                .map(|p| p.login.clone())
+                .collect(),
+            None => std::collections::HashSet::new(),
+        };
+        self.drives_listed(&collaborators);
         let now: std::collections::BTreeSet<String> = match current {
             Some(_) => sharing.people.iter().map(|p| p.login.clone()).collect(),
             None => std::collections::BTreeSet::new(),
@@ -1114,7 +1123,7 @@ async fn serve(state: &Arc<State>, session: &Arc<Session>, (channel, request): (
         Control::Resync => {
             state.snapshot_for(session).await;
             // A reloaded UI cleared its list with the welcome replayed (29.17).
-            tokio::task::block_in_place(|| state.welcome_mentions(session));
+            tokio::task::block_in_place(|| state.resynced(session));
         }
         // Its `bye` is ruled before, so this is never the end of its session. Its lists never
         // skip their interval, and what it opens is answered from the last fetch within

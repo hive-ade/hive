@@ -10,6 +10,7 @@ import { people, personKey, worktreeAt } from "./presence";
 import type { PresencePerson } from "./protocol";
 import { activateTab, type HiveState, type OpenFile, select, setOpenFile, useHive } from "./store";
 import { tabWorktree } from "./tabs";
+import { watchTerminal } from "./terminals";
 import { restoreView } from "./viewer/editor";
 
 /** The person this app follows, while the host it follows them on is shown and they are there. */
@@ -30,6 +31,9 @@ export const stopFollowing = () => {
   if (useHive.getState().following) useHive.setState({ following: null });
 };
 
+/** The shared terminals a follow is opening a watch of (29.14b), by their id. */
+const opening = new Set<number>();
+
 /** Shows where `p` is, of what this app was sent: their worktree, then their tab and line. */
 function move(p: PresencePerson): void {
   const s = useHive.getState();
@@ -43,8 +47,20 @@ function move(p: PresencePerson): void {
     if (p.line !== null) useHive.setState({ followTop: { ...file, line: p.line } });
     return;
   }
-  // Their terminal is theirs (until 29.14 lets this app watch it): one of this app's own in
-  // that worktree shows, else the worktree.
+  // A shared terminal of theirs is watched (29.14b): the tab watching it shows, else a new
+  // watch of it; one not shared, one of this app's own in that worktree, else the worktree.
+  const id = tab?.kind === "terminal" ? tab.id : null;
+  const watching = s.tabs.find(
+    (t) => (t.host ?? null) === s.host && id != null && s.terminals[t.id]?.shared === id,
+  );
+  const shared = s.sharedTerminals.find((t) => id != null && t.id === id);
+  if (watching) activateTab(watching);
+  else if (shared && !opening.has(shared.id)) {
+    // One watch at a time: a move while it opens starts no second one.
+    opening.add(shared.id);
+    void watchTerminal(shared, s.host).finally(() => opening.delete(shared.id));
+  }
+  if (watching || shared) return;
   const own = s.tabs.find(
     (t) => (t.host ?? null) === s.host && tabWorktree(s, t) === worktree.path,
   );

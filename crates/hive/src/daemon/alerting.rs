@@ -45,10 +45,16 @@ impl State {
         }
     }
 
-    /// The login of who drives the terminal `terminal` (29.14a: its opener; 29.14b's hand over
-    /// changes who); `None` when no terminal of that id is open.
+    /// The login of who drives the terminal `terminal` (29.14b's drive: its opener until it is
+    /// handed over); the owner's while no connected app drives it (`Drive.session` none), so
+    /// the owner's sessions get its alerts; else as listed, `None` when no terminal of that id
+    /// is open.
     fn driver_of(&self, terminal: u32) -> Option<String> {
-        self.listed().get(&terminal).map(|t| t.driver.clone())
+        match self.drives.get(terminal) {
+            Some(drive) if drive.session.is_some() => Some(drive.login),
+            Some(_) => Some(self.owner_author().login),
+            None => self.listed().get(&terminal).map(|t| t.driver.clone()),
+        }
     }
 
     /// The sessions that get the messages of `agent`'s terminal: the only ones it alerts.

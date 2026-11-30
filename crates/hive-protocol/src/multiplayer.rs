@@ -55,8 +55,12 @@ pub struct SharedTerminal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ViewTab {
-    /// A terminal; its service-wide id comes with 29.14.
-    Terminal,
+    /// A terminal: its service-wide id (29.14b), set by the service from the `view`'s
+    /// terminal when it is a shared one, never taken from an app.
+    Terminal {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<u32>,
+    },
     File {
         path: String,
     },
@@ -140,7 +144,11 @@ mod tests {
 
     #[test]
     fn tabs_are_tagged_by_kind() {
-        round_trip(&ViewTab::Terminal, r#"{"kind":"terminal"}"#);
+        round_trip(&ViewTab::Terminal { id: None }, r#"{"kind":"terminal"}"#);
+        round_trip(
+            &ViewTab::Terminal { id: Some(5) },
+            r#"{"kind":"terminal","id":5}"#,
+        );
         let path = "src/a.rs".to_owned();
         round_trip(
             &ViewTab::File { path: path.clone() },
@@ -161,7 +169,7 @@ mod tests {
             app: "a1".into(),
             color: 3,
             worktree: Some("/r".into()),
-            tab: Some(ViewTab::Terminal),
+            tab: Some(ViewTab::Terminal { id: None }),
             line: Some(12),
             focused: true,
             away: false,
@@ -194,7 +202,7 @@ mod tests {
         );
         let at = ViewAt {
             worktree: Some("/r".into()),
-            tab: Some(ViewTab::Terminal),
+            tab: Some(ViewTab::Terminal { id: None }),
             line: Some(3),
             following: None,
         };

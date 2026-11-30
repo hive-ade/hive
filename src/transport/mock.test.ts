@@ -2296,6 +2296,29 @@ test("the mock's shared terminals are watched with what they printed, and unwatc
   await new Promise((resolve) => setTimeout(resolve, 10));
   const terminals = sharedHere(MOCK_REPOS.slice(0, 2));
   expect(listed).toContainEqual({ type: "terminals", terminals });
+  // Who drives (29.14b): asked, alice hands it over; given back, hers again.
+  const driving = () => seen.filter((m) => m.type === "driving" && m.channel === id).at(-1);
+  expect(driving()).toMatchObject({ driver: shared.driver, you: false });
+  await transport.askToDrive(id);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(driving()).toMatchObject({ driver: "dev", you: true });
+  await transport.takeBack(id);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(driving()).toMatchObject({ driver: shared.driver, you: false });
+  // One of its own: handed over to bob, taken back; a terminal it does not have, nothing.
+  const own = await transport.openTerminal("/w", 80, 24, () => {});
+  await transport.handOver(own, "bob");
+  await transport.takeBack(own);
+  await transport.handOver(9999, "bob");
+  await transport.takeBack(9999);
+  await transport.askToDrive(own);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const owns = seen.filter((m) => m.type === "driving" && m.channel === own);
+  expect(owns.map((m) => m.type === "driving" && [m.driver, m.you])).toEqual([
+    ["bob", false],
+    ["dev", true],
+  ]);
+  await transport.closeTerminal(own);
   await transport.unwatchTerminal(id);
   // Unwatched: it is gone.
   await expect(transport.attachTerminal(id, () => {})).rejects.toThrow("no such terminal");

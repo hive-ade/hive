@@ -2602,6 +2602,9 @@ fn commands_reach_the_managed_hive() {
             close_terminal,
             watch_terminal,
             unwatch_terminal,
+            hand_over,
+            take_back,
+            ask_to_drive,
             ack_terminal,
             list_projects,
             add_project,
@@ -2730,6 +2733,12 @@ fn commands_reach_the_managed_hive() {
         invoke(&webview, "unwatch_terminal", unwatch.clone()),
         not_connected
     );
+    // Who drives (29.14b): nothing to ask while not connected.
+    let over = json!({"id": 1, "to": "bob", "app": null});
+    assert_eq!(invoke(&webview, "hand_over", over), not_connected);
+    let one = json!({"id": 1});
+    assert_eq!(invoke(&webview, "take_back", one.clone()), not_connected);
+    assert_eq!(invoke(&webview, "ask_to_drive", one), not_connected);
     let attach = json!({"id": 1, "onData": "__CHANNEL__:2"});
     assert_eq!(
         invoke(&webview, "attach_terminal", attach),
@@ -2936,6 +2945,16 @@ fn commands_reach_the_managed_hive() {
     assert_eq!(invoke(&webview, "watch_terminal", spectate), Ok(json!(3)));
     assert_eq!(
         invoke(&webview, "unwatch_terminal", json!({"id": 3})),
+        Ok(Value::Null)
+    );
+    let over = json!({"id": 1, "to": "bob", "app": null});
+    assert_eq!(invoke(&webview, "hand_over", over), Ok(Value::Null));
+    assert_eq!(
+        invoke(&webview, "take_back", json!({"id": 1})),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        invoke(&webview, "ask_to_drive", json!({"id": 1})),
         Ok(Value::Null)
     );
     assert_eq!(

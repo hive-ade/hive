@@ -423,5 +423,7 @@ pub fn fake_terminal(
         account: "Default".into(),
     };
     state.listed().insert(id, entry);
+    // Its opener drives it (29.14b).
+    state.opened_by(id, session);
     (typed, output)
 }

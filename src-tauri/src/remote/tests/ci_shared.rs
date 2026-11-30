@@ -445,6 +445,46 @@ async fn a_collaborator_works_in_the_shared_space_only(
     });
     done.await.unwrap();
     assert!(!hers.contains("bob-42-typed"), "{hers:?}");
+    // 29.14b: alice hands it over to bob, a Collaborator watching it: he is told he drives, and
+    // what he types reaches her terminal; she takes it back, and his keys go nowhere again.
+    let over = hive_protocol::Control::HandOver {
+        to: "bob".into(),
+        app: None,
+    };
+    hive.drive_terminal(mine, &over).unwrap();
+    // Past the `driving` his watch was told at its start (alice's).
+    let mut driving = Value::Null;
+    for _ in 0..8 {
+        driving = next_from(team_rx, bob, "driving").await;
+        if driving["you"] == json!(true) {
+            break;
+        }
+    }
+    assert_eq!(
+        (&driving["driver"], &driving["you"]),
+        (&json!("bob"), &json!(true)),
+        "{driving}"
+    );
+    team_hive
+        .write_terminal(watched, "echo bob-$((6 * 7))-drove\r")
+        .unwrap();
+    let mut hers = String::new();
+    let drove = tokio::time::timeout(LONG, async {
+        while let Some(bytes) = alice_out.recv().await {
+            hers.push_str(&String::from_utf8_lossy(&bytes));
+            if hers.contains("bob-42-drove") {
+                return;
+            }
+        }
+    });
+    drove
+        .await
+        .expect("bob's keys never reached alice's terminal");
+    hive.drive_terminal(mine, &hive_protocol::Control::TakeBack)
+        .unwrap();
+    let back = next_from(team_rx, bob, "driving").await;
+    assert_eq!(back["you"], json!(false), "{back}");
+    println!("multiplayer-ci: alice handed bob her terminal and took it back");
     team_hive.unwatch_terminal(watched).unwrap();
     println!("multiplayer-ci: bob watched alice's terminal read-only");
     presence_in_the_shared_space_only((hive, alice_rx), (team_hive, team_rx), (&repo, home)).await;

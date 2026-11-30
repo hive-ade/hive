@@ -231,6 +231,28 @@ export type ServiceMessage =
   // `terminal_kept` or `terminal_reattached`, and clears a reset terminal's screen in its output.
   | { type: "terminals_kept"; terminals: KeptTerminal[] }
   | { type: "terminal_reset"; channel: number; offset: number }
+  // Who drives a shared terminal now (29.14b), and whether it is this app.
+  | {
+      type: "driving";
+      channel: number;
+      // The shared terminal's service-wide id, as presence names it, and the PTY's size.
+      terminal: number;
+      driver: string;
+      driver_name: string;
+      you: boolean;
+      cols: number;
+      rows: number;
+    }
+  // To the app driving it: the teammate `by` asks to drive the terminal (29.14b).
+  | {
+      type: "drive_asked";
+      channel: number;
+      terminal: number;
+      by: string;
+      by_name: string;
+      // The asking app, for the hand over (they may have two).
+      app: string | null;
+    }
   // A shared service's terminals (29.14a), for the sidebar to watch them.
   | { type: "terminals"; terminals: SharedTerminal[] }
   // Consumed by the Tauri side (the `hive-file:` scheme, 24.2), never forwarded to the UI.
@@ -375,7 +397,8 @@ export type Guest = { name: string; display: string; role: ShareRole };
  * the worktree. Mirrors `hive_protocol::multiplayer::ViewTab`.
  */
 export type ViewTab =
-  | { kind: "terminal" }
+  // Its service-wide id when it is a shared one (29.14b): the service's, never the app's.
+  | { kind: "terminal"; id?: number | null }
   | { kind: "file"; path: string }
   | { kind: "diff"; path: string };
 

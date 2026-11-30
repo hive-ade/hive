@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { EditorView } from "@codemirror/view";
 import { cleanup, render } from "@testing-library/react";
 import {
@@ -12,6 +12,8 @@ import {
 import type { HostMessage, PresencePerson, Project } from "./protocol";
 import { apply } from "./reduce";
 import { addTab, type HiveState, initialState, useHive } from "./store";
+import { closeTerminal } from "./terminals";
+import { transport } from "./transport";
 
 // 29.15: following a person on a shared Hive, as UI state, until a click, a key or a scroll.
 
@@ -99,6 +101,40 @@ test("a terminal shows this app's own one there, else the worktree; nowhere it m
   follow(bob({ worktree: null }));
   expect(useHive.getState().selection).toBe("/r/web");
   expect(before).toBe(x);
+});
+
+test("a shared terminal they are on is watched, or its tab shown when this app watches it already (29.14b)", async () => {
+  joined([]);
+  const x = "/r/web/.claude/worktrees/x";
+  const shared = {
+    id: 42,
+    opener: "bob",
+    opener_name: "Bob",
+    driver: "bob",
+    driver_name: "Bob",
+    cwd: x,
+    worktree: x,
+    cols: 80,
+    rows: 24,
+    account: "Default",
+  };
+  useHive.setState({ sharedTerminals: [shared] });
+  const watch = spyOn(transport, "watchTerminal").mockResolvedValue(77);
+  // Moving again while the watch opens starts no second one.
+  follow(bob({ worktree: x, tab: { kind: "terminal", id: 42 }, line: null }));
+  follow(bob({ worktree: x, tab: { kind: "terminal", id: 42 }, line: 1 }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(watch).toHaveBeenCalledTimes(1);
+  expect(watch).toHaveBeenCalledWith(42, x, expect.any(Function), "gpu");
+  watch.mockRestore();
+  // Watched now, in a tab here: that tab shows, with no second watch.
+  useHive.setState({ activeTab: null });
+  const again = spyOn(transport, "watchTerminal");
+  follow(bob({ worktree: x, tab: { kind: "terminal", id: 42 }, line: null }));
+  expect(useHive.getState().activeTab).toBe(77);
+  expect(again).not.toHaveBeenCalled();
+  again.mockRestore();
+  for (const tab of useHive.getState().tabs) closeTerminal(tab.id);
 });
 
 test("a followed person's moves are followed; gone, they are followed no more", () => {

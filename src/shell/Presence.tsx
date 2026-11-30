@@ -6,6 +6,7 @@ import {
   initials,
   inWorktree,
   onFile,
+  onTerminal,
   people,
   personKey,
   placeText,
@@ -69,6 +70,12 @@ function Marks({ list }: { list: PresencePerson[] }) {
 /** The people in the worktree at `path`, on its sidebar row. */
 export function WorktreePresence({ path }: { path: string }) {
   const list = useHive(useShallow((s) => inWorktree(people(s), path)));
+  return <Marks list={list} />;
+}
+
+/** The people on the shared terminal `id` (29.14b), on its tab and its agent's row. */
+export function TerminalPresence({ id }: { id: number | undefined }) {
+  const list = useHive(useShallow((s) => onTerminal(people(s), id)));
   return <Marks list={list} />;
 }
 

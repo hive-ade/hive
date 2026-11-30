@@ -759,6 +759,17 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "usage_alert":
       // An inbox item and a notification (`notify`), nothing else.
       return {};
+    // Who drives a shared terminal (29.14b); an ask goes once it is no longer this app's.
+    case "driving": {
+      const { driver, driver_name: name, you, cols, rows } = m;
+      const driving = { driver, name, you, cols, rows };
+      // Its id is how presence names it (29.14b), the opener's own terminal too.
+      return patchTerminal(s, m.channel, { driving, asked: undefined, shared: m.terminal });
+    }
+    case "drive_asked": {
+      const asked = { by: m.by, name: m.by_name, app: m.app };
+      return patchTerminal(s, m.channel, { asked });
+    }
     default:
       // Every known type has its case: a new one fails the typecheck here, and a type the app
       // does not know (a newer service) changes nothing.

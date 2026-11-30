@@ -100,6 +100,8 @@ export const REMOTE_TYPES = [
   // A request this user's role on a joined Hive may not make (29.13): a toast says so.
   "not_allowed",
   "terminals",
+  "driving",
+  "drive_asked",
   // Who else is on its shared service, and where (29.15).
   "presence",
 ] as const satisfies readonly ServiceMessage["type"][];

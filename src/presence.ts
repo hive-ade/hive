@@ -75,6 +75,10 @@ export function placeText(s: HiveState, p: PresencePerson): string {
 export const inWorktree = (list: PresencePerson[], path: string) =>
   list.filter((p) => p.worktree === path);
 
+/** The people on the shared terminal `id` (29.14b), none for a terminal not shared. */
+export const onTerminal = (list: PresencePerson[], id: number | undefined) =>
+  id === undefined ? [] : list.filter((p) => p.tab?.kind === "terminal" && p.tab.id === id);
+
 /** The people with file `f` open, as its text or its diff. */
 export const onFile = (list: PresencePerson[], f: OpenFile) =>
   list.filter(

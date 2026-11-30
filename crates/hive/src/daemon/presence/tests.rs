@@ -159,7 +159,7 @@ async fn the_owner_and_a_teammate_see_where_each_other_is_in_the_shared_spaces_o
     assert_eq!(seen[0].tab, file("src/a.rs"));
     assert!(seen[0].focused);
     // Alice in her own space: bob sees her focused, and nowhere.
-    let private = view(Some(&own), Some(ViewTab::Terminal), None);
+    let private = view(Some(&own), Some(ViewTab::Terminal { id: None }), None);
     alice.1.send(Frame::control(0, &private)).await.unwrap();
     let seen = settled(&mut bob, |p| p.first().is_some_and(|p| p.focused)).await;
     assert_eq!(
@@ -189,7 +189,7 @@ async fn the_owner_and_a_teammate_see_where_each_other_is_in_the_shared_spaces_o
     let (mut bob, _) = hello(&state, app()).await;
     let seen = settled(&mut bob, |p| p.iter().any(|p| p.worktree.is_some())).await;
     assert_eq!(seen[0].worktree.as_deref(), Some(own.as_str()));
-    assert_eq!(seen[0].tab, Some(ViewTab::Terminal));
+    assert_eq!(seen[0].tab, Some(ViewTab::Terminal { id: None }));
     state.end_sharing();
 }
 
@@ -477,4 +477,60 @@ async fn the_presence_task_wakes_and_ends_with_its_service() {
     let ended =
         tokio::time::timeout(Duration::from_secs(5), super::tick(gone, Arc::default())).await;
     assert!(ended.is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_tab_is_named_by_the_shared_terminal_it_shows_never_by_the_app() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = service(tmp.path());
+    let (mut bob, _) = hello(&state, app()).await;
+    let mut alice = owner(&state).await;
+    settled(&mut bob, |p| !p.is_empty()).await;
+    // Alice's app shows her terminal 5 on its channel 1, in the shared scope.
+    let sessions = state.apps.all();
+    let hers = sessions.iter().find(|s| s.owner()).unwrap();
+    hers.channels().map(1, 5);
+    let listed = hive_protocol::multiplayer::SharedTerminal {
+        id: 5,
+        opener: "alice".into(),
+        opener_name: "Alice".into(),
+        driver: "alice".into(),
+        driver_name: "Alice".into(),
+        cwd: shared_repo.clone(),
+        worktree: Some(shared_repo.clone()),
+        cols: 80,
+        rows: 24,
+        account: "Default".into(),
+    };
+    state.listed().insert(5, listed);
+    state.in_scope().insert(5);
+    let shows = |terminal, id| Control::View {
+        terminal,
+        focused: true,
+        visible: true,
+        worktree: Some(shared_repo.clone()),
+        tab: Some(ViewTab::Terminal { id }),
+        line: None,
+        following: None,
+    };
+    let named = |id| {
+        move |p: &[PresencePerson]| {
+            p.first()
+                .is_some_and(|p| p.tab == Some(ViewTab::Terminal { id }))
+        }
+    };
+    // Whatever id the app says, it is named by the one its channel shows.
+    alice
+        .1
+        .send(Frame::control(0, &shows(Some(1), Some(77))))
+        .await
+        .unwrap();
+    settled(&mut bob, named(Some(5))).await;
+    // A channel that shows no terminal of hers: no id.
+    let other = shows(Some(2), Some(5));
+    alice.1.send(Frame::control(0, &other)).await.unwrap();
+    let seen = settled(&mut bob, named(None)).await;
+    assert_eq!(seen[0].tab, Some(ViewTab::Terminal { id: None }));
+    drop(alice);
+    state.end_sharing();
 }

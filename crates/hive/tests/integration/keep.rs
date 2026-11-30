@@ -180,10 +180,24 @@ async fn the_same_app_takes_over_a_stale_connection_and_another_is_refused() {
         settings: Default::default(),
         problems: Vec::new(),
     };
-    assert_eq!(taken.control().await, (0, settings));
-    // Once it dropped, another app may come.
+    assert_eq!(taken.control().await, (0, settings.clone()));
+    // Once it dropped, another app may come: as soon as the service has read the drop, so
+    // one that says `hello` before then is still refused, and says it again.
     drop(taken);
-    let other = app(&env, Some(60), Some("b")).await;
+    let mut other = None;
+    for _ in 0..200 {
+        let mut conn = welcomed(&env, Some(60), Some("b")).await;
+        match conn.control().await {
+            (0, control) if control == refused => assert_eq!(conn.next().await, None),
+            first => {
+                assert_eq!(first, (0, settings));
+                other = Some(conn);
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(other.is_some(), "the app that dropped kept its place");
     drop(other);
     stop(daemon);
 }

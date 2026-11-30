@@ -43,6 +43,22 @@
     "offset": 1024
   },
   {
+    "type": "driving",
+    "terminal": 7,
+    "driver": "bob",
+    "driver_name": "Bob",
+    "you": false,
+    "cols": 120,
+    "rows": 40
+  },
+  {
+    "type": "drive_asked",
+    "terminal": 7,
+    "by": "bob",
+    "by_name": "Bob",
+    "app": "bobs-mac"
+  },
+  {
     "type": "terminals",
     "terminals": [
       {
