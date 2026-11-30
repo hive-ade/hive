@@ -35,6 +35,9 @@ pub(super) struct Drives {
     drives: Mutex<HashMap<u32, Drive>>,
     /// When each person last asked to drive each terminal, while that ask is open.
     asks: Mutex<HashMap<(u32, String), Instant>>,
+    /// Whether each terminal's opener is a teammate (else the owner, 29.18): a teammate named
+    /// as the owner is never taken for them.
+    openers: Mutex<HashMap<u32, bool>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -54,6 +57,7 @@ impl Drives {
     /// The terminal ended: no driver, no ask.
     pub(super) fn forget(&self, terminal: u32) {
         lock(&self.drives).remove(&terminal);
+        lock(&self.openers).remove(&terminal);
         lock(&self.asks).retain(|(t, _), _| *t != terminal);
     }
 
@@ -95,6 +99,11 @@ impl Drives {
         }
     }
 
+    /// Whether `terminal`'s opener is a teammate; an owner's when not known.
+    pub(super) fn opener_guest(&self, terminal: u32) -> bool {
+        lock(&self.openers).get(&terminal).copied().unwrap_or(false)
+    }
+
     /// The terminals `session` drives.
     fn driven_by(&self, session: u64) -> Vec<u32> {
         let drives = lock(&self.drives);
@@ -117,7 +126,17 @@ impl State {
 
     /// The terminal `terminal`, just opened by `session`: its opener drives it.
     pub(super) fn opened_by(&self, terminal: u32, session: &Session) {
-        self.drives.set(terminal, self.drive_of(session));
+        let drive = self.drive_of(session);
+        lock(&self.drives.openers).insert(terminal, drive.guest);
+        self.drives.set(terminal, drive);
+    }
+
+    /// Whether `drive` is `terminal`'s opener's: the same login, and the same kind (a teammate
+    /// or the owner, 29.18).
+    fn opener_drives(&self, terminal: u32, drive: &Drive) -> bool {
+        let opener = self.listed().get(&terminal).map(|t| t.opener.clone());
+        opener.as_deref() == Some(drive.login.as_str())
+            && self.drives.opener_guest(terminal) == drive.guest
     }
 
     /// Whether `session` drives `terminal`: its input and resize reach the PTY, its
@@ -308,8 +327,7 @@ impl State {
         let Some(drive) = self.drives.get(terminal) else {
             return;
         };
-        let opener = self.listed().get(&terminal).map(|t| t.opener.clone());
-        if drive.guest && opener.as_deref() != Some(drive.login.as_str()) {
+        if drive.guest && !self.opener_drives(terminal, &drive) {
             self.give_back_now(terminal);
         }
     }
@@ -348,7 +366,7 @@ impl State {
                 login: listed.opener,
                 name: listed.opener_name,
                 app_id: None,
-                guest: false,
+                guest: self.drives.opener_guest(terminal),
             };
             self.drives.set(terminal, opener);
         }
@@ -360,8 +378,7 @@ impl State {
     pub(super) fn drives_listed(&self, collaborators: &std::collections::HashSet<String>) {
         let all: Vec<(u32, Drive)> = lock(&self.drives.drives).clone().into_iter().collect();
         for (terminal, drive) in all {
-            let opener = self.listed().get(&terminal).map(|t| t.opener.clone());
-            let theirs = opener.as_deref() == Some(drive.login.as_str());
+            let theirs = self.opener_drives(terminal, &drive);
             if drive.guest && !theirs && !collaborators.contains(&drive.login) {
                 self.give_back_now(terminal);
             }
@@ -602,6 +619,7 @@ impl State {
             .as_ref()
             .is_none_or(|g| g.role == ShareRole::Collaborator);
         may && !connected
+            && drive.guest == session.who.is_some()
             && drive.login == self.login_of(session)
             && drive.app_id.is_some()
             && drive.app_id == session.app_id
@@ -648,5 +666,80 @@ mod tests {
         drives.orphan(7, 1);
         assert!(drives.get(7).is_none());
         assert_eq!(ASK_EVERY, Duration::from_secs(10));
+    }
+
+    /// A session of `who` (none: the owner's) on `state`, of the app `app`.
+    #[cfg(unix)]
+    fn seat(state: &State, who: Option<&str>, app: &str) -> Arc<Session> {
+        let (control, _) = tokio::sync::mpsc::unbounded_channel();
+        let (terminal, _) = tokio::sync::mpsc::unbounded_channel();
+        let who = who.map(|name| hive_protocol::Guest {
+            name: name.into(),
+            display: name.into(),
+            role: ShareRole::Collaborator,
+        });
+        let link = (Some(app.to_owned()), None);
+        let session = Session::new(state.session_id(), who, link, None, control, terminal);
+        Arc::new(session)
+    }
+
+    /// The terminal `id`, opened by "alice".
+    #[cfg(unix)]
+    fn listed(state: &State, id: u32) {
+        let terminal = hive_protocol::multiplayer::SharedTerminal {
+            id,
+            opener: "alice".into(),
+            opener_name: "alice".into(),
+            driver: "alice".into(),
+            driver_name: "alice".into(),
+            cwd: "/r".into(),
+            worktree: Some("/r".into()),
+            cols: 80,
+            rows: 24,
+            account: String::new(),
+        };
+        state.listed().insert(id, terminal);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_teammate_with_the_owners_login_is_never_taken_for_the_owner_as_a_driver() {
+        use super::super::share::testing::shared_by;
+        let tmp = tempfile::tempdir().unwrap();
+        // The owner "alice", and a teammate logged in as "alice" too.
+        let state = shared_by(tmp.path(), "alice", "alice");
+        let owner = seat(&state, None, "same");
+        let twin = seat(&state, Some("alice"), "same");
+        let twins = |state: &State| Drive {
+            session: Some(twin.id),
+            ..state.drive_of(&twin)
+        };
+        // The owner's terminal driven by the teammate: not its opener's, so it goes back when
+        // it leaves the shared scope, and when the teammate is no Collaborator any more.
+        listed(&state, 5);
+        state.opened_by(5, &owner);
+        state.drives.set(5, twins(&state));
+        state.give_back_guest(5);
+        let back = state.drives.get(5).unwrap();
+        assert_eq!((back.login.as_str(), back.guest), ("alice", false));
+        state.drives.set(5, twins(&state));
+        state.drives_listed(&std::collections::HashSet::new());
+        assert!(!state.drives.get(5).unwrap().guest);
+        // The teammate's own terminal stays theirs; given back, it is theirs again, as a
+        // teammate's.
+        listed(&state, 6);
+        state.opened_by(6, &twin);
+        state.give_back_guest(6);
+        assert!(state.drives.get(6).unwrap().guest);
+        state.give_back_now(6);
+        let back = state.drives.get(6).unwrap();
+        assert_eq!((back.session, back.guest), (None, true));
+        // The owner's drive, dropped: the teammate's app of the same id never drives it again.
+        state.opened_by(5, &owner);
+        state.drives.orphan(5, owner.id);
+        twin.spectating.start(3, (5, None));
+        assert!(!state.drives_again(&twin, (3, 5)));
+        owner.spectating.start(3, (5, None));
+        assert!(state.drives_again(&owner, (3, 5)));
     }
 }

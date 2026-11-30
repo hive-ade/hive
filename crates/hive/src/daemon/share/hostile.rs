@@ -469,6 +469,103 @@ async fn an_oversize_or_broken_frame_drops_only_that_teammates_session() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_never_drives_hands_over_takes_back_or_asks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut lab = Lab::new(tmp.path(), ShareRole::Viewer).await;
+    let mut hostile = lab.hostile().await;
+    let hand = Control::HandOver {
+        to: "bob".into(),
+        app: Some("hostile".into()),
+    };
+    for request in [hand, Control::TakeBack, Control::AskToDrive] {
+        assert!(hostile.frame(Frame::control(1, &request)).await);
+        hostile.expect_not_allowed(&request).await;
+    }
+    lab.unharmed().await;
+    lab.state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_collaborator_takes_no_drive_floods_no_asks_and_loses_the_drive_once_removed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut lab = Lab::new(tmp.path(), ShareRole::Collaborator).await;
+    let state = lab.state.clone();
+    let owners = (state.apps.all().into_iter()).find(|s| s.owner()).unwrap();
+    let driver = |state: &State| state.drives.get(5).and_then(|d| d.session);
+    let mut hostile = lab.hostile().await;
+    let watch = Control::WatchTerminal {
+        terminal: 5,
+        from: 0,
+    };
+    assert!(hostile.frame(Frame::control(3, &watch)).await);
+    hostile
+        .until(|m| matches!(m, Control::Driving { .. }))
+        .await;
+    // Not its driver: its hand over, even naming its own app, is refused; so is taking it back.
+    let forged = Control::HandOver {
+        to: "bob".into(),
+        app: Some("hostile".into()),
+    };
+    for request in [forged, Control::TakeBack] {
+        assert!(hostile.frame(Frame::control(3, &request)).await);
+        let refused = hostile.until(|m| matches!(m, Control::Error { .. })).await;
+        assert!(format!("{refused:?}").contains("terminal 5"), "{refused:?}");
+    }
+    assert_eq!(driver(&state), Some(owners.id));
+    // Asking again and again: its driver is asked once in ten seconds, by the app the service
+    // names (never one the asker names).
+    let ask = Frame::control(3, &Control::AskToDrive);
+    assert_eq!(hostile.flood(std::slice::from_ref(&ask), 200).await, 200);
+    // Each of its asks was handled before this answer.
+    assert!(hostile.send(&Control::ListProjects).await);
+    hostile
+        .until(|m| matches!(m, Control::Projects { .. }))
+        .await;
+    assert!(lab.owner.send(&Control::GetSharing).await);
+    let asked = std::cell::RefCell::new(Vec::new());
+    let noted = |m: &Control| {
+        let ask = matches!(m, Control::DriveAsked { .. }).then(|| format!("{m:?}"));
+        asked.borrow_mut().extend(ask);
+        matches!(m, Control::Sharing { .. })
+    };
+    lab.owner.until(noted).await;
+    let asked = asked.into_inner();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].contains(r#"by: "bob""#) && asked[0].contains(r#"app: Some("hostile")"#));
+    lab.unharmed().await;
+    // Handed to him, his resize stays within a page's bounds.
+    let hand = Control::HandOver {
+        to: "bob".into(),
+        app: Some("hostile".into()),
+    };
+    assert!(lab.owner.frame(Frame::control(1, &hand)).await);
+    eventually(|| driver(&state).is_some_and(|id| id != owners.id)).await;
+    let huge = Control::Resize {
+        cols: u16::MAX,
+        rows: 0,
+    };
+    assert!(hostile.frame(Frame::control(3, &huge)).await);
+    eventually(|| {
+        state
+            .listed()
+            .get(&5)
+            .is_some_and(|t| (t.cols, t.rows) == (1000, 1))
+    })
+    .await;
+    // Taken off the Sharing list: his apps close and the drive is the owner's again.
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(Vec::new())
+    };
+    let set = tokio::task::block_in_place(|| state.set_sharing(sharing));
+    assert!(matches!(set, Control::Sharing { .. }), "{set:?}");
+    hostile.closed().await;
+    eventually(|| driver(&state) == Some(owners.id)).await;
+    lab.owner.still_served().await;
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_files_watch_ends_with_its_session_taken_over() {
     let tmp = tempfile::tempdir().unwrap();
     let mut lab = Lab::new(tmp.path(), ShareRole::Viewer).await;

@@ -49,11 +49,13 @@ impl State {
     /// handed over); the owner's while no connected app drives it (`Drive.session` none), so
     /// the owner's sessions get its alerts; else as listed, `None` when no terminal of that id
     /// is open.
-    fn driver_of(&self, terminal: u32) -> Option<String> {
+    /// With whether it is a teammate's (29.18: a teammate named as the owner is never taken
+    /// for them), when the drive says; `None` when only the terminals list names them.
+    fn driver_of(&self, terminal: u32) -> Option<(String, Option<bool>)> {
         match self.drives.get(terminal) {
-            Some(drive) if drive.session.is_some() => Some(drive.login),
-            Some(_) => Some(self.owner_author().login),
-            None => self.listed().get(&terminal).map(|t| t.driver.clone()),
+            Some(drive) if drive.session.is_some() => Some((drive.login, Some(drive.guest))),
+            Some(_) => Some((self.owner_author().login, Some(false))),
+            None => (self.listed().get(&terminal)).map(|t| (t.driver.clone(), None)),
         }
     }
 
@@ -100,7 +102,9 @@ impl State {
             seen: false,
             watched: false,
         }));
-        let driver = driver.as_deref().map(|login| Person::of(login, &owner));
+        let driver = driver
+            .as_ref()
+            .map(|(login, guest)| driver_person(login, *guest, &owner));
         let alerted = alerts::targets(alarm, driver, &each);
         alerted.into_iter().map(|(_, alerted)| alerted).collect()
     }
@@ -221,6 +225,15 @@ fn as_alerted(message: &Control, alerted: Alerted) -> Option<Control> {
         _ => {}
     }
     Some(message)
+}
+
+/// A driver as [`alerts`] knows them: a teammate or the owner as the drive says, else by login.
+fn driver_person<'a>(login: &'a str, guest: Option<bool>, owner: &'a str) -> Person<'a> {
+    match guest {
+        Some(true) => Person::Guest(login),
+        Some(false) => Person::Owner,
+        None => Person::of(login, owner),
+    }
 }
 
 #[cfg(test)]
