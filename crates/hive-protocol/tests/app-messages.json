@@ -1069,6 +1069,35 @@
     "message": "m"
   },
   {
+    "type": "code_status",
+    "worktree": "/r",
+    "project": "/r",
+    "path": "src/main.rs",
+    "language": "rust",
+    "state": "indexing",
+    "message": "Rust: indexing…",
+    "progress": "Indexing 40/120"
+  },
+  {
+    "type": "code_log",
+    "worktree": "/r",
+    "language": "rust",
+    "text": "error: no Cargo.toml"
+  },
+  {
+    "type": "code_servers",
+    "servers": [
+      {
+        "language": "rust",
+        "name": "Rust",
+        "program": "rust-analyzer",
+        "path": "/usr/bin/rust-analyzer",
+        "version": "rust-analyzer 1.95.0",
+        "note": null
+      }
+    ]
+  },
+  {
     "type": "editor_target",
     "worktree": "/r",
     "path": "a.rs",
@@ -1122,7 +1151,14 @@
         "keep_minutes": 1440,
         "joined": []
       },
-      "keymap": {}
+      "keymap": {},
+      "code": {
+        "max_servers": 4,
+        "memory_mib": 3072,
+        "idle_minutes": 10,
+        "off": [],
+        "servers": []
+      }
     },
     "problems": [
       "m"

@@ -1509,6 +1509,79 @@ pub enum Control {
         worktree: String,
         message: String,
     },
+    /// App → service (30.2a): the editor shows `path` of the followed worktree `worktree` (the
+    /// rules of `open_file`), at the disk's `version` as the app last had it. The service reads
+    /// it from disk (a text file under [`CODE_TEXT_LIMIT`]) and hands it to the language's
+    /// server, started when the project is allowed and none runs. Sent again after a save or a
+    /// reload from disk, so the server has the new text. Answered by `CodeStatus` with `path`.
+    CodeOpen {
+        worktree: String,
+        path: String,
+        version: Option<String>,
+    },
+    /// App → service (30.2a): the buffer's edits since the last `code_edit` of this open file
+    /// (or its `code_open`), applied in order, each on the text the one before it left (as
+    /// LSP's `contentChanges`), offsets in UTF-16 code units. `seq` grows with each message; at
+    /// most [`CODE_CHANGES`] changes and [`CODE_EDIT_TEXT`] bytes of text in one.
+    CodeEdit {
+        worktree: String,
+        path: String,
+        seq: u64,
+        changes: Vec<CodeChange>,
+    },
+    /// App → service (30.2a): the editor no longer shows `path`.
+    CodeClose {
+        worktree: String,
+        path: String,
+    },
+    /// The state of a worktree's language server (30.2a, spike §6.6): sent to every app when it
+    /// changes, and as the answer to `code_open` (with that `path`; `language` `None` when no
+    /// server is known for the file's type, `state` `unsupported`). `message` is the line the
+    /// file's header shows ("Rust: indexing…", "No Rust server: rust-analyzer not found on
+    /// PATH"); `progress` is the server's own (`$/progress`), while indexing.
+    CodeStatus {
+        worktree: String,
+        /// The worktree's project, for `trust_project`.
+        project: String,
+        path: Option<String>,
+        language: Option<String>,
+        state: CodeState,
+        message: Option<String>,
+        progress: Option<String>,
+    },
+    /// App → service (30.2a): start the worktree's `language` server again (the header's
+    /// "Restart"), its crash count forgotten. Answered by `CodeStatus`.
+    RestartCodeServer {
+        worktree: String,
+        language: String,
+    },
+    /// App → service (30.2a, Q4): the answer to "Code intelligence runs this project's build
+    /// tools" for the followed project `project`: kept in the settings
+    /// (`projects.<id>.code`), answered by `Settings` to every app; servers start (allowed) or
+    /// stop (not) at once.
+    TrustProject {
+        project: String,
+        allowed: bool,
+    },
+    /// App → service (30.2a): the last of the server's error output (the header's "Show log").
+    /// Answered by `CodeLog`.
+    GetCodeLog {
+        worktree: String,
+        language: String,
+    },
+    /// The last [`CODE_LOG_LIMIT`] bytes of the server's error output, empty when none ran.
+    CodeLog {
+        worktree: String,
+        language: String,
+        text: String,
+    },
+    /// App → service (30.2a): the language servers found on the service's login `PATH`, for
+    /// Settings' Code intelligence section. Answered by `CodeServers`.
+    ListCodeServers,
+    /// One per language Hive knows a server for, and the settings' own (`code.servers`).
+    CodeServers {
+        servers: Vec<CodeServerInfo>,
+    },
     /// App → service: where Windows sees this file, to open it with its default app; an empty
     /// `path` is the worktree's folder, for the Windows Explorer. With `reveal`, a file or
     /// folder to show in the Explorer or the Finder, never to open (D19.1). Answered by
@@ -1746,6 +1819,8 @@ pub struct Settings {
     pub remote: RemoteSettings,
     /// The user's shortcuts (28.7): only their changes to #35's defaults.
     pub keymap: keymap::Keymap,
+    /// Code intelligence's language servers (30.2a).
+    pub code: CodeSettings,
 }
 
 /// The remote hosts the app connects to over ssh (26.17), kept in the local service's settings.
@@ -2159,6 +2234,9 @@ pub struct WorktreeSettings {
 #[serde(default)]
 pub struct ProjectSettings {
     pub scripts: ProjectScripts,
+    /// Whether its language servers may run (30.2a, Q4: they run its build tools); `None`
+    /// until the user answered.
+    pub code: Option<bool>,
 }
 
 /// The user's scripts for a project's worktrees. They live only in the settings, never in the
@@ -2904,6 +2982,110 @@ pub struct Sheet {
     pub total: u64,
     /// The file was counted only up to the service's cap: it has more than `total` rows.
     pub partial: bool,
+}
+
+/// The largest file handed to a language server (30.2a, spike §6.3): the viewer's text limit.
+pub const CODE_TEXT_LIMIT: usize = 1_048_576; // 1 MiB
+/// The most changes in one `code_edit`.
+pub const CODE_CHANGES: usize = 1000;
+/// The most bytes of text in one `code_edit`'s changes.
+pub const CODE_EDIT_TEXT: usize = 1_048_576; // 1 MiB
+/// The most bytes of a server's error output kept, for `code_log`.
+pub const CODE_LOG_LIMIT: usize = 65_536;
+
+/// One edit of an open file's buffer (30.2a): the text from `from` to `to` (UTF-16 offsets in
+/// the text before it) replaced by `text`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeChange {
+    pub from: u32,
+    pub to: u32,
+    pub text: String,
+}
+
+/// A worktree's language server's state, as the file's header shows it (30.2a, spike §6.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeState {
+    /// No server is known for the file's type: the features fall back to text matches.
+    Unsupported,
+    /// The project was never asked about: the app asks "Code intelligence runs this project's
+    /// build tools: Allow / Not now" (Q4).
+    Ask,
+    /// The project is not allowed ("Not now", or revoked in Settings): the header offers
+    /// "Allow".
+    NotTrusted,
+    /// The language is turned off in Settings.
+    Off,
+    /// No server found on the login `PATH` or in the project.
+    Missing,
+    Starting,
+    /// Started, still loading the project (`$/progress`).
+    Indexing,
+    Ready,
+    /// Stopped for a reason (`message`): over its memory, broken output, or too many crashes.
+    Stopped,
+    /// Ended on its own; restarted after a while, or left stopped after the fourth time.
+    Crashed,
+}
+
+/// A language server Settings shows (30.2a): where it was found, if it was, and its version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeServerInfo {
+    /// The language's id (`rust`, `typescript`, …), as `code.off` names it.
+    pub language: String,
+    /// The language's name ("Rust").
+    pub name: String,
+    /// The server's program ("rust-analyzer").
+    pub program: String,
+    /// Where it was found; `None` when it was not (or it is looked for in each project).
+    pub path: Option<String>,
+    /// What `--version` printed, its first line.
+    pub version: Option<String>,
+    /// Where else it is looked for ("each project's node_modules"), or why it was not found.
+    pub note: Option<String>,
+}
+
+/// Code intelligence's settings (30.2a, spike §6.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CodeSettings {
+    /// The most language servers running at once, 1 to 16: one more stops the least recently
+    /// used.
+    pub max_servers: u32,
+    /// The most resident memory of one server's processes, in MiB, 256 to 65536.
+    pub memory_mib: u32,
+    /// A server with no file of its language open stops after this many minutes, 1 to 1440.
+    pub idle_minutes: u32,
+    /// The languages (ids) whose servers never start.
+    pub off: Vec<String>,
+    /// The user's own servers, before Hive's for the same files.
+    pub servers: Vec<CodeServerSetting>,
+}
+
+impl Default for CodeSettings {
+    fn default() -> Self {
+        Self {
+            max_servers: 4,
+            memory_mib: 3072,
+            idle_minutes: 10,
+            off: Vec::new(),
+            servers: Vec::new(),
+        }
+    }
+}
+
+/// A language server from the settings (`code.servers`, spike §6.1).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CodeServerSetting {
+    /// The language's id (letters, digits, `-` and `_`), as `code.off` names it.
+    pub language: String,
+    /// The files it serves: `*.ext`, or a whole file name.
+    pub files: Vec<String>,
+    /// The program: a name looked for on the login `PATH`, or an absolute path.
+    pub program: String,
+    /// Its arguments, each one as it is: never a shell string.
+    pub args: Vec<String>,
 }
 
 /// A line of a worktree's file holding the searched text.
@@ -5269,11 +5451,14 @@ mod tests {
             }],
             archive: None,
         };
-        let project = ProjectSettings { scripts };
+        let project = ProjectSettings {
+            scripts,
+            code: None,
+        };
         assert_eq!(read, project);
         assert_eq!(
             serde_json::to_string(&read).unwrap(),
-            r#"{"scripts":{"setup":null,"run":[{"name":"dev","command":"bun dev"}],"archive":null}}"#
+            r#"{"scripts":{"setup":null,"run":[{"name":"dev","command":"bun dev"}],"archive":null},"code":null}"#
         );
     }
 
@@ -5320,7 +5505,7 @@ mod tests {
         };
         assert_eq!(
             &Frame::control(0, &settings).payload[..],
-            br#"{"type":"settings","settings":{"terminal":{"font_family":"\"Hive Mono\", \"Symbols Nerd Font\", monospace","font_size":13,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{}},"problems":["p"]}"#
+            br#"{"type":"settings","settings":{"terminal":{"font_family":"\"Hive Mono\", \"Symbols Nerd Font\", monospace","font_size":13,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"servers":[]}},"problems":["p"]}"#
         );
         let partial: Control = serde_json::from_str(
             r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"one-light","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,
