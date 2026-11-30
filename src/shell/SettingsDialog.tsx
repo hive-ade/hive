@@ -1,5 +1,6 @@
 import {
   BellIcon,
+  CodeIcon,
   FolderSimpleIcon,
   GitBranchIcon,
   HardDrivesIcon,
@@ -71,6 +72,7 @@ export const SECTIONS = [
   "Sharing",
   "Worktrees",
   "Projects",
+  "Code intelligence",
   "Keyboard",
   "About",
 ] as const;
@@ -92,6 +94,7 @@ const SECTION_ICON: Record<Section, Icon> = {
   Sharing: UsersThreeIcon,
   Worktrees: GitBranchIcon,
   Projects: FolderSimpleIcon,
+  "Code intelligence": CodeIcon,
   Keyboard: KeyboardIcon,
   About: InfoIcon,
 };
@@ -571,6 +574,57 @@ const FIELDS: Field[] = [
     label: "Default base branch",
     help: "Empty: the project's current branch.",
     control: (id) => <DefaultBase id={id} />,
+  },
+  {
+    section: "Code intelligence",
+    label: "Servers at once",
+    help: "1 to 16. One more stops the one used least recently.",
+    control: (id, label) => (
+      <NumberSetting
+        id={id}
+        label={label}
+        min={1}
+        max={16}
+        get={(s) => s.code.max_servers}
+        set={(s, n) => {
+          s.code.max_servers = n;
+        }}
+      />
+    ),
+  },
+  {
+    section: "Code intelligence",
+    label: "Memory per server (MiB)",
+    help: "256 to 65536. A server using more is stopped.",
+    control: (id, label) => (
+      <NumberSetting
+        id={id}
+        label={label}
+        min={256}
+        max={65536}
+        get={(s) => s.code.memory_mib}
+        set={(s, n) => {
+          s.code.memory_mib = n;
+        }}
+      />
+    ),
+  },
+  {
+    section: "Code intelligence",
+    label: "Idle minutes",
+    help: "1 to 1440. A server with no file of its language open stops after this long.",
+    control: (id, label) => (
+      <NumberSetting
+        id={id}
+        label={label}
+        min={1}
+        max={1440}
+        get={(s) => s.code.idle_minutes}
+        set={(s, n) => {
+          s.code.idle_minutes = n;
+        }}
+      />
+    ),
   },
 ];
 
@@ -1847,6 +1901,103 @@ function TerminalPermissions() {
   );
 }
 
+/**
+ * Settings → Code intelligence (30.2a): the language servers this Mac's service finds, each
+ * language on or off, and the projects allowed to run them (Q4). Hive never installs a server.
+ */
+function CodeServersPart() {
+  const servers = useHive((s) => s.codeServers);
+  const off = useHive(useShallow((s) => s.settings.code.off));
+  // Asked again when the section opens: a server may have been installed meanwhile.
+  useEffect(() => void transport.listCodeServers(), []);
+  const toggle = (language: string) =>
+    saveSettings((s) => {
+      const was = s.code.off.includes(language);
+      s.code.off = was ? s.code.off.filter((l) => l !== language) : [...s.code.off, language];
+    });
+  return (
+    <section className="field settings-group" aria-labelledby="code-servers-title">
+      <h3 id="code-servers-title">Language servers</h3>
+      <p className="field-help">
+        Found on your login <code>PATH</code> or in each project; Hive never installs one. Without a
+        server, the editor shows text matches.
+      </p>
+      {servers === null ? (
+        <p className="field-help">Looking for servers…</p>
+      ) : (
+        <div className="code-servers">
+          {servers.map((server) => (
+            <div className="code-server" key={server.language}>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={!off.includes(server.language)}
+                  onChange={() => toggle(server.language)}
+                />
+                {server.name}
+              </label>
+              <span className="code-server-where">
+                <code>{server.program}</code> {server.path ?? server.note ?? "not found"}
+                {server.path && server.note ? ` (${server.note})` : ""}
+              </span>
+              <span className="code-server-version">{server.version ?? ""}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The projects asked about code intelligence (30.2a, Q4): each allowed or not, revocable. */
+function CodeProjectsPart() {
+  const answered = useHive(
+    useShallow((s) =>
+      Object.entries(s.settings.projects)
+        .filter(([, p]) => typeof p.code === "boolean")
+        .map(([id, p]) => `${p.code ? "1" : "0"}${id}`),
+    ),
+  );
+  const names = useHive((s) => s.projects);
+  const set = (id: string, allowed: boolean) =>
+    saveSettings((s) => {
+      s.projects[id] = { ...s.projects[id], scripts: scriptsOf(s, id), code: allowed };
+    });
+  return (
+    <section className="field settings-group" aria-labelledby="code-projects-title">
+      <h3 id="code-projects-title">Projects</h3>
+      <p className="field-help">
+        A language server runs the project's build tools, so each project is asked once.
+      </p>
+      {answered.length === 0 ? (
+        <p className="field-help">No project asked yet.</p>
+      ) : (
+        answered.map((entry) => {
+          const id = entry.slice(1);
+          const allowed = entry[0] === "1";
+          const name = names?.[id]?.name ?? id;
+          return (
+            <div className="code-project" key={id}>
+              <span className="code-project-name" title={id}>
+                {name}
+              </span>
+              <span className="code-project-state">{allowed ? "Allowed" : "Not allowed"}</span>
+              <button
+                type="button"
+                className="secondary"
+                aria-label={`${allowed ? "Revoke" : "Allow"} ${name}`}
+                onClick={() => set(id, !allowed)}
+              >
+                {allowed ? "Revoke" : "Allow"}
+              </button>
+            </div>
+          );
+        })
+      )}
+    </section>
+  );
+}
+
 function Content({ section, query }: { section: Section; query: string }) {
   const modes = useHive((s) => s.appMode?.wsl === true);
   const windows = useHive((s) => s.appMode?.mode === "native");
@@ -1875,6 +2026,18 @@ function Content({ section, query }: { section: Section; query: string }) {
   if (section === "About") return <About />;
   if (section === "Projects") return <ProjectScriptsSection />;
   if (section === "Sharing") return <SharingSettings />;
+  if (section === "Code intelligence") {
+    return (
+      <>
+        <CodeServersPart />
+        <CodeProjectsPart />
+        <section className="field settings-group" aria-labelledby="code-limits-title">
+          <h3 id="code-limits-title">Limits</h3>
+          <Fields fields={fields.filter((f) => f.section === section)} />
+        </section>
+      </>
+    );
+  }
   const shown = <Fields fields={fields.filter((f) => f.section === section)} />;
   if (section === "Hosts") {
     return (

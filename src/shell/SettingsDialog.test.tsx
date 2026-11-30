@@ -1383,3 +1383,41 @@ test("in a remote space nothing opens a path of this Mac's: no settings file or 
   expect(screen.queryByRole("button", { name: "Open settings file" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Open folder" })).toBeNull();
 });
+
+test("Code intelligence (30.2a): the servers found, a language off, a project revoked, the limits", async () => {
+  open();
+  const [shop] = MOCK_REPOS;
+  act(() => apply({ type: "projects", projects: [shop] }));
+  section("Code intelligence");
+  expect(screen.getByText("Looking for servers…")).toBeTruthy();
+  await waitFor(() => expect(screen.getByText("pyright 1.1.400")).toBeTruthy());
+  expect(screen.getByText(/In each project's node_modules/)).toBeTruthy();
+  expect(screen.getByText("No project asked yet.")).toBeTruthy();
+  const rust = screen.getByRole("checkbox", { name: "Rust" }) as HTMLInputElement;
+  expect(rust.checked).toBe(true);
+  fireEvent.click(rust);
+  await waitFor(() => expect(settings().code.off).toEqual(["rust"]));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Rust" }));
+  await waitFor(() => expect(settings().code.off).toEqual([]));
+
+  await transport.trustProject(shop.id, true);
+  await waitFor(() => expect(screen.getByText("Allowed")).toBeTruthy());
+  expect(document.querySelector(".code-project-name")?.textContent).toBe(shop.name);
+  fireEvent.click(screen.getByRole("button", { name: `Revoke ${shop.name}` }));
+  await waitFor(() => expect(settings().projects[shop.id]?.code).toBe(false));
+  expect(settings().projects[shop.id]?.scripts).toEqual({ setup: null, run: [], archive: null });
+  fireEvent.click(screen.getByRole("button", { name: `Allow ${shop.name}` }));
+  await waitFor(() => expect(settings().projects[shop.id]?.code).toBe(true));
+  // A project no longer followed is named by its path.
+  act(() => apply({ type: "projects", projects: [] }));
+  expect(document.querySelector(".code-project-name")?.textContent).toBe(shop.id);
+
+  const most = input("Servers at once");
+  expect(most.value).toBe("4");
+  fireEvent.change(most, { target: { value: "2" } });
+  await waitFor(() => expect(settings().code.max_servers).toBe(2));
+  fireEvent.change(input("Memory per server (MiB)"), { target: { value: "2048" } });
+  await waitFor(() => expect(settings().code.memory_mib).toBe(2048));
+  fireEvent.change(input("Idle minutes"), { target: { value: "5" } });
+  await waitFor(() => expect(settings().code.idle_minutes).toBe(5));
+});

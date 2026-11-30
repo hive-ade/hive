@@ -76,6 +76,7 @@ import { transport } from "../transport";
 import { Select, type SelectOption } from "../ui/Select";
 import { useBlockEdit } from "../viewer/blockEdit";
 import { isDirty, isFor } from "../viewer/buffer";
+import { CodeStatusLine } from "../viewer/CodeStatus";
 import { CodeView, notice } from "../viewer/CodeView";
 import { BufferNotes, EditView, saveOpenFile } from "../viewer/EditView";
 import { openInEditor } from "../viewer/external";
@@ -1547,6 +1548,10 @@ export function FileView(props: {
         {file && <HeaderSeenBox worktree={worktree} file={file} />}
       </div>
       <CommentInput worktree={worktree} path={openFile.path} />
+      {/* The editable file's language server (30.2a). */}
+      {edit && change && !asTable && !rendered && (
+        <CodeStatusLine worktree={worktree} path={openFile.path} />
+      )}
       {editorNotice && <div className="files-error">{editorNotice}</div>}
       <div className="file-view-body">
         {edit && (asTable || (rendered && !page)) && <BufferNotes edit={edit} />}
