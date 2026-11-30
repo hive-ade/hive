@@ -201,9 +201,10 @@ impl State {
         Ok(())
     }
 
-    /// Tells every app with a channel for `terminal` who drives it (`driving`).
+    /// Tells every app with a channel for `terminal` who drives it (`driving`): only a shared
+    /// service's apps may be told another drives it.
     pub(super) fn tell_driving(&self, terminal: u32) {
-        if self.drives.get(terminal).is_none() {
+        if self.drives.get(terminal).is_none() || !self.shared_now() {
             return;
         }
         for session in self.apps.all() {
@@ -282,17 +283,22 @@ impl State {
         (terminal, from): (u32, u64),
     ) {
         self.watch_terminal(session, channel, (terminal, from));
-        if session.spectating.terminal(channel) == Some(terminal) {
-            self.watching_started(session, terminal).await;
-        }
+        self.watching_started(session, (channel, terminal)).await;
     }
 
     /// `session`'s `close_terminal` on its `channel`: on a watch's, it only stops watching
     /// ([`State::unwatch`]); else its terminal ends ([`State::close`]).
     pub(super) async fn close_terminal(self: &Arc<Self>, session: &Session, channel: u32) {
-        match session.spectating.watches(channel) {
-            true => self.unwatch(session, channel).await,
-            false => self.close(session, channel),
+        let ends = !session.spectating.watches(channel);
+        // Nothing for a channel it does not watch.
+        self.unwatch(session, channel).await;
+        self.close_if(session, channel, ends);
+    }
+
+    /// [`State::close`] of `session`'s `channel`, when `ends`.
+    fn close_if(self: &Arc<Self>, session: &Session, channel: u32, ends: bool) {
+        if ends {
+            self.close(session, channel);
         }
     }
 
@@ -563,17 +569,22 @@ impl State {
             .is_some_and(|d| d.session != Some(session.id))
         {
             self.opened_by(terminal, session);
-            // Only a shared service's apps may have been told another drove it.
-            if self.shared_now() {
-                self.tell_driving(terminal);
-            }
+            self.tell_driving(terminal);
         }
     }
 
     /// `session` watches `terminal` now (it was told who drives it at its `terminal_opened`):
     /// it drives it again when it is the app that drove it before it dropped (the same login
     /// and `app_id`).
-    pub(super) async fn watching_started(&self, session: &Session, terminal: u32) {
+    pub(super) async fn watching_started(
+        &self,
+        session: &Session,
+        (channel, terminal): (u32, u32),
+    ) {
+        // Nothing unless its watch took.
+        if session.spectating.terminal(channel) != Some(terminal) {
+            return;
+        }
         let Some(drive) = self.drives.get(terminal) else {
             return;
         };

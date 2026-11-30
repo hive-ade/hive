@@ -496,16 +496,21 @@ impl State {
             Err(message) => Control::Error { message },
         };
         self.reply(session, channel, &reply);
-        // A shared service's: its id and driver, so its tab names who is on it (29.14b).
+        self.tell_opened(session, channel, ok);
+        // A subagent's worktree the human opened a terminal in shows again.
+        let agents = self.agents.lock().await;
+        self.owned_changed(&agents).await;
+    }
+
+    /// A terminal `session` opened on `channel` (when `ok`), of a shared service: its id and
+    /// driver, so its tab names who is on it (29.14b).
+    fn tell_opened(&self, session: &Session, channel: u32, ok: bool) {
         let id = session
             .terminal_of(channel)
             .filter(|_| ok && self.shared_now());
         if let Some(id) = id {
             self.tell_driving_to(session, id);
         }
-        // A subagent's worktree the human opened a terminal in shows again.
-        let agents = self.agents.lock().await;
-        self.owned_changed(&agents).await;
     }
 
     /// A terminal's variables from its space (6.14): its Claude account (`CLAUDE_CONFIG_DIR`,
