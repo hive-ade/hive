@@ -574,19 +574,26 @@ impl State {
     }
 
     /// `session` watches `terminal` now (it was told who drives it at its `terminal_opened`):
-    /// it drives it again when it is the app that drove it before it dropped (the same login
-    /// and `app_id`).
+    /// it drives it again when it is the app that drove it before it dropped
+    /// ([`State::drives_again`]).
     pub(super) async fn watching_started(
         &self,
         session: &Session,
         (channel, terminal): (u32, u32),
     ) {
-        // Nothing unless its watch took.
-        if session.spectating.terminal(channel) != Some(terminal) {
-            return;
+        if self.drives_again(session, (channel, terminal)) {
+            let _ = self.set_driver(terminal, session).await;
         }
-        let Some(drive) = self.drives.get(terminal) else {
-            return;
+    }
+
+    /// Whether `session`, whose watch of `terminal` on `channel` took, is the app that drove it
+    /// before it dropped (the same login and `app_id`, a Collaborator or the owner's), nobody
+    /// connected driving it now.
+    fn drives_again(&self, session: &Session, (channel, terminal): (u32, u32)) -> bool {
+        let took = session.spectating.terminal(channel) == Some(terminal);
+        let drive = self.drives.get(terminal).filter(|_| took);
+        let Some(drive) = drive else {
+            return false;
         };
         let connected = self.apps.all().iter().any(|s| Some(s.id) == drive.session);
         // Only an app that may drive: a teammate demoted to Viewer meanwhile never does again.
@@ -594,13 +601,10 @@ impl State {
             .who
             .as_ref()
             .is_none_or(|g| g.role == ShareRole::Collaborator);
-        let same = may
+        may && !connected
             && drive.login == self.login_of(session)
             && drive.app_id.is_some()
-            && drive.app_id == session.app_id;
-        if same && !connected {
-            let _ = self.set_driver(terminal, session).await;
-        }
+            && drive.app_id == session.app_id
     }
 }
 
