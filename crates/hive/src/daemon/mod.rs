@@ -12,6 +12,7 @@ mod alerting;
 mod app;
 #[cfg(unix)]
 mod claim;
+mod code;
 mod drive;
 mod presence;
 mod roles;
@@ -325,6 +326,7 @@ async fn serve(
     let registry = tokio::spawn(watch_registry(state.clone(), Registry::new()));
     let logs = tokio::spawn(watch_sessions(state.clone(), session_watch::Watch::new()));
     let provenance = tokio::spawn(keep_provenance(state.clone()));
+    let code = tokio::spawn(code::drive(state.clone()));
     let mut check = tokio::time::interval(CLAIM_CHECK);
     // Its shared socket, when sharing is on (29.12); group lookups may block.
     #[cfg(unix)]
@@ -377,12 +379,14 @@ async fn serve(
     #[cfg(unix)]
     state.end_sharing();
     let files = watches_left(&state).await;
-    for task in [watcher, health, registry, logs, provenance]
+    for task in [watcher, health, registry, logs, provenance, code]
         .into_iter()
         .chain(files)
     {
         stop(task).await;
     }
+    // Every language server ended, its children with it (30.2a).
+    state.code.shutdown().await;
     // What changed since the last write; nothing when Hive is being uninstalled.
     if state.uninstalling().is_none() {
         tokio::task::block_in_place(|| state.provenance.flush());
@@ -566,6 +570,10 @@ struct State {
     share: share::Share,
     /// Where each app is on a shared service, and what each was sent (29.15).
     presence: presence::Presence,
+    /// Code intelligence's language servers (30.2a).
+    code: crate::code::Manager,
+    /// What drives them, and their statuses for the apps, until [`serve`] takes them.
+    code_driver: std::sync::Mutex<Option<(crate::code::Driver, mpsc::UnboundedReceiver<Control>)>>,
 }
 
 /// An app connection's link (26.15): what its `hello` asked for.
@@ -603,6 +611,8 @@ impl State {
         let bin_dir_snapshots = bin_dir.join("snapshots");
         #[cfg(unix)]
         let restore_file = restore.file.clone();
+        let (statuses, code_statuses) = mpsc::unbounded_channel();
+        let (code, code_driver) = crate::code::Manager::system(statuses);
         Self {
             apps: Default::default(),
             next_session: AtomicU64::new(0),
@@ -661,6 +671,8 @@ impl State {
                 false,
             ),
             presence: Default::default(),
+            code,
+            code_driver: std::sync::Mutex::new(Some((code_driver, code_statuses))),
         }
     }
 
@@ -793,6 +805,12 @@ impl State {
         let reply = tokio::task::block_in_place(|| {
             self.projects.forget();
             let projects = self.projects.list();
+            // A worktree removed, a project no longer followed: its language servers end.
+            let followed = (projects.iter())
+                .flat_map(|p| std::iter::once(&p.path).chain(p.worktrees.iter().map(|w| &w.path)))
+                .cloned()
+                .collect();
+            self.code.retain(&followed);
             let unknown: Vec<_> = (sessions.iter())
                 .filter(|s| !s.known(&s.view(&projects, scope.as_ref())))
                 .collect();

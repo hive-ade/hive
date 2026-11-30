@@ -96,9 +96,13 @@ async fn the_archive_script_runs_before_a_removal_and_can_cancel_it() {
         archive: Some(archive),
         ..Default::default()
     };
-    settings
-        .projects
-        .insert(root.clone(), ProjectSettings { scripts });
+    settings.projects.insert(
+        root.clone(),
+        ProjectSettings {
+            scripts,
+            ..Default::default()
+        },
+    );
     let set = Control::SetSettings {
         settings: settings.clone(),
     };
@@ -199,9 +203,13 @@ async fn git_and_scripts_get_the_users_login_path_once_it_is_known() {
         archive: Some(archive),
         ..Default::default()
     };
-    settings
-        .projects
-        .insert(root.clone(), ProjectSettings { scripts });
+    settings.projects.insert(
+        root.clone(),
+        ProjectSettings {
+            scripts,
+            ..Default::default()
+        },
+    );
     let set = Control::SetSettings {
         settings: settings.clone(),
     };
@@ -308,9 +316,13 @@ async fn a_worktrees_scripts_come_from_the_settings_then_its_repository_and_foll
         }],
         ..Default::default()
     };
-    settings
-        .projects
-        .insert(root.clone(), ProjectSettings { scripts });
+    settings.projects.insert(
+        root.clone(),
+        ProjectSettings {
+            scripts,
+            ..Default::default()
+        },
+    );
     app.send(0, Control::SetSettings { settings }).await;
     let mut expect = vec![row("dev", "pnpm dev --port $PORT", Settings)];
     expect.extend_from_slice(&repository[1..]);

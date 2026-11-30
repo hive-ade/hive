@@ -572,6 +572,10 @@ pub(super) async fn app_frame(
             };
             let saved = matches!(reply, Control::Settings { .. });
             state.changed(session, &reply).await;
+            // Trust, languages and limits (30.2a).
+            if let Control::Settings { settings, .. } = &reply {
+                state.code_settings(settings);
+            }
             // An account switch shows another account's windows, also while the tick sleeps.
             state.send_usage().await;
             // A project's run scripts come first in its worktrees' scripts (23.4).
@@ -1113,6 +1117,29 @@ pub(super) async fn app_frame(
             let home = std::env::var_os(dirs::HOME).map(PathBuf::from);
             dirs::answer(path, windows, hidden, home.as_deref(), &dirs::WINDOWS)
         }),
+        Ok(Control::CodeOpen { worktree, path, .. }) => state.code_open(session, worktree, path),
+        Ok(Control::CodeEdit {
+            worktree,
+            path,
+            seq,
+            changes,
+        }) => {
+            // One that does not fit is the editor's bug, never answered (the file is closed at
+            // its server until opened again).
+            let edit = || state.code.edit((&worktree, &path), seq, &changes);
+            let _ = tokio::task::block_in_place(edit);
+        }
+        Ok(Control::CodeClose { worktree, path }) => state.code.close(&worktree, &path),
+        Ok(Control::RestartCodeServer { worktree, language }) => {
+            state.code_restart(session, worktree, language);
+        }
+        Ok(Control::TrustProject { project, allowed }) => {
+            state.trust_project(session, project, allowed).await;
+        }
+        Ok(Control::GetCodeLog { worktree, language }) => {
+            state.reply(session, 0, &state.code.log(&worktree, &language));
+        }
+        Ok(Control::ListCodeServers) => state.list_code_servers(session),
         Ok(Control::SearchFiles { worktree, query }) => state.projects(session, move |projects| {
             file::answer::search(projects, worktree, query)
         }),

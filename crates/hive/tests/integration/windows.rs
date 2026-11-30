@@ -514,7 +514,10 @@ async fn with_worktree(env: &Env, shell: TerminalShell, archive: String) -> (Chi
         archive: Some(archive),
         ..Default::default()
     };
-    let project_settings = ProjectSettings { scripts };
+    let project_settings = ProjectSettings {
+        scripts,
+        ..Default::default()
+    };
     settings
         .projects
         .insert(project.id.clone(), project_settings);
