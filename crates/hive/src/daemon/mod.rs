@@ -378,6 +378,8 @@ async fn serve(
     hold.release();
     #[cfg(unix)]
     state.end_sharing();
+    // Every language server ended, its children with it (30.2a); their driver ends with them.
+    state.code.shutdown().await;
     let files = watches_left(&state).await;
     for task in [watcher, health, registry, logs, provenance, code]
         .into_iter()
@@ -385,8 +387,6 @@ async fn serve(
     {
         stop(task).await;
     }
-    // Every language server ended, its children with it (30.2a).
-    state.code.shutdown().await;
     // What changed since the last write; nothing when Hive is being uninstalled.
     if state.uninstalling().is_none() {
         tokio::task::block_in_place(|| state.provenance.flush());

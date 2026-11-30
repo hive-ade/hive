@@ -126,6 +126,8 @@ struct Inner {
     state: Mutex<State>,
     /// The servers being stopped.
     stopping: Mutex<JoinSet<()>>,
+    /// Ends [`Manager::run`] ([`Manager::shutdown`]).
+    ended: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -257,6 +259,7 @@ impl Manager {
             events,
             state: Mutex::default(),
             stopping: Mutex::default(),
+            ended: tokio::sync::Notify::new(),
         };
         let manager = Self {
             inner: Arc::new(inner),
@@ -287,16 +290,16 @@ impl Manager {
     }
 
     /// Handles the servers' events and looks at the restarts, idle servers and memory every
-    /// [`Config::tick`], until the task is ended.
+    /// [`Config::tick`], until [`Manager::shutdown`].
     pub async fn run(&self, mut driver: Driver) {
         let mut every = tokio::time::interval(self.inner.config.tick);
+        let ended = self.inner.ended.notified();
+        tokio::pin!(ended);
         loop {
             tokio::select! {
-                event = driver.events.recv() => match event {
-                    Some(event) => self.handle(event),
-                    None => return,
-                },
+                Some(event) = driver.events.recv() => self.handle(event),
                 _ = every.tick() => self.tick(),
+                () = &mut ended => return,
             }
         }
     }
@@ -383,9 +386,6 @@ impl Manager {
     fn ensure(&self, key: &Key, project: &str) {
         let (code, path) = {
             let state = self.state();
-            if state.servers.contains_key(key) {
-                return;
-            }
             (state.settings.code.clone(), state.path.clone())
         };
         let root = PathBuf::from(&key.0);
@@ -448,9 +448,16 @@ impl Manager {
         state.next_generation += 1;
         let generation = state.next_generation;
         let path = state.path.clone();
-        let Some(server) = state.servers.get_mut(key) else {
-            return;
-        };
+        if let Some(server) = state.servers.get_mut(key) {
+            self.start(server, key, generation, path, now);
+            let project = server.project.clone();
+            unsync(state, key);
+            self.publish(state, key, &project);
+        }
+    }
+
+    /// Starts `server`'s process as `generation` of `key`.
+    fn start(&self, server: &mut Server, key: &Key, generation: u64, path: OsString, now: Instant) {
         let spec = server::Spec {
             program: server.found.program.clone(),
             args: server.found.args.clone(),
@@ -490,33 +497,27 @@ impl Manager {
                 };
             }
         }
-        let project = server.project.clone();
-        unsync(state, key);
-        self.publish(state, key, &project);
     }
 
     /// Stops `key`'s server, which is then in `phase`; its files are no longer open at it.
     /// Every app is told.
     fn stop(&self, state: &mut State, key: &Key, phase: Phase) {
-        let Some(server) = state.servers.get_mut(key) else {
-            return;
-        };
-        server.phase = phase;
-        server.progress = None;
-        if let Some(running) = server.running.take() {
-            self.end(running);
+        if let Some(server) = state.servers.get_mut(key) {
+            server.phase = phase;
+            server.progress = None;
+            if let Some(running) = server.running.take() {
+                self.end(running);
+            }
+            let project = server.project.clone();
+            unsync(state, key);
+            self.publish(state, key, &project);
         }
-        let project = server.project.clone();
-        unsync(state, key);
-        self.publish(state, key, &project);
     }
 
     /// Stops `key`'s server and forgets it; nobody is told (what follows says why).
     fn remove(&self, state: &mut State, key: &Key) {
-        let Some(server) = state.servers.remove(key) else {
-            return;
-        };
-        if let Some(running) = server.running {
+        let running = state.servers.remove(key).and_then(|server| server.running);
+        if let Some(running) = running {
             self.end(running);
         }
         unsync(state, key);
@@ -533,19 +534,17 @@ impl Manager {
 
     /// Sends the open file `id` to its server when it is up and has not got it.
     fn sync(&self, state: &mut State, id: &(String, String)) {
-        let Some(doc) = state.docs.get(id) else {
+        let language = state.docs.get(id).map(|doc| doc.language.clone());
+        let key = (id.0.clone(), language.unwrap_or_default());
+        let running = up(state, &key).map(|(running, _)| running);
+        let doc = state
+            .docs
+            .get_mut(id)
+            .filter(|d| !d.synced && d.text.is_some());
+        let (Some(running), Some(doc)) = (running, doc) else {
             return;
         };
-        let key = (id.0.clone(), doc.language.clone());
-        let Some(running) = up(state, &key).map(|(running, _)| running) else {
-            return;
-        };
-        let Some(doc) = state.docs.get_mut(id).filter(|d| !d.synced) else {
-            return;
-        };
-        let Some(text) = &doc.text else {
-            return;
-        };
+        let text = doc.text.as_ref().map(text::Doc::text).unwrap_or_default();
         doc.synced = true;
         doc.version += 1;
         let file = PathBuf::from(&id.0).join(&id.1);
@@ -553,7 +552,7 @@ impl Manager {
             "uri": lsp::uri(&file.to_string_lossy()),
             "languageId": discover::language_id(&doc.language, &id.1),
             "version": doc.version,
-            "text": text.text(),
+            "text": text,
         });
         running.notify("textDocument/didOpen", json!({ "textDocument": item }));
     }
@@ -643,22 +642,19 @@ impl Manager {
         if let Some(server) = state.servers.get_mut(&key) {
             server.last_used = now;
         }
-        let Some((running, incremental)) = up(&state, &key).filter(|_| synced) else {
-            return Ok(());
-        };
-        let Some(doc) = state.docs.get_mut(&id) else {
-            return Ok(());
-        };
-        doc.version += 1;
-        let changes = match (&doc.text, incremental) {
-            (Some(text), false) => json!([{ "text": text.text() }]),
-            _ => Value::Array(sent),
-        };
-        let params = json!({
-            "textDocument": {"uri": uri, "version": doc.version},
-            "contentChanges": changes,
-        });
-        running.notify("textDocument/didChange", params);
+        let server = up(&state, &key).filter(|_| synced);
+        if let (Some((running, incremental)), Some(doc)) = (server, state.docs.get_mut(&id)) {
+            doc.version += 1;
+            let changes = match (&doc.text, incremental) {
+                (Some(text), false) => json!([{ "text": text.text() }]),
+                _ => Value::Array(sent),
+            };
+            let params = json!({
+                "textDocument": {"uri": uri, "version": doc.version},
+                "contentChanges": changes,
+            });
+            running.notify("textDocument/didChange", params);
+        }
         Ok(())
     }
 
@@ -672,20 +668,19 @@ impl Manager {
     /// The status to answer with.
     pub fn restart(&self, worktree: &str, language: &str) -> Option<Control> {
         let key = (worktree.to_owned(), language.to_owned());
-        let project = {
+        let (project, allowed) = {
             let mut state = self.state();
             let open = (state.docs.iter())
                 .find(|((w, _), d)| *w == key.0 && d.language == key.1)
                 .map(|(_, d)| d.project.clone());
             let project = open.or_else(|| state.servers.get(&key).map(|s| s.project.clone()))?;
             self.remove(&mut state, &key);
-            if gate(&state.settings, &project, language).is_none() {
-                Some(project)
-            } else {
-                return Some(self.status(&mut state, &key, &project));
-            }
-        }?;
-        self.ensure(&key, &project);
+            let allowed = gate(&state.settings, &project, language).is_none();
+            (project, allowed)
+        };
+        if allowed {
+            self.ensure(&key, &project);
+        }
         let mut state = self.state();
         Some(self.status(&mut state, &key, &project))
     }
@@ -755,8 +750,10 @@ impl Manager {
         }
     }
 
-    /// Stops every server and waits until each ended (the service ends).
+    /// Stops every server and waits until each ended (the service ends); [`Manager::run`]
+    /// returns.
     pub async fn shutdown(&self) {
+        self.inner.ended.notify_one();
         {
             let mut state = self.state();
             let keys: Vec<Key> = state.servers.keys().cloned().collect();
@@ -812,8 +809,8 @@ impl Manager {
             self.state().queries.remove(&id);
         }
         match answer {
-            Ok(Ok(answer)) => answer.map_err(QueryError::Failed),
-            Ok(Err(_)) => Err(QueryError::Failed("the server stopped".to_owned())),
+            Ok(answer) => (answer.unwrap_or_else(|_| Err("the server stopped".to_owned())))
+                .map_err(QueryError::Failed),
             Err(_) => {
                 running.cancel(lsp_id);
                 Err(QueryError::Failed("no answer in time".to_owned()))

@@ -13,6 +13,7 @@
  *   noisy         writes 100 KB to stderr at start
  *   child         starts a child in its group that sleeps 60 s
  *   hang          ignores `shutdown`, `exit`, SIGTERM and its stdin closing
+ *   deaf          as `hang`, but SIGTERM ends it
  *   memory        takes 64 MB at start
  *   slow-init     waits 2 s before answering `initialize`
  *
@@ -149,12 +150,12 @@ int main(int argc, char **argv) {
         send_body("{\"jsonrpc\":\"2.0\",\"method\":\"window/logMessage\",\"params\":{\"type\":3,\"message\":\"hi\"}}");
       }
     } else if (strcmp(method, "shutdown") == 0) {
-      if (!has(argc, argv, "hang")) {
+      if (!has(argc, argv, "hang") && !has(argc, argv, "deaf")) {
         snprintf(reply, sizeof reply, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":null}", id);
         send_body(reply);
       }
     } else if (strcmp(method, "exit") == 0) {
-      if (!has(argc, argv, "hang")) return 0;
+      if (!has(argc, argv, "hang") && !has(argc, argv, "deaf")) return 0;
     } else if (strcmp(method, "$/cancelRequest") == 0) {
       long cancelled = number_field(body, "id");
       if (cancelled == slow) {
@@ -188,6 +189,6 @@ int main(int argc, char **argv) {
     free(body);
   }
   /* Only SIGKILL ends it. */
-  while (has(argc, argv, "hang")) pause();
+  while (has(argc, argv, "hang") || has(argc, argv, "deaf")) pause();
   return 0;
 }

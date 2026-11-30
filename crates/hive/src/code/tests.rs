@@ -285,8 +285,32 @@ async fn no_server_starts_for_a_project_not_allowed_or_a_language_off() {
         state_of(&fixture.open_in("v", "b.fk", Some(""))),
         CodeState::Ask
     );
+    // "Restart" of a project not allowed starts nothing either.
+    let restarted = fixture.manager.restart(&fixture.worktree("v"), "fake");
+    assert_eq!(restarted.as_ref().map(state_of), Some(CodeState::Ask));
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!fixture.log().exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_already_there_is_not_started_twice_and_shutdown_ends_the_driver() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    let key = (fixture.worktree("w"), "fake".to_owned());
+    fixture.manager.ensure(&key, &key.0);
+    // Stopping one that is not there tells nobody anything.
+    let missing = (fixture.worktree("v"), "fake".to_owned());
+    fixture
+        .manager
+        .stop(&mut fixture.manager.state(), &missing, Phase::Starting);
+    fixture.manager.shutdown().await;
+    let driver = std::mem::replace(&mut fixture.driver, tokio::spawn(async {}));
+    tokio::time::timeout(Duration::from_secs(10), driver)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fixture.logged("initialize", 1).await.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -31,15 +31,6 @@ struct Candidate {
     check: bool,
 }
 
-const fn on_path(program: &'static str, args: &'static [&'static str]) -> Candidate {
-    Candidate {
-        program,
-        project: None,
-        args,
-        check: false,
-    }
-}
-
 /// TypeScript 7's own server, in the project's `node_modules` (spike §6.1).
 const TSC: Candidate = Candidate {
     program: "tsc",
@@ -55,8 +46,18 @@ pub const LANGUAGES: &[Language] = &[
         extensions: &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
         servers: &[
             TSC,
-            on_path("typescript-language-server", &["--stdio"]),
-            on_path("vtsls", &["--stdio"]),
+            Candidate {
+                program: "typescript-language-server",
+                project: None,
+                args: &["--stdio"],
+                check: false,
+            },
+            Candidate {
+                program: "vtsls",
+                project: None,
+                args: &["--stdio"],
+                check: false,
+            },
         ],
     },
     Language {
@@ -93,7 +94,12 @@ pub const LANGUAGES: &[Language] = &[
         id: "go",
         name: "Go",
         extensions: &["go"],
-        servers: &[on_path("gopls", &[])],
+        servers: &[Candidate {
+            program: "gopls",
+            project: None,
+            args: &[],
+            check: false,
+        }],
     },
 ];
 

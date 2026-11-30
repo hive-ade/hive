@@ -225,6 +225,20 @@ async fn a_server_that_ignores_shutdown_and_sigterm_is_killed_with_its_children(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_ignores_shutdown_ends_at_sigterm() {
+    let dir = tempfile::tempdir().unwrap();
+    let (running, mut events, _) = started(dir.path(), &["deaf"]);
+    assert_eq!(running.start("/w", SECOND).await, Some(true));
+    let grace = Duration::from_millis(500);
+    let start = Instant::now();
+    running.stop(grace).await;
+    let took = start.elapsed();
+    assert!(took >= grace * 2 && took < grace * 3, "{took:?}");
+    assert!(running.exited());
+    exited(&mut events).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_servers_own_requests_are_answered_as_a_plain_client() {
     let dir = tempfile::tempdir().unwrap();
     let (running, _, _) = started(dir.path(), &["asks"]);

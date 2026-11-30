@@ -123,9 +123,8 @@ fn command(spec: &Spec, nice: Option<&std::path::Path>) -> Command {
 #[cfg(unix)]
 pub fn signal_group(pgid: u32, signal: nix::sys::signal::Signal) {
     use nix::unistd::Pid;
-    let Ok(group) = i32::try_from(pgid) else {
-        return;
-    };
+    // Past `i32` it is no group: 0 is never signalled.
+    let group = i32::try_from(pgid).unwrap_or(0);
     if group > 1 && Pid::from_raw(group) != nix::unistd::getpgrp() {
         let _ = nix::sys::signal::killpg(Pid::from_raw(group), signal);
     }
@@ -166,11 +165,11 @@ pub fn spawn(
     let nice = cfg!(unix).then_some(std::path::Path::new(NICE));
     let mut child = command(spec, nice).spawn()?;
     let pid = child.id().unwrap_or_default();
-    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-    let (Some(stdin), Some(stdout), Some(stderr)) = (stdin, stdout, stderr) else {
-        kill(pid);
-        return Err(std::io::Error::other("no pipes to the server"));
-    };
+    // Piped, so always there.
+    let no_pipe = std::io::ErrorKind::BrokenPipe;
+    let stdin = child.stdin.take().ok_or(no_pipe)?;
+    let stdout = child.stdout.take().ok_or(no_pipe)?;
+    let stderr = child.stderr.take().ok_or(no_pipe)?;
     let (writer, to_write) = mpsc::unbounded_channel();
     let (exited_tx, exited) = watch::channel(false);
     let running = Arc::new(Running {
@@ -216,10 +215,12 @@ pub fn spawn(
 
 /// Waits for `child`; why it ended, when it was not a plain exit.
 async fn wait(child: &mut Child) -> Option<String> {
-    match child.wait().await {
+    let waited = child.wait().await;
+    let why = |status| format!("it ended ({status})");
+    let failed = |err: std::io::Error| format!("it could not be waited for: {err}");
+    match waited {
         Ok(status) if status.success() => None,
-        Ok(status) => Some(format!("it ended ({status})")),
-        Err(err) => Some(format!("it could not be waited for: {err}")),
+        other => Some(other.map_or_else(failed, why)),
     }
 }
 
@@ -404,8 +405,7 @@ impl Running {
     pub async fn request(&self, method: &str, params: Value, time: Duration) -> Answer {
         let (id, answer) = self.send(method, params);
         match tokio::time::timeout(time, answer).await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => Err("the server stopped".to_owned()),
+            Ok(answer) => answer.unwrap_or_else(|_| Err("the server stopped".to_owned())),
             Err(_) => {
                 lock(&self.pending).remove(&id);
                 Err(format!("no answer to {method} in {} s", time.as_secs()))

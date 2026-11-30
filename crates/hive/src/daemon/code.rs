@@ -13,23 +13,25 @@ use crate::code::discover;
 use crate::file::{self, Side};
 use crate::projects::Projects;
 
-/// Drives the language servers and sends their statuses to every app, until the service ends.
+/// Drives the language servers and sends their statuses to every app, until the servers are
+/// shut down (the service ends).
 pub(super) async fn drive(state: Arc<State>) {
     let taken = state
         .code_driver
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take();
-    let Some((driver, mut statuses)) = taken else {
-        return;
-    };
-    let manager = state.code.clone();
-    let sending = async {
-        while let Some(status) = statuses.recv().await {
-            state.to_app(0, &status).await;
+    if let Some((driver, mut statuses)) = taken {
+        let manager = state.code.clone();
+        let running = manager.run(driver);
+        tokio::pin!(running);
+        loop {
+            tokio::select! {
+                Some(status) = statuses.recv() => state.to_app(0, &status).await,
+                () = &mut running => return,
+            }
         }
-    };
-    tokio::join!(manager.run(driver), sending);
+    }
 }
 
 /// The project of the followed worktree `worktree`, and the text of its file `path` (checked
@@ -135,5 +137,26 @@ impl State {
             let servers = tokio::task::block_in_place(|| discover::list(&settings.code, &path));
             state.reply(&session, 0, &Control::CodeServers { servers });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_servers_are_driven_once_until_they_are_shut_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let taken = state.code_driver.lock().unwrap().take();
+        // Taken already: nothing to drive.
+        drive(state.clone()).await;
+        *state.code_driver.lock().unwrap() = taken;
+        let driving = tokio::spawn(drive(state.clone()));
+        tokio::task::yield_now().await;
+        state.code.shutdown().await;
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(10), driving).await;
+        assert!(ended.is_ok_and(|done| done.is_ok()));
+        assert!(state.code_driver.lock().unwrap().is_none());
     }
 }
