@@ -19,9 +19,9 @@ use futures_util::{FutureExt, SinkExt, Stream, StreamExt};
 use hive_protocol::keymap::Keymap;
 use hive_protocol::multiplayer::ViewAt;
 use hive_protocol::{
-    AccountDir, AgentState, Control, DiffBase, Frame, FrameCodec, FrameError, FrameType, GhAccount,
-    LineSide, PullAction, PullForm, PushAt, Role, RunAction, SessionTarget, Settings, SpaceEnv,
-    TableEdit, WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
+    AccountDir, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec, FrameError,
+    FrameType, GhAccount, LineSide, PullAction, PullForm, PushAt, Role, RunAction, SessionTarget,
+    Settings, SpaceEnv, TableEdit, WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
 };
 use serde_json::{json, Value};
 use tauri::http::Response;
@@ -2396,6 +2396,66 @@ impl Host {
             .send(0, &Control::SearchFiles { worktree, query })
     }
 
+    /// The editor shows the file (30.2a); the answer arrives as `code_status`.
+    pub fn code_open(
+        &self,
+        worktree: String,
+        path: String,
+        version: Option<String>,
+    ) -> Result<(), String> {
+        let open = Control::CodeOpen {
+            worktree,
+            path,
+            version,
+        };
+        self.link().send(0, &open)
+    }
+
+    /// The editor's changes to an open file (30.2a); nothing is answered.
+    pub fn code_edit(
+        &self,
+        worktree: String,
+        path: String,
+        seq: u64,
+        changes: Vec<CodeChange>,
+    ) -> Result<(), String> {
+        let edit = Control::CodeEdit {
+            worktree,
+            path,
+            seq,
+            changes,
+        };
+        self.link().send(0, &edit)
+    }
+
+    /// The editor no longer shows the file (30.2a).
+    pub fn code_close(&self, worktree: String, path: String) -> Result<(), String> {
+        self.link().send(0, &Control::CodeClose { worktree, path })
+    }
+
+    /// The answer arrives as `code_status`.
+    pub fn restart_code_server(&self, worktree: String, language: String) -> Result<(), String> {
+        let restart = Control::RestartCodeServer { worktree, language };
+        self.link().send(0, &restart)
+    }
+
+    /// The answer arrives as `settings` or `settings_failed`.
+    pub fn trust_project(&self, project: String, allowed: bool) -> Result<(), String> {
+        self.link()
+            .send(0, &Control::TrustProject { project, allowed })
+    }
+
+    /// The answer arrives as `code_log`.
+    pub fn get_code_log(&self, worktree: String, language: String) -> Result<(), String> {
+        self.link()
+            .send(0, &Control::GetCodeLog { worktree, language })
+    }
+
+    /// The answer arrives as `code_servers`.
+    pub fn list_code_servers(&self) -> Result<(), String> {
+        self.link().send(0, &Control::ListCodeServers)
+    }
+
     /// The answer arrives as `file`.
     pub fn open_file(&self, worktree: String, path: String, base: DiffBase) -> Result<(), String> {
         let open = Control::OpenFile {
@@ -3249,6 +3309,8 @@ const REMOTE_TO_UI: &[&str] = &[
     "folder_created",
     "file_deleted",
     "file_op_failed",
+    "code_status",
+    "code_log",
     "pulls",
     "pull",
     "pull_done",
@@ -3791,6 +3853,77 @@ pub mod commands {
         query: String,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.search_files(worktree, query)
+    }
+
+    #[tauri::command]
+    pub fn code_open(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        worktree: String,
+        path: String,
+        version: Option<String>,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.code_open(worktree, path, version)
+    }
+
+    #[tauri::command]
+    pub fn code_edit(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        worktree: String,
+        path: String,
+        seq: u64,
+        changes: Vec<CodeChange>,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .code_edit(worktree, path, seq, changes)
+    }
+
+    #[tauri::command]
+    pub fn code_close(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        worktree: String,
+        path: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.code_close(worktree, path)
+    }
+
+    #[tauri::command]
+    pub fn restart_code_server(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        worktree: String,
+        language: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .restart_code_server(worktree, language)
+    }
+
+    #[tauri::command]
+    pub fn trust_project(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        project: String,
+        allowed: bool,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.trust_project(project, allowed)
+    }
+
+    #[tauri::command]
+    pub fn get_code_log(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        worktree: String,
+        language: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.get_code_log(worktree, language)
+    }
+
+    /// The local service's (Settings).
+    #[tauri::command]
+    pub fn list_code_servers(hive: State<'_, Hive>) -> Result<(), String> {
+        hive.on(None)?.list_code_servers()
     }
 
     #[tauri::command]

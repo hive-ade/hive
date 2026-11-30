@@ -115,10 +115,15 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("mentions", "id"),
     ("mentions", "by"),
     ("mentions", "file"),
+    // A language server's progress line (30.2a; its service keeps 120 characters).
+    ("code_status", "progress"),
 ];
 /// The most characters of a remote's text in [`CLIPPED_LONG`] fields: a review comment's text
 /// is at most 4000.
 pub(crate) const LONG_TEXT: usize = 4096;
+/// The most characters of a remote language server's log (30.2a: its service keeps 64 KiB).
+pub(crate) const CODE_LOG: usize = hive_protocol::CODE_LOG_LIMIT;
+
 /// Fields of one type's messages clipped at [`LONG_TEXT`].
 const CLIPPED_LONG: &[(&str, &str)] = &[("comments", "body")];
 /// People's names of one type's messages (29.14a): without control or bidirectional-override
@@ -369,6 +374,10 @@ fn walk(value: &mut Value, kind: &str, key: &str) -> Result<(), String> {
         Value::Object(fields) => fields
             .iter_mut()
             .try_for_each(|(key, value)| walk(value, kind, key)),
+        Value::String(text) if (kind, key) == ("code_log", "text") => {
+            clip(text, CODE_LOG);
+            Ok(())
+        }
         Value::String(text) if CLIPPED.contains(&key) || CLIPPED_IN.contains(&(kind, key)) => {
             clip(text, TEXT);
             Ok(())

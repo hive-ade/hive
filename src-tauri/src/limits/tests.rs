@@ -337,6 +337,16 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     check(&mut message).unwrap();
     assert_eq!(message, untouched);
     assert_eq!(TEXT, 1024);
+    // A language server's log keeps its 64 KiB, its status's progress line its 1024 (30.2a).
+    let mut log = json!({"type": "code_log", "text": "é".repeat(CODE_LOG + 1)});
+    check(&mut log).unwrap();
+    assert_eq!(log["text"], format!("{}…", "é".repeat(CODE_LOG)));
+    let mut exact = json!({"type": "code_log", "text": "a".repeat(CODE_LOG)});
+    check(&mut exact).unwrap();
+    assert_eq!(exact["text"].as_str().map(str::len), Some(CODE_LOG));
+    let mut status = json!({"type": "code_status", "progress": "é".repeat(TEXT + 1)});
+    check(&mut status).unwrap();
+    assert_eq!(status["progress"], format!("{}…", "é".repeat(TEXT)));
 }
 
 #[test]
