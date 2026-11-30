@@ -860,12 +860,18 @@ async fn bob_drops_and_rejoins(
     let id = u32::try_from(id).unwrap();
     let (watched_out, _bob_out) = output();
     let watched = link.watch_terminal(id, repo.clone(), watched_out).unwrap();
+    // His watch has begun (it is told who drives) before she hands it over: only a
+    // Collaborator watching it may be handed it.
+    driving_until(team_rx, bob, |d| {
+        d["terminal"] == id && d["driver"] == "alice"
+    })
+    .await;
     let over = hive_protocol::Control::HandOver {
         to: "bob".into(),
         app: None,
     };
     hive.drive_terminal(mine, &over).unwrap();
-    driving_until(team_rx, bob, |d| d["you"] == json!(true)).await;
+    driving_until(team_rx, bob, |d| d["terminal"] == id && d["you"] == true).await;
     team_hive
         .write_terminal(watched, "echo bob-$((6 * 7))-before\r")
         .unwrap();
@@ -905,7 +911,7 @@ async fn bob_drops_and_rejoins(
     // Watching it again, the app that drove it drives it again.
     let (watched_out, _bob_out) = output();
     let watched = link.watch_terminal(id, repo.clone(), watched_out).unwrap();
-    driving_until(team_rx, bob, |d| d["you"] == json!(true)).await;
+    driving_until(team_rx, bob, |d| d["terminal"] == id && d["you"] == true).await;
     team_hive
         .write_terminal(watched, "echo bob-$((6 * 7))-again\r")
         .unwrap();
@@ -927,7 +933,7 @@ async fn bob_drops_and_rejoins(
     back_as(team_rx, bob, "viewer").await;
     let (watched_out, _bob_out) = output();
     let watched = link.watch_terminal(id, repo.clone(), watched_out).unwrap();
-    let driving = next_from(team_rx, bob, "driving").await;
+    let driving = driving_until(team_rx, bob, |d| d["terminal"] == id).await;
     assert_eq!(
         (&driving["driver"], &driving["you"]),
         (&json!("alice"), &json!(false)),
