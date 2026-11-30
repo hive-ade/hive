@@ -1,54 +1,103 @@
+<div align="center">
+
+<img src="src-tauri/icons/icon.png" alt="Hive logo" width="112" height="112">
+
 # Hive
 
-Hive is a desktop companion for [Claude Code](https://code.claude.com) agents. You run the interactive `claude` in Hive's embedded terminals, and Hive shows what every agent is doing: its state, its subagents, its worktree and the files it changed. It is built for running many agents in parallel, each in its own git worktree.
+**A fast desktop companion for running many [Claude Code](https://code.claude.com) agents in parallel.**
 
-Hive only **observes** agents, through Claude Code hooks. It never controls them or talks to them: every interaction with an agent happens in its terminal. For convenience it can type a `claude` command into a new terminal (start, resume or fork a session).
+See every agent's state, subagents, worktree and changes at a glance, while you keep working in real terminals.
 
-Why another one: tools like [Orca](https://github.com/stablyai/orca) (Electron + TypeScript) felt heavy with many terminals open. Hive is a Tauri app (the system WebView, no bundled Chromium) with all the work done by a Rust service.
+[![Latest release](https://img.shields.io/github/v/release/lucasreali/hive?label=release&color=f5a623)](https://github.com/lucasreali/hive/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/lucasreali/hive/ci.yml?branch=main&label=ci)](https://github.com/lucasreali/hive/actions/workflows/ci.yml)
+[![macOS](https://img.shields.io/github/actions/workflow/status/lucasreali/hive/macos.yml?branch=main&label=macos)](https://github.com/lucasreali/hive/actions/workflows/macos.yml)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-lightgrey)
+![Built with](https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%20%2B%20React-b7410e)
+![Coverage](https://img.shields.io/badge/line%20coverage-100%25-brightgreen)
+
+[**Download**](https://github.com/lucasreali/hive/releases/latest) · [Features](#features) · [Installation](#installation) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Development](#development)
+
+</div>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hive-light.png">
+  <img src="docs/images/hive-dark.png" alt="Hive: the project tree with agents in every state on the left, a file's diff in the middle, the worktree's changes and commit box on the right">
+</picture>
+
+## Why Hive
+
+You run the interactive `claude` in Hive's embedded terminals, and Hive shows what every agent is doing: its **state**, its **subagents**, its **worktree** and the **files it changed**. It is built for running many agents side by side, each in its own git worktree, without losing track of which one needs you.
+
+- **Observe, never control.** Hive watches agents through Claude Code hooks. It never drives them or talks to them: every interaction with an agent happens in its terminal. For convenience it can type a `claude` command into a new terminal (start, resume or fork a session).
+- **Light with dozens of terminals.** Tools like [Orca](https://github.com/stablyai/orca) (Electron + TypeScript) felt heavy with many terminals open. Hive is a Tauri app (the system WebView, no bundled Chromium) with all the work done by a Rust service.
+- **Your setup stays yours.** Your global Claude Code settings are never touched, and `claude` outside Hive is unaffected.
+- **Local, remote or shared.** Agents run on your machine, on a remote Linux host over ssh, or on a teammate's shared Hive.
 
 ## Features
 
-**Agent states in the sidebar.** The tree is Project → Worktree → Agent. Each live subagent is one small, dim line under its agent: its state, its type, what it is doing and for how long (its own worktree, if any, as the tooltip). States come from Claude Code hooks:
+### Every agent's state, at a glance
+
+<img src="docs/images/agent-states.png" alt="The sidebar: projects, worktrees and agents, each with its state, subagents and context usage" width="300" align="right">
+
+The sidebar tree is **Project → Worktree → Agent**. Each live subagent is one small, dim line under its agent: its state, its type, what it is doing and for how long (its own worktree, if any, as the tooltip). States come from Claude Code hooks:
 
 | State | Color | Meaning |
 |---|---|---|
-| waiting for permission | yellow | a permission prompt is waiting for you |
-| waiting for plan approval | yellow | a plan is waiting for your approval (`ExitPlanMode`) |
-| waiting for your answer | yellow | a question is waiting for your answer (`AskUserQuestion`, an MCP form) |
-| error | red | the turn failed (`StopFailure`) |
-| waiting for you | orange | the turn ended, or the terminal went silent for 5 s (an interrupted turn fires no hook) |
-| working | blue | a prompt or a tool call is running |
-| running subagents | purple | the agent has subagents running |
-| idle | green | the session started and nothing has happened yet |
-| ended | grey | the session ended |
+| waiting for permission | 🟡 yellow | a permission prompt is waiting for you |
+| waiting for plan approval | 🟡 yellow | a plan is waiting for your approval (`ExitPlanMode`) |
+| waiting for your answer | 🟡 yellow | a question is waiting for your answer (`AskUserQuestion`, an MCP form) |
+| error | 🔴 red | the turn failed (`StopFailure`) |
+| waiting for you | 🟠 orange | the turn ended, or the terminal went silent for 5 s (an interrupted turn fires no hook) |
+| working | 🔵 blue | a prompt or a tool call is running |
+| running subagents | 🟣 purple | the agent has subagents running |
+| idle | 🟢 green | the session started and nothing has happened yet |
+| ended | ⚪ grey | the session ended |
 
 The most urgent state wins: a subagent waiting for permission puts its agent in that state. A collapsed project or worktree shows the most urgent state inside it.
 
-**Pending bell.** Waiting for permission, a plan or an answer, error and waiting for you count as pending. The bell in the title bar shows how many agents are pending; clicking it or pressing **F8** jumps to the next one.
+**Pending bell.** Waiting for permission, a plan or an answer, error and waiting for you count as pending. The bell in the title bar shows how many agents are pending; clicking it or pressing **F8** (also **⇧⌘J** on macOS) jumps to the next one.
 
 **Notifications.** A short tone when an agent enters a pending state, and an OS notification when an agent finishes its turn. Interrupting an agent yourself never alerts. No notification (and no pending count) when Hive has focus and that agent's terminal is the one you are looking at.
+
+<br clear="right">
+
+### Terminals and worktrees
 
 **Embedded terminals.** xterm.js tabs, grouped per worktree: the tab bar shows the selected worktree's terminals. A tab running Claude shows the agent's state and the session name Claude gave it. Any number of terminals; only visible ones use WebGL. Pin a tab (its right-click menu, or **Pin the tab** in the command palette) so it is not closed by accident: a pin replaces its ×, and ⌘W, the palette and its menu leave it open until you unpin it. Pinned chats and files stay pinned after a restart.
 
 **Worktrees.** Create one from any local or remote branch. Hive follows Claude Code's convention (`.claude/worktrees/<name>/`, branch `worktree-<name>`, the same as `claude -w <name>`) and copies the files listed in `.worktreeinclude`. The new worktree can open a terminal with `claude` already started. Worktrees created by `claude -w` or by subagents in Hive's terminals go through Hive too, and disappear from the sidebar when Claude removes them. Right-click a worktree to rename it, delete it, open a terminal there, copy its path or open its folder.
 
-**Files, diff and editor.** The side panel (Files | Diff | Sessions | PRs | Actions) shows the worktree's files and git changes, updated live while the agent works. Files open in CodeMirror 6 with a read-only diff against `HEAD`, or against where the worktree's branch left the main branch. You can edit and save: the save is refused if the file changed on disk since you opened it, and a clean buffer reloads by itself. File search by name or content.
-
 **Jujutsu.** In a colocated jj repository (`.jj/` beside `.git`), whose main worktree jj keeps detached, worktrees are compared with the first of the `main`, `master` or `trunk` branches jj exports, and the main worktree's commit box notes that jj rewrites git's index there: commit with jj. Hive never runs `jj`.
-
-**Code references.** Select lines in the viewer or the diff and press **Ctrl+Shift+L**: Hive types `@src/checkout/validators.ts (lines 44–46)` into an agent of that worktree (no Enter; with several agents the file view's button lets you pick one).
-
-**Session history.** The Sessions tab lists the Claude sessions of the shown worktree, including sessions run outside Hive, with their state. Resume one, fork it into a new session, copy its resume command or ID, open its log, or delete it.
-
-**Spaces.** Group projects into spaces (work, personal), each with its own identity for the terminals opened in it: Claude config folder, git name and email, GitHub CLI config folder and account.
-
-**Pull requests and Actions.** The side panel's PRs view lists your pull requests and those waiting for your review, through the GitHub CLI (`gh`) with the space's account: details, checks, reviews, ready, merge, close, check out into a new worktree, or create one from a worktree's branch. The Actions view lists the latest workflow runs, their jobs and the end of a failed job's log, and re-runs or cancels a run. The sidebar shows each worktree's pull request and latest run.
 
 **Sessions restored.** Terminals and agents end when Hive closes (it asks first if an agent is busy). The Claude sessions that were open come back with `claude --resume` the next time Hive starts.
 
-**Add project with a folder browser.** With the service in WSL you can pick a WSL folder or a Windows one (under `/mnt/c`; slower, and without live file updates); with it on Windows, any Windows folder (`C:\...`).
+**Session history.** The Sessions tab lists the Claude sessions of the shown worktree, including sessions run outside Hive, with their state. Resume one, fork it into a new session, copy its resume command or ID, open its log, or delete it.
 
-**Auto-update.** On start Hive checks GitHub for a newer release and shows **Update to vX** in the title bar.
+### Review what the agents changed
+
+**Files, diff and editor.** The side panel (Files | Diff | Comments | Scripts | PRs | Actions | Sessions) shows the worktree's files and git changes, updated live while the agent works. Files open in CodeMirror 6 with a read-only diff against `HEAD`, or against where the worktree's branch left the main branch. You can edit and save: the save is refused if the file changed on disk since you opened it, and a clean buffer reloads by itself. File search by name or content.
+
+**Code references.** Select lines in the viewer or the diff and press **Ctrl+Shift+L**: Hive types `@src/checkout/validators.ts (lines 44–46)` into an agent of that worktree (no Enter; with several agents the file view's button lets you pick one).
+
+### Pull requests and GitHub Actions
+
+<p align="center">
+  <img src="docs/images/pull-requests.png" alt="The PRs view: your pull requests and those waiting for your review, with their checks" width="49%">
+  <img src="docs/images/command-palette.png" alt="The command palette with every command and its shortcut" width="49%">
+</p>
+
+**Pull requests and Actions.** The side panel's PRs view lists your pull requests and those waiting for your review, through the GitHub CLI (`gh`) with the space's account: details, checks, reviews, ready, merge, close, check out into a new worktree, or create one from a worktree's branch. The Actions view lists the latest workflow runs, their jobs and the end of a failed job's log, and re-runs or cancels a run. The sidebar shows each worktree's pull request and latest run.
+
+**Command palette.** Every command, agent, worktree and text in files is one shortcut away (**⇧⌘P** / **Ctrl+Shift+P**).
+
+### And more
+
+- **Spaces.** Group projects into spaces (work, personal), each with its own identity for the terminals opened in it: Claude config folder, git name and email, GitHub CLI config folder and account.
+- **Remote hosts.** On macOS, run agents on remote Linux machines over ssh, beside your local ones; they keep running when the link drops. See [Remote hosts](#remote-hosts).
+- **Sharing.** Share a remote host's Hive with named teammates, with Owner, Collaborator and Viewer roles. See [Sharing a remote Hive](#sharing-a-remote-hive).
+- **Add project with a folder browser.** With the service in WSL you can pick a WSL folder or a Windows one (under `/mnt/c`; slower, and without live file updates); with it on Windows, any Windows folder (`C:\...`).
+- **Auto-update.** On start Hive checks GitHub for a newer release and shows **Update to vX** in the title bar.
+- **Light and dark themes**, following the system or chosen in the settings, with a color-blind diff palette.
 
 ## Platforms and requirements
 
@@ -120,11 +169,11 @@ A program in Hive's terminals, such as Claude Code's Computer Use, gets its macO
 1. **Add a project**: **Ctrl+Shift+O**, then pick the repository folder (with the service in WSL, choose `WSL` or `Windows` in the selector first).
 2. **Create a worktree**: **Ctrl+Shift+N**, give it a name (`^[a-z0-9][a-z0-9._-]*$`), pick the base branch and keep "Start claude in the terminal" ticked.
 3. **Work in the terminal** as usual. The agent appears in the sidebar under its worktree, with its state.
-4. **Press F8** whenever the bell shows something pending.
+4. **Press F8** (or **⇧⌘J** on macOS) whenever the bell shows something pending.
 
 | Action | Windows | macOS |
 |---|---|---|
-| Next pending agent | F8 | F8 |
+| Next pending agent | F8 | ⇧⌘J or F8 |
 | Command palette | Ctrl+Shift+P | ⇧⌘P |
 | Worktree picker → new terminal | Ctrl+Shift+T | ⇧⌘T |
 | Split terminal | Ctrl+Shift+D | ⇧⌘D |
@@ -360,7 +409,7 @@ Only through the package managers' CLIs, never by editing manifests or lockfiles
 
 ## Status
 
-A personal project in active development (see the [releases](https://github.com/lucasreali/hive/releases)): expect rough edges.
+A personal project in active development (see the [releases](https://github.com/lucasreali/hive/releases)): expect rough edges. Bug reports and ideas are welcome in [issues](https://github.com/lucasreali/hive/issues).
 
 ## License
 
