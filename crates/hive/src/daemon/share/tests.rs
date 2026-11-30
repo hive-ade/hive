@@ -4234,7 +4234,23 @@ async fn a_terminal_opened_while_shared_tells_its_opener_its_id_and_driver() {
     let told = drained_frames(&mut to_alice).0;
     let owner = state.owner_author().login;
     assert_eq!(driving_on(&told, 4), [(owner, true)]);
-    state.close(&alice, 4);
+    // Its close ends it (not a watch's channel).
+    state.close_terminal(&alice, 4).await;
+    // A watch of a terminal with no driver known: told nothing more, drives nothing.
+    let (bob, mut to_bob, _) = super::super::test_guest(&state, ShareRole::Collaborator, None);
+    bob.sent_worktree(&shared_repo);
+    let _terminal = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    state.drives.forget(5);
+    state.watch(&bob, 13, (5, 0)).await;
+    assert!(bob.spectating.watches(13) && !state.drives(&bob, 5));
+    assert!(driving_on(&drained_frames(&mut to_bob).0, 13).is_empty());
+    // Sharing off: one opened then is told nothing of who drives.
+    state.share.store.set(Sharing::default()).unwrap();
+    state.apply_sharing();
+    state.open(&alice, 6, &shared_repo, (80, 24), None).await;
+    assert!(driving_on(&drained_frames(&mut to_alice).0, 6).is_empty());
+    state.close_terminal(&alice, 6).await;
     state.end_sharing();
 }
 
