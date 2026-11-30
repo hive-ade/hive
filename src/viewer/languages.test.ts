@@ -332,3 +332,83 @@ test("a stray character is plain in Hive's modes; an open comment runs to the en
     ["still", "string"],
   ]);
 });
+
+test("an ignore file's unclosed `[` and trailing `\\` are plain, never a stuck parser", async () => {
+  expect(await tokens(".gitignore", "[")).toEqual([]);
+  expect(await tokens(".gitignore", "foo[bar\n[[[")).toEqual([]);
+  expect(await tokens(".gitignore", "a[\\")).toEqual([["\\", "escape"]]);
+  expect(await tokens(".gitignore", "x\\")).toEqual([["\\", "escape"]]);
+  expect(await tokens(".gitignore", "[a[b]")).toEqual([["[b]", "operator"]]);
+});
+
+test("GraphQL's keywords are fields inside a selection, but `on`; Prisma's `model {` names nothing", async () => {
+  expectInOrder(await tokens("a.graphql", "{ node { type input ... on User } }"), [
+    ["type", "propertyName"],
+    ["input", "propertyName"],
+    ["on", "keyword"],
+    ["User", "typeName"],
+  ]);
+  expectInOrder(await tokens("a.graphql", "{ a }\ntype T { b: Int }"), [
+    ["type", "keyword"],
+    ["b", "propertyName"],
+  ]);
+  expectInOrder(await tokens("a.prisma", "model {\n  id Int\n}"), [
+    ["model", "keyword"],
+    ["id", "propertyName"],
+    ["Int", "typeName"],
+  ]);
+});
+
+test("a justfile line's first word is a recipe only before a `:` that is not `:=`", async () => {
+  expect(await tokens("justfile", "build a b='x': dep")).toContainEqual(["build", "labelName"]);
+  expect(await tokens("justfile", "x y := 1")).not.toContainEqual(["x", "labelName"]);
+  expect(await tokens("justfile", "word only")).toEqual([]);
+});
+
+/** A seeded generator (mulberry32), so the corpus is the same on every run. */
+function random(seed: number) {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let r = Math.imul(a ^ (a >>> 15), 1 | a);
+    r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** A file for each of Hive's own modes. */
+const MODES = ["a.jsonc", ".gitignore", "Makefile", "justfile", "a.prisma", "a.graphql"];
+/** Characters every mode reads specially, then printable ASCII. */
+const SPECIAL = `"'\`[]{}()\\/*?!#@$:=|&.-+\t `;
+const PRINTABLE = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join("");
+
+test("every Hive mode reads arbitrary printable lines without throwing (30.1)", async () => {
+  const next = random(30_1);
+  const pick = (chars: string) => chars[Math.floor(next() * chars.length)];
+  for (const path of MODES) {
+    for (let file = 0; file < 40; file++) {
+      const lines = Array.from({ length: 12 }, () =>
+        Array.from({ length: Math.floor(next() * 60) }, () =>
+          pick(next() < 0.5 ? SPECIAL : PRINTABLE),
+        ).join(""),
+      );
+      const text = lines.join("\n");
+      const found = await tokens(path, text);
+      // Every token is a stretch of the text, in order.
+      expect([path, text, found.every(([t]) => text.includes(t))]).toEqual([path, text, true]);
+    }
+  }
+});
+
+test("one long line parses in linear time in every Hive mode (30.1)", async () => {
+  const shapes = ["a", "[", "a[", "a-", ":", "a:=", '"', '"""', "/*", "@", "$(", "{", "a ", "\\"];
+  for (const path of MODES) {
+    for (const shape of shapes) {
+      const line = shape.repeat(Math.ceil(40_000 / shape.length));
+      const start = performance.now();
+      await tokens(path, line);
+      const took = performance.now() - start;
+      expect([path, shape, took < 500]).toEqual([path, shape, true]);
+    }
+  }
+});

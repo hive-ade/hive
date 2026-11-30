@@ -70,12 +70,14 @@ const ignore: StreamParser<unknown> = {
     }
     if (stream.sol() && stream.match("!")) return "operator";
     if (stream.match(/^(?:\*\*|\*|\?)/)) return "operator";
-    if (stream.match(/^\[(?:[^\]\\]|\\.)*\]/)) return "operator";
+    // A class never holds a `[`, so an unclosed one is read once, not again from each `[`.
+    if (stream.match(/^\[(?:[^\][\\]|\\.)*\]/)) return "operator";
     if (stream.match("\\")) {
       stream.next();
       return "escape";
     }
-    stream.eatWhile(/[^*?[\\]/);
+    // An unclosed `[` is a plain character.
+    if (!stream.eatWhile(/[^*?[\\]/)) stream.next();
     return null;
   },
   languageData: { commentTokens: { line: "#" } },
@@ -119,6 +121,15 @@ const makefile: StreamParser<unknown> = {
 
 const JUST_KEYWORDS = /^(?:set|alias|export|import|mod|unexport)\b/;
 
+/**
+ * A word starting a justfile's line: a recipe's name when the line's first `:` after it is not
+ * `:=` (its parameters come between), else plain. One scan of the line, so a long one is linear.
+ */
+function justRecipe(stream: StringStream): string | null {
+  const colon = stream.string.indexOf(":", stream.pos);
+  return colon >= 0 && stream.string[colon + 1] !== "=" ? "labelName" : null;
+}
+
 /** justfiles: settings, variables, recipes and their attributes, `{{ … }}` interpolation. */
 const justfile: StreamParser<unknown> = {
   name: "justfile",
@@ -127,7 +138,7 @@ const justfile: StreamParser<unknown> = {
       if (stream.match(/^\[[^\]]*\]/)) return "meta";
       if (stream.match(JUST_KEYWORDS)) return "keyword";
       if (stream.match(/^[A-Za-z_][\w-]*(?=\s*:=)/)) return "variableName.definition";
-      if (stream.match(/^@?[A-Za-z_][\w-]*(?=[^:\n]*:(?!=))/)) return "labelName";
+      if (stream.match(/^@?[A-Za-z_][\w-]*/)) return justRecipe(stream);
     }
     if (stream.eatSpace()) return null;
     if (stream.match("{{")) return "meta";
@@ -183,10 +194,10 @@ const prisma: StreamParser<PrismaState> = {
       state.named = true;
       return "keyword";
     }
-    if (state.named && stream.match(/^\w+/)) {
-      state.named = false;
-      return "typeName";
-    }
+    // Only the word right after a block's keyword is its name (`model {` has none).
+    const named = state.named;
+    state.named = false;
+    if (named && stream.match(/^\w+/)) return "typeName";
     if (stream.match(/^@@?[\w.]+/)) return "annotation";
     if (quoted(stream)) return "string";
     if (stream.match(/^-?\d+(?:\.\d+)?/)) return "number";
@@ -211,8 +222,8 @@ const prisma: StreamParser<PrismaState> = {
 const GRAPHQL_KEYWORDS =
   /^(?:query|mutation|subscription|fragment|on|type|interface|union|enum|input|scalar|schema|extend|directive|implements|repeatable)\b/;
 
-/** Whether a GraphQL reader is inside a `"""` block string. */
-type GraphqlState = { block: boolean };
+/** Whether a GraphQL reader is inside a `"""` block string, and how deep in `{ … }`. */
+type GraphqlState = { block: boolean; depth: number };
 
 /** The rest of a `"""` block string from the stream's place; `state` says if it goes on. */
 function blockString(stream: StringStream, state: GraphqlState): string {
@@ -225,7 +236,7 @@ function blockString(stream: StringStream, state: GraphqlState): string {
 /** GraphQL schemas and queries: keywords, types, fields, variables, directives, strings. */
 const graphql: StreamParser<GraphqlState> = {
   name: "graphql",
-  startState: () => ({ block: false }),
+  startState: () => ({ block: false, depth: 0 }),
   token(stream, state) {
     if (state.block) return blockString(stream, state);
     if (stream.eatSpace()) return null;
@@ -233,7 +244,8 @@ const graphql: StreamParser<GraphqlState> = {
     if (comment) return comment;
     if (stream.match('"""')) return blockString(stream, state);
     if (quoted(stream)) return "string";
-    if (stream.match(GRAPHQL_KEYWORDS)) return "keyword";
+    // Inside `{ … }` a keyword's word is a field (`{ node { type } }`), but `... on`.
+    if (stream.match(state.depth > 0 ? /^on\b/ : GRAPHQL_KEYWORDS)) return "keyword";
     if (stream.match(/^(?:true|false)\b/)) return "bool";
     if (stream.match(/^null\b/)) return "null";
     if (stream.match(/^\$\w+/)) return "variableName";
@@ -243,6 +255,8 @@ const graphql: StreamParser<GraphqlState> = {
     if (stream.match(/^[_a-z]\w*/)) return "propertyName";
     if (stream.match("...")) return "operator";
     const ch = stream.next();
+    if (ch === "{") state.depth++;
+    if (ch === "}") state.depth = Math.max(0, state.depth - 1);
     return ch === "{" || ch === "}"
       ? "brace"
       : ch === "(" || ch === ")"
