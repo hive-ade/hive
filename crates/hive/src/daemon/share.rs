@@ -823,6 +823,12 @@ fn seat(state: &State, name: Option<&str>, generation: u64, hello: Option<Contro
         {
             Outcome::Refused(format!("an app_id is at most {MAX_APP_ID} bytes"))
         }
+        // Presence names an app by it (29.18).
+        Some(Control::Hello {
+            app_id: Some(id), ..
+        }) if !sharing::printable(&id) => {
+            Outcome::Refused("an app_id holds no control or direction characters".into())
+        }
         Some(Control::Hello { .. }) => match share.listed(name, generation) {
             Err(unlisted) => unlisted.into(),
             Ok(guest) => {
@@ -1248,3 +1254,6 @@ mod tests;
 
 #[cfg(test)]
 pub(super) mod testing;
+
+#[cfg(test)]
+mod hostile;

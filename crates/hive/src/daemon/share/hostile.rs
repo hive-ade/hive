@@ -1,0 +1,417 @@
+//! A teammate cannot harm the owner (29.18, `docs/spike/multiplayer.md` §8, service side):
+//! hostile teammates' apps ([`GuestClient`]) against a real in-process service, the owner's
+//! app on its own socket. Each attack is refused, dropped or capped, and through each the owner
+//! is still answered and still gets its terminal's output, and a teammate's other app is still
+//! served.
+//!
+//! Attacks covered elsewhere, each with the owner's service up: a peer not on the list, a
+//! hook, another version, an oversize or late `hello` and refusals held open (`tests.rs`, the
+//! pending and refusing pools); a ninth teammate; a planted shared folder; a teammate that stops
+//! reading (the owner keeps receiving) and one past 1000 messages a second; every place a
+//! request names, `..` and links included; a Viewer's every Collaborator's and owner's request;
+//! a watcher's input, resize and close; a watcher that never reads (the terminal never
+//! stalls); the comment cap; the GitHub budget.
+
+use super::testing::*;
+use super::*;
+use hive_protocol::multiplayer::ViewTab;
+use hive_protocol::{DiffBase, Person, ShareRole};
+
+/// Sharing on for the `default` space, with `bob` (this process's user).
+fn sharing_with(state: &Arc<State>, bob: Person) {
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![bob])
+    };
+    state.share.store.set(sharing).unwrap();
+    state.apply_sharing();
+}
+
+/// What a hostile teammate is up against: the owner's app, connected, with a terminal of the
+/// shared repository on its channel 1 (the service's 5), and the teammate's calm app ("calm"),
+/// past what it is sent when welcomed.
+struct Lab {
+    state: Arc<State>,
+    shared_repo: String,
+    owner: GuestClient,
+    typed: tokio::sync::mpsc::UnboundedReceiver<crate::terminal::Input>,
+    output: crate::terminal::Output,
+    calm: GuestClient,
+}
+
+impl Lab {
+    async fn new(dir: &std::path::Path, role: ShareRole) -> Self {
+        let (state, shared_repo, _own) = two_spaces(dir);
+        let mut bob = person("bob", role);
+        bob.display = "Bob".into();
+        sharing_with(&state, bob);
+        let owner = GuestClient::owner(&state).await;
+        let session = (state.apps.all().into_iter()).find(|s| s.owner()).unwrap();
+        let (typed, output) = fake_terminal(&state, &session, (5, 1), &shared_repo);
+        state.rescope(true);
+        let (mut calm, welcome) = GuestClient::join(&state, Some("calm")).await;
+        assert!(matches!(welcome, Control::Welcome { .. }), "{welcome:?}");
+        calm.until(|m| matches!(m, Control::Terminals { .. })).await;
+        Self {
+            state,
+            shared_repo,
+            owner,
+            typed,
+            output,
+            calm,
+        }
+    }
+
+    /// The owner is answered, gets its terminal's output, and nothing a teammate sent reached
+    /// that terminal; the teammate's calm app is answered too.
+    async fn unharmed(&mut self) {
+        self.owner.still_served().await;
+        assert!(self.output.send(b"still here").await);
+        let shown = self.owner.output().await;
+        assert_eq!((shown.channel, &shown.payload[..]), (1, &b"still here"[..]));
+        assert!(self.typed.try_recv().is_err(), "a teammate typed in it");
+        assert_eq!(self.state.listed()[&5].cols, 80);
+        assert!(self.calm.send(&Control::ListProjects).await);
+        self.calm
+            .until(|m| matches!(m, Control::Projects { .. }))
+            .await;
+    }
+
+    /// The teammate's hostile app ("hostile"), welcomed, past what it is sent then.
+    async fn hostile(&self) -> GuestClient {
+        let (mut client, welcome) = GuestClient::join(&self.state, Some("hostile")).await;
+        assert!(matches!(welcome, Control::Welcome { .. }), "{welcome:?}");
+        client
+            .until(|m| matches!(m, Control::Terminals { .. }))
+            .await;
+        client
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forged_hello_role_app_or_author_is_never_believed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut lab = Lab::new(tmp.path(), ShareRole::Collaborator).await;
+    let state = lab.state.clone();
+    // A role no app has, or a hook's: refused before it is seated.
+    let mut hello = serde_json::to_value(app()).unwrap();
+    for role in ["owner", "hook"] {
+        hello["role"] = role.into();
+        let mut client = GuestClient::connect(&state).await;
+        assert!(client.raw(0, &hello).await);
+        let refused = client.closed().await;
+        assert!(
+            matches!(refused, Some(Control::Error { .. })),
+            "{refused:?}"
+        );
+    }
+    // Who it says it is, alongside: never read. It is who the kernel says.
+    hello["role"] = "app".into();
+    hello["you"] = serde_json::json!({"name": "alice", "display": "Alice", "role": "collaborator"});
+    hello["app_id"] = "forged".into();
+    let mut forged = GuestClient::connect(&state).await;
+    assert!(forged.raw(0, &hello).await);
+    let welcome = forged.next().await;
+    let bob =
+        |w: &Control| matches!(w, Control::Welcome { you: Some(you), .. } if you.name == "bob");
+    assert!(bob(&welcome), "{welcome:?}");
+    // An app id that would show as another's (control or direction characters): refused.
+    for id in ["calm\u{202E}", "a\nb"] {
+        hello["app_id"] = id.into();
+        let mut client = GuestClient::connect(&state).await;
+        assert!(client.raw(0, &hello).await);
+        let refused = Control::Error {
+            message: "an app_id holds no control or direction characters".into(),
+        };
+        assert_eq!(client.closed().await, Some(refused));
+    }
+    // A comment's author and name as the app says: the session's, whatever it wrote.
+    std::fs::write(std::path::Path::new(&lab.shared_repo).join("a.txt"), "a\n").unwrap();
+    let comment = serde_json::json!({
+        "type": "add_comment", "path": lab.shared_repo, "file": "a.txt", "from": 1, "to": 1,
+        "body": "mine", "author": "alice", "author_name": "Alice",
+    });
+    assert!(forged.raw(0, &comment).await);
+    let Control::Comments { comments, .. } = forged
+        .until(|m| matches!(m, Control::Comments { .. }))
+        .await
+    else {
+        panic!()
+    };
+    let by: Vec<_> = (comments.iter())
+        .map(|c| (c.author.as_str(), c.author_name.as_deref()))
+        .collect();
+    assert_eq!(by, [("bob", Some("Bob"))]);
+    lab.unharmed().await;
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_request_that_is_the_owners_alone_is_refused_to_a_collaborator() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut lab = Lab::new(tmp.path(), ShareRole::Collaborator).await;
+    let mut hostile = lab.hostile().await;
+    let requests = super::super::roles::tests::requests();
+    let owners = (requests.into_iter())
+        .filter(|(_, needs)| matches!(needs, super::super::roles::tests::Needs::Owner))
+        .map(|(request, _)| request);
+    for request in owners {
+        assert!(hostile.send(&request).await);
+        hostile.expect_not_allowed(&request).await;
+    }
+    lab.unharmed().await;
+    lab.state.end_sharing();
+}
+
+/// Every kind of frame a teammate's app may send, many times over, each in its own session:
+/// views (with hostile paths), comments, mentions read, alerts, watches, acknowledgements,
+/// resizes and input to a terminal it does not drive, seen marks, project lists and resyncs.
+fn floods(shared_repo: &str) -> Vec<(&'static str, Vec<Frame>)> {
+    let view = |tab: Option<ViewTab>| Control::View {
+        terminal: Some(3),
+        focused: true,
+        visible: true,
+        worktree: Some(shared_repo.to_owned()),
+        tab,
+        line: Some(u32::MAX),
+        following: None,
+    };
+    let path = |path: String| Some(ViewTab::File { path });
+    let watch = Control::WatchTerminal {
+        terminal: 5,
+        from: 0,
+    };
+    let comment = Control::AddComment {
+        path: shared_repo.to_owned(),
+        file: "a.txt".into(),
+        from: 1,
+        to: 1,
+        body: "@alice @bob look".into(),
+    };
+    let seen = Control::MarkSeen {
+        path: shared_repo.to_owned(),
+        base: DiffBase::Head,
+        files: vec!["a.txt".into()],
+        seen: true,
+    };
+    let control = |message: &Control| Frame::control(0, message);
+    vec![
+        (
+            "views",
+            vec![
+                control(&view(path("../../etc/passwd".into()))),
+                control(&view(path("x".repeat(10_000)))),
+                control(&view(path("\u{202E}txt.exe".into()))),
+                control(&view(None)),
+            ],
+        ),
+        ("comments", vec![control(&comment)]),
+        (
+            "mentions read",
+            vec![control(&Control::ReadMention {
+                id: "x".repeat(300),
+            })],
+        ),
+        (
+            "alerts",
+            vec![
+                control(&Control::AlertFor { every: true }),
+                control(&Control::AlertFor { every: false }),
+            ],
+        ),
+        (
+            "watches",
+            vec![
+                Frame::control(3, &watch),
+                Frame::control(3, &Control::UnwatchTerminal),
+            ],
+        ),
+        (
+            "a watcher's acks, resizes, input and close",
+            vec![
+                Frame::control(3, &watch),
+                Frame::control(3, &Control::Ack { bytes: u32::MAX }),
+                Frame::control(3, &Control::Resize { cols: 1, rows: 1 }),
+                Frame::terminal(3, b"rm -rf ~\r".to_vec()),
+                Frame::terminal(1, b"rm -rf ~\r".to_vec()),
+                Frame::terminal(5, b"rm -rf ~\r".to_vec()),
+                Frame::control(3, &Control::CloseTerminal),
+            ],
+        ),
+        ("seen marks", vec![control(&seen)]),
+        (
+            "lists",
+            vec![control(&Control::ListProjects), control(&Control::Resync)],
+        ),
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn floods_of_everything_a_teammate_may_send_leave_the_owner_served() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut lab = Lab::new(tmp.path(), ShareRole::Collaborator).await;
+    std::fs::write(std::path::Path::new(&lab.shared_repo).join("a.txt"), "a\n").unwrap();
+    for (what, frames) in floods(&lab.shared_repo) {
+        let mut hostile = lab.hostile().await;
+        // Past the rate's 1000 a second: capped, or dropped with why.
+        let sent = hostile.flood(&frames, 1500).await;
+        assert!(sent > 0, "{what}");
+        lab.unharmed().await;
+        drop(hostile);
+    }
+    // The comments: at most 30 a minute of his, however many he sent.
+    let list = Control::ListComments {
+        path: lab.shared_repo.clone(),
+    };
+    assert!(lab.owner.send(&list).await);
+    let Control::Comments { comments, .. } = lab
+        .owner
+        .until(|m| matches!(m, Control::Comments { .. }))
+        .await
+    else {
+        panic!()
+    };
+    assert!(comments.len() <= COMMENTS_MOST, "{}", comments.len());
+    // The mentions: at most one a comment of each person named.
+    for login in ["alice", "bob"] {
+        assert!(lab.state.mentions.list(login).len() <= COMMENTS_MOST);
+    }
+    lab.state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_oversize_or_broken_frame_drops_only_that_teammates_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut lab = Lab::new(tmp.path(), ShareRole::Viewer).await;
+    use tokio::io::AsyncWriteExt;
+    // A header naming more than a frame may hold, and one of no frame type: its session ends,
+    // nothing of it buffered.
+    let mut oversize = vec![0u8];
+    oversize.extend(0u32.to_be_bytes());
+    oversize.extend(
+        u32::try_from(hive_protocol::MAX_PAYLOAD + 1)
+            .unwrap()
+            .to_be_bytes(),
+    );
+    let unknown = [7u8, 0, 0, 0, 0, 0, 0, 0, 0];
+    for bad in [oversize, unknown.to_vec()] {
+        let mut hostile = lab.hostile().await;
+        hostile.writer.get_mut().write_all(&bad).await.unwrap();
+        hostile.closed().await;
+        lab.unharmed().await;
+    }
+    // Not JSON, or no message: told so, the session kept.
+    let mut hostile = lab.hostile().await;
+    let kind = FrameType::Control;
+    let garbage = Frame {
+        kind,
+        channel: 0,
+        payload: b"{not json".to_vec().into(),
+    };
+    assert!(hostile.frame(garbage).await);
+    assert!(
+        hostile
+            .raw(0, &serde_json::json!({"type": "nonsense"}))
+            .await
+    );
+    for _ in 0..2 {
+        let unexpected = hostile.next().await;
+        assert_eq!(unexpected, super::unexpected());
+    }
+    assert!(hostile.send(&Control::ListProjects).await);
+    hostile
+        .until(|m| matches!(m, Control::Projects { .. }))
+        .await;
+    lab.unharmed().await;
+    lab.state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reconnect_storm_leaves_no_seat_and_a_third_app_or_a_removed_person_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut lab = Lab::new(tmp.path(), ShareRole::Viewer).await;
+    let state = lab.state.clone();
+    // Joined and gone, again and again, some saying goodbye, some not, some never saying hello.
+    for n in 0..100 {
+        match n % 3 {
+            0 => drop(lab.hostile().await),
+            1 => {
+                let mut hostile = lab.hostile().await;
+                assert!(hostile.send(&Control::Bye { end: true }).await);
+                hostile.closed().await;
+            }
+            _ => drop(GuestClient::connect(&state).await),
+        }
+    }
+    lab.unharmed().await;
+    // No seat or pending connection is left of them: only the calm app's.
+    eventually(|| lock(&state.share.guests).len() == 1 && lock(&state.share.pending).is_empty())
+        .await;
+    // A second app of his is seated; a third is not.
+    let mut second = lab.hostile().await;
+    let (_third, busy) = GuestClient::join(&state, Some("third")).await;
+    let message = "you are connected to bob's Hive from 2 apps already".to_owned();
+    assert_eq!(busy, Control::Busy { message });
+    lab.unharmed().await;
+    // Taken off the list: both his apps close at once; the owner is served on.
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(Vec::new())
+    };
+    let set = tokio::task::block_in_place(|| state.set_sharing(sharing));
+    assert!(matches!(set, Control::Sharing { .. }), "{set:?}");
+    second.closed().await;
+    lab.calm.closed().await;
+    lab.owner.still_served().await;
+    assert!(lock(&state.share.guests).is_empty());
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_hostile_view_names_nothing_to_the_owner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut lab = Lab::new(tmp.path(), ShareRole::Viewer).await;
+    let mut hostile = lab.hostile().await;
+    let hostile_paths = [
+        "../../etc/passwd".to_owned(),
+        "/etc/passwd".to_owned(),
+        "x".repeat(10_000),
+        "\u{202E}txt.exe".to_owned(),
+        "a\u{1b}]52;c;aGk=\u{7}".to_owned(),
+    ];
+    for path in hostile_paths {
+        let view = Control::View {
+            terminal: None,
+            focused: true,
+            visible: true,
+            worktree: Some(lab.shared_repo.clone()),
+            tab: Some(ViewTab::File { path: path.clone() }),
+            line: Some(3),
+            following: None,
+        };
+        assert!(hostile.send(&view).await);
+        // The owner is told where he is: the shared worktree, never that tab or its line.
+        let place = (lab.owner)
+            .presence(|p| p.app == "hostile" && p.worktree.is_some())
+            .await;
+        assert_eq!(place.worktree.as_deref(), Some(lab.shared_repo.as_str()));
+        assert_eq!((place.tab, place.line), (None, None), "{path:?}");
+        // A worktree no shared space holds, or none there is: named nowhere.
+        let view = Control::View {
+            terminal: None,
+            focused: true,
+            visible: true,
+            worktree: Some(path),
+            tab: None,
+            line: None,
+            following: None,
+        };
+        assert!(hostile.send(&view).await);
+        let gone = (lab.owner)
+            .presence(|p| p.app == "hostile" && p.worktree.is_none())
+            .await;
+        assert_eq!((gone.worktree, gone.tab), (None, None));
+    }
+    lab.unharmed().await;
+    lab.state.end_sharing();
+}

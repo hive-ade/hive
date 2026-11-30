@@ -661,43 +661,6 @@ async fn the_spaces_are_offered_by_id_and_name() {
 }
 
 /// A git repository `name` in `dir`, by its canonical path.
-fn repo(dir: &std::path::Path, name: &str) -> String {
-    let root = crate::paths::canonical(dir).unwrap().join(name);
-    std::fs::create_dir(&root).unwrap();
-    let status = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&root)
-        .args(["init", "-q", "-b", "main"])
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .status()
-        .unwrap();
-    assert!(status.success());
-    root.display().to_string()
-}
-
-/// A shareable service whose `default` space holds the repository `shared` and a second space
-/// (current) the repository `own`; sharing on for `default`, with bob (this user) a Viewer.
-fn two_spaces(dir: &std::path::Path) -> (Arc<State>, String, String) {
-    let state = shared(dir, &[(me(), "bob")]);
-    let shared_repo = repo(dir, "shared");
-    state.projects.add(&shared_repo).unwrap();
-    let env = hive_protocol::SpaceEnv::default();
-    state
-        .projects
-        .change_spaces(|s| s.create("Own", env))
-        .unwrap();
-    let own = repo(dir, "own");
-    state.projects.add(&own).unwrap();
-    let sharing = Sharing {
-        spaces: vec![crate::spaces::DEFAULT_ID.into()],
-        ..on(vec![person("bob", ShareRole::Viewer)])
-    };
-    state.share.store.set(sharing).unwrap();
-    state.apply_sharing();
-    (state, shared_repo, own)
-}
-
 /// The owner's app, connected through its own socket (a pair): its client end, after its
 /// `welcome` and `settings`.
 async fn owner(state: &Arc<State>) -> Client {
@@ -2339,37 +2302,6 @@ async fn a_collaborators_merge_brought_back_is_theirs_and_committed_by_the_space
         "Bob B <bob@example.com> Alice <alice@example.com>"
     );
     state.end_sharing();
-}
-
-/// A terminal of the owner's `session` (on its `channel`) as the service's `id`, in `cwd`, with
-/// a ring, as a shared service opens one: what is typed in it, and its output.
-fn fake_terminal(
-    state: &State,
-    session: &Session,
-    (id, channel): (u32, u32),
-    cwd: &str,
-) -> (
-    tokio::sync::mpsc::UnboundedReceiver<crate::terminal::Input>,
-    crate::terminal::Output,
-) {
-    let output = crate::terminal::Output::new(channel, session.terminal.clone(), true);
-    let (input, typed) = tokio::sync::mpsc::unbounded_channel();
-    state.inputs().insert(id, (input, output.clone()));
-    session.channels().map(channel, id);
-    let entry = hive_protocol::multiplayer::SharedTerminal {
-        id,
-        opener: "alice".into(),
-        opener_name: "Alice".into(),
-        driver: "alice".into(),
-        driver_name: "Alice".into(),
-        cwd: cwd.into(),
-        worktree: Some(cwd.into()),
-        cols: 80,
-        rows: 24,
-        account: "Default".into(),
-    };
-    state.listed().insert(id, entry);
-    (typed, output)
 }
 
 /// The next frame `client` gets, at most 5 s from now.

@@ -114,7 +114,7 @@ async fn a_remote_past_a_cap_is_dropped_with_why_a_broken_stream_retried() {
 
 /// A `Hive` whose local service links it to the host `gpu`, connected: the app, the local and
 /// the remote test services, and the UI's messages.
-async fn to_gpu(
+pub(super) async fn to_gpu(
     lab: &Lab,
 ) -> (
     Hive,

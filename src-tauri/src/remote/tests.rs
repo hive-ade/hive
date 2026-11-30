@@ -1850,3 +1850,5 @@ async fn a_host_that_keeps_the_link_after_a_goodbye_is_waited_for_once() {
 
 // A remote that misbehaves (26.19).
 mod hostile;
+// A hostile teammate through a shared service (29.18).
+mod hostile_shared;
