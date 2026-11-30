@@ -14,7 +14,8 @@
 //! - `HIVE_CI_ELSEWHERE`: the folder every user's sshd session sets `HIVE_SHARED_ROOT` to, which
 //!   a release build must never use.
 //!
-//! Each of 29.13b–29.17 adds what a teammate can do there once it merges (29.19b's plan).
+//! Each of 29.13b–29.17 adds what a teammate can do there once it merges (29.19b's plan), and
+//! 29.19b bob's link dropping and coming back.
 
 use super::*;
 
@@ -285,6 +286,7 @@ async fn alice_shares_bob_joins_carol_and_dave_are_refused() {
     )
     .await;
     a_mention_reaches_bob_and_he_reads_it((&hive, &mut alice_rx), (&team_hive, &mut team_rx)).await;
+    bob_drops_and_rejoins((&hive, &mut alice_rx), (&team_hive, &mut team_rx)).await;
     guests.end();
     alices.end();
 }
@@ -760,4 +762,192 @@ async fn a_mention_reaches_bob_and_he_reads_it(
     });
     answered.await.unwrap();
     println!("multiplayer-ci: bob's app is alerted for every shared agent");
+}
+
+/// What `rx` receives up to the first time it shows `text`, within [`LONG`].
+async fn shown_until(rx: &mut mpsc::UnboundedReceiver<Vec<u8>>, text: &str) -> String {
+    let mut seen = String::new();
+    let found = tokio::time::timeout(LONG, async {
+        while let Some(bytes) = rx.recv().await {
+            seen.push_str(&String::from_utf8_lossy(&bytes));
+            if seen.contains(text) {
+                return true;
+            }
+        }
+        false
+    });
+    let shown = found.await.unwrap_or(false);
+    assert!(shown, "never shown {text:?}: {seen:?}");
+    seen
+}
+
+/// Kills bob's sshd sessions on the host, his link's among them, as a network drop would end
+/// it (the `ssh` running it ends too, so its result says nothing).
+fn drop_bobs_link() {
+    let _ = run(
+        "HIVE_CI_SSH_TEAM",
+        "bob-box",
+        "pkill -KILL -f '^sshd(-session)?: bob@notty'",
+    );
+}
+
+/// The next `driving` of `host` for which `done` holds, among its next 8.
+async fn driving_until(
+    rx: &mut mpsc::UnboundedReceiver<Value>,
+    host: &str,
+    done: impl Fn(&Value) -> bool,
+) -> Value {
+    for _ in 0..8 {
+        let driving = next_from(rx, host, "driving").await;
+        if done(&driving) {
+            return driving;
+        }
+    }
+    panic!("no such driving from {host} among its next 8")
+}
+
+/// bob's link `host` back, connected and welcomed as a `role` (past any other reconnect on the
+/// way, at most 4): its states since the drop.
+async fn back_as(rx: &mut mpsc::UnboundedReceiver<Value>, host: &str, role: &str) -> Vec<String> {
+    let mut all = Vec::new();
+    for _ in 0..4 {
+        let seen = reach(rx, host, "connected").await;
+        all.extend(states(&seen));
+        let back = seen.last().unwrap();
+        if back["you"]["role"] == role {
+            assert_eq!(back["you"]["name"], "bob", "{back}");
+            return all;
+        }
+    }
+    panic!("{host} never came back as a {role}: {all:?}")
+}
+
+/// 29.19b (spike §4 "When one app drops", §12): bob drives alice's terminal when his link drops
+/// (his sshd session killed). His app comes back with the same `app_id`: welcomed again as Bob,
+/// shown to alice as reconnecting meanwhile and then back as the same app; his watch ended with
+/// the old connection, and watching again he drives again (29.14b). Dropped again, and made a
+/// Viewer meanwhile, he comes back watching only: alice drives, and his keys go nowhere. alice's
+/// link and terminal never notice.
+async fn bob_drops_and_rejoins(
+    (hive, alice_rx): (&Hive, &mut mpsc::UnboundedReceiver<Value>),
+    (team_hive, team_rx): (&Hive, &mut mpsc::UnboundedReceiver<Value>),
+) {
+    let home = ssh("HIVE_CI_SSH_ALICE", "alice-box", "cd ~/shared; pwd -P");
+    let repo = home.trim().to_owned();
+    let owner = hive.on(Some("alice-box")).unwrap();
+    let alices = hive.remotes().unwrap();
+    let guests = team_hive.remotes().unwrap();
+    let bob = "alice@bob-box";
+    let link = team_hive.on(Some(bob)).unwrap();
+
+    // alice opens a second terminal in the shared repository; bob watches it, and she hands
+    // it over to him.
+    let (out, mut alice_out) = output();
+    let mine = owner
+        .open_terminal(repo.clone(), 80, 24, None, out)
+        .unwrap();
+    let id = loop {
+        let listed = next_from(team_rx, bob, "terminals").await;
+        let listed = listed["terminals"].as_array().cloned().unwrap_or_default();
+        if listed.len() == 2 {
+            break listed
+                .iter()
+                .filter_map(|t| t["id"].as_u64())
+                .max()
+                .unwrap();
+        }
+    };
+    let id = u32::try_from(id).unwrap();
+    let (watched_out, _bob_out) = output();
+    let watched = link.watch_terminal(id, repo.clone(), watched_out).unwrap();
+    let over = hive_protocol::Control::HandOver {
+        to: "bob".into(),
+        app: None,
+    };
+    hive.drive_terminal(mine, &over).unwrap();
+    driving_until(team_rx, bob, |d| d["you"] == json!(true)).await;
+    team_hive
+        .write_terminal(watched, "echo bob-$((6 * 7))-before\r")
+        .unwrap();
+    shown_until(&mut alice_out, "bob-42-before").await;
+    let here = present(alice_rx, "alice-box", "bob", |p| p["reconnecting"] == false).await;
+    let his_app = here["app"].clone();
+    assert_eq!(his_app, json!(guests.app_id), "{here}");
+
+    // His link drops: alice sees him reconnecting, as the same app.
+    drop_bobs_link();
+    let away = present(alice_rx, "alice-box", "bob", |p| p["reconnecting"] == true).await;
+    assert_eq!(away["app"], his_app, "{away}");
+    // His app is back by itself, with no new install, welcomed again as the Sharing list's Bob.
+    let states = back_as(team_rx, bob, "collaborator").await;
+    assert_eq!(
+        states.first().map(String::as_str),
+        Some("reconnecting"),
+        "{states:?}"
+    );
+    assert!(!states.contains(&"installing".to_owned()), "{states:?}");
+    let welcome = guests.link(bob).unwrap().lock().unwrap().welcome.clone();
+    let welcome = welcome.unwrap();
+    assert_eq!(
+        welcome["you"],
+        json!({"name": "bob", "display": "Bob", "role": "collaborator"}),
+        "{welcome}"
+    );
+    // The same app back: alice sees it, no longer reconnecting.
+    let back = present(alice_rx, "alice-box", "bob", |p| p["reconnecting"] == false).await;
+    assert_eq!(back["app"], his_app, "{back}");
+    // A watch ends with its connection: his app is told so.
+    loop {
+        let exited = next_from(team_rx, bob, "terminal_exited").await;
+        if exited["channel"] == watched {
+            break;
+        }
+    }
+    // Watching it again, the app that drove it drives it again.
+    let (watched_out, _bob_out) = output();
+    let watched = link.watch_terminal(id, repo.clone(), watched_out).unwrap();
+    driving_until(team_rx, bob, |d| d["you"] == json!(true)).await;
+    team_hive
+        .write_terminal(watched, "echo bob-$((6 * 7))-again\r")
+        .unwrap();
+    shown_until(&mut alice_out, "bob-42-again").await;
+    println!("multiplayer-ci: bob's link dropped and came back; he drives alice's terminal again");
+
+    // Dropped again, and made a Viewer meanwhile: the drive he had goes back to alice.
+    drop_bobs_link();
+    owner.get_sharing().unwrap();
+    let current = next_from(alice_rx, "alice-box", "sharing").await;
+    let mut sharing: hive_protocol::Sharing =
+        serde_json::from_value(current["sharing"].clone()).unwrap();
+    for person in &mut sharing.people {
+        person.role = hive_protocol::ShareRole::Viewer;
+    }
+    owner.set_sharing(sharing).unwrap();
+    let answer = next_from(alice_rx, "alice-box", "sharing").await;
+    assert_eq!(answer["error"], Value::Null, "{answer}");
+    back_as(team_rx, bob, "viewer").await;
+    let (watched_out, _bob_out) = output();
+    let watched = link.watch_terminal(id, repo.clone(), watched_out).unwrap();
+    let driving = next_from(team_rx, bob, "driving").await;
+    assert_eq!(
+        (&driving["driver"], &driving["you"]),
+        (&json!("alice"), &json!(false)),
+        "{driving}"
+    );
+    team_hive
+        .write_terminal(watched, "echo bob-$((6 * 7))-viewer\r")
+        .unwrap();
+    // A round trip on his link: his keystrokes reached her service before she types.
+    link.list_projects().unwrap();
+    next_from(team_rx, bob, "projects").await;
+    hive.write_terminal(mine, "echo alice-$((6 * 7))-after\r")
+        .unwrap();
+    let hers = shown_until(&mut alice_out, "alice-42-after").await;
+    assert!(!hers.contains("bob-42-viewer"), "{hers:?}");
+    // alice's link never dropped.
+    let held = alices.link("alice-box").unwrap();
+    let state = held.lock().unwrap().status.clone().unwrap();
+    assert_eq!(state["state"], "connected", "{state}");
+    hive.close_terminal(mine).unwrap();
+    println!("multiplayer-ci: bob came back a Viewer, watching only; alice drives");
 }
