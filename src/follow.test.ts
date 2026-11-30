@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import {
+  followAlertFor,
   followOpenFile,
   followOpenTable,
   followPanel,
@@ -355,6 +356,30 @@ test("a host left is told this app is nowhere there, even when the one shown is 
   expect(setView.mock.calls.slice(told)).toEqual([[null, false, true, NOWHERE, null]]);
   setFocused(false);
   expect(setView.mock.calls.length).toBe(told + 1);
+  stop();
+});
+
+test("each remote host is told what this app is alerted for, at each welcome and each change (29.16)", () => {
+  const alertFor = mock(async (_every: boolean, _host: string) => {});
+  const link = (state: "connected" | "connecting", since: number) =>
+    ({ state, since }) as HiveState["links"][string];
+  useHive.setState({ links: { gpu: link("connected", 1), box: link("connecting", 1) } });
+  const stop = followAlertFor({ alertFor } as unknown as Transport);
+  // Only a connected host's service, once.
+  expect(alertFor.mock.calls).toEqual([[false, "gpu"]]);
+  useHive.setState({ focused: true });
+  expect(alertFor.mock.calls.length).toBe(1);
+  // The setting changed: every connected host hears it.
+  useHive.setState((s) => ({ alertEvery: true, links: { ...s.links, box: link("connected", 2) } }));
+  expect(alertFor.mock.calls.slice(1)).toEqual([
+    [true, "gpu"],
+    [true, "box"],
+  ]);
+  // A link that dropped and came back (a new welcome) is told again.
+  useHive.setState((s) => ({ links: { ...s.links, gpu: link("connecting", 1) } }));
+  expect(alertFor.mock.calls.length).toBe(3);
+  useHive.setState((s) => ({ links: { ...s.links, gpu: link("connected", 3) } }));
+  expect(alertFor.mock.calls.slice(3)).toEqual([[true, "gpu"]]);
   stop();
 });
 

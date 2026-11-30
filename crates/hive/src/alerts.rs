@@ -23,9 +23,20 @@ pub enum Person<'a> {
     Guest(&'a str),
 }
 
+impl<'a> Person<'a> {
+    /// Who `login` names: the owner when it is the owner's own login (`owner`), else a teammate.
+    pub fn of(login: &'a str, owner: &str) -> Self {
+        if login == owner {
+            Self::Owner
+        } else {
+            Self::Guest(login)
+        }
+    }
+}
+
 /// The agent as it would alert one person who looks at nothing (`states::Agent`'s): its state
 /// needs the user (`pending` before any session saw it), and this change alerts (`alert`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Alarm {
     pub pending: bool,
     pub alert: bool,
@@ -49,6 +60,9 @@ pub struct Session<'a, S> {
 /// What one session is sent for the agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Alerted {
+    /// It is one of the agent's recipients: the change's tone and inbox item (its `alert`) are
+    /// this session's too, even in view or seen.
+    pub recipient: bool,
     pub pending: bool,
     pub notify: bool,
 }
@@ -74,6 +88,7 @@ pub fn targets<S: Copy>(
         .map(|s| {
             let to = recipient(s);
             let alerted = Alerted {
+                recipient: to,
                 pending: to && alarm.pending && !s.seen,
                 notify: to && alarm.alert && !s.watched,
             };
@@ -108,10 +123,12 @@ mod tests {
             alert: true,
         };
         let both = Alerted {
+            recipient: true,
             pending: true,
             notify: true,
         };
         let none = Alerted {
+            recipient: false,
             pending: false,
             notify: false,
         };
@@ -173,6 +190,12 @@ mod tests {
     }
 
     #[test]
+    fn a_login_names_the_owner_or_a_teammate() {
+        assert_eq!(Person::of("me", "me"), Person::Owner);
+        assert_eq!(Person::of("bob", "me"), BOB);
+    }
+
+    #[test]
     fn a_driver_not_connected_hands_the_alerts_to_the_owner() {
         let owner = session(1, Person::Owner);
         let bob_following_carol = Session {
@@ -229,5 +252,9 @@ mod tests {
             [(false, false), (true, false), (true, false), (false, false)]
         );
         assert_eq!(sent(false, false), [(false, false); 4]);
+        // Seen or watched, alice's sessions are still its recipients; bob's is not.
+        let to = targets(Alarm::default(), Some(ALICE), &sessions);
+        let to: Vec<bool> = to.iter().map(|(_, a)| a.recipient).collect();
+        assert_eq!(to, [true, true, true, false]);
     }
 }

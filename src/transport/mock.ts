@@ -91,6 +91,9 @@ export const MOCK_SHARED = {
 
 const WELCOME: ServiceMessage = { type: "welcome", version: "mock", distro: "Ubuntu" };
 
+/** What the mock's services were last told this app is alerted for (29.16's `alert_for`). */
+export const mockAlertFor = { every: false };
+
 const sub = (
   id: string,
   agent_type: string | null,
@@ -2214,6 +2217,9 @@ export function createMockTransport(
     },
     // This Mac's service is the user's own: no one mentions them (29.17's are a joined Hive's).
     async readMention() {},
+    async alertFor(every) {
+      mockAlertFor.every = every;
+    },
     async editComment(path, id, body) {
       const text = body.trim();
       if (!text)

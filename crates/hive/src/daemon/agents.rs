@@ -21,8 +21,8 @@ impl State {
     /// for you in one is seen now (15.6), not at its next event.
     pub(super) async fn view(&self) {
         for (id, agent) in self.agents.lock().await.iter_mut() {
-            if let Some(message) = agent.watch(id, self.watches(agent.channel)) {
-                self.to_app(agent.channel, &message).await;
+            if let Some(message) = agent.watch(id, self.watchers(agent.channel)) {
+                self.agent_out(agent, &message, None);
             }
         }
     }
@@ -86,15 +86,15 @@ impl State {
             let place = tokio::task::block_in_place(|| projects::place(&self.projects.list(), cwd));
             place.map(|(_, worktree)| worktree)
         };
-        agent.watched = self.watches(channel);
+        agent.viewed_by(self.watchers(channel));
         let now = Instant::now();
         agent.clock(now, crate::hook::now_ms());
         if let Some(state) = agent.apply(id, event, sent_ns, now, &place) {
-            self.to_app(channel, &state).await;
+            self.agent_out(agent, &state, None);
         }
         // After the state that lists them as ended (28.8).
         for finished in agent.finished(id) {
-            self.to_app(channel, &finished).await;
+            self.agent_out(agent, &finished, None);
         }
         if event.subagent.is_none() {
             self.turn_snapshot(id, agent.worktree.as_deref(), &event.kind);
@@ -196,7 +196,7 @@ impl State {
         agent.claude_dir = claude_dir;
         let state = agent.message(&id);
         self.to_app(channel, &agent.detected(&id)).await;
-        self.to_app(channel, &state).await;
+        self.agent_out(&agent, &state, None);
         // A resumed session already has its name.
         self.retitle(&id, &mut agent).await;
         agents.insert(id, agent);
@@ -252,7 +252,7 @@ impl State {
         let agents = self.agents.lock().await;
         for (id, agent) in agents.iter() {
             self.to_app(agent.channel, &agent.detected(id)).await;
-            self.to_app(agent.channel, &agent.message(id)).await;
+            self.agent_out(agent, &agent.message(id), None);
             if let Some(title) = agent.title.clone() {
                 let id = id.clone();
                 self.to_app(agent.channel, &Control::AgentTitle { id, title })
@@ -278,12 +278,16 @@ impl State {
         let scope = self.scope_if(true);
         let none = std::collections::HashSet::new();
         for (id, agent) in agents.iter() {
-            let mut messages = vec![agent.detected(id), agent.message(id)];
+            session.deliver(agent.channel, &agent.detected(id), (scope.as_ref(), &none));
+            // Its own alerts (29.16).
+            self.agent_out(agent, &agent.message(id), Some(session.id));
             let title = agent.title.clone();
-            messages.extend(title.map(|title| Control::AgentTitle {
+            let mut messages: Vec<Control> = (title.map(|title| Control::AgentTitle {
                 id: id.clone(),
                 title,
-            }));
+            }))
+            .into_iter()
+            .collect();
             messages.extend(agent.usage.message(id));
             for message in &messages {
                 session.deliver(agent.channel, message, (scope.as_ref(), &none));
@@ -302,12 +306,12 @@ impl State {
         let clock = (Instant::now(), crate::hook::now_ms());
         for (id, agent) in agents.iter_mut() {
             let output = last_output.get(&agent.channel);
-            agent.watched = self.watches(agent.channel);
+            agent.viewed_by(self.watchers(agent.channel));
             agent.clock(clock.0, clock.1);
             if let Some(message) =
                 output.and_then(|&output| agent.reconcile(id, silence, output, now))
             {
-                self.to_app(agent.channel, &message).await;
+                self.agent_out(agent, &message, None);
             }
             // While it may be interrupted, its transcript is read every tick for the interrupt.
             if agent.busy() {
@@ -328,7 +332,7 @@ impl State {
             if agent.usage.interrupted()
                 && let Some(message) = agent.interrupt(id, now)
             {
-                self.to_app(agent.channel, &message).await;
+                self.agent_out(agent, &message, None);
             }
         }
         self.expire_background(&mut agents, now).await;
@@ -340,7 +344,7 @@ impl State {
     async fn expire_background(&self, agents: &mut HashMap<String, Agent>, now: Instant) {
         for (id, agent) in agents.iter_mut() {
             if let Some(message) = agent.expire(id, now) {
-                self.to_app(agent.channel, &message).await;
+                self.agent_out(agent, &message, None);
             }
         }
     }

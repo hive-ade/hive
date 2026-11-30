@@ -3941,7 +3941,8 @@ button.chevron:hover {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
-.context-menu [role="menuitem"] {
+.context-menu [role="menuitem"],
+.context-menu [role="menuitemcheckbox"] {
   display: flex;
   flex-shrink: 0;
   align-items: center;
@@ -3954,7 +3955,9 @@ button.chevron:hover {
 }
 
 .context-menu [role="menuitem"]:hover:not(:disabled),
-.context-menu [role="menuitem"]:focus-visible {
+.context-menu [role="menuitem"]:focus-visible,
+.context-menu [role="menuitemcheckbox"]:hover,
+.context-menu [role="menuitemcheckbox"]:focus-visible {
   background: var(--hover);
   outline: none;
 }
@@ -3979,7 +3982,8 @@ button.chevron:hover {
 }
 
 /* A menu item's leading icon (7.7), muted; agent state icons keep their color. */
-.context-menu [role="menuitem"] > svg:not(.state-icon) {
+.context-menu [role="menuitem"] > svg:not(.state-icon),
+.context-menu [role="menuitemcheckbox"] > svg:not(.state-icon) {
   flex: none;
   color: var(--text-2);
 }
@@ -3993,6 +3997,11 @@ button.chevron:hover {
   padding: 4px 10px;
   color: var(--text-3);
   font-size: 12px;
+}
+
+/* A setting the menu switches (29.16): its check holds its place when off. */
+.context-menu [role="menuitemcheckbox"][aria-checked="false"] > svg {
+  visibility: hidden;
 }
 
 .context-menu hr {

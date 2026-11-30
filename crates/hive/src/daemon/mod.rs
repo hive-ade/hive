@@ -8,6 +8,7 @@
 //! `agents` follows the agents detected in them.
 
 mod agents;
+mod alerting;
 mod app;
 #[cfg(unix)]
 mod claim;
@@ -877,7 +878,7 @@ impl State {
     fn name_of(&self, session: &Session) -> String {
         match &session.who {
             Some(guest) => guest.display.clone(),
-            None => crate::comments::author().login,
+            None => self.owner_author().login,
         }
     }
 
@@ -885,7 +886,7 @@ impl State {
     fn login_of(&self, session: &Session) -> String {
         match &session.who {
             Some(guest) => guest.name.clone(),
-            None => crate::comments::author().login,
+            None => self.owner_author().login,
         }
     }
 
@@ -1017,17 +1018,22 @@ impl State {
     async fn to_app(&self, channel: u32, message: &Control) {
         let sessions = self.apps.all();
         let scope = self.scope(&sessions);
-        // The terminals some session has, and the teammates' (29.13b): only theirs get its
-        // messages.
-        let mut taken: HashSet<u32> = (sessions.iter())
-            .flat_map(|s| s.channels().mapped().collect::<Vec<_>>())
-            .collect();
-        taken.extend(self.foreign().iter().copied());
+        let taken = self.held_terminals(&sessions);
         for session in &sessions {
             let message = self.with_rights(session, message);
             session.deliver(channel, &message, (scope.as_ref(), &taken));
         }
         self.presence_after(message);
+    }
+
+    /// The terminals some of `sessions` has, and the teammates' (29.13b): only theirs get its
+    /// messages.
+    fn held_terminals(&self, sessions: &[Arc<Session>]) -> HashSet<u32> {
+        let mut taken: HashSet<u32> = (sessions.iter())
+            .flat_map(|s| s.channels().mapped().collect::<Vec<_>>())
+            .collect();
+        taken.extend(self.foreign().iter().copied());
+        taken
     }
 
     /// `message` as `session` gets it: a worktree's comments each with what it may do to them
@@ -1073,7 +1079,7 @@ impl State {
 
     /// Whether the terminal `channel` (the service's id) is in view in a focused app window.
     fn watches(&self, channel: u32) -> bool {
-        channel != 0 && self.apps.all().iter().any(|s| s.watched() == channel)
+        !self.watchers(channel).is_empty()
     }
 
     /// The settings, then why the settings file was ignored, if it was, to `session`.

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { NOWHERE } from "../presence";
 import type { HostMessage, ShareRole } from "../protocol";
 import { initialState, useHive } from "../store";
-import { MOCK_OWNER } from "./mock";
+import { MOCK_OWNER, mockAlertFor } from "./mock";
 import {
   guestMay,
   MOCK_ALICE_COMMENT,
@@ -293,4 +293,14 @@ test("alice's comment names this user: their mention comes at each join and is r
   await transport.readMention("1", MOCK_HOST);
   await settle();
   expect(got.filter((m) => m.type === "mentions")).toEqual([]);
+});
+
+test("what this app is alerted for reaches alice's Hive, or the remote's, for every role (29.16)", async () => {
+  const { transport, got } = await joined("viewer");
+  await transport.alertFor(true, ALICE);
+  expect(mockAlertFor.every).toBe(true);
+  await transport.alertFor(false, MOCK_HOST);
+  expect(mockAlertFor.every).toBe(false);
+  await settle();
+  expect(refusals(got)).toEqual([]);
 });

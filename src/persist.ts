@@ -101,6 +101,28 @@ export function saveUnseenOnly(s: HiveState, prev: HiveState): void {
   }
 }
 
+/** Where "Alert me for every shared agent" (29.16) is remembered: this app's, not a service's. */
+const ALERT_STORAGE = "hive.alertEvery";
+
+/** Whether the last run was alerted for every shared agent; off (my agents) when unreadable. */
+export function savedAlertEvery(storage: Pick<Storage, "getItem"> | null = safeStorage()): boolean {
+  try {
+    return storage?.getItem(ALERT_STORAGE) === "true";
+  } catch {
+    return false;
+  }
+}
+
+/** Remembers "Alert me for every shared agent" whenever it changes. */
+export function saveAlertEvery(s: HiveState, prev: HiveState): void {
+  if (s.alertEvery === prev.alertEvery) return;
+  try {
+    safeStorage()?.setItem(ALERT_STORAGE, String(s.alertEvery));
+  } catch {
+    // A full or blocked storage only loses the preference.
+  }
+}
+
 /** Where the agents' order is remembered between runs (a per-window preference, #37). */
 const ORDER_STORAGE = "hive.agentOrder";
 /** How many session ids are remembered; the oldest moves are forgotten first. */

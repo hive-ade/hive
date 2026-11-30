@@ -370,6 +370,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         ),
         (Control::DeleteComment { path: w(), id: 1 }, Viewer),
         (Control::ReadMention { id: "1".into() }, Viewer),
+        (Control::AlertFor { every: true }, Viewer),
         (
             Control::EditComment {
                 path: w(),

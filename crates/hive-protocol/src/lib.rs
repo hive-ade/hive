@@ -1176,6 +1176,12 @@ pub enum Control {
     ReadMention {
         id: String,
     },
+    /// App → service (29.16): what this app is alerted for on a shared service: `every` shared
+    /// agent, or (false, the default) only the agents of the terminals its person drives and of
+    /// the person it follows. Sent after every `welcome` and when the setting changes; any role.
+    AlertFor {
+        every: bool,
+    },
     /// The review comments of the worktree `path` (27.3), oldest first, each where its code is
     /// now. Sent when asked, after a change to them, and after every refresh of the watched
     /// worktree while it has comments.
@@ -4530,6 +4536,12 @@ mod tests {
             br#"{"type":"read_mention","id":"7"}"#
         );
         assert_eq!(Frame::control(0, &read).to_control().unwrap(), read);
+        let every = Control::AlertFor { every: true };
+        assert_eq!(
+            &Frame::control(0, &every).payload[..],
+            br#"{"type":"alert_for","every":true}"#
+        );
+        assert_eq!(Frame::control(0, &every).to_control().unwrap(), every);
         let none = Control::Mentions { items: vec![] };
         assert_eq!(
             &Frame::control(0, &none).payload[..],

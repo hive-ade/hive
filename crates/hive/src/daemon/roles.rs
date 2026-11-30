@@ -96,7 +96,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::ListSessionFiles { .. }
         | Control::Resync
         // Its own mentions (29.17): the person comes from the session.
-        | Control::ReadMention { .. } => see(Vec::new()),
+        | Control::ReadMention { .. }
+        // What its own app is alerted for (29.16).
+        | Control::AlertFor { .. } => see(Vec::new()),
         Control::SelectSpace { id } => see(vec![Space(id.clone())]),
         // Watch a terminal of a shared space, read-only (29.14a).
         Control::WatchTerminal { terminal, .. } => see(vec![Place::Terminal(*terminal)]),
@@ -370,8 +372,9 @@ pub(super) enum Audience {
     /// Only on a terminal's channel the session knows it by: its own terminals' (until 29.14,
     /// the orchestrator's default) and their agents'.
     Terminal,
-    /// As [`Audience::Terminal`], never as an alert (`notify` false until 29.16, the
-    /// orchestrator's default).
+    /// As [`Audience::Terminal`], never as an OS notification (`notify` false): a terminal's
+    /// own notification (OSC 9 / 777) is its owner's (an agent's alerts are each session's own,
+    /// 29.16).
     Quiet,
     /// Only of a worktree the session was sent (its `path` or `worktree`), of a shared space.
     Worktree,
@@ -423,8 +426,10 @@ tables! {
             TerminalOpened | TerminalExited | TerminalReset | Driving | DriveAsked | Badge
             | UnhookedAgent
             | TerminalProgress | CommandFinished | AgentDetected | AgentTitle | AgentUsage
-            | AgentRemoved;
-        Quiet: TerminalNotification | AgentState | BackgroundFinished;
+            | AgentRemoved
+            // Their `pending`, `notify` and `alert` already the session's own (29.16).
+            | AgentState | BackgroundFinished;
+        Quiet: TerminalNotification;
         Worktree:
             Files | Changes | Commits | Comments | Scripts | LineAuthor | SearchResults | File
             | Table | TableEdited | FileSaved | SaveFailed | FileCreated | FileRenamed
@@ -451,7 +456,8 @@ tables! {
             | CreateWorktree | CreateIssueWorktree | RemoveWorktree | RenameWorktree | CreateReview
             | PlanBringBack | BringBack | DiscardReview | WatchWorktree | UnwatchWorktree
             | ExpandIgnored | View | ListChanges | ListCommits | MarkSeen | ListComments
-            | AddComment | ResolveComment | DeleteComment | EditComment | ReadMention | ListScripts
+            | AddComment | ResolveComment | DeleteComment | EditComment | ReadMention | AlertFor
+            | ListScripts
             | ListSessions
             | LocateSession | DeleteSession | MoveSession | WhoWrote | ListSessionFiles
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
