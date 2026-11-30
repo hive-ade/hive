@@ -1761,13 +1761,47 @@ mod tests {
         while let Ok(frame) = watched.try_recv() {
             sent += frame.payload.len();
         }
+        // Another watcher goes on watching once it is driven.
+        let (other, mut others) = mpsc::unbounded_channel();
+        let another = Watcher {
+            key: 7,
+            frames: other,
+            channel: 5,
+            queued: Arc::default(),
+        };
+        assert!(output.watch(another, u64::MAX));
         assert!(output.drive(driver(&watching), None));
+        assert!(output.send(b"on").await);
+        output.ack(u32::MAX);
+        let frame = others.try_recv().unwrap();
+        assert_eq!((frame.channel, &frame.payload[..]), (5, &b"on"[..]));
         let mut replayed = 0;
         while let Ok(frame) = watched.try_recv() {
             assert_eq!(frame.channel, 3);
             replayed += frame.payload.len();
         }
-        assert_eq!(sent + replayed, 12 * chunk.len());
+        assert_eq!(sent + replayed, 12 * chunk.len() + 2);
+        // Driven by another app: the one that drove watches from the end, beside the others.
+        let (next, _next_rx) = mpsc::unbounded_channel();
+        let was = Watcher {
+            key: 9,
+            frames: watching.clone(),
+            channel: 3,
+            queued: Arc::default(),
+        };
+        let other = Driver {
+            key: 11,
+            frames: next,
+            channel: 6,
+        };
+        assert!(output.drive(other, Some(was)));
+        while others.try_recv().is_ok() {}
+        while watched.try_recv().is_ok() {}
+        // A chunk large enough not to wait for their queues.
+        assert!(output.send(&chunk).await);
+        output.ack(u32::MAX);
+        assert_eq!(others.try_recv().unwrap().channel, 5);
+        assert_eq!(watched.try_recv().unwrap().channel, 3);
         // Behind the ring's start when handed over: a reset, then the whole ring.
         let (frames, _app) = mpsc::unbounded_channel();
         let behind = Output::new(1, frames, true);

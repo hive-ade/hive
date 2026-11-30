@@ -4,6 +4,7 @@
 use super::*;
 use hive_protocol::{ShareRole, SpaceEnv, WorktreeStatus};
 use serde_json::json;
+use std::sync::atomic::Ordering;
 
 fn guest() -> Who {
     Some(Guest {
@@ -660,4 +661,41 @@ fn a_teammate_is_told_of_the_terminals_of_the_worktrees_it_was_sent_only() {
     let (owner, mut mine) = session(None, None);
     owner.deliver(0, &all, (Some(&scope), &none));
     assert_eq!(sent(&mut mine), [(0, all)]);
+}
+
+#[test]
+fn an_own_terminal_watched_counts_its_queue_and_is_listed_until_disowned() {
+    let watched = Watched::default();
+    let (frames, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let output = crate::terminal::Output::new(4, frames, true);
+    // A watch of another's terminal is no own one.
+    let _ = watched.start(3, (7, None));
+    let queued = watched.own(4, (9, output.clone()));
+    assert_eq!(watched.owned(), [(4, 9)]);
+    // Its count is the one its writer counts down.
+    queued.fetch_add(10, Ordering::Relaxed);
+    watched.written(4, 6);
+    assert_eq!(queued.load(Ordering::Relaxed), 4);
+    // Own again: the same count for the same terminal, a fresh one for another.
+    assert_eq!(
+        watched.own(4, (9, output.clone())).load(Ordering::Relaxed),
+        4
+    );
+    assert_eq!(
+        watched.own(4, (10, output.clone())).load(Ordering::Relaxed),
+        0
+    );
+    // Disowned with some still queued: held, counted down until written; with none, gone.
+    let queued = watched.own(4, (9, output.clone()));
+    queued.fetch_add(3, Ordering::Relaxed);
+    watched.disown(4);
+    assert!(watched.owned().is_empty() && watched.holds(4));
+    watched.written(4, 3);
+    assert!(!watched.holds(4));
+    let _ = watched.own(5, (9, output));
+    watched.disown(5);
+    assert!(!watched.holds(5));
+    // Disowning a watch that is not an own one leaves it.
+    watched.disown(3);
+    assert!(watched.watches(3));
 }

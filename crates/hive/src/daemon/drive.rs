@@ -610,6 +610,25 @@ mod tests {
         let mut left = drives.left("bob");
         left.sort_unstable();
         assert_eq!(left, [5, 6]);
+        // A driver set or a terminal forgotten drops that terminal's asks only; someone leaving,
+        // their own only.
+        let drive = Drive {
+            session: Some(1),
+            login: "alice".into(),
+            name: "Alice".into(),
+            app_id: None,
+            guest: false,
+        };
+        for terminal in [5, 6] {
+            assert!(drives.ask(terminal, "erin", now));
+        }
+        drives.set(5, drive);
+        assert!(drives.ask(5, "erin", now) && !drives.ask(6, "erin", now));
+        drives.forget(6);
+        assert!(drives.ask(6, "erin", now) && !drives.ask(5, "erin", now));
+        assert!(drives.ask(5, "dave", now));
+        assert_eq!(drives.left("dave"), [5]);
+        assert!(!drives.ask(5, "erin", now));
         // Nothing to orphan of a terminal nobody drives.
         drives.orphan(7, 1);
         assert!(drives.get(7).is_none());

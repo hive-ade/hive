@@ -2736,6 +2736,9 @@ fn commands_reach_the_managed_hive() {
     // Who drives (29.14b): nothing to ask while not connected.
     let over = json!({"id": 1, "to": "bob", "app": null});
     assert_eq!(invoke(&webview, "hand_over", over), not_connected);
+    let one = json!({"id": 1});
+    assert_eq!(invoke(&webview, "take_back", one.clone()), not_connected);
+    assert_eq!(invoke(&webview, "ask_to_drive", one), not_connected);
     let attach = json!({"id": 1, "onData": "__CHANNEL__:2"});
     assert_eq!(
         invoke(&webview, "attach_terminal", attach),
