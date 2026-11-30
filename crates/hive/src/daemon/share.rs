@@ -103,6 +103,39 @@ pub(super) struct Share {
     /// The health of the shared worktrees read for a teammate's project list, by path, and
     /// when ([`HEALTH_KEPT`]).
     health: Mutex<HashMap<String, (Instant, Option<hive_protocol::WorktreeStatus>)>>,
+    /// Each teammate's (by login) git budget ([`GIT_PER_PERSON`]), across their sessions.
+    git: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
+}
+
+/// The most requests that run git over a worktree (changes, seen marks, commits, blame,
+/// search, branches) one teammate has at work at once, across their apps (29.18): each is a
+/// `git status` and more, so eight teammates with 16 each would be 128 at once.
+pub const GIT_PER_PERSON: usize = 2;
+
+/// Whether a teammate's request runs git over a worktree off the frame loop.
+fn runs_git(request: &Control) -> bool {
+    matches!(
+        request,
+        Control::ListChanges { .. }
+            | Control::MarkSeen { .. }
+            | Control::ListCommits { .. }
+            | Control::WhoWrote { .. }
+            | Control::SearchFiles { .. }
+            | Control::ListBranches { .. }
+    )
+}
+
+impl Share {
+    /// A place in the teammate `login`'s git budget, held until dropped; `None` when they have
+    /// [`GIT_PER_PERSON`] at work already. Only the people with some at work are kept.
+    pub(super) fn git_place(&self, login: &str) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let mut budgets = lock(&self.git);
+        budgets.retain(|_, budget| budget.available_permits() < GIT_PER_PERSON);
+        let budget = budgets
+            .entry(login.to_owned())
+            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(GIT_PER_PERSON)));
+        budget.clone().try_acquire_owned().ok()
+    }
 }
 
 /// How long a teammate waits between two GitHub requests (29.13b), whichever kind and project,
@@ -220,6 +253,7 @@ impl Share {
             applied: Mutex::default(),
             written: Mutex::default(),
             health: Mutex::default(),
+            git: Mutex::default(),
         }
     }
 
@@ -1013,6 +1047,18 @@ fn served_as(state: &State, session: &Session, request: &Control) -> Option<Cont
     if !session.begin() {
         let message = format!("your app asked for more than {IN_FLIGHT} things at once");
         return Some(Control::Busy { message });
+    }
+    if runs_git(request) {
+        let login = session.guest().map_or("", |g| g.name.as_str());
+        match state.share.git_place(login) {
+            Some(place) => session.hold(place),
+            None => {
+                session.done();
+                let message =
+                    format!("you have {GIT_PER_PERSON} requests reading git at work already");
+                return Some(Control::Busy { message });
+            }
+        }
     }
     // Past the cap, the comment's own failure, as the app shows any other (D29.10).
     let what = match request {

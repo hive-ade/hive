@@ -191,8 +191,15 @@ fn floods(shared_repo: &str) -> Vec<(&'static str, Vec<Frame>)> {
     let seen = Control::MarkSeen {
         path: shared_repo.to_owned(),
         base: DiffBase::Head,
-        files: vec!["a.txt".into()],
+        files: (0..5000)
+            .map(|n| format!("f{n}"))
+            .chain(["a.txt".into()])
+            .collect(),
         seen: true,
+    };
+    let changes = Control::ListChanges {
+        path: shared_repo.to_owned(),
+        base: DiffBase::Head,
     };
     let control = |message: &Control| Frame::control(0, message);
     vec![
@@ -238,12 +245,59 @@ fn floods(shared_repo: &str) -> Vec<(&'static str, Vec<Frame>)> {
                 Frame::control(3, &Control::CloseTerminal),
             ],
         ),
-        ("seen marks", vec![control(&seen)]),
         (
-            "lists",
-            vec![control(&Control::ListProjects), control(&Control::Resync)],
+            "changes and seen marks",
+            vec![control(&changes), control(&seen)],
         ),
+        (
+            "lists and spaces",
+            vec![
+                control(&Control::ListProjects),
+                control(&Control::Resync),
+                control(&Control::SelectSpace {
+                    id: crate::spaces::DEFAULT_ID.into(),
+                }),
+            ],
+        ),
+        ("files and trees", files(shared_repo)),
+        // Answered from what was fetched (`seed_github`): `gh` never runs in a test.
+        ("GitHub opens", vec![control(&github(shared_repo))]),
     ]
+}
+
+/// A file read and a folder listing of the shared repository.
+fn files(shared_repo: &str) -> Vec<Frame> {
+    let open = Control::OpenFile {
+        worktree: shared_repo.to_owned(),
+        path: "a.txt".into(),
+        base: DiffBase::Head,
+    };
+    let tree = Control::ExpandIgnored {
+        path: shared_repo.to_owned(),
+        folders: vec![".".into()],
+    };
+    vec![Frame::control(0, &open), Frame::control(0, &tree)]
+}
+
+/// A pull request of the shared repository opened.
+fn github(shared_repo: &str) -> Control {
+    Control::OpenPull {
+        project: shared_repo.to_owned(),
+        number: 7,
+    }
+}
+
+/// Keeps an answer for [`github`], so a teammate's open is answered from it.
+fn seed_github(lab: &Lab) {
+    let open = github(&lab.shared_repo);
+    let fetched = Control::Pull {
+        project: lab.shared_repo.clone(),
+        number: 7,
+        pull: None,
+        error: Some("fetched".into()),
+    };
+    let at = Instant::now() + Duration::from_secs(60);
+    (lab.state.share).keep_answers(open_key(&open).unwrap(), vec![fetched], at);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -251,6 +305,7 @@ async fn floods_of_everything_a_teammate_may_send_leave_the_owner_served() {
     let tmp = tempfile::tempdir().unwrap();
     let mut lab = Lab::new(tmp.path(), ShareRole::Collaborator).await;
     std::fs::write(std::path::Path::new(&lab.shared_repo).join("a.txt"), "a\n").unwrap();
+    seed_github(&lab);
     for (what, frames) in floods(&lab.shared_repo) {
         let mut hostile = lab.hostile().await;
         // Past the rate's 1000 a second: capped, or dropped with why.
@@ -276,6 +331,75 @@ async fn floods_of_everything_a_teammate_may_send_leave_the_owner_served() {
     for login in ["alice", "bob"] {
         assert!(lab.state.mentions.list(login).len() <= COMMENTS_MOST);
     }
+    lab.state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_past_the_rate_is_dropped_and_one_just_under_it_never_holds_the_owner_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut lab = Lab::new(tmp.path(), ShareRole::Collaborator).await;
+    std::fs::write(std::path::Path::new(&lab.shared_repo).join("a.txt"), "a\n").unwrap();
+    seed_github(&lab);
+    // Past the rate, with views (dropped unread past 20 a second, so the service reads them as
+    // fast as they come): the session is dropped, and told why.
+    let (mut reading, mut writing) = lab.hostile().await.split();
+    let view = Control::View {
+        terminal: None,
+        focused: true,
+        visible: true,
+        worktree: None,
+        tab: None,
+        line: None,
+        following: None,
+    };
+    let views = [Frame::control(0, &view)];
+    let (ended, _) = tokio::join!(
+        reading.closed(),
+        writing.flood(&views, 3 * super::super::session::RATE),
+    );
+    let limit = Control::Limit {
+        message: "sent more than 1000 messages in a second".into(),
+    };
+    assert_eq!(ended, Some(limit));
+    lab.unharmed().await;
+    // Just under the rate for a while, everything it may send, read as it comes: the owner's
+    // own changes and terminal are answered before it ends.
+    let (mut reading, mut writing) = lab.hostile().await.split();
+    let mixed: Vec<Frame> = floods(&lab.shared_repo)
+        .into_iter()
+        .flat_map(|(_, frames)| frames)
+        .collect();
+    let reader = tokio::spawn(async move { reading.closed().await });
+    let pace = async {
+        // 80 every 100 ms for 2.5 s: 800 a second, under the 1000.
+        let mut tick = tokio::time::interval(Duration::from_millis(100));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut each = mixed.iter().cycle();
+        for _ in 0..25 {
+            tick.tick().await;
+            for frame in each.by_ref().take(80) {
+                writing.frame(frame.clone()).await;
+            }
+        }
+        Instant::now()
+    };
+    let owner = async {
+        let changes = Control::ListChanges {
+            path: lab.shared_repo.clone(),
+            base: DiffBase::Head,
+        };
+        assert!(lab.owner.send(&changes).await);
+        lab.owner
+            .until(|m| matches!(m, Control::Changes { .. }))
+            .await;
+        lab.unharmed().await;
+        Instant::now()
+    };
+    let (flood_ended, owner_served) = tokio::join!(pace, owner);
+    assert!(owner_served < flood_ended);
+    drop(writing);
+    reader.abort();
+    lab.unharmed().await;
     lab.state.end_sharing();
 }
 

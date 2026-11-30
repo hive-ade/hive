@@ -315,6 +315,22 @@ pub async fn eventually(done: impl Fn() -> bool) {
 }
 
 impl GuestClient {
+    /// Its reading end, to read on its own (a task of its own), and the client that writes:
+    /// whose own reading end is a spare one nothing writes to.
+    pub fn split(self) -> (Self, Self) {
+        let (spare, _) = UnixStream::pair().unwrap();
+        let spare = Self::over(spare);
+        let reading = Self {
+            reader: self.reader,
+            writer: spare.writer,
+        };
+        let writing = Self {
+            reader: spare.reader,
+            writer: self.writer,
+        };
+        (reading, writing)
+    }
+
     /// Reads until the service closes the connection: the last message it sent.
     pub async fn closed(&mut self) -> Option<Control> {
         let mut last = None;

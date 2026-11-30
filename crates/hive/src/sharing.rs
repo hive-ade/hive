@@ -290,22 +290,12 @@ fn check_person(person: &Person, context: &Context<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `text` holds no control character (`Cc`) and nothing that overrides or marks the
-/// text's direction or has no width (U+202A–202E, U+2066–2069, U+200B–200F, U+061C, U+FEFF,
-/// which `char::is_control` misses: they are `Cf`), which would let a name show as another's
-/// (29.18).
+/// Whether `text` holds no control character and nothing that overrides or marks the text's
+/// direction, has no width or hides (bidi controls, zero-width characters, separators, tags:
+/// [`crate::adapter::invisible`], which `char::is_control` alone misses), which would let a name
+/// show as another's (29.18).
 pub fn printable(text: &str) -> bool {
-    let hidden = |c: char| {
-        matches!(
-            c,
-            '\u{202A}'..='\u{202E}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{200B}'..='\u{200F}'
-                | '\u{061C}'
-                | '\u{FEFF}'
-        )
-    };
-    !text.chars().any(|c| c.is_control() || hidden(c))
+    !text.chars().any(crate::adapter::invisible)
 }
 
 /// A file's identity, (device, inode).
@@ -633,8 +623,25 @@ mod tests {
         // A direction override or a character of no width (`Cf`, which `char::is_control`
         // misses) would show a name as another's (29.18).
         for hidden in [
-            '\u{202E}', '\u{202A}', '\u{2066}', '\u{2069}', '\u{200B}', '\u{200F}', '\u{061C}',
+            '\u{202E}',
+            '\u{202A}',
+            '\u{2066}',
+            '\u{2069}',
+            '\u{200B}',
+            '\u{200F}',
+            '\u{061C}',
             '\u{FEFF}',
+            '\u{00AD}',
+            '\u{180E}',
+            '\u{2060}',
+            '\u{2064}',
+            '\u{206A}',
+            '\u{206F}',
+            '\u{FFF9}',
+            '\u{FFFB}',
+            '\u{E0041}',
+            '\u{2028}',
+            '\u{2029}',
         ] {
             assert_eq!(
                 bob(&|p| p.display = format!("al{hidden}ice")),

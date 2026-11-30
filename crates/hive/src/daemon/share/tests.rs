@@ -1965,6 +1965,58 @@ async fn a_teammates_requests_at_work_are_bounded_and_end_with_its_session() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_requests_reading_git_are_at_most_two_at_work_across_their_apps() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (first, _first_rx, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    let (second, _second_rx, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    let git = |path: &str| Control::ListChanges {
+        path: path.into(),
+        base: DiffBase::Head,
+    };
+    // One of his apps' request reading git is at work, and the other's: the budget is his.
+    assert_eq!(served_as(&state, &first, &git(&shared_repo)), None);
+    let first_task = first.spawn(std::future::pending());
+    assert_eq!(served_as(&state, &second, &git(&shared_repo)), None);
+    let second_task = second.spawn(std::future::pending());
+    let busy = Control::Busy {
+        message: "you have 2 requests reading git at work already".into(),
+    };
+    for request in [
+        git(&shared_repo),
+        Control::MarkSeen {
+            path: shared_repo.clone(),
+            base: DiffBase::Head,
+            files: vec!["a".into(); 5000],
+            seen: true,
+        },
+        Control::ListCommits {
+            path: shared_repo.clone(),
+        },
+    ] {
+        assert_eq!(served_as(&state, &first, &request), Some(busy.clone()));
+    }
+    // Refused, it holds no place of its app's: anything else is served.
+    assert_eq!(served_as(&state, &first, &Control::ListSessions), None);
+    first.done();
+    // One ends: the next is taken; another person's budget is their own.
+    first_task.abort();
+    let _ = first_task.await;
+    assert_eq!(served_as(&state, &second, &git(&shared_repo)), None);
+    second.done();
+    assert!(state.share.git_place("carol").is_some());
+    second_task.abort();
+    let _ = second_task.await;
+    // Only the people with some at work are kept.
+    let place = state.share.git_place("dave");
+    assert!(place.is_some());
+    drop(place);
+    let _ = state.share.git_place("erin");
+    assert_eq!(lock(&state.share.git).len(), 1);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_teammates_github_budget_is_theirs_across_sessions_and_reconnects() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, _shared_repo, _own) = two_spaces(tmp.path());
