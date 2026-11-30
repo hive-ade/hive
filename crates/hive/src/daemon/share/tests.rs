@@ -1776,7 +1776,9 @@ async fn a_collaborator_changes_the_shared_space_only_and_as_who_they_are() {
     };
     assert_eq!(ask(&mut bob, &select(&own_space)).await, refused);
     // Selecting a shared one is his alone: his spaces and projects again, the owner's
-    // current space unchanged.
+    // current space unchanged. (What was read for his welcome, before the commit, is given
+    // again for `HEALTH_KEPT`, 29.18: past it.)
+    lock(&state.share.health).clear();
     let Control::Spaces { current, .. } = ask(&mut bob, &select(crate::spaces::DEFAULT_ID)).await
     else {
         panic!()
@@ -2148,6 +2150,41 @@ async fn an_open_pull_request_run_or_log_is_answered_to_a_teammate_from_the_last
             .share
             .answered(&("job", "/r".to_owned(), 0), now)
             .is_some()
+    );
+    // At most `ANSWER_BYTES` kept in all (29.18): four answers of nearly 4 MiB fit, a fifth
+    // takes the oldest's place, and one larger than the whole cap is not kept at all.
+    let heavy = |n: usize| {
+        vec![Control::Pull {
+            project: "/r".into(),
+            number: 1,
+            pull: None,
+            error: Some("e".repeat(n)),
+        }]
+    };
+    lock(&state.share.answers).clear();
+    let big = (ANSWER_BYTES / 4) - 1024;
+    let later = now + Duration::from_secs(1);
+    for n in 0..5u64 {
+        let at = later + Duration::from_millis(n);
+        state
+            .share
+            .keep_answers(("pull", "/big".into(), n), heavy(big), at);
+    }
+    let kept = |n: u64| (state.share.answered(&("pull", "/big".into(), n), later)).is_some();
+    assert_eq!(
+        (0..5).map(kept).collect::<Vec<_>>(),
+        [false, true, true, true, true]
+    );
+    assert!(lock(&state.share.answers).len() <= ANSWERS);
+    let huge = ("pull", "/huge".to_owned(), 0);
+    let at = later + Duration::from_secs(1);
+    (state.share).keep_answers(huge.clone(), heavy(ANSWER_BYTES), at);
+    assert!(state.share.answered(&huge, at).is_none());
+    // ...and takes none of the others' places.
+    assert_eq!((1..5).map(kept).collect::<Vec<_>>(), [true; 4]);
+    assert_eq!(
+        answer_bytes(&heavy(10)),
+        serde_json::to_vec(&heavy(10)).unwrap().len()
     );
     state.end_sharing();
 }
@@ -3600,5 +3637,71 @@ async fn the_owners_init_git_of_a_project_that_is_no_folder_one_is_answered_with
         message: format!("{shared_repo} is not a folder project"),
     };
     while next(&mut alice).await != refused {}
+    state.end_sharing();
+}
+
+/// The changes count of the first worktree of `projects`' only project.
+fn changes_shown(message: &Control) -> Option<u64> {
+    let Control::Projects { projects } = message else {
+        panic!("{message:?}")
+    };
+    let [project] = projects.as_slice() else {
+        panic!("{projects:?}")
+    };
+    project.worktrees[0].status.as_ref().map(|s| s.changes)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_project_lists_read_the_health_of_its_space_only_and_at_most_once_in_a_while() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, own) = two_spaces(tmp.path());
+    commit(&shared_repo, "one");
+    commit(&own, "one");
+    let (mut bob, _) = hello(&state, app()).await;
+    assert!(matches!(next(&mut bob).await, Control::Spaces { .. }));
+    assert_eq!(changes_shown(&next(&mut bob).await), Some(0));
+    // Only his space's worktree was read: never the owner's current space's (29.18).
+    let read: Vec<String> = lock(&state.share.health).keys().cloned().collect();
+    assert_eq!(read, std::slice::from_ref(&shared_repo));
+    // Asked again and again within `HEALTH_KEPT`: what was read then, no git run.
+    std::fs::write(std::path::Path::new(&shared_repo).join("new.txt"), "x\n").unwrap();
+    for _ in 0..3 {
+        bob.1
+            .send(Frame::control(0, &Control::ListProjects))
+            .await
+            .unwrap();
+        assert!(matches!(next(&mut bob).await, Control::Spaces { .. }));
+        assert_eq!(changes_shown(&next(&mut bob).await), Some(0));
+    }
+    // A status sent to the apps meanwhile is what his list gives from then on; the owner's
+    // other worktrees' are not kept.
+    for path in [&shared_repo, &own] {
+        let status = Control::WorktreeStatus {
+            path: path.clone(),
+            status: None,
+        };
+        state.to_app(0, &status).await;
+    }
+    bob.1
+        .send(Frame::control(0, &Control::ListProjects))
+        .await
+        .unwrap();
+    while !matches!(next(&mut bob).await, Control::Spaces { .. }) {}
+    assert_eq!(changes_shown(&next(&mut bob).await), None);
+    assert_eq!(lock(&state.share.health).len(), 1);
+    // Past it, read again; and only what was read within it is kept.
+    let mut projects = state.projects.list();
+    projects.retain(|p| p.id == shared_repo);
+    let later = Instant::now() + HEALTH_KEPT;
+    state.share.health(projects.iter_mut().collect(), later);
+    let fresh = Control::Projects {
+        projects: projects.clone(),
+    };
+    assert_eq!(changes_shown(&fresh), Some(1));
+    let just = later + HEALTH_KEPT - Duration::from_millis(1);
+    state.share.health(Vec::new(), just);
+    assert_eq!(lock(&state.share.health).len(), 1);
+    state.share.health(Vec::new(), later + HEALTH_KEPT);
+    assert!(lock(&state.share.health).is_empty());
     state.end_sharing();
 }

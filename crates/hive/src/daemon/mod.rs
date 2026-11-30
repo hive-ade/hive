@@ -936,17 +936,21 @@ impl State {
     /// Whose seen marks `session`'s `changes` carry (29.17), and whose are counted: the owner's
     /// and those of the people on the Sharing list now.
     fn marking(&self, session: &Session) -> crate::seen::Marking {
-        #[cfg(unix)]
-        let people = (self.share.store.get().people.into_iter())
-            .map(|person| person.login)
-            .collect();
-        #[cfg(windows)]
-        let people = Vec::new();
         crate::seen::Marking {
             guest: session.who.as_ref().map(|guest| guest.name.clone()),
             owner: self.owner_author().login,
-            people,
+            people: self.listed_people(),
         }
+    }
+
+    /// The logins on the Sharing list now (none on Windows, never shared).
+    fn listed_people(&self) -> Vec<String> {
+        #[cfg(unix)]
+        return (self.share.store.get().people.into_iter())
+            .map(|person| person.login)
+            .collect();
+        #[cfg(windows)]
+        return Vec::new();
     }
 
     /// Whether at most one app is connected: a reply to it goes to every app.
@@ -1020,6 +1024,19 @@ impl State {
             session.deliver(channel, &message, (scope.as_ref(), &taken));
         }
         self.presence_after(message);
+        self.health_after(message);
+    }
+
+    /// `message` went to the apps: a worktree's status sent is the one a teammate's project
+    /// list gives from then on (29.18), never an older one read before.
+    fn health_after(&self, message: &Control) {
+        #[cfg(unix)]
+        if let Control::WorktreeStatus { path, status } = message {
+            self.share
+                .health_sent(path, status, std::time::Instant::now());
+        }
+        #[cfg(windows)]
+        let _ = message;
     }
 
     /// The terminals some of `sessions` has, and the teammates' (29.13b): only theirs get its
@@ -1053,6 +1070,7 @@ impl State {
         let rights = self.with_rights(session, message);
         session.reply(channel, &rights, scope.as_ref());
         self.presence_after(message);
+        self.health_after(message);
     }
 
     /// The answer to a request of `session`'s that changed what every session has (the spaces,
@@ -1774,7 +1792,8 @@ impl State {
             let reply = tokio::task::block_in_place(|| {
                 let projects = state.projects.list();
                 let snapshots = &state.snapshots;
-                let asker = marking.asker(&state.seen);
+                let listed = || state.listed_people();
+                let asker = marking.asker(&state.seen, &listed);
                 changes::answer(&projects, snapshots, path, &base, &titles, asker).0
             });
             state.reply(&session, 0, &reply);
@@ -1796,7 +1815,8 @@ impl State {
                 let projects = state.projects.list();
                 let turned = (state.snapshots.as_ref(), &titles);
                 let marks = (files.0.as_slice(), files.1);
-                let asker = marking.asker(&state.seen);
+                let listed = || state.listed_people();
+                let asker = marking.asker(&state.seen, &listed);
                 changes::mark(&projects, turned, path, &base, asker, marks)
             });
             state.reply(&session, 0, &reply);
@@ -1914,13 +1934,14 @@ impl State {
         let (changes, statuses) = tokio::task::block_in_place(|| {
             let projects = self.projects.list();
             let snapshots = &self.snapshots;
+            let listed = || self.listed_people();
             let (changes, totals) = changes::answer(
                 &projects,
                 snapshots,
                 path.to_owned(),
                 base,
                 &titles,
-                marking.asker(&self.seen),
+                marking.asker(&self.seen, &listed),
             );
             (
                 changes,

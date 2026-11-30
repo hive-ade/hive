@@ -96,10 +96,13 @@ pub(super) struct Share {
     applied: Mutex<std::collections::BTreeSet<String>>,
     /// The answers of the last pull requests, runs and job logs opened ([`OpenKey`]), for
     /// [`GH_KEPT`]: a teammate is served from them.
-    answers: Mutex<HashMap<OpenKey, (Instant, Vec<Control>)>>,
+    answers: Mutex<HashMap<OpenKey, Kept>>,
     /// When each teammate (by login) wrote or edited their comments within the last
     /// [`COMMENTS_WINDOW`] (D29.10), across their sessions and reconnects.
     written: Mutex<HashMap<String, Vec<Instant>>>,
+    /// The health of the shared worktrees read for a teammate's project list, by path, and
+    /// when ([`HEALTH_KEPT`]).
+    health: Mutex<HashMap<String, (Instant, Option<hive_protocol::WorktreeStatus>)>>,
 }
 
 /// How long a teammate waits between two GitHub requests (29.13b), whichever kind and project,
@@ -110,6 +113,16 @@ pub const GH_EVERY: Duration = Duration::from_secs(3);
 pub const GH_KEPT: Duration = crate::pulls::INTERVAL;
 /// The most answers kept at once.
 const ANSWERS: usize = 256;
+/// The most bytes of answers kept at once (29.18), as they go out.
+const ANSWER_BYTES: usize = 16 << 20;
+
+/// The bytes `replies` take as they go out; past any cap when they cannot be written.
+fn answer_bytes(replies: &[Control]) -> usize {
+    serde_json::to_vec(replies).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+/// Answers kept: when they were fetched, the replies, and their bytes ([`answer_bytes`]).
+type Kept = (Instant, Vec<Control>, usize);
 
 /// What a pull request, run or job log opened is: its kind, its project and its number.
 pub(super) type OpenKey = (&'static str, String, u64);
@@ -206,6 +219,7 @@ impl Share {
             answers: Mutex::default(),
             applied: Mutex::default(),
             written: Mutex::default(),
+            health: Mutex::default(),
         }
     }
 
@@ -275,19 +289,29 @@ impl Share {
     /// The answers kept for `key`, fetched less than [`GH_KEPT`] before `now`.
     pub(super) fn answered(&self, key: &OpenKey, now: Instant) -> Option<Vec<Control>> {
         let answers = lock(&self.answers);
-        let (at, replies) = answers.get(key)?;
+        let (at, replies, _) = answers.get(key)?;
         (now.saturating_duration_since(*at) < GH_KEPT).then(|| replies.clone())
     }
 
     /// Keeps `replies`, fetched at `now`, as the answers for `key`; the stale ones go, and the
-    /// oldest past [`ANSWERS`].
+    /// oldest while there are more than [`ANSWERS`] or [`ANSWER_BYTES`] in all (a job log's
+    /// tail is up to 1 MiB, a pull request's up to a frame's 4 MiB: 29.18). An answer larger
+    /// than that alone is not kept.
     pub(super) fn keep_answers(&self, key: OpenKey, replies: Vec<Control>, now: Instant) {
+        let bytes = answer_bytes(&replies);
         let mut answers = lock(&self.answers);
-        answers.retain(|_, (at, _)| now.saturating_duration_since(*at) < GH_KEPT);
-        answers.insert(key, (now, replies));
-        // One more at a time: at most one past the cap.
-        if answers.len() > ANSWERS {
-            let oldest = answers.iter().min_by_key(|(_, (at, _))| *at);
+        answers.retain(|_, (at, _, _)| now.saturating_duration_since(*at) < GH_KEPT);
+        if bytes > ANSWER_BYTES {
+            return;
+        }
+        answers.insert(key, (now, replies, bytes));
+        // Bounded by the answers kept: each turn takes one.
+        for _ in 0..answers.len() {
+            let total = (answers.values()).fold(0usize, |all, (_, _, n)| all.saturating_add(*n));
+            if answers.len() <= ANSWERS && total <= ANSWER_BYTES {
+                return;
+            }
+            let oldest = answers.iter().min_by_key(|(_, (at, _, _))| *at);
             let oldest = oldest.map(|(key, _)| key.clone());
             answers.retain(|key, _| Some(key) != oldest.as_ref());
         }
@@ -1162,13 +1186,60 @@ impl State {
     pub(super) fn welcome_guest(&self, session: &Session) {
         let scope = self.scope_if(true);
         session.reply(0, &self.projects.spaces_message(), scope.as_ref());
-        let mut projects = Control::Projects {
-            projects: tokio::task::block_in_place(|| self.projects.list()),
+        let mut projects = tokio::task::block_in_place(|| self.projects.list());
+        let space = session.space().unwrap_or_default();
+        // Only its selected space's projects (29.18: never the owner's current space's, which
+        // it is not sent), from what was read within `HEALTH_KEPT`: a teammate asking again and
+        // again runs git at most once per worktree in that time.
+        let shown = |p: &hive_protocol::Project| {
+            scope.as_ref().is_some_and(|s| s.holds(p)) && self.projects.in_space(p, &space)
         };
-        tokio::task::block_in_place(|| self.with_health(&mut projects, false));
+        let health = projects.iter_mut().filter(|p| shown(p)).collect();
+        tokio::task::block_in_place(|| self.share.health(health, Instant::now()));
+        let projects = Control::Projects { projects };
         session.reply(0, &projects, scope.as_ref());
         // What presence may name: the worktrees some app was sent (29.15).
         self.reshow_presence();
+    }
+}
+
+/// How long a worktree's health read for a teammate's project list is given again (29.18).
+pub const HEALTH_KEPT: Duration = Duration::from_secs(5);
+
+impl Share {
+    /// The status of the worktree `path` was sent at `now`: kept as its health, when its health
+    /// is kept (so only shared worktrees read for a teammate are).
+    pub(super) fn health_sent(
+        &self,
+        path: &str,
+        status: &Option<hive_protocol::WorktreeStatus>,
+        now: Instant,
+    ) {
+        if let Some(kept) = lock(&self.health).get_mut(path) {
+            *kept = (now, status.clone());
+        }
+    }
+
+    /// Gives every worktree of `projects` its status: the one read within [`HEALTH_KEPT`]
+    /// before `now`, else read now and kept. Only the worktrees read in that time are kept.
+    fn health(&self, projects: Vec<&mut hive_protocol::Project>, now: Instant) {
+        let fresh = |at: &Instant| now.saturating_duration_since(*at) < HEALTH_KEPT;
+        lock(&self.health).retain(|_, (at, _)| fresh(at));
+        for project in projects {
+            let statuses: Vec<_> = (project.worktrees.iter())
+                .map(|w| {
+                    let kept = lock(&self.health).get(&w.path).map(|(_, s)| s.clone());
+                    kept.unwrap_or_else(|| {
+                        let status = crate::health::of(project, w, None);
+                        lock(&self.health).insert(w.path.clone(), (now, status.clone()));
+                        status
+                    })
+                })
+                .collect();
+            for (w, status) in project.worktrees.iter_mut().zip(statuses) {
+                w.status = status;
+            }
+        }
     }
 }
 

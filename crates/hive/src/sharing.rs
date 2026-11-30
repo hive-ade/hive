@@ -181,8 +181,10 @@ impl Store {
     pub fn guest(&self, name: &str) -> Option<Guest> {
         let sharing = self.current.lock().unwrap_or_else(PoisonError::into_inner);
         let person = sharing.people.iter().find(|p| p.login == name)?;
+        // A hand-edited file's name the checks would refuse is the login's (29.18).
         let display = match person.display.trim() {
-            "" => person.login.clone(),
+            display if display.is_empty() || !printable(display) => person.login.clone(),
+            display if display.chars().count() > DISPLAY_LIMIT => person.login.clone(),
             display => display.to_owned(),
         };
         Some(Guest {
@@ -205,7 +207,7 @@ impl Store {
         let Some(person) = sharing.people.iter().find(|p| p.login == guest.name) else {
             return Vec::new();
         };
-        let usable = |value: &str| !value.is_empty() && !value.chars().any(char::is_control);
+        let usable = |value: &str| !value.is_empty() && printable(value);
         if !usable(&person.git_name) || !usable(&person.git_email) {
             return Vec::new();
         }
@@ -265,10 +267,11 @@ fn check_person(person: &Person, context: &Context<'_>) -> Result<(), String> {
     if context.users.uid(login).is_none() {
         return Err(format!("There is no user {login} on this host"));
     }
-    let printable = |text: &str| !text.chars().any(char::is_control);
     let field = |what: &str, text: &str, limit: usize| {
         if !printable(text) {
-            Err(format!("{login}'s {what} must not hold control characters"))
+            Err(format!(
+                "{login}'s {what} must not hold control or direction characters"
+            ))
         } else if text.chars().count() > limit {
             Err(format!("{login}'s {what} is at most {limit} characters"))
         } else {
@@ -285,6 +288,24 @@ fn check_person(person: &Person, context: &Context<'_>) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Whether `text` holds no control character (`Cc`) and nothing that overrides or marks the
+/// text's direction or has no width (U+202A–202E, U+2066–2069, U+200B–200F, U+061C, U+FEFF,
+/// which `char::is_control` misses: they are `Cf`), which would let a name show as another's
+/// (29.18).
+pub fn printable(text: &str) -> bool {
+    let hidden = |c: char| {
+        matches!(
+            c,
+            '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{061C}'
+                | '\u{FEFF}'
+        )
+    };
+    !text.chars().any(|c| c.is_control() || hidden(c))
 }
 
 /// A file's identity, (device, inode).
@@ -607,8 +628,21 @@ mod tests {
         );
         assert_eq!(
             bob(&|p| p.display = "B\u{1b}[2J".into()),
-            Err("bob's display name must not hold control characters".into())
+            Err("bob's display name must not hold control or direction characters".into())
         );
+        // A direction override or a character of no width (`Cf`, which `char::is_control`
+        // misses) would show a name as another's (29.18).
+        for hidden in [
+            '\u{202E}', '\u{202A}', '\u{2066}', '\u{2069}', '\u{200B}', '\u{200F}', '\u{061C}',
+            '\u{FEFF}',
+        ] {
+            assert_eq!(
+                bob(&|p| p.display = format!("al{hidden}ice")),
+                Err("bob's display name must not hold control or direction characters".into()),
+                "{hidden:?}"
+            );
+        }
+        assert_eq!(bob(&|p| p.display = "Ana María 李".into()), Ok(()));
         assert_eq!(bob(&|p| p.git_name = "n".repeat(GIT_NAME_LIMIT)), Ok(()));
         assert_eq!(
             bob(&|p| p.git_name = "n".repeat(GIT_NAME_LIMIT + 1)),
@@ -616,7 +650,7 @@ mod tests {
         );
         assert_eq!(
             bob(&|p| p.git_name = "a\nb".into()),
-            Err("bob's git name must not hold control characters".into())
+            Err("bob's git name must not hold control or direction characters".into())
         );
         assert_eq!(bob(&|p| p.git_email = "bob@example.com".into()), Ok(()));
         assert_eq!(
@@ -672,6 +706,16 @@ mod tests {
             guest("carol", "Carol C", ShareRole::Viewer)
         );
         assert_eq!(store.guest("alice"), None);
+        // A hand-edited file's name the checks refuse is the login's: a direction override,
+        // a control character, too long (29.18).
+        for bad in ["\u{202E}bob", "b\u{1b}[2J", &"C".repeat(DISPLAY_LIMIT + 1)] {
+            let mut hand = sharing.clone();
+            hand.people[1].display = bad.into();
+            let hand_file = tmp.path().join("hand.json");
+            std::fs::write(&hand_file, serde_json::to_vec(&hand).unwrap()).unwrap();
+            let shown = Store::load(hand_file).guest("carol");
+            assert_eq!(shown, guest("carol", "carol", ShareRole::Viewer), "{bad:?}");
+        }
         // A file as large as the limit is read.
         let mut text = serde_json::to_vec(&sharing).unwrap();
         text.resize(FILE_LIMIT as usize, b' ');
