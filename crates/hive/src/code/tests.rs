@@ -713,6 +713,25 @@ async fn a_server_that_cannot_be_started_says_why_and_events_of_old_servers_are_
     assert!(fixture.out.try_recv().is_err());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn at_most_256_files_are_open_at_once() {
+    let fixture = Fixture::new(&[]);
+    for n in 0..DOCS {
+        fixture.open_in("w", &format!("{n}.md"), Some(""));
+        fixture.open_in("w", &format!("{n}.fk"), None);
+    }
+    let refused = Control::Error {
+        message: "Code intelligence follows at most 256 open files".into(),
+    };
+    assert_eq!(fixture.open_in("w", "more.fk", None), refused);
+    // One already open opens again.
+    let again = fixture.open_in("w", "0.fk", None);
+    assert!(matches!(again, Control::CodeStatus { .. }), "{again:?}");
+    fixture.manager.close(&fixture.worktree("w"), "1.fk");
+    let more = fixture.open_in("w", "more.fk", None);
+    assert!(matches!(more, Control::CodeStatus { .. }), "{more:?}");
+}
+
 #[test]
 fn memory_shows_in_gib_with_one_decimal() {
     assert_eq!(gib(3 << 30), "3.0 GiB");

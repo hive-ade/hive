@@ -40,6 +40,9 @@ use server::{Event, Running};
 /// A server's worktree and language.
 pub type Key = (String, String);
 
+/// The most files open for code intelligence at once (each up to 1 MiB of text).
+pub const DOCS: usize = 256;
+
 /// A query of an app's (30.2b–30.4c): its session and its own id, to cancel it.
 pub type QueryId = (u64, u64);
 
@@ -323,6 +326,11 @@ impl Manager {
             return unsupported(worktree, project, path);
         };
         self.forget_doc(&mut state, worktree, path);
+        if state.docs.len() >= DOCS {
+            return Control::Error {
+                message: format!("Code intelligence follows at most {DOCS} open files"),
+            };
+        }
         let doc = Doc {
             project: project.to_owned(),
             language: language.clone(),
@@ -517,7 +525,10 @@ impl Manager {
     /// Ends `running` in the background ([`Manager::shutdown`] waits for it).
     fn end(&self, running: Arc<Running>) {
         let grace = self.inner.config.grace;
-        lock(&self.inner.stopping).spawn(async move { running.stop(grace).await });
+        let mut stopping = lock(&self.inner.stopping);
+        // Those ended are dropped, so the set holds only the servers still ending.
+        while stopping.try_join_next().is_some() {}
+        stopping.spawn(async move { running.stop(grace).await });
     }
 
     /// Sends the open file `id` to its server when it is up and has not got it.
@@ -554,14 +565,12 @@ impl Manager {
             return;
         };
         let key = (id.0.clone(), doc.language.clone());
-        if doc.synced {
-            if let Some((running, _)) = up(state, &key) {
-                let uri = lsp::uri(&PathBuf::from(&id.0).join(&id.1).to_string_lossy());
-                running.notify(
-                    "textDocument/didClose",
-                    json!({"textDocument": {"uri": uri}}),
-                );
-            }
+        if let Some((running, _)) = up(state, &key).filter(|_| doc.synced) {
+            let uri = lsp::uri(&PathBuf::from(&id.0).join(&id.1).to_string_lossy());
+            running.notify(
+                "textDocument/didClose",
+                json!({"textDocument": {"uri": uri}}),
+            );
         }
         let open = (state.docs.iter()).any(|((w, _), d)| *w == key.0 && d.language == key.1);
         let now = self.now();
@@ -1056,5 +1065,6 @@ fn unsupported(worktree: &str, project: &str, path: &str) -> Control {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests;

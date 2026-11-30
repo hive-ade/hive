@@ -26,8 +26,9 @@ const NICE: &str = "/usr/bin/nice";
 const ERROR_TEXT: usize = 300;
 /// The most characters of a progress line.
 const PROGRESS_TEXT: usize = 120;
-/// The most progress tokens followed at once.
+/// The most progress tokens followed at once, and the most characters of one kept.
 const TOKENS: usize = 64;
+const TOKEN_TEXT: usize = 64;
 /// The most items a `workspace/configuration` request is answered for.
 const CONFIG_ITEMS: usize = 100;
 
@@ -332,8 +333,8 @@ impl Reading {
     /// `$/progress`: a token begins, reports or ends.
     fn progress(&mut self, params: &Value) {
         let token = match &params["token"] {
-            Value::String(token) => token.clone(),
-            token => token.to_string(),
+            Value::String(token) => clipped(token, TOKEN_TEXT),
+            token => clipped(&token.to_string(), TOKEN_TEXT),
         };
         let value = &params["value"];
         match value["kind"].as_str() {
@@ -506,5 +507,6 @@ fn initialize(root: &str) -> Value {
     })
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests;

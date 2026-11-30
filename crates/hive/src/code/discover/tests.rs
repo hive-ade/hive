@@ -194,8 +194,10 @@ fn the_settings_own_servers_are_found_by_name_or_absolute_path() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     let zls = script(&bin, "zls", "0.1", 0);
-    let mut settings = CodeSettings::default();
-    settings.servers = vec![own("zig", &["*.zig"], "zls")];
+    let mut settings = CodeSettings {
+        servers: vec![own("zig", &["*.zig"], "zls")],
+        ..CodeSettings::default()
+    };
     let found = find(&settings, "zig", dir.path(), bin.as_os_str()).unwrap();
     assert_eq!(found.program, zls);
     assert_eq!(found.args, ["--stdio", "a b"]);
@@ -210,8 +212,10 @@ fn settings_list_every_server_found_or_not_with_its_version() {
     let bin = dir.path().join("bin");
     script(&bin, "gopls", "golang.org/x/tools/gopls v0.18", 0);
     script(&bin, "rust-analyzer", "nope", 1);
-    let mut settings = CodeSettings::default();
-    settings.servers = vec![own("zig", &["*.zig"], "zls")];
+    let settings = CodeSettings {
+        servers: vec![own("zig", &["*.zig"], "zls")],
+        ..CodeSettings::default()
+    };
     let list = list(&settings, bin.as_os_str());
     assert_eq!(list.len(), 1 + 3 + 1 + 2 + 1);
     let row = |program: &str| list.iter().find(|s| s.program == program).unwrap().clone();

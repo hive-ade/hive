@@ -329,5 +329,6 @@ pub fn search_path(login: Option<OsString>) -> OsString {
         .unwrap_or_default()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests;

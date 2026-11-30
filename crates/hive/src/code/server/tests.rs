@@ -198,11 +198,12 @@ async fn the_error_output_is_kept_to_its_last_64_kib() {
     let (running, _, log) = started(dir.path(), &["noisy"]);
     assert_eq!(running.start("/w", SECOND).await, Some(true));
     wait_for(|| lock(&log).end() >= 100_000).await;
-    let ring = lock(&log);
-    let text = String::from_utf8(ring.since(ring.start()).unwrap()).unwrap();
+    let text = {
+        let ring = lock(&log);
+        String::from_utf8(ring.since(ring.start()).unwrap()).unwrap()
+    };
     assert_eq!(text.len(), hive_protocol::CODE_LOG_LIMIT);
     assert!(text.ends_with("noise 0999: ..........................................................................................\n"));
-    drop(ring);
     running.stop(SECOND).await;
 }
 
@@ -379,4 +380,13 @@ fn text_from_a_server_is_clipped_without_control_characters() {
     let value = json!({"message": "m", "percentage": 5});
     assert_eq!(line(&value, "T"), "T: m (5%)");
     assert_eq!(line(&json!({}), "T"), "T");
+}
+
+#[test]
+fn a_progress_token_is_kept_to_its_first_characters() {
+    let (mut reading, _, _) = reading();
+    let long = "k".repeat(1000);
+    reading.message(progress(json!(long), json!({"kind": "begin"})));
+    let keys: Vec<usize> = reading.progress.keys().map(String::len).collect();
+    assert_eq!(keys, [TOKEN_TEXT]);
 }

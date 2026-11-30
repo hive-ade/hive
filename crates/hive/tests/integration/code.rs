@@ -58,10 +58,8 @@ async fn status(app: &mut Conn) -> Control {
 async fn reaches(app: &mut Conn, state: CodeState) -> Control {
     loop {
         let message = status(app).await;
-        if let Control::CodeStatus { state: got, .. } = &message {
-            if *got == state {
-                return message;
-            }
+        if matches!(&message, Control::CodeStatus { state: got, .. } if *got == state) {
+            return message;
         }
     }
 }
