@@ -169,9 +169,55 @@ Hive uses your config as it is, including `ControlMaster` (it does not set it). 
 
 > **`ForwardAgent` warning.** Hive never forwards your ssh agent: it runs `ssh` with `ForwardAgent=no`, which wins over a `ForwardAgent yes` in your config. Your own `ssh <alias>` sessions still follow your config: with `ForwardAgent yes`, anyone who controls the remote host (root there, or a compromised account) can use your keys while such a session is open. Avoid it for a host you add to Hive.
 
-**Sharing** (a remote Linux host's Hive, Settings → Sharing): teammates who join it see the shared spaces and may watch their terminals from the sidebar, read-only. A watcher sees everything that terminal shows, even after a `cd` out of the project; only what it printed before its space was shared stays the owner's.
+**Sharing** a host's Hive with teammates: see [Sharing a remote Hive](#sharing-a-remote-hive).
 
-Not supported for now: other operating systems as hosts, passwords and other interactive logins, port forwarding (so no dev-server preview), and two Macs on one host at the same time. One terminal flooding output on a host slows the echo of that host's other terminals, since they share one ssh connection.
+Not supported for now: other operating systems as hosts, passwords and other interactive logins, port forwarding (so no dev-server preview), and two Macs on one host at the same time (except two of the owner's while the host's Hive is shared). One terminal flooding output on a host slows the echo of that host's other terminals, since they share one ssh connection.
+
+## Sharing a remote Hive
+
+A remote Linux host's Hive can be shared with named teammates. Each teammate logs in to that host as **their own Unix user**, over **their own ssh**, and their app joins the owner's Hive there: they see the spaces the owner shares, watch and drive its terminals, see where everyone is, and review together. **Everything still runs as the owner**: terminals, agents, git and the `claude` login. There is no Hive server, account or port: the owner's service opens one more Unix socket on the host, and the kernel says who connects to it. Sharing is **off by default**, and a Mac's own Hive is never shared.
+
+**What the host's admin sets up.** Hive creates no users or groups:
+
+1. A Unix user for each person (the owner too), each with their own ssh key, set up as in [Remote hosts](#remote-hosts) on each person's Mac (their alias, their key in their ssh agent, the host key accepted).
+2. A Unix group holding the owner and the teammates, e.g. `groupadd hive-team`, then `usermod -aG hive-team alice` for the owner and each teammate. Group changes count from a new login: if the owner's Hive was already running on the host, it sees the group once its service starts again.
+
+Only people on the owner's **Sharing list** get in: being in the group lets the kernel connect someone to the socket, and the service then refuses anyone not listed. Removing a person from the group stops their new connections; removing them from the list ends their connections at once.
+
+**Sharing (the owner).** In **Settings → Sharing**, pick the host, tick **Share this Hive**, pick the **Unix group** (one of your own groups there), tick the **Spaces teammates see**, and **Add person** for each teammate: their login name on the host, a display name, the git name and e-mail their commits get, and their role. **Save**. The service then makes `/tmp/hive-shared-<your uid>/` (mode `0710`, the group's) with its socket `hive.sock` (`0660`), and removes them when sharing is turned off or the service ends. A folder already there that is not yours is refused ("Not shared: …"). Saving a change that removes someone, changes their role or changes the shared spaces closes their connections, and their app joins again with what they may see now. While shared, the owner may have two apps on the host (two Macs), and at most 8 teammates' apps are connected, 2 per person.
+
+**Join someone's Hive (a teammate).** In **Settings → Hosts → Join someone's Hive**, type your alias of their host (your own login there) and their login name, then **Join**. Your app installs your own `hive` on the host, as for your own hosts, and connects through it to theirs: the host's row says "connected as Bob (Collaborator)", and the status bar "Bob · Collaborator on alice's Hive". What can go wrong is said on that row:
+
+- "alice's Hive is not running on gpu-box": the link tries again until it is (a teammate never starts the owner's Hive).
+- Not in the group, or not on the Sharing list ("alice's Hive on gpu-box refused you: bob is not on alice's Sharing list"): not retried; ask the owner, then **Reconnect**.
+- "alice's Hive is 0.33.0, yours is 0.34.0; ask alice to update": every app and the owner's service must be the same version. Restarting the owner's service is the owner's alone.
+
+When a teammate's link drops, it comes back on its own as any host's does; the others see them as reconnecting for 30 s. A terminal they were driving keeps running with nobody typing in it, and is theirs again when they watch it again, if they are still a Collaborator; else it goes back to its opener.
+
+**Roles.** The service checks every request against the role, and the app hides what the role cannot do:
+
+| | Owner | Collaborator | Viewer |
+|---|---|---|---|
+| See the shared spaces: their projects, files, changes, commits, agents' states, sessions, pull requests and runs; watch their terminals | ✓ | ✓ | ✓ |
+| Presence and Follow; their own seen marks; comments (add, resolve, edit and delete their own) and `@name` mentions | ✓ | ✓ | ✓ |
+| Open terminals and chats (they run as the owner, on the owner's `claude` login, with the collaborator as git author), drive a terminal handed over, resume sessions | ✓ | ✓ | — |
+| Save, create, rename, move and delete files; create and remove worktrees; run project scripts; stage and commit | ✓ | ✓ | — |
+| Push, pull requests, runs and workflows (the owner's `gh`); projects and spaces; settings, accounts, usage and diagnostics; delete anyone's comment; take any terminal back | ✓ | — | — |
+
+- **Terminals.** Each shared space's terminals are listed under their worktree in everyone's sidebar, tagged with who opened them; clicking one watches it read-only, at its driver's size, scaled down to fit. Only its **driver** types: at first whoever opened it. The driver can **Hand over** to a Collaborator watching it, who may **Ask to drive**; the driver, the opener and the owner **Take back** at once. The tab says who is typing ("Bob is typing").
+- **Presence.** The title bar shows a chip for each other person connected, and their marks on the worktree, file or terminal they are on (only inside the shared spaces); click a chip, or use the palette's "Follow <name>", to follow them until you click, type or scroll.
+- **Review.** Seen marks are each person's own, with the others' counts in the diff's header; comments name their writer; `@Bob` or `@bob` in a comment puts a mention in Bob's inbox, at once or when he next joins.
+- **Alerts.** An agent alerts its terminal's driver and whoever follows the driver; everyone else sees its state only. The bell's menu has "Alert me for every shared agent".
+
+**What is not prevented.** Say it to your team plainly:
+
+- A Collaborator runs code as the owner: their terminals and agents can do anything the owner's account can do on that host. That is what the role is.
+- The host's root, and anyone who can become the owner, sees everything.
+- A teammate with their own shell on the host sees what Unix lets them see: any file the owner made readable to the group or to everyone.
+- A watcher sees everything a terminal shows from then on, even after a `cd` out of the shared project. Only what it printed before its space was shared stays the owner's.
+- A teammate who can also **write** in a shared worktree through Unix (the owner made it group-writable) can swap a folder for a link between Hive's check of a path and its use. Plain reads and saves are safe; git-backed reads, folder listings, and creating, renaming, moving or deleting by path are not, so a Viewer could read files outside the shared spaces. Keep shared worktrees writable by the owner only.
+
+**Your Claude plan.** Every agent on a shared Hive, a teammate's included, runs on the **owner's** `claude` login. Check that your plan allows that: consumer plans are for one person, and a team may need a Team or Enterprise seat, or an API key, on the owner's account. A team that wants agents on a team login makes the owner a dedicated account (e.g. `hive-team`) that someone logs in to once to start its Hive. Hive never chooses, copies or stores credentials.
 
 ## How it works
 
