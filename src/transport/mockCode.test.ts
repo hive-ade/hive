@@ -1,0 +1,86 @@
+import { expect, test } from "bun:test";
+import type { ServiceMessage } from "../protocol";
+import { DEFAULT_SETTINGS } from "../store";
+import { createMockTransport, MOCK_REPOS } from "./mock";
+import { MOCK_CODE_LOG, MOCK_CODE_SERVERS } from "./mockCode";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const [shop] = MOCK_REPOS;
+
+async function connected() {
+  const transport = createMockTransport();
+  const messages: ServiceMessage[] = [];
+  await transport.connect((m) => messages.push(m));
+  await tick();
+  messages.length = 0;
+  return { transport, messages };
+}
+
+const states = (messages: ServiceMessage[]) =>
+  messages.flatMap((m) => (m.type === "code_status" ? [[m.path, m.language, m.state]] : []));
+
+test("a TypeScript file asks first; allowed, its server indexes then is ready", async () => {
+  const { transport, messages } = await connected();
+  await transport.codeOpen(shop.id, "src/a.ts", "v");
+  await tick();
+  expect(states(messages)).toEqual([["src/a.ts", "typescript", "ask"]]);
+  expect(messages[0]).toMatchObject({ project: shop.id });
+  messages.length = 0;
+  await transport.trustProject(shop.id, true);
+  await tick();
+  const settings = messages.find((m) => m.type === "settings");
+  expect(settings?.type === "settings" && settings.settings.projects[shop.id]?.code).toBe(true);
+  expect(states(messages)).toEqual([
+    ["src/a.ts", "typescript", "indexing"],
+    [null, "typescript", "ready"],
+  ]);
+  messages.length = 0;
+  await transport.trustProject(shop.id, false);
+  await transport.trustProject("/elsewhere", true);
+  await tick();
+  expect(states(messages)).toEqual([["src/a.ts", "typescript", "not_trusted"]]);
+  // Closed: no longer told of.
+  await transport.codeEdit(shop.id, "src/a.ts", 1, []);
+  await transport.codeClose(shop.id, "src/a.ts");
+  messages.length = 0;
+  await transport.trustProject(shop.id, true);
+  await tick();
+  expect(states(messages)).toEqual([]);
+});
+
+test("a Rust file has no server, a Markdown one none known, an off language is off", async () => {
+  const { transport, messages } = await connected();
+  await transport.codeOpen(shop.id, "src/main.rs", null);
+  await transport.codeOpen(shop.id, "README.md", null);
+  await transport.codeOpen("/not/followed", "a.md", null);
+  await transport.setSettings({
+    ...DEFAULT_SETTINGS,
+    code: { ...DEFAULT_SETTINGS.code, off: ["typescript"] },
+  });
+  await transport.codeOpen(shop.id, "b.tsx", null);
+  await tick();
+  expect(states(messages)).toEqual([
+    ["src/main.rs", "rust", "missing"],
+    ["README.md", null, "unsupported"],
+    ["a.md", null, "unsupported"],
+    ["b.tsx", "typescript", "off"],
+  ]);
+  const away = messages.find((m) => m.type === "code_status" && m.path === "a.md");
+  expect(away).toMatchObject({ project: "/not/followed" });
+});
+
+test("a restart is ready; the log and the servers have fixed answers", async () => {
+  const { transport, messages } = await connected();
+  await transport.restartCodeServer(shop.id, "typescript");
+  await transport.getCodeLog(shop.id, "typescript");
+  await transport.listCodeServers();
+  await tick();
+  expect(states(messages)).toEqual([[null, "typescript", "ready"]]);
+  expect(messages[1]).toEqual({
+    type: "code_log",
+    worktree: shop.id,
+    language: "typescript",
+    text: MOCK_CODE_LOG,
+  });
+  expect(messages[2]).toEqual({ type: "code_servers", servers: MOCK_CODE_SERVERS });
+});

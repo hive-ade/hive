@@ -138,6 +138,12 @@ const HOSTED = [
   "deleteFile",
   "createFolder",
   "openInEditor",
+  "codeOpen",
+  "codeEdit",
+  "codeClose",
+  "restartCodeServer",
+  "trustProject",
+  "getCodeLog",
 ] as const satisfies readonly (keyof Transport)[];
 
 /** A terminal's requests: they go to the service that opened it. */

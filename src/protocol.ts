@@ -309,6 +309,13 @@ export type ServiceMessage =
   | { type: "folder_created"; worktree: string; path: string }
   | { type: "file_deleted"; worktree: string; path: string }
   | { type: "file_op_failed"; worktree: string; message: string }
+  // A worktree's language server (30.2a): to every app on a change, and as `code_open`'s
+  // answer with its `path` (`language` null: no server for the file's type).
+  | ({ type: "code_status" } & CodeStatus)
+  // The last of a server's error output (the header's "Show log").
+  | { type: "code_log"; worktree: string; language: string; text: string }
+  // The servers Settings shows (30.2a), the local service's only.
+  | { type: "code_servers"; servers: CodeServerInfo[] }
   // Handled by `openTarget` (src/viewer/external.ts), not stored.
   // An empty `path` is the worktree's folder (`openFolder`); an empty `worktree` too, the
   // settings file. `reveal`: a path the service checked only to show in the file manager.
@@ -1077,8 +1084,11 @@ export type Settings = {
   notifications: { volume: number; bounce: boolean; menu_bar: boolean; command_secs: number };
   agents: { silence_secs: number; confirm_close: boolean; keep_awake: boolean };
   worktrees: { default_base: string | null };
-  /** By project id. */
-  projects: Record<string, { scripts: ProjectScripts }>;
+  /**
+   * By project id. `code` (30.2a, Q4): whether its language servers may run (they run its
+   * build tools); null until the user answered.
+   */
+  projects: Record<string, { scripts: ProjectScripts; code?: boolean | null }>;
   /**
    * The Claude accounts (12.2) besides the default one (`~/.claude`, always there); each space
    * names its own (`SpaceEnv.claude_account`, 22.5). `default_name`: the default account's name
@@ -1105,7 +1115,71 @@ export type Settings = {
    * to name and passed back untouched; the keymap itself may be anything a hand edit wrote.
    */
   keymap: Keymap;
+  /** Code intelligence's language servers (30.2a), checked by the service. */
+  code: CodeSettings;
 };
+
+/**
+ * Mirrors `hive_protocol::CodeSettings` (30.2a): the most servers at once (1–16), the most
+ * resident memory of one in MiB (256–65536), the idle minutes before one stops (1–1440), the
+ * languages turned off, and the user's own servers.
+ */
+export type CodeSettings = {
+  max_servers: number;
+  memory_mib: number;
+  idle_minutes: number;
+  off: string[];
+  servers: CodeServerSetting[];
+};
+
+/** Mirrors `hive_protocol::CodeServerSetting`: `files` are `*.ext` or whole names. */
+export type CodeServerSetting = {
+  language: string;
+  files: string[];
+  program: string;
+  args: string[];
+};
+
+/** Mirrors `hive_protocol::CodeState`: a language server's state, as the header shows it. */
+export type CodeState =
+  | "unsupported"
+  | "ask"
+  | "not_trusted"
+  | "off"
+  | "missing"
+  | "starting"
+  | "indexing"
+  | "ready"
+  | "stopped"
+  | "crashed";
+
+/** Mirrors the fields of `hive_protocol::Control::CodeStatus` (30.2a). */
+export type CodeStatus = {
+  worktree: string;
+  /** The worktree's project, for `trust_project`. */
+  project: string;
+  /** The file `code_open` asked about; null for a server's change. */
+  path: string | null;
+  language: string | null;
+  state: CodeState;
+  /** The header's line, as the service wrote it. */
+  message: string | null;
+  /** The server's own progress while indexing. */
+  progress: string | null;
+};
+
+/** Mirrors `hive_protocol::CodeServerInfo`: a server Settings lists. */
+export type CodeServerInfo = {
+  language: string;
+  name: string;
+  program: string;
+  path: string | null;
+  version: string | null;
+  note: string | null;
+};
+
+/** Mirrors `hive_protocol::CodeChange`: UTF-16 offsets in the text before it. */
+export type CodeChange = { from: number; to: number; text: string };
 
 /** Mirrors `hive_protocol::keymap::Keymap`: what the file holds, checked by the service. */
 export type Keymap = Record<string, string | string[] | null | unknown> | unknown;

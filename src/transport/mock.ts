@@ -37,9 +37,10 @@ import type {
   UninstallList,
   Worktree,
 } from "../protocol";
-import { DEFAULT_SETTINGS, scriptsOf } from "../store";
+import { DEFAULT_SETTINGS, NO_SCRIPTS, scriptsOf } from "../store";
 import type { Tray } from "../tray";
 import type { Transport } from ".";
+import { createMockCode } from "./mockCode";
 import { createMockGit } from "./mockGit";
 import { createMockPulls } from "./mockPulls";
 import { createMockRuns } from "./mockRuns";
@@ -1400,6 +1401,20 @@ export function createMockTransport(
     settings,
     problems: keymapProblems(settings.keymap, platform()),
   });
+  // The language servers (30.2a): `trust_project` is kept in the settings, as the service does.
+  const code = createMockCode(
+    later,
+    (path) => holder(path)?.id ?? null,
+    () => settings,
+    (project, allowed) => {
+      const kept = settings.projects[project] ?? { scripts: NO_SCRIPTS };
+      settings = {
+        ...settings,
+        projects: { ...settings.projects, [project]: { ...kept, code: allowed } },
+      };
+      later(settingsMessage());
+    },
+  );
   // The typed line stands in for the tool call it is doing.
   const states = new Map<string, AgentState>();
   /** Each agent's background commands (28.8), as the service lists them. */
@@ -2376,6 +2391,25 @@ export function createMockTransport(
     async createFolder(worktree, folder, name) {
       const path = folder ? `${folder}/${name}` : name;
       fileOp(worktree, null, path, name, () => ({ type: "folder_created", worktree, path }), true);
+    },
+    async codeOpen(worktree, path) {
+      code.codeOpen(worktree, path);
+    },
+    async codeEdit() {},
+    async codeClose(worktree, path) {
+      code.codeClose(worktree, path);
+    },
+    async restartCodeServer(worktree, language) {
+      code.restartCodeServer(worktree, language);
+    },
+    async trustProject(project, allowed) {
+      code.trustProject(project, allowed);
+    },
+    async getCodeLog(worktree, language) {
+      code.getCodeLog(worktree, language);
+    },
+    async listCodeServers() {
+      code.listCodeServers();
     },
     async openInEditor(worktree, path, reveal) {
       // An empty path is the worktree's folder.

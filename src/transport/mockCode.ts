@@ -1,0 +1,121 @@
+import type { CodeServerInfo, CodeStatus, ServiceMessage, Settings } from "../protocol";
+
+// The fake service's language servers (30.2a), with fixed answers: a TypeScript server in each
+// project's node_modules, no rust-analyzer, and pyright on the PATH.
+
+/** The servers Settings lists (`code_servers`). */
+export const MOCK_CODE_SERVERS: CodeServerInfo[] = [
+  {
+    language: "typescript",
+    name: "TypeScript",
+    program: "tsc",
+    path: null,
+    version: null,
+    note: "In each project's node_modules (TypeScript 7)",
+  },
+  {
+    language: "rust",
+    name: "Rust",
+    program: "rust-analyzer",
+    path: null,
+    version: null,
+    note: "Not found on PATH",
+  },
+  {
+    language: "python",
+    name: "Python",
+    program: "pyright-langserver",
+    path: "/usr/local/bin/pyright-langserver",
+    version: "pyright 1.1.400",
+    note: null,
+  },
+];
+
+/** What `get_code_log` answers. */
+export const MOCK_CODE_LOG = "Starting the server…\nerror: tsconfig.json: unknown option";
+
+/** The fake service's language for a file, by its name (the service decides it). */
+function language(path: string): string | null {
+  if (/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path)) return "typescript";
+  if (path.endsWith(".rs")) return "rust";
+  return null;
+}
+
+/** The project settings' allowed flag (`code`), absent until answered. */
+const trustOf = (settings: Settings, project: string) => settings.projects[project]?.code;
+
+/**
+ * The fake service's code intelligence: `send` delivers a message later, `projectOf` names a
+ * worktree's project, `settings` reads the fake settings and `trusted` changes a project's.
+ */
+export function createMockCode(
+  send: (message: ServiceMessage) => void,
+  projectOf: (worktree: string) => string | null,
+  settings: () => Settings,
+  trusted: (project: string, allowed: boolean) => void,
+) {
+  /** The files open in the editor, by worktree and path. */
+  const open = new Map<string, { worktree: string; path: string }>();
+  const status = (
+    worktree: string,
+    path: string | null,
+    lang: string | null,
+    state: CodeStatus["state"],
+    message: string | null = null,
+    progress: string | null = null,
+  ): ServiceMessage => ({
+    type: "code_status",
+    worktree,
+    project: projectOf(worktree) ?? worktree,
+    path,
+    language: lang,
+    state,
+    message,
+    progress,
+  });
+  /** The state of the file's server, as the service would say it. */
+  function statusOf(worktree: string, path: string): ServiceMessage[] {
+    const lang = language(path);
+    if (lang === "rust") {
+      const missing = "No Rust server: rust-analyzer not found on PATH";
+      return [status(worktree, path, lang, "missing", missing)];
+    }
+    if (!lang) return [status(worktree, path, null, "unsupported")];
+    if (settings().code.off.includes(lang)) {
+      return [status(worktree, path, lang, "off", "TypeScript: off in Settings")];
+    }
+    const trust = trustOf(settings(), projectOf(worktree) ?? worktree);
+    if (trust === false) {
+      return [status(worktree, path, lang, "not_trusted", "Not allowed for this project")];
+    }
+    if (trust !== true) return [status(worktree, path, lang, "ask")];
+    const indexing = status(worktree, path, lang, "indexing", "TypeScript: indexing…", "3/12");
+    return [indexing, status(worktree, null, lang, "ready")];
+  }
+  return {
+    codeOpen(worktree: string, path: string) {
+      open.set(`${worktree}\n${path}`, { worktree, path });
+      for (const m of statusOf(worktree, path)) send(m);
+    },
+    codeClose(worktree: string, path: string) {
+      open.delete(`${worktree}\n${path}`);
+    },
+    trustProject(project: string, allowed: boolean) {
+      trusted(project, allowed);
+      // The open files' servers start or stop at once.
+      for (const f of open.values()) {
+        if (projectOf(f.worktree) === project)
+          for (const m of statusOf(f.worktree, f.path)) send(m);
+      }
+    },
+    restartCodeServer(worktree: string, lang: string) {
+      send(status(worktree, null, lang, "ready"));
+    },
+    getCodeLog(worktree: string, lang: string) {
+      send({ type: "code_log", worktree, language: lang, text: MOCK_CODE_LOG });
+    },
+    listCodeServers() {
+      send({ type: "code_servers", servers: MOCK_CODE_SERVERS });
+    },
+  };
+}

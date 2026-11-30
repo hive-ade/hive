@@ -8,6 +8,7 @@ import type {
 } from "./protocol";
 import { authorAnswered } from "./provenance";
 import {
+  codeKey,
   type FileTab,
   forgetHostPlaces,
   type HiveState,
@@ -690,6 +691,21 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         s.openFiles.filter((f) => f.worktree === m.worktree && gone(f.path)),
       );
     }
+    case "code_status": {
+      // A file's answer names its language; a server's change, every file of it.
+      const files = m.path
+        ? { codeFiles: { ...s.codeFiles, [codeKey(m.worktree, m.path)]: m.language } }
+        : {};
+      if (!m.language) return files;
+      const { worktree, project, language, state, message, progress } = m;
+      const status = { worktree, project, path: null, language, state, message, progress };
+      const key = codeKey(worktree, language);
+      return { ...files, codeStatus: { ...s.codeStatus, [key]: status } };
+    }
+    case "code_log":
+      return { codeLog: { worktree: m.worktree, language: m.language, text: m.text } };
+    case "code_servers":
+      return { codeServers: m.servers };
     case "file_op_failed":
       // Under the dialog's field, else (a drag) as a toast.
       return s.fileDialog?.worktree === m.worktree
