@@ -1,0 +1,256 @@
+use std::os::unix::fs::PermissionsExt;
+
+use super::*;
+
+/// An executable script at `dir/name` printing `version` for `--version` (exiting with `code`).
+fn script(dir: &Path, name: &str, version: &str, code: i32) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let script = format!("#!/bin/sh\necho '{version}'\necho second line\nexit {code}\n");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+fn own(language: &str, files: &[&str], program: &str) -> CodeServerSetting {
+    CodeServerSetting {
+        language: language.to_owned(),
+        files: files.iter().map(|&f| f.to_owned()).collect(),
+        program: program.to_owned(),
+        args: vec!["--stdio".to_owned(), "a b".to_owned()],
+    }
+}
+
+#[test]
+fn a_files_language_comes_from_the_settings_first_then_hives_table() {
+    let mut settings = CodeSettings::default();
+    for (path, language) in [
+        ("src/main.rs", Some("rust")),
+        ("a/b.tsx", Some("typescript")),
+        ("x.mjs", Some("typescript")),
+        ("tool.py", Some("python")),
+        ("main.go", Some("go")),
+        ("README.md", None),
+        ("Makefile", None),
+        ("rs", None),
+    ] {
+        assert_eq!(language_of(&settings, path).as_deref(), language, "{path}");
+    }
+    settings.servers = vec![
+        own("zig", &["*.zig", "build.zig.zon"], "zls"),
+        own("rust2", &["*.rs"], "ra"),
+    ];
+    assert_eq!(language_of(&settings, "src/a.zig").as_deref(), Some("zig"));
+    assert_eq!(
+        language_of(&settings, "build.zig.zon").as_deref(),
+        Some("zig")
+    );
+    assert_eq!(
+        language_of(&settings, "x/build.zig.zon").as_deref(),
+        Some("zig")
+    );
+    // The settings' own wins over Hive's.
+    assert_eq!(language_of(&settings, "main.rs").as_deref(), Some("rust2"));
+    // `*.zig` is an ending, not the whole name.
+    assert_eq!(language_of(&settings, ".zig"), None);
+    assert_eq!(language_of(&settings, "zig"), None);
+}
+
+fn language_of(settings: &CodeSettings, path: &str) -> Option<String> {
+    language(settings, path)
+}
+
+#[test]
+fn names_programs_and_language_ids_for_lsp() {
+    assert_eq!(name("rust"), "Rust");
+    assert_eq!(name("typescript"), "TypeScript");
+    assert_eq!(name("zig"), "zig");
+    let mut settings = CodeSettings::default();
+    assert_eq!(program(&settings, "rust"), "rust-analyzer");
+    assert_eq!(program(&settings, "go"), "gopls");
+    assert_eq!(program(&settings, "zig"), "");
+    settings.servers = vec![own("zig", &["*.zig"], "zls")];
+    assert_eq!(program(&settings, "zig"), "zls");
+    for (path, id) in [
+        ("a.ts", "typescript"),
+        ("a.tsx", "typescriptreact"),
+        ("a.js", "javascript"),
+        ("a.mjs", "javascript"),
+        ("a.cjs", "javascript"),
+        ("a.jsx", "javascriptreact"),
+    ] {
+        assert_eq!(language_id("typescript", path), id, "{path}");
+    }
+    assert_eq!(language_id("rust", "a.rs"), "rust");
+    assert_eq!(language_id("zig", "Makefile"), "zig");
+}
+
+#[test]
+fn node_names_systems_and_processors_its_own_way() {
+    assert_eq!(node_name("macos"), "darwin");
+    assert_eq!(node_name("windows"), "win32");
+    assert_eq!(node_name("linux"), "linux");
+    assert_eq!(node_name("aarch64"), "arm64");
+    assert_eq!(node_name("x86_64"), "x64");
+    assert!(platform().contains('-'));
+}
+
+#[test]
+fn programs_are_found_on_the_path_executable_and_by_name_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+    script(&b, "tool", "1", 0);
+    std::fs::create_dir_all(&a).unwrap();
+    // Not executable: skipped.
+    std::fs::write(a.join("tool"), "").unwrap();
+    let path =
+        std::env::join_paths(["relative", a.to_str().unwrap(), b.to_str().unwrap()]).unwrap();
+    assert_eq!(which("tool", &path), Some(b.join("tool")));
+    assert_eq!(which("", &path), None);
+    assert_eq!(which("b/tool", dir.path().as_os_str()), None);
+    assert_eq!(which("missing", &path), None);
+    // A folder named as it is no program.
+    std::fs::create_dir(a.join("dir")).unwrap();
+    assert_eq!(which("dir", &path), None);
+    assert_eq!(
+        absolute(b.join("tool").to_str().unwrap(), OsStr::new("")),
+        Some(b.join("tool"))
+    );
+    assert_eq!(absolute(a.join("tool").to_str().unwrap(), &path), None);
+    assert_eq!(absolute("tool", &path), Some(b.join("tool")));
+}
+
+#[test]
+fn versions_are_a_first_line_clipped_or_none_when_it_fails_or_hangs() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = script(dir.path(), "good", "tool 1.2\u{7}", 0);
+    assert_eq!(version(&good).as_deref(), Some("tool 1.2"));
+    let long = script(dir.path(), "long", &"v".repeat(300), 0);
+    assert_eq!(version(&long).map(|v| v.len()), Some(VERSION_LINE));
+    let failing = script(dir.path(), "failing", "proxy", 1);
+    assert_eq!(version(&failing), None);
+    assert_eq!(version(&dir.path().join("nothing")), None);
+    let slow = dir.path().join("slow");
+    std::fs::write(&slow, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let start = Instant::now();
+    assert_eq!(version(&slow), None);
+    let took = start.elapsed();
+    assert!(took >= VERSION_TIME && took < VERSION_TIME * 3, "{took:?}");
+}
+
+#[test]
+fn servers_are_found_in_the_project_first_then_on_the_path_and_checked_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, bin) = (dir.path().join("root"), dir.path().join("bin"));
+    std::fs::create_dir_all(&root).unwrap();
+    let path = bin.as_os_str();
+    let settings = CodeSettings::default();
+    assert_eq!(find(&settings, "typescript", &root, path), None);
+    assert_eq!(find(&settings, "zig", &root, path), None);
+    script(&bin, "vtsls", "1", 0);
+    let found = find(&settings, "typescript", &root, path).unwrap();
+    assert_eq!(found.program, bin.join("vtsls"));
+    assert_eq!(found.args, ["--stdio"]);
+    script(&bin, "typescript-language-server", "1", 0);
+    let found = find(&settings, "typescript", &root, path).unwrap();
+    assert_eq!(found.program, bin.join("typescript-language-server"));
+    let rel = format!("node_modules/@typescript/typescript-{}/lib/tsc", platform());
+    let tsc = script(&root, &rel, "Version 7.0", 0);
+    let found = find(&settings, "typescript", &root, path).unwrap();
+    assert_eq!(
+        found,
+        Server {
+            program: tsc,
+            args: vec!["--lsp".into(), "--stdio".into()],
+        }
+    );
+    // A rustup proxy without the component fails `--version`.
+    script(&bin, "rust-analyzer", "error: unknown proxy", 1);
+    assert_eq!(find(&settings, "rust", &root, path), None);
+    script(&bin, "rust-analyzer", "rust-analyzer 1.95.0", 0);
+    let found = find(&settings, "rust", &root, path).unwrap();
+    assert_eq!(
+        (found.program, found.args.len()),
+        (bin.join("rust-analyzer"), 0)
+    );
+    script(&bin, "pyright-langserver", "1", 0);
+    let found = find(&settings, "python", &root, path).unwrap();
+    assert_eq!(found.program, bin.join("pyright-langserver"));
+    let venv = script(&root, ".venv/bin/pyright-langserver", "1", 0);
+    assert_eq!(
+        find(&settings, "python", &root, path).unwrap().program,
+        venv
+    );
+    let based = script(&bin, "basedpyright-langserver", "1", 0);
+    assert_eq!(
+        find(&settings, "python", &root, path).unwrap().program,
+        based
+    );
+}
+
+#[test]
+fn the_settings_own_servers_are_found_by_name_or_absolute_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let zls = script(&bin, "zls", "0.1", 0);
+    let mut settings = CodeSettings::default();
+    settings.servers = vec![own("zig", &["*.zig"], "zls")];
+    let found = find(&settings, "zig", dir.path(), bin.as_os_str()).unwrap();
+    assert_eq!(found.program, zls);
+    assert_eq!(found.args, ["--stdio", "a b"]);
+    assert_eq!(find(&settings, "zig", dir.path(), OsStr::new("")), None);
+    settings.servers[0].program = zls.to_string_lossy().into_owned();
+    assert!(find(&settings, "zig", dir.path(), OsStr::new("")).is_some());
+}
+
+#[test]
+fn settings_list_every_server_found_or_not_with_its_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    script(&bin, "gopls", "golang.org/x/tools/gopls v0.18", 0);
+    script(&bin, "rust-analyzer", "nope", 1);
+    let mut settings = CodeSettings::default();
+    settings.servers = vec![own("zig", &["*.zig"], "zls")];
+    let list = list(&settings, bin.as_os_str());
+    assert_eq!(list.len(), 1 + 3 + 1 + 2 + 1);
+    let row = |program: &str| list.iter().find(|s| s.program == program).unwrap().clone();
+    assert_eq!(row("zls").note.as_deref(), Some("Not found on PATH"));
+    assert_eq!(
+        (row("zls").language.as_str(), row("zls").name.as_str()),
+        ("zig", "zig")
+    );
+    let gopls = row("gopls");
+    assert_eq!(
+        gopls.version.as_deref(),
+        Some("golang.org/x/tools/gopls v0.18")
+    );
+    assert_eq!(
+        gopls.path,
+        Some(bin.join("gopls").to_string_lossy().into_owned())
+    );
+    assert_eq!((gopls.note, gopls.name.as_str()), (None, "Go"));
+    assert_eq!(
+        row("rust-analyzer").note.as_deref(),
+        Some("Its --version failed")
+    );
+    let tsc = row("tsc");
+    assert_eq!(
+        tsc.note.as_deref(),
+        Some("Looked for in each project's node_modules first")
+    );
+    assert_eq!(tsc.path, None);
+    let based = row("basedpyright-langserver");
+    assert_eq!(
+        based.note.as_deref(),
+        Some("Looked for in each project's .venv first")
+    );
+}
+
+#[test]
+fn servers_are_looked_for_on_the_login_path_once_known() {
+    assert_eq!(search_path(Some("/login".into())), OsString::from("/login"));
+    let service = std::env::var_os("PATH").unwrap_or_default();
+    assert_eq!(search_path(Some(OsString::new())), service);
+    assert_eq!(search_path(None), service);
+}

@@ -1,0 +1,729 @@
+use std::path::Path;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use hive_protocol::{CodeServerSetting, ProjectSettings};
+
+use super::*;
+
+/// The fake language server (`tests/fixtures/fake_lsp.c`), built once with `cc`.
+pub(super) fn fake_server() -> PathBuf {
+    static BUILT: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
+    let (_, path) = BUILT.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fake-lsp");
+        let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_lsp.c");
+        let cc = std::process::Command::new("cc")
+            .arg("-o")
+            .arg(&path)
+            .arg(source)
+            .status();
+        assert!(cc.unwrap().success());
+        (dir, path)
+    });
+    path.clone()
+}
+
+/// Every message the fake server logged, in order.
+pub(super) fn log_lines(log: &Path) -> Vec<Value> {
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    text.lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+/// Waits (at most 10 s) until `done`.
+pub(super) async fn wait_for(mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(10), "never done");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A clock the test moves.
+#[derive(Clone)]
+struct FakeClock(Arc<Mutex<Instant>>);
+
+impl Clock for FakeClock {
+    fn now(&self) -> Instant {
+        *lock(&self.0)
+    }
+}
+
+impl FakeClock {
+    fn advance(&self, by: Duration) {
+        *lock(&self.0) += by;
+    }
+}
+
+/// A manager driven in the background, on a fake clock and memory, with the fake server for
+/// `*.fk` files (`modes` its arguments) in the allowed project `<dir>/w`.
+struct Fixture {
+    dir: tempfile::TempDir,
+    manager: Manager,
+    out: mpsc::UnboundedReceiver<Control>,
+    clock: FakeClock,
+    memory: Arc<AtomicU64>,
+    settings: Settings,
+    driver: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.driver.abort();
+    }
+}
+
+fn config() -> Config {
+    Config {
+        grace: Duration::from_millis(300),
+        start_time: Duration::from_secs(10),
+        query_time: Duration::from_secs(10),
+        tick: Duration::from_millis(10),
+        ..Config::default()
+    }
+}
+
+impl Fixture {
+    fn new(modes: &[&str]) -> Self {
+        Self::with(modes, config())
+    }
+
+    fn with(modes: &[&str], config: Config) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for worktree in ["w", "v"] {
+            std::fs::create_dir(dir.path().join(worktree)).unwrap();
+        }
+        let mut args: Vec<String> = modes.iter().map(|&m| m.to_owned()).collect();
+        args.push(format!("log={}", dir.path().join("log").display()));
+        let mut settings = Settings::default();
+        settings.code.servers = vec![CodeServerSetting {
+            language: "fake".into(),
+            files: vec!["*.fk".into()],
+            program: fake_server().to_string_lossy().into_owned(),
+            args,
+        }];
+        for worktree in ["w", "v"] {
+            let project = ProjectSettings {
+                code: Some(true),
+                ..Default::default()
+            };
+            settings
+                .projects
+                .insert(Self::path_in(&dir, worktree), project);
+        }
+        let (tx, out) = mpsc::unbounded_channel();
+        let clock = FakeClock(Arc::new(Mutex::new(Instant::now())));
+        let memory = Arc::new(AtomicU64::new(1 << 20));
+        let read = memory.clone();
+        let (manager, driver) = Manager::new(
+            tx,
+            config,
+            Box::new(clock.clone()),
+            Box::new(move |_| read.load(Ordering::SeqCst)),
+        );
+        let running = manager.clone();
+        let driver = tokio::spawn(async move { running.run(driver).await });
+        Self {
+            dir,
+            manager,
+            out,
+            clock,
+            memory,
+            settings,
+            driver,
+        }
+    }
+
+    fn path_in(dir: &tempfile::TempDir, worktree: &str) -> String {
+        dir.path().join(worktree).to_string_lossy().into_owned()
+    }
+
+    fn worktree(&self, name: &str) -> String {
+        Self::path_in(&self.dir, name)
+    }
+
+    fn log(&self) -> PathBuf {
+        self.dir.path().join("log")
+    }
+
+    /// `code_open` of `path` in the worktree `w`, its project `w`.
+    fn open(&self, path: &str, text: &str) -> Control {
+        self.open_in("w", path, Some(text))
+    }
+
+    fn open_in(&self, worktree: &str, path: &str, text: Option<&str>) -> Control {
+        let worktree = self.worktree(worktree);
+        let text = text.map(str::to_owned);
+        let login = OsString::new();
+        self.manager
+            .open((&worktree, &worktree, path), text, &self.settings, login)
+    }
+
+    fn edit(&self, seq: u64, changes: &[(u32, u32, &str)]) -> Result<(), String> {
+        let changes: Vec<CodeChange> = (changes.iter())
+            .map(|&(from, to, text)| CodeChange {
+                from,
+                to,
+                text: text.to_owned(),
+            })
+            .collect();
+        self.manager
+            .edit((&self.worktree("w"), "a.fk"), seq, &changes)
+    }
+
+    /// Waits for the status every app is sent with `state`; its message.
+    async fn status(&mut self, state: CodeState) -> Option<String> {
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(10), self.out.recv()).await;
+            let Ok(Some(Control::CodeStatus {
+                state: got,
+                message,
+                path,
+                ..
+            })) = next
+            else {
+                panic!("no {state:?} status: {next:?}");
+            };
+            assert_eq!(path, None);
+            if got == state {
+                return message;
+            }
+        }
+    }
+
+    /// Waits until the server logged `count` messages of `method`; their params.
+    async fn logged(&self, method: &str, count: usize) -> Vec<Value> {
+        let log = self.log();
+        let of = |lines: Vec<Value>| -> Vec<Value> {
+            (lines.into_iter())
+                .filter(|l| l["method"] == method)
+                .map(|l| l["params"].clone())
+                .collect()
+        };
+        wait_for(|| of(log_lines(&log)).len() >= count).await;
+        of(log_lines(&log))
+    }
+
+    fn settings_changed(&self) {
+        self.manager
+            .settings_changed(&self.settings, OsString::new());
+    }
+}
+
+fn state_of(status: &Control) -> CodeState {
+    match status {
+        Control::CodeStatus { state, .. } => *state,
+        _ => panic!("{status:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_of_no_known_language_is_unsupported() {
+    let fixture = Fixture::new(&[]);
+    let status = fixture.open("README.md", "# hi");
+    let worktree = fixture.worktree("w");
+    assert_eq!(
+        status,
+        Control::CodeStatus {
+            worktree: worktree.clone(),
+            project: worktree,
+            path: Some("README.md".into()),
+            language: None,
+            state: CodeState::Unsupported,
+            message: None,
+            progress: None,
+        }
+    );
+    assert!(!fixture.log().exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_server_starts_for_a_project_not_allowed_or_a_language_off() {
+    let mut fixture = Fixture::new(&[]);
+    let w = fixture.worktree("w");
+    fixture.settings.projects.get_mut(&w).unwrap().code = None;
+    let ask = fixture.open("a.fk", "x");
+    let Control::CodeStatus {
+        message,
+        language,
+        path,
+        ..
+    } = &ask
+    else {
+        panic!()
+    };
+    assert_eq!(state_of(&ask), CodeState::Ask);
+    assert_eq!(
+        message.as_deref(),
+        Some("Code intelligence runs this project's build tools")
+    );
+    assert_eq!(
+        (language.as_deref(), path.as_deref()),
+        (Some("fake"), Some("a.fk"))
+    );
+    fixture.settings.projects.get_mut(&w).unwrap().code = Some(false);
+    assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::NotTrusted);
+    fixture.settings.projects.get_mut(&w).unwrap().code = Some(true);
+    fixture.settings.code.off = vec!["fake".into()];
+    let off = fixture.open("a.fk", "x");
+    let Control::CodeStatus { message, .. } = &off else {
+        panic!()
+    };
+    assert_eq!(
+        (state_of(&off), message.as_deref()),
+        (CodeState::Off, Some("fake: off in Settings"))
+    );
+    // A project the settings do not name was never asked.
+    assert_eq!(
+        state_of(&fixture.open_in("v", "b.fk", Some(""))),
+        CodeState::Off
+    );
+    fixture.settings.projects.clear();
+    assert_eq!(
+        state_of(&fixture.open_in("v", "b.fk", Some(""))),
+        CodeState::Ask
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!fixture.log().exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_not_found_is_missing() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.settings.code.servers[0].program = "/no/such/server".into();
+    let status = fixture.open("a.fk", "x");
+    let Control::CodeStatus { message, .. } = &status else {
+        panic!()
+    };
+    assert_eq!(state_of(&status), CodeState::Missing);
+    assert_eq!(
+        message.as_deref(),
+        Some("No fake server: /no/such/server not found on PATH")
+    );
+    assert_eq!(fixture.status(CodeState::Missing).await, message.clone());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_opened_starts_its_server_which_gets_the_buffer_and_its_edits() {
+    let mut fixture = Fixture::new(&[]);
+    let status = fixture.open("a.fk", "héllo\nworld");
+    assert_eq!(state_of(&status), CodeState::Starting);
+    // Edited before the server is up: it gets the edited text.
+    assert_eq!(fixture.edit(1, &[(0, 1, "H")]), Ok(()));
+    assert_eq!(
+        fixture.status(CodeState::Starting).await.as_deref(),
+        Some("fake: starting…")
+    );
+    assert_eq!(fixture.status(CodeState::Ready).await, None);
+    let opened = fixture.logged("textDocument/didOpen", 1).await;
+    let uri = lsp::uri(&format!("{}/a.fk", fixture.worktree("w")));
+    assert_eq!(
+        opened[0]["textDocument"],
+        json!({"uri": uri, "languageId": "fake", "version": 1, "text": "Héllo\nworld"})
+    );
+    assert_eq!(fixture.edit(2, &[(6, 11, "there"), (0, 0, "¡")]), Ok(()));
+    let changed = fixture.logged("textDocument/didChange", 1).await;
+    assert_eq!(
+        changed[0],
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [
+                {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 5}}, "text": "there"},
+                {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "text": "¡"},
+            ]
+        })
+    );
+    // Older, too many, too much, of a file not open: refused.
+    assert_eq!(fixture.edit(2, &[]), Err("edit 2 came after 2".into()));
+    let many = vec![(0, 0, ""); CODE_CHANGES + 1];
+    assert_eq!(fixture.edit(3, &many), Err("more than 1000 changes".into()));
+    let text = "x".repeat(CODE_EDIT_TEXT + 1);
+    assert_eq!(
+        fixture.edit(3, &[(0, 0, &text)]),
+        Err("more than 1 MiB of text".into())
+    );
+    let other = fixture
+        .manager
+        .edit((&fixture.worktree("w"), "b.fk"), 1, &[]);
+    assert_eq!(other, Err("b.fk is not open".into()));
+    // Opened again (a save): closed, then opened with the new text.
+    fixture.open("a.fk", "saved");
+    let opened = fixture.logged("textDocument/didOpen", 2).await;
+    assert_eq!(opened[1]["textDocument"]["text"], json!("saved"));
+    let closed = fixture.logged("textDocument/didClose", 1).await;
+    assert_eq!(closed[0], json!({"textDocument": {"uri": uri}}));
+    // A change outside the text closes it at the server; later edits are kept to itself.
+    assert_eq!(
+        fixture.edit(1, &[(9, 9, "x")]),
+        Err("a change from 9 to 9 in a text of 5".into())
+    );
+    fixture.logged("textDocument/didClose", 2).await;
+    assert_eq!(fixture.edit(2, &[(0, 0, "x")]), Ok(()));
+    // A file with no text to show is never sent.
+    fixture.open_in("w", "b.fk", None);
+    assert_eq!(
+        fixture
+            .manager
+            .edit((&fixture.worktree("w"), "b.fk"), 1, &[]),
+        Ok(())
+    );
+    fixture.manager.close(&fixture.worktree("w"), "b.fk");
+    fixture.manager.shutdown().await;
+    let opened = fixture.logged("textDocument/didOpen", 2).await;
+    assert_eq!(opened.len(), 2);
+    assert_eq!(fixture.logged("textDocument/didChange", 1).await.len(), 1);
+    fixture.logged("shutdown", 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_taking_whole_texts_gets_the_whole_text() {
+    let mut fixture = Fixture::new(&["full"]);
+    fixture.open("a.fk", "abc");
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(fixture.edit(1, &[(1, 2, "XY")]), Ok(()));
+    let changed = fixture.logged("textDocument/didChange", 1).await;
+    assert_eq!(changed[0]["contentChanges"], json!([{"text": "aXYc"}]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_with_no_file_open_stops_once_idle() {
+    let mut fixture = Fixture::new(&["noisy"]);
+    fixture.open("a.fk", "x");
+    fixture.open("b.fk", "y");
+    fixture.status(CodeState::Ready).await;
+    let worktree = fixture.worktree("w");
+    fixture.manager.close(&worktree, "a.fk");
+    fixture.clock.advance(Duration::from_secs(3600));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // `b.fk` is still open.
+    let Control::CodeLog { text, .. } = fixture.manager.log(&worktree, "fake") else {
+        panic!()
+    };
+    assert!(text.contains("noise 0999"), "{}", text.len());
+    fixture.manager.close(&worktree, "b.fk");
+    fixture.clock.advance(Duration::from_secs(599));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(fixture.logged("shutdown", 0).await.is_empty());
+    fixture.clock.advance(Duration::from_secs(1));
+    fixture.logged("exit", 1).await;
+    let log = fixture.manager.log(&worktree, "fake");
+    assert_eq!(
+        log,
+        Control::CodeLog {
+            worktree: worktree.clone(),
+            language: "fake".into(),
+            text: String::new(),
+        }
+    );
+    // Opened again: started again.
+    fixture.open("a.fk", "x");
+    fixture.logged("initialize", 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn crashes_restart_at_once_then_after_10_and_60_s_then_stay_stopped() {
+    let mut fixture = Fixture::new(&["crash"]);
+    fixture.open("a.fk", "x");
+    // The first crash: started again at once.
+    fixture.logged("initialize", 2).await;
+    let second = fixture.status(CodeState::Crashed).await.unwrap();
+    assert!(
+        second.starts_with("fake server crashed (it ended"),
+        "{second}"
+    );
+    assert!(second.ends_with("): starting again in 10 s"), "{second}");
+    fixture.clock.advance(Duration::from_secs(9));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(fixture.logged("initialize", 2).await.len(), 2);
+    fixture.clock.advance(Duration::from_secs(1));
+    fixture.logged("initialize", 3).await;
+    let third = fixture.status(CodeState::Crashed).await.unwrap();
+    assert!(third.ends_with("starting again in 60 s"), "{third}");
+    fixture.clock.advance(Duration::from_secs(60));
+    fixture.logged("initialize", 4).await;
+    let last = fixture.status(CodeState::Crashed).await.unwrap();
+    assert!(
+        last.starts_with("fake server crashed 4 times in 10 minutes (it ended"),
+        "{last}"
+    );
+    // Opening its file again does not start it.
+    assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Crashed);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(fixture.logged("initialize", 4).await.len(), 4);
+    // "Restart" does, its crashes forgotten.
+    let restarted = fixture
+        .manager
+        .restart(&fixture.worktree("w"), "fake")
+        .unwrap();
+    assert_eq!(state_of(&restarted), CodeState::Starting);
+    fixture.logged("initialize", 6).await;
+    let again = fixture.status(CodeState::Crashed).await.unwrap();
+    assert!(again.ends_with("starting again in 10 s"), "{again}");
+    assert_eq!(
+        fixture.manager.restart(&fixture.worktree("v"), "fake"),
+        None
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn crashes_long_ago_are_not_counted() {
+    let mut fixture = Fixture::new(&["crash"]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Crashed).await;
+    fixture.clock.advance(Duration::from_secs(601));
+    fixture.logged("initialize", 3).await;
+    // The first two were over 10 minutes ago: this one restarts at once.
+    fixture.logged("initialize", 4).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_over_its_memory_is_stopped_until_restarted() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture.memory.store(3 << 30, Ordering::SeqCst);
+    fixture.clock.advance(Duration::from_secs(10));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        fixture.logged("shutdown", 0).await.is_empty(),
+        "exactly the limit is kept"
+    );
+    fixture
+        .memory
+        .store((3 << 30) + (100 << 20), Ordering::SeqCst);
+    // Read every 10 s only.
+    fixture.clock.advance(Duration::from_secs(9));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(fixture.logged("shutdown", 0).await.is_empty());
+    fixture.clock.advance(Duration::from_secs(1));
+    let message = fixture.status(CodeState::Stopped).await;
+    assert_eq!(
+        message.as_deref(),
+        Some("fake server stopped: used 3.1 GiB")
+    );
+    fixture.logged("exit", 1).await;
+    assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Stopped);
+    let restarted = fixture
+        .manager
+        .restart(&fixture.worktree("w"), "fake")
+        .unwrap();
+    assert_eq!(state_of(&restarted), CodeState::Starting);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn past_the_most_servers_the_least_recently_used_stops_and_starts_again_when_used() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.settings.code.max_servers = 1;
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture.open_in("v", "b.fk", Some("y"));
+    let message = fixture.status(CodeState::Stopped).await;
+    assert_eq!(
+        message.as_deref(),
+        Some("fake server stopped: at most 1 servers run at once")
+    );
+    fixture.status(CodeState::Ready).await;
+    fixture.logged("shutdown", 1).await;
+    // Used again: started, the other one stopped.
+    fixture.clock.advance(Duration::from_secs(1));
+    let status = fixture.open("a.fk", "x");
+    assert_eq!(state_of(&status), CodeState::Starting);
+    fixture.logged("shutdown", 2).await;
+    fixture.logged("initialize", 3).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_no_longer_allowed_stops_its_servers_and_one_allowed_starts_them() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    let w = fixture.worktree("w");
+    fixture.settings.projects.get_mut(&w).unwrap().code = Some(false);
+    fixture.settings_changed();
+    assert_eq!(
+        fixture.status(CodeState::NotTrusted).await.as_deref(),
+        Some("Not allowed for this project")
+    );
+    fixture.logged("exit", 1).await;
+    fixture.settings.projects.get_mut(&w).unwrap().code = Some(true);
+    fixture.settings_changed();
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(fixture.logged("didOpen", 0).await.len(), 0);
+    fixture.logged("textDocument/didOpen", 2).await;
+    // Unchanged settings tell nobody anything.
+    fixture.settings_changed();
+    fixture.settings.code.off = vec!["fake".into()];
+    fixture.settings_changed();
+    fixture.status(CodeState::Off).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worktree_no_longer_followed_loses_its_servers_and_files() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture
+        .manager
+        .retain(&HashSet::from([fixture.worktree("v")]));
+    fixture.logged("exit", 1).await;
+    let edit = fixture.edit(1, &[]);
+    assert_eq!(edit, Err("a.fk is not open".into()));
+    fixture.manager.retain(&HashSet::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn queries_are_answered_failed_cancelled_or_given_up() {
+    let mut fixture = Fixture::with(
+        &[],
+        Config {
+            query_time: Duration::from_millis(300),
+            ..config()
+        },
+    );
+    let w = fixture.worktree("w");
+    let asking = fixture.manager.clone();
+    let query = |method: &str, id| {
+        let manager = asking.clone();
+        let (w, method) = (w.clone(), method.to_owned());
+        async move {
+            manager
+                .request((&w, "a.fk"), &method, json!({"position": 1}), id)
+                .await
+        }
+    };
+    assert_eq!(
+        query("test/echo", None).await,
+        Err(QueryError::NoServer(CodeState::Unsupported))
+    );
+    fixture.open("a.fk", "x");
+    assert_eq!(
+        query("test/echo", None).await,
+        Err(QueryError::NoServer(CodeState::Starting))
+    );
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(
+        query("test/echo", Some((1, 1))).await,
+        Ok(json!({"method": "test/echo"}))
+    );
+    let echoed = fixture.logged("test/echo", 1).await;
+    let uri = lsp::uri(&format!("{w}/a.fk"));
+    assert_eq!(
+        echoed[0],
+        json!({"position": 1, "textDocument": {"uri": uri}})
+    );
+    assert_eq!(
+        query("test/error", None).await,
+        Err(QueryError::Failed("it failed".into()))
+    );
+    let given_up = query("test/slow", None).await;
+    assert_eq!(
+        given_up,
+        Err(QueryError::Failed("no answer in time".into()))
+    );
+    fixture.logged("$/cancelRequest", 1).await;
+    let slow = tokio::spawn(query("test/slow", Some((1, 2))));
+    fixture.logged("test/slow", 2).await;
+    fixture.manager.cancel((1, 2));
+    assert_eq!(
+        slow.await.unwrap(),
+        Err(QueryError::Failed("cancelled".into()))
+    );
+    fixture.manager.cancel((1, 2));
+    // Not a list, or one cut to its most.
+    assert_eq!(capped(json!({"a": 1}), 2), (vec![], false));
+    assert_eq!(capped(json!([1, 2]), 2), (vec![json!(1), json!(2)], false));
+    assert_eq!(
+        capped(json!([1, 2, 3]), 2),
+        (vec![json!(1), json!(2)], true)
+    );
+    let slow = tokio::spawn(query("test/slow", Some((1, 3))));
+    fixture.logged("test/slow", 3).await;
+    fixture.manager.shutdown().await;
+    assert_eq!(
+        slow.await.unwrap(),
+        Err(QueryError::Failed("the server stopped".into()))
+    );
+    fixture.manager.cancel((1, 3));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn progress_shows_as_indexing_until_it_ends() {
+    let mut fixture = Fixture::new(&["progress"]);
+    fixture.open("a.fk", "x");
+    let message = fixture.status(CodeState::Indexing).await;
+    assert_eq!(message.as_deref(), Some("fake: indexing…"));
+    let mut fixture = Fixture::new(&["progress-end"]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Indexing).await;
+    fixture.status(CodeState::Ready).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_cannot_be_started_says_why_and_events_of_old_servers_are_ignored() {
+    let mut fixture = Fixture::new(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    // Found, but gone when started.
+    let program = dir.path().join("server");
+    std::fs::copy(fake_server(), &program).unwrap();
+    fixture.settings.code.servers[0].program = program.to_string_lossy().into_owned();
+    let worktree = fixture.worktree("w");
+    fixture.settings_changed();
+    {
+        let mut state = fixture.manager.state();
+        fixture
+            .manager
+            .take(&mut state, &fixture.settings, OsString::from("/login"));
+        assert_eq!(state.path, OsString::from("/login"));
+    }
+    std::fs::remove_dir(fixture.dir.path().join("w")).unwrap();
+    let status = fixture.open("a.fk", "x");
+    let Control::CodeStatus { message, .. } = &status else {
+        panic!()
+    };
+    assert_eq!(state_of(&status), CodeState::Stopped);
+    assert!(
+        message
+            .as_deref()
+            .unwrap()
+            .starts_with("fake server could not start: ")
+    );
+    let key = (worktree, "fake".to_owned());
+    for event in [
+        Event::Up {
+            key: key.clone(),
+            generation: 99,
+            incremental: true,
+        },
+        Event::Progress {
+            key: key.clone(),
+            generation: 99,
+            text: None,
+        },
+        Event::Exited {
+            key,
+            generation: 99,
+            why: None,
+        },
+    ] {
+        fixture.manager.handle(event);
+    }
+    assert_eq!(fixture.status(CodeState::Stopped).await, message.clone());
+    assert!(fixture.out.try_recv().is_err());
+}
+
+#[test]
+fn memory_shows_in_gib_with_one_decimal() {
+    assert_eq!(gib(3 << 30), "3.0 GiB");
+    assert_eq!(gib((3 << 30) + (100 << 20)), "3.1 GiB");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_system_manager_reads_this_machines_memory() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let (manager, _) = Manager::system(tx);
+    assert!((manager.inner.memory)(nix::unistd::getpgrp().as_raw().unsigned_abs()) > 0 || cfg!(windows));
+    assert!(manager.inner.clock.now() <= Instant::now());
+    assert_eq!(manager.inner.config.grace, Duration::from_secs(2));
+}
