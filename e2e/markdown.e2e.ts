@@ -134,6 +134,73 @@ test("markdown: the preview's document style in light and dark (14.6)", async ({
   }
 });
 
+// 30.9: a loose item (a blank line inside it) puts its box inside a <p>; done, it recedes too.
+const TASKS = `- [x] Tight and done
+- [ ] Tight and open
+
+A paragraph between the two lists.
+
+- [x] Loose and done
+
+  Deliver a paragraph.
+
+- [ ] Loose and open
+
+  Another paragraph.
+`;
+
+test("markdown: a done task recedes in a tight and a loose list, light and dark (30.9)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const tree = page.getByRole("navigation", { name: "Projects" });
+  await tree.getByRole("button", { name: "fix-login" }).click();
+  await page
+    .getByRole("region", { name: "Files" })
+    .getByRole("treeitem", { name: "README.md" })
+    .click();
+  const view = page.getByRole("region", { name: "README.md" });
+  await view.locator(".cm-line").first().click();
+  await page.keyboard.press(`${mod}+a`);
+  await page.keyboard.insertText(TASKS);
+  await view.getByRole("button", { name: "Show rendered Markdown" }).click();
+  const rendered = view.locator(".markdown-view");
+  await expect(rendered.locator(".task-list-item")).toHaveCount(4);
+  // The loose items really are loose: their box sits in a paragraph.
+  await expect(rendered.locator(".task-list-item > p > input")).toHaveCount(2);
+
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((light) => {
+      if (light) document.documentElement.dataset.theme = "one-light";
+      else delete document.documentElement.dataset.theme;
+    }, theme === "light");
+    const colors = await rendered.locator(".task-list-item").evaluateAll((items) => {
+      const probe = document.createElement("span");
+      document.body.append(probe);
+      probe.style.color = "var(--text-3)";
+      const receded = getComputedStyle(probe).color;
+      probe.style.color = "var(--text)";
+      const normal = getComputedStyle(probe).color;
+      probe.remove();
+      return {
+        receded,
+        normal,
+        items: items.map((item) => ({
+          text: item.textContent?.trim().split("\n")[0],
+          color: getComputedStyle(item).color,
+        })),
+      };
+    });
+    expect(colors.receded, theme).not.toBe(colors.normal);
+    expect(colors.items, theme).toEqual([
+      { text: "Tight and done", color: colors.receded },
+      { text: "Tight and open", color: colors.normal },
+      { text: "Loose and done", color: colors.receded },
+      { text: "Loose and open", color: colors.normal },
+    ]);
+  }
+});
+
 // 20.1: a table like COVERAGE_EXCLUSIONS.md sizes its columns by content: the date never breaks,
 // a path breaks only at a `/` (or not at all), and nothing scrolls the page.
 const EXCLUSIONS = `| File | Reason | Approved |

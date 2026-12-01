@@ -5263,7 +5263,8 @@ fieldset.new-account {
   transform: rotate(45deg);
 }
 
-.markdown .task-list-item:has(> input:checked) {
+/* A loose item (30.9) puts its box inside the item's first paragraph. */
+.markdown .task-list-item:has(> input:checked, > p:first-child > input:checked) {
   color: var(--text-3);
 }
 
