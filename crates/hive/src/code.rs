@@ -145,6 +145,10 @@ struct State {
     sent: HashMap<Key, Status>,
     /// The queries waiting, with their server and the server's request id.
     queries: HashMap<QueryId, (Key, u64)>,
+    /// The files whose `code_open` is on its way ([`Manager::opening`]): its token, and the
+    /// edits that came meanwhile.
+    opening: HashMap<(String, String), (u64, Vec<Held>)>,
+    next_token: u64,
 }
 
 /// An open file.
@@ -191,6 +195,9 @@ enum Phase {
     /// Crashed too often; waits for "Restart".
     Crashed(String),
 }
+
+/// An edit that came while its file was read: its `seq` and changes.
+type Held = (u64, Vec<CodeChange>);
 
 /// A status as `code_status` carries it.
 type Status = (CodeState, Option<String>, Option<String>);
@@ -316,6 +323,32 @@ impl Manager {
     /// (`None`: not a text a server may see). The status to answer with.
     pub fn open(
         &self,
+        place: (&str, &str, &str),
+        text: Option<String>,
+        settings: &Settings,
+        login: OsString,
+    ) -> Control {
+        let token = self.opening(place.0, place.2);
+        self.open_as(token, place, text, settings, login)
+    }
+
+    /// `code_open` of `path` of `worktree` came, its file not read yet: the edits and the close
+    /// that come meanwhile wait for [`Manager::open_as`] with the token answered, and an older
+    /// open still on its way is superseded.
+    pub fn opening(&self, worktree: &str, path: &str) -> u64 {
+        let mut state = self.state();
+        state.next_token += 1;
+        let token = state.next_token;
+        let id = (worktree.to_owned(), path.to_owned());
+        state.opening.insert(id, (token, Vec::new()));
+        token
+    }
+
+    /// [`Manager::open`] of the file [`Manager::opening`] gave `token`; nothing is opened when
+    /// it was closed or opened again meanwhile.
+    pub fn open_as(
+        &self,
+        token: u64,
         (worktree, project, path): (&str, &str, &str),
         text: Option<String>,
         settings: &Settings,
@@ -324,6 +357,13 @@ impl Manager {
         let now = self.now();
         let mut state = self.state();
         self.take(&mut state, settings, login);
+        let id = (worktree.to_owned(), path.to_owned());
+        let current = state.opening.get(&id).is_some_and(|(t, _)| *t == token);
+        // A newer open of it keeps its own wait.
+        let held = current.then(|| state.opening.remove(&id)).flatten();
+        let Some((_, held)) = held else {
+            return unsupported(worktree, project, path);
+        };
         let Some(language) = discover::language(&state.settings.code, path) else {
             self.forget_doc(&mut state, worktree, path);
             return unsupported(worktree, project, path);
@@ -342,8 +382,12 @@ impl Manager {
             version: 0,
             synced: false,
         };
-        let id = (worktree.to_owned(), path.to_owned());
         state.docs.insert(id.clone(), doc);
+        // An edit that does not fit was the app's to get right: the file is then closed at its
+        // server ([`Manager::edit_in`]).
+        for (seq, changes) in held {
+            let _ = self.edit_in(&mut state, &id, (seq, &changes), now);
+        }
         let key = (worktree.to_owned(), language);
         let start = self.wanted(&mut state, &key, project, now);
         if let Some(server) = state.servers.get_mut(&key) {
@@ -600,8 +644,24 @@ impl Manager {
         let now = self.now();
         let mut state = self.state();
         let id = (worktree.to_owned(), path.to_owned());
-        let Some(doc) = state.docs.get_mut(&id) else {
-            return Err(format!("{path} is not open"));
+        // Its `code_open` is on its way: applied once it is open.
+        if let Some((_, held)) = state.opening.get_mut(&id) {
+            held.push((seq, changes.to_vec()));
+            return Ok(());
+        }
+        self.edit_in(&mut state, &id, (seq, changes), now)
+    }
+
+    /// Applies an edit of the open file `id` ([`Manager::edit`]) and sends it on.
+    fn edit_in(
+        &self,
+        state: &mut State,
+        id: &(String, String),
+        (seq, changes): (u64, &[CodeChange]),
+        now: Instant,
+    ) -> Result<(), String> {
+        let Some(doc) = state.docs.get_mut(id) else {
+            return Err(format!("{} is not open", id.1));
         };
         if seq <= doc.seq {
             return Err(format!("edit {seq} came after {}", doc.seq));
@@ -630,7 +690,7 @@ impl Manager {
         if let Some(why) = failed {
             doc.text = None;
             let synced = std::mem::replace(&mut doc.synced, false);
-            if let Some((running, _)) = up(&state, &key).filter(|_| synced) {
+            if let Some((running, _)) = up(state, &key).filter(|_| synced) {
                 running.notify(
                     "textDocument/didClose",
                     json!({"textDocument": {"uri": uri}}),
@@ -642,8 +702,8 @@ impl Manager {
         if let Some(server) = state.servers.get_mut(&key) {
             server.last_used = now;
         }
-        let server = up(&state, &key).filter(|_| synced);
-        if let (Some((running, incremental)), Some(doc)) = (server, state.docs.get_mut(&id)) {
+        let server = up(state, &key).filter(|_| synced);
+        if let (Some((running, incremental)), Some(doc)) = (server, state.docs.get_mut(id)) {
             doc.version += 1;
             let changes = match (&doc.text, incremental) {
                 (Some(text), false) => json!([{ "text": text.text() }]),
@@ -661,6 +721,9 @@ impl Manager {
     /// `code_close`: the editor no longer shows `path`.
     pub fn close(&self, worktree: &str, path: &str) {
         let mut state = self.state();
+        state
+            .opening
+            .remove(&(worktree.to_owned(), path.to_owned()));
         self.forget_doc(&mut state, worktree, path);
     }
 

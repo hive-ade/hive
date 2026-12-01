@@ -59,8 +59,8 @@ impl State {
     pub(super) fn code_open(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        worktree: String,
-        path: String,
+        (worktree, path): (String, String),
+        token: u64,
     ) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
@@ -70,7 +70,7 @@ impl State {
                     Ok((project, text)) => {
                         let (settings, _) = state.settings.get();
                         let place = (worktree.as_str(), project.as_str(), path.as_str());
-                        state.code.open(place, text, &settings, login)
+                        state.code.open_as(token, place, text, &settings, login)
                     }
                     Err(err) => Control::Error {
                         message: err.to_string(),

@@ -1117,7 +1117,11 @@ pub(super) async fn app_frame(
             let home = std::env::var_os(dirs::HOME).map(PathBuf::from);
             dirs::answer(path, windows, hidden, home.as_deref(), &dirs::WINDOWS)
         }),
-        Ok(Control::CodeOpen { worktree, path, .. }) => state.code_open(session, worktree, path),
+        Ok(Control::CodeOpen { worktree, path, .. }) => {
+            // Now, so the edits that come while the file is read wait for it.
+            let token = state.code.opening(&worktree, &path);
+            state.code_open(session, (worktree, path), token);
+        }
         Ok(Control::CodeEdit {
             worktree,
             path,

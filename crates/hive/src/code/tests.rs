@@ -402,6 +402,37 @@ async fn a_file_opened_starts_its_server_which_gets_the_buffer_and_its_edits() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn edits_and_closes_that_come_while_a_file_is_read_wait_for_it() {
+    let mut fixture = Fixture::new(&[]);
+    let w = fixture.worktree("w");
+    let (manager, settings) = (fixture.manager.clone(), fixture.settings.clone());
+    let open_as = |token, text: &str| {
+        let place = (w.as_str(), w.as_str(), "a.fk");
+        manager.open_as(token, place, Some(text.into()), &settings, OsString::new())
+    };
+    // Closed before it was read: never opened.
+    let token = fixture.manager.opening(&w, "a.fk");
+    fixture.manager.close(&w, "a.fk");
+    assert_eq!(state_of(&open_as(token, "x")), CodeState::Unsupported);
+    // Opened again meanwhile: only the last one counts.
+    let first = fixture.manager.opening(&w, "a.fk");
+    let last = fixture.manager.opening(&w, "a.fk");
+    assert_eq!(state_of(&open_as(first, "x")), CodeState::Unsupported);
+    assert_eq!(fixture.edit(1, &[(0, 0, "a")]), Ok(()));
+    assert_eq!(fixture.edit(2, &[(9, 9, "outside")]), Ok(()));
+    assert_eq!(state_of(&open_as(last, "x")), CodeState::Starting);
+    // The first edit applied, the second closed it at its server: never sent.
+    fixture.status(CodeState::Ready).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(fixture.logged("textDocument/didOpen", 0).await.is_empty());
+    let token = fixture.manager.opening(&w, "a.fk");
+    assert_eq!(fixture.edit(1, &[(1, 1, "b")]), Ok(()));
+    open_as(token, "x");
+    let opened = fixture.logged("textDocument/didOpen", 1).await;
+    assert_eq!(opened[0]["textDocument"]["text"], json!("xb"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_server_taking_whole_texts_gets_the_whole_text() {
     let mut fixture = Fixture::new(&["full"]);
     fixture.open("a.fk", "abc");
