@@ -47,15 +47,20 @@ async function load(path: string) {
   return { name: description.name, support: await description.load() };
 }
 
-/** Every highlighted stretch of `text` read as the file at `path`: [its text, its tag's name]. */
-async function tokens(path: string, text: string): Promise<[string, string][]> {
+/** Every highlighted stretch of `text` read as the file at `path`: [from, to, its tag's name]. */
+async function spans(path: string, text: string): Promise<[number, number, string][]> {
   const { support } = await load(path);
   const state = EditorState.create({ doc: text, extensions: support });
   const tree = ensureSyntaxTree(state, state.doc.length, 5000);
   if (!tree) throw new Error(`${path} did not parse`);
-  const found: [string, string][] = [];
-  highlightTree(tree, names, (from, to, name) => found.push([text.slice(from, to), name]));
+  const found: [number, number, string][] = [];
+  highlightTree(tree, names, (from, to, name) => found.push([from, to, name]));
   return found;
+}
+
+/** Every highlighted stretch of `text` read as the file at `path`: [its text, its tag's name]. */
+async function tokens(path: string, text: string): Promise<[string, string][]> {
+  return (await spans(path, text)).map(([from, to, name]) => [text.slice(from, to), name]);
 }
 
 test("each file name gets its language, Hive's before language-data's (30.1)", () => {
@@ -393,9 +398,16 @@ test("every Hive mode reads arbitrary printable lines without throwing (30.1)", 
         ).join(""),
       );
       const text = lines.join("\n");
-      const found = await tokens(path, text);
-      // Every token is a stretch of the text, in order.
-      expect([path, text, found.every(([t]) => text.includes(t))]).toEqual([path, text, true]);
+      // Every token is a non-empty stretch of the text, after the one before it.
+      let end = 0;
+      for (const [from, to] of await spans(path, text)) {
+        expect([path, text, from >= end && to > from && to <= text.length]).toEqual([
+          path,
+          text,
+          true,
+        ]);
+        end = to;
+      }
     }
   }
 });
@@ -404,11 +416,12 @@ test("one long line parses in linear time in every Hive mode (30.1)", async () =
   const shapes = ["a", "[", "a[", "a-", ":", "a:=", '"', '"""', "/*", "@", "$(", "{", "a ", "\\"];
   for (const path of MODES) {
     for (const shape of shapes) {
-      const line = shape.repeat(Math.ceil(40_000 / shape.length));
+      // Long enough that a quadratic rule takes seconds; each mode reads it in a few ms.
+      const line = shape.repeat(Math.ceil(80_000 / shape.length));
       const start = performance.now();
       await tokens(path, line);
       const took = performance.now() - start;
-      expect([path, shape, took < 500]).toEqual([path, shape, true]);
+      expect([path, shape, took < 100]).toEqual([path, shape, true]);
     }
   }
 });
