@@ -103,6 +103,18 @@ pub enum QueryError {
     NoServer(CodeState),
     /// The server's error, or why it gave none.
     Failed(String),
+    /// The text changed since the `seq` asked about: an answer would be about another text.
+    Outdated,
+}
+
+/// A file [`Manager::open`] opened, for [`Manager::start`].
+#[derive(Debug)]
+pub struct Opening {
+    key: Key,
+    project: String,
+    path: String,
+    /// Whether its server is to be found and started.
+    start: bool,
 }
 
 /// The language servers of every worktree.
@@ -145,10 +157,6 @@ struct State {
     sent: HashMap<Key, Status>,
     /// The queries waiting, with their server and the server's request id.
     queries: HashMap<QueryId, (Arc<Running>, u64)>,
-    /// The files whose `code_open` is on its way ([`Manager::opening`]): its token, and the
-    /// edits that came meanwhile.
-    opening: HashMap<(String, String), (u64, Vec<Held>)>,
-    next_token: u64,
 }
 
 /// An open file.
@@ -157,8 +165,9 @@ struct Doc {
     language: String,
     /// Its text; `None` when no server may see it (binary, too large, an edit that did not fit).
     text: Option<text::Doc>,
-    /// The last `code_edit`'s.
-    seq: u64,
+    /// The sessions (apps) that have it open, each with its last `code_edit`'s `seq`: two apps
+    /// on one file share it, and it is closed at its server once none has it.
+    sessions: BTreeMap<u64, u64>,
     /// The LSP version last sent.
     version: i64,
     /// Whether the server has it open (`didOpen` sent).
@@ -195,9 +204,6 @@ enum Phase {
     /// Crashed too often; waits for "Restart".
     Crashed(String),
 }
-
-/// An edit that came while its file was read: its `seq` and changes.
-type Held = (u64, Vec<CodeChange>);
 
 /// A status as `code_status` carries it.
 type Status = (CodeState, Option<String>, Option<String>);
@@ -305,7 +311,12 @@ impl Manager {
         loop {
             tokio::select! {
                 Some(event) = driver.events.recv() => self.handle(event),
-                _ = every.tick() => self.tick(),
+                _ = every.tick() => {
+                    // Read outside the lock and off the runtime (a scan of `/proc` on Linux).
+                    let (due, manager) = (self.tick(), self.clone());
+                    let read = tokio::task::spawn_blocking(move || manager.memory(due)).await;
+                    self.over_memory(read.unwrap_or_default());
+                }
                 () = &mut ended => return,
             }
         }
@@ -319,74 +330,47 @@ impl Manager {
         }
     }
 
-    /// `code_open`: the editor shows `path` of `worktree` (of `project`), whose text is `text`
-    /// (`None`: not a text a server may see). The status to answer with.
+    /// `code_open` of the session `session`: the editor shows `path` of `worktree` (of
+    /// `project`), whose buffer is `text` (`None`: not a text a server may see). Opened at once,
+    /// so the edits that follow find it; the answer, which may wait for a server to be found,
+    /// is [`Manager::start`]'s, or the one given now.
     pub fn open(
         &self,
-        place: (&str, &str, &str),
-        text: Option<String>,
-        settings: &Settings,
-        login: OsString,
-    ) -> Control {
-        let token = self.opening(place.0, place.2);
-        self.open_as(token, place, text, settings, login)
-    }
-
-    /// `code_open` of `path` of `worktree` came, its file not read yet: the edits and the close
-    /// that come meanwhile wait for [`Manager::open_as`] with the token answered, and an older
-    /// open still on its way is superseded.
-    pub fn opening(&self, worktree: &str, path: &str) -> u64 {
-        let mut state = self.state();
-        state.next_token += 1;
-        let token = state.next_token;
-        let id = (worktree.to_owned(), path.to_owned());
-        state.opening.insert(id, (token, Vec::new()));
-        token
-    }
-
-    /// [`Manager::open`] of the file [`Manager::opening`] gave `token`; nothing is opened when
-    /// it was closed or opened again meanwhile.
-    pub fn open_as(
-        &self,
-        token: u64,
+        session: u64,
         (worktree, project, path): (&str, &str, &str),
         text: Option<String>,
         settings: &Settings,
-        login: OsString,
-    ) -> Control {
+    ) -> Result<Opening, Box<Control>> {
         let now = self.now();
         let mut state = self.state();
-        self.take(&mut state, settings, login);
+        state.settings = settings.clone();
         let id = (worktree.to_owned(), path.to_owned());
-        let current = state.opening.get(&id).is_some_and(|(t, _)| *t == token);
-        // A newer open of it keeps its own wait.
-        let held = current.then(|| state.opening.remove(&id)).flatten();
-        let Some((_, held)) = held else {
-            return unsupported(worktree, project, path);
-        };
         let Some(language) = discover::language(&state.settings.code, path) else {
-            self.forget_doc(&mut state, worktree, path);
-            return unsupported(worktree, project, path);
+            self.leave(&mut state, session, &id);
+            return Err(Box::new(unsupported(worktree, project, path)));
         };
+        // Opened again (a reload): closed at its server, then opened with the new text.
+        let mut sessions = (state.docs.get(&id).map(|d| d.sessions.clone())).unwrap_or_default();
         self.forget_doc(&mut state, worktree, path);
         if state.docs.len() >= DOCS {
-            return Control::Error {
+            return Err(Box::new(Control::Error {
                 message: format!("Code intelligence follows at most {DOCS} open files"),
-            };
+            }));
         }
+        sessions.insert(session, 0);
         let doc = Doc {
             project: project.to_owned(),
             language: language.clone(),
             text: text.as_deref().map(text::Doc::new),
-            seq: 0,
+            sessions,
             version: 0,
             synced: false,
         };
+        // No server is started for a file it may not see.
+        let start = doc.text.is_some();
         state.docs.insert(id.clone(), doc);
-        // An edit that does not fit was the app's to get right: the file is then closed at its
-        // server ([`Manager::edit_in`]).
-        for (seq, changes) in held {
-            let _ = self.edit_in(&mut state, &id, (seq, &changes), now);
+        if !start {
+            return Err(Box::new(unsupported(worktree, project, path)));
         }
         let key = (worktree.to_owned(), language);
         let start = self.wanted(&mut state, &key, project, now);
@@ -394,12 +378,32 @@ impl Manager {
             server.idle_since = None;
         }
         self.sync(&mut state, &id);
-        drop(state);
+        Ok(Opening {
+            key,
+            project: project.to_owned(),
+            path: path.to_owned(),
+            start,
+        })
+    }
+
+    /// The answer to [`Manager::open`]'s `code_open`: its server found and started first when
+    /// none is there (a version check may run a program: never on the frame loop), with the
+    /// login `PATH` `login` (empty: the one known).
+    pub fn start(&self, opening: Opening, login: OsString) -> Control {
+        let Opening {
+            key,
+            project,
+            path,
+            start,
+        } = opening;
+        if !login.is_empty() {
+            self.state().path = login;
+        }
         if start {
-            self.ensure(&key, project);
+            self.ensure(&key, &project);
         }
         let mut state = self.state();
-        self.status(&mut state, &key, project, Some(path))
+        self.status(&mut state, &key, &project, Some(&path))
     }
 
     /// Whether `key`'s server should be started for a file just opened: allowed, and none runs
@@ -448,7 +452,8 @@ impl Manager {
             progress: None,
             crashes: Vec::new(),
             last_used: now,
-            idle_since: None,
+            // Its file may have closed while it was looked for.
+            idle_since: (!open_for(&state, key)).then_some(now),
             log: Arc::new(Mutex::new(Ring::new(CODE_LOG_LIMIT))),
         };
         state.servers.insert(key.clone(), server);
@@ -481,7 +486,7 @@ impl Manager {
         let generation = state.next_generation;
         let path = state.path.clone();
         if let Some(server) = state.servers.get_mut(key) {
-            self.start(server, key, generation, path, now);
+            self.launch(server, key, generation, path, now);
             let project = server.project.clone();
             unsync(state, key);
             self.publish(state, key, &project);
@@ -489,7 +494,14 @@ impl Manager {
     }
 
     /// Starts `server`'s process as `generation` of `key`.
-    fn start(&self, server: &mut Server, key: &Key, generation: u64, path: OsString, now: Instant) {
+    fn launch(
+        &self,
+        server: &mut Server,
+        key: &Key,
+        generation: u64,
+        path: OsString,
+        now: Instant,
+    ) {
         let spec = server::Spec {
             program: server.found.program.clone(),
             args: server.found.args.clone(),
@@ -534,7 +546,12 @@ impl Manager {
     /// Stops `key`'s server, which is then in `phase`; its files are no longer open at it.
     /// Every app is told.
     fn stop(&self, state: &mut State, key: &Key, phase: Phase) {
+        // A generation of its own, so what its process still says (a late `initialize`
+        // answer, progress) is ignored.
+        state.next_generation += 1;
+        let generation = state.next_generation;
         if let Some(server) = state.servers.get_mut(key) {
+            server.generation = generation;
             server.phase = phase;
             server.progress = None;
             self.end(server.running.take());
@@ -601,18 +618,19 @@ impl Manager {
                 json!({"textDocument": {"uri": uri}}),
             );
         }
-        let open = (state.docs.iter()).any(|((w, _), d)| *w == key.0 && d.language == key.1);
+        let open = open_for(state, &key);
         let now = self.now();
         if let Some(server) = state.servers.get_mut(&key).filter(|_| !open) {
             server.idle_since = Some(now);
         }
     }
 
-    /// `code_edit`: the buffer's changes since `seq`'s last one. Refused past its limits, for a
-    /// file not open, or an older `seq`; a change that does not fit closes the file at its
-    /// server until it is opened again.
+    /// `code_edit` of the session `session`: the buffer's changes since its last one. Refused
+    /// past its limits, for a file it has not open, or an older `seq`; a change that does not
+    /// fit closes the file at its server until it is opened again.
     pub fn edit(
         &self,
+        session: u64,
         (worktree, path): (&str, &str),
         seq: u64,
         changes: &[CodeChange],
@@ -629,65 +647,46 @@ impl Manager {
         }
         let now = self.now();
         let mut state = self.state();
+        let not_open = || format!("{path} is not open");
         let id = (worktree.to_owned(), path.to_owned());
-        // Its `code_open` is on its way: applied once it is open.
-        if let Some((_, held)) = state.opening.get_mut(&id) {
-            held.push((seq, changes.to_vec()));
-            return Ok(());
-        }
-        self.edit_in(&mut state, &id, (seq, changes), now)
-    }
-
-    /// Applies an edit of the open file `id` ([`Manager::edit`]) and sends it on.
-    fn edit_in(
-        &self,
-        state: &mut State,
-        id: &(String, String),
-        (seq, changes): (u64, &[CodeChange]),
-        now: Instant,
-    ) -> Result<(), String> {
-        let Some(doc) = state.docs.get_mut(id) else {
-            return Err(format!("{} is not open", id.1));
+        let Some(doc) = state.docs.get_mut(&id) else {
+            return Err(not_open());
         };
-        if seq <= doc.seq {
-            return Err(format!("edit {seq} came after {}", doc.seq));
+        let Some(last) = doc.sessions.get_mut(&session) else {
+            return Err(not_open());
+        };
+        if seq <= *last {
+            return Err(format!("edit {seq} came after {last}"));
         }
-        doc.seq = seq;
-        let language = doc.language.clone();
+        *last = seq;
         let Some(text) = doc.text.as_mut() else {
             return Ok(());
         };
-        let mut sent = Vec::with_capacity(changes.len());
-        let mut failed = None;
-        for change in changes {
-            match text.apply(change) {
-                Ok((start, end)) => sent.push(json!({
-                    "range": {"start": start.json(), "end": end.json()},
-                    "text": change.text,
-                })),
-                Err(why) => {
-                    failed = Some(why);
-                    break;
+        let applied = text.apply_all(changes);
+        let key = (worktree.to_owned(), doc.language.clone());
+        let uri = lsp::uri(&PathBuf::from(worktree).join(path).to_string_lossy());
+        let sent: Vec<Value> = match applied {
+            Ok(ranges) => (ranges.into_iter().zip(changes))
+                .map(|((start, end), change)| {
+                    json!({"range": {"start": start.json(), "end": end.json()}, "text": change.text})
+                })
+                .collect(),
+            Err(why) => {
+                doc.text = None;
+                let synced = std::mem::replace(&mut doc.synced, false);
+                if let Some((running, _)) = up(&state, &key).filter(|_| synced) {
+                    running.notify(
+                        "textDocument/didClose",
+                        json!({"textDocument": {"uri": uri}}),
+                    );
                 }
+                return Err(why);
             }
-        }
-        let key = (id.0.clone(), language);
-        let uri = lsp::uri(&PathBuf::from(&id.0).join(&id.1).to_string_lossy());
-        if let Some(why) = failed {
-            doc.text = None;
-            let synced = std::mem::replace(&mut doc.synced, false);
-            if let Some((running, _)) = up(state, &key).filter(|_| synced) {
-                running.notify(
-                    "textDocument/didClose",
-                    json!({"textDocument": {"uri": uri}}),
-                );
-            }
-            return Err(why);
-        }
+        };
         let synced = doc.synced;
-        used(state, &key, now);
-        let server = up(state, &key).filter(|_| synced);
-        if let (Some((running, incremental)), Some(doc)) = (server, state.docs.get_mut(id)) {
+        used(&mut state, &key, now);
+        let server = up(&state, &key).filter(|_| synced);
+        if let (Some((running, incremental)), Some(doc)) = (server, state.docs.get_mut(&id)) {
             doc.version += 1;
             let changes = match (&doc.text, incremental) {
                 (Some(text), false) => json!([{ "text": text.text() }]),
@@ -702,13 +701,35 @@ impl Manager {
         Ok(())
     }
 
-    /// `code_close`: the editor no longer shows `path`.
-    pub fn close(&self, worktree: &str, path: &str) {
+    /// `code_close` of the session `session`: its editor no longer shows `path`; closed at its
+    /// server once no session has it open.
+    pub fn close(&self, session: u64, worktree: &str, path: &str) {
+        let id = (worktree.to_owned(), path.to_owned());
+        self.leave(&mut self.state(), session, &id);
+    }
+
+    /// The session `session` ended (an app quit, a remote link dropped): the files it had open
+    /// are its no more.
+    pub fn forget_session(&self, session: u64) {
         let mut state = self.state();
-        state
-            .opening
-            .remove(&(worktree.to_owned(), path.to_owned()));
-        self.forget_doc(&mut state, worktree, path);
+        let ids: Vec<(String, String)> = (state.docs.iter())
+            .filter(|(_, doc)| doc.sessions.contains_key(&session))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.leave(&mut state, session, &id);
+        }
+    }
+
+    /// The session `session` no longer has `id` open; forgotten once no session has it.
+    fn leave(&self, state: &mut State, session: u64, id: &(String, String)) {
+        let Some(doc) = state.docs.get_mut(id) else {
+            return;
+        };
+        doc.sessions.remove(&session);
+        if doc.sessions.is_empty() {
+            self.forget_doc(state, &id.0, &id.1);
+        }
     }
 
     /// `restart_code_server`: `key`'s server found and started again, its crashes forgotten.
@@ -781,6 +802,12 @@ impl Manager {
         }
     }
 
+    /// What `key`'s server answered `initialize` it can do, while it is up (30.2b–30.4c).
+    pub fn capabilities(&self, worktree: &str, language: &str) -> Option<Value> {
+        let key = (worktree.to_owned(), language.to_owned());
+        up(&self.state(), &key).map(|(running, _)| running.capabilities())
+    }
+
     /// `get_code_log`: the last of `key`'s server's error output.
     pub fn log(&self, worktree: &str, language: &str) -> Control {
         let key = (worktree.to_owned(), language.to_owned());
@@ -812,23 +839,29 @@ impl Manager {
         while stopping.join_next().await.is_some() {}
     }
 
-    /// Sends `method` about the open file `path` of `worktree` to its server, with `params` and
-    /// the file as `textDocument`, and waits for the answer (30.2b–30.4c); `id`, when given,
-    /// lets [`Manager::cancel`] end it.
+    /// Sends `method` about the file `path` of `worktree` the session `session` has open, at its
+    /// edit `seq`, to its server, with `params` and the file as `textDocument`, and waits for the
+    /// answer (30.2b–30.4c); `id`, when given, lets [`Manager::cancel`] end it. Refused when the
+    /// text moved past `seq` (an answer about another text).
     pub async fn request(
         &self,
+        (session, seq): (u64, u64),
         (worktree, path): (&str, &str),
         method: &str,
         mut params: Map<String, Value>,
-        id: Option<QueryId>,
+        id: Option<u64>,
     ) -> Result<Value, QueryError> {
+        let id = id.map(|id| (session, id));
         let (running, lsp_id, answer) = {
             let now = self.now();
             let mut state = self.state();
             let doc = state.docs.get(&(worktree.to_owned(), path.to_owned()));
-            let Some(doc) = doc else {
+            let Some((doc, &last)) = doc.and_then(|d| Some((d, d.sessions.get(&session)?))) else {
                 return Err(QueryError::NoServer(CodeState::Unsupported));
             };
+            if last != seq {
+                return Err(QueryError::Outdated);
+            }
             let (key, project) = (
                 (worktree.to_owned(), doc.language.clone()),
                 doc.project.clone(),
@@ -904,6 +937,8 @@ impl Manager {
                 let project = server.project.clone();
                 self.publish(&mut state, &key, &project);
             }
+            // Diagnostics pushed: 30.4b's to show.
+            Event::Notified { .. } => {}
             Event::Exited {
                 key,
                 generation,
@@ -911,13 +946,10 @@ impl Manager {
             } => {
                 let window = self.inner.config.crash_window;
                 let after = self.inner.config.restart_after;
+                // One stopped or removed has a generation of its own: its end is no crash.
                 let Some(server) = current(&mut state, &key, generation) else {
                     return;
                 };
-                let stopped = server.running.as_ref().is_none_or(|r| r.stopping());
-                if stopped {
-                    return;
-                }
                 server.running = None;
                 server.progress = None;
                 server.crashes.retain(|&at| now.duration_since(at) < window);
@@ -951,9 +983,9 @@ impl Manager {
         }
     }
 
-    /// Looks at the restarts due, the idle servers and (every [`Config::memory_every`]) the
-    /// servers' memory.
-    pub fn tick(&self) {
+    /// Looks at the restarts due and the idle servers; the servers whose memory is to be read
+    /// (every [`Config::memory_every`]): key, generation and process group.
+    fn tick(&self) -> Vec<(Key, u64, u32)> {
         let now = self.now();
         let mut state = self.state();
         let due: Vec<Key> = (state.servers.iter())
@@ -977,15 +1009,31 @@ impl Manager {
         }
         let read = state.memory_read;
         if read.is_some_and(|at| now.duration_since(at) < self.inner.config.memory_every) {
-            return;
+            return Vec::new();
         }
         state.memory_read = Some(now);
+        (state.servers.iter())
+            .filter_map(|(key, s)| Some((key.clone(), s.generation, s.running.as_ref()?.pid)))
+            .collect()
+    }
+
+    /// The resident memory of each of `due` ([`Manager::tick`]).
+    fn memory(&self, due: Vec<(Key, u64, u32)>) -> Vec<(Key, u64, u64)> {
+        (due.into_iter())
+            .map(|(key, generation, pid)| (key, generation, (self.inner.memory)(pid)))
+            .collect()
+    }
+
+    /// Stops the servers [`Manager::memory`] found past `code.memory_mib` (those still running
+    /// as read).
+    fn over_memory(&self, read: Vec<(Key, u64, u64)>) {
+        let mut state = self.state();
         let most = u64::from(state.settings.code.memory_mib) << 20;
-        let over: Vec<(Key, u64)> = (state.servers.iter())
-            .filter_map(|(key, s)| {
-                let used = (self.inner.memory)(s.running.as_ref()?.pid);
-                (used > most).then(|| (key.clone(), used))
+        let over: Vec<(Key, u64)> = (read.into_iter())
+            .filter(|(key, generation, used)| {
+                *used > most && current(&mut state, key, *generation).is_some()
             })
+            .map(|(key, _, used)| (key, used))
             .collect();
         for (key, used) in over {
             let message = format!(
@@ -1069,6 +1117,11 @@ fn up(state: &State, key: &Key) -> Option<(Arc<Running>, bool)> {
         Phase::Up { incremental } => Some((server.running.clone()?, incremental)),
         _ => None,
     }
+}
+
+/// Whether a file of `key`'s worktree and language is open.
+fn open_for(state: &State, key: &Key) -> bool {
+    (state.docs.iter()).any(|((w, _), d)| *w == key.0 && d.language == key.1)
 }
 
 /// `key`'s server, if any, was used at `now`.

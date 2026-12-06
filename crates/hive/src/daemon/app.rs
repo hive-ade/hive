@@ -321,6 +321,8 @@ impl State {
         // after a drop) too: the new session starts with none.
         // The terminals it watches stay their opener's (29.14a): it only stops watching them.
         self.unwatch_all(session);
+        // The files it had open are its no more (closed at their servers once nobody has them).
+        self.code.forget_session(session.id);
         // The terminals it drove go back to their openers, but a dropped teammate's (29.14b), or
         // one taken over by the same app (a silent drop come back).
         let dropped = matches!(ended, Ended::Dropped | Ended::Replaced);
@@ -573,8 +575,8 @@ pub(super) async fn app_frame(
             let saved = matches!(reply, Control::Settings { .. });
             state.changed(session, &reply).await;
             // Trust, languages and limits (30.2a).
-            if let Control::Settings { settings, .. } = &reply {
-                state.code_settings(settings);
+            if saved {
+                state.code_settings();
             }
             // An account switch shows another account's windows, also while the tick sleeps.
             state.send_usage().await;
@@ -1117,11 +1119,11 @@ pub(super) async fn app_frame(
             let home = std::env::var_os(dirs::HOME).map(PathBuf::from);
             dirs::answer(path, windows, hidden, home.as_deref(), &dirs::WINDOWS)
         }),
-        Ok(Control::CodeOpen { worktree, path, .. }) => {
-            // Now, so the edits that come while the file is read wait for it.
-            let token = state.code.opening(&worktree, &path);
-            state.code_open(session, (worktree, path), token);
-        }
+        Ok(Control::CodeOpen {
+            worktree,
+            path,
+            text,
+        }) => state.code_open(session, (worktree, path), text),
         Ok(Control::CodeEdit {
             worktree,
             path,
@@ -1130,10 +1132,14 @@ pub(super) async fn app_frame(
         }) => {
             // One that does not fit is the editor's bug, never answered (the file is closed at
             // its server until opened again).
-            let edit = || state.code.edit((&worktree, &path), seq, &changes);
+            let edit = || {
+                state
+                    .code
+                    .edit(session.id, (&worktree, &path), seq, &changes)
+            };
             let _ = tokio::task::block_in_place(edit);
         }
-        Ok(Control::CodeClose { worktree, path }) => state.code.close(&worktree, &path),
+        Ok(Control::CodeClose { worktree, path }) => state.code.close(session.id, &worktree, &path),
         Ok(Control::RestartCodeServer { worktree, language }) => {
             state.code_restart(session, worktree, language);
         }

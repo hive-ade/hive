@@ -6,14 +6,14 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::codec::{FramedRead, FramedWrite};
 
@@ -31,6 +31,10 @@ const TOKENS: usize = 64;
 const TOKEN_TEXT: usize = 64;
 /// The most items a `workspace/configuration` request is answered for.
 const CONFIG_ITEMS: usize = 100;
+/// The most bytes waiting to be written to a server: one that reads slower is broken.
+const QUEUE: usize = 32 << 20;
+/// The server's notifications handed on ([`Event::Notified`]).
+const NOTIFIED: &[&str] = &["textDocument/publishDiagnostics"];
 
 /// How to start a server.
 #[derive(Debug, Clone)]
@@ -58,6 +62,13 @@ pub enum Event {
         generation: u64,
         text: Option<String>,
     },
+    /// A notification of the server's (one of [`NOTIFIED`]: diagnostics pushed, 30.4b).
+    Notified {
+        key: super::Key,
+        generation: u64,
+        method: String,
+        params: Value,
+    },
     /// The process ended (or was ended): why, when it broke the protocol or did not start.
     Exited {
         key: super::Key,
@@ -73,13 +84,37 @@ pub type Answer = Result<Value, String>;
 pub struct Running {
     /// Its process's id, which is also its process group's.
     pub pid: u32,
-    writer: mpsc::UnboundedSender<Value>,
+    out: Outbox,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Answer>>>>,
     next: AtomicU64,
     exited: watch::Receiver<bool>,
-    /// Why it ended, once the reader or the start knows (broken output, no answer).
+    /// What it answered `initialize` it can do (30.2b–30.4c ask before they use a feature).
+    capabilities: Mutex<Value>,
+}
+
+/// What is written to a server: each message's text, `None` to close its input; at most
+/// [`QUEUE`] bytes waiting, past which it is ended as broken, with why.
+#[derive(Clone)]
+struct Outbox {
+    tx: mpsc::UnboundedSender<Option<String>>,
+    queued: Arc<AtomicUsize>,
+    pid: u32,
     why: Arc<Mutex<Option<String>>>,
-    stopping: AtomicBool,
+}
+
+impl Outbox {
+    /// Queues `message`; false when it cannot go (the server ended, or is ended now for
+    /// reading too slowly).
+    fn post(&self, message: &Value) -> bool {
+        let text = message.to_string();
+        let queued = self.queued.fetch_add(text.len(), Ordering::SeqCst) + text.len();
+        if queued > QUEUE {
+            *lock(&self.why) = Some("it read too slowly (32 MiB waited for it)".to_owned());
+            kill(self.pid);
+            return false;
+        }
+        self.tx.send(Some(text)).is_ok()
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -140,7 +175,10 @@ fn terminate(pid: u32) {
     #[cfg(unix)]
     signal_group(pid, nix::sys::signal::Signal::SIGTERM);
     #[cfg(windows)]
-    crate::windows::kill_tree(pid);
+    // `taskkill` is a program: never waited for on the runtime.
+    drop(tokio::task::spawn_blocking(move || {
+        crate::windows::kill_tree(pid)
+    }));
 }
 
 /// Ends the group `pid` at once.
@@ -148,7 +186,10 @@ fn kill(pid: u32) {
     #[cfg(unix)]
     signal_group(pid, nix::sys::signal::Signal::SIGKILL);
     #[cfg(windows)]
-    crate::windows::kill_tree(pid);
+    // `taskkill` is a program: never waited for on the runtime.
+    drop(tokio::task::spawn_blocking(move || {
+        crate::windows::kill_tree(pid)
+    }));
 }
 
 /// Starts `spec`'s server as generation `generation` of `key`, its error output kept in `log`;
@@ -162,36 +203,37 @@ pub fn spawn(
     let nice = cfg!(unix).then_some(std::path::Path::new(NICE));
     let mut child = command(spec, nice).spawn()?;
     let pid = child.id().unwrap_or_default();
-    // Piped, so always there.
-    let no_pipe = std::io::ErrorKind::BrokenPipe;
-    let stdin = child.stdin.take().ok_or(no_pipe)?;
-    let stdout = child.stdout.take().ok_or(no_pipe)?;
-    let stderr = child.stderr.take().ok_or(no_pipe)?;
-    let (writer, to_write) = mpsc::unbounded_channel();
+    let (stdin, stdout, stderr) = piped(&mut child)?;
+    let (tx, to_write) = mpsc::unbounded_channel();
     let (exited_tx, exited) = watch::channel(false);
+    let out = Outbox {
+        tx,
+        queued: Arc::default(),
+        pid,
+        why: Arc::default(),
+    };
     let running = Arc::new(Running {
         pid,
-        writer,
+        out: out.clone(),
         pending: Arc::default(),
         next: AtomicU64::new(1),
         exited,
-        why: Arc::default(),
-        stopping: AtomicBool::new(false),
+        capabilities: Mutex::new(Value::Null),
     });
-    tokio::spawn(write(stdin, to_write));
+    tokio::spawn(write(stdin, to_write, out.queued.clone()));
     tokio::spawn(keep_log(stderr, log));
     let reading = Reading {
         key: key.clone(),
         generation,
         events: events.clone(),
         pending: running.pending.clone(),
-        writer: running.writer.clone(),
-        why: running.why.clone(),
+        out: out.clone(),
         root: spec.root.to_string_lossy().into_owned(),
         progress: HashMap::new(),
+        reports: 0,
     };
     let reader = tokio::spawn(reading.run(stdout, pid));
-    let why = running.why.clone();
+    let why = out.why.clone();
     let pending = running.pending.clone();
     tokio::spawn(async move {
         let status = wait(&mut child).await;
@@ -210,6 +252,17 @@ pub fn spawn(
     Ok(running)
 }
 
+/// The pipes of `child`, started with all three piped; a child without them (never) is
+/// killed, so none is left running unseen.
+fn piped(child: &mut Child) -> std::io::Result<(ChildStdin, ChildStdout, ChildStderr)> {
+    let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let (Some(stdin), Some(stdout), Some(stderr)) = pipes else {
+        let _ = child.start_kill();
+        return Err(std::io::ErrorKind::BrokenPipe.into());
+    };
+    Ok((stdin, stdout, stderr))
+}
+
 /// Waits for `child`; why it ended, when it was not a plain exit.
 async fn wait(child: &mut Child) -> Option<String> {
     // A wait that fails (never for a child of ours) reads as a plain end.
@@ -219,18 +272,24 @@ async fn wait(child: &mut Child) -> Option<String> {
         .map(|status| format!("it ended ({status})"))
 }
 
-/// Writes each message to the server's input; `Value::Null` closes it.
-async fn write(stdin: tokio::process::ChildStdin, mut messages: mpsc::UnboundedReceiver<Value>) {
+/// Writes each message to the server's input, counting it out of `queued`; `None` closes it.
+async fn write(
+    stdin: ChildStdin,
+    mut messages: mpsc::UnboundedReceiver<Option<String>>,
+    queued: Arc<AtomicUsize>,
+) {
     let mut out = FramedWrite::new(stdin, Codec);
-    while let Some(message) = messages.recv().await {
-        if message.is_null() || out.send(message).await.is_err() {
+    while let Some(Some(text)) = messages.recv().await {
+        let len = text.len();
+        if out.send(text).await.is_err() {
             break;
         }
+        queued.fetch_sub(len, Ordering::SeqCst);
     }
 }
 
 /// Keeps the last of the server's error output in `log`, never logging it (spike §6.3).
-async fn keep_log(mut stderr: tokio::process::ChildStderr, log: Arc<Mutex<Ring>>) {
+async fn keep_log(mut stderr: ChildStderr, log: Arc<Mutex<Ring>>) {
     let mut buf = vec![0; 8192];
     while let Ok(n) = stderr.read(&mut buf).await {
         if n == 0 {
@@ -253,21 +312,22 @@ struct Reading {
     generation: u64,
     events: mpsc::UnboundedSender<Event>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Answer>>>>,
-    writer: mpsc::UnboundedSender<Value>,
-    why: Arc<Mutex<Option<String>>>,
+    out: Outbox,
     root: String,
-    /// Each progress token's title and last line.
-    progress: HashMap<String, (String, String)>,
+    /// Each progress token's title, last line, and the report that set it (the latest shows).
+    progress: HashMap<String, (String, String, u64)>,
+    /// The progress reports so far.
+    reports: u64,
 }
 
 impl Reading {
-    async fn run(mut self, stdout: tokio::process::ChildStdout, pid: u32) {
+    async fn run(mut self, stdout: ChildStdout, pid: u32) {
         let mut messages = FramedRead::new(stdout, Codec);
         while let Some(message) = messages.next().await {
             match message {
                 Ok(message) => self.message(message),
                 Err(err) => {
-                    *lock(&self.why) = Some(format!("it sent {err}"));
+                    *lock(&self.out.why) = Some(format!("it sent {err}"));
                     // Broken: dropped at once.
                     kill(pid);
                     break;
@@ -282,6 +342,14 @@ impl Reading {
             (None, Some(id)) => self.answer(id, &message),
             (Some(method), Some(id)) => self.asked(&method, id.clone(), &message["params"]),
             (Some(method), None) if method == "$/progress" => self.progress(&message["params"]),
+            (Some(method), None) if NOTIFIED.contains(&method.as_str()) => {
+                let _ = self.events.send(Event::Notified {
+                    key: self.key.clone(),
+                    generation: self.generation,
+                    method,
+                    params: message["params"].clone(),
+                });
+            }
             _ => {}
         }
     }
@@ -323,7 +391,7 @@ impl Reading {
                 json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "not supported"}})
             }
         };
-        let _ = self.writer.send(reply);
+        self.out.post(&reply);
     }
 
     /// `$/progress`: a token begins, reports or ends.
@@ -333,25 +401,28 @@ impl Reading {
             token => clipped(&token.to_string(), TOKEN_TEXT),
         };
         let value = &params["value"];
+        self.reports += 1;
+        let report = self.reports;
         match value["kind"].as_str() {
             Some("begin") if self.progress.len() < TOKENS => {
                 let title = clipped(value["title"].as_str().unwrap_or("Working"), PROGRESS_TEXT);
                 let line = line(value, &title);
-                self.progress.insert(token, (title, line));
+                self.progress.insert(token, (title, line, report));
             }
             Some("report") => {
-                let Some((title, last)) = self.progress.get_mut(&token) else {
+                let Some((title, last, at)) = self.progress.get_mut(&token) else {
                     return;
                 };
                 *last = line(value, title);
+                *at = report;
             }
             Some("end") => {
                 self.progress.remove(&token);
             }
             _ => return,
         }
-        let lines = self.progress.values().map(|(_, line)| line);
-        let text = lines.min().cloned();
+        let latest = self.progress.values().max_by_key(|(_, _, at)| *at);
+        let text = latest.map(|(_, line, _)| line.clone());
         let _ = self.events.send(Event::Progress {
             key: self.key.clone(),
             generation: self.generation,
@@ -381,7 +452,7 @@ impl Running {
     /// Sends a notification.
     pub fn notify(&self, method: &str, params: Value) {
         let message = json!({"jsonrpc": "2.0", "method": method, "params": params});
-        let _ = self.writer.send(message);
+        self.out.post(&message);
     }
 
     /// Sends a request; its id and where its answer comes.
@@ -390,7 +461,7 @@ impl Running {
         let (tx, rx) = oneshot::channel();
         lock(&self.pending).insert(id, tx);
         let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        if self.writer.send(message).is_err() || *self.exited.borrow() {
+        if !self.out.post(&message) || *self.exited.borrow() {
             fail_all(&self.pending, "the server stopped");
         }
         (id, rx)
@@ -425,19 +496,20 @@ impl Running {
                 self.notify("initialized", json!({}));
                 let sync = &result["capabilities"]["textDocumentSync"];
                 let kind = sync["change"].as_u64().or_else(|| sync.as_u64());
+                *lock(&self.capabilities) = result["capabilities"].clone();
                 Some(kind == Some(2))
             }
             Err(why) => {
-                *lock(&self.why) = Some(format!("it did not start: {why}"));
+                *lock(&self.out.why) = Some(format!("it did not start: {why}"));
                 kill(self.pid);
                 None
             }
         }
     }
 
-    /// Whether [`Running::stop`] was asked.
-    pub fn stopping(&self) -> bool {
-        self.stopping.load(Ordering::SeqCst)
+    /// What it answered `initialize` it can do (`null` until then).
+    pub fn capabilities(&self) -> Value {
+        lock(&self.capabilities).clone()
     }
 
     /// Whether the process ended.
@@ -448,11 +520,10 @@ impl Running {
     /// Ends the server (spike §6.3): `shutdown` and `exit`, then SIGTERM to its group after
     /// `grace`, then SIGKILL after `grace` again; returns once it ended.
     pub async fn stop(&self, grace: Duration) {
-        self.stopping.store(true, Ordering::SeqCst);
         if !self.exited() {
             let _ = self.request("shutdown", Value::Null, grace).await;
             self.notify("exit", Value::Null);
-            let _ = self.writer.send(Value::Null);
+            let _ = self.out.tx.send(None);
         }
         if self.ended(grace).await {
             return;

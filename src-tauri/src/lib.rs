@@ -2396,17 +2396,13 @@ impl Host {
             .send(0, &Control::SearchFiles { worktree, query })
     }
 
-    /// The editor shows the file (30.2a); the answer arrives as `code_status`.
-    pub fn code_open(
-        &self,
-        worktree: String,
-        path: String,
-        version: Option<String>,
-    ) -> Result<(), String> {
+    /// The editor shows the file, its buffer `text` (30.2a); the answer arrives as
+    /// `code_status`.
+    pub fn code_open(&self, worktree: String, path: String, text: String) -> Result<(), String> {
         let open = Control::CodeOpen {
             worktree,
             path,
-            version,
+            text,
         };
         self.link().send(0, &open)
     }
@@ -3861,9 +3857,9 @@ pub mod commands {
         host: Option<String>,
         worktree: String,
         path: String,
-        version: Option<String>,
+        text: String,
     ) -> Result<(), String> {
-        hive.on(host.as_deref())?.code_open(worktree, path, version)
+        hive.on(host.as_deref())?.code_open(worktree, path, text)
     }
 
     #[tauri::command]

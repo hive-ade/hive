@@ -74,11 +74,11 @@ impl Decoder for Codec {
     }
 }
 
-impl Encoder<Value> for Codec {
+/// A message's JSON text, written with its header.
+impl Encoder<String> for Codec {
     type Error = io::Error;
 
-    fn encode(&mut self, message: Value, dst: &mut BytesMut) -> io::Result<()> {
-        let body = message.to_string();
+    fn encode(&mut self, body: String, dst: &mut BytesMut) -> io::Result<()> {
         dst.put_slice(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());
         dst.put_slice(body.as_bytes());
         Ok(())
@@ -112,7 +112,7 @@ mod tests {
     fn a_message_is_read_once_whole_and_written_back_the_same() {
         let mut buf = BytesMut::new();
         let message = serde_json::json!({"jsonrpc": "2.0", "id": 1, "result": null});
-        Codec.encode(message.clone(), &mut buf).unwrap();
+        Codec.encode(message.to_string(), &mut buf).unwrap();
         let body = message.to_string();
         assert_eq!(
             buf,
@@ -126,7 +126,7 @@ mod tests {
         assert_eq!(&half[..], b"Content-");
         // A short one too.
         let mut short = BytesMut::new();
-        Codec.encode(serde_json::json!(null), &mut short).unwrap();
+        Codec.encode("null".to_owned(), &mut short).unwrap();
         assert_eq!(&short[..], b"Content-Length: 4\r\n\r\nnull");
         // Any case, other headers too, spaces around the value.
         let read = decode(b"content-type: x\r\nCONTENT-LENGTH:  2 \r\n\r\n{}").unwrap();

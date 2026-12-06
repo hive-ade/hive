@@ -73,26 +73,24 @@ async fn follow(app: &mut Conn, root: &str) {
     }
 }
 
-fn open(root: &str, path: &str) -> Control {
+fn open(root: &str, path: &str, text: &str) -> Control {
     Control::CodeOpen {
         worktree: root.into(),
         path: path.into(),
-        version: None,
+        text: text.into(),
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the_service() {
     let repo = Repo::new();
-    repo.write("a.fk", "hello\nworld\n");
-    std::fs::write(repo.root.join("b.fk"), [b'x', 0, b'y']).unwrap();
     let root = repo.root.to_string_lossy().into_owned();
     let fake = fake_server(&repo.env);
     let log = repo.env.path("lsp.log");
     let daemon = repo.env.daemon();
     let mut app = repo.env.app().await;
     // Not followed: nothing is started.
-    app.send(0, open(&root, "a.fk")).await;
+    app.send(0, open(&root, "a.fk", "hello\nworld\n")).await;
     let refused = format!("{root} is not a worktree of a followed project");
     assert_eq!(app.control().await.1, Control::Error { message: refused });
     follow(&mut app, &root).await;
@@ -112,7 +110,7 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
     .await;
     assert!(matches!(app.control().await.1, Control::Settings { .. }));
     // Never asked: the app asks.
-    app.send(0, open(&root, "a.fk")).await;
+    app.send(0, open(&root, "a.fk", "hello\nworld\n")).await;
     let asked = status(&mut app).await;
     assert_eq!(
         asked,
@@ -166,14 +164,14 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
     let changed = wait_logged(&log, "textDocument/didChange", 1);
     let range = &changed[0]["contentChanges"][0]["range"];
     assert_eq!(range["start"], json!({"line": 1, "character": 0}));
-    // A file that is not text is never handed over; one not there yet is empty.
-    app.send(0, open(&root, "b.fk")).await;
-    reaches(&mut app, CodeState::Ready).await;
-    app.send(0, open(&root, "new.fk")).await;
+    // A buffer that is not text is never handed over, nor is a server started for it.
+    app.send(0, open(&root, "b.fk", "x\0y")).await;
+    reaches(&mut app, CodeState::Unsupported).await;
+    app.send(0, open(&root, "new.fk", "")).await;
     reaches(&mut app, CodeState::Ready).await;
     let opened = wait_logged(&log, "textDocument/didOpen", 2);
     assert_eq!(opened[1]["textDocument"]["text"], json!(""));
-    app.send(0, open(&root, "../x.fk")).await;
+    app.send(0, open(&root, "../x.fk", "")).await;
     let outside = "not a relative path inside the worktree".to_owned();
     assert_eq!(app.control().await.1, Control::Error { message: outside });
     app.send(
@@ -290,7 +288,8 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
         },
     );
     let place = (worktree.as_str(), worktree.as_str(), "a.ts");
-    let opened = manager.open(place, Some(text.into()), &allowed, empty.into());
+    let opening = manager.open(1, place, Some(text.into()), &allowed).unwrap();
+    let opened = manager.start(opening, empty.into());
     assert!(matches!(
         opened,
         Control::CodeStatus {
@@ -317,6 +316,7 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     let mut answer = Value::Null;
     for _ in 0..50 {
         let asked = manager.request(
+            (1, 0),
             (&worktree, "a.ts"),
             "textDocument/documentHighlight",
             at.as_object().cloned().unwrap(),

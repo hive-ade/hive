@@ -561,7 +561,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Control::CodeOpen {
                 worktree: "/r".into(),
                 path: "a.rs".into(),
-                version: None,
+                text: String::new(),
             },
             Owner,
         ),

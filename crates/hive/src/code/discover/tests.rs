@@ -137,7 +137,11 @@ fn versions_are_a_first_line_clipped_or_none_when_it_fails_or_hangs() {
     let start = Instant::now();
     assert_eq!(version(&slow), None);
     let took = start.elapsed();
-    assert!(took >= VERSION_TIME && took < VERSION_TIME * 3, "{took:?}");
+    // Cut off, well before it would end on its own.
+    assert!(
+        took >= VERSION_TIME && took < Duration::from_secs(25),
+        "{took:?}"
+    );
 }
 
 #[test]
@@ -149,6 +153,13 @@ fn servers_are_found_in_the_project_first_then_on_the_path_and_checked_when_aske
     let settings = CodeSettings::default();
     assert_eq!(find(&settings, "typescript", &root, path), None);
     assert_eq!(find(&settings, "zig", &root, path), None);
+    // An older TypeScript's `tsc` on the `PATH` is no server.
+    script(&bin, "tsc", "Version 5.9", 0);
+    assert_eq!(find(&settings, "typescript", &root, path), None);
+    assert_eq!(
+        program(&settings, "typescript"),
+        "typescript-language-server"
+    );
     script(&bin, "vtsls", "1", 0);
     let found = find(&settings, "typescript", &root, path).unwrap();
     assert_eq!(found.program, bin.join("vtsls"));
@@ -213,6 +224,8 @@ fn settings_list_every_server_found_or_not_with_its_version() {
     let bin = dir.path().join("bin");
     script(&bin, "gopls", "golang.org/x/tools/gopls v0.18", 0);
     script(&bin, "rust-analyzer", "nope", 1);
+    // Not TypeScript 7's: never listed as found.
+    script(&bin, "tsc", "Version 5.9", 0);
     let settings = CodeSettings {
         servers: vec![own("zig", &["*.zig"], "zls")],
         ..CodeSettings::default()
@@ -242,7 +255,7 @@ fn settings_list_every_server_found_or_not_with_its_version() {
     let tsc = row("tsc");
     assert_eq!(
         tsc.note.as_deref(),
-        Some("Looked for in each project's node_modules first")
+        Some("Looked for in each project's node_modules only")
     );
     assert_eq!(tsc.path, None);
     let based = row("basedpyright-langserver");

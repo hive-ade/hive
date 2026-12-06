@@ -375,7 +375,11 @@ fn walk(value: &mut Value, kind: &str, key: &str) -> Result<(), String> {
             .iter_mut()
             .try_for_each(|(key, value)| walk(value, kind, key)),
         Value::String(text) if (kind, key) == ("code_log", "text") => {
-            clip(text, CODE_LOG);
+            // Its limit is in bytes (64 KiB), as the service keeps it.
+            if text.len() > CODE_LOG {
+                text.truncate(text.floor_char_boundary(CODE_LOG));
+                text.push('…');
+            }
             Ok(())
         }
         Value::String(text) if CLIPPED.contains(&key) || CLIPPED_IN.contains(&(kind, key)) => {

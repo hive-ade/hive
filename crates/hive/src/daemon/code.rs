@@ -5,12 +5,12 @@
 use std::io;
 use std::sync::Arc;
 
-use hive_protocol::{Control, Settings};
+use hive_protocol::{CODE_TEXT_LIMIT, Control};
 
 use super::State;
 use super::session::Session;
 use crate::code::discover;
-use crate::file::{self, Side};
+use crate::file;
 use crate::projects::Projects;
 
 /// Drives the language servers and sends their statuses to every app, until the servers are
@@ -34,48 +34,50 @@ pub(super) async fn drive(state: Arc<State>) {
     }
 }
 
-/// The project of the followed worktree `worktree`, and the text of its file `path` (checked
-/// as `open_file` checks it) a server may see: UTF-8 with no NUL, within the viewer's limit;
-/// `None` otherwise. A file not there yet is empty.
-fn opened(projects: &Projects, worktree: &str, path: &str) -> io::Result<(String, Option<String>)> {
-    let dir = projects.worktree(worktree)?;
+/// The project of the followed worktree `worktree` whose file `path` (the path rules of
+/// `open_file`) the app shows.
+fn place(projects: &Projects, worktree: &str, path: &str) -> io::Result<String> {
+    projects.worktree(worktree)?;
+    file::relative(path)?;
     let list = projects.list();
     let place = crate::projects::place(&list, worktree).map(|(project, _)| project);
-    let project = place.unwrap_or(worktree.to_owned());
-    let side = match file::open_inside(&dir, path)? {
-        Some(mut file) => file::limited(&mut file)?,
-        None => Side::Bytes(Vec::new()),
-    };
-    let text = match side {
-        Side::Bytes(bytes) if !bytes.contains(&0) => String::from_utf8(bytes).ok(),
-        _ => None,
-    };
-    Ok((project, text))
+    Ok(place.unwrap_or(worktree.to_owned()))
+}
+
+/// `text` when a server may see it: no NUL, at most [`CODE_TEXT_LIMIT`] UTF-16 units.
+fn seen(text: String) -> Option<String> {
+    let fits = text.encode_utf16().count() <= CODE_TEXT_LIMIT;
+    (fits && !text.contains('\0')).then_some(text)
 }
 
 impl State {
-    /// `code_open`: answered with the file's server's status, off the frame loop (a server is
-    /// found, which may run its `--version`).
+    /// `code_open`: opened now, on the frame loop, so the session's edits that follow find it;
+    /// answered with the file's server's status off it (a server is found, which may run its
+    /// `--version`).
     pub(super) fn code_open(
         self: &Arc<Self>,
         session: &Arc<Session>,
         (worktree, path): (String, String),
-        token: u64,
+        text: String,
     ) {
+        let opened = tokio::task::block_in_place(|| {
+            let error = |err: io::Error| {
+                let message = err.to_string();
+                Box::new(Control::Error { message })
+            };
+            let project = place(&self.projects, &worktree, &path).map_err(error)?;
+            let (settings, _) = self.settings.get();
+            let place = (worktree.as_str(), project.as_str(), path.as_str());
+            self.code.open(session.id, place, seen(text), &settings)
+        });
+        let opening = match opened {
+            Ok(opening) => opening,
+            Err(reply) => return self.reply(session, 0, &reply),
+        };
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
             let login = state.users_path().await;
-            let reply =
-                tokio::task::block_in_place(|| match opened(&state.projects, &worktree, &path) {
-                    Ok((project, text)) => {
-                        let (settings, _) = state.settings.get();
-                        let place = (worktree.as_str(), project.as_str(), path.as_str());
-                        state.code.open_as(token, place, text, &settings, login)
-                    }
-                    Err(err) => Control::Error {
-                        message: err.to_string(),
-                    },
-                });
+            let reply = tokio::task::block_in_place(|| state.code.start(opening, login));
             state.reply(&session, 0, &reply);
         });
     }
@@ -116,15 +118,21 @@ impl State {
             Err(message) => Control::SettingsFailed { message },
         };
         self.changed(session, &reply).await;
-        if let Control::Settings { settings, .. } = &reply {
-            self.code_settings(settings);
+        if matches!(reply, Control::Settings { .. }) {
+            self.code_settings();
         }
     }
 
-    /// The settings changed: the servers follow (`hive::code::Manager::settings_changed`).
-    pub(super) fn code_settings(&self, settings: &Settings) {
-        let login = crate::login_path::known().unwrap_or_default();
-        tokio::task::block_in_place(|| self.code.settings_changed(settings, login));
+    /// The settings changed: the servers follow (`hive::code::Manager::settings_changed`), off
+    /// the frame loop (a server is found, which may run its `--version`), with the settings as
+    /// they are then, so two changes in a row end on the last.
+    pub(super) fn code_settings(self: &Arc<Self>) {
+        let state = self.clone();
+        tokio::spawn(async move {
+            let login = crate::login_path::known().unwrap_or_default();
+            let (settings, _) = state.settings.get();
+            tokio::task::block_in_place(|| state.code.settings_changed(&settings, login));
+        });
     }
 
     /// `list_code_servers`, off the frame loop (each server found runs its `--version`).

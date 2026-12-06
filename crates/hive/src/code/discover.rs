@@ -20,11 +20,14 @@ pub struct Language {
 }
 
 /// A server to look for: in the project at `project` (relative; `{platform}` is this
-/// machine's, as npm names it: `darwin-arm64`), else `program` on the `PATH`, started with
-/// `args`.
+/// machine's, as npm names it: `darwin-arm64`), else `program` on the `PATH` (when `on_path`),
+/// started with `args`.
 struct Candidate {
     program: &'static str,
     project: Option<&'static str>,
+    /// Whether it is looked for on the `PATH` too: never TypeScript 7's, whose name `tsc` is
+    /// any TypeScript's compiler there.
+    on_path: bool,
     args: &'static [&'static str],
     /// Checked by running `--version`, which must succeed (a rustup proxy without the
     /// component fails).
@@ -35,6 +38,7 @@ struct Candidate {
 const TSC: Candidate = Candidate {
     program: "tsc",
     project: Some("node_modules/@typescript/typescript-{platform}/lib/tsc"),
+    on_path: false,
     args: &["--lsp", "--stdio"],
     check: false,
 };
@@ -49,12 +53,14 @@ pub const LANGUAGES: &[Language] = &[
             Candidate {
                 program: "typescript-language-server",
                 project: None,
+                on_path: true,
                 args: &["--stdio"],
                 check: false,
             },
             Candidate {
                 program: "vtsls",
                 project: None,
+                on_path: true,
                 args: &["--stdio"],
                 check: false,
             },
@@ -67,6 +73,7 @@ pub const LANGUAGES: &[Language] = &[
         servers: &[Candidate {
             program: "rust-analyzer",
             project: None,
+            on_path: true,
             args: &[],
             check: true,
         }],
@@ -79,12 +86,14 @@ pub const LANGUAGES: &[Language] = &[
             Candidate {
                 program: "basedpyright-langserver",
                 project: Some(".venv/bin/basedpyright-langserver"),
+                on_path: true,
                 args: &["--stdio"],
                 check: false,
             },
             Candidate {
                 program: "pyright-langserver",
                 project: Some(".venv/bin/pyright-langserver"),
+                on_path: true,
                 args: &["--stdio"],
                 check: false,
             },
@@ -97,6 +106,7 @@ pub const LANGUAGES: &[Language] = &[
         servers: &[Candidate {
             program: "gopls",
             project: None,
+            on_path: true,
             args: &[],
             check: false,
         }],
@@ -165,7 +175,7 @@ pub fn program(settings: &CodeSettings, language: &str) -> String {
     let own = own(settings, language).map(|s| s.program.clone());
     let known = LANGUAGES.iter().find(|l| l.id == language);
     let first = known
-        .and_then(|l| l.servers.first())
+        .and_then(|l| l.servers.iter().find(|c| c.on_path))
         .map(|c| c.program.to_owned());
     own.or(first).unwrap_or_default()
 }
@@ -187,8 +197,8 @@ pub fn find(settings: &CodeSettings, language: &str, root: &Path, path: &OsStr) 
         let in_project = candidate
             .project
             .map(|rel| root.join(rel.replace("{platform}", &platform())));
-        let program =
-            (in_project.filter(|p| executable(p))).or_else(|| which(candidate.program, path))?;
+        let on_path = || which(candidate.program, path).filter(|_| candidate.on_path);
+        let program = (in_project.filter(|p| executable(p))).or_else(on_path)?;
         if candidate.check && version(&program).is_none() {
             return None;
         }
@@ -297,10 +307,11 @@ pub fn list(settings: &CodeSettings, path: &OsStr) -> Vec<CodeServerInfo> {
     });
     let known = LANGUAGES.iter().flat_map(|l| {
         l.servers.iter().map(|c| {
-            let found = which(c.program, path);
+            let found = which(c.program, path).filter(|_| c.on_path);
             let note = c.project.map(|rel| {
                 let folder = rel.split('/').next().unwrap_or(rel);
-                format!("Looked for in each project's {folder} first")
+                let when = if c.on_path { "first" } else { "only" };
+                format!("Looked for in each project's {folder} {when}")
             });
             info(l.id, c.program, found, note)
         })

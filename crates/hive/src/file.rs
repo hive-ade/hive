@@ -294,7 +294,7 @@ pub fn read_plain(dir: &Path, path: &str) -> io::Result<(Side, Side)> {
 }
 
 /// `path` from the app: relative, without `.` or `..`, at most [`PATH_LIMIT`] bytes.
-fn relative(path: &str) -> io::Result<&Path> {
+pub fn relative(path: &str) -> io::Result<&Path> {
     let rel = Path::new(path);
     let normal = rel.components().all(|c| matches!(c, Component::Normal(_)));
     if path.is_empty() || path.len() > PATH_LIMIT || !normal {

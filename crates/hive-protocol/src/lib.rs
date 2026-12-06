@@ -1510,14 +1510,15 @@ pub enum Control {
         message: String,
     },
     /// App → service (30.2a): the editor shows `path` of the followed worktree `worktree` (the
-    /// rules of `open_file`), at the disk's `version` as the app last had it. The service reads
-    /// it from disk (a text file under [`CODE_TEXT_LIMIT`]) and hands it to the language's
-    /// server, started when the project is allowed and none runs. Sent again after a save or a
-    /// reload from disk, so the server has the new text. Answered by `CodeStatus` with `path`.
+    /// path rules of `open_file`), its buffer's text `text` (unsaved edits included; a text
+    /// with a NUL or past [`CODE_TEXT_LIMIT`] UTF-16 units is never handed on). The service
+    /// hands it to the language's server, started when the project is allowed and none runs.
+    /// Sent again when the buffer is the disk's at a new version (a save, a reload). Answered
+    /// by `CodeStatus` with `path`.
     CodeOpen {
         worktree: String,
         path: String,
-        version: Option<String>,
+        text: String,
     },
     /// App → service (30.2a): the buffer's edits since the last `code_edit` of this open file
     /// (or its `code_open`), applied in order, each on the text the one before it left (as

@@ -16,6 +16,8 @@
  *   deaf          as `hang`, but SIGTERM ends it
  *   memory        takes 64 MB at start
  *   slow-init     waits 2 s before answering `initialize`
+ *   noread        never reads its input (a signal ends it)
+ *   diagnostics   on `initialized`, pushes `textDocument/publishDiagnostics`
  *
  * Every message it reads is appended, one per line, to the file a `log=<path>` argument names. Other
  * requests are answered `{"method": <their method>}`; `test/error` with an error, `test/big`
@@ -98,6 +100,7 @@ int main(int argc, char **argv) {
   char reply[1024];
   long slow = -1;
   if (has(argc, argv, "crash-start")) return 3;
+  while (has(argc, argv, "noread")) pause();
   if (has(argc, argv, "hang")) signal(SIGTERM, SIG_IGN);
   if (has(argc, argv, "noisy")) {
     for (int i = 0; i < 1000; i++)
@@ -143,6 +146,8 @@ int main(int argc, char **argv) {
       }
       if (has(argc, argv, "progress-end"))
         send_body("{\"jsonrpc\":\"2.0\",\"method\":\"$/progress\",\"params\":{\"token\":\"t\",\"value\":{\"kind\":\"end\"}}}");
+      if (has(argc, argv, "diagnostics"))
+        send_body("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///w/a.fk\",\"diagnostics\":[]}}");
       if (has(argc, argv, "asks")) {
         send_body("{\"jsonrpc\":\"2.0\",\"id\":2001,\"method\":\"workspace/configuration\",\"params\":{\"items\":[{},{}]}}");
         send_body("{\"jsonrpc\":\"2.0\",\"id\":2002,\"method\":\"client/registerCapability\",\"params\":{}}");

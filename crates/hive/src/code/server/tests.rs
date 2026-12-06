@@ -10,15 +10,32 @@ fn key() -> super::super::Key {
     (KEY.0.to_owned(), KEY.1.to_owned())
 }
 
+/// A server of a test, its group killed when the test is done with it, whatever a mutant did
+/// to stopping it.
+struct Reaped(Arc<Running>);
+
+impl std::ops::Deref for Reaped {
+    type Target = Running;
+
+    fn deref(&self) -> &Running {
+        &self.0
+    }
+}
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        // One that ended had its group killed already (and its id may be another's by now).
+        if !self.0.exited() {
+            signal_group(self.0.pid, nix::sys::signal::Signal::SIGKILL);
+        }
+    }
+}
+
 /// A fake server started with `modes`, logging to `<dir>/log`.
 fn started(
     dir: &Path,
     modes: &[&str],
-) -> (
-    Arc<Running>,
-    mpsc::UnboundedReceiver<Event>,
-    Arc<Mutex<Ring>>,
-) {
+) -> (Reaped, mpsc::UnboundedReceiver<Event>, Arc<Mutex<Ring>>) {
     let mut args: Vec<String> = modes.iter().map(|&m| m.to_owned()).collect();
     args.push(format!("log={}", dir.join("log").display()));
     let spec = Spec {
@@ -30,7 +47,7 @@ fn started(
     let (events, rx) = mpsc::unbounded_channel();
     let log = Arc::new(Mutex::new(Ring::new(hive_protocol::CODE_LOG_LIMIT)));
     let running = spawn(&spec, (key(), 7), events, log.clone()).unwrap();
-    (running, rx, log)
+    (Reaped(running), rx, log)
 }
 
 async fn exited(rx: &mut mpsc::UnboundedReceiver<Event>) -> Option<String> {
@@ -106,11 +123,13 @@ async fn a_server_starts_answers_and_stops_when_asked() {
     // Cancelling one no longer waiting tells nobody.
     running.cancel(id);
     running.notify("test/note", json!({"n": 1}));
-    assert!(!running.stopping() && !running.exited());
+    assert!(!running.exited());
+    assert_eq!(running.capabilities()["textDocumentSync"], json!(2));
     let start = Instant::now();
     running.stop(SECOND).await;
-    assert!(start.elapsed() < Duration::from_secs(5));
-    assert!(running.stopping() && running.exited());
+    // Ended by `exit`, well before SIGTERM's grace.
+    assert!(start.elapsed() < SECOND);
+    assert!(running.exited());
     assert_eq!(exited(&mut events).await, None);
     let lines = log_lines(&dir.path().join("log"));
     let methods: Vec<&str> = lines.iter().filter_map(|l| l["method"].as_str()).collect();
@@ -170,10 +189,12 @@ async fn a_server_that_ends_at_once_says_so() {
     let (running, mut events, _) = started(dir.path(), &["crash-start"]);
     assert_eq!(running.start("/w", SECOND).await, None);
     let why = exited(&mut events).await.unwrap();
-    assert!(
-        why == "it did not start: the server stopped" || why.contains("ended"),
-        "{why}"
-    );
+    // Whichever comes first: the start's failure, or the process's end.
+    let outcomes = [
+        "it did not start: the server stopped",
+        "it ended (exit status: 3)",
+    ];
+    assert!(outcomes.contains(&why.as_str()), "{why}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -246,9 +267,11 @@ async fn a_server_that_ignores_shutdown_ends_at_sigterm() {
     let start = Instant::now();
     running.stop(grace).await;
     let took = start.elapsed();
-    assert!(took >= grace * 2 && took < grace * 3, "{took:?}");
+    assert!(took >= grace * 2, "{took:?}");
     assert!(running.exited());
-    exited(&mut events).await;
+    // SIGTERM ended it, not the SIGKILL after.
+    let why = exited(&mut events).await;
+    assert_eq!(why.as_deref(), Some("it ended (signal: 15 (SIGTERM))"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -285,21 +308,33 @@ async fn the_servers_own_requests_are_answered_as_a_plain_client() {
 fn reading() -> (
     Reading,
     mpsc::UnboundedReceiver<Event>,
-    mpsc::UnboundedReceiver<Value>,
+    mpsc::UnboundedReceiver<Option<String>>,
 ) {
     let (events, events_rx) = mpsc::unbounded_channel();
-    let (writer, written) = mpsc::unbounded_channel();
+    let (tx, written) = mpsc::unbounded_channel();
+    let out = Outbox {
+        tx,
+        queued: Arc::default(),
+        pid: 0,
+        why: Arc::default(),
+    };
     let reading = Reading {
         key: key(),
         generation: 7,
         events,
         pending: Arc::default(),
-        writer,
-        why: Arc::default(),
+        out,
         root: "/w x".to_owned(),
         progress: HashMap::new(),
+        reports: 0,
     };
     (reading, events_rx, written)
+}
+
+/// The next message the reader wrote.
+fn reply(written: &mut mpsc::UnboundedReceiver<Option<String>>) -> Value {
+    let text = written.try_recv().unwrap().unwrap();
+    serde_json::from_str(&text).unwrap()
 }
 
 fn progress(token: Value, value: Value) -> Value {
@@ -340,6 +375,12 @@ fn progress_tokens_begin_report_and_end_and_the_first_line_shows() {
     reading.message(progress(json!("b"), json!({"kind": "end"})));
     reading.message(progress(json!(3), json!({"kind": "end"})));
     reading.message(progress(json!("c"), json!({"kind": "begin"})));
+    // The latest begun or reported shows, whatever the others say.
+    reading.message(progress(json!("d"), begin("Zeta")));
+    reading.message(progress(
+        json!("c"),
+        json!({"kind": "report", "message": "m"}),
+    ));
     assert_eq!(
         texts(&mut events),
         [
@@ -350,17 +391,19 @@ fn progress_tokens_begin_report_and_end_and_the_first_line_shows() {
             Some("Building".to_owned()),
             None,
             Some("Working".to_owned()),
+            Some("Zeta".to_owned()),
+            Some("Working: m".to_owned()),
         ]
     );
     for n in 0..TOKENS {
         reading.message(progress(json!(n), begin(&"t".repeat(200))));
     }
     assert_eq!(reading.progress.len(), TOKENS);
-    assert_eq!(texts(&mut events).len(), TOKENS - 1);
+    assert_eq!(texts(&mut events).len(), TOKENS - 2);
     let longest = reading
         .progress
         .values()
-        .map(|(_, line)| line.chars().count())
+        .map(|(_, line, _)| line.chars().count())
         .max();
     assert_eq!(longest, Some(PROGRESS_TEXT));
 }
@@ -387,22 +430,25 @@ fn answers_go_to_their_request_and_anything_else_is_left() {
     reading.message(json!({"jsonrpc": "2.0", "id": 5}));
     assert_eq!(rx.try_recv().unwrap(), Ok(Value::Null));
     reading.message(json!({"jsonrpc": "2.0", "id": 6, "method": "workspace/workspaceFolders"}));
-    let reply = written.try_recv().unwrap();
+    let answer = reply(&mut written);
     assert_eq!(
-        reply["result"],
+        answer["result"],
         json!([{"uri": "file:///w%20x", "name": "root"}])
     );
     let items: Vec<Value> = vec![json!({}); 500];
     reading
         .message(json!({"id": 7, "method": "workspace/configuration", "params": {"items": items}}));
-    let reply = written.try_recv().unwrap();
-    assert_eq!(reply["result"].as_array().map(Vec::len), Some(CONFIG_ITEMS));
+    let answer = reply(&mut written);
+    assert_eq!(
+        answer["result"].as_array().map(Vec::len),
+        Some(CONFIG_ITEMS)
+    );
     for method in [
         "window/workDoneProgress/create",
         "client/unregisterCapability",
     ] {
         reading.message(json!({"id": 8, "method": method}));
-        assert_eq!(written.try_recv().unwrap()["result"], Value::Null);
+        assert_eq!(reply(&mut written)["result"], Value::Null);
     }
 }
 
@@ -435,4 +481,52 @@ fn no_group_but_a_servers_own_is_ever_signalled() {
         2
     };
     assert!(may_signal(other));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_reads_too_slowly_is_ended_as_broken() {
+    let dir = tempfile::tempdir().unwrap();
+    let (running, mut events, _) = started(dir.path(), &["noread"]);
+    let text = "x".repeat(1 << 20);
+    // Its input's pipe holds a little; 32 MiB more wait for it at most.
+    for _ in 0..40 {
+        running.notify("test/note", json!({ "text": text }));
+    }
+    let why = exited(&mut events).await;
+    assert_eq!(
+        why.as_deref(),
+        Some("it read too slowly (32 MiB waited for it)")
+    );
+    let (_, answer) = running.send("test/echo", Value::Null);
+    let answer = tokio::time::timeout(SECOND, answer).await.unwrap();
+    assert_eq!(answer.unwrap(), Err("the server stopped".to_owned()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_without_its_pipes_is_killed() {
+    let mut child = tokio::process::Command::new("sleep")
+        .arg("30")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let err = piped(&mut child).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+    let status = tokio::time::timeout(SECOND, child.wait()).await.unwrap();
+    assert!(!status.unwrap().success());
+}
+
+#[test]
+fn the_servers_diagnostics_are_handed_on_and_its_other_notifications_left() {
+    let (mut reading, mut events, _) = reading();
+    let params = json!({"uri": "file:///w/a.fk", "diagnostics": []});
+    reading.message(json!({"method": "textDocument/publishDiagnostics", "params": params}));
+    reading.message(json!({"method": "window/showMessage", "params": {}}));
+    let notified = Event::Notified {
+        key: key(),
+        generation: 7,
+        method: "textDocument/publishDiagnostics".to_owned(),
+        params,
+    };
+    assert_eq!(events.try_recv().ok(), Some(notified));
+    assert!(events.try_recv().is_err());
 }
