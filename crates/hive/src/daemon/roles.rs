@@ -239,6 +239,11 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::GetDiagnostics
         | Control::GetShared
         | Control::OpenShared
+        // Themes are the owner's, as the settings (30.5c).
+        | Control::ListThemes
+        | Control::CreateTheme { .. }
+        | Control::OpenTheme { .. }
+        | Control::OpenThemesFolder
         | Control::ListUninstall { .. }
         | Control::Uninstall { .. }
         // Code intelligence (30.2a): its servers run the project's build tools, on the owner's
@@ -478,6 +483,7 @@ tables! {
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing
             | SetSharing | OpenSettingsFile | GetDiagnostics | GetShared | OpenShared
+            | ListThemes | CreateTheme | OpenTheme | OpenThemesFolder
             | ListUninstall | Uninstall | ListAgents | AgentListed | AgentsListed | TerminalsKept
             | WatchTerminal | UnwatchTerminal
             | SubagentWorktrees | SessionUsage | UsageAlert | AddProjectFailed | DirCreated

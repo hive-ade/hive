@@ -132,6 +132,10 @@ sort! {
         | GetDiagnostics
         | GetShared
         | OpenShared
+        | ListThemes
+        | CreateTheme
+        | OpenTheme
+        | OpenThemesFolder
         | ListUninstall
         | Uninstall
         // Not the app's either way: `hive agents` asks and reads the answer (28.10).

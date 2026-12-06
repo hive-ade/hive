@@ -602,6 +602,9 @@ fn a_remote_never_gives_the_ui_a_file_url_or_the_app_a_path_to_open() {
     let local = [
         "settings",
         "settings_failed",
+        // This Mac's themes only: a remote's are never applied locally (30.5c).
+        "themes",
+        "theme",
         "restore_sessions",
         "welcome",
         "uninstalled",

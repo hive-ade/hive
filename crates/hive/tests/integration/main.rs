@@ -87,6 +87,9 @@ mod statusline;
 mod terminal;
 #[cfg(unix)]
 #[cfg(test)]
+mod themes;
+#[cfg(unix)]
+#[cfg(test)]
 mod turns;
 #[cfg(unix)]
 #[cfg(test)]

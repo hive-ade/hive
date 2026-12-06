@@ -670,6 +670,8 @@ async fn owner(state: &Arc<State>) -> Client {
         Control::Welcome { shared: true, .. }
     ));
     assert!(matches!(next(&mut owner).await, Control::Settings { .. }));
+    assert!(matches!(next(&mut owner).await, Control::Themes { .. }));
+    assert!(matches!(next(&mut owner).await, Control::Theme { .. }));
     owner
 }
 

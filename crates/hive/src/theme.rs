@@ -10,8 +10,9 @@
 //! table of [`keys`], so a file cannot put anything else into the app's CSS. Contrast under WCAG
 //! AA gives warnings, never a refusal ([`crate::contrast`]).
 //!
-//! Making the folder, watching it and the messages of the daemon are 30.5c's.
+//! Making the folder, watching it and writing a new theme: [`folder`] (30.5c).
 
+pub mod folder;
 mod keys;
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -3239,7 +3239,8 @@ const REMOTE_LINK: &[&str] = &[
 /// host's data only (`REMOTE_TYPES` in `src/hosts.ts`, kept equal to this list by
 /// `src/hosts.test.ts`): its terminals', agents', spaces, projects, worktrees, sessions, files
 /// and GitHub answers. Every other one is dropped before the pump acts on it: the settings,
-/// an uninstall, the sessions to restore, any type only the app sends, and `editor_target` /
+/// the themes (`themes`, `theme`: a remote's are never applied locally, 30.5c), an uninstall,
+/// the sessions to restore, any type only the app sends, and `editor_target` /
 /// `session_located`, which approve a local path for `open_path`. Its `file` never gets a
 /// `hive-file:` URL (`scheme::with_url` reads the local service's files), and loses one it
 /// wrote.

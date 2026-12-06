@@ -111,7 +111,8 @@ test("a remote's claude_logins is its host's own, never this Mac's logins (27.11
 });
 
 test("only REMOTE_TYPES and the link's own messages are taken of a remote", () => {
-  for (const type of ["settings", "restore_sessions", "editor_target", "session_located"]) {
+  const local = ["settings", "themes", "theme", "restore_sessions"];
+  for (const type of [...local, "editor_target", "session_located"]) {
     expect(taken({ ...sample(type), host: HOST })).toBe(false);
     expect(taken(sample(type))).toBe(true);
   }

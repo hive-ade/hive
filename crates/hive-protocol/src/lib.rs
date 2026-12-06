@@ -1662,6 +1662,29 @@ pub enum Control {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         light: Option<Box<theme::ResolvedTheme>>,
     },
+    /// App → service (30.5c): the themes; answered by `Themes` (the built-ins only on a remote
+    /// service, which reads no themes).
+    ListThemes,
+    /// App → service (30.5c, "New theme…"): writes `~/.hive/themes/<id>.json` named `name`,
+    /// extending `extends` (the theme shown) with no colour of its own yet, never over an
+    /// existing file. Answered by `Themes` (with it, when one was written), then by
+    /// `EditorTarget` (empty `worktree`, `path` `themes/<id>.json`) to open it, its `error`
+    /// saying why nothing was written. A remote service has no themes: always that `error`.
+    CreateTheme {
+        id: String,
+        name: String,
+        extends: String,
+    },
+    /// App → service (30.5c, "Edit theme"): open a user theme's file in the editor. Answered by
+    /// `EditorTarget` (empty `worktree`, `path` `themes/<id>.json`); a built-in, a missing file
+    /// or one the system might run (executable) is its `error`.
+    OpenTheme {
+        id: String,
+    },
+    /// App → service (30.5c): open the themes folder in the file manager, made when missing
+    /// (never a bundle the system might run). Answered by `EditorTarget` with an empty
+    /// `worktree` and the `path` `themes`.
+    OpenThemesFolder,
     /// App → service (29.12): Settings → Sharing of a remote Linux service. Answered by
     /// `Sharing`.
     GetSharing,

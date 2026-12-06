@@ -8,7 +8,7 @@ import type { HostMessage, ServiceMessage, Space } from "./protocol";
  * The messages the UI takes from a remote host's service (26.18), each applied to that host's
  * data only (`apply` in `reduce.ts`). It mirrors `REMOTE_TO_UI` in `src-tauri/src/lib.rs`, which
  * drops every other one before the app side acts on it; `hosts.test.ts` keeps the two equal.
- * Never the local-only ones: the settings, an uninstall, a path to open (`editor_target`,
+ * Never the local-only ones: the settings and themes, an uninstall, a path to open (`editor_target`,
  * `session_located`), the sessions to restore, or anything the app side itself sends.
  */
 export const REMOTE_TYPES = [
