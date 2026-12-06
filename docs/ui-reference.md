@@ -31,7 +31,7 @@ The tokens live as CSS custom properties in `src/styles.css`.
 | `--active-line` | `rgba(255,255,255,0.04)` | The editor's cursor line and its line number (14.3, the number in `--text`); translucent so a selection under it still shows. One Light: `rgba(0,0,0,0.04)` |
 | `--editor-selection` | `#3E4451` | The editor's and viewer's selected text (15.1), One Dark's own; under the cursor line's `--active-line`. One Light: `#5C78E23D` (Zed's, as the terminal's selection) |
 | `--close-hover` | `#C42B1C` | Window close button hover (its cross `--on-close-hover`, `#FFFFFF`) |
-| `--accent-disabled` | `#3E4A5C` | Disabled primary button (with `--text-3` text), both themes |
+| `--accent-disabled` | `#3E4A5C` | Disabled primary button (with `--text-3` text); One Light `#CDD3E8` (30.5d) |
 | `--on-accent-border` | `rgba(31,35,41,0.35)` | A kbd chip's border on the primary button |
 | `--danger-hover` | `#DB8A8E` | Danger button hover, both themes |
 | `--warning-surface` / `--warning-border` | `rgba(222,193,132,0.10)` / `0.28` | The editor's conflict banner |
@@ -55,7 +55,7 @@ Since 30.5a no colour outside these tokens is written in `src/styles.css` but th
 
 Git status colors in the files panel: modified `#DEC184`, added `#A1C181`, deleted `#D07277` (strikethrough). Diff backgrounds: added `rgba(161,193,129,0.12)`, removed `rgba(208,114,119,0.12)`, hunk header (collapsed lines) `--diff-hunk` `rgba(116,173,232,0.08)` with `--diff-hunk-text` (`#74ADE8`, One Light `#5C78E2`) text.
 
-Diff colors (28.6, the `appearance.diff_colors` setting, "Diff colors" in Settings → Appearance), set as `data-diff-colors` on the root and used by the diff view, the editor's gutter markers (14.4) and the files and Diff panels (status letters, names, `+a −d` counts):
+Diff colors (28.6, the `appearance.diff_colors` setting, "Diff colors" in Settings → Appearance), the theme's `colorblind_vars` in place of the standard ones when Color-blind (30.5d), used by the diff view, the editor's gutter markers (14.4) and the files and Diff panels (status letters, names, `+a −d` counts):
 
 | Token | Standard, One Dark | Standard, One Light | Color-blind, One Dark | Color-blind, One Light |
 |---|---|---|---|---|
@@ -68,7 +68,7 @@ Diff colors (28.6, the `appearance.diff_colors` setting, "Diff colors" in Settin
 
 Standard (28.24): the git status colors' hues, lightened in One Dark and darkened in One Light until they pass AA; the line tints stay the git colors'. Color-blind: added blue, removed orange, modified a yellow, renamed grey (blue is added's). In both palettes each color passes WCAG AA (4.5:1) as text on `--bg`, `--panel`, `--hover` and `--selected`, and `--text` passes on each line tint over `--bg`, in both themes: `src/contrast.test.ts`, with the reusable `passesAA` / `contrast` of `src/contrast.ts`.
 
-Code in the editor, the diff and the Markdown preview (14.6, 28.25, 30.5a): `codeHighlighter` (`src/viewer/languages.ts`) gives each token a `tok-*` class, One Dark's highlight groups rule for rule, and `src/styles.css` colours each class with its group's tokens: `--syn-keyword`, `--syn-name`, `--syn-function`, `--syn-constant`, `--syn-type`, `--syn-operator`, `--syn-comment`, `--syn-string`, `--syn-plain` (definitions and separators in the editor, and its text outside any token), `--syn-invalid` (`#C678DD`, `#E06C75`, `#61AFEF`, `#D19A66`, `#E5C07B`, `#56B6C2`, `#7F848E`, `#98C379`, `#ABB2BF`, `#FFFFFF`); One Light uses Atom One Light's. Each group also has `--syn-<group>-style` (`italic` or `normal`) and `--syn-<group>-weight` (`bold` or `normal`); comments are italic.
+Code in the editor, the diff and the Markdown preview (14.6, 28.25, 30.5a): `codeHighlighter` (`src/viewer/languages.ts`) gives each token a `tok-*` class, One Dark's highlight groups rule for rule, and `src/styles.css` colours each class with its group's tokens: `--syn-keyword`, `--syn-name`, `--syn-function`, `--syn-constant`, `--syn-type`, `--syn-operator`, `--syn-comment`, `--syn-string`, `--syn-plain` (definitions and separators in the editor, and its text outside any token), `--syn-invalid` (`#C678DD`, `#E06C75`, `#61AFEF`, `#D19A66`, `#E5C07B`, `#56B6C2`, `#7F848E`, `#98C379`, `#ABB2BF`, `#FFFFFF`); One Light uses Atom One Light's, darkened until each passes AA on its background (30.5b, Q10). Each group also has `--syn-<group>-style` (`italic` or `normal`) and `--syn-<group>-weight` (`bold` or `normal`); comments are italic.
 
 `color-scheme` follows the theme (D20.5): `dark` in One Dark, `light` in One Light, so anything still native (a `<select>`'s popup, date inputs) matches the page.
 
