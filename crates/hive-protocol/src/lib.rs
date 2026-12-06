@@ -2016,10 +2016,10 @@ pub struct AccountDir {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TerminalSettings {
-    /// A CSS font family list.
-    pub font_family: String,
-    /// Pixels, 8 to 32.
-    pub font_size: u32,
+    /// A CSS font family list; `None`: the theme's (`fonts.terminal`, 30.5 Q4).
+    pub font_family: Option<String>,
+    /// Pixels, 8 to 32; `None`: the theme's.
+    pub font_size: Option<u32>,
     /// Lines of history each new terminal keeps, 1000 to 100000.
     pub scrollback: u32,
     pub cursor_style: CursorStyle,
@@ -2037,8 +2037,8 @@ pub struct TerminalSettings {
 impl Default for TerminalSettings {
     fn default() -> Self {
         Self {
-            font_family: "\"Hive Mono\", \"Symbols Nerd Font\", monospace".to_owned(),
-            font_size: 13,
+            font_family: None,
+            font_size: None,
             scrollback: 5000,
             cursor_style: CursorStyle::Block,
             cursor_blink: false,
@@ -5370,7 +5370,7 @@ mod tests {
         };
         assert_eq!(
             &Frame::control(0, &settings).payload[..],
-            br#"{"type":"settings","settings":{"terminal":{"font_family":"\"Hive Mono\", \"Symbols Nerd Font\", monospace","font_size":13,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{}},"problems":["p"]}"#
+            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{}},"problems":["p"]}"#
         );
         let partial: Control = serde_json::from_str(
             r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"dusk","light_theme":"paper","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,

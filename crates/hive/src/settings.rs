@@ -380,9 +380,14 @@ impl Store {
     }
 }
 
-/// The terminal font default before 7.11. A file still holding it gets today's default: it
-/// was saved with the old default, not chosen.
-const OLD_FONT_DEFAULT: &str = "\"IBM Plex Mono\", monospace";
+/// The terminal font defaults Hive shipped before themes (before 7.11, then until 30.5). A file
+/// still holding one gets the theme's (Q4): it was saved with a default, not chosen.
+const OLD_FONT_DEFAULTS: [&str; 2] = [
+    "\"IBM Plex Mono\", monospace",
+    "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+];
+/// The terminal font size Hive shipped before themes; a file holding it gets the theme's.
+const OLD_FONT_SIZE_DEFAULT: u32 = 13;
 
 /// The settings in `file`, and its `claude.account` when it has one (the account selected
 /// before 22.5; `Some(None)`: the default one, or a folder no account has).
@@ -401,8 +406,16 @@ fn read(file: &Path) -> io::Result<(Settings, Option<Option<String>>)> {
     let selected =
         selected.map(|dir| dir.filter(|dir| accounts.iter().any(|a| a.config_dir == *dir)));
     settle(&mut settings);
-    if settings.terminal.font_family == OLD_FONT_DEFAULT {
-        settings.terminal.font_family = Settings::default().terminal.font_family;
+    let terminal = &mut settings.terminal;
+    if terminal
+        .font_family
+        .as_deref()
+        .is_some_and(|family| OLD_FONT_DEFAULTS.contains(&family))
+    {
+        terminal.font_family = None;
+    }
+    if terminal.font_size == Some(OLD_FONT_SIZE_DEFAULT) {
+        terminal.font_size = None;
     }
     Ok((settings, selected))
 }
@@ -591,7 +604,9 @@ pub fn check(settings: &Settings) -> Result<(), String> {
         10_080,
     )?;
     let terminal = &settings.terminal;
-    range("terminal.font_size", terminal.font_size, 8, 32)?;
+    if let Some(size) = terminal.font_size {
+        range("terminal.font_size", size, 8, 32)?;
+    }
     range("terminal.scrollback", terminal.scrollback, 1000, 100_000)?;
     range(
         "notifications.volume",
@@ -606,7 +621,9 @@ pub fn check(settings: &Settings) -> Result<(), String> {
         3600,
     )?;
     range("agents.silence_secs", settings.agents.silence_secs, 2, 60)?;
-    text("terminal.font_family", &terminal.font_family)?;
+    if let Some(family) = &terminal.font_family {
+        text("terminal.font_family", family)?;
+    }
     let appearance = &settings.appearance;
     // `system` is an id too: no theme file can take it from the setting.
     for (name, id) in [
@@ -831,23 +848,24 @@ mod tests {
     }
 
     #[test]
-    fn the_old_default_font_becomes_the_new_default_and_a_chosen_one_stays() {
+    fn an_old_default_font_becomes_the_themes_and_a_chosen_one_stays() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("settings.json");
-        std::fs::write(
-            &file,
-            r#"{"terminal":{"font_family":"\"IBM Plex Mono\", monospace","font_size":15}}"#,
-        )
-        .unwrap();
-        let settings = Store::load(file.clone()).get().0;
+        let read = |terminal: &str| {
+            std::fs::write(&file, format!(r#"{{"terminal":{terminal}}}"#)).unwrap();
+            let terminal = Store::load(file.clone()).get().0.terminal;
+            (terminal.font_family, terminal.font_size)
+        };
+        let old = r#"{"font_family":"\"IBM Plex Mono\", monospace","font_size":15}"#;
+        assert_eq!(read(old), (None, Some(15)));
+        let before_themes =
+            r#"{"font_family":"\"Hive Mono\", \"Symbols Nerd Font\", monospace","font_size":13}"#;
+        assert_eq!(read(before_themes), (None, None));
         assert_eq!(
-            settings.terminal.font_family,
-            "\"Hive Mono\", \"Symbols Nerd Font\", monospace"
+            read(r#"{"font_family":"\"IBM Plex Mono\"","font_size":12}"#),
+            (Some("\"IBM Plex Mono\"".into()), Some(12))
         );
-        assert_eq!(settings.terminal.font_size, 15);
-        std::fs::write(&file, r#"{"terminal":{"font_family":"\"IBM Plex Mono\""}}"#).unwrap();
-        let settings = Store::load(file).get().0;
-        assert_eq!(settings.terminal.font_family, "\"IBM Plex Mono\"");
+        assert_eq!(read(r#"{"font_family":null}"#), (None, None));
     }
 
     #[test]
@@ -1005,7 +1023,7 @@ mod tests {
     fn every_range_holds_at_its_ends_only() {
         type Field = fn(&mut Settings) -> &mut u32;
         let fields: [(Field, u32, u32); 6] = [
-            (|s| &mut s.terminal.font_size, 8, 32),
+            (|s| s.terminal.font_size.insert(0), 8, 32),
             (|s| &mut s.terminal.scrollback, 1000, 100_000),
             (|s| &mut s.notifications.volume, 0, 100),
             (|s| &mut s.notifications.command_secs, 0, 3600),
@@ -1095,7 +1113,7 @@ mod tests {
     fn texts_must_be_short_printable_and_not_blank() {
         let font = |family: &str| {
             let mut settings = Settings::default();
-            settings.terminal.font_family = family.into();
+            settings.terminal.font_family = Some(family.into());
             check(&settings)
         };
         assert_eq!(font(&"a".repeat(TEXT_LIMIT)), Ok(()));

@@ -1080,8 +1080,8 @@
     "type": "settings",
     "settings": {
       "terminal": {
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
-        "font_size": 13,
+        "font_family": null,
+        "font_size": null,
         "scrollback": 5000,
         "cursor_style": "block",
         "cursor_blink": false,
