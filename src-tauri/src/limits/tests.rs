@@ -376,6 +376,12 @@ fn a_remote_host_s_link_asks_for_nothing_the_app_would_open() {
     assert_eq!(host.locate_session("s".into(), target), refused);
     assert_eq!(host.open_settings_file(), refused);
     assert_eq!(host.open_shared(), refused);
+    // Themes are this Mac's (30.5): none is asked of a remote.
+    assert_eq!(host.list_themes(), refused);
+    let create = host.create_theme("d".into(), "D".into(), "one-dark".into());
+    assert_eq!(create, refused);
+    assert_eq!(host.open_theme("d".into()), refused);
+    assert_eq!(host.open_themes_folder(), refused);
     assert!(frames.try_recv().is_err());
     // Its other requests go.
     host.list_sessions().unwrap();
