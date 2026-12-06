@@ -646,6 +646,42 @@ async fn past_the_most_servers_the_least_recently_used_stops_and_starts_again_wh
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_edit_counts_as_a_use_for_the_least_recently_used() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.settings.code.max_servers = 2;
+    let u = Fixture::path_in(&fixture.dir, "u");
+    std::fs::create_dir(&u).unwrap();
+    let allowed = ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    fixture.settings.projects.insert(u.clone(), allowed);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture.clock.advance(Duration::from_secs(1));
+    fixture.open_in("v", "b.fk", Some("y"));
+    fixture.status(CodeState::Ready).await;
+    fixture.clock.advance(Duration::from_secs(1));
+    assert_eq!(fixture.edit(1, &[(0, 0, "z")]), Ok(()));
+    fixture.open_in("u", "c.fk", Some("w"));
+    // `v`'s was used last before `w`'s edit.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let next = tokio::time::timeout_at(deadline, fixture.out.recv()).await;
+        let Ok(Some(Control::CodeStatus {
+            state, worktree, ..
+        })) = next
+        else {
+            panic!("no stopped status: {next:?}");
+        };
+        if state == CodeState::Stopped {
+            assert_eq!(worktree, fixture.worktree("v"));
+            break;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_server_already_stopped_is_not_stopped_again_for_another() {
     let mut fixture = Fixture::new(&[]);
     fixture.settings.code.max_servers = 1;
