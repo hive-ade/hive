@@ -2452,6 +2452,30 @@ impl Host {
         self.link().send(0, &Control::ListCodeServers)
     }
 
+    /// The occurrences of the symbol at the offset `at` of the open file's text at `seq`
+    /// (30.2b); the answer arrives as `occurrences` with `id`.
+    pub fn find_occurrences(
+        &self,
+        id: u64,
+        (worktree, path): (String, String),
+        seq: u64,
+        at: u32,
+    ) -> Result<(), String> {
+        let find = Control::FindOccurrences {
+            id,
+            worktree,
+            path,
+            seq,
+            at,
+        };
+        self.link().send(0, &find)
+    }
+
+    /// The code query `id` is no longer wanted (30.2b); nothing is answered.
+    pub fn cancel_query(&self, id: u64) -> Result<(), String> {
+        self.link().send(0, &Control::CancelQuery { id })
+    }
+
     /// The answer arrives as `file`.
     pub fn open_file(&self, worktree: String, path: String, base: DiffBase) -> Result<(), String> {
         let open = Control::OpenFile {
@@ -3308,6 +3332,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "file_op_failed",
     "code_status",
     "code_log",
+    "occurrences",
     "pulls",
     "pull",
     "pull_done",
@@ -3921,6 +3946,29 @@ pub mod commands {
     #[tauri::command]
     pub fn list_code_servers(hive: State<'_, Hive>) -> Result<(), String> {
         hive.on(None)?.list_code_servers()
+    }
+
+    #[tauri::command]
+    pub fn find_occurrences(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        at: u32,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .find_occurrences(id, (worktree, path), seq, at)
+    }
+
+    #[tauri::command]
+    pub fn cancel_query(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.cancel_query(id)
     }
 
     #[tauri::command]

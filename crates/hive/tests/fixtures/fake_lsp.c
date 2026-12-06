@@ -18,6 +18,12 @@
  *   slow-init     waits 2 s before answering `initialize`
  *   noread        never reads its input (a signal ends it)
  *   diagnostics   on `initialized`, pushes `textDocument/publishDiagnostics`
+ *   highlight     offers `documentHighlightProvider` and answers `textDocument/documentHighlight`
+ *                 with three ranges: three characters from the position asked about, the first
+ *                 character of the text, and one on line 99
+ *   highlight-slow  as `highlight`, but answers it only by being cancelled
+ *   highlight-many  as `highlight`, but answers it with 1500 copies of the first character
+ *   highlight-late  as `highlight`, but answers it 0.5 s late
  *
  * Every message it reads is appended, one per line, to the file a `log=<path>` argument names. Other
  * requests are answered `{"method": <their method>}`; `test/error` with an error, `test/big`
@@ -124,9 +130,12 @@ int main(int argc, char **argv) {
     long id = number_field(body, "id");
     if (strcmp(method, "initialize") == 0) {
       if (has(argc, argv, "slow-init")) sleep(2);
+      int highlight = has(argc, argv, "highlight") || has(argc, argv, "highlight-slow") ||
+                      has(argc, argv, "highlight-many") || has(argc, argv, "highlight-late");
       snprintf(reply, sizeof reply,
-               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d}}}",
-               id, has(argc, argv, "full") ? 1 : 2);
+               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d%s}}}",
+               id, has(argc, argv, "full") ? 1 : 2,
+               highlight ? ",\"documentHighlightProvider\":true" : "");
       send_body(reply);
       if (has(argc, argv, "flood")) {
         printf("Content-Length: 17000000\r\n\r\n{");
@@ -171,8 +180,29 @@ int main(int argc, char **argv) {
         slow = -1;
       }
     } else if (id >= 0 && method[0]) {
-      if (strcmp(method, "test/slow") == 0) {
+      if (strcmp(method, "test/slow") == 0 ||
+          (strcmp(method, "textDocument/documentHighlight") == 0 && has(argc, argv, "highlight-slow"))) {
         slow = id;
+      } else if (strcmp(method, "textDocument/documentHighlight") == 0 && has(argc, argv, "highlight-many")) {
+        const char *one = "{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}}}";
+        size_t size = 1500 * (strlen(one) + 1) + 128;
+        char *many = malloc(size);
+        if (!many) return 4;
+        int n = snprintf(many, size, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":[", id);
+        for (int i = 0; i < 1500; i++) n += snprintf(many + n, size - n, i ? ",%s" : "%s", one);
+        snprintf(many + n, size - n, "]}");
+        send_body(many);
+        free(many);
+      } else if (strcmp(method, "textDocument/documentHighlight") == 0) {
+        if (has(argc, argv, "highlight-late")) usleep(500000);
+        long line = number_field(body, "line"), character = number_field(body, "character");
+        snprintf(reply, sizeof reply,
+                 "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":["
+                 "{\"range\":{\"start\":{\"line\":%ld,\"character\":%ld},\"end\":{\"line\":%ld,\"character\":%ld}},\"kind\":2},"
+                 "{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}}},"
+                 "{\"range\":{\"start\":{\"line\":99,\"character\":0},\"end\":{\"line\":99,\"character\":1}}}]}",
+                 id, line, character, line, character + 3);
+        send_body(reply);
       } else if (strcmp(method, "test/error") == 0) {
         snprintf(reply, sizeof reply,
                  "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"error\":{\"code\":-32000,\"message\":\"it failed\"}}", id);

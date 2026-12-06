@@ -1155,3 +1155,124 @@ async fn a_query_right_after_a_reopen_counts_from_it() {
         .request((1, 0), (&w, "a.fk"), "test/echo", Map::new(), None);
     assert_eq!(asked.await, Ok(json!({"method": "test/echo"})));
 }
+
+/// The answer to `find_occurrences` `id` of session 1 at `seq`, about the offset `at` of
+/// `a.fk` in `w` (30.2b).
+async fn occurrences(fixture: &Fixture, seq: u64, at: u32, id: u64) -> Option<Control> {
+    let w = fixture.worktree("w");
+    fixture
+        .manager
+        .occurrences((1, seq), (&w, "a.fk"), at, id)
+        .await
+}
+
+fn text_matches(id: u64) -> Option<Control> {
+    Some(Control::Occurrences {
+        id,
+        ranges: vec![],
+        source: hive_protocol::CodeSource::Text,
+    })
+}
+
+fn ranges_of(answer: Option<Control>) -> Vec<(u32, u32)> {
+    match answer {
+        Some(Control::Occurrences {
+            ranges,
+            source: hive_protocol::CodeSource::Server,
+            ..
+        }) => ranges.iter().map(|r| (r.from, r.to)).collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn occurrences_come_from_the_server_as_offsets_of_the_text() {
+    let mut fixture = Fixture::new(&["highlight"]);
+    // Not open: the editor finds text matches.
+    assert_eq!(occurrences(&fixture, 0, 0, 1).await, text_matches(1));
+    fixture.open("a.fk", "ab\r\ncdef");
+    // Not ready yet.
+    assert_eq!(occurrences(&fixture, 0, 0, 2).await, text_matches(2));
+    fixture.status(CodeState::Ready).await;
+    // Offset 5 is line 1, character 1 (`\r\n` one break); the server's line 99 is no range.
+    let answer = occurrences(&fixture, 0, 5, 3).await;
+    assert!(matches!(answer, Some(Control::Occurrences { id: 3, .. })));
+    assert_eq!(ranges_of(answer), vec![(5, 8), (0, 1)]);
+    let asked = fixture.logged("textDocument/documentHighlight", 1).await;
+    assert_eq!(asked[0]["position"], json!({"line": 1, "character": 1}));
+    assert!(asked[0]["textDocument"]["uri"].is_string());
+    // About another text than the one there now: no answer.
+    assert_eq!(occurrences(&fixture, 1, 0, 4).await, None);
+    assert_eq!(fixture.edit(1, &[(0, 0, "x")]), Ok(()));
+    let edited = occurrences(&fixture, 1, 0, 5).await;
+    assert_eq!(ranges_of(edited), vec![(0, 3), (0, 1)]);
+    // Past the end: at the end (line 1, character 4: its range runs past the line).
+    let end = occurrences(&fixture, 1, u32::MAX, 6).await;
+    assert_eq!(ranges_of(end), vec![(0, 1)]);
+    // Another session's text, or a file no server may see.
+    let w = fixture.worktree("w");
+    let other = fixture.manager.occurrences((2, 0), (&w, "a.fk"), 0, 7);
+    assert_eq!(other.await, text_matches(7));
+    fixture.open_in("w", "b.fk", None);
+    let binary = fixture.manager.occurrences((1, 0), (&w, "b.fk"), 0, 8);
+    assert_eq!(binary.await, text_matches(8));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_without_highlights_leaves_text_matches() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "ab");
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(occurrences(&fixture, 0, 0, 1).await, text_matches(1));
+    fixture.logged("textDocument/didOpen", 1).await;
+    let log = log_lines(&fixture.log());
+    assert!(
+        !(log.iter()).any(|l| l["method"] == "textDocument/documentHighlight"),
+        "never asked"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn occurrences_cancelled_are_text_matches_and_at_most_1000_are_kept() {
+    let mut fixture = Fixture::new(&["highlight-slow"]);
+    fixture.open("a.fk", "ab");
+    fixture.status(CodeState::Ready).await;
+    let asking = fixture.manager.clone();
+    let w = fixture.worktree("w");
+    let slow = tokio::spawn(async move { asking.occurrences((1, 0), (&w, "a.fk"), 0, 9).await });
+    fixture.logged("textDocument/documentHighlight", 1).await;
+    fixture.manager.cancel((1, 9));
+    assert_eq!(slow.await.unwrap(), text_matches(9));
+    let cancelled = fixture.logged("$/cancelRequest", 1).await;
+    let asked = (log_lines(&fixture.log()).into_iter())
+        .find(|l| l["method"] == "textDocument/documentHighlight")
+        .map(|l| l["id"].clone());
+    assert_eq!(Some(cancelled[0]["id"].clone()), asked);
+
+    let mut many = Fixture::new(&["highlight-many"]);
+    many.open("a.fk", "ab");
+    many.status(CodeState::Ready).await;
+    let ranges = ranges_of(occurrences(&many, 0, 0, 1).await);
+    assert_eq!(ranges.len(), hive_protocol::OCCURRENCES_LIMIT);
+    assert!(ranges.iter().all(|&r| r == (0, 1)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_about_a_text_edited_or_closed_meanwhile_is_dropped() {
+    let mut fixture = Fixture::new(&["highlight-late"]);
+    fixture.open("a.fk", "ab");
+    fixture.status(CodeState::Ready).await;
+    let w = fixture.worktree("w");
+    let ask = |seq: u64, id: u64| {
+        let (asking, w) = (fixture.manager.clone(), w.clone());
+        tokio::spawn(async move { asking.occurrences((1, seq), (&w, "a.fk"), 0, id).await })
+    };
+    let late = ask(0, 1);
+    fixture.logged("textDocument/documentHighlight", 1).await;
+    assert_eq!(fixture.edit(1, &[(0, 0, "x")]), Ok(()));
+    assert_eq!(late.await.unwrap(), None);
+    let late = ask(1, 2);
+    fixture.logged("textDocument/documentHighlight", 2).await;
+    fixture.manager.close(1, &w, "a.fk");
+    assert_eq!(late.await.unwrap(), None);
+}

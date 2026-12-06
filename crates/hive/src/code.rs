@@ -18,6 +18,7 @@
 
 pub mod discover;
 pub mod lsp;
+pub mod occurrences;
 mod server;
 pub mod text;
 

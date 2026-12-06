@@ -121,6 +121,8 @@ sort! {
         | TrustProject
         | GetCodeLog
         | ListCodeServers
+        | FindOccurrences
+        | CancelQuery
         | GetSettings
         | Resync
         | SetSettings
@@ -240,6 +242,7 @@ sort! {
         | CodeStatus
         | CodeLog
         | CodeServers
+        | Occurrences
         | EditorTarget
         | Settings
         | SettingsFailed
@@ -988,6 +991,11 @@ fn samples() -> Vec<Control> {
                 version: Some(s("rust-analyzer 1.95.0")),
                 note: None,
             }],
+        },
+        Occurrences {
+            id: 7,
+            ranges: vec![CodeRange { from: 4, to: 9 }],
+            source: CodeSource::Server,
         },
         EditorTarget {
             worktree: s("/r"),
