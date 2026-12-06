@@ -128,7 +128,8 @@ fn one_dark_is_todays_style_sheet_and_one_light_differs_only_where_it_passes_aa_
             compared += 1;
         }
     }
-    assert_eq!(compared, 71);
+    // Every variable One Dark sets is in today's style sheet (30.5a's tokens).
+    assert_eq!(compared, dark.vars.len());
     let light = resolve(&catalog, ONE_LIGHT);
     let mut today = root.clone();
     today.extend(css(r#":root[data-theme="one-light"]"#));

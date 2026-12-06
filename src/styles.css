@@ -51,7 +51,7 @@
   --text-3: #878a98;
   --text-4: #5d636f; /* separators, line numbers, kbd borders */
   --close-hover: #c42b1c;
-  --on-close-hover: #fff;
+  --on-close-hover: #ffffff;
   --danger-hover: #db8a8e;
   --warning-surface: rgba(222, 193, 132, 0.1); /* the editor's conflict banner */
   --warning-border: rgba(222, 193, 132, 0.28);
@@ -141,8 +141,8 @@
 
   --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", monospace;
-  --font-code:
-    "Hive Mono", "Symbols Nerd Font", monospace; /* the editor; the terminal's is a setting */
+  /* The editor's font; the terminal's is a setting. */
+  --font-code: "Hive Mono", "Symbols Nerd Font", monospace;
   --fs-title: 15px;
   --fs-body: 13px;
   --fs-small: 12px;
