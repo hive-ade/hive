@@ -449,13 +449,13 @@ where
 /// The `editor_target` of a theme's file or of the themes folder (`path` as the app asked):
 /// where it is, or why it cannot be opened.
 fn theme_target(path: String, found: Result<PathBuf, String>) -> Control {
-    let located = found
-        .and_then(|found| file::windows(&found, OsStr::new("wslpath")).map_err(|e| e.to_string()));
+    let located = (found.map_err(io::Error::other))
+        .and_then(|found| file::windows(&found, OsStr::new("wslpath")));
     Control::EditorTarget {
         worktree: String::new(),
         path,
         reveal: false,
-        error: located.as_ref().err().cloned(),
+        error: located.as_ref().err().map(ToString::to_string),
         windows_path: located.ok(),
     }
 }
