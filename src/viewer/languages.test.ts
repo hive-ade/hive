@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ensureSyntaxTree } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import { highlightTree, tags as t, tagHighlighter } from "@lezer/highlight";
 import { languageFor } from "./languages";
 
@@ -412,16 +412,39 @@ test("every Hive mode reads arbitrary printable lines without throwing (30.1)", 
   }
 });
 
+/**
+ * The CPU time parsing `text` with `support` takes, in ms: other processes' load does not add to
+ * it as it does to wall time. A parse still unfinished after 10 s fails, the guard against a hang.
+ */
+function parseTime(support: Extension, text: string) {
+  const start = process.cpuUsage();
+  const state = EditorState.create({ doc: text, extensions: support });
+  if (!ensureSyntaxTree(state, state.doc.length, 10_000)) throw new Error("did not parse");
+  const { user, system } = process.cpuUsage(start);
+  return (user + system) / 1000;
+}
+
 test("one long line parses in linear time in every Hive mode (30.1)", async () => {
   const shapes = ["a", "[", "a[", "a-", ":", "a:=", '"', '"""', "/*", "@", "$(", "{", "a ", "\\"];
   for (const path of MODES) {
+    const { support } = await load(path);
     for (const shape of shapes) {
-      // Long enough that a quadratic rule takes seconds; each mode reads it in a few ms.
-      const line = shape.repeat(Math.ceil(80_000 / shape.length));
-      const start = performance.now();
-      await tokens(path, line);
-      const took = performance.now() - start;
-      expect([path, shape, took < 100]).toEqual([path, shape, true]);
+      // A line 8 times longer takes about 8 times as long when parsing is linear, 64 when
+      // quadratic. A ratio of CPU times, not a wall-clock limit, so a loaded machine cannot fail
+      // it; the best of interleaved runs drops the pauses.
+      const short = shape.repeat(Math.ceil(10_000 / shape.length));
+      const long = short.repeat(8);
+      let shortBest = Number.POSITIVE_INFINITY;
+      let longBest = Number.POSITIVE_INFINITY;
+      // Earlier tests' garbage would be collected in the middle of a run.
+      Bun.gc(true);
+      for (let run = 0; run < 3; run++) {
+        shortBest = Math.min(shortBest, parseTime(support, short));
+        longBest = Math.min(longBest, parseTime(support, long));
+      }
+      // A floor under the short run, so a sub-millisecond one cannot inflate the ratio.
+      const ratio = longBest / Math.max(shortBest, 0.5);
+      expect([path, shape, ratio < 24]).toEqual([path, shape, true]);
     }
   }
-});
+}, 120_000);
