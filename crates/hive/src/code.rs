@@ -255,6 +255,14 @@ pub fn capped(value: Value, most: usize) -> (Vec<Value>, bool) {
     }
 }
 
+impl State {
+    /// A generation never used before (a server started, or stopped).
+    fn generation(&mut self) -> u64 {
+        self.next_generation += 1;
+        self.next_generation
+    }
+}
+
 impl Manager {
     /// A manager sending every app's statuses to `out`; [`Manager::run`] drives it.
     pub fn new(
@@ -482,8 +490,7 @@ impl Manager {
             };
             self.stop(state, &oldest, phase);
         }
-        state.next_generation += 1;
-        let generation = state.next_generation;
+        let generation = state.generation();
         let path = state.path.clone();
         if let Some(server) = state.servers.get_mut(key) {
             self.launch(server, key, generation, path, now);
@@ -548,8 +555,7 @@ impl Manager {
     fn stop(&self, state: &mut State, key: &Key, phase: Phase) {
         // A generation of its own, so what its process still says (a late `initialize`
         // answer, progress) is ignored.
-        state.next_generation += 1;
-        let generation = state.next_generation;
+        let generation = state.generation();
         if let Some(server) = state.servers.get_mut(key) {
             server.generation = generation;
             server.phase = phase;
