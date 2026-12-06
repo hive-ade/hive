@@ -933,6 +933,15 @@ async fn a_server_started_again_leaves_another_worktrees_files_open_at_theirs() 
     let changed = fixture.logged("textDocument/didChange", 1).await;
     let uri = lsp::uri(&format!("{v}/b.fk"));
     assert_eq!(changed[0]["textDocument"]["uri"], json!(uri));
+    // `w`'s server up again gets its own file, and nothing it has already or may not see.
+    fixture.open_in("w", "c.fk", None);
+    fixture.status(CodeState::Ready).await;
+    fixture.logged("textDocument/didOpen", 3).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let opened = fixture.logged("textDocument/didOpen", 3).await;
+    let uris: Vec<&Value> = opened.iter().map(|o| &o["textDocument"]["uri"]).collect();
+    let a = json!(lsp::uri(&format!("{}/a.fk", fixture.worktree("w"))));
+    assert_eq!(uris, [&a, &json!(uri), &a]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
