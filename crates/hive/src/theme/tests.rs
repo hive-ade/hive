@@ -1012,6 +1012,12 @@ fn the_64_themes_read_are_the_first_by_id_not_by_file_name() {
 }
 
 #[test]
+fn the_ids_kept_while_listing_are_those_read_and_enough_ignored_to_fill_their_problem() {
+    // 32 ids of one character and ", " are past the 80 characters quoted: never more needed.
+    assert_eq!(KEPT_IDS, THEME_LIMIT + NOTE_LIMIT);
+}
+
+#[test]
 fn only_the_first_64_themes_are_read() {
     let files: Vec<(String, String)> = (0..=THEME_LIMIT)
         .map(|i| {

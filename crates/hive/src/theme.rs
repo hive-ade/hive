@@ -46,8 +46,9 @@ pub const QUOTE_LIMIT: usize = 80;
 /// folder listed as not ids.
 pub const NOTE_LIMIT: usize = 32;
 /// The most ids kept while the folder is listed: those read, then enough of the ignored ones to
-/// fill their (clipped) problem; the rest are only counted, so no folder fills the memory.
-const KEPT_IDS: usize = THEME_LIMIT + NOTE_LIMIT;
+/// fill their (clipped) problem; the rest are dropped, so no folder fills the memory.
+/// [`THEME_LIMIT`] + [`NOTE_LIMIT`], written out: a mutated sum would keep more unseen.
+const KEPT_IDS: usize = 96;
 
 /// The built-ins (#23), the roots of every chain.
 const BUILTINS: [(&str, &str); 2] = [
