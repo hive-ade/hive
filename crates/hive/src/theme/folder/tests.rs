@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::time::Duration;
 
 use hive_protocol::theme::{Appearance, ONE_DARK, ONE_LIGHT, Shown};
@@ -105,6 +104,7 @@ fn a_changed_theme_setting_must_name_a_theme_and_an_unchanged_one_never_blocks_a
 #[test]
 fn the_folder_is_made_private_and_one_there_keeps_its_mode() {
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
     let home = tempfile::tempdir().unwrap();
     let dir = home.path().join("hive").join("themes");
     make(&dir).unwrap();
