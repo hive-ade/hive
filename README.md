@@ -268,6 +268,19 @@ When a teammate's link drops, it comes back on its own as any host's does; the o
 
 **Your Claude plan.** Every agent on a shared Hive, a teammate's included, runs on the **owner's** `claude` login. Check that your plan allows that: consumer plans are for one person, and a team may need a Team or Enterprise seat, or an API key, on the owner's account. A team that wants agents on a team login makes the owner a dedicated account (e.g. `hive-team`) that someone logs in to once to start its Hive. Hive never chooses, copies or stores credentials.
 
+## Code intelligence
+
+The editor asks the project's language server about the names in a file. Hive never installs or downloads a server: it looks for one in the project and on your login `PATH`, and runs it only for a project you allowed ("Code intelligence runs this project's build tools": a server runs them). Without a server, the editor falls back to text matches.
+
+| Language | Server Hive looks for |
+|---|---|
+| TypeScript, JavaScript | TypeScript 7's own (`tsc --lsp`, in the project's `node_modules` only), else `typescript-language-server` or `vtsls` |
+| Rust | `rust-analyzer` (its rustup component) |
+| Python | `basedpyright-langserver` or `pyright-langserver`, the project's `.venv` first |
+| Go | `gopls` |
+
+Settings → Code intelligence lists what was found, turns a language off, and sets the limits (servers at once, memory, idle time). Another language's server goes in the settings file's `code.servers`.
+
 ## How it works
 
 ```
