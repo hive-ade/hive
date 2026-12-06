@@ -157,9 +157,10 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.deleteFile("/r", "src");
   await tauriTransport.createFolder("/r", "src", "lib");
   await tauriTransport.openInEditor("/r", "a.ts", true);
-  await tauriTransport.codeOpen("/r", "a.ts", "v");
-  await tauriTransport.codeEdit("/r", "a.ts", 2, [{ from: 0, to: 1, text: "x" }]);
-  await tauriTransport.codeClose("/r", "a.ts");
+  await tauriTransport.codeOpen("/r", "a.ts", "fn", null);
+  await tauriTransport.codeEdit("/r", "a.ts", 2, [{ from: 0, to: 1, text: "x" }], null);
+  // A file of a remote space: its host, whichever is shown.
+  await tauriTransport.codeClose("/r", "a.ts", "gpu-box");
   await tauriTransport.restartCodeServer("/r", "rust");
   await tauriTransport.trustProject("/r", true);
   await tauriTransport.getCodeLog("/r", "rust");
@@ -251,12 +252,12 @@ test("terminal and project actions call their commands", async () => {
     ["delete_file", { worktree: "/r", path: "src" }],
     ["create_folder", { worktree: "/r", folder: "src", name: "lib" }],
     ["open_in_editor", { worktree: "/r", path: "a.ts", reveal: true }],
-    ["code_open", { worktree: "/r", path: "a.ts", version: "v" }],
+    ["code_open", { worktree: "/r", path: "a.ts", text: "fn" }],
     [
       "code_edit",
       { worktree: "/r", path: "a.ts", seq: 2, changes: [{ from: 0, to: 1, text: "x" }] },
     ],
-    ["code_close", { worktree: "/r", path: "a.ts" }],
+    ["code_close", { worktree: "/r", path: "a.ts", host: "gpu-box" }],
     ["restart_code_server", { worktree: "/r", language: "rust" }],
     ["trust_project", { project: "/r", allowed: true }],
     ["get_code_log", { worktree: "/r", language: "rust" }],

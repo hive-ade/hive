@@ -11,7 +11,15 @@ export const MOCK_CODE_SERVERS: CodeServerInfo[] = [
     program: "tsc",
     path: null,
     version: null,
-    note: "In each project's node_modules (TypeScript 7)",
+    note: "Looked for in each project's node_modules only",
+  },
+  {
+    language: "typescript",
+    name: "TypeScript",
+    program: "typescript-language-server",
+    path: null,
+    version: null,
+    note: "Not found on PATH",
   },
   {
     language: "rust",
@@ -88,7 +96,10 @@ export function createMockCode(
     if (trust === false) {
       return [status(worktree, path, lang, "not_trusted", "Not allowed for this project")];
     }
-    if (trust !== true) return [status(worktree, path, lang, "ask")];
+    if (trust !== true) {
+      const ask = "Code intelligence runs this project's build tools";
+      return [status(worktree, path, lang, "ask", ask)];
+    }
     const indexing = status(worktree, path, lang, "indexing", "TypeScript: indexing…", "3/12");
     return [indexing, status(worktree, null, lang, "ready")];
   }

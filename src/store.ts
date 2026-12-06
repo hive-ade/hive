@@ -2370,5 +2370,13 @@ export function codeStatusOf(s: HiveState, worktree: string, path: string): Code
   return language ? s.codeStatus[codeKey(worktree, language)] : undefined;
 }
 
+/** The editor no longer shows the file `path` of `worktree` (30.2a): its language is forgotten. */
+export function forgetCodeFile(worktree: string, path: string): void {
+  useHive.setState((s) => {
+    const { [codeKey(worktree, path)]: _, ...rest } = s.codeFiles;
+    return { codeFiles: rest };
+  });
+}
+
 /** Closes the server log ("Show log", 30.2a). */
 export const closeCodeLog = () => useHive.setState({ codeLog: null });

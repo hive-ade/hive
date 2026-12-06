@@ -1926,16 +1926,21 @@ function CodeServersPart() {
         <p className="field-help">Looking for servers…</p>
       ) : (
         <div className="code-servers">
-          {servers.map((server) => (
-            <div className="code-server" key={server.language}>
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={!off.includes(server.language)}
-                  onChange={() => toggle(server.language)}
-                />
-                {server.name}
-              </label>
+          {servers.map((server, i) => (
+            <div className="code-server" key={`${server.language}\n${server.program}`}>
+              {/* One checkbox per language, on its first server's row. */}
+              {servers.findIndex((s) => s.language === server.language) === i ? (
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={!off.includes(server.language)}
+                    onChange={() => toggle(server.language)}
+                  />
+                  {server.name}
+                </label>
+              ) : (
+                <span />
+              )}
               <span className="code-server-where">
                 <code>{server.program}</code> {server.path ?? server.note ?? "not found"}
                 {server.path && server.note ? ` (${server.note})` : ""}

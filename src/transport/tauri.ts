@@ -134,9 +134,11 @@ export const tauriTransport: Transport = {
   deleteFile: (worktree, path) => hosted("delete_file", { worktree, path }),
   createFolder: (worktree, folder, name) => hosted("create_folder", { worktree, folder, name }),
   openInEditor: (worktree, path, reveal) => hosted("open_in_editor", { worktree, path, reveal }),
-  codeOpen: (worktree, path, version) => hosted("code_open", { worktree, path, version }),
-  codeEdit: (worktree, path, seq, changes) => hosted("code_edit", { worktree, path, seq, changes }),
-  codeClose: (worktree, path) => hosted("code_close", { worktree, path }),
+  codeOpen: (worktree, path, text, on) =>
+    send("code_open", { worktree, path, text, host: on ?? undefined }),
+  codeEdit: (worktree, path, seq, changes, on) =>
+    send("code_edit", { worktree, path, seq, changes, host: on ?? undefined }),
+  codeClose: (worktree, path, on) => send("code_close", { worktree, path, host: on ?? undefined }),
   restartCodeServer: (worktree, language) => hosted("restart_code_server", { worktree, language }),
   trustProject: (project, allowed) => hosted("trust_project", { project, allowed }),
   getCodeLog: (worktree, language) => hosted("get_code_log", { worktree, language }),

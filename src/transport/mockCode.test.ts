@@ -21,7 +21,7 @@ const states = (messages: ServiceMessage[]) =>
 
 test("a TypeScript file asks first; allowed, its server indexes then is ready", async () => {
   const { transport, messages } = await connected();
-  await transport.codeOpen(shop.id, "src/a.ts", "v");
+  await transport.codeOpen(shop.id, "src/a.ts", "", null);
   await tick();
   expect(states(messages)).toEqual([["src/a.ts", "typescript", "ask"]]);
   expect(messages[0]).toMatchObject({ project: shop.id });
@@ -40,8 +40,8 @@ test("a TypeScript file asks first; allowed, its server indexes then is ready", 
   await tick();
   expect(states(messages)).toEqual([["src/a.ts", "typescript", "not_trusted"]]);
   // Closed: no longer told of.
-  await transport.codeEdit(shop.id, "src/a.ts", 1, []);
-  await transport.codeClose(shop.id, "src/a.ts");
+  await transport.codeEdit(shop.id, "src/a.ts", 1, [], null);
+  await transport.codeClose(shop.id, "src/a.ts", null);
   messages.length = 0;
   await transport.trustProject(shop.id, true);
   await tick();
@@ -50,14 +50,14 @@ test("a TypeScript file asks first; allowed, its server indexes then is ready", 
 
 test("a Rust file has no server, a Markdown one none known, an off language is off", async () => {
   const { transport, messages } = await connected();
-  await transport.codeOpen(shop.id, "src/main.rs", null);
-  await transport.codeOpen(shop.id, "README.md", null);
-  await transport.codeOpen("/not/followed", "a.md", null);
+  await transport.codeOpen(shop.id, "src/main.rs", "", null);
+  await transport.codeOpen(shop.id, "README.md", "", null);
+  await transport.codeOpen("/not/followed", "a.md", "", null);
   await transport.setSettings({
     ...DEFAULT_SETTINGS,
     code: { ...DEFAULT_SETTINGS.code, off: ["typescript"] },
   });
-  await transport.codeOpen(shop.id, "b.tsx", null);
+  await transport.codeOpen(shop.id, "b.tsx", "", null);
   await tick();
   expect(states(messages)).toEqual([
     ["src/main.rs", "rust", "missing"],

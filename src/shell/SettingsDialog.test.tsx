@@ -1391,7 +1391,10 @@ test("Code intelligence (30.2a): the servers found, a language off, a project re
   section("Code intelligence");
   expect(screen.getByText("Looking for servers…")).toBeTruthy();
   await waitFor(() => expect(screen.getByText("pyright 1.1.400")).toBeTruthy());
-  expect(screen.getByText(/In each project's node_modules/)).toBeTruthy();
+  expect(screen.getByText(/in each project's node_modules only/)).toBeTruthy();
+  // A language with two servers has one checkbox.
+  expect(screen.getAllByRole("checkbox", { name: "TypeScript" })).toHaveLength(1);
+  expect(document.querySelectorAll(".code-server")).toHaveLength(4);
   expect(screen.getByText("No project asked yet.")).toBeTruthy();
   const rust = screen.getByRole("checkbox", { name: "Rust" }) as HTMLInputElement;
   expect(rust.checked).toBe(true);

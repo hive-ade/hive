@@ -1,5 +1,6 @@
 import type { CodeStatus as Status } from "../protocol";
 import { CloseIcon } from "../shell/icons";
+import { openLink } from "../shell/Markdown";
 import { showModal } from "../shell/WorktreeMenu";
 import { closeCodeLog, codeStatusOf, useHive } from "../store";
 import { transport } from "../transport";
@@ -8,16 +9,15 @@ import { transport } from "../transport";
 // else the line the service wrote and what the user can do about it. The service decides the
 // language, the state and the text (#37).
 
+/** Where the docs say which servers Hive looks for and how to install one. */
+export const CODE_DOCS_URL = "https://github.com/lucasreali/hive#code-intelligence";
+
 /** The status line's text, or null when there is nothing to show. */
 export function statusText(status: Status): string | null {
   switch (status.state) {
     case "ready":
     case "unsupported":
       return null;
-    case "ask":
-      return "Code intelligence runs this project's build tools.";
-    case "not_trusted":
-      return "Not allowed for this project.";
     case "indexing":
       return [status.message, status.progress].filter(Boolean).join(" ") || null;
     default:
@@ -67,6 +67,15 @@ export function CodeStatusLine({ worktree, path }: { worktree: string; path: str
             Show log
           </button>
         </>
+      )}
+      {state === "missing" && (
+        <button
+          type="button"
+          className="conflict-choice"
+          onClick={() => void openLink(CODE_DOCS_URL)}
+        >
+          Install a server
+        </button>
       )}
       {shown && <CodeLogDialog text={shown.text} />}
     </div>

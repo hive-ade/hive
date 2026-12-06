@@ -4,7 +4,7 @@ import type { CodeState } from "../protocol";
 import { apply } from "../reduce";
 import { initialState, useHive } from "../store";
 import { transport } from "../transport";
-import { CodeStatusLine, statusText } from "./CodeStatus";
+import { CODE_DOCS_URL, CodeStatusLine, statusText } from "./CodeStatus";
 
 afterEach(() => {
   mock.restore();
@@ -27,8 +27,10 @@ function shown(state: CodeState, message: string | null = null) {
 test("the line's text says the state, or nothing when there is nothing to say", () => {
   expect(statusText(status("ready"))).toBeNull();
   expect(statusText(status("unsupported"))).toBeNull();
-  expect(statusText(status("ask"))).toContain("build tools");
-  expect(statusText(status("not_trusted"))).toBe("Not allowed for this project.");
+  // The service's own line, as it wrote it.
+  const ask = "Code intelligence runs this project's build tools";
+  expect(statusText(status("ask", ask))).toBe(ask);
+  expect(statusText(status("not_trusted", "Not allowed"))).toBe("Not allowed");
   expect(statusText(status("indexing", "Rust: indexing…", "4/9"))).toBe("Rust: indexing… 4/9");
   expect(statusText(status("indexing"))).toBeNull();
   expect(statusText(status("missing", "No Rust server"))).toBe("No Rust server");
@@ -45,16 +47,20 @@ test("nothing shows before the answer, for a file with no server, or once ready"
   expect(container.textContent).toBe("");
   shown("missing", "No Rust server: rust-analyzer not found on PATH");
   expect(screen.getByRole("status").textContent).toContain("rust-analyzer not found");
-  expect(screen.queryByRole("button")).toBeNull();
+  // The docs say how to install one (only the app opens links).
+  fireEvent.click(screen.getByRole("button", { name: "Install a server" }));
+  const notices = useHive.getState().notices.map((n) => n.text);
+  expect(notices).toEqual([`Only the Hive app opens links: ${CODE_DOCS_URL}`]);
 });
 
 test("the trust question allows the project or not, and Allow again later", () => {
   const trust = spyOn(transport, "trustProject").mockImplementation(async () => {});
   render(<CodeStatusLine worktree={worktree} path="a.rs" />);
-  shown("ask");
+  shown("ask", "Code intelligence runs this project's build tools");
   fireEvent.click(screen.getByRole("button", { name: "Not now" }));
   fireEvent.click(screen.getByRole("button", { name: "Allow" }));
-  shown("not_trusted");
+  shown("not_trusted", "Not allowed for this project");
+  expect(screen.getByRole("status").textContent).toBe("Not allowed for this project");
   expect(screen.queryByRole("button", { name: "Not now" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Allow" }));
   expect(trust.mock.calls).toEqual([

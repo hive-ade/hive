@@ -29,11 +29,11 @@ test("code intelligence: the project is asked once, allowed, then managed in Set
   const view = await openServer(page);
   const status = view.locator(".code-status");
   await expect(status.getByRole("status")).toHaveText(
-    "Code intelligence runs this project's build tools.",
+    "Code intelligence runs this project's build tools",
   );
   await expectNoAxeViolations(page, [".code-status"]);
   await status.getByRole("button", { name: "Not now" }).click();
-  await expect(status.getByRole("status")).toHaveText("Not allowed for this project.");
+  await expect(status.getByRole("status")).toHaveText("Not allowed for this project");
   await expect(status.getByRole("button", { name: "Not now" })).toBeHidden();
   await status.getByRole("button", { name: "Allow" }).click();
   // Indexing, then ready: nothing to say.
@@ -44,7 +44,7 @@ test("code intelligence: the project is asked once, allowed, then managed in Set
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Code intelligence" }).click();
   await expect(settings).toContainText("pyright 1.1.400");
-  await expect(settings).toContainText("In each project's node_modules");
+  await expect(settings).toContainText("in each project's node_modules only");
   await expect(settings.locator(".code-project")).toContainText("Allowed");
   await expectNoAxeViolations(page, [".code-servers", ".code-project"]);
   await settings.getByRole("button", { name: /^Revoke / }).click();
@@ -54,7 +54,7 @@ test("code intelligence: the project is asked once, allowed, then managed in Set
   await closeServer(page);
   await openServer(page);
   await expect(view.locator(".code-status").getByRole("status")).toHaveText(
-    "Not allowed for this project.",
+    "Not allowed for this project",
   );
 
   // A language turned off says so.

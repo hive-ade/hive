@@ -4,6 +4,7 @@ import { useFollowTop } from "../following";
 import { trackLine } from "../presence";
 import {
   clearGotoLine,
+  forgetCodeFile,
   leaveView,
   type OpenFile,
   saveFileView,
@@ -50,19 +51,19 @@ export function EditView({ edit }: { edit: EditBuffer }) {
   const latest = useRef(edit);
   latest.current = edit;
   useEffect(() => {
-    const { openFiles } = useHive.getState();
+    const { openFiles, host } = useHive.getState();
     const file = latest.current;
     const { worktree } = file;
     opened.current = file.version;
+    // The host the file is on now: its edits and close go there, whichever host is shown later.
+    const on = host ?? null;
     const code = startCodeSync(
       {
-        open: (version) => void transport.codeOpen(worktree, path, version),
-        edit: (seq, changes) => void transport.codeEdit(worktree, path, seq, changes),
-        close: () => void transport.codeClose(worktree, path),
+        open: (text) => void transport.codeOpen(worktree, path, text, on),
+        edit: (seq, changes) => void transport.codeEdit(worktree, path, seq, changes, on),
+        close: () => void transport.codeClose(worktree, path, on),
       },
-      file.version,
       file.doc,
-      file.saved,
     );
     sync.current = code;
     const events = {
@@ -93,14 +94,15 @@ export function EditView({ edit }: { edit: EditBuffer }) {
       created.destroy();
       setSelectedLines(null);
       code.close();
+      forgetCodeFile(worktree, path);
     };
   }, [path]);
-  // The buffer is the disk's text at a new version (a save, a reload): its server reads it anew.
+  // The buffer is the disk's text at a new version (a save, a reload): its server gets it anew.
   const clean = !isDirty(edit);
   useEffect(() => {
     if (!clean || edit.version === opened.current) return;
     opened.current = edit.version;
-    sync.current?.reopen(edit.version);
+    sync.current?.reopen(latest.current.doc.toString());
   }, [clean, edit.version]);
   useEffect(() => editor.current?.load(doc), [doc]);
   // The top line of the person this app follows (29.15).

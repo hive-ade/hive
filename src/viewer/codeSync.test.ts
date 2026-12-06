@@ -21,7 +21,7 @@ const applied = (doc: string, changes: CodeChange[]) =>
 function recorder() {
   const sent: unknown[][] = [];
   const send: CodeSend = {
-    open: (version) => sent.push(["open", version]),
+    open: (text) => sent.push(["open", text]),
     edit: (seq, changes) => sent.push(["edit", seq, changes]),
     close: () => sent.push(["close"]),
   };
@@ -61,12 +61,11 @@ test("changes are cut at the most changes and bytes a message takes", () => {
   expect(batches([])).toEqual([]);
 });
 
-test("a clean buffer opens alone; edits go together after a pause, seq growing", async () => {
+test("the buffer opens with its text; edits go together after a pause, seq growing", async () => {
   const { sent, send } = recorder();
-  const doc = text("one\ntwo");
-  const sync = startCodeSync(send, "v1", doc, doc);
+  const sync = startCodeSync(send, text("one\ntwo"));
   syncs.push(sync);
-  expect(sent).toEqual([["open", "v1"]]);
+  expect(sent).toEqual([["open", "one\ntwo"]]);
   sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 7));
   sync.edit(ChangeSet.of([{ from: 8, insert: "b" }], 8));
   expect(sent).toHaveLength(1);
@@ -84,27 +83,14 @@ test("a clean buffer opens alone; edits go together after a pause, seq growing",
   expect(sent[2]).toEqual(["edit", 2, [{ from: 0, to: 1, text: "" }]]);
 });
 
-test("unsaved edits at the start go at once as the whole text", () => {
-  const { sent, send } = recorder();
-  syncs.push(startCodeSync(send, "v1", text("mine"), text("disk!")));
-  expect(sent).toEqual([
-    ["open", "v1"],
-    ["edit", 1, [{ from: 0, to: 5, text: "mine" }]],
-  ]);
-  const fresh = recorder();
-  syncs.push(startCodeSync(fresh.send, null, text("new"), null));
-  expect(fresh.sent[1]).toEqual(["edit", 1, [{ from: 0, to: 0, text: "new" }]]);
-});
-
 test("a reopen and a close drop the edits not sent yet", async () => {
   const { sent, send } = recorder();
-  const doc = text("x");
-  const sync = startCodeSync(send, "v1", doc, doc);
+  const sync = startCodeSync(send, text("x"));
   sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 1));
-  sync.reopen("v2");
+  sync.reopen("ax");
   sync.edit(ChangeSet.of([{ from: 0, insert: "b" }], 1));
   sync.close();
   sync.close();
   await wait(FLUSH_MS + 20);
-  expect(sent).toEqual([["open", "v1"], ["open", "v2"], ["close"], ["close"]]);
+  expect(sent).toEqual([["open", "x"], ["open", "ax"], ["close"], ["close"]]);
 });

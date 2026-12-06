@@ -1,9 +1,9 @@
 import type { ChangeSet, Text } from "@codemirror/state";
 import type { CodeChange } from "../protocol";
 
-// The editor's buffer handed to the file's language server (30.2a, spike §6.5): the service
-// reads the file at `code_open`, then gets the edits, not the text. Which server, if any, is
-// the service's to decide (#37); this only sends what the editor did.
+// The editor's buffer handed to the file's language server (30.2a, spike §6.5): its text at
+// `code_open` (unsaved edits included, whatever the disk has by then), then the edits. Which
+// server, if any, is the service's to decide (#37); this only sends what the editor did.
 
 /** How long edits gather before they go, at most ten messages a second (spike §6.4). */
 export const FLUSH_MS = 100;
@@ -48,7 +48,7 @@ export function batches(changes: CodeChange[]): CodeChange[][] {
 
 /** What the sync sends: the transport's `code_*` requests for one file. */
 export type CodeSend = {
-  open(version: string | null): void;
+  open(text: string): void;
   edit(seq: number, changes: CodeChange[]): void;
   close(): void;
 };
@@ -57,23 +57,14 @@ export type CodeSend = {
 export type CodeSync = {
   /** The buffer's transaction changed the text. */
   edit(set: ChangeSet): void;
-  /** The text is the disk's at `version` again (a save, a reload): the service reads it anew. */
-  reopen(version: string | null): void;
+  /** The buffer is the disk's at a new version (a save, a reload): its server gets `text` anew. */
+  reopen(text: string): void;
   /** The editor no longer shows the file. */
   close(): void;
 };
 
-/**
- * Opens the file at `version` for its server and keeps it in step with the buffer: `doc` is the
- * buffer's text, `saved` the disk's as the buffer knows it; unsaved edits are sent at once as
- * one change of the whole text.
- */
-export function startCodeSync(
-  send: CodeSend,
-  version: string | null,
-  doc: Text,
-  saved: Text | null,
-): CodeSync {
+/** Opens the file with the buffer's text `doc` for its server and keeps it in step with it. */
+export function startCodeSync(send: CodeSend, doc: Text): CodeSync {
   let seq = 0;
   let pending: CodeChange[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -88,19 +79,15 @@ export function startCodeSync(
     timer = null;
     pending = [];
   };
-  send.open(version);
-  if (!saved?.eq(doc)) {
-    pending = [{ from: 0, to: saved?.length ?? 0, text: doc.toString() }];
-    flush();
-  }
+  send.open(doc.toString());
   return {
     edit(set) {
       pending.push(...toChanges(set));
       timer ??= setTimeout(flush, FLUSH_MS);
     },
-    reopen(next) {
+    reopen(text) {
       drop();
-      send.open(next);
+      send.open(text);
     },
     close() {
       drop();
