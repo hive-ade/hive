@@ -249,11 +249,14 @@ test("the buffer reaches its language server: opened, edited, opened anew when c
   fireEvent.click(button("Save"));
   act(() => apply({ type: "file_saved", worktree, path: "a.ts", version: "v:two\n" }));
   expect(opens.mock.calls.at(-1)).toEqual([worktree, "a.ts", "two\n", null]);
+  // An agent rewrote the file while the buffer was clean: its server gets the new text.
+  act(() => answer("agent\n"));
+  expect(opens.mock.calls.at(-1)).toEqual([worktree, "a.ts", "agent\n", null]);
   // Keep mine: the buffer is not the disk's, so nothing opens anew.
   type("mine\n");
-  act(() => answer("agent\n"));
+  act(() => answer("agent 2\n"));
   fireEvent.click(button("Keep mine"));
-  expect(opens).toHaveBeenCalledTimes(2);
+  expect(opens).toHaveBeenCalledTimes(3);
   act(() => useHive.setState({ codeFiles: { [codeKey(worktree, "a.ts")]: "typescript" } }));
   cleanup();
   expect(closes.mock.calls).toEqual([[worktree, "a.ts", null]]);
