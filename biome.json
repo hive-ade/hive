@@ -9,7 +9,10 @@
       "*.ts",
       "*.json",
       "!src-tauri",
-      "!src/assets/fonts/*.md"
+      "!src/assets/fonts/*.md",
+      "!src/viewer/fixtures/*.graphql",
+      "!src/viewer/fixtures/*.md",
+      "!src/viewer/fixtures/*.yml"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 100 },

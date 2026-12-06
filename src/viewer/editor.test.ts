@@ -360,6 +360,33 @@ test("the editor and the viewer paint code with the highlight style and the them
   }
 });
 
+/** The colour the document's style sheets give the span of `view` reading `text`, if any. */
+function paintOf(view: { contentDOM: HTMLElement }, text: string): string | null {
+  const span = [...view.contentDOM.querySelectorAll("span")].find((s) => s.textContent === text);
+  const sheets = [...document.adoptedStyleSheets, ...document.styleSheets];
+  const rules = sheets.flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText));
+  for (const cls of span?.classList ?? []) {
+    const color = rules
+      .map((r) => new RegExp(`^\\.${cls} \\{ color: ([^;]+);`).exec(r)?.[1])
+      .find(Boolean);
+    if (color) return color;
+  }
+  return null;
+}
+
+test("YAML's plain values are painted as strings, in a YAML file and a Markdown fence (30.1)", async () => {
+  const { view } = editing("runs-on: ubuntu-latest\n", ".github/workflows/ci.yml");
+  await until(() => paintOf(view, "ubuntu-latest") !== null);
+  expect(paintOf(view, "ubuntu-latest")).toBe("var(--syn-string)");
+  viewer = createViewer(document.body, "README.md");
+  viewer.show({ content: "# Notes\n\nplain prose\n\n```yaml\nmode: fast\n```\n", original: null });
+  const shown = viewer.view;
+  await until(() => paintOf(shown, "fast") !== null);
+  expect(paintOf(shown, "fast")).toBe("var(--syn-string)");
+  // Markdown's prose is `content` too, but not YAML's: it stays plain.
+  expect(paintOf(shown, "plain prose")).toBeNull();
+});
+
 // The tokens in both themes: One Dark's editor colours, and Atom One Light's.
 test("the style sheet gives the code's tokens One Dark's and One Light's colours (28.25)", () => {
   const css = readFileSync(join(import.meta.dir, "..", "styles.css"), "utf8");

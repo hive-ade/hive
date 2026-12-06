@@ -1,0 +1,13 @@
+{
+  // The compiler's options.
+  "compilerOptions": {
+    "strict": true, /* no implicit any */
+    "target": "ES2022",
+    "lib": ["DOM", "ES2022",],
+    "paths": null,
+    "depth": -1.5e2,
+  },
+  /* a comment
+     over two lines */
+  "include": ["src"],
+}
