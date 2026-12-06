@@ -1,0 +1,18 @@
+# The schema.
+"""
+A person who signs in.
+"""
+type User implements Node @key(fields: "id") {
+  id: ID!
+  name: String
+  friends(first: Int = 10): [User!]!
+}
+
+query Viewer($id: ID!, $all: Boolean = true) {
+  user(id: $id) {
+    ...UserFields
+    score(min: -1.5, max: null)
+  }
+}
+
+union Search = User | Post

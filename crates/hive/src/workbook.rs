@@ -2,8 +2,8 @@
 //! worksheet, read with `calamine`, its values as last computed (never the formulas).
 //!
 //! A workbook is untrusted input, and `calamine` sizes some of its memory by what the file
-//! claims (an `.xls` sheet's dimensions reserve rows times columns at once; a sparse sheet is
-//! stored dense; a zip member inflates without a cap). No check of the file can bound that, so
+//! holds (a sparse `.xls` or `.ods` sheet is stored dense, up to 100 million cells; a zip
+//! member inflates without a cap). No check of the file can bound that, so
 //! the service never parses one itself: it starts its own binary as `hive sheets <format>
 //! <budget>` ([`worker`]), gives it the file's bytes on stdin (at most [`WORKBOOK_LIMIT`]) and
 //! reads its answer. A child that crashes, takes more than [`MEMORY_LIMIT`] (Linux: its own

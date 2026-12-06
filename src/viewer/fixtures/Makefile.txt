@@ -1,0 +1,13 @@
+# Builds the app.
+CC := gcc
+FLAGS ?= -O2
+
+.PHONY: all
+all: build test
+	@echo "building $(CC)" $(FLAGS) $@
+	-rm -f 'out.o' # cleanup
+
+include rules.mk
+ifeq ($(OS),Windows)
+EXE = .exe
+endif
