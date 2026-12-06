@@ -222,3 +222,21 @@ async fn the_themes_folder_is_made_private_at_start() {
     drop(app);
     assert!(daemon.wait_exit().success());
 }
+
+#[tokio::test]
+async fn a_themes_folder_that_cannot_be_made_or_watched_leaves_the_built_ins() {
+    let env = Env::new();
+    std::fs::create_dir_all(env.path("data/hive")).unwrap();
+    let dir = env.path("data/hive/themes");
+    std::os::unix::fs::symlink(env.path("nowhere"), &dir).unwrap();
+    let mut daemon = env.daemon();
+    let mut app = env.connect(Role::App).await;
+    let built_ins = [("one-dark", 0), ("one-light", 0)];
+    assert_eq!(listed(app.theme_control().await), ids(&built_ins));
+    assert_eq!(shown_dark(app.theme_control().await).id, "one-dark");
+    let (path, at, error) = target(&mut app, Control::OpenThemesFolder).await;
+    assert_eq!((path.as_str(), at), ("themes", None));
+    assert!(error.is_some());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}

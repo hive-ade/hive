@@ -597,9 +597,8 @@ pub(super) async fn app_frame(
             };
             let saved = matches!(reply, Control::Settings { .. });
             state.changed(session, &reply).await;
-            if saved {
-                state.themes_changed(&mut themes, None).await;
-            }
+            // Nothing when the theme shown is the same (a refusal changes nothing).
+            state.themes_changed(&mut themes, None).await;
             drop(themes);
             // An account switch shows another account's windows, also while the tick sleeps.
             state.send_usage().await;
@@ -684,11 +683,9 @@ pub(super) async fn app_frame(
             let created = tokio::task::block_in_place(|| {
                 theme::folder::create(&dir, themes.catalog(), &id, &name, &extends)
             });
-            // The list first, with the new theme in it.
-            if created.is_ok() {
-                let read = tokio::task::spawn_blocking(move || theme::Catalog::read(&dir));
-                state.themes_changed(&mut themes, read.await.ok()).await;
-            }
+            // The list first, with the new theme in it (nothing when none was written).
+            let read = tokio::task::spawn_blocking(move || theme::Catalog::read(&dir));
+            state.themes_changed(&mut themes, read.await.ok()).await;
             drop(themes);
             let path = format!("themes/{id}.json");
             let target = tokio::task::block_in_place(|| theme_target(path, created));
