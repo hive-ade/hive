@@ -105,8 +105,9 @@ pub const LANGUAGES: &[Language] = &[
 
 /// How long a server's `--version` may take.
 const VERSION_TIME: Duration = Duration::from_secs(5);
-/// How often a running `--version` is looked at.
-const VERSION_POLL: Duration = Duration::from_millis(10);
+/// How often a running `--version` is looked at (a loaded machine oversleeps each sleep, so
+/// not too often: the count of looks bounds the wait).
+const VERSION_POLL: Duration = Duration::from_millis(50);
 /// The most bytes of a `--version` read.
 const VERSION_LIMIT: u64 = 4096;
 /// The longest `--version` line kept.
