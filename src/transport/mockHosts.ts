@@ -138,6 +138,9 @@ const HOSTED = [
   "deleteFile",
   "createFolder",
   "openInEditor",
+  "restartCodeServer",
+  "trustProject",
+  "getCodeLog",
 ] as const satisfies readonly (keyof Transport)[];
 
 /** A terminal's requests: they go to the service that opened it. */
@@ -319,10 +322,23 @@ export async function createHostsTransport(
         )(id, ...args),
     ]),
   );
+  /** A file's code intelligence goes to the host it was opened on (`on`), whichever is shown. */
+  const codeOn =
+    (name: "codeOpen" | "codeEdit" | "codeClose") =>
+    async (...args: unknown[]) => {
+      const on = args.at(-1) as string | null;
+      if (on !== null && seeded.has(on)) return nowhere();
+      if (on !== null && on === guest.host()) return guest.ask(name, args);
+      const service = on === MOCK_HOST ? remote : local;
+      return (service[name] as (...args: unknown[]) => Promise<void>)(...args);
+    };
   return {
     ...local,
     ...hosted,
     ...terminal,
+    codeOpen: codeOn("codeOpen"),
+    codeEdit: codeOn("codeEdit"),
+    codeClose: codeOn("codeClose"),
     async connect(onMessage) {
       send = onMessage;
       await local.connect((message) => {

@@ -246,9 +246,21 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::OpenThemesFolder
         | Control::ListUninstall { .. }
         | Control::Uninstall { .. }
+        // Code intelligence (30.2a): its servers run the project's build tools, on the owner's
+        // trust (Q4); a teammate's file is never handed to one (the orchestrator's default).
+        | Control::CodeOpen { .. }
+        | Control::CodeEdit { .. }
+        | Control::CodeClose { .. }
+        | Control::RestartCodeServer { .. }
+        | Control::TrustProject { .. }
+        | Control::GetCodeLog { .. }
+        | Control::ListCodeServers
         | Control::ListAgents => Rule::NotAllowed,
         Control::AgentListed { .. }
         | Control::AgentsListed
+        | Control::CodeStatus { .. }
+        | Control::CodeLog { .. }
+        | Control::CodeServers { .. }
         | Control::Welcome { .. }
         | Control::VersionMismatch { .. }
         | Control::TerminalOpened { .. }
@@ -480,7 +492,9 @@ tables! {
             | WorkflowStarted | WorkflowFailed | PushTarget | RestoreSessions | SessionLocated
             | SessionDeleted | DeleteSessionFailed | SessionMoved | MoveSessionFailed
             | Dirs | EditorTarget | Settings | SettingsFailed | Themes | Theme | Sharing
-            | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled;
+            | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled
+            | CodeOpen | CodeEdit | CodeClose | CodeStatus | RestartCodeServer | TrustProject
+            | GetCodeLog | CodeLog | ListCodeServers | CodeServers;
     }
 }
 

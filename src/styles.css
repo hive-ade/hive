@@ -6304,3 +6304,83 @@ button.link:hover {
   border-radius: var(--radius-sm);
   pointer-events: none;
 }
+
+/* A file's language server under its header (30.2a): a quiet line, as the conflict banner. */
+.code-status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--panel);
+  font-size: var(--fs-small);
+  color: var(--text-2);
+}
+
+.code-status-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.code-status[data-state="stopped"],
+.code-status[data-state="crashed"] {
+  color: var(--state-permission);
+}
+
+.code-log-text {
+  max-height: 50vh;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Settings -> Code intelligence (30.2a): one row per server and per project asked. */
+.code-servers {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: baseline;
+}
+
+.code-server {
+  display: contents;
+}
+
+.code-server-where {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+
+.code-server-version {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+}
+
+.code-project {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 12px;
+  align-items: center;
+}
+
+.code-project-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.code-project-state {
+  color: var(--text-2);
+}

@@ -1,0 +1,199 @@
+/* A stand-in for a language server (30.2a): never a real one in the tests. It speaks LSP's
+ * framing on stdin and stdout and does what its arguments say, any of:
+ *
+ *   full          answers `initialize` with whole-text sync (1) instead of incremental (2)
+ *   progress      on `initialized`, asks for a progress token and reports "Indexing 1/2"
+ *   progress-end  as `progress`, then ends it at once
+ *   asks          on `initialized`, asks the client three things (configuration, a
+ *                 registration and an unknown method); their answers are logged
+ *   crash         exits with 3 once `initialized` comes
+ *   crash-start   exits with 3 before reading anything
+ *   flood         after answering `initialize`, announces a 17 MB message and stops
+ *   garbage       after answering `initialize`, writes a header with no length
+ *   noisy         writes 100 KB to stderr at start
+ *   child         starts a child in its group that sleeps 60 s
+ *   hang          ignores `shutdown`, `exit`, SIGTERM and its stdin closing
+ *   deaf          as `hang`, but SIGTERM ends it
+ *   memory        takes 64 MB at start
+ *   slow-init     waits 2 s before answering `initialize`
+ *   noread        never reads its input (a signal ends it)
+ *   diagnostics   on `initialized`, pushes `textDocument/publishDiagnostics`
+ *
+ * Every message it reads is appended, one per line, to the file a `log=<path>` argument names. Other
+ * requests are answered `{"method": <their method>}`; `test/error` with an error, `test/big`
+ * with a list of 3000 numbers, `test/slow` not until it is cancelled. Its stdin closing ends it.
+ */
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <unistd.h>
+
+static const char *log_path;
+
+static int has(int argc, char **argv, const char *mode) {
+  for (int i = 1; i < argc; i++)
+    if (strcmp(argv[i], mode) == 0) return 1;
+  return 0;
+}
+
+static void send_body(const char *body) {
+  printf("Content-Length: %zu\r\n\r\n%s", strlen(body), body);
+  fflush(stdout);
+}
+
+/* The string value after `"key":"` in `body`, into `out` (at most `size` - 1 bytes). */
+static int string_field(const char *body, const char *key, char *out, size_t size) {
+  char pattern[64];
+  snprintf(pattern, sizeof pattern, "\"%s\":\"", key);
+  const char *at = strstr(body, pattern);
+  if (!at) return 0;
+  at += strlen(pattern);
+  size_t n = 0;
+  while (at[n] && at[n] != '"' && n + 1 < size) n++;
+  memcpy(out, at, n);
+  out[n] = 0;
+  return 1;
+}
+
+/* The number after `"key":` in `body`, or -1. */
+static long number_field(const char *body, const char *key) {
+  char pattern[64];
+  snprintf(pattern, sizeof pattern, "\"%s\":", key);
+  const char *at = strstr(body, pattern);
+  if (!at) return -1;
+  return strtol(at + strlen(pattern), NULL, 10);
+}
+
+static void log_line(const char *body) {
+  const char *file = log_path;
+  if (!file) return;
+  FILE *log = fopen(file, "a");
+  if (!log) return;
+  fprintf(log, "%s\n", body);
+  fclose(log);
+}
+
+/* One message's body, or NULL at the end of stdin. */
+static char *read_message(void) {
+  char line[256];
+  long length = -1;
+  while (fgets(line, sizeof line, stdin)) {
+    if (strcmp(line, "\r\n") == 0) break;
+    if (strncasecmp(line, "Content-Length:", 15) == 0) length = strtol(line + 15, NULL, 10);
+  }
+  if (length < 0 || length > 64L * 1024 * 1024) return NULL;
+  char *body = malloc((size_t)length + 1);
+  if (!body) return NULL;
+  if (fread(body, 1, (size_t)length, stdin) != (size_t)length) {
+    free(body);
+    return NULL;
+  }
+  body[length] = 0;
+  return body;
+}
+
+int main(int argc, char **argv) {
+  for (int i = 1; i < argc; i++)
+    if (strncmp(argv[i], "log=", 4) == 0) log_path = argv[i] + 4;
+  char reply[1024];
+  long slow = -1;
+  if (has(argc, argv, "crash-start")) return 3;
+  while (has(argc, argv, "noread")) pause();
+  if (has(argc, argv, "hang")) signal(SIGTERM, SIG_IGN);
+  if (has(argc, argv, "noisy")) {
+    for (int i = 0; i < 1000; i++)
+      fprintf(stderr, "noise %04d: ..........................................................................................\n", i);
+    fflush(stderr);
+  }
+  if (has(argc, argv, "child") && fork() == 0) {
+    sleep(60);
+    return 0;
+  }
+  if (has(argc, argv, "memory")) {
+    size_t size = 64u * 1024 * 1024;
+    char *block = malloc(size);
+    if (block) memset(block, 1, size);
+  }
+  char *body;
+  while ((body = read_message())) {
+    log_line(body);
+    char method[128] = "";
+    string_field(body, "method", method, sizeof method);
+    long id = number_field(body, "id");
+    if (strcmp(method, "initialize") == 0) {
+      if (has(argc, argv, "slow-init")) sleep(2);
+      snprintf(reply, sizeof reply,
+               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d}}}",
+               id, has(argc, argv, "full") ? 1 : 2);
+      send_body(reply);
+      if (has(argc, argv, "flood")) {
+        printf("Content-Length: 17000000\r\n\r\n{");
+        fflush(stdout);
+        sleep(60);
+      }
+      if (has(argc, argv, "garbage")) {
+        printf("Content-Type: x\r\n\r\n");
+        fflush(stdout);
+      }
+    } else if (strcmp(method, "initialized") == 0) {
+      if (has(argc, argv, "crash")) return 3;
+      if (has(argc, argv, "progress") || has(argc, argv, "progress-end")) {
+        send_body("{\"jsonrpc\":\"2.0\",\"id\":1000,\"method\":\"window/workDoneProgress/create\",\"params\":{\"token\":\"t\"}}");
+        send_body("{\"jsonrpc\":\"2.0\",\"method\":\"$/progress\",\"params\":{\"token\":\"t\",\"value\":{\"kind\":\"begin\",\"title\":\"Indexing\"}}}");
+        send_body("{\"jsonrpc\":\"2.0\",\"method\":\"$/progress\",\"params\":{\"token\":\"t\",\"value\":{\"kind\":\"report\",\"message\":\"1/2\",\"percentage\":50}}}");
+      }
+      if (has(argc, argv, "progress-end"))
+        send_body("{\"jsonrpc\":\"2.0\",\"method\":\"$/progress\",\"params\":{\"token\":\"t\",\"value\":{\"kind\":\"end\"}}}");
+      if (has(argc, argv, "diagnostics"))
+        send_body("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///w/a.fk\",\"diagnostics\":[]}}");
+      if (has(argc, argv, "asks")) {
+        send_body("{\"jsonrpc\":\"2.0\",\"id\":2001,\"method\":\"workspace/configuration\",\"params\":{\"items\":[{},{}]}}");
+        send_body("{\"jsonrpc\":\"2.0\",\"id\":2002,\"method\":\"client/registerCapability\",\"params\":{}}");
+        send_body("{\"jsonrpc\":\"2.0\",\"id\":2003,\"method\":\"unknown/method\",\"params\":{}}");
+        send_body("{\"jsonrpc\":\"2.0\",\"method\":\"window/logMessage\",\"params\":{\"type\":3,\"message\":\"hi\"}}");
+      }
+    } else if (strcmp(method, "shutdown") == 0) {
+      if (!has(argc, argv, "hang") && !has(argc, argv, "deaf")) {
+        snprintf(reply, sizeof reply, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":null}", id);
+        send_body(reply);
+      }
+    } else if (strcmp(method, "exit") == 0) {
+      if (!has(argc, argv, "hang") && !has(argc, argv, "deaf")) return 0;
+    } else if (strcmp(method, "$/cancelRequest") == 0) {
+      long cancelled = number_field(body, "id");
+      if (cancelled == slow) {
+        snprintf(reply, sizeof reply,
+                 "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"error\":{\"code\":-32800,\"message\":\"cancelled\"}}",
+                 slow);
+        send_body(reply);
+        slow = -1;
+      }
+    } else if (id >= 0 && method[0]) {
+      if (strcmp(method, "test/slow") == 0) {
+        slow = id;
+      } else if (strcmp(method, "test/error") == 0) {
+        snprintf(reply, sizeof reply,
+                 "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"error\":{\"code\":-32000,\"message\":\"it failed\"}}", id);
+        send_body(reply);
+      } else if (strcmp(method, "test/big") == 0) {
+        size_t size = 3000 * 6 + 128;
+        char *big = malloc(size);
+        if (!big) return 4;
+        int n = snprintf(big, size, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":[", id);
+        for (int i = 0; i < 3000; i++) n += snprintf(big + n, size - n, i ? ",%d" : "%d", i);
+        snprintf(big + n, size - n, "]}");
+        send_body(big);
+        free(big);
+      } else {
+        snprintf(reply, sizeof reply, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"method\":\"%s\"}}", id, method);
+        send_body(reply);
+      }
+    }
+    free(body);
+  }
+  /* Only SIGKILL ends it. */
+  while (has(argc, argv, "hang") || has(argc, argv, "deaf")) pause();
+  return 0;
+}

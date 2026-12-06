@@ -217,6 +217,25 @@ test("each host answers its own Claude accounts; `no-claude` takes claude off gp
   expect(logins().map((m) => [m.host, m.claude])).toEqual([[MOCK_HOST, false]]);
 });
 
+test("a file's code intelligence goes to the host it was opened on, not the shown one (30.2a)", async () => {
+  const { transport, got } = await linked(2);
+  got.length = 0;
+  // gpu-box shown, a file of this Mac's; then the other way round; a fake host answers nothing.
+  useHive.setState({ host: MOCK_HOST });
+  await transport.codeOpen("/home/user/projects/shop", "a.md", "", null);
+  useHive.setState({ host: null });
+  await transport.codeOpen(MOCK_REMOTE_REPO, "b.md", "", MOCK_HOST);
+  await transport.codeOpen(MOCK_REMOTE_REPO, "c.md", "", mockHostName(2));
+  await transport.codeEdit(MOCK_REMOTE_REPO, "b.md", 1, [], MOCK_HOST);
+  await transport.codeClose(MOCK_REMOTE_REPO, "b.md", MOCK_HOST);
+  await settle();
+  const answers = got.flatMap((m) => (m.type === "code_status" ? [[m.host, m.path]] : []));
+  expect(answers).toEqual([
+    [undefined, "a.md"],
+    [MOCK_HOST, "b.md"],
+  ]);
+});
+
 test("a Hive joined links by its owner, and only gpu-box's own Sharing may be set (29.12)", async () => {
   const { transport, got } = await linked(3);
   const joined = [

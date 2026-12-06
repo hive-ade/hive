@@ -73,6 +73,9 @@ export const REMOTE_TYPES = [
   "folder_created",
   "file_deleted",
   "file_op_failed",
+  // A worktree's language server (30.2a): applied to that host's files.
+  "code_status",
+  "code_log",
   "pulls",
   "pull",
   "pull_done",

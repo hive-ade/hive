@@ -194,6 +194,16 @@ impl Store {
         })
     }
 
+    /// Keeps whether the followed project `project`'s language servers may run (30.2a, Q4); the
+    /// settings then in use.
+    pub fn trust(&self, project: &str, allowed: bool) -> Result<Settings, String> {
+        let mut current = self.current();
+        let mut settings = current.0.clone();
+        let entry = settings.projects.entry(project.to_owned()).or_default();
+        entry.code = Some(allowed);
+        self.save_in(&mut current, settings)
+    }
+
     /// Removes the Claude account whose folder is `dir` (22.3), as [`Store::set_with`] would
     /// (refused, before anything is deleted, when `using` names a space of it, 22.5), then
     /// deletes the folder when `delete` and Hive made it (sessions, settings and skills; never
@@ -621,6 +631,7 @@ pub fn check(settings: &Settings) -> Result<(), String> {
         3600,
     )?;
     range("agents.silence_secs", settings.agents.silence_secs, 2, 60)?;
+    code(&settings.code)?;
     if let Some(family) = &terminal.font_family {
         text("terminal.font_family", family)?;
     }
@@ -660,6 +671,91 @@ pub fn check(settings: &Settings) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The most language servers of the settings' own (30.2a), of file patterns each, and of
+/// arguments each.
+const CODE_SERVERS: usize = 32;
+const CODE_FILES: usize = 32;
+const CODE_ARGS: usize = 64;
+/// The longest program or argument of a server.
+const CODE_TEXT: usize = 4096;
+
+/// Code intelligence's settings (30.2a): the limits in their ranges, language ids of letters,
+/// digits, `-` and `_`, and servers with a program, file patterns and arguments within their
+/// limits.
+fn code(code: &hive_protocol::CodeSettings) -> Result<(), String> {
+    range("code.max_servers", code.max_servers, 1, 16)?;
+    range("code.memory_mib", code.memory_mib, 256, 65_536)?;
+    range("code.idle_minutes", code.idle_minutes, 1, 1440)?;
+    if code.off.len() > CODE_SERVERS * 2 {
+        return Err(format!(
+            "code.off must name at most {} languages",
+            CODE_SERVERS * 2
+        ));
+    }
+    for off in &code.off {
+        language("code.off", off)?;
+    }
+    if code.servers.len() > CODE_SERVERS {
+        return Err(format!(
+            "code.servers must hold at most {CODE_SERVERS} servers"
+        ));
+    }
+    for server in &code.servers {
+        language("code.servers.language", &server.language)?;
+        if server.files.is_empty() || server.files.len() > CODE_FILES {
+            return Err(format!(
+                "code.servers.files must hold 1 to {CODE_FILES} patterns"
+            ));
+        }
+        for pattern in &server.files {
+            text("code.servers.files", pattern)?;
+            if pattern.contains('/') || pattern == "*" {
+                return Err(format!(
+                    "code.servers.files: {pattern:?} is not *.ext or a file name"
+                ));
+            }
+        }
+        long("code.servers.program", &server.program)?;
+        if server.args.len() > CODE_ARGS {
+            return Err(format!(
+                "code.servers.args must hold at most {CODE_ARGS} arguments"
+            ));
+        }
+        for arg in &server.args {
+            if arg.len() > CODE_TEXT || arg.chars().any(char::is_control) {
+                return Err(format!(
+                    "code.servers.args: {arg:?} is too long or holds control characters"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A language id: 1 to 64 letters, digits, `-` or `_`.
+fn language(name: &str, id: &str) -> Result<(), String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if id.is_empty() || id.len() > 64 || !id.chars().all(plain) {
+        return Err(format!(
+            "{name}: {id:?} is not a language id (letters, digits, - and _)"
+        ));
+    }
+    Ok(())
+}
+
+/// Not blank, at most [`CODE_TEXT`] bytes, no control characters.
+fn long(name: &str, value: &str) -> Result<(), String> {
+    if value.trim().is_empty() {
+        Err(format!("{name} must not be empty"))
+    } else if value.len() > CODE_TEXT {
+        Err(format!("{name} must be at most {CODE_TEXT} bytes"))
+    } else if value.chars().any(char::is_control) {
+        Err(format!("{name} must not hold control characters"))
+    } else {
+        Ok(())
+    }
 }
 
 /// Not blank, at most [`SCRIPT_LIMIT`] bytes, no control characters but newlines and tabs.
@@ -927,6 +1023,157 @@ mod tests {
     }
 
     #[test]
+    fn a_projects_trust_is_kept_with_its_other_settings() {
+        let (tmp, store) = store();
+        let scripts = ProjectScripts {
+            setup: Some("make".into()),
+            ..Default::default()
+        };
+        store.set(with_scripts(scripts.clone())).unwrap();
+        let settings = store.trust("/r", true).unwrap();
+        assert_eq!(settings.projects["/r"].code, Some(true));
+        assert_eq!(settings.projects["/r"].scripts, scripts);
+        let settings = store.trust("/other", false).unwrap();
+        assert_eq!(settings.projects["/other"].code, Some(false));
+        let file = tmp.path().join("hive/settings.json");
+        assert_eq!(Store::load(file).get().0, settings);
+    }
+
+    #[test]
+    fn code_intelligence_settings_are_checked() {
+        use hive_protocol::{CodeServerSetting, CodeSettings};
+        let server = CodeServerSetting {
+            language: "zig".into(),
+            files: vec!["*.zig".into(), "build.zig.zon".into()],
+            program: "zls".into(),
+            args: vec!["--stdio".into()],
+        };
+        let with = |change: &dyn Fn(&mut CodeSettings)| {
+            let mut settings = Settings::default();
+            settings.code.servers = vec![server.clone()];
+            settings.code.off = vec!["rust".into(), "type_script-2".into()];
+            change(&mut settings.code);
+            check(&settings)
+        };
+        assert_eq!(with(&|_| {}), Ok(()));
+        let refused = [
+            (
+                &(|c: &mut CodeSettings| c.max_servers = 0) as &dyn Fn(&mut CodeSettings),
+                "code.max_servers must be between 1 and 16 (got 0)",
+            ),
+            (
+                &|c| c.max_servers = 17,
+                "code.max_servers must be between 1 and 16 (got 17)",
+            ),
+            (
+                &|c| c.memory_mib = 255,
+                "code.memory_mib must be between 256 and 65536 (got 255)",
+            ),
+            (
+                &|c| c.memory_mib = 65_537,
+                "code.memory_mib must be between 256 and 65536 (got 65537)",
+            ),
+            (
+                &|c| c.idle_minutes = 0,
+                "code.idle_minutes must be between 1 and 1440 (got 0)",
+            ),
+            (
+                &|c| c.idle_minutes = 1441,
+                "code.idle_minutes must be between 1 and 1440 (got 1441)",
+            ),
+            (
+                &|c| c.off = vec!["a".into(); 65],
+                "code.off must name at most 64 languages",
+            ),
+            (
+                &|c| c.off = vec!["a b".into()],
+                "code.off: \"a b\" is not a language id (letters, digits, - and _)",
+            ),
+            (
+                &|c| c.off = vec![String::new()],
+                "code.off: \"\" is not a language id (letters, digits, - and _)",
+            ),
+            (
+                &|c| c.off = vec!["x".repeat(65)],
+                &format!(
+                    "code.off: {:?} is not a language id (letters, digits, - and _)",
+                    "x".repeat(65)
+                ),
+            ),
+            (
+                &|c| c.servers = vec![c.servers[0].clone(); 33],
+                "code.servers must hold at most 32 servers",
+            ),
+            (
+                &|c| c.servers[0].language = "é".into(),
+                "code.servers.language: \"é\" is not a language id (letters, digits, - and _)",
+            ),
+            (
+                &|c| c.servers[0].files.clear(),
+                "code.servers.files must hold 1 to 32 patterns",
+            ),
+            (
+                &|c| c.servers[0].files = vec!["*.a".into(); 33],
+                "code.servers.files must hold 1 to 32 patterns",
+            ),
+            (
+                &|c| c.servers[0].files = vec![" ".into()],
+                "code.servers.files must not be empty",
+            ),
+            (
+                &|c| c.servers[0].files = vec!["a/b".into()],
+                "code.servers.files: \"a/b\" is not *.ext or a file name",
+            ),
+            (
+                &|c| c.servers[0].files = vec!["*".into()],
+                "code.servers.files: \"*\" is not *.ext or a file name",
+            ),
+            (
+                &|c| c.servers[0].program = " ".into(),
+                "code.servers.program must not be empty",
+            ),
+            (
+                &|c| c.servers[0].program = "x".repeat(4097),
+                "code.servers.program must be at most 4096 bytes",
+            ),
+            (
+                &|c| c.servers[0].program = "a\nb".into(),
+                "code.servers.program must not hold control characters",
+            ),
+            (
+                &|c| c.servers[0].args = vec![String::new(); 65],
+                "code.servers.args must hold at most 64 arguments",
+            ),
+            (
+                &|c| c.servers[0].args = vec!["a\u{0}".into()],
+                "code.servers.args: \"a\\0\" is too long or holds control characters",
+            ),
+            (
+                &|c| c.servers[0].args = vec!["x".repeat(4097)],
+                &format!(
+                    "code.servers.args: {:?} is too long or holds control characters",
+                    "x".repeat(4097)
+                ),
+            ),
+        ];
+        for (change, why) in refused {
+            assert_eq!(with(change), Err(why.to_owned()), "{why}");
+        }
+        // At their limits.
+        let at = with(&|c| {
+            c.max_servers = 16;
+            c.memory_mib = 65_536;
+            c.idle_minutes = 1440;
+            c.off = vec!["x".repeat(64); 64];
+            c.servers = vec![c.servers[0].clone(); 32];
+            c.servers[0].files = vec!["*.a".into(); 32];
+            c.servers[0].program = "x".repeat(4096);
+            c.servers[0].args = vec!["x".repeat(4096); 64];
+        });
+        assert_eq!(at, Ok(()));
+    }
+
+    #[test]
     fn theme_settings_are_ids_or_refused() {
         let (_tmp, store) = store();
         type Field = fn(&mut Settings) -> &mut String;
@@ -1139,7 +1386,10 @@ mod tests {
 
     fn with_scripts(scripts: ProjectScripts) -> Settings {
         let mut settings = Settings::default();
-        let project = ProjectSettings { scripts };
+        let project = ProjectSettings {
+            scripts,
+            code: None,
+        };
         settings.projects.insert("/r".into(), project);
         settings
     }

@@ -3,6 +3,7 @@ import type { PushAt, WorkflowValue } from "../git";
 import type {
   AccountDir,
   AppMode,
+  CodeChange,
   DiffBase,
   GhAccount,
   LineSide,
@@ -390,6 +391,30 @@ export interface Transport {
    * file's or folder's to show in the file manager (`reveal`); answered by `editor_target`.
    */
   openInEditor(worktree: string, path: string, reveal: boolean): Promise<void>;
+  /**
+   * The editor shows the file, its buffer's `text` (30.2a): its language server gets it;
+   * answered by `code_status` with its `path`. `on` is the host the file is on (null: this
+   * Mac), as it was when the editor opened it, for its edits and close too.
+   */
+  codeOpen(worktree: string, path: string, text: string, on: string | null): Promise<void>;
+  /** The buffer's edits since the last ones (30.2a), applied in order; `seq` grows. */
+  codeEdit(
+    worktree: string,
+    path: string,
+    seq: number,
+    changes: CodeChange[],
+    on: string | null,
+  ): Promise<void>;
+  /** The editor no longer shows the file (30.2a). */
+  codeClose(worktree: string, path: string, on: string | null): Promise<void>;
+  /** Starts the worktree's `language` server again (30.2a); answered by `code_status`. */
+  restartCodeServer(worktree: string, language: string): Promise<void>;
+  /** Whether the project's language servers may run (30.2a, Q4); answered by `settings`. */
+  trustProject(project: string, allowed: boolean): Promise<void>;
+  /** The last of a server's error output (30.2a); answered by `code_log`. */
+  getCodeLog(worktree: string, language: string): Promise<void>;
+  /** The language servers this Mac's service finds (30.2a); answered by `code_servers`. */
+  listCodeServers(): Promise<void>;
   /** Answered by `settings` (also sent after every `welcome`). */
   getSettings(): Promise<void>;
   /** Saves the whole settings; answered by `settings`, or `settings_failed` with nothing saved. */

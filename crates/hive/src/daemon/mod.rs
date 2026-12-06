@@ -12,6 +12,7 @@ mod alerting;
 mod app;
 #[cfg(unix)]
 mod claim;
+mod code;
 mod drive;
 mod presence;
 mod roles;
@@ -332,6 +333,7 @@ async fn serve(
     let registry = tokio::spawn(watch_registry(state.clone(), Registry::new()));
     let logs = tokio::spawn(watch_sessions(state.clone(), session_watch::Watch::new()));
     let provenance = tokio::spawn(keep_provenance(state.clone()));
+    let code = tokio::spawn(code::drive(state.clone()));
     let themes = match state.themes_dir() {
         Ok(dir) => {
             let watch = crate::theme::folder::Watch::new(&dir);
@@ -392,8 +394,10 @@ async fn serve(
     hold.release();
     #[cfg(unix)]
     state.end_sharing();
+    // Every language server ended, its children with it (30.2a); their driver ends with them.
+    state.code.shutdown().await;
     let files = watches_left(&state).await;
-    for task in [watcher, health, registry, logs, provenance]
+    for task in [watcher, health, registry, logs, provenance, code]
         .into_iter()
         .chain(themes)
         .chain(files)
@@ -589,6 +593,10 @@ struct State {
     share: share::Share,
     /// Where each app is on a shared service, and what each was sent (29.15).
     presence: presence::Presence,
+    /// Code intelligence's language servers (30.2a).
+    code: crate::code::Manager,
+    /// What drives them, and their statuses for the apps, until [`serve`] takes them.
+    code_driver: std::sync::Mutex<Option<(crate::code::Driver, mpsc::UnboundedReceiver<Control>)>>,
 }
 
 /// An app connection's link (26.15): what its `hello` asked for.
@@ -626,6 +634,8 @@ impl State {
         let bin_dir_snapshots = bin_dir.join("snapshots");
         #[cfg(unix)]
         let restore_file = restore.file.clone();
+        let (statuses, code_statuses) = mpsc::unbounded_channel();
+        let (code, code_driver) = crate::code::Manager::system(statuses);
         let settings_themes = settings.file().with_file_name("themes");
         Self {
             apps: Default::default(),
@@ -687,6 +697,8 @@ impl State {
                 false,
             ),
             presence: Default::default(),
+            code,
+            code_driver: std::sync::Mutex::new(Some((code_driver, code_statuses))),
         }
     }
 
@@ -819,6 +831,12 @@ impl State {
         let reply = tokio::task::block_in_place(|| {
             self.projects.forget();
             let projects = self.projects.list();
+            // A worktree removed, a project no longer followed: its language servers end.
+            let followed = (projects.iter())
+                .flat_map(|p| std::iter::once(&p.path).chain(p.worktrees.iter().map(|w| &w.path)))
+                .cloned()
+                .collect();
+            self.code.retain(&followed);
             let unknown: Vec<_> = (sessions.iter())
                 .filter(|s| !s.known(&s.view(&projects, scope.as_ref())))
                 .collect();

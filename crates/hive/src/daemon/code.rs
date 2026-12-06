@@ -1,0 +1,187 @@
+//! Code intelligence's requests (30.2a, `hive::code`): a file opened, edited and closed in the
+//! editor, a server restarted, a project allowed, a server's log and the servers Settings
+//! lists. The owner's alone ([`super::roles`]); every app hears of each server's status.
+
+use std::io;
+use std::sync::Arc;
+
+use hive_protocol::{CODE_TEXT_LIMIT, Control};
+
+use super::State;
+use super::session::Session;
+use crate::code::discover;
+use crate::file;
+use crate::projects::Projects;
+
+/// Drives the language servers and sends their statuses to every app, until the servers are
+/// shut down (the service ends).
+pub(super) async fn drive(state: Arc<State>) {
+    let taken = state
+        .code_driver
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some((driver, mut statuses)) = taken {
+        let manager = state.code.clone();
+        let running = manager.run(driver);
+        tokio::pin!(running);
+        loop {
+            tokio::select! {
+                Some(status) = statuses.recv() => state.to_app(0, &status).await,
+                () = &mut running => return,
+            }
+        }
+    }
+}
+
+/// The project of the followed worktree `worktree` whose file `path` (the path rules of
+/// `open_file`) the app shows.
+fn place(projects: &Projects, worktree: &str, path: &str) -> io::Result<String> {
+    projects.worktree(worktree)?;
+    file::relative(path)?;
+    let list = projects.list();
+    let place = crate::projects::place(&list, worktree).map(|(project, _)| project);
+    Ok(place.unwrap_or(worktree.to_owned()))
+}
+
+/// `text` when a server may see it: no NUL, at most [`CODE_TEXT_LIMIT`] UTF-16 units.
+fn seen(text: String) -> Option<String> {
+    let fits = text.encode_utf16().count() <= CODE_TEXT_LIMIT;
+    (fits && !text.contains('\0')).then_some(text)
+}
+
+impl State {
+    /// `code_open`: opened now, on the frame loop, so the session's edits that follow find it;
+    /// answered with the file's server's status off it (a server is found, which may run its
+    /// `--version`).
+    pub(super) fn code_open(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        (worktree, path): (String, String),
+        text: String,
+    ) {
+        let opened = tokio::task::block_in_place(|| {
+            let error = |err: io::Error| {
+                let message = err.to_string();
+                Box::new(Control::Error { message })
+            };
+            let project = place(&self.projects, &worktree, &path).map_err(error)?;
+            let (settings, _) = self.settings.get();
+            let place = (worktree.as_str(), project.as_str(), path.as_str());
+            self.code.open(session.id, place, seen(text), &settings)
+        });
+        let opening = match opened {
+            Ok(opening) => opening,
+            Err(reply) => return self.reply(session, 0, &reply),
+        };
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let login = state.users_path().await;
+            let reply = tokio::task::block_in_place(|| state.code.start(opening, login));
+            state.reply(&session, 0, &reply);
+        });
+    }
+
+    /// `restart_code_server`, off the frame loop.
+    pub(super) fn code_restart(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        worktree: String,
+        language: String,
+    ) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let restarted =
+                tokio::task::block_in_place(|| state.code.restart(&worktree, &language));
+            if let Some(reply) = restarted {
+                state.reply(&session, 0, &reply);
+            }
+        });
+    }
+
+    /// `trust_project`: the answer kept in the settings, which every app gets; the project's
+    /// servers start or stop.
+    pub(super) async fn trust_project(
+        self: &Arc<Self>,
+        session: &Session,
+        project: String,
+        allowed: bool,
+    ) {
+        let saved = tokio::task::block_in_place(|| {
+            self.projects
+                .followed(&project)
+                .map_err(|err| err.to_string())?;
+            self.settings.trust(&project, allowed)
+        });
+        let reply = match saved {
+            Ok(settings) => crate::settings::message(settings),
+            Err(message) => Control::SettingsFailed { message },
+        };
+        self.changed(session, &reply).await;
+        if matches!(reply, Control::Settings { .. }) {
+            self.code_settings();
+        }
+    }
+
+    /// The settings changed: the servers follow (`hive::code::Manager::settings_changed`), off
+    /// the frame loop (a server is found, which may run its `--version`), with the settings as
+    /// they are then, so two changes in a row end on the last.
+    pub(super) fn code_settings(self: &Arc<Self>) {
+        let state = self.clone();
+        tokio::spawn(async move {
+            let login = crate::login_path::known().unwrap_or_default();
+            let (settings, _) = state.settings.get();
+            tokio::task::block_in_place(|| state.code.settings_changed(&settings, login));
+        });
+    }
+
+    /// `list_code_servers`, off the frame loop (each server found runs its `--version`).
+    pub(super) fn list_code_servers(self: &Arc<Self>, session: &Arc<Session>) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let login = state.users_path().await;
+            let (settings, _) = state.settings.get();
+            let path = discover::search_path(Some(login));
+            let servers = tokio::task::block_in_place(|| discover::list(&settings.code, &path));
+            state.reply(&session, 0, &Control::CodeServers { servers });
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_buffer_is_handed_on_up_to_its_limit_in_utf16_units_without_a_nul() {
+        let most = "x".repeat(CODE_TEXT_LIMIT);
+        assert_eq!(seen(most.clone()).map(|t| t.len()), Some(CODE_TEXT_LIMIT));
+        assert_eq!(seen(most + "x"), None);
+        // Two bytes a unit: 2 MiB of bytes, handed on.
+        let wide = "é".repeat(CODE_TEXT_LIMIT);
+        assert_eq!(wide.len(), 2 * CODE_TEXT_LIMIT);
+        assert_eq!(seen(wide.clone()), Some(wide));
+        // Two units a character: counted as two.
+        let emoji = "😀".repeat(CODE_TEXT_LIMIT / 2);
+        assert_eq!(seen(emoji.clone()), Some(emoji.clone()));
+        assert_eq!(seen(emoji + "x"), None);
+        assert_eq!(seen("a\0b".into()), None);
+        assert_eq!(seen(String::new()), Some(String::new()));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_servers_are_driven_once_until_they_are_shut_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let taken = state.code_driver.lock().unwrap().take();
+        // Taken already: nothing to drive.
+        drive(state.clone()).await;
+        *state.code_driver.lock().unwrap() = taken;
+        let driving = tokio::spawn(drive(state.clone()));
+        tokio::task::yield_now().await;
+        state.code.shutdown().await;
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(10), driving).await;
+        assert!(ended.is_ok_and(|done| done.is_ok()));
+        assert!(state.code_driver.lock().unwrap().is_none());
+    }
+}

@@ -114,6 +114,13 @@ sort! {
         | CreateFolder
         | DeleteFile
         | OpenInEditor
+        | CodeOpen
+        | CodeEdit
+        | CodeClose
+        | RestartCodeServer
+        | TrustProject
+        | GetCodeLog
+        | ListCodeServers
         | GetSettings
         | Resync
         | SetSettings
@@ -230,6 +237,9 @@ sort! {
         | FolderCreated
         | FileDeleted
         | FileOpFailed
+        | CodeStatus
+        | CodeLog
+        | CodeServers
         | EditorTarget
         | Settings
         | SettingsFailed
@@ -954,6 +964,30 @@ fn samples() -> Vec<Control> {
         FileOpFailed {
             worktree: s("/r"),
             message: m(),
+        },
+        CodeStatus {
+            worktree: s("/r"),
+            project: s("/r"),
+            path: Some(s("src/main.rs")),
+            language: Some(s("rust")),
+            state: CodeState::Indexing,
+            message: Some(s("Rust: indexing…")),
+            progress: Some(s("Indexing 40/120")),
+        },
+        CodeLog {
+            worktree: s("/r"),
+            language: s("rust"),
+            text: s("error: no Cargo.toml"),
+        },
+        CodeServers {
+            servers: vec![CodeServerInfo {
+                language: s("rust"),
+                name: s("Rust"),
+                program: s("rust-analyzer"),
+                path: Some(s("/usr/bin/rust-analyzer")),
+                version: Some(s("rust-analyzer 1.95.0")),
+                note: None,
+            }],
         },
         EditorTarget {
             worktree: s("/r"),

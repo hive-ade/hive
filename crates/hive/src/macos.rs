@@ -217,6 +217,17 @@ pub fn footprint(pid: u32) -> Option<u64> {
         .map(|usage| usage.ri_phys_footprint)
 }
 
+/// The memory the processes of the group `pgrp` take (30.2a): the sum of their footprints.
+pub fn group_memory(pgrp: i32) -> u64 {
+    let Ok(group) = u32::try_from(pgrp) else {
+        return 0;
+    };
+    let pids = pids_by_type(ProcFilter::ByProgramGroup { pgrpid: group }).unwrap_or_default();
+    pids.into_iter()
+        .filter_map(footprint)
+        .fold(0, u64::saturating_add)
+}
+
 pub fn cwd(pid: i32) -> Option<PathBuf> {
     let info = pidinfo::<VnodePathInfo>(pid, 0).ok()?;
     text(&info.cdir.path).map(PathBuf::from)

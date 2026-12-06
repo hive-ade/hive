@@ -95,6 +95,33 @@ impl Source<'_> {
     }
 }
 
+/// The resident memory of the processes of the group `pgrp`, in bytes (30.2a: a language
+/// server and its children); 0 when none is found. On macOS each one's footprint, as Activity
+/// Monitor shows it; on Linux and in a `/proc`-shaped folder, each one's `VmRSS`.
+pub fn group_memory(source: Source, pgrp: i32) -> u64 {
+    match source {
+        #[cfg(target_os = "macos")]
+        Source::System => crate::macos::group_memory(pgrp),
+        // Never stopped for its memory there (D17.0: no Windows-only work).
+        #[cfg(windows)]
+        Source::System => 0,
+        #[cfg(target_os = "linux")]
+        Source::System => group_memory(Source::Dir(Path::new("/proc")), pgrp),
+        Source::Dir(root) => (read_dir(root).into_iter())
+            .filter(|proc| proc.pgrp == pgrp)
+            .filter_map(|proc| resident(&root.join(proc.pid.to_string()).join("status")))
+            .fold(0, u64::saturating_add),
+    }
+}
+
+/// The `VmRSS` of a `/proc/<pid>/status` file, in bytes.
+fn resident(status: &Path) -> Option<u64> {
+    let text = std::fs::read_to_string(status).ok()?;
+    let line = text.lines().find_map(|line| line.strip_prefix("VmRSS:"))?;
+    let kib: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kib.saturating_mul(1024))
+}
+
 /// The process `pid`'s arguments, `argv[0]` first; `None` when unreadable or too long.
 pub fn args(source: Source, pid: i32) -> Option<Vec<String>> {
     source.args(pid)
@@ -282,6 +309,47 @@ mod tests {
             std::fs::write(root.path().join(name).join("stat"), stat).unwrap();
         }
         root
+    }
+
+    #[test]
+    fn a_groups_memory_is_the_sum_of_its_processes_resident_memory() {
+        let root = fake_proc(&[
+            ("10", "10 (server) S 1 10 10 0"),
+            ("11", "11 (child) S 10 10 10 0"),
+            ("12", "12 (other) S 1 12 12 0"),
+            ("13", "13 (gone) S 10 10 10 0"),
+            ("14", "14 (odd) S 10 10 10 0"),
+        ]);
+        let status = |pid: &str, text: &str| {
+            std::fs::write(root.path().join(pid).join("status"), text).unwrap()
+        };
+        status("10", "Name:\tserver\nVmRSS:\t    2048 kB\nThreads: 1\n");
+        status("11", "VmRSS:\t1 kB\n");
+        status("12", "VmRSS:\t999 kB\n");
+        status("14", "VmRSS:\tlots kB\n");
+        assert_eq!(group_memory(Source::Dir(root.path()), 10), 2049 * 1024);
+        assert_eq!(group_memory(Source::Dir(root.path()), 99), 0);
+        assert_eq!(resident(&root.path().join("12/stat")), None);
+        status("12", "VmRSS:\t999 MB\n");
+        assert_eq!(group_memory(Source::Dir(root.path()), 12), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn this_machines_groups_have_their_memory_read() {
+        use std::os::unix::process::CommandExt;
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pgrp = i32::try_from(child.id()).unwrap();
+        let memory = group_memory(Source::System, pgrp);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(memory > 0, "{memory}");
+        #[cfg(target_os = "macos")]
+        assert_eq!(crate::macos::group_memory(-1), 0);
     }
 
     #[test]

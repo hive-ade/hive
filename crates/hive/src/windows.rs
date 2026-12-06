@@ -321,6 +321,13 @@ pub fn spawn_detached(command: &mut Command) -> io::Result<Child> {
         .or_else(|_| command.creation_flags(detached).spawn())
 }
 
+/// Ends the process `pid` and its children (a language server, 30.2a: no process groups here).
+pub fn kill_tree(pid: u32) {
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .output();
+}
+
 /// Makes every console control event do nothing to this process. The service shares its
 /// console with every program it runs ([`spawn_detached`]): Ctrl+Break sent by one of them to
 /// the console or to the service's process group (`GenerateConsoleCtrlEvent`) would end the
@@ -2279,6 +2286,20 @@ mod tests {
 
     fn resolve(vars: &[(&str, &str)]) -> Paths {
         paths(|key| vars.iter().find(|(k, _)| *k == key).map(|(_, v)| v.into()))
+    }
+
+    #[test]
+    fn a_tree_killed_ends_at_once() {
+        // `cmd` waits for the `ping` it starts (about 30 s): both end.
+        let mut cmd = std::process::Command::new("cmd")
+            .args(["/c", "ping -n 30 127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        kill_tree(cmd.id());
+        assert!(!cmd.wait().unwrap().success());
+        assert!(start.elapsed() < Duration::from_secs(20));
     }
 
     #[test]

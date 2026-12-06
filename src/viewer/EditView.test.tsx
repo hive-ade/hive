@@ -7,7 +7,7 @@ import type { FileText } from "../protocol";
 import { apply } from "../reduce";
 import { ConfirmDialog } from "../shell/ConfirmDialog";
 import { TerminalArea } from "../shell/TerminalArea";
-import { initialState, setOpenFile, useHive } from "../store";
+import { codeKey, initialState, setOpenFile, useHive } from "../store";
 import { transport } from "../transport";
 import { saveOpenFile } from "./EditView";
 
@@ -234,4 +234,72 @@ test("a remote space's file has no external editor here (26.18)", () => {
   editing();
   act(() => useHive.setState({ host: "gpu-box" }));
   expect(screen.queryByRole("button", { name: "Open in external editor" })).toBeNull();
+});
+
+test("the buffer reaches its language server: opened, edited, opened anew on a reload, closed", async () => {
+  const opens = spyOn(transport, "codeOpen").mockImplementation(async () => {});
+  const edits = spyOn(transport, "codeEdit").mockImplementation(async () => {});
+  const closes = spyOn(transport, "codeClose").mockImplementation(async () => {});
+  editing();
+  expect(opens.mock.calls).toEqual([[worktree, "a.ts", "one\n", null]]);
+  type("two\n");
+  const replaced = [{ from: 0, to: 4, text: "two\n" }];
+  await waitFor(() => expect(edits.mock.calls).toEqual([[worktree, "a.ts", 1, replaced, null]]));
+  // Saved: the server has the buffer already.
+  fireEvent.click(button("Save"));
+  act(() => apply({ type: "file_saved", worktree, path: "a.ts", version: "v:two\n" }));
+  expect(opens).toHaveBeenCalledTimes(1);
+  // An agent rewrote the file while the buffer was clean: its server gets the new text.
+  act(() => answer("agent\n"));
+  expect(opens.mock.calls.at(-1)).toEqual([worktree, "a.ts", "agent\n", null]);
+  // Keep mine: the buffer is not the disk's, so nothing opens anew.
+  type("mine\n");
+  act(() => answer("agent 2\n"));
+  fireEvent.click(button("Keep mine"));
+  expect(opens).toHaveBeenCalledTimes(2);
+  act(() => useHive.setState({ codeFiles: { [codeKey(worktree, "a.ts")]: "typescript" } }));
+  cleanup();
+  expect(closes.mock.calls).toEqual([[worktree, "a.ts", null]]);
+  // Its language is forgotten with it.
+  expect(useHive.getState().codeFiles).toEqual({});
+});
+
+test("a link back opens the file again with the buffer as it is", () => {
+  const opens = spyOn(transport, "codeOpen").mockImplementation(async () => {});
+  spyOn(transport, "codeEdit").mockImplementation(async () => {});
+  act(() => useHive.setState({ connection: { status: "connected", version: "1", distro: null } }));
+  editing();
+  type("typed\n");
+  // The service restarted (or the link dropped) and forgot it.
+  act(() => useHive.setState({ connection: { status: "connecting" } }));
+  expect(opens).toHaveBeenCalledTimes(1);
+  act(() => useHive.setState({ connection: { status: "connected", version: "1", distro: null } }));
+  expect(opens.mock.calls.at(-1)).toEqual([worktree, "a.ts", "typed\n", null]);
+  // Another host's link coming back is not this file's.
+  act(() => useHive.setState({ links: { "gpu-box": { state: "connected", since: 1 } } }));
+  expect(opens).toHaveBeenCalledTimes(2);
+});
+
+test("a remote space's file opens again when its own host's link is back", () => {
+  const opens = spyOn(transport, "codeOpen").mockImplementation(async () => {});
+  act(() => setOpenFile({ worktree, path: "a.ts" }, true));
+  act(() => answer("one\n"));
+  useHive.setState({ host: "gpu-box", links: { "gpu-box": { state: "connected", since: 1 } } });
+  render(<TerminalArea />);
+  expect(opens.mock.calls).toEqual([[worktree, "a.ts", "one\n", "gpu-box"]]);
+  const reason = { state: "reconnecting", reason: "lost", retry_secs: 1, since: 2 } as const;
+  act(() => useHive.setState({ links: { "gpu-box": reason } }));
+  act(() => useHive.setState({ links: { "gpu-box": { state: "connected", since: 3 } } }));
+  expect(opens.mock.calls.at(-1)).toEqual([worktree, "a.ts", "one\n", "gpu-box"]);
+  expect(opens).toHaveBeenCalledTimes(2);
+});
+
+test("a file's close goes to the host it was opened on, whichever is shown by then", () => {
+  const opens = spyOn(transport, "codeOpen").mockImplementation(async () => {});
+  const closes = spyOn(transport, "codeClose").mockImplementation(async () => {});
+  editing();
+  expect(opens.mock.calls).toEqual([[worktree, "a.ts", "one\n", null]]);
+  act(() => useHive.setState({ host: "gpu-box" }));
+  cleanup();
+  expect(closes.mock.calls).toEqual([[worktree, "a.ts", null]]);
 });

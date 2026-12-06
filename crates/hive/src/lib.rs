@@ -10,6 +10,7 @@ pub mod browser_cleanup;
 pub mod changes;
 pub mod checkout;
 pub mod cli;
+pub mod code;
 pub mod comments;
 pub mod commit;
 pub mod contrast;

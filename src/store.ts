@@ -39,6 +39,8 @@ import type {
   BringBackPlan,
   Changes,
   ClaudeLogin,
+  CodeServerInfo,
+  CodeStatus,
   Commits,
   CreateFailure,
   Diagnostics,
@@ -313,6 +315,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gh: { config_dirs: [] },
   remote: { hosts: [], keep_minutes: 1440, joined: [] },
   keymap: {},
+  code: { max_servers: 4, memory_mib: 3072, idle_minutes: 10, off: [], servers: [] },
 };
 
 /** A tab of the terminal area: a terminal, and the worktree path it was opened in (its title's source). */
@@ -704,6 +707,17 @@ export type HiveState = {
   editorNotice: string | null;
   /** The last contents search the service answered. */
   searchResults: SearchResults | null;
+  /** Each worktree's language servers' states (30.2a), by `codeKey(worktree, language)`. */
+  codeStatus: Record<string, CodeStatus>;
+  /**
+   * The language of each file the editor opened (30.2a, `code_status`'s answer to `code_open`),
+   * by `codeKey(worktree, path)`: null when no server is known for its type.
+   */
+  codeFiles: Record<string, string | null>;
+  /** The last server log asked for ("Show log"), until closed. */
+  codeLog: { worktree: string; language: string; text: string } | null;
+  /** The language servers this Mac's service finds (Settings, 30.2a); null until asked. */
+  codeServers: CodeServerInfo[] | null;
   /** The last folder listing for "Add project". */
   dirs: Dirs | null;
   /** A shared service's terminals (29.14a, `terminals`), to watch from the sidebar. */
@@ -871,6 +885,10 @@ export const initialState: HiveState = {
   edit: null,
   editorNotice: null,
   searchResults: null,
+  codeStatus: {},
+  codeFiles: {},
+  codeLog: null,
+  codeServers: null,
   dirs: null,
   sharedTerminals: [],
   sessions: null,
@@ -937,6 +955,9 @@ export const HOST_FIELDS = [
   "file",
   "table",
   "searchResults",
+  "codeStatus",
+  "codeFiles",
+  "codeLog",
   "dirs",
   "pulls",
   "openPull",
@@ -2337,3 +2358,26 @@ export function paneAttention(s: HiveState, id: number): AgentState | null {
 }
 
 export const useTerminal = (id: number) => useHive((s) => s.terminals[id]);
+
+/** The store's key of a worktree's language or file (30.2a). */
+export const codeKey = (worktree: string, name: string) => `${worktree}\n${name}`;
+
+/**
+ * The state of the server for the file `path` of `worktree` (30.2a), as the service last said:
+ * undefined until it answered the file's `code_open`, or when no server is known for its type.
+ */
+export function codeStatusOf(s: HiveState, worktree: string, path: string): CodeStatus | undefined {
+  const language = s.codeFiles[codeKey(worktree, path)];
+  return language ? s.codeStatus[codeKey(worktree, language)] : undefined;
+}
+
+/** The editor no longer shows the file `path` of `worktree` (30.2a): its language is forgotten. */
+export function forgetCodeFile(worktree: string, path: string): void {
+  useHive.setState((s) => {
+    const { [codeKey(worktree, path)]: _, ...rest } = s.codeFiles;
+    return { codeFiles: rest };
+  });
+}
+
+/** Closes the server log ("Show log", 30.2a). */
+export const closeCodeLog = () => useHive.setState({ codeLog: null });
