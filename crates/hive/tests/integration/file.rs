@@ -471,22 +471,13 @@ async fn a_workbook_is_read_by_a_child_and_its_failures_only_end_that() {
     }
     let broken = table(&mut conn, &root, "broken.ODS").await.unwrap_err();
     assert!(broken.starts_with("not a readable workbook: "), "{broken}");
-    // Its dimensions claim 2^32 rows of 2^16 columns: the child's reservation fails and ends
-    // it, the service answers and goes on.
-    assert_eq!(
-        table(&mut conn, &root, "huge.xls").await,
-        Err("the workbook could not be read".into())
-    );
+    // Its dimensions claim 2^32 rows of 2^16 columns: `calamine` reserves no more than its
+    // cells need (0.39, RUSTSEC-2026-0628), so it is read, and the service goes on.
+    let one = Ok(vec![(vec![cells(&["a"])], 1, false)]);
+    assert_eq!(table(&mut conn, &root, "huge.xls").await, one);
     assert_eq!(table(&mut conn, &root, "book.ods").await.unwrap().len(), 2);
-    // Its dimensions make the child reserve about 2.7 GB it never touches: past Linux's
-    // `RLIMIT_AS` of 1 GiB, so it ends there; elsewhere the reservation stays virtual and
-    // the footprint small, so it is read.
-    let big = table(&mut conn, &root, "big.xls").await;
-    if cfg!(target_os = "linux") {
-        assert_eq!(big, Err("the workbook could not be read".into()));
-    } else {
-        assert_eq!(big, Ok(vec![(vec![cells(&["a"])], 1, false)]));
-    }
+    // Its dimensions claim about 2.7 GB: read too, within Linux's `RLIMIT_AS` of 1 GiB.
+    assert_eq!(table(&mut conn, &root, "big.xls").await, one);
     drop(conn);
     stop(daemon);
 }
