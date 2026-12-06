@@ -108,7 +108,7 @@ fn the_built_ins_have_no_problem_no_hint_and_only_their_accepted_warnings() {
         raw(ONE_DARK),
         vec![
             warning("colors.text-2", "colors.selected", 4.03, 4.5),
-            warning("syntax.name", "colors.bg", 4.39, 4.5),
+            warning("syntax.name", "colors.bg", 4.38, 4.5),
             warning("syntax.comment", "colors.bg", 3.73, 4.5),
             warning("colors.focus", "colors.bg", 2.47, 3.0),
         ]
@@ -340,6 +340,10 @@ fn a_theme_that_cannot_be_used_shows_the_built_in_of_its_appearance_with_the_rea
             json!({"extends": "b", "appearance": "light"}).to_string(),
         ),
         ("b.json", file("a")),
+        (
+            "on-bad-parent.json",
+            json!({"extends": "bad-parent"}).to_string(),
+        ),
     ];
     // Nine themes in a row (`deep-1` extends `deep-2` … `deep-9` extends One Light).
     let deep: Vec<(String, String)> = (1..=9)
@@ -439,6 +443,14 @@ fn a_theme_that_cannot_be_used_shows_the_built_in_of_its_appearance_with_the_rea
             "on-broken"
         )
     );
+    // No appearance of its own: its unusable parent's.
+    assert_eq!(
+        fallback("on-bad-parent"),
+        light(
+            "on-bad-parent can't be used: on-bad-parent.json: extends bad-parent, which can't be used. Showing One Light.",
+            "on-bad-parent"
+        )
+    );
     assert_eq!(
         fallback("self"),
         dark(
@@ -481,7 +493,8 @@ fn a_theme_that_cannot_be_used_shows_the_built_in_of_its_appearance_with_the_rea
             "{clipped} can't be used: there is no {clipped}.json in ~/.hive/themes. Showing One Dark."
         )]
     );
-    assert_eq!(resolve(&catalog, &long).id, long);
+    // The id echoed is clipped too.
+    assert_eq!(resolve(&catalog, &long).id, clipped);
 }
 
 #[test]
@@ -778,7 +791,7 @@ fn contrast_warnings_name_the_pair_its_ratio_and_threshold() {
             ("colors.text", "colors.hover", None, 4.5),
             ("colors.text-2", "colors.hover", None, 4.5),
             // `text-2` changed: One Dark's accepted pair no longer is.
-            ("colors.text-2", "colors.selected", Some(4.04), 4.5),
+            ("colors.text-2", "colors.selected", Some(4.03), 4.5),
             ("diff.added", "colors.hover", None, 4.5),
             ("diff.modified", "colors.hover", None, 4.5),
             ("diff.removed", "colors.hover", None, 4.5),
@@ -787,12 +800,24 @@ fn contrast_warnings_name_the_pair_its_ratio_and_threshold() {
             ("colorblind.diff.modified", "colors.hover", None, 4.5),
             ("colorblind.diff.removed", "colors.hover", None, 4.5),
             ("colorblind.diff.renamed", "colors.hover", None, 4.5),
-            ("syntax.name", "colors.bg", Some(4.39), 4.5),
-            ("colors.text-3", "colors.bg", Some(1.44), 3.0),
+            ("syntax.name", "colors.bg", Some(4.38), 4.5),
+            ("colors.text-3", "colors.bg", Some(1.43), 3.0),
             ("colors.text-3", "colors.panel", Some(1.28), 3.0),
             ("diff.hunk-text", "colors.bg + diff.hunk", Some(1.0), 3.0),
         ]
     );
+}
+
+#[test]
+fn a_ratio_is_shown_rounded_down_so_a_failing_pair_never_shows_as_passing() {
+    // 4.4998 against One Dark's background: 4.50 rounded, 4.49 shown.
+    let (_dir, catalog) = dusk(json!({"extends": "one-dark", "syntax": {"name": "#1da2a2"}}));
+    let warning = resolve(&catalog, "dusk")
+        .warnings
+        .into_iter()
+        .find(|w| w.text == "syntax.name")
+        .unwrap();
+    assert_eq!((warning.ratio, warning.needs), (Some(4.49), 4.5));
 }
 
 #[test]
@@ -933,10 +958,57 @@ fn a_missing_folder_has_only_the_built_ins_and_an_unreadable_one_says_why() {
     assert_eq!(themes.len(), 2);
     assert_eq!(problems.len(), 1);
     assert!(problems[0].starts_with(&format!("Can't read {}: ", file.display())));
-    let Control::Themes { themes, .. } = Catalog::default().list() else {
+    // The default: the built-ins alone, nothing read.
+    let builtins = Catalog::default();
+    assert!(builtins.files.is_empty());
+    let Control::Themes { themes, problems } = builtins.list() else {
         panic!()
     };
-    assert_eq!(themes.len(), 2);
+    assert_eq!((themes.len(), problems.len()), (2, 0));
+}
+
+#[test]
+fn the_folders_bad_names_stop_at_their_limit_and_the_rest_are_counted() {
+    let names = |count: usize| -> Vec<(String, String)> {
+        (0..count)
+            .map(|i| (format!("Bad{i:02}.json"), String::new()))
+            .collect()
+    };
+    let problems = |files: &[(String, String)]| {
+        let named: Vec<(&str, String)> =
+            files.iter().map(|(n, c)| (n.as_str(), c.clone())).collect();
+        let dir = folder(&named);
+        match Catalog::read(dir.path()).list() {
+            Control::Themes { problems, .. } => problems,
+            _ => panic!(),
+        }
+    };
+    let exact = problems(&names(NOTE_LIMIT));
+    assert_eq!(exact.len(), NOTE_LIMIT);
+    assert!(exact[0].starts_with("Bad00.json: "));
+    let over = problems(&names(NOTE_LIMIT + 3));
+    assert_eq!(over.len(), NOTE_LIMIT + 1);
+    // The first by name are listed.
+    assert!(over[NOTE_LIMIT - 1].starts_with("Bad31.json: "));
+    assert_eq!(over[NOTE_LIMIT], "… and 3 more");
+}
+
+#[test]
+fn the_64_themes_read_are_the_first_by_id_not_by_file_name() {
+    // `z-a.json` sorts before `z.json`, but the id `z` before `z-a`.
+    let mut files: Vec<(String, String)> = (0..THEME_LIMIT - 1)
+        .map(|i| (format!("t{i:02}.json"), String::new()))
+        .collect();
+    files.push(("z-a.json".into(), String::new()));
+    files.push(("z.json".into(), String::new()));
+    let named: Vec<(&str, String)> = files.iter().map(|(n, c)| (n.as_str(), c.clone())).collect();
+    let dir = folder(&named);
+    let catalog = Catalog::read(dir.path());
+    assert!(catalog.has("z") && !catalog.has("z-a"));
+    let Control::Themes { problems, .. } = catalog.list() else {
+        panic!()
+    };
+    assert_eq!(problems, ["Only 64 themes are read: z-a ignored"]);
 }
 
 #[test]
@@ -1018,6 +1090,21 @@ fn a_link_is_never_followed_and_an_unreadable_file_says_why() {
     let swapped = open(&dir.path().join("link.json")).unwrap_err();
     assert_eq!(swapped.raw_os_error(), Some(nix::libc::ELOOP));
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_swapped_in_after_the_check_opens_at_once_and_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("fifo.json");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).unwrap();
+    // On another thread, so a blocking open fails the test instead of hanging it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let opener =
+        std::thread::spawn(move || tx.send(open(&fifo).map(drop).map_err(|e| e.to_string())));
+    let opened = rx.recv_timeout(std::time::Duration::from_secs(5));
+    assert_eq!(opened, Ok(Err("not a regular file".into())));
+    assert!(opener.join().unwrap().is_ok());
 }
 
 #[test]

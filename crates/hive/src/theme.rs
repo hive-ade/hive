@@ -14,7 +14,7 @@
 
 mod keys;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::{fs, io};
 
@@ -25,6 +25,7 @@ use hive_protocol::theme::{
 use hive_protocol::{AppearanceSettings, Control};
 use serde_json::Value as Json;
 
+use crate::changes::open_nonblocking;
 use crate::contrast::{self, Rgb};
 use crate::git::read_limited;
 use keys::{Key, Kind, Out};
@@ -41,8 +42,12 @@ pub const NAME_LIMIT: usize = 64;
 pub const FAMILY_LIMIT: usize = 256;
 /// The most characters of a file quoted in a problem or a hint.
 pub const QUOTE_LIMIT: usize = 80;
-/// The most problems, and the most hints, kept of one file.
+/// The most problems, and the most hints, kept of one file; and the most file names of the
+/// folder listed as not ids.
 pub const NOTE_LIMIT: usize = 32;
+/// The most ids kept while the folder is listed: those read, then enough of the ignored ones to
+/// fill their (clipped) problem; the rest are only counted, so no folder fills the memory.
+const KEPT_IDS: usize = THEME_LIMIT + NOTE_LIMIT;
 
 /// The built-ins (#23), the roots of every chain.
 const BUILTINS: [(&str, &str); 2] = [
@@ -95,9 +100,14 @@ pub struct Catalog {
     problems: Vec<String>,
 }
 
+/// The built-ins alone; the disk is not touched.
 impl Default for Catalog {
     fn default() -> Self {
-        Self::read(Path::new(""))
+        Self {
+            builtins: BUILTINS.map(|(id, text)| parse(id, text.as_bytes()).unwrap_or_default()),
+            files: BTreeMap::new(),
+            problems: Vec::new(),
+        }
     }
 }
 
@@ -105,22 +115,19 @@ impl Catalog {
     /// The built-ins and the themes of `dir` (`~/.hive/themes`); a missing folder has none.
     /// Only `*.json` files are themes; hidden files are skipped.
     pub fn read(dir: &Path) -> Self {
-        let builtins = BUILTINS.map(|(id, text)| parse(id, text.as_bytes()).unwrap_or_default());
         let mut problems = Vec::new();
-        let mut names: Vec<String> = match fs::read_dir(dir) {
-            Ok(entries) => entries
-                .filter_map(Result::ok)
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect(),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => Some(entries),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => {
                 problems.push(format!("Can't read {}: {e}", dir.display()));
-                Vec::new()
+                None
             }
         };
-        names.sort();
-        let mut ids = Vec::new();
-        for name in names {
+        let (mut ids, mut bad, mut more_bad) = (BTreeSet::new(), BTreeSet::new(), 0);
+        let mut shadowed = [false; BUILTINS.len()];
+        for entry in entries.into_iter().flatten().filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
             let Some(id) = name
                 .strip_suffix(".json")
                 .filter(|_| !name.starts_with('.'))
@@ -128,18 +135,28 @@ impl Catalog {
                 continue;
             };
             if !is_id(id) {
-                problems.push(format!(
-                    "{}: a theme's file name is lower case letters, digits, '.', '_' and '-'",
-                    clip(&name)
-                ));
-            } else if builtin(id).is_some() {
-                problems.push(format!(
-                    "{id} is a built-in theme: name yours otherwise and set \"extends\": \"{id}\""
-                ));
+                more_bad += keep(&mut bad, name, NOTE_LIMIT);
+            } else if let Some(index) = builtin(id) {
+                shadowed[index] = true;
             } else {
-                ids.push(id.to_owned());
+                keep(&mut ids, id.to_owned(), KEPT_IDS);
             }
         }
+        for name in &bad {
+            problems.push(format!(
+                "{}: a theme's file name is lower case letters, digits, '.', '_' and '-'",
+                clip(name)
+            ));
+        }
+        if more_bad > 0 {
+            problems.push(format!("… and {more_bad} more"));
+        }
+        for ((id, _), _) in BUILTINS.iter().zip(shadowed).filter(|(_, named)| *named) {
+            problems.push(format!(
+                "{id} is a built-in theme: name yours otherwise and set \"extends\": \"{id}\""
+            ));
+        }
+        let mut ids: Vec<String> = ids.into_iter().collect();
         if ids.len() > THEME_LIMIT {
             let ignored = ids.split_off(THEME_LIMIT).join(", ");
             problems.push(format!(
@@ -156,9 +173,9 @@ impl Catalog {
             })
             .collect();
         Self {
-            builtins,
             files,
             problems,
+            ..Self::default()
         }
     }
 
@@ -232,7 +249,7 @@ impl Catalog {
                     "{name} can't be used: {}. Showing {}.",
                     failed.reason, theme.name
                 )];
-                theme.id = id.to_owned();
+                theme.id = clip(id);
                 theme.name = name;
                 theme.fallback = true;
                 theme
@@ -265,8 +282,10 @@ impl Catalog {
                     return Err(fail(format!("{child}: extends {at}, which is not a theme")));
                 }
                 (Some(Err(unusable)), None) => return Err(unusable.clone()),
-                (Some(Err(_)), Some(child)) => {
-                    return Err(fail(format!("{child}: extends {at}, which can't be used")));
+                (Some(Err(unusable)), Some(child)) => {
+                    let mut failed = fail(format!("{child}: extends {at}, which can't be used"));
+                    failed.appearance = failed.appearance.or(unusable.appearance);
+                    return Err(failed);
                 }
                 (Some(Ok(layer)), _) => layer,
             };
@@ -390,13 +409,19 @@ fn builtin(id: &str) -> Option<usize> {
 }
 
 /// A theme's id: the file name without `.json`, `^[a-z0-9][a-z0-9._-]{0,63}$`.
-fn is_id(id: &str) -> bool {
+pub fn is_id(id: &str) -> bool {
     let first = id.bytes().next();
     first.is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         && id.len() <= NAME_LIMIT
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+}
+
+/// Adds `item` to `kept`, which holds the first `limit` in order: 1 when one falls out.
+fn keep(kept: &mut BTreeSet<String>, item: String, limit: usize) -> usize {
+    kept.insert(item);
+    usize::from(kept.len() > limit && kept.pop_last().is_some())
 }
 
 /// `text`, cut at [`QUOTE_LIMIT`] characters with `…`.
@@ -426,16 +451,15 @@ fn read_file(path: &Path) -> Result<Vec<u8>, Unusable> {
     read_limited(&mut opened, FILE_LIMIT).map_err(|e| fail(e.to_string()))
 }
 
-/// `path` opened for reading; on Unix a link swapped in after the check is refused too.
+/// `path` opened for reading only while it is still a regular file: a link or a FIFO swapped in
+/// after the check is neither followed nor waited on ([`open_nonblocking`]), and refused.
 fn open(path: &Path) -> io::Result<fs::File> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(nix::libc::O_NOFOLLOW);
+    let file = open_nonblocking(path)?;
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(io::Error::other("not a regular file"))
     }
-    options.open(path)
 }
 
 /// The theme `id` from its file's `bytes`.
@@ -711,7 +735,8 @@ fn warnings(
             warnings.push(ContrastWarning {
                 text: pair.text.clone(),
                 background: pair.on.join(" + "),
-                ratio: ratio.map(|r| (r * 100.0).round() / 100.0),
+                // Rounded down, so a failing pair never shows a passing ratio.
+                ratio: ratio.map(|r| (r * 100.0).floor() / 100.0),
                 needs,
             });
         }

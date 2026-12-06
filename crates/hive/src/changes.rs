@@ -686,7 +686,7 @@ pub fn count_lines(path: &Path, budget: &mut u64) -> Option<u64> {
 /// at once and reads as empty or fails, where a blocking open would wait for a writer forever.
 /// Nor through a link swapped in for it after its check (`O_NOFOLLOW`, TODO 24.7).
 #[cfg(unix)]
-fn open_nonblocking(path: &Path) -> io::Result<std::fs::File> {
+pub(crate) fn open_nonblocking(path: &Path) -> io::Result<std::fs::File> {
     use nix::fcntl::OFlag;
     use std::fs::OpenOptions;
     use std::os::unix::fs::OpenOptionsExt;
@@ -697,7 +697,7 @@ fn open_nonblocking(path: &Path) -> io::Result<std::fs::File> {
 }
 
 #[cfg(windows)]
-use crate::windows::open_nonblocking;
+pub(crate) use crate::windows::open_nonblocking;
 
 fn lossy(path: &[u8]) -> String {
     String::from_utf8_lossy(path).into_owned()

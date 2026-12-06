@@ -8,18 +8,20 @@ import { watchColorScheme } from "./window";
 
 afterEach(() => useHive.setState(initialState, true));
 
-const withTheme = (theme: "one-dark" | "one-light" | "system") => ({
+const withTheme = (theme: string) => ({
   ...DEFAULT_SETTINGS,
   appearance: { ...DEFAULT_SETTINGS.appearance, theme },
 });
 
 test("the theme shown is the setting's, or the system's for System", () => {
-  const s = (theme: "one-dark" | "one-light" | "system", systemTheme: "one-dark" | "one-light") =>
+  const s = (theme: string, systemTheme: "one-dark" | "one-light") =>
     appliedTheme({ settings: withTheme(theme), systemTheme });
   expect(s("one-light", "one-dark")).toBe("one-light");
   expect(s("one-dark", "one-light")).toBe("one-dark");
   expect(s("system", "one-light")).toBe("one-light");
   expect(s("system", "one-dark")).toBe("one-dark");
+  // A theme from a file (30.5) shows One Dark until the app applies those.
+  expect(s("dusk", "one-light")).toBe("one-dark");
   setSystemTheme("one-light");
   expect(useHive.getState().systemTheme).toBe("one-light");
 });

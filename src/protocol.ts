@@ -1074,9 +1074,14 @@ export type Settings = {
     /** New terminals' shell when the service runs natively on Windows; ignored elsewhere. */
     shell: "default" | "cmd" | "git_bash";
   };
-  /** `diff_colors`: the diff's green and red, or blue and orange (28.6). */
+  /**
+   * `theme`: a theme's id or "system" (30.5), which shows `dark_theme` or `light_theme` by the
+   * system's appearance. `diff_colors`: the diff's green and red, or blue and orange (28.6).
+   */
   appearance: {
-    theme: "one-dark" | "one-light" | "system";
+    theme: string;
+    dark_theme: string;
+    light_theme: string;
     diff_colors: "standard" | "color-blind";
   };
   /**

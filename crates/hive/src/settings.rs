@@ -16,6 +16,7 @@ use hive_protocol::{
 
 use crate::git::read_limited;
 use crate::spaces;
+use crate::theme;
 use crate::wrapper::write_atomic;
 
 /// Largest settings file read or written.
@@ -606,6 +607,20 @@ pub fn check(settings: &Settings) -> Result<(), String> {
     )?;
     range("agents.silence_secs", settings.agents.silence_secs, 2, 60)?;
     text("terminal.font_family", &terminal.font_family)?;
+    let appearance = &settings.appearance;
+    // `system` is an id too: no theme file can take it from the setting.
+    for (name, id) in [
+        ("appearance.theme", &appearance.theme),
+        ("appearance.dark_theme", &appearance.dark_theme),
+        ("appearance.light_theme", &appearance.light_theme),
+    ] {
+        if !theme::is_id(id) {
+            return Err(format!(
+                "{name} must be a theme's id: lower case letters, digits, '.', '_' and '-', at most {} characters",
+                theme::NAME_LIMIT
+            ));
+        }
+    }
     if let Some(base) = &settings.worktrees.default_base {
         text("worktrees.default_base", base)?;
     }
@@ -850,6 +865,10 @@ mod tests {
                 "unknown variant `zsh`, expected one of `default`, `cmd`, `git_bash`",
             ),
             (
+                r#"{"appearance":{"theme":"Dusk"}}"#,
+                "appearance.theme must be a theme's id",
+            ),
+            (
                 r#"{"appearance":{"diff_colors":"red-green"}}"#,
                 "unknown variant `red-green`, expected `standard` or `color-blind`",
             ),
@@ -887,6 +906,40 @@ mod tests {
         std::fs::write(blocked.path().join("hive"), "").unwrap();
         let store = Store::load(blocked.path().join("hive/settings.json"));
         assert!(store.ensure_file().is_err());
+    }
+
+    #[test]
+    fn theme_settings_are_ids_or_refused() {
+        let (_tmp, store) = store();
+        type Field = fn(&mut Settings) -> &mut String;
+        let fields: [(&str, Field); 3] = [
+            ("appearance.theme", |s| &mut s.appearance.theme),
+            ("appearance.dark_theme", |s| &mut s.appearance.dark_theme),
+            ("appearance.light_theme", |s| &mut s.appearance.light_theme),
+        ];
+        for (name, field) in fields {
+            for good in ["system", "dusk", "0.a_b-c", &"a".repeat(theme::NAME_LIMIT)] {
+                let mut settings = Settings::default();
+                *field(&mut settings) = good.into();
+                assert!(store.set(settings).is_ok(), "{name} {good}");
+            }
+            for bad in [
+                "",
+                "Dusk",
+                "-dusk",
+                "a/b",
+                &"a".repeat(theme::NAME_LIMIT + 1),
+            ] {
+                let mut settings = Settings::default();
+                *field(&mut settings) = bad.into();
+                let refused = store.set(settings).unwrap_err();
+                assert!(
+                    refused.starts_with(&format!("{name} must be a theme's id: ")),
+                    "{refused}"
+                );
+                assert!(!refused.contains(bad) || bad.is_empty(), "never echoed");
+            }
+        }
     }
 
     #[test]
