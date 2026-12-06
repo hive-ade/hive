@@ -885,10 +885,8 @@ impl Manager {
                 };
                 server.phase = Phase::Up { incremental };
                 let project = server.project.clone();
-                let ids: Vec<(String, String)> = (state.docs.iter())
-                    .filter(|((w, _), d)| *w == key.0 && d.language == key.1)
-                    .map(|(id, _)| id.clone())
-                    .collect();
+                // Only its files can be waiting for it: `sync` passes over the others.
+                let ids: Vec<(String, String)> = state.docs.keys().cloned().collect();
                 for id in ids {
                     self.sync(&mut state, &id);
                 }

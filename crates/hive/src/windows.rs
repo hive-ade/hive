@@ -2289,6 +2289,20 @@ mod tests {
     }
 
     #[test]
+    fn a_tree_killed_ends_at_once() {
+        // `cmd` waits for the `ping` it starts (about 30 s): both end.
+        let mut cmd = std::process::Command::new("cmd")
+            .args(["/c", "ping -n 30 127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        kill_tree(cmd.id());
+        assert!(!cmd.wait().unwrap().success());
+        assert!(start.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
     fn data_and_settings_go_in_the_app_data_folders() {
         let paths = resolve(&[
             ("LOCALAPPDATA", r"C:\L"),
