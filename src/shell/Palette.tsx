@@ -229,7 +229,7 @@ export function places(s: HiveState): PaletteItem[] {
 }
 
 /** Shows theme `id`: the setting saved, the service then sends it (30.5). */
-const showTheme = (id: string) =>
+export const showTheme = (id: string) =>
   saveSettings((s) => {
     s.appearance.theme = id;
   });

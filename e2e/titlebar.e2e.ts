@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { pickTheme } from "./theme";
 
 // 17.15: the macOS title bar as WKWebView's engine draws it, in both themes: room on the left
 // for the native traffic lights, the brand, the bell, no window buttons of Hive's own. A Mac
@@ -15,9 +16,7 @@ for (const theme of ["one-dark", "one-light"]) {
     // Once the settings are in (they set the theme), the theme under test.
     const tree = page.getByRole("navigation", { name: "Projects" });
     await expect(tree.getByRole("button", { name: "fix-login" })).toBeVisible();
-    await page.evaluate((theme) => {
-      document.documentElement.dataset.theme = theme;
-    }, theme);
+    await pickTheme(page, theme);
     const bar = page.locator("header.titlebar");
     await expect(bar).toHaveCSS(
       "background-color",

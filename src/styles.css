@@ -45,7 +45,7 @@
   --focus: #47679e;
   --accent: #74ade8; /* primary action */
   --accent-hover: #8bbbee;
-  --accent-disabled: #3e4a5c; /* the primary button disabled, in both themes */
+  --accent-disabled: #3e4a5c; /* the primary button disabled */
   --on-accent: #1f2329;
   --on-accent-border: rgba(31, 35, 41, 0.35); /* a kbd chip on the primary button */
   --text: #dce0e5;

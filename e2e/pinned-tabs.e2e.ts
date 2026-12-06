@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
 import { mac, mod } from "./host";
+import { pickTheme } from "./theme";
 
 // 29.2 (docs/spike/pinned-tabs.md): a pinned tab has a pin in its ×'s place, and every way the
 // user closes a tab leaves it open (its menu's Close is disabled; ⌘W and the palette's Close show
@@ -26,12 +27,7 @@ for (const theme of ["one-dark", "one-light"]) {
     page,
   }) => {
     // Once the settings have loaded (the tree is listed), the theme set here stays.
-    const setTheme = async () => {
-      await page.evaluate((t) => {
-        document.documentElement.dataset.theme = t;
-      }, theme);
-      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-    };
+    const setTheme = () => pickTheme(page, theme);
     await page.goto("/");
     const tree = page.getByRole("navigation", { name: "Projects" });
     const bar = page.getByRole("tablist", { name: "Open terminals and files" });

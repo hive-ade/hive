@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { mod } from "./host";
+import { pickTheme } from "./theme";
 
 // 26.18: a remote host in the interface, with the mock's second host `gpu-box` (`?mock=remote`):
 // the space switcher lists its spaces, a terminal of a host that is down shows "Reconnecting to
@@ -12,9 +13,7 @@ async function open(page: Page, theme: string) {
   const tree = page.getByRole("navigation", { name: "Projects" });
   await expect(tree.getByRole("button", { name: "fix-login" })).toBeVisible();
   await expect(page.locator(".hosts-item")).toHaveText("1 host");
-  await page.evaluate((t) => {
-    document.documentElement.dataset.theme = t;
-  }, theme);
+  await pickTheme(page, theme);
   return tree;
 }
 

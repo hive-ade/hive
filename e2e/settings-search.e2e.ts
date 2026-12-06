@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { mod } from "./host";
+import { pickTheme } from "./theme";
 
 // 29.6: inside Settings, a search field (the shared `SearchField`) has the height, padding and
 // font size of Settings' other text inputs; the compact ones of the right panel, the Sessions
@@ -33,9 +34,7 @@ async function open(page: Page, theme: string) {
   await page.goto("/?mock=remote&hosts=50");
   const tree = page.getByRole("navigation", { name: "Projects" });
   await tree.getByRole("button", { name: "fix-login" }).click();
-  await page.evaluate((t) => {
-    document.documentElement.dataset.theme = t;
-  }, theme);
+  await pickTheme(page, theme);
 }
 
 for (const theme of ["one-dark", "one-light"]) {

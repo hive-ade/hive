@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { mod } from "./host";
+import { pickTheme } from "./theme";
 
 /** The colour on screen at a 1×1 px point, as [r, g, b]. */
 async function pixel(page: Page, x: number, y: number): Promise<number[]> {
@@ -72,9 +73,7 @@ for (const theme of ["one-dark", "one-light"]) {
     const view = page.getByRole("region", { name: "src/auth/session.ts" });
     await expect(view.locator(".cm-content")).toBeVisible();
     // The settings have loaded by now, so the theme set here stays.
-    await page.evaluate((t) => {
-      document.documentElement.dataset.theme = t;
-    }, theme);
+    await pickTheme(page, theme);
     await expect
       .poll(() =>
         page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg")),
