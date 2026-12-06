@@ -17,6 +17,7 @@
 //!   waits for its answer, which a later [`Manager::cancel`] ends; [`capped`] cuts a list.
 
 pub mod discover;
+mod hover;
 pub mod lsp;
 mod server;
 pub mod text;

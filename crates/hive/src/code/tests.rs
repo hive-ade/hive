@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hive_protocol::{CodeServerSetting, ProjectSettings};
+use hive_protocol::{CodeRange, CodeServerSetting, HOVER_LIMIT, ProjectSettings};
 
 use super::*;
 
@@ -1154,4 +1154,77 @@ async fn a_query_right_after_a_reopen_counts_from_it() {
         .manager
         .request((1, 0), (&w, "a.fk"), "test/echo", Map::new(), None);
     assert_eq!(asked.await, Ok(json!({"method": "test/echo"})));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hover_is_the_servers_text_as_markdown_clipped_with_its_range() {
+    let mut fixture = Fixture::new(&["hover"]);
+    let w = fixture.worktree("w");
+    let manager = fixture.manager.clone();
+    let hover = |seq, at| manager.hover((1, seq), (&w, "a.fk"), at, 9);
+    // No file open: nothing.
+    assert_eq!(hover(0, 0).await, (String::new(), None));
+    fixture.open("a.fk", "x0\nx1y\nz2\nw3\nv4\n");
+    fixture.status(CodeState::Ready).await;
+    let none = |markdown: &str| (markdown.to_owned(), None);
+    assert_eq!(hover(0, 0).await, none("**x**: number"));
+    let asked = fixture.logged("textDocument/hover", 1).await;
+    let uri = lsp::uri(&format!("{w}/a.fk"));
+    assert_eq!(
+        asked[0],
+        json!({"position": {"line": 0, "character": 0}, "textDocument": {"uri": uri}})
+    );
+    let listed = "A *value*\n\n```rust\nlet x: u8\n```".to_owned();
+    assert_eq!(
+        hover(0, 4).await,
+        (listed, Some(CodeRange { from: 4, to: 6 }))
+    );
+    assert_eq!(hover(0, 7).await, none("a \\< b"));
+    let (big, range) = hover(0, 10).await;
+    assert_eq!((big.len(), range), (HOVER_LIMIT / 3 * 3, None));
+    assert!(big.chars().all(|c| c == '€'));
+    // A range past the text is left out; `null` is nothing.
+    assert_eq!(hover(0, 13).await, none("far"));
+    assert_eq!(hover(0, 16).await, none(""));
+    // Asked about an older text: nothing, and the server is not asked.
+    assert_eq!(fixture.edit(1, &[(0, 0, "a")]), Ok(()));
+    assert_eq!(hover(0, 1).await, none(""));
+    assert_eq!(fixture.logged("textDocument/hover", 6).await.len(), 6);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_cannot_hover_is_never_asked() {
+    let mut fixture = Fixture::new(&[]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    let hover = fixture.manager.hover((1, 0), (&w, "a.fk"), 0, 1);
+    assert_eq!(hover.await, (String::new(), None));
+    let _ = fixture
+        .manager
+        .request((1, 0), (&w, "a.fk"), "test/echo", Map::new(), None)
+        .await;
+    let log = log_lines(&fixture.log());
+    assert!(log.iter().all(|l| l["method"] != "textDocument/hover"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hovers_range_is_taken_only_inside_the_text_it_was_asked_about() {
+    let fixture = Fixture::new(&["hover"]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "ab\ncd");
+    let range = |seq, start: (u32, u32), end: (u32, u32)| {
+        let at = |(line, character)| json!({"line": line, "character": character});
+        let value = json!({"start": at(start), "end": at(end)});
+        fixture.manager.hover_range((1, seq), (&w, "a.fk"), &value)
+    };
+    let empty = Some(CodeRange { from: 4, to: 4 });
+    assert_eq!(range(0, (1, 1), (1, 1)), empty);
+    assert_eq!(range(0, (1, 1), (0, 1)), None);
+    assert_eq!(range(0, (0, 0), (2, 0)), None);
+    assert_eq!(range(1, (0, 0), (0, 1)), None);
+    let other = fixture
+        .manager
+        .hover_range((2, 0), (&w, "a.fk"), &json!({}));
+    assert_eq!(other, None);
 }

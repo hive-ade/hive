@@ -258,6 +258,7 @@ fn main() {
             commands::trust_project,
             commands::get_code_log,
             commands::list_code_servers,
+            commands::hover,
             commands::list_dirs,
             commands::list_sessions,
             commands::locate_session,

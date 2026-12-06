@@ -1586,6 +1586,25 @@ pub enum Control {
     CodeServers {
         servers: Vec<CodeServerInfo>,
     },
+    /// App → service (30.4a): the server's type and docs for the name at `at` (a UTF-16 offset)
+    /// of the open file `path`, in its text at `seq` (its last `code_edit`'s, 0 after
+    /// `code_open`). Answered by `HoverInfo` with `id`.
+    Hover {
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        at: u32,
+    },
+    /// The answer to `hover` `id` (30.4a): the server's text as Markdown, at most
+    /// [`HOVER_LIMIT`] bytes; empty when there is none to show (no server, one that cannot
+    /// hover, a text that changed since, a failure). `range` is the name it is about, when the
+    /// server said.
+    HoverInfo {
+        id: u64,
+        markdown: String,
+        range: Option<CodeRange>,
+    },
     /// App → service: where Windows sees this file, to open it with its default app; an empty
     /// `path` is the worktree's folder, for the Windows Explorer. With `reveal`, a file or
     /// folder to show in the Explorer or the Finder, never to open (D19.1). Answered by
@@ -3045,6 +3064,8 @@ pub const CODE_CHANGES: usize = 1000;
 pub const CODE_EDIT_TEXT: usize = 1_048_576; // 1 MiB
 /// The most bytes of a server's error output kept, for `code_log`.
 pub const CODE_LOG_LIMIT: usize = 65_536;
+/// The most bytes of a `hover_info`'s Markdown (30.4a, spike §6.3).
+pub const HOVER_LIMIT: usize = 32_768;
 
 /// One edit of an open file's buffer (30.2a): the text from `from` to `to` (UTF-16 offsets in
 /// the text before it) replaced by `text`.
@@ -3053,6 +3074,13 @@ pub struct CodeChange {
     pub from: u32,
     pub to: u32,
     pub text: String,
+}
+
+/// A range of an open file's text (30.4a): UTF-16 offsets, as [`CodeChange`]'s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeRange {
+    pub from: u32,
+    pub to: u32,
 }
 
 /// A worktree's language server's state, as the file's header shows it (30.2a, spike §6.6).
