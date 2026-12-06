@@ -10,13 +10,52 @@ import {
 } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import type { Extension } from "@codemirror/state";
-import { tags as t } from "@lezer/highlight";
+import { tags as t, tagHighlighter } from "@lezer/highlight";
 
 /**
  * The editor's languages by file name (30.1, code-intelligence spike §3.2): language-data's, with
  * Hive's own descriptions before them for what it leaves plain. Every token gets a standard
- * `@lezer/highlight` tag, coloured by the editor's highlight style (`--syn-*`).
+ * `@lezer/highlight` tag, coloured by `codeHighlighter`.
  */
+
+/**
+ * The code's tokens as classes (30.5a): One Dark's highlight groups (`oneDarkHighlightStyle`,
+ * rule for rule) as `tok-*` classes, which `src/styles.css` colours with the theme's `--syn-*`
+ * tokens, in the editor, the diff and the Markdown preview alike. A later rule for a tag wins.
+ */
+export const codeHighlighter = tagHighlighter([
+  { tag: t.keyword, class: "tok-keyword" },
+  { tag: [t.name, t.deleted, t.character, t.propertyName, t.macroName], class: "tok-name" },
+  { tag: [t.function(t.variableName), t.labelName], class: "tok-function" },
+  { tag: [t.color, t.constant(t.name), t.standard(t.name)], class: "tok-constant" },
+  { tag: [t.definition(t.name), t.separator], class: "tok-plain" },
+  {
+    tag: [
+      t.typeName,
+      t.className,
+      t.number,
+      t.changed,
+      t.annotation,
+      t.modifier,
+      t.self,
+      t.namespace,
+    ],
+    class: "tok-type",
+  },
+  {
+    tag: [t.operator, t.operatorKeyword, t.url, t.escape, t.regexp, t.special(t.string)],
+    class: "tok-operator",
+  },
+  { tag: [t.meta, t.comment], class: "tok-comment" },
+  { tag: t.strong, class: "tok-strong" },
+  { tag: t.emphasis, class: "tok-emphasis" },
+  { tag: t.strikethrough, class: "tok-strikethrough" },
+  { tag: t.link, class: "tok-link" },
+  { tag: t.heading, class: "tok-heading" },
+  { tag: [t.atom, t.bool, t.special(t.variableName)], class: "tok-constant" },
+  { tag: [t.processingInstruction, t.string, t.inserted], class: "tok-string" },
+  { tag: t.invalid, class: "tok-invalid" },
+]);
 
 /** A block comment's state: whether the line starts inside one. */
 type Comment = { comment: boolean };
@@ -300,7 +339,7 @@ function yamlValues(): Promise<Extension> {
     const yaml = await LanguageDescription.matchLanguageName(languages, "YAML")?.load();
     const style = (scope: Language) =>
       syntaxHighlighting(
-        HighlightStyle.define([{ tag: t.content, color: "var(--syn-string)" }], { scope }),
+        HighlightStyle.define([{ tag: t.content, class: "tok-string" }], { scope }),
       );
     return yaml ? style(yaml.language) : [];
   })();

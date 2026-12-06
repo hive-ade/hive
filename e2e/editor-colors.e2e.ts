@@ -1,11 +1,14 @@
 import { expect, test } from "@playwright/test";
 
-/** Each theme's code colours (28.25): a keyword, a string, a comment and the plain text. */
+/**
+ * Each theme's code colours (28.25, 30.5a): a keyword, a string, a comment (Zed's, italic, as in the
+ * Markdown preview) and the plain text.
+ */
 const THEMES = {
   "one-dark": {
     keyword: "rgb(198, 120, 221)",
     string: "rgb(152, 195, 121)",
-    comment: "rgb(125, 135, 153)",
+    comment: "rgb(127, 132, 142)",
     plain: "rgb(171, 178, 191)",
   },
   "one-light": {
@@ -44,6 +47,8 @@ test("the editor's code takes One Dark's colours in One Dark and One Light's in 
     }, theme);
     await expect(token("import")).toHaveCSS("color", colors.keyword);
     await expect(token("// 30 days")).toHaveCSS("color", colors.comment);
+    await expect(token("// 30 days")).toHaveCSS("font-style", "italic");
+    await expect(token("import")).toHaveCSS("font-style", "normal");
     await expect(content).toHaveCSS("color", colors.plain);
     await expect(content.locator("span", { hasText: /^"/ }).first()).toHaveCSS(
       "color",

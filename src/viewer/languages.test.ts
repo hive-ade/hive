@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
-import { highlightTree, tags as t, tagHighlighter } from "@lezer/highlight";
-import { languageFor } from "./languages";
+import { highlightTree, type Tag, tags as t, tagHighlighter } from "@lezer/highlight";
+import { codeHighlighter, languageFor } from "./languages";
 
 const fixture = (name: string) => readFileSync(join(import.meta.dir, "fixtures", name), "utf8");
 
@@ -448,3 +448,137 @@ test("one long line parses in linear time in every Hive mode (30.1)", async () =
     }
   }
 }, 120_000);
+
+// One Dark's highlight style (`oneDarkHighlightStyle`), rule for rule, as classes (28.25, 30.5a).
+test("every highlight group gets One Dark's class, its later rule winning (30.5a)", () => {
+  const groups: [Tag, string][] = [
+    [t.keyword, "tok-keyword"],
+    [t.controlKeyword, "tok-keyword"],
+    [t.name, "tok-name"],
+    [t.propertyName, "tok-name"],
+    [t.deleted, "tok-name"],
+    [t.character, "tok-name"],
+    [t.macroName, "tok-name"],
+    [t.function(t.variableName), "tok-function"],
+    [t.labelName, "tok-function"],
+    [t.color, "tok-constant"],
+    [t.constant(t.name), "tok-constant"],
+    [t.standard(t.name), "tok-constant"],
+    [t.atom, "tok-constant"],
+    [t.bool, "tok-constant"],
+    [t.special(t.variableName), "tok-constant"],
+    [t.definition(t.name), "tok-plain"],
+    [t.separator, "tok-plain"],
+    [t.typeName, "tok-type"],
+    [t.className, "tok-type"],
+    [t.number, "tok-type"],
+    [t.changed, "tok-type"],
+    [t.annotation, "tok-type"],
+    [t.modifier, "tok-type"],
+    [t.self, "tok-type"],
+    [t.namespace, "tok-type"],
+    [t.operator, "tok-operator"],
+    [t.operatorKeyword, "tok-operator"],
+    [t.url, "tok-operator"],
+    [t.escape, "tok-operator"],
+    [t.regexp, "tok-operator"],
+    [t.special(t.string), "tok-operator"],
+    // oneDark's link rule comes after its operator rule, so a link is a link.
+    [t.link, "tok-link"],
+    [t.meta, "tok-comment"],
+    [t.comment, "tok-comment"],
+    [t.lineComment, "tok-comment"],
+    [t.strong, "tok-strong"],
+    [t.emphasis, "tok-emphasis"],
+    [t.strikethrough, "tok-strikethrough"],
+    [t.heading, "tok-heading"],
+    [t.heading1, "tok-heading"],
+    [t.processingInstruction, "tok-string"],
+    [t.string, "tok-string"],
+    [t.inserted, "tok-string"],
+    [t.invalid, "tok-invalid"],
+  ];
+  for (const [tag, cls] of groups) {
+    expect({ tag: `${tag}`, cls: codeHighlighter.style([tag]) }).toEqual({ tag: `${tag}`, cls });
+  }
+  expect(codeHighlighter.style([t.content])).toBeNull();
+  // A heading's mark has both classes; the style sheet's order decides (below).
+  expect(codeHighlighter.style([t.heading, t.processingInstruction])).toBe(
+    "tok-heading tok-string",
+  );
+});
+
+/** Every rule of `selector` in src/styles.css, in order: its place and its declarations. */
+function rulesOf(css: string, selector: string): [number, string[]][] {
+  const found: [number, string[]][] = [];
+  let at = css.indexOf(`\n${selector} {\n`);
+  while (at >= 0) {
+    const body = css.slice(at + selector.length + 4, css.indexOf("}", at));
+    found.push([
+      at,
+      body
+        .split(";")
+        .map((d) => d.trim())
+        .filter(Boolean),
+    ]);
+    at = css.indexOf(`\n${selector} {\n`, at + 1);
+  }
+  return found;
+}
+
+test("the style sheet gives each class its group's tokens, in One Dark's rule order (30.5a)", () => {
+  const css = readFileSync(join(import.meta.dir, "..", "styles.css"), "utf8");
+  // The colour and markup rules, in oneDarkHighlightStyle's order: a later rule wins on a token
+  // with two classes (a heading's mark: the string's colour, the heading's bold).
+  const expected: [string, string[]][] = [
+    [".tok-keyword", ["color: var(--syn-keyword)"]],
+    [".tok-name", ["color: var(--syn-name)"]],
+    [".tok-function", ["color: var(--syn-function)"]],
+    [".tok-constant", ["color: var(--syn-constant)"]],
+    [".tok-plain", ["color: var(--syn-plain)"]],
+    [".tok-type", ["color: var(--syn-type)"]],
+    [".tok-operator", ["color: var(--syn-operator)"]],
+    [".tok-comment", ["color: var(--syn-comment)"]],
+    [".markdown-doc .tok-plain", ["color: inherit"]],
+    [".tok-strong", ["font-weight: bold"]],
+    [".tok-emphasis", ["font-style: italic"]],
+    [".tok-strikethrough", ["text-decoration: line-through"]],
+    [".tok-link", ["color: var(--syn-comment)", "text-decoration: underline"]],
+    [".tok-heading", ["color: var(--syn-name)", "font-weight: bold"]],
+    [".tok-string", ["color: var(--syn-string)"]],
+    [".tok-invalid", ["color: var(--syn-invalid)"]],
+  ];
+  let last = -1;
+  for (const [selector, declarations] of expected) {
+    const rule = rulesOf(css, selector).find(([, d]) => !d[0]?.startsWith("font-style: var"));
+    expect({ selector, declarations: rule?.[1] }).toEqual({ selector, declarations });
+    expect({ selector, after: (rule?.[0] ?? -1) > last }).toEqual({ selector, after: true });
+    last = rule?.[0] ?? -1;
+  }
+  // Each group's style and weight, before every colour, so markup's bold and italic win.
+  const firstColour = rulesOf(css, ".tok-keyword")[1]?.[0] ?? 0;
+  const groups = ["keyword", "name", "function", "constant", "plain", "type", "operator"];
+  for (const group of [...groups, "comment", "string", "invalid"]) {
+    const [at, shape] = rulesOf(css, `.tok-${group}`)[0] ?? [Infinity, []];
+    expect({ group, shape }).toEqual({
+      group,
+      shape: [`font-style: var(--syn-${group}-style)`, `font-weight: var(--syn-${group}-weight)`],
+    });
+    expect(at).toBeLessThan(firstColour);
+  }
+  // Every token those rules name is set in One Dark, and each colour also in One Light.
+  const block = (selector: string) => {
+    const start = css.indexOf(`\n${selector} {\n`);
+    return css.slice(start, css.indexOf("\n}", start));
+  };
+  const dark = block(":root");
+  const light = block(':root[data-theme="one-light"]');
+  const names = new Set([...css.matchAll(/var\((--syn-[a-z-]+)\)/g)].map((m) => m[1] as string));
+  expect(names.size).toBe(30);
+  for (const name of names) {
+    expect({ name, dark: dark.includes(`\n  ${name}: `) }).toEqual({ name, dark: true });
+    if (!/-(style|weight)$/.test(name)) {
+      expect({ name, light: light.includes(`\n  ${name}: `) }).toEqual({ name, light: true });
+    }
+  }
+});

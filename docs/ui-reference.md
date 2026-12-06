@@ -20,7 +20,7 @@ The tokens live as CSS custom properties in `src/styles.css`.
 | `--border` | `#464B57` | Borders ("Borda") |
 | `--border-subtle` | `#363C46` | Inner separators ("sutil") |
 | `--tree-line` | `#4A505C` | Subagent tree lines, Claude Code box border |
-| `--focus` | `#47679E` | Focus ring ("Foco"): `inset 0 0 0 1px` or `0 0 0 1px` |
+| `--focus` | `#47679E` | Focus ring ("Foco"): `inset 0 0 0 var(--focus-w)` or `0 0 0 var(--focus-w)` |
 | `--accent` | `#74ADE8` | Primary action ("Ação primária") |
 | `--accent-hover` | `#8BBBEE` | Primary button hover |
 | `--on-accent` | `#1F2329` | Text on the primary button |
@@ -30,9 +30,16 @@ The tokens live as CSS custom properties in `src/styles.css`.
 | `--text-4` | `#5D636F` | Breadcrumb separators, diff line numbers, kbd borders |
 | `--active-line` | `rgba(255,255,255,0.04)` | The editor's cursor line and its line number (14.3, the number in `--text`); translucent so a selection under it still shows. One Light: `rgba(0,0,0,0.04)` |
 | `--editor-selection` | `#3E4451` | The editor's and viewer's selected text (15.1), One Dark's own; under the cursor line's `--active-line`. One Light: `#5C78E23D` (Zed's, as the terminal's selection) |
-| `--close-hover` | `#C42B1C` | Window close button hover (text `#FFFFFF`) |
+| `--close-hover` | `#C42B1C` | Window close button hover (its cross `--on-close-hover`, `#FFFFFF`) |
+| `--accent-disabled` | `#3E4A5C` | Disabled primary button (with `--text-3` text), both themes |
+| `--on-accent-border` | `rgba(31,35,41,0.35)` | A kbd chip's border on the primary button |
+| `--danger-hover` | `#DB8A8E` | Danger button hover, both themes |
+| `--warning-surface` / `--warning-border` | `rgba(222,193,132,0.10)` / `0.28` | The editor's conflict banner |
+| `--match` | `rgba(222,193,132,0.3)` | Search result highlights in lists |
+| `--backdrop` | `rgba(18,20,24,0.55)` | Behind a modal dialog |
+| `--shadow` / `--shadow-picker` / `--shadow-toast` | `rgba(0,0,0,0.45)` / `0.4` / `0.3` | Shadow colours (dialogs and popovers / the picker / the terminal's search bar); their geometry is each rule's |
 
-Other values seen: canvas behind the prototype `#1B1E23` (not used in the app), disabled primary button `#3E4A5C` with `--text-3` text, dialog backdrop `rgba(18,20,24,0.55)`, dialog shadow `0 16px 40px rgba(0,0,0,0.45)`, picker shadow `0 12px 32px rgba(0,0,0,0.4)`, pending chip `rgba(222,193,132,0.10)` background (`0.18` hover) and `0.28` border, sidebar resize hover `rgba(71,103,158,0.6)`.
+Since 30.5a no colour outside these tokens is written in `src/styles.css` but the dev-server preview's white page. Other values seen: canvas behind the prototype `#1B1E23` (not used in the app), dialog shadow `0 16px 40px`, picker shadow `0 12px 32px`, pending chip `rgba(222,193,132,0.10)` background (`0.18` hover) and `0.28` border, sidebar resize hover `rgba(71,103,158,0.6)`.
 
 ### Agent states (color + Phosphor icon, TODO 7.6)
 
@@ -46,7 +53,7 @@ Other values seen: canvas behind the prototype `#1B1E23` (not used in the app), 
 | `--state-idle` | `#A1C181` | `CheckCircleIcon` | none |
 | `--state-ended` | `#878A98` | `StopCircleIcon` | none |
 
-Git status colors in the files panel: modified `#DEC184`, added `#A1C181`, deleted `#D07277` (strikethrough). Diff backgrounds: added `rgba(161,193,129,0.12)`, removed `rgba(208,114,119,0.12)`, hunk header `rgba(116,173,232,0.08)` with `#74ADE8` text.
+Git status colors in the files panel: modified `#DEC184`, added `#A1C181`, deleted `#D07277` (strikethrough). Diff backgrounds: added `rgba(161,193,129,0.12)`, removed `rgba(208,114,119,0.12)`, hunk header (collapsed lines) `--diff-hunk` `rgba(116,173,232,0.08)` with `--diff-hunk-text` (`#74ADE8`, One Light `#5C78E2`) text.
 
 Diff colors (28.6, the `appearance.diff_colors` setting, "Diff colors" in Settings → Appearance), set as `data-diff-colors` on the root and used by the diff view, the editor's gutter markers (14.4) and the files and Diff panels (status letters, names, `+a −d` counts):
 
@@ -61,9 +68,7 @@ Diff colors (28.6, the `appearance.diff_colors` setting, "Diff colors" in Settin
 
 Standard (28.24): the git status colors' hues, lightened in One Dark and darkened in One Light until they pass AA; the line tints stay the git colors'. Color-blind: added blue, removed orange, modified a yellow, renamed grey (blue is added's). In both palettes each color passes WCAG AA (4.5:1) as text on `--bg`, `--panel`, `--hover` and `--selected`, and `--text` passes on each line tint over `--bg`, in both themes: `src/contrast.test.ts`, with the reusable `passesAA` / `contrast` of `src/contrast.ts`.
 
-Code in the Markdown preview (14.6): `--syn-keyword`, `--syn-name`, `--syn-function`, `--syn-constant`, `--syn-type`, `--syn-operator`, `--syn-comment`, `--syn-string`, the editor's One Dark groups (`#C678DD`, `#E06C75`, `#61AFEF`, `#D19A66`, `#E5C07B`, `#56B6C2`, `#7F848E`, `#98C379`); One Light uses Atom One Light's.
-
-Code in the editor and the viewer (28.25): `codeHighlightStyle` (`src/viewer/editor.ts`), One Dark's highlight style rule for rule with each color a token, so it switches with the theme: the `--syn-*` above (except the comment), plus `--syn-plain` (text outside any token and definitions: `#ABB2BF`, One Light `#383A42`), `--editor-comment` (`#7D8799`, oneDark's; One Light `#A0A1A7`) and `--editor-invalid` (`#FFFFFF`; One Light `#383A42`).
+Code in the editor, the diff and the Markdown preview (14.6, 28.25, 30.5a): `codeHighlighter` (`src/viewer/languages.ts`) gives each token a `tok-*` class, One Dark's highlight groups rule for rule, and `src/styles.css` colours each class with its group's tokens: `--syn-keyword`, `--syn-name`, `--syn-function`, `--syn-constant`, `--syn-type`, `--syn-operator`, `--syn-comment`, `--syn-string`, `--syn-plain` (definitions and separators in the editor, and its text outside any token), `--syn-invalid` (`#C678DD`, `#E06C75`, `#61AFEF`, `#D19A66`, `#E5C07B`, `#56B6C2`, `#7F848E`, `#98C379`, `#ABB2BF`, `#FFFFFF`); One Light uses Atom One Light's. Each group also has `--syn-<group>-style` (`italic` or `normal`) and `--syn-<group>-weight` (`bold` or `normal`); comments are italic.
 
 `color-scheme` follows the theme (D20.5): `dark` in One Dark, `light` in One Light, so anything still native (a `<select>`'s popup, date inputs) matches the page.
 
@@ -79,8 +84,10 @@ IBM Plex Sans and IBM Plex Mono, weights 400/500/600, bundled with `@fontsource/
 | `--fs-mono` | 12.5px mono | Worktree and branch names, tabs, text fields |
 | `--fs-meta` | 11px | Time since, row badges, mono metadata |
 | `--fs-kbd` | 10.5px mono | Keyboard hints (`<kbd>`-like chips) |
+| `--fs-button-small` | 11.5px | Small buttons, segmented control, picker footer |
+| `--lh-body` | 18px | Body text's line height |
+| `--fs-code` / `--lh-code` | 12px / 18px | The editor's text (`--font-code`) |
 | — | 13px mono, line-height 19px | Terminal text |
-| — | 11.5px | Small buttons, segmented control, picker footer |
 
 ### Radii and sizes
 
@@ -92,6 +99,11 @@ IBM Plex Sans and IBM Plex Mono, weights 400/500/600, bundled with `@fontsource/
 | `--radius-lg` | 8px | Dialogs, worktree picker |
 | `--bar-h` | 34px | Title bar, sidebar header, tab bar, right panel header |
 | `--status-h` | 24px | Status bar |
+| `--row-project-h`, `--row-worktree-h`, `--row-subagent-h`, `--row-file-h`, `--row-picker-h`, `--row-branch-h` | 26, 24, 18, 22, 30, 24px | The row heights below |
+| `--button-h` / `--button-ghost-h` | 28px / 24px | Primary and secondary buttons / ghost buttons |
+| `--field-h` | 30px | Text fields and selects |
+| `--space-1` … `--space-8` | 2, 4, 6, 8, 10, 12, 16, 24px | The spacing scale: every padding, margin and gap of one of these sizes (others stay raw) |
+| `--border-w` / `--focus-w` | 1px / 1px | Every border / focus ring (`0 0 0 var(--focus-w)`) |
 | `--sidebar-w` | 264px | Sidebar width (resizable 200–440 in the prototype) |
 | `--right-w` | 380px | Right panel width (resizable 280–640), a 36px rail of view icons included (25.3). With the view closed only the rail shows, 36px wide, no icon selected (26.12). Tab order: the rail, then the X, then the view; closed, the rail alone |
 

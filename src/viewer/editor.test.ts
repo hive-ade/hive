@@ -6,10 +6,8 @@ import { getOriginalDoc } from "@codemirror/merge";
 import { SearchQuery, setSearchQuery } from "@codemirror/search";
 import { EditorState } from "@codemirror/state";
 import { runScopeHandlers } from "@codemirror/view";
-import { type Tag, tags as t } from "@lezer/highlight";
 import { toText } from "./buffer";
 import {
-  codeHighlightStyle,
   createEditor,
   createViewer,
   type Editor,
@@ -292,103 +290,76 @@ test("the selection is painted with the theme's token, in the editor and the vie
   viewer.show({ content: "one\n", original: null });
   for (const v of [view, viewer.view]) {
     const rules = rulesFor(v, "cm-selectionBackground");
-    const fixed = rules.findIndex((r) => /#3e4451/i.test(r));
+    const fixed = rules.findIndex((r) => /background(-color)?: ?#/.test(r));
     const ours = rules.findIndex((r) => r.includes("var(--editor-selection)"));
-    // oneDark's fixed colour stays loaded; ours, on the same selectors, comes after it.
+    // CodeMirror's base theme's fixed colour stays loaded; ours, on its selectors, comes after it.
     expect(fixed).toBeGreaterThanOrEqual(0);
     expect(ours).toBeGreaterThan(fixed);
     expect(rules[ours]).toContain("::selection");
   }
 });
 
-/** The colour `codeHighlightStyle` gives `tag`, as written in its rule. */
-function tokenColor(tag: Tag): string | undefined {
-  const cls = codeHighlightStyle.style([tag])?.split(" ")[0];
-  const rules = (codeHighlightStyle.module?.getRules() ?? "").split("\n");
-  const rule = rules.find((r) => cls !== undefined && r.startsWith(`.${cls} `));
-  return /color: ?(var\(--[\w-]+\))/.exec(rule ?? "")?.[1];
-}
-
-test("the code's colours are the theme's tokens, One Dark's highlight style rule for rule (28.25)", () => {
-  // oneDarkHighlightStyle's groups, each with its token.
-  const groups: [Tag, string][] = [
-    [t.keyword, "--syn-keyword"],
-    [t.propertyName, "--syn-name"],
-    [t.function(t.variableName), "--syn-function"],
-    [t.constant(t.name), "--syn-constant"],
-    [t.bool, "--syn-constant"],
-    [t.definition(t.name), "--syn-plain"],
-    [t.typeName, "--syn-type"],
-    [t.number, "--syn-type"],
-    [t.operator, "--syn-operator"],
-    [t.regexp, "--syn-operator"],
-    [t.comment, "--editor-comment"],
-    [t.link, "--editor-comment"],
-    [t.heading, "--syn-name"],
-    [t.string, "--syn-string"],
-    [t.invalid, "--editor-invalid"],
-  ];
-  for (const [tag, token] of groups) {
-    expect({ tag: `${tag}`, color: tokenColor(tag) }).toEqual({
-      tag: `${tag}`,
-      color: `var(${token})`,
-    });
+test("the editor's theme has no fixed colour or size: every one is a theme token (30.5a)", () => {
+  const { view } = editing("one\n");
+  const ours = rulesFor(view, "var(--").filter((r) => r.includes("var(--syn-plain)"));
+  expect(ours.length).toBe(1);
+  // Every rule of the theme (the one that starts with its scope class), cursor and diff included.
+  const scope = /^\.(\S+) /.exec(ours[0] ?? "")?.[1] ?? "none";
+  const theme = rulesFor(view, `.${scope}`).filter((r) => r.startsWith(`.${scope}`));
+  const css = theme.join("\n");
+  expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+  expect(css).not.toMatch(/(?<![\w-])(?!0px|3px|32px)\d+px/);
+  for (const token of [
+    "--fs-code",
+    "--lh-code",
+    "--space-2",
+    "--diff-hunk",
+    "--diff-hunk-text",
+    "--diff-added-line",
+    "--diff-removed",
+  ]) {
+    expect(css).toContain(`var(${token})`);
   }
-  // Every colour of the style is a token: none of One Dark's fixed ones is left.
-  const rules = codeHighlightStyle.module?.getRules() ?? "";
-  expect(rules).not.toMatch(/#[0-9a-f]{3,8}/i);
-  expect(rules).toMatch(/font-weight: ?bold/);
-  expect(rules).toMatch(/text-decoration: ?underline/);
+  expect(theme.find((r) => r.includes(".cm-cursor"))).toContain("var(--accent)");
 });
 
-test("the editor and the viewer paint code with the highlight style and the theme's plain text (28.25)", async () => {
+test("the editor and the viewer paint code with `tok-*` classes and the theme's plain text (30.5a)", async () => {
   const { view } = editing("const a = 1;\n", "src/a.ts");
   viewer = createViewer(document.body, "src/b.ts");
   viewer.show({ content: "const b = 2;\n", original: null });
-  const keyword = codeHighlightStyle.style([t.keyword])?.split(" ")[0] ?? "none";
   for (const v of [view, viewer.view]) {
-    await until(() => v.contentDOM.querySelector(`.${keyword}`) !== null);
-    expect(v.contentDOM.querySelector(`.${keyword}`)?.textContent).toBe("const");
-    // oneDark's fixed #abb2bf text stays loaded; ours, the theme's plain, comes after it.
+    await until(() => v.contentDOM.querySelector(".tok-keyword") !== null);
+    expect(v.contentDOM.querySelector(".tok-keyword")?.textContent).toBe("const");
+    expect(v.contentDOM.querySelector(".tok-type")?.textContent).toMatch(/[12]/);
+    // No fixed text colour (oneDark's #abb2bf is gone): the theme's plain.
     const rules = rulesFor(v, "color");
-    const fixed = rules.findIndex((r) => /^\.\S+ \{ color: #abb2bf;/i.test(r));
-    const ours = rules.findIndex((r) =>
-      /^\.\S+ \{ height: 100%;.* color: var\(--syn-plain\);/.test(r),
+    expect(rules.some((r) => /^\.\S+ \{ color: #/i.test(r))).toBe(false);
+    expect(rules.some((r) => /^\.\S+ \{ height: 100%;.* color: var\(--syn-plain\);/.test(r))).toBe(
+      true,
     );
-    expect(fixed).toBeGreaterThanOrEqual(0);
-    expect(ours).toBeGreaterThan(fixed);
   }
 });
 
-/** The colour the document's style sheets give the span of `view` reading `text`, if any. */
-function paintOf(view: { contentDOM: HTMLElement }, text: string): string | null {
-  const span = [...view.contentDOM.querySelectorAll("span")].find((s) => s.textContent === text);
-  const sheets = [...document.adoptedStyleSheets, ...document.styleSheets];
-  const rules = sheets.flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText));
-  for (const cls of span?.classList ?? []) {
-    const color = rules
-      .map((r) => new RegExp(`^\\.${cls} \\{ color: ([^;]+);`).exec(r)?.[1])
-      .find(Boolean);
-    if (color) return color;
-  }
-  return null;
-}
+/** The classes of the span of `view` reading `text`, if any. */
+const classesOf = (view: { contentDOM: HTMLElement }, text: string) =>
+  [...view.contentDOM.querySelectorAll("span")].find((s) => s.textContent === text)?.className ??
+  null;
 
 test("YAML's plain values are painted as strings, in a YAML file and a Markdown fence (30.1)", async () => {
   const { view } = editing("runs-on: ubuntu-latest\n", ".github/workflows/ci.yml");
-  await until(() => paintOf(view, "ubuntu-latest") !== null);
-  expect(paintOf(view, "ubuntu-latest")).toBe("var(--syn-string)");
+  await until(() => classesOf(view, "ubuntu-latest") !== null);
+  expect(classesOf(view, "ubuntu-latest")).toBe("tok-string");
   viewer = createViewer(document.body, "README.md");
   viewer.show({ content: "# Notes\n\nplain prose\n\n```yaml\nmode: fast\n```\n", original: null });
   const shown = viewer.view;
-  await until(() => paintOf(shown, "fast") !== null);
-  expect(paintOf(shown, "fast")).toBe("var(--syn-string)");
+  await until(() => classesOf(shown, "fast") !== null);
+  expect(classesOf(shown, "fast")).toBe("tok-string");
   // Markdown's prose is `content` too, but not YAML's: it stays plain.
-  expect(paintOf(shown, "plain prose")).toBeNull();
+  expect(classesOf(shown, "plain prose")).toBeNull();
 });
 
 // The tokens in both themes: One Dark's editor colours, and Atom One Light's.
-test("the style sheet gives the code's tokens One Dark's and One Light's colours (28.25)", () => {
+test("the style sheet gives the code's tokens One Dark's and One Light's colours (28.25, 30.5a)", () => {
   const css = readFileSync(join(import.meta.dir, "..", "styles.css"), "utf8");
   const block = (selector: string) => {
     const start = css.indexOf(`\n${selector} {\n`);
@@ -405,8 +376,12 @@ test("the style sheet gives the code's tokens One Dark's and One Light's colours
     "--syn-operator": ["#56b6c2", "#0184bc"],
     "--syn-string": ["#98c379", "#50a14f"],
     "--syn-plain": ["#abb2bf", "#383a42"],
-    "--editor-comment": ["#7d8799", "#a0a1a7"],
-    "--editor-invalid": ["#ffffff", "#383a42"],
+    // The editor's comments are the Markdown preview's now: Zed's, italic (30.5a, Q6).
+    "--syn-comment": ["#7f848e", "#a0a1a7"],
+    "--syn-comment-style": ["italic", undefined],
+    "--syn-keyword-style": ["normal", undefined],
+    "--syn-keyword-weight": ["normal", undefined],
+    "--syn-invalid": ["#ffffff", "#383a42"],
   };
   for (const [token, [dark, light]] of Object.entries(expected)) {
     const found = {
@@ -416,4 +391,16 @@ test("the style sheet gives the code's tokens One Dark's and One Light's colours
     };
     expect(found).toEqual({ token, dark, light });
   }
+  // Each group's class takes its style and weight, then (after them, so markup's bold and italic
+  // win over a group's "normal") its colour, the colours in One Dark's rule order.
+  const at = (text: string) => css.indexOf(text);
+  for (const group of ["keyword", "comment", "string", "invalid"]) {
+    const shape = `.tok-${group} {\n  font-style: var(--syn-${group}-style);\n  font-weight: var(--syn-${group}-weight);`;
+    const color = `.tok-${group} {\n  color: var(--syn-${group});`;
+    expect(at(shape)).toBeGreaterThan(0);
+    expect(at(color)).toBeGreaterThan(at(shape));
+    expect(at(color)).toBeGreaterThan(at(".tok-invalid {\n  font-style"));
+  }
+  // A heading's mark is a string too: the string's colour wins, the heading's bold stays.
+  expect(at(".tok-string {\n  color")).toBeGreaterThan(at(".tok-heading {"));
 });
