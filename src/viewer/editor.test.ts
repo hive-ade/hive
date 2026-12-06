@@ -391,11 +391,16 @@ test("the style sheet gives the code's tokens One Dark's and One Light's colours
     };
     expect(found).toEqual({ token, dark, light });
   }
-  // Each group's class takes its colour, style and weight.
+  // Each group's class takes its style and weight, then (after them, so markup's bold and italic
+  // win over a group's "normal") its colour, the colours in One Dark's rule order.
+  const at = (text: string) => css.indexOf(text);
   for (const group of ["keyword", "comment", "string", "invalid"]) {
-    const rule = block(`.tok-${group}`);
-    for (const part of ["", "-style", "-weight"]) {
-      expect(rule).toContain(`var(--syn-${group}${part})`);
-    }
+    const shape = `.tok-${group} {\n  font-style: var(--syn-${group}-style);\n  font-weight: var(--syn-${group}-weight);`;
+    const color = `.tok-${group} {\n  color: var(--syn-${group});`;
+    expect(at(shape)).toBeGreaterThan(0);
+    expect(at(color)).toBeGreaterThan(at(shape));
+    expect(at(color)).toBeGreaterThan(at(".tok-invalid {\n  font-style"));
   }
+  // A heading's mark is a string too: the string's colour wins, the heading's bold stays.
+  expect(at(".tok-string {\n  color")).toBeGreaterThan(at(".tok-heading {"));
 });

@@ -5826,70 +5826,96 @@ button.link:hover {
 }
 
 /* The code's colours (30.5a): the `tok-*` classes of `codeHighlighter` (src/viewer/languages.ts)
-   in the editor, the diff and the Markdown preview, each group's colour, style and weight the
-   theme's. */
+   in the editor, the diff and the Markdown preview. Each group's style and weight first, so
+   Markdown's own markup (bold, italic) wins on a token that has both; then the colours and the
+   markup in the order of One Dark's highlight style, whose later rule wins on such a token. */
 .tok-keyword {
-  color: var(--syn-keyword);
   font-style: var(--syn-keyword-style);
   font-weight: var(--syn-keyword-weight);
 }
 
 .tok-name {
-  color: var(--syn-name);
   font-style: var(--syn-name-style);
   font-weight: var(--syn-name-weight);
 }
 
 .tok-function {
-  color: var(--syn-function);
   font-style: var(--syn-function-style);
   font-weight: var(--syn-function-weight);
 }
 
 .tok-constant {
-  color: var(--syn-constant);
   font-style: var(--syn-constant-style);
   font-weight: var(--syn-constant-weight);
 }
 
+.tok-plain {
+  font-style: var(--syn-plain-style);
+  font-weight: var(--syn-plain-weight);
+}
+
 .tok-type {
-  color: var(--syn-type);
   font-style: var(--syn-type-style);
   font-weight: var(--syn-type-weight);
 }
 
 .tok-operator {
-  color: var(--syn-operator);
   font-style: var(--syn-operator-style);
   font-weight: var(--syn-operator-weight);
 }
 
 .tok-comment {
-  color: var(--syn-comment);
   font-style: var(--syn-comment-style);
   font-weight: var(--syn-comment-weight);
 }
 
 .tok-string {
-  color: var(--syn-string);
   font-style: var(--syn-string-style);
   font-weight: var(--syn-string-weight);
 }
 
 .tok-invalid {
-  color: var(--syn-invalid);
   font-style: var(--syn-invalid-style);
   font-weight: var(--syn-invalid-weight);
 }
 
-/* Definitions and separators: the editor's plain colour; the Markdown preview's text colour. */
-.cm-editor .tok-plain {
-  color: var(--syn-plain);
-  font-style: var(--syn-plain-style);
-  font-weight: var(--syn-plain-weight);
+.tok-keyword {
+  color: var(--syn-keyword);
 }
 
-/* Markup in the code (Markdown's own), after the groups so it wins on a token with both. */
+.tok-name {
+  color: var(--syn-name);
+}
+
+.tok-function {
+  color: var(--syn-function);
+}
+
+.tok-constant {
+  color: var(--syn-constant);
+}
+
+.tok-plain {
+  color: var(--syn-plain);
+}
+
+.tok-type {
+  color: var(--syn-type);
+}
+
+.tok-operator {
+  color: var(--syn-operator);
+}
+
+.tok-comment {
+  color: var(--syn-comment);
+}
+
+/* The Markdown preview's definitions keep the text colour. */
+.markdown-doc .tok-plain {
+  color: inherit;
+}
+
 .tok-strong {
   font-weight: bold;
 }
@@ -5910,6 +5936,14 @@ button.link:hover {
 .tok-heading {
   color: var(--syn-name);
   font-weight: bold;
+}
+
+.tok-string {
+  color: var(--syn-string);
+}
+
+.tok-invalid {
+  color: var(--syn-invalid);
 }
 
 /* The right panel's Scripts tab (23.4) */
