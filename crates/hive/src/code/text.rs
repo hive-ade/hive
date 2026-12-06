@@ -64,8 +64,8 @@ impl Doc {
         changes: &[CodeChange],
     ) -> Result<Vec<(Position, Position)>, String> {
         let mut lines = starts(&self.units);
-        // The offsets below it are still the text `lines` was counted on.
-        let mut clean = self.units.len() + 1;
+        // The offsets below it are still the text `lines` was counted on (all at first).
+        let mut clean: Option<usize> = None;
         let mut ranges = Vec::with_capacity(changes.len());
         for change in changes {
             let (from, to) = (change.from as usize, change.to as usize);
@@ -80,12 +80,12 @@ impl Doc {
                 return Err("the text grew past 1 MiB".to_owned());
             }
             // The unit at `to` decides whether a `\r` before it breaks a line.
-            if to >= clean {
+            if clean.is_some_and(|clean| to >= clean) {
                 lines = starts(&self.units);
             }
             ranges.push((position_in(&lines, from), position_in(&lines, to)));
             self.units.splice(from..to, text);
-            clean = from;
+            clean = Some(from);
         }
         Ok(ranges)
     }
