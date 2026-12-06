@@ -1086,3 +1086,28 @@ async fn a_file_with_no_server_is_edited_all_the_same() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(fixture.logged("textDocument/didOpen", 0).await.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_open_brings_the_login_path_once_known() {
+    let fixture = Fixture::new(&[]);
+    let w = fixture.worktree("w");
+    let start = |login: &str| {
+        let place = (w.as_str(), w.as_str(), "README.md");
+        let opening = fixture
+            .manager
+            .open(1, place, Some(String::new()), &fixture.settings);
+        // A file of no known language answers at once; the `PATH` comes with a known one's.
+        assert!(opening.is_err());
+        let place = (w.as_str(), w.as_str(), "a.fk");
+        let opening = fixture
+            .manager
+            .open(1, place, Some(String::new()), &fixture.settings);
+        fixture
+            .manager
+            .start(opening.unwrap(), OsString::from(login));
+        fixture.manager.state().path.clone()
+    };
+    assert_eq!(start("/login"), OsString::from("/login"));
+    // Not known this time: the last one stays.
+    assert_eq!(start(""), OsString::from("/login"));
+}
