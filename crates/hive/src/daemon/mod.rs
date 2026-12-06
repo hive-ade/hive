@@ -1142,9 +1142,8 @@ impl State {
         let mut sent = self.themes.lock().await;
         let dir = self.themes_dir();
         let read = tokio::task::spawn_blocking(move || crate::theme::Catalog::read(&dir));
-        if let Ok(catalog) = read.await {
-            self.themes_changed(&mut sent, Some(catalog)).await;
-        }
+        // A read that panicked keeps the catalog as it was.
+        self.themes_changed(&mut sent, read.await.ok()).await;
     }
 
     /// Sends every app what changed of the themes (`catalog`: the folder read again) with the
