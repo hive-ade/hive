@@ -79,7 +79,6 @@ impl Encoder<Value> for Codec {
 
     fn encode(&mut self, message: Value, dst: &mut BytesMut) -> io::Result<()> {
         let body = message.to_string();
-        dst.reserve(body.len() + 32);
         dst.put_slice(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());
         dst.put_slice(body.as_bytes());
         Ok(())

@@ -177,6 +177,18 @@ async fn a_server_that_ends_at_once_says_so() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_request_to_a_server_that_ended_is_answered_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    // It ends once `initialized` comes: nothing written since, its input is still taken.
+    let (running, mut events, _) = started(dir.path(), &["crash"]);
+    assert_eq!(running.start("/w", SECOND).await, Some(true));
+    exited(&mut events).await;
+    let (_, answer) = running.send("test/echo", Value::Null);
+    let answer = tokio::time::timeout(SECOND, answer).await.unwrap();
+    assert_eq!(answer.unwrap(), Err("the server stopped".to_owned()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn broken_output_drops_the_server_with_why() {
     for (mode, why) in [
         (

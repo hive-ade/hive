@@ -135,20 +135,12 @@ fn may_signal(group: i32) -> bool {
     group > 1 && nix::unistd::Pid::from_raw(group) != nix::unistd::getpgrp()
 }
 
-/// Ends the process `pid` and its children (Windows: no process groups).
-#[cfg(windows)]
-fn kill_tree(pid: u32) {
-    let _ = std::process::Command::new("taskkill")
-        .args(["/F", "/T", "/PID", &pid.to_string()])
-        .output();
-}
-
 /// Asks the group `pid` to end.
 fn terminate(pid: u32) {
     #[cfg(unix)]
     signal_group(pid, nix::sys::signal::Signal::SIGTERM);
     #[cfg(windows)]
-    kill_tree(pid);
+    crate::windows::kill_tree(pid);
 }
 
 /// Ends the group `pid` at once.
@@ -156,7 +148,7 @@ fn kill(pid: u32) {
     #[cfg(unix)]
     signal_group(pid, nix::sys::signal::Signal::SIGKILL);
     #[cfg(windows)]
-    kill_tree(pid);
+    crate::windows::kill_tree(pid);
 }
 
 /// Starts `spec`'s server as generation `generation` of `key`, its error output kept in `log`;

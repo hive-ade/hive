@@ -321,6 +321,13 @@ pub fn spawn_detached(command: &mut Command) -> io::Result<Child> {
         .or_else(|_| command.creation_flags(detached).spawn())
 }
 
+/// Ends the process `pid` and its children (a language server, 30.2a: no process groups here).
+pub fn kill_tree(pid: u32) {
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .output();
+}
+
 /// Makes every console control event do nothing to this process. The service shares its
 /// console with every program it runs ([`spawn_detached`]): Ctrl+Break sent by one of them to
 /// the console or to the service's process group (`GenerateConsoleCtrlEvent`) would end the
