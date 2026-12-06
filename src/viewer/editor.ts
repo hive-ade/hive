@@ -1,5 +1,5 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { syntaxHighlighting } from "@codemirror/language";
 import { unifiedMergeView } from "@codemirror/merge";
 import { search, searchKeymap } from "@codemirror/search";
 import {
@@ -12,7 +12,6 @@ import {
   type StateEffect,
   type Text,
 } from "@codemirror/state";
-import { oneDarkTheme } from "@codemirror/theme-one-dark";
 import {
   Decoration,
   drawSelection,
@@ -22,80 +21,44 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-import { tags as t } from "@lezer/highlight";
 import type { Lines } from "../store";
 import { changeMarkers } from "./gutterMarkers";
-import { languageFor } from "./languages";
+import { codeHighlighter, languageFor } from "./languages";
 import { createSearchPanel } from "./searchPanel";
 
 /** What the viewer shows: `content`, and as a unified diff against `original` when given. */
 export type Doc = { content: string; original: string | null };
 
+/** The code's colours: `tok-*` classes, coloured by the theme in src/styles.css (30.5a). */
+const codeColors = syntaxHighlighting(codeHighlighter);
+
 /**
- * The code's colours (28.25): One Dark's highlight style (`oneDarkHighlightStyle`, rule for rule)
- * with each colour a token of `src/styles.css`, so the editor shows One Dark's colours in One
- * Dark and One Light's in One Light, switched with the theme by the style sheet alone.
+ * The prototype's look (screen 1g), every colour and size a token of the theme (30.5a): its
+ * surfaces, cursor and diff colours.
  */
-export const codeHighlightStyle = HighlightStyle.define([
-  { tag: t.keyword, color: "var(--syn-keyword)" },
-  {
-    tag: [t.name, t.deleted, t.character, t.propertyName, t.macroName],
-    color: "var(--syn-name)",
-  },
-  { tag: [t.function(t.variableName), t.labelName], color: "var(--syn-function)" },
-  { tag: [t.color, t.constant(t.name), t.standard(t.name)], color: "var(--syn-constant)" },
-  { tag: [t.definition(t.name), t.separator], color: "var(--syn-plain)" },
-  {
-    tag: [
-      t.typeName,
-      t.className,
-      t.number,
-      t.changed,
-      t.annotation,
-      t.modifier,
-      t.self,
-      t.namespace,
-    ],
-    color: "var(--syn-type)",
-  },
-  {
-    tag: [t.operator, t.operatorKeyword, t.url, t.escape, t.regexp, t.link, t.special(t.string)],
-    color: "var(--syn-operator)",
-  },
-  { tag: [t.meta, t.comment], color: "var(--editor-comment)" },
-  { tag: t.strong, fontWeight: "bold" },
-  { tag: t.emphasis, fontStyle: "italic" },
-  { tag: t.strikethrough, textDecoration: "line-through" },
-  { tag: t.link, color: "var(--editor-comment)", textDecoration: "underline" },
-  { tag: t.heading, fontWeight: "bold", color: "var(--syn-name)" },
-  { tag: [t.atom, t.bool, t.special(t.variableName)], color: "var(--syn-constant)" },
-  { tag: [t.processingInstruction, t.string, t.inserted], color: "var(--syn-string)" },
-  { tag: t.invalid, color: "var(--editor-invalid)" },
-]);
-
-/** One Dark's editor theme (#23) with the code's colours of the current theme. */
-const codeColors = [oneDarkTheme, syntaxHighlighting(codeHighlightStyle)];
-
-/** The prototype's look (screen 1g) over One Dark (#23): its surfaces and diff colors. */
 const theme = Prec.highest(
   EditorView.theme(
     {
       // The text outside any highlighted token: One Dark's or One Light's plain (28.25).
       "&": {
         height: "100%",
-        fontSize: "12px",
+        fontSize: "var(--fs-code)",
         backgroundColor: "var(--bg)",
         color: "var(--syn-plain)",
       },
       "&.cm-focused": { outline: "none" },
-      ".cm-scroller": { fontFamily: "var(--font-code)", lineHeight: "18px" },
-      ".cm-content": { padding: "4px 0" },
+      ".cm-scroller": { fontFamily: "var(--font-code)", lineHeight: "var(--lh-code)" },
+      ".cm-content": { padding: "var(--space-2) 0", caretColor: "var(--accent)" },
+      ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--accent)" },
       ".cm-gutters": { backgroundColor: "var(--bg)", color: "var(--text-4)", border: "none" },
-      ".cm-lineNumbers .cm-gutterElement": { minWidth: "32px", padding: "0 6px 0 4px" },
+      ".cm-lineNumbers .cm-gutterElement": {
+        minWidth: "32px",
+        padding: "0 var(--space-3) 0 var(--space-2)",
+      },
       // The cursor's line (14.3): translucent, so the selection layer beneath still shows.
       ".cm-activeLine": { backgroundColor: "var(--active-line)" },
       ".cm-activeLineGutter": { backgroundColor: "var(--active-line)", color: "var(--text)" },
-      // The selected text (15.1): oneDark's own selectors, so its fixed #3E4451 never wins.
+      // The selected text (15.1): the base theme's own selectors, so its colours never win.
       "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
         { backgroundColor: "var(--editor-selection)" },
       // The diff's colours (28.6): the `appearance.diff_colors` tokens in src/styles.css.
@@ -108,8 +71,8 @@ const theme = Prec.highest(
       // Lines with a review comment (6.7): a bar on the left, over any diff color.
       ".cm-commented": { boxShadow: "inset 3px 0 0 var(--accent)" },
       ".cm-collapsedLines": {
-        color: "var(--accent)",
-        background: "rgba(116, 173, 232, 0.08)",
+        color: "var(--diff-hunk-text)",
+        background: "var(--diff-hunk)",
         fontFamily: "var(--font-sans)",
         fontSize: "var(--fs-meta)",
         // The default "⦚" marks are not in IBM Plex.
@@ -117,12 +80,12 @@ const theme = Prec.highest(
       },
       // The search panel (18.38): the terminal search bar's surfaces, matches in its yellow.
       ".cm-panels": { backgroundColor: "var(--panel)", color: "var(--text)" },
-      ".cm-panels.cm-panels-top": { borderBottom: "1px solid var(--border)" },
+      ".cm-panels.cm-panels-top": { borderBottom: "var(--border-w) solid var(--border)" },
       ".cm-search": { fontFamily: "var(--font-sans)", fontSize: "var(--fs-small)" },
       ".cm-textfield": {
         backgroundColor: "var(--bg)",
         color: "var(--text)",
-        border: "1px solid var(--border)",
+        border: "var(--border-w) solid var(--border)",
         borderRadius: "var(--radius)",
         fontFamily: "inherit",
         fontSize: "var(--fs-small)",
@@ -145,7 +108,7 @@ const theme = Prec.highest(
       },
       ".cm-searchMatch.cm-searchMatch-selected": {
         backgroundColor: "color-mix(in srgb, var(--state-permission) 50%, transparent)",
-        outline: "1px solid var(--state-permission)",
+        outline: "var(--border-w) solid var(--state-permission)",
       },
     },
     { dark: true },

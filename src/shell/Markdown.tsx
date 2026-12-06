@@ -1,6 +1,6 @@
 import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { highlightCode, tags as t, tagHighlighter } from "@lezer/highlight";
+import { highlightCode } from "@lezer/highlight";
 import { CheckIcon, CopyIcon } from "@phosphor-icons/react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Element, ElementContent, Root } from "hast";
@@ -10,6 +10,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { type Options as Schema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import { showNotice } from "../store";
+import { codeHighlighter } from "../viewer/languages";
 import { ICON } from "./icons";
 
 /**
@@ -40,23 +41,6 @@ export async function openLink(
   }
 }
 
-/** The editor's One Dark groups (`oneDarkHighlightStyle`) as classes, coloured per theme. */
-const HIGHLIGHTER = tagHighlighter([
-  { tag: t.keyword, class: "tok-keyword" },
-  { tag: [t.name, t.deleted, t.character, t.propertyName, t.macroName], class: "tok-name" },
-  { tag: [t.function(t.variableName), t.labelName], class: "tok-function" },
-  { tag: [t.color, t.constant(t.name), t.standard(t.name)], class: "tok-constant" },
-  { tag: [t.definition(t.name), t.separator], class: "tok-plain" },
-  {
-    tag: [t.typeName, t.className, t.number, t.changed, t.annotation, t.modifier, t.self],
-    class: "tok-type",
-  },
-  { tag: [t.operator, t.operatorKeyword, t.url, t.escape, t.regexp], class: "tok-operator" },
-  { tag: [t.meta, t.comment], class: "tok-comment" },
-  { tag: [t.atom, t.bool, t.special(t.variableName)], class: "tok-constant" },
-  { tag: [t.processingInstruction, t.string, t.inserted], class: "tok-string" },
-]);
-
 /**
  * A fenced block's code coloured by the editor's own parsers (`tok-*` classes, coloured by the
  * theme's tokens in styles.css); plain until its language loads, and plain for an unknown one
@@ -73,7 +57,7 @@ function Code({ lang, text }: { lang: string; text: string }) {
         highlightCode(
           text,
           language.parser.parse(text),
-          HIGHLIGHTER,
+          codeHighlighter,
           (part, cls) =>
             out.push(
               cls ? (
