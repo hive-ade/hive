@@ -852,8 +852,9 @@ impl Manager {
             self.state().queries.remove(&id);
         }
         match answer {
-            Ok(answer) => (answer.unwrap_or_else(|_| Err("the server stopped".to_owned())))
-                .map_err(QueryError::Failed),
+            Ok(answer) => {
+                (answer.unwrap_or(Err("the server stopped".to_owned()))).map_err(QueryError::Failed)
+            }
             Err(_) => {
                 running.cancel(lsp_id);
                 Err(QueryError::Failed("no answer in time".to_owned()))
@@ -924,7 +925,7 @@ impl Manager {
                 server.crashes.retain(|&at| now.duration_since(at) < window);
                 server.crashes.push(now);
                 let name = discover::name(&key.1);
-                let why = why.unwrap_or_else(|| "it ended".to_owned());
+                let why = why.as_deref().unwrap_or("it ended");
                 let crashes = server.crashes.len();
                 server.phase = match crashes {
                     1 => Phase::Starting,

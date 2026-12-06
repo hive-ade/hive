@@ -602,6 +602,8 @@ async fn a_server_over_its_memory_is_stopped_until_restarted() {
     );
     fixture.logged("exit", 1).await;
     assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Stopped);
+    // Its file closed, it is still there to start again.
+    fixture.manager.close(&fixture.worktree("w"), "a.fk");
     let restarted = fixture
         .manager
         .restart(&fixture.worktree("w"), "fake")
@@ -641,6 +643,29 @@ async fn past_the_most_servers_the_least_recently_used_stops_and_starts_again_wh
     assert_eq!(state_of(&status), CodeState::Starting);
     fixture.logged("shutdown", 2).await;
     fixture.logged("initialize", 3).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_already_stopped_is_not_stopped_again_for_another() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.settings.code.max_servers = 1;
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture.memory.store(4 << 30, Ordering::SeqCst);
+    fixture.clock.advance(Duration::from_secs(10));
+    fixture.status(CodeState::Stopped).await;
+    fixture.open_in("v", "b.fk", Some("y"));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let next = tokio::time::timeout_at(deadline, fixture.out.recv()).await;
+        let Ok(Some(Control::CodeStatus { state, message, .. })) = next else {
+            panic!("no ready status: {next:?}");
+        };
+        assert_ne!(state, CodeState::Stopped, "{message:?}");
+        if state == CodeState::Ready {
+            break;
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

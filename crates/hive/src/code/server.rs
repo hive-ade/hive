@@ -408,7 +408,7 @@ impl Running {
     pub async fn request(&self, method: &str, params: Value, time: Duration) -> Answer {
         let (id, answer) = self.send(method, params);
         match tokio::time::timeout(time, answer).await {
-            Ok(answer) => answer.unwrap_or_else(|_| Err("the server stopped".to_owned())),
+            Ok(answer) => answer.unwrap_or(Err("the server stopped".to_owned())),
             Err(_) => {
                 lock(&self.pending).remove(&id);
                 Err(format!("no answer to {method} in {} s", time.as_secs()))

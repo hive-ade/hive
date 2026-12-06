@@ -41,7 +41,7 @@ fn opened(projects: &Projects, worktree: &str, path: &str) -> io::Result<(String
     let dir = projects.worktree(worktree)?;
     let list = projects.list();
     let place = crate::projects::place(&list, worktree).map(|(project, _)| project);
-    let project = place.unwrap_or_else(|| worktree.to_owned());
+    let project = place.unwrap_or(worktree.to_owned());
     let side = match file::open_inside(&dir, path)? {
         Some(mut file) => file::limited(&mut file)?,
         None => Side::Bytes(Vec::new()),

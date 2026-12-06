@@ -259,7 +259,7 @@ pub fn version(program: &Path) -> Option<String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let home = std::env::var_os(crate::dirs::HOME).unwrap_or_else(|| "/".into());
+    let home = std::env::var_os(crate::dirs::HOME).unwrap_or("/".into());
     command.current_dir(home);
     crate::login_path::apply(&mut command);
     let mut child = command.spawn().ok()?;
