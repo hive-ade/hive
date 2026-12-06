@@ -1079,12 +1079,12 @@ async fn a_file_with_no_server_is_edited_all_the_same() {
     assert_eq!(fixture.edit(1, &[(1, 1, "y")]), Ok(()));
     let outside = fixture.edit(2, &[(9, 9, "z")]);
     assert_eq!(outside, Err("a change from 9 to 9 in a text of 2".into()));
-    // Allowed now: it starts with nothing to hand over (its text did not fit).
+    // Allowed now: its text did not fit, so no server starts for it.
     fixture.settings.projects.get_mut(&w).unwrap().code = Some(true);
     fixture.settings_changed();
-    fixture.status(CodeState::Ready).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(fixture.logged("textDocument/didOpen", 0).await.is_empty());
+    assert!(fixture.manager.pids().is_empty());
+    assert!(!fixture.log().exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1110,4 +1110,39 @@ async fn a_code_open_brings_the_login_path_once_known() {
     assert_eq!(start("/login"), OsString::from("/login"));
     // Not known this time: the last one stays.
     assert_eq!(start(""), OsString::from("/login"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_no_server_may_see_keeps_none_running() {
+    let mut fixture = Fixture::new(&[]);
+    let w = fixture.worktree("w");
+    // Not allowed yet: allowing it starts nothing for a file with no text.
+    fixture.settings.projects.get_mut(&w).unwrap().code = None;
+    fixture.open_in("w", "b.fk", None);
+    fixture.settings.projects.get_mut(&w).unwrap().code = Some(true);
+    fixture.settings_changed();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(fixture.manager.pids().is_empty());
+    // With one that has text, then that one closed: idle, whatever else is open.
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture.manager.close(1, &w, "a.fk");
+    fixture.clock.advance(Duration::from_secs(600));
+    fixture.logged("exit", 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_right_after_a_reopen_counts_from_it() {
+    let mut fixture = Fixture::new(&[]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(fixture.edit(1, &[(0, 0, "y")]), Ok(()));
+    // Reloaded from disk: its edits count from 0 again.
+    fixture.open("a.fk", "z");
+    fixture.logged("textDocument/didOpen", 2).await;
+    let asked = fixture
+        .manager
+        .request((1, 0), (&w, "a.fk"), "test/echo", Map::new(), None);
+    assert_eq!(asked.await, Ok(json!({"method": "test/echo"})));
 }

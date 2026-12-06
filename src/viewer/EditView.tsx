@@ -5,6 +5,7 @@ import { trackLine } from "../presence";
 import {
   clearGotoLine,
   forgetCodeFile,
+  type HiveState,
   leaveView,
   type OpenFile,
   saveFileView,
@@ -16,7 +17,7 @@ import {
 } from "../store";
 import { paneState } from "../tabs";
 import { transport } from "../transport";
-import { type EditBuffer, isDirty, isFor, resolve } from "./buffer";
+import { type EditBuffer, isFor, resolve } from "./buffer";
 import { type CodeSync, startCodeSync } from "./codeSync";
 import { createEditor, type Editor, restoreView, revealLine, snapshot } from "./editor";
 import { lineMenu, trackView } from "./lineAuthor";
@@ -43,9 +44,10 @@ function changed(f: OpenFile, doc: EditBuffer["doc"]): void {
 export function EditView({ edit }: { edit: EditBuffer }) {
   const parent = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor | null>(null);
-  // The buffer handed to the file's language server (30.2a), and the version it last opened.
+  // The buffer handed to the file's language server (30.2a), and the text the server has as
+  // this buffer knows it: what it opened, then what was typed.
   const sync = useRef<CodeSync | null>(null);
-  const opened = useRef(edit.version);
+  const known = useRef(edit.doc);
   const [comparing, setComparing] = useState(false);
   const { path, doc, conflict } = edit;
   const latest = useRef(edit);
@@ -54,7 +56,7 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     const { openFiles, host } = useHive.getState();
     const file = latest.current;
     const { worktree } = file;
-    opened.current = file.version;
+    known.current = file.doc;
     // The host the file is on now: its edits and close go there, whichever host is shown later.
     const on = host ?? null;
     const code = startCodeSync(
@@ -66,8 +68,18 @@ export function EditView({ edit }: { edit: EditBuffer }) {
       file.doc,
     );
     sync.current = code;
+    // Its service forgot the file when the link dropped (or it restarted): opened again, with
+    // the buffer as it is, once the link is back.
+    const linked = (s: HiveState) =>
+      on === null ? s.connection.status === "connected" : s.links[on]?.state === "connected";
+    const relink = useHive.subscribe((s, prev) => {
+      if (!linked(s) || linked(prev)) return;
+      known.current = latest.current.doc;
+      code.reopen(known.current);
+    });
     const events = {
       change: (doc: EditBuffer["doc"], changes: ChangeSet) => {
+        known.current = doc;
         code.edit(changes);
         changed(file, doc);
       },
@@ -93,18 +105,19 @@ export function EditView({ edit }: { edit: EditBuffer }) {
       unline();
       created.destroy();
       setSelectedLines(null);
+      relink();
       code.close();
       forgetCodeFile(worktree, path);
     };
   }, [path]);
-  // The buffer is the disk's text at a new version (a save, a reload): its server gets it anew.
-  const clean = !isDirty(edit);
+  // The buffer took a text that was not typed (a reload from disk): its server gets it anew. A
+  // save changes nothing there: the server has the buffer already.
   useEffect(() => {
-    if (!clean || edit.version === opened.current) return;
-    opened.current = edit.version;
-    sync.current?.reopen(latest.current.doc.toString());
-  }, [clean, edit.version]);
-  useEffect(() => editor.current?.load(doc), [doc]);
+    editor.current?.load(doc);
+    if (doc === known.current) return;
+    known.current = doc;
+    sync.current?.reopen(doc);
+  }, [doc]);
   // The top line of the person this app follows (29.15).
   useFollowTop(() => editor.current?.view, edit, doc);
   // A search result asked for a line: shown once the buffer is there.

@@ -773,7 +773,9 @@ impl Manager {
             for key in &gone {
                 self.remove(&mut state, key);
             }
+            // A file no server may see keeps none running.
             let open: BTreeMap<Key, String> = (state.docs.iter())
+                .filter(|(_, d)| d.text.is_some())
                 .map(|((w, _), d)| ((w.clone(), d.language.clone()), d.project.clone()))
                 .collect();
             for (key, project) in &open {
@@ -1125,9 +1127,9 @@ fn up(state: &State, key: &Key) -> Option<(Arc<Running>, bool)> {
     }
 }
 
-/// Whether a file of `key`'s worktree and language is open.
+/// Whether a file of `key`'s worktree and language is open, with a text its server may see.
 fn open_for(state: &State, key: &Key) -> bool {
-    (state.docs.iter()).any(|((w, _), d)| *w == key.0 && d.language == key.1)
+    (state.docs.iter()).any(|((w, _), d)| *w == key.0 && d.language == key.1 && d.text.is_some())
 }
 
 /// `key`'s server, if any, was used at `now`.

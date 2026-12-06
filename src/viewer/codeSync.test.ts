@@ -7,6 +7,7 @@ import {
   FLUSH_MS,
   MOST_CHANGES,
   MOST_TEXT,
+  MOST_UNITS,
   startCodeSync,
   toChanges,
 } from "./codeSync";
@@ -87,10 +88,35 @@ test("a reopen and a close drop the edits not sent yet", async () => {
   const { sent, send } = recorder();
   const sync = startCodeSync(send, text("x"));
   sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 1));
-  sync.reopen("ax");
+  sync.reopen(text("ax"));
   sync.edit(ChangeSet.of([{ from: 0, insert: "b" }], 1));
   sync.close();
   sync.close();
   await wait(FLUSH_MS + 20);
   expect(sent).toEqual([["open", "x"], ["open", "ax"], ["close"], ["close"]]);
+});
+
+test("a reopen counts the edits from 1 again, as the service does", async () => {
+  const { sent, send } = recorder();
+  const sync = startCodeSync(send, text("x"));
+  syncs.push(sync);
+  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 1));
+  await wait(FLUSH_MS + 20);
+  sync.reopen(text("ax"));
+  sync.edit(ChangeSet.of([{ from: 0, insert: "b" }], 2));
+  await wait(FLUSH_MS + 20);
+  expect(sent.map((s) => s.slice(0, 2))).toEqual([
+    ["open", "x"],
+    ["edit", 1],
+    ["open", "ax"],
+    ["edit", 1],
+  ]);
+});
+
+test("a buffer too long for any server opens as a text none may see", () => {
+  const { sent, send } = recorder();
+  syncs.push(startCodeSync(send, text("x".repeat(MOST_UNITS + 1))));
+  syncs.push(startCodeSync(send, text("x".repeat(MOST_UNITS))));
+  expect(sent[0]).toEqual(["open", "\0"]);
+  expect(String(sent[1]?.[1]).length).toBe(MOST_UNITS);
 });

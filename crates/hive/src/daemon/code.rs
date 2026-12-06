@@ -152,6 +152,23 @@ impl State {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_buffer_is_handed_on_up_to_its_limit_in_utf16_units_without_a_nul() {
+        let most = "x".repeat(CODE_TEXT_LIMIT);
+        assert_eq!(seen(most.clone()).map(|t| t.len()), Some(CODE_TEXT_LIMIT));
+        assert_eq!(seen(most + "x"), None);
+        // Two bytes a unit: 2 MiB of bytes, handed on.
+        let wide = "é".repeat(CODE_TEXT_LIMIT);
+        assert_eq!(wide.len(), 2 * CODE_TEXT_LIMIT);
+        assert_eq!(seen(wide.clone()), Some(wide));
+        // Two units a character: counted as two.
+        let emoji = "😀".repeat(CODE_TEXT_LIMIT / 2);
+        assert_eq!(seen(emoji.clone()), Some(emoji.clone()));
+        assert_eq!(seen(emoji + "x"), None);
+        assert_eq!(seen("a\0b".into()), None);
+        assert_eq!(seen(String::new()), Some(String::new()));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn the_servers_are_driven_once_until_they_are_shut_down() {
         let dir = tempfile::tempdir().unwrap();

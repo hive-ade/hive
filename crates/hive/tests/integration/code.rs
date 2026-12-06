@@ -238,6 +238,39 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_apps_files_are_closed_at_their_server_when_it_drops() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let fake = fake_server(&repo.env);
+    let log = repo.env.path("lsp.log");
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.app().await;
+    follow(&mut app, &root).await;
+    let mut settings = Settings::default();
+    settings.code.servers = vec![CodeServerSetting {
+        language: "fake".into(),
+        files: vec!["*.fk".into()],
+        program: fake.to_string_lossy().into_owned(),
+        args: vec![format!("log={}", log.display())],
+    }];
+    let allowed = ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    settings.projects.insert(root.clone(), allowed);
+    app.send(0, Control::SetSettings { settings }).await;
+    app.send(0, open(&root, "a.fk", "x")).await;
+    reaches(&mut app, CodeState::Ready).await;
+    wait_logged(&log, "textDocument/didOpen", 1);
+    // The app is gone (it quit, or its link dropped): its files are its no more.
+    drop(app);
+    let closed = wait_logged(&log, "textDocument/didClose", 1);
+    let uri = format!("file://{root}/a.fk");
+    assert_eq!(closed[0]["textDocument"]["uri"], json!(uri));
+    assert!(daemon.wait_exit().success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();

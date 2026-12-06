@@ -57,15 +57,12 @@ impl Doc {
     /// Applies `changes` in order, each on the text the one before left; their LSP ranges, each
     /// in the text before it. Refused at the first that is outside the text or would take it
     /// past [`CODE_TEXT_LIMIT`] units (the text is then the one before it). The lines are
-    /// counted once for changes that come from the end of the text to its start (the editor's
-    /// order), again only for one that reaches the part already changed.
+    /// counted once, then each change moves the line starts after it and counts its own.
     pub fn apply_all(
         &mut self,
         changes: &[CodeChange],
     ) -> Result<Vec<(Position, Position)>, String> {
         let mut lines = starts(&self.units);
-        // The offsets below it are still the text `lines` was counted on (all at first).
-        let mut clean: Option<usize> = None;
         let mut ranges = Vec::with_capacity(changes.len());
         for change in changes {
             let (from, to) = (change.from as usize, change.to as usize);
@@ -79,29 +76,44 @@ impl Doc {
             if self.units.len() - (to - from) + text.len() > CODE_TEXT_LIMIT {
                 return Err("the text grew past 1 MiB".to_owned());
             }
-            // The unit at `to` decides whether a `\r` before it breaks a line.
-            if clean.is_some_and(|clean| to >= clean) {
-                lines = starts(&self.units);
-            }
             ranges.push((position_in(&lines, from), position_in(&lines, to)));
+            let added = text.len();
             self.units.splice(from..to, text);
-            clean = Some(from);
+            moved(&mut lines, &self.units, (from, to), added);
         }
         Ok(ranges)
     }
 }
 
-/// Where each line of `units` starts: after `\n`, `\r\n` (one break, at its `\n`) or a lone
-/// `\r`.
-fn starts(units: &[u16]) -> Vec<usize> {
+/// Whether the unit at `i` ends a line: a `\n`, or a `\r` not before one (`\r\n` is one break,
+/// at its `\n`).
+fn breaks(units: &[u16], i: usize) -> bool {
     let (cr, lf) = (u16::from(b'\r'), u16::from(b'\n'));
-    let mut starts = vec![0];
-    for (i, &unit) in units.iter().enumerate() {
-        if unit == lf || (unit == cr && units.get(i + 1) != Some(&lf)) {
-            starts.push(i + 1);
-        }
-    }
-    starts
+    units[i] == lf || (units[i] == cr && units.get(i + 1) != Some(&lf))
+}
+
+/// Where each line of `units` starts.
+fn starts(units: &[u16]) -> Vec<usize> {
+    let after = (0..units.len())
+        .filter(|&i| breaks(units, i))
+        .map(|i| i + 1);
+    std::iter::once(0).chain(after).collect()
+}
+
+/// `lines` (the line starts before the units `from..to` became `added` units of `units`) made
+/// those of `units`: the units changed are counted again, and the unit before them (whether a
+/// `\r` breaks depends on what follows it); the starts after them move by the change.
+fn moved(lines: &mut Vec<usize>, units: &[u16], (from, to): (usize, usize), added: usize) {
+    let before = from.saturating_sub(1);
+    let first = lines.partition_point(|&start| start <= before);
+    let last = lines.partition_point(|&start| start <= to);
+    let counted = (before..from + added)
+        .filter(|&i| breaks(units, i))
+        .map(|i| i + 1);
+    let after = lines[last..].iter().map(|&start| start - to + from + added);
+    let tail: Vec<usize> = counted.chain(after).collect();
+    lines.truncate(first);
+    lines.extend(tail);
 }
 
 /// The position of the offset `at`, its lines starting at `starts`.
@@ -213,23 +225,74 @@ mod tests {
     }
 
     #[test]
-    fn a_thousand_changes_to_a_mebibyte_take_one_count_of_its_lines() {
+    fn a_thousand_changes_to_a_mebibyte_in_either_order_take_one_count_of_its_lines() {
         let line = "x".repeat(63) + "\n";
-        let mut doc = Doc::new(&line.repeat(16_000));
-        // The editor's order: from the end of the text to its start.
-        let changes: Vec<CodeChange> = (0..1000u32)
+        let text = line.repeat(16_000);
+        // The editor's order (from the end of the text to its start), then the other.
+        let down: Vec<CodeChange> = (0..1000u32)
             .rev()
             .map(|i| change(i * 1000, i * 1000 + 1, "y"))
             .collect();
-        let start = std::time::Instant::now();
-        let ranges = doc.apply_all(&changes).unwrap();
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(2),
-            "{:?}",
-            start.elapsed()
-        );
-        assert_eq!(ranges[0].0, at(999 * 1000 / 64, 999 * 1000 % 64));
-        assert_eq!(ranges[999].0, at(0, 0));
+        let up: Vec<CodeChange> = (0..1000u32)
+            .map(|i| change(i * 1000, i * 1000 + 1, "y\n"))
+            .collect();
+        for changes in [down, up] {
+            let mut doc = Doc::new(&text);
+            let start = std::time::Instant::now();
+            let ranges = doc.apply_all(&changes).unwrap();
+            let took = start.elapsed();
+            assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+            let first = changes[0].from;
+            assert_eq!(ranges[0].0, at(first / 64, first % 64));
+        }
+    }
+
+    /// A number from `seed`, the next seed with it (a fixed sequence, the same every run).
+    fn next(seed: &mut u64) -> usize {
+        *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        usize::try_from(*seed >> 33).unwrap()
+    }
+
+    #[test]
+    fn the_lines_moved_by_each_change_are_those_counted_anew() {
+        let pieces = ["a", "\n", "\r", "\r\n", "é😀", ""];
+        let mut seed = 7;
+        for _ in 0..200 {
+            let mut doc = Doc::new("a\r\nb\rc\n\nd");
+            let mut fresh = doc.clone();
+            let changes: Vec<CodeChange> = (0..20)
+                .map(|_| {
+                    let len = fresh.units.len();
+                    let from = next(&mut seed) % (len + 1);
+                    let to = from + next(&mut seed) % (len - from + 1);
+                    let text = pieces[next(&mut seed) % pieces.len()].repeat(next(&mut seed) % 3);
+                    let c = change(from as u32, to as u32, &text);
+                    // The reference: each change on a text counted from scratch.
+                    let expected = (fresh.position(from), fresh.position(to));
+                    assert_eq!(apply(&mut fresh, c.clone()), Ok(expected));
+                    c
+                })
+                .collect();
+            let ranges = doc.apply_all(&changes).unwrap();
+            let expected: Vec<(Position, Position)> = {
+                let mut again = Doc::new("a\r\nb\rc\n\nd");
+                changes
+                    .iter()
+                    .map(|c| {
+                        let range = (
+                            again.position(c.from as usize),
+                            again.position(c.to as usize),
+                        );
+                        again
+                            .units
+                            .splice(c.from as usize..c.to as usize, c.text.encode_utf16());
+                        range
+                    })
+                    .collect()
+            };
+            assert_eq!(ranges, expected);
+            assert_eq!(doc, fresh);
+        }
     }
 
     #[test]

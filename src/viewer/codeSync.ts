@@ -11,6 +11,14 @@ export const FLUSH_MS = 100;
 export const MOST_CHANGES = 1000;
 /** The most bytes of text in one `code_edit` (the service's `CODE_EDIT_TEXT`). */
 export const MOST_TEXT = 1 << 20;
+/** The longest buffer a server may see, in UTF-16 units (the service's `CODE_TEXT_LIMIT`). */
+export const MOST_UNITS = 1 << 20;
+
+/**
+ * What `code_open` carries for `doc`: its text, or, past `MOST_UNITS`, a NUL (a text no server
+ * may see: the service answers `unsupported`), so the message never outgrows the link's frame.
+ */
+const opened = (doc: Text) => (doc.length > MOST_UNITS ? "\0" : doc.toString());
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
@@ -57,8 +65,8 @@ export type CodeSend = {
 export type CodeSync = {
   /** The buffer's transaction changed the text. */
   edit(set: ChangeSet): void;
-  /** The buffer is the disk's at a new version (a save, a reload): its server gets `text` anew. */
-  reopen(text: string): void;
+  /** The buffer is `doc` anew (a reload, a link back): its server gets it, its edits from 0. */
+  reopen(doc: Text): void;
   /** The editor no longer shows the file. */
   close(): void;
 };
@@ -79,15 +87,16 @@ export function startCodeSync(send: CodeSend, doc: Text): CodeSync {
     timer = null;
     pending = [];
   };
-  send.open(doc.toString());
+  send.open(opened(doc));
   return {
     edit(set) {
       pending.push(...toChanges(set));
       timer ??= setTimeout(flush, FLUSH_MS);
     },
-    reopen(text) {
+    reopen(next) {
       drop();
-      send.open(text);
+      seq = 0;
+      send.open(opened(next));
     },
     close() {
       drop();
