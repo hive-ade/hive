@@ -770,10 +770,13 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const asked = { by: m.by, name: m.by_name, app: m.app };
       return patchTerminal(s, m.channel, { asked });
     }
+    // Applied by `followTheme` (theme.ts) and listed in Settings → Appearance (30.5).
     case "themes":
-    case "theme":
-      // Themes from a file (30.5): the app applies them from 30.5d.
-      return {};
+      return { themes: { themes: m.themes, problems: m.problems } };
+    case "theme": {
+      const { type: _, ...theme } = m;
+      return { theme };
+    }
     default:
       // Every known type has its case: a new one fails the typecheck here, and a type the app
       // does not know (a newer service) changes nothing.

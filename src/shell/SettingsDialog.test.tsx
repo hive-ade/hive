@@ -8,6 +8,7 @@ import { App } from "../App";
 import { apply } from "../reduce";
 import { COMMANDS } from "../shortcuts";
 import { DEFAULT_SETTINGS, initialState, useHive } from "../store";
+import { shownTheme } from "../theme";
 import { transport } from "../transport";
 import {
   MOCK_ACCOUNTS_DIR,
@@ -17,8 +18,9 @@ import {
   MOCK_REPOS,
   MOCK_SHARED,
 } from "../transport/mock";
+import { mockThemes } from "../transport/mockThemes";
 import { isMac } from "../window";
-import { projectChoices, SECTIONS } from "./SettingsDialog";
+import { projectChoices, SECTIONS, themeId, themeOptions } from "./SettingsDialog";
 
 detachAfterAll();
 
@@ -39,6 +41,9 @@ function open() {
   render(<App />);
   act(() => apply({ type: "welcome", version: "0.1.0", distro: null }));
   act(() => apply({ type: "settings", settings: DEFAULT_SETTINGS }));
+  // The mock service's themes folder (30.5): the built-ins, Dusk and Broken.
+  act(() => apply(mockThemes().themes()));
+  act(() => apply(mockThemes().theme(DEFAULT_SETTINGS.appearance)));
   fireEvent.keyDown(document.body, { key: ",", ctrlKey: !isMac(), metaKey: isMac() });
   return screen.getByRole("dialog", { name: "Settings" }) as HTMLDialogElement;
 }
@@ -63,7 +68,7 @@ const labels = () =>
 test("Search settings has the app's clear button, which brings the section back", () => {
   open();
   expectClearButton("Search settings");
-  expect(input("Font size").value).toBe("13");
+  expect(input("Font size").value).toBe("");
 });
 
 test("Ctrl+, opens it on the terminal section, focused on the search; Esc and Close close it", () => {
@@ -76,7 +81,7 @@ test("Ctrl+, opens it on the terminal section, focused on the search; Esc and Cl
   expect(screen.getByRole("button", { name: "Terminal" }).getAttribute("aria-current")).toBe(
     "page",
   );
-  expect(input("Font size").value).toBe("13");
+  expect(input("Font size").value).toBe("");
   expect(dialog.querySelector("button kbd")).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -188,25 +193,182 @@ test("selects save the cursor style and the theme", async () => {
   section("Appearance");
   pick("Theme", "One Light");
   await waitFor(() => expect(settings().appearance.theme).toBe("one-light"));
-  expect(document.documentElement.dataset.theme).toBe("one-light");
+  // The service then sends the theme to show.
+  await waitFor(() => expect(shownTheme(useHive.getState())?.id).toBe("one-light"));
 });
 
-test("the diff colors are saved and set on the page, Standard by default (28.6)", async () => {
+test("the terminal's font is the theme's until set; emptied, the theme's again (Q4)", async () => {
   open();
-  expect(document.documentElement.dataset.diffColors).toBe("standard");
+  const family = input("Font family");
+  expect(family.value).toBe("");
+  expect(family.placeholder).toBe('"Hive Mono", "Symbols Nerd Font", monospace');
+  fireEvent.change(family, { target: { value: "Menlo" } });
+  await waitFor(() => expect(settings().terminal.font_family).toBe("Menlo"));
+  fireEvent.change(family, { target: { value: " " } });
+  await waitFor(() => expect(settings().terminal.font_family).toBeNull());
+  const size = input("Font size");
+  fireEvent.change(size, { target: { value: "15" } });
+  await waitFor(() => expect(settings().terminal.font_size).toBe(15));
+  fireEvent.change(size, { target: { value: "" } });
+  await waitFor(() => expect(settings().terminal.font_size).toBeNull());
+  // Not a number: nothing saved.
+  fireEvent.change(size, { target: { value: "1.5" } });
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  expect(settings().terminal.font_size).toBeNull();
+});
+
+test("the Theme select: System, the built-ins, then your themes with their appearance (§8)", () => {
+  expect(themeOptions(mockThemes().themes().type === "themes" ? listed() : [])).toEqual([
+    { value: "system", label: "System" },
+    {
+      group: "Built-in",
+      options: [
+        { value: "one-dark", label: "One Dark" },
+        { value: "one-light", label: "One Light" },
+      ],
+    },
+    {
+      group: "Your themes",
+      options: [
+        { value: "broken", label: "Broken (dark, 1 problem)" },
+        { value: "dusk", label: "Dusk (dark)" },
+      ],
+    },
+  ]);
+  const two = listed().map((t) => (t.id === "broken" ? { ...t, problems: 2 } : t));
+  expect(themeOptions(two).at(-1)).toMatchObject({
+    options: [{ label: "Broken (dark, 2 problems)" }, { label: "Dusk (dark)" }],
+  });
+  // No file: no group for them.
+  expect(themeOptions(listed().filter((t) => t.builtin))).toHaveLength(2);
+  open();
+  section("Appearance");
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Theme" }));
+  const groups = screen.getAllByRole("group").map((g) => g.textContent);
+  expect(groups).toEqual([
+    "Built-inOne DarkOne Light",
+    "Your themesBroken (dark, 1 problem)Dusk (dark)",
+  ]);
+  expect(screen.getByRole("option", { name: "System" })).toBeTruthy();
+});
+
+/** The mock folder's themes, as `themes` lists them. */
+function listed() {
+  const message = mockThemes().themes();
+  return message.type === "themes" ? message.themes : [];
+}
+
+test("System shows a Dark theme and a Light theme select, each of its appearance's themes", async () => {
+  open();
+  section("Appearance");
+  expect(screen.queryByRole("combobox", { name: "Dark theme" })).toBeNull();
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Theme" }));
+  fireEvent.click(screen.getByRole("option", { name: "System" }));
+  await waitFor(() => expect(settings().appearance.theme).toBe("system"));
+  const options = (name: string) => {
+    fireEvent.mouseDown(screen.getByRole("combobox", { name }));
+    const shown = screen.getAllByRole("option").map((o) => o.textContent);
+    fireEvent.keyDown(screen.getByRole("combobox", { name }), { key: "Escape" });
+    return shown;
+  };
+  expect(options("Dark theme")).toEqual(["One Dark", "Broken (dark, 1 problem)", "Dusk (dark)"]);
+  expect(options("Light theme")).toEqual(["One Light"]);
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Dark theme" }));
+  fireEvent.click(screen.getByRole("option", { name: "Dusk (dark)" }));
+  await waitFor(() => expect(settings().appearance.dark_theme).toBe("dusk"));
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Light theme" }));
+  fireEvent.click(screen.getByRole("option", { name: "One Light" }));
+  await waitFor(() => expect(settings().appearance.light_theme).toBe("one-light"));
+  expect(settings().appearance.theme).toBe("system");
+});
+
+test("the theme shown's problems, hints and contrast warnings show as text under the select", () => {
+  open();
+  section("Appearance");
+  const dusk = { ...DEFAULT_SETTINGS.appearance, theme: "dusk" };
+  act(() => apply(mockThemes().theme(dusk)));
+  expect(screen.getByText("dusk.json: colors.bgg is not a theme key").className).toBe("field-help");
+  const warnings = screen.getByText("4 contrast warnings");
+  expect(warnings.tagName).toBe("SUMMARY");
+  expect(screen.getByText("colors.text-3 on colors.panel: 1.59:1, needs 3:1")).toBeTruthy();
+  // A translucent colour cannot be judged; one warning says so in the singular.
+  const one = structuredClone(mockThemes().theme(dusk));
+  if (one.type === "theme" && one.dark) {
+    one.dark.warnings = [
+      { text: "colors.text", background: "colors.hover", ratio: null, needs: 4.5 },
+    ];
+    one.dark.hints = [];
+  }
+  act(() => apply(one));
+  expect(screen.getByText("1 contrast warning")).toBeTruthy();
+  expect(screen.getByText("colors.text on colors.hover: translucent, needs 4.5:1")).toBeTruthy();
+  // A theme that can't be used: its problem in red; the folder's own problems too.
+  act(() => apply(mockThemes().theme({ ...dusk, theme: "broken" })));
+  act(() => apply({ type: "themes", themes: listed(), problems: ["Solarized.json: bad name"] }));
+  const problem = screen.getByText(/^Broken can't be used/);
+  expect(problem.className).toBe("field-error");
+  expect(screen.getByText("Solarized.json: bad name").className).toBe("field-error");
+  expect(screen.queryByText(/contrast warning/)).toBeNull();
+});
+
+test("New theme… writes one extending the theme shown; Edit theme opens a file of yours", async () => {
+  open();
+  section("Appearance");
+  const create = spyOn(transport, "createTheme");
+  const openTheme = spyOn(transport, "openTheme");
+  const folder = spyOn(transport, "openThemesFolder");
+  // A built-in is not edited, only extended.
+  expect(screen.queryByRole("button", { name: "Edit theme" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "New theme…" }));
+  const name = input("New theme's name");
+  const createButton = () => screen.getByRole("button", { name: "Create" }) as HTMLButtonElement;
+  expect(createButton().disabled).toBe(true);
+  fireEvent.change(name, { target: { value: "  My Dusk!  " } });
+  fireEvent.click(createButton());
+  expect(create).toHaveBeenLastCalledWith("my-dusk", "My Dusk!", "one-dark");
+  expect(screen.queryByRole("textbox", { name: "New theme's name" })).toBeNull();
+  // Its file is asked for and listed; the app shows nothing for the mock's path.
+  await waitFor(() =>
+    expect(listed().length).toBeLessThan(useHive.getState().themes.themes.length),
+  );
+  // Cancel and an empty name write nothing.
+  fireEvent.click(screen.getByRole("button", { name: "New theme…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("textbox", { name: "New theme's name" })).toBeNull();
+  // A theme that can't be used is extended as its built-in.
+  act(() => apply(mockThemes().theme({ ...DEFAULT_SETTINGS.appearance, theme: "broken" })));
+  fireEvent.click(screen.getByRole("button", { name: "New theme…" }));
+  fireEvent.change(input("New theme's name"), { target: { value: "Fixed" } });
+  fireEvent.submit(input("New theme's name"));
+  expect(create).toHaveBeenLastCalledWith("fixed", "Fixed", "one-dark");
+  fireEvent.click(screen.getByRole("button", { name: "Edit theme" }));
+  expect(openTheme).toHaveBeenLastCalledWith("broken");
+  fireEvent.click(screen.getByRole("button", { name: "Open themes folder" }));
+  expect(folder).toHaveBeenCalledTimes(1);
+  for (const spy of [create, openTheme, folder]) spy.mockRestore();
+});
+
+test("a new theme's id is its name's letters and digits, lower case, joined by -", () => {
+  expect(themeId("My Dusk")).toBe("my-dusk");
+  expect(themeId("  Ünïcode — 2 ")).toBe("n-code-2");
+  expect(themeId("!!!")).toBe("");
+  expect(themeId(`${"a".repeat(63)} b`)).toBe("a".repeat(63));
+  expect(themeId("a".repeat(70))).toHaveLength(64);
+});
+
+test("the diff colors are saved, Standard by default (28.6)", async () => {
+  open();
   section("Appearance");
   const select = () => screen.getByRole("combobox", { name: "Diff colors" });
   expect(select().textContent).toContain("Standard");
   fireEvent.mouseDown(select());
   fireEvent.click(screen.getByRole("option", { name: "Color-blind (blue and orange)" }));
   await waitFor(() => expect(settings().appearance.diff_colors).toBe("color-blind"));
-  expect(document.documentElement.dataset.diffColors).toBe("color-blind");
   // The theme is left alone.
   expect(settings().appearance.theme).toBe("one-dark");
   fireEvent.mouseDown(select());
   fireEvent.click(screen.getByRole("option", { name: "Standard" }));
   await waitFor(() => expect(settings().appearance.diff_colors).toBe("standard"));
-  expect(document.documentElement.dataset.diffColors).toBe("standard");
 });
 
 test("the service setting shows only where WSL or Windows is offered, and asks before switching (12.5.4)", () => {
@@ -1382,4 +1544,10 @@ test("in a remote space nothing opens a path of this Mac's: no settings file or 
   section("Accounts");
   expect(screen.queryByRole("button", { name: "Open settings file" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Open folder" })).toBeNull();
+  // Nor a theme's file or folder (30.5): themes are this Mac's.
+  act(() => apply(mockThemes().theme({ ...DEFAULT_SETTINGS.appearance, theme: "dusk" })));
+  section("Appearance");
+  for (const name of ["New theme…", "Edit theme", "Open themes folder"]) {
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  }
 });

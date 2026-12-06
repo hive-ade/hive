@@ -95,6 +95,8 @@ const VIEWER_PALETTE = [
   "Make the terminal font smaller",
   "Terminal font at the settings' size",
   ...["Files", "Diff", "Comments", "Scripts", "PRs", "Actions", "Sessions"].map((v) => `Show ${v}`),
+  // This Mac's theme, never a file of alice's host (30.5).
+  "Theme: Select…",
 ];
 const chats = () => tree().queryAllByRole("button", { name: /^New chat in/ });
 

@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS, initialState, NO_SCRIPTS, openModal, useHive } from "
 import { closeTerminal } from "../terminals";
 import { transport } from "../transport";
 import { agentStatus, MOCK_FOLDER, MOCK_GROUP, MOCK_REPOS } from "../transport/mock";
+import { mockThemes } from "../transport/mockThemes";
 import { createViewer } from "../viewer/editor";
 import { trackView } from "../viewer/lineAuthor";
 import { FILE_LIMIT, fuzzy, Palette, type PaletteItem, paletteCommands, rank } from "./Palette";
@@ -86,6 +87,9 @@ test("lists every command with its keys but itself, then agents and worktrees", 
       "Show PRs",
       "Show Actions",
       "Show Sessions",
+      // Themes (30.5): no theme of yours shown, nothing to edit.
+      "Theme: Select…",
+      "Theme: Open folder",
     ],
   ]);
   expect(places).toEqual([
@@ -551,4 +555,66 @@ test("a Viewer of a joined Hive marks all as seen too: their own marks (29.17)",
   expect(labels).toContain("Mark all as seen");
   // What a Viewer may not do stays out.
   expect(labels).not.toContain("Remove project…");
+});
+
+test("Theme: Select… previews each theme the arrows reach; Esc puts the one before back", async () => {
+  open();
+  act(() => apply(mockThemes().themes()));
+  act(() => apply(mockThemes().theme(DEFAULT_SETTINGS.appearance)));
+  type("Theme: Select");
+  key("Enter");
+  const dialog = screen.getByRole("dialog", { name: "Select a theme" }) as HTMLDialogElement;
+  expect(groups()).toEqual([["Themes", ["System", "One Dark", "One Light", "Broken", "Dusk"]]]);
+  const themes = () => screen.getByRole("textbox", { name: "Search themes" });
+  const arrow = (key: string) => fireEvent.keyDown(themes(), { key });
+  const theme = () => useHive.getState().settings.appearance.theme;
+  arrow("ArrowDown");
+  await waitFor(() => expect(theme()).toBe("one-dark"));
+  arrow("ArrowDown");
+  await waitFor(() => expect(theme()).toBe("one-light"));
+  arrow("ArrowUp");
+  await waitFor(() => expect(theme()).toBe("one-dark"));
+  arrow("ArrowDown");
+  await waitFor(() => expect(theme()).toBe("one-light"));
+  // The mouse only moves the highlight.
+  fireEvent.mouseEnter(screen.getByRole("button", { name: /Dusk/ }));
+  expect(theme()).toBe("one-light");
+  act(() => dialog.close());
+  await waitFor(() => expect(theme()).toBe("one-dark"));
+  expect(useHive.getState().modal).toBeNull();
+  // Enter keeps the theme reached; typing filters the list.
+  act(() => openModal("themes"));
+  fireEvent.change(themes(), { target: { value: "dusk" } });
+  expect(groups()).toEqual([["Themes", ["Dusk"]]]);
+  fireEvent.keyDown(themes(), { key: "Enter" });
+  await waitFor(() => expect(theme()).toBe("dusk"));
+  expect(useHive.getState().modal).toBeNull();
+  // Closed without a preview, nothing is saved again.
+  const set = spyOn(transport, "setSettings");
+  act(() => openModal("themes"));
+  act(() => (screen.getByRole("dialog", { name: "Select a theme" }) as HTMLDialogElement).close());
+  expect(set).not.toHaveBeenCalled();
+  set.mockRestore();
+  await transport.setSettings(DEFAULT_SETTINGS);
+});
+
+test("Theme: Edit current opens the theme shown when it is yours; Open folder the folder", () => {
+  open();
+  act(() => apply(mockThemes().themes()));
+  act(() => apply(mockThemes().theme({ ...DEFAULT_SETTINGS.appearance, theme: "dusk" })));
+  const openTheme = spyOn(transport, "openTheme");
+  const folder = spyOn(transport, "openThemesFolder");
+  const labels = () => paletteCommands(useHive.getState()).map((c) => c.label);
+  type("Theme: Edit");
+  key("Enter");
+  expect(openTheme).toHaveBeenCalledWith("dusk");
+  act(() => openModal("palette"));
+  type("Theme: Open folder");
+  key("Enter");
+  expect(folder).toHaveBeenCalledTimes(1);
+  // Neither in a remote space: themes are this Mac's.
+  act(() => useHive.setState({ host: "gpu-box" }));
+  expect(labels().filter((l) => l.startsWith("Theme:"))).toEqual(["Theme: Select…"]);
+  openTheme.mockRestore();
+  folder.mockRestore();
 });

@@ -1,5 +1,11 @@
-import { FileTextIcon, GitBranchIcon, type Icon, LightningIcon } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import {
+  FileTextIcon,
+  GitBranchIcon,
+  type Icon,
+  LightningIcon,
+  PaletteIcon,
+} from "@phosphor-icons/react";
+import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { follow } from "../following";
 import { shortcutText } from "../keymap";
@@ -11,6 +17,7 @@ import {
   type HiveState,
   mayChange,
   mayOwn,
+  onRemote,
   openModal,
   panelWorktree,
   select,
@@ -23,19 +30,31 @@ import {
 } from "../store";
 import { isPinned, shownTab } from "../tabs";
 import { showOpenFailure } from "../terminals";
+import { shownTheme } from "../theme";
 import { transport } from "../transport";
+import { openTheme, openThemesFolder } from "../viewer/external";
 import { cursorAsk } from "../viewer/lineAuthor";
 import { commentsTarget, openComments, sendOpenComments } from "../viewer/review";
 import { composing, isMac, keyText } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
 import { ICON, SearchIcon, STATE_LABEL } from "./icons";
 import { leaveFile, markSeen, panelViews, SEARCH_DELAY_MS, unseenFiles } from "./RightPanel";
+import { saveSettings } from "./SettingsDialog";
 
 // The command palette (Ctrl+Shift+P, 6.3): one filtered list of commands, agents and worktrees,
 // and the lines of the selected worktree's files holding the typed text.
 
-/** A palette row; `keys` is the shortcut hint of a command. */
-export type PaletteItem = { label: string; detail?: string; keys?: string; run: () => void };
+/**
+ * A palette row; `keys` is the shortcut hint of a command; `preview` what reaching it with the
+ * arrow keys shows (a theme, 30.5).
+ */
+export type PaletteItem = {
+  label: string;
+  detail?: string;
+  keys?: string;
+  run: () => void;
+  preview?: () => void;
+};
 type Group = { name: string; icon: Icon; items: PaletteItem[] };
 
 /** Most file matches listed: the rest is the Files panel's job. */
@@ -145,6 +164,18 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
       run: () => whoWrote(line),
     });
   }
+  // Themes (30.5, §8): the list, and the files only where this Mac's paths open.
+  extra.push({ label: "Theme: Select…", run: () => openModal("themes") });
+  const theme = shownTheme(s);
+  const user = s.themes.themes.some((t) => t.id === theme?.id && !t.builtin);
+  if (theme && user && !onRemote(s)) {
+    extra.push({
+      label: "Theme: Edit current",
+      detail: theme.name,
+      run: () => openTheme(theme.id),
+    });
+  }
+  if (!onRemote(s)) extra.push({ label: "Theme: Open folder", run: openThemesFolder });
   // As the app menu's item (23.5): only macOS has an app to remove; Windows keeps its own
   // uninstaller.
   if (isMac()) extra.push({ label: "Uninstall Hive…", run: () => openModal("uninstall") });
@@ -197,10 +228,36 @@ export function places(s: HiveState): PaletteItem[] {
   return [...agents, ...worktrees];
 }
 
+/** Shows theme `id`: the setting saved, the service then sends it (30.5). */
+const showTheme = (id: string) =>
+  saveSettings((s) => {
+    s.appearance.theme = id;
+  });
+
+/** "Theme: Select…": System and every theme; each previewed as the arrow keys reach it. */
+export function themeItems(s: HiveState): PaletteItem[] {
+  const system = { label: "System", detail: "The system's appearance's theme" };
+  const themes = s.themes.themes.map((t) => ({
+    label: t.name,
+    detail: t.builtin ? "Built-in" : t.appearance,
+    id: t.id,
+  }));
+  return [{ ...system, id: "system" }, ...themes].map(({ id, ...item }) => ({
+    ...item,
+    run: () => showTheme(id),
+    preview: () => showTheme(id),
+  }));
+}
+
 const close = () => openModal(null);
 
 /** What the palette shows for `q`: its groups, the worktree it searches, whether it still is. */
-function paletteView(s: HiveState, q: string) {
+function paletteView(s: HiveState, q: string, themes = false) {
+  if (themes) {
+    const items = rank(themeItems(s), q);
+    const groups = items.length > 0 ? [{ name: "Themes", icon: PaletteIcon, items }] : [];
+    return { worktree: null, groups, searching: false };
+  }
   const worktree = panelWorktree(s)?.worktree.path ?? null;
   const results =
     worktree && s.searchResults?.worktree === worktree && s.searchResults.query === q
@@ -223,16 +280,21 @@ function paletteView(s: HiveState, q: string) {
 /**
  * Ctrl+Shift+P: commands, agents and worktrees filtered as typed, plus the matching lines of the
  * selected worktree's files (searched by the service once typing pauses). Arrows move, Enter
- * (or a click) runs the row, Esc closes.
+ * (or a click) runs the row, Esc closes. With `themes` ("Theme: Select…", 30.5): the themes,
+ * each shown as the arrows reach it, and the one before back on Esc (or a click outside).
  */
-export function Palette() {
+export function Palette({ themes = false }: { themes?: boolean }) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  // The theme setting before any preview, and whether one was previewed or picked.
+  const [before] = useState(() => useHive.getState().settings.appearance.theme);
+  const previewed = useRef(false);
+  const picked = useRef(false);
   const q = query.trim();
   // Renders when the text it shows changes, not on every store update (19.17).
   useHive(
     useShallow((s) => {
-      const { worktree, groups, searching } = paletteView(s, q);
+      const { worktree, groups, searching } = paletteView(s, q, themes);
       const rows = groups.flatMap((g) => [
         g.name,
         ...g.items.flatMap((i) => [i.label, i.detail, i.keys]),
@@ -240,7 +302,7 @@ export function Palette() {
       return [worktree, searching, ...rows];
     }),
   );
-  const { worktree, groups, searching } = paletteView(useHive.getState(), q);
+  const { worktree, groups, searching } = paletteView(useHive.getState(), q, themes);
   // The shown worktree's scripts, the repository's too (23.4).
   // Not a Viewer's of a joined Hive (29.13b: a Collaborator's only).
   const change = useHive(mayChange);
@@ -255,26 +317,38 @@ export function Palette() {
   const items = groups.flatMap((g) => g.items);
   // Row `i` as the current state builds it: same text, same rows, the latest actions.
   const run = (i: number) => {
-    const item = paletteView(useHive.getState(), q).groups.flatMap((g) => g.items)[i];
+    const item = paletteView(useHive.getState(), q, themes).groups.flatMap((g) => g.items)[i];
     if (!item) return;
+    picked.current = true;
     close();
     item.run();
+  };
+  const move = (i: number) => {
+    setIndex(i);
+    const item = items[i];
+    if (!item?.preview || i === index) return;
+    previewed.current = true;
+    item.preview();
+  };
+  const closed = () => {
+    if (previewed.current && !picked.current) showTheme(before);
+    close();
   };
   let n = 0;
   return (
     // A native modal dialog: the page behind is inert and Esc closes it.
     <dialog
       className="dialog picker palette"
-      aria-label="Command palette"
+      aria-label={themes ? "Select a theme" : "Command palette"}
       ref={(dialog) => {
         if (dialog && !dialog.open) dialog.showModal();
       }}
-      onClose={close}
+      onClose={closed}
       // A click outside the palette lands on the dialog itself (its backdrop): it closes.
-      onClick={(e) => e.target === e.currentTarget && close()}
+      onClick={(e) => e.target === e.currentTarget && closed()}
       onKeyDown={(e) => {
-        if (e.key === "ArrowDown") setIndex(Math.min(items.length - 1, index + 1));
-        else if (e.key === "ArrowUp") setIndex(Math.max(0, index - 1));
+        if (e.key === "ArrowDown") move(Math.min(items.length - 1, index + 1));
+        else if (e.key === "ArrowUp") move(Math.max(0, index - 1));
         else if (e.key === "Enter" && !composing(e.nativeEvent)) run(index);
         else return;
         e.preventDefault();
@@ -288,8 +362,10 @@ export function Palette() {
             setQuery(e.target.value);
             setIndex(0);
           }}
-          placeholder="Type a command, agent, worktree or text in files…"
-          aria-label="Search commands, agents, worktrees and files"
+          placeholder={
+            themes ? "Type a theme…" : "Type a command, agent, worktree or text in files…"
+          }
+          aria-label={themes ? "Search themes" : "Search commands, agents, worktrees and files"}
           spellCheck={false}
           autoComplete="off"
         />

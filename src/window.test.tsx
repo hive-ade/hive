@@ -4,6 +4,7 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { asMac } from "../test/mac";
 import { TitleBar } from "./shell/TitleBar";
+import { ONE_DARK } from "./transport/mockThemes";
 import {
   bounceDock,
   closeWindow,
@@ -13,7 +14,6 @@ import {
   keyText,
   nativeTheme,
   setDockBadge,
-  THEME_BACKGROUND,
   titleBarDoubleClick,
   watchFocus,
   watchFullscreen,
@@ -288,16 +288,13 @@ test("the window takes Hive's theme: appearance and background", async () => {
   mockIPC((cmd, args) => {
     calls.push([cmd, args]);
   });
-  nativeTheme("one-light", "one-light");
-  nativeTheme("one-dark", "one-dark");
+  nativeTheme("one-light", "light", "#f0f0ee");
+  nativeTheme("dusk", "dark", "#282c33");
   // System: the window follows the system's appearance, the background the theme it gives.
-  nativeTheme("system", "one-light");
+  nativeTheme("system", "light", "#f0f0ee");
+  // No background: only the appearance.
+  nativeTheme("one-dark", "dark");
   for (let i = 0; i < 3; i++) await settle();
-  const color = (hex: string) => [
-    Number.parseInt(hex.slice(1, 3), 16),
-    Number.parseInt(hex.slice(3, 5), 16),
-    Number.parseInt(hex.slice(5, 7), 16),
-  ];
   const sent = calls.map(([cmd, args]) => {
     const a = args as { value?: unknown; color?: unknown };
     return [cmd, "value" in a ? a.value : a.color];
@@ -312,15 +309,14 @@ test("the window takes Hive's theme: appearance and background", async () => {
       ["plugin:webview|set_webview_background_color", "#282c33"],
     ]),
   );
-  expect(sent).toHaveLength(9);
+  expect(sent).toHaveLength(10);
   const of = (cmd: string) => sent.filter(([c]) => c === cmd).map(([, v]) => v);
-  expect(of("plugin:window|set_theme")).toEqual(["light", "dark", null]);
+  expect(of("plugin:window|set_theme")).toEqual(["light", "dark", null, "dark"]);
   expect(of("plugin:webview|set_webview_background_color")).toEqual([
     "#f0f0ee",
     "#282c33",
     "#f0f0ee",
   ]);
-  expect(color(THEME_BACKGROUND["one-light"])).toEqual([240, 240, 238]);
 });
 
 test("outside Tauri the theme stays in the page", () => {
@@ -328,21 +324,15 @@ test("outside Tauri the theme stays in the page", () => {
   mockIPC((cmd) => {
     calls.push(cmd);
   });
-  nativeTheme("one-light", "one-light");
+  nativeTheme("one-light", "light", "#f0f0ee");
   expect(calls).toEqual([]);
 });
 
-test("each theme's window background is its --bg, and the window starts on One Dark's", async () => {
-  const css = await Bun.file(new URL("./styles.css", import.meta.url)).text();
-  const dark = css.slice(css.indexOf(":root {"));
-  const light = css.slice(css.indexOf(':root[data-theme="one-light"]'));
-  const bg = (block: string) => block.match(/--bg: (#[0-9a-f]{6});/)?.[1];
-  expect(bg(dark)).toBe(THEME_BACKGROUND["one-dark"]);
-  expect(bg(light)).toBe(THEME_BACKGROUND["one-light"]);
+test("the window starts on One Dark's --bg, the default theme's", async () => {
   for (const config of ["tauri.conf.json", "tauri.macos.conf.json"]) {
     const file = Bun.file(new URL(`../src-tauri/${config}`, import.meta.url));
     const window = (await file.json()).app.windows[0];
-    expect(window.backgroundColor).toBe(THEME_BACKGROUND["one-dark"]);
+    expect(window.backgroundColor).toBe(ONE_DARK.vars["--bg"] as string);
   }
 });
 

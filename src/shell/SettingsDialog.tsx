@@ -28,7 +28,15 @@ import {
   platform,
   withChords,
 } from "../keymap";
-import type { Account, AppMode, ClaudeLogin, ProjectScripts, Settings } from "../protocol";
+import type {
+  Account,
+  AppMode,
+  ClaudeLogin,
+  ProjectScripts,
+  ResolvedTheme,
+  Settings,
+  ThemeInfo,
+} from "../protocol";
 import { COMMANDS, type Command } from "../shortcuts";
 import {
   ask,
@@ -41,10 +49,16 @@ import {
   useHive,
 } from "../store";
 import { MAC_TERMINAL_KEYS, openClaude, showOpenFailure } from "../terminals";
+import { shownTheme } from "../theme";
 import { transport } from "../transport";
 import { NumberInput } from "../ui/NumberInput";
 import { Select, type SelectGroup, type SelectOption } from "../ui/Select";
-import { openSettingsFile, openSharedFolder } from "../viewer/external";
+import {
+  openSettingsFile,
+  openSharedFolder,
+  openTheme,
+  openThemesFolder,
+} from "../viewer/external";
 import { homeText, isMac, keyText } from "../window";
 import { FolderField, useFolderListing } from "./FolderField";
 import { HostsSettings } from "./Hosts";
@@ -207,17 +221,19 @@ function Typed(props: {
 }
 
 /** A number field for `get`/`set` of the settings; blank or non-numeric text is not sent. */
+/** A whole number; with `clear`, an empty field saves that (e.g. the theme's font size). */
 function NumberSetting(props: {
   id: string;
   label: string;
-  get: (s: Settings) => number;
+  get: (s: Settings) => number | null;
   set: (s: Settings, n: number) => void;
+  clear?: (s: Settings) => void;
   min: number;
   max: number;
   type?: "number" | "range";
 }) {
   const value = useHive((s) => props.get(s.settings));
-  const { set } = props;
+  const { set, clear } = props;
   return (
     <Typed
       id={props.id}
@@ -225,10 +241,12 @@ function NumberSetting(props: {
       label={props.label}
       min={props.min}
       max={props.max}
-      value={String(value)}
+      value={value === null ? "" : String(value)}
       onSave={(text) => {
         const n = Number(text);
-        if (text.trim() !== "" && Number.isInteger(n)) saveSettings((s) => set(s, n));
+        if (text.trim() === "") {
+          if (clear) saveSettings(clear);
+        } else if (Number.isInteger(n)) saveSettings((s) => set(s, n));
       }}
     />
   );
@@ -284,12 +302,6 @@ const SHELLS = [
   { value: "cmd", label: "Command Prompt" },
   { value: "git_bash", label: "Git Bash" },
 ];
-const THEMES = [
-  { value: "one-dark", label: "One Dark" },
-  { value: "one-light", label: "One Light" },
-  { value: "system", label: "System" },
-];
-
 const DIFF_COLORS = [
   { value: "standard", label: "Standard" },
   { value: "color-blind", label: "Color-blind (blue and orange)" },
@@ -307,12 +319,13 @@ const FIELDS: Field[] = [
   {
     section: "Terminal",
     label: "Font family",
+    help: "Empty for the theme's.",
     control: (id) => <FontFamily id={id} />,
   },
   {
     section: "Terminal",
     label: "Font size",
-    help: "8 to 32.",
+    help: "8 to 32; empty for the theme's.",
     control: (id, label) => (
       <NumberSetting
         id={id}
@@ -322,6 +335,9 @@ const FIELDS: Field[] = [
         get={(s) => s.terminal.font_size}
         set={(s, n) => {
           s.terminal.font_size = n;
+        }}
+        clear={(s) => {
+          s.terminal.font_size = null;
         }}
       />
     ),
@@ -424,7 +440,12 @@ const FIELDS: Field[] = [
     windows: true,
     control: (id) => <Shell id={id} />,
   },
-  { section: "Appearance", label: "Theme", control: (id) => <Theme id={id} /> },
+  {
+    section: "Appearance",
+    label: "Theme",
+    help: "Your themes are JSON files in ~/.hive/themes, applied as they are saved.",
+    control: (id) => <Theme id={id} />,
+  },
   {
     section: "Appearance",
     label: "Diff colors",
@@ -603,13 +624,15 @@ function ServiceMode({ id }: { id: string }) {
 
 function FontFamily({ id }: { id: string }) {
   const value = useHive((s) => s.settings.terminal.font_family);
+  const theirs = useHive((s) => shownTheme(s)?.terminal.font_family);
   return (
     <Typed
       id={id}
-      value={value}
+      value={value ?? ""}
+      placeholder={theirs}
       onSave={(text) =>
         saveSettings((s) => {
-          s.terminal.font_family = text;
+          s.terminal.font_family = text.trim() === "" ? null : text;
         })
       }
     />
@@ -680,19 +703,162 @@ function Shell({ id }: { id: string }) {
   );
 }
 
+/** A theme of the list as an option: a file's says its appearance and how many problems it has. */
+function themeOption(t: ThemeInfo): SelectOption {
+  if (t.builtin) return { value: t.id, label: t.name };
+  const problems =
+    t.problems === 0 ? "" : `, ${t.problems} ${t.problems === 1 ? "problem" : "problems"}`;
+  return { value: t.id, label: `${t.name} (${t.appearance}${problems})` };
+}
+
+/**
+ * The Theme select's options (§8): System, then the built-ins, then the user's themes (28.18's
+ * groups). A file with problems stays selectable: it then shows its fallback and the problems.
+ */
+export function themeOptions(themes: ThemeInfo[]): (SelectOption | SelectGroup)[] {
+  const yours = themes.filter((t) => !t.builtin).map(themeOption);
+  return [
+    { value: "system", label: "System" },
+    { group: "Built-in", options: themes.filter((t) => t.builtin).map(themeOption) },
+    ...(yours.length > 0 ? [{ group: "Your themes", options: yours }] : []),
+  ];
+}
+
+/** An id for a new theme named `name`: lower case letters and digits joined by `-` (§3). */
+export const themeId = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64)
+    .replace(/-+$/, "");
+
+/**
+ * Settings → Appearance's theme (30.5, §8): the select; with System, the dark and light themes it
+ * switches between; the shown theme's problems, hints and contrast warnings; New theme…, Edit
+ * theme and Open themes folder (never in a remote space: themes are this Mac's). Every name and
+ * message is the file's own text, shown as text only.
+ */
 function Theme({ id }: { id: string }) {
-  const value = useHive((s) => s.settings.appearance.theme);
+  const appearance = useHive((s) => s.settings.appearance);
+  const value = appearance.theme;
+  const { themes, problems } = useHive((s) => s.themes);
+  const shown = useHive(shownTheme);
+  const remote = useHive(onRemote);
+  const [naming, setNaming] = useState<string | null>(null);
+  const builtin = themes.find((t) => t.id === shown?.id)?.builtin ?? true;
+  const pick = (key: "theme" | "dark_theme" | "light_theme") => (v: string) =>
+    saveSettings((s) => {
+      s.appearance[key] = v;
+    });
+  const side = (slot: "dark" | "light") =>
+    themes.filter((t) => t.appearance === slot).map(themeOption);
+  const newId = themeId(naming ?? "");
+  const create = () => {
+    if (!shown || !newId || !naming) return;
+    // A theme that can't be used is shown as its built-in: the new one extends that.
+    const extends_ = shown.fallback ? `one-${shown.appearance}` : shown.id;
+    openTheme(newId, { name: naming.trim(), extends_ });
+    setNaming(null);
+  };
   return (
-    <Select
-      aria-labelledby={`${id}-label`}
-      value={value}
-      options={THEMES}
-      onChange={(v) =>
-        saveSettings((s) => {
-          s.appearance.theme = v as Settings["appearance"]["theme"];
-        })
-      }
-    />
+    <>
+      <Select
+        aria-labelledby={`${id}-label`}
+        value={value}
+        options={themeOptions(themes)}
+        onChange={pick("theme")}
+      />
+      {value === "system" && (
+        <div className="theme-system">
+          {(["dark", "light"] as const).map((slot) => (
+            <Fragment key={slot}>
+              <span id={`${id}-${slot}`}>{slot === "dark" ? "Dark theme" : "Light theme"}</span>
+              <Select
+                aria-labelledby={`${id}-${slot}`}
+                value={appearance[`${slot}_theme`]}
+                options={side(slot)}
+                onChange={pick(`${slot}_theme`)}
+              />
+            </Fragment>
+          ))}
+        </div>
+      )}
+      {shown && <ThemeNotes theme={shown} folder={problems} />}
+      {!remote && (
+        <div className="theme-actions">
+          <button type="button" className="secondary" onClick={() => setNaming("")}>
+            New theme…
+          </button>
+          {shown && !builtin && (
+            <button type="button" className="secondary" onClick={() => openTheme(shown.id)}>
+              Edit theme
+            </button>
+          )}
+          <button type="button" className="secondary" onClick={openThemesFolder}>
+            Open themes folder
+          </button>
+        </div>
+      )}
+      {naming !== null && !remote && (
+        <form
+          className="theme-new"
+          onSubmit={(e) => {
+            e.preventDefault();
+            create();
+          }}
+        >
+          <input
+            aria-label="New theme's name"
+            placeholder="Theme name"
+            value={naming}
+            maxLength={64}
+            onChange={(e) => setNaming(e.target.value)}
+          />
+          <button type="submit" className="primary" disabled={!newId}>
+            Create
+          </button>
+          <button type="button" className="secondary" onClick={() => setNaming(null)}>
+            Cancel
+          </button>
+        </form>
+      )}
+    </>
+  );
+}
+
+/** A contrast warning's ratio: none for a translucent colour, which cannot be judged. */
+const ratioText = (ratio: number | null) => (ratio === null ? "translucent" : `${ratio}:1`);
+
+/** The shown theme's problems (and the folder's), hints and contrast warnings, as text. */
+function ThemeNotes({ theme, folder }: { theme: ResolvedTheme; folder: string[] }) {
+  const { warnings } = theme;
+  const n = warnings.length;
+  return (
+    <>
+      {[...theme.problems, ...folder].map((p) => (
+        <p className="field-error" key={p}>
+          {p}
+        </p>
+      ))}
+      {theme.hints.map((h) => (
+        <p className="field-help" key={h}>
+          {h}
+        </p>
+      ))}
+      {n > 0 && (
+        <details className="theme-warnings">
+          <summary>{n === 1 ? "1 contrast warning" : `${n} contrast warnings`}</summary>
+          <ul>
+            {warnings.map((w) => (
+              <li key={`${w.text} ${w.background}`}>
+                {w.text} on {w.background}: {ratioText(w.ratio)}, needs {w.needs}:1
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
   );
 }
 

@@ -1,6 +1,4 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { EditorView } from "@codemirror/view";
 import { passesAA } from "./contrast";
 import {
@@ -23,6 +21,7 @@ import {
 import type { PresencePerson, Project, ViewAt } from "./protocol";
 import { apply } from "./reduce";
 import { addTab, type HiveState, initialState, useHive } from "./store";
+import { ONE_DARK, ONE_LIGHT } from "./transport/mockThemes";
 
 // 29.15: who else is on a shared Hive and where, as `presence` says; where this app is.
 
@@ -223,21 +222,10 @@ test("a view's first line is told at once and at each scroll, until untracked", 
 });
 
 // The chips' colours (`--presence-0` to `-7`) carry their initials (`--presence-ink`) at AA in
-// both themes, read from the style sheet.
-const css = readFileSync(join(import.meta.dir, "styles.css"), "utf8");
-
-/** The custom properties of the rule whose selector is exactly `selector`. */
-function tokens(selector: string): Record<string, string> {
-  const start = css.indexOf(`\n${selector} {\n`);
-  const body = css.slice(start, css.indexOf("\n}", start));
-  return Object.fromEntries(
-    [...body.matchAll(/^\s*(--[\w-]+):\s*([^;]+);/gm)].map((m) => [m[1], m[2].trim()]),
-  );
-}
-
+// both themes, as the service resolves the built-ins (30.5).
 test("every chip colour carries its initials at WCAG AA, in One Dark and One Light", () => {
-  const dark = tokens(":root");
-  const light = { ...dark, ...tokens(':root[data-theme="one-light"]') };
+  const dark = ONE_DARK.vars;
+  const light = ONE_LIGHT.vars;
   for (const theme of [dark, light]) {
     const ink = theme["--presence-ink"] as string;
     for (let i = 0; i < COLORS; i++) {

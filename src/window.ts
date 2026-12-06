@@ -1,7 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
-import type { Settings } from "./protocol";
 
 export type WindowAction = "minimize" | "toggleMaximize" | "close";
 
@@ -141,38 +140,29 @@ export function watchFullscreen(onChange: (fullscreen: boolean) => void): () => 
   return () => document.removeEventListener("fullscreenchange", check);
 }
 
-type Theme = Settings["appearance"]["theme"];
-type AppliedTheme = "one-dark" | "one-light";
-
-/** Each theme's `--bg` (src/styles.css): the window's background behind the page. */
-export const THEME_BACKGROUND: Record<AppliedTheme, string> = {
-  "one-dark": "#282c33",
-  "one-light": "#f0f0ee",
-};
+type Appearance = "dark" | "light";
 
 /**
- * The window follows Hive's theme: native parts (the window's controls, menus, form controls)
- * in the theme's light or dark appearance, and the theme's background behind the page, so a
- * resize or full screen shows no other colour. "system" leaves the appearance to the system
- * (a forced one would also be what `prefers-color-scheme` reports); `shown` is the theme that
- * gives. The config starts on One Dark's, the default theme, so the launch shows no white.
- * Outside Tauri nothing.
+ * The window follows Hive's theme (30.5): native parts (the window's controls, menus, form
+ * controls) in the theme's `appearance`, and its `--bg` (`background`) behind the page, so a
+ * resize or full screen shows no other colour. The `theme` setting "system" leaves the
+ * appearance to the system (a forced one would also be what `prefers-color-scheme` reports).
+ * The config starts on One Dark's, the default theme, so the launch shows no white. Outside
+ * Tauri nothing.
  */
-export function nativeTheme(theme: Theme, shown: AppliedTheme): void {
+export function nativeTheme(theme: string, appearance: Appearance, background?: string): void {
   if (!isTauri()) return;
-  void getCurrentWindow().setTheme(
-    theme === "system" ? null : theme === "one-light" ? "light" : "dark",
-  );
-  void getCurrentWebviewWindow().setBackgroundColor(THEME_BACKGROUND[shown]);
+  void getCurrentWindow().setTheme(theme === "system" ? null : appearance);
+  if (background) void getCurrentWebviewWindow().setBackgroundColor(background);
 }
 
 /**
- * Calls `onChange` with the theme the system's appearance gives (`prefers-color-scheme`), now
- * and on every change. Returns the cleanup.
+ * Calls `onChange` with the system's appearance (`prefers-color-scheme`), now and on every
+ * change. Returns the cleanup.
  */
-export function watchColorScheme(onChange: (theme: AppliedTheme) => void): () => void {
+export function watchColorScheme(onChange: (appearance: Appearance) => void): () => void {
   const query = window.matchMedia("(prefers-color-scheme: dark)");
-  const change = () => onChange(query.matches ? "one-dark" : "one-light");
+  const change = () => onChange(query.matches ? "dark" : "light");
   change();
   query.addEventListener("change", change);
   return () => query.removeEventListener("change", change);

@@ -1058,8 +1058,10 @@ export type ProgressState = "none" | "normal" | "error" | "indeterminate" | "pau
 
 export type Settings = {
   terminal: {
-    font_family: string;
-    font_size: number;
+    /** null: the theme's (`terminal.font_family`, 30.5 Q4). */
+    font_family: string | null;
+    /** 8 to 32; null: the theme's. */
+    font_size: number | null;
     scrollback: number;
     cursor_style: "block" | "bar" | "underline";
     cursor_blink: boolean;

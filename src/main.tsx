@@ -12,7 +12,8 @@ import {
   followView,
 } from "./follow";
 import { followPerson, stopOnInput } from "./following";
-import { appliedTheme, setFocused, setSystemTheme, setVisible, useHive } from "./store";
+import { setFocused, setSystemAppearance, setVisible } from "./store";
+import { applyLook, followTheme, savedLook } from "./theme";
 import { transport } from "./transport";
 import { followTray } from "./tray";
 import { placeDialogs } from "./ui/dialogs";
@@ -33,10 +34,13 @@ followPerson();
 stopOnInput();
 followDock();
 followTray();
-watchColorScheme(setSystemTheme);
+watchColorScheme(setSystemAppearance);
 placeDialogs(document.body);
-// Before the first render: the last run's theme (18.33), and macOS' own scrollbars and cursor.
-document.documentElement.dataset.theme = appliedTheme(useHive.getState());
+// Before the first render: the last run's look (18.33, checked by `savedLook`; else the style
+// sheet's One Dark), then the service's theme as it comes; and macOS' own scrollbars and cursor.
+const launch = savedLook();
+if (launch) applyLook(launch);
+export const stopTheme = followTheme();
 if (isMac()) document.documentElement.dataset.mac = "";
 
 export const root = createRoot(document.getElementById("root") as HTMLElement);

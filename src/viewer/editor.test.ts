@@ -5,7 +5,10 @@ import { syntaxTree } from "@codemirror/language";
 import { getOriginalDoc } from "@codemirror/merge";
 import { SearchQuery, setSearchQuery } from "@codemirror/search";
 import { EditorState } from "@codemirror/state";
-import { runScopeHandlers } from "@codemirror/view";
+import { EditorView, runScopeHandlers } from "@codemirror/view";
+import { apply } from "../reduce";
+import { DEFAULT_SETTINGS, initialState, useHive } from "../store";
+import { mockThemes, ONE_DARK, ONE_LIGHT } from "../transport/mockThemes";
 import { toText } from "./buffer";
 import {
   createEditor,
@@ -59,6 +62,31 @@ test("shows a file read-only, as a diff only when it has an original", () => {
   // The same line goes back on top once the new text is measured.
   expect(sent).toHaveBeenCalledWith({ effects: kept });
   expect(snapshot(view).scroll).toBe(kept);
+});
+
+test("the editor is dark or light as the theme shown is, live (30.5)", () => {
+  const light = { ...DEFAULT_SETTINGS.appearance, theme: "one-light" };
+  viewer = createViewer(document.body, "notes.unknown-extension");
+  viewer.show({ content: "a\n", original: null });
+  const dark = () => viewer?.view.state.facet(EditorView.darkTheme);
+  // Dark until the service sends a theme.
+  expect(dark()).toBe(true);
+  apply(mockThemes().theme(light));
+  expect(dark()).toBe(false);
+  // A new text keeps it.
+  viewer.show({ content: "b\n", original: null });
+  expect(dark()).toBe(false);
+  // Another theme of the same appearance changes nothing.
+  const sent = spyOn(viewer.view, "dispatch");
+  apply(structuredClone(mockThemes().theme(light)));
+  expect(sent).not.toHaveBeenCalled();
+  apply(mockThemes().theme(DEFAULT_SETTINGS.appearance));
+  expect(dark()).toBe(true);
+  // Closed, it follows no more.
+  viewer.destroy();
+  viewer = null;
+  apply(mockThemes().theme(light));
+  useHive.setState(initialState, true);
 });
 
 test("highlights by the file name's language once it is loaded", async () => {
@@ -358,37 +386,28 @@ test("YAML's plain values are painted as strings, in a YAML file and a Markdown 
   expect(classesOf(shown, "plain prose")).toBeNull();
 });
 
-// The tokens in both themes: One Dark's editor colours, and Atom One Light's.
-test("the style sheet gives the code's tokens One Dark's and One Light's colours (28.25, 30.5a)", () => {
+// The tokens in both themes: One Dark's editor colours, and Atom One Light's darkened to pass AA
+// on Hive's background (30.5b, Q10), as the service resolves the built-ins.
+test("the built-ins give the code's tokens One Dark's and One Light's colours (28.25, 30.5)", () => {
   const css = readFileSync(join(import.meta.dir, "..", "styles.css"), "utf8");
-  const block = (selector: string) => {
-    const start = css.indexOf(`\n${selector} {\n`);
-    return css.slice(start, css.indexOf("\n}", start));
-  };
-  const value = (selector: string, token: string) =>
-    new RegExp(`\\n\\s*${token}: ([^;]+);`).exec(block(selector))?.[1];
   const expected = {
     "--syn-keyword": ["#c678dd", "#a626a4"],
-    "--syn-name": ["#e06c75", "#e45649"],
-    "--syn-function": ["#61afef", "#4078f2"],
-    "--syn-constant": ["#d19a66", "#986801"],
-    "--syn-type": ["#e5c07b", "#c18401"],
-    "--syn-operator": ["#56b6c2", "#0184bc"],
-    "--syn-string": ["#98c379", "#50a14f"],
+    "--syn-name": ["#e06c75", "#cf2d1f"],
+    "--syn-function": ["#61afef", "#2162f0"],
+    "--syn-constant": ["#d19a66", "#a05a00"],
+    "--syn-type": ["#e5c07b", "#856800"],
+    "--syn-operator": ["#56b6c2", "#0174a5"],
+    "--syn-string": ["#98c379", "#3c7a3c"],
     "--syn-plain": ["#abb2bf", "#383a42"],
     // The editor's comments are the Markdown preview's now: Zed's, italic (30.5a, Q6).
-    "--syn-comment": ["#7f848e", "#a0a1a7"],
-    "--syn-comment-style": ["italic", undefined],
-    "--syn-keyword-style": ["normal", undefined],
-    "--syn-keyword-weight": ["normal", undefined],
+    "--syn-comment": ["#7f848e", "#6c6d75"],
+    "--syn-comment-style": ["italic", "italic"],
+    "--syn-keyword-style": ["normal", "normal"],
+    "--syn-keyword-weight": ["normal", "normal"],
     "--syn-invalid": ["#ffffff", "#383a42"],
   };
   for (const [token, [dark, light]] of Object.entries(expected)) {
-    const found = {
-      token,
-      dark: value(":root", token),
-      light: value(':root[data-theme="one-light"]', token),
-    };
+    const found = { token, dark: ONE_DARK.vars[token], light: ONE_LIGHT.vars[token] };
     expect(found).toEqual({ token, dark, light });
   }
   // Each group's class takes its style and weight, then (after them, so markup's bold and italic

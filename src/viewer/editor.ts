@@ -20,7 +20,8 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-import type { Lines } from "../store";
+import { type Lines, useHive } from "../store";
+import { shownAppearance } from "../theme";
 import { changeMarkers } from "./gutterMarkers";
 import { codeHighlighter, languageFor } from "./languages";
 import { createSearchPanel } from "./searchPanel";
@@ -36,82 +37,79 @@ const codeColors = syntaxHighlighting(codeHighlighter);
  * surfaces, cursor and diff colours.
  */
 const theme = Prec.highest(
-  EditorView.theme(
-    {
-      // The text outside any highlighted token: One Dark's or One Light's plain (28.25).
-      "&": {
-        height: "100%",
-        fontSize: "var(--fs-code)",
-        backgroundColor: "var(--bg)",
-        color: "var(--syn-plain)",
-      },
-      "&.cm-focused": { outline: "none" },
-      ".cm-scroller": { fontFamily: "var(--font-code)", lineHeight: "var(--lh-code)" },
-      ".cm-content": { padding: "var(--space-2) 0", caretColor: "var(--accent)" },
-      ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--accent)" },
-      ".cm-gutters": { backgroundColor: "var(--bg)", color: "var(--text-4)", border: "none" },
-      ".cm-lineNumbers .cm-gutterElement": {
-        minWidth: "32px",
-        padding: "0 var(--space-3) 0 var(--space-2)",
-      },
-      // The cursor's line (14.3): translucent, so the selection layer beneath still shows.
-      ".cm-activeLine": { backgroundColor: "var(--active-line)" },
-      ".cm-activeLineGutter": { backgroundColor: "var(--active-line)", color: "var(--text)" },
-      // The selected text (15.1): the base theme's own selectors, so its colours never win.
-      "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
-        { backgroundColor: "var(--editor-selection)" },
-      // The diff's colours (28.6): the `appearance.diff_colors` tokens in src/styles.css.
-      "&.cm-merge-b .cm-changedLine": { backgroundColor: "var(--diff-added-line)" },
-      "&.cm-merge-b .cm-changedText": { background: "var(--diff-added-text)" },
-      ".cm-deletedChunk": { backgroundColor: "var(--diff-removed-line)" },
-      ".cm-deletedChunk .cm-deletedText": { background: "var(--diff-removed-text)" },
-      "&.cm-merge-b .cm-changedLineGutter": { background: "var(--diff-added)" },
-      ".cm-deletedLineGutter": { background: "var(--diff-removed)" },
-      // Lines with a review comment (6.7): a bar on the left, over any diff color.
-      ".cm-commented": { boxShadow: "inset 3px 0 0 var(--accent)" },
-      ".cm-collapsedLines": {
-        color: "var(--diff-hunk-text)",
-        background: "var(--diff-hunk)",
-        fontFamily: "var(--font-sans)",
-        fontSize: "var(--fs-meta)",
-        // The default "⦚" marks are not in IBM Plex.
-        "&:before, &:after": { display: "none" },
-      },
-      // The search panel (18.38): the terminal search bar's surfaces, matches in its yellow.
-      ".cm-panels": { backgroundColor: "var(--panel)", color: "var(--text)" },
-      ".cm-panels.cm-panels-top": { borderBottom: "var(--border-w) solid var(--border)" },
-      ".cm-search": { fontFamily: "var(--font-sans)", fontSize: "var(--fs-small)" },
-      ".cm-textfield": {
-        backgroundColor: "var(--bg)",
-        color: "var(--text)",
-        border: "var(--border-w) solid var(--border)",
-        borderRadius: "var(--radius)",
-        fontFamily: "inherit",
-        fontSize: "var(--fs-small)",
-        outline: "none",
-        "&:focus": { borderColor: "var(--focus)" },
-      },
-      ".cm-button": {
-        backgroundImage: "none",
-        backgroundColor: "transparent",
-        border: "none",
-        borderRadius: "var(--radius)",
-        color: "var(--text-2)",
-        fontSize: "var(--fs-small)",
-        "&:hover": { backgroundColor: "var(--hover)", color: "var(--text)" },
-        "&:active": { backgroundColor: "var(--selected)", backgroundImage: "none" },
-      },
-      ".cm-searchMatch": {
-        backgroundColor: "color-mix(in srgb, var(--state-permission) 25%, transparent)",
-        outline: "none",
-      },
-      ".cm-searchMatch.cm-searchMatch-selected": {
-        backgroundColor: "color-mix(in srgb, var(--state-permission) 50%, transparent)",
-        outline: "var(--border-w) solid var(--state-permission)",
-      },
+  EditorView.theme({
+    // The text outside any highlighted token: One Dark's or One Light's plain (28.25).
+    "&": {
+      height: "100%",
+      fontSize: "var(--fs-code)",
+      backgroundColor: "var(--bg)",
+      color: "var(--syn-plain)",
     },
-    { dark: true },
-  ),
+    "&.cm-focused": { outline: "none" },
+    ".cm-scroller": { fontFamily: "var(--font-code)", lineHeight: "var(--lh-code)" },
+    ".cm-content": { padding: "var(--space-2) 0", caretColor: "var(--accent)" },
+    ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--accent)" },
+    ".cm-gutters": { backgroundColor: "var(--bg)", color: "var(--text-4)", border: "none" },
+    ".cm-lineNumbers .cm-gutterElement": {
+      minWidth: "32px",
+      padding: "0 var(--space-3) 0 var(--space-2)",
+    },
+    // The cursor's line (14.3): translucent, so the selection layer beneath still shows.
+    ".cm-activeLine": { backgroundColor: "var(--active-line)" },
+    ".cm-activeLineGutter": { backgroundColor: "var(--active-line)", color: "var(--text)" },
+    // The selected text (15.1): the base theme's own selectors, so its colours never win.
+    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
+      { backgroundColor: "var(--editor-selection)" },
+    // The diff's colours (28.6): the `appearance.diff_colors` tokens in src/styles.css.
+    "&.cm-merge-b .cm-changedLine": { backgroundColor: "var(--diff-added-line)" },
+    "&.cm-merge-b .cm-changedText": { background: "var(--diff-added-text)" },
+    ".cm-deletedChunk": { backgroundColor: "var(--diff-removed-line)" },
+    ".cm-deletedChunk .cm-deletedText": { background: "var(--diff-removed-text)" },
+    "&.cm-merge-b .cm-changedLineGutter": { background: "var(--diff-added)" },
+    ".cm-deletedLineGutter": { background: "var(--diff-removed)" },
+    // Lines with a review comment (6.7): a bar on the left, over any diff color.
+    ".cm-commented": { boxShadow: "inset 3px 0 0 var(--accent)" },
+    ".cm-collapsedLines": {
+      color: "var(--diff-hunk-text)",
+      background: "var(--diff-hunk)",
+      fontFamily: "var(--font-sans)",
+      fontSize: "var(--fs-meta)",
+      // The default "⦚" marks are not in IBM Plex.
+      "&:before, &:after": { display: "none" },
+    },
+    // The search panel (18.38): the terminal search bar's surfaces, matches in its yellow.
+    ".cm-panels": { backgroundColor: "var(--panel)", color: "var(--text)" },
+    ".cm-panels.cm-panels-top": { borderBottom: "var(--border-w) solid var(--border)" },
+    ".cm-search": { fontFamily: "var(--font-sans)", fontSize: "var(--fs-small)" },
+    ".cm-textfield": {
+      backgroundColor: "var(--bg)",
+      color: "var(--text)",
+      border: "var(--border-w) solid var(--border)",
+      borderRadius: "var(--radius)",
+      fontFamily: "inherit",
+      fontSize: "var(--fs-small)",
+      outline: "none",
+      "&:focus": { borderColor: "var(--focus)" },
+    },
+    ".cm-button": {
+      backgroundImage: "none",
+      backgroundColor: "transparent",
+      border: "none",
+      borderRadius: "var(--radius)",
+      color: "var(--text-2)",
+      fontSize: "var(--fs-small)",
+      "&:hover": { backgroundColor: "var(--hover)", color: "var(--text)" },
+      "&:active": { backgroundColor: "var(--selected)", backgroundImage: "none" },
+    },
+    ".cm-searchMatch": {
+      backgroundColor: "color-mix(in srgb, var(--state-permission) 25%, transparent)",
+      outline: "none",
+    },
+    ".cm-searchMatch.cm-searchMatch-selected": {
+      backgroundColor: "color-mix(in srgb, var(--state-permission) 50%, transparent)",
+      outline: "var(--border-w) solid var(--state-permission)",
+    },
+  }),
 );
 
 /**
@@ -128,11 +126,14 @@ export function selectedLines(state: EditorState): Lines | null {
 }
 
 /**
- * The file name's language for `view`, loaded on demand: `extension()` is what to put in a new
- * state (empty until loaded), and a view still open gets it once it loads.
+ * The file name's language for `view`, loaded on demand, and the theme's dark flag (30.5: the
+ * base theme's own light or dark details), following the theme shown: `extension()` is what to
+ * put in a new state (no language until loaded), and a view still open gets each change.
  */
 function highlighting(view: EditorView, path: string) {
   const language = new Compartment();
+  const dark = new Compartment();
+  const darkness = () => EditorView.darkTheme.of(shownAppearance(useHive.getState()) === "dark");
   let support: Extension = [];
   let destroyed = false;
   const found = languageFor(path);
@@ -140,10 +141,16 @@ function highlighting(view: EditorView, path: string) {
     support = loaded;
     if (!destroyed) view.dispatch({ effects: language.reconfigure(loaded) });
   });
+  const unsubscribe = useHive.subscribe((s, prev) => {
+    if (shownAppearance(s) !== shownAppearance(prev)) {
+      view.dispatch({ effects: dark.reconfigure(darkness()) });
+    }
+  });
   return {
-    extension: () => language.of(support),
+    extension: () => [language.of(support), dark.of(darkness())],
     destroy() {
       destroyed = true;
+      unsubscribe();
       view.destroy();
     },
   };

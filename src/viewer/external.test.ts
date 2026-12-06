@@ -12,6 +12,8 @@ import {
   openSettingsFile,
   openSharedFolder,
   openTarget,
+  openTheme,
+  openThemesFolder,
 } from "./external";
 
 afterEach(() => mock.restore());
@@ -192,6 +194,41 @@ test("the shared folder opens once, in the file manager", async () => {
   await openFolder(shared, false);
   const manager = isMac() ? "Finder" : "Explorer";
   expect(toast()).toBe(`Only the Hive app opens the ${manager}: /d/shared`);
+});
+
+test("a theme's file and the themes folder open once each, as asked (30.5)", async () => {
+  const create = spyOn(transport, "createTheme").mockResolvedValue();
+  const edit = spyOn(transport, "openTheme").mockResolvedValue();
+  const folder = spyOn(transport, "openThemesFolder").mockResolvedValue();
+  const opened: unknown[] = [];
+  mockIPC((_, args) => {
+    opened.push(args);
+  });
+  const file = (id: string) => ({
+    ...target(`/h/themes/${id}.json`, null, `themes/${id}.json`),
+    worktree: "",
+  });
+  // "New theme…": written, then its file, paired by its path.
+  openTheme("dawn", { name: "Dawn", extends_: "one-light" });
+  expect(create).toHaveBeenCalledWith("dawn", "Dawn", "one-light");
+  // Only what this app asked for: no test asks for never-asked (asks are kept across files).
+  await openTarget(file("never-asked"), true);
+  await openTarget(file("dawn"), true);
+  await openTarget(file("dawn"), true);
+  // "Edit theme" and "Open themes folder".
+  openTheme("noon");
+  expect(edit).toHaveBeenCalledWith("noon");
+  await openTarget(file("noon"), true);
+  openThemesFolder();
+  expect(folder).toHaveBeenCalledTimes(1);
+  await openTarget({ ...target("/h/themes", null, "themes"), worktree: "" }, true);
+  expect(opened).toEqual([
+    { path: "/h/themes/dawn.json", reveal: false },
+    { path: "/h/themes/noon.json", reveal: false },
+    { path: "/h/themes", reveal: false },
+  ]);
+  await openFolder(file("noon"), false);
+  expect(toast()).toBe("Only the Hive app opens the theme's file: /h/themes/noon.json");
 });
 
 test("the settings file (no worktree) opens the same way", async () => {
