@@ -6,7 +6,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hive_protocol::{CodeServerInfo, CodeServerSetting, CodeSettings};
 
@@ -105,6 +105,8 @@ pub const LANGUAGES: &[Language] = &[
 
 /// How long a server's `--version` may take.
 const VERSION_TIME: Duration = Duration::from_secs(5);
+/// How often a running `--version` is looked at.
+const VERSION_POLL: Duration = Duration::from_millis(10);
 /// The most bytes of a `--version` read.
 const VERSION_LIMIT: u64 = 4096;
 /// The longest `--version` line kept.
@@ -257,24 +259,24 @@ pub fn version(program: &Path) -> Option<String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    if let Some(home) = std::env::var_os(crate::dirs::HOME) {
-        command.current_dir(home);
-    }
+    let home = std::env::var_os(crate::dirs::HOME).unwrap_or_else(|| "/".into());
+    command.current_dir(home);
     crate::login_path::apply(&mut command);
     let mut child = command.spawn().ok()?;
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if start.elapsed() < VERSION_TIME => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
+    // Looked at until `VERSION_TIME` is spent: bounded by a count, not a clock.
+    let polls = VERSION_TIME.as_millis() / VERSION_POLL.as_millis();
+    let mut waited = Ok(None);
+    for _ in 0..polls {
+        waited = child.try_wait();
+        if !matches!(waited, Ok(None)) {
+            break;
         }
+        std::thread::sleep(VERSION_POLL);
+    }
+    let Ok(Some(status)) = waited else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
     };
     let mut stdout = child.stdout.take()?;
     let bytes = crate::git::read_limited(&mut stdout, VERSION_LIMIT).ok()?;

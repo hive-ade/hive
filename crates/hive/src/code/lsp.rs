@@ -64,7 +64,6 @@ impl Decoder for Codec {
         let length = length(&src[..end])?;
         let start = end + END.len();
         if src.len() < start + length {
-            src.reserve(start + length - src.len());
             return Ok(None);
         }
         src.advance(start);
@@ -126,6 +125,10 @@ mod tests {
         half.extend_from_slice(b"Content-");
         assert_eq!(Codec.decode(&mut half).unwrap(), Some(message));
         assert_eq!(&half[..], b"Content-");
+        // A short one too.
+        let mut short = BytesMut::new();
+        Codec.encode(serde_json::json!(null), &mut short).unwrap();
+        assert_eq!(&short[..], b"Content-Length: 4\r\n\r\nnull");
         // Any case, other headers too, spaces around the value.
         let read = decode(b"content-type: x\r\nCONTENT-LENGTH:  2 \r\n\r\n{}").unwrap();
         assert_eq!(read, Some(serde_json::json!({})));
@@ -136,15 +139,17 @@ mod tests {
         let header = vec![b'x'; MAX_HEADER + 1];
         let err = decode(&header).unwrap_err();
         assert_eq!(err.to_string(), "headers longer than 8 KiB");
-        // Exactly at the limit, still waiting for the end.
+        // Exactly at the limit (8 KiB), still waiting for the end.
         assert_eq!(decode(&header[1..]).unwrap(), None);
+        assert_eq!(decode(&[b'x'; 8192]).unwrap(), None);
         let mut long = vec![b'x'; MAX_HEADER + 1];
         long.extend_from_slice(b"\r\n\r\n{}");
-        assert!(decode(&long).is_err());
-        let mut at = vec![b' '; MAX_HEADER - 20];
+        let err = decode(&long).unwrap_err();
+        assert_eq!(err.to_string(), "headers longer than 8 KiB");
+        let mut at = vec![b' '; MAX_HEADER - 19];
         at.extend_from_slice(b"\r\nContent-Length: 2\r\n\r\n{}");
         let fits = BytesMut::from(&at[..]);
-        assert!(fits.windows(4).position(|w| w == END).unwrap() <= MAX_HEADER);
+        assert_eq!(fits.windows(4).position(|w| w == END), Some(MAX_HEADER));
         assert!(decode(&at).unwrap().is_some());
         let over = format!("Content-Length: {}\r\n\r\n", MAX_MESSAGE + 1);
         let err = decode(over.as_bytes()).unwrap_err();

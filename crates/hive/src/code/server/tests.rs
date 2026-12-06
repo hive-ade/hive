@@ -101,7 +101,8 @@ async fn a_server_starts_answers_and_stops_when_asked() {
     assert_eq!(slow, Err("no answer to test/slow in 0 s".to_owned()));
     let (id, answer) = running.send("test/slow", Value::Null);
     running.cancel(id);
-    assert_eq!(answer.await.unwrap(), Err("cancelled".to_owned()));
+    let answer = tokio::time::timeout(SECOND, answer).await.unwrap();
+    assert_eq!(answer.unwrap(), Err("cancelled".to_owned()));
     // Cancelling one no longer waiting tells nobody.
     running.cancel(id);
     running.notify("test/note", json!({"n": 1}));
@@ -362,6 +363,11 @@ fn answers_go_to_their_request_and_anything_else_is_left() {
     reading.message(json!({"jsonrpc": "2.0", "id": "4", "result": 1}));
     reading.message(json!({"jsonrpc": "2.0", "method": "window/logMessage"}));
     assert!(rx.try_recv().is_err());
+    // Only `$/progress` is progress, whatever another notification holds.
+    let mut other = progress(json!("t"), json!({"kind": "begin", "title": "T"}));
+    other["method"] = json!("window/logMessage");
+    reading.message(other);
+    assert!(reading.progress.is_empty());
     reading.message(json!({"jsonrpc": "2.0", "id": 4, "error": {"code": 1}}));
     assert_eq!(rx.try_recv().unwrap(), Err("an error".to_owned()));
     let (tx, mut rx) = oneshot::channel();
@@ -403,4 +409,18 @@ fn a_progress_token_is_kept_to_its_first_characters() {
     reading.message(progress(json!(long), json!({"kind": "begin"})));
     let keys: Vec<usize> = reading.progress.keys().map(String::len).collect();
     assert_eq!(keys, [TOKEN_TEXT]);
+}
+
+#[test]
+fn no_group_but_a_servers_own_is_ever_signalled() {
+    // 0 is the caller's own group, 1 `kill(-1)`: every process.
+    for group in [i32::MIN, -1, 0, 1, nix::unistd::getpgrp().as_raw()] {
+        assert!(!may_signal(group), "{group}");
+    }
+    let other = if nix::unistd::getpgrp().as_raw() == 2 {
+        3
+    } else {
+        2
+    };
+    assert!(may_signal(other));
 }

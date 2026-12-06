@@ -200,11 +200,21 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
     assert_eq!(servers[0].program, fake.to_string_lossy());
     assert_eq!(servers[0].path.as_deref(), Some(&*fake.to_string_lossy()));
     assert!(servers.iter().any(|s| s.program == "rust-analyzer"));
+    // No server or file of that language: nothing to start again, and no answer.
+    let nothing = Control::RestartCodeServer {
+        worktree: root.clone(),
+        language: "nothing".into(),
+    };
+    app.send(0, nothing).await;
     let restart = Control::RestartCodeServer {
         worktree: root.clone(),
         language: "fake".into(),
     };
     app.send(0, restart).await;
+    let Control::CodeStatus { language, .. } = status(&mut app).await else {
+        unreachable!()
+    };
+    assert_eq!(language.as_deref(), Some("fake"));
     reaches(&mut app, CodeState::Starting).await;
     reaches(&mut app, CodeState::Ready).await;
     wait_logged(&log, "initialize", 2);
@@ -309,7 +319,7 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
         let asked = manager.request(
             (&worktree, "a.ts"),
             "textDocument/documentHighlight",
-            at.clone(),
+            at.as_object().cloned().unwrap(),
             None,
         );
         answer = asked.await.unwrap();

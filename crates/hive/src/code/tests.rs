@@ -173,10 +173,11 @@ impl Fixture {
             .edit((&self.worktree("w"), "a.fk"), seq, &changes)
     }
 
-    /// Waits for the status every app is sent with `state`; its message.
+    /// Waits (at most 10 s in all) for the status every app is sent with `state`; its message.
     async fn status(&mut self, state: CodeState) -> Option<String> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
-            let next = tokio::time::timeout(Duration::from_secs(10), self.out.recv()).await;
+            let next = tokio::time::timeout_at(deadline, self.out.recv()).await;
             let Ok(Some(Control::CodeStatus {
                 state: got,
                 message,
@@ -210,6 +211,11 @@ impl Fixture {
         self.manager
             .settings_changed(&self.settings, OsString::new());
     }
+}
+
+/// A query's parameters.
+fn params(value: Value) -> Map<String, Value> {
+    value.as_object().cloned().unwrap()
 }
 
 fn state_of(status: &Control) -> CodeState {
@@ -285,9 +291,11 @@ async fn no_server_starts_for_a_project_not_allowed_or_a_language_off() {
         state_of(&fixture.open_in("v", "b.fk", Some(""))),
         CodeState::Ask
     );
-    // "Restart" of a project not allowed starts nothing either.
+    // "Restart" of a project not allowed starts nothing either, nor do settings that still do
+    // not allow it.
     let restarted = fixture.manager.restart(&fixture.worktree("v"), "fake");
     assert_eq!(restarted.as_ref().map(state_of), Some(CodeState::Ask));
+    fixture.settings_changed();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!fixture.log().exists());
 }
@@ -433,6 +441,16 @@ async fn edits_and_closes_that_come_while_a_file_is_read_wait_for_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_edit_of_exactly_the_most_changes_or_text_is_taken() {
+    let fixture = Fixture::new(&[]);
+    fixture.open_in("w", "a.fk", None);
+    let many = vec![(0, 0, ""); CODE_CHANGES];
+    assert_eq!(fixture.edit(1, &many), Ok(()));
+    let text = "x".repeat(CODE_EDIT_TEXT);
+    assert_eq!(fixture.edit(2, &[(0, 0, &text)]), Ok(()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_server_taking_whole_texts_gets_the_whole_text() {
     let mut fixture = Fixture::new(&["full"]);
     fixture.open("a.fk", "abc");
@@ -475,6 +493,21 @@ async fn a_server_with_no_file_open_stops_once_idle() {
     // Opened again: started again.
     fixture.open("a.fk", "x");
     fixture.logged("initialize", 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_of_its_language_open_in_another_worktree_keeps_no_server_running() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture.open_in("v", "b.fk", Some("y"));
+    fixture.status(CodeState::Ready).await;
+    fixture.manager.close(&fixture.worktree("w"), "a.fk");
+    fixture.clock.advance(Duration::from_secs(600));
+    fixture.logged("exit", 1).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // `v`'s server stays: its file is open.
+    assert_eq!(fixture.logged("exit", 1).await.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -523,13 +556,22 @@ async fn crashes_restart_at_once_then_after_10_and_60_s_then_stay_stopped() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_ends_before_it_answers_initialize_crashed() {
+    let mut fixture = Fixture::new(&["crash-start"]);
+    fixture.open("a.fk", "x");
+    let message = fixture.status(CodeState::Crashed).await.unwrap();
+    assert!(message.starts_with("fake server crashed ("), "{message}");
+    assert!(message.ends_with("starting again in 10 s"), "{message}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn crashes_long_ago_are_not_counted() {
     let mut fixture = Fixture::new(&["crash"]);
     fixture.open("a.fk", "x");
     fixture.status(CodeState::Crashed).await;
-    fixture.clock.advance(Duration::from_secs(601));
+    fixture.clock.advance(Duration::from_secs(600));
     fixture.logged("initialize", 3).await;
-    // The first two were over 10 minutes ago: this one restarts at once.
+    // The first two were 10 minutes ago: this one restarts at once.
     fixture.logged("initialize", 4).await;
 }
 
@@ -572,6 +614,18 @@ async fn past_the_most_servers_the_least_recently_used_stops_and_starts_again_wh
     let mut fixture = Fixture::new(&[]);
     fixture.settings.code.max_servers = 1;
     fixture.open("a.fk", "x");
+    // Alone, it stops nothing, itself least of all.
+    let first = fixture.out.recv().await;
+    assert!(
+        matches!(
+            first,
+            Some(Control::CodeStatus {
+                state: CodeState::Starting,
+                ..
+            })
+        ),
+        "{first:?}"
+    );
     fixture.status(CodeState::Ready).await;
     fixture.open_in("v", "b.fk", Some("y"));
     let message = fixture.status(CodeState::Stopped).await;
@@ -644,7 +698,7 @@ async fn queries_are_answered_failed_cancelled_or_given_up() {
         let (w, method) = (w.clone(), method.to_owned());
         async move {
             manager
-                .request((&w, "a.fk"), &method, json!({"position": 1}), id)
+                .request((&w, "a.fk"), &method, params(json!({"position": 1})), id)
                 .await
         }
     };
@@ -745,27 +799,59 @@ async fn a_server_that_cannot_be_started_says_why_and_events_of_old_servers_are_
             .starts_with("fake server could not start: ")
     );
     let key = (worktree, "fake".to_owned());
-    for event in [
-        Event::Up {
-            key: key.clone(),
-            generation: 99,
-            incremental: true,
-        },
-        Event::Progress {
-            key: key.clone(),
-            generation: 99,
-            text: None,
-        },
-        Event::Exited {
-            key,
-            generation: 99,
-            why: None,
-        },
-    ] {
-        fixture.manager.handle(event);
+    // Generations count from 1: 0 is never one.
+    for generation in [0, 99] {
+        for event in [
+            Event::Up {
+                key: key.clone(),
+                generation,
+                incremental: true,
+            },
+            Event::Progress {
+                key: key.clone(),
+                generation,
+                text: None,
+            },
+            Event::Exited {
+                key: key.clone(),
+                generation,
+                why: None,
+            },
+        ] {
+            fixture.manager.handle(event);
+        }
     }
     assert_eq!(fixture.status(CodeState::Stopped).await, message.clone());
     assert!(fixture.out.try_recv().is_err());
+    // Starting one that is not there starts nothing.
+    let missing = (fixture.worktree("v"), "fake".to_owned());
+    let now = fixture.clock.now();
+    fixture
+        .manager
+        .spawn(&mut fixture.manager.state(), &missing, now);
+    assert!(!fixture.manager.state().servers.contains_key(&missing));
+    assert!(fixture.out.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_started_again_leaves_another_worktrees_files_open_at_theirs() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture.open_in("v", "b.fk", Some("y"));
+    fixture.status(CodeState::Ready).await;
+    fixture.logged("textDocument/didOpen", 2).await;
+    fixture.manager.restart(&fixture.worktree("w"), "fake");
+    let v = fixture.worktree("v");
+    let change = CodeChange {
+        from: 0,
+        to: 0,
+        text: "z".into(),
+    };
+    assert_eq!(fixture.manager.edit((&v, "b.fk"), 1, &[change]), Ok(()));
+    let changed = fixture.logged("textDocument/didChange", 1).await;
+    let uri = lsp::uri(&format!("{v}/b.fk"));
+    assert_eq!(changed[0]["textDocument"]["uri"], json!(uri));
 }
 
 #[tokio::test(flavor = "multi_thread")]

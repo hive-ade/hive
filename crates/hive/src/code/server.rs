@@ -125,9 +125,14 @@ pub fn signal_group(pgid: u32, signal: nix::sys::signal::Signal) {
     use nix::unistd::Pid;
     // Past `i32` it is no group: 0 is never signalled.
     let group = i32::try_from(pgid).unwrap_or(0);
-    if group > 1 && Pid::from_raw(group) != nix::unistd::getpgrp() {
-        let _ = nix::sys::signal::killpg(Pid::from_raw(group), signal);
-    }
+    let _ = may_signal(group).then(|| nix::sys::signal::killpg(Pid::from_raw(group), signal));
+}
+
+/// Whether the group `group` may be signalled: not 0 (the service's own), not 1 (`kill(-1)`:
+/// every process), not the service's group.
+#[cfg(unix)]
+fn may_signal(group: i32) -> bool {
+    group > 1 && nix::unistd::Pid::from_raw(group) != nix::unistd::getpgrp()
 }
 
 /// Ends the process `pid` and its children (Windows: no process groups).
@@ -215,13 +220,11 @@ pub fn spawn(
 
 /// Waits for `child`; why it ended, when it was not a plain exit.
 async fn wait(child: &mut Child) -> Option<String> {
-    let waited = child.wait().await;
-    let why = |status| format!("it ended ({status})");
-    let failed = |err: std::io::Error| format!("it could not be waited for: {err}");
-    match waited {
-        Ok(status) if status.success() => None,
-        other => Some(other.map_or_else(failed, why)),
-    }
+    // A wait that fails (never for a child of ours) reads as a plain end.
+    let status = child.wait().await.ok();
+    status
+        .filter(|status| !status.success())
+        .map(|status| format!("it ended ({status})"))
 }
 
 /// Writes each message to the server's input; `Value::Null` closes it.

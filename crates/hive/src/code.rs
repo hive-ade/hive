@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use hive_protocol::{
     CODE_CHANGES, CODE_EDIT_TEXT, CODE_LOG_LIMIT, CodeChange, CodeState, Control, Settings,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
@@ -144,7 +144,7 @@ struct State {
     /// The last status every app was sent, by server.
     sent: HashMap<Key, Status>,
     /// The queries waiting, with their server and the server's request id.
-    queries: HashMap<QueryId, (Key, u64)>,
+    queries: HashMap<QueryId, (Arc<Running>, u64)>,
     /// The files whose `code_open` is on its way ([`Manager::opening`]): its token, and the
     /// edits that came meanwhile.
     opening: HashMap<(String, String), (u64, Vec<Held>)>,
@@ -399,11 +399,7 @@ impl Manager {
             self.ensure(&key, project);
         }
         let mut state = self.state();
-        let mut status = self.status(&mut state, &key, project);
-        if let Control::CodeStatus { path: asked, .. } = &mut status {
-            *asked = Some(path.to_owned());
-        }
-        status
+        self.status(&mut state, &key, project, Some(path))
     }
 
     /// Whether `key`'s server should be started for a file just opened: allowed, and none runs
@@ -463,31 +459,23 @@ impl Manager {
     /// used ones past `code.max_servers`.
     fn spawn(&self, state: &mut State, key: &Key, now: Instant) {
         let most = state.settings.code.max_servers.max(1) as usize;
-        loop {
-            let running = (state.servers.iter())
-                .filter(|(k, s)| *k != key && s.running.is_some())
-                .min_by_key(|(_, s)| s.last_used)
-                .map(|(k, _)| k.clone());
-            let count = (state.servers.iter())
-                .filter(|(k, s)| *k != key && s.running.is_some())
-                .count();
-            match running.filter(|_| count >= most) {
-                Some(oldest) => {
-                    let message = format!(
-                        "{} server stopped: at most {most} servers run at once",
-                        discover::name(&oldest.1)
-                    );
-                    self.stop(
-                        state,
-                        &oldest,
-                        Phase::Stopped {
-                            message,
-                            restart: true,
-                        },
-                    );
-                }
-                None => break,
-            }
+        let mut others: Vec<(Instant, Key)> = (state.servers.iter())
+            .filter(|(k, s)| *k != key && s.running.is_some())
+            .map(|(k, s)| (s.last_used, k.clone()))
+            .collect();
+        others.sort();
+        // With this one, those past `most` stop, the least recently used first.
+        let over = (others.len() + 1).saturating_sub(most);
+        for (_, oldest) in others.into_iter().take(over) {
+            let message = format!(
+                "{} server stopped: at most {most} servers run at once",
+                discover::name(&oldest.1)
+            );
+            let phase = Phase::Stopped {
+                message,
+                restart: true,
+            };
+            self.stop(state, &oldest, phase);
         }
         state.next_generation += 1;
         let generation = state.next_generation;
@@ -549,9 +537,7 @@ impl Manager {
         if let Some(server) = state.servers.get_mut(key) {
             server.phase = phase;
             server.progress = None;
-            if let Some(running) = server.running.take() {
-                self.end(running);
-            }
+            self.end(server.running.take());
             let project = server.project.clone();
             unsync(state, key);
             self.publish(state, key, &project);
@@ -560,15 +546,15 @@ impl Manager {
 
     /// Stops `key`'s server and forgets it; nobody is told (what follows says why).
     fn remove(&self, state: &mut State, key: &Key) {
-        let running = state.servers.remove(key).and_then(|server| server.running);
-        if let Some(running) = running {
-            self.end(running);
-        }
+        self.end(state.servers.remove(key).and_then(|server| server.running));
         unsync(state, key);
     }
 
-    /// Ends `running` in the background ([`Manager::shutdown`] waits for it).
-    fn end(&self, running: Arc<Running>) {
+    /// Ends `running`, if any, in the background ([`Manager::shutdown`] waits for it).
+    fn end(&self, running: Option<Arc<Running>>) {
+        let Some(running) = running else {
+            return;
+        };
         let grace = self.inner.config.grace;
         let mut stopping = lock(&self.inner.stopping);
         // Those ended are dropped, so the set holds only the servers still ending.
@@ -699,9 +685,7 @@ impl Manager {
             return Err(why);
         }
         let synced = doc.synced;
-        if let Some(server) = state.servers.get_mut(&key) {
-            server.last_used = now;
-        }
+        used(state, &key, now);
         let server = up(state, &key).filter(|_| synced);
         if let (Some((running, incremental)), Some(doc)) = (server, state.docs.get_mut(id)) {
             doc.version += 1;
@@ -745,7 +729,7 @@ impl Manager {
             self.ensure(&key, &project);
         }
         let mut state = self.state();
-        Some(self.status(&mut state, &key, &project))
+        Some(self.status(&mut state, &key, &project, None))
     }
 
     /// The settings changed (a project allowed or not, a language turned off, the limits):
@@ -835,7 +819,7 @@ impl Manager {
         &self,
         (worktree, path): (&str, &str),
         method: &str,
-        mut params: Value,
+        mut params: Map<String, Value>,
         id: Option<QueryId>,
     ) -> Result<Value, QueryError> {
         let (running, lsp_id, answer) = {
@@ -854,16 +838,12 @@ impl Manager {
                 let (state_now, _, _) = self.current(&mut state, &key, &project);
                 return Err(QueryError::NoServer(state_now));
             };
-            if let Some(server) = state.servers.get_mut(&key) {
-                server.last_used = now;
-            }
+            used(&mut state, &key, now);
             let uri = lsp::uri(&PathBuf::from(worktree).join(path).to_string_lossy());
-            if let Value::Object(fields) = &mut params {
-                fields.insert("textDocument".to_owned(), json!({ "uri": uri }));
-            }
-            let (lsp_id, answer) = running.send(method, params);
+            params.insert("textDocument".to_owned(), json!({ "uri": uri }));
+            let (lsp_id, answer) = running.send(method, Value::Object(params));
             if let Some(id) = id {
-                state.queries.insert(id, (key.clone(), lsp_id));
+                state.queries.insert(id, (running.clone(), lsp_id));
             }
             (running, lsp_id, answer)
         };
@@ -883,11 +863,8 @@ impl Manager {
 
     /// `cancel_query`: the query `id` is no longer wanted; its server is told.
     pub fn cancel(&self, id: QueryId) {
-        let mut state = self.state();
-        let Some((key, lsp_id)) = state.queries.remove(&id) else {
-            return;
-        };
-        if let Some((running, _)) = up(&state, &key) {
+        let query = self.state().queries.remove(&id);
+        if let Some((running, lsp_id)) = query {
             running.cancel(lsp_id);
         }
     }
@@ -1060,13 +1037,13 @@ impl Manager {
         }
     }
 
-    /// `key`'s `code_status`.
-    fn status(&self, state: &mut State, key: &Key, project: &str) -> Control {
+    /// `key`'s `code_status`, answering `code_open` of `path` when given.
+    fn status(&self, state: &mut State, key: &Key, project: &str, path: Option<&str>) -> Control {
         let (code_state, message, progress) = self.current(state, key, project);
         Control::CodeStatus {
             worktree: key.0.clone(),
             project: project.to_owned(),
-            path: None,
+            path: path.map(str::to_owned),
             language: Some(key.1.clone()),
             state: code_state,
             message,
@@ -1081,7 +1058,7 @@ impl Manager {
             return;
         }
         state.sent.insert(key.clone(), now);
-        let status = self.status(state, key, project);
+        let status = self.status(state, key, project, None);
         let _ = self.inner.out.send(status);
     }
 }
@@ -1092,6 +1069,13 @@ fn up(state: &State, key: &Key) -> Option<(Arc<Running>, bool)> {
     match server.phase {
         Phase::Up { incremental } => Some((server.running.clone()?, incremental)),
         _ => None,
+    }
+}
+
+/// `key`'s server, if any, was used at `now`.
+fn used(state: &mut State, key: &Key, now: Instant) {
+    if let Some(server) = state.servers.get_mut(key) {
+        server.last_used = now;
     }
 }
 
