@@ -80,7 +80,7 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     const events = {
       change: (doc: EditBuffer["doc"], changes: ChangeSet) => {
         known.current = doc;
-        code.edit(changes);
+        code.edit(changes, doc);
         changed(file, doc);
       },
       save: saveOpenFile,

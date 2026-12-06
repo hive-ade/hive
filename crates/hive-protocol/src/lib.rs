@@ -1514,8 +1514,10 @@ pub enum Control {
     /// path rules of `open_file`), its buffer's text `text` (unsaved edits included; a text
     /// with a NUL or past [`CODE_TEXT_LIMIT`] UTF-16 units is never handed on). The service
     /// hands it to the language's server, started when the project is allowed and none runs.
-    /// Sent again when the buffer is the disk's at a new version (a save, a reload). Answered
-    /// by `CodeStatus` with `path`.
+    /// Sent again when the buffer takes a text that was not typed (a reload from disk, or
+    /// "Reload" in the conflict banner) and when the link to the service is back (it forgot
+    /// the file with the session); never on a save, the server having the buffer already.
+    /// Answered by `CodeStatus` with `path`.
     CodeOpen {
         worktree: String,
         path: String,

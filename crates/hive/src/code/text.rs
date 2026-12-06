@@ -224,27 +224,58 @@ mod tests {
         assert_eq!(doc.text(), "y\na\nB\nc");
     }
 
-    #[test]
-    fn a_thousand_changes_to_a_mebibyte_in_either_order_take_one_count_of_its_lines() {
-        let line = "x".repeat(63) + "\n";
-        let text = line.repeat(16_000);
-        // The editor's order (from the end of the text to its start), then the other.
-        let down: Vec<CodeChange> = (0..1000u32)
+    /// A mebibyte of text in long lines, and a thousand one-unit changes to it: from the end of
+    /// the text to its start (the editor's order), then from its start on.
+    fn thousand_changes() -> (String, [Vec<CodeChange>; 2]) {
+        let text = ("x".repeat(1023) + "\n").repeat(1000);
+        let down = (0..1000u32)
             .rev()
-            .map(|i| change(i * 1000, i * 1000 + 1, "y"))
-            .collect();
-        let up: Vec<CodeChange> = (0..1000u32)
-            .map(|i| change(i * 1000, i * 1000 + 1, "y\n"))
-            .collect();
-        for changes in [down, up] {
-            let mut doc = Doc::new(&text);
+            .map(|i| change(i * 1000, i * 1000 + 1, "y"));
+        let up = (0..1000u32).map(|i| change(i * 1000, i * 1000 + 1, "y\n"));
+        (text, [down.collect(), up.collect()])
+    }
+
+    #[test]
+    fn a_thousand_changes_in_either_order_answer_their_ranges() {
+        let (text, [down, up]) = thousand_changes();
+        let ranges = Doc::new(&text).apply_all(&down).unwrap();
+        assert_eq!(ranges[0].0, at(999_000 / 1024, 999_000 % 1024));
+        assert_eq!(ranges[999], (at(0, 0), at(0, 1)));
+        let ranges = Doc::new(&text).apply_all(&up).unwrap();
+        assert_eq!(ranges[0], (at(0, 0), at(0, 1)));
+        // The last one, on the text the 999 before it left (each a line longer).
+        let mut before = Doc::new(&text);
+        before.apply_all(&up[..999]).unwrap();
+        let last = (before.position(999_000), before.position(999_001));
+        assert_eq!(ranges[999], last);
+        // The 999 breaks put in before it, and 973 of the text's own.
+        assert_eq!(last.0.line, 999 + 973);
+    }
+
+    #[test]
+    fn a_thousand_changes_cost_far_less_than_a_count_of_the_text_each() {
+        // Against one count of the whole text, timed alike (best of three, interleaved), so a
+        // loaded machine slows both: a count per change would take some 2,000 of them.
+        let (text, [down, up]) = thousand_changes();
+        let doc = Doc::new(&text);
+        let fastest = |times: &mut Vec<std::time::Duration>| times.iter().min().copied().unwrap();
+        let (mut count, mut changes) = (Vec::new(), Vec::new());
+        for _ in 0..3 {
             let start = std::time::Instant::now();
-            let ranges = doc.apply_all(&changes).unwrap();
-            let took = start.elapsed();
-            assert!(took < std::time::Duration::from_secs(2), "{took:?}");
-            let first = changes[0].from;
-            assert_eq!(ranges[0].0, at(first / 64, first % 64));
+            assert_eq!(doc.position(doc.units.len()).line, 1000);
+            count.push(start.elapsed());
+            for batch in [&down, &up] {
+                let mut doc = doc.clone();
+                let start = std::time::Instant::now();
+                doc.apply_all(batch).unwrap();
+                changes.push(start.elapsed());
+            }
         }
+        let (count, changes) = (fastest(&mut count), fastest(&mut changes));
+        assert!(
+            changes < count * 200,
+            "{changes:?} against {count:?} for a count"
+        );
     }
 
     /// A number from `seed`, the next seed with it (a fixed sequence, the same every run).

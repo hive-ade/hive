@@ -6,6 +6,7 @@ import {
   type CodeSend,
   FLUSH_MS,
   MOST_CHANGES,
+  MOST_OPEN,
   MOST_TEXT,
   MOST_UNITS,
   startCodeSync,
@@ -67,8 +68,8 @@ test("the buffer opens with its text; edits go together after a pause, seq growi
   const sync = startCodeSync(send, text("one\ntwo"));
   syncs.push(sync);
   expect(sent).toEqual([["open", "one\ntwo"]]);
-  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 7));
-  sync.edit(ChangeSet.of([{ from: 8, insert: "b" }], 8));
+  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 7), text(""));
+  sync.edit(ChangeSet.of([{ from: 8, insert: "b" }], 8), text(""));
   expect(sent).toHaveLength(1);
   await wait(FLUSH_MS + 20);
   expect(sent[1]).toEqual([
@@ -79,7 +80,7 @@ test("the buffer opens with its text; edits go together after a pause, seq growi
       { from: 8, to: 8, text: "b" },
     ],
   ]);
-  sync.edit(ChangeSet.of([{ from: 0, to: 1 }], 9));
+  sync.edit(ChangeSet.of([{ from: 0, to: 1 }], 9), text(""));
   await wait(FLUSH_MS + 20);
   expect(sent[2]).toEqual(["edit", 2, [{ from: 0, to: 1, text: "" }]]);
 });
@@ -87,9 +88,9 @@ test("the buffer opens with its text; edits go together after a pause, seq growi
 test("a reopen and a close drop the edits not sent yet", async () => {
   const { sent, send } = recorder();
   const sync = startCodeSync(send, text("x"));
-  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 1));
+  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 1), text(""));
   sync.reopen(text("ax"));
-  sync.edit(ChangeSet.of([{ from: 0, insert: "b" }], 1));
+  sync.edit(ChangeSet.of([{ from: 0, insert: "b" }], 1), text(""));
   sync.close();
   sync.close();
   await wait(FLUSH_MS + 20);
@@ -100,10 +101,10 @@ test("a reopen counts the edits from 1 again, as the service does", async () => 
   const { sent, send } = recorder();
   const sync = startCodeSync(send, text("x"));
   syncs.push(sync);
-  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 1));
+  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 1), text(""));
   await wait(FLUSH_MS + 20);
   sync.reopen(text("ax"));
-  sync.edit(ChangeSet.of([{ from: 0, insert: "b" }], 2));
+  sync.edit(ChangeSet.of([{ from: 0, insert: "b" }], 2), text(""));
   await wait(FLUSH_MS + 20);
   expect(sent.map((s) => s.slice(0, 2))).toEqual([
     ["open", "x"],
@@ -113,10 +114,38 @@ test("a reopen counts the edits from 1 again, as the service does", async () => 
   ]);
 });
 
-test("a buffer too long for any server opens as a text none may see", () => {
+test("a buffer too long for any server, or for a message, opens as a text none may see", () => {
   const { sent, send } = recorder();
   syncs.push(startCodeSync(send, text("x".repeat(MOST_UNITS + 1))));
   syncs.push(startCodeSync(send, text("x".repeat(MOST_UNITS))));
+  // Within the units, but 6 bytes each as JSON writes them: past a frame.
+  const control = "\u0001".repeat(700_000);
+  syncs.push(startCodeSync(send, text(control)));
+  syncs.push(startCodeSync(send, text("\u0001".repeat(MOST_OPEN / 6))));
   expect(sent[0]).toEqual(["open", "\0"]);
   expect(String(sent[1]?.[1]).length).toBe(MOST_UNITS);
+  expect(sent[2]).toEqual(["open", "\0"]);
+  expect(String(sent[3]?.[1]).length).toBe(MOST_OPEN / 6);
+});
+
+test("a change too large for one message hands the buffer over whole, its edits from 0", async () => {
+  const { sent, send } = recorder();
+  const sync = startCodeSync(send, text("x"));
+  syncs.push(sync);
+  // 6 bytes each as JSON writes them: past `MOST_TEXT`, though its own bytes are not.
+  const big = "\u0001".repeat(200_000);
+  const after = text(`${big}x`);
+  sync.edit(ChangeSet.of([{ from: 0, insert: big }], 1), after);
+  await wait(FLUSH_MS + 20);
+  expect(sent.slice(1)).toEqual([["open", `${big}x`]]);
+  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], after.length), text(`a${big}x`));
+  await wait(FLUSH_MS + 20);
+  expect(sent[2]?.slice(0, 2)).toEqual(["edit", 1]);
+  // What fits goes as edits, cut by its JSON size.
+  expect(
+    batches([
+      { from: 0, to: 0, text: big.slice(0, 100_000) },
+      { from: 0, to: 0, text: big.slice(0, 100_000) },
+    ]),
+  ).toHaveLength(2);
 });

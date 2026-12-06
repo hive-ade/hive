@@ -13,14 +13,26 @@ export const MOST_CHANGES = 1000;
 export const MOST_TEXT = 1 << 20;
 /** The longest buffer a server may see, in UTF-16 units (the service's `CODE_TEXT_LIMIT`). */
 export const MOST_UNITS = 1 << 20;
-
 /**
- * What `code_open` carries for `doc`: its text, or, past `MOST_UNITS`, a NUL (a text no server
- * may see: the service answers `unsupported`), so the message never outgrows the link's frame.
+ * The most bytes of a buffer in `code_open` as JSON writes it: a frame is 4 MiB at most
+ * (`MAX_PAYLOAD`), and a control character takes 6 bytes there (`\u0001`), so a buffer within
+ * `MOST_UNITS` can still outgrow it; the margin is the message's other fields.
  */
-const opened = (doc: Text) => (doc.length > MOST_UNITS ? "\0" : doc.toString());
+export const MOST_OPEN = 3 << 20;
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
+/** The bytes of `text` in a message, as JSON writes it (its quotes left out). */
+const encoded = (text: string) => bytes(JSON.stringify(text)) - 2;
+
+/**
+ * What `code_open` carries for `doc`: its text, or, past `MOST_UNITS` or `MOST_OPEN`, a NUL (a
+ * text no server may see: the service answers `unsupported`), so it is never a message the link
+ * refuses, which would leave the service with another text than the buffer.
+ */
+function opened(doc: Text): string {
+  const text = doc.toString();
+  return doc.length > MOST_UNITS || encoded(text) > MOST_OPEN ? "\0" : text;
+}
 
 /**
  * A transaction's changes as the service applies them, in order, each on the text the one
@@ -35,13 +47,16 @@ export function toChanges(set: ChangeSet): CodeChange[] {
   return changes.reverse();
 }
 
-/** `changes` cut into messages of at most `MOST_CHANGES` changes and `MOST_TEXT` bytes. */
+/**
+ * `changes` cut into messages of at most `MOST_CHANGES` changes and `MOST_TEXT` bytes as JSON
+ * writes them (never fewer than the text's own); a change past it goes alone.
+ */
 export function batches(changes: CodeChange[]): CodeChange[][] {
   const out: CodeChange[][] = [];
   let batch: CodeChange[] = [];
   let size = 0;
   for (const change of changes) {
-    const n = bytes(change.text);
+    const n = encoded(change.text);
     if (batch.length > 0 && (batch.length === MOST_CHANGES || size + n > MOST_TEXT)) {
       out.push(batch);
       batch = [];
@@ -63,8 +78,8 @@ export type CodeSend = {
 
 /** One open file's sync with its language server. */
 export type CodeSync = {
-  /** The buffer's transaction changed the text. */
-  edit(set: ChangeSet): void;
+  /** The buffer's transaction changed the text, which is now `doc`. */
+  edit(set: ChangeSet, doc: Text): void;
   /** The buffer is `doc` anew (a reload, a link back): its server gets it, its edits from 0. */
   reopen(doc: Text): void;
   /** The editor no longer shows the file. */
@@ -76,28 +91,35 @@ export function startCodeSync(send: CodeSend, doc: Text): CodeSync {
   let seq = 0;
   let pending: CodeChange[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const flush = () => {
-    timer = null;
-    const ready = pending;
-    pending = [];
-    for (const batch of batches(ready)) send.edit(++seq, batch);
-  };
+  // The buffer as the last edit left it.
+  let latest = doc;
   const drop = () => {
     if (timer !== null) clearTimeout(timer);
     timer = null;
     pending = [];
   };
+  const reopen = (next: Text) => {
+    drop();
+    seq = 0;
+    send.open(opened(next));
+  };
+  const flush = () => {
+    timer = null;
+    const ready = batches(pending);
+    pending = [];
+    // A change too large for one message: the buffer is handed over whole instead.
+    if (ready.some((batch) => batch.some((c) => encoded(c.text) > MOST_TEXT)))
+      return reopen(latest);
+    for (const batch of ready) send.edit(++seq, batch);
+  };
   send.open(opened(doc));
   return {
-    edit(set) {
+    edit(set, next) {
+      latest = next;
       pending.push(...toChanges(set));
       timer ??= setTimeout(flush, FLUSH_MS);
     },
-    reopen(next) {
-      drop();
-      seq = 0;
-      send.open(opened(next));
-    },
+    reopen,
     close() {
       drop();
       send.close();
