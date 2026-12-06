@@ -446,11 +446,16 @@ where
     state.unseat(&session, ended).await
 }
 
-/// The `editor_target` of a theme's file or of the themes folder (`path` as the app asked):
-/// where it is, or why it cannot be opened.
-fn theme_target(path: String, found: Result<PathBuf, String>) -> Control {
-    let located = (found.map_err(io::Error::other))
-        .and_then(|found| file::windows(&found, OsStr::new("wslpath")));
+/// The `editor_target` of the theme file `name` in the themes folder `dir` (`Err`: why not),
+/// or of the folder itself when `name` is empty, checked as a worktree's file or folder is
+/// ([`file::windows_path`]: never a bundle, nor an executable file the system might run).
+fn theme_target(name: &str, dir: Result<PathBuf, String>) -> Control {
+    let located = (dir.map_err(io::Error::other))
+        .and_then(|dir| file::windows_path(&dir, name, false, OsStr::new("wslpath")));
+    let path = match name {
+        "" => "themes".to_owned(),
+        name => format!("themes/{name}"),
+    };
     Control::EditorTarget {
         worktree: String::new(),
         path,
@@ -559,7 +564,11 @@ pub(super) async fn app_frame(
             state.viewed(session, viewed).await;
         }
         Ok(Control::AlertFor { every }) => state.alert_for(session, every).await,
-        Ok(Control::GetSettings) => state.send_settings(session).await,
+        // A reloaded UI asks for the settings again (`replay`): the themes follow them.
+        Ok(Control::GetSettings) => {
+            state.send_settings(session).await;
+            state.send_themes(session).await;
+        }
         #[cfg(unix)]
         Ok(Control::GetSharing) => {
             let reply = tokio::task::block_in_place(|| state.sharing_message());
@@ -583,8 +592,13 @@ pub(super) async fn app_frame(
             // Held until the theme is sent, so a reload never comes between.
             let mut themes = state.themes.lock().await;
             let appearance = state.settings.get().0.appearance;
-            let missing =
-                theme::folder::missing(themes.catalog(), &appearance, &settings.appearance);
+            // A remote service has no themes: its theme settings are never checked.
+            let local = state.themes_dir().is_ok();
+            let missing = (local)
+                .then(|| {
+                    theme::folder::missing(themes.catalog(), &appearance, &settings.appearance)
+                })
+                .flatten();
             let using = |dir: &str| state.projects.using(dir);
             let using_gh = |dir: &str| state.projects.using_gh(dir);
             let set = || match missing {
@@ -678,31 +692,35 @@ pub(super) async fn app_frame(
             state.reply(session, 0, &list);
         }
         Ok(Control::CreateTheme { id, name, extends }) => {
-            let mut themes = state.themes.lock().await;
-            let dir = state.themes_dir();
-            let created = tokio::task::block_in_place(|| {
-                theme::folder::create(&dir, themes.catalog(), &id, &name, &extends)
-            });
+            let created = {
+                let themes = state.themes.lock().await;
+                tokio::task::block_in_place(|| {
+                    let dir = state.themes_dir()?;
+                    theme::folder::create(&dir, themes.catalog(), &id, &name, &extends)?;
+                    Ok(dir)
+                })
+            };
             // The list first, with the new theme in it (nothing when none was written).
-            let read = tokio::task::spawn_blocking(move || theme::Catalog::read(&dir));
-            state.themes_changed(&mut themes, read.await.ok()).await;
-            drop(themes);
-            let path = format!("themes/{id}.json");
-            let target = tokio::task::block_in_place(|| theme_target(path, created));
+            state.reload_themes().await;
+            let file = format!("{id}.json");
+            let target = tokio::task::block_in_place(|| theme_target(&file, created));
             state.reply(session, 0, &target);
         }
         Ok(Control::OpenTheme { id }) => {
             let target = tokio::task::block_in_place(|| {
-                let found = theme::folder::file(&state.themes_dir(), &id);
-                theme_target(format!("themes/{id}.json"), found)
+                let dir = state.themes_dir();
+                let found = dir.and_then(|dir| theme::folder::file(&dir, &id).map(|_| dir));
+                theme_target(&format!("{id}.json"), found)
             });
             state.reply(session, 0, &target);
         }
         Ok(Control::OpenThemesFolder) => {
             let target = tokio::task::block_in_place(|| {
-                let dir = state.themes_dir();
-                let made = theme::folder::make(&dir).map(|()| dir);
-                theme_target("themes".into(), made.map_err(|e| e.to_string()))
+                let made = state.themes_dir().and_then(|dir| {
+                    theme::folder::make(&dir).map_err(|e| e.to_string())?;
+                    Ok(dir)
+                });
+                theme_target("", made)
             });
             state.reply(session, 0, &target);
         }
@@ -2246,16 +2264,21 @@ mod tests {
             settings: Default::default(),
             problems: Vec::new(),
         };
-        assert_eq!(got[0], (0, settings));
+        assert_eq!(got[0], (0, settings.clone()));
         // Then the themes and the theme shown (30.5c).
         let built_ins = crate::theme::folder::Sent::default();
         let [list, theme] = built_ins.messages().map(|m| (0, m.clone()));
-        assert_eq!(got[1..3], [list, theme]);
+        let after_settings = [(0, settings), list, theme];
+        assert_eq!(got[1..3], after_settings[1..]);
         check(&got[3..]);
         // A reloaded UI (18.21) gets all of it again, without the settings.
         let resync = Frame::control(0, &Control::Resync);
         to_service.send(resync).await.unwrap();
         check(&controls(&mut frames, 7).await);
+        // It asks for the settings again (`replay`): the themes come with them.
+        let get = Frame::control(0, &Control::GetSettings);
+        to_service.send(get).await.unwrap();
+        assert_eq!(controls(&mut frames, 3).await, after_settings);
         drop((frames, to_service));
         assert_eq!(serving.await.unwrap(), Some(Gone::End));
     }

@@ -58,8 +58,9 @@ async fn target(app: &mut Conn, request: Control) -> (String, Option<String>, Op
     }
 }
 
-/// Where the app opens `path` (a fake `wslpath` on Linux).
+/// Where the app opens `path`, by its real path (a fake `wslpath` on Linux).
 fn opened(path: &Path) -> Option<String> {
+    let path = path.canonicalize().unwrap();
     #[cfg(target_os = "linux")]
     return Some(format!("W:{}", path.display()));
     #[cfg(target_os = "macos")]
@@ -201,11 +202,26 @@ async fn the_themes_follow_their_folder_and_the_settings() {
         Some("one-dark is a built-in theme: make a new theme that extends it")
     );
 
+    // One the system might run instead of opening it is refused, as a worktree's file is.
+    std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755)).unwrap();
+    let (_, at, error) = target(&mut app, open("dawn")).await;
+    assert_eq!(at, None);
+    let error = error.unwrap();
+    assert!(error.starts_with("dawn.json is executable"), "{error}");
+
     // "Open themes folder", made again when gone.
     std::fs::remove_dir_all(&dir).unwrap();
     let (path, at, error) = target(&mut app, Control::OpenThemesFolder).await;
     assert_eq!((path.as_str(), at, error), ("themes", opened(&dir), None));
     assert!(dir.is_dir());
+    // Never a bundle the system would run or install.
+    std::fs::remove_dir(&dir).unwrap();
+    std::fs::create_dir(env.path("Hive.app")).unwrap();
+    std::os::unix::fs::symlink(env.path("Hive.app"), &dir).unwrap();
+    let (_, at, error) = target(&mut app, Control::OpenThemesFolder).await;
+    assert_eq!(at, None);
+    let error = error.unwrap();
+    assert!(error.contains("might run or install the folder"), "{error}");
 
     drop(app);
     assert!(daemon.wait_exit().success());
@@ -237,6 +253,51 @@ async fn a_themes_folder_that_cannot_be_made_or_watched_leaves_the_built_ins() {
     let (path, at, error) = target(&mut app, Control::OpenThemesFolder).await;
     assert_eq!((path.as_str(), at), ("themes", None));
     assert!(error.is_some());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+#[tokio::test]
+async fn a_remote_service_has_no_themes() {
+    let env = Env::new();
+    let dir = env.path("data/hive/themes");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("dusk.json"), "{}").unwrap();
+    let mut hive = env.hive();
+    hive.args(["daemon", "--remote"])
+        .stdin(std::process::Stdio::null());
+    let mut daemon = crate::common::Daemon(hive.spawn().unwrap());
+    crate::common::wait_until(|| std::os::unix::net::UnixStream::connect(env.socket()).is_ok());
+    let mut app = env.connect(Role::App).await;
+    // No `themes` nor `theme` after the settings; the list asked for is the built-ins'.
+    app.send(0, Control::ListThemes).await;
+    let built_ins = [("one-dark", 0), ("one-light", 0)];
+    assert_eq!(listed(app.theme_control().await), ids(&built_ins));
+    // Its theme settings are not checked, and no theme follows them.
+    let mut settings = Settings::default();
+    settings.appearance.theme = "dawn".into();
+    assert!(matches!(
+        save(&mut app, settings).await,
+        Control::Settings { .. }
+    ));
+    let remote = Some("Themes are this Mac's: a remote host has none".to_owned());
+    let create = Control::CreateTheme {
+        id: "dawn".into(),
+        name: "Dawn".into(),
+        extends: "one-dark".into(),
+    };
+    for request in [
+        create,
+        Control::OpenTheme { id: "dusk".into() },
+        Control::OpenThemesFolder,
+    ] {
+        let (_, at, error) = target(&mut app, request).await;
+        assert_eq!((at, error), (None, remote.clone()));
+    }
+    assert!(!dir.join("dawn.json").exists());
+    // Nothing came since but the answers: the next theme message is the list asked for.
+    app.send(0, Control::ListThemes).await;
+    assert_eq!(listed(app.theme_control().await), ids(&built_ins));
     drop(app);
     assert!(daemon.wait_exit().success());
 }

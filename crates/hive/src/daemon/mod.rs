@@ -97,8 +97,10 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     // existing folder keeps its mode.
     crate::mode::folder(std::fs::DirBuilder::new().recursive(true), 0o700)
         .create(paths.accounts_dir())?;
-    // So the watch has a folder and "Open themes folder" always opens (30.5c).
-    if let Err(err) = crate::theme::folder::make(&paths.settings().with_file_name("themes")) {
+    // So the watch has a folder and "Open themes folder" always opens (30.5c); a remote
+    // service has no themes (they are this Mac's, spike §3).
+    let themes_dir = (!remote).then(|| paths.settings().with_file_name("themes"));
+    if let Some(Err(err)) = themes_dir.as_deref().map(crate::theme::folder::make) {
         eprintln!("hive: warning: cannot make the themes folder: {err}");
     }
     wrapper::install(paths, &std::env::current_exe()?)?;
@@ -189,6 +191,7 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
         provenance,
         #[cfg(unix)]
         share,
+        themes_dir,
         ..state
     });
     serve(listener, hold, terminated, state).await
@@ -329,10 +332,15 @@ async fn serve(
     let registry = tokio::spawn(watch_registry(state.clone(), Registry::new()));
     let logs = tokio::spawn(watch_sessions(state.clone(), session_watch::Watch::new()));
     let provenance = tokio::spawn(keep_provenance(state.clone()));
-    let themes = crate::theme::folder::Watch::new(&state.themes_dir());
-    // After the watch starts, so a change meanwhile is read again.
-    state.reload_themes().await;
-    let themes = tokio::spawn(watch_themes(state.clone(), themes));
+    let themes = match state.themes_dir() {
+        Ok(dir) => {
+            let watch = crate::theme::folder::Watch::new(&dir);
+            // After the watch starts, so a change meanwhile is read again.
+            state.reload_themes().await;
+            Some(tokio::spawn(watch_themes(state.clone(), watch)))
+        }
+        Err(_) => None,
+    };
     let mut check = tokio::time::interval(CLAIM_CHECK);
     // Its shared socket, when sharing is on (29.12); group lookups may block.
     #[cfg(unix)]
@@ -385,8 +393,9 @@ async fn serve(
     #[cfg(unix)]
     state.end_sharing();
     let files = watches_left(&state).await;
-    for task in [watcher, health, registry, logs, provenance, themes]
+    for task in [watcher, health, registry, logs, provenance]
         .into_iter()
+        .chain(themes)
         .chain(files)
     {
         stop(task).await;
@@ -514,6 +523,9 @@ struct State {
     /// The themes as last read and what the apps were sent (30.5c); held while the folder is
     /// read again, so two reloads never send out of order. No terminal path takes it.
     themes: Mutex<crate::theme::folder::Sent>,
+    /// `~/.hive/themes` (30.5c), beside the settings file; `None` on a remote service, which
+    /// reads no themes (spike §3).
+    themes_dir: Option<PathBuf>,
     ports: Ports,
     /// The pull requests already offered for removing their worktree (17.27).
     offers: crate::offers::Offers,
@@ -614,6 +626,7 @@ impl State {
         let bin_dir_snapshots = bin_dir.join("snapshots");
         #[cfg(unix)]
         let restore_file = restore.file.clone();
+        let settings_themes = settings.file().with_file_name("themes");
         Self {
             apps: Default::default(),
             next_session: AtomicU64::new(0),
@@ -636,6 +649,7 @@ impl State {
             sessions,
             settings,
             themes: Default::default(),
+            themes_dir: Some(settings_themes),
             ports,
             offers,
             // In Hive's folder, with the open sessions: `<data>/seen.json`.
@@ -1124,14 +1138,18 @@ impl State {
         }
     }
 
-    /// `~/.hive/themes` (30.5c), beside the settings file.
-    fn themes_dir(&self) -> PathBuf {
-        self.settings.file().with_file_name("themes")
+    /// The themes folder, or why there is none (a remote service).
+    fn themes_dir(&self) -> Result<PathBuf, String> {
+        let remote = || "Themes are this Mac's: a remote host has none".to_owned();
+        self.themes_dir.clone().ok_or_else(remote)
     }
 
-    /// The themes, then the theme to show, to `session` (after the settings).
+    /// The themes, then the theme to show, to `session` (after the settings); nothing from a
+    /// remote service.
     async fn send_themes(&self, session: &Session) {
-        for message in self.themes.lock().await.messages() {
+        let sent = self.themes.lock().await;
+        let local = self.themes_dir.is_some();
+        for message in sent.messages().into_iter().filter(|_| local) {
             self.reply(session, 0, message);
         }
     }
@@ -1140,7 +1158,7 @@ impl State {
     /// changed.
     async fn reload_themes(&self) {
         let mut sent = self.themes.lock().await;
-        let dir = self.themes_dir();
+        let Ok(dir) = self.themes_dir() else { return };
         let read = tokio::task::spawn_blocking(move || crate::theme::Catalog::read(&dir));
         // A read that panicked keeps the catalog as it was.
         self.themes_changed(&mut sent, read.await.ok()).await;
@@ -1153,6 +1171,9 @@ impl State {
         sent: &mut crate::theme::folder::Sent,
         catalog: Option<crate::theme::Catalog>,
     ) {
+        if self.themes_dir.is_none() {
+            return;
+        }
         let appearance = self.settings.get().0.appearance;
         for message in sent.update(catalog, &appearance) {
             self.to_app(0, &message).await;

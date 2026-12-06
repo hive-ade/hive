@@ -56,21 +56,21 @@ impl Sent {
     }
 
     /// Takes `catalog` (when read again) and the settings' `appearance`; the messages that
-    /// differ from the ones last sent, to send now.
+    /// differ from the ones last sent, to send now. The list (every theme resolved) depends on
+    /// the folder only: it is made again only with a catalog read again, never for a setting.
     pub fn update(
         &mut self,
         catalog: Option<Catalog>,
         appearance: &AppearanceSettings,
     ) -> Vec<Control> {
-        if let Some(catalog) = catalog {
+        let list = catalog.map(|catalog| {
             self.catalog = catalog;
-        }
+            self.catalog.list()
+        });
+        let theme = Some(self.catalog.message(appearance));
         let mut changed = Vec::new();
-        for (sent, now) in [
-            (&mut self.list, self.catalog.list()),
-            (&mut self.theme, self.catalog.message(appearance)),
-        ] {
-            if *sent != now {
+        for (sent, now) in [(&mut self.list, list), (&mut self.theme, theme)] {
+            if let Some(now) = now.filter(|now| *sent != *now) {
                 *sent = now.clone();
                 changed.push(now);
             }

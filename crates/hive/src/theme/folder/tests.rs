@@ -121,8 +121,11 @@ fn the_folder_is_made_private_and_one_there_keeps_its_mode() {
 
 #[test]
 fn only_a_user_themes_own_regular_file_is_opened() {
-    let (dir, _) = folder(&[("dusk.json", json!({}))]);
-    let dir = dir.path();
+    // The folder inside the test's own one, so a file beside it is the test's too.
+    let (outer, _) = folder(&[("dusk-out.json", json!({}))]);
+    let dir = &outer.path().join("themes");
+    std::fs::create_dir(dir).unwrap();
+    std::fs::write(dir.join("dusk.json"), "{}").unwrap();
     assert_eq!(file(dir, "dusk"), Ok(dir.join("dusk.json")));
     assert_eq!(
         file(dir, ONE_DARK),
@@ -138,12 +141,11 @@ fn only_a_user_themes_own_regular_file_is_opened() {
     for bad in ["dir", "Upper", "../dusk-out"] {
         assert!(file(dir, bad).is_err(), "{bad}");
     }
-    std::fs::write(dir.join("../dusk-out.json"), "{}").unwrap();
+    assert!(dir.join("../dusk-out.json").is_file());
     assert_eq!(
         file(dir, "../dusk-out"),
         Err("No theme ../dusk-out in ~/.hive/themes".into())
     );
-    let _ = std::fs::remove_file(dir.join("../dusk-out.json"));
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(dir.join("dusk.json"), dir.join("link.json")).unwrap();
