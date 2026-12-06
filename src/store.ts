@@ -122,7 +122,7 @@ import { type EditBuffer, isDirty, isFor } from "./viewer/buffer";
 // `apply` (reduce.ts).
 
 /** A theme the page can show: "system" is one of these, by the system's appearance. */
-export type AppliedTheme = Exclude<Settings["appearance"]["theme"], "system">;
+export type AppliedTheme = "one-dark" | "one-light";
 
 export type Connection =
   | { status: "connecting" }
@@ -302,7 +302,12 @@ export const DEFAULT_SETTINGS: Settings = {
     screen_reader: false,
     shell: "default",
   },
-  appearance: { theme: "one-dark", diff_colors: "standard" },
+  appearance: {
+    theme: "one-dark",
+    dark_theme: "one-dark",
+    light_theme: "one-light",
+    diff_colors: "standard",
+  },
   notifications: { volume: 100, bounce: true, menu_bar: true, command_secs: 10 },
   agents: { silence_secs: 5, confirm_close: true, keep_awake: true },
   worktrees: { default_base: null },
@@ -1805,9 +1810,15 @@ export function selected(s: HiveState, selection: string | null): Partial<HiveSt
 }
 export const setFocused = (focused: boolean) => useHive.setState({ focused });
 export const setSystemTheme = (systemTheme: AppliedTheme) => useHive.setState({ systemTheme });
-/** The theme shown: the setting's, or the system's for "system" (D18.10 b). */
-export const appliedTheme = (s: Pick<HiveState, "settings" | "systemTheme">): AppliedTheme =>
-  s.settings.appearance.theme === "system" ? s.systemTheme : s.settings.appearance.theme;
+/**
+ * The theme shown: the setting's, or the system's for "system" (D18.10 b); One Dark for a theme
+ * from a file until the app applies those (30.5d).
+ */
+export const appliedTheme = (s: Pick<HiveState, "settings" | "systemTheme">): AppliedTheme => {
+  const theme = s.settings.appearance.theme;
+  if (theme === "system") return s.systemTheme;
+  return theme === "one-light" ? "one-light" : "one-dark";
+};
 export const setVisible = (visible: boolean) => useHive.setState({ visible });
 export const toggleCollapsed = (id: string) =>
   useHive.setState((s) => ({ collapsed: withCollapsed(s.collapsed, { [id]: !s.collapsed[id] }) }));

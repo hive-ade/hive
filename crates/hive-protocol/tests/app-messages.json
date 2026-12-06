@@ -1092,6 +1092,8 @@
       },
       "appearance": {
         "theme": "one-dark",
+        "dark_theme": "one-dark",
+        "light_theme": "one-light",
         "diff_colors": "standard"
       },
       "notifications": {
@@ -1131,6 +1133,82 @@
   {
     "type": "settings_failed",
     "message": "m"
+  },
+  {
+    "type": "themes",
+    "themes": [
+      {
+        "id": "dusk",
+        "name": "Dusk",
+        "appearance": "dark",
+        "builtin": false,
+        "problems": 1
+      }
+    ],
+    "problems": [
+      "m"
+    ]
+  },
+  {
+    "type": "theme",
+    "shown": "system",
+    "dark": {
+      "id": "dusk",
+      "name": "Dusk",
+      "appearance": "dark",
+      "vars": {
+        "--bg": "#1e2127"
+      },
+      "colorblind_vars": {
+        "--diff-added": "#85beff"
+      },
+      "terminal": {
+        "colors": {
+          "background": "#1e2127"
+        },
+        "line_height": 1.2,
+        "font_family": "monospace",
+        "font_size": 13.0
+      },
+      "fallback": false,
+      "problems": [
+        "m"
+      ],
+      "hints": [
+        "m"
+      ],
+      "warnings": [
+        {
+          "text": "colors.text-2",
+          "background": "colors.selected",
+          "ratio": 4.03,
+          "needs": 4.5
+        }
+      ]
+    },
+    "light": {
+      "id": "gone",
+      "name": "gone",
+      "appearance": "light",
+      "vars": {
+        "--bg": "#f0f0ee"
+      },
+      "colorblind_vars": {},
+      "terminal": {
+        "colors": {
+          "background": "#f0f0ee"
+        },
+        "line_height": 1.2,
+        "font_family": "monospace",
+        "font_size": 13.0
+      },
+      "fallback": true,
+      "problems": [
+        "m"
+      ],
+      "hints": [],
+      "warnings": []
+    }
   },
   {
     "type": "sharing",

@@ -142,7 +142,7 @@ export function watchFullscreen(onChange: (fullscreen: boolean) => void): () => 
 }
 
 type Theme = Settings["appearance"]["theme"];
-type AppliedTheme = Exclude<Theme, "system">;
+type AppliedTheme = "one-dark" | "one-light";
 
 /** Each theme's `--bg` (src/styles.css): the window's background behind the page. */
 export const THEME_BACKGROUND: Record<AppliedTheme, string> = {
