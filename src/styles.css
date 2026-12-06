@@ -43,12 +43,23 @@
   --focus: #47679e;
   --accent: #74ade8; /* primary action */
   --accent-hover: #8bbbee;
+  --accent-disabled: #3e4a5c; /* the primary button disabled, in both themes */
   --on-accent: #1f2329;
+  --on-accent-border: rgba(31, 35, 41, 0.35); /* a kbd chip on the primary button */
   --text: #dce0e5;
   --text-2: #a9afbc;
   --text-3: #878a98;
   --text-4: #5d636f; /* separators, line numbers, kbd borders */
   --close-hover: #c42b1c;
+  --on-close-hover: #fff;
+  --danger-hover: #db8a8e;
+  --warning-surface: rgba(222, 193, 132, 0.1); /* the editor's conflict banner */
+  --warning-border: rgba(222, 193, 132, 0.28);
+  --match: rgba(222, 193, 132, 0.3); /* search result highlights in lists */
+  --backdrop: rgba(18, 20, 24, 0.55); /* behind a modal dialog */
+  --shadow: rgba(0, 0, 0, 0.45); /* shadow colours; their geometry is the rule's */
+  --shadow-picker: rgba(0, 0, 0, 0.4);
+  --shadow-toast: rgba(0, 0, 0, 0.3);
   --active-line: rgba(255, 255, 255, 0.04); /* the editor's cursor line, over its selection */
   --editor-selection: #3e4451; /* the editor's selected text: One Dark's */
 
@@ -91,8 +102,12 @@
   --diff-added-text: #a1c18140;
   --diff-removed-line: #d072771f;
   --diff-removed-text: #d0727740;
+  --diff-hunk: rgba(116, 173, 232, 0.08); /* the diff's collapsed lines, in both themes */
+  --diff-hunk-text: #74ade8;
 
-  /* code in the Markdown preview (14.6): the editor's One Dark groups */
+  /* The code's colours in the editor, the diff and the Markdown preview (14.6, 30.5a): the
+     `tok-*` classes of `codeHighlighter` (src/viewer/languages.ts), One Dark's groups. Each group
+     has a colour, a font style (italic or normal) and a weight (bold or normal). */
   --syn-keyword: #c678dd;
   --syn-name: #e06c75;
   --syn-function: #61afef;
@@ -102,10 +117,27 @@
   --syn-comment: #7f848e;
   --syn-string: #98c379;
   --syn-plain: #abb2bf; /* the editor's text outside any token (28.25) */
-  /* The editor's comments and invalid code: oneDark's; the Markdown preview's comments are
-     Zed's --syn-comment. */
-  --editor-comment: #7d8799;
-  --editor-invalid: #ffffff;
+  --syn-invalid: #ffffff;
+  --syn-keyword-style: normal;
+  --syn-name-style: normal;
+  --syn-function-style: normal;
+  --syn-constant-style: normal;
+  --syn-type-style: normal;
+  --syn-operator-style: normal;
+  --syn-comment-style: italic;
+  --syn-string-style: normal;
+  --syn-plain-style: normal;
+  --syn-invalid-style: normal;
+  --syn-keyword-weight: normal;
+  --syn-name-weight: normal;
+  --syn-function-weight: normal;
+  --syn-constant-weight: normal;
+  --syn-type-weight: normal;
+  --syn-operator-weight: normal;
+  --syn-comment-weight: normal;
+  --syn-string-weight: normal;
+  --syn-plain-weight: normal;
+  --syn-invalid-weight: normal;
 
   --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", monospace;
@@ -117,14 +149,40 @@
   --fs-mono: 12.5px;
   --fs-meta: 11px;
   --fs-kbd: 10.5px;
+  --fs-button-small: 11.5px;
+  --lh-body: 18px; /* body text's line height */
+  --fs-code: 12px; /* the editor's text */
+  --lh-code: 18px;
+
+  /* The spacing scale: paddings, margins and gaps. */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 10px;
+  --space-6: 12px;
+  --space-7: 16px;
+  --space-8: 24px;
 
   --radius-sm: 3px;
   --radius: 4px;
   --radius-md: 6px;
   --radius-lg: 8px;
 
-  --bar-h: 34px;
+  --bar-h: 34px; /* title bar, tab bar, panel headers */
   --status-h: 24px;
+  --row-project-h: 26px;
+  --row-worktree-h: 24px;
+  --row-file-h: 22px;
+  --row-picker-h: 30px;
+  --row-branch-h: 24px;
+  --row-subagent-h: 18px;
+  --button-h: 28px;
+  --button-ghost-h: 24px;
+  --field-h: 30px;
+
+  --border-w: 1px; /* every border */
+  --focus-w: 1px; /* focus rings */
 
   /* Native controls (scrollbars, a select's popup) drawn dark too (D20.5). */
   color-scheme: dark;
@@ -181,6 +239,7 @@
   --diff-modified: #6c5910;
   --diff-removed: #a03728;
   --diff-renamed: #264bd7;
+  --diff-hunk-text: #5c78e2;
 
   --syn-keyword: #a626a4;
   --syn-name: #e45649;
@@ -191,8 +250,7 @@
   --syn-comment: #a0a1a7;
   --syn-string: #50a14f;
   --syn-plain: #383a42; /* Atom One Light's plain text (28.25) */
-  --editor-comment: #a0a1a7;
-  --editor-invalid: #383a42;
+  --syn-invalid: #383a42;
 
   color-scheme: light;
 }
@@ -302,7 +360,7 @@ body {
   color: var(--text);
   font-family: var(--font-sans);
   font-size: var(--fs-body);
-  line-height: 18px;
+  line-height: var(--lh-body);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
@@ -323,7 +381,7 @@ button {
 }
 
 button:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--focus);
+  box-shadow: inset 0 0 0 var(--focus-w) var(--focus);
 }
 
 button:disabled {
@@ -372,14 +430,14 @@ label:has(> input[type="checkbox"]:disabled) {
   display: flex;
   align-items: center;
   background: var(--bar);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-w) solid var(--border);
   user-select: none;
 }
 
 /* macOS: room for the native traffic lights on the left, none needed on the right; full
    screen hides them, so no room there. */
 .titlebar[data-mac] {
-  padding: 0 8px 0 70px;
+  padding: 0 var(--space-4) 0 70px;
 }
 .titlebar[data-mac][data-fullscreen] {
   padding-left: 0;
@@ -390,8 +448,8 @@ label:has(> input[type="checkbox"]:disabled) {
   height: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
+  gap: var(--space-4);
+  padding: 0 var(--space-6);
   font-size: var(--fs-small);
   font-weight: 500;
   color: var(--text-2);
@@ -407,8 +465,8 @@ label:has(> input[type="checkbox"]:disabled) {
 .titlebar-presence {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-right: 8px;
+  gap: var(--space-4);
+  margin-right: var(--space-4);
   font-size: var(--fs-small);
   color: var(--text-2);
 }
@@ -417,7 +475,7 @@ label:has(> input[type="checkbox"]:disabled) {
 .presence-marks {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-1);
 }
 
 .presence-chips {
@@ -470,19 +528,19 @@ button.presence-chip:focus-visible {
 }
 
 .tree-row .presence-marks {
-  margin-left: 4px;
+  margin-left: var(--space-2);
 }
 
 .following-bar {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-1);
   color: var(--text);
 }
 
 /* The bar's text colour, underlined: the accent is below AA on the title bar. */
 .following-stop {
-  padding: 2px 6px;
+  padding: var(--space-1) var(--space-3);
   border-radius: var(--radius);
   color: var(--text);
   text-decoration: underline;
@@ -495,14 +553,14 @@ button.presence-chip:focus-visible {
 /* The pending agents: a bell with their number (F8). */
 .update-button {
   height: 26px;
-  margin-right: 6px;
-  padding: 0 10px;
+  margin-right: var(--space-3);
+  padding: 0 var(--space-5);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   border-radius: var(--radius);
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--fs-small);
 }
 
 .update-button:not(:disabled):hover {
@@ -517,7 +575,7 @@ button.presence-chip:focus-visible {
   position: relative;
   width: 32px;
   height: 26px;
-  margin-right: 6px;
+  margin-right: var(--space-3);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -539,7 +597,7 @@ button.presence-chip:focus-visible {
   right: 1px;
   min-width: 15px;
   height: 15px;
-  padding: 0 4px;
+  padding: 0 var(--space-2);
   border-radius: 8px;
   /* A ring of the bar's color and a warmer tone set it apart from the bell. */
   box-shadow: 0 0 0 2px var(--bar);
@@ -564,7 +622,7 @@ button.presence-chip:focus-visible {
 
 .inbox-meta {
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--fs-meta);
   white-space: nowrap;
 }
 
@@ -678,7 +736,7 @@ button.presence-chip:focus-visible {
 
 .window-controls button.close:hover {
   background: var(--close-hover);
-  color: #fff;
+  color: var(--on-close-hover);
 }
 
 /* Main row */
@@ -700,7 +758,7 @@ button.presence-chip:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 24px;
+  height: var(--button-ghost-h);
   border-radius: var(--radius);
   color: var(--text-2);
   font-size: var(--fs-small);
@@ -717,7 +775,7 @@ button.presence-chip:focus-visible {
 }
 
 .hint {
-  padding: 10px 12px;
+  padding: var(--space-5) var(--space-6);
   font-size: var(--fs-small);
   color: var(--text-3);
 }
@@ -729,7 +787,7 @@ button.presence-chip:focus-visible {
   display: flex;
   flex-direction: column;
   background: var(--panel);
-  border-right: 1px solid var(--border);
+  border-right: var(--border-w) solid var(--border);
   min-width: 0;
 }
 
@@ -738,7 +796,7 @@ button.presence-chip:focus-visible {
   grid-area: rail;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--border);
+  border-left: var(--border-w) solid var(--border);
 }
 
 .panel-rail [role="tab"] {
@@ -787,9 +845,9 @@ button.presence-chip:focus-visible {
 
 .sidebar > .bar {
   justify-content: flex-end;
-  gap: 6px;
-  padding: 0 6px 0 8px;
-  border-bottom: 1px solid var(--border-subtle);
+  gap: var(--space-3);
+  padding: 0 var(--space-3) 0 var(--space-4);
+  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .sidebar .ghost {
@@ -799,7 +857,7 @@ button.presence-chip:focus-visible {
 .sidebar-tree {
   flex: 1;
   overflow: auto;
-  padding: 4px 0;
+  padding: var(--space-2) 0;
 }
 
 /* The shown host's link is down (26.18): its last tree, dimmed, under a note with Reconnect. */
@@ -811,9 +869,9 @@ button.presence-chip:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6);
+  border-bottom: var(--border-w) solid var(--border-subtle);
   color: var(--text-2);
 }
 
@@ -827,7 +885,7 @@ button.presence-chip:focus-visible {
 
 .terminals > .bar {
   background: var(--panel);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-w) solid var(--border);
 }
 
 .tabs {
@@ -853,8 +911,8 @@ button.presence-chip:focus-visible {
   align-items: center;
   gap: 7px;
   height: 100%;
-  padding: 0 6px 0 12px;
-  border-right: 1px solid var(--border-subtle);
+  padding: 0 var(--space-3) 0 var(--space-6);
+  border-right: var(--border-w) solid var(--border-subtle);
   color: var(--text-2);
   user-select: none;
 }
@@ -902,7 +960,7 @@ button.presence-chip:focus-visible {
 
 .tab-badge {
   padding: 0 5px;
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-sm);
   font-size: var(--fs-meta);
   color: var(--text-3);
@@ -970,7 +1028,7 @@ button.presence-chip:focus-visible {
 .terminal-host {
   position: absolute;
   inset: 0;
-  padding: 12px 16px 14px;
+  padding: var(--space-6) var(--space-7) 14px;
 }
 
 .terminal-host[hidden],
@@ -991,13 +1049,13 @@ button.presence-chip:focus-visible {
   z-index: 10;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-1);
   height: 32px;
-  padding: 0 4px 0 8px;
+  padding: 0 var(--space-2) 0 var(--space-4);
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 4px 12px var(--shadow-toast);
   font-size: var(--fs-small);
 }
 
@@ -1018,7 +1076,7 @@ button.presence-chip:focus-visible {
 
 .terminal-search-count {
   min-width: 64px;
-  padding: 0 4px;
+  padding: 0 var(--space-2);
   white-space: nowrap;
   text-align: right;
   font-size: var(--fs-meta);
@@ -1037,7 +1095,7 @@ button.presence-chip:focus-visible {
    of the terminal body), the right one starts 6px after it. */
 .terminal-host[data-split] {
   display: flex;
-  gap: 12px;
+  gap: var(--space-6);
 }
 
 .terminal-host[data-split] > .terminal-pane[data-pane="left"] {
@@ -1090,7 +1148,7 @@ button.presence-chip:focus-visible {
     "bar rail" var(--bar-h)
     "view rail" minmax(0, 1fr) / minmax(0, 1fr) 36px;
   background: var(--panel);
-  border-left: 1px solid var(--border);
+  border-left: var(--border-w) solid var(--border);
 }
 
 /* The view closed (26.12): only the rail, whose own border is the panel's edge. */
@@ -1102,9 +1160,9 @@ button.presence-chip:focus-visible {
 
 .right-panel > .bar {
   grid-area: bar;
-  gap: 8px;
-  padding: 0 6px 0 12px;
-  border-bottom: 1px solid var(--border);
+  gap: var(--space-4);
+  padding: 0 var(--space-3) 0 var(--space-6);
+  border-bottom: var(--border-w) solid var(--border);
   font-size: var(--fs-small);
   color: var(--text-2);
 }
@@ -1120,23 +1178,23 @@ button.presence-chip:focus-visible {
 .segmented {
   display: flex;
   height: 22px;
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
 }
 
 .segmented button {
   border: 0;
-  padding: 0 8px;
+  padding: 0 var(--space-4);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--fs-button-small);
   cursor: pointer;
   background: transparent;
   color: var(--text-2);
 }
 
 .segmented button + button {
-  border-left: 1px solid var(--border);
+  border-left: var(--border-w) solid var(--border);
 }
 
 .segmented button[aria-pressed="true"] {
@@ -1176,7 +1234,7 @@ button.presence-chip:focus-visible {
 
 .segmented button:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 1px var(--focus);
+  box-shadow: inset 0 0 0 var(--focus-w) var(--focus);
 }
 
 .files-info {
@@ -1184,15 +1242,15 @@ button.presence-chip:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: var(--space-4) var(--space-6);
+  border-bottom: var(--border-w) solid var(--border-subtle);
   color: var(--text-3);
 }
 
 .files-worktree {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -1213,7 +1271,7 @@ button.presence-chip:focus-visible {
 .files-summary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
   font-size: var(--fs-small);
   color: var(--text-2);
 }
@@ -1237,14 +1295,14 @@ button.presence-chip:focus-visible {
 
 .files-summary .count-added,
 .files-summary .count-removed {
-  font-size: 11.5px;
+  font-size: var(--fs-button-small);
 }
 
 .files-tree {
   flex: 1 1 0;
   min-height: 120px;
   overflow: auto;
-  padding: 4px 0;
+  padding: var(--space-2) 0;
   user-select: none;
   display: flex;
   flex-direction: column;
@@ -1256,7 +1314,7 @@ button.presence-chip:focus-visible {
 }
 
 .files-tree .hint {
-  padding: 10px 12px 0;
+  padding: var(--space-5) var(--space-6) 0;
   font-size: var(--fs-small);
   color: var(--text-3);
 }
@@ -1270,11 +1328,11 @@ button.presence-chip:focus-visible {
   top: 0;
   left: 0;
   width: 100%;
-  height: 22px;
+  height: var(--row-file-h);
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding-right: 10px;
+  gap: var(--space-3);
+  padding-right: var(--space-5);
   color: var(--text-3);
   cursor: pointer;
 }
@@ -1290,11 +1348,11 @@ button.presence-chip:focus-visible {
 /* Where a dragged file would go (8.3): a folder, or the whole tree for the root. */
 .file-row[data-file-drop="true"],
 .files-tree[data-file-drop="true"] {
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: inset 0 0 0 var(--border-w) var(--accent);
 }
 
 .files-tree [role="tree"]:focus-visible .file-row[data-active="true"] {
-  box-shadow: inset 0 0 0 1px var(--focus);
+  box-shadow: inset 0 0 0 var(--focus-w) var(--focus);
 }
 
 .file-row svg {
@@ -1370,7 +1428,7 @@ button.presence-chip:focus-visible {
 .files-seen {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
   font-size: var(--fs-small);
   color: var(--text-3);
 }
@@ -1378,15 +1436,15 @@ button.presence-chip:focus-visible {
 .files-seen .ghost.text {
   width: auto;
   height: 22px;
-  margin-left: -6px;
-  padding: 0 6px;
+  margin-left: calc(-1 * var(--space-3));
+  padding: 0 var(--space-3);
   white-space: nowrap;
 }
 
 .files-seen-count {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   margin-left: auto;
   white-space: nowrap;
 }
@@ -1457,7 +1515,7 @@ button.presence-chip:focus-visible {
 .seen-by {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-1);
 }
 
 .seen-chip {
@@ -1467,7 +1525,7 @@ button.presence-chip:focus-visible {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   background: var(--selected);
   color: var(--text);
   font-size: 10px;
@@ -1479,7 +1537,7 @@ button.presence-chip:focus-visible {
 textarea.comment-text {
   height: auto;
   min-height: 24px;
-  padding: 3px 8px;
+  padding: 3px var(--space-4);
   font: inherit;
   line-height: 1.4;
   resize: vertical;
@@ -1515,9 +1573,9 @@ textarea.comment-text {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 6px 0 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  gap: var(--space-4);
+  padding: 0 var(--space-3) 0 var(--space-6);
+  border-bottom: var(--border-w) solid var(--border-subtle);
   background: var(--panel);
 }
 
@@ -1562,7 +1620,7 @@ div.media-view {
   align-items: center;
   justify-content: center;
   overflow: auto;
-  padding: 12px;
+  padding: var(--space-6);
 }
 
 .media-view img {
@@ -1591,13 +1649,13 @@ div.media-view {
 .table-sheets {
   flex: none;
   display: flex;
-  gap: 2px;
-  padding: 4px 8px;
-  border-bottom: 1px solid var(--border-subtle);
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .table-sheet {
-  padding: 2px 8px;
+  padding: var(--space-1) var(--space-4);
   border-radius: 4px;
   color: var(--text-2);
 }
@@ -1652,14 +1710,14 @@ div.media-view {
 .table-cell,
 .table-number {
   display: block;
-  padding: 0 8px;
+  padding: 0 var(--space-4);
   line-height: 23px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   text-align: left;
-  border-right: 1px solid var(--border-subtle);
-  border-bottom: 1px solid var(--border-subtle);
+  border-right: var(--border-w) solid var(--border-subtle);
+  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .table-grid th {
@@ -1679,13 +1737,13 @@ div.media-view {
 
 .table-cell.table-match-current {
   background: color-mix(in srgb, var(--state-permission) 50%, transparent);
-  outline: 1px solid var(--state-permission);
+  outline: var(--border-w) solid var(--state-permission);
   outline-offset: -1px;
 }
 
 /* The selected cell and its editor (25.4), over the rows below it. */
 .table-cell.table-cursor {
-  outline: 1px solid var(--accent);
+  outline: var(--border-w) solid var(--accent);
   outline-offset: -1px;
 }
 
@@ -1704,8 +1762,8 @@ div.media-view {
   left: 0;
   min-width: 100%;
   width: 24ch;
-  padding: 0 8px;
-  border: 1px solid var(--accent);
+  padding: 0 var(--space-4);
+  border: var(--border-w) solid var(--accent);
   background: var(--bg-editor, var(--panel));
   color: var(--text);
   font: inherit;
@@ -1717,8 +1775,8 @@ div.media-view {
 
 .table-note {
   flex: none;
-  padding: 4px 12px;
-  border-top: 1px solid var(--border-subtle);
+  padding: var(--space-2) var(--space-6);
+  border-top: var(--border-w) solid var(--border-subtle);
   font-size: var(--fs-small);
   color: var(--text-3);
 }
@@ -1733,7 +1791,7 @@ div.media-view {
 /* Editing (3.5): text buttons, the unsaved-edits dot, the agent badge, the conflict banner. */
 .file-view-bar .ghost.text {
   width: auto;
-  padding: 0 6px;
+  padding: 0 var(--space-3);
 }
 
 .file-view-bar .ghost:disabled {
@@ -1767,18 +1825,18 @@ div.media-view {
 
 .file-view > .files-error,
 .file-view-body > .files-error {
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: var(--space-2) var(--space-6);
+  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .conflict-banner {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 8px 5px 12px;
-  border-bottom: 1px solid rgba(222, 193, 132, 0.28);
-  background: rgba(222, 193, 132, 0.1);
+  gap: var(--space-3);
+  padding: 5px var(--space-4) 5px var(--space-6);
+  border-bottom: var(--border-w) solid var(--warning-border);
+  background: var(--warning-surface);
   font-size: var(--fs-small);
   color: var(--state-permission);
 }
@@ -1789,12 +1847,12 @@ div.media-view {
 
 .conflict-choice {
   height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
+  padding: 0 var(--space-4);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius);
   background: var(--panel);
   color: var(--text);
-  font-size: 11.5px;
+  font-size: var(--fs-button-small);
 }
 
 .conflict-choice:hover,
@@ -1803,7 +1861,7 @@ div.media-view {
 }
 
 .file-view-body .hint {
-  padding: 10px 12px;
+  padding: var(--space-5) var(--space-6);
   font-size: var(--fs-small);
   color: var(--text-3);
 }
@@ -1813,7 +1871,7 @@ div.media-view {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 24px;
+  padding: 0 var(--space-8);
   text-align: center;
   font-size: var(--fs-small);
   color: var(--text-3);
@@ -1826,9 +1884,9 @@ div.media-view {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 10px;
+  padding: 0 var(--space-5);
   background: var(--bar);
-  border-top: 1px solid var(--border);
+  border-top: var(--border-w) solid var(--border);
   font-size: var(--fs-small);
   color: var(--text-2);
   user-select: none;
@@ -1837,7 +1895,7 @@ div.media-view {
 .connection {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
 }
 
 .connection-dot {
@@ -1863,7 +1921,7 @@ div.media-view {
 
 /* A remote host's link (26.18): its name, its state and, while it is down, its action. */
 .host-chip {
-  margin-left: 12px;
+  margin-left: var(--space-6);
   min-width: 0;
 }
 
@@ -1881,14 +1939,14 @@ div.media-view {
 }
 
 .host-action {
-  padding: 0 6px;
+  padding: 0 var(--space-3);
   height: 18px;
   font-size: inherit;
 }
 
 /* The service still uses the folders of Hive before 22.1. */
 .folder-warning {
-  margin-left: 12px;
+  margin-left: var(--space-6);
   color: var(--state-permission);
 }
 
@@ -1897,8 +1955,8 @@ div.media-view {
 .statusbar-account {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 0 16px 0 auto;
+  gap: var(--space-4);
+  margin: 0 var(--space-7) 0 auto;
 }
 
 /* The session usage ring (15.3): a thin track and an arc filled to the 5-hour percentage, in
@@ -1906,7 +1964,7 @@ div.media-view {
 .session-usage {
   position: relative;
   display: flex;
-  padding: 2px;
+  padding: var(--space-1);
   border-radius: var(--radius-sm);
   cursor: default;
 }
@@ -1940,12 +1998,12 @@ div.media-view {
   right: 0;
   bottom: calc(100% + 6px);
   flex-direction: column;
-  gap: 2px;
-  padding: 6px 8px;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
   color: var(--text);
   font-size: var(--fs-small);
   white-space: nowrap;
@@ -1973,35 +2031,35 @@ div.media-view {
   justify-content: center;
   align-items: flex-start;
   padding-top: 120px;
-  background: rgba(18, 20, 24, 0.55);
+  background: var(--backdrop);
 }
 
 .connection-block [role="alertdialog"] {
   width: 520px;
   max-width: calc(100% - 32px);
-  padding: 16px 20px;
+  padding: var(--space-7) 20px;
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 16px 40px var(--shadow);
   color: var(--text-2);
 }
 
 .connection-block h2 {
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-6);
   font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text);
 }
 
 .connection-block p {
-  margin: 12px 0 0;
+  margin: var(--space-6) 0 0;
 }
 
 .connection-block dl {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 4px 12px;
+  gap: var(--space-2) var(--space-6);
   margin: 0;
 }
 
@@ -2024,25 +2082,25 @@ div.media-view {
 }
 
 .connection-block pre {
-  margin: 8px 0 0;
-  padding: 8px 10px;
+  margin: var(--space-4) 0 0;
+  padding: var(--space-4) var(--space-5);
   max-height: 200px;
   overflow: auto;
   white-space: pre-wrap;
   background: var(--bg);
-  border: 1px solid var(--border-subtle);
+  border: var(--border-w) solid var(--border-subtle);
   border-radius: var(--radius);
 }
 
 .connection-block .actions {
   display: flex;
   justify-content: flex-end;
-  margin-top: 16px;
+  margin-top: var(--space-7);
 }
 
 .primary {
-  height: 28px;
-  padding: 0 12px;
+  height: var(--button-h);
+  padding: 0 var(--space-6);
   border: none;
   border-radius: var(--radius);
   background: var(--accent);
@@ -2058,20 +2116,20 @@ kbd {
   font-family: var(--font-mono);
   font-size: var(--fs-kbd);
   line-height: 14px;
-  padding: 0 4px;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--text-4);
+  border: var(--border-w) solid var(--text-4);
   color: var(--text-3);
 }
 
 .primary kbd {
-  border-color: rgba(31, 35, 41, 0.35);
+  border-color: var(--on-accent-border);
   color: inherit;
 }
 
 .primary:disabled {
   opacity: 1;
-  background: #3e4a5c;
+  background: var(--accent-disabled);
   color: var(--text-3);
 }
 
@@ -2079,12 +2137,12 @@ kbd {
 .secondary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
 }
 
 .secondary {
-  height: 28px;
-  padding: 0 12px;
+  height: var(--button-h);
+  padding: 0 var(--space-6);
   border-radius: var(--radius);
   background: var(--selected);
   color: var(--text);
@@ -2104,7 +2162,7 @@ kbd {
 /* Project tree (#22) */
 .sidebar-actions {
   display: flex;
-  gap: 2px;
+  gap: var(--space-1);
 }
 
 .sidebar .ghost.icon {
@@ -2119,13 +2177,13 @@ kbd {
 }
 
 .sidebar-tree > ul > li + li {
-  margin-top: 4px;
+  margin-top: var(--space-2);
 }
 
 .tree-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   color: var(--text-3);
 }
 
@@ -2138,13 +2196,13 @@ kbd {
 }
 
 .tree-row.project {
-  height: 26px;
-  padding: 0 6px;
+  height: var(--row-project-h);
+  padding: 0 var(--space-3);
 }
 
 .tree-row.worktree {
-  height: 24px;
-  padding: 0 6px 0 20px;
+  height: var(--row-worktree-h);
+  padding: 0 var(--space-3) 0 20px;
 }
 
 .tree-row .chevron {
@@ -2176,7 +2234,7 @@ button.chevron:hover {
   height: 100%;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   padding: 0;
   text-align: left;
 }
@@ -2211,8 +2269,8 @@ button.chevron:hover {
 .health {
   display: flex;
   flex: none;
-  gap: 6px;
-  margin: 0 6px;
+  gap: var(--space-3);
+  margin: 0 var(--space-3);
   font-size: var(--fs-small);
   color: var(--text-3);
   white-space: nowrap;
@@ -2221,13 +2279,13 @@ button.chevron:hover {
 .health-lines {
   display: flex;
   align-items: baseline;
-  gap: 4px;
+  gap: var(--space-2);
 }
 
 .merged-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2237,7 +2295,7 @@ button.chevron:hover {
 .merged-item label {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
 }
 
 .merged-item {
@@ -2251,7 +2309,7 @@ button.chevron:hover {
 
 /* Agent rows: state icon, then the title over the state's name. */
 .tree-row.agent {
-  padding: 4px 8px 5px 40px;
+  padding: var(--space-2) var(--space-4) 5px 40px;
 }
 
 .agent .row-main {
@@ -2269,8 +2327,8 @@ button.chevron:hover {
   display: flex;
   align-items: center;
   gap: 5px;
-  height: 18px;
-  padding: 0 8px 0 56px;
+  height: var(--row-subagent-h);
+  padding: 0 var(--space-4) 0 56px;
   font-size: var(--fs-meta);
   color: var(--text-3);
   white-space: nowrap;
@@ -2346,7 +2404,7 @@ button.chevron:hover {
 /* A collapsed row's rollup ends where the badges end: one right column of indicators (7.13). */
 .tree-row > .state-icon,
 .project .row-main > .state-icon {
-  margin-right: 6px;
+  margin-right: var(--space-3);
 }
 
 .state-icon[data-state="waiting_permission"],
@@ -2406,7 +2464,7 @@ button.chevron:hover {
 
 .state-line {
   display: flex;
-  gap: 6px;
+  gap: var(--space-3);
   min-width: 0;
   font-size: var(--fs-small);
   line-height: 15px;
@@ -2450,7 +2508,7 @@ button.chevron:hover {
 }
 
 .tree-error {
-  padding: 2px 8px 4px 40px;
+  padding: var(--space-1) var(--space-4) var(--space-2) 40px;
   font-size: var(--fs-small);
   color: var(--state-error);
   overflow-wrap: anywhere;
@@ -2551,7 +2609,7 @@ button.chevron:hover {
 }
 
 .empty-state h2 {
-  margin: 0 0 6px;
+  margin: 0 0 var(--space-3);
   font-size: var(--fs-title);
   font-weight: 500;
   color: var(--text);
@@ -2566,7 +2624,7 @@ button.chevron:hover {
 
 .empty-state .primary {
   height: 30px;
-  padding: 0 10px 0 12px;
+  padding: 0 var(--space-5) 0 var(--space-6);
 }
 
 .empty-state .primary:focus-visible {
@@ -2579,9 +2637,9 @@ button.chevron:hover {
   align-self: stretch;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-3);
   padding-top: 14px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: var(--border-w) solid var(--border-subtle);
   font-size: var(--fs-small);
 }
 
@@ -2593,7 +2651,7 @@ button.chevron:hover {
 
 /* Dialogs (screens 1c/1d) */
 .dialog::backdrop {
-  background: rgba(18, 20, 24, 0.55);
+  background: var(--backdrop);
 }
 
 /* Placed (23.9): a short dialog sits `--dialog-top` from the top; one taller than the room under
@@ -2610,9 +2668,9 @@ button.chevron:hover {
   padding: 0;
   color: var(--text);
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 16px 40px var(--shadow);
 }
 
 .dialog[data-placed] {
@@ -2630,8 +2688,8 @@ button.chevron:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 10px 0 16px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 var(--space-5) 0 var(--space-7);
+  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .dialog h2 {
@@ -2647,23 +2705,23 @@ button.chevron:hover {
 .dialog-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 14px 16px 16px;
+  gap: var(--space-4);
+  padding: 14px var(--space-7) var(--space-7);
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-3);
   font-size: var(--fs-small);
   color: var(--text-2);
 }
 
 .field input {
-  height: 30px;
-  padding: 0 10px;
+  height: var(--field-h);
+  padding: 0 var(--space-5);
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius);
   color: var(--text);
   font-family: var(--font-mono);
@@ -2673,12 +2731,12 @@ button.chevron:hover {
 
 .field input:focus {
   border-color: var(--focus);
-  box-shadow: 0 0 0 1px var(--focus);
+  box-shadow: 0 0 0 var(--focus-w) var(--focus);
 }
 
 .field input[aria-invalid="true"] {
   border-color: var(--state-error);
-  box-shadow: 0 0 0 1px var(--state-error);
+  box-shadow: 0 0 0 var(--focus-w) var(--state-error);
 }
 
 /* Number stepper (src/ui/NumberInput.tsx): the native spin buttons give way to two carets */
@@ -2708,7 +2766,7 @@ button.chevron:hover {
   display: flex;
   flex-direction: column;
   width: 22px;
-  border-left: 1px solid var(--border-subtle);
+  border-left: var(--border-w) solid var(--border-subtle);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   overflow: hidden;
 }
@@ -2725,7 +2783,7 @@ button.chevron:hover {
 }
 
 .stepper-button + .stepper-button {
-  border-top: 1px solid var(--border-subtle);
+  border-top: var(--border-w) solid var(--border-subtle);
 }
 
 .stepper-button:hover:not(:disabled) {
@@ -2760,9 +2818,9 @@ button.chevron:hover {
 .dialog footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 16px;
-  border-top: 1px solid var(--border-subtle);
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-7);
+  border-top: var(--border-w) solid var(--border-subtle);
 }
 
 /* An open dialog is a column whose body scrolls between its header and footer (23.9); the
@@ -2804,7 +2862,7 @@ button.chevron:hover {
   justify-content: center;
   width: 20px;
   height: 20px;
-  margin-right: 6px;
+  margin-right: var(--space-3);
   border-radius: var(--radius);
   color: var(--text-2);
 }
@@ -2825,7 +2883,7 @@ button.chevron:hover {
 .checkbox {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
   align-self: flex-start;
   color: var(--text);
 }
@@ -2857,17 +2915,17 @@ button.chevron:hover {
   width: 190px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 10px 8px;
-  border-right: 1px solid var(--border-subtle);
+  gap: var(--space-1);
+  padding: var(--space-5) var(--space-4);
+  border-right: var(--border-w) solid var(--border-subtle);
 }
 
 .settings-section {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
   height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--space-4);
   border-radius: var(--radius);
   color: var(--text-2);
   text-align: left;
@@ -2906,8 +2964,8 @@ button.chevron:hover {
 }
 
 .settings-keys td {
-  padding: 6px 0;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: var(--space-3) 0;
+  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .settings-keys td:last-child {
@@ -2927,15 +2985,15 @@ button.chevron:hover {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
-  gap: 2px 12px;
+  gap: var(--space-1) var(--space-6);
   padding: 5px 0;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .keymap-label {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -2953,7 +3011,7 @@ button.chevron:hover {
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
 }
 
 .keymap-chord {
@@ -2962,26 +3020,26 @@ button.chevron:hover {
 }
 
 .keymap-remove {
-  padding: 0 2px;
+  padding: 0 var(--space-1);
   height: 18px;
 }
 
 .keymap-add {
   min-width: 22px;
   height: 22px;
-  padding: 0 4px;
+  padding: 0 var(--space-2);
 }
 
 .keymap-record {
   width: 130px;
-  padding: 2px 6px;
+  padding: var(--space-1) var(--space-3);
   background: var(--bg);
-  border: 1px solid var(--focus);
+  border: var(--border-w) solid var(--focus);
   border-radius: var(--radius);
   color: var(--text);
   font-size: var(--fs-small);
   outline: none;
-  box-shadow: 0 0 0 1px var(--focus);
+  box-shadow: 0 0 0 var(--focus-w) var(--focus);
 }
 
 .keymap-note {
@@ -2997,7 +3055,7 @@ button.chevron:hover {
 .settings-about {
   margin: 0;
   display: grid;
-  gap: 10px;
+  gap: var(--space-5);
   font-size: var(--fs-body);
 }
 
@@ -3007,7 +3065,7 @@ button.chevron:hover {
 }
 
 .settings-about dd {
-  margin: 2px 0 0;
+  margin: var(--space-1) 0 0;
   font-family: var(--font-mono);
   font-size: var(--fs-mono);
   overflow-wrap: anywhere;
@@ -3021,9 +3079,9 @@ button.chevron:hover {
    description (9.31) */
 .settings-body .field textarea,
 .dialog-body .field textarea {
-  padding: 6px 10px;
+  padding: var(--space-3) var(--space-5);
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius);
   color: var(--text);
   font-family: var(--font-mono);
@@ -3035,12 +3093,12 @@ button.chevron:hover {
 .settings-body .field textarea:focus,
 .dialog-body .field textarea:focus {
   border-color: var(--focus);
-  box-shadow: 0 0 0 1px var(--focus);
+  box-shadow: 0 0 0 var(--focus-w) var(--focus);
 }
 
 .script-run {
   display: flex;
-  gap: 6px;
+  gap: var(--space-3);
   align-items: center;
 }
 
@@ -3058,22 +3116,22 @@ button.chevron:hover {
 .settings-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-4);
   font-size: var(--fs-small);
   color: var(--text-2);
 }
 
 .settings-group + .settings-group {
   padding-top: 14px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: var(--border-w) solid var(--border-subtle);
 }
 
 .terminal-permission {
   display: grid;
   grid-template-columns: 110px 1fr auto;
   align-items: baseline;
-  gap: 12px;
-  padding: 4px 0;
+  gap: var(--space-6);
+  padding: var(--space-2) 0;
 }
 
 .terminal-permission-state {
@@ -3091,7 +3149,7 @@ button.chevron:hover {
 .accounts {
   display: grid;
   grid-template-columns: minmax(64px, 1fr) minmax(0, 2fr) auto auto 24px;
-  gap: 6px;
+  gap: var(--space-3);
   align-items: center;
 }
 
@@ -3104,7 +3162,7 @@ button.chevron:hover {
 .hosts {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto 24px;
-  gap: 6px 10px;
+  gap: var(--space-3) var(--space-5);
   align-items: center;
 }
 
@@ -3119,22 +3177,22 @@ button.chevron:hover {
 
 .host-add {
   display: flex;
-  gap: 6px;
-  margin-top: 8px;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
 }
 
 /* With many hosts (27.8): a filter over the list, which scrolls. */
 .hosts[data-many] {
-  margin-top: 8px;
+  margin-top: var(--space-4);
   max-height: 320px;
   overflow-y: auto;
-  padding-right: 4px;
+  padding-right: var(--space-2);
 }
 
 /* The status bar's one host item (27.8) and its popover of every host. */
 .statusbar .hosts-item {
   height: 20px;
-  padding: 0 6px;
+  padding: 0 var(--space-3);
   color: var(--text-2);
   font-size: inherit;
 }
@@ -3151,12 +3209,12 @@ button.chevron:hover {
   max-height: min(60vh, 480px);
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px;
+  gap: var(--space-2);
+  padding: var(--space-3);
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
   font-size: var(--fs-body);
   color: var(--text);
 }
@@ -3174,8 +3232,8 @@ button.chevron:hover {
   height: 28px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 6px;
+  gap: var(--space-4);
+  padding: 0 var(--space-3);
   border-radius: var(--radius-sm);
 }
 
@@ -3203,14 +3261,14 @@ button.chevron:hover {
 .hosts-popover-shown {
   flex: none;
   padding: 0 5px;
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text-3);
   font-size: var(--fs-small);
 }
 
 .hosts-popover .hint {
-  padding: 6px;
+  padding: var(--space-3);
   color: var(--text-4);
 }
 
@@ -3218,33 +3276,33 @@ button.chevron:hover {
   flex: none;
   align-self: flex-start;
   height: 24px;
-  padding: 0 6px;
+  padding: 0 var(--space-3);
   font-size: var(--fs-small);
 }
 
 /* The new space's host picker (27.8): a short list that scrolls. */
 .host-picker {
-  margin-top: 4px;
+  margin-top: var(--space-2);
   max-height: 168px;
   overflow-y: auto;
-  padding: 4px;
+  padding: var(--space-2);
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius);
 }
 
 .host-picker:focus-visible {
   outline: none;
   border-color: var(--focus);
-  box-shadow: 0 0 0 1px var(--focus);
+  box-shadow: 0 0 0 var(--focus-w) var(--focus);
 }
 
 .host-picker [role="option"] {
   height: 26px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 8px;
+  gap: var(--space-4);
+  padding: 0 var(--space-4);
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
@@ -3289,7 +3347,7 @@ button.chevron:hover {
 .sharing {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-5);
 }
 
 .sharing fieldset {
@@ -3299,12 +3357,12 @@ button.chevron:hover {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-3);
 }
 
 .sharing legend {
   padding: 0;
-  margin-bottom: 6px;
+  margin-bottom: var(--space-3);
   color: var(--text-2);
 }
 
@@ -3315,13 +3373,13 @@ button.chevron:hover {
   grid-template-areas:
     "login display role remove"
     "git-name git-email . .";
-  gap: 6px;
+  gap: var(--space-3);
   align-items: center;
 }
 
 .sharing-person + .sharing-person {
-  padding-top: 6px;
-  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--space-3);
+  border-top: var(--border-w) solid var(--border-subtle);
 }
 
 .sharing-login {
@@ -3367,7 +3425,7 @@ button.chevron:hover {
 
 .account-wide {
   grid-column: 1 / -1;
-  padding: 8px 0 4px;
+  padding: var(--space-4) 0 var(--space-2);
 }
 
 /* A path cut from its start, so its last segment stays readable; the whole one in the tooltip. */
@@ -3416,7 +3474,7 @@ button.chevron:hover {
 
 .shared-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-4);
   align-items: center;
 }
 
@@ -3426,7 +3484,7 @@ button.chevron:hover {
 
 .form-buttons {
   display: flex;
-  gap: 6px;
+  gap: var(--space-3);
   justify-content: flex-end;
 }
 
@@ -3439,7 +3497,7 @@ button.chevron:hover {
 .statusbar .not-logged-in-mark {
   display: flex;
   height: 20px;
-  padding: 0 4px;
+  padding: 0 var(--space-2);
   color: var(--state-permission);
 }
 
@@ -3454,14 +3512,14 @@ button.chevron:hover {
 
 .select-trigger {
   flex: 1;
-  height: 30px;
+  height: var(--field-h);
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 8px 0 10px;
+  gap: var(--space-4);
+  padding: 0 var(--space-4) 0 var(--space-5);
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius);
   color: var(--text);
   font-size: var(--fs-body);
@@ -3471,7 +3529,7 @@ button.chevron:hover {
 .select-trigger:focus-visible,
 .select-trigger[aria-expanded="true"] {
   border-color: var(--focus);
-  box-shadow: 0 0 0 1px var(--focus);
+  box-shadow: 0 0 0 var(--focus-w) var(--focus);
 }
 
 .select-caret {
@@ -3490,13 +3548,13 @@ button.chevron:hover {
   position: fixed;
   z-index: 20;
   margin: 0;
-  padding: 4px;
+  padding: var(--space-2);
   list-style: none;
   overflow-y: auto;
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
   font-size: var(--fs-body);
 }
 
@@ -3504,8 +3562,8 @@ button.chevron:hover {
   height: 26px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 10px;
+  gap: var(--space-4);
+  padding: 0 var(--space-5);
   border-radius: var(--radius-sm);
   color: var(--text);
   cursor: pointer;
@@ -3524,7 +3582,7 @@ button.chevron:hover {
 
 /* A group's label in a select's list (28.18): not an option, like the commit picker's headings. */
 .select-group {
-  padding: 6px 10px 2px;
+  padding: var(--space-3) var(--space-5) var(--space-1);
   font-size: var(--fs-meta);
   color: var(--text-2);
   white-space: nowrap;
@@ -3534,7 +3592,7 @@ button.chevron:hover {
 .space-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-2);
   width: 280px;
 }
 
@@ -3554,8 +3612,8 @@ button.chevron:hover {
   height: 24px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 8px;
+  gap: var(--space-3);
+  padding: 0 var(--space-4);
   border-radius: var(--radius-sm);
   color: var(--text-2);
   font-size: var(--fs-small);
@@ -3565,7 +3623,7 @@ button.chevron:hover {
 
 .space-list .space-host[role="option"] {
   height: 24px;
-  padding: 0 8px;
+  padding: 0 var(--space-4);
   color: var(--text-2);
 }
 
@@ -3588,7 +3646,7 @@ button.chevron:hover {
 }
 
 .space-list [role="option"].space-action {
-  padding-left: 10px;
+  padding-left: var(--space-5);
 }
 
 .space-list [data-dimmed] {
@@ -3609,9 +3667,9 @@ button.chevron:hover {
 }
 
 .space-list hr {
-  margin: 4px 0;
+  margin: var(--space-2) 0;
   border: 0;
-  border-top: 1px solid var(--border);
+  border-top: var(--border-w) solid var(--border);
 }
 
 /* The space select (6.14), at the left of the sidebar header: quiet until hovered; the
@@ -3640,7 +3698,7 @@ button.chevron:hover {
 /* The space's Claude account in the 24 px status bar (22.5), quiet like the space select. */
 .statusbar .space-account {
   height: 20px;
-  padding: 0 8px;
+  padding: 0 var(--space-4);
   color: var(--text-2);
   font-size: var(--fs-small);
 }
@@ -3649,7 +3707,7 @@ button.chevron:hover {
    Hive takes the user for (29.13c), as quietly. */
 .statusbar .space-account-note,
 .statusbar .joined-as {
-  padding: 0 8px;
+  padding: 0 var(--space-4);
   color: var(--text-2);
   font-size: var(--fs-small);
 }
@@ -3663,7 +3721,7 @@ button.chevron:hover {
   grid-template-columns: 1fr auto;
   align-items: center;
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
 }
@@ -3681,7 +3739,7 @@ button.chevron:hover {
 }
 
 .branch-picker kbd {
-  margin-right: 10px;
+  margin-right: var(--space-5);
 }
 
 .branch-list {
@@ -3689,7 +3747,7 @@ button.chevron:hover {
   height: 156px;
   overflow-y: auto;
   padding: 3px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: var(--border-w) solid var(--border-subtle);
 }
 
 .branch-head,
@@ -3700,7 +3758,7 @@ button.chevron:hover {
   right: 0;
   display: flex;
   align-items: center;
-  padding: 0 8px;
+  padding: 0 var(--space-4);
 }
 
 .branch-head {
@@ -3711,8 +3769,8 @@ button.chevron:hover {
 
 .branch-row {
   text-align: left;
-  height: 24px;
-  gap: 8px;
+  height: var(--row-branch-h);
+  gap: var(--space-4);
   border-radius: var(--radius-sm);
   color: var(--text-3);
 }
@@ -3739,14 +3797,14 @@ button.chevron:hover {
 }
 
 .branch-empty {
-  padding: 8px;
+  padding: var(--space-4);
   color: var(--text-3);
 }
 
 .plan {
-  padding: 8px 10px;
+  padding: var(--space-4) var(--space-5);
   background: var(--bg);
-  border: 1px solid var(--border-subtle);
+  border: var(--border-w) solid var(--border-subtle);
   border-radius: var(--radius);
   font-family: var(--font-mono);
   font-size: var(--fs-small);
@@ -3784,17 +3842,17 @@ button.chevron:hover {
   margin-top: 44px;
   max-height: calc(100vh - 144px);
   background: var(--panel);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 12px 32px var(--shadow-picker);
   overflow: hidden;
 }
 
 .picker-search {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
   height: 38px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--border);
+  padding: 0 var(--space-6);
+  border-bottom: var(--border-w) solid var(--border);
   color: var(--text-3);
 }
 
@@ -3812,16 +3870,16 @@ button.chevron:hover {
 .picker-list {
   max-height: 300px;
   overflow-y: auto;
-  padding: 4px;
+  padding: var(--space-2);
 }
 
 .picker-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
   width: 100%;
-  height: 30px;
-  padding: 0 8px;
+  height: var(--row-picker-h);
+  padding: 0 var(--space-4);
   border-radius: var(--radius);
   color: var(--text-3);
   text-align: left;
@@ -3833,7 +3891,7 @@ button.chevron:hover {
 
 /* The commit picker's sections (27.2): the branch's commits, then the older ones. */
 .picker-heading {
-  padding: 6px 8px 2px;
+  padding: var(--space-3) var(--space-4) var(--space-1);
   font-size: var(--fs-meta);
   color: var(--text-2);
 }
@@ -3876,8 +3934,8 @@ button.chevron:hover {
 .dialog footer.picker-hints {
   justify-content: flex-start;
   gap: 14px;
-  padding: 7px 12px;
-  font-size: 11.5px;
+  padding: 7px var(--space-6);
+  font-size: var(--fs-button-small);
   color: var(--text-3);
 }
 
@@ -3904,9 +3962,9 @@ button.chevron:hover {
 .palette-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   margin: 0;
-  padding: 8px 8px 4px;
+  padding: var(--space-4) var(--space-4) var(--space-2);
   font-size: var(--fs-meta);
   font-weight: 500;
   color: var(--text-3);
@@ -3932,13 +3990,13 @@ button.chevron:hover {
   position: fixed;
   z-index: 20;
   min-width: 180px;
-  padding: 4px;
+  padding: var(--space-2);
   display: flex;
   flex-direction: column;
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
 }
 
 .context-menu [role="menuitem"],
@@ -3946,9 +4004,9 @@ button.chevron:hover {
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
   height: 26px;
-  padding: 0 10px;
+  padding: 0 var(--space-5);
   text-align: left;
   border-radius: var(--radius-sm);
   color: var(--text);
@@ -3977,8 +4035,8 @@ button.chevron:hover {
 /* Why an item is disabled, at its end (29.2: "Unpin to close"). */
 .context-menu .menu-item-note {
   margin-left: auto;
-  padding-left: 16px;
-  font-size: 12px;
+  padding-left: var(--space-7);
+  font-size: var(--fs-small);
 }
 
 /* A menu item's leading icon (7.7), muted; agent state icons keep their color. */
@@ -3994,9 +4052,9 @@ button.chevron:hover {
 
 /* A line that only informs (21.7: the terminal's Claude account), not an item. */
 .context-menu .menu-note {
-  padding: 4px 10px;
+  padding: var(--space-2) var(--space-5);
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-small);
 }
 
 /* A setting the menu switches (29.16): its check holds its place when off. */
@@ -4005,9 +4063,9 @@ button.chevron:hover {
 }
 
 .context-menu hr {
-  margin: 4px 0;
+  margin: var(--space-2) 0;
   border: none;
-  border-top: 1px solid var(--border-subtle);
+  border-top: var(--border-w) solid var(--border-subtle);
 }
 
 /* Disabled, a danger button is a disabled `.primary` (16.1). */
@@ -4016,7 +4074,7 @@ button.chevron:hover {
 }
 
 .primary.danger:not(:disabled):hover {
-  background: #db8a8e;
+  background: var(--danger-hover);
 }
 
 .dialog-body p {
@@ -4030,7 +4088,7 @@ button.chevron:hover {
   padding-left: 20px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-2);
   overflow-wrap: anywhere;
 }
 
@@ -4040,7 +4098,7 @@ button.chevron:hover {
 }
 
 .uninstall-kind {
-  margin: 4px 0 2px;
+  margin: var(--space-2) 0 var(--space-1);
   font-size: var(--fs-small);
   font-weight: 600;
   color: var(--text-2);
@@ -4048,10 +4106,10 @@ button.chevron:hover {
 
 .uninstall-list {
   margin: 0;
-  padding-left: 16px;
+  padding-left: var(--space-7);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   font-family: var(--font-mono);
   font-size: var(--fs-mono);
   overflow-wrap: anywhere;
@@ -4071,7 +4129,7 @@ button.chevron:hover {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 6px;
+  gap: var(--space-3);
   pointer-events: none;
 }
 
@@ -4080,13 +4138,13 @@ button.chevron:hover {
   max-width: calc(100vw - 24px);
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 6px 8px 10px;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-3) var(--space-4) var(--space-5);
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-left: 3px solid var(--accent);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
   color: var(--text);
   font-size: var(--fs-small);
   pointer-events: auto;
@@ -4136,26 +4194,26 @@ button.chevron:hover {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  border-bottom: 1px solid var(--border-subtle);
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .files-search-field {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   height: 28px;
-  padding: 0 8px;
+  padding: 0 var(--space-4);
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius);
   color: var(--text-3);
 }
 
 .files-search-field:focus-within {
   border-color: var(--focus);
-  box-shadow: 0 0 0 1px var(--focus);
+  box-shadow: 0 0 0 var(--focus-w) var(--focus);
 }
 
 .files-search-field input {
@@ -4179,7 +4237,7 @@ button.chevron:hover {
 
 .settings-nav .files-search-field {
   flex: none;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-4);
 }
 
 /* 29.6: inside Settings a search field is as tall as its other text inputs (`.field input`),
@@ -4188,7 +4246,7 @@ button.chevron:hover {
 .settings .files-search-field {
   flex: none;
   height: 30px;
-  padding: 0 10px;
+  padding: 0 var(--space-5);
 }
 
 .settings .files-search-field input {
@@ -4226,7 +4284,7 @@ button.chevron:hover {
   min-height: 0;
   overflow: auto;
   margin: 0;
-  padding: 4px 0;
+  padding: var(--space-2) 0;
   list-style: none;
   font-size: var(--fs-small);
 }
@@ -4239,7 +4297,7 @@ button.chevron:hover {
 
 .search-results .hint,
 .search-hint {
-  padding: 8px 12px;
+  padding: var(--space-4) var(--space-6);
   color: var(--text-3);
 }
 
@@ -4248,10 +4306,10 @@ button.chevron:hover {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   min-width: 0;
   height: 22px;
-  padding: 0 8px;
+  padding: 0 var(--space-4);
   text-align: left;
   color: var(--text-2);
   white-space: nowrap;
@@ -4301,7 +4359,7 @@ button.result-file:hover,
 }
 
 .result-line mark {
-  background: rgba(222, 193, 132, 0.3);
+  background: var(--match);
   color: var(--text);
   border-radius: 2px;
 }
@@ -4329,7 +4387,7 @@ button.result-file:hover,
   min-height: 0;
   overflow: auto;
   margin: 0;
-  padding: 0 0 8px;
+  padding: 0 0 var(--space-4);
   list-style: none;
 }
 
@@ -4340,14 +4398,14 @@ button.result-file:hover,
 }
 
 .sessions .hint {
-  padding: 8px 12px;
+  padding: var(--space-4) var(--space-6);
   font-size: var(--fs-small);
   color: var(--text-3);
 }
 
 .session {
   position: relative;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: var(--border-w) solid var(--border-subtle);
   container: session / inline-size;
 }
 
@@ -4368,7 +4426,7 @@ button.result-file:hover,
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 8px 12px;
+  padding: var(--space-4) var(--space-6);
   text-align: left;
   min-width: 0;
 }
@@ -4376,7 +4434,7 @@ button.result-file:hover,
 .session-title {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   min-width: 0;
   font-weight: 600;
   color: var(--text);
@@ -4456,8 +4514,8 @@ button.result-file:hover,
 .session-edit {
   display: block;
   width: calc(100% - 16px);
-  margin: -6px 8px 6px;
-  padding: 2px 4px;
+  margin: calc(-1 * var(--space-3)) var(--space-4) var(--space-3);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   overflow-wrap: anywhere;
   text-align: left;
@@ -4473,9 +4531,9 @@ button.result-file:hover,
 .session-files-toggle {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin: -4px 12px 6px;
-  padding: 0 4px;
+  gap: var(--space-2);
+  margin: calc(-1 * var(--space-2)) var(--space-6) var(--space-3);
+  padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
   font-size: var(--fs-meta);
   color: var(--text-2);
@@ -4500,18 +4558,18 @@ button.result-file:hover,
   display: flex;
   flex-direction: column;
   margin: 0;
-  padding: 0 12px 8px 24px;
+  padding: 0 var(--space-6) var(--space-4) var(--space-8);
   list-style: none;
 }
 
 /* The right panel at its narrowest: the files under the caret, so the name keeps its room. */
 @container session (max-width: 280px) {
   .session .session-files {
-    padding: 0 6px 8px 8px;
+    padding: 0 var(--space-3) var(--space-4) var(--space-4);
   }
 
   .session .session-file {
-    padding: 0 4px;
+    padding: 0 var(--space-2);
   }
 
   /* Only a sliver of it would show: the full path stays in the tooltip. */
@@ -4531,7 +4589,7 @@ button.result-file:hover,
   display: flex;
   align-items: center;
   min-width: 0;
-  padding: 0 6px;
+  padding: 0 var(--space-3);
   border-radius: var(--radius-sm);
   text-align: left;
   white-space: nowrap;
@@ -4540,7 +4598,7 @@ button.result-file:hover,
 
 /* Spaces as margins, not a gap: a folder that gave way takes no room at all. */
 .session-file > :first-child {
-  margin-right: 6px;
+  margin-right: var(--space-3);
 }
 
 /* Right-aligned; the numbers keep a space from the name even when nothing is between them. */
@@ -4550,7 +4608,7 @@ button.result-file:hover,
 }
 
 .session-file-numbers:first-child {
-  padding-left: 6px;
+  padding-left: var(--space-3);
 }
 
 /* Inside the worktree's name, so it goes with the name when that gives way. */
@@ -4628,12 +4686,12 @@ button.result-file:hover,
 
 .sessions-from {
   flex: none;
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-w) solid var(--border);
 }
 
 .sessions-from-title {
   margin: 0;
-  padding: 6px 12px 0;
+  padding: var(--space-3) var(--space-6) 0;
   font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--text-3);
@@ -4650,16 +4708,16 @@ button.result-file:hover,
   position: fixed;
   z-index: 20;
   max-width: 360px;
-  padding: 8px 10px;
+  padding: var(--space-4) var(--space-5);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-3);
   font-size: var(--fs-small);
   color: var(--text);
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
 }
 
 .line-author p {
@@ -4722,7 +4780,7 @@ body[data-resizing] {
 .new-account {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-3);
 }
 
 /* Removing an account Hive made (22.3): a group of its own, no frame */
@@ -4735,7 +4793,7 @@ fieldset.new-account {
 
 .folder-picker {
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
 }
@@ -4752,7 +4810,7 @@ fieldset.new-account {
 .folder-path .select-trigger:focus-visible,
 .folder-path .select-trigger[aria-expanded="true"] {
   border: none;
-  border-right: 1px solid var(--border-subtle);
+  border-right: var(--border-w) solid var(--border-subtle);
   border-radius: 0;
   box-shadow: none;
 }
@@ -4771,16 +4829,16 @@ fieldset.new-account {
   padding: 3px;
   list-style: none;
   overflow-y: auto;
-  border-top: 1px solid var(--border-subtle);
+  border-top: var(--border-w) solid var(--border-subtle);
 }
 
 .folder-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
   width: 100%;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 var(--space-4);
   border-radius: var(--radius-sm);
   color: var(--text-3);
   text-align: left;
@@ -4807,7 +4865,7 @@ fieldset.new-account {
   position: relative;
   flex: none;
   height: auto;
-  padding: 0 8px;
+  padding: 0 var(--space-4);
   border-radius: 0;
 }
 
@@ -4818,7 +4876,7 @@ fieldset.new-account {
   top: 6px;
   bottom: 6px;
   left: 0;
-  border-left: 1px solid var(--border-subtle);
+  border-left: var(--border-w) solid var(--border-subtle);
 }
 
 .field .folder-naming input,
@@ -4832,11 +4890,11 @@ fieldset.new-account {
 
 .folder-naming .field-error {
   display: block;
-  padding: 0 8px 4px;
+  padding: 0 var(--space-4) var(--space-2);
 }
 
 .folder-empty {
-  padding: 8px;
+  padding: var(--space-4);
   color: var(--text-3);
   overflow-wrap: anywhere;
 }
@@ -4846,9 +4904,9 @@ fieldset.new-account {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6);
+  border-bottom: var(--border-w) solid var(--border-subtle);
   background: var(--panel);
   font-size: var(--fs-small);
   color: var(--text-2);
@@ -4858,9 +4916,9 @@ fieldset.new-account {
   flex: 1;
   min-width: 0;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 var(--space-4);
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius);
   color: var(--text);
   font-family: var(--font-sans);
@@ -4870,7 +4928,7 @@ fieldset.new-account {
 
 .comment-text:focus {
   border-color: var(--focus);
-  box-shadow: 0 0 0 1px var(--focus);
+  box-shadow: 0 0 0 var(--focus-w) var(--focus);
 }
 
 /* The right panel's Comments view (27.3): Open, Outdated and Resolved, each comment with its
@@ -4889,13 +4947,13 @@ fieldset.new-account {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  padding: 0 6px;
+  padding: 0 var(--space-3);
 }
 
 .comments .ghost.text {
   width: auto;
   height: 22px;
-  padding: 0 6px;
+  padding: 0 var(--space-3);
 }
 
 .comments .ghost:disabled {
@@ -4904,7 +4962,7 @@ fieldset.new-account {
 
 .comments-title {
   margin: 0;
-  padding: 6px 12px 2px;
+  padding: var(--space-3) var(--space-6) var(--space-1);
   font-size: var(--fs-meta);
   font-weight: normal;
   color: var(--text-3);
@@ -4914,15 +4972,15 @@ fieldset.new-account {
 
 .comments-group ul {
   margin: 0;
-  padding: 0 0 4px;
+  padding: 0 0 var(--space-2);
   list-style: none;
 }
 
 .comment-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 4px 6px 4px 12px;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-6);
   font-size: var(--fs-small);
 }
 
@@ -4937,7 +4995,7 @@ fieldset.new-account {
 .comment-head {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--space-4);
   min-width: 0;
 }
 
@@ -4969,7 +5027,7 @@ fieldset.new-account {
 
 .comment-code {
   margin: 0;
-  padding: 2px 6px;
+  padding: var(--space-1) var(--space-3);
   max-height: 6em;
   overflow: hidden;
   background: var(--bg);
@@ -4990,7 +5048,7 @@ fieldset.new-account {
 .comment-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 2px;
+  gap: var(--space-1);
 }
 
 .comment-delete {
@@ -5049,14 +5107,14 @@ fieldset.new-account {
 
 .tab[data-pair="left"] {
   box-shadow:
-    inset 1px 1px 0 var(--border),
-    inset 0 -1px 0 var(--border);
+    inset var(--border-w) var(--border-w) 0 var(--border),
+    inset 0 calc(-1 * var(--border-w)) 0 var(--border);
 }
 
 .tab[data-pair="right"] {
   box-shadow:
-    inset -1px 1px 0 var(--border),
-    inset 0 -1px 0 var(--border);
+    inset calc(-1 * var(--border-w)) var(--border-w) 0 var(--border),
+    inset 0 calc(-1 * var(--border-w)) 0 var(--border);
 }
 
 .tab[data-pair][data-active="true"],
@@ -5082,9 +5140,9 @@ fieldset.new-account {
 }
 
 .host-overlay-text {
-  padding: 8px 14px;
+  padding: var(--space-4) 14px;
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
 }
 
@@ -5135,7 +5193,7 @@ fieldset.new-account {
 .markdown {
   white-space: normal;
   overflow-wrap: anywhere;
-  line-height: 18px;
+  line-height: var(--lh-body);
 }
 
 .markdown > :first-child {
@@ -5147,11 +5205,11 @@ fieldset.new-account {
 }
 
 .markdown :is(p, ul, ol, pre, blockquote, .md-table) {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-4);
 }
 
 .markdown :is(h1, h2, h3, h4, h5, h6) {
-  margin: 12px 0 6px;
+  margin: var(--space-6) 0 var(--space-3);
   font-size: var(--fs-body);
   font-weight: 600;
 }
@@ -5181,7 +5239,7 @@ fieldset.new-account {
 }
 
 .markdown pre {
-  padding: 6px 8px;
+  padding: var(--space-3) var(--space-4);
   border-radius: var(--radius);
   background: var(--panel);
 }
@@ -5192,14 +5250,14 @@ fieldset.new-account {
 }
 
 .markdown blockquote {
-  padding-left: 10px;
+  padding-left: var(--space-5);
   border-left: 2px solid var(--border);
   color: var(--text-2);
 }
 
 .markdown hr {
   border: 0;
-  border-top: 1px solid var(--border-subtle);
+  border-top: var(--border-w) solid var(--border-subtle);
 }
 
 /* A table that cannot fit even with its columns at their longest word scrolls sideways in its
@@ -5216,8 +5274,8 @@ fieldset.new-account {
 /* A cell breaks a word only when it must (not `anywhere`): a column is never narrower than its
    longest word, so a date, a state or a path does not go one letter a line (20.1). */
 .markdown :is(th, td) {
-  padding: 3px 8px;
-  border: 1px solid var(--border);
+  padding: 3px var(--space-4);
+  border: var(--border-w) solid var(--border);
   overflow-wrap: break-word;
 }
 
@@ -5237,9 +5295,9 @@ fieldset.new-account {
   position: relative;
   width: 14px;
   height: 14px;
-  margin: 0 6px 0 0;
+  margin: 0 var(--space-3) 0 0;
   vertical-align: -2px;
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-sm);
   background: none;
   opacity: 1;
@@ -5276,7 +5334,7 @@ fieldset.new-account {
 /* The space dialog's GitHub account (9.30): the select, then "Make active in gh…" */
 .gh-account {
   display: flex;
-  gap: 8px;
+  gap: var(--space-4);
 }
 
 .gh-account .select {
@@ -5300,16 +5358,16 @@ fieldset.new-account {
 }
 
 .pulls .hint {
-  padding: 4px 12px 8px;
+  padding: var(--space-2) var(--space-6) var(--space-4);
 }
 
 .pulls-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   min-height: 32px;
-  padding: 0 6px 0 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 var(--space-3) 0 var(--space-6);
+  border-bottom: var(--border-w) solid var(--border-subtle);
   font-size: var(--fs-small);
 }
 
@@ -5347,7 +5405,7 @@ fieldset.new-account {
 }
 
 .pulls-error {
-  margin: 8px 12px;
+  margin: var(--space-4) var(--space-6);
   color: var(--state-error);
   font-size: var(--fs-small);
   overflow-wrap: anywhere;
@@ -5358,8 +5416,8 @@ fieldset.new-account {
   flex: none;
   align-self: flex-start;
   max-width: calc(100% - 24px);
-  margin: 8px 12px 0;
-  gap: 4px;
+  margin: var(--space-4) var(--space-6) 0;
+  gap: var(--space-2);
   overflow: hidden;
   font-size: var(--fs-small);
   white-space: nowrap;
@@ -5372,7 +5430,7 @@ fieldset.new-account {
 }
 
 .pulls-head {
-  margin: 12px 12px 4px;
+  margin: var(--space-6) var(--space-6) var(--space-2);
   font-size: var(--fs-meta);
   font-weight: 600;
   text-transform: uppercase;
@@ -5430,14 +5488,14 @@ fieldset.new-account {
 .pull-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px 12px;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-6) var(--space-6);
   font-size: var(--fs-small);
   overflow-wrap: anywhere;
 }
 
 .pull-body .pulls-head {
-  margin: 8px 0 0;
+  margin: var(--space-4) 0 0;
 }
 
 .pull-body .hint {
@@ -5459,14 +5517,14 @@ fieldset.new-account {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
 }
 
 .pull-actions,
 .pull-merge {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-3);
 }
 
 .pull-actions .secondary.danger {
@@ -5481,7 +5539,7 @@ fieldset.new-account {
 .pull-file {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   min-height: 22px;
 }
 
@@ -5495,8 +5553,8 @@ fieldset.new-account {
 }
 
 .pull-note {
-  padding: 6px 0;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: var(--space-3) 0;
+  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .pull-note b {
@@ -5515,7 +5573,7 @@ button.link:hover {
 
 .pull-badge {
   flex: none;
-  margin-right: 4px;
+  margin-right: var(--space-2);
   font-size: var(--fs-meta);
   color: var(--state-idle);
 }
@@ -5540,7 +5598,7 @@ button.link:hover {
 .run-job summary {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   min-height: 22px;
   cursor: pointer;
 }
@@ -5552,14 +5610,14 @@ button.link:hover {
 
 .run-steps {
   margin: 0;
-  padding: 0 0 4px 20px;
+  padding: 0 0 var(--space-2) 20px;
   list-style: none;
 }
 
 .run-step {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   min-height: 20px;
   color: var(--text-2);
 }
@@ -5567,21 +5625,21 @@ button.link:hover {
 /* 16.3: text buttons, sized by their text, not the right panel's 24 px icon width. */
 .run-log-actions {
   display: flex;
-  gap: 4px;
+  gap: var(--space-2);
 }
 
 .run-log-actions .ghost.text {
   width: auto;
-  padding: 0 6px;
+  padding: 0 var(--space-3);
   white-space: nowrap;
 }
 
 .run-log {
   max-height: 320px;
-  margin: 4px 0 8px;
-  padding: 6px 8px;
+  margin: var(--space-2) 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
   overflow: auto;
-  border: 1px solid var(--border-subtle);
+  border: var(--border-w) solid var(--border-subtle);
   border-radius: 4px;
   background: var(--bg);
   font-family: var(--font-mono);
@@ -5592,7 +5650,7 @@ button.link:hover {
 
 .run-badge {
   /* The last indicator: it ends on the right column, as `.health` and a rollup (7.13). */
-  margin-right: 6px;
+  margin-right: var(--space-3);
   font-size: var(--fs-meta);
 }
 
@@ -5605,7 +5663,7 @@ button.link:hover {
      height with a wide table would otherwise flip it on and off, and WebKit keeps the wider
      layout, a scrollbar's width past the view (20.1). */
   overflow-y: scroll;
-  padding: 12px 16px;
+  padding: var(--space-6) var(--space-7);
 }
 
 /* A block of the preview edited as its source (25.4). */
@@ -5620,9 +5678,9 @@ button.link:hover {
 .md-block-editor {
   display: block;
   width: 100%;
-  margin-block: 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--accent);
+  margin-block: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-w) solid var(--accent);
   border-radius: 4px;
   background: var(--panel);
   color: var(--text);
@@ -5640,22 +5698,22 @@ button.link:hover {
   max-width: 900px;
   /* Centred in a wider view (15.5); a narrower one keeps it at full width. */
   margin-inline: auto;
-  font-size: 13px;
+  font-size: var(--fs-body);
   line-height: 20px;
 }
 
 .markdown-doc :is(p, ul, ol, pre, blockquote, .md-table) {
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-6);
 }
 
 .markdown-doc :is(h1, h2, h3, h4, h5, h6) {
-  margin: 22px 0 8px;
+  margin: 22px 0 var(--space-4);
   line-height: 1.35;
 }
 
 .markdown-doc h1 {
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: var(--space-3);
+  border-bottom: var(--border-w) solid var(--border-subtle);
   font-size: 20px;
 }
 
@@ -5672,7 +5730,7 @@ button.link:hover {
 }
 
 .markdown-doc li:not(:first-child) {
-  margin-top: 2px;
+  margin-top: var(--space-1);
 }
 
 .markdown-doc li::marker {
@@ -5680,7 +5738,7 @@ button.link:hover {
 }
 
 .markdown-doc .contains-task-list {
-  padding-left: 4px;
+  padding-left: var(--space-2);
   list-style: none;
 }
 
@@ -5690,18 +5748,18 @@ button.link:hover {
 }
 
 .markdown-doc .task-list-item input {
-  margin-right: 8px;
+  margin-right: var(--space-4);
 }
 
 /* An image is never loaded: its alt text, as a chip. */
 .markdown-doc .md-img {
-  padding: 1px 6px;
-  border: 1px dashed var(--border);
+  padding: 1px var(--space-3);
+  border: var(--border-w) dashed var(--border);
   border-radius: var(--radius);
 }
 
 .markdown-doc blockquote {
-  padding: 2px 12px;
+  padding: var(--space-1) var(--space-6);
   border-left-color: var(--accent);
   background: color-mix(in srgb, var(--panel) 50%, transparent);
 }
@@ -5711,19 +5769,19 @@ button.link:hover {
 }
 
 .markdown-doc :not(pre) > code {
-  padding: 1px 4px;
-  border: 1px solid var(--border-subtle);
+  padding: 1px var(--space-2);
+  border: var(--border-w) solid var(--border-subtle);
   font-family: var(--font-code);
-  font-size: 12px;
+  font-size: var(--fs-small);
 }
 
 .markdown-doc pre {
-  padding: 8px 12px;
-  border: 1px solid var(--border-subtle);
+  padding: var(--space-4) var(--space-6);
+  border: var(--border-w) solid var(--border-subtle);
   border-radius: var(--radius-md);
   font-family: var(--font-code);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--fs-small);
+  line-height: var(--lh-body);
 }
 
 /* A code block's copy button (23.8): at its top right, shown on hover and on keyboard focus. */
@@ -5755,8 +5813,8 @@ button.link:hover {
 }
 
 .markdown-doc :is(th, td) {
-  padding: 6px 10px;
-  border-width: 0 0 1px;
+  padding: var(--space-3) var(--space-5);
+  border-width: 0 0 var(--border-w);
   border-color: var(--border-subtle);
   vertical-align: top;
   text-align: left;
@@ -5767,37 +5825,91 @@ button.link:hover {
   background: none;
 }
 
-.markdown-doc .tok-keyword {
+/* The code's colours (30.5a): the `tok-*` classes of `codeHighlighter` (src/viewer/languages.ts)
+   in the editor, the diff and the Markdown preview, each group's colour, style and weight the
+   theme's. */
+.tok-keyword {
   color: var(--syn-keyword);
+  font-style: var(--syn-keyword-style);
+  font-weight: var(--syn-keyword-weight);
 }
 
-.markdown-doc .tok-name {
+.tok-name {
   color: var(--syn-name);
+  font-style: var(--syn-name-style);
+  font-weight: var(--syn-name-weight);
 }
 
-.markdown-doc .tok-function {
+.tok-function {
   color: var(--syn-function);
+  font-style: var(--syn-function-style);
+  font-weight: var(--syn-function-weight);
 }
 
-.markdown-doc .tok-constant {
+.tok-constant {
   color: var(--syn-constant);
+  font-style: var(--syn-constant-style);
+  font-weight: var(--syn-constant-weight);
 }
 
-.markdown-doc .tok-type {
+.tok-type {
   color: var(--syn-type);
+  font-style: var(--syn-type-style);
+  font-weight: var(--syn-type-weight);
 }
 
-.markdown-doc .tok-operator {
+.tok-operator {
   color: var(--syn-operator);
+  font-style: var(--syn-operator-style);
+  font-weight: var(--syn-operator-weight);
 }
 
-.markdown-doc .tok-comment {
+.tok-comment {
   color: var(--syn-comment);
+  font-style: var(--syn-comment-style);
+  font-weight: var(--syn-comment-weight);
+}
+
+.tok-string {
+  color: var(--syn-string);
+  font-style: var(--syn-string-style);
+  font-weight: var(--syn-string-weight);
+}
+
+.tok-invalid {
+  color: var(--syn-invalid);
+  font-style: var(--syn-invalid-style);
+  font-weight: var(--syn-invalid-weight);
+}
+
+/* Definitions and separators: the editor's plain colour; the Markdown preview's text colour. */
+.cm-editor .tok-plain {
+  color: var(--syn-plain);
+  font-style: var(--syn-plain-style);
+  font-weight: var(--syn-plain-weight);
+}
+
+/* Markup in the code (Markdown's own), after the groups so it wins on a token with both. */
+.tok-strong {
+  font-weight: bold;
+}
+
+.tok-emphasis {
   font-style: italic;
 }
 
-.markdown-doc .tok-string {
-  color: var(--syn-string);
+.tok-strikethrough {
+  text-decoration: line-through;
+}
+
+.tok-link {
+  color: var(--syn-comment);
+  text-decoration: underline;
+}
+
+.tok-heading {
+  color: var(--syn-name);
+  font-weight: bold;
 }
 
 /* The right panel's Scripts tab (23.4) */
@@ -5821,10 +5933,10 @@ button.link:hover {
   /* At the panel's narrowest (25.3) its items take a second line, each whole. */
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 8px;
+  gap: var(--space-1) var(--space-4);
   min-height: 28px;
-  padding: 2px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: var(--space-1) var(--space-6);
+  border-bottom: var(--border-w) solid var(--border-subtle);
   font-size: var(--fs-meta);
   color: var(--text-3);
   white-space: nowrap;
@@ -5848,9 +5960,9 @@ button.link:hover {
 .scripts-preview-bar {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-6);
+  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .scripts-preview .page-frame {
@@ -5865,7 +5977,7 @@ button.link:hover {
 
 .scripts-group h3 {
   margin: 0;
-  padding: 10px 12px 4px;
+  padding: var(--space-5) var(--space-6) var(--space-2);
   font-size: var(--fs-meta);
   font-weight: 600;
   text-transform: uppercase;
@@ -5876,8 +5988,8 @@ button.link:hover {
 .script {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding-right: 6px;
+  gap: var(--space-2);
+  padding-right: var(--space-3);
 }
 
 .script:hover {
@@ -5889,8 +6001,8 @@ button.link:hover {
   min-width: 0;
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  padding: 5px 12px;
+  gap: var(--space-4);
+  padding: 5px var(--space-6);
   text-align: left;
 }
 
@@ -5926,8 +6038,8 @@ button.link:hover {
 }
 
 .script.running {
-  gap: 8px;
-  padding: 3px 6px 3px 14px;
+  gap: var(--space-4);
+  padding: 3px var(--space-3) 3px 14px;
 }
 
 .script-dot {
@@ -5939,7 +6051,7 @@ button.link:hover {
 }
 
 .scripts-problem {
-  margin: 8px 12px 0;
+  margin: var(--space-4) var(--space-6) 0;
   font-size: var(--fs-meta);
   color: var(--state-permission);
 }
@@ -5948,7 +6060,7 @@ button.link:hover {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-4);
 }
 
 /* The editor's find bar (23.10): CodeMirror's search panel with the app's fields and buttons.
@@ -5958,14 +6070,14 @@ button.link:hover {
 :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 3px 6px 3px 12px;
+  gap: var(--space-1);
+  padding: 3px var(--space-3) 3px var(--space-6);
 }
 
 :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
   height: 24px;
 }
 
@@ -5976,9 +6088,9 @@ button.link:hover {
   align-items: center;
   gap: 1px;
   height: 24px;
-  padding: 0 2px 0 8px;
+  padding: 0 var(--space-1) 0 var(--space-4);
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius);
 }
 
@@ -6029,7 +6141,7 @@ button.link:hover {
 
 :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-toggle[aria-pressed="true"] {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: inset 0 0 0 var(--border-w) var(--accent);
   color: var(--text);
 }
 
@@ -6041,7 +6153,7 @@ button.link:hover {
 
 :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .ghost.text {
   width: auto;
-  padding: 0 6px;
+  padding: 0 var(--space-3);
   white-space: nowrap;
 }
 
@@ -6056,7 +6168,7 @@ button.link:hover {
 
 :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-status {
   flex: none;
-  padding: 0 4px;
+  padding: 0 var(--space-2);
   white-space: nowrap;
   font-size: var(--fs-meta);
   color: var(--text-3);
@@ -6067,7 +6179,7 @@ button.link:hover {
   flex: none;
   background: var(--panel);
   color: var(--text);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-w) solid var(--border);
   font-family: var(--font-sans);
   font-size: var(--fs-small);
 }
@@ -6076,8 +6188,8 @@ button.link:hover {
 .commit-box {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-top: 4px;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
 }
 
 .commit-box-bar {
@@ -6098,9 +6210,9 @@ button.link:hover {
 }
 
 .files-info .commit-box textarea {
-  padding: 6px 8px;
+  padding: var(--space-3) var(--space-4);
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius);
   color: var(--text);
   font-family: var(--font-mono);
@@ -6111,12 +6223,12 @@ button.link:hover {
 
 .files-info .commit-box textarea:focus {
   border-color: var(--focus);
-  box-shadow: 0 0 0 1px var(--focus);
+  box-shadow: 0 0 0 var(--focus-w) var(--focus);
 }
 
 .commit-box-actions {
   display: flex;
-  gap: 6px;
+  gap: var(--space-3);
 }
 
 .git-output {
@@ -6132,7 +6244,7 @@ button.link:hover {
   flex: none;
   width: 12px;
   height: 12px;
-  margin: 0 6px 0 0;
+  margin: 0 var(--space-3) 0 0;
   accent-color: var(--accent);
 }
 
@@ -6163,15 +6275,15 @@ button.link:hover {
   right: 6px;
   z-index: 2;
   display: flex;
-  gap: 8px;
+  gap: var(--space-4);
   align-items: center;
   max-width: calc(100% - 12px);
-  padding: 2px 6px;
+  padding: var(--space-1) var(--space-3);
   color: var(--text-2);
   font-size: var(--fs-small);
   white-space: nowrap;
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-sm);
 }
 
@@ -6181,7 +6293,7 @@ button.link:hover {
 }
 
 .drive-action {
-  padding: 0 4px;
+  padding: 0 var(--space-2);
   color: var(--accent);
   font: inherit;
   background: none;
@@ -6201,14 +6313,14 @@ button.link:hover {
   bottom: 6px;
   max-width: calc(100% - 12px);
   overflow: hidden;
-  padding: 2px 6px;
+  padding: var(--space-1) var(--space-3);
   color: var(--text-2);
   font-family: var(--font-mono);
   font-size: var(--fs-small);
   text-overflow: ellipsis;
   white-space: nowrap;
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: var(--border-w) solid var(--border);
   border-radius: var(--radius-sm);
   pointer-events: none;
 }

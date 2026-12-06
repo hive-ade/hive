@@ -9,7 +9,7 @@ const THEMES = {
     name: "rgb(224, 108, 117)",
     function: "rgb(97, 175, 239)",
     type: "rgb(229, 192, 123)",
-    comment: "rgb(125, 135, 153)",
+    comment: "rgb(127, 132, 142)",
   },
   "one-light": {
     keyword: "rgb(166, 38, 164)",
