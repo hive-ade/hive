@@ -14,6 +14,7 @@ use tokio_util::codec::{Decoder, Encoder};
 
 pub mod keymap;
 pub mod multiplayer;
+pub mod theme;
 
 /// Bumped on every incompatible change to frames or control messages.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -1641,6 +1642,24 @@ pub enum Control {
     SettingsFailed {
         message: String,
     },
+    /// Service → app (30.5): the themes Settings → Appearance lists, built-ins first, then
+    /// `~/.hive/themes/<id>.json` by id. `problems`: the folder's own, one line each (a file
+    /// name that is not an id, a built-in's id, more files than are read); empty when none.
+    Themes {
+        themes: Vec<theme::ThemeInfo>,
+        #[serde(default)]
+        problems: Vec<String>,
+    },
+    /// Service → app (30.5): the theme to show. A named theme fills the slot of its appearance
+    /// and `shown` names that slot; with `system` both are filled and `shown` is `system`, so
+    /// the app follows the system's appearance without asking.
+    Theme {
+        shown: theme::Shown,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dark: Option<Box<theme::ResolvedTheme>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        light: Option<Box<theme::ResolvedTheme>>,
+    },
     /// App → service (29.12): Settings → Sharing of a remote Linux service. Answered by
     /// `Sharing`.
     GetSharing,
@@ -2148,10 +2167,17 @@ pub enum CursorStyle {
     Underline,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppearanceSettings {
-    pub theme: Theme,
+    /// A theme's id (`one-dark`, `one-light`, or a file of `~/.hive/themes`, 30.5), or
+    /// `system`: follows the system's dark or light appearance, live (D18.10 b), showing
+    /// `dark_theme` or `light_theme`. A theme that is gone shows its fallback; the setting stays.
+    pub theme: String,
+    /// The theme shown with `system` while the system is dark.
+    pub dark_theme: String,
+    /// The theme shown with `system` while the system is light.
+    pub light_theme: String,
     /// The colours of added and removed lines in the diff view, the editor's gutter markers and
     /// the Changes and Diff panel (28.6).
     pub diff_colors: DiffColors,
@@ -2166,14 +2192,15 @@ pub enum DiffColors {
     ColorBlind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Theme {
-    #[default]
-    OneDark,
-    OneLight,
-    /// Follows the system's dark or light appearance, live (D18.10 b).
-    System,
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self {
+            theme: theme::ONE_DARK.into(),
+            dark_theme: theme::ONE_DARK.into(),
+            light_theme: theme::ONE_LIGHT.into(),
+            diff_colors: DiffColors::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5506,10 +5533,10 @@ mod tests {
         };
         assert_eq!(
             &Frame::control(0, &settings).payload[..],
-            br#"{"type":"settings","settings":{"terminal":{"font_family":"\"Hive Mono\", \"Symbols Nerd Font\", monospace","font_size":13,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"servers":[]}},"problems":["p"]}"#
+            br#"{"type":"settings","settings":{"terminal":{"font_family":"\"Hive Mono\", \"Symbols Nerd Font\", monospace","font_size":13,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"servers":[]}},"problems":["p"]}"#
         );
         let partial: Control = serde_json::from_str(
-            r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"one-light","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,
+            r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"dusk","light_theme":"paper","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,
         )
         .unwrap();
         let mut expected = Settings::default();
@@ -5520,7 +5547,8 @@ mod tests {
         });
         expected.terminal.cursor_style = CursorStyle::Bar;
         expected.terminal.shell = TerminalShell::GitBash;
-        expected.appearance.theme = Theme::OneLight;
+        expected.appearance.theme = "dusk".into();
+        expected.appearance.light_theme = "paper".into();
         expected.appearance.diff_colors = DiffColors::ColorBlind;
         expected.keymap = keymap::Keymap(serde_json::json!({"palette": "Cmd+K", "comment": 3}));
         expected
@@ -5584,14 +5612,10 @@ mod tests {
             }
         );
         assert_eq!(
-            serde_json::from_str::<Theme>(r#""system""#).unwrap(),
-            Theme::System
-        );
-        assert_eq!(
             serde_json::from_str::<DiffColors>(r#""standard""#).unwrap(),
             DiffColors::Standard
         );
-        // Only the two names: any other value is refused, as the theme's.
+        // Only the two names: any other value is refused.
         for refused in [r#""color_blind""#, r#""colour-blind""#, r#""""#, "1"] {
             assert!(
                 serde_json::from_str::<DiffColors>(refused).is_err(),

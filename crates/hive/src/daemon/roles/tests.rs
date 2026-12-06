@@ -711,6 +711,8 @@ const SERVICE_MESSAGES: &[&str] = &[
     "EditorTarget",
     "Settings",
     "SettingsFailed",
+    "Themes",
+    "Theme",
     "Sharing",
     "SharingFailed",
     "Busy",

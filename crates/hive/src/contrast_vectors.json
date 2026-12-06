@@ -1,0 +1,212 @@
+[
+  {
+    "text": "#767676",
+    "background": "#ffffff",
+    "large": false,
+    "passes": true,
+    "ratio": 4.542224959605253
+  },
+  {
+    "text": "#777777",
+    "background": "#ffffff",
+    "large": false,
+    "passes": false,
+    "ratio": 4.478089453577214
+  },
+  {
+    "text": "#777777",
+    "background": "#ffffff",
+    "large": true,
+    "passes": true,
+    "ratio": 4.478089453577214
+  },
+  {
+    "text": "#949494",
+    "background": "#ffffff",
+    "large": true,
+    "passes": true,
+    "ratio": 3.0334698257384747
+  },
+  {
+    "text": "#959595",
+    "background": "#ffffff",
+    "large": true,
+    "passes": false,
+    "ratio": 2.9953461357088114
+  },
+  {
+    "text": "#000",
+    "background": "#fff",
+    "large": false,
+    "passes": true,
+    "ratio": 21
+  },
+  {
+    "text": "#fff",
+    "background": "#000",
+    "large": false,
+    "passes": true,
+    "ratio": 21
+  },
+  {
+    "text": "#00000080",
+    "background": "#ffffff",
+    "large": false,
+    "passes": false,
+    "ratio": 4.0041069566148515
+  },
+  {
+    "text": "#000000ff",
+    "background": "#ffffff",
+    "large": false,
+    "passes": true,
+    "ratio": 21
+  },
+  {
+    "text": "black",
+    "background": "#ffffff",
+    "large": false,
+    "passes": false,
+    "ratio": null
+  },
+  {
+    "text": "#000000",
+    "background": "white",
+    "large": false,
+    "passes": false,
+    "ratio": null
+  },
+  {
+    "text": "#000000",
+    "background": "#ffffff80",
+    "large": false,
+    "passes": false,
+    "ratio": null
+  },
+  {
+    "text": " #DCE0E5 ",
+    "background": "#282c33",
+    "large": false,
+    "passes": true,
+    "ratio": 10.569863154432586
+  },
+  {
+    "text": "#a9afbc",
+    "background": "#454a56",
+    "large": false,
+    "passes": false,
+    "ratio": 4.032716410812316
+  },
+  {
+    "text": "#e06c75",
+    "background": "#282c33",
+    "large": false,
+    "passes": false,
+    "ratio": 4.385875481077586
+  },
+  {
+    "text": "#7f848e",
+    "background": "#282c33",
+    "large": false,
+    "passes": false,
+    "ratio": 3.733239039039667
+  },
+  {
+    "text": "#47679e",
+    "background": "#282c33",
+    "large": true,
+    "passes": false,
+    "ratio": 2.470629223243429
+  },
+  {
+    "text": "#f7f7f5",
+    "background": "#5c78e2",
+    "large": false,
+    "passes": false,
+    "ratio": 3.736301462264814
+  },
+  {
+    "text": "#a48819",
+    "background": "#e6e6e3",
+    "large": true,
+    "passes": false,
+    "ratio": 2.7464793941624097
+  },
+  {
+    "text": "#d36151",
+    "background": "#e6e6e3",
+    "large": true,
+    "passes": false,
+    "ratio": 2.999486077041444
+  },
+  {
+    "text": "#5c78e2",
+    "background": "#74ade814",
+    "large": true,
+    "passes": false,
+    "ratio": null
+  },
+  {
+    "text": "#2e3036",
+    "background": "#a1c1811f",
+    "large": false,
+    "passes": false,
+    "ratio": null
+  },
+  {
+    "text": "#85beff40",
+    "background": "#282c33",
+    "large": false,
+    "passes": false,
+    "ratio": 1.72207643872535
+  },
+  {
+    "text": "#0b56b5",
+    "background": "#d2d2ce",
+    "large": false,
+    "passes": true,
+    "ratio": 4.597452210178776
+  },
+  {
+    "text": "#121417",
+    "background": "#5c78e2",
+    "large": false,
+    "passes": true,
+    "ratio": 4.603811341966464
+  },
+  {
+    "text": "#6c6d75",
+    "background": "#f0f0ee",
+    "large": false,
+    "passes": true,
+    "ratio": 4.50854920940198
+  },
+  {
+    "text": "#7b80e8",
+    "background": "#f0f0ee",
+    "large": true,
+    "passes": true,
+    "ratio": 3.019425837088626
+  },
+  {
+    "text": "#abc",
+    "background": "#123456",
+    "large": false,
+    "passes": true,
+    "ratio": 6.47326871631626
+  },
+  {
+    "text": "#fffff",
+    "background": "#000",
+    "large": false,
+    "passes": false,
+    "ratio": null
+  },
+  {
+    "text": "#ff00ff",
+    "background": "#00ff00",
+    "large": true,
+    "passes": false,
+    "ratio": 2.2855436081242533
+  }
+]

@@ -73,6 +73,27 @@ test("AA is 4.5 for text and 3 for large text and marks, at its ends", () => {
   expect(passesAA("#000000", "#ffffff80")).toBe(false);
 });
 
+// The vectors the service's port (`crates/hive/src/contrast.rs`, 30.5b) is tested on: both
+// functions give these answers.
+test("the vectors shared with the service's contrast check give these answers", () => {
+  const file = join(import.meta.dir, "../crates/hive/src/contrast_vectors.json");
+  const vectors: {
+    text: string;
+    background: string;
+    large: boolean;
+    passes: boolean;
+    ratio: number | null;
+  }[] = JSON.parse(readFileSync(file, "utf8"));
+  expect(vectors.length).toBeGreaterThanOrEqual(20);
+  for (const v of vectors) {
+    const fg = parseHex(v.text);
+    const bg = parseHex(v.background);
+    const ratio =
+      fg && bg && bg.alpha === 1 ? contrast(over(fg.rgb, fg.alpha, bg.rgb), bg.rgb) : null;
+    expect({ ...v, passes: passesAA(v.text, v.background, v.large), ratio }).toEqual(v);
+  }
+});
+
 // 28.6 and 28.24: both diff palettes, read from the style sheet, pass AA in both themes.
 const css = readFileSync(join(import.meta.dir, "styles.css"), "utf8");
 

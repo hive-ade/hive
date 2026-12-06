@@ -786,6 +786,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const asked = { by: m.by, name: m.by_name, app: m.app };
       return patchTerminal(s, m.channel, { asked });
     }
+    case "themes":
+    case "theme":
+      // Themes from a file (30.5): the app applies them from 30.5d.
+      return {};
     default:
       // Every known type has its case: a new one fails the typecheck here, and a type the app
       // does not know (a newer service) changes nothing.
