@@ -138,6 +138,7 @@ fn expected(data: bool, accounts: bool) -> Vec<(&'static str, UninstallKind)> {
         items.extend([
             (".hive/ports.json", Data),
             (".hive/shared", Data),
+            (".hive/themes", Data),
             (".local/share/hive", Data),
             (".config/hive", Data),
         ]);

@@ -539,6 +539,17 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         (Control::GetDiagnostics, Owner),
         (Control::GetShared, Owner),
         (Control::OpenShared, Owner),
+        (Control::ListThemes, Owner),
+        (
+            Control::CreateTheme {
+                id: "dusk".into(),
+                name: "Dusk".into(),
+                extends: "one-dark".into(),
+            },
+            Owner,
+        ),
+        (Control::OpenTheme { id: "dusk".into() }, Owner),
+        (Control::OpenThemesFolder, Owner),
         (
             Control::ListUninstall {
                 keep_data: true,

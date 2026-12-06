@@ -21,7 +21,9 @@ use super::{Gone, State};
 use crate::VERSION;
 use crate::adapter::{self, Adapter, ClaudeCode};
 use crate::terminal::Input;
-use crate::{changes, comments, dirs, file, procs, review, table, table_edit, uninstall, worktree};
+use crate::{
+    changes, comments, dirs, file, procs, review, table, table_edit, theme, uninstall, worktree,
+};
 
 /// Longest `hive badge` label, in characters.
 const MAX_BADGE: usize = 40;
@@ -407,6 +409,7 @@ where
         state.reply(&session, 0, &kept);
     }
     state.send_settings(&session).await;
+    state.send_themes(&session).await;
     shared_terminals(state, &session);
     // The owner's: from memory, nothing to list (a teammate's are sent from `share`).
     state.welcome_mentions(&session);
@@ -441,6 +444,20 @@ where
     }
     state.presence_leave(&session, &ended);
     state.unseat(&session, ended).await
+}
+
+/// The `editor_target` of a theme's file or of the themes folder (`path` as the app asked):
+/// where it is, or why it cannot be opened.
+fn theme_target(path: String, found: Result<PathBuf, String>) -> Control {
+    let located = found
+        .and_then(|found| file::windows(&found, OsStr::new("wslpath")).map_err(|e| e.to_string()));
+    Control::EditorTarget {
+        worktree: String::new(),
+        path,
+        reveal: false,
+        error: located.as_ref().err().cloned(),
+        windows_path: located.ok(),
+    }
 }
 
 /// The app's uninstall choices; `app` is removed only when it is an app bundle.
@@ -563,15 +580,27 @@ pub(super) async fn app_frame(
             state.resynced(session);
         }
         Ok(Control::SetSettings { settings }) => {
+            // Held until the theme is sent, so a reload never comes between.
+            let mut themes = state.themes.lock().await;
+            let appearance = state.settings.get().0.appearance;
+            let missing =
+                theme::folder::missing(themes.catalog(), &appearance, &settings.appearance);
             let using = |dir: &str| state.projects.using(dir);
             let using_gh = |dir: &str| state.projects.using_gh(dir);
-            let set = || state.settings.set_with(settings, &using, &using_gh);
+            let set = || match missing {
+                Some(message) => Err(message),
+                None => state.settings.set_with(settings, &using, &using_gh),
+            };
             let reply = match tokio::task::block_in_place(set) {
                 Ok(settings) => crate::settings::message(settings),
                 Err(message) => Control::SettingsFailed { message },
             };
             let saved = matches!(reply, Control::Settings { .. });
             state.changed(session, &reply).await;
+            if saved {
+                state.themes_changed(&mut themes, None).await;
+            }
+            drop(themes);
             // An account switch shows another account's windows, also while the tick sleeps.
             state.send_usage().await;
             // A project's run scripts come first in its worktrees' scripts (23.4).
@@ -643,6 +672,41 @@ pub(super) async fn app_frame(
                 error: located.as_ref().err().map(ToString::to_string),
                 windows_path: located.ok(),
             };
+            state.reply(session, 0, &target);
+        }
+        Ok(Control::ListThemes) => {
+            let [list, _] = state.themes.lock().await.messages().map(Clone::clone);
+            state.reply(session, 0, &list);
+        }
+        Ok(Control::CreateTheme { id, name, extends }) => {
+            let mut themes = state.themes.lock().await;
+            let dir = state.themes_dir();
+            let created = tokio::task::block_in_place(|| {
+                theme::folder::create(&dir, themes.catalog(), &id, &name, &extends)
+            });
+            // The list first, with the new theme in it.
+            if created.is_ok() {
+                let read = tokio::task::spawn_blocking(move || theme::Catalog::read(&dir));
+                state.themes_changed(&mut themes, read.await.ok()).await;
+            }
+            drop(themes);
+            let path = format!("themes/{id}.json");
+            let target = tokio::task::block_in_place(|| theme_target(path, created));
+            state.reply(session, 0, &target);
+        }
+        Ok(Control::OpenTheme { id }) => {
+            let target = tokio::task::block_in_place(|| {
+                let found = theme::folder::file(&state.themes_dir(), &id);
+                theme_target(format!("themes/{id}.json"), found)
+            });
+            state.reply(session, 0, &target);
+        }
+        Ok(Control::OpenThemesFolder) => {
+            let target = tokio::task::block_in_place(|| {
+                let dir = state.themes_dir();
+                let made = theme::folder::make(&dir).map(|()| dir);
+                theme_target("themes".into(), made.map_err(|e| e.to_string()))
+            });
             state.reply(session, 0, &target);
         }
         Ok(Control::GetShared) => {
@@ -2129,7 +2193,7 @@ mod tests {
         let (mine, theirs) = tokio::io::split(client);
         let mut frames = FramedRead::new(mine, FrameCodec);
         let mut to_service = FramedWrite::new(theirs, FrameCodec);
-        let got = controls(&mut frames, 8).await;
+        let got = controls(&mut frames, 10).await;
         let idle = |id: &str| Control::AgentState {
             id: id.into(),
             state: hive_protocol::AgentState::Idle,
@@ -2186,7 +2250,11 @@ mod tests {
             problems: Vec::new(),
         };
         assert_eq!(got[0], (0, settings));
-        check(&got[1..]);
+        // Then the themes and the theme shown (30.5c).
+        let built_ins = crate::theme::folder::Sent::default();
+        let [list, theme] = built_ins.messages().map(|m| (0, m.clone()));
+        assert_eq!(got[1..3], [list, theme]);
+        check(&got[3..]);
         // A reloaded UI (18.21) gets all of it again, without the settings.
         let resync = Frame::control(0, &Control::Resync);
         to_service.send(resync).await.unwrap();

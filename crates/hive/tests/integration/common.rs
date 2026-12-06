@@ -355,16 +355,33 @@ impl Conn {
         }
     }
 
-    /// Next control frame, skipping terminal output and `worktree_status` only.
+    /// Next control frame, skipping terminal output, `worktree_status` and the themes (30.5c:
+    /// `themes` and `theme`, sent after `settings` and whenever the themes folder changes; see
+    /// [`Conn::theme_control`]).
     pub async fn any_control(&mut self) -> (u32, Control) {
         loop {
             let frame = self.next().await.expect("connection closed");
             match frame.to_control() {
-                Ok(Control::WorktreeStatus { .. }) | Err(_) => {}
+                Ok(
+                    Control::WorktreeStatus { .. } | Control::Themes { .. } | Control::Theme { .. },
+                )
+                | Err(_) => {}
                 Ok(mut message) => {
                     timeless(&mut message);
                     return (frame.channel, message);
                 }
+            }
+        }
+    }
+
+    /// The next `themes` or `theme`, skipping every other frame.
+    pub async fn theme_control(&mut self) -> Control {
+        loop {
+            let frame = self.next().await.expect("connection closed");
+            if let Ok(message @ (Control::Themes { .. } | Control::Theme { .. })) =
+                frame.to_control()
+            {
+                return message;
             }
         }
     }

@@ -97,6 +97,10 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     // existing folder keeps its mode.
     crate::mode::folder(std::fs::DirBuilder::new().recursive(true), 0o700)
         .create(paths.accounts_dir())?;
+    // So the watch has a folder and "Open themes folder" always opens (30.5c).
+    if let Err(err) = crate::theme::folder::make(&paths.settings().with_file_name("themes")) {
+        eprintln!("hive: warning: cannot make the themes folder: {err}");
+    }
     wrapper::install(paths, &std::env::current_exe()?)?;
     // Handle SIGTERM before anyone can connect, so an early one still cleans up.
     #[cfg(unix)]
@@ -325,6 +329,10 @@ async fn serve(
     let registry = tokio::spawn(watch_registry(state.clone(), Registry::new()));
     let logs = tokio::spawn(watch_sessions(state.clone(), session_watch::Watch::new()));
     let provenance = tokio::spawn(keep_provenance(state.clone()));
+    let themes = crate::theme::folder::Watch::new(&state.themes_dir());
+    // After the watch starts, so a change meanwhile is read again.
+    state.reload_themes().await;
+    let themes = tokio::spawn(watch_themes(state.clone(), themes));
     let mut check = tokio::time::interval(CLAIM_CHECK);
     // Its shared socket, when sharing is on (29.12); group lookups may block.
     #[cfg(unix)]
@@ -377,7 +385,7 @@ async fn serve(
     #[cfg(unix)]
     state.end_sharing();
     let files = watches_left(&state).await;
-    for task in [watcher, health, registry, logs, provenance]
+    for task in [watcher, health, registry, logs, provenance, themes]
         .into_iter()
         .chain(files)
     {
@@ -503,6 +511,9 @@ struct State {
     /// Claude Code's session logs of the followed projects.
     sessions: Sessions,
     settings: settings::Store,
+    /// The themes as last read and what the apps were sent (30.5c); held while the folder is
+    /// read again, so two reloads never send out of order. No terminal path takes it.
+    themes: Mutex<crate::theme::folder::Sent>,
     ports: Ports,
     /// The pull requests already offered for removing their worktree (17.27).
     offers: crate::offers::Offers,
@@ -624,6 +635,7 @@ impl State {
             projects,
             sessions,
             settings,
+            themes: Default::default(),
             ports,
             offers,
             // In Hive's folder, with the open sessions: `<data>/seen.json`.
@@ -1109,6 +1121,42 @@ impl State {
         self.reply(session, 0, &crate::settings::message(settings));
         if let Some(message) = warning {
             self.reply(session, 0, &Control::SettingsFailed { message });
+        }
+    }
+
+    /// `~/.hive/themes` (30.5c), beside the settings file.
+    fn themes_dir(&self) -> PathBuf {
+        self.settings.file().with_file_name("themes")
+    }
+
+    /// The themes, then the theme to show, to `session` (after the settings).
+    async fn send_themes(&self, session: &Session) {
+        for message in self.themes.lock().await.messages() {
+            self.reply(session, 0, message);
+        }
+    }
+
+    /// Reads the themes folder again, off the runtime's threads, and sends every app what
+    /// changed.
+    async fn reload_themes(&self) {
+        let mut sent = self.themes.lock().await;
+        let dir = self.themes_dir();
+        let read = tokio::task::spawn_blocking(move || crate::theme::Catalog::read(&dir));
+        if let Ok(catalog) = read.await {
+            self.themes_changed(&mut sent, Some(catalog)).await;
+        }
+    }
+
+    /// Sends every app what changed of the themes (`catalog`: the folder read again) with the
+    /// settings in use.
+    async fn themes_changed(
+        &self,
+        sent: &mut crate::theme::folder::Sent,
+        catalog: Option<crate::theme::Catalog>,
+    ) {
+        let appearance = self.settings.get().0.appearance;
+        for message in sent.update(catalog, &appearance) {
+            self.to_app(0, &message).await;
         }
     }
 
@@ -2155,6 +2203,19 @@ async fn watch_sessions(state: Arc<State>, watch: io::Result<session_watch::Watc
             }
             () = watch.changed(folders) => true,
         };
+    }
+}
+
+/// Watches the themes folder (30.5c): the apps get what changed once per burst.
+async fn watch_themes(state: Arc<State>, watch: io::Result<crate::theme::folder::Watch>) {
+    let mut watch = match watch {
+        Ok(watch) => watch,
+        // E.g. no inotify instance left: the themes are read again at the next start.
+        Err(err) => return eprintln!("hive: warning: cannot watch the themes folder: {err}"),
+    };
+    loop {
+        watch.changed().await;
+        state.reload_themes().await;
     }
 }
 
