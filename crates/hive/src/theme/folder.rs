@@ -191,11 +191,10 @@ impl Watch {
     pub fn new(dir: &Path) -> io::Result<Self> {
         let (tx, events) = mpsc::channel(EVENT_QUEUE);
         let handler = move |event: notify::Result<Event>| {
-            // Reading the files is an access (inotify): never a reason to read them again.
-            if !matches!(&event, Ok(event) if matches!(event.kind, EventKind::Access(_))) {
-                // Full: a reload is already pending.
-                let _ = tx.try_send(());
-            }
+            // Reading the files is an access (inotify only): never a reason to read them again.
+            let access = matches!(&event, Ok(event) if matches!(event.kind, EventKind::Access(_)));
+            // Full: a reload is already pending.
+            let _ = (!access).then(|| tx.try_send(()));
         };
         let mut watcher =
             RecommendedWatcher::new(handler, files::watch_config()).map_err(io::Error::other)?;
