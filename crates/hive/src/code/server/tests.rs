@@ -530,3 +530,23 @@ fn the_servers_diagnostics_are_handed_on_and_its_other_notifications_left() {
     assert_eq!(events.try_recv().ok(), Some(notified));
     assert!(events.try_recv().is_err());
 }
+
+#[test]
+fn exactly_32_mib_may_wait_for_a_server() {
+    let (tx, _waiting) = mpsc::unbounded_channel();
+    let out = Outbox {
+        tx,
+        queued: Arc::new(AtomicUsize::new(QUEUE - 3)),
+        pid: 0,
+        why: Arc::default(),
+    };
+    // `"x"`: 3 bytes, the queue full to its last byte.
+    assert!(out.post(&json!("x")));
+    assert_eq!(*lock(&out.why), None);
+    assert!(!out.post(&json!("x")));
+    let why = lock(&out.why).clone();
+    assert_eq!(
+        why.as_deref(),
+        Some("it read too slowly (32 MiB waited for it)")
+    );
+}
