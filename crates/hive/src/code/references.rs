@@ -627,6 +627,15 @@ mod tests {
             text_matches(dir.path(), None, "nothing").await.unwrap(),
             (vec![], false)
         );
+        // A word of exactly the most bytes is looked for.
+        let longest = "x".repeat(search::QUERY_LIMIT);
+        let none = text_matches(dir.path(), None, &longest).await.unwrap();
+        assert_eq!(none, (vec![], false));
+        // Past the most lines: the first ones, and more said.
+        let many = "many\n".repeat(REFERENCES_LIMIT + 1);
+        std::fs::write(dir.path().join("many.txt"), many).unwrap();
+        let (files, more) = text_matches(dir.path(), None, "many").await.unwrap();
+        assert_eq!((files[0].matches.len(), more), (REFERENCES_LIMIT, true));
         for bad in [
             "",
             " ",
