@@ -361,28 +361,25 @@ mod tests {
                 error: None,
             }
         );
-        let error = |why| match answer(8, Err(why)) {
-            Control::Symbols {
+        // No symbols, and why.
+        let says = |why, text: &str| {
+            let none = Control::Symbols {
                 id: 8,
-                items,
+                items: vec![],
                 truncated: false,
-                error: Some(error),
-            } if items.is_empty() => error,
-            other => panic!("{other:?}"),
+                error: Some(text.to_owned()),
+            };
+            assert_eq!(answer(8, Err(why)), none);
         };
         let not_ready = "The language server is not ready yet";
-        assert_eq!(error(QueryError::NoServer(CodeState::Starting)), not_ready);
-        assert_eq!(error(QueryError::NoServer(CodeState::Indexing)), not_ready);
+        says(QueryError::NoServer(CodeState::Starting), not_ready);
+        says(QueryError::NoServer(CodeState::Indexing), not_ready);
         let none = "No language server for this file";
-        assert_eq!(error(QueryError::NoServer(CodeState::Missing)), none);
-        assert_eq!(error(QueryError::NoServer(CodeState::Unsupported)), none);
-        assert_eq!(
-            error(QueryError::Failed("it failed".into())),
-            "The language server failed: it failed"
-        );
-        assert_eq!(
-            error(QueryError::Outdated),
-            "The file changed while its outline was asked for"
-        );
+        says(QueryError::NoServer(CodeState::Missing), none);
+        says(QueryError::NoServer(CodeState::Unsupported), none);
+        let failed = "The language server failed: it failed";
+        says(QueryError::Failed("it failed".into()), failed);
+        let changed = "The file changed while its outline was asked for";
+        says(QueryError::Outdated, changed);
     }
 }
