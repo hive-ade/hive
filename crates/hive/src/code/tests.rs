@@ -1316,6 +1316,23 @@ async fn a_hover_is_the_servers_text_as_markdown_clipped_with_its_range() {
     assert_eq!(fixture.edit(1, &[(0, 0, "a")]), Ok(()));
     assert_eq!(hover(0, 1).await, none(""));
     assert_eq!(fixture.logged("textDocument/hover", 6).await.len(), 6);
+    // Cancelled before it started (30.2b): nothing, and the server is not asked.
+    fixture.manager.cancel((1, 9));
+    assert_eq!(hover(1, 1).await, none(""));
+    assert_eq!(fixture.logged("textDocument/hover", 6).await.len(), 6);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn occurrences_a_server_does_not_give_in_time_are_text_matches() {
+    let config = Config {
+        query_time: Duration::from_millis(300),
+        ..config()
+    };
+    let mut fixture = Fixture::with(&["highlight-slow"], config);
+    fixture.open("a.fk", "ab");
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(occurrences(&fixture, 0, 0, 1).await, text_matches(1));
+    fixture.logged("$/cancelRequest", 1).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
