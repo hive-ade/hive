@@ -10,7 +10,7 @@ import { transport } from "../transport";
 // language, the state and the text (#37).
 
 /** Where the docs say which servers Hive looks for and how to install one. */
-export const CODE_DOCS_URL = "https://github.com/lucasreali/hive#code-intelligence";
+export const CODE_DOCS_URL = "https://github.com/hive-ade/hive#code-intelligence";
 
 /** The status line's text, or null when there is nothing to show. */
 export function statusText(status: Status): string | null {
