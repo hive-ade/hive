@@ -1229,6 +1229,13 @@ pub(super) async fn app_frame(
             state.reply(session, 0, &state.code.log(&worktree, &language));
         }
         Ok(Control::ListCodeServers) => state.list_code_servers(session),
+        Ok(Control::Hover {
+            id,
+            worktree,
+            path,
+            seq,
+            at,
+        }) => state.hover(session, id, (worktree, path), seq, at),
         Ok(Control::Outline {
             id,
             worktree,

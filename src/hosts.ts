@@ -76,6 +76,7 @@ export const REMOTE_TYPES = [
   // A worktree's language server (30.2a): applied to that host's files.
   "code_status",
   "code_log",
+  "hover_info",
   "symbols",
   "pulls",
   "pull",

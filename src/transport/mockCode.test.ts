@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { ServiceMessage } from "../protocol";
 import { DEFAULT_SETTINGS } from "../store";
 import { createMockTransport, MOCK_REPOS } from "./mock";
-import { MOCK_CODE_LOG, MOCK_CODE_SERVERS, MOCK_SYMBOLS } from "./mockCode";
+import { MOCK_CODE_LOG, MOCK_CODE_SERVERS, MOCK_HOVER, MOCK_SYMBOLS } from "./mockCode";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const [shop] = MOCK_REPOS;
@@ -83,6 +83,27 @@ test("a restart is ready; the log and the servers have fixed answers", async () 
     text: MOCK_CODE_LOG,
   });
   expect(messages[2]).toEqual({ type: "code_servers", servers: MOCK_CODE_SERVERS });
+});
+
+test("a hover has the fixed text only over a file whose server is ready (30.4a)", async () => {
+  const { transport, messages } = await connected();
+  const hovers = () =>
+    messages.flatMap((m) => (m.type === "hover_info" ? [[m.id, m.markdown]] : []));
+  // Not open, then open but never allowed, a Rust file with no server: nothing.
+  await transport.hover(1, shop.id, "src/a.ts", 0, 0, null);
+  await transport.codeOpen(shop.id, "src/a.ts", "", null);
+  await transport.hover(2, shop.id, "src/a.ts", 0, 0, null);
+  await transport.codeOpen(shop.id, "src/main.rs", "", null);
+  await transport.hover(3, shop.id, "src/main.rs", 0, 0, null);
+  await transport.trustProject(shop.id, true);
+  await transport.hover(4, shop.id, "src/a.ts", 0, 0, null);
+  await tick();
+  expect(hovers()).toEqual([
+    [1, ""],
+    [2, ""],
+    [3, ""],
+    [4, MOCK_HOVER],
+  ]);
 });
 
 test("an open file whose server is ready has the fixed symbols; another, why not (30.4c)", async () => {

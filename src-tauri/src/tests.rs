@@ -1466,6 +1466,15 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     assert_eq!(service.control().await, (0, log));
     hive.list_code_servers().unwrap();
     assert_eq!(service.control().await, (0, Control::ListCodeServers));
+    hive.hover(4, "/r".into(), "a.rs".into(), 2, 9).unwrap();
+    let hover = Control::Hover {
+        id: 4,
+        worktree: "/r".into(),
+        path: "a.rs".into(),
+        seq: 2,
+        at: 9,
+    };
+    assert_eq!(service.control().await, (0, hover));
     hive.outline(3, "/r".into(), "a.rs".into(), 2).unwrap();
     let outline = Control::Outline {
         id: 3,
@@ -2399,6 +2408,7 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(hive.trust_project("/r".into(), false), not_connected);
     assert_eq!(hive.get_code_log("/r".into(), "rust".into()), not_connected);
     assert_eq!(hive.list_code_servers(), not_connected);
+    assert_eq!(hive.hover(1, "/r".into(), "a".into(), 0, 0), not_connected);
     assert_eq!(hive.outline(1, "/r".into(), "a".into(), 0), not_connected);
     assert_eq!(hive.list_dirs(String::new(), false, false), not_connected);
     assert_eq!(hive.list_sessions(), not_connected);
@@ -2719,6 +2729,7 @@ fn commands_reach_the_managed_hive() {
             trust_project,
             get_code_log,
             list_code_servers,
+            hover,
             outline,
             list_dirs,
             list_sessions,
@@ -2871,6 +2882,7 @@ fn commands_reach_the_managed_hive() {
     let code_close = json!({"worktree": "/r", "path": "a.rs"});
     let outline = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0});
     let code_server = json!({"worktree": "/r", "language": "rust"});
+    let hover = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "at": 2});
     let trust = json!({"project": "/r", "allowed": true});
     let dirs = json!({"path": "", "windows": false, "hidden": false});
     let locate = json!({"id": "s", "target": "log"});
@@ -2943,6 +2955,7 @@ fn commands_reach_the_managed_hive() {
         ("trust_project", &trust),
         ("get_code_log", &code_server),
         ("list_code_servers", &json!({})),
+        ("hover", &hover),
         ("outline", &outline),
         ("list_dirs", &dirs),
         ("list_sessions", &json!({})),
@@ -3095,6 +3108,7 @@ fn commands_reach_the_managed_hive() {
         ("trust_project", trust),
         ("get_code_log", code_server),
         ("list_code_servers", json!({})),
+        ("hover", hover),
         ("outline", outline),
         ("list_dirs", dirs),
         ("list_sessions", json!({})),

@@ -121,6 +121,7 @@ sort! {
         | TrustProject
         | GetCodeLog
         | ListCodeServers
+        | Hover
         | Outline
         | GetSettings
         | Resync
@@ -241,6 +242,7 @@ sort! {
         | CodeStatus
         | CodeLog
         | CodeServers
+        | HoverInfo
         | Symbols
         | EditorTarget
         | Settings
@@ -990,6 +992,11 @@ fn samples() -> Vec<Control> {
                 version: Some(s("rust-analyzer 1.95.0")),
                 note: None,
             }],
+        },
+        HoverInfo {
+            id: 7,
+            markdown: s("```rust\nfn main()\n```"),
+            range: Some(CodeRange { from: 3, to: 7 }),
         },
         Symbols {
             id: 3,

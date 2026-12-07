@@ -327,6 +327,9 @@ export type ServiceMessage =
   | { type: "code_log"; worktree: string; language: string; text: string }
   // The servers Settings shows (30.2a), the local service's only.
   | { type: "code_servers"; servers: CodeServerInfo[] }
+  // The answer to `hover` `id` (30.4a): Markdown, empty when there is nothing to show. Handled by
+  // `hoverAnswered` (src/viewer/hover.tsx), not stored.
+  | { type: "hover_info"; id: number; markdown: string; range: CodeRange | null }
   // An open file's outline (30.4c), the answer to `outline` with its `id`.
   | ({ type: "symbols" } & Symbols)
   // Handled by `openTarget` (src/viewer/external.ts), not stored.
@@ -1199,6 +1202,8 @@ export type CodeServerInfo = {
 /** Mirrors `hive_protocol::CodeChange`: UTF-16 offsets in the text before it. */
 export type CodeChange = { from: number; to: number; text: string };
 
+/** Mirrors `hive_protocol::CodeRange`: UTF-16 offsets of an open file's text (30.4a). */
+export type CodeRange = { from: number; to: number };
 /** Mirrors `hive_protocol::SymbolKind`: LSP's kinds folded into the few the outline shows. */
 export type SymbolKind =
   | "module"

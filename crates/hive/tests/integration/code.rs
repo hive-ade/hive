@@ -5,7 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use hive_protocol::{CodeChange, CodeServerSetting, CodeState, Control, ProjectSettings, Settings};
+use hive_protocol::{
+    CodeChange, CodeRange, CodeServerSetting, CodeState, Control, ProjectSettings, Settings,
+};
 use serde_json::{Value, json};
 
 use crate::common::{Conn, Env, TIMEOUT, stop, wait_until};
@@ -430,4 +432,65 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     assert_eq!(lines, [0, 1, 2]);
     manager.shutdown().await;
     driving.abort();
+}
+
+/// The next `hover_info`, skipping other messages.
+async fn hover_info(app: &mut Conn) -> Control {
+    loop {
+        let message = app.control().await.1;
+        if matches!(message, Control::HoverInfo { .. }) {
+            return message;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hover_is_answered_with_the_servers_markdown_or_nothing() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let fake = fake_server(&repo.env);
+    let log = repo.env.path("lsp.log");
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.app().await;
+    follow(&mut app, &root).await;
+    let mut settings = Settings::default();
+    settings.code.servers = vec![CodeServerSetting {
+        language: "fake".into(),
+        files: vec!["*.fk".into()],
+        program: fake.to_string_lossy().into_owned(),
+        args: vec!["hover".into(), format!("log={}", log.display())],
+    }];
+    let allowed = ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    settings.projects.insert(root.clone(), allowed);
+    app.send(0, Control::SetSettings { settings }).await;
+    let hover = |id, at| Control::Hover {
+        id,
+        worktree: root.clone(),
+        path: "a.fk".into(),
+        seq: 0,
+        at,
+    };
+    // A file not open: nothing to show.
+    app.send(0, hover(1, 0)).await;
+    let nothing = Control::HoverInfo {
+        id: 1,
+        markdown: String::new(),
+        range: None,
+    };
+    assert_eq!(hover_info(&mut app).await, nothing);
+    app.send(0, open(&root, "a.fk", "x0\nx1y\n")).await;
+    reaches(&mut app, CodeState::Ready).await;
+    wait_logged(&log, "textDocument/didOpen", 1);
+    app.send(0, hover(2, 4)).await;
+    let answer = Control::HoverInfo {
+        id: 2,
+        markdown: "A *value*\n\n```rust\nlet x: u8\n```".into(),
+        range: Some(CodeRange { from: 4, to: 6 }),
+    };
+    assert_eq!(hover_info(&mut app).await, answer);
+    drop(app);
+    assert!(daemon.wait_exit().success());
 }

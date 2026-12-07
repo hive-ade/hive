@@ -2411,6 +2411,9 @@ export function createMockTransport(
     async listCodeServers() {
       code.listCodeServers();
     },
+    async hover(id, worktree, path) {
+      code.hover(id, worktree, path);
+    },
     async outline(id, worktree, path) {
       code.outline(id, worktree, path);
     },

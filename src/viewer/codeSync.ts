@@ -20,6 +20,16 @@ export const MOST_UNITS = 1 << 20;
  */
 export const MOST_OPEN = 3 << 20;
 
+let lastQuery = 0;
+/**
+ * A new id for a code-intelligence query (hover, occurrences, outline…): one counter for every
+ * kind, since the service keys the queries it can cancel by session and id alone.
+ */
+export function nextQueryId(): number {
+  lastQuery += 1;
+  return lastQuery;
+}
+
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 /** The bytes of `text` in a message, as JSON writes it (its quotes left out). */
 const encoded = (text: string) => bytes(JSON.stringify(text)) - 2;
@@ -85,21 +95,14 @@ export type CodeSync = {
   reopen(doc: Text): void;
   /** The editor no longer shows the file. */
   close(): void;
-  /** Asks for the file's symbols as `id` (30.4c), about the buffer as it is: edits waiting go first. */
+  /**
+   * The `seq` of the text the service has, the edits waiting sent first, so that a query
+   * (30.4a) is about the buffer as it is now.
+   */
+  seq(): number;
+  /** Asks for the file's symbols as `id` (30.4c), about the buffer as it is now. */
   outline(id: number): void;
 };
-
-/** The last query id given out. */
-let lastQuery = 0;
-
-/**
- * A new id for a query about an open file (30.2b–30.4c: occurrences, hover, outline): one
- * counter for all, since the service keys the queries waiting by session and id.
- */
-export function nextQueryId(): number {
-  lastQuery += 1;
-  return lastQuery;
-}
 
 /** The open files' syncs, by `codeKey`: the palette's outline asks through them (30.4c). */
 const syncs = new Map<string, CodeSync>();
@@ -153,12 +156,15 @@ export function startCodeSync(send: CodeSend, doc: Text): CodeSync {
       drop();
       send.close();
     },
-    outline(id) {
+    seq() {
       if (timer !== null) {
         clearTimeout(timer);
         flush();
       }
-      send.outline(id, seq);
+      return seq;
+    },
+    outline(id) {
+      send.outline(id, this.seq());
     },
   };
 }

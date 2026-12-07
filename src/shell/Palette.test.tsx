@@ -562,6 +562,7 @@ function editorFile() {
     edit() {},
     reopen() {},
     close() {},
+    seq: () => 0,
     outline: (id: number) => void asked.push(id),
   };
   const forget = keepCodeSync(codeKey(file.worktree, file.path), sync);

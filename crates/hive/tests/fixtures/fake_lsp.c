@@ -18,6 +18,9 @@
  *   slow-init     waits 2 s before answering `initialize`
  *   noread        never reads its input (a signal ends it)
  *   diagnostics   on `initialized`, pushes `textDocument/publishDiagnostics`
+ *   hover         says it can hover; answers `textDocument/hover` by the position's line:
+ *                 0 a string, 1 a list of MarkedStrings with a range, 2 plain text, 3 Markdown
+ *                 of 36,000 bytes of "€", 4 a range past the text, any other `null`
  *   symbols-flat  answers `textDocument/documentSymbol` with a flat list, not a tree
  *   symbols-many  answers it with 5002 symbols
  *
@@ -140,6 +143,36 @@ static char *read_message(void) {
   return body;
 }
 
+/* The answer to `textDocument/hover` `id` at `line`. */
+static void hover(long id, long line) {
+  static const char *results[] = {
+      "{\"contents\":\"**x**: number\"}",
+      "{\"contents\":[\"A *value*\",{\"language\":\"rust\",\"value\":\"let x: u8\"}],"
+      "\"range\":{\"start\":{\"line\":1,\"character\":1},\"end\":{\"line\":1,\"character\":3}}}",
+      "{\"contents\":{\"kind\":\"plaintext\",\"value\":\"a < b\"}}",
+      NULL,
+      "{\"contents\":\"far\",\"range\":{\"start\":{\"line\":9,\"character\":0},"
+      "\"end\":{\"line\":9,\"character\":1}}}",
+  };
+  char head[128];
+  snprintf(head, sizeof head, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":", id);
+  if (line == 3) {
+    size_t size = 36000 + 256;
+    char *big = malloc(size);
+    if (!big) return;
+    int n = snprintf(big, size, "%s{\"contents\":{\"kind\":\"markdown\",\"value\":\"", head);
+    for (int i = 0; i < 12000; i++) n += snprintf(big + n, size - n, "\xe2\x82\xac");
+    snprintf(big + n, size - n, "\"}}}");
+    send_body(big);
+    free(big);
+    return;
+  }
+  const char *result = line >= 0 && line <= 4 ? results[line] : "null";
+  char reply[512];
+  snprintf(reply, sizeof reply, "%s%s}", head, result);
+  send_body(reply);
+}
+
 int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++)
     if (strncmp(argv[i], "log=", 4) == 0) log_path = argv[i] + 4;
@@ -171,8 +204,9 @@ int main(int argc, char **argv) {
     if (strcmp(method, "initialize") == 0) {
       if (has(argc, argv, "slow-init")) sleep(2);
       snprintf(reply, sizeof reply,
-               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d}}}",
-               id, has(argc, argv, "full") ? 1 : 2);
+               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d%s}}}",
+               id, has(argc, argv, "full") ? 1 : 2,
+               has(argc, argv, "hover") ? ",\"hoverProvider\":true" : "");
       send_body(reply);
       if (has(argc, argv, "flood")) {
         printf("Content-Length: 17000000\r\n\r\n{");
@@ -217,7 +251,9 @@ int main(int argc, char **argv) {
         slow = -1;
       }
     } else if (id >= 0 && method[0]) {
-      if (strcmp(method, "test/slow") == 0) {
+      if (strcmp(method, "textDocument/hover") == 0) {
+        hover(id, number_field(body, "line"));
+      } else if (strcmp(method, "test/slow") == 0) {
         slow = id;
       } else if (strcmp(method, "test/error") == 0) {
         snprintf(reply, sizeof reply,

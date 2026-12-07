@@ -227,6 +227,8 @@ test("a file's code intelligence goes to the host it was opened on, not the show
   await transport.codeOpen(MOCK_REMOTE_REPO, "b.md", "", MOCK_HOST);
   await transport.codeOpen(MOCK_REMOTE_REPO, "c.md", "", mockHostName(2));
   await transport.codeEdit(MOCK_REMOTE_REPO, "b.md", 1, [], MOCK_HOST);
+  await transport.hover(1, MOCK_REMOTE_REPO, "b.md", 1, 0, MOCK_HOST);
+  await transport.hover(2, "/home/user/projects/shop", "a.md", 0, 0, null);
   // Its outline too (30.4c).
   await transport.outline(7, MOCK_REMOTE_REPO, "b.md", 1, MOCK_HOST);
   await transport.outline(8, MOCK_REMOTE_REPO, "c.md", 0, mockHostName(2));
@@ -236,6 +238,11 @@ test("a file's code intelligence goes to the host it was opened on, not the show
   expect(answers).toEqual([
     [undefined, "a.md"],
     [MOCK_HOST, "b.md"],
+  ]);
+  const hovers = got.flatMap((m) => (m.type === "hover_info" ? [[m.host, m.id]] : []));
+  expect(hovers).toEqual([
+    [MOCK_HOST, 1],
+    [undefined, 2],
   ]);
   const outlines = got.flatMap((m) => (m.type === "symbols" ? [[m.host, m.id]] : []));
   expect(outlines).toEqual([[MOCK_HOST, 7]]);

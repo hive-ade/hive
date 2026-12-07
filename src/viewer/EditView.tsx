@@ -21,6 +21,7 @@ import { transport } from "../transport";
 import { type EditBuffer, isFor, resolve } from "./buffer";
 import { type CodeSync, keepCodeSync, startCodeSync } from "./codeSync";
 import { createEditor, type Editor, restoreView, revealAt, revealLine, snapshot } from "./editor";
+import { hoverInfo } from "./hover";
 import { lineMenu, trackView } from "./lineAuthor";
 import { saveOpenFile } from "./save";
 
@@ -91,8 +92,11 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     // "View diff" compares with the disk's text, not the base: its removed lines are not asked
     // about (27.5).
     const menu = lineMenu(file, false);
+    // Hover (30.4a): asked of the host the file is on, about the buffer as it is now.
+    const hover = hoverInfo({ worktree, path, on, seq: code.seq });
     const at = parent.current as HTMLDivElement;
-    const created = createEditor(at, path, file.doc, { ...events, select: selectIn(file) }, menu);
+    const extra = [menu, hover];
+    const created = createEditor(at, path, file.doc, { ...events, select: selectIn(file) }, extra);
     editor.current = created;
     const untrack = trackView(file, created.view);
     // Shown again in its tab (8.21): as it was left.
