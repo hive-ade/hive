@@ -47,7 +47,7 @@ export function ReferencesView({ worktree }: { worktree: string }) {
       <div className="references-title" role="status">
         <span className="references-symbol">{referencesTitle(shown)}</span>
         {files && (
-          <span className="result-count">
+          <span className="references-count">
             {count} in {files.length} {files.length === 1 ? "file" : "files"}
           </span>
         )}
@@ -56,7 +56,10 @@ export function ReferencesView({ worktree }: { worktree: string }) {
       {!files ? (
         <div className="hint search-hint">Searching…</div>
       ) : (
-        <ul className="search-results hive-scroll" aria-label={referencesTitle(shown)}>
+        <ul
+          className="search-results references-list hive-scroll"
+          aria-label={referencesTitle(shown)}
+        >
           {files.length === 0 && !shown.error && <li className="hint">None found.</li>}
           {files.map((file) => {
             const slash = file.path.lastIndexOf("/");
