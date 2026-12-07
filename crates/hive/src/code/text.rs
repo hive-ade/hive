@@ -42,37 +42,25 @@ impl Doc {
 
     /// The offset of `position`; `None` past its line (its break) or the text.
     pub fn offset(&self, position: Position) -> Option<usize> {
-        self.lines().offset(position)
+        self.offsets(&[position]).pop().flatten()
     }
 
-    /// Its lines counted once, for the offsets of many positions (30.4c).
-    pub fn lines(&self) -> Lines {
-        Lines {
-            starts: starts(&self.units),
-            len: self.units.len(),
-        }
+    /// The offsets of `positions` (each as `offset` would give it), the lines counted once.
+    pub fn offsets(&self, positions: &[Position]) -> Vec<Option<usize>> {
+        let starts = starts(&self.units);
+        let offset = |position: &Position| {
+            let line = usize::try_from(position.line).ok()?;
+            let start = *starts.get(line)?;
+            // A line ends where the next starts (its break included); the last one at the end.
+            let end = starts
+                .get(line + 1)
+                .copied()
+                .unwrap_or(self.units.len() + 1);
+            let at = start + usize::try_from(position.character).ok()?;
+            (at < end).then_some(at)
+        };
+        positions.iter().map(offset).collect()
     }
-}
-
-/// A text's line starts.
-pub struct Lines {
-    starts: Vec<usize>,
-    len: usize,
-}
-
-impl Lines {
-    /// The offset of `position`; `None` past its line (its break) or the text.
-    pub fn offset(&self, position: Position) -> Option<usize> {
-        let line = usize::try_from(position.line).ok()?;
-        let start = *self.starts.get(line)?;
-        // A line ends where the next starts (its break included); the last one at the end.
-        let end = self.starts.get(line + 1).copied().unwrap_or(self.len + 1);
-        let at = start + usize::try_from(position.character).ok()?;
-        (at < end).then_some(at)
-    }
-}
-
-impl Doc {
     /// Applies `changes` in order, each on the text the one before left; their LSP ranges, each
     /// in the text before it. Refused at the first that is outside the text or would take it
     /// past [`CODE_TEXT_LIMIT`] units (the text is then the one before it). The lines are
@@ -295,6 +283,21 @@ mod tests {
             changes < count * 200,
             "{changes:?} against {count:?} for a count"
         );
+    }
+
+    #[test]
+    fn offsets_are_each_positions_offset() {
+        let doc = Doc::new("a\r\nbé😀\rc\n\nd\r\n");
+        let mut seed = 11;
+        let positions: Vec<Position> = (0..500)
+            .map(|_| at((next(&mut seed) % 8) as u32, (next(&mut seed) % 8) as u32))
+            .chain([at(u32::MAX, 0), at(0, u32::MAX)])
+            .collect();
+        let each: Vec<Option<usize>> = positions.iter().map(|&p| doc.offset(p)).collect();
+        assert_eq!(doc.offsets(&positions), each);
+        // Both kinds are there: places in the text and outside it.
+        assert!(each.iter().any(Option::is_some) && each.iter().any(Option::is_none));
+        assert_eq!(doc.offsets(&[]), []);
     }
 
     /// A number from `seed`, the next seed with it (a fixed sequence, the same every run).

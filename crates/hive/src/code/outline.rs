@@ -10,7 +10,7 @@
 use hive_protocol::{CODE_SYMBOLS, CodeState, CodeSymbol, Control, SymbolKind};
 use serde_json::{Map, Value};
 
-use super::text::{Doc, Lines, Position};
+use super::text::{Doc, Position};
 use super::{Manager, QueryError};
 
 /// The request asked of the server.
@@ -40,52 +40,79 @@ pub fn kind(lsp: u64) -> SymbolKind {
 }
 
 /// The server's answer as the outline's list, and whether it was cut at [`CODE_SYMBOLS`].
-/// Anything but a list is no symbols; an item without a name or a place in `lines` is left
-/// out, with its children.
-pub fn symbols(answer: &Value, lines: &Lines) -> (Vec<CodeSymbol>, bool) {
+/// Anything but a list is no symbols; an item without a name or a place in `text` is left
+/// out, with its children. Every place is counted in one pass over the text.
+pub fn symbols(answer: &Value, text: &Doc) -> (Vec<CodeSymbol>, bool) {
+    let mut found = Vec::new();
+    walk(answer, None, 0, &mut found);
+    let positions: Vec<Position> = found.iter().map(|f| f.position).collect();
+    let offsets = text.offsets(&positions);
+    // Whether each one found is kept: in the text, and its parent kept.
+    let mut kept = Vec::with_capacity(found.len());
     let mut out = Vec::new();
-    let truncated = walk(answer, lines, 0, &mut out);
-    (out, truncated)
+    for (found, offset) in found.into_iter().zip(offsets) {
+        let parent_kept = found.parent.is_none_or(|p| kept.get(p) == Some(&true));
+        // A text is at most `CODE_TEXT_LIMIT` units: an offset always fits.
+        let at = offset
+            .and_then(|at| u32::try_from(at).ok())
+            .filter(|_| parent_kept);
+        kept.push(at.is_some());
+        let Some(at) = at else { continue };
+        if out.len() == CODE_SYMBOLS {
+            return (out, true);
+        }
+        out.push(CodeSymbol {
+            name: found.name,
+            kind: found.kind,
+            at,
+            depth: found.depth,
+        });
+    }
+    (out, false)
 }
 
-/// Adds the symbols of `list` at `depth`, each followed by its children; true once one more
-/// did not fit. The nesting is at most what `serde_json` parses (128 levels), so the recursion
-/// is bounded.
-fn walk(list: &Value, lines: &Lines, depth: u32, out: &mut Vec<CodeSymbol>) -> bool {
+/// A symbol the server listed, before its place is counted in the text.
+struct Found {
+    name: String,
+    kind: SymbolKind,
+    position: Position,
+    depth: u32,
+    /// Its parent's index among those found.
+    parent: Option<usize>,
+}
+
+/// Adds the symbols of `list` (children of `parent`) at `depth`, each followed by its
+/// children. The nesting is at most what `serde_json` parses (128 levels), so the recursion is
+/// bounded; the items, by the server's 16 MiB a message.
+fn walk(list: &Value, parent: Option<usize>, depth: u32, found: &mut Vec<Found>) {
     for item in list.as_array().into_iter().flatten() {
-        let Some(symbol) = symbol(item, lines, depth) else {
+        let Some(symbol) = symbol(item, parent, depth) else {
             continue;
         };
-        if out.len() == CODE_SYMBOLS {
-            return true;
-        }
-        out.push(symbol);
-        if walk(&item["children"], lines, depth + 1, out) {
-            return true;
-        }
+        found.push(symbol);
+        let index = found.len() - 1;
+        walk(&item["children"], Some(index), depth + 1, found);
     }
-    false
 }
 
 /// One `DocumentSymbol` (its name's place, `selectionRange`) or `SymbolInformation` (its
-/// `location`), its place an offset in `lines`.
-fn symbol(item: &Value, lines: &Lines, depth: u32) -> Option<CodeSymbol> {
+/// `location`).
+fn symbol(item: &Value, parent: Option<usize>, depth: u32) -> Option<Found> {
     let start = match item.get("location") {
         Some(location) => &location["range"]["start"],
         None => &item["selectionRange"]["start"],
     };
     let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
-    let name = item["name"].as_str()?;
     let position = Position {
         line: number(&start["line"])?,
         character: number(&start["character"])?,
     };
-    Some(CodeSymbol {
-        name: crate::adapter::clip(name, NAME),
+    Some(Found {
+        name: crate::adapter::clip(item["name"].as_str()?, NAME),
         kind: kind(item["kind"].as_u64().unwrap_or(0)),
-        // A text is at most `CODE_TEXT_LIMIT` units: an offset always fits.
-        at: u32::try_from(lines.offset(position)?).ok()?,
+        position,
         depth,
+        parent,
     })
 }
 
@@ -110,7 +137,7 @@ pub async fn ask(
 pub fn answer(id: u64, answer: Result<(Value, Doc), QueryError>) -> Control {
     let (items, truncated, error) = match answer {
         Ok((value, text)) => {
-            let (items, truncated) = symbols(&value, &text.lines());
+            let (items, truncated) = symbols(&value, &text);
             (items, truncated, None)
         }
         Err(why) => (Vec::new(), false, Some(why_none(why))),
@@ -148,7 +175,7 @@ mod tests {
     }
 
     fn symbols_in(answer: &Value) -> (Vec<CodeSymbol>, bool) {
-        symbols(answer, &text(CODE_SYMBOLS + 1).lines())
+        symbols(answer, &text(CODE_SYMBOLS + 1))
     }
 
     fn at(name: &str, kind: SymbolKind, (line, character): (u32, u32), depth: u32) -> CodeSymbol {
@@ -282,6 +309,44 @@ mod tests {
         let mut with_bad = flat.clone();
         with_bad.push(json!({"kind": 5}));
         assert!(!symbols_in(&json!(with_bad)).1);
+    }
+
+    /// This thread's CPU time: a loaded machine slows the clock, not the work done.
+    #[cfg(unix)]
+    fn cpu() -> std::time::Duration {
+        use nix::time::{ClockId, clock_gettime};
+        let now = clock_gettime(ClockId::CLOCK_THREAD_CPUTIME_ID).unwrap();
+        std::time::Duration::from(now)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn five_thousand_symbols_cost_about_one_count_of_the_text() {
+        // 1 MiB of 10-character lines: a count of the text per symbol would cost 5,000 counts.
+        let text = Doc::new(&"0123456789\n".repeat(95_000));
+        let list: Vec<Value> = (0..CODE_SYMBOLS as u32)
+            .map(|n| doc("s", 13, n * 19, json!([])))
+            .collect();
+        let list = json!(list);
+        let last = Position {
+            line: 94_999,
+            character: 0,
+        };
+        // Best of three, interleaved, in CPU time.
+        let (mut count, mut outline) = (Vec::new(), Vec::new());
+        for _ in 0..3 {
+            let start = cpu();
+            assert_eq!(text.offsets(&[last]), [Some(94_999 * 11)]);
+            count.push(cpu() - start);
+            let start = cpu();
+            assert_eq!(symbols(&list, &text).0.len(), CODE_SYMBOLS);
+            outline.push(cpu() - start);
+        }
+        let (count, outline) = (count.iter().min().unwrap(), outline.iter().min().unwrap());
+        assert!(
+            *outline < *count * 50,
+            "{outline:?} against {count:?} for a count"
+        );
     }
 
     #[test]
