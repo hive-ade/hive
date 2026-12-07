@@ -3009,6 +3009,10 @@ button.chevron:hover {
   flex: 1;
 }
 
+.theme-new .field-help {
+  flex-basis: 100%;
+}
+
 .theme-warnings summary {
   cursor: pointer;
   color: var(--text-2);

@@ -330,8 +330,17 @@ export function Palette({ themes = false }: { themes?: boolean }) {
     previewed.current = true;
     item.preview();
   };
-  const closed = () => {
+  // shortcut: a preview is the saved setting, so quitting Hive mid-preview keeps the previewed
+  // theme; a preview the service does not save (a `preview_theme` message) would fix it.
+  const restore = useRef(() => {});
+  restore.current = () => {
     if (previewed.current && !picked.current) showTheme(before);
+    previewed.current = false;
+  };
+  // Also when the palette goes another way: another dialog replaces it, or the app blocks.
+  useEffect(() => () => restore.current(), []);
+  const closed = () => {
+    restore.current();
     close();
   };
   let n = 0;

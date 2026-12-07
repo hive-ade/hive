@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { cssVar, pickTheme } from "./theme";
+import { ONE_LIGHT, pickTheme, THEMES } from "./theme";
 
 // WCAG contrast ratio of two `rgb(r, g, b)` colours.
 const contrast = (a: string, b: string) => {
@@ -32,15 +32,14 @@ for (const theme of ["one-dark", "one-light"]) {
         const s = getComputedStyle(el);
         return { background: s.backgroundColor, color: s.color };
       });
-    const text3 = await page.evaluate(() =>
-      getComputedStyle(document.documentElement).getPropertyValue("--text-3").trim(),
-    );
     const rgb = (hex: string) =>
       `rgb(${[1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
 
     // A disabled `.primary`'s colours: no red, readable text (on the red it was about 1:1).
     const still = await colours();
-    const disabled = await cssVar(page, "--accent-disabled");
+    // The built-in's own colours (the service's, `mockThemes.json`), not the page's.
+    const vars = (theme === "one-light" ? ONE_LIGHT : THEMES["one-dark"])?.vars ?? {};
+    const [disabled = "", text3 = ""] = [vars["--accent-disabled"], vars["--text-3"]];
     expect(still).toEqual({ background: rgb(disabled), color: rgb(text3) });
     expect(contrast(still.background, still.color)).toBeGreaterThan(2);
 

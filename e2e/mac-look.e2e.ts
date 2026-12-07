@@ -104,9 +104,10 @@ test("System follows the system's appearance, live (18.33)", async ({ page }) =>
   await expect(root).toHaveAttribute("data-appearance", "dark");
   await page.emulateMedia({ colorScheme: "light" });
   await expect(root).toHaveAttribute("data-appearance", "light");
-  // The look shown is kept for the next launch.
+  // Both looks are kept for the next launch, which picks one by the appearance then.
   const kept = await page.evaluate(() => localStorage.getItem("hive.theme.vars"));
-  expect(JSON.parse(kept ?? "{}").appearance).toBe("light");
+  const both = JSON.parse(kept ?? "{}");
+  expect([both.dark?.appearance, both.light?.appearance]).toEqual(["dark", "light"]);
 });
 
 for (const [platform, userAgent] of [

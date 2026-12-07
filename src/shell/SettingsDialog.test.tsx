@@ -20,7 +20,7 @@ import {
 } from "../transport/mock";
 import { mockThemes } from "../transport/mockThemes";
 import { isMac } from "../window";
-import { projectChoices, SECTIONS, themeId, themeOptions } from "./SettingsDialog";
+import { projectChoices, SECTIONS, themeId, themeOptions, withMissing } from "./SettingsDialog";
 
 detachAfterAll();
 
@@ -258,6 +258,33 @@ function listed() {
   return message.type === "themes" ? message.themes : [];
 }
 
+test("a setting naming a theme not listed shows it as missing, in each select", () => {
+  expect(withMissing([{ value: "a", label: "A" }], "a")).toEqual([{ value: "a", label: "A" }]);
+  expect(withMissing([{ group: "G", options: [{ value: "a", label: "A" }] }], "b")).toEqual([
+    { group: "G", options: [{ value: "a", label: "A" }] },
+    { value: "b", label: "b (missing)" },
+  ]);
+  open();
+  section("Appearance");
+  // Before `themes` comes, and with no theme shown, Create says it waits for one.
+  act(() => useHive.setState({ themes: { themes: [], problems: [] }, theme: null }));
+  const select = (name: string) => screen.getByRole("combobox", { name });
+  expect(select("Theme").textContent).toContain("one-dark (missing)");
+  fireEvent.click(screen.getByRole("button", { name: "New theme…" }));
+  fireEvent.change(input("New theme's name"), { target: { value: "Dawn" } });
+  const create = screen.getByRole("button", { name: "Create" }) as HTMLButtonElement;
+  expect(create.disabled).toBe(true);
+  expect(screen.getByText("The theme shown has not come from the service yet.")).toBeTruthy();
+  // System naming a dark theme whose file is gone.
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  settings.appearance = { ...settings.appearance, theme: "system", dark_theme: "gone" };
+  act(() => apply({ type: "settings", settings }));
+  act(() => apply(mockThemes().themes()));
+  expect(select("Theme").textContent).toContain("System");
+  expect(select("Dark theme").textContent).toContain("gone (missing)");
+  expect(select("Light theme").textContent).toContain("One Light");
+});
+
 test("System shows a Dark theme and a Light theme select, each of its appearance's themes", async () => {
   open();
   section("Appearance");
@@ -323,7 +350,14 @@ test("New theme… writes one extending the theme shown; Edit theme opens a file
   const name = input("New theme's name");
   const createButton = () => screen.getByRole("button", { name: "Create" }) as HTMLButtonElement;
   expect(createButton().disabled).toBe(true);
+  // A name without a letter or digit from a to z says why Create is off.
+  fireEvent.change(name, { target: { value: "Ü — ü!" } });
+  expect(createButton().disabled).toBe(true);
+  const why = "A theme's name needs a letter from a to z or a digit.";
+  expect(screen.getByText(why).id).toBe(createButton().getAttribute("aria-describedby") ?? "");
   fireEvent.change(name, { target: { value: "  My Dusk!  " } });
+  expect(screen.queryByText(why)).toBeNull();
+  expect(createButton().getAttribute("aria-describedby")).toBeNull();
   fireEvent.click(createButton());
   expect(create).toHaveBeenLastCalledWith("my-dusk", "My Dusk!", "one-dark");
   expect(screen.queryByRole("textbox", { name: "New theme's name" })).toBeNull();

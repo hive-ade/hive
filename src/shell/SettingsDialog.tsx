@@ -223,8 +223,10 @@ function Typed(props: {
   );
 }
 
-/** A number field for `get`/`set` of the settings; blank or non-numeric text is not sent. */
-/** A whole number; with `clear`, an empty field saves that (e.g. the theme's font size). */
+/**
+ * A whole number field for `get`/`set` of the settings; non-numeric text is not sent, and blank
+ * text only with `clear`, which it then saves (e.g. the theme's font size).
+ */
 function NumberSetting(props: {
   id: string;
   label: string;
@@ -778,6 +780,18 @@ export function themeOptions(themes: ThemeInfo[]): (SelectOption | SelectGroup)[
   ];
 }
 
+/**
+ * `options` with `value` as "<value> (missing)" when no option holds it: a setting naming a theme
+ * whose file is gone, or before the list arrives, still shows what it names.
+ */
+export function withMissing(
+  options: (SelectOption | SelectGroup)[],
+  value: string,
+): (SelectOption | SelectGroup)[] {
+  const values = options.flatMap((o) => ("group" in o ? o.options : [o])).map((o) => o.value);
+  return values.includes(value) ? options : [...options, { value, label: `${value} (missing)` }];
+}
+
 /** An id for a new theme named `name`: lower case letters and digits joined by `-` (§3). */
 export const themeId = (name: string) =>
   name
@@ -808,6 +822,12 @@ function Theme({ id }: { id: string }) {
   const side = (slot: "dark" | "light") =>
     themes.filter((t) => t.appearance === slot).map(themeOption);
   const newId = themeId(naming ?? "");
+  // Why Create is off: it extends the theme shown, and its id is made of the name's a–z and 0–9.
+  const why = !shown
+    ? "The theme shown has not come from the service yet."
+    : naming?.trim() && !newId
+      ? "A theme's name needs a letter from a to z or a digit."
+      : null;
   const create = () => {
     if (!shown || !newId || !naming) return;
     // A theme that can't be used is shown as its built-in: the new one extends that.
@@ -820,7 +840,7 @@ function Theme({ id }: { id: string }) {
       <Select
         aria-labelledby={`${id}-label`}
         value={value}
-        options={themeOptions(themes)}
+        options={withMissing(themeOptions(themes), value)}
         onChange={pick("theme")}
       />
       {value === "system" && (
@@ -831,7 +851,7 @@ function Theme({ id }: { id: string }) {
               <Select
                 aria-labelledby={`${id}-${slot}`}
                 value={appearance[`${slot}_theme`]}
-                options={side(slot)}
+                options={withMissing(side(slot), appearance[`${slot}_theme`])}
                 onChange={pick(`${slot}_theme`)}
               />
             </Fragment>
@@ -869,12 +889,22 @@ function Theme({ id }: { id: string }) {
             maxLength={64}
             onChange={(e) => setNaming(e.target.value)}
           />
-          <button type="submit" className="primary" disabled={!newId}>
+          <button
+            type="submit"
+            className="primary"
+            disabled={!newId || !shown}
+            aria-describedby={why ? `${id}-why` : undefined}
+          >
             Create
           </button>
           <button type="button" className="secondary" onClick={() => setNaming(null)}>
             Cancel
           </button>
+          {why && (
+            <p className="field-help" id={`${id}-why`}>
+              {why}
+            </p>
+          )}
         </form>
       )}
     </>

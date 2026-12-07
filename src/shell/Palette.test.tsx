@@ -595,6 +595,16 @@ test("Theme: Select… previews each theme the arrows reach; Esc puts the one be
   act(() => (screen.getByRole("dialog", { name: "Select a theme" }) as HTMLDialogElement).close());
   expect(set).not.toHaveBeenCalled();
   set.mockRestore();
+  // Replaced by another dialog mid-preview (the app menu's Settings…): the one before is back.
+  act(() => openModal("themes"));
+  fireEvent.keyDown(themes(), { key: "ArrowDown" });
+  await waitFor(() => expect(theme()).toBe("one-dark"));
+  fireEvent.keyDown(themes(), { key: "ArrowDown" });
+  await waitFor(() => expect(theme()).toBe("one-light"));
+  act(() => openModal("settings"));
+  await waitFor(() => expect(theme()).toBe("dusk"));
+  expect(screen.queryByRole("dialog", { name: "Select a theme" })).toBeNull();
+  act(() => openModal(null));
   await transport.setSettings(DEFAULT_SETTINGS);
 });
 

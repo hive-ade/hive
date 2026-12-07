@@ -60,32 +60,63 @@ export function applyLook(look: Look, doc: Document = document): void {
   doc.documentElement.dataset.appearance = look.appearance;
 }
 
+/** What is kept for the launch: the look shown, or with System both of its looks. */
+export type Kept = Look | { dark: Look; light: Look };
+
+/** `value` as a look when its appearance is one and every name and value passes §8's patterns. */
+function checked(value: unknown): Look | null {
+  const { appearance, vars } = (value ?? {}) as Partial<Look>;
+  if (appearance !== "dark" && appearance !== "light") return null;
+  if (typeof vars !== "object" || vars === null || Array.isArray(vars)) return null;
+  return Object.entries(vars).every(safe) ? { appearance, vars } : null;
+}
+
 /**
- * The look kept by the last run, or null when there is none, it is too long, or any of its names
- * or values fails §8's patterns: anything in the webview could have written it.
+ * The look kept by the last run, System's for the system's appearance now (`dark`), or null when
+ * there is none, it is too long, or any of its names or values fails §8's patterns: anything in
+ * the webview could have written it. `system`: whether it was System's.
  */
-export function savedLook(storage: Pick<Storage, "getItem"> | null = safeStorage()): Look | null {
+export function savedLook(
+  dark: boolean,
+  storage: Pick<Storage, "getItem"> | null = safeStorage(),
+): (Look & { system: boolean }) | null {
   try {
     const text = storage?.getItem(LOOK_STORAGE);
     if (!text || text.length > LOOK_LIMIT) return null;
-    const look = JSON.parse(text) as Partial<Look> | null;
-    const { appearance, vars } = look ?? {};
-    if (appearance !== "dark" && appearance !== "light") return null;
-    if (typeof vars !== "object" || vars === null || Array.isArray(vars)) return null;
-    return Object.entries(vars).every(safe) ? { appearance, vars } : null;
+    const kept = JSON.parse(text) as Partial<Record<"dark" | "light", unknown>> | null;
+    const system = kept !== null && typeof kept === "object" && "dark" in kept && "light" in kept;
+    const look = checked(system ? kept[dark ? "dark" : "light"] : kept);
+    return look && { ...look, system };
   } catch {
     return null;
   }
 }
 
-/** Keeps `look` for the next launch; one over the limit is not kept. */
-export function saveLook(look: Look, storage: Pick<Storage, "setItem"> | null = safeStorage()) {
+/** Keeps `kept` for the next launch; one over the limit is not kept. */
+export function saveLook(kept: Kept, storage: Pick<Storage, "setItem"> | null = safeStorage()) {
   try {
-    const text = JSON.stringify(look);
-    if (text.length <= LOOK_LIMIT) storage?.setItem(LOOK_STORAGE, text);
+    const text = JSON.stringify(kept);
+    if (text.length > LOOK_LIMIT) return false;
+    storage?.setItem(LOOK_STORAGE, text);
+    return true;
   } catch {
     // A full or blocked storage only loses the launch's colours.
+    return false;
   }
+}
+
+/**
+ * Before the first render (18.33): the kept look, System's by the system's appearance now, on the
+ * page and the window (its native parts and background), until the service's theme comes.
+ */
+export function showSavedLook(
+  dark = window.matchMedia("(prefers-color-scheme: dark)").matches,
+  storage: Pick<Storage, "getItem"> | null = safeStorage(),
+): void {
+  const look = savedLook(dark, storage);
+  if (!look) return;
+  applyLook(look);
+  nativeTheme(look.system ? "system" : look.appearance, look.appearance, look.vars["--bg"]);
 }
 
 /** The problems already shown as a toast: a theme falling back says so once per problem. */
@@ -105,7 +136,11 @@ export function followTheme(): () => void {
     shown = { theme, colorBlind };
     const look = lookOf(theme, colorBlind);
     applyLook(look);
-    saveLook(look);
+    // With System, both looks, so a launch after the system's appearance changed starts right.
+    const { dark, light } = s.theme ?? {};
+    const both = s.theme?.shown === "system" && dark && light;
+    const pair = both ? { dark: lookOf(dark, colorBlind), light: lookOf(light, colorBlind) } : null;
+    if (!pair || !saveLook(pair)) saveLook(look);
     nativeTheme(s.settings.appearance.theme, look.appearance, theme.vars["--bg"]);
     const problem = theme.fallback ? theme.problems[0] : undefined;
     if (problem && !toasted.has(problem)) {

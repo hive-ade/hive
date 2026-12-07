@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { stubStorage } from "../test/storage";
 import type { ResolvedTheme } from "./protocol";
 import { initialState, setSystemAppearance, useHive } from "./store";
@@ -14,6 +15,7 @@ import {
   saveLook,
   shownAppearance,
   shownTheme,
+  showSavedLook,
 } from "./theme";
 import { mockThemes, ONE_DARK, ONE_LIGHT } from "./transport/mockThemes";
 import { watchColorScheme } from "./window";
@@ -84,13 +86,14 @@ test("one <style> holds the variables, only the names and values §8's patterns 
 });
 
 test("the launch's look is kept, and read back only when every name and value passes", () => {
-  expect(savedLook()).toBeNull();
+  const read = () => savedLook(true);
+  expect(read()).toBeNull();
   const look = lookOf(ONE_LIGHT, false);
-  saveLook(look);
-  expect(savedLook()).toEqual(look);
+  expect(saveLook(look)).toBe(true);
+  expect(read()).toEqual({ ...look, system: false });
   const saved = (value: unknown) => {
     localStorage.setItem(LOOK_STORAGE, typeof value === "string" ? value : JSON.stringify(value));
-    return savedLook();
+    return read();
   };
   expect(saved({ appearance: "dim", vars: {} })).toBeNull();
   expect(saved({ appearance: "dark", vars: null })).toBeNull();
@@ -101,24 +104,105 @@ test("the launch's look is kept, and read back only when every name and value pa
   expect(saved({ appearance: "dark", vars: { "--bg": 1 } })).toBeNull();
   expect(saved("{")).toBeNull();
   expect(saved("null")).toBeNull();
-  expect(saved({ appearance: "light", vars: {} })).toEqual({ appearance: "light", vars: {} });
+  expect(saved("3")).toBeNull();
+  const empty = { appearance: "light" as const, vars: {} };
+  expect(saved(empty)).toEqual({ ...empty, system: false });
+  // System's pair: the look of the system's appearance now, each checked as one.
+  const dark = lookOf(ONE_DARK, false);
+  saved({ dark, light: look });
+  expect(savedLook(true)).toEqual({ ...dark, system: true });
+  expect(savedLook(false)).toEqual({ ...look, system: true });
+  saved({ dark, light: { appearance: "light", vars: { "--bg": "url(x)" } } });
+  expect(savedLook(false)).toBeNull();
+  expect(savedLook(true)).toEqual({ ...dark, system: true });
   // At most 32 KiB.
   const long = { appearance: "dark", vars: { "--x": "a".repeat(LOOK_LIMIT) } };
   expect(saved(long)).toBeNull();
-  saved({ appearance: "light", vars: {} });
-  saveLook({ appearance: "dark", vars: { "--x": "a".repeat(LOOK_LIMIT) } });
-  expect(savedLook()).toEqual({ appearance: "light", vars: {} });
+  saved(empty);
+  expect(saveLook({ appearance: "dark", vars: { "--x": "a".repeat(LOOK_LIMIT) } })).toBe(false);
+  expect(read()).toEqual({ ...empty, system: false });
   // A missing, blocked or full storage only loses the look.
-  expect(savedLook(null)).toBeNull();
+  expect(savedLook(true, null)).toBeNull();
   const blocked = {
     getItem: () => {
       throw new Error("blocked");
     },
   };
-  expect(savedLook(blocked)).toBeNull();
+  expect(savedLook(true, blocked)).toBeNull();
   const full = stubStorage(true);
-  expect(() => saveLook(look)).not.toThrow();
+  expect(saveLook(look)).toBe(false);
   expect(full).toHaveBeenCalledWith(LOOK_STORAGE, JSON.stringify(look));
+});
+
+test("before the first render, the kept look shows on the page and the window", async () => {
+  const g = globalThis as { isTauri?: boolean };
+  g.isTauri = true;
+  mockWindows("main");
+  const calls: [string, unknown][] = [];
+  mockIPC((cmd, args) => {
+    calls.push([cmd, args]);
+  });
+  const sent = async () => {
+    for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
+    const of = (cmd: string) =>
+      calls
+        .filter(([c]) => c === cmd)
+        .map(([, a]) =>
+          "value" in (a as object)
+            ? (a as { value: unknown }).value
+            : (a as { color: unknown }).color,
+        );
+    const shown = [
+      of("plugin:window|set_theme"),
+      of("plugin:webview|set_webview_background_color"),
+    ];
+    calls.length = 0;
+    return shown;
+  };
+  try {
+    // Nothing kept: nothing shown.
+    showSavedLook(true);
+    expect(style()).toBeUndefined();
+    expect(await sent()).toEqual([[], []]);
+    // A named theme's look: its appearance for the window too.
+    saveLook(lookOf(ONE_LIGHT, false));
+    showSavedLook(true);
+    expect(document.documentElement.dataset.appearance).toBe("light");
+    expect(style()).toContain("--bg:#f0f0ee;");
+    expect(await sent()).toEqual([["light"], ["#f0f0ee"]]);
+    // System's: the system's appearance now (an OS switched to dark since), the window left to it.
+    saveLook({ dark: lookOf(ONE_DARK, false), light: lookOf(ONE_LIGHT, false) });
+    showSavedLook(true);
+    expect(document.documentElement.dataset.appearance).toBe("dark");
+    expect(await sent()).toEqual([[null], ["#282c33"]]);
+    // By default the system's appearance is asked.
+    const media = spyOn(window, "matchMedia").mockImplementation(
+      () => ({ matches: false }) as unknown as MediaQueryList,
+    );
+    showSavedLook();
+    media.mockRestore();
+    expect(document.documentElement.dataset.appearance).toBe("light");
+    expect(await sent()).toEqual([[null], ["#f0f0ee"]]);
+  } finally {
+    clearMocks();
+    delete g.isTauri;
+  }
+});
+
+test("with System both looks are kept, else the one shown", () => {
+  const stop = followTheme();
+  useHive.setState({ theme: themeOf("system", "dusk") });
+  expect(savedLook(true)).toMatchObject({ system: true, vars: { "--bg": "#1e2127" } });
+  expect(savedLook(false)).toMatchObject({ system: true, vars: { "--bg": "#f0f0ee" } });
+  useHive.setState({ theme: themeOf("one-light") });
+  expect(savedLook(true)).toMatchObject({ system: false, appearance: "light" });
+  // A pair over the limit keeps the look shown.
+  const big = structuredClone(themeOf("system"));
+  if (big.dark) big.dark.vars["--x"] = "a".repeat(LOOK_LIMIT / 2);
+  if (big.light) big.light.vars["--x"] = "a".repeat(LOOK_LIMIT / 2);
+  useHive.setState({ theme: big, systemAppearance: "light" });
+  expect(savedLook(true)).toMatchObject({ system: false, appearance: "light" });
+  stop();
 });
 
 test("the theme shown is applied as it changes, kept, and a fallback says so once", () => {
@@ -128,7 +212,7 @@ test("the theme shown is applied as it changes, kept, and a fallback says so onc
   useHive.setState({ theme: themeOf("one-light") });
   expect(style()).toContain("--bg:#f0f0ee;");
   expect(document.documentElement.dataset.appearance).toBe("light");
-  expect(savedLook()?.appearance).toBe("light");
+  expect(savedLook(true)?.appearance).toBe("light");
   // The colour-blind diff colours (28.6) replace the standard ones.
   const settings = useHive.getState().settings;
   const blind = { ...settings.appearance, diff_colors: "color-blind" as const };
