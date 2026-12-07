@@ -60,6 +60,8 @@ pub const COMMAND_IDS: &[&str] = &[
     "font-bigger",
     "font-smaller",
     "font-reset",
+    "next-diagnostic",
+    "previous-diagnostic",
 ];
 
 /// The longest shortcut, and the longest piece of user text quoted in a problem, in bytes.

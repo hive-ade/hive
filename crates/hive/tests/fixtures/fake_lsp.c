@@ -22,6 +22,10 @@
  *   stale         as `push=2`, at the version before the file's
  *   pull=N        serves diagnostics (`diagnosticProvider`): `textDocument/diagnostic` answers N
  *   pull-wait     with `pull=N`, answers each `textDocument/diagnostic` 500 ms late
+ *   raw-uri       pushes each file's URI with its `%XX` decoded (as rust-analyzer leaves
+ *                 `()` and others unescaped)
+ *   indexing      with `pull=N`, reports progress from `initialized`, fails the first
+ *                 `textDocument/diagnostic` ("still indexing"), then ends the progress
  *   hover         says it can hover; answers `textDocument/hover` by the position's line:
  *                 0 a string, 1 a list of MarkedStrings with a range, 2 plain text, 3 Markdown
  *                 of 36,000 bytes of "€", 4 a range past the text, any other `null`
@@ -95,6 +99,21 @@ static char *diagnostic_list(long count) {
                   i ? "," : "", i % 4 + 1, i, i);
   snprintf(list + n, size - n, "]");
   return list;
+}
+
+/* `uri` with each `%XX` decoded, in place. */
+static void decode(char *uri) {
+  char *out = uri;
+  for (char *at = uri; *at; at++) {
+    unsigned int byte;
+    if (at[0] == '%' && at[1] && at[2] && sscanf(at + 1, "%2x", &byte) == 1) {
+      *out++ = (char)byte;
+      at += 2;
+    } else {
+      *out++ = *at;
+    }
+  }
+  *out = 0;
 }
 
 /* Pushes `count` diagnostics for `uri` at `version` (none: -1). */
@@ -177,6 +196,7 @@ int main(int argc, char **argv) {
   long slow = -1;
   long pushed = has(argc, argv, "stale") ? 2 : arg_number(argc, argv, "push");
   long pulled = arg_number(argc, argv, "pull");
+  int indexed = !has(argc, argv, "indexing");
   if (has(argc, argv, "crash-start")) return 3;
   while (has(argc, argv, "noread")) pause();
   if (has(argc, argv, "hang")) signal(SIGTERM, SIG_IGN);
@@ -219,7 +239,7 @@ int main(int argc, char **argv) {
       }
     } else if (strcmp(method, "initialized") == 0) {
       if (has(argc, argv, "crash")) return 3;
-      if (has(argc, argv, "progress") || has(argc, argv, "progress-end")) {
+      if (has(argc, argv, "progress") || has(argc, argv, "progress-end") || !indexed) {
         send_body("{\"jsonrpc\":\"2.0\",\"id\":1000,\"method\":\"window/workDoneProgress/create\",\"params\":{\"token\":\"t\"}}");
         send_body("{\"jsonrpc\":\"2.0\",\"method\":\"$/progress\",\"params\":{\"token\":\"t\",\"value\":{\"kind\":\"begin\",\"title\":\"Indexing\"}}}");
         send_body("{\"jsonrpc\":\"2.0\",\"method\":\"$/progress\",\"params\":{\"token\":\"t\",\"value\":{\"kind\":\"report\",\"message\":\"1/2\",\"percentage\":50}}}");
@@ -240,6 +260,7 @@ int main(int argc, char **argv) {
         push(uri, -1, 0);
       } else {
         push("file:///elsewhere.fk", -1, 1);
+        if (has(argc, argv, "raw-uri")) decode(uri);
         push(uri, has(argc, argv, "stale") ? version - 1 : version, pushed);
       }
     } else if (strcmp(method, "shutdown") == 0) {
@@ -269,6 +290,15 @@ int main(int argc, char **argv) {
         send_body(reply);
       } else if (strcmp(method, "textDocument/diagnostic") == 0 && pulled >= 0) {
         if (has(argc, argv, "pull-wait")) usleep(500 * 1000);
+        if (!indexed) {
+          snprintf(reply, sizeof reply,
+                   "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"error\":{\"code\":-32001,\"message\":\"still indexing\"}}", id);
+          send_body(reply);
+          send_body("{\"jsonrpc\":\"2.0\",\"method\":\"$/progress\",\"params\":{\"token\":\"t\",\"value\":{\"kind\":\"end\"}}}");
+          indexed = 1;
+          free(body);
+          continue;
+        }
         char *list = diagnostic_list(pulled);
         size_t size = strlen(list) + 128;
         char *answer = malloc(size);

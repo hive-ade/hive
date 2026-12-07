@@ -226,6 +226,15 @@ fn projects_sessions_commits_and_any_list_are_capped() {
     );
     assert_eq!(check(&mut list("files", "items", MENTIONS + 1)), Ok(()));
     assert_eq!(MENTIONS, 100);
+    // A file's diagnostics (30.4b), in their `items`.
+    let diagnostics = |len| list("code_diagnostics", "items", len);
+    assert_eq!(check(&mut diagnostics(DIAGNOSTICS)), Ok(()));
+    let over = format!(
+        "sent {} diagnostics, over the {DIAGNOSTICS} the app takes",
+        DIAGNOSTICS + 1
+    );
+    assert_eq!(check(&mut diagnostics(DIAGNOSTICS + 1)), Err(over));
+    assert_eq!(DIAGNOSTICS, 500);
     let over = format!(
         "sent a list of {} items, over the {LIST} the app takes",
         LIST + 1

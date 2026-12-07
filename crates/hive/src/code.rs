@@ -161,6 +161,9 @@ struct State {
     docs: BTreeMap<(String, String), Doc>,
     servers: HashMap<Key, Server>,
     next_generation: u64,
+    /// The last LSP version given an open file's text: one counter for every file, so a file
+    /// opened again never repeats a version a late answer could still be about (30.4b).
+    versions: i64,
     /// When the memory was last read.
     memory_read: Option<Instant>,
     /// The last status every app was sent, by server.
@@ -617,7 +620,8 @@ impl Manager {
         };
         let text = doc.text.as_ref().map(text::Doc::text).unwrap_or_default();
         doc.synced = true;
-        doc.version += 1;
+        state.versions += 1;
+        doc.version = state.versions;
         let file = PathBuf::from(&id.0).join(&id.1);
         let item = json!({
             "uri": lsp::uri(&file.to_string_lossy()),
@@ -711,8 +715,10 @@ impl Manager {
         let synced = doc.synced;
         used(&mut state, &key, now);
         let server = up(&state, &key).filter(|_| synced);
+        let state = &mut *state;
         if let (Some((running, incremental)), Some(doc)) = (server, state.docs.get_mut(&id)) {
-            doc.version += 1;
+            state.versions += 1;
+            doc.version = state.versions;
             let changes = match (&doc.text, incremental) {
                 (Some(text), false) => json!([{ "text": text.text() }]),
                 _ => Value::Array(sent),
@@ -722,7 +728,7 @@ impl Manager {
                 "contentChanges": changes,
             });
             running.notify("textDocument/didChange", params);
-            self.pull_later(&mut state, &id, &running.capabilities());
+            self.pull_later(state, &id, &running.capabilities());
         }
         Ok(())
     }
@@ -785,6 +791,7 @@ impl Manager {
     pub fn settings_changed(&self, settings: &Settings, login: OsString) {
         let starts: Vec<(Key, String)> = {
             let mut state = self.state();
+            let quiet = state.settings.code.diagnostics_off.clone();
             self.take(&mut state, settings, login);
             let gone: Vec<Key> = (state.servers.iter())
                 .filter(|(key, s)| gate(&state.settings, &s.project, &key.1).is_some())
@@ -801,6 +808,10 @@ impl Manager {
             for (key, project) in &open {
                 self.publish(&mut state, key, project);
                 self.clear_diagnostics(&mut state, key, true);
+                // Turned on again: a server that serves them is asked at once.
+                if quiet.contains(&key.1) {
+                    self.repull(&mut state, key);
+                }
             }
             (open.into_iter())
                 .filter(|(key, project)| {
@@ -962,9 +973,14 @@ impl Manager {
                 let Some(server) = current(&mut state, &key, generation) else {
                     return;
                 };
+                // Done indexing: a pull that failed meanwhile is asked again (30.4b).
+                let indexed = text.is_none();
                 server.progress = text;
                 let project = server.project.clone();
                 self.publish(&mut state, &key, &project);
+                if indexed {
+                    self.repull(&mut state, &key);
+                }
             }
             // `publishDiagnostics`, the only one handed on.
             Event::Notified {

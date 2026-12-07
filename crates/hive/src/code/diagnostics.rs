@@ -13,7 +13,7 @@ use hive_protocol::{
 use serde_json::{Map, Value};
 
 use super::text::{self, Position};
-use super::{Doc, Key, Manager, State, capped, current, lsp};
+use super::{Doc, Key, Manager, State, capped, current, lsp, up};
 
 /// An open file: its worktree and path.
 type Id = (String, String);
@@ -99,9 +99,33 @@ fn take(value: &mut Value, key: &str) -> Value {
     value.get_mut(key).map(Value::take).unwrap_or_default()
 }
 
-/// The file's URI, as its server knows it.
+/// The file's URI, as the service writes it.
 fn uri((worktree, path): &Id) -> String {
     lsp::uri(&PathBuf::from(worktree).join(path).to_string_lossy())
+}
+
+/// `uri` with every `%XX` decoded: servers escape different characters (rust-analyzer leaves
+/// `@+()!$&'*,;=:`, vscode-uri `!'()*`), so URIs are compared decoded.
+pub(super) fn decoded(uri: &str) -> Vec<u8> {
+    let bytes = uri.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok());
+        match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            Some(byte) if bytes[i] == b'%' => {
+                out.push(byte);
+                i += 3;
+            }
+            _ => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 impl Manager {
@@ -143,10 +167,10 @@ impl Manager {
         let mut params = params;
         let up = current(state, key, generation).is_some();
         let diagnosing = Self::diagnosing(state, &key.1);
-        let wanted = params["uri"].as_str().unwrap_or_default().to_owned();
+        let wanted = decoded(params["uri"].as_str().unwrap_or_default());
         let version = params["version"].as_i64();
         let open = (state.docs.iter_mut()).find(|(id, d)| {
-            up && id.0 == key.0 && d.language == key.1 && d.synced && uri(id) == wanted
+            up && id.0 == key.0 && d.language == key.1 && d.synced && decoded(&uri(id)) == wanted
         });
         let Some((id, doc)) = open else {
             return;
@@ -180,6 +204,19 @@ impl Manager {
         });
     }
 
+    /// `key`'s open files, at its server, have their diagnostics pulled (its indexing ended, or
+    /// they were turned on again), when it serves them.
+    pub(super) fn repull(&self, state: &mut State, key: &Key) {
+        let capabilities = up(state, key).map(|(running, _)| running.capabilities());
+        let ids: Vec<Id> = (state.docs.iter())
+            .filter(|((w, _), d)| *w == key.0 && d.language == key.1 && d.synced)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.pull_later(state, &id, capabilities.as_ref().unwrap_or(&Value::Null));
+        }
+    }
+
     /// Pulls the open file `id`'s diagnostics, unless it changed since its `pull`-th change;
     /// the answer is dropped when the text moved on meanwhile (the next pull is about that).
     pub(super) async fn pull(&self, id: &Id, pull: u64) {
@@ -202,7 +239,9 @@ impl Manager {
         let mut state = self.state();
         // `unchanged` (a result id the service never sends) or anything else: nothing new.
         let full = answer["kind"] == "full";
-        let fresh = |d: &&mut Doc| full && d.version == version && d.synced;
+        // Turned off meanwhile: nothing.
+        let on = (state.docs.get(id)).is_some_and(|d| Self::diagnosing(&state, &d.language));
+        let fresh = |d: &&mut Doc| full && on && d.version == version && d.synced;
         if let Some(doc) = state.docs.get_mut(id).filter(fresh) {
             let list = take(&mut answer, "items");
             let found = (doc.text.as_ref()).map_or_else(Vec::new, |text| items(text, list));

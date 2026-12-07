@@ -8,7 +8,8 @@
 //!   UI takes is read as its type ([`typed`]): a field of another type ends the link, an
 //!   unknown one is dropped.
 //! - **Lists:** at most [`PROJECTS`] projects, [`SESSIONS`] sessions, [`COMMITS`] commits,
-//!   [`COMMENTS`] review comments, and [`LIST`] items in any other list of a message.
+//!   [`COMMENTS`] review comments, [`DIAGNOSTICS`] diagnostics of a file, and [`LIST`] items
+//!   in any other list of a message.
 //! - **Terminal output:** at most [`UNACKED`] bytes of one terminal's output the UI has not
 //!   acknowledged (9.19), the service stopping at 512 KiB and a read, and [`LINK_UNACKED`] of
 //!   all of a link's terminals.
@@ -68,6 +69,9 @@ const SIZES: &[(&str, &str, (u64, u64))] = &[
 pub(crate) const PEOPLE: usize = 128;
 /// The most mentions a remote's `mentions` lists (29.17: its service keeps 100 a person).
 pub(crate) const MENTIONS: usize = hive_protocol::multiplayer::MENTIONS_MOST;
+/// The most diagnostics a remote's `code_diagnostics` lists (30.4b: its service sends at most
+/// 500), so drawing them never stalls the window.
+pub(crate) const DIAGNOSTICS: usize = hive_protocol::CODE_DIAGNOSTICS;
 /// The most items of any other list in a remote's message (its service lists at most 50,000
 /// files).
 pub(crate) const LIST: usize = 50_000;
@@ -362,6 +366,11 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
     if kind == "mentions" && mentions > MENTIONS {
         return Err(format!(
             "sent {mentions} mentions, over the {MENTIONS} the app takes"
+        ));
+    }
+    if kind == "code_diagnostics" && mentions > DIAGNOSTICS {
+        return Err(format!(
+            "sent {mentions} diagnostics, over the {DIAGNOSTICS} the app takes"
         ));
     }
     walk(message, &kind, "")

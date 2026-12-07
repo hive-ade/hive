@@ -223,6 +223,20 @@ mod tests {
     #[test]
     fn offsets_are_each_offset_for_any_position() {
         let doc = Doc::new("a\r\nbé\rc😀\n\nd\n");
+        // A scan of the text for each position, written apart from `offsets`: the line's
+        // start and the unit after its break (the text's end plus one for the last).
+        let naive = |p: Position| -> Option<usize> {
+            let units = &doc.units;
+            let starts_at = |line: u32| {
+                let ends = (0..units.len()).filter(|&i| breaks(units, i));
+                let mut starts = std::iter::once(0).chain(ends.map(|i| i + 1));
+                starts.nth(line as usize)
+            };
+            let start = starts_at(p.line)?;
+            let end = starts_at(p.line + 1).unwrap_or(units.len() + 1);
+            let at = start + p.character as usize;
+            (at < end).then_some(at)
+        };
         let mut seed = 11;
         let positions: Vec<Position> = (0..2000)
             .map(|_| {
@@ -230,8 +244,10 @@ mod tests {
                 at(line, u32::try_from(next(&mut seed) % 9).unwrap())
             })
             .collect();
-        let one: Vec<Option<usize>> = positions.iter().map(|&p| doc.offset(p)).collect();
+        let one: Vec<Option<usize>> = positions.iter().map(|&p| naive(p)).collect();
         assert_eq!(doc.offsets(&positions), one);
+        let each: Vec<Option<usize>> = positions.iter().map(|&p| doc.offset(p)).collect();
+        assert_eq!(each, one);
         assert!(one.iter().any(Option::is_some) && one.iter().any(Option::is_none));
     }
 

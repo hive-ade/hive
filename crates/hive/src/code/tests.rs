@@ -1322,6 +1322,86 @@ async fn a_server_that_serves_diagnostics_is_asked_once_typing_pauses() {
     fixture.logged("textDocument/didChange", 3).await;
     fixture.no_diagnostics().await;
     assert_eq!(fixture.logged("textDocument/diagnostic", 2).await.len(), 2);
+    // On again: asked at once, not at the next edit (the text is `yabc\ndef\n` now).
+    fixture.settings.code.diagnostics_off.clear();
+    fixture.settings_changed();
+    let now: Vec<hive_protocol::CodeDiagnostic> = (fake_items(3).into_iter())
+        .map(|d| hive_protocol::CodeDiagnostic { to: 7, ..d })
+        .collect();
+    assert_eq!(fixture.diagnostics().await, (1, "a.fk".into(), 3, now));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_failed_while_indexing_is_asked_again_once_it_ends() {
+    let mut fixture = Fixture::new(&["pull=2", "indexing"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    // The first is refused ("still indexing"), then the server ends its progress.
+    assert_eq!(
+        fixture.diagnostics().await,
+        (1, "a.fk".into(), 0, fake_items(2))
+    );
+    assert_eq!(fixture.logged("textDocument/diagnostic", 2).await.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pulled_answer_after_diagnostics_were_turned_off_is_dropped() {
+    let mut fixture = Fixture::new(&["pull=1", "pull-wait"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    fixture.logged("textDocument/diagnostic", 1).await;
+    fixture.settings.code.diagnostics_off = vec!["fake".into()];
+    fixture.settings_changed();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    fixture.no_diagnostics().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_push_names_its_file_however_the_server_escapes_it() {
+    // `(`, `)` and ` ` left unescaped, as rust-analyzer writes some of them.
+    let mut fixture = Fixture::new(&["push=1", "raw-uri"]);
+    fixture.open("a (old).fk", "abc\ndef\n");
+    assert_eq!(
+        fixture.diagnostics().await,
+        (1, "a (old).fk".into(), 0, fake_items(1))
+    );
+    assert_eq!(
+        super::diagnostics::decoded("a%20%28b%29%zz%4"),
+        b"a (b)%zz%4"
+    );
+    assert_eq!(super::diagnostics::decoded("%C3%A9"), "é".as_bytes());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_opened_again_never_repeats_a_version_a_late_push_is_about() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "abc");
+    fixture.status(CodeState::Ready).await;
+    fixture.logged("textDocument/didOpen", 1).await;
+    let id = (fixture.worktree("w"), "a.fk".to_owned());
+    let first = fixture.manager.state().docs[&id].version;
+    // Opened again (a reload): a version above any the file had.
+    fixture.open("a.fk", "xyz");
+    fixture.logged("textDocument/didOpen", 2).await;
+    let again = fixture.manager.state().docs[&id].version;
+    assert!(again > first, "{again} after {first}");
+    let key = (fixture.worktree("w"), "fake".to_owned());
+    let generation = fixture.manager.state().servers[&key].generation;
+    let file = lsp::uri(&format!("{}/a.fk", fixture.worktree("w")));
+    let push = |version: i64| Event::Notified {
+        key: key.clone(),
+        generation,
+        method: "textDocument/publishDiagnostics".into(),
+        params: json!({
+            "uri": file,
+            "version": version,
+            "diagnostics": [{"range": {"start": {"line": 0, "character": 0},
+                                       "end": {"line": 0, "character": 1}}, "message": "m"}],
+        }),
+    };
+    // About the text before: nobody's; about this one: sent.
+    fixture.manager.handle(push(first));
+    fixture.no_diagnostics().await;
+    fixture.manager.handle(push(again));
+    assert_eq!(fixture.diagnostics().await.3.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
