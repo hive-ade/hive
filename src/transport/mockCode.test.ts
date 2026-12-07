@@ -6,7 +6,10 @@ import {
   MOCK_CODE_LOG,
   MOCK_CODE_SERVERS,
   MOCK_HOVER,
+  MOCK_LIBRARY,
+  MOCK_LIBRARY_TEXT,
   MOCK_SYMBOLS,
+  wholeWords,
   wordMatches,
 } from "./mockCode";
 
@@ -150,6 +153,68 @@ test("a hover has the fixed text only over a file whose server is ready (30.4a)"
     [3, ""],
     [4, MOCK_HOVER],
   ]);
+});
+
+test("whole words of a text by line, at their UTF-16 places", () => {
+  expect(wholeWords("a value; values\nvalue = value_x\n", "value")).toEqual([
+    { line: 0, character: 2, length: 5, text: "a value; values" },
+    { line: 1, character: 0, length: 5, text: "value = value_x" },
+  ]);
+  expect(wholeWords("x", "")).toEqual([]);
+  expect(wholeWords("v".repeat(400), "v".repeat(400))[0]?.text).toHaveLength(300);
+});
+
+test("references are the worktree's whole words, from the server once it is ready (30.3)", async () => {
+  const { transport, messages } = await connected();
+  const answers = () => messages.filter((m) => m.type === "references");
+  await transport.findReferences(1, shop.id, "src/a.ts", 0, 0, "value", null);
+  await transport.codeOpen(shop.id, "src/a.ts", "value", null);
+  await transport.trustProject(shop.id, true);
+  await transport.findReferences(2, shop.id, "src/a.ts", 0, 0, "value", null);
+  await transport.findReferences(3, "/nowhere", "a.ts", 0, 0, "value", null);
+  await tick();
+  const [text, server, nowhere] = answers();
+  expect(text).toMatchObject({ id: 1, symbol: "value", source: "text", error: null });
+  expect(server).toMatchObject({ id: 2, source: "server", truncated: false });
+  const found = text?.type === "references" ? text.files : [];
+  expect(found.length).toBeGreaterThan(1);
+  expect(found[0]?.matches[0]).toEqual({
+    line: 1,
+    character: 13,
+    length: 5,
+    text: "export const value = 1;",
+  });
+  expect(nowhere).toMatchObject({
+    files: [],
+    error: "/nowhere is not a worktree of a followed project",
+  });
+});
+
+test("a definition: the fake library first, read-only once named, then the worktree's (30.3)", async () => {
+  const { transport, messages } = await connected();
+  const of = (type: string) => messages.filter((m) => m.type === type);
+  // Never named: refused.
+  await transport.openFile(shop.id, MOCK_LIBRARY, "head");
+  await transport.findDefinition(1, shop.id, "src/a.ts", 0, 1, null);
+  await transport.codeOpen(shop.id, "src/a.ts", "value", null);
+  await transport.trustProject(shop.id, true);
+  await transport.findDefinition(2, shop.id, "src/a.ts", 0, 1, null);
+  await tick();
+  await transport.openFile(shop.id, MOCK_LIBRARY, "head");
+  await tick();
+  const [none, two] = of("definition");
+  expect(none).toEqual({ type: "definition", id: 1, locations: [] });
+  const locations = two?.type === "definition" ? two.locations : [];
+  expect(locations[0]).toEqual({ path: MOCK_LIBRARY, line: 2, character: 10, external: true });
+  expect(locations.slice(1).map((l) => l.external)).toEqual([false, false]);
+  const [refused, read] = of("file");
+  expect(refused).toMatchObject({
+    path: MOCK_LIBRARY,
+    content: null,
+    external: true,
+    error: "not a definition a language server named in this app",
+  });
+  expect(read).toMatchObject({ content: MOCK_LIBRARY_TEXT, external: true, error: null });
 });
 
 test("an open file whose server is ready has the fixed symbols; another, why not (30.4c)", async () => {

@@ -79,6 +79,8 @@ export const REMOTE_TYPES = [
   // Occurrences under the editor's cursor (30.2b): matched to the query by its id.
   "occurrences",
   "hover_info",
+  "references",
+  "definition",
   "symbols",
   "pulls",
   "pull",

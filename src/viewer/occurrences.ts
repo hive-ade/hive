@@ -254,8 +254,13 @@ export function stepOccurrence(view: EditorView, step: 1 | -1): boolean {
  * else the first one shown.
  */
 export function goToOccurrence(step: 1 | -1): void {
+  const view = shownEditor();
+  if (view) stepOccurrence(view, step);
+}
+
+/** The editor a keymap command acts on: the one with the focus, else the first one shown. */
+export function shownEditor(): EditorView | null {
   const focused = document.activeElement?.closest(".cm-editor");
   const dom = focused ?? document.querySelector(".code-view .cm-editor");
-  const view = dom instanceof HTMLElement ? EditorView.findFromDOM(dom) : null;
-  if (view) stepOccurrence(view, step);
+  return dom instanceof HTMLElement ? EditorView.findFromDOM(dom) : null;
 }

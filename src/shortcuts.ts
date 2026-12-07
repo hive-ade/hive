@@ -40,6 +40,7 @@ import {
 import { transport } from "./transport";
 import { goToOccurrence } from "./viewer/occurrences";
 import { sendReference } from "./viewer/reference";
+import { atCursor } from "./viewer/references";
 import { startComment } from "./viewer/review";
 import { composing } from "./window";
 
@@ -218,6 +219,8 @@ const RUNS: Record<string, () => void> = {
   "font-reset": () => zoomTerminals(0),
   "next-occurrence": () => goToOccurrence(1),
   "previous-occurrence": () => goToOccurrence(-1),
+  "go-to-definition": () => atCursor("definition"),
+  "find-references": () => atCursor("references"),
 };
 
 /**

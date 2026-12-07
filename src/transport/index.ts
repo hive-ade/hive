@@ -453,6 +453,32 @@ export interface Transport {
     seq: number,
     on: string | null,
   ): Promise<void>;
+  /**
+   * Every reference across the worktree to `symbol`, the word at the UTF-16 offset `at` of the
+   * open file's text at edit `seq` (30.3); answered by `references` with `id`, from the server
+   * or `git grep` (`symbol` is what it looks for). `on` as for `codeOpen`.
+   */
+  findReferences(
+    id: number,
+    worktree: string,
+    path: string,
+    seq: number,
+    at: number,
+    symbol: string,
+    on: string | null,
+  ): Promise<void>;
+  /**
+   * Where the symbol at the UTF-16 offset `at` of the open file's text at edit `seq` is defined
+   * (30.3); answered by `definition` with `id`. `on` as for `codeOpen`.
+   */
+  findDefinition(
+    id: number,
+    worktree: string,
+    path: string,
+    seq: number,
+    at: number,
+    on: string | null,
+  ): Promise<void>;
   /** Answered by `settings` (also sent after every `welcome`). */
   getSettings(): Promise<void>;
   /** Saves the whole settings; answered by `settings`, or `settings_failed` with nothing saved. */

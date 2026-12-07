@@ -980,7 +980,8 @@
       "mime": "image/png",
       "token": "t",
       "version": "4-1"
-    }
+    },
+    "external": false
   },
   {
     "type": "file_range",
@@ -1116,6 +1117,39 @@
       }
     ],
     "source": "server"
+  },
+  {
+    "type": "references",
+    "id": 9,
+    "symbol": "show",
+    "files": [
+      {
+        "path": "src/a.ts",
+        "matches": [
+          {
+            "line": 4,
+            "character": 2,
+            "length": 4,
+            "text": "  show();"
+          }
+        ]
+      }
+    ],
+    "source": "text",
+    "truncated": false,
+    "error": null
+  },
+  {
+    "type": "definition",
+    "id": 10,
+    "locations": [
+      {
+        "path": "/usr/lib/node_modules/x/index.d.ts",
+        "line": 12,
+        "character": 4,
+        "external": true
+      }
+    ]
   },
   {
     "type": "symbols",

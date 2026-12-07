@@ -2506,6 +2506,45 @@ impl Host {
         self.link().send(0, &outline)
     }
 
+    /// Every reference to `symbol`, the word at the offset `at` of the open file's text at
+    /// `seq` (30.3); the answer arrives as `references` with `id`.
+    pub fn find_references(
+        &self,
+        id: u64,
+        (worktree, path): (String, String),
+        seq: u64,
+        (at, symbol): (u32, String),
+    ) -> Result<(), String> {
+        let find = Control::FindReferences {
+            id,
+            worktree,
+            path,
+            seq,
+            at,
+            symbol,
+        };
+        self.link().send(0, &find)
+    }
+
+    /// Where the symbol at the offset `at` of the open file's text at `seq` is defined (30.3);
+    /// the answer arrives as `definition` with `id`.
+    pub fn find_definition(
+        &self,
+        id: u64,
+        (worktree, path): (String, String),
+        seq: u64,
+        at: u32,
+    ) -> Result<(), String> {
+        let find = Control::FindDefinition {
+            id,
+            worktree,
+            path,
+            seq,
+            at,
+        };
+        self.link().send(0, &find)
+    }
+
     /// The answer arrives as `file`.
     pub fn open_file(&self, worktree: String, path: String, base: DiffBase) -> Result<(), String> {
         let open = Control::OpenFile {
@@ -3387,6 +3426,8 @@ const REMOTE_TO_UI: &[&str] = &[
     "code_log",
     "occurrences",
     "hover_info",
+    "references",
+    "definition",
     "symbols",
     "pulls",
     "pull",
@@ -4037,6 +4078,35 @@ pub mod commands {
         id: u64,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.cancel_query(id)
+    }
+
+    /// `word`: the offset asked about and the word there (`[at, symbol]`).
+    #[tauri::command]
+    pub fn find_references(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        word: (u32, String),
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .find_references(id, (worktree, path), seq, word)
+    }
+
+    #[tauri::command]
+    pub fn find_definition(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        at: u32,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .find_definition(id, (worktree, path), seq, at)
     }
 
     #[tauri::command]

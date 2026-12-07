@@ -4314,6 +4314,37 @@ button.result-file:hover,
   border-radius: 2px;
 }
 
+/* The References view (30.3): its title over the files, as the files' search bar sits. */
+.references-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-small);
+}
+
+.references-symbol {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+/* `--text-3` is 3.6:1 on the panel (axe): the counts and folders take `--text-2`. */
+.references-count,
+.references-list .result-folder {
+  color: var(--text-2);
+}
+
+.references-count {
+  flex: none;
+  font-size: var(--fs-meta);
+}
+
 /* The sidebar's Sessions (Claude Code's logs of the followed projects) */
 .sessions-search {
   flex-direction: row;

@@ -40,7 +40,7 @@ import type {
 import { DEFAULT_SETTINGS, NO_SCRIPTS, scriptsOf } from "../store";
 import type { Tray } from "../tray";
 import type { Transport } from ".";
-import { createMockCode } from "./mockCode";
+import { createMockCode, MOCK_LIBRARY, MOCK_LIBRARY_TEXT, wholeWords } from "./mockCode";
 import { createMockGit } from "./mockGit";
 import { createMockPulls } from "./mockPulls";
 import { createMockRuns } from "./mockRuns";
@@ -1591,6 +1591,16 @@ export function createMockTransport(
       path,
       written,
     );
+  /** `symbol`'s whole words in the worktree's fake files (30.3), or why it has none. */
+  const referencesIn = (worktree: string, symbol: string) => {
+    const shown = worktreeAt(worktree);
+    if (!shown) return { files: [], error: `${worktree} is not a worktree of a followed project` };
+    const found = (files.get(worktree) ?? mockFiles(shown)).map((path) => ({
+      path,
+      matches: wholeWords(fileAt(worktree, path).content ?? "", symbol),
+    }));
+    return { files: found.filter((f) => f.matches.length > 0), error: null };
+  };
   // Folders created by `createFolder`, by `<worktree>/<path>` (git lists no empty folder).
   const folders = new Set<string>();
   // Moves the listed file or folder `from` (null: none) to `to` (a new folder when `folder`),
@@ -2375,6 +2385,15 @@ export function createMockTransport(
       later({ type: "search_results", ...answer, matches, error: null });
     },
     async openFile(worktree, path, base) {
+      // A definition's file outside the worktree (30.3, Q5): read-only, only once one named it.
+      if (path.startsWith("/")) {
+        const named = code.named.has(path);
+        const none = { content: null, base: null, version: null, binary: false, too_large: false };
+        const read = named
+          ? { ...none, content: MOCK_LIBRARY_TEXT, error: null }
+          : { ...none, error: "not a definition a language server named in this app" };
+        return void later({ type: "file", worktree, path, ...read, external: true });
+      }
       // A folder project's file has no base (23.1).
       const folder = holder(worktree)?.folder;
       const read = fileAt(worktree, path);
@@ -2472,6 +2491,28 @@ export function createMockTransport(
     },
     async outline(id, worktree, path) {
       code.outline(id, worktree, path);
+    },
+    async findReferences(id, worktree, path, _seq, _at, symbol) {
+      // A ready server's, else `git grep`'s: here both are the worktree's whole words.
+      const source = code.ready(worktree, path) ? "server" : "text";
+      const listed = referencesIn(worktree, symbol);
+      later({ type: "references", id, symbol, source, truncated: false, ...listed });
+    },
+    async findDefinition(id, worktree, path, _seq, at) {
+      // A ready server's: the fake library's, then the first files holding the name.
+      const word = code.ready(worktree, path) ? code.wordAt(worktree, path, at) : "";
+      if (!word) return void later({ type: "definition", id, locations: [] });
+      code.named.add(MOCK_LIBRARY);
+      const library = { path: MOCK_LIBRARY, line: 2, character: 10, external: true };
+      const here = referencesIn(worktree, word)
+        .files.slice(0, 2)
+        .map(({ path, matches: [m] }) => ({
+          path,
+          line: m?.line ?? 0,
+          character: m?.character ?? 0,
+          external: false,
+        }));
+      later({ type: "definition", id, locations: [library, ...here] });
     },
     async openInEditor(worktree, path, reveal) {
       // An empty path is the worktree's folder.

@@ -184,6 +184,7 @@ A program in Hive's terminals, such as Claude Code's Computer Use, gets its macO
 | Copy / paste in the terminal | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |
 | Save (in the editor) | Ctrl+S | ⌘S |
 | Next / previous occurrence of the symbol under the cursor (in the editor) | F7 / Shift+F7 | F7 / ⇧F7 |
+| Go to definition / find all references (in the editor; or Ctrl+click / ⌘-click a name) | F12 / Shift+F12 | F12 / ⇧F12 |
 | Move in the tree | ↑ ↓ ← → Enter | ↑ ↓ ← → Enter |
 
 Every other key goes to the terminal untouched.

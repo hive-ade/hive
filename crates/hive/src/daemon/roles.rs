@@ -259,6 +259,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::CancelQuery { .. }
         // Hover (30.4a): a question to the owner's servers, as `code_open`.
         | Control::Hover { .. }
+        // References and definitions (30.3): questions to the owner's servers, as `hover`.
+        | Control::FindReferences { .. }
+        | Control::FindDefinition { .. }
         | Control::Outline { .. }
         | Control::ListAgents => Rule::NotAllowed,
         Control::AgentListed { .. }
@@ -268,6 +271,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::CodeServers { .. }
         | Control::Occurrences { .. }
         | Control::HoverInfo { .. }
+        | Control::References { .. }
+        | Control::Definition { .. }
         | Control::Symbols { .. }
         | Control::Welcome { .. }
         | Control::VersionMismatch { .. }
@@ -503,7 +508,8 @@ tables! {
             | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled
             | CodeOpen | CodeEdit | CodeClose | CodeStatus | RestartCodeServer | TrustProject
             | GetCodeLog | CodeLog | ListCodeServers | CodeServers | Hover | HoverInfo
-            | FindOccurrences | Occurrences | CancelQuery | Outline | Symbols;
+            | FindOccurrences | Occurrences | CancelQuery | Outline | Symbols | FindReferences
+            | References | FindDefinition | Definition;
     }
 }
 

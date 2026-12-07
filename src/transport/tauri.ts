@@ -157,6 +157,17 @@ export const tauriTransport: Transport = {
   findOccurrences: (id, worktree, path, seq, at, on) =>
     quiet("find_occurrences", { id, worktree, path, seq, at, host: on ?? undefined }),
   cancelQuery: (id, on) => quiet("cancel_query", { id, host: on ?? undefined }),
+  findReferences: (id, worktree, path, seq, at, symbol, on) =>
+    quiet("find_references", {
+      id,
+      worktree,
+      path,
+      seq,
+      word: [at, symbol],
+      host: on ?? undefined,
+    }),
+  findDefinition: (id, worktree, path, seq, at, on) =>
+    quiet("find_definition", { id, worktree, path, seq, at, host: on ?? undefined }),
   hover: (id, worktree, path, seq, at, on) =>
     quiet("hover", { id, worktree, path, seq, at, host: on ?? undefined }),
   outline: (id, worktree, path, seq, on) =>

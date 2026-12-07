@@ -62,6 +62,8 @@ pub const COMMAND_IDS: &[&str] = &[
     "font-reset",
     "next-occurrence",
     "previous-occurrence",
+    "go-to-definition",
+    "find-references",
 ];
 
 /// The longest shortcut, and the longest piece of user text quoted in a problem, in bytes.

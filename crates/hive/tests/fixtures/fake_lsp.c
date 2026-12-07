@@ -26,11 +26,21 @@
  *   highlight-late  as `highlight`, but answers it 0.5 s late
  *   hover         says it can hover; answers `textDocument/hover` by the position's line:
  *                 0 a string, 1 a list of MarkedStrings with a range, 2 plain text, 3 Markdown
- *                 of 36,000 bytes of "€", 4 a range past the text, any other `null`
+ *                 of 36,000 bytes of "€", 4 a range past the text, 5 an error, any other `null`
  *   symbols       says it lists symbols (`documentSymbolProvider`)
  *   symbols-flat  answers `textDocument/documentSymbol` with a flat list, not a tree
  *   symbols-many  answers it with 5002 symbols
  *   symbols-slow  answers it after 500 ms
+ *   references    offers `referencesProvider` and `definitionProvider` (30.3). References: the
+ *                 position asked about (three characters), `b.fk` at 0:0–0:2, `../out.fk`
+ *                 (outside the root) and `a.fk` on line 99. Definitions by the position's line:
+ *                 0 `b.fk` at 1:4; 1 a `LocationLink` to `../out.fk` at 0:3, then `b.fk` at
+ *                 0:0; 2 `../link.fk` (a link there); any other `null`
+ *   references-slow  as `references`, but answers them only by being cancelled
+ *   references-many  as `references`, but answers references with 2500 of the position asked
+ *   references-late  as `references`, but answers references 0.5 s late
+ *
+ * Paths are the `rootUri` of `initialize` and what follows it.
  *
  * Every message it reads is appended, one per line, to the file a `log=<path>` argument names. Other
  * requests are answered `{"method": <their method>}`; `test/error` with an error, `test/big`
@@ -163,6 +173,12 @@ static void hover(long id, long line) {
       "\"end\":{\"line\":9,\"character\":1}}}",
   };
   char head[128];
+  if (line == 5) {
+    snprintf(head, sizeof head,
+             "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"error\":{\"code\":-32603,\"message\":\"no\"}}", id);
+    send_body(head);
+    return;
+  }
   snprintf(head, sizeof head, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":", id);
   if (line == 3) {
     size_t size = 36000 + 256;
@@ -181,11 +197,77 @@ static void hover(long id, long line) {
   send_body(reply);
 }
 
+/* A location: `uri` with a range on `line` from `from` to `to`, into `out` (`size` bytes). */
+static int location(char *out, size_t size, const char *uri, long line, long from, long to) {
+  return snprintf(out, size,
+                  "{\"uri\":\"%s\",\"range\":{\"start\":{\"line\":%ld,\"character\":%ld},"
+                  "\"end\":{\"line\":%ld,\"character\":%ld}}}",
+                  uri, line, from, line, to);
+}
+
+/* The answer to `textDocument/references` `id` about `uri` at `line`:`character`. */
+static void references(long id, const char *root, const char *uri, long line, long character,
+                       int many) {
+  size_t size = 2600 * 600;
+  char *big = malloc(size);
+  if (!big) return;
+  char path[700];
+  int n = snprintf(big, size, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":[", id);
+  if (many) {
+    for (int i = 0; i < 2500; i++) {
+      if (i) n += snprintf(big + n, size - n, ",");
+      n += location(big + n, size - n, uri, line, character, character + 3);
+    }
+  } else {
+    n += location(big + n, size - n, uri, line, character, character + 3);
+    snprintf(path, sizeof path, "%s/b.fk", root);
+    n += snprintf(big + n, size - n, ",");
+    n += location(big + n, size - n, path, 0, 0, 2);
+    snprintf(path, sizeof path, "%s/../out.fk", root);
+    n += snprintf(big + n, size - n, ",");
+    n += location(big + n, size - n, path, 0, 0, 1);
+    n += snprintf(big + n, size - n, ",");
+    n += location(big + n, size - n, uri, 99, 0, 1);
+  }
+  snprintf(big + n, size - n, "]}");
+  send_body(big);
+  free(big);
+}
+
+/* The answer to `textDocument/definition` `id` at `line`. */
+static void definition(long id, const char *root, long line) {
+  char reply[4096], path[700], other[700];
+  int n = snprintf(reply, sizeof reply, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":", id);
+  snprintf(path, sizeof path, "%s/b.fk", root);
+  if (line == 0) {
+    n += location(reply + n, sizeof reply - n, path, 1, 4, 5);
+  } else if (line == 1) {
+    snprintf(other, sizeof other, "%s/../out.fk", root);
+    n += snprintf(reply + n, sizeof reply - n,
+                  "[{\"targetUri\":\"%s\",\"targetRange\":{\"start\":{\"line\":0,\"character\":0},"
+                  "\"end\":{\"line\":2,\"character\":0}},\"targetSelectionRange\":{\"start\":"
+                  "{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":4}}},",
+                  other);
+    n += location(reply + n, sizeof reply - n, path, 0, 0, 1);
+    n += snprintf(reply + n, sizeof reply - n, "]");
+  } else if (line == 2) {
+    snprintf(other, sizeof other, "%s/../link.fk", root);
+    n += location(reply + n, sizeof reply - n, other, 0, 0, 1);
+  } else {
+    n += snprintf(reply + n, sizeof reply - n, "null");
+  }
+  snprintf(reply + n, sizeof reply - n, "}");
+  send_body(reply);
+}
+
 int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++)
     if (strncmp(argv[i], "log=", 4) == 0) log_path = argv[i] + 4;
   char reply[1024];
+  char root[512] = "";
   long slow = -1;
+  int refs = has(argc, argv, "references") || has(argc, argv, "references-slow") ||
+             has(argc, argv, "references-many") || has(argc, argv, "references-late");
   if (has(argc, argv, "crash-start")) return 3;
   while (has(argc, argv, "noread")) pause();
   if (has(argc, argv, "hang")) signal(SIGTERM, SIG_IGN);
@@ -211,14 +293,16 @@ int main(int argc, char **argv) {
     long id = number_field(body, "id");
     if (strcmp(method, "initialize") == 0) {
       if (has(argc, argv, "slow-init")) sleep(2);
+      string_field(body, "rootUri", root, sizeof root);
       int highlight = has(argc, argv, "highlight") || has(argc, argv, "highlight-slow") ||
                       has(argc, argv, "highlight-many") || has(argc, argv, "highlight-late");
       snprintf(reply, sizeof reply,
-               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d%s%s%s}}}",
+               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d%s%s%s%s}}}",
                id, has(argc, argv, "full") ? 1 : 2,
                highlight ? ",\"documentHighlightProvider\":true" : "",
                has(argc, argv, "hover") ? ",\"hoverProvider\":true" : "",
-               has(argc, argv, "symbols") ? ",\"documentSymbolProvider\":true" : "");
+               has(argc, argv, "symbols") ? ",\"documentSymbolProvider\":true" : "",
+               refs ? ",\"referencesProvider\":true,\"definitionProvider\":{}" : "");
       send_body(reply);
       if (has(argc, argv, "flood")) {
         printf("Content-Length: 17000000\r\n\r\n{");
@@ -263,9 +347,18 @@ int main(int argc, char **argv) {
         slow = -1;
       }
     } else if (id >= 0 && method[0]) {
+      int asks_references = strcmp(method, "textDocument/references") == 0;
       if (strcmp(method, "textDocument/hover") == 0) {
         hover(id, number_field(body, "line"));
-      } else if (strcmp(method, "test/slow") == 0 ||
+      } else if (asks_references && !has(argc, argv, "references-slow")) {
+        char uri[700] = "";
+        string_field(body, "uri", uri, sizeof uri);
+        if (has(argc, argv, "references-late")) usleep(500000);
+        references(id, root, uri, number_field(body, "line"), number_field(body, "character"),
+                   has(argc, argv, "references-many"));
+      } else if (strcmp(method, "textDocument/definition") == 0) {
+        definition(id, root, number_field(body, "line"));
+      } else if (strcmp(method, "test/slow") == 0 || asks_references ||
           (strcmp(method, "textDocument/documentHighlight") == 0 && has(argc, argv, "highlight-slow"))) {
         slow = id;
       } else if (strcmp(method, "textDocument/documentHighlight") == 0 && has(argc, argv, "highlight-many")) {

@@ -3,12 +3,14 @@
 //! lists. The owner's alone ([`super::roles`]); every app hears of each server's status.
 
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 
-use hive_protocol::{CODE_TEXT_LIMIT, Control};
+use hive_protocol::{CODE_TEXT_LIMIT, CodeSource, Control};
 
 use super::State;
 use super::session::Session;
+use crate::code::references::{self, Kind, Located};
 use crate::code::{discover, outline};
 use crate::file;
 use crate::projects::Projects;
@@ -169,6 +171,151 @@ impl State {
             if let Some(reply) = asked.await {
                 state.reply(&session, 0, &reply);
             }
+        });
+    }
+
+    /// `find_references` `id` (30.3), off the frame loop: the server's references in the
+    /// worktree, else `symbol`'s whole-word text matches (`git grep`); nothing when the text
+    /// moved past `seq` or it was cancelled (`cancel_query` kills the search too).
+    pub(super) fn find_references(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        (id, seq, at): (u64, u64, u32),
+        (worktree, path): (String, String),
+        symbol: String,
+    ) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let place = (worktree.as_str(), path.as_str());
+            let found = state.references(session.id, (id, seq, at), place, symbol);
+            if let Some(reply) = found.await {
+                state.reply(&session, 0, &reply);
+            }
+        });
+    }
+
+    /// [`State::find_references`]' answer, `None` when it is not answered.
+    async fn references(
+        &self,
+        session: u64,
+        (id, seq, at): (u64, u64, u32),
+        (worktree, path): (&str, &str),
+        symbol: String,
+    ) -> Option<Control> {
+        let answer = |files, source, truncated, error| {
+            let (files, truncated) = references::within_budget(files, truncated);
+            Control::References {
+                id,
+                symbol: symbol.clone(),
+                files,
+                source,
+                truncated,
+                error,
+            }
+        };
+        // Checked once, for either answer.
+        if let Err(err) = references::check_symbol(&symbol) {
+            return Some(answer(
+                Vec::new(),
+                CodeSource::Text,
+                false,
+                Some(err.to_string()),
+            ));
+        }
+        let located =
+            self.code
+                .locate((session, seq), (worktree, path), (at, id), Kind::References);
+        let (files, source, truncated, error) = match located.await? {
+            // A panel waits for it: never left without an answer.
+            Located::Outdated => {
+                let outdated = Some(references::OUTDATED.to_owned());
+                (Vec::new(), CodeSource::Server, false, outdated)
+            }
+            Located::Server(locations, truncated) => {
+                let buffer = |path: &str| self.code.buffer(worktree, path);
+                let files = tokio::task::block_in_place(|| {
+                    references::reference_files(Path::new(worktree), &locations, buffer)
+                });
+                (files, CodeSource::Server, truncated, None)
+            }
+            Located::NoServer => {
+                let search = async {
+                    let (dir, plain) =
+                        tokio::task::block_in_place(|| self.projects.tree(worktree))?;
+                    references::text_matches(&dir, plain.as_deref(), &symbol).await
+                };
+                match self.code.run_query((session, id), search).await? {
+                    Ok((files, truncated)) => (files, CodeSource::Text, truncated, None),
+                    Err(err) => (Vec::new(), CodeSource::Text, false, Some(err.to_string())),
+                }
+            }
+        };
+        Some(answer(files, source, truncated, error))
+    }
+
+    /// `find_definition` `id` (30.3), off the frame loop: the server's definitions, none
+    /// without one; nothing when the text moved past `seq` or it was cancelled. The files it
+    /// names outside the worktree become the session's to open (Q5).
+    pub(super) fn find_definition(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        (id, seq, at): (u64, u64, u32),
+        (worktree, path): (String, String),
+    ) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let place = (worktree.as_str(), path.as_str());
+            if let Some(reply) = state.definition(session.id, (id, seq, at), place).await {
+                state.reply(&session, 0, &reply);
+            }
+        });
+    }
+
+    /// [`State::find_definition`]'s answer, `None` when it is not answered.
+    async fn definition(
+        &self,
+        session: u64,
+        (id, seq, at): (u64, u64, u32),
+        (worktree, path): (&str, &str),
+    ) -> Option<Control> {
+        let located =
+            self.code
+                .locate((session, seq), (worktree, path), (at, id), Kind::Definition);
+        let locations = match located.await? {
+            // No panel waits for it: an answer about another text is none.
+            Located::Outdated => return None,
+            Located::NoServer => Vec::new(),
+            Located::Server(locations, _) => {
+                let (found, named) = tokio::task::block_in_place(|| {
+                    references::definitions(Path::new(worktree), &locations)
+                });
+                self.code.name(session, named);
+                found
+            }
+        };
+        Some(Control::Definition { id, locations })
+    }
+
+    /// `open_file` of an absolute `path` (30.3, Q5), off the frame loop: read-only, and only a
+    /// file a definition named to this session (never a teammate's: they ask none), resolved
+    /// again as it was named.
+    pub(super) fn open_external(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        worktree: String,
+        path: String,
+    ) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let named = session.owner() && state.code.named(session.id, Path::new(&path));
+            let read = if named {
+                tokio::task::block_in_place(|| file::read_external(Path::new(&path)))
+            } else {
+                Err(io::Error::other(
+                    "not a definition a language server named in this app",
+                ))
+            };
+            state.reply(&session, 0, &file::external(worktree, path, read));
         });
     }
 

@@ -63,6 +63,23 @@ impl Doc {
         positions.iter().map(offset).collect()
     }
 
+    /// Its lines as LSP counts them, each without its break (30.3: a reference's line).
+    pub fn lines(&self) -> Vec<&[u16]> {
+        let starts = starts(&self.units);
+        let ends = starts.iter().skip(1).map(|&next| {
+            // Before its break: `\n`, `\r\n` or `\r`.
+            let crlf =
+                next >= 2 && self.units[next - 2..next] == [u16::from(b'\r'), u16::from(b'\n')];
+            next - if crlf { 2 } else { 1 }
+        });
+        let ends = ends.chain(std::iter::once(self.units.len()));
+        starts
+            .iter()
+            .zip(ends)
+            .map(|(&start, end)| &self.units[start..end])
+            .collect()
+    }
+
     /// Applies `changes` in order, each on the text the one before left; their LSP ranges, each
     /// in the text before it. Refused at the first that is outside the text or would take it
     /// past [`CODE_TEXT_LIMIT`] units (the text is then the one before it). The lines are
@@ -152,6 +169,17 @@ mod tests {
 
     fn apply(doc: &mut Doc, change: CodeChange) -> Result<(Position, Position), String> {
         doc.apply_all(&[change]).map(|ranges| ranges[0])
+    }
+
+    #[test]
+    fn lines_are_the_positions_lines_without_their_breaks() {
+        let text = |units: &[u16]| String::from_utf16(units).unwrap();
+        let doc = Doc::new("a\nbc\r\nd\re😀f\r\r\n\n");
+        let lines: Vec<String> = doc.lines().into_iter().map(text).collect();
+        assert_eq!(lines, ["a", "bc", "d", "e😀f", "", "", ""]);
+        assert_eq!(Doc::new("").lines(), [&[] as &[u16]]);
+        assert_eq!(Doc::new("\r\n").lines().len(), 2);
+        assert_eq!((doc.position(12), doc.position(13)), (at(3, 4), at(4, 0)));
     }
 
     #[test]
