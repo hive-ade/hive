@@ -528,6 +528,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_definition_outside_the_worktree_is_its_resolved_regular_file() {
         let tmp = tempfile::tempdir().unwrap();
