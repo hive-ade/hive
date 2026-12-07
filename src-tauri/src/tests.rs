@@ -1822,6 +1822,21 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     assert_eq!(service.control().await, (0, Control::GetShared));
     hive.open_shared().unwrap();
     assert_eq!(service.control().await, (0, Control::OpenShared));
+    hive.list_themes().unwrap();
+    assert_eq!(service.control().await, (0, Control::ListThemes));
+    hive.create_theme("dusk".into(), "Dusk".into(), "one-dark".into())
+        .unwrap();
+    let create = Control::CreateTheme {
+        id: "dusk".into(),
+        name: "Dusk".into(),
+        extends: "one-dark".into(),
+    };
+    assert_eq!(service.control().await, (0, create));
+    hive.open_theme("dusk".into()).unwrap();
+    let open = Control::OpenTheme { id: "dusk".into() };
+    assert_eq!(service.control().await, (0, open));
+    hive.open_themes_folder().unwrap();
+    assert_eq!(service.control().await, (0, Control::OpenThemesFolder));
     service
         .send(0, Control::Projects { projects: vec![] })
         .await;
@@ -2423,6 +2438,11 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     let cancel = hive.act_on_run("/r".into(), 1, RunAction::Cancel, None);
     assert_eq!(cancel, not_connected);
     assert_eq!(hive.open_settings_file(), not_connected);
+    assert_eq!(hive.list_themes(), not_connected);
+    let create = hive.create_theme("d".into(), "D".into(), "one-dark".into());
+    assert_eq!(create, not_connected);
+    assert_eq!(hive.open_theme("d".into()), not_connected);
+    assert_eq!(hive.open_themes_folder(), not_connected);
     assert_eq!(hive.get_diagnostics(), not_connected);
     assert_eq!(hive.search_files("/r".into(), "q".into()), not_connected);
     assert_eq!(
@@ -2831,7 +2851,11 @@ fn commands_reach_the_managed_hive() {
             open_settings_file,
             get_diagnostics,
             get_shared,
-            open_shared
+            open_shared,
+            list_themes,
+            create_theme,
+            open_theme,
+            open_themes_folder
         ])
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -3073,6 +3097,13 @@ fn commands_reach_the_managed_hive() {
         ("get_diagnostics", &json!({})),
         ("get_shared", &json!({})),
         ("open_shared", &json!({})),
+        ("list_themes", &json!({})),
+        (
+            "create_theme",
+            &json!({"id": "dusk", "name": "Dusk", "extends": "one-dark"}),
+        ),
+        ("open_theme", &json!({"id": "dusk"})),
+        ("open_themes_folder", &json!({})),
     ] {
         assert_eq!(invoke(&webview, cmd, args.clone()), not_connected, "{cmd}");
     }

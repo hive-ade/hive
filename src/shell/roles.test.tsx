@@ -97,6 +97,8 @@ const VIEWER_PALETTE = [
   ...["Files", "Diff", "Comments", "Scripts", "References", "PRs", "Actions", "Sessions"].map(
     (v) => `Show ${v}`,
   ),
+  // This Mac's theme, never a file of alice's host (30.5).
+  "Theme: Select…",
 ];
 const chats = () => tree().queryAllByRole("button", { name: /^New chat in/ });
 

@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { keyLabel, mac, mod } from "./host";
+import { pickTheme } from "./theme";
 
 const LABELS = ["Files", "Diff", "Comments", "Scripts", "References", "PRs", "Actions", "Sessions"];
 const RAIL_WIDTH = 36;
@@ -149,9 +150,7 @@ for (const theme of ["one-light", "one-dark"]) {
         "aria-selected",
         "true",
       );
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
+      await pickTheme(page, theme);
       const look = () =>
         panel.evaluate((aside) => {
           const rail = aside.querySelector(".panel-rail") as HTMLElement;

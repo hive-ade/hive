@@ -31,8 +31,8 @@ import {
 } from "./shell/WorktreeMenu";
 import { WorktreePicker } from "./shell/WorktreePicker";
 import { installShortcuts } from "./shortcuts";
-import { appliedTheme, useHive } from "./store";
-import { guardClose, nativeTheme } from "./window";
+import { useHive } from "./store";
+import { guardClose } from "./window";
 
 export function App() {
   const sidebarShown = useHive((s) => s.sidebarShown);
@@ -41,23 +41,11 @@ export function App() {
   // A question asked from a dialog keeps that dialog open underneath, edits and all.
   const under = useHive((s) => (s.modal === "confirm" ? s.question?.back : s.modal));
   const hasProjects = useHive((s) => Object.keys(s.projects ?? {}).length > 0);
-  const setting = useHive((s) => s.settings.appearance.theme);
-  const theme = useHive(appliedTheme);
   const focused = useHive((s) => s.focused);
   // Nothing works without the service: the workspace is inert under the block (#29).
   // The title bar stays usable, so the window can still be closed.
   useEffect(installShortcuts, []);
   useEffect(() => guardClose(confirmClose), []);
-  // The theme's CSS variables hang off this attribute (src/styles.css); the window follows.
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    nativeTheme(setting, theme);
-  }, [setting, theme]);
-  // The diff's colours (28.6): their CSS variables hang off this one, in either theme.
-  const diffColors = useHive((s) => s.settings.appearance.diff_colors);
-  useEffect(() => {
-    document.documentElement.dataset.diffColors = diffColors;
-  }, [diffColors]);
   // The endless animations rest while Hive is not focused (D19.8, src/styles.css).
   useEffect(() => {
     document.documentElement.toggleAttribute("data-focused", focused);
@@ -87,6 +75,7 @@ export function App() {
         {modal === "settings" && !blocked && <SettingsDialog />}
         {modal === "remove-merged" && !blocked && <RemoveMergedDialog />}
         {modal === "palette" && !blocked && <Palette />}
+        {modal === "themes" && !blocked && <Palette themes />}
         {modal === "file-name" && !blocked && <FileNameDialog />}
         {modal === "confirm" && !blocked && <ConfirmDialog />}
         {modal === "new-pull" && !blocked && <NewPullDialog />}

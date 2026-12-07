@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { mod } from "./host";
+import { ONE_LIGHT, pickTheme } from "./theme";
 
 // D18.10 (a, b, d): a window that tiles, a System theme and the launch colour, and macOS' own
 // cursor. D20.5: the prototype's scrollbars on every platform, native controls in the theme.
@@ -59,23 +60,32 @@ test.describe("half a 13-inch screen (18.32)", () => {
 test("the page launches in the last run's theme, before the service's settings", async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    localStorage.setItem("hive.theme", "one-light");
-    // The theme when the app's first render reaches the page.
+  // The look the last run kept (30.5: `hive.theme.vars`), One Light's.
+  const look = JSON.stringify({ appearance: "light", vars: ONE_LIGHT.vars });
+  await page.addInitScript((look) => {
+    localStorage.setItem("hive.theme.vars", look);
+    // The appearance when the app's first render reaches the page.
     document.addEventListener("DOMContentLoaded", () => {
       const root = document.getElementById("root") as HTMLElement;
       const first = new MutationObserver(() => {
-        (window as { launch?: string }).launch = document.documentElement.dataset.theme;
+        (window as { launch?: string }).launch = document.documentElement.dataset.appearance;
         first.disconnect();
       });
       first.observe(root, { childList: true });
     });
-  });
-  // A service that never answers: no settings arrive, the last run's theme stays.
+  }, look);
+  // A service that never answers: no theme arrives, the last run's stays.
   await page.goto("/?mock=disconnected");
   await expect(page.getByRole("alertdialog")).toBeVisible();
-  expect(await page.evaluate(() => (window as { launch?: string }).launch)).toBe("one-light");
+  expect(await page.evaluate(() => (window as { launch?: string }).launch)).toBe("light");
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(240, 240, 238)");
+  // A kept look someone else wrote, with a value that could leave its declaration: ignored.
+  const bad = JSON.stringify({ appearance: "light", vars: { "--bg": "red;}body{color:red" } });
+  await page.addInitScript((bad) => localStorage.setItem("hive.theme.vars", bad), bad);
+  await page.goto("/?mock=disconnected");
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(40, 44, 51)");
+  expect(await page.locator("style#theme").count()).toBe(0);
 });
 
 test("System follows the system's appearance, live (18.33)", async ({ page }) => {
@@ -83,19 +93,21 @@ test("System follows the system's appearance, live (18.33)", async ({ page }) =>
   await page.goto("/");
   await expect(page.getByRole("navigation", { name: "Projects" })).toBeVisible();
   const root = page.locator("html");
-  await expect(root).toHaveAttribute("data-theme", "one-dark");
+  await expect(root).toHaveAttribute("data-appearance", "dark");
   await page.keyboard.press(`${mod}+Comma`);
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("button", { name: "Appearance" }).click();
   await dialog.getByRole("combobox", { name: "Theme" }).click();
   await page.getByRole("option", { name: "System" }).click();
-  await expect(root).toHaveAttribute("data-theme", "one-light");
+  await expect(root).toHaveAttribute("data-appearance", "light");
   await page.emulateMedia({ colorScheme: "dark" });
-  await expect(root).toHaveAttribute("data-theme", "one-dark");
+  await expect(root).toHaveAttribute("data-appearance", "dark");
   await page.emulateMedia({ colorScheme: "light" });
-  await expect(root).toHaveAttribute("data-theme", "one-light");
-  // Kept for the next launch.
-  expect(await page.evaluate(() => localStorage.getItem("hive.theme"))).toBe("system");
+  await expect(root).toHaveAttribute("data-appearance", "light");
+  // Both looks are kept for the next launch, which picks one by the appearance then.
+  const kept = await page.evaluate(() => localStorage.getItem("hive.theme.vars"));
+  const both = JSON.parse(kept ?? "{}");
+  expect([both.dark?.appearance, both.light?.appearance]).toEqual(["dark", "light"]);
 });
 
 for (const [platform, userAgent] of [
@@ -139,14 +151,11 @@ for (const [platform, userAgent] of [
 test("native controls follow the theme's colour scheme (D20.5)", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("navigation", { name: "Projects" })).toBeVisible();
-  const root = page.locator("html");
   for (const [theme, scheme] of [
     ["one-dark", "dark"],
     ["one-light", "light"],
   ] as const) {
-    await root.evaluate((e, theme) => {
-      e.dataset.theme = theme;
-    }, theme);
+    await pickTheme(page, theme);
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(
       scheme,
     );

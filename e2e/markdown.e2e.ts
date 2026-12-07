@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { keyLabel, mod } from "./host";
+import { ONE_LIGHT, pickTheme, THEMES } from "./theme";
 
 test("markdown: the eye and Ctrl+Shift+V show a Markdown file rendered; Ctrl+S shows the text (11.2)", async ({
   page,
@@ -105,10 +106,7 @@ test("markdown: the preview's document style in light and dark (14.6)", async ({
   await expect(rendered.locator(".tok-keyword").first()).toHaveText("export");
 
   for (const theme of ["dark", "light"]) {
-    await page.evaluate((light) => {
-      if (light) document.documentElement.dataset.theme = "one-light";
-      else delete document.documentElement.dataset.theme;
-    }, theme === "light");
+    await pickTheme(page, theme === "light" ? "one-light" : "one-dark");
     // 20.6: a done task's box is a solid accent, an open one empty; done text recedes.
     const boxes = await rendered.locator(".task-list-item > input").evaluateAll((inputs) =>
       inputs.map((input) => {
@@ -124,6 +122,11 @@ test("markdown: the preview's document style in light and dark (14.6)", async ({
     expect(boxes, theme).toHaveLength(2);
     const [done, open] = boxes;
     expect(done?.background, theme).toBe(done?.accent);
+    // The built-in's own accent (One Light's darkened, 30.5d): the screenshots' 0.2 threshold
+    // cannot tell it from the old one.
+    const accent = (theme === "light" ? ONE_LIGHT : THEMES["one-dark"])?.vars["--accent"] ?? "";
+    const rgb = [1, 3, 5].map((i) => Number.parseInt(accent.slice(i, i + 2), 16)).join(", ");
+    expect(done?.background, theme).toBe(`rgb(${rgb})`);
     expect(open?.background, theme).not.toBe(done?.background);
     expect(open?.background, theme).toBe("rgba(0, 0, 0, 0)");
     expect(done?.opacity, theme).toBe("1");
@@ -170,10 +173,7 @@ test("markdown: a done task recedes in a tight and a loose list, light and dark 
   await expect(rendered.locator(".task-list-item > p > input")).toHaveCount(2);
 
   for (const theme of ["dark", "light"]) {
-    await page.evaluate((light) => {
-      if (light) document.documentElement.dataset.theme = "one-light";
-      else delete document.documentElement.dataset.theme;
-    }, theme === "light");
+    await pickTheme(page, theme === "light" ? "one-light" : "one-dark");
     const colors = await rendered.locator(".task-list-item").evaluateAll((items) => {
       const probe = document.createElement("span");
       document.body.append(probe);
@@ -445,10 +445,7 @@ for (const [view, windowWidth, panelWidth] of [
     await expect(rendered.getByRole("table")).toBeVisible();
 
     for (const theme of ["dark", "light"]) {
-      await page.evaluate((light) => {
-        if (light) document.documentElement.dataset.theme = "one-light";
-        else delete document.documentElement.dataset.theme;
-      }, theme === "light");
+      await pickTheme(page, theme === "light" ? "one-light" : "one-dark");
       // The gaps between the column and the view's content box (inside its padding).
       const { left, right, room } = await rendered.evaluate((root) => {
         const style = getComputedStyle(root);

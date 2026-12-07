@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
+import { pickTheme } from "./theme";
 
 // 29.16: on alice's Hive (`?mock=guest`, shared), the bell's menu switches "Alert me for every
 // shared agent"; it is this app's own setting, kept between runs, and alice's Hive is told.
@@ -11,9 +12,7 @@ const AXE_SETTING = ".inbox [role=menuitemcheckbox]";
 async function inbox(page: Page, theme: string) {
   await page.goto("/?mock=guest");
   await expect(page.locator(".hosts-item")).toHaveText("2 hosts");
-  await page.evaluate((t) => {
-    document.documentElement.dataset.theme = t;
-  }, theme);
+  await pickTheme(page, theme);
   await page.getByRole("button", { name: /notifications/i }).click();
   return page.getByRole("menuitemcheckbox", { name: "Alert me for every shared agent" });
 }

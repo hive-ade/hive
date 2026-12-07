@@ -2880,6 +2880,29 @@ impl Host {
     pub fn open_shared(&self) -> Result<(), String> {
         self.opens()?.send(0, &Control::OpenShared)
     }
+
+    /// The answer arrives as `themes` (30.5). Themes are this Mac's: a remote host's is refused.
+    pub fn list_themes(&self) -> Result<(), String> {
+        self.opens()?.send(0, &Control::ListThemes)
+    }
+
+    /// "New theme…": the answer arrives as `themes`, then `editor_target` with an empty
+    /// `worktree` and the `path` `themes/<id>.json`.
+    pub fn create_theme(&self, id: String, name: String, extends: String) -> Result<(), String> {
+        self.opens()?
+            .send(0, &Control::CreateTheme { id, name, extends })
+    }
+
+    /// "Edit theme": the answer arrives as `editor_target` with an empty `worktree` and the
+    /// `path` `themes/<id>.json`.
+    pub fn open_theme(&self, id: String) -> Result<(), String> {
+        self.opens()?.send(0, &Control::OpenTheme { id })
+    }
+
+    /// The answer arrives as `editor_target` with an empty `worktree` and the `path` `themes`.
+    pub fn open_themes_folder(&self) -> Result<(), String> {
+        self.opens()?.send(0, &Control::OpenThemesFolder)
+    }
 }
 
 impl Hive {
@@ -4677,6 +4700,36 @@ pub mod commands {
     #[tauri::command]
     pub fn open_settings_file(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
         hive.on(host.as_deref())?.open_settings_file()
+    }
+
+    #[tauri::command]
+    pub fn list_themes(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.list_themes()
+    }
+
+    #[tauri::command]
+    pub fn create_theme(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+        name: String,
+        extends: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.create_theme(id, name, extends)
+    }
+
+    #[tauri::command]
+    pub fn open_theme(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.open_theme(id)
+    }
+
+    #[tauri::command]
+    pub fn open_themes_folder(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.open_themes_folder()
     }
 
     /// What the UI does on a double click on the empty title bar (macOS): `zoom`, `minimize`

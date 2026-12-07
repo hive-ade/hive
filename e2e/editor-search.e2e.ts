@@ -1,5 +1,6 @@
 import { expect, type Locator, test } from "@playwright/test";
 import { mod } from "./host";
+import { pickTheme } from "./theme";
 
 test("editor search: ⌘F (Ctrl+F off a Mac) finds the next and previous match (18.38)", async ({
   page,
@@ -67,9 +68,7 @@ for (const theme of ["one-dark", "one-light"]) {
     const view = page.getByRole("region", { name: "README.md" });
     await expect(view.locator(".cm-content")).toContainText("export const value = 1;");
     // The settings have loaded by now, so the theme set here stays.
-    await page.evaluate((t) => {
-      document.documentElement.dataset.theme = t;
-    }, theme);
+    await pickTheme(page, theme);
     await view.locator(".cm-line").first().click();
     await page.keyboard.press(`${mod}+Home`);
     await page.keyboard.type("foo one\nfoo two\nFoo food\n");

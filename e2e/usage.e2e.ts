@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { pickTheme } from "./theme";
 
 // 15.3: the session usage as a ring in the status bar, its tooltip on hover and keyboard focus.
 for (const theme of ["one-dark", "one-light"]) {
@@ -8,9 +9,7 @@ for (const theme of ["one-dark", "one-light"]) {
     const name = /^Session 42% · resets \d\d:\d\d, Week 41% · resets \w{3} \d\d:\d\d$/;
     const ring = page.locator(".statusbar").getByRole("button", { name });
     await expect(ring).toBeVisible();
-    await page.evaluate((t) => {
-      document.documentElement.dataset.theme = t;
-    }, theme);
+    await pickTheme(page, theme);
     const token = (name: string) =>
       page.evaluate(
         (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(),

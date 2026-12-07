@@ -6,9 +6,10 @@ import { asMac } from "../../test/mac";
 import { App } from "../App";
 import { apply } from "../reduce";
 import { shortcut } from "../shortcuts";
-import { addTab, initialState, setOpenFile, useHive } from "../store";
+import { addTab, DEFAULT_SETTINGS, initialState, setOpenFile, useHive } from "../store";
 import { closeTerminal, openTerminal, terminal } from "../terminals";
 import { MOCK_REPOS } from "../transport/mock";
+import { mockThemes } from "../transport/mockThemes";
 import { findInTerminal, MATCH_LIMIT, resultText } from "./TerminalSearch";
 
 const [shop] = MOCK_REPOS;
@@ -27,6 +28,8 @@ const print = (term: Terminal, text: string) =>
 async function shown(lines: string[]) {
   render(<App />);
   act(() => apply({ type: "projects", projects: [shop] }));
+  // The theme gives the matches their colours, without which xterm counts none (30.5).
+  act(() => apply(mockThemes().theme(DEFAULT_SETTINGS.appearance)));
   const id = await act(() => openTerminal(fixLogin.path));
   const term = terminal(id) as Terminal;
   // After the mock's prompt (printed on a later tick), which this replaces.

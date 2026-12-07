@@ -518,6 +518,18 @@ export interface Transport {
    * `editor_target` with an empty `worktree` and the `path` `shared`.
    */
   openShared(): Promise<void>;
+  /** The themes (30.5); answered by `themes`. Refused for a remote host: themes are this Mac's. */
+  listThemes(): Promise<void>;
+  /**
+   * "New theme…": writes `~/.hive/themes/<id>.json`, named `name`, extending `extends`, never
+   * over a file; answered by `themes`, then `editor_target` with an empty `worktree` and the
+   * `path` `themes/<id>.json` (its `error` saying why nothing was written).
+   */
+  createTheme(id: string, name: string, extends_: string): Promise<void>;
+  /** "Edit theme": answered by `editor_target` with the `path` `themes/<id>.json`. */
+  openTheme(id: string): Promise<void>;
+  /** The themes folder, made when missing; answered by `editor_target` with the `path` `themes`. */
+  openThemesFolder(): Promise<void>;
   /**
    * Asks GitHub for a newer release and downloads it; answered by `update_ready` only once one is
    * downloaded. `manual` (the menu's "Check for Updates…") also answers "up to date" and a failed

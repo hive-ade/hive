@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { pickTheme } from "./theme";
 
 /** The colour `var(<token>)` resolves to in the current theme, as computed styles report it. */
 const token = (page: Page, name: string) =>
@@ -21,9 +22,7 @@ for (const theme of ["one-dark", "one-light"]) {
       .getByRole("navigation", { name: "Projects" })
       .getByRole("button", { name: "fix-login" })
       .click();
-    await page.evaluate((theme) => {
-      document.documentElement.dataset.theme = theme;
-    }, theme);
+    await pickTheme(page, theme);
     expect(await token(page, "--bg")).toBe(
       theme === "one-light" ? "rgb(240, 240, 238)" : "rgb(40, 44, 51)",
     );

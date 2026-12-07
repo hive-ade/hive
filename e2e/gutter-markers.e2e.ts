@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { mod } from "./host";
+import { pickTheme } from "./theme";
 
 const cssVar = (page: Page, name: string) =>
   page.evaluate((name) => getComputedStyle(document.documentElement).getPropertyValue(name), name);
@@ -69,9 +70,7 @@ test("the editor marks added, modified and deleted lines in its gutter, in dark 
   await check();
   await page.screenshot({ path: "target/e2e/gutter-markers-dark.png" });
 
-  await page.evaluate(() => {
-    document.documentElement.dataset.theme = "one-light";
-  });
+  await pickTheme(page, "one-light");
   await expect.poll(() => cssVar(page, "--bg")).toBe("#f0f0ee");
   await check();
   await page.screenshot({ path: "target/e2e/gutter-markers-light.png" });

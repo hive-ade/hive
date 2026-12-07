@@ -180,6 +180,10 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.getDiagnostics();
   await tauriTransport.getShared();
   await tauriTransport.openShared();
+  await tauriTransport.listThemes();
+  await tauriTransport.createTheme("dawn", "Dawn", "one-light");
+  await tauriTransport.openTheme("dusk");
+  await tauriTransport.openThemesFolder();
   await tauriTransport.listUninstall(true, false);
   await tauriTransport.uninstall(false, true);
   await tauriTransport.checkUpdate();
@@ -284,6 +288,10 @@ test("terminal and project actions call their commands", async () => {
     ["get_diagnostics", {}],
     ["get_shared", {}],
     ["open_shared", {}],
+    ["list_themes", {}],
+    ["create_theme", { id: "dawn", name: "Dawn", extends: "one-light" }],
+    ["open_theme", { id: "dusk" }],
+    ["open_themes_folder", {}],
     ["list_uninstall", { keepData: true, accounts: false }],
     ["uninstall", { keepData: false, accounts: true }],
     ["check_update", { manual: false }],

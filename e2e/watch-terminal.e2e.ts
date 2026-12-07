@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
+import { pickTheme } from "./theme";
 
 // 29.14a: a shared service's terminals under their worktree in the sidebar (`?mock=shared`,
 // `mockShared.ts`), each tagged with who opened it; a click watches it read-only in a tab of its
@@ -17,9 +18,7 @@ function sent(page: Page, id: number): Promise<string> {
 for (const theme of ["one-dark", "one-light"]) {
   test(`a shared terminal is watched read-only from the sidebar (${theme})`, async ({ page }) => {
     await page.goto("/?mock=shared");
-    await page.evaluate((t) => {
-      document.documentElement.dataset.theme = t;
-    }, theme);
+    await pickTheme(page, theme);
     const tree = page.getByRole("navigation", { name: "Projects" });
     const row = tree.getByRole("button", { name: /^Terminal \d+ alice$/ }).first();
     await expect(row).toContainText("alice");

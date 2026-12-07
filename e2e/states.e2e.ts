@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { pickTheme } from "./theme";
 
 test("states: every agent and subagent shows the state icon the service sent", async ({ page }) => {
   await page.goto("/?mock=states");
@@ -180,10 +181,7 @@ test("states: a seen and an unseen agent waiting for you side by side, dark and 
     light: ["rgb(173, 110, 37)", "rgb(46, 48, 54)", "rgb(85, 87, 92)", "rgb(116, 118, 124)"],
   };
   for (const [theme, [you, text, text2, text3]] of Object.entries(themes)) {
-    await page.evaluate((light) => {
-      if (light) document.documentElement.dataset.theme = "one-light";
-      else delete document.documentElement.dataset.theme;
-    }, theme === "light");
+    await pickTheme(page, theme === "light" ? "one-light" : "one-dark");
     // Unseen: today's orange icon, highlighted title, the usual state name.
     await expect(unseen.locator(".state-icon")).toHaveCSS("color", you);
     await expect(unseen.locator(".label")).toHaveCSS("color", text);

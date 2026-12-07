@@ -45,6 +45,7 @@ import { createMockGit } from "./mockGit";
 import { createMockPulls } from "./mockPulls";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
+import { mockThemes } from "./mockThemes";
 import { loadReplay, type ReplayEvent } from "./replay";
 
 /** The mock shell's prompt, marked as fish 4 marks it (OSC 133 `A`, 17.25). */
@@ -1401,6 +1402,14 @@ export function createMockTransport(
     settings,
     problems: keymapProblems(settings.keymap, platform()),
   });
+  /** Its themes folder (30.5): the built-ins, a fine theme and a broken one. */
+  const themes = mockThemes();
+  /** The settings, then the themes and the theme shown, as the service sends them (30.5c). */
+  const settingsAndThemes = () => {
+    later(settingsMessage());
+    later(themes.themes());
+    later(themes.theme(settings.appearance));
+  };
   // The language servers (30.2a): `trust_project` is kept in the settings, as the service does.
   const code = createMockCode(
     later,
@@ -1651,7 +1660,7 @@ export function createMockTransport(
     const failure = HANDSHAKE[scenario ?? ""];
     later(failure ?? (mode === "native" ? { ...WELCOME, distro: null } : WELCOME));
     if (failure) return;
-    later(settingsMessage());
+    settingsAndThemes();
     sendSpaces();
     later({ type: "projects", projects });
     if (scenario === "states") {
@@ -1791,9 +1800,17 @@ export function createMockTransport(
       });
     },
     async getSettings() {
-      later(settingsMessage());
+      settingsAndThemes();
     },
     async setSettings(next) {
+      // As the service (30.5c): a theme key changed to an id with no theme is refused.
+      const keys = ["theme", "dark_theme", "light_theme"] as const;
+      const changed = keys.filter((k) => next.appearance[k] !== settings.appearance[k]);
+      const missing = changed.map((k) => next.appearance[k]).find((id) => !themes.has(id));
+      if (missing && missing !== "system") {
+        later({ type: "settings_failed", message: `No theme ${missing} in ~/.hive/themes` });
+        return;
+      }
       // As the service: an account a space uses is not removed (22.5), and an empty default
       // account name is "Default".
       const { accounts, default_name } = next.claude;
@@ -1826,6 +1843,7 @@ export function createMockTransport(
       const claude = { ...next.claude, accounts: kept, default_name: default_name || "Default" };
       settings = { ...next, claude, gh: { config_dirs: dirs } };
       later(settingsMessage());
+      if (changed.length > 0) later(themes.theme(settings.appearance));
       // As the service: the scripts the app has follow the settings (23.4).
       if (scriptsAsked) later(scriptsOfWorktree(scriptsAsked));
     },
@@ -1872,6 +1890,40 @@ export function createMockTransport(
         type: "editor_target",
         worktree: "",
         path: "",
+        reveal: false,
+        windows_path,
+        error: null,
+      });
+    },
+    async listThemes() {
+      later(themes.themes());
+    },
+    async createTheme(id, name, extends_) {
+      const path = `themes/${id}.json`;
+      const error = themes.has(id) ? `${id}.json already exists` : null;
+      if (!error) {
+        themes.create(id, name, extends_);
+        later(themes.themes());
+      }
+      const windows_path = error ? null : `/home/mock/.hive/${path}`;
+      later({ type: "editor_target", worktree: "", path, reveal: false, windows_path, error });
+    },
+    async openTheme(id) {
+      const path = `themes/${id}.json`;
+      const error = themes.builtin(id)
+        ? `${id} is a built-in theme: make a new theme that extends it`
+        : themes.has(id)
+          ? null
+          : `No theme ${id} in ~/.hive/themes`;
+      const windows_path = error ? null : `/home/mock/.hive/${path}`;
+      later({ type: "editor_target", worktree: "", path, reveal: false, windows_path, error });
+    },
+    async openThemesFolder() {
+      const windows_path = "/home/mock/.hive/themes";
+      later({
+        type: "editor_target",
+        worktree: "",
+        path: "themes",
         reveal: false,
         windows_path,
         error: null,
@@ -2568,6 +2620,11 @@ export function createMockTransport(
         if (line.startsWith("touch ")) touch(terminal.cwd, line.slice(6));
         if (line.startsWith("write ")) write(terminal.cwd, line.slice(6));
         if (line.startsWith("worktree-remove ")) removeWorktree(line.slice(16));
+        // Stands in for an edit of `dusk.json` in an editor: the watch sends the new theme (30.5c).
+        if (line === "theme-edit") {
+          themes.edit();
+          later(themes.theme(settings.appearance));
+        }
         // Stands in for ⌘Q, which the app side passes on only while agents would end (D17.3).
         if (line === "quit-app") later({ type: "quit_requested" });
         // Stands in for a click on the app menu's item (17.13), e.g. `menu settings`.

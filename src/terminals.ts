@@ -8,9 +8,7 @@ import { Marks } from "./marks";
 import type { AccountDir, SharedTerminal } from "./protocol";
 import { openLink, safeUrl } from "./shell/Markdown";
 import {
-  type AppliedTheme,
   addTab,
-  appliedTheme,
   focusPane,
   type HiveState,
   linkDown,
@@ -33,6 +31,7 @@ import {
   splitOf,
   tabWorktree,
 } from "./tabs";
+import { shownTheme } from "./theme";
 import { transport } from "./transport";
 import { watchLabel, watchScale, watchSize } from "./watched";
 import { commandKey, composing, isMac } from "./window";
@@ -42,97 +41,59 @@ import { commandKey, composing, isMac } from "./window";
 // goes through React state. Only the shown terminals (one, or two side by side) are rendered,
 // with WebGL (#28); hidden ones keep parsing output into their buffer and cost no rendering.
 
-/** Colors from the design tokens in `src/styles.css`; cyan is One Dark's. */
-const ONE_DARK: ITheme = {
-  background: "#282c33",
-  foreground: "#dce0e5",
-  cursor: "#dce0e5",
-  cursorAccent: "#282c33",
-  selectionBackground: "#454a56",
-  scrollbarSliderBackground: "#454a56",
-  scrollbarSliderHoverBackground: "#4f5563",
-  scrollbarSliderActiveBackground: "#4f5563",
-  black: "#3b414d",
-  red: "#d07277",
-  green: "#a1c181",
-  yellow: "#dec184",
-  blue: "#74ade8",
-  magenta: "#b477cf",
-  cyan: "#6eb4bf",
-  white: "#a9afbc",
-  brightBlack: "#5d636f",
-  brightRed: "#d07277",
-  brightGreen: "#a1c181",
-  brightYellow: "#dec184",
-  brightBlue: "#74ade8",
-  brightMagenta: "#b477cf",
-  brightCyan: "#6eb4bf",
-  brightWhite: "#dce0e5",
-};
-
-/**
- * Zed's One Light terminal colors on the softened `one-light` background of `src/styles.css`;
- * black is One Light's text gray, not #000, which painted solid black bands (Claude Code's prompt).
- */
-const ONE_LIGHT: ITheme = {
-  background: "#f0f0ee",
-  foreground: "#2e3036",
-  cursor: "#5c78e2",
-  cursorAccent: "#f0f0ee",
-  selectionBackground: "#5c78e23d",
-  scrollbarSliderBackground: "#383a414c",
-  scrollbarSliderHoverBackground: "#383a4180",
-  scrollbarSliderActiveBackground: "#383a4180",
-  black: "#383a42",
-  red: "#de3e35",
-  green: "#3f953a",
-  yellow: "#d2b67c",
-  blue: "#2f5af3",
-  magenta: "#950095",
-  cyan: "#0997b3",
-  white: "#bbbbbb",
-  brightBlack: "#696c77",
-  brightRed: "#de3e35",
-  brightGreen: "#3f953a",
-  brightYellow: "#d2b67c",
-  brightBlue: "#2f5af3",
-  brightMagenta: "#a00095",
-  brightCyan: "#0bbcd6",
-  brightWhite: "#f7f7f5",
-};
-
 /** The font sizes the settings allow (`terminal.font_size`), which ⌘= / ⌘- stay within. */
 const FONT_MIN = 8;
 const FONT_MAX = 32;
 
 /**
- * Pixels ⌘= / ⌘- (macOS, 17.14) add to the settings' font size, for every terminal until ⌘0 or
- * a restart: a view's zoom, not a setting.
+ * Pixels ⌘= / ⌘- (macOS, 17.14) add to the font size, for every terminal until ⌘0 or a restart:
+ * a view's zoom, not a setting.
  */
 let zoom = 0;
 const zoomed = (size: number) => Math.min(FONT_MAX, Math.max(FONT_MIN, size + zoom));
 
-/** The xterm options the settings give (6.2): used by new terminals and live by open ones. */
-export function termOptions(s: Pick<HiveState, "settings" | "systemTheme">): ITerminalOptions {
-  const t = s.settings.terminal;
+type ThemeState = Pick<HiveState, "settings" | "theme" | "systemAppearance">;
+
+/**
+ * The terminal's font (Q4, 30.5): the settings' family and size where set, else the theme's;
+ * One Dark's until the service sends a theme.
+ */
+function font(s: ThemeState) {
+  const { font_family, font_size } = s.settings.terminal;
+  const theme = shownTheme(s)?.terminal;
   return {
-    fontFamily: t.font_family,
-    fontSize: zoomed(t.font_size),
+    family: font_family ?? theme?.font_family ?? '"Hive Mono", "Symbols Nerd Font", monospace',
+    size: font_size ?? theme?.font_size ?? 13,
+  };
+}
+
+/**
+ * The xterm options the settings and the theme shown give (6.2, 30.5): used by new terminals
+ * and live by open ones. The theme's colours are xterm's own fields by name (`ITheme`).
+ */
+export function termOptions(s: ThemeState): ITerminalOptions {
+  const t = s.settings.terminal;
+  const theme = shownTheme(s)?.terminal;
+  const { family, size } = font(s);
+  return {
+    fontFamily: family,
+    fontSize: zoomed(size),
+    lineHeight: theme?.line_height ?? 1.2,
     scrollback: t.scrollback,
     cursorStyle: t.cursor_style,
     cursorBlink: t.cursor_blink,
     screenReaderMode: t.screen_reader,
-    theme: appliedTheme(s) === "one-light" ? ONE_LIGHT : ONE_DARK,
+    ...(theme && { theme: theme.colors as ITheme }),
   };
 }
 
 /**
  * ⌘= (1) and ⌘- (-1) make every terminal's font a pixel bigger or smaller, within the
- * settings' limits; ⌘0 (0) gives back the settings' size.
+ * settings' limits; ⌘0 (0) gives back the size of the settings or the theme.
  */
 export function zoomTerminals(step: -1 | 0 | 1): void {
   const state = useHive.getState();
-  const size = state.settings.terminal.font_size;
+  const { size } = font(state);
   zoom = step === 0 ? 0 : zoomed(size + step) - size;
   applySettings(state);
 }
@@ -351,7 +312,6 @@ async function startTerminal(
   watched?: SharedTerminal,
 ): Promise<number> {
   const term = new Terminal({
-    lineHeight: 1.2,
     allowProposedApi: true, // registerCharacterJoiner, unicode
     // macOS: Option-drag selects even inside a program that takes the mouse (a TUI).
     macOptionClickForcesSelection: true,
@@ -1050,26 +1010,21 @@ function copyOnSelect(term: Terminal, el: HTMLElement): void {
 }
 
 /**
- * Search matches (17.21), drawn over the text: every match in a soft tint of the theme's yellow
- * (`--state-permission`), the current one stronger. xterm wants #RRGGBB, so the tints are mixed
- * over each theme's background.
+ * Search matches (17.21), drawn over the text in the theme's search colours (30.5: opaque, as
+ * xterm wants them); none until the service sends a theme.
  */
-const MATCHES: Record<AppliedTheme, NonNullable<ISearchOptions["decorations"]>> = {
-  "one-dark": {
-    matchBackground: "#5f594b",
-    activeMatchBackground: "#958564",
-    activeMatchBorder: "#dec184",
-    matchOverviewRuler: "#dec184",
-    activeMatchColorOverviewRuler: "#e08a5a",
-  },
-  "one-light": {
-    matchBackground: "#e4d9c2",
-    activeMatchBackground: "#d6c091",
-    activeMatchBorder: "#b08d45",
-    matchOverviewRuler: "#d2b67c",
-    activeMatchColorOverviewRuler: "#e08a5a",
-  },
-};
+function matches(s: ThemeState): ISearchOptions["decorations"] {
+  const colors = shownTheme(s)?.terminal.colors;
+  if (!colors) return undefined;
+  const of = (name: string) => colors[name] ?? "";
+  return {
+    matchBackground: of("matchBackground"),
+    activeMatchBackground: of("activeMatchBackground"),
+    activeMatchBorder: of("activeMatchBorder"),
+    matchOverviewRuler: of("matchOverviewRuler"),
+    activeMatchColorOverviewRuler: of("activeMatchColorOverviewRuler"),
+  };
+}
 
 /** What a search found: the current match (from 0, -1 for none) and how many there are. */
 export type SearchResults = { index: number; count: number };
@@ -1099,7 +1054,7 @@ export function searchTerminal(
   }
   const find = {
     caseSensitive: options.caseSensitive,
-    decorations: MATCHES[appliedTheme(useHive.getState())],
+    decorations: matches(useHive.getState()),
   };
   if (options.newer) entry.search.findNext(text, find);
   else entry.search.findPrevious(text, find);
@@ -1435,7 +1390,7 @@ function webgl(entry: Entry, retries = WEBGL_RETRIES): WebglAddon | null {
 }
 
 /** New settings apply to every open terminal at once; the shown ones refit to the new font. */
-function applySettings(s: Pick<HiveState, "settings" | "systemTheme">): void {
+function applySettings(s: ThemeState): void {
   const options = termOptions(s);
   for (const entry of entries.values()) entry.term.options = options;
   fitShown();
@@ -1453,7 +1408,8 @@ export function mountTerminals(element: HTMLElement): () => void {
     timer = setTimeout(fitShown, RESIZE_DEBOUNCE_MS);
   };
   const unsubscribe = useHive.subscribe((s, prev) => {
-    if (s.settings !== prev.settings || s.systemTheme !== prev.systemTheme) applySettings(s);
+    const themed = s.theme !== prev.theme || s.systemAppearance !== prev.systemAppearance;
+    if (s.settings !== prev.settings || themed) applySettings(s);
     if (s.splitPercent !== prev.splitPercent) refit();
     if (s.agents !== prev.agents || s.agentStates !== prev.agentStates) outline();
   });

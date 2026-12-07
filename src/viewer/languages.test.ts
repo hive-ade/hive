@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
 import { highlightTree, type Tag, tags as t, tagHighlighter } from "@lezer/highlight";
+import { ONE_DARK, ONE_LIGHT } from "../transport/mockThemes";
 import { codeHighlighter, languageFor } from "./languages";
 
 const fixture = (name: string) => readFileSync(join(import.meta.dir, "fixtures", name), "utf8");
@@ -566,19 +567,11 @@ test("the style sheet gives each class its group's tokens, in One Dark's rule or
     });
     expect(at).toBeLessThan(firstColour);
   }
-  // Every token those rules name is set in One Dark, and each colour also in One Light.
-  const block = (selector: string) => {
-    const start = css.indexOf(`\n${selector} {\n`);
-    return css.slice(start, css.indexOf("\n}", start));
-  };
-  const dark = block(":root");
-  const light = block(':root[data-theme="one-light"]');
+  // Every token those rules name is set by both built-ins, as the service resolves them (30.5).
   const names = new Set([...css.matchAll(/var\((--syn-[a-z-]+)\)/g)].map((m) => m[1] as string));
   expect(names.size).toBe(30);
   for (const name of names) {
-    expect({ name, dark: dark.includes(`\n  ${name}: `) }).toEqual({ name, dark: true });
-    if (!/-(style|weight)$/.test(name)) {
-      expect({ name, light: light.includes(`\n  ${name}: `) }).toEqual({ name, light: true });
-    }
+    expect({ name, dark: name in ONE_DARK.vars }).toEqual({ name, dark: true });
+    expect({ name, light: name in ONE_LIGHT.vars }).toEqual({ name, light: true });
   }
 });

@@ -4,8 +4,9 @@ import {
   type Icon,
   LightningIcon,
   ListBulletsIcon,
+  PaletteIcon,
 } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { follow } from "../following";
 import { shortcutText } from "../keymap";
@@ -18,6 +19,7 @@ import {
   type HiveState,
   mayChange,
   mayOwn,
+  onRemote,
   openModal,
   panelWorktree,
   select,
@@ -30,21 +32,24 @@ import {
 } from "../store";
 import { isPinned, shownTab } from "../tabs";
 import { showOpenFailure } from "../terminals";
+import { shownTheme } from "../theme";
 import { transport } from "../transport";
 import { codeSyncOf, nextQueryId } from "../viewer/codeSync";
+import { openTheme, openThemesFolder } from "../viewer/external";
 import { cursorAsk } from "../viewer/lineAuthor";
 import { commentsTarget, openComments, sendOpenComments } from "../viewer/review";
 import { composing, isMac, keyText } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
 import { ICON, SearchIcon, STATE_LABEL } from "./icons";
 import { leaveFile, markSeen, panelViews, SEARCH_DELAY_MS, unseenFiles } from "./RightPanel";
+import { saveSettings } from "./SettingsDialog";
 
 // The command palette (Ctrl+Shift+P, 6.3): one filtered list of commands, agents and worktrees,
 // and the lines of the selected worktree's files holding the typed text.
 
 /**
  * A palette row; `keys` is the shortcut hint of a command, `indent` how deep a symbol is
- * nested (30.4c).
+ * nested (30.4c); `preview` what reaching it with the arrow keys shows (a theme, 30.5).
  */
 export type PaletteItem = {
   label: string;
@@ -52,6 +57,7 @@ export type PaletteItem = {
   keys?: string;
   indent?: number;
   run: () => void;
+  preview?: () => void;
 };
 type Group = { name: string; icon: Icon; items: PaletteItem[] };
 
@@ -162,6 +168,18 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
       run: () => whoWrote(line),
     });
   }
+  // Themes (30.5, §8): the list, and the files only where this Mac's paths open.
+  extra.push({ label: "Theme: Select…", run: () => openModal("themes") });
+  const theme = shownTheme(s);
+  const user = s.themes.themes.some((t) => t.id === theme?.id && !t.builtin);
+  if (theme && user && !onRemote(s)) {
+    extra.push({
+      label: "Theme: Edit current",
+      detail: theme.name,
+      run: () => openTheme(theme.id),
+    });
+  }
+  if (!onRemote(s)) extra.push({ label: "Theme: Open folder", run: openThemesFolder });
   // As the app menu's item (23.5): only macOS has an app to remove; Windows keeps its own
   // uninstaller.
   if (isMac()) extra.push({ label: "Uninstall Hive…", run: () => openModal("uninstall") });
@@ -212,6 +230,27 @@ export function places(s: HiveState): PaletteItem[] {
     })),
   );
   return [...agents, ...worktrees];
+}
+
+/** Shows theme `id`: the setting saved, the service then sends it (30.5). */
+export const showTheme = (id: string) =>
+  saveSettings((s) => {
+    s.appearance.theme = id;
+  });
+
+/** "Theme: Select…": System and every theme; each previewed as the arrow keys reach it. */
+export function themeItems(s: HiveState): PaletteItem[] {
+  const system = { label: "System", detail: "The system's appearance's theme" };
+  const themes = s.themes.themes.map((t) => ({
+    label: t.name,
+    detail: t.builtin ? "Built-in" : t.appearance,
+    id: t.id,
+  }));
+  return [{ ...system, id: "system" }, ...themes].map(({ id, ...item }) => ({
+    ...item,
+    run: () => showTheme(id),
+    preview: () => showTheme(id),
+  }));
 }
 
 const close = () => openModal(null);
@@ -273,7 +312,12 @@ function outlineView(s: HiveState, q: string, asked: number | null) {
 }
 
 /** What the palette shows for `q`: its groups, the worktree it searches, whether it still is. */
-function paletteView(s: HiveState, q: string) {
+function paletteView(s: HiveState, q: string, themes = false) {
+  if (themes) {
+    const items = rank(themeItems(s), q);
+    const groups = items.length > 0 ? [{ name: "Themes", icon: PaletteIcon, items }] : [];
+    return { worktree: null, groups, searching: false };
+  }
   const worktree = panelWorktree(s)?.worktree.path ?? null;
   const results =
     worktree && s.searchResults?.worktree === worktree && s.searchResults.query === q
@@ -296,11 +340,16 @@ function paletteView(s: HiveState, q: string) {
 /**
  * Ctrl+Shift+P: commands, agents and worktrees filtered as typed, plus the matching lines of the
  * selected worktree's files (searched by the service once typing pauses). Arrows move, Enter
- * (or a click) runs the row, Esc closes.
+ * (or a click) runs the row, Esc closes. With `themes` ("Theme: Select…", 30.5): the themes,
+ * each shown as the arrows reach it, and the one before back on Esc (or a click outside).
  */
-export function Palette() {
+export function Palette({ themes = false }: { themes?: boolean }) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  // The theme setting before any preview, and whether one was previewed or picked.
+  const [before] = useState(() => useHive.getState().settings.appearance.theme);
+  const previewed = useRef(false);
+  const picked = useRef(false);
   // The outline asked for when "@" was typed (30.4c); null when the editor has no file.
   const [asked, setAsked] = useState<Asked | null>(null);
   // Not answered by the time the palette closes, or "@" is typed anew: no longer wanted.
@@ -311,7 +360,8 @@ export function Palette() {
     };
   }, [asked]);
   const q = query.trim();
-  const outlining = q.startsWith(OUTLINE_PREFIX);
+  // The theme list has no outline mode.
+  const outlining = !themes && q.startsWith(OUTLINE_PREFIX);
   const shown = (s: HiveState) =>
     outlining
       ? {
@@ -319,7 +369,7 @@ export function Palette() {
           searching: false,
           ...outlineView(s, q.slice(OUTLINE_PREFIX.length).trim(), asked?.id ?? null),
         }
-      : { ...paletteView(s, q), note: null };
+      : { ...paletteView(s, q, themes), note: null };
   // Renders when the text it shows changes, not on every store update (19.17).
   useHive(
     useShallow((s) => {
@@ -348,24 +398,46 @@ export function Palette() {
   const run = (i: number) => {
     const item = shown(useHive.getState()).groups.flatMap((g) => g.items)[i];
     if (!item) return;
+    picked.current = true;
     close();
     item.run();
+  };
+  const move = (i: number) => {
+    setIndex(i);
+    const item = items[i];
+    if (!item?.preview || i === index) return;
+    previewed.current = true;
+    item.preview();
+  };
+  // shortcut: a preview is the saved setting, so quitting Hive mid-preview, or a restore while a
+  // lost connection blocks the app, keeps the previewed theme; a preview the service does not
+  // save (a `preview_theme` message) would fix both.
+  const restore = useRef(() => {});
+  restore.current = () => {
+    if (previewed.current && !picked.current) showTheme(before);
+    previewed.current = false;
+  };
+  // Also when the palette goes another way: another dialog replaces it, or the app blocks.
+  useEffect(() => () => restore.current(), []);
+  const closed = () => {
+    restore.current();
+    close();
   };
   let n = 0;
   return (
     // A native modal dialog: the page behind is inert and Esc closes it.
     <dialog
       className="dialog picker palette"
-      aria-label="Command palette"
+      aria-label={themes ? "Select a theme" : "Command palette"}
       ref={(dialog) => {
         if (dialog && !dialog.open) dialog.showModal();
       }}
-      onClose={close}
+      onClose={closed}
       // A click outside the palette lands on the dialog itself (its backdrop): it closes.
-      onClick={(e) => e.target === e.currentTarget && close()}
+      onClick={(e) => e.target === e.currentTarget && closed()}
       onKeyDown={(e) => {
-        if (e.key === "ArrowDown") setIndex(Math.min(items.length - 1, index + 1));
-        else if (e.key === "ArrowUp") setIndex(Math.max(0, index - 1));
+        if (e.key === "ArrowDown") move(Math.min(items.length - 1, index + 1));
+        else if (e.key === "ArrowUp") move(Math.max(0, index - 1));
         else if (e.key === "Enter" && !composing(e.nativeEvent)) run(index);
         else return;
         e.preventDefault();
@@ -378,7 +450,7 @@ export function Palette() {
           onChange={(e) => {
             const next = e.target.value;
             // "@" typed: the open file's symbols are asked for once, then filtered as typed.
-            if (!outlining && next.trim().startsWith(OUTLINE_PREFIX)) {
+            if (!themes && !outlining && next.trim().startsWith(OUTLINE_PREFIX)) {
               // The file shown, not one left open behind a terminal.
               const { openFile: file, fileShown } = useHive.getState();
               const key = file && fileShown ? codeKey(file.worktree, file.path) : null;
@@ -387,8 +459,12 @@ export function Palette() {
             setQuery(next);
             setIndex(0);
           }}
-          placeholder="Type a command, agent, worktree or text in files… (@ for symbols)"
-          aria-label="Search commands, agents, worktrees and files"
+          placeholder={
+            themes
+              ? "Type a theme…"
+              : "Type a command, agent, worktree or text in files… (@ for symbols)"
+          }
+          aria-label={themes ? "Search themes" : "Search commands, agents, worktrees and files"}
           spellCheck={false}
           autoComplete="off"
         />

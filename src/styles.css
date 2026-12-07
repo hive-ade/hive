@@ -29,7 +29,9 @@
   font-display: block;
 }
 
-/* Design tokens: docs/ui-reference.md. One Dark by default (#23); One Light below. */
+/* Design tokens: docs/ui-reference.md. One Dark's (#23, the built-in `crates/hive/themes/one-dark.json`,
+   kept equal by a test): the look until the service's theme replaces them (30.5, `<style id="theme">`,
+   src/theme.ts), so a first frame always has a full theme. */
 :root {
   --bg: #282c33; /* terminal / background */
   --panel: #2f343e;
@@ -43,7 +45,7 @@
   --focus: #47679e;
   --accent: #74ade8; /* primary action */
   --accent-hover: #8bbbee;
-  --accent-disabled: #3e4a5c; /* the primary button disabled, in both themes */
+  --accent-disabled: #3e4a5c; /* the primary button disabled */
   --on-accent: #1f2329;
   --on-accent-border: rgba(31, 35, 41, 0.35); /* a kbd chip on the primary button */
   --text: #dce0e5;
@@ -188,97 +190,9 @@
   color-scheme: dark;
 }
 
-/* The `appearance.theme` setting (6.2): Zed's One Light (`one.json`), softened so a full window
-   does not glare: an off-white, slightly warm background instead of #fafafa, gentler steps between
-   surfaces and selections, text short of black. */
-:root[data-theme="one-light"] {
-  --bg: #f0f0ee;
-  --panel: #e6e6e3;
-  --bar: #dbdbd8;
-  --hover: #dcdcd9;
-  --selected: #d2d2ce;
-  --selected-hover: #c8c8c4;
-  --border: #cfcfcb;
-  --border-subtle: #dcdcd9;
-  --tree-line: #cfcfcb;
-  --focus: #7d82e8;
-  --accent: #5c78e2;
-  --accent-hover: #4a67d6;
-  --on-accent: #f7f7f5;
-  --text: #2e3036;
-  --text-2: #55575c;
-  --text-3: #74767c;
-  --text-4: #aaacb1;
-  --active-line: rgba(0, 0, 0, 0.04);
-  --editor-selection: #5c78e23d;
-
-  --state-permission: #a48819;
-  --state-error: #d36151;
-  --state-you: #ad6e25;
-  --state-working: #5c78e2;
-  --state-subagents: #a449ab;
-  --state-idle: #669f59;
-  --state-ended: #7e8086;
-
-  --presence-0: #c0392b;
-  --presence-1: #a65c16;
-  --presence-2: #855a00;
-  --presence-3: #3d7a3c;
-  --presence-4: #0b6e99;
-  --presence-5: #2f5fd0;
-  --presence-6: #a626a4;
-  --presence-7: #5a5ea8;
-  --presence-ink: #f7f7f5;
-
-  --git-modified: #a48819;
-  --git-added: #669f59;
-  --git-deleted: #d36151;
-  --git-renamed: #5c78e2;
-
-  --diff-added: #406338;
-  --diff-modified: #6c5910;
-  --diff-removed: #a03728;
-  --diff-renamed: #264bd7;
-  --diff-hunk-text: #5c78e2;
-
-  --syn-keyword: #a626a4;
-  --syn-name: #e45649;
-  --syn-function: #4078f2;
-  --syn-constant: #986801;
-  --syn-type: #c18401;
-  --syn-operator: #0184bc;
-  --syn-comment: #a0a1a7;
-  --syn-string: #50a14f;
-  --syn-plain: #383a42; /* Atom One Light's plain text (28.25) */
-  --syn-invalid: #383a42;
-
+/* The theme's appearance (30.5, `data-appearance`, set with the theme's variables). */
+:root[data-appearance="light"] {
   color-scheme: light;
-}
-
-/* `appearance.diff_colors: color-blind` (28.6): added in blue, removed in orange, so no line
-   depends on telling red from green; modified keeps a yellow, renamed turns grey (blue is
-   added's). Every colour passes WCAG AA as text on --bg, --panel, --hover and --selected, and
-   --text on the line tints (src/contrast.test.ts reads these blocks). */
-:root[data-diff-colors="color-blind"] {
-  --diff-added: #85beff;
-  --diff-modified: #e5c890;
-  --diff-removed: #f7ad6e;
-  --diff-renamed: #b4bac6;
-  --diff-added-line: #85beff1f;
-  --diff-added-text: #85beff40;
-  --diff-removed-line: #f7ad6e1f;
-  --diff-removed-text: #f7ad6e40;
-}
-
-:root[data-theme="one-light"][data-diff-colors="color-blind"] {
-  --diff-added: #0b56b5;
-  --diff-modified: #6b5800;
-  --diff-removed: #943f00;
-  --diff-renamed: #55575c;
-  --diff-added-line: #0b56b51f;
-  --diff-added-text: #0b56b540;
-  --diff-removed-line: #943f001f;
-  --diff-removed-text: #943f0040;
 }
 
 *,
@@ -365,9 +279,9 @@ body {
   overflow: hidden;
 }
 
-/* macOS: grayscale smoothing thins dark text on a light background, so One Light keeps the
+/* macOS: grayscale smoothing thins dark text on a light background, so a light theme keeps the
    system's own, which reads darker (17.15). */
-:root[data-theme="one-light"] body {
+:root[data-appearance="light"] body {
   -webkit-font-smoothing: auto;
 }
 
@@ -3073,6 +2987,42 @@ button.chevron:hover {
 
 .dialog footer .settings-file {
   margin-right: auto;
+}
+
+/* Settings → Appearance's theme (30.5): System's two selects, the theme's buttons, a new theme's
+   name, and its contrast warnings. */
+.theme-system {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+}
+
+.theme-actions,
+.theme-new {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.theme-new input {
+  flex: 1;
+}
+
+.theme-new .field-help {
+  flex-basis: 100%;
+}
+
+.theme-warnings summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+
+.theme-warnings ul {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-7);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
 }
 
 /* Project scripts (6.8): multi-line scripts and one row per run script; a pull request's
