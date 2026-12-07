@@ -9,10 +9,21 @@ async function restOnName(page: Page, view: Locator) {
   const line = view.locator(".cm-line").first();
   await expect(line).toHaveText("// server line 1");
   const box = await line.evaluate((el) => {
-    const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    // The line's text may be split (a diagnostic's underline, 30.4b): the node holding `at`.
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text);
+    const place = (at: number): [Text, number] => {
+      let left = at;
+      for (const node of nodes) {
+        if (left <= node.length) return [node, left];
+        left -= node.length;
+      }
+      return [nodes.at(-1) as Text, 0];
+    };
     const range = document.createRange();
-    range.setStart(text, 4);
-    range.setEnd(text, 6);
+    range.setStart(...place(4));
+    range.setEnd(...place(6));
     const r = range.getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
   });
@@ -39,7 +50,8 @@ test("hover: the server's text after a pause over a name, none without a server"
   await expect(tooltip).toHaveCount(0);
 
   await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
-  await expect(view.locator(".code-status")).toBeHidden();
+  // Ready: no state to say (the line keeps the file's diagnostics, 30.4b).
+  await expect(view.locator(".code-status").getByRole("status")).toHaveText("");
   await page.mouse.move(0, 0);
   await restOnName(page, view);
   await expect(tooltip).toBeVisible();
