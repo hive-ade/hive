@@ -1514,3 +1514,20 @@ async fn a_server_that_lists_no_symbols_is_not_asked_for_them() {
     };
     assert_eq!(error.as_deref(), Some("No language server for this file"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outline_asked_before_its_server_is_up_says_it_is_not_ready() {
+    let fixture = Fixture::new(&["symbols", "slow-init"]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "x");
+    let asked = outline::ask(&fixture.manager, (1, 0), (&w, "a.fk"), 10)
+        .await
+        .unwrap();
+    let Control::Symbols { error, .. } = asked else {
+        panic!("no symbols");
+    };
+    assert_eq!(
+        error.as_deref(),
+        Some("The language server is not ready yet")
+    );
+}

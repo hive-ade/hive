@@ -286,7 +286,7 @@ async fn an_open_files_outline_is_its_servers_symbols() {
         language: "fake".into(),
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
-        args: vec!["symbols".into()],
+        args: vec!["symbols".into(), "symbols-slow".into()],
     }];
     let allowed = ProjectSettings {
         code: Some(true),
@@ -332,6 +332,17 @@ async fn an_open_files_outline_is_its_servers_symbols() {
         .map(|s| (s.name.as_str(), s.at, s.depth))
         .collect();
     assert_eq!(places, [("Outer", 6, 0), ("inner", 15, 1), ("free", 42, 0)]);
+    // One cancelled (`cancel_query`) while its server answers is never answered: the next
+    // `symbols` is the following outline's.
+    app.send(0, outline(3, "a.fk")).await;
+    app.send(0, Control::CancelQuery { id: 3 }).await;
+    app.send(0, outline(4, "a.fk")).await;
+    let next = loop {
+        if let (_, Control::Symbols { id, .. }) = app.control().await {
+            break id;
+        }
+    };
+    assert_eq!(next, 4);
     drop(app);
     assert!(daemon.wait_exit().success());
 }
