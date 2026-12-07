@@ -805,14 +805,20 @@ async fn queries_are_answered_failed_cancelled_or_given_up() {
     let slow = tokio::spawn(query("test/slow", Some(2)));
     fixture.logged("test/slow", 2).await;
     fixture.manager.cancel((1, 2));
-    assert_eq!(
-        slow.await.unwrap(),
-        Err(QueryError::Failed("cancelled".into()))
-    );
+    assert_eq!(slow.await.unwrap(), Err(QueryError::Cancelled));
     fixture.manager.cancel((1, 2));
     // Not waited for any more: the server is not told again.
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(fixture.logged("$/cancelRequest", 2).await.len(), 2);
+    // Cancelled before it started (the cancel on the frame loop, the query off it): its
+    // server never hears of it, and the cancel is used up.
+    fixture.manager.cancel((1, 4));
+    assert_eq!(
+        query("test/echo", Some(4)).await,
+        Err(QueryError::Cancelled)
+    );
+    assert_eq!(fixture.logged("test/echo", 1).await.len(), 1);
+    assert!(query("test/echo", Some(4)).await.is_ok());
     // Not a list, or one cut to its most.
     assert_eq!(capped(json!({"a": 1}), 2), (vec![], false));
     assert_eq!(capped(json!([1, 2]), 2), (vec![json!(1), json!(2)], false));
@@ -827,8 +833,7 @@ async fn queries_are_answered_failed_cancelled_or_given_up() {
         slow.await.unwrap(),
         Err(QueryError::Failed("the server stopped".into()))
     );
-    fixture.manager.cancel((1, 3));
-    assert!(fixture.manager.state().queries.is_empty());
+    assert!(fixture.manager.state().queries.idle());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1233,7 +1238,7 @@ async fn a_server_without_highlights_leaves_text_matches() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn occurrences_cancelled_are_text_matches_and_at_most_1000_are_kept() {
+async fn occurrences_cancelled_are_not_answered_and_at_most_1000_are_kept() {
     let mut fixture = Fixture::new(&["highlight-slow"]);
     fixture.open("a.fk", "ab");
     fixture.status(CodeState::Ready).await;
@@ -1242,7 +1247,7 @@ async fn occurrences_cancelled_are_text_matches_and_at_most_1000_are_kept() {
     let slow = tokio::spawn(async move { asking.occurrences((1, 0), (&w, "a.fk"), 0, 9).await });
     fixture.logged("textDocument/documentHighlight", 1).await;
     fixture.manager.cancel((1, 9));
-    assert_eq!(slow.await.unwrap(), text_matches(9));
+    assert_eq!(slow.await.unwrap(), None);
     let cancelled = fixture.logged("$/cancelRequest", 1).await;
     let asked = (log_lines(&fixture.log()).into_iter())
         .find(|l| l["method"] == "textDocument/documentHighlight")

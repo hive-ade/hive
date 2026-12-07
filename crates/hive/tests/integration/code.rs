@@ -497,11 +497,17 @@ async fn occurrences_are_asked_of_the_server_and_cancelled_by_their_id() {
         ranges: vec![],
         source: CodeSource::Text,
     };
-    assert_eq!(occurrences(&mut app).await, text(2));
     let cancelled = wait_logged(&log, "$/cancelRequest", 1);
     assert!(cancelled[0]["id"].is_u64());
-    // A file not open: the editor finds text matches.
+    // Cancelled as it was sent: never asked of the server.
+    app.send(0, find(4, "a.fk", 0)).await;
+    app.send(0, Control::CancelQuery { id: 4 }).await;
+    // A file not open: the editor finds text matches. The first answer: neither the stale
+    // query nor a cancelled one is answered.
     app.send(0, find(3, "b.md", 0)).await;
     assert_eq!(occurrences(&mut app).await, text(3));
+    let asked = logged(&log).into_iter();
+    let highlights = asked.filter(|l| l["method"] == "textDocument/documentHighlight");
+    assert!(highlights.count() <= 2);
     stop(daemon);
 }

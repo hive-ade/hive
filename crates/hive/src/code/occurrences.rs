@@ -8,16 +8,7 @@ use hive_protocol::{CodeRange, CodeSource, Control, OCCURRENCES_LIMIT};
 use serde_json::{Value, json};
 
 use super::text::{Doc, Position};
-use super::{Manager, QueryError, capped};
-
-/// Whether a server's `capabilities` (its answer to `initialize`) offer `provider`: `true` or
-/// its options; absent, `false` or anything else is no.
-pub fn provides(capabilities: &Value, provider: &str) -> bool {
-    matches!(
-        capabilities.get(provider),
-        Some(Value::Bool(true) | Value::Object(_))
-    )
-}
+use super::{Manager, QueryError, capped, provides};
 
 /// The LSP position `value` (`{line, character}`), `None` when it is not one.
 fn position(value: &Value) -> Option<Position> {
@@ -28,37 +19,31 @@ fn position(value: &Value) -> Option<Position> {
     })
 }
 
-/// The range of the document highlight `item` in `doc`, `None` when it is not one of its text.
-fn range(doc: &Doc, item: &Value) -> Option<CodeRange> {
-    let offset = |key: &str| u32::try_from(doc.offset(position(&item["range"][key])?)?).ok();
-    let (from, to) = (offset("start")?, offset("end")?);
-    (from <= to).then_some(CodeRange { from, to })
+/// The ranges of the document highlights `items` in `doc`, the text's lines counted once; one
+/// that is not a range of its text is left out.
+fn ranges(doc: &Doc, items: &[Value]) -> Vec<CodeRange> {
+    let ends = |item: &Value| {
+        let range = &item["range"];
+        Some((position(&range["start"])?, position(&range["end"])?))
+    };
+    let found: Vec<(Position, Position)> = items.iter().filter_map(ends).collect();
+    let flat: Vec<Position> = found
+        .iter()
+        .flat_map(|&(start, end)| [start, end])
+        .collect();
+    let offsets = doc.offsets(&flat);
+    let unit = |at: Option<usize>| u32::try_from(at?).ok();
+    (offsets.chunks(2))
+        .filter_map(|pair| Some((unit(pair[0])?, unit(pair[1])?)))
+        .filter(|(from, to)| from <= to)
+        .map(|(from, to)| CodeRange { from, to })
+        .collect()
 }
 
 impl Manager {
-    /// `f` of the file `path` of `worktree`'s text and language, the session `session` having
-    /// it open at `seq`: `None` when it has not (or no server may see its text), refused as
-    /// [`QueryError::Outdated`] when the text moved past `seq`.
-    fn with_text<T>(
-        &self,
-        (session, seq): (u64, u64),
-        (worktree, path): (&str, &str),
-        f: impl FnOnce(&Doc, &str) -> T,
-    ) -> Result<Option<T>, QueryError> {
-        let state = self.state();
-        let Some(doc) = state.docs.get(&(worktree.to_owned(), path.to_owned())) else {
-            return Ok(None);
-        };
-        match doc.sessions.get(&session) {
-            Some(&last) if last != seq => Err(QueryError::Outdated),
-            Some(_) => Ok(doc.text.as_ref().map(|text| f(text, &doc.language))),
-            None => Ok(None),
-        }
-    }
-
     /// `find_occurrences` `id` of the session `session`: the symbol at the offset `at` of the
-    /// file's text at `seq`. `None` when the text moved past `seq`, before the server answered
-    /// or after (an answer about another text), or the file closed meanwhile.
+    /// file's text at `seq`. `None` when it was cancelled, the text moved past `seq` (before the
+    /// server answered or after: an answer about another text), or the file closed meanwhile.
     pub async fn occurrences(
         &self,
         (session, seq): (u64, u64),
@@ -90,18 +75,12 @@ impl Manager {
             .await
         {
             Ok(value) => value,
-            // Outdated only if an edit came between the two looks at `seq` just above; the app
-            // drops an answer to a query it no longer waits for.
+            Err(QueryError::Cancelled | QueryError::Outdated) => return None,
             Err(_) => return text(),
         };
         let (items, _) = capped(value, OCCURRENCES_LIMIT);
-        let ranges = self.with_text((session, seq), place, |doc, _| {
-            items
-                .iter()
-                .filter_map(|item| range(doc, item))
-                .collect::<Vec<_>>()
-        });
-        answer(ranges.ok()??, CodeSource::Server)
+        let found = self.with_text((session, seq), place, |doc, _| ranges(doc, &items));
+        answer(found.ok()??, CodeSource::Server)
     }
 }
 
@@ -121,26 +100,30 @@ mod tests {
     }
 
     #[test]
-    fn a_highlight_is_a_range_of_the_text_or_nothing() {
+    fn highlights_are_ranges_of_the_text_or_left_out() {
         let doc = Doc::new("ab\ncd");
         let item = |start: Value, end: Value| json!({"range": {"start": start, "end": end}});
         let at = |line: u64, character: u64| json!({"line": line, "character": character});
+        let one = |item: Value| ranges(&doc, &[item]);
         assert_eq!(
-            range(&doc, &item(at(1, 0), at(1, 2))),
-            Some(CodeRange { from: 3, to: 5 })
-        );
-        assert_eq!(
-            range(&doc, &item(at(0, 1), at(0, 1))),
-            Some(CodeRange { from: 1, to: 1 })
+            ranges(&doc, &[item(at(1, 0), at(1, 2)), item(at(0, 1), at(0, 1))]),
+            vec![CodeRange { from: 3, to: 5 }, CodeRange { from: 1, to: 1 }]
         );
         // Backwards, past the text, or not positions.
-        assert_eq!(range(&doc, &item(at(1, 1), at(1, 0))), None);
-        assert_eq!(range(&doc, &item(at(2, 0), at(2, 1))), None);
-        assert_eq!(range(&doc, &item(at(0, 0), at(0, 3))), None);
-        assert_eq!(range(&doc, &item(json!(1), at(0, 1))), None);
-        assert_eq!(range(&doc, &item(at(0, 0), json!({"line": 0}))), None);
+        assert_eq!(one(item(at(1, 1), at(1, 0))), vec![]);
+        assert_eq!(one(item(at(2, 0), at(2, 1))), vec![]);
+        assert_eq!(one(item(at(0, 0), at(0, 3))), vec![]);
+        assert_eq!(one(item(json!(1), at(0, 1))), vec![]);
+        assert_eq!(one(item(at(0, 0), json!({"line": 0}))), vec![]);
         let huge = at(u64::from(u32::MAX) + 1, 0);
-        assert_eq!(range(&doc, &item(huge.clone(), huge)), None);
-        assert_eq!(range(&doc, &json!({})), None);
+        assert_eq!(one(item(huge.clone(), huge)), vec![]);
+        assert_eq!(one(json!({})), vec![]);
+        // One left out keeps the others' pairs.
+        let mixed = [
+            item(at(9, 0), at(9, 1)),
+            json!({}),
+            item(at(1, 1), at(1, 2)),
+        ];
+        assert_eq!(ranges(&doc, &mixed), vec![CodeRange { from: 4, to: 5 }]);
     }
 }
