@@ -707,7 +707,9 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "code_servers":
       return { codeServers: m.servers };
     case "occurrences":
-      return { occurrences: { id: m.id, ranges: m.ranges, source: m.source } };
+      return {
+        occurrences: { id: m.id, ranges: m.ranges, source: m.source, host: m.host ?? null },
+      };
     case "file_op_failed":
       // Under the dialog's field, else (a drag) as a toast.
       return s.fileDialog?.worktree === m.worktree

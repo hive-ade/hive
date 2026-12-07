@@ -2,7 +2,6 @@ import type { ChangeSet } from "@codemirror/state";
 import { useEffect, useRef, useState } from "react";
 import { useFollowTop } from "../following";
 import { trackLine } from "../presence";
-import type { Occurrences } from "../protocol";
 import {
   clearGotoLine,
   forgetCodeFile,
@@ -13,13 +12,14 @@ import {
   selectIn,
   setEdit,
   setSelectedLines,
+  shownRole,
   takePlace,
   useHive,
 } from "../store";
 import { paneState } from "../tabs";
 import { transport } from "../transport";
 import { type EditBuffer, isFor, resolve } from "./buffer";
-import { type CodeSync, nextQueryId, startCodeSync } from "./codeSync";
+import { type CodeSync, startCodeSync } from "./codeSync";
 import { createEditor, type Editor, restoreView, revealLine, snapshot } from "./editor";
 import { hoverInfo } from "./hover";
 import { lineMenu, trackView } from "./lineAuthor";
@@ -96,12 +96,14 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     // The symbol under the cursor (30.2b), asked of the file's host about the buffer as it is:
     // its edits still gathering go first. A request that cannot go leaves text matches.
     const found = occurrences({
-      find: (offset) => {
-        const id = nextQueryId();
+      on,
+      find: (id, offset) => {
+        const text = () => found.answer(created.view, { id, ranges: [], source: "text", host: on });
+        // A teammate's request is refused (the owner's servers are the owner's alone): text
+        // matches at once, never a refusal at each rest of the cursor.
+        if (shownRole({ host: on, links: useHive.getState().links }) !== "owner") return text();
         const asked = transport.findOccurrences(id, worktree, path, code.seq(), offset, on);
-        const text: Occurrences = { id, ranges: [], source: "text" };
-        void asked.catch(() => found.answer(created.view, text));
-        return id;
+        void asked.catch(text);
       },
       cancel: (id) => void transport.cancelQuery(id, on),
     });

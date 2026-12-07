@@ -721,7 +721,7 @@ export type HiveState = {
    * The last `occurrences` any service answered (30.2b), whichever host: the editor that asked
    * takes it by its query's id (one id space for the app).
    */
-  occurrences: Occurrences | null;
+  occurrences: (Occurrences & { host: string | null }) | null;
   /** The last folder listing for "Add project". */
   dirs: Dirs | null;
   /** A shared service's terminals (29.14a, `terminals`), to watch from the sidebar. */

@@ -24,15 +24,17 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** A view of `doc` with the cursor put at `at` (unless not `moved`), its questions recorded. */
-function editor(doc: string, at = 0, moved = true) {
+/**
+ * A view of `doc` with the cursor put at `at` (unless not `moved`), its questions to the host
+ * `on` recorded: the `n`th query's id is `id(n)` (from 1).
+ */
+function editor(doc: string, at = 0, moved = true, on: string | null = null) {
   const asked: { id: number; at: number }[] = [];
   const cancelled: number[] = [];
-  let next = 0;
   const ask: OccurrenceAsk = {
-    find: (offset) => {
-      asked.push({ id: ++next, at: offset });
-      return next;
+    on,
+    find: (id, offset) => {
+      asked.push({ id, at: offset });
     },
     cancel: (id) => cancelled.push(id),
   };
@@ -50,12 +52,16 @@ function editor(doc: string, at = 0, moved = true) {
   });
   views.push(view);
   if (moved) view.dispatch({ selection: EditorSelection.cursor(at) });
-  const answer = (id: number, ranges: CodeRange[], source: "server" | "text" = "server") =>
-    found.answer(view, { id, ranges, source });
+  /** The `n`th query's id; one never asked when there is none. */
+  const id = (n: number) => asked[n - 1]?.id ?? -1;
+  /** Answers the `n`th query. */
+  const answer = (n: number, ranges: CodeRange[], source: "server" | "text" = "server") =>
+    found.answer(view, { id: id(n), ranges, source, host: on });
   const painted = () => view.state.field(shownOccurrences)?.ranges.map((r) => [r.from, r.to]);
   const count = () => view.dom.querySelector<HTMLElement>(".cm-occurrence-count");
   const move = (pos: number) => view.dispatch({ selection: EditorSelection.cursor(pos) });
-  return { view, asked, cancelled, answer, painted, count, move };
+  const at_ = (list: { at: number }[]) => list.map((a) => a.at);
+  return { view, asked, cancelled, answer, painted, count, move, id, found, at: at_ };
 }
 
 test("opening a file asks nothing until the cursor moves", async () => {
@@ -64,11 +70,42 @@ test("opening a file asks nothing until the cursor moves", async () => {
   expect(e.asked).toEqual([]);
   e.move(1);
   await wait(OCCURRENCE_DELAY_MS + 50);
-  expect(e.asked).toEqual([{ id: 1, at: 1 }]);
+  expect(e.at(e.asked)).toEqual([1]);
+});
+
+test("an answer is taken only from the host the query was asked of", async () => {
+  const e = editor("ab ab", 0, true, "gpu-box");
+  await wait(OCCURRENCE_DELAY_MS + 50);
+  const ranges = [{ from: 0, to: 2 }];
+  // This Mac's, or another host's, with the same id: dropped.
+  e.found.answer(e.view, { id: e.id(1), ranges, source: "server" });
+  e.found.answer(e.view, { id: e.id(1), ranges, source: "server", host: "other" });
+  expect(e.painted()).toBeUndefined();
+  e.answer(1, ranges);
+  expect(e.painted()).toEqual([[0, 2]]);
+});
+
+test("an answer given while asking is taken", async () => {
+  const parent = document.createElement("div");
+  document.body.appendChild(parent);
+  const found = occurrences({
+    on: null,
+    find: (id) => found.answer(view, { id, ranges: [], source: "text" }),
+    cancel: () => {},
+  });
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({ doc: "ab ab", extensions: found.extension }),
+  });
+  views.push(view);
+  view.dispatch({ selection: EditorSelection.cursor(0) });
+  await wait(OCCURRENCE_DELAY_MS + 50);
+  expect(view.state.field(shownOccurrences)?.ranges.length).toBe(2);
 });
 
 test("an occurrence is painted inside a token's span, which keeps its colour", async () => {
-  const found = occurrences({ find: () => 1, cancel: () => {} });
+  let asked = -1;
+  const found = occurrences({ on: null, find: (id) => (asked = id), cancel: () => {} });
   const token = Decoration.set([Decoration.mark({ class: "tok-keyword" }).range(0, 2)]);
   const view = new EditorView({
     parent: document.body,
@@ -80,7 +117,7 @@ test("an occurrence is painted inside a token's span, which keeps its colour", a
   views.push(view);
   view.dispatch({ selection: EditorSelection.cursor(1) });
   await wait(OCCURRENCE_DELAY_MS + 50);
-  found.answer(view, { id: 1, ranges: [{ from: 0, to: 2 }], source: "server" });
+  found.answer(view, { id: asked, ranges: [{ from: 0, to: 2 }], source: "server" });
   expect(view.contentDOM.querySelector(".tok-keyword > .cm-occurrence")).not.toBeNull();
 });
 
@@ -111,9 +148,10 @@ test("once the cursor rests on a word, the server is asked and its answer painte
   const e = editor("let a = b + a;\na", 4);
   expect(e.asked).toEqual([]);
   await wait(OCCURRENCE_DELAY_MS + 50);
-  expect(e.asked).toEqual([{ id: 1, at: 4 }]);
+  expect(e.at(e.asked)).toEqual([4]);
   // Another query's answer, or one past the text, is not taken.
   e.answer(9, [{ from: 4, to: 5 }]);
+  e.found.answer(e.view, { id: e.id(1) + 1, ranges: [{ from: 4, to: 5 }], source: "server" });
   expect(e.painted()).toBeUndefined();
   e.answer(1, [
     { from: 12, to: 13 },
@@ -170,9 +208,9 @@ test("moving on cancels the query and clears what the cursor left; typing clears
   await wait(20);
   expect(e.count()?.hidden).toBe(true);
   await wait(OCCURRENCE_DELAY_MS + 50);
-  expect(e.asked.map((a) => a.at)).toEqual([0, 4]);
+  expect(e.at(e.asked)).toEqual([0, 4]);
   e.move(0);
-  expect(e.cancelled).toEqual([2]);
+  expect(e.cancelled).toEqual([e.id(2)]);
   await wait(OCCURRENCE_DELAY_MS + 50);
   e.answer(3, [{ from: 0, to: 2 }]);
   expect(e.painted()?.length).toBe(1);
@@ -187,17 +225,23 @@ test("moving on cancels the query and clears what the cursor left; typing clears
   e.move(0);
   await wait(OCCURRENCE_DELAY_MS + 50);
   e.view.destroy();
-  expect(e.cancelled.at(-1)).toBe(4);
+  expect(e.cancelled.at(-1)).toBe(e.id(4));
   expect(e.count()).toBeNull();
 });
 
 test("the count sits under the find bar when it is open", async () => {
   const e = editor("ab ab", 0);
-  openSearchPanel(e.view);
   await wait(OCCURRENCE_DELAY_MS + 50);
   e.answer(1, [{ from: 0, to: 2 }]);
   await wait(20);
-  expect(e.count()?.style.top).toMatch(/px$/);
+  expect(e.count()?.style.top).toBe("0px");
+  openSearchPanel(e.view);
+  // happy-dom lays nothing out: the bar's height as a browser would give it.
+  const panels = e.view.dom.querySelector(".cm-panels-top") as HTMLElement;
+  Object.defineProperty(panels, "offsetHeight", { value: 31 });
+  e.view.dispatch({});
+  await wait(20);
+  expect(e.count()?.style.top).toBe("31px");
 });
 
 test("next and previous go round the occurrences", async () => {
@@ -224,8 +268,10 @@ test("next and previous go round the occurrences", async () => {
 });
 
 test("the keymap's commands step in the focused editor, else the one shown", async () => {
-  const e = editor("b b", 0);
+  const e = editor("b b", 1);
+  // Nothing painted yet: nothing moves.
   goToOccurrence(1);
+  expect(e.view.state.selection.main.head).toBe(1);
   await wait(OCCURRENCE_DELAY_MS + 50);
   e.answer(1, [
     { from: 0, to: 1 },
@@ -240,6 +286,8 @@ test("the keymap's commands step in the focused editor, else the one shown", asy
   document.body.prepend(other.view.dom.parentElement as HTMLElement);
   goToOccurrence(1);
   expect(e.view.state.selection.main.head).toBe(0);
+  // No editor shown: nothing moves.
   document.body.innerHTML = "";
   goToOccurrence(1);
+  expect(e.view.state.selection.main.head).toBe(0);
 });

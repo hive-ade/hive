@@ -341,6 +341,9 @@ test("a command that fails shows why as an error toast, and rejects already hand
     "playTone",
     "setTray",
     "pastedFiles",
+    "findOccurrences",
+    "cancelQuery",
+    "hover",
   ];
   const methods = Object.entries(tauriTransport).filter(([name]) => !own.includes(name));
   expect(methods.length).toBe(Object.keys(tauriTransport).length - own.length);
@@ -371,6 +374,11 @@ test("a command that fails shows why as an error toast, and rejects already hand
   await expect(tauriTransport.setTray(tray)).rejects.toBe("the hive link is down");
   // A paste whose files cannot be read pastes the clipboard's text (`terminals.ts`).
   await expect(tauriTransport.pastedFiles()).rejects.toBe("the hive link is down");
+  // A code query goes at every rest of the cursor; the editor falls back on its own (30.2b).
+  const down = "the hive link is down";
+  await expect(tauriTransport.findOccurrences(1, "/w", "a", 0, 0, null)).rejects.toBe(down);
+  await expect(tauriTransport.cancelQuery(1, null)).rejects.toBe(down);
+  await expect(tauriTransport.hover(1, "/w", "a", 0, 0, null)).rejects.toBe(down);
   expect(notice()).toBeNull();
 });
 

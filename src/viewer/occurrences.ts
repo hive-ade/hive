@@ -15,6 +15,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import type { CodeRange, CodeSource, Occurrences } from "../protocol";
+import { nextQueryId } from "./codeSync";
 
 // 30.2b: the occurrences of the symbol under the cursor, painted with their count beside the
 // find bar's place. Once the cursor rests on a word, the file's server is asked
@@ -30,11 +31,16 @@ export const MOST_OCCURRENCES = 1000;
 
 /** How the editor asks its file's service. */
 export type OccurrenceAsk = {
-  /** Asks about the offset `at` of the buffer as it is now; the query's id. */
-  find(at: number): number;
+  /** The host the file is on (null: this Mac): only its answers are taken. */
+  on: string | null;
+  /** Asks the query `id` about the offset `at` of the buffer as it is now. */
+  find(id: number, at: number): void;
   /** The query `id` is no longer wanted. */
   cancel(id: number): void;
 };
+
+/** An `occurrences` answer, with the host it came from (absent or null: this Mac's). */
+export type Answer = Occurrences & { host?: string | null };
 
 /** The occurrences painted: sorted, within the text. */
 export type Shown = { ranges: readonly CodeRange[]; source: CodeSource };
@@ -173,12 +179,17 @@ class Asker implements PluginValue {
   run() {
     this.timer = null;
     const word = wordAtCursor(this.view.state);
-    if (word) this.pending = { id: this.ask.find(this.view.state.selection.main.head), word };
+    if (!word) return;
+    // Waited for before it is asked: an answer may come at once.
+    const id = nextQueryId();
+    this.pending = { id, word };
+    this.ask.find(id, this.view.state.selection.main.head);
   }
 
   /** The service's answer: painted if it is the one waited for. */
-  answer(o: Occurrences) {
-    if (o.id !== this.pending?.id) return;
+  answer(o: Answer) {
+    // Another query's, or the same id from a host it was not asked of.
+    if (o.id !== this.pending?.id || (o.host ?? null) !== this.ask.on) return;
     const { word } = this.pending;
     this.pending = null;
     const { state } = this.view;
@@ -217,7 +228,7 @@ export function occurrences(ask: OccurrenceAsk) {
   return {
     extension: [shownOccurrences, plugin, theme],
     /** Hands the view an `occurrences` message, taken if it answers its query. */
-    answer(view: EditorView, o: Occurrences) {
+    answer(view: EditorView, o: Answer) {
       view.plugin(plugin)?.answer(o);
     },
   };

@@ -1607,7 +1607,8 @@ pub enum Control {
     },
     /// App → service (30.2b): the occurrences in the open file `path` of the symbol at the
     /// UTF-16 offset `at` of its text at the session's edit `seq` (`documentHighlight`).
-    /// Answered by `Occurrences` with the same `id`, nothing when the text moved past `seq`.
+    /// Answered by `Occurrences` with the same `id`, nothing when the text moved past `seq` or
+    /// it was cancelled.
     FindOccurrences {
         id: u64,
         worktree: String,

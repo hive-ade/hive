@@ -377,8 +377,12 @@ export function chordText(chord: string): string {
   return symbols + (MAC_KEYS[c.key] ?? c.key);
 }
 
-/** Whether two contexts can hold at once. */
-export const overlap = (a: Context, b: Context) => a === "any" || b === "any" || a === b;
+/**
+ * Whether two contexts can hold at once: a terminal shown is never a file shown, but an editable
+ * Markdown file is both `markdown` and `editor` (30.2b).
+ */
+export const overlap = (a: Context, b: Context) =>
+  a === b || a === "any" || b === "any" || (a !== "terminal" && b !== "terminal");
 
 /**
  * Which of two commands sharing a chord in overlapping contexts runs: a user's chord beats a

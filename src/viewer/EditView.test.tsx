@@ -346,4 +346,27 @@ test("a query the app cannot send leaves the text matches (30.2b)", async () => 
   cleanup();
   // Gone with the file: a late answer reaches no editor.
   act(() => apply({ type: "occurrences", id: 1, ranges: [], source: "text" }));
+  expect(document.querySelector(".cm-occurrence")).toBeNull();
+  expect(useHive.getState().occurrences).toEqual({ id: 1, ranges: [], source: "text", host: null });
+});
+
+test("a teammate's editor finds text matches itself, never asking the owner's servers (30.2b)", async () => {
+  spyOn(transport, "codeOpen").mockImplementation(async () => {});
+  const finds = spyOn(transport, "findOccurrences").mockImplementation(async () => {});
+  const host = "alice@gpu";
+  const you = { name: "bob", display: "Bob", role: "collaborator" } as const;
+  act(() => setOpenFile({ worktree, path: "a.ts" }, true));
+  act(() => answer("ab ab\n"));
+  useHive.setState({
+    host,
+    links: { [host]: { state: "connected", since: 0, owner: "alice", you } },
+  });
+  render(<TerminalArea />);
+  act(() => view()?.dispatch({ selection: { anchor: 0 } }));
+  await waitFor(() => expect(document.querySelectorAll(".cm-occurrence")).toHaveLength(2));
+  await waitFor(() =>
+    expect(document.querySelector(".cm-occurrence-count")?.textContent).toBe("2 text matches"),
+  );
+  expect(finds).not.toHaveBeenCalled();
+  expect(useHive.getState().notices).toEqual([]);
 });

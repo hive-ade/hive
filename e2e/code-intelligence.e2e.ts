@@ -91,10 +91,12 @@ test("occurrences: text matches without a server, the server's once allowed, F7 
   await expect(count).toHaveText("400 text matches");
   await expect(view.locator(".cm-occurrence").first()).toBeVisible();
   await expectNoAxeViolations(page, [".cm-occurrence-count"]);
-  // Off any word: nothing painted or counted.
-  await page.keyboard.press("End");
-  await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("ArrowLeft");
+  // Off any word (after "//", before its space): nothing painted or counted, also once the
+  // cursor has rested there longer than the editor waits before asking (250 ms).
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(500);
   await expect(count).toBeHidden();
   await expect(view.locator(".cm-occurrence")).toHaveCount(0);
 
