@@ -654,7 +654,10 @@ mod tests {
         let err = text_matches(outside.path(), None, "show")
             .await
             .unwrap_err();
-        assert!(err.to_string().starts_with("git grep failed: "), "{err}");
+        // It says why, in git's own words.
+        let why = err.to_string();
+        let said = why.strip_prefix("git grep failed: ").map(str::trim);
+        assert!(said.is_some_and(|said| !said.is_empty()), "{why}");
     }
 
     #[test]
