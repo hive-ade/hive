@@ -616,6 +616,12 @@ test("@ says why there are no symbols: no file in the editor, no server, none, t
   expect(said()).toBe("Open a file in the editor to list its symbols");
   type("");
   const { asked, forget } = editorFile();
+  // Left open behind a terminal: not the file shown.
+  act(() => useHive.setState({ fileShown: false }));
+  type("@");
+  expect(said()).toBe("Open a file in the editor to list its symbols");
+  expect(asked).toEqual([]);
+  act(() => useHive.setState({ fileShown: true }));
   const answer = (truncated: boolean, error: string | null, items: CodeSymbol[] = []) => {
     type("");
     type("@");

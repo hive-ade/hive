@@ -366,8 +366,10 @@ export function Palette() {
             const next = e.target.value;
             // "@" typed: the open file's symbols are asked for once, then filtered as typed.
             if (!outlining && next.trim().startsWith(OUTLINE_PREFIX)) {
-              const file = useHive.getState().openFile;
-              setAsked(askOutline(file ? codeKey(file.worktree, file.path) : null));
+              // The file shown, not one left open behind a terminal.
+              const { openFile: file, fileShown } = useHive.getState();
+              const key = file && fileShown ? codeKey(file.worktree, file.path) : null;
+              setAsked(askOutline(key));
             }
             setQuery(next);
             setIndex(0);
