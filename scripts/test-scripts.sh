@@ -346,7 +346,7 @@ c() { git -C "$rn_dir" commit -q --allow-empty -m "$1" ${2:+-m "$2"}; }
 tagged() { git -C "$rn_dir" tag "$1"; }
 rn() { (cd "$rn_dir" && printf '%s' "${3:-}" | "$repo/scripts/release-notes.sh" "$1" "${2:-adhoc}"); }
 section() { awk -v head="## $2" '/^## /{on = ($0 == head); next} on && /^- /' <<<"$1"; }
-link='[the first-launch steps](https://github.com/lucasreali/hive#macos)'
+link='[the first-launch steps](https://github.com/hive-ade/hive#macos)'
 
 # Commits since the previous tag, in their sections.
 rn_new; c "feat: before"; c "fix(old): before too"; tagged v1.0.0

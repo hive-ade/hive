@@ -1,6 +1,6 @@
 #!/bin/sh
 # Records the shapes of the gh output that Hive parses (TODO 9.30-9.32) into /var/tmp/hive-gh-rec/.
-# Read-only commands only, on lucasreali/hive (and cli/cli for pull requests), with the personal account's token as GH_TOKEN
+# Read-only commands only, on hive-ade/hive (and cli/cli for pull requests), with the personal account's token as GH_TOKEN
 # (never `gh auth switch`, never the work account). gh runs with an empty temporary GH_CONFIG_DIR,
 # so the human's gh config is neither read nor written. About 14 API calls in all; a second run
 # only records what is missing. Needs python3 (to pick ids out of the JSON).
@@ -9,7 +9,7 @@ set -eu
 # The recordings may hold a private repository's data: readable by this user only.
 umask 077
 out=/var/tmp/hive-gh-rec
-repo=lucasreali/hive
+repo=hive-ade/hive
 mkdir -p "$out"
 GH_TOKEN=$(gh auth token -u lucasreali)
 export GH_TOKEN
@@ -78,7 +78,7 @@ if [ -f "$out/run-view.out" ] && [ ! -f "$out/job-log.out" ]; then
   fi
 fi
 
-# Pull request shapes (9.31) on a busy public repository, since lucasreali/hive has none: Hive's
+# Pull request shapes (9.31) on a busy public repository, since hive-ade/hive has none: Hive's
 # own list query (crates/hive/src/pulls.graphql) with searches that match without `@me`, one
 # pull request's details, and the error for a repository that does not exist. Three calls.
 public=cli/cli
