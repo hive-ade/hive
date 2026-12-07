@@ -121,6 +121,8 @@ sort! {
         | TrustProject
         | GetCodeLog
         | ListCodeServers
+        | FindOccurrences
+        | CancelQuery
         | Hover
         | GetSettings
         | Resync
@@ -241,6 +243,7 @@ sort! {
         | CodeStatus
         | CodeLog
         | CodeServers
+        | Occurrences
         | HoverInfo
         | EditorTarget
         | Settings
@@ -995,6 +998,11 @@ fn samples() -> Vec<Control> {
             id: 7,
             markdown: s("```rust\nfn main()\n```"),
             range: Some(CodeRange { from: 3, to: 7 }),
+        },
+        Occurrences {
+            id: 8,
+            ranges: vec![CodeRange { from: 4, to: 9 }],
+            source: CodeSource::Server,
         },
         EditorTarget {
             worktree: s("/r"),

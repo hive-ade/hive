@@ -1475,6 +1475,18 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         at: 9,
     };
     assert_eq!(service.control().await, (0, hover));
+    hive.find_occurrences(4, ("/r".into(), "a.rs".into()), 2, 7)
+        .unwrap();
+    let find = Control::FindOccurrences {
+        id: 4,
+        worktree: "/r".into(),
+        path: "a.rs".into(),
+        seq: 2,
+        at: 7,
+    };
+    assert_eq!(service.control().await, (0, find));
+    hive.cancel_query(4).unwrap();
+    assert_eq!(service.control().await, (0, Control::CancelQuery { id: 4 }));
     hive.list_dirs("C:\\".into(), true, true).unwrap();
     let dirs = Control::ListDirs {
         path: "C:\\".into(),
@@ -2400,6 +2412,11 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(hive.trust_project("/r".into(), false), not_connected);
     assert_eq!(hive.get_code_log("/r".into(), "rust".into()), not_connected);
     assert_eq!(hive.list_code_servers(), not_connected);
+    assert_eq!(
+        hive.find_occurrences(1, ("/r".into(), "a".into()), 0, 0),
+        not_connected
+    );
+    assert_eq!(hive.cancel_query(1), not_connected);
     assert_eq!(hive.hover(1, "/r".into(), "a".into(), 0, 0), not_connected);
     assert_eq!(hive.list_dirs(String::new(), false, false), not_connected);
     assert_eq!(hive.list_sessions(), not_connected);
@@ -2720,6 +2737,8 @@ fn commands_reach_the_managed_hive() {
             trust_project,
             get_code_log,
             list_code_servers,
+            find_occurrences,
+            cancel_query,
             hover,
             list_dirs,
             list_sessions,
@@ -2873,6 +2892,8 @@ fn commands_reach_the_managed_hive() {
     let code_server = json!({"worktree": "/r", "language": "rust"});
     let hover = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "at": 2});
     let trust = json!({"project": "/r", "allowed": true});
+    let find = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "at": 0});
+    let query = json!({"id": 1});
     let dirs = json!({"path": "", "windows": false, "hidden": false});
     let locate = json!({"id": "s", "target": "log"});
     let delete = json!({"id": "s"});
@@ -2944,6 +2965,8 @@ fn commands_reach_the_managed_hive() {
         ("trust_project", &trust),
         ("get_code_log", &code_server),
         ("list_code_servers", &json!({})),
+        ("find_occurrences", &find),
+        ("cancel_query", &query),
         ("hover", &hover),
         ("list_dirs", &dirs),
         ("list_sessions", &json!({})),
@@ -3096,6 +3119,8 @@ fn commands_reach_the_managed_hive() {
         ("trust_project", trust),
         ("get_code_log", code_server),
         ("list_code_servers", json!({})),
+        ("find_occurrences", find),
+        ("cancel_query", query),
         ("hover", hover),
         ("list_dirs", dirs),
         ("list_sessions", json!({})),

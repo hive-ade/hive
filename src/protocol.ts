@@ -327,6 +327,9 @@ export type ServiceMessage =
   | { type: "code_log"; worktree: string; language: string; text: string }
   // The servers Settings shows (30.2a), the local service's only.
   | { type: "code_servers"; servers: CodeServerInfo[] }
+  // `find_occurrences`' answer (30.2b): `source` "text" with no ranges when no server answers
+  // for the file, the editor then finding whole-word matches itself.
+  | ({ type: "occurrences" } & Occurrences)
   // The answer to `hover` `id` (30.4a): Markdown, empty when there is nothing to show. Handled by
   // `hoverAnswered` (src/viewer/hover.tsx), not stored.
   | { type: "hover_info"; id: number; markdown: string; range: CodeRange | null }
@@ -1202,6 +1205,12 @@ export type CodeChange = { from: number; to: number; text: string };
 
 /** Mirrors `hive_protocol::CodeRange`: UTF-16 offsets of an open file's text (30.4a). */
 export type CodeRange = { from: number; to: number };
+
+/** Mirrors `hive_protocol::CodeSource`: who found a query's answer (30.2b). */
+export type CodeSource = "server" | "text";
+
+/** Mirrors the fields of `hive_protocol::Control::Occurrences` (30.2b). */
+export type Occurrences = { id: number; ranges: CodeRange[]; source: CodeSource };
 
 /** Mirrors `hive_protocol::keymap::Keymap`: what the file holds, checked by the service. */
 export type Keymap = Record<string, string | string[] | null | unknown> | unknown;

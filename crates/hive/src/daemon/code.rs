@@ -135,6 +135,24 @@ impl State {
         });
     }
 
+    /// `find_occurrences` `id` (30.2b), off the frame loop: answered unless the text moved past
+    /// `seq` (`cancel_query` ends the server's request).
+    pub(super) fn find_occurrences(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        (id, seq, at): (u64, u64, u32),
+        (worktree, path): (String, String),
+    ) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let place = (worktree.as_str(), path.as_str());
+            let found = state.code.occurrences((session.id, seq), place, at, id);
+            if let Some(reply) = found.await {
+                state.reply(&session, 0, &reply);
+            }
+        });
+    }
+
     /// `list_code_servers`, off the frame loop (each server found runs its `--version`).
     pub(super) fn list_code_servers(self: &Arc<Self>, session: &Arc<Session>) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());

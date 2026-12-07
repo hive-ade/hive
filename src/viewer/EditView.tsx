@@ -12,6 +12,7 @@ import {
   selectIn,
   setEdit,
   setSelectedLines,
+  shownRole,
   takePlace,
   useHive,
 } from "../store";
@@ -22,6 +23,7 @@ import { type CodeSync, startCodeSync } from "./codeSync";
 import { createEditor, type Editor, restoreView, revealLine, snapshot } from "./editor";
 import { hoverInfo } from "./hover";
 import { lineMenu, trackView } from "./lineAuthor";
+import { occurrences } from "./occurrences";
 import { saveOpenFile } from "./save";
 
 export { saveOpenFile };
@@ -91,8 +93,26 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     const menu = lineMenu(file, false);
     // Hover (30.4a): asked of the host the file is on, about the buffer as it is now.
     const hover = hoverInfo({ worktree, path, on, seq: code.seq });
+    // The symbol under the cursor (30.2b), asked of the file's host about the buffer as it is:
+    // its edits still gathering go first. A request that cannot go leaves text matches.
+    const found = occurrences({
+      on,
+      find: (id, offset) => {
+        const text = () => found.answer(created.view, { id, ranges: [], source: "text", host: on });
+        // A teammate's request is refused (the owner's servers are the owner's alone): text
+        // matches at once, never a refusal at each rest of the cursor.
+        if (shownRole({ host: on, links: useHive.getState().links }) !== "owner") return text();
+        const asked = transport.findOccurrences(id, worktree, path, code.seq(), offset, on);
+        void asked.catch(text);
+      },
+      cancel: (id) => void transport.cancelQuery(id, on),
+    });
+    const answers = useHive.subscribe((s, prev) => {
+      if (s.occurrences && s.occurrences !== prev.occurrences)
+        found.answer(created.view, s.occurrences);
+    });
     const at = parent.current as HTMLDivElement;
-    const extra = [menu, hover];
+    const extra = [menu, hover, found.extension];
     const created = createEditor(at, path, file.doc, { ...events, select: selectIn(file) }, extra);
     editor.current = created;
     const untrack = trackView(file, created.view);
@@ -110,6 +130,7 @@ export function EditView({ edit }: { edit: EditBuffer }) {
       created.destroy();
       setSelectedLines(null);
       relink();
+      answers();
       code.close();
       forgetCodeFile(worktree, path);
     };

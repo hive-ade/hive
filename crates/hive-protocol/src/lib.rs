@@ -1605,6 +1605,32 @@ pub enum Control {
         markdown: String,
         range: Option<CodeRange>,
     },
+    /// App → service (30.2b): the occurrences in the open file `path` of the symbol at the
+    /// UTF-16 offset `at` of its text at the session's edit `seq` (`documentHighlight`).
+    /// Answered by `Occurrences` with the same `id`, nothing when the text moved past `seq` or
+    /// it was cancelled.
+    FindOccurrences {
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        at: u32,
+    },
+    /// The occurrences `FindOccurrences` `id` asked for, at most [`OCCURRENCES_LIMIT`], each a
+    /// UTF-16 range of the text at its `seq`; `source` `text` with none when no server answers
+    /// for the file (none, not ready, or without `documentHighlight`): the editor finds the
+    /// whole-word matches itself (Q3).
+    Occurrences {
+        id: u64,
+        ranges: Vec<CodeRange>,
+        source: CodeSource,
+    },
+    /// App → service (30.2b): the query `id` (any of the app's code queries: hover,
+    /// occurrences…) is no longer wanted; its server is sent `$/cancelRequest`. Nothing is
+    /// answered.
+    CancelQuery {
+        id: u64,
+    },
     /// App → service: where Windows sees this file, to open it with its default app; an empty
     /// `path` is the worktree's folder, for the Windows Explorer. With `reveal`, a file or
     /// folder to show in the Explorer or the Finder, never to open (D19.1). Answered by
@@ -3076,11 +3102,23 @@ pub struct CodeChange {
     pub text: String,
 }
 
-/// A range of an open file's text (30.4a): UTF-16 offsets, as [`CodeChange`]'s.
+/// The most occurrences in one `occurrences` (30.2b, spike §6.3's document highlights).
+pub const OCCURRENCES_LIMIT: usize = 1000;
+
+/// A range of an open file's text (30.4a, 30.2b): UTF-16 offsets, as [`CodeChange`]'s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeRange {
     pub from: u32,
     pub to: u32,
+}
+
+/// Who found a query's answer (30.2b): the language server, or none answers and the editor
+/// finds text matches itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeSource {
+    Server,
+    Text,
 }
 
 /// A worktree's language server's state, as the file's header shows it (30.2a, spike §6.6).
