@@ -175,6 +175,10 @@ test("before the first render, the kept look shows on the page and the window", 
     showSavedLook(true);
     expect(document.documentElement.dataset.appearance).toBe("dark");
     expect(await sent()).toEqual([[null], ["#282c33"]]);
+    // System's single look (its pair was too long): the window still left to the system.
+    saveLook({ ...lookOf(ONE_LIGHT, false), system: true });
+    showSavedLook(true);
+    expect(await sent()).toEqual([[null], ["#f0f0ee"]]);
     // By default the system's appearance is asked.
     const media = spyOn(window, "matchMedia").mockImplementation(
       () => ({ matches: false }) as unknown as MediaQueryList,
@@ -196,12 +200,13 @@ test("with System both looks are kept, else the one shown", () => {
   expect(savedLook(false)).toMatchObject({ system: true, vars: { "--bg": "#f0f0ee" } });
   useHive.setState({ theme: themeOf("one-light") });
   expect(savedLook(true)).toMatchObject({ system: false, appearance: "light" });
-  // A pair over the limit keeps the look shown.
+  // A pair over the limit keeps the look shown, still System's: the window's appearance stays the system's.
   const big = structuredClone(themeOf("system"));
   if (big.dark) big.dark.vars["--x"] = "a".repeat(LOOK_LIMIT / 2);
   if (big.light) big.light.vars["--x"] = "a".repeat(LOOK_LIMIT / 2);
   useHive.setState({ theme: big, systemAppearance: "light" });
-  expect(savedLook(true)).toMatchObject({ system: false, appearance: "light" });
+  expect(savedLook(true)).toMatchObject({ system: true, appearance: "light" });
+  expect(savedLook(false)).toMatchObject({ system: true, appearance: "light" });
   stop();
 });
 

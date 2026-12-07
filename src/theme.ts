@@ -60,8 +60,11 @@ export function applyLook(look: Look, doc: Document = document): void {
   doc.documentElement.dataset.appearance = look.appearance;
 }
 
-/** What is kept for the launch: the look shown, or with System both of its looks. */
-export type Kept = Look | { dark: Look; light: Look };
+/**
+ * What is kept for the launch: the look shown, or with System both of its looks (or, when both
+ * are too long, the one shown marked `system`, so the window's appearance stays the system's).
+ */
+export type Kept = Look | (Look & { system: true }) | { dark: Look; light: Look };
 
 /** `value` as a look when its appearance is one and every name and value passes §8's patterns. */
 function checked(value: unknown): Look | null {
@@ -83,10 +86,10 @@ export function savedLook(
   try {
     const text = storage?.getItem(LOOK_STORAGE);
     if (!text || text.length > LOOK_LIMIT) return null;
-    const kept = JSON.parse(text) as Partial<Record<"dark" | "light", unknown>> | null;
-    const system = kept !== null && typeof kept === "object" && "dark" in kept && "light" in kept;
-    const look = checked(system ? kept[dark ? "dark" : "light"] : kept);
-    return look && { ...look, system };
+    const kept = JSON.parse(text) as Partial<Record<"dark" | "light" | "system", unknown>> | null;
+    const pair = kept !== null && typeof kept === "object" && "dark" in kept && "light" in kept;
+    const look = checked(pair ? kept[dark ? "dark" : "light"] : kept);
+    return look && { ...look, system: pair || kept?.system === true };
   } catch {
     return null;
   }
@@ -140,7 +143,8 @@ export function followTheme(): () => void {
     const { dark, light } = s.theme ?? {};
     const both = s.theme?.shown === "system" && dark && light;
     const pair = both ? { dark: lookOf(dark, colorBlind), light: lookOf(light, colorBlind) } : null;
-    if (!pair || !saveLook(pair)) saveLook(look);
+    if (!pair) saveLook(look);
+    else if (!saveLook(pair)) saveLook({ ...look, system: true });
     nativeTheme(s.settings.appearance.theme, look.appearance, theme.vars["--bg"]);
     const problem = theme.fallback ? theme.problems[0] : undefined;
     if (problem && !toasted.has(problem)) {

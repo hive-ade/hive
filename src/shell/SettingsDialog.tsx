@@ -781,15 +781,19 @@ export function themeOptions(themes: ThemeInfo[]): (SelectOption | SelectGroup)[
 }
 
 /**
- * `options` with `value` as "<value> (missing)" when no option holds it: a setting naming a theme
- * whose file is gone, or before the list arrives, still shows what it names.
+ * `options` with `value` added when no option holds it: as its theme of `themes` (a System slot
+ * naming a theme of the other appearance, which the service accepts), else as "<value> (missing)"
+ * (its file gone, or the list not there yet), so the select still shows what the setting names.
  */
 export function withMissing(
   options: (SelectOption | SelectGroup)[],
   value: string,
+  themes: ThemeInfo[],
 ): (SelectOption | SelectGroup)[] {
   const values = options.flatMap((o) => ("group" in o ? o.options : [o])).map((o) => o.value);
-  return values.includes(value) ? options : [...options, { value, label: `${value} (missing)` }];
+  if (values.includes(value)) return options;
+  const theme = themes.find((t) => t.id === value);
+  return [...options, theme ? themeOption(theme) : { value, label: `${value} (missing)` }];
 }
 
 /** An id for a new theme named `name`: lower case letters and digits joined by `-` (§3). */
@@ -840,7 +844,7 @@ function Theme({ id }: { id: string }) {
       <Select
         aria-labelledby={`${id}-label`}
         value={value}
-        options={withMissing(themeOptions(themes), value)}
+        options={withMissing(themeOptions(themes), value, themes)}
         onChange={pick("theme")}
       />
       {value === "system" && (
@@ -851,7 +855,7 @@ function Theme({ id }: { id: string }) {
               <Select
                 aria-labelledby={`${id}-${slot}`}
                 value={appearance[`${slot}_theme`]}
-                options={withMissing(side(slot), appearance[`${slot}_theme`])}
+                options={withMissing(side(slot), appearance[`${slot}_theme`], themes)}
                 onChange={pick(`${slot}_theme`)}
               />
             </Fragment>

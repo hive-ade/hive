@@ -656,6 +656,19 @@ const paletteNote = () => document.querySelector(".palette [role=status]")?.text
 const symbol = (name: string, depth: number, at: number) =>
   ({ name, kind: depth ? "method" : "class", at, depth }) as const;
 
+test("@ in Theme: Select… asks for no symbols: it filters the themes", () => {
+  const { asked, forget } = editorFile();
+  render(<App />);
+  act(() => apply(mockThemes().themes()));
+  act(() => openModal("themes"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Search themes" }), {
+    target: { value: "@" },
+  });
+  expect(asked).toEqual([]);
+  expect(screen.queryByText("Asking the language server…")).toBeNull();
+  forget();
+});
+
 test("@ lists the open file's symbols, indented, filtered as typed; Enter goes to its line (30.4c)", () => {
   const { file, asked, forget } = editorFile();
   open();

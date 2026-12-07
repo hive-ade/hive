@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { keyLabel, mod } from "./host";
-import { pickTheme } from "./theme";
+import { ONE_LIGHT, pickTheme, THEMES } from "./theme";
 
 test("markdown: the eye and Ctrl+Shift+V show a Markdown file rendered; Ctrl+S shows the text (11.2)", async ({
   page,
@@ -122,6 +122,11 @@ test("markdown: the preview's document style in light and dark (14.6)", async ({
     expect(boxes, theme).toHaveLength(2);
     const [done, open] = boxes;
     expect(done?.background, theme).toBe(done?.accent);
+    // The built-in's own accent (One Light's darkened, 30.5d): the screenshots' 0.2 threshold
+    // cannot tell it from the old one.
+    const accent = (theme === "light" ? ONE_LIGHT : THEMES["one-dark"])?.vars["--accent"] ?? "";
+    const rgb = [1, 3, 5].map((i) => Number.parseInt(accent.slice(i, i + 2), 16)).join(", ");
+    expect(done?.background, theme).toBe(`rgb(${rgb})`);
     expect(open?.background, theme).not.toBe(done?.background);
     expect(open?.background, theme).toBe("rgba(0, 0, 0, 0)");
     expect(done?.opacity, theme).toBe("1");

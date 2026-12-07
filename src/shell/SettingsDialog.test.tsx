@@ -259,8 +259,8 @@ function listed() {
 }
 
 test("a setting naming a theme not listed shows it as missing, in each select", () => {
-  expect(withMissing([{ value: "a", label: "A" }], "a")).toEqual([{ value: "a", label: "A" }]);
-  expect(withMissing([{ group: "G", options: [{ value: "a", label: "A" }] }], "b")).toEqual([
+  expect(withMissing([{ value: "a", label: "A" }], "a", [])).toEqual([{ value: "a", label: "A" }]);
+  expect(withMissing([{ group: "G", options: [{ value: "a", label: "A" }] }], "b", [])).toEqual([
     { group: "G", options: [{ value: "a", label: "A" }] },
     { value: "b", label: "b (missing)" },
   ]);
@@ -283,6 +283,12 @@ test("a setting naming a theme not listed shows it as missing, in each select", 
   expect(select("Theme").textContent).toContain("System");
   expect(select("Dark theme").textContent).toContain("gone (missing)");
   expect(select("Light theme").textContent).toContain("One Light");
+  // A hand-edited slot naming a theme of the other appearance is that theme, not missing.
+  const other = structuredClone(settings);
+  other.appearance.light_theme = "dusk";
+  act(() => apply({ type: "settings", settings: other }));
+  expect(select("Light theme").textContent).toContain("Dusk (dark)");
+  expect(select("Light theme").textContent).not.toContain("missing");
 });
 
 test("System shows a Dark theme and a Light theme select, each of its appearance's themes", async () => {

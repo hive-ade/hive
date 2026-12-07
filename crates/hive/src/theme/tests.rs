@@ -178,11 +178,11 @@ fn the_mock_transports_themes_are_written_by_the_service() {
     );
     let before = std::fs::read_to_string(path).unwrap_or_default();
     let now = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
-    std::fs::write(path, &now).unwrap();
-    assert!(
-        before == now,
-        "{path} was stale and has been rewritten: commit it"
-    );
+    // Written only when it changed: a file left as it was keeps its mtime, so a running dev
+    // server does not reload for nothing.
+    let stale = before != now;
+    stale.then(|| std::fs::write(path, &now).unwrap());
+    assert!(!stale, "{path} was stale and has been rewritten: commit it");
 }
 
 #[test]

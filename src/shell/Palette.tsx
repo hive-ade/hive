@@ -409,8 +409,9 @@ export function Palette({ themes = false }: { themes?: boolean }) {
     previewed.current = true;
     item.preview();
   };
-  // shortcut: a preview is the saved setting, so quitting Hive mid-preview keeps the previewed
-  // theme; a preview the service does not save (a `preview_theme` message) would fix it.
+  // shortcut: a preview is the saved setting, so quitting Hive mid-preview, or a restore while a
+  // lost connection blocks the app, keeps the previewed theme; a preview the service does not
+  // save (a `preview_theme` message) would fix both.
   const restore = useRef(() => {});
   restore.current = () => {
     if (previewed.current && !picked.current) showTheme(before);
@@ -449,7 +450,7 @@ export function Palette({ themes = false }: { themes?: boolean }) {
           onChange={(e) => {
             const next = e.target.value;
             // "@" typed: the open file's symbols are asked for once, then filtered as typed.
-            if (!outlining && next.trim().startsWith(OUTLINE_PREFIX)) {
+            if (!themes && !outlining && next.trim().startsWith(OUTLINE_PREFIX)) {
               // The file shown, not one left open behind a terminal.
               const { openFile: file, fileShown } = useHive.getState();
               const key = file && fileShown ? codeKey(file.worktree, file.path) : null;
