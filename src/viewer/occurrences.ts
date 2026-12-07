@@ -1,5 +1,11 @@
 import { SearchQuery } from "@codemirror/search";
-import { EditorSelection, type EditorState, StateEffect, StateField } from "@codemirror/state";
+import {
+  EditorSelection,
+  type EditorState,
+  Prec,
+  StateEffect,
+  StateField,
+} from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -53,13 +59,16 @@ export const shownOccurrences = StateField.define<Shown | null>({
     const { main } = tr.state.selection;
     return main.empty && inside(value.ranges, main.head) ? value : null;
   },
+  // Inside the syntax's spans, so a token keeps its own element and colour.
   provide: (field) =>
-    EditorView.decorations.from(
-      field,
-      (shown): DecorationSet =>
-        Decoration.set(
-          (shown?.ranges ?? []).flatMap((r) => (r.from < r.to ? [mark.range(r.from, r.to)] : [])),
-        ),
+    Prec.highest(
+      EditorView.decorations.from(
+        field,
+        (shown): DecorationSet =>
+          Decoration.set(
+            (shown?.ranges ?? []).flatMap((r) => (r.from < r.to ? [mark.range(r.from, r.to)] : [])),
+          ),
+      ),
     ),
 });
 
@@ -117,8 +126,8 @@ class Asker implements PluginValue {
     this.count = document.createElement("div");
     this.count.className = "cm-occurrence-count";
     this.count.hidden = true;
+    // Asked only once the user moves the cursor: opening a file paints nothing.
     view.dom.appendChild(this.count);
-    this.schedule();
   }
 
   update(u: ViewUpdate) {

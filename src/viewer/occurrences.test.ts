@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { openSearchPanel, search } from "@codemirror/search";
 import { EditorSelection, EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { Decoration, EditorView } from "@codemirror/view";
 import type { CodeRange } from "../protocol";
 import {
   countText,
@@ -24,8 +24,8 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** A view of `doc` with the cursor at `at`, its questions recorded. */
-function editor(doc: string, at = 0) {
+/** A view of `doc` with the cursor put at `at` (unless not `moved`), its questions recorded. */
+function editor(doc: string, at = 0, moved = true) {
   const asked: { id: number; at: number }[] = [];
   const cancelled: number[] = [];
   let next = 0;
@@ -49,6 +49,7 @@ function editor(doc: string, at = 0) {
     }),
   });
   views.push(view);
+  if (moved) view.dispatch({ selection: EditorSelection.cursor(at) });
   const answer = (id: number, ranges: CodeRange[], source: "server" | "text" = "server") =>
     found.answer(view, { id, ranges, source });
   const painted = () => view.state.field(shownOccurrences)?.ranges.map((r) => [r.from, r.to]);
@@ -56,6 +57,32 @@ function editor(doc: string, at = 0) {
   const move = (pos: number) => view.dispatch({ selection: EditorSelection.cursor(pos) });
   return { view, asked, cancelled, answer, painted, count, move };
 }
+
+test("opening a file asks nothing until the cursor moves", async () => {
+  const e = editor("word word", 0, false);
+  await wait(OCCURRENCE_DELAY_MS + 50);
+  expect(e.asked).toEqual([]);
+  e.move(1);
+  await wait(OCCURRENCE_DELAY_MS + 50);
+  expect(e.asked).toEqual([{ id: 1, at: 1 }]);
+});
+
+test("an occurrence is painted inside a token's span, which keeps its colour", async () => {
+  const found = occurrences({ find: () => 1, cancel: () => {} });
+  const token = Decoration.set([Decoration.mark({ class: "tok-keyword" }).range(0, 2)]);
+  const view = new EditorView({
+    parent: document.body,
+    state: EditorState.create({
+      doc: "ab ab",
+      extensions: [EditorView.decorations.of(token), found.extension],
+    }),
+  });
+  views.push(view);
+  view.dispatch({ selection: EditorSelection.cursor(1) });
+  await wait(OCCURRENCE_DELAY_MS + 50);
+  found.answer(view, { id: 1, ranges: [{ from: 0, to: 2 }], source: "server" });
+  expect(view.contentDOM.querySelector(".tok-keyword > .cm-occurrence")).not.toBeNull();
+});
 
 test("the count says occurrences or text matches, singular or plural", () => {
   expect(countText(null)).toBe("");

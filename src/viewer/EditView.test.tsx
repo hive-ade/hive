@@ -341,6 +341,7 @@ test("a query the app cannot send leaves the text matches (30.2b)", async () => 
     throw new Error("not connected");
   });
   editing("ab ab\n");
+  act(() => view()?.dispatch({ selection: { anchor: 0 } }));
   await waitFor(() => expect(document.querySelectorAll(".cm-occurrence")).toHaveLength(2));
   cleanup();
   // Gone with the file: a late answer reaches no editor.
