@@ -126,6 +126,7 @@ sort! {
         | Hover
         | FindReferences
         | FindDefinition
+        | Outline
         | GetSettings
         | Resync
         | SetSettings
@@ -249,6 +250,7 @@ sort! {
         | HoverInfo
         | References
         | Definition
+        | Symbols
         | EditorTarget
         | Settings
         | SettingsFailed
@@ -1033,6 +1035,17 @@ fn samples() -> Vec<Control> {
                 character: 4,
                 external: true,
             }],
+        },
+        Symbols {
+            id: 3,
+            items: vec![CodeSymbol {
+                name: s("main"),
+                kind: SymbolKind::Function,
+                at: 40,
+                depth: 1,
+            }],
+            truncated: false,
+            error: None,
         },
         EditorTarget {
             worktree: s("/r"),

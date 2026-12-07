@@ -2437,6 +2437,9 @@ export function createMockTransport(
     async hover(id, worktree, path) {
       code.hover(id, worktree, path);
     },
+    async outline(id, worktree, path) {
+      code.outline(id, worktree, path);
+    },
     async findReferences(id, worktree, path, _seq, _at, symbol) {
       // A ready server's, else `git grep`'s: here both are the worktree's whole words.
       const source = code.ready(worktree, path) ? "server" : "text";

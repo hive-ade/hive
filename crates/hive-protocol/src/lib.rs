@@ -1635,6 +1635,23 @@ pub enum Control {
     CancelQuery {
         id: u64,
     },
+    /// App → service (30.4c): the symbols of `path`, open in the editor at its edit `seq`
+    /// (LSP's `documentSymbol`). Answered by `Symbols` with the same `id`.
+    Outline {
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+    },
+    /// The file's symbols in document order, a nested one after its parent with one more
+    /// `depth`; at most [`CODE_SYMBOLS`] (`truncated` when the server listed more). `error`
+    /// says why there are none: no server answers for the file, or it failed.
+    Symbols {
+        id: u64,
+        items: Vec<CodeSymbol>,
+        truncated: bool,
+        error: Option<String>,
+    },
     /// App → service (30.3): every reference across the worktree to the symbol at the UTF-16
     /// offset `at` of the open file `path`, in its text at `seq`; `symbol` is the word there
     /// (the panel's title, and what the text search looks for when no server answers: 1 to 256
@@ -3198,6 +3215,46 @@ pub struct CodeRange {
 pub enum CodeSource {
     Server,
     Text,
+}
+
+/// The most symbols one `symbols` lists (30.4c, spike §6.3).
+pub const CODE_SYMBOLS: usize = 5000;
+
+/// One symbol of a file's outline (30.4c): where its name starts, a UTF-16 offset in the
+/// text asked about, and how deeply it is nested.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeSymbol {
+    pub name: String,
+    pub kind: SymbolKind,
+    pub at: u32,
+    pub depth: u32,
+}
+
+/// What a symbol is: LSP's 26 kinds folded into the few the outline shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SymbolKind {
+    /// A file, module, namespace or package.
+    Module,
+    Class,
+    Interface,
+    Struct,
+    Enum,
+    /// An enum's member.
+    Member,
+    /// A function or an operator.
+    Function,
+    /// A method or a constructor.
+    Method,
+    /// A property, field or key.
+    Property,
+    Variable,
+    /// A constant, or a literal (string, number, boolean, null).
+    Constant,
+    /// A type parameter.
+    Type,
+    /// Anything else (an array, object or event, or a kind LSP does not define).
+    Other,
 }
 
 /// A worktree's language server's state, as the file's header shows it (30.2a, spike §6.6).

@@ -1152,6 +1152,20 @@
     ]
   },
   {
+    "type": "symbols",
+    "id": 3,
+    "items": [
+      {
+        "name": "main",
+        "kind": "function",
+        "at": 40,
+        "depth": 1
+      }
+    ],
+    "truncated": false,
+    "error": null
+  },
+  {
     "type": "editor_target",
     "worktree": "/r",
     "path": "a.rs",

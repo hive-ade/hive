@@ -710,6 +710,13 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return {
         occurrences: { id: m.id, ranges: m.ranges, source: m.source, host: m.host ?? null },
       };
+    case "symbols": {
+      const { id, items, truncated, error } = m;
+      // Each outline is answered on its own, so a late answer may come after a newer one: ids
+      // only grow (`nextQueryId`), so the newer stays.
+      if (s.symbols && id < s.symbols.id) return {};
+      return { symbols: { id, items, truncated, error } };
+    }
     case "file_op_failed":
       // Under the dialog's field, else (a drag) as a toast.
       return s.fileDialog?.worktree === m.worktree

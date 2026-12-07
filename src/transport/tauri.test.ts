@@ -171,6 +171,7 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.hover(4, "/r", "a.ts", 0, 1, "gpu-box");
   await tauriTransport.findReferences(5, "/r", "a.ts", 2, 7, "show", null);
   await tauriTransport.findDefinition(6, "/r", "a.ts", 2, 7, "gpu-box");
+  await tauriTransport.outline(5, "/r", "a.ts", 3, "gpu-box");
   await tauriTransport.getSettings();
   await tauriTransport.setSettings(DEFAULT_SETTINGS);
   await tauriTransport.createAccount("Work");
@@ -274,6 +275,7 @@ test("terminal and project actions call their commands", async () => {
     ["hover", { id: 4, worktree: "/r", path: "a.ts", seq: 0, at: 1, host: "gpu-box" }],
     ["find_references", { id: 5, worktree: "/r", path: "a.ts", seq: 2, word: [7, "show"] }],
     ["find_definition", { id: 6, worktree: "/r", path: "a.ts", seq: 2, at: 7, host: "gpu-box" }],
+    ["outline", { id: 5, worktree: "/r", path: "a.ts", seq: 3, host: "gpu-box" }],
     ["get_settings", {}],
     ["set_settings", { settings: DEFAULT_SETTINGS }],
     ["create_account", { name: "Work" }],
@@ -350,6 +352,7 @@ test("a command that fails shows why as an error toast, and rejects already hand
     "hover",
     "findReferences",
     "findDefinition",
+    "outline",
   ];
   const methods = Object.entries(tauriTransport).filter(([name]) => !own.includes(name));
   expect(methods.length).toBe(Object.keys(tauriTransport).length - own.length);
@@ -387,6 +390,7 @@ test("a command that fails shows why as an error toast, and rejects already hand
   await expect(tauriTransport.hover(1, "/w", "a", 0, 0, null)).rejects.toBe(down);
   await expect(tauriTransport.findReferences(1, "/w", "a", 0, 0, "a", null)).rejects.toBe(down);
   await expect(tauriTransport.findDefinition(1, "/w", "a", 0, 0, null)).rejects.toBe(down);
+  await expect(tauriTransport.outline(1, "/w", "a", 0, null)).rejects.toBe(down);
   expect(notice()).toBeNull();
 });
 

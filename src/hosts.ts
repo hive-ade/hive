@@ -81,6 +81,7 @@ export const REMOTE_TYPES = [
   "hover_info",
   "references",
   "definition",
+  "symbols",
   "pulls",
   "pull",
   "pull_done",

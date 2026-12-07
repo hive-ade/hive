@@ -443,6 +443,17 @@ export interface Transport {
   /** The code query `id` asked of the host `on` is no longer wanted (30.2b). */
   cancelQuery(id: number, on: string | null): Promise<void>;
   /**
+   * The symbols of an open file at its edit `seq` (30.4c), asked of the host it was opened on
+   * (`on`); answered by `symbols` with `id`.
+   */
+  outline(
+    id: number,
+    worktree: string,
+    path: string,
+    seq: number,
+    on: string | null,
+  ): Promise<void>;
+  /**
    * Every reference across the worktree to `symbol`, the word at the UTF-16 offset `at` of the
    * open file's text at edit `seq` (30.3); answered by `references` with `id`, from the server
    * or `git grep` (`symbol` is what it looks for). `on` as for `codeOpen`.

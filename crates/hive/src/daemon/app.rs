@@ -1260,6 +1260,12 @@ pub(super) async fn app_frame(
         }) => state.find_definition(session, (id, seq, at), (worktree, path)),
         // Any of the session's code queries (30.2b–30.4c): one id space, one way to end them.
         Ok(Control::CancelQuery { id }) => state.code.cancel((session.id, id)),
+        Ok(Control::Outline {
+            id,
+            worktree,
+            path,
+            seq,
+        }) => state.outline(session, (id, seq), (worktree, path)),
         Ok(Control::SearchFiles { worktree, query }) => state.projects(session, move |projects| {
             file::answer::search(projects, worktree, query)
         }),

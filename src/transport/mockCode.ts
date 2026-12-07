@@ -1,4 +1,4 @@
-import type { CodeServerInfo, CodeStatus, ServiceMessage, Settings } from "../protocol";
+import type { CodeServerInfo, CodeStatus, CodeSymbol, ServiceMessage, Settings } from "../protocol";
 
 // The fake service's language servers (30.2a), with fixed answers: a TypeScript server in each
 // project's node_modules, no rust-analyzer, and pyright on the PATH.
@@ -37,6 +37,18 @@ export const MOCK_CODE_SERVERS: CodeServerInfo[] = [
     version: "pyright 1.1.400",
     note: null,
   },
+];
+
+/**
+ * What `outline` answers for a file whose server is ready: offsets in the mock's
+ * src/server.ts (lines "// server line N"), "total" on its 10th line.
+ */
+export const MOCK_SYMBOLS: CodeSymbol[] = [
+  { name: "Cart", kind: "class", at: 47, depth: 0 },
+  { name: "items", kind: "property", at: 53, depth: 1 },
+  { name: "add", kind: "method", at: 87, depth: 1 },
+  { name: "total", kind: "method", at: 155, depth: 1 },
+  { name: "formatPrice", kind: "function", at: 259, depth: 0 },
 ];
 
 /** What `get_code_log` answers. */
@@ -219,5 +231,12 @@ export function createMockCode(
     },
     /** The paths outside the worktree a definition named (the service keeps them per app). */
     named: new Set<string>(),
+    /** The same symbols for any open file whose server is ready (30.4c), else why not. */
+    outline(id: number, worktree: string, path: string) {
+      const up = ready(worktree, path);
+      const items = up ? MOCK_SYMBOLS : [];
+      const error = up ? null : "No language server for this file";
+      send({ type: "symbols", id, items, truncated: false, error });
+    },
   };
 }

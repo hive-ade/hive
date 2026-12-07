@@ -263,6 +263,7 @@ fn main() {
             commands::hover,
             commands::find_references,
             commands::find_definition,
+            commands::outline,
             commands::list_dirs,
             commands::list_sessions,
             commands::locate_session,

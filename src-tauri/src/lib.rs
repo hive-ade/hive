@@ -2495,6 +2495,17 @@ impl Host {
         self.link().send(0, &Control::CancelQuery { id })
     }
 
+    /// An open file's symbols (30.4c); the answer arrives as `symbols` with `id`.
+    pub fn outline(&self, id: u64, worktree: String, path: String, seq: u64) -> Result<(), String> {
+        let outline = Control::Outline {
+            id,
+            worktree,
+            path,
+            seq,
+        };
+        self.link().send(0, &outline)
+    }
+
     /// Every reference to `symbol`, the word at the offset `at` of the open file's text at
     /// `seq` (30.3); the answer arrives as `references` with `id`.
     pub fn find_references(
@@ -3394,6 +3405,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "hover_info",
     "references",
     "definition",
+    "symbols",
     "pulls",
     "pull",
     "pull_done",
@@ -4072,6 +4084,18 @@ pub mod commands {
     ) -> Result<(), String> {
         hive.on(host.as_deref())?
             .find_definition(id, (worktree, path), seq, at)
+    }
+
+    #[tauri::command]
+    pub fn outline(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.outline(id, worktree, path, seq)
     }
 
     #[tauri::command]

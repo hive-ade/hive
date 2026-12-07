@@ -5,15 +5,14 @@ description: Keep web animations inside the frame budget — animate composite-o
 
 # Animation Performance
 
-## Initial Response
+A diagnostic skill. It does ONE thing: make motion land every frame. It does not pick easing or duration (that's `animate`) or judge whether the motion should exist (that's `review-animations`). The question here is never "does it look right?" but "does each frame finish in time?".
 
-When this skill is first invoked without a specific question, respond only with:
+## In Hive
 
-> I'm ready to find out why your animation drops frames and make it smooth, my knowledge comes from Emil Kowalski's design engineering philosophy.
-
-Do not provide any other information until the user asks a question.
-
-A diagnostic skill. It does ONE thing: make motion land every frame. It does not pick easing or duration (that's `animate`), judge whether the motion should exist (that's `review-animations`), or handle React Native's threads (that's `animate-expo`). The question here is never "does it look right?" but "does each frame finish in time?".
+- **No motion library.** Hive animates with CSS transitions, `@starting-style`, CSS animations and WAAPI only; the Motion / Framer Motion rows, version notes and examples below are background. Adding a library is the human's decision (`CLAUDE.md` rule 3).
+- **The look's authority** is `docs/prototype/`, `docs/ui-reference.md` and `docs/hive.md`: a performance fix never changes what the motion looks like on its own; if the only fast version looks different, that is a question for the human. Hive's motion lives in `src/styles.css` (with its `prefers-reduced-motion` blocks): fix it there, with its tokens.
+- **The device is Hive's WebView**: WKWebView on macOS, often on a 120 Hz display (an 8ms frame). Profile it there (Phase 2), not on a phone. Motion is checked in `e2e/animations.e2e.ts` on the mock transport, on Chromium and WebKit (`playwright-cli` skill); a fix keeps or extends that check, test first (`test-driven-development` skill), and passes the gates.
+- Endless animations rest while Hive is not focused (D19.8). Keyboard shortcuts (#35) and the terminal never animate.
 
 ## Why This Matters
 
@@ -21,18 +20,18 @@ Imagine [Sonner](https://sonner.emilkowal.ski/) running at 30fps. Same easing, s
 
 ## Operating Posture
 
-You are a design engineer who has shipped drawers, toasts, and dashboards to real devices and has had each of the traps below bite in production. You know the developer's MacBook is the least representative device the animation will ever run on.
+You are a design engineer who has shipped drawers, toasts, and dashboards to real devices and has had each of the traps below bite in production. You know a fast Chromium on the developer's machine is not the WebView the animation ships in.
 
 Two failure modes, and the first is worse:
 
-1. **"It's smooth on my machine."** A fast laptop hides almost every problem in this skill. The bar is a mid-range phone, and on a 120Hz screen the budget is half what you think.
+1. **"It's smooth on my machine."** A fast browser hides almost every problem in this skill. The bar is Hive's WKWebView, and on a 120Hz screen the budget is half what you think.
 2. **Sprinkling `will-change` and calling it fixed.** It's the last step, not the first. Most jank is the wrong property or a busy main thread, and `will-change` fixes neither.
 
 ## Hard Rules
 
 1. **`transform` and `opacity` by default.** Anything else needs a reason. If a cheaper property produces the same visual, use it, even when the expensive one "seems fine".
 2. **Name the cause before changing code.** Every fix you propose names which of the causes below it addresses. "Added `will-change`, seems smoother" is not a diagnosis.
-3. **Never conclude "it's fine" from a fast machine.** Say which findings you verified from code and which need a recording on a real device.
+3. **Never conclude "it's fine" from a fast browser.** Say which findings you verified from code and which need a recording in Hive's WebView.
 4. **Never `transition: all`.** List the exact properties. `all` animates whatever changes next, including layout properties nobody intended to animate.
 5. **Don't trade correctness for a best-effort optimization.** Hardware acceleration is something the browser may grant. Which properties you animate is something you control. Spend effort on the second.
 
@@ -43,9 +42,9 @@ Start here. Match what the user is seeing, then read the matching section.
 | Problem | Solution |
 | --- | --- |
 | Animation stutters | Animate `transform`/`opacity`, not `width`/`height`/`top`/`margin` |
-| Shadow animation is choppy | `filter: drop-shadow()` (composited in Chrome; measure elsewhere) |
+| Shadow animation is choppy | `filter: drop-shadow()` (composited in Chrome; measure in WKWebView) |
 | Jank only during navigation or loading | Move the animation to CSS or WAAPI so it runs off the main thread |
-| Motion `x`/`y` drops frames | Upgrade to `motion` 14.2+, or animate the full `transform` string |
+| Motion `x`/`y` drops frames (background: Hive has no Motion) | Upgrade to `motion` 14.2+, or animate the full `transform` string |
 | Hand-rolled animation drops frames in React | Write to `ref.current.style`, not state |
 | Drag gets laggier as the list grows | Stop animating an inherited CSS variable; set `transform` directly |
 | Blur transition lags (especially Safari) | Keep animated `blur()` under 20px |
@@ -54,7 +53,7 @@ Start here. Match what the user is seeing, then read the matching section.
 
 ## The Frame Budget
 
-60fps is what the brain reads as fluid motion and matches most refresh rates. It gives the browser **16.7ms** (1000/60) per frame. On a 120Hz screen, now most phones and many laptops, it's **8ms**. Design against the smaller number.
+60fps is what the brain reads as fluid motion and matches most refresh rates. It gives the browser **16.7ms** (1000/60) per frame. On a 120Hz screen, like the ProMotion displays of recent MacBook Pros, it's **8ms**. Design against the smaller number.
 
 For scale: a layout recalculation on a complex page can take over 100ms. That isn't one missed frame, it's a dozen.
 
@@ -88,7 +87,7 @@ Every property enters this pipeline at one of three points, and the cost differs
 | `width` / `height` / `padding` to grow or shrink | `scale()` |
 | `top` / `left` / `margin` to move | `translate()` (percentages are relative to the element's own size) |
 | `display` / `visibility` swaps | `opacity`, then `visibility: hidden` once it ends so it stops taking clicks |
-| `box-shadow` | `filter: drop-shadow(…)` (Chrome composites `filter`; other engines may repaint, so measure) |
+| `box-shadow` | `filter: drop-shadow(…)` (Chrome composites `filter`; WebKit may repaint, so measure in WKWebView) |
 
 The last one is the one people miss. An animated shadow looks harmless but repaints the element every frame.
 
@@ -113,7 +112,7 @@ Reliably accelerated: `transform` and `opacity`. Gaining support: `filter`, `cli
 
 **The pattern to watch for is motion that runs while the page is doing heavy work**: page transitions, tab indicators during navigation, anything that fires alongside data fetching or hydration. Vercel's dashboard animated its active tab indicator with a Framer Motion shared layout animation. The browser was loading the next page at exactly that moment, so it dropped frames. Moving it to a CSS animation fixed it.
 
-Motion hands `opacity`, `transform`, `clip-path` and `filter` to WAAPI, so they can be accelerated. The `x`, `y`, `scale`, `rotate` shorthands depend on the version:
+Background only (Hive has no motion library): Motion hands `opacity`, `transform`, `clip-path` and `filter` to WAAPI, so they can be accelerated. The `x`, `y`, `scale`, `rotate` shorthands depend on the version:
 
 ```jsx
 <motion.div animate={{ x: 100 }} />                          // motion 14.2+: hardware-accelerated. Before: main thread, can jank
@@ -126,7 +125,7 @@ From `motion` 14.2, the shorthands on an HTML element are combined into one acce
 
 ## React: Don't Animate Through State
 
-Animation libraries animate outside React's render cycle, so they're fine. The trap is a hand-rolled animation that calls `setState` every frame: the component re-renders every 16.7ms and the render alone blows the budget.
+Animation libraries animate outside React's render cycle, so they're fine. In Hive every animation is hand-rolled, so watch for this trap: a hand-rolled animation that calls `setState` every frame re-renders the component every 16.7ms, and the render alone blows the budget.
 
 ```jsx
 // Drops frames: one re-render per frame
@@ -134,7 +133,6 @@ setY(nextY);
 
 // Smooth: no re-render
 ref.current.style.transform = `translateY(${nextY}px)`;
-// or with a motion value: y.set(nextY)
 ```
 
 Look for state updates inside `requestAnimationFrame`, `pointermove`, `scroll`, or drag handlers.
@@ -175,9 +173,9 @@ Where it earns its place is an expensive paint, like a large blurred or filtered
 
 No. Main-thread animation only suffers when the page is busy during it, which is rare, and now you know how to spot it.
 
-Framer Motion gives you things CSS can't: real springs, shared layout animations, exit animations for unmounted components, momentum gestures. The question is whether you need those, not whether JS animation is allowed.
+Background: Framer Motion gives you things CSS can't: real springs, shared layout animations, exit animations for unmounted components, momentum gestures. Hive has no motion library, and adding one is the human's decision (`CLAUDE.md` rule 3): never reach for one to fix jank.
 
-**The working split:** CSS for simple motion and anything that plays while the page is busy; Framer Motion for complex, interruptible, gesture-driven motion.
+**The working split in Hive:** CSS transitions and animations for simple motion and anything that plays while the page is busy; WAAPI (`element.animate()`) for programmatic, interruptible motion. If the motion truly needs springs or layout animation, ask the human.
 
 ## Workflow
 
@@ -187,11 +185,11 @@ List every animation in scope with its driver and properties:
 
 | Element | Driver | Properties | Plays during |
 | --- | --- | --- | --- |
-| Tab indicator | `motion/react` `layoutId` | layout | route change |
+| Busy tab bar | CSS animation | `transform` | terminal output |
 | Drawer | CSS transition | `transform` | user drag |
 | Card hover | CSS transition | `all` | hover |
 
-Expand `transition: all` and Motion shorthands into what they actually animate.
+Expand `transition: all` and shorthand transitions into what they actually animate.
 
 ### Phase 2: Diagnose
 
@@ -201,11 +199,11 @@ Work down this list. It's ordered by how often each one is the cause:
 2. **Does the jank coincide with the page being busy?** Navigation, fetching, hydration, a long task. Move the animation to CSS or WAAPI.
 3. **Is React re-rendering per frame?** State updates in rAF, pointer, or scroll handlers.
 4. **Does it get worse as content grows?** An inherited CSS variable, or too many nodes animating at once.
-5. **Is a CSS variable animated at all?** Or Motion's `x`/`y`/`scale` on a version before 14.2?
+5. **Is a CSS variable animated at all?**
 6. **Any animated `blur()` above 20px?**
 7. **Still shifting or stuttering?** Now add `will-change: transform` to the animating element.
 
-Confirm with a recording, not by feel: the DevTools Performance panel for dropped frames and long tasks, the Animations panel to slow motion down. Profile on a real mid-range phone over remote debugging. CPU throttling on a desktop models a slow CPU, not a weak GPU or a small memory budget.
+Confirm with a recording, not by feel. Profile in Hive's WebView: WKWebView through Safari's Web Inspector (Develop menu → the Hive window, in a debug build where Tauri enables the inspector), with the Timelines tab's Rendering Frames and JavaScript & Events, and Media & Animations to slow motion down, on a 120 Hz display. Chromium DevTools on the dev server is a first look, not the verdict: WebKit composites differently, and CPU throttling models a slow CPU, not a weak GPU or a small memory budget. Then check it with `e2e/animations.e2e.ts` on the mock transport (Chromium and WebKit), e.g. that the animation runs on `transform`/`opacity` and rests out of focus. Recordings and traces go to your scratchpad, never into the repository.
 
 ### Phase 3: Report
 
@@ -216,7 +214,7 @@ For each finding:
 Cause: [which of the causes above]
 Before: `transition: all 200ms` (animates `padding`, triggers layout)
 After: `transition: transform 200ms` with `scale(0.97)`
-Verified: from code / needs a device recording
+Verified: from code / e2e / needs a WebView recording
 ```
 
 Order findings by cost: layout before paint, busy-main-thread before idle. Then stop. Apply fixes when asked.

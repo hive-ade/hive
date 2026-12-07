@@ -20,6 +20,7 @@ pub mod discover;
 mod hover;
 pub mod lsp;
 pub mod occurrences;
+pub mod outline;
 mod queries;
 pub mod references;
 mod server;

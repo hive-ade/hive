@@ -332,6 +332,7 @@ export async function createHostsTransport(
         | "hover"
         | "findOccurrences"
         | "cancelQuery"
+        | "outline"
         | "findReferences"
         | "findDefinition",
     ) =>
@@ -352,6 +353,7 @@ export async function createHostsTransport(
     findOccurrences: codeOn("findOccurrences"),
     cancelQuery: codeOn("cancelQuery"),
     hover: codeOn("hover"),
+    outline: codeOn("outline"),
     findReferences: codeOn("findReferences"),
     findDefinition: codeOn("findDefinition"),
     async connect(onMessage) {

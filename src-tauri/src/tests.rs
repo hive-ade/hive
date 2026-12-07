@@ -1508,6 +1508,14 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         at: 8,
     };
     assert_eq!(service.control().await, (0, find));
+    hive.outline(3, "/r".into(), "a.rs".into(), 2).unwrap();
+    let outline = Control::Outline {
+        id: 3,
+        worktree: "/r".into(),
+        path: "a.rs".into(),
+        seq: 2,
+    };
+    assert_eq!(service.control().await, (0, outline));
     hive.list_dirs("C:\\".into(), true, true).unwrap();
     let dirs = Control::ListDirs {
         path: "C:\\".into(),
@@ -2445,6 +2453,7 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
         not_connected
     );
     assert_eq!(hive.find_definition(1, place, 0, 0), not_connected);
+    assert_eq!(hive.outline(1, "/r".into(), "a".into(), 0), not_connected);
     assert_eq!(hive.list_dirs(String::new(), false, false), not_connected);
     assert_eq!(hive.list_sessions(), not_connected);
     assert_eq!(
@@ -2769,6 +2778,7 @@ fn commands_reach_the_managed_hive() {
             hover,
             find_references,
             find_definition,
+            outline,
             list_dirs,
             list_sessions,
             locate_session,
@@ -2918,6 +2928,7 @@ fn commands_reach_the_managed_hive() {
     let code_open = json!({"worktree": "/r", "path": "a.rs", "text": "fn"});
     let code_edit = json!({"worktree": "/r", "path": "a.rs", "seq": 1, "changes": [{"from": 0, "to": 0, "text": "x"}]});
     let code_close = json!({"worktree": "/r", "path": "a.rs"});
+    let outline = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0});
     let code_server = json!({"worktree": "/r", "language": "rust"});
     let hover = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "at": 2});
     let trust = json!({"project": "/r", "allowed": true});
@@ -3000,6 +3011,7 @@ fn commands_reach_the_managed_hive() {
         ("hover", &hover),
         ("find_references", &references),
         ("find_definition", &find),
+        ("outline", &outline),
         ("list_dirs", &dirs),
         ("list_sessions", &json!({})),
         ("locate_session", &locate),
@@ -3156,6 +3168,7 @@ fn commands_reach_the_managed_hive() {
         ("hover", hover),
         ("find_references", references),
         ("find_definition", find),
+        ("outline", outline),
         ("list_dirs", dirs),
         ("list_sessions", json!({})),
         ("locate_session", locate),

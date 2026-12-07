@@ -615,6 +615,15 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         ),
         (Control::ListCodeServers, Owner),
         (
+            Control::Outline {
+                id: 1,
+                worktree: "/r".into(),
+                path: "a.rs".into(),
+                seq: 0,
+            },
+            Owner,
+        ),
+        (
             Control::Hover {
                 id: 1,
                 worktree: "/r".into(),
@@ -669,6 +678,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "HoverInfo",
     "References",
     "Definition",
+    "Symbols",
     "AgentListed",
     "AgentsListed",
     "Welcome",
