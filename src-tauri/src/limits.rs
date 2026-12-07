@@ -117,6 +117,8 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("mentions", "file"),
     // A language server's progress line (30.2a; its service keeps 120 characters).
     ("code_status", "progress"),
+    // The word references were asked for (30.3; its service takes 256 bytes).
+    ("references", "symbol"),
 ];
 /// The most characters of a remote's text in [`CLIPPED_LONG`] fields: a review comment's text
 /// is at most 4000.
@@ -125,6 +127,10 @@ pub(crate) const LONG_TEXT: usize = 4096;
 pub(crate) const CODE_LOG: usize = hive_protocol::CODE_LOG_LIMIT;
 /// The most bytes of a remote's hover (30.4a: its service sends 32 KiB).
 pub(crate) const HOVER: usize = hive_protocol::HOVER_LIMIT;
+/// The most matches in all of a remote's `references` files (30.3: its service sends 2,000).
+pub(crate) const REFERENCES: usize = hive_protocol::REFERENCES_LIMIT;
+/// The most locations a remote's `definition` holds (30.3: its service sends 100).
+pub(crate) const DEFINITIONS: usize = hive_protocol::DEFINITIONS_LIMIT;
 
 /// Fields of one type's messages clipped at [`LONG_TEXT`].
 const CLIPPED_LONG: &[(&str, &str)] = &[("comments", "body")];
@@ -141,7 +147,13 @@ const NAMES: &[(&str, &str)] = &[
     ("terminals", "driver_name"),
 ];
 /// Paths of one type's messages (29.14a), at most [`PATH`].
-const PATHS: &[(&str, &str)] = &[("terminals", "cwd"), ("terminals", "worktree")];
+const PATHS: &[(&str, &str)] = &[
+    ("terminals", "cwd"),
+    ("terminals", "worktree"),
+    // A reference's file and a definition's (30.3).
+    ("references", "path"),
+    ("definition", "path"),
+];
 
 /// Why the link was dropped once its remote stopped reading what the app sends.
 pub(crate) const QUEUE_FULL: &str = "stopped reading what the app sends";
@@ -360,6 +372,25 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
     if kind == "mentions" && mentions > MENTIONS {
         return Err(format!(
             "sent {mentions} mentions, over the {MENTIONS} the app takes"
+        ));
+    }
+    // References (30.3): every file's matches counted together.
+    let files = message["files"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let found: usize = (files.iter())
+        .map(|file| file["matches"].as_array().map_or(0, Vec::len))
+        .sum();
+    if kind == "references" && found > REFERENCES {
+        return Err(format!(
+            "sent {found} references, over the {REFERENCES} the app takes"
+        ));
+    }
+    let locations = message["locations"].as_array().map_or(0, Vec::len);
+    if kind == "definition" && locations > DEFINITIONS {
+        return Err(format!(
+            "sent {locations} definitions, over the {DEFINITIONS} the app takes"
         ));
     }
     walk(message, &kind, "")

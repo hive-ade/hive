@@ -1487,6 +1487,27 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     assert_eq!(service.control().await, (0, find));
     hive.cancel_query(4).unwrap();
     assert_eq!(service.control().await, (0, Control::CancelQuery { id: 4 }));
+    let place = ("/r".to_owned(), "a.rs".to_owned());
+    hive.find_references(5, place.clone(), 2, (7, "show".into()))
+        .unwrap();
+    let find = Control::FindReferences {
+        id: 5,
+        worktree: "/r".into(),
+        path: "a.rs".into(),
+        seq: 2,
+        at: 7,
+        symbol: "show".into(),
+    };
+    assert_eq!(service.control().await, (0, find));
+    hive.find_definition(6, place, 3, 8).unwrap();
+    let find = Control::FindDefinition {
+        id: 6,
+        worktree: "/r".into(),
+        path: "a.rs".into(),
+        seq: 3,
+        at: 8,
+    };
+    assert_eq!(service.control().await, (0, find));
     hive.list_dirs("C:\\".into(), true, true).unwrap();
     let dirs = Control::ListDirs {
         path: "C:\\".into(),
@@ -2418,6 +2439,12 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     );
     assert_eq!(hive.cancel_query(1), not_connected);
     assert_eq!(hive.hover(1, "/r".into(), "a".into(), 0, 0), not_connected);
+    let place = ("/r".to_owned(), "a".to_owned());
+    assert_eq!(
+        hive.find_references(1, place.clone(), 0, (0, "a".into())),
+        not_connected
+    );
+    assert_eq!(hive.find_definition(1, place, 0, 0), not_connected);
     assert_eq!(hive.list_dirs(String::new(), false, false), not_connected);
     assert_eq!(hive.list_sessions(), not_connected);
     assert_eq!(
@@ -2740,6 +2767,8 @@ fn commands_reach_the_managed_hive() {
             find_occurrences,
             cancel_query,
             hover,
+            find_references,
+            find_definition,
             list_dirs,
             list_sessions,
             locate_session,
@@ -2893,6 +2922,7 @@ fn commands_reach_the_managed_hive() {
     let hover = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "at": 2});
     let trust = json!({"project": "/r", "allowed": true});
     let find = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "at": 0});
+    let references = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "word": [0, "a"]});
     let query = json!({"id": 1});
     let dirs = json!({"path": "", "windows": false, "hidden": false});
     let locate = json!({"id": "s", "target": "log"});
@@ -2968,6 +2998,8 @@ fn commands_reach_the_managed_hive() {
         ("find_occurrences", &find),
         ("cancel_query", &query),
         ("hover", &hover),
+        ("find_references", &references),
+        ("find_definition", &find),
         ("list_dirs", &dirs),
         ("list_sessions", &json!({})),
         ("locate_session", &locate),
@@ -3119,9 +3151,11 @@ fn commands_reach_the_managed_hive() {
         ("trust_project", trust),
         ("get_code_log", code_server),
         ("list_code_servers", json!({})),
-        ("find_occurrences", find),
+        ("find_occurrences", find.clone()),
         ("cancel_query", query),
         ("hover", hover),
+        ("find_references", references),
+        ("find_definition", find),
         ("list_dirs", dirs),
         ("list_sessions", json!({})),
         ("locate_session", locate),
@@ -4911,6 +4945,7 @@ async fn a_file_url_is_read_from_the_service_in_ranges() {
             token: "t".into(),
             version: "4-1".into(),
         }),
+        external: false,
     };
     service.send(0, file).await;
     let shown = next(&mut rx).await;

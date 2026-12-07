@@ -261,6 +261,8 @@ fn main() {
             commands::find_occurrences,
             commands::cancel_query,
             commands::hover,
+            commands::find_references,
+            commands::find_definition,
             commands::list_dirs,
             commands::list_sessions,
             commands::locate_session,
