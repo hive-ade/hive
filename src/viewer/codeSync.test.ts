@@ -9,6 +9,7 @@ import {
   MOST_OPEN,
   MOST_TEXT,
   MOST_UNITS,
+  nextQueryId,
   startCodeSync,
   toChanges,
 } from "./codeSync";
@@ -95,6 +96,13 @@ test("a reopen and a close drop the edits not sent yet", async () => {
   sync.close();
   await wait(FLUSH_MS + 20);
   expect(sent).toEqual([["open", "x"], ["open", "ax"], ["close"], ["close"]]);
+});
+
+test("every query gets an id of its own, whatever its kind (30.4a)", () => {
+  const first = nextQueryId();
+  const second = nextQueryId();
+  expect(first).toBeGreaterThanOrEqual(1);
+  expect(second).not.toBe(first);
 });
 
 test("asking for the seq sends the edits waiting first (30.4a)", async () => {

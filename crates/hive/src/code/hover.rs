@@ -117,9 +117,9 @@ fn fenced(language: &str, value: &str) -> String {
 }
 
 /// Plain text as Markdown that shows it as it is: every ASCII punctuation escaped, each line
-/// break a hard one.
+/// break a hard one (its trailing ones dropped: a hard break ending the text shows as a `\`).
 fn plain(text: &str) -> String {
-    let escaped = text.lines().map(|line| {
+    let escaped = text.trim_end_matches(['\n', '\r']).lines().map(|line| {
         let mut out = String::with_capacity(line.len());
         for c in line.chars() {
             if c.is_ascii_punctuation() {
@@ -159,6 +159,11 @@ mod tests {
         assert_eq!(markdown(&json!({"value": "v"})), "v");
         assert_eq!(markdown(&json!({"kind": "html", "value": "v"})), "v");
         assert_eq!(markdown(&json!({"kind": "plaintext"})), "");
+        // Its trailing line breaks dropped: no stray `\` at its end.
+        let trailing = json!({"kind": "plaintext", "value": "a\n\n\r\n"});
+        assert_eq!(markdown(&trailing), "a");
+        let inside = json!({"kind": "plaintext", "value": "a\n\nb\n"});
+        assert_eq!(markdown(&inside), "a\\\n\\\nb");
         for nothing in [json!(null), json!(1), json!(true), json!([])] {
             assert_eq!(markdown(&nothing), "");
         }
