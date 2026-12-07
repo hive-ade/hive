@@ -682,6 +682,18 @@ async fn references_and_definitions_come_from_the_server_or_the_worktrees_text()
     assert_eq!(next(&mut app, error).await, (4, bad.clone()));
     app.send(0, find(3, "a.fk", "a\0b")).await;
     assert_eq!(next(&mut app, error).await, (3, bad));
+    // A worktree not followed: why nothing could be searched.
+    let nowhere = Control::FindReferences {
+        id: 9,
+        worktree: "/nowhere".into(),
+        path: "c.md".into(),
+        seq: 0,
+        at: 0,
+        symbol: "xy".into(),
+    };
+    app.send(0, nowhere).await;
+    let unfollowed = Some("/nowhere is not a worktree of a followed project".to_owned());
+    assert_eq!(next(&mut app, error).await, (9, unfollowed));
     // About a text the service never had: the panel is told to search again.
     let stale = Control::FindReferences {
         id: 8,

@@ -346,8 +346,9 @@ pub fn check_symbol(symbol: &str) -> io::Result<()> {
 }
 
 /// The references `files` cut to fit [`REPLY_BUDGET`] bytes as JSON, in their order, and
-/// whether any were cut. Each file is counted with its path, each match whole.
-pub fn within_budget(files: Vec<ReferenceFile>) -> (Vec<ReferenceFile>, bool) {
+/// whether there were more: any cut, or `more` already. Each file is counted with its path,
+/// each match whole.
+pub fn within_budget(files: Vec<ReferenceFile>, more: bool) -> (Vec<ReferenceFile>, bool) {
     fn size(value: &impl serde::Serialize) -> usize {
         serde_json::to_vec(value).map_or(usize::MAX, |json| json.len())
     }
@@ -374,7 +375,7 @@ pub fn within_budget(files: Vec<ReferenceFile>) -> (Vec<ReferenceFile>, bool) {
             return (kept, true);
         }
     }
-    (kept, false)
+    (kept, more)
 }
 
 /// The whole-word, case-sensitive matches of `symbol` in the worktree at `dir` (`plain`: a
@@ -750,7 +751,7 @@ mod tests {
         let files: Vec<ReferenceFile> = (0..REFERENCES_LIMIT).map(file).collect();
         let whole = serde_json::to_vec(&files).unwrap().len();
         assert!(whole > REPLY_BUDGET, "{whole}");
-        let (kept, cut) = within_budget(files.clone());
+        let (kept, cut) = within_budget(files.clone(), false);
         assert!(cut);
         let size = serde_json::to_vec(&kept).unwrap().len();
         assert!(
@@ -760,13 +761,24 @@ mod tests {
         assert_eq!(kept[..], files[..kept.len()]);
         // Within it: as they were.
         let few: Vec<ReferenceFile> = (0..10).map(file).collect();
-        assert_eq!(within_budget(few.clone()), (few, false));
+        assert_eq!(within_budget(few.clone(), false), (few.clone(), false));
+        // More already (the server's, past its most): still said.
+        assert_eq!(within_budget(few.clone(), true), (few, true));
+        // A file of exactly the budget is kept whole, and nothing more said.
+        let one = found(0, 0, 1, "t");
+        let each = serde_json::to_vec(&one).unwrap().len() + 1;
+        let exact = ReferenceFile {
+            path: "p".repeat(REPLY_BUDGET - 28 - each),
+            matches: vec![one],
+        };
+        let whole = vec![exact];
+        assert_eq!(within_budget(whole.clone(), false), (whole, false));
         // A file cut inside its matches keeps those that fit.
         let many = vec![ReferenceFile {
             path: "a".into(),
             matches: vec![found(0, 0, 1, &text); REFERENCES_LIMIT],
         }];
-        let (kept, cut) = within_budget(many);
+        let (kept, cut) = within_budget(many, false);
         assert!(cut && kept.len() == 1 && kept[0].matches.len() < REFERENCES_LIMIT);
         assert!(serde_json::to_vec(&kept).unwrap().len() <= REPLY_BUDGET);
         assert!(check_symbol("ok").is_ok());

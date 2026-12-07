@@ -203,8 +203,7 @@ impl State {
         symbol: String,
     ) -> Option<Control> {
         let answer = |files, source, truncated, error| {
-            let (files, cut) = references::within_budget(files);
-            let truncated = truncated || cut;
+            let (files, truncated) = references::within_budget(files, truncated);
             Control::References {
                 id,
                 symbol: symbol.clone(),
