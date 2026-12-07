@@ -305,7 +305,9 @@ async fn an_open_files_outline_is_its_servers_symbols() {
         }
     };
     assert_eq!(none.as_deref(), Some("No language server for this file"));
-    app.send(0, open(&root, "a.fk", "x")).await;
+    // Lines of 10 characters: `line`:`character` is at `line * 11 + character`.
+    app.send(0, open(&root, "a.fk", &"0123456789\n".repeat(5)))
+        .await;
     reaches(&mut app, CodeState::Ready).await;
     app.send(0, outline(2, "a.fk")).await;
     let (items, error) = loop {
@@ -323,8 +325,10 @@ async fn an_open_files_outline_is_its_servers_symbols() {
         }
     };
     assert_eq!(error, None);
-    let names: Vec<(&str, u32)> = items.iter().map(|s| (s.name.as_str(), s.depth)).collect();
-    assert_eq!(names, [("Outer", 0), ("inner", 1), ("free", 0)]);
+    let places: Vec<(&str, u32, u32)> = (items.iter())
+        .map(|s| (s.name.as_str(), s.at, s.depth))
+        .collect();
+    assert_eq!(places, [("Outer", 6, 0), ("inner", 15, 1), ("free", 42, 0)]);
     drop(app);
     assert!(daemon.wait_exit().success());
 }

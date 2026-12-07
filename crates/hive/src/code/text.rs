@@ -42,18 +42,37 @@ impl Doc {
 
     /// The offset of `position`; `None` past its line (its break) or the text.
     pub fn offset(&self, position: Position) -> Option<usize> {
-        let starts = starts(&self.units);
+        self.lines().offset(position)
+    }
+
+    /// Its lines counted once, for the offsets of many positions (30.4c).
+    pub fn lines(&self) -> Lines {
+        Lines {
+            starts: starts(&self.units),
+            len: self.units.len(),
+        }
+    }
+}
+
+/// A text's line starts.
+pub struct Lines {
+    starts: Vec<usize>,
+    len: usize,
+}
+
+impl Lines {
+    /// The offset of `position`; `None` past its line (its break) or the text.
+    pub fn offset(&self, position: Position) -> Option<usize> {
         let line = usize::try_from(position.line).ok()?;
-        let start = *starts.get(line)?;
+        let start = *self.starts.get(line)?;
         // A line ends where the next starts (its break included); the last one at the end.
-        let end = starts
-            .get(line + 1)
-            .copied()
-            .unwrap_or(self.units.len() + 1);
+        let end = self.starts.get(line + 1).copied().unwrap_or(self.len + 1);
         let at = start + usize::try_from(position.character).ok()?;
         (at < end).then_some(at)
     }
+}
 
+impl Doc {
     /// Applies `changes` in order, each on the text the one before left; their LSP ranges, each
     /// in the text before it. Refused at the first that is outside the text or would take it
     /// past [`CODE_TEXT_LIMIT`] units (the text is then the one before it). The lines are

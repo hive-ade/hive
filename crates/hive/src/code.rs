@@ -904,6 +904,19 @@ impl Manager {
         }
     }
 
+    /// The text of `path` of `worktree` while the session `session` has it open at its edit
+    /// `seq`, for turning an answer's positions into offsets (30.4c); `None` once it moved on.
+    pub fn text_at(
+        &self,
+        (session, seq): (u64, u64),
+        (worktree, path): (&str, &str),
+    ) -> Option<text::Doc> {
+        let state = self.state();
+        let doc = state.docs.get(&(worktree.to_owned(), path.to_owned()))?;
+        let at_seq = doc.sessions.get(&session) == Some(&seq);
+        doc.text.clone().filter(|_| at_seq)
+    }
+
     /// `cancel_query`: the query `id` is no longer wanted; its server is told.
     pub fn cancel(&self, id: QueryId) {
         let query = self.state().queries.remove(&id);

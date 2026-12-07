@@ -11,6 +11,7 @@ import {
   MOST_OPEN,
   MOST_TEXT,
   MOST_UNITS,
+  nextQueryId,
   startCodeSync,
   toChanges,
 } from "./codeSync";
@@ -168,6 +169,12 @@ test("an outline asks about the buffer as it is: the edits waiting go first (30.
   // Nothing left to send later.
   await wait(FLUSH_MS + 20);
   expect(sent).toHaveLength(4);
+});
+
+test("query ids grow, one counter for every kind of query (30.4c)", () => {
+  const first = nextQueryId();
+  expect(nextQueryId()).toBe(first + 1);
+  expect(first).toBeGreaterThan(0);
 });
 
 test("an open file's sync is found by its key until it is forgotten, not by another's", () => {

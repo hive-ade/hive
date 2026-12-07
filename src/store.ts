@@ -730,7 +730,8 @@ export type HiveState = {
   /** Older sessions were left out of the list. */
   sessionsTruncated: boolean;
   /** A line to show once the open file's text is there (a search result), then cleared. */
-  gotoLine: (OpenFile & { line: number }) | null;
+  /** `at`, a UTF-16 offset (30.4c: a symbol of the outline), wins over `line` where given. */
+  gotoLine: (OpenFile & { line: number; at?: number }) | null;
   /** The other apps of the host's shared service and where they are (29.15, `presence`). */
   presence: PresencePerson[];
   /**

@@ -89,6 +89,18 @@ export type CodeSync = {
   outline(id: number): void;
 };
 
+/** The last query id given out. */
+let lastQuery = 0;
+
+/**
+ * A new id for a query about an open file (30.2b–30.4c: occurrences, hover, outline): one
+ * counter for all, since the service keys the queries waiting by session and id.
+ */
+export function nextQueryId(): number {
+  lastQuery += 1;
+  return lastQuery;
+}
+
 /** The open files' syncs, by `codeKey`: the palette's outline asks through them (30.4c). */
 const syncs = new Map<string, CodeSync>();
 

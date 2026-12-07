@@ -1104,8 +1104,7 @@
       {
         "name": "main",
         "kind": "function",
-        "line": 4,
-        "character": 3,
+        "at": 40,
         "depth": 1
       }
     ],

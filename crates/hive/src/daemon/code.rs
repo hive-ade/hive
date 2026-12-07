@@ -6,7 +6,6 @@ use std::io;
 use std::sync::Arc;
 
 use hive_protocol::{CODE_TEXT_LIMIT, Control};
-use serde_json::Map;
 
 use super::State;
 use super::session::Session;
@@ -147,14 +146,7 @@ impl State {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
             let place = (worktree.as_str(), path.as_str());
-            let asked = state.code.request(
-                (session.id, seq),
-                place,
-                outline::METHOD,
-                Map::new(),
-                Some(id),
-            );
-            let reply = outline::answer(id, asked.await);
+            let reply = outline::ask(&state.code, (session.id, seq), place, id).await;
             state.reply(&session, 0, &reply);
         });
     }

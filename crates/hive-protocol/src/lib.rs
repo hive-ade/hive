@@ -3075,14 +3075,13 @@ pub struct CodeChange {
 /// The most symbols one `symbols` lists (30.4c, spike §6.3).
 pub const CODE_SYMBOLS: usize = 5000;
 
-/// One symbol of a file's outline (30.4c): where its name starts (0-based, `character` in
-/// UTF-16 units) and how deeply it is nested.
+/// One symbol of a file's outline (30.4c): where its name starts, a UTF-16 offset in the
+/// text asked about, and how deeply it is nested.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeSymbol {
     pub name: String,
     pub kind: SymbolKind,
-    pub line: u32,
-    pub character: u32,
+    pub at: u32,
     pub depth: u32,
 }
 

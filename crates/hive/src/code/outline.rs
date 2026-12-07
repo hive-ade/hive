@@ -4,11 +4,14 @@
 //! answers with a tree of `DocumentSymbol`s or a flat list of `SymbolInformation`s (depth 0);
 //! either way its answer is untrusted: at most [`CODE_SYMBOLS`], cut where the walk reaches
 //! the most (`truncated`), names without invisible characters and at most [`NAME`] characters.
+//! Each symbol's place is a UTF-16 offset in the text asked about (the server's `{line,
+//! character}` turned into one); a place outside that text leaves the symbol out.
 
 use hive_protocol::{CODE_SYMBOLS, CodeState, CodeSymbol, Control, SymbolKind};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use super::QueryError;
+use super::text::{Doc, Lines, Position};
+use super::{Manager, QueryError};
 
 /// The request asked of the server.
 pub const METHOD: &str = "textDocument/documentSymbol";
@@ -37,27 +40,27 @@ pub fn kind(lsp: u64) -> SymbolKind {
 }
 
 /// The server's answer as the outline's list, and whether it was cut at [`CODE_SYMBOLS`].
-/// Anything but a list is no symbols; an item without a name or a position is left out, with
-/// its children.
-pub fn symbols(answer: &Value) -> (Vec<CodeSymbol>, bool) {
+/// Anything but a list is no symbols; an item without a name or a place in `lines` is left
+/// out, with its children.
+pub fn symbols(answer: &Value, lines: &Lines) -> (Vec<CodeSymbol>, bool) {
     let mut out = Vec::new();
-    let truncated = walk(answer, 0, &mut out);
+    let truncated = walk(answer, lines, 0, &mut out);
     (out, truncated)
 }
 
 /// Adds the symbols of `list` at `depth`, each followed by its children; true once one more
 /// did not fit. The nesting is at most what `serde_json` parses (128 levels), so the recursion
 /// is bounded.
-fn walk(list: &Value, depth: u32, out: &mut Vec<CodeSymbol>) -> bool {
+fn walk(list: &Value, lines: &Lines, depth: u32, out: &mut Vec<CodeSymbol>) -> bool {
     for item in list.as_array().into_iter().flatten() {
-        let Some(symbol) = symbol(item, depth) else {
+        let Some(symbol) = symbol(item, lines, depth) else {
             continue;
         };
         if out.len() == CODE_SYMBOLS {
             return true;
         }
         out.push(symbol);
-        if walk(&item["children"], depth + 1, out) {
+        if walk(&item["children"], lines, depth + 1, out) {
             return true;
         }
     }
@@ -65,27 +68,49 @@ fn walk(list: &Value, depth: u32, out: &mut Vec<CodeSymbol>) -> bool {
 }
 
 /// One `DocumentSymbol` (its name's place, `selectionRange`) or `SymbolInformation` (its
-/// `location`).
-fn symbol(item: &Value, depth: u32) -> Option<CodeSymbol> {
+/// `location`), its place an offset in `lines`.
+fn symbol(item: &Value, lines: &Lines, depth: u32) -> Option<CodeSymbol> {
     let start = match item.get("location") {
         Some(location) => &location["range"]["start"],
         None => &item["selectionRange"]["start"],
     };
     let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
-    Some(CodeSymbol {
-        name: crate::adapter::clip(item["name"].as_str()?, NAME),
-        kind: kind(item["kind"].as_u64().unwrap_or(0)),
+    let name = item["name"].as_str()?;
+    let position = Position {
         line: number(&start["line"])?,
         character: number(&start["character"])?,
+    };
+    Some(CodeSymbol {
+        name: crate::adapter::clip(name, NAME),
+        kind: kind(item["kind"].as_u64().unwrap_or(0)),
+        // A text is at most `CODE_TEXT_LIMIT` units: an offset always fits.
+        at: u32::try_from(lines.offset(position)?).ok()?,
         depth,
     })
 }
 
-/// `symbols` for the `outline` `id`, from the server's answer or why there is none.
-pub fn answer(id: u64, answer: Result<Value, QueryError>) -> Control {
+/// `outline` `id` of the session's open file at its edit `seq`: asked of its server, its places
+/// counted in the text still at `seq` (one that moved on meanwhile is `Outdated`).
+pub async fn ask(
+    manager: &Manager,
+    (session, seq): (u64, u64),
+    place: (&str, &str),
+    id: u64,
+) -> Control {
+    let asked = manager.request((session, seq), place, METHOD, Map::new(), Some(id));
+    let answered = asked.await.and_then(|value| {
+        let text = manager.text_at((session, seq), place);
+        Ok((value, text.ok_or(QueryError::Outdated)?))
+    });
+    answer(id, answered)
+}
+
+/// `symbols` for the `outline` `id`, from the server's answer and the text it was about, or
+/// why there is none.
+pub fn answer(id: u64, answer: Result<(Value, Doc), QueryError>) -> Control {
     let (items, truncated, error) = match answer {
-        Ok(value) => {
-            let (items, truncated) = symbols(&value);
+        Ok((value, text)) => {
+            let (items, truncated) = symbols(&value, &text.lines());
             (items, truncated, None)
         }
         Err(why) => (Vec::new(), false, Some(why_none(why))),
@@ -117,12 +142,20 @@ mod tests {
 
     use super::*;
 
+    /// A text of `n` lines of 10 characters: `line`:`character` is at `line * 11 + character`.
+    fn text(n: usize) -> Doc {
+        Doc::new(&"0123456789\n".repeat(n))
+    }
+
+    fn symbols_in(answer: &Value) -> (Vec<CodeSymbol>, bool) {
+        symbols(answer, &text(CODE_SYMBOLS + 1).lines())
+    }
+
     fn at(name: &str, kind: SymbolKind, (line, character): (u32, u32), depth: u32) -> CodeSymbol {
         CodeSymbol {
             name: name.into(),
             kind,
-            line,
-            character,
+            at: line * 11 + character,
             depth,
         }
     }
@@ -160,7 +193,7 @@ mod tests {
             ),
             doc("free", 12, 20, json!([])),
         ]);
-        let (items, truncated) = symbols(&tree);
+        let (items, truncated) = symbols_in(&tree);
         assert!(!truncated);
         assert_eq!(
             items,
@@ -181,7 +214,7 @@ mod tests {
             json!({"name": name, "kind": kind, "containerName": "C",
                 "location": {"uri": "file:///w/a.ts", "range": {"start": start, "end": start}}})
         };
-        let (items, truncated) = symbols(&json!([info("C", 5, 0), info("m", 6, 1)]));
+        let (items, truncated) = symbols_in(&json!([info("C", 5, 0), info("m", 6, 1)]));
         assert!(!truncated);
         assert_eq!(
             items,
@@ -202,17 +235,22 @@ mod tests {
         far["selectionRange"]["start"]["character"] = json!(u64::from(u32::MAX) + 1);
         let mut kindless = doc("k", 5, 7, json!([]));
         kindless["kind"] = json!("class");
-        let (items, _) = symbols(&json!([nameless, placeless, far, kindless]));
+        // Past its line, or past the text asked about.
+        let mut past_line = doc("l", 5, 3, json!([]));
+        past_line["selectionRange"]["start"]["character"] = json!(11);
+        let past_text = doc("t", 5, CODE_SYMBOLS as u32 + 1, json!([]));
+        let all = json!([nameless, placeless, far, kindless, past_line, past_text]);
+        let (items, _) = symbols_in(&all);
         assert_eq!(items, [at("k", SymbolKind::Other, (7, 4), 0)]);
         // Not a list: none.
-        assert_eq!(symbols(&Value::Null), (vec![], false));
-        assert_eq!(symbols(&json!({"name": "a"})), (vec![], false));
+        assert_eq!(symbols_in(&Value::Null), (vec![], false));
+        assert_eq!(symbols_in(&json!({"name": "a"})), (vec![], false));
     }
 
     #[test]
     fn names_lose_invisible_characters_and_are_cut() {
         let long = format!("\u{202E}a\u{0007}b{}", "c".repeat(NAME));
-        let (items, _) = symbols(&json!([doc(&long, 12, 0, json!([]))]));
+        let (items, _) = symbols_in(&json!([doc(&long, 12, 0, json!([]))]));
         let name = &items[0].name;
         assert_eq!(name.chars().count(), NAME);
         assert!(name.starts_with("abc"));
@@ -225,7 +263,7 @@ mod tests {
         let children: Vec<Value> = (0..CODE_SYMBOLS as u32)
             .map(|n| doc(&format!("c{n}"), 13, n + 1, json!([])))
             .collect();
-        let (items, truncated) = symbols(&json!([doc("P", 5, 0, json!(children))]));
+        let (items, truncated) = symbols_in(&json!([doc("P", 5, 0, json!(children))]));
         assert!(truncated);
         assert_eq!(items.len(), CODE_SYMBOLS);
         assert_eq!(items[0].depth, 0);
@@ -237,20 +275,20 @@ mod tests {
         let flat: Vec<Value> = (0..CODE_SYMBOLS as u32)
             .map(|n| doc("s", 13, n, json!([])))
             .collect();
-        let (items, truncated) = symbols(&json!(flat));
+        let (items, truncated) = symbols_in(&json!(flat));
         assert!(!truncated);
         assert_eq!(items.len(), CODE_SYMBOLS);
         // An item left out past the most does not count as one more.
         let mut with_bad = flat.clone();
         with_bad.push(json!({"kind": 5}));
-        assert!(!symbols(&json!(with_bad)).1);
+        assert!(!symbols_in(&json!(with_bad)).1);
     }
 
     #[test]
     fn the_answer_carries_the_symbols_or_why_there_are_none() {
         let tree = json!([doc("f", 12, 0, json!([]))]);
         assert_eq!(
-            answer(7, Ok(tree)),
+            answer(7, Ok((tree, text(1)))),
             Control::Symbols {
                 id: 7,
                 items: vec![at("f", SymbolKind::Function, (0, 4), 0)],

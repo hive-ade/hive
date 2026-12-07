@@ -1160,22 +1160,19 @@ async fn a_query_right_after_a_reopen_counts_from_it() {
 async fn outline_of(modes: &[&str]) -> Control {
     let mut fixture = Fixture::new(modes);
     let w = fixture.worktree("w");
-    fixture.open("a.fk", "x");
+    // Lines of 10 characters: `line`:`character` is at `line * 11 + character`.
+    fixture.open("a.fk", &"0123456789\n".repeat(5002));
     fixture.status(CodeState::Ready).await;
-    let asked = fixture
-        .manager
-        .request((1, 0), (&w, "a.fk"), outline::METHOD, Map::new(), Some(4));
-    outline::answer(4, asked.await)
+    outline::ask(&fixture.manager, (1, 0), (&w, "a.fk"), 4).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_servers_outline_is_its_tree_or_list_flattened_and_capped() {
     use hive_protocol::{CODE_SYMBOLS, CodeSymbol, SymbolKind};
-    let at = |name: &str, kind, line, character, depth| CodeSymbol {
+    let at = |name: &str, kind, line: u32, character: u32, depth| CodeSymbol {
         name: name.into(),
         kind,
-        line,
-        character,
+        at: line * 11 + character,
         depth,
     };
     let Control::Symbols { id, items, .. } = outline_of(&[]).await else {
@@ -1219,11 +1216,19 @@ async fn an_outline_asked_about_an_older_text_says_so() {
     let w = fixture.worktree("w");
     fixture.open("a.fk", "x");
     fixture.status(CodeState::Ready).await;
+    let at = |seq| fixture.manager.text_at((1, seq), (&w, "a.fk"));
+    assert_eq!(at(0).map(|t| t.text()), Some("x".to_owned()));
     assert_eq!(fixture.edit(1, &[(0, 0, "y")]), Ok(()));
-    let asked = fixture
-        .manager
-        .request((1, 0), (&w, "a.fk"), outline::METHOD, Map::new(), Some(5));
-    let Control::Symbols { items, error, .. } = outline::answer(5, asked.await) else {
+    // The text is the one at the session's last edit only.
+    assert_eq!(at(0), None);
+    assert_eq!(at(1).map(|t| t.text()), Some("yx".to_owned()));
+    assert_eq!(fixture.manager.text_at((2, 0), (&w, "a.fk")), None);
+    // A file no server may see has no text.
+    fixture.open_in("w", "b.fk", None);
+    assert_eq!(fixture.manager.text_at((1, 0), (&w, "b.fk")), None);
+    assert_eq!(fixture.manager.text_at((1, 0), (&w, "c.fk")), None);
+    let asked = outline::ask(&fixture.manager, (1, 0), (&w, "a.fk"), 5).await;
+    let Control::Symbols { items, error, .. } = asked else {
         panic!("no symbols");
     };
     assert!(items.is_empty());

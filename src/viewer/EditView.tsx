@@ -20,7 +20,7 @@ import { paneState } from "../tabs";
 import { transport } from "../transport";
 import { type EditBuffer, isFor, resolve } from "./buffer";
 import { type CodeSync, keepCodeSync, startCodeSync } from "./codeSync";
-import { createEditor, type Editor, restoreView, revealLine, snapshot } from "./editor";
+import { createEditor, type Editor, restoreView, revealAt, revealLine, snapshot } from "./editor";
 import { lineMenu, trackView } from "./lineAuthor";
 import { saveOpenFile } from "./save";
 
@@ -129,7 +129,8 @@ export function EditView({ edit }: { edit: EditBuffer }) {
   useEffect(() => {
     const view = editor.current?.view;
     if (!view || !goto || goto.path !== path || goto.worktree !== edit.worktree) return;
-    revealLine(view, goto.line);
+    if (goto.at === undefined) revealLine(view, goto.line);
+    else revealAt(view, goto.at);
     clearGotoLine();
   }, [goto, path, edit.worktree]);
   // The base text the service sent with the file (`HEAD` or the merge-base), for the markers.

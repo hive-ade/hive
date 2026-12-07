@@ -572,8 +572,8 @@ function editorFile() {
 /** The line the palette says instead of rows. */
 const paletteNote = () => document.querySelector(".palette [role=status]")?.textContent;
 
-const symbol = (name: string, depth: number, line: number) =>
-  ({ name, kind: depth ? "method" : "class", line, character: 0, depth }) as const;
+const symbol = (name: string, depth: number, at: number) =>
+  ({ name, kind: depth ? "method" : "class", at, depth }) as const;
 
 test("@ lists the open file's symbols, indented, filtered as typed; Enter goes to its line (30.4c)", () => {
   const { file, asked, forget } = editorFile();
@@ -585,7 +585,7 @@ test("@ lists the open file's symbols, indented, filtered as typed; Enter goes t
   type("@ ");
   expect(asked).toHaveLength(1);
   const id = asked[0] as number;
-  const items = [symbol("Cart", 0, 2), symbol("add", 1, 5), symbol("total", 1, 9)];
+  const items = [symbol("Cart", 0, 20), symbol("add", 1, 50), symbol("total", 1, 90)];
   act(() => apply({ type: "symbols", id: id - 1, items, truncated: false, error: null }));
   expect(paletteNote()).toBe("Asking the language server…");
   act(() => apply({ type: "symbols", id, items, truncated: false, error: null }));
@@ -604,7 +604,7 @@ test("@ lists the open file's symbols, indented, filtered as typed; Enter goes t
     modal: null,
     openFile: file,
     editing: true,
-    gotoLine: { ...file, line: 10 },
+    gotoLine: { ...file, at: 90 },
   });
   forget();
 });
@@ -633,7 +633,7 @@ test("@ says why there are no symbols: no file in the editor, no server, none, t
   answer(false, null);
   expect(said()).toBe("No symbols in this file");
   expect(screen.queryByText("No matches")).toBeNull();
-  answer(true, null, [symbol("Cart", 0, 2)]);
+  answer(true, null, [symbol("Cart", 0, 20)]);
   expect(said()).toBe("Only the first 5,000 symbols are listed");
   expect(groups()).toEqual([["Symbols in a.ts", ["Cart"]]]);
   forget();

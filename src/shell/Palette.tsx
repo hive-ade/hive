@@ -31,7 +31,7 @@ import {
 import { isPinned, shownTab } from "../tabs";
 import { showOpenFailure } from "../terminals";
 import { transport } from "../transport";
-import { codeSyncOf } from "../viewer/codeSync";
+import { codeSyncOf, nextQueryId } from "../viewer/codeSync";
 import { cursorAsk } from "../viewer/lineAuthor";
 import { commentsTarget, openComments, sendOpenComments } from "../viewer/review";
 import { composing, isMac, keyText } from "../window";
@@ -222,9 +222,6 @@ export const OUTLINE_PREFIX = "@";
 /** The deepest indent a symbol's row shows. */
 const MOST_INDENT = 8;
 
-/** The last `outline` id asked, so an answer to an earlier one is never shown. */
-let lastOutline = 0;
-
 /**
  * Asks for the symbols of the file `key` the editor has open, through its sync (its host and
  * buffer); the id asked, or null when the editor has no such file.
@@ -232,9 +229,10 @@ let lastOutline = 0;
 function askOutline(key: string | null): number | null {
   const sync = key === null ? undefined : codeSyncOf(key);
   if (!sync) return null;
-  lastOutline += 1;
-  sync.outline(lastOutline);
-  return lastOutline;
+  // A new id each time, so an answer to an earlier ask is never shown.
+  const id = nextQueryId();
+  sync.outline(id);
+  return id;
 }
 
 /**
@@ -253,7 +251,11 @@ function outlineView(s: HiveState, q: string, asked: number | null) {
     label: symbol.name,
     detail: symbol.kind,
     indent: Math.min(symbol.depth, MOST_INDENT),
-    run: () => leaveFile(file, true, symbol.line + 1),
+    run: () => {
+      // As a search result opens: editable text, then the place once the buffer is there.
+      leaveFile(file, true);
+      useHive.setState({ gotoLine: { ...file, line: 0, at: symbol.at } });
+    },
   }));
   const items = rank(symbols, q);
   const name = `Symbols in ${file.path.split("/").at(-1)}`;

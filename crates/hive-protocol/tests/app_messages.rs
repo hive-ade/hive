@@ -996,8 +996,7 @@ fn samples() -> Vec<Control> {
             items: vec![CodeSymbol {
                 name: s("main"),
                 kind: SymbolKind::Function,
-                line: 4,
-                character: 3,
+                at: 40,
                 depth: 1,
             }],
             truncated: false,

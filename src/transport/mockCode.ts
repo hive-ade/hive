@@ -39,13 +39,16 @@ export const MOCK_CODE_SERVERS: CodeServerInfo[] = [
   },
 ];
 
-/** What `outline` answers for a file whose server is ready. */
+/**
+ * What `outline` answers for a file whose server is ready: offsets in the mock's
+ * src/server.ts (lines "// server line N"), "total" on its 10th line.
+ */
 export const MOCK_SYMBOLS: CodeSymbol[] = [
-  { name: "Cart", kind: "class", line: 2, character: 13, depth: 0 },
-  { name: "items", kind: "property", line: 3, character: 2, depth: 1 },
-  { name: "add", kind: "method", line: 5, character: 2, depth: 1 },
-  { name: "total", kind: "method", line: 9, character: 2, depth: 1 },
-  { name: "formatPrice", kind: "function", line: 14, character: 16, depth: 0 },
+  { name: "Cart", kind: "class", at: 47, depth: 0 },
+  { name: "items", kind: "property", at: 53, depth: 1 },
+  { name: "add", kind: "method", at: 87, depth: 1 },
+  { name: "total", kind: "method", at: 155, depth: 1 },
+  { name: "formatPrice", kind: "function", at: 259, depth: 0 },
 ];
 
 /** What `get_code_log` answers. */

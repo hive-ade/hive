@@ -1215,12 +1215,11 @@ export type SymbolKind =
   | "type"
   | "other";
 
-/** Mirrors `hive_protocol::CodeSymbol`: 0-based, `character` in UTF-16 units. */
+/** Mirrors `hive_protocol::CodeSymbol`: `at` is where its name starts, a UTF-16 offset. */
 export type CodeSymbol = {
   name: string;
   kind: SymbolKind;
-  line: number;
-  character: number;
+  at: number;
   depth: number;
 };
 
