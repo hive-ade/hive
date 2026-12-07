@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
 import { mod } from "./host";
+import { pickTheme } from "./theme";
 
 // 29.12: Settings → Sharing of a remote host's own Hive, and Settings → Hosts "Join someone's
 // Hive", on the mock's second host `gpu-box` (`?mock=remote`): its service checks and saves,
@@ -23,9 +24,7 @@ const AXE_JOIN = [".host-join h4", ".host-join input", ".host-join button", ".ho
 async function settings(page: Page, section: string, theme: string) {
   await page.goto("/?mock=remote");
   await expect(page.locator(".hosts-item")).toHaveText("1 host");
-  await page.evaluate((t) => {
-    document.documentElement.dataset.theme = t;
-  }, theme);
+  await pickTheme(page, theme);
   await page.keyboard.press(`${mod}+Comma`);
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("button", { name: section, exact: true }).click();

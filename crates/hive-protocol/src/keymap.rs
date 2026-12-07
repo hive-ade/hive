@@ -62,6 +62,8 @@ pub const COMMAND_IDS: &[&str] = &[
     "font-reset",
     "next-occurrence",
     "previous-occurrence",
+    "go-to-definition",
+    "find-references",
     "next-diagnostic",
     "previous-diagnostic",
 ];

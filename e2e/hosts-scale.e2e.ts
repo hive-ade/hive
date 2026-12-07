@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { mod } from "./host";
+import { pickTheme } from "./theme";
 
 // 27.8: many hosts (`?mock=remote&hosts=<n>`: gpu-box, then fake hosts `build-02` and on, a
 // few of them down, of another version or refused). The space switcher is grouped by host and
@@ -11,9 +12,7 @@ async function open(page: Page, count: number, theme = "one-dark") {
   await page.goto(`/?mock=remote&hosts=${count}`);
   const tree = page.getByRole("navigation", { name: "Projects" });
   await expect(tree.getByRole("button", { name: "fix-login" })).toBeVisible();
-  await page.evaluate((t) => {
-    document.documentElement.dataset.theme = t;
-  }, theme);
+  await pickTheme(page, theme);
   return tree;
 }
 

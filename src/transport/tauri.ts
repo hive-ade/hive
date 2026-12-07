@@ -157,6 +157,17 @@ export const tauriTransport: Transport = {
   findOccurrences: (id, worktree, path, seq, at, on) =>
     quiet("find_occurrences", { id, worktree, path, seq, at, host: on ?? undefined }),
   cancelQuery: (id, on) => quiet("cancel_query", { id, host: on ?? undefined }),
+  findReferences: (id, worktree, path, seq, at, symbol, on) =>
+    quiet("find_references", {
+      id,
+      worktree,
+      path,
+      seq,
+      word: [at, symbol],
+      host: on ?? undefined,
+    }),
+  findDefinition: (id, worktree, path, seq, at, on) =>
+    quiet("find_definition", { id, worktree, path, seq, at, host: on ?? undefined }),
   hover: (id, worktree, path, seq, at, on) =>
     quiet("hover", { id, worktree, path, seq, at, host: on ?? undefined }),
   outline: (id, worktree, path, seq, on) =>
@@ -171,6 +182,10 @@ export const tauriTransport: Transport = {
   listUninstall: (keepData, accounts) => send("list_uninstall", { keepData, accounts }),
   uninstall: (keepData, accounts) => send("uninstall", { keepData, accounts }),
   openShared: () => send("open_shared"),
+  listThemes: () => send("list_themes"),
+  createTheme: (id, name, extends_) => send("create_theme", { id, name, extends: extends_ }),
+  openTheme: (id) => send("open_theme", { id }),
+  openThemesFolder: () => send("open_themes_folder"),
   checkUpdate: (manual = false) => send("check_update", { manual }),
   installUpdate: () => send("install_update"),
   showNotification: (title, body, agent) => send("show_notification", { title, body, agent }),

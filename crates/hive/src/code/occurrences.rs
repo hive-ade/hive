@@ -11,7 +11,7 @@ use super::text::{Doc, Position};
 use super::{Manager, QueryError, capped, provides};
 
 /// The LSP position `value` (`{line, character}`), `None` when it is not one.
-fn position(value: &Value) -> Option<Position> {
+pub(super) fn position(value: &Value) -> Option<Position> {
     let number = |key: &str| u32::try_from(value[key].as_u64()?).ok();
     Some(Position {
         line: number("line")?,
@@ -42,8 +42,9 @@ fn ranges(doc: &Doc, items: &[Value]) -> Vec<CodeRange> {
 
 impl Manager {
     /// `find_occurrences` `id` of the session `session`: the symbol at the offset `at` of the
-    /// file's text at `seq`. `None` when it was cancelled, the text moved past `seq` (before the
-    /// server answered or after: an answer about another text), or the file closed meanwhile.
+    /// file's text at `seq`. `None` when it was cancelled (before it started too, whatever
+    /// answers it: a server or text), the text moved past `seq` (before the server answered or
+    /// after: an answer about another text), or the file closed meanwhile.
     pub async fn occurrences(
         &self,
         (session, seq): (u64, u64),
@@ -51,6 +52,9 @@ impl Manager {
         at: u32,
         id: u64,
     ) -> Option<Control> {
+        if self.cancelled_early((session, id)) {
+            return None;
+        }
         let answer = |ranges, source| Some(Control::Occurrences { id, ranges, source });
         let text = || answer(Vec::new(), CodeSource::Text);
         let place = (worktree, path);

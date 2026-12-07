@@ -48,6 +48,7 @@ import {
   sharedHere,
 } from "./mock";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
+import { mockThemes } from "./mockThemes";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const tick = () => wait(0);
@@ -80,6 +81,9 @@ test("welcomes the UI asynchronously", async () => {
   expect(messages).toEqual([
     { type: "welcome", version: "mock", distro: "Ubuntu" },
     { type: "settings", settings: DEFAULT_SETTINGS, problems: [] },
+    // The service's themes after the settings (30.5c): the mock's folder, One Dark shown.
+    mockThemes().themes(),
+    mockThemes().theme(DEFAULT_SETTINGS.appearance),
     { type: "spaces", spaces: [space("default", "Default", [SHOP, API])], current: "default" },
     { type: "projects", projects: MOCK_REPOS.slice(0, 2) },
     {
@@ -121,10 +125,114 @@ test("keeps the settings it is given in memory", async () => {
   await transport.setSettings(settings);
   await transport.getSettings();
   await tick();
-  expect(messages.slice(-2)).toEqual([
+  // `get_settings` is answered with the themes too, for a reloaded UI.
+  expect(messages.slice(-4)).toEqual([
     { type: "settings", settings, problems: [] },
     { type: "settings", settings, problems: [] },
+    mockThemes().themes(),
+    mockThemes().theme(settings.appearance),
   ]);
+});
+
+test("its themes folder answers as the service's does (30.5c)", async () => {
+  const { transport, messages } = await connected();
+  const after = async (send: () => Promise<void>) => {
+    messages.length = 0;
+    await send();
+    await tick();
+    return messages.slice();
+  };
+  const target = (path: string, windows_path: string | null, error: string | null) => ({
+    type: "editor_target" as const,
+    worktree: "",
+    path,
+    reveal: false,
+    windows_path,
+    error,
+  });
+  expect(await after(() => transport.listThemes())).toEqual([mockThemes().themes()]);
+  // A theme key changed to a theme shows it; one changed to no theme is refused.
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  settings.appearance.theme = "dusk";
+  const shown = await after(() => transport.setSettings(settings));
+  expect(shown.at(-1)).toEqual(mockThemes().theme(settings.appearance));
+  expect(shown.at(-1)).toMatchObject({ shown: "dark", dark: { id: "dusk", name: "Dusk" } });
+  const nowhere = { ...settings, appearance: { ...settings.appearance, light_theme: "dawn" } };
+  expect(await after(() => transport.setSettings(nowhere))).toEqual([
+    { type: "settings_failed", message: "No theme dawn in ~/.hive/themes" },
+  ]);
+  // Another setting sends no theme.
+  const quiet = { ...settings, agents: { ...settings.agents, silence_secs: 9 } };
+  expect((await after(() => transport.setSettings(quiet))).map((m) => m.type)).toEqual([
+    "settings",
+  ]);
+  // A new theme is listed, then its file opens; an existing one is refused.
+  const created = await after(() => transport.createTheme("dawn", "Dawn", "one-light"));
+  expect(created[0]).toMatchObject({ type: "themes" });
+  const listed = created[0]?.type === "themes" ? created[0].themes.at(-1) : undefined;
+  expect(listed).toEqual({
+    id: "dawn",
+    name: "Dawn",
+    appearance: "light",
+    builtin: false,
+    problems: 0,
+  });
+  expect(created[1]).toEqual(target("themes/dawn.json", "/home/mock/.hive/themes/dawn.json", null));
+  expect(await after(() => transport.createTheme("dawn", "Dawn", "one-dark"))).toEqual([
+    target("themes/dawn.json", null, "dawn.json already exists"),
+  ]);
+  const dawn = { ...settings, appearance: { ...settings.appearance, theme: "dawn" } };
+  expect((await after(() => transport.setSettings(dawn))).at(-1)).toMatchObject({
+    shown: "light",
+    light: { id: "dawn", name: "Dawn", appearance: "light", vars: { "--bg": "#f0f0ee" } },
+  });
+  expect(await after(() => transport.openTheme("dusk"))).toEqual([
+    target("themes/dusk.json", "/home/mock/.hive/themes/dusk.json", null),
+  ]);
+  expect(await after(() => transport.openTheme("one-dark"))).toEqual([
+    target(
+      "themes/one-dark.json",
+      null,
+      "one-dark is a built-in theme: make a new theme that extends it",
+    ),
+  ]);
+  expect(await after(() => transport.openTheme("gone"))).toEqual([
+    target("themes/gone.json", null, "No theme gone in ~/.hive/themes"),
+  ]);
+  expect(await after(() => transport.openThemesFolder())).toEqual([
+    target("themes", "/home/mock/.hive/themes", null),
+  ]);
+});
+
+test("System resolves both slots, and an unknown id shows its slot's built-in", () => {
+  const folder = mockThemes();
+  const appearance = { ...DEFAULT_SETTINGS.appearance, theme: "system", dark_theme: "dusk" };
+  expect(folder.theme(appearance)).toMatchObject({
+    type: "theme",
+    shown: "system",
+    dark: { id: "dusk" },
+    light: { id: "one-light" },
+  });
+  const gone = { ...appearance, theme: "gone" };
+  expect(folder.theme(gone)).toMatchObject({ shown: "dark", dark: { id: "one-dark" } });
+  const lightGone = { ...appearance, light_theme: "gone" };
+  expect(folder.theme(lightGone)).toMatchObject({ light: { id: "one-light" } });
+});
+
+test("typing theme-edit stands in for an edit of dusk.json: its new theme is sent", async () => {
+  const { transport, messages, id } = await opened();
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  settings.appearance.theme = "dusk";
+  await transport.setSettings(settings);
+  await tick();
+  const before = messages.at(-1);
+  await transport.writeTerminal(id, "theme-edit\r");
+  await tick();
+  const after = messages.at(-1);
+  expect(after).toMatchObject({ type: "theme", shown: "dark", dark: { id: "dusk" } });
+  const accent = (m: typeof after) => (m?.type === "theme" ? m.dark?.vars["--accent"] : null);
+  expect(accent(before)).toBe("#e5c07b");
+  expect(accent(after)).toBe("#c678dd");
 });
 
 test("names the keymap's problems as the service does, keeping the entries (28.7)", async () => {
@@ -309,12 +417,14 @@ test("a scenario fails the connection instead", async () => {
   for (const [scenario, types] of [
     ["mismatch", ["version_mismatch"]],
     ["disconnected", ["disconnected"]],
-    ["", ["welcome", "settings", "spaces", "projects", "session_usage"]],
+    ["", ["welcome", "settings", "themes", "theme", "spaces", "projects", "session_usage"]],
     [
       "states",
       [
         "welcome",
         "settings",
+        "themes",
+        "theme",
         "spaces",
         "projects",
         ...MOCK_STATES.flatMap(() => ["agent_detected", "agent_state", "agent_usage"]),
@@ -334,7 +444,7 @@ test("states: shop also lists the worktree a subagent owns", async () => {
   const messages: ServiceMessage[] = [];
   await createMockTransport("states").connect((m) => messages.push(m));
   await tick();
-  const [, , , listed] = messages;
+  const [, , , , , listed] = messages;
   const shop = listed?.type === "projects" ? listed.projects[0] : undefined;
   expect(shop?.worktrees.map((w) => w.id).at(-1)).toBe(MOCK_OWN_WORKTREE);
   const owners = MOCK_STATES.flatMap(([, , subs]) => subs).filter((s) => s.worktree);
@@ -364,7 +474,7 @@ test("projects are added from the fake repositories only", async () => {
     spaces: [space("default", "Default", [SHOP])],
     current: "default",
   };
-  expect(messages.slice(5)).toEqual([
+  expect(messages.slice(7)).toEqual([
     spaces,
     { type: "project_added", project: shop },
     spaces,

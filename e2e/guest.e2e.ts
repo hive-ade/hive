@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
+import { pickTheme } from "./theme";
 
 // 29.13c: a teammate's app on alice's Hive (`?mock=guest`, joined on the mock's gpu-box): it
 // says who alice's Hive takes the user for, hides what the role may not do, shows a request the
@@ -14,9 +15,7 @@ const AXE_GUEST = [".statusbar .joined-as", ".toasts"];
 async function joined(page: Page, role: "viewer" | "collaborator", theme: string) {
   await page.goto(`/?mock=guest${role === "collaborator" ? "&role=collaborator" : ""}`);
   await expect(page.locator(".hosts-item")).toHaveText("2 hosts");
-  await page.evaluate((t) => {
-    document.documentElement.dataset.theme = t;
-  }, theme);
+  await pickTheme(page, theme);
   await page.getByRole("combobox", { name: "Space" }).click();
   await page.getByRole("option", { name: "Default · alice@gpu-box", exact: true }).click();
   const tree = page.getByRole("navigation", { name: "Projects" });

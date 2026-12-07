@@ -341,6 +341,11 @@ export type ServiceMessage =
   // The answer to `hover` `id` (30.4a): Markdown, empty when there is nothing to show. Handled by
   // `hoverAnswered` (src/viewer/hover.tsx), not stored.
   | { type: "hover_info"; id: number; markdown: string; range: CodeRange | null }
+  // `find_references`' answer (30.3): `source` "text" for `git grep` matches. Handled by
+  // `referencesAnswered` (src/viewer/references.ts), which keeps it for the panel.
+  | ({ type: "references" } & References)
+  // `find_definition`'s answer (30.3), handled by `definitionAnswered`, not stored.
+  | { type: "definition"; id: number; locations: DefinitionLocation[] }
   // An open file's outline (30.4c), the answer to `outline` with its `id`.
   | ({ type: "symbols" } & Symbols)
   // Handled by `openTarget` (src/viewer/external.ts), not stored.
@@ -971,6 +976,11 @@ export type FileText = {
   error: string | null;
   // Absent from an older service.
   media?: FileMedia | null;
+  /**
+   * A file outside the worktree a language server named as a definition (30.3, Q5): `path`
+   * absolute, shown read-only (no edit buffer, no save). Absent from an older service.
+   */
+  external?: boolean;
 };
 
 /**
@@ -1081,8 +1091,10 @@ export type ProgressState = "none" | "normal" | "error" | "indeterminate" | "pau
 
 export type Settings = {
   terminal: {
-    font_family: string;
-    font_size: number;
+    /** null: the theme's (`terminal.font_family`, 30.5 Q4). */
+    font_family: string | null;
+    /** 8 to 32; null: the theme's. */
+    font_size: number | null;
     scrollback: number;
     cursor_style: "block" | "bar" | "underline";
     cursor_blink: boolean;
@@ -1271,6 +1283,33 @@ export type CodeSource = "server" | "text";
 
 /** Mirrors the fields of `hive_protocol::Control::Occurrences` (30.2b). */
 export type Occurrences = { id: number; ranges: CodeRange[]; source: CodeSource };
+
+/** Mirrors `hive_protocol::ReferenceMatch` (30.3): a 0-based line, UTF-16 units on it. */
+export type ReferenceMatch = { line: number; character: number; length: number; text: string };
+
+/** Mirrors `hive_protocol::ReferenceFile` (30.3): a path relative to the worktree. */
+export type ReferenceFile = { path: string; matches: ReferenceMatch[] };
+
+/** Mirrors the fields of `hive_protocol::Control::References` (30.3). */
+export type References = {
+  id: number;
+  symbol: string;
+  files: ReferenceFile[];
+  source: CodeSource;
+  truncated: boolean;
+  error: string | null;
+};
+
+/**
+ * Mirrors `hive_protocol::DefinitionLocation` (30.3): `path` relative to the worktree, or
+ * absolute when `external` (outside it, opened read-only, Q5).
+ */
+export type DefinitionLocation = {
+  path: string;
+  line: number;
+  character: number;
+  external: boolean;
+};
 
 /** Mirrors `hive_protocol::keymap::Keymap`: what the file holds, checked by the service. */
 export type Keymap = Record<string, string | string[] | null | unknown> | unknown;

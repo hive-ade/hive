@@ -1559,6 +1559,17 @@ async fn a_viewer_is_served_what_it_may_see_and_refused_the_rest_before_any_work
         panic!()
     };
     assert_eq!(content.as_deref(), Some("hello\n"));
+    // A file by its absolute path (30.3, Q5: only a definition's, for the owner's app): never
+    // read for a teammate, even one inside the shared repository.
+    let absolute = std::path::Path::new(&shared_repo).join("a.txt");
+    let open = Control::OpenFile {
+        worktree: shared_repo.clone(),
+        path: absolute.to_string_lossy().into_owned(),
+        base: DiffBase::Head,
+    };
+    bob.1.send(Frame::control(0, &open)).await.unwrap();
+    let request = "open_file".to_owned();
+    assert_eq!(next(&mut bob).await, Control::NotAllowed { request });
     // Every request that is the owner's alone, or a Collaborator's, refused by name; what a
     // Collaborator may change in the shared repository too.
     let save = Control::SaveFile {

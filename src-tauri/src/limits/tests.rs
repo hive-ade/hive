@@ -385,6 +385,48 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
 }
 
 #[test]
+fn references_and_definitions_are_capped_and_their_paths_and_words_clipped() {
+    assert_eq!((REFERENCES, DEFINITIONS), (2000, 100));
+    // Every file's matches counted together (30.3).
+    let file =
+        |matches: usize| json!({"path": "a", "matches": vec![json!({"text": "t"}); matches]});
+    let refs = |files: Vec<Value>| json!({"type": "references", "symbol": "x", "files": files});
+    assert_eq!(check(&mut refs(vec![file(1000), file(1000)])), Ok(()));
+    let over = format!(
+        "sent {} references, over the {REFERENCES} the app takes",
+        REFERENCES + 1
+    );
+    assert_eq!(check(&mut refs(vec![file(1000), file(1001)])), Err(over));
+    // Only in its own message.
+    let other = json!({"type": "changes", "files": [file(REFERENCES + 1)]});
+    assert_eq!(check(&mut other.clone()), Ok(()));
+    let defs = |n: usize| json!({"type": "definition", "locations": vec![json!({"path": "a"}); n]});
+    assert_eq!(check(&mut defs(DEFINITIONS)), Ok(()));
+    let over = format!(
+        "sent {} definitions, over the {DEFINITIONS} the app takes",
+        DEFINITIONS + 1
+    );
+    assert_eq!(check(&mut defs(DEFINITIONS + 1)), Err(over));
+    let mut long = refs(vec![
+        json!({"path": "p".repeat(PATH + 1), "matches": [{"text": "é".repeat(TEXT + 1)}]}),
+    ]);
+    long["symbol"] = json!("s".repeat(TEXT + 1));
+    check(&mut long).unwrap();
+    assert_eq!(long["symbol"], format!("{}…", "s".repeat(TEXT)));
+    assert_eq!(long["files"][0]["path"], format!("{}…", "p".repeat(PATH)));
+    assert_eq!(
+        long["files"][0]["matches"][0]["text"],
+        format!("{}…", "é".repeat(TEXT))
+    );
+    let mut far = json!({"type": "definition", "locations": [{"path": "p".repeat(PATH + 1)}]});
+    check(&mut far).unwrap();
+    assert_eq!(
+        far["locations"][0]["path"],
+        format!("{}…", "p".repeat(PATH))
+    );
+}
+
+#[test]
 fn quitting_follows_a_bounded_set_of_agents() {
     let mut link = Link::default();
     let working = |id: &str| json!({"type": "agent_state", "id": id, "state": "working"});
@@ -421,6 +463,12 @@ fn a_remote_host_s_link_asks_for_nothing_the_app_would_open() {
     assert_eq!(host.locate_session("s".into(), target), refused);
     assert_eq!(host.open_settings_file(), refused);
     assert_eq!(host.open_shared(), refused);
+    // Themes are this Mac's (30.5): none is asked of a remote.
+    assert_eq!(host.list_themes(), refused);
+    let create = host.create_theme("d".into(), "D".into(), "one-dark".into());
+    assert_eq!(create, refused);
+    assert_eq!(host.open_theme("d".into()), refused);
+    assert_eq!(host.open_themes_folder(), refused);
     assert!(frames.try_recv().is_err());
     // Its other requests go.
     host.list_sessions().unwrap();

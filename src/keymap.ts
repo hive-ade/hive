@@ -617,6 +617,19 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     defaults: { windows: ["Shift+F7"], mac: ["Shift+F7"] },
   },
   {
+    // 30.3: VS Code's keys (⌘-click too, in the editor).
+    id: "go-to-definition",
+    label: "Go to the definition of the symbol",
+    context: "editor",
+    defaults: { windows: ["F12"], mac: ["F12"] },
+  },
+  {
+    id: "find-references",
+    label: "Find all references to the symbol",
+    context: "editor",
+    defaults: { windows: ["Shift+F12"], mac: ["Shift+F12"] },
+  },
+  {
     // 30.4b: VS Code's keys for its next and previous problem in the file (F8 is #35's next
     // pending agent).
     id: "next-diagnostic",

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { pickTheme } from "./theme";
 
 /**
  * Each theme's code colours (28.25, 30.5a): a keyword, a string, a comment (Zed's, italic, as in the
@@ -13,8 +14,8 @@ const THEMES = {
   },
   "one-light": {
     keyword: "rgb(166, 38, 164)",
-    string: "rgb(80, 161, 79)",
-    comment: "rgb(160, 161, 167)",
+    string: "rgb(60, 122, 60)",
+    comment: "rgb(108, 109, 117)",
     plain: "rgb(56, 58, 66)",
   },
 };
@@ -42,9 +43,7 @@ test("the editor's code takes One Dark's colours in One Dark and One Light's in 
 
   for (const [theme, colors] of Object.entries(THEMES)) {
     // The settings have loaded by now, so the theme set here stays.
-    await page.evaluate((t) => {
-      document.documentElement.dataset.theme = t;
-    }, theme);
+    await pickTheme(page, theme);
     await expect(token("import")).toHaveCSS("color", colors.keyword);
     await expect(token("// 30 days")).toHaveCSS("color", colors.comment);
     await expect(token("// 30 days")).toHaveCSS("font-style", "italic");

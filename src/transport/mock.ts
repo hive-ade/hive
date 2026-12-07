@@ -40,11 +40,12 @@ import type {
 import { DEFAULT_SETTINGS, NO_SCRIPTS, scriptsOf } from "../store";
 import type { Tray } from "../tray";
 import type { Transport } from ".";
-import { createMockCode } from "./mockCode";
+import { createMockCode, MOCK_LIBRARY, MOCK_LIBRARY_TEXT, wholeWords } from "./mockCode";
 import { createMockGit } from "./mockGit";
 import { createMockPulls } from "./mockPulls";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
+import { mockThemes } from "./mockThemes";
 import { loadReplay, type ReplayEvent } from "./replay";
 
 /** The mock shell's prompt, marked as fish 4 marks it (OSC 133 `A`, 17.25). */
@@ -1401,6 +1402,14 @@ export function createMockTransport(
     settings,
     problems: keymapProblems(settings.keymap, platform()),
   });
+  /** Its themes folder (30.5): the built-ins, a fine theme and a broken one. */
+  const themes = mockThemes();
+  /** The settings, then the themes and the theme shown, as the service sends them (30.5c). */
+  const settingsAndThemes = () => {
+    later(settingsMessage());
+    later(themes.themes());
+    later(themes.theme(settings.appearance));
+  };
   // The language servers (30.2a): `trust_project` is kept in the settings, as the service does.
   const code = createMockCode(
     later,
@@ -1582,6 +1591,16 @@ export function createMockTransport(
       path,
       written,
     );
+  /** `symbol`'s whole words in the worktree's fake files (30.3), or why it has none. */
+  const referencesIn = (worktree: string, symbol: string) => {
+    const shown = worktreeAt(worktree);
+    if (!shown) return { files: [], error: `${worktree} is not a worktree of a followed project` };
+    const found = (files.get(worktree) ?? mockFiles(shown)).map((path) => ({
+      path,
+      matches: wholeWords(fileAt(worktree, path).content ?? "", symbol),
+    }));
+    return { files: found.filter((f) => f.matches.length > 0), error: null };
+  };
   // Folders created by `createFolder`, by `<worktree>/<path>` (git lists no empty folder).
   const folders = new Set<string>();
   // Moves the listed file or folder `from` (null: none) to `to` (a new folder when `folder`),
@@ -1641,7 +1660,7 @@ export function createMockTransport(
     const failure = HANDSHAKE[scenario ?? ""];
     later(failure ?? (mode === "native" ? { ...WELCOME, distro: null } : WELCOME));
     if (failure) return;
-    later(settingsMessage());
+    settingsAndThemes();
     sendSpaces();
     later({ type: "projects", projects });
     if (scenario === "states") {
@@ -1781,9 +1800,17 @@ export function createMockTransport(
       });
     },
     async getSettings() {
-      later(settingsMessage());
+      settingsAndThemes();
     },
     async setSettings(next) {
+      // As the service (30.5c): a theme key changed to an id with no theme is refused.
+      const keys = ["theme", "dark_theme", "light_theme"] as const;
+      const changed = keys.filter((k) => next.appearance[k] !== settings.appearance[k]);
+      const missing = changed.map((k) => next.appearance[k]).find((id) => !themes.has(id));
+      if (missing && missing !== "system") {
+        later({ type: "settings_failed", message: `No theme ${missing} in ~/.hive/themes` });
+        return;
+      }
       // As the service: an account a space uses is not removed (22.5), and an empty default
       // account name is "Default".
       const { accounts, default_name } = next.claude;
@@ -1817,6 +1844,7 @@ export function createMockTransport(
       const before = settings;
       settings = { ...next, claude, gh: { config_dirs: dirs } };
       later(settingsMessage());
+      if (changed.length > 0) later(themes.theme(settings.appearance));
       // As the service: diagnostics turned off are taken away (30.4b).
       code.settingsChanged(before);
       // As the service: the scripts the app has follow the settings (23.4).
@@ -1865,6 +1893,40 @@ export function createMockTransport(
         type: "editor_target",
         worktree: "",
         path: "",
+        reveal: false,
+        windows_path,
+        error: null,
+      });
+    },
+    async listThemes() {
+      later(themes.themes());
+    },
+    async createTheme(id, name, extends_) {
+      const path = `themes/${id}.json`;
+      const error = themes.has(id) ? `${id}.json already exists` : null;
+      if (!error) {
+        themes.create(id, name, extends_);
+        later(themes.themes());
+      }
+      const windows_path = error ? null : `/home/mock/.hive/${path}`;
+      later({ type: "editor_target", worktree: "", path, reveal: false, windows_path, error });
+    },
+    async openTheme(id) {
+      const path = `themes/${id}.json`;
+      const error = themes.builtin(id)
+        ? `${id} is a built-in theme: make a new theme that extends it`
+        : themes.has(id)
+          ? null
+          : `No theme ${id} in ~/.hive/themes`;
+      const windows_path = error ? null : `/home/mock/.hive/${path}`;
+      later({ type: "editor_target", worktree: "", path, reveal: false, windows_path, error });
+    },
+    async openThemesFolder() {
+      const windows_path = "/home/mock/.hive/themes";
+      later({
+        type: "editor_target",
+        worktree: "",
+        path: "themes",
         reveal: false,
         windows_path,
         error: null,
@@ -2326,6 +2388,15 @@ export function createMockTransport(
       later({ type: "search_results", ...answer, matches, error: null });
     },
     async openFile(worktree, path, base) {
+      // A definition's file outside the worktree (30.3, Q5): read-only, only once one named it.
+      if (path.startsWith("/")) {
+        const named = code.named.has(path);
+        const none = { content: null, base: null, version: null, binary: false, too_large: false };
+        const read = named
+          ? { ...none, content: MOCK_LIBRARY_TEXT, error: null }
+          : { ...none, error: "not a definition a language server named in this app" };
+        return void later({ type: "file", worktree, path, ...read, external: true });
+      }
       // A folder project's file has no base (23.1).
       const folder = holder(worktree)?.folder;
       const read = fileAt(worktree, path);
@@ -2423,6 +2494,28 @@ export function createMockTransport(
     },
     async outline(id, worktree, path) {
       code.outline(id, worktree, path);
+    },
+    async findReferences(id, worktree, path, _seq, _at, symbol) {
+      // A ready server's, else `git grep`'s: here both are the worktree's whole words.
+      const source = code.ready(worktree, path) ? "server" : "text";
+      const listed = referencesIn(worktree, symbol);
+      later({ type: "references", id, symbol, source, truncated: false, ...listed });
+    },
+    async findDefinition(id, worktree, path, _seq, at) {
+      // A ready server's: the fake library's, then the first files holding the name.
+      const word = code.ready(worktree, path) ? code.wordAt(worktree, path, at) : "";
+      if (!word) return void later({ type: "definition", id, locations: [] });
+      code.named.add(MOCK_LIBRARY);
+      const library = { path: MOCK_LIBRARY, line: 2, character: 10, external: true };
+      const here = referencesIn(worktree, word)
+        .files.slice(0, 2)
+        .map(({ path, matches: [m] }) => ({
+          path,
+          line: m?.line ?? 0,
+          character: m?.character ?? 0,
+          external: false,
+        }));
+      later({ type: "definition", id, locations: [library, ...here] });
     },
     async openInEditor(worktree, path, reveal) {
       // An empty path is the worktree's folder.
@@ -2530,6 +2623,11 @@ export function createMockTransport(
         if (line.startsWith("touch ")) touch(terminal.cwd, line.slice(6));
         if (line.startsWith("write ")) write(terminal.cwd, line.slice(6));
         if (line.startsWith("worktree-remove ")) removeWorktree(line.slice(16));
+        // Stands in for an edit of `dusk.json` in an editor: the watch sends the new theme (30.5c).
+        if (line === "theme-edit") {
+          themes.edit();
+          later(themes.theme(settings.appearance));
+        }
         // Stands in for ⌘Q, which the app side passes on only while agents would end (D17.3).
         if (line === "quit-app") later({ type: "quit_requested" });
         // Stands in for a click on the app menu's item (17.13), e.g. `menu settings`.

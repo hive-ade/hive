@@ -116,10 +116,11 @@ fn the_built_ins_have_no_problem_no_hint_and_only_their_accepted_warnings() {
     assert_eq!(raw(ONE_LIGHT), Vec::new());
 }
 
+/// The drift guard of §8: `src/styles.css`'s `:root`, the look before the service answers, is
+/// One Dark's, every variable of it.
 #[test]
-fn one_dark_is_todays_style_sheet_and_one_light_differs_only_where_it_passes_aa_now() {
-    let catalog = Catalog::default();
-    let dark = resolve(&catalog, ONE_DARK);
+fn the_style_sheets_root_is_one_dark() {
+    let dark = resolve(&Catalog::default(), ONE_DARK);
     let root = css(":root");
     let mut compared = 0;
     for (name, value) in &dark.vars {
@@ -128,52 +129,60 @@ fn one_dark_is_todays_style_sheet_and_one_light_differs_only_where_it_passes_aa_
             compared += 1;
         }
     }
-    // Every variable One Dark sets is in today's style sheet (30.5a's tokens).
     assert_eq!(compared, dark.vars.len());
-    let light = resolve(&catalog, ONE_LIGHT);
-    let mut today = root.clone();
-    today.extend(css(r#":root[data-theme="one-light"]"#));
-    // Q10: One Light's syntax, state, git and on-accent colours (and its focus ring) adjusted
-    // to pass WCAG AA on its own surfaces.
-    let adjusted: BTreeMap<&str, (&str, &str)> = [
-        ("--focus", ("#7d82e8", "#7b80e8")),
-        ("--on-accent", ("#f7f7f5", "#121417")),
-        ("--state-permission", ("#a48819", "#9b8118")),
-        ("--state-error", ("#d36151", "#d36050")),
-        ("--state-idle", ("#669f59", "#5d9051")),
-        ("--git-modified", ("#a48819", "#9b8118")),
-        ("--git-added", ("#669f59", "#5d9051")),
-        ("--git-deleted", ("#d36151", "#d36050")),
-        ("--syn-name", ("#e45649", "#cf2d1f")),
-        ("--syn-function", ("#4078f2", "#2162f0")),
-        ("--syn-constant", ("#986801", "#a05a00")),
-        ("--syn-type", ("#c18401", "#856800")),
-        ("--syn-operator", ("#0184bc", "#0174a5")),
-        ("--syn-comment", ("#a0a1a7", "#6c6d75")),
-        ("--syn-string", ("#50a14f", "#3c7a3c")),
-    ]
-    .into_iter()
-    .collect();
-    for (name, value) in &light.vars {
-        let Some(today) = today.get(name) else {
-            continue;
-        };
-        match adjusted.get(name.as_str()) {
-            Some((was, now)) => assert_eq!((today.as_str(), value.as_str()), (*was, *now)),
-            None => assert_eq!(value, today, "{name}"),
-        }
-    }
-    // The colour-blind diff colours are 28.6's.
-    for (theme, selector) in [
-        (&dark, r#":root[data-diff-colors="color-blind"]"#),
-        (
-            &light,
-            r#":root[data-theme="one-light"][data-diff-colors="color-blind"]"#,
-        ),
-    ] {
-        let blind: BTreeMap<String, String> = css(selector);
-        assert_eq!(theme.colorblind_vars, blind);
-    }
+}
+
+/// The mock transport's themes (30.5d, `src/transport/mockThemes.json`), written by the service's
+/// own code so the app's tests never use a hand-written theme: the `themes` list of a folder
+/// holding a fine theme (`dusk`: a hint and contrast warnings) and one that can't be used
+/// (`broken`: a missing parent); every theme resolved for each slot; and `dusk` after an edit,
+/// for the mock's live reload. The bun tests also read the built-ins from it.
+#[test]
+fn the_mock_transports_themes_are_written_by_the_service() {
+    let dusk = |accent: &str| {
+        json!({
+            "name": "Dusk",
+            "extends": "one-dark",
+            "colors": { "bg": "#1e2127", "accent": accent, "text-3": "#4b5263", "bgg": "#000" }
+        })
+        .to_string()
+    };
+    let broken = json!({ "name": "Broken", "extends": "nowhere" }).to_string();
+    let dir = folder(&[("dusk.json", dusk("#e5c07b")), ("broken.json", broken)]);
+    let catalog = Catalog::read(dir.path());
+    let ids = [ONE_DARK, ONE_LIGHT, "dusk", "broken"];
+    let slot = |appearance: Appearance| -> BTreeMap<&str, ResolvedTheme> {
+        ids.iter()
+            .map(|id| (*id, catalog.resolve(id, appearance)))
+            .collect()
+    };
+    std::fs::write(dir.path().join("dusk.json"), dusk("#c678dd")).unwrap();
+    let edited = Catalog::read(dir.path()).resolve("dusk", Appearance::Dark);
+    let fixture = json!({
+        "themes": catalog.list(),
+        "dark": slot(Appearance::Dark),
+        "light": slot(Appearance::Light),
+        "edited": edited,
+    });
+    let dusk = &fixture["dark"]["dusk"];
+    assert_eq!(dusk["fallback"], false);
+    assert_eq!(dusk["hints"].as_array().map(Vec::len), Some(1));
+    assert_eq!(dusk["warnings"].as_array().map(Vec::len), Some(4));
+    assert_eq!(fixture["light"]["broken"]["name"], "Broken");
+    assert_eq!(fixture["light"]["broken"]["appearance"], "light");
+    assert_ne!(fixture["edited"]["vars"], dusk["vars"]);
+
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../src/transport/mockThemes.json"
+    );
+    let before = std::fs::read_to_string(path).unwrap_or_default();
+    let now = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
+    // Written only when it changed: a file left as it was keeps its mtime, so a running dev
+    // server does not reload for nothing.
+    let stale = before != now;
+    stale.then(|| std::fs::write(path, &now).unwrap());
+    assert!(!stale, "{path} was stale and has been rewritten: commit it");
 }
 
 #[test]
@@ -1191,4 +1200,61 @@ fn the_built_ins_are_read_from_their_files_not_the_folder() {
             .join("themes/one-dark.json")
             .is_file()
     );
+}
+
+/// `docs/themes.md`'s reference ("## Every key", up to the next section): each key or section
+/// it names in backticks (a word with a dot, starting with a letter).
+fn documented_keys(doc: &str) -> Vec<&str> {
+    let start = doc.find("\n## Every key\n").unwrap();
+    let section = &doc[start + 1..];
+    let section = &section[..section.find("\n## ").unwrap_or(section.len())];
+    section
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|word| {
+            word.starts_with(|c: char| c.is_ascii_lowercase())
+                && word.contains('.')
+                && !word.contains(char::is_whitespace)
+        })
+        .collect()
+}
+
+/// The user's reference names every key of the service's table, and nothing that is not one.
+#[test]
+fn the_themes_doc_names_every_key_and_no_other() {
+    let doc = include_str!("../../../../docs/themes.md");
+    let named = documented_keys(doc);
+    let missing: Vec<&str> = keys::all()
+        .map(|key| key.path)
+        .filter(|path| !named.contains(path))
+        .collect();
+    let stale: Vec<&str> = named
+        .iter()
+        .copied()
+        .filter(|word| keys::find(word).is_none() && !keys::is_section(word))
+        .collect();
+    assert!(
+        missing.is_empty() && stale.is_empty(),
+        "not in docs/themes.md: {missing:?}; in it, not theme keys: {stale:?}"
+    );
+    // The reading itself: a section's words only, and a key gone from the code is caught.
+    let fake = "`colors.bg`\n## Every key\n`colors.gone` `x.y z` `--bg` `.5` `Run.it`\n## Next\n`colors.bg`";
+    assert_eq!(documented_keys(fake), ["colors.gone"]);
+}
+
+/// The doc's worked example is a theme with no problem and no hint.
+#[test]
+fn the_themes_docs_worked_example_applies_cleanly() {
+    let doc = include_str!("../../../../docs/themes.md");
+    let example = doc.split("\n## A worked example\n").nth(1).unwrap();
+    let json = example.split("```json\n").nth(1).unwrap();
+    let json = &json[..json.find("```").unwrap()];
+    let (_dir, catalog) = dusk(serde_json::from_str(json).unwrap());
+    let theme = resolve(&catalog, "dusk");
+    assert_eq!((theme.name.as_str(), theme.fallback), ("Dusk", false));
+    assert_eq!((theme.problems, theme.hints), (vec![], vec![]));
+    assert_eq!(theme.vars["--accent"], "#e5c07b");
+    assert_eq!(theme.terminal.colors["background"], "#1e2127");
+    assert_eq!(theme.warnings, vec![]);
 }

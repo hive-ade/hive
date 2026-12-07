@@ -332,7 +332,9 @@ export async function createHostsTransport(
         | "hover"
         | "findOccurrences"
         | "cancelQuery"
-        | "outline",
+        | "outline"
+        | "findReferences"
+        | "findDefinition",
     ) =>
     async (...args: unknown[]) => {
       const on = args.at(-1) as string | null;
@@ -352,6 +354,8 @@ export async function createHostsTransport(
     cancelQuery: codeOn("cancelQuery"),
     hover: codeOn("hover"),
     outline: codeOn("outline"),
+    findReferences: codeOn("findReferences"),
+    findDefinition: codeOn("findDefinition"),
     async connect(onMessage) {
       send = onMessage;
       await local.connect((message) => {

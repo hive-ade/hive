@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { pickTheme } from "./theme";
 
 /** Sends the app what the service would say: agent `id` runs in terminal `channel`, in `state`. */
 function agent(page: Page, id: string, channel: number, state: string) {
@@ -17,7 +18,7 @@ function agent(page: Page, id: string, channel: number, state: string) {
 // 17.26: the state tokens of `src/styles.css`, as computed colours.
 const COLOURS = {
   "one-dark": { permission: "rgb(222, 193, 132)", error: "rgb(208, 114, 119)" },
-  "one-light": { permission: "rgb(164, 136, 25)", error: "rgb(211, 97, 81)" },
+  "one-light": { permission: "rgb(155, 129, 24)", error: "rgb(211, 96, 80)" },
 };
 
 for (const [theme, colour] of Object.entries(COLOURS)) {
@@ -30,9 +31,7 @@ for (const [theme, colour] of Object.entries(COLOURS)) {
     await page.getByTitle("New terminal or file").click();
     await page.getByRole("menuitem", { name: "Terminal" }).click();
     await expect(page.locator(".terminal-pane:visible")).toHaveCount(1);
-    await page.evaluate((t) => {
-      document.documentElement.dataset.theme = t;
-    }, theme);
+    await pickTheme(page, theme);
 
     // Alone, a pending pane is not outlined: the outline tells two panes apart.
     await agent(page, "a", 1, "waiting_permission");

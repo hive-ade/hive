@@ -10,6 +10,7 @@
       "*.json",
       "!src-tauri",
       "!src/assets/fonts/*.md",
+      "!src/transport/mockThemes.json",
       "!src/viewer/fixtures/*.graphql",
       "!src/viewer/fixtures/*.md",
       "!src/viewer/fixtures/*.yml"

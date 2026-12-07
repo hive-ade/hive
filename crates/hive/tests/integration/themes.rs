@@ -144,7 +144,7 @@ async fn the_themes_follow_their_folder_and_the_settings() {
         fallback.problems,
         ["dusk can't be used: there is no dusk.json in ~/.hive/themes. Showing One Dark."]
     );
-    settings.terminal.font_size = 14;
+    settings.terminal.font_size = Some(14);
     assert!(matches!(
         save(&mut app, settings.clone()).await,
         Control::Settings { .. }

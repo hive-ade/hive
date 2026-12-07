@@ -1,7 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
 import { keyLabel, mac, mod } from "./host";
+import { pickTheme } from "./theme";
 
-const LABELS = ["Files", "Diff", "Comments", "Scripts", "PRs", "Actions", "Sessions"];
+const LABELS = ["Files", "Diff", "Comments", "Scripts", "References", "PRs", "Actions", "Sessions"];
 const RAIL_WIDTH = 36;
 
 const rightPanel = (page: Page) => page.getByRole("complementary", { name: "Side panel" });
@@ -62,6 +63,7 @@ const CONTENT: Record<string, string> = {
   Diff: '[role="treeitem"]',
   Comments: ".comments .hint",
   Scripts: ".scripts ul li",
+  References: ".search-hint",
   PRs: ".pull",
   Actions: ".session.run",
   Sessions: '.sessions-count:has-text("shown")',
@@ -148,9 +150,7 @@ for (const theme of ["one-light", "one-dark"]) {
         "aria-selected",
         "true",
       );
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
+      await pickTheme(page, theme);
       const look = () =>
         panel.evaluate((aside) => {
           const rail = aside.querySelector(".panel-rail") as HTMLElement;

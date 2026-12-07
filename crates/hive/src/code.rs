@@ -23,11 +23,13 @@ pub mod lsp;
 pub mod occurrences;
 pub mod outline;
 mod queries;
+pub mod references;
 mod server;
 pub mod text;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -122,6 +124,31 @@ pub enum QueryError {
     Cancelled,
 }
 
+/// A query registered ([`Manager::run_query`], [`Manager::request`]): it waits for its work or its cancel, and is
+/// forgotten once it ends, whichever way (answered, cancelled, or dropped with its task), so
+/// none is left waiting.
+pub struct Query {
+    manager: Manager,
+    id: QueryId,
+    cancelled: queries::Cancelled,
+}
+
+impl Query {
+    /// `work`'s output, or `None` once the query is cancelled (`work` dropped then).
+    pub async fn run<T>(mut self, work: impl Future<Output = T>) -> Option<T> {
+        tokio::select! {
+            out = work => Some(out),
+            () = &mut self.cancelled => None,
+        }
+    }
+}
+
+impl Drop for Query {
+    fn drop(&mut self) {
+        self.manager.state().queries.end(self.id);
+    }
+}
+
 /// A file [`Manager::open`] opened, for [`Manager::start`].
 #[derive(Debug)]
 pub struct Opening {
@@ -175,6 +202,8 @@ struct State {
     sent: HashMap<Key, Status>,
     /// The app's queries waiting, and the cancels that came before theirs.
     queries: queries::Queries,
+    /// The paths outside the worktrees each session's definitions named (30.3, Q5).
+    named: HashMap<u64, std::collections::VecDeque<PathBuf>>,
 }
 
 /// An open file.
@@ -789,6 +818,7 @@ impl Manager {
     pub fn forget_session(&self, session: u64) {
         let mut state = self.state();
         state.queries.forget(session);
+        state.named.remove(&session);
         let ids: Vec<(String, String)> = (state.docs.iter())
             .filter(|(_, doc)| doc.sessions.contains_key(&session))
             .map(|(id, _)| id.clone())
@@ -938,7 +968,7 @@ impl Manager {
         id: Option<u64>,
     ) -> Result<Value, QueryError> {
         let id = id.map(|id| (session, id));
-        let (running, lsp_id, answer, cancelled) = {
+        let (running, lsp_id, answer, query) = {
             let now = self.now();
             let mut state = self.state();
             let doc = state.docs.get(&(worktree.to_owned(), path.to_owned()));
@@ -959,33 +989,20 @@ impl Manager {
             };
             used(&mut state, &key, now);
             // Cancelled before it started: its server never hears of it.
-            let cancelled = match id.map(|id| state.queries.start(id)) {
-                Some(None) => return Err(QueryError::Cancelled),
-                Some(Some(cancelled)) => Some(cancelled),
+            let query = match id {
+                Some(id) => Some(self.query(&mut state, id).ok_or(QueryError::Cancelled)?),
                 None => None,
             };
             let uri = lsp::uri(&PathBuf::from(worktree).join(path).to_string_lossy());
             params.insert("textDocument".to_owned(), json!({ "uri": uri }));
             let (lsp_id, answer) = running.send(method, Value::Object(params));
-            (running, lsp_id, answer, cancelled)
+            (running, lsp_id, answer, query)
         };
-        // Only a cancel ends the wait: the sender dropped (the query ended) never does.
-        let cancelled = async move {
-            let told = match cancelled {
-                Some(cancelled) => cancelled.await.is_ok(),
-                None => false,
-            };
-            if !told {
-                std::future::pending::<()>().await;
-            }
+        let answer = tokio::time::timeout(self.inner.config.query_time, answer);
+        let answer = match query {
+            Some(query) => query.run(answer).await,
+            None => Some(answer.await),
         };
-        let answer = tokio::select! {
-            answer = tokio::time::timeout(self.inner.config.query_time, answer) => Some(answer),
-            () = cancelled => None,
-        };
-        if let Some(id) = id {
-            self.state().queries.end(id);
-        }
         let Some(answer) = answer else {
             running.cancel(lsp_id);
             return Err(QueryError::Cancelled);
@@ -1005,6 +1022,32 @@ impl Manager {
     /// server told), or, not started yet, it never starts.
     pub fn cancel(&self, id: QueryId) {
         self.state().queries.cancel(id);
+    }
+
+    /// Registers the query `id` in `state`; `None` when its cancel came first. Never kept past
+    /// the lock: its end takes it.
+    fn query(&self, state: &mut State, id: QueryId) -> Option<Query> {
+        let cancelled = state.queries.start(id)?;
+        let manager = self.clone();
+        Some(Query {
+            manager,
+            id,
+            cancelled,
+        })
+    }
+
+    /// `work` as the query `id` (work of its own, as the text search of 30.3): its output, or
+    /// `None` when it is cancelled, before it starts too (`work` never runs then).
+    pub async fn run_query<T>(&self, id: QueryId, work: impl Future<Output = T>) -> Option<T> {
+        let query = self.query(&mut self.state(), id)?;
+        query.run(work).await
+    }
+
+    /// Whether the query `id` was cancelled before it started, for a query answered without
+    /// registering (no file, no server, an older text): that cancel is used up, and it is not
+    /// answered.
+    pub fn cancelled_early(&self, id: QueryId) -> bool {
+        self.state().queries.cancelled_early(id)
     }
 
     /// `f` of the file `path` of `worktree`'s text and language, the session `session` having

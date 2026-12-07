@@ -18,7 +18,6 @@ import {
   savedPlaces,
   savedSpacePlaces,
   savedTabOrder,
-  savedTheme,
   savedUnseenOnly,
   savedWidths,
   saveHostPlaces,
@@ -26,7 +25,6 @@ import {
   savePlaces,
   saveSpacePlaces,
   saveTabOrder,
-  saveTheme,
   saveUnseenOnly,
   saveWidths,
   widthKey,
@@ -65,8 +63,10 @@ import type {
   ProgressState,
   Project,
   ProjectScripts,
+  ReferenceFile,
   ReviewComment,
   SearchResults,
+  ServiceMessage,
   Session,
   SessionFile,
   SessionWindow,
@@ -79,6 +79,7 @@ import type {
   Symbols,
   TableEdit,
   TableText,
+  ThemeInfo,
   UninstallFailure,
   UninstallList,
   Worktree,
@@ -125,9 +126,6 @@ import { type EditBuffer, isDirty, isFor } from "./viewer/buffer";
 
 // The one store (#30, #38). UI state is set by components; service data changes only through
 // `apply` (reduce.ts).
-
-/** A theme the page can show: "system" is one of these, by the system's appearance. */
-export type AppliedTheme = "one-dark" | "one-light";
 
 export type Connection =
   | { status: "connecting" }
@@ -300,8 +298,8 @@ export const scriptsOf = (settings: Settings, id: string | undefined): ProjectSc
 /** The service's defaults, used until its `settings` arrive. */
 export const DEFAULT_SETTINGS: Settings = {
   terminal: {
-    font_family: '"Hive Mono", "Symbols Nerd Font", monospace',
-    font_size: 13,
+    font_family: null,
+    font_size: null,
     scrollback: 5000,
     cursor_style: "block",
     cursor_blink: false,
@@ -367,6 +365,7 @@ export type Modal =
   | "settings"
   | "remove-merged"
   | "palette"
+  | "themes"
   | "file-name"
   | "confirm"
   | "new-pull"
@@ -403,9 +402,23 @@ export type WorktreeMenu = { worktree: string; x: number; y: number };
 /** A project row's context menu, at the pointer. */
 export type ProjectMenu = { project: string; x: number; y: number };
 export type RightPanel = "files" | null;
+/**
+ * The References view's list (30.3): `kind` "references" (the server's), "text" (`git grep`'s
+ * whole words, Q3) or "definitions" (those after the first, which opened); `files` null while the
+ * service looks. A file outside the worktree (`external`) has an absolute path.
+ */
+export type ReferencesShown = {
+  worktree: string;
+  symbol: string;
+  kind: "references" | "text" | "definitions";
+  files: (ReferenceFile & { external?: boolean })[] | null;
+  truncated: boolean;
+  error: string | null;
+};
 /** What the right panel shows. */
 export type PanelView =
   | "files"
+  | "references"
   | "changes"
   | "comments"
   | "sessions"
@@ -575,8 +588,12 @@ export type HiveState = {
   pendingSeen: Record<string, AgentState>;
   /** Whether the app window has the focus (`watchFocus` in `src/window.ts`). */
   focused: boolean;
-  /** The theme the system's appearance gives (`watchColorScheme` in `src/window.ts`). */
-  systemTheme: AppliedTheme;
+  /** The system's appearance (`watchColorScheme` in `src/window.ts`), for a System theme. */
+  systemAppearance: "dark" | "light";
+  /** The last `themes` (30.5): the themes Settings → Appearance lists, and the folder's problems. */
+  themes: { themes: ThemeInfo[]; problems: string[] };
+  /** The last `theme`: the theme shown, resolved by the service (`shownTheme` in `theme.ts`). */
+  theme: Omit<Extract<ServiceMessage, { type: "theme" }>, "type"> | null;
   /**
    * Whether the app window is visible at all (`watchVisible` in `src/window.ts`): timed
    * refreshes pause while it is hidden (D18.11).
@@ -741,6 +758,8 @@ export type HiveState = {
    * takes it by its query's id (one id space for the app).
    */
   occurrences: (Occurrences & { host: string | null }) | null;
+  /** What the References view lists (30.3): the last references or definitions asked for. */
+  references: ReferencesShown | null;
   /** The last folder listing for "Add project". */
   dirs: Dirs | null;
   /** A shared service's terminals (29.14a, `terminals`), to watch from the sidebar. */
@@ -839,7 +858,9 @@ export const initialState: HiveState = {
   inboxSeen: 0,
   pendingSeen: {},
   focused: false,
-  systemTheme: "one-dark",
+  systemAppearance: "dark",
+  themes: { themes: [], problems: [] },
+  theme: null,
   visible: true,
   host: null,
   stash: {},
@@ -912,6 +933,7 @@ export const initialState: HiveState = {
   codeDiagnostics: {},
   codeLog: null,
   occurrences: null,
+  references: null,
   symbols: null,
   codeServers: null,
   dirs: null,
@@ -980,6 +1002,8 @@ export const HOST_FIELDS = [
   "file",
   "table",
   "searchResults",
+  // The References view's list (30.3): of the host's paths.
+  "references",
   "codeStatus",
   "codeFiles",
   "codeDiagnostics",
@@ -1234,11 +1258,6 @@ export const useHive = create<HiveState>()(() => ({
   ...savedLayout(),
   unseenOnly: savedUnseenOnly(),
   alertEvery: savedAlertEvery(),
-  // The theme of the last run until the service sends the settings, so it launches in it.
-  settings: {
-    ...DEFAULT_SETTINGS,
-    appearance: { ...DEFAULT_SETTINGS.appearance, theme: savedTheme() },
-  },
   agentOrder: savedAgentOrder(),
   tabOrder: savedTabOrder(),
   ...savedPlaces(),
@@ -1251,7 +1270,6 @@ useHive.subscribe(saveTabOrder);
 useHive.subscribe(savePlaces);
 useHive.subscribe(followPlaces);
 useHive.subscribe(saveAgentOrder);
-useHive.subscribe(saveTheme);
 useHive.subscribe(saveLayout);
 useHive.subscribe(saveUnseenOnly);
 useHive.subscribe(saveAlertEvery);
@@ -1861,16 +1879,8 @@ export function selected(s: HiveState, selection: string | null): Partial<HiveSt
   return { ...shown, ...shownInstead(next, barItems(next).at(-1)) };
 }
 export const setFocused = (focused: boolean) => useHive.setState({ focused });
-export const setSystemTheme = (systemTheme: AppliedTheme) => useHive.setState({ systemTheme });
-/**
- * The theme shown: the setting's, or the system's for "system" (D18.10 b); One Dark for a theme
- * from a file until the app applies those (30.5d).
- */
-export const appliedTheme = (s: Pick<HiveState, "settings" | "systemTheme">): AppliedTheme => {
-  const theme = s.settings.appearance.theme;
-  if (theme === "system") return s.systemTheme;
-  return theme === "one-light" ? "one-light" : "one-dark";
-};
+export const setSystemAppearance = (systemAppearance: "dark" | "light") =>
+  useHive.setState({ systemAppearance });
 export const setVisible = (visible: boolean) => useHive.setState({ visible });
 export const toggleCollapsed = (id: string) =>
   useHive.setState((s) => ({ collapsed: withCollapsed(s.collapsed, { [id]: !s.collapsed[id] }) }));

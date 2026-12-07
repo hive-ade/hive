@@ -111,6 +111,36 @@ export function wordMatches(text: string, at: number): { from: number; to: numbe
   return ranges;
 }
 
+/** Where the fake TypeScript server says a name is defined outside the worktree (30.3, Q5). */
+export const MOCK_LIBRARY = "/usr/local/lib/node_modules/typescript/lib/lib.es5.d.ts";
+
+/** The text of `MOCK_LIBRARY`, which `open_file` reads once a definition named it. */
+export const MOCK_LIBRARY_TEXT = [
+  '/// <reference no-default-lib="true"/>',
+  "",
+  "interface Value {",
+  "  readonly value: number;",
+  "}",
+  "",
+].join("\n");
+
+/**
+ * Every whole-word, case-sensitive match of `symbol` in `text`, by line (as `git grep -w -F`
+ * would find them, each of a line's): 0-based lines, UTF-16 columns, lines cut at 300.
+ */
+export function wholeWords(text: string, symbol: string) {
+  if (!symbol) return [];
+  return text.split("\n").flatMap((line, i) => {
+    const found = [];
+    for (let at = line.indexOf(symbol); at >= 0; at = line.indexOf(symbol, at + 1)) {
+      const end = at + symbol.length;
+      if (!WORD.test(line[at - 1] ?? "") && !WORD.test(line[end] ?? ""))
+        found.push({ line: i, character: at, length: symbol.length, text: line.slice(0, 300) });
+    }
+    return found;
+  });
+}
+
 /** The project settings' allowed flag (`code`), absent until answered. */
 const trustOf = (settings: Settings, project: string) => settings.projects[project]?.code;
 
@@ -169,6 +199,14 @@ export function createMockCode(
     const items = mockDiagnostics(text);
     return [...ready, { type: "code_diagnostics", worktree, path, seq: 0, items }];
   }
+  /** Whether the file is open and its server ready: only then does it answer (30.3, 30.4a). */
+  function ready(worktree: string, path: string): boolean {
+    // Its statuses end ready (its diagnostics, 30.4b, may follow).
+    const up = statusOf(worktree, path).some(
+      (m) => m.type === "code_status" && m.state === "ready",
+    );
+    return open.has(`${worktree}\n${path}`) && up;
+  }
   return {
     codeOpen(worktree: string, path: string, text = "") {
       open.set(`${worktree}\n${path}`, { worktree, path, text });
@@ -210,11 +248,7 @@ export function createMockCode(
      */
     findOccurrences(id: number, worktree: string, path: string, at: number) {
       const file = open.get(`${worktree}\n${path}`);
-      // Its statuses end ready (its diagnostics, 30.4b, may follow).
-      const ready = statusOf(worktree, path).some(
-        (m) => m.type === "code_status" && m.state === "ready",
-      );
-      if (!file || !ready) {
+      if (!file || !ready(worktree, path)) {
         send({ type: "occurrences", id, ranges: [], source: "text" });
         return;
       }
@@ -222,22 +256,27 @@ export function createMockCode(
     },
     /** Its fixed text for an open file whose server is ready, else nothing (no text fallback). */
     hover(id: number, worktree: string, path: string) {
-      // Its statuses end ready (its diagnostics, 30.4b, may follow).
-      const said = statusOf(worktree, path);
-      const ready =
-        open.has(`${worktree}\n${path}`) &&
-        said.some((m) => m.type === "code_status" && m.state === "ready");
-      send({ type: "hover_info", id, markdown: ready ? MOCK_HOVER : "", range: null });
+      send({
+        type: "hover_info",
+        id,
+        markdown: ready(worktree, path) ? MOCK_HOVER : "",
+        range: null,
+      });
     },
+    ready,
+    /** The name at `at` of the text the open file was opened with; "" for none. */
+    wordAt(worktree: string, path: string, at: number): string {
+      const text = open.get(`${worktree}\n${path}`)?.text ?? "";
+      const [first] = wordMatches(text, at).filter((r) => r.from <= at && at <= r.to);
+      return first ? text.slice(first.from, first.to) : "";
+    },
+    /** The paths outside the worktree a definition named (the service keeps them per app). */
+    named: new Set<string>(),
     /** The same symbols for any open file whose server is ready (30.4c), else why not. */
     outline(id: number, worktree: string, path: string) {
-      // Its statuses end ready (its diagnostics, 30.4b, may follow).
-      const up = statusOf(worktree, path).some(
-        (m) => m.type === "code_status" && m.state === "ready",
-      );
-      const ready = up && open.has(`${worktree}\n${path}`);
-      const items = ready ? MOCK_SYMBOLS : [];
-      const error = ready ? null : "No language server for this file";
+      const up = ready(worktree, path);
+      const items = up ? MOCK_SYMBOLS : [];
+      const error = up ? null : "No language server for this file";
       send({ type: "symbols", id, items, truncated: false, error });
     },
   };

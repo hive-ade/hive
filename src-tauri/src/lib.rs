@@ -2506,6 +2506,45 @@ impl Host {
         self.link().send(0, &outline)
     }
 
+    /// Every reference to `symbol`, the word at the offset `at` of the open file's text at
+    /// `seq` (30.3); the answer arrives as `references` with `id`.
+    pub fn find_references(
+        &self,
+        id: u64,
+        (worktree, path): (String, String),
+        seq: u64,
+        (at, symbol): (u32, String),
+    ) -> Result<(), String> {
+        let find = Control::FindReferences {
+            id,
+            worktree,
+            path,
+            seq,
+            at,
+            symbol,
+        };
+        self.link().send(0, &find)
+    }
+
+    /// Where the symbol at the offset `at` of the open file's text at `seq` is defined (30.3);
+    /// the answer arrives as `definition` with `id`.
+    pub fn find_definition(
+        &self,
+        id: u64,
+        (worktree, path): (String, String),
+        seq: u64,
+        at: u32,
+    ) -> Result<(), String> {
+        let find = Control::FindDefinition {
+            id,
+            worktree,
+            path,
+            seq,
+            at,
+        };
+        self.link().send(0, &find)
+    }
+
     /// The answer arrives as `file`.
     pub fn open_file(&self, worktree: String, path: String, base: DiffBase) -> Result<(), String> {
         let open = Control::OpenFile {
@@ -2840,6 +2879,29 @@ impl Host {
     /// The answer arrives as `editor_target` with an empty `worktree` and the `path` `shared`.
     pub fn open_shared(&self) -> Result<(), String> {
         self.opens()?.send(0, &Control::OpenShared)
+    }
+
+    /// The answer arrives as `themes` (30.5). Themes are this Mac's: a remote host's is refused.
+    pub fn list_themes(&self) -> Result<(), String> {
+        self.opens()?.send(0, &Control::ListThemes)
+    }
+
+    /// "New theme…": the answer arrives as `themes`, then `editor_target` with an empty
+    /// `worktree` and the `path` `themes/<id>.json`.
+    pub fn create_theme(&self, id: String, name: String, extends: String) -> Result<(), String> {
+        self.opens()?
+            .send(0, &Control::CreateTheme { id, name, extends })
+    }
+
+    /// "Edit theme": the answer arrives as `editor_target` with an empty `worktree` and the
+    /// `path` `themes/<id>.json`.
+    pub fn open_theme(&self, id: String) -> Result<(), String> {
+        self.opens()?.send(0, &Control::OpenTheme { id })
+    }
+
+    /// The answer arrives as `editor_target` with an empty `worktree` and the `path` `themes`.
+    pub fn open_themes_folder(&self) -> Result<(), String> {
+        self.opens()?.send(0, &Control::OpenThemesFolder)
     }
 }
 
@@ -3365,6 +3427,8 @@ const REMOTE_TO_UI: &[&str] = &[
     "occurrences",
     "code_diagnostics",
     "hover_info",
+    "references",
+    "definition",
     "symbols",
     "pulls",
     "pull",
@@ -4017,6 +4081,35 @@ pub mod commands {
         hive.on(host.as_deref())?.cancel_query(id)
     }
 
+    /// `word`: the offset asked about and the word there (`[at, symbol]`).
+    #[tauri::command]
+    pub fn find_references(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        word: (u32, String),
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .find_references(id, (worktree, path), seq, word)
+    }
+
+    #[tauri::command]
+    pub fn find_definition(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        at: u32,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .find_definition(id, (worktree, path), seq, at)
+    }
+
     #[tauri::command]
     pub fn outline(
         hive: State<'_, Hive>,
@@ -4608,6 +4701,36 @@ pub mod commands {
     #[tauri::command]
     pub fn open_settings_file(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
         hive.on(host.as_deref())?.open_settings_file()
+    }
+
+    #[tauri::command]
+    pub fn list_themes(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.list_themes()
+    }
+
+    #[tauri::command]
+    pub fn create_theme(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+        name: String,
+        extends: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.create_theme(id, name, extends)
+    }
+
+    #[tauri::command]
+    pub fn open_theme(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.open_theme(id)
+    }
+
+    #[tauri::command]
+    pub fn open_themes_folder(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.open_themes_folder()
     }
 
     /// What the UI does on a double click on the empty title bar (macOS): `zoom`, `minimize`

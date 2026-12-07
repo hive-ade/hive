@@ -1382,6 +1382,18 @@ pub fn message(
     read: io::Result<(Side, Side)>,
     media: Option<Media>,
 ) -> Control {
+    answer(worktree, path, read, media, false)
+}
+
+/// [`message`]; `external` (30.3, Q5): a file outside every worktree, read-only, so with no
+/// version to save against.
+fn answer(
+    worktree: String,
+    path: String,
+    read: io::Result<(Side, Side)>,
+    media: Option<Media>,
+    external: bool,
+) -> Control {
     let (disk, head, error) = match read {
         Ok((Side::Missing, Side::Missing)) => {
             let error = format!("{path} does not exist");
@@ -1406,11 +1418,12 @@ pub fn message(
         path: path.clone(),
         content,
         base,
-        version: version.clone(),
+        version: version.clone().filter(|_| !external),
         binary,
         too_large,
         error: error.clone(),
         media: media.clone(),
+        external,
     };
     let reply = file(texts(!too_large), too_large);
     if serde_json::to_vec(&reply).map_or(0, |json| json.len()) <= MAX_PAYLOAD {
@@ -1418,6 +1431,25 @@ pub fn message(
     }
     too_large = true;
     file(texts(false), too_large)
+}
+
+/// The absolute `path` outside every worktree that a language server named as a definition
+/// (30.3, Q5), read as one side of [`read`]: opened from `/` without following a link in any
+/// part (one swapped in after the path was resolved fails the open), a regular file (a FIFO
+/// refused at once), at most [`TEXT_LIMIT`] bytes.
+pub fn read_external(path: &Path) -> io::Result<Side> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(io::Error::other("not a file"));
+    };
+    let mut file = open_plain(folder, Path::new(name))?;
+    limited(&mut file)
+}
+
+/// The `file` answer for `path`, outside every worktree (30.3, Q5): its text as `read` found
+/// it, read-only (`external`, no version to save against).
+pub fn external(worktree: String, path: String, read: io::Result<Side>) -> Control {
+    let read = read.map(|disk| (disk, Side::Missing));
+    answer(worktree, path, read, None, true)
 }
 
 #[cfg(test)]
@@ -1458,6 +1490,7 @@ mod tests {
             too_large: false,
             error: None,
             media: None,
+            external: false,
         }
     }
 
@@ -3107,5 +3140,45 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_external_file_is_a_regular_file_reached_without_a_link_under_its_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path()).unwrap();
+        let at = |name: &str| root.join(name);
+        fs::write(at("std.rs"), "pub fn x() {}\n").unwrap();
+        fs::write(at("big.rs"), "x".repeat(TEXT_LIMIT as usize + 1)).unwrap();
+        fs::create_dir(at("dir")).unwrap();
+        std::os::unix::fs::symlink(at("std.rs"), at("link.rs")).unwrap();
+        std::os::unix::fs::symlink(&root, at("folder")).unwrap();
+        nix::unistd::mkfifo(&at("fifo"), nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let read = |name: &str| read_external(&at(name));
+        assert_eq!(
+            read("std.rs").unwrap(),
+            Side::Bytes(b"pub fn x() {}\n".to_vec())
+        );
+        assert_eq!(read("big.rs").unwrap(), Side::TooLarge);
+        for refused in ["dir", "link.rs", "folder/std.rs", "fifo", "gone.rs"] {
+            assert!(read(refused).is_err(), "{refused}");
+        }
+        assert!(read_external(Path::new("/")).is_err());
+        let path = at("std.rs").to_string_lossy().into_owned();
+        let reply = external("/w".into(), path.clone(), read("std.rs"));
+        let shown = fields(reply);
+        assert_eq!(shown["content"], "pub fn x() {}\n");
+        assert_eq!(
+            (shown["path"].as_str(), shown["external"].as_bool()),
+            (Some(path.as_str()), Some(true))
+        );
+        assert_eq!(
+            (shown["version"].clone(), shown["base"].clone()),
+            (json!(null), json!(null))
+        );
+        let refused = external("/w".into(), "/x".into(), Err(io::Error::other("no")));
+        let refused = fields(refused);
+        let shown = [&refused["content"], &refused["error"], &refused["external"]];
+        assert_eq!(shown, [&json!(null), &json!("no"), &json!(true)]);
     }
 }

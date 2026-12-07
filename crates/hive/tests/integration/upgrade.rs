@@ -65,7 +65,7 @@ async fn an_upgrade_moves_the_old_files_into_the_hive_folder() {
     assert_eq!(welcome, expected);
     // The settings the service reads are the old ones, now in `~/.hive`.
     let mut settings = Settings::default();
-    settings.terminal.font_size = 20;
+    settings.terminal.font_size = Some(20);
     assert_eq!(
         app.control().await,
         (
@@ -123,7 +123,7 @@ async fn files_that_cannot_move_keep_the_old_folders_and_the_status_bar_says_so(
         "{warning}"
     );
     let mut settings = Settings::default();
-    settings.terminal.font_size = 20;
+    settings.terminal.font_size = Some(20);
     assert_eq!(
         app.control().await,
         (

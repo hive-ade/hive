@@ -11,6 +11,7 @@ import {
   passesAA,
   toHex,
 } from "./contrast";
+import { ONE_DARK, ONE_LIGHT } from "./transport/mockThemes";
 
 test("hex colours parse in their three forms and nothing else", () => {
   expect(parseHex("#fff")).toEqual({ rgb: [255, 255, 255], alpha: 1 });
@@ -94,29 +95,12 @@ test("the vectors shared with the service's contrast check give these answers", 
   }
 });
 
-// 28.6 and 28.24: both diff palettes, read from the style sheet, pass AA in both themes.
-const css = readFileSync(join(import.meta.dir, "styles.css"), "utf8");
-
-/** The custom properties of the rule whose selector is exactly `selector`. */
-function tokens(selector: string): Record<string, string> {
-  const start = css.indexOf(`\n${selector} {\n`);
-  if (start < 0) throw new Error(`no rule ${selector}`);
-  const body = css.slice(start, css.indexOf("\n}", start));
-  return Object.fromEntries(
-    [...body.matchAll(/^\s*(--[\w-]+):\s*([^;]+);/gm)].map((m) => [m[1], m[2].trim()]),
-  );
-}
-
-const STANDARD = {
-  "one-dark": tokens(":root"),
-  "one-light": { ...tokens(":root"), ...tokens(':root[data-theme="one-light"]') },
-};
+// 28.6 and 28.24: both diff palettes pass AA in both themes, as the service resolves the
+// built-ins (30.5: `crates/hive/themes/*.json`, through `mockThemes.json`).
+const STANDARD = { "one-dark": ONE_DARK.vars, "one-light": ONE_LIGHT.vars };
 const THEMES = {
-  "one-dark": { ...STANDARD["one-dark"], ...tokens(':root[data-diff-colors="color-blind"]') },
-  "one-light": {
-    ...STANDARD["one-light"],
-    ...tokens(':root[data-theme="one-light"][data-diff-colors="color-blind"]'),
-  },
+  "one-dark": { ...ONE_DARK.vars, ...ONE_DARK.colorblind_vars },
+  "one-light": { ...ONE_LIGHT.vars, ...ONE_LIGHT.colorblind_vars },
 };
 const PALETTES = { standard: STANDARD, "colour-blind": THEMES };
 const SURFACES = ["--bg", "--panel", "--hover", "--selected"];

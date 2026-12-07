@@ -231,9 +231,11 @@ test("a file's code intelligence goes to the host it was opened on, not the show
   await transport.cancelQuery(7, MOCK_HOST);
   await transport.hover(1, MOCK_REMOTE_REPO, "b.md", 1, 0, MOCK_HOST);
   await transport.hover(2, "/home/user/projects/shop", "a.md", 0, 0, null);
-  // Its outline too (30.4c).
+  // Its outline too (30.4c), its references and definitions (30.3).
   await transport.outline(7, MOCK_REMOTE_REPO, "b.md", 1, MOCK_HOST);
   await transport.outline(8, MOCK_REMOTE_REPO, "c.md", 0, mockHostName(2));
+  await transport.findReferences(3, MOCK_REMOTE_REPO, "b.md", 1, 0, "x", MOCK_HOST);
+  await transport.findDefinition(4, MOCK_REMOTE_REPO, "b.md", 1, 0, MOCK_HOST);
   await transport.codeClose(MOCK_REMOTE_REPO, "b.md", MOCK_HOST);
   await settle();
   const answers = got.flatMap((m) => (m.type === "code_status" ? [[m.host, m.path]] : []));
@@ -250,6 +252,12 @@ test("a file's code intelligence goes to the host it was opened on, not the show
   ]);
   const outlines = got.flatMap((m) => (m.type === "symbols" ? [[m.host, m.id]] : []));
   expect(outlines).toEqual([[MOCK_HOST, 7]]);
+  const queries = (type: string) =>
+    got.flatMap((m) => (m.type === type && "id" in m ? [[m.host, m.id]] : []));
+  expect([...queries("references"), ...queries("definition")]).toEqual([
+    [MOCK_HOST, 3],
+    [MOCK_HOST, 4],
+  ]);
 });
 
 test("a Hive joined links by its owner, and only gpu-box's own Sharing may be set (29.12)", async () => {

@@ -43,6 +43,22 @@ export function openSharedFolder(): void {
 }
 
 /**
+ * Opens user theme `id`'s file (30.5, "Edit theme"), or with `create` first writes it, named
+ * `name` and extending `extends_` ("New theme…"): both are answered with its path.
+ */
+export function openTheme(id: string, create?: { name: string; extends_: string }): void {
+  pending.set(key("", `themes/${id}.json`, false), false);
+  if (create) void transport.createTheme(id, create.name, create.extends_);
+  else void transport.openTheme(id);
+}
+
+/** Asks the service for the themes folder's Windows path (30.5), opened in the file manager. */
+export function openThemesFolder(): void {
+  pending.set(key("", "themes", false), false);
+  void transport.openThemesFolder();
+}
+
+/**
  * An `editor_target` from the service: opened once, and only while the app is waiting for it.
  * Anything else is dropped, so a service can never make the app open a path by itself.
  */
@@ -88,14 +104,16 @@ export async function openExternal(target: EditorTarget, tauri = isTauri()): Pro
  */
 export async function openFolder(target: EditorTarget, tauri = isTauri()): Promise<void> {
   if (!target.windows_path) return showNotice("error", target.error ?? "No path");
-  // No worktree: the settings file ("Open settings file") or the shared folder, opened the
-  // same way.
+  // No worktree: the settings file ("Open settings file"), a theme's file, or the shared or
+  // themes folder, opened the same way.
   const manager = isMac() ? "the Finder" : "the Explorer";
   const what =
     target.worktree === ""
       ? target.path === ""
         ? "the settings file"
-        : manager
+        : target.path.startsWith("themes/")
+          ? "the theme's file"
+          : manager
       : target.reveal || target.path === ""
         ? manager
         : "the file's default app";

@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
+import { pickTheme } from "./theme";
 
 // Shared review (29.17a) on the mock: the other people's counts of seen files in the diff header,
 // and a comment of the user's own edited in place.
@@ -26,9 +27,7 @@ for (const theme of ["one-dark", "one-light"]) {
     const tree = page.getByRole("navigation", { name: "Projects" });
     await expect(tree).toBeVisible();
     // The settings have loaded by now, so the theme set here stays.
-    await page.evaluate((t) => {
-      document.documentElement.dataset.theme = t;
-    }, theme);
+    await pickTheme(page, theme);
     await tree.getByRole("button", { name: "feat-checkout" }).click();
     const panel = page.getByRole("complementary", { name: "Side panel" });
     const tabs = panel.getByRole("tablist", { name: "Panel" });

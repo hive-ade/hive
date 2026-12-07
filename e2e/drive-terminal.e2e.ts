@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
+import { pickTheme } from "./theme";
 
 // 29.14b: a watched terminal of a shared service (`?mock=shared`): a key says who drives it
 // ("Alice is driving · Ask to drive"); asked, the mock's alice hands it over and the tab takes
@@ -20,9 +21,7 @@ for (const theme of ["one-dark", "one-light"]) {
     page,
   }) => {
     await page.goto("/?mock=shared");
-    await page.evaluate((t) => {
-      document.documentElement.dataset.theme = t;
-    }, theme);
+    await pickTheme(page, theme);
     const tree = page.getByRole("navigation", { name: "Projects" });
     await tree
       .getByRole("button", { name: /^Terminal \d+ alice$/ })

@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { pickTheme } from "./theme";
 
 /** The colour on screen at the middle of a 1×1 px point, as [r, g, b]. */
 async function pixel(page: Page, x: number, y: number): Promise<number[]> {
@@ -43,9 +44,7 @@ for (const theme of ["one-dark", "one-light"]) {
     const view = page.getByRole("region", { name: "README.md" });
     await expect(view.locator(".cm-content")).toContainText("export const value = 1;");
     // The settings have loaded by now, so the theme set here stays.
-    await page.evaluate((t) => {
-      document.documentElement.dataset.theme = t;
-    }, theme);
+    await pickTheme(page, theme);
     const bg = () =>
       page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg"));
     expect(await bg()).toBe(theme === "one-light" ? "#f0f0ee" : "#282c33");

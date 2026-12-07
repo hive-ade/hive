@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { ONE_LIGHT, pickTheme, THEMES } from "./theme";
 
 // WCAG contrast ratio of two `rgb(r, g, b)` colours.
 const contrast = (a: string, b: string) => {
@@ -17,9 +18,7 @@ const contrast = (a: string, b: string) => {
 for (const theme of ["one-dark", "one-light"]) {
   test(`a disabled danger button is readable in ${theme} (16.1)`, async ({ page }) => {
     await page.goto("/");
-    await page.evaluate((t) => {
-      document.documentElement.dataset.theme = t;
-    }, theme);
+    await pickTheme(page, theme);
     const tree = page.getByRole("navigation", { name: "Projects" });
     // api has no merged worktree, so there is nothing to remove.
     await tree.getByRole("button", { name: "api", exact: true }).click({ button: "right" });
@@ -33,15 +32,15 @@ for (const theme of ["one-dark", "one-light"]) {
         const s = getComputedStyle(el);
         return { background: s.backgroundColor, color: s.color };
       });
-    const text3 = await page.evaluate(() =>
-      getComputedStyle(document.documentElement).getPropertyValue("--text-3").trim(),
-    );
     const rgb = (hex: string) =>
       `rgb(${[1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
 
     // A disabled `.primary`'s colours: no red, readable text (on the red it was about 1:1).
     const still = await colours();
-    expect(still).toEqual({ background: rgb("#3e4a5c"), color: rgb(text3) });
+    // The built-in's own colours (the service's, `mockThemes.json`), not the page's.
+    const vars = (theme === "one-light" ? ONE_LIGHT : THEMES["one-dark"])?.vars ?? {};
+    const [disabled = "", text3 = ""] = [vars["--accent-disabled"], vars["--text-3"]];
+    expect(still).toEqual({ background: rgb(disabled), color: rgb(text3) });
     expect(contrast(still.background, still.color)).toBeGreaterThan(2);
 
     // Hovering changes nothing.

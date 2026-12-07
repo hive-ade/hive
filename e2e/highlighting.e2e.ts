@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { mod } from "./host";
+import { pickTheme } from "./theme";
 
 /** The token colours each theme gives (`--syn-*`, 28.25). */
 const THEMES = {
@@ -13,11 +14,11 @@ const THEMES = {
   },
   "one-light": {
     keyword: "rgb(166, 38, 164)",
-    string: "rgb(80, 161, 79)",
-    name: "rgb(228, 86, 73)",
-    function: "rgb(64, 120, 242)",
-    type: "rgb(193, 132, 1)",
-    comment: "rgb(160, 161, 167)",
+    string: "rgb(60, 122, 60)",
+    name: "rgb(207, 45, 31)",
+    function: "rgb(33, 98, 240)",
+    type: "rgb(133, 104, 0)",
+    comment: "rgb(108, 109, 117)",
   },
 };
 
@@ -79,9 +80,7 @@ test("fenced code of the new languages takes each theme's colours in the editor 
       .first();
 
   for (const [theme, colors] of Object.entries(THEMES)) {
-    await page.evaluate((t) => {
-      document.documentElement.dataset.theme = t;
-    }, theme);
+    await pickTheme(page, theme);
     // YAML's plain value, as a string.
     await expect(token("ubuntu-latest")).toHaveCSS("color", colors.string);
     // JSON with comments: the comment, and the key as JSON colours it.

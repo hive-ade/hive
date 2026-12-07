@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { pickTheme } from "./theme";
 
 test("who wrote a line: a session's edit opens its row; an unknown line answers by the line (27.5)", async ({
   page,
@@ -63,14 +64,10 @@ test("who wrote a line: a session's edit opens its row; an unknown line answers 
   expect(await tail.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   await page.screenshot({ path: "target/e2e/line-author-session.png" });
   for (const theme of ["one-dark", "one-light"]) {
-    await page.evaluate((t) => {
-      document.documentElement.dataset.theme = t;
-    }, theme);
+    await pickTheme(page, theme);
     await panel.screenshot({ path: `target/e2e/line-author-session-${theme}.png` });
   }
-  await page.evaluate(() => {
-    document.documentElement.dataset.theme = "one-dark";
-  });
+  await pickTheme(page, "one-dark");
 
   // The edit's line opens the file at its first line: the cursor goes there.
   await number(1).scrollIntoViewIfNeeded();
@@ -147,9 +144,7 @@ test("who wrote a line: at the narrowest panel each file's line fits, its name a
     expect(fits).toEqual({ row: true, numbers: true, name: true });
   }
   for (const theme of ["one-dark", "one-light"]) {
-    await page.evaluate((t) => {
-      document.documentElement.dataset.theme = t;
-    }, theme);
+    await pickTheme(page, theme);
     await panel.screenshot({ path: `target/e2e/line-author-session-280-${theme}.png` });
   }
 });

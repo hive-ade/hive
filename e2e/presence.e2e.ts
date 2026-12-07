@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
 import { mod } from "./host";
+import { pickTheme } from "./theme";
 
 // 29.15: on alice's Hive (`?mock=guest`), her chip in the title bar, on the row of the worktree
 // she is in and on the tab she has open; following her goes where she goes (a worktree, a line
@@ -13,9 +14,7 @@ const AXE_PRESENCE = [".titlebar-presence", ".presence-marks"];
 async function joined(page: Page, theme: string) {
   await page.goto("/?mock=guest");
   await expect(page.locator(".hosts-item")).toHaveText("2 hosts");
-  await page.evaluate((t) => {
-    document.documentElement.dataset.theme = t;
-  }, theme);
+  await pickTheme(page, theme);
   await page.getByRole("combobox", { name: "Space" }).click();
   await page.getByRole("option", { name: "Default · alice@gpu-box", exact: true }).click();
   const tree = page.getByRole("navigation", { name: "Projects" });
