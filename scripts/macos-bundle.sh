@@ -387,7 +387,7 @@ SELF_SIGNED_SECRETS="HIVE_CERTIFICATE HIVE_CERTIFICATE_PASSWORD HIVE_CERTIFICATE
 # Its first line also says the note was given: a later release, seeing it, stays silent.
 FIRST_SIGNED_NOTE="Hive is now signed with its own certificate, so what you allow in macOS lasts across updates.
 
-This one update changes Hive's identity, so allow it one last time: in System Settings, Privacy & Security, remove Hive from Screen & System Audio Recording and from Accessibility, add it again and restart Hive. macOS also asks again for your folders. See [Computer Use and screen recording](https://github.com/lucasreali/hive#computer-use-and-screen-recording)."
+This one update changes Hive's identity, so allow it one last time: in System Settings, Privacy & Security, remove Hive from Screen & System Audio Recording and from Accessibility, add it again and restart Hive. macOS also asks again for your folders. See [Computer Use and screen recording](https://github.com/hive-ade/hive#computer-use-and-screen-recording)."
 
 release_notes() {
   local earlier
