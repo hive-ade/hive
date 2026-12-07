@@ -12,6 +12,7 @@ import {
   followView,
 } from "./follow";
 import { followPerson, stopOnInput } from "./following";
+import { followSessionFocus } from "./provenance";
 import { appliedTheme, setFocused, setSystemTheme, setVisible, useHive } from "./store";
 import { transport } from "./transport";
 import { followTray } from "./tray";
@@ -33,6 +34,7 @@ followPerson();
 stopOnInput();
 followDock();
 followTray();
+followSessionFocus();
 watchColorScheme(setSystemTheme);
 placeDialogs(document.body);
 // Before the first render: the last run's theme (18.33), and macOS' own scrollbars and cursor.

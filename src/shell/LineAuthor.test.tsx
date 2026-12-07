@@ -93,7 +93,7 @@ test("probable: says so, and Show session goes to the session's row", () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   const s = useHive.getState();
   expect(s.panelView).toBe("sessions");
-  expect(s.sessionFocus).toEqual({ edit, path: "a.ts" });
+  expect(s.sessionFocus).toEqual({ edit, path: "a.ts", opened: true });
 
   const gone = { ...edit, deleted: true };
   act(() =>

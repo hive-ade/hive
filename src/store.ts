@@ -225,8 +225,11 @@ export type Lines = { from: number; to: number };
 export type LineAsk = OpenFile & { line: number; side: LineSide; x: number; y: number };
 /** The last line asked about, with the service's answer once it came (null until then). */
 export type Provenance = LineAsk & { origin: LineOrigin | null };
-/** The edit the Sessions view shows (27.5): its session's row, with file `path` highlighted. */
-export type SessionFocus = { edit: LineEdit; path: string };
+/**
+ * The edit the Sessions view shows (27.5): its session's row, with file `path` highlighted;
+ * `opened` when showing it opened the session's files list (closed again with it).
+ */
+export type SessionFocus = { edit: LineEdit; path: string; opened: boolean };
 /** A session's changed files, as the service last listed them (27.5). */
 export type SessionFiles = { files: SessionFile[]; truncated: boolean };
 
