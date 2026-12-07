@@ -22,10 +22,14 @@ export const MOST_OPEN = 3 << 20;
 
 let lastQuery = 0;
 /**
- * A new id for a code query (30.2b–30.4c: occurrences, references, hover…): one id space for
- * the whole app, whichever file or host, so an answer finds its query and `cancel_query` ends it.
+ * A new id for a code query (30.2b–30.4c: occurrences, references, hover…), from 1: one id space
+ * for the whole app, whichever file or host, so an answer finds its query and `cancel_query` ends
+ * that one only (the service keys its queries by session and id).
  */
-export const nextQueryId = () => ++lastQuery;
+export function nextQueryId(): number {
+  lastQuery += 1;
+  return lastQuery;
+}
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 /** The bytes of `text` in a message, as JSON writes it (its quotes left out). */
