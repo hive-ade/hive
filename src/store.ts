@@ -64,6 +64,7 @@ import type {
   ProgressState,
   Project,
   ProjectScripts,
+  ReferenceFile,
   ReviewComment,
   SearchResults,
   Session,
@@ -394,9 +395,23 @@ export type WorktreeMenu = { worktree: string; x: number; y: number };
 /** A project row's context menu, at the pointer. */
 export type ProjectMenu = { project: string; x: number; y: number };
 export type RightPanel = "files" | null;
+/**
+ * The References view's list (30.3): `kind` "references" (the server's), "text" (`git grep`'s
+ * whole words, Q3) or "definitions" (those after the first, which opened); `files` null while the
+ * service looks. A file outside the worktree (`external`) has an absolute path.
+ */
+export type ReferencesShown = {
+  worktree: string;
+  symbol: string;
+  kind: "references" | "text" | "definitions";
+  files: (ReferenceFile & { external?: boolean })[] | null;
+  truncated: boolean;
+  error: string | null;
+};
 /** What the right panel shows. */
 export type PanelView =
   | "files"
+  | "references"
   | "changes"
   | "comments"
   | "sessions"
@@ -725,6 +740,8 @@ export type HiveState = {
    * takes it by its query's id (one id space for the app).
    */
   occurrences: (Occurrences & { host: string | null }) | null;
+  /** What the References view lists (30.3): the last references or definitions asked for. */
+  references: ReferencesShown | null;
   /** The last folder listing for "Add project". */
   dirs: Dirs | null;
   /** A shared service's terminals (29.14a, `terminals`), to watch from the sidebar. */
@@ -894,6 +911,7 @@ export const initialState: HiveState = {
   codeFiles: {},
   codeLog: null,
   occurrences: null,
+  references: null,
   codeServers: null,
   dirs: null,
   sharedTerminals: [],
@@ -961,6 +979,8 @@ export const HOST_FIELDS = [
   "file",
   "table",
   "searchResults",
+  // The References view's list (30.3): of the host's paths.
+  "references",
   "codeStatus",
   "codeFiles",
   "codeLog",

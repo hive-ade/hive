@@ -24,6 +24,7 @@ import { createEditor, type Editor, restoreView, revealLine, snapshot } from "./
 import { hoverInfo } from "./hover";
 import { lineMenu, trackView } from "./lineAuthor";
 import { occurrences } from "./occurrences";
+import { navigation } from "./references";
 import { saveOpenFile } from "./save";
 
 export { saveOpenFile };
@@ -112,7 +113,9 @@ export function EditView({ edit }: { edit: EditBuffer }) {
         found.answer(created.view, s.occurrences);
     });
     const at = parent.current as HTMLDivElement;
-    const extra = [menu, hover, found.extension];
+    // References and definitions (30.3), asked of the same host about the same buffer.
+    const nav = navigation({ worktree, path, on, seq: code.seq });
+    const extra = [menu, hover, found.extension, nav];
     const created = createEditor(at, path, file.doc, { ...events, select: selectIn(file) }, extra);
     editor.current = created;
     const untrack = trackView(file, created.view);

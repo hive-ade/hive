@@ -94,7 +94,9 @@ const VIEWER_PALETTE = [
   "Make the terminal font bigger",
   "Make the terminal font smaller",
   "Terminal font at the settings' size",
-  ...["Files", "Diff", "Comments", "Scripts", "PRs", "Actions", "Sessions"].map((v) => `Show ${v}`),
+  ...["Files", "Diff", "Comments", "Scripts", "References", "PRs", "Actions", "Sessions"].map(
+    (v) => `Show ${v}`,
+  ),
 ];
 const chats = () => tree().queryAllByRole("button", { name: /^New chat in/ });
 

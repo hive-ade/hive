@@ -616,6 +616,19 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     context: "editor",
     defaults: { windows: ["Shift+F7"], mac: ["Shift+F7"] },
   },
+  {
+    // 30.3: VS Code's keys (⌘-click too, in the editor).
+    id: "go-to-definition",
+    label: "Go to the definition of the symbol",
+    context: "editor",
+    defaults: { windows: ["F12"], mac: ["F12"] },
+  },
+  {
+    id: "find-references",
+    label: "Find all references to the symbol",
+    context: "editor",
+    defaults: { windows: ["Shift+F12"], mac: ["Shift+F12"] },
+  },
 ];
 
 /** Every command id, as the service checks the keymap's. */

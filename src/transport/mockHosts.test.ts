@@ -231,6 +231,8 @@ test("a file's code intelligence goes to the host it was opened on, not the show
   await transport.cancelQuery(7, MOCK_HOST);
   await transport.hover(1, MOCK_REMOTE_REPO, "b.md", 1, 0, MOCK_HOST);
   await transport.hover(2, "/home/user/projects/shop", "a.md", 0, 0, null);
+  await transport.findReferences(3, MOCK_REMOTE_REPO, "b.md", 1, 0, "x", MOCK_HOST);
+  await transport.findDefinition(4, MOCK_REMOTE_REPO, "b.md", 1, 0, MOCK_HOST);
   await transport.codeClose(MOCK_REMOTE_REPO, "b.md", MOCK_HOST);
   await settle();
   const answers = got.flatMap((m) => (m.type === "code_status" ? [[m.host, m.path]] : []));
@@ -244,6 +246,12 @@ test("a file's code intelligence goes to the host it was opened on, not the show
   expect(hovers).toEqual([
     [MOCK_HOST, 1],
     [undefined, 2],
+  ]);
+  const queries = (type: string) =>
+    got.flatMap((m) => (m.type === type && "id" in m ? [[m.host, m.id]] : []));
+  expect([...queries("references"), ...queries("definition")]).toEqual([
+    [MOCK_HOST, 3],
+    [MOCK_HOST, 4],
   ]);
 });
 

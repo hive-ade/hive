@@ -3,6 +3,7 @@ import {
   ClockCounterClockwiseIcon,
   FilesIcon,
   GitPullRequestIcon,
+  ListMagnifyingGlassIcon,
   MagnifyingGlassIcon,
   PlayCircleIcon,
   PlusMinusIcon,
@@ -104,6 +105,7 @@ import {
 import { Markdown } from "./Markdown";
 import { PullsView } from "./PullsView";
 import { keepViewPlace, useKept, useKeptScroll, viewKey, viewPlace } from "./panelPlace";
+import { ReferencesView } from "./ReferencesView";
 import { RunsView } from "./RunsView";
 import { ResizeHandle } from "./resize";
 import { ScriptsView } from "./ScriptsView";
@@ -385,6 +387,13 @@ const VIEWS: PanelViewEntry[] = [
     group: "worktree",
     icon: <PromptIcon size={14} aria-hidden="true" />,
   },
+  // 30.3.
+  {
+    view: "references",
+    label: "References",
+    group: "worktree",
+    icon: <ListMagnifyingGlassIcon size={14} aria-hidden="true" />,
+  },
   // 9.31 and 9.32.
   {
     view: "pulls",
@@ -487,6 +496,7 @@ function OpenView({ shown }: { shown: PanelViewEntry }) {
             {view === "changes" && <CommitBox worktree={target.worktree} />}
           </WorktreeInfo>
           {view === "files" && <FilesView worktree={target.worktree.path} />}
+          {view === "references" && <ReferencesView worktree={target.worktree.path} />}
           {view === "comments" && <CommentsView worktree={target.worktree.path} />}
           {view === "changes" && <FileTree worktree={target.worktree.path} changedOnly />}
           {view === "sessions" && <SessionsView worktree={target.worktree.id} />}
@@ -1421,6 +1431,7 @@ export function FileView(props: {
   }, [focused]);
   if (openFile?.worktree !== worktree) return null;
   const why = text && notice(text);
+  const external = !!text?.external;
   const dirty = !!edit && isDirty(edit);
   // An HTML page (24.4) shows as its text, with a Preview as Markdown's.
   const page = text?.media && isPage(text.media) ? text.media : null;
@@ -1522,9 +1533,10 @@ export function FileView(props: {
             <TableIcon />
           </button>
         )}
-        <CommentButton live={live} />
+        {/* A file outside the worktree (30.3, Q5) is only read: no comment, no other app. */}
+        {!external && <CommentButton live={live} />}
         {/* A remote space's file is not on this Mac (26.18). */}
-        {!remote && (
+        {!remote && !external && (
           <button
             type="button"
             className="ghost"
@@ -1586,7 +1598,11 @@ export function FileView(props: {
           text && <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={false} />
         ) : (
           <>
-            {!file && <div className="hint">No changes in this file.</div>}
+            {external ? (
+              <div className="hint">Read-only: outside the worktree.</div>
+            ) : (
+              !file && <div className="hint">No changes in this file.</div>
+            )}
             {text?.media && !page ? (
               // An image or a PDF (24.2, 24.3) shows as itself, not as its text or diff.
               <MediaView media={text.media} path={openFile.path} />

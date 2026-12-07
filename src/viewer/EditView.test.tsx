@@ -190,6 +190,31 @@ test("the header shows no badge for a working agent and opens the file elsewhere
   expect(screen.getByText("Only the Hive app opens an external editor")).toBeDefined();
 });
 
+test("a definition's file outside the worktree shows read-only, even when asked to edit (Q5)", () => {
+  const lib = "/usr/lib/lib.d.ts";
+  act(() => setOpenFile({ worktree, path: lib }, true));
+  render(<TerminalArea />);
+  act(() =>
+    apply({
+      type: "file",
+      worktree,
+      path: lib,
+      content: "interface X {}\n",
+      base: null,
+      version: null,
+      binary: false,
+      too_large: false,
+      error: null,
+      external: true,
+    }),
+  );
+  expect(useHive.getState().edit).toBeNull();
+  expect(screen.getByText("Read-only: outside the worktree.")).toBeDefined();
+  expect(view()?.state.facet(EditorState.readOnly)).toBe(true);
+  for (const name of ["Save", "Edit", "Open in external editor", "Comment"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+});
+
 test("the file view's tooltips name each platform's keys and default app", () => {
   editing();
   expect(button("Save").title).toBe("Save (Ctrl+S)");

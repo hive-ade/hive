@@ -20,6 +20,7 @@ import {
 import { transport } from "./transport";
 import { openTarget } from "./viewer/external";
 import { hoverAnswered } from "./viewer/hover";
+import { definitionAnswered, referencesAnswered } from "./viewer/references";
 
 /**
  * Every service message: `notify` first (it compares with the state still stored), then the
@@ -39,6 +40,8 @@ export function onMessage(received: HostMessage): void {
   if (message.type === "restore_sessions") void restore(message.sessions);
   if (message.type === "editor_target") void openTarget(message);
   if (message.type === "hover_info") hoverAnswered(message);
+  if (message.type === "references") referencesAnswered(message);
+  if (message.type === "definition") definitionAnswered(message);
   // An OS notification's click (13.5) or a pending agent chosen in the menu bar icon (17.22).
   if (message.type === "notification_clicked" || message.type === "tray_clicked") {
     goToClicked(message.agent);

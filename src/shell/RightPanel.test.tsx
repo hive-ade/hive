@@ -828,6 +828,7 @@ test("the X closes only the view: its bar, content and resize handle go, the rai
     "Diff",
     "Comments",
     "Scripts",
+    "References",
     "PRs",
     "Actions",
     "Sessions",
@@ -898,7 +899,7 @@ test("a folder project's rail keeps only its two views with the view closed", ()
 test("with nothing selected the rail lists every view; each says to select a place", () => {
   panel();
   closeView();
-  expect(screen.getAllByRole("tab").filter((t) => t.closest(".panel-rail")).length).toBe(7);
+  expect(screen.getAllByRole("tab").filter((t) => t.closest(".panel-rail")).length).toBe(8);
   for (const label of ["Files", "Actions"]) {
     fireEvent.click(railIcon(label));
     expect(selectedIcons()).toEqual([label]);
@@ -913,7 +914,16 @@ test("each rail icon keeps its label as its accessible name and tooltip, in its 
   const rail = screen.getByRole("tablist", { name: "Panel" });
   expect(rail.getAttribute("aria-orientation")).toBe("vertical");
   const tabs = rail.querySelectorAll('[role="tab"]');
-  const labels = ["Files", "Diff", "Comments", "Scripts", "PRs", "Actions", "Sessions"];
+  const labels = [
+    "Files",
+    "Diff",
+    "Comments",
+    "Scripts",
+    "References",
+    "PRs",
+    "Actions",
+    "Sessions",
+  ];
   expect([...tabs].map((t) => [t.getAttribute("aria-label"), t.getAttribute("title")])).toEqual(
     labels.map((l) => [l, l]),
   );
@@ -923,7 +933,18 @@ test("each rail icon keeps its label as its accessible name and tooltip, in its 
     [...rail.children].map((c) =>
       c.classList.contains("panel-rail-separator") ? "|" : c.getAttribute("aria-label"),
     ),
-  ).toEqual(["Files", "Diff", "Comments", "Scripts", "|", "PRs", "Actions", "|", "Sessions"]);
+  ).toEqual([
+    "Files",
+    "Diff",
+    "Comments",
+    "Scripts",
+    "References",
+    "|",
+    "PRs",
+    "Actions",
+    "|",
+    "Sessions",
+  ]);
   for (const l of labels) expect(screen.getByRole("tab", { name: l })).toBeDefined();
 });
 
@@ -970,7 +991,7 @@ test("the rail is one Tab stop: only the selected icon takes it, and a click mov
       .getAllByRole("tab")
       .filter((t) => t.getAttribute("tabindex") === "-1")
       .map((t) => t.getAttribute("aria-label")),
-  ).toEqual(["Diff", "Comments", "Scripts", "PRs", "Actions", "Sessions"]);
+  ).toEqual(["Diff", "Comments", "Scripts", "References", "PRs", "Actions", "Sessions"]);
   fireEvent.click(screen.getByRole("tab", { name: "PRs" }));
   expect(stops()).toEqual(["PRs"]);
   expect(shownView()).toBe("PRs");
@@ -1046,7 +1067,7 @@ test("a folder project's panel has its files and sessions only, and asks for no 
   fireEvent.click(screen.getByRole("tab", { name: "Sessions" }));
   expect(screen.getByRole("region", { name: "Sessions" })).toBeDefined();
   act(() => select(shop.id));
-  expect(screen.getAllByRole("tab")).toHaveLength(7);
+  expect(screen.getAllByRole("tab")).toHaveLength(8);
   expect(asked).toHaveBeenCalledWith(shop.path, "head");
 });
 

@@ -92,8 +92,11 @@ export function bounceDock(): void {
 /** Whether Hive runs on macOS, from the WebView's user agent; asked on every call. */
 export const isMac = () => navigator.userAgent.includes("Mac");
 
-/** The platform's command key held without the other one: Cmd on macOS, Ctrl elsewhere. */
-export const commandKey = (event: KeyboardEvent) =>
+/**
+ * The platform's command key held without the other one: Cmd on macOS, Ctrl elsewhere (a key,
+ * or a click: ⌘-click goes to a definition, 30.3).
+ */
+export const commandKey = (event: Pick<KeyboardEvent, "metaKey" | "ctrlKey">) =>
   isMac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 
 /**
