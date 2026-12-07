@@ -38,7 +38,7 @@ test("outline: @ in the palette lists the open file's symbols and goes to one", 
     "formatPrice",
   ]);
   await expect(symbols.getByRole("button", { name: /^add/ })).toContainText("method");
-  await field.fill("@tot");
+  await field.fill("@total");
   await expect(symbols.locator(".picker-name")).toHaveText(["total"]);
   await page.keyboard.press("Enter");
   await expect(palette).toBeHidden();
