@@ -534,7 +534,7 @@ test("a session of another worktree shows on top, under From, without switching"
   act(() => apply({ type: "sessions", sessions: MOCK_SESSIONS, error: null, truncated: false }));
   act(() =>
     useHive.setState({
-      sessionFocus: { edit, path: "src/auth/session.ts" },
+      sessionFocus: { edit, path: "src/auth/session.ts", opened: false },
       openSessionFiles: [fix.id],
     }),
   );
@@ -549,7 +549,9 @@ test("a session of another worktree shows on top, under From, without switching"
   // Deleted (its record stays): by its name, under the worktree its edit was in.
   act(() => {
     apply({ type: "session_deleted", id: fix.id });
-    useHive.setState({ sessionFocus: { edit: { ...edit, deleted: true }, path: "x" } });
+    useHive.setState({
+      sessionFocus: { edit: { ...edit, deleted: true }, path: "x", opened: false },
+    });
   });
   const gone = screen.getByRole("region", { name: "From fix-login" });
   expect(gone.querySelector(".session-title .label")?.textContent).toBe(fix.title as string);
@@ -558,7 +560,9 @@ test("a session of another worktree shows on top, under From, without switching"
   );
   // A worktree no longer followed is named by its path.
   act(() =>
-    useHive.setState({ sessionFocus: { edit: { ...edit, worktree: "/gone" }, path: "x" } }),
+    useHive.setState({
+      sessionFocus: { edit: { ...edit, worktree: "/gone" }, path: "x", opened: false },
+    }),
   );
   expect(screen.getByRole("region", { name: "From /gone" })).toBeDefined();
 });
