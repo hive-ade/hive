@@ -1387,6 +1387,8 @@ async fn a_push_names_its_file_however_the_server_escapes_it() {
         b"a (b)%zz%4"
     );
     assert_eq!(super::diagnostics::decoded("%C3%A9"), "é".as_bytes());
+    // Two hex digits after anything but `%` stay as they are.
+    assert_eq!(super::diagnostics::decoded("x41%41"), b"x41A");
 }
 
 #[tokio::test(flavor = "multi_thread")]

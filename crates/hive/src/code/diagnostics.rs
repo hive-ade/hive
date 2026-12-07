@@ -109,20 +109,22 @@ fn uri((worktree, path): &Id) -> String {
 pub(super) fn decoded(uri: &str) -> Vec<u8> {
     let bytes = uri.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
+    // The digits of a `%XX` decoded, passed over (a loop bounded by the URI's bytes).
+    let mut skip = 0;
+    for (i, &byte) in bytes.iter().enumerate() {
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
         let hex = bytes
             .get(i + 1..i + 3)
             .and_then(|h| std::str::from_utf8(h).ok());
         match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
-            Some(byte) if bytes[i] == b'%' => {
-                out.push(byte);
-                i += 3;
+            Some(decoded) if byte == b'%' => {
+                out.push(decoded);
+                skip = 2;
             }
-            _ => {
-                out.push(bytes[i]);
-                i += 1;
-            }
+            _ => out.push(byte),
         }
     }
     out
