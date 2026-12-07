@@ -415,6 +415,17 @@ export interface Transport {
   getCodeLog(worktree: string, language: string): Promise<void>;
   /** The language servers this Mac's service finds (30.2a); answered by `code_servers`. */
   listCodeServers(): Promise<void>;
+  /**
+   * The symbols of an open file at its edit `seq` (30.4c), asked of the host it was opened on
+   * (`on`); answered by `symbols` with `id`.
+   */
+  outline(
+    id: number,
+    worktree: string,
+    path: string,
+    seq: number,
+    on: string | null,
+  ): Promise<void>;
   /** Answered by `settings` (also sent after every `welcome`). */
   getSettings(): Promise<void>;
   /** Saves the whole settings; answered by `settings`, or `settings_failed` with nothing saved. */

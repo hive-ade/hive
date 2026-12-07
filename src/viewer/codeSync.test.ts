@@ -4,7 +4,9 @@ import type { CodeChange } from "../protocol";
 import {
   batches,
   type CodeSend,
+  codeSyncOf,
   FLUSH_MS,
+  keepCodeSync,
   MOST_CHANGES,
   MOST_OPEN,
   MOST_TEXT,
@@ -26,6 +28,7 @@ function recorder() {
     open: (text) => sent.push(["open", text]),
     edit: (seq, changes) => sent.push(["edit", seq, changes]),
     close: () => sent.push(["close"]),
+    outline: (id, seq) => sent.push(["outline", id, seq]),
   };
   return { sent, send };
 }
@@ -148,4 +151,36 @@ test("a change too large for one message hands the buffer over whole, its edits 
       { from: 0, to: 0, text: big.slice(0, 100_000) },
     ]),
   ).toHaveLength(2);
+});
+
+test("an outline asks about the buffer as it is: the edits waiting go first (30.4c)", async () => {
+  const { sent, send } = recorder();
+  const sync = startCodeSync(send, text("x"));
+  syncs.push(sync);
+  sync.outline(1);
+  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 1), text("ax"));
+  sync.outline(2);
+  expect(sent.slice(1)).toEqual([
+    ["outline", 1, 0],
+    ["edit", 1, [{ from: 0, to: 0, text: "a" }]],
+    ["outline", 2, 1],
+  ]);
+  // Nothing left to send later.
+  await wait(FLUSH_MS + 20);
+  expect(sent).toHaveLength(4);
+});
+
+test("an open file's sync is found by its key until it is forgotten, not by another's", () => {
+  const { send } = recorder();
+  const first = startCodeSync(send, text("x"));
+  const second = startCodeSync(send, text("x"));
+  syncs.push(first, second);
+  const forgetFirst = keepCodeSync("k", first);
+  expect(codeSyncOf("k")).toBe(first);
+  const forgetSecond = keepCodeSync("k", second);
+  // The first's going leaves the second's in place.
+  forgetFirst();
+  expect(codeSyncOf("k")).toBe(second);
+  forgetSecond();
+  expect(codeSyncOf("k")).toBeUndefined();
 });

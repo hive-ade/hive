@@ -327,6 +327,8 @@ export type ServiceMessage =
   | { type: "code_log"; worktree: string; language: string; text: string }
   // The servers Settings shows (30.2a), the local service's only.
   | { type: "code_servers"; servers: CodeServerInfo[] }
+  // An open file's outline (30.4c), the answer to `outline` with its `id`.
+  | ({ type: "symbols" } & Symbols)
   // Handled by `openTarget` (src/viewer/external.ts), not stored.
   // An empty `path` is the worktree's folder (`openFolder`); an empty `worktree` too, the
   // settings file. `reveal`: a path the service checked only to show in the file manager.
@@ -1196,6 +1198,42 @@ export type CodeServerInfo = {
 
 /** Mirrors `hive_protocol::CodeChange`: UTF-16 offsets in the text before it. */
 export type CodeChange = { from: number; to: number; text: string };
+
+/** Mirrors `hive_protocol::SymbolKind`: LSP's kinds folded into the few the outline shows. */
+export type SymbolKind =
+  | "module"
+  | "class"
+  | "interface"
+  | "struct"
+  | "enum"
+  | "member"
+  | "function"
+  | "method"
+  | "property"
+  | "variable"
+  | "constant"
+  | "type"
+  | "other";
+
+/** Mirrors `hive_protocol::CodeSymbol`: 0-based, `character` in UTF-16 units. */
+export type CodeSymbol = {
+  name: string;
+  kind: SymbolKind;
+  line: number;
+  character: number;
+  depth: number;
+};
+
+/** Mirrors the fields of `hive_protocol::Control::Symbols` (30.4c). */
+export type Symbols = {
+  id: number;
+  /** In document order, a nested one right after its parent; at most 5,000. */
+  items: CodeSymbol[];
+  /** The server listed more than 5,000. */
+  truncated: boolean;
+  /** Why there are none: no server for the file, or it failed. */
+  error: string | null;
+};
 
 /** Mirrors `hive_protocol::keymap::Keymap`: what the file holds, checked by the service. */
 export type Keymap = Record<string, string | string[] | null | unknown> | unknown;

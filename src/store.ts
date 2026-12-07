@@ -74,6 +74,7 @@ import type {
   ShareRole,
   SharingState,
   Space,
+  Symbols,
   TableEdit,
   TableText,
   UninstallFailure,
@@ -714,6 +715,8 @@ export type HiveState = {
   codeFiles: Record<string, string | null>;
   /** The last server log asked for ("Show log"), until closed. */
   codeLog: { worktree: string; language: string; text: string } | null;
+  /** The last outline the service answered (30.4c), kept only for the `id` the palette asked. */
+  symbols: Symbols | null;
   /** The language servers this Mac's service finds (Settings, 30.2a); null until asked. */
   codeServers: CodeServerInfo[] | null;
   /** The last folder listing for "Add project". */
@@ -884,6 +887,7 @@ export const initialState: HiveState = {
   codeStatus: {},
   codeFiles: {},
   codeLog: null,
+  symbols: null,
   codeServers: null,
   dirs: null,
   sharedTerminals: [],
@@ -954,6 +958,7 @@ export const HOST_FIELDS = [
   "codeStatus",
   "codeFiles",
   "codeLog",
+  "symbols",
   "dirs",
   "pulls",
   "openPull",

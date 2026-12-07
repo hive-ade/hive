@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { ServiceMessage } from "../protocol";
 import { DEFAULT_SETTINGS } from "../store";
 import { createMockTransport, MOCK_REPOS } from "./mock";
-import { MOCK_CODE_LOG, MOCK_CODE_SERVERS } from "./mockCode";
+import { MOCK_CODE_LOG, MOCK_CODE_SERVERS, MOCK_SYMBOLS } from "./mockCode";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const [shop] = MOCK_REPOS;
@@ -83,4 +83,22 @@ test("a restart is ready; the log and the servers have fixed answers", async () 
     text: MOCK_CODE_LOG,
   });
   expect(messages[2]).toEqual({ type: "code_servers", servers: MOCK_CODE_SERVERS });
+});
+
+test("an open file whose server is ready has the fixed symbols; another, why not (30.4c)", async () => {
+  const { transport, messages } = await connected();
+  await transport.trustProject(shop.id, true);
+  await transport.codeOpen(shop.id, "src/a.ts", "", null);
+  await transport.codeOpen(shop.id, "src/main.rs", "", null);
+  await transport.outline(1, shop.id, "src/a.ts", 0, null);
+  await transport.outline(2, shop.id, "src/main.rs", 0, null);
+  await transport.outline(3, shop.id, "src/b.ts", 0, null);
+  await tick();
+  const answers = messages.flatMap((m) => (m.type === "symbols" ? [m] : []));
+  const none = { items: [], truncated: false, error: "No language server for this file" };
+  expect(answers).toEqual([
+    { type: "symbols", id: 1, items: MOCK_SYMBOLS, truncated: false, error: null },
+    { type: "symbols", id: 2, ...none },
+    { type: "symbols", id: 3, ...none },
+  ]);
 });

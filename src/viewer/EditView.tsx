@@ -4,6 +4,7 @@ import { useFollowTop } from "../following";
 import { trackLine } from "../presence";
 import {
   clearGotoLine,
+  codeKey,
   forgetCodeFile,
   type HiveState,
   leaveView,
@@ -18,7 +19,7 @@ import {
 import { paneState } from "../tabs";
 import { transport } from "../transport";
 import { type EditBuffer, isFor, resolve } from "./buffer";
-import { type CodeSync, startCodeSync } from "./codeSync";
+import { type CodeSync, keepCodeSync, startCodeSync } from "./codeSync";
 import { createEditor, type Editor, restoreView, revealLine, snapshot } from "./editor";
 import { lineMenu, trackView } from "./lineAuthor";
 import { saveOpenFile } from "./save";
@@ -64,10 +65,12 @@ export function EditView({ edit }: { edit: EditBuffer }) {
         open: (text) => void transport.codeOpen(worktree, path, text, on),
         edit: (seq, changes) => void transport.codeEdit(worktree, path, seq, changes, on),
         close: () => void transport.codeClose(worktree, path, on),
+        outline: (id, seq) => void transport.outline(id, worktree, path, seq, on),
       },
       file.doc,
     );
     sync.current = code;
+    const forget = keepCodeSync(codeKey(worktree, path), code);
     // Its service forgot the file when the link dropped (or it restarted): opened again, with
     // the buffer as it is, once the link is back.
     const linked = (s: HiveState) =>
@@ -106,6 +109,7 @@ export function EditView({ edit }: { edit: EditBuffer }) {
       created.destroy();
       setSelectedLines(null);
       relink();
+      forget();
       code.close();
       forgetCodeFile(worktree, path);
     };

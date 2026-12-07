@@ -74,6 +74,7 @@ export type CodeSend = {
   open(text: string): void;
   edit(seq: number, changes: CodeChange[]): void;
   close(): void;
+  outline(id: number, seq: number): void;
 };
 
 /** One open file's sync with its language server. */
@@ -84,7 +85,23 @@ export type CodeSync = {
   reopen(doc: Text): void;
   /** The editor no longer shows the file. */
   close(): void;
+  /** Asks for the file's symbols as `id` (30.4c), about the buffer as it is: edits waiting go first. */
+  outline(id: number): void;
 };
+
+/** The open files' syncs, by `codeKey`: the palette's outline asks through them (30.4c). */
+const syncs = new Map<string, CodeSync>();
+
+/** `sync` is the open file `key`'s until it is forgotten. */
+export function keepCodeSync(key: string, sync: CodeSync): () => void {
+  syncs.set(key, sync);
+  return () => {
+    if (syncs.get(key) === sync) syncs.delete(key);
+  };
+}
+
+/** The sync of the open file `key` (`codeKey(worktree, path)`), when the editor has it. */
+export const codeSyncOf = (key: string): CodeSync | undefined => syncs.get(key);
 
 /** Opens the file with the buffer's text `doc` for its server and keeps it in step with it. */
 export function startCodeSync(send: CodeSend, doc: Text): CodeSync {
@@ -123,6 +140,13 @@ export function startCodeSync(send: CodeSend, doc: Text): CodeSync {
     close() {
       drop();
       send.close();
+    },
+    outline(id) {
+      if (timer !== null) {
+        clearTimeout(timer);
+        flush();
+      }
+      send.outline(id, seq);
     },
   };
 }

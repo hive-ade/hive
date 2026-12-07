@@ -227,6 +227,9 @@ test("a file's code intelligence goes to the host it was opened on, not the show
   await transport.codeOpen(MOCK_REMOTE_REPO, "b.md", "", MOCK_HOST);
   await transport.codeOpen(MOCK_REMOTE_REPO, "c.md", "", mockHostName(2));
   await transport.codeEdit(MOCK_REMOTE_REPO, "b.md", 1, [], MOCK_HOST);
+  // Its outline too (30.4c).
+  await transport.outline(7, MOCK_REMOTE_REPO, "b.md", 1, MOCK_HOST);
+  await transport.outline(8, MOCK_REMOTE_REPO, "c.md", 0, mockHostName(2));
   await transport.codeClose(MOCK_REMOTE_REPO, "b.md", MOCK_HOST);
   await settle();
   const answers = got.flatMap((m) => (m.type === "code_status" ? [[m.host, m.path]] : []));
@@ -234,6 +237,8 @@ test("a file's code intelligence goes to the host it was opened on, not the show
     [undefined, "a.md"],
     [MOCK_HOST, "b.md"],
   ]);
+  const outlines = got.flatMap((m) => (m.type === "symbols" ? [[m.host, m.id]] : []));
+  expect(outlines).toEqual([[MOCK_HOST, 7]]);
 });
 
 test("a Hive joined links by its owner, and only gpu-box's own Sharing may be set (29.12)", async () => {

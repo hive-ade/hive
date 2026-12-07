@@ -143,6 +143,8 @@ export const tauriTransport: Transport = {
   trustProject: (project, allowed) => hosted("trust_project", { project, allowed }),
   getCodeLog: (worktree, language) => hosted("get_code_log", { worktree, language }),
   listCodeServers: () => send("list_code_servers"),
+  outline: (id, worktree, path, seq, on) =>
+    send("outline", { id, worktree, path, seq, host: on ?? undefined }),
   getSettings: () => send("get_settings"),
   setSettings: (settings) => send("set_settings", { settings }),
   createAccount: (name) => send("create_account", { name }),
