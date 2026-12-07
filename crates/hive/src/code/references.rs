@@ -344,7 +344,7 @@ pub async fn text_matches(
     let mut child = command.spawn()?;
     // Both piped above: always there.
     let piped = child.stdout.take().zip(child.stderr.take());
-    let (out, err) = piped.ok_or_else(|| io::Error::other("git grep has no output"))?;
+    let (out, err) = piped.ok_or(io::ErrorKind::BrokenPipe)?;
     let (mut found, mut why) = (Vec::new(), Vec::new());
     // `out` is closed once read, past the limit too: git ends on the broken pipe, and its error
     // output with it.
