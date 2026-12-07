@@ -488,6 +488,8 @@ mod tests {
             place(w.join("src/b.rs"), at(0, 3), at(0, 4)),
             // Past its line, its text, a range ending on another line or before its start.
             place(w.join("src/b.rs"), at(0, 10), at(0, 11)),
+            // At its line's very end: kept, empty.
+            place(w.join("src/b.rs"), at(0, 9), at(0, 9)),
             place(w.join("src/b.rs"), at(5, 0), at(5, 1)),
             place(w.join("src/b.rs"), at(1, 4), at(2, 0)),
             place(w.join("src/../src/b.rs"), at(1, 0), at(0, 0)),
@@ -515,6 +517,7 @@ mod tests {
                 path: "src/b.rs".into(),
                 matches: vec![
                     found(0, 3, 1, "fn b() {}"),
+                    found(0, 9, 0, "fn b() {}"),
                     found(1, 0, 6, "  b();"),
                     found(1, 2, 1, "  b();"),
                     found(1, 4, 2, "  b();"),
