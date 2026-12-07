@@ -102,11 +102,14 @@ const shown = StateField.define<Shown>({
   provide: (f) => EditorView.decorations.from(f, (v) => v.marks),
 });
 
-/** The diagnostics shown at `pos`, the most serious first. */
+/**
+ * The diagnostics shown at `pos` (from their start to before their end, so one ending where
+ * another starts is not the other's), the most serious first.
+ */
 export function diagnosticsAt(state: EditorState, pos: number): CodeDiagnostic[] {
   const found: CodeDiagnostic[] = [];
-  state.field(shown).marks.between(pos, pos, (_from, _to, mark) => {
-    found.push(mark.spec.d as CodeDiagnostic);
+  state.field(shown).marks.between(pos, pos, (from, to, mark) => {
+    if (from <= pos && pos < to) found.push(mark.spec.d as CodeDiagnostic);
   });
   return found.sort((a, b) => rank(a.severity) - rank(b.severity));
 }

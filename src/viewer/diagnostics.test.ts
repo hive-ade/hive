@@ -87,13 +87,23 @@ test("a line's mark is its most serious diagnostic, every message its title", ()
 });
 
 test("many diagnostics on one line are gathered in a time that grows with their number", () => {
-  // 50,000 on one line of an empty text (nothing to underline): a copy of the line's list per
-  // diagnostic took seconds.
-  const many = Array.from({ length: 50_000 }, () => item(0, 0, "hint"));
-  const start = performance.now();
-  const { lines, marks } = draw(toText(""), many);
-  expect([lines.size, marks.size]).toEqual([1, 0]);
-  expect(performance.now() - start).toBeLessThan(2000);
+  // On one line of an empty text (nothing to underline), 50,000 against 5,000, timed alike
+  // (best of three, interleaved), so a loaded machine slows both: linear is ten times as long,
+  // a copy of the line's list per diagnostic (which took seconds) a hundred.
+  const gather = (n: number) => {
+    const many = Array.from({ length: n }, () => item(0, 0, "hint"));
+    const start = performance.now();
+    const { lines, marks } = draw(toText(""), many);
+    const took = performance.now() - start;
+    expect([lines.size, marks.size]).toEqual([1, 0]);
+    return took;
+  };
+  const [few, lots] = [[] as number[], [] as number[]];
+  for (let i = 0; i < 3; i++) {
+    few.push(gather(5_000));
+    lots.push(gather(50_000));
+  }
+  expect(Math.min(...lots)).toBeLessThan(Math.min(...few) * 40);
 });
 
 test("the header counts them by severity, nothing for none", () => {
@@ -110,6 +120,21 @@ test("the header counts them by severity, nothing for none", () => {
   expect(worstOf([])).toBeNull();
   expect(worstOf([item(0, 1, "hint"), item(0, 1, "info")])).toBe("info");
   expect(worstOf([item(0, 1, "warning"), item(0, 1, "error")])).toBe("error");
+});
+
+test("a diagnostic ending where another starts is not the other's", () => {
+  const editor = editing("abcdefghij");
+  const { view } = editor;
+  editor.showDiagnostics([item(4, 7, "warning", "a"), item(7, 9, "error", "b")]);
+  expect(diagnosticsAt(view.state, 6).map((d) => d.message)).toEqual(["a"]);
+  expect(diagnosticsAt(view.state, 7).map((d) => d.message)).toEqual(["b"]);
+  expect(diagnosticsAt(view.state, 9)).toEqual([]);
+  // Stepped to the second: its tooltip says it alone.
+  view.dispatch({ selection: EditorSelection.cursor(5) });
+  stepDiagnostic(view, 1);
+  expect(view.state.selection.main.head).toBe(7);
+  const tip = document.querySelector(".cm-tooltip.cm-diagnostic-tooltip")?.textContent;
+  expect(tip).toBe("Error: b");
 });
 
 test("the keyboard steps through them, wrapping, the tooltip shown and read at the cursor", () => {
