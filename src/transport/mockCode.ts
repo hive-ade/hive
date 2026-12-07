@@ -164,9 +164,11 @@ export function createMockCode(
     },
     /** Its fixed text for an open file whose server is ready, else nothing (no text fallback). */
     hover(id: number, worktree: string, path: string) {
-      const last = statusOf(worktree, path).at(-1);
+      // Its statuses end ready (its diagnostics, 30.4b, may follow).
+      const said = statusOf(worktree, path);
       const ready =
-        open.has(`${worktree}\n${path}`) && last?.type === "code_status" && last.state === "ready";
+        open.has(`${worktree}\n${path}`) &&
+        said.some((m) => m.type === "code_status" && m.state === "ready");
       send({ type: "hover_info", id, markdown: ready ? MOCK_HOVER : "", range: null });
     },
   };
