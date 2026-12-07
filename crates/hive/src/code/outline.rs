@@ -1,0 +1,285 @@
+//! A file's outline (30.4c, spike §7): `outline` asks the file's server for its symbols
+//! (`textDocument/documentSymbol`) and `symbols` answers with them as one flat list, in
+//! document order, each nested one right after its parent with one more `depth`. A server
+//! answers with a tree of `DocumentSymbol`s or a flat list of `SymbolInformation`s (depth 0);
+//! either way its answer is untrusted: at most [`CODE_SYMBOLS`], cut where the walk reaches
+//! the most (`truncated`), names without invisible characters and at most [`NAME`] characters.
+
+use hive_protocol::{CODE_SYMBOLS, CodeState, CodeSymbol, Control, SymbolKind};
+use serde_json::Value;
+
+use super::QueryError;
+
+/// The request asked of the server.
+pub const METHOD: &str = "textDocument/documentSymbol";
+
+/// The most characters of a symbol's name: 5,000 names of 4-byte characters stay well inside
+/// a frame (`MAX_PAYLOAD`).
+pub const NAME: usize = 100;
+
+/// LSP's `SymbolKind` (1–26) as the outline shows it.
+pub fn kind(lsp: u64) -> SymbolKind {
+    match lsp {
+        1..=4 => SymbolKind::Module,
+        5 => SymbolKind::Class,
+        6 | 9 => SymbolKind::Method,
+        7 | 8 | 20 => SymbolKind::Property,
+        10 => SymbolKind::Enum,
+        11 => SymbolKind::Interface,
+        12 | 25 => SymbolKind::Function,
+        13 => SymbolKind::Variable,
+        14..=17 | 21 => SymbolKind::Constant,
+        22 => SymbolKind::Member,
+        23 => SymbolKind::Struct,
+        26 => SymbolKind::Type,
+        _ => SymbolKind::Other,
+    }
+}
+
+/// The server's answer as the outline's list, and whether it was cut at [`CODE_SYMBOLS`].
+/// Anything but a list is no symbols; an item without a name or a position is left out, with
+/// its children.
+pub fn symbols(answer: &Value) -> (Vec<CodeSymbol>, bool) {
+    let mut out = Vec::new();
+    let truncated = walk(answer, 0, &mut out);
+    (out, truncated)
+}
+
+/// Adds the symbols of `list` at `depth`, each followed by its children; true once one more
+/// did not fit. The nesting is at most what `serde_json` parses (128 levels), so the recursion
+/// is bounded.
+fn walk(list: &Value, depth: u32, out: &mut Vec<CodeSymbol>) -> bool {
+    for item in list.as_array().into_iter().flatten() {
+        let Some(symbol) = symbol(item, depth) else {
+            continue;
+        };
+        if out.len() == CODE_SYMBOLS {
+            return true;
+        }
+        out.push(symbol);
+        if walk(&item["children"], depth + 1, out) {
+            return true;
+        }
+    }
+    false
+}
+
+/// One `DocumentSymbol` (its name's place, `selectionRange`) or `SymbolInformation` (its
+/// `location`).
+fn symbol(item: &Value, depth: u32) -> Option<CodeSymbol> {
+    let start = match item.get("location") {
+        Some(location) => &location["range"]["start"],
+        None => &item["selectionRange"]["start"],
+    };
+    let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
+    Some(CodeSymbol {
+        name: crate::adapter::clip(item["name"].as_str()?, NAME),
+        kind: kind(item["kind"].as_u64().unwrap_or(0)),
+        line: number(&start["line"])?,
+        character: number(&start["character"])?,
+        depth,
+    })
+}
+
+/// `symbols` for the `outline` `id`, from the server's answer or why there is none.
+pub fn answer(id: u64, answer: Result<Value, QueryError>) -> Control {
+    let (items, truncated, error) = match answer {
+        Ok(value) => {
+            let (items, truncated) = symbols(&value);
+            (items, truncated, None)
+        }
+        Err(why) => (Vec::new(), false, Some(why_none(why))),
+    };
+    Control::Symbols {
+        id,
+        items,
+        truncated,
+        error,
+    }
+}
+
+/// The line the palette shows instead of the symbols.
+fn why_none(why: QueryError) -> String {
+    match why {
+        QueryError::NoServer(CodeState::Starting | CodeState::Indexing) => {
+            "The language server is not ready yet".to_owned()
+        }
+        QueryError::NoServer(_) => "No language server for this file".to_owned(),
+        // Already clipped and without control characters (`server`).
+        QueryError::Failed(why) => format!("The language server failed: {why}"),
+        QueryError::Outdated => "The file changed while its outline was asked for".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn at(name: &str, kind: SymbolKind, (line, character): (u32, u32), depth: u32) -> CodeSymbol {
+        CodeSymbol {
+            name: name.into(),
+            kind,
+            line,
+            character,
+            depth,
+        }
+    }
+
+    /// A `DocumentSymbol` whose name is at `line`:4.
+    fn doc(name: &str, kind: u64, line: u32, children: Value) -> Value {
+        let range = |c| json!({"start": {"line": line, "character": c}, "end": {"line": line + 9, "character": 0}});
+        json!({"name": name, "kind": kind, "range": range(0), "selectionRange": range(4), "children": children})
+    }
+
+    #[test]
+    fn every_lsp_kind_has_its_name() {
+        let names: Vec<SymbolKind> = (0..=27).map(kind).collect();
+        use SymbolKind::*;
+        let expected = [
+            Other, Module, Module, Module, Module, Class, Method, Property, Property, Method, Enum,
+            Interface, Function, Variable, Constant, Constant, Constant, Constant, Other, Other,
+            Property, Constant, Member, Struct, Other, Function, Type, Other,
+        ];
+        assert_eq!(names, expected);
+        assert_eq!(kind(u64::MAX), Other);
+    }
+
+    #[test]
+    fn a_tree_is_flattened_depth_first_with_each_depth() {
+        let tree = json!([
+            doc(
+                "Outer",
+                5,
+                1,
+                json!([
+                    doc("inner", 6, 2, json!([doc("x", 13, 3, json!([]))])),
+                    doc("other", 6, 5, Value::Null),
+                ])
+            ),
+            doc("free", 12, 20, json!([])),
+        ]);
+        let (items, truncated) = symbols(&tree);
+        assert!(!truncated);
+        assert_eq!(
+            items,
+            [
+                at("Outer", SymbolKind::Class, (1, 4), 0),
+                at("inner", SymbolKind::Method, (2, 4), 1),
+                at("x", SymbolKind::Variable, (3, 4), 2),
+                at("other", SymbolKind::Method, (5, 4), 1),
+                at("free", SymbolKind::Function, (20, 4), 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_flat_list_is_kept_at_depth_0_where_each_starts() {
+        let info = |name: &str, kind: u64, line: u32| {
+            let start = json!({"line": line, "character": 2});
+            json!({"name": name, "kind": kind, "containerName": "C",
+                "location": {"uri": "file:///w/a.ts", "range": {"start": start, "end": start}}})
+        };
+        let (items, truncated) = symbols(&json!([info("C", 5, 0), info("m", 6, 1)]));
+        assert!(!truncated);
+        assert_eq!(
+            items,
+            [
+                at("C", SymbolKind::Class, (0, 2), 0),
+                at("m", SymbolKind::Method, (1, 2), 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn items_without_a_name_or_a_place_are_left_out_with_their_children() {
+        let mut nameless = doc("", 5, 1, json!([doc("child", 6, 2, json!([]))]));
+        nameless["name"] = json!(3);
+        let mut placeless = doc("p", 5, 3, json!([]));
+        placeless["selectionRange"]["start"]["line"] = json!(-1);
+        let mut far = doc("f", 5, 3, json!([]));
+        far["selectionRange"]["start"]["character"] = json!(u64::from(u32::MAX) + 1);
+        let mut kindless = doc("k", 5, 7, json!([]));
+        kindless["kind"] = json!("class");
+        let (items, _) = symbols(&json!([nameless, placeless, far, kindless]));
+        assert_eq!(items, [at("k", SymbolKind::Other, (7, 4), 0)]);
+        // Not a list: none.
+        assert_eq!(symbols(&Value::Null), (vec![], false));
+        assert_eq!(symbols(&json!({"name": "a"})), (vec![], false));
+    }
+
+    #[test]
+    fn names_lose_invisible_characters_and_are_cut() {
+        let long = format!("\u{202E}a\u{0007}b{}", "c".repeat(NAME));
+        let (items, _) = symbols(&json!([doc(&long, 12, 0, json!([]))]));
+        let name = &items[0].name;
+        assert_eq!(name.chars().count(), NAME);
+        assert!(name.starts_with("abc"));
+        assert!(name.ends_with('…'));
+    }
+
+    #[test]
+    fn past_the_most_the_walk_stops_where_it_is() {
+        // A parent with every other symbol as its child: cut inside the tree.
+        let children: Vec<Value> = (0..CODE_SYMBOLS as u32)
+            .map(|n| doc(&format!("c{n}"), 13, n + 1, json!([])))
+            .collect();
+        let (items, truncated) = symbols(&json!([doc("P", 5, 0, json!(children))]));
+        assert!(truncated);
+        assert_eq!(items.len(), CODE_SYMBOLS);
+        assert_eq!(items[0].depth, 0);
+        assert_eq!(
+            items[CODE_SYMBOLS - 1].name,
+            format!("c{}", CODE_SYMBOLS - 2)
+        );
+        // Exactly the most: whole.
+        let flat: Vec<Value> = (0..CODE_SYMBOLS as u32)
+            .map(|n| doc("s", 13, n, json!([])))
+            .collect();
+        let (items, truncated) = symbols(&json!(flat));
+        assert!(!truncated);
+        assert_eq!(items.len(), CODE_SYMBOLS);
+        // An item left out past the most does not count as one more.
+        let mut with_bad = flat.clone();
+        with_bad.push(json!({"kind": 5}));
+        assert_eq!(symbols(&json!(with_bad)).1, false);
+    }
+
+    #[test]
+    fn the_answer_carries_the_symbols_or_why_there_are_none() {
+        let tree = json!([doc("f", 12, 0, json!([]))]);
+        assert_eq!(
+            answer(7, Ok(tree)),
+            Control::Symbols {
+                id: 7,
+                items: vec![at("f", SymbolKind::Function, (0, 4), 0)],
+                truncated: false,
+                error: None,
+            }
+        );
+        let error = |why| match answer(8, Err(why)) {
+            Control::Symbols {
+                id: 8,
+                items,
+                truncated: false,
+                error: Some(error),
+            } if items.is_empty() => error,
+            other => panic!("{other:?}"),
+        };
+        let not_ready = "The language server is not ready yet";
+        assert_eq!(error(QueryError::NoServer(CodeState::Starting)), not_ready);
+        assert_eq!(error(QueryError::NoServer(CodeState::Indexing)), not_ready);
+        let none = "No language server for this file";
+        assert_eq!(error(QueryError::NoServer(CodeState::Missing)), none);
+        assert_eq!(error(QueryError::NoServer(CodeState::Unsupported)), none);
+        assert_eq!(
+            error(QueryError::Failed("it failed".into())),
+            "The language server failed: it failed"
+        );
+        assert_eq!(
+            error(QueryError::Outdated),
+            "The file changed while its outline was asked for"
+        );
+    }
+}

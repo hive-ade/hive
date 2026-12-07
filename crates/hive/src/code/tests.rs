@@ -1155,3 +1155,82 @@ async fn a_query_right_after_a_reopen_counts_from_it() {
         .request((1, 0), (&w, "a.fk"), "test/echo", Map::new(), None);
     assert_eq!(asked.await, Ok(json!({"method": "test/echo"})));
 }
+
+/// The outline (30.4c) of `a.fk`, asked of a server started with `modes`.
+async fn outline_of(modes: &[&str]) -> Control {
+    let mut fixture = Fixture::new(modes);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    let asked = fixture
+        .manager
+        .request((1, 0), (&w, "a.fk"), outline::METHOD, Map::new(), Some(4));
+    outline::answer(4, asked.await)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_servers_outline_is_its_tree_or_list_flattened_and_capped() {
+    use hive_protocol::{CODE_SYMBOLS, CodeSymbol, SymbolKind};
+    let at = |name: &str, kind, line, character, depth| CodeSymbol {
+        name: name.into(),
+        kind,
+        line,
+        character,
+        depth,
+    };
+    let Control::Symbols { id, items, .. } = outline_of(&[]).await else {
+        panic!("no symbols");
+    };
+    assert_eq!(id, 4);
+    assert_eq!(
+        items,
+        [
+            at("Outer", SymbolKind::Class, 0, 6, 0),
+            at("inner", SymbolKind::Method, 1, 4, 1),
+            at("free", SymbolKind::Function, 3, 9, 0),
+        ]
+    );
+    let Control::Symbols { items, .. } = outline_of(&["symbols-flat"]).await else {
+        panic!("no symbols");
+    };
+    assert_eq!(
+        items,
+        [
+            at("Outer", SymbolKind::Class, 0, 2, 0),
+            at("inner", SymbolKind::Method, 1, 2, 0),
+            at("free", SymbolKind::Function, 3, 2, 0),
+        ]
+    );
+    let Control::Symbols {
+        items, truncated, ..
+    } = outline_of(&["symbols-many"]).await
+    else {
+        panic!("no symbols");
+    };
+    assert!(truncated);
+    assert_eq!(items.len(), CODE_SYMBOLS);
+    let last = at("v4998", SymbolKind::Variable, 4999, 4, 1);
+    assert_eq!(items[CODE_SYMBOLS - 1], last);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outline_asked_about_an_older_text_says_so() {
+    let mut fixture = Fixture::new(&[]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(fixture.edit(1, &[(0, 0, "y")]), Ok(()));
+    let asked = fixture
+        .manager
+        .request((1, 0), (&w, "a.fk"), outline::METHOD, Map::new(), Some(5));
+    let Control::Symbols { items, error, .. } = outline::answer(5, asked.await) else {
+        panic!("no symbols");
+    };
+    assert!(items.is_empty());
+    let changed = "The file changed while its outline was asked for";
+    assert_eq!(error.as_deref(), Some(changed));
+    // The server was never asked.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let asked = log_lines(&fixture.log());
+    assert!(!asked.iter().any(|l| l["method"] == outline::METHOD));
+}

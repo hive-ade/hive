@@ -614,6 +614,15 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Owner,
         ),
         (Control::ListCodeServers, Owner),
+        (
+            Control::Outline {
+                id: 1,
+                worktree: "/r".into(),
+                path: "a.rs".into(),
+                seq: 0,
+            },
+            Owner,
+        ),
     ]
 }
 
@@ -623,6 +632,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "CodeStatus",
     "CodeLog",
     "CodeServers",
+    "Symbols",
     "AgentListed",
     "AgentsListed",
     "Welcome",

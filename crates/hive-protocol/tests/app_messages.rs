@@ -121,6 +121,7 @@ sort! {
         | TrustProject
         | GetCodeLog
         | ListCodeServers
+        | Outline
         | GetSettings
         | Resync
         | SetSettings
@@ -240,6 +241,7 @@ sort! {
         | CodeStatus
         | CodeLog
         | CodeServers
+        | Symbols
         | EditorTarget
         | Settings
         | SettingsFailed
@@ -988,6 +990,18 @@ fn samples() -> Vec<Control> {
                 version: Some(s("rust-analyzer 1.95.0")),
                 note: None,
             }],
+        },
+        Symbols {
+            id: 3,
+            items: vec![CodeSymbol {
+                name: s("main"),
+                kind: SymbolKind::Function,
+                line: 4,
+                character: 3,
+                depth: 1,
+            }],
+            truncated: false,
+            error: None,
         },
         EditorTarget {
             worktree: s("/r"),

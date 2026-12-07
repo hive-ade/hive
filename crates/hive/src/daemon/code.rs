@@ -6,10 +6,11 @@ use std::io;
 use std::sync::Arc;
 
 use hive_protocol::{CODE_TEXT_LIMIT, Control};
+use serde_json::Map;
 
 use super::State;
 use super::session::Session;
-use crate::code::discover;
+use crate::code::{discover, outline};
 use crate::file;
 use crate::projects::Projects;
 
@@ -132,6 +133,29 @@ impl State {
             let login = crate::login_path::known().unwrap_or_default();
             let (settings, _) = state.settings.get();
             tokio::task::block_in_place(|| state.code.settings_changed(&settings, login));
+        });
+    }
+
+    /// `outline` (30.4c): the file's symbols, asked of its server off the frame loop; answered
+    /// by `symbols`, with why there are none when no server answers.
+    pub(super) fn outline(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        (id, seq): (u64, u64),
+        (worktree, path): (String, String),
+    ) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let place = (worktree.as_str(), path.as_str());
+            let asked = state.code.request(
+                (session.id, seq),
+                place,
+                outline::METHOD,
+                Map::new(),
+                Some(id),
+            );
+            let reply = outline::answer(id, asked.await);
+            state.reply(&session, 0, &reply);
         });
     }
 

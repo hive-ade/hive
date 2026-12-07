@@ -255,12 +255,14 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::TrustProject { .. }
         | Control::GetCodeLog { .. }
         | Control::ListCodeServers
+        | Control::Outline { .. }
         | Control::ListAgents => Rule::NotAllowed,
         Control::AgentListed { .. }
         | Control::AgentsListed
         | Control::CodeStatus { .. }
         | Control::CodeLog { .. }
         | Control::CodeServers { .. }
+        | Control::Symbols { .. }
         | Control::Welcome { .. }
         | Control::VersionMismatch { .. }
         | Control::TerminalOpened { .. }
@@ -494,7 +496,7 @@ tables! {
             | Dirs | EditorTarget | Settings | SettingsFailed | Themes | Theme | Sharing
             | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled
             | CodeOpen | CodeEdit | CodeClose | CodeStatus | RestartCodeServer | TrustProject
-            | GetCodeLog | CodeLog | ListCodeServers | CodeServers;
+            | GetCodeLog | CodeLog | ListCodeServers | CodeServers | Outline | Symbols;
     }
 }
 

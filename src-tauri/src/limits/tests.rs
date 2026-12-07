@@ -226,6 +226,15 @@ fn projects_sessions_commits_and_any_list_are_capped() {
     );
     assert_eq!(check(&mut list("files", "items", MENTIONS + 1)), Ok(()));
     assert_eq!(MENTIONS, 100);
+    // A file's outline (30.4c), in its `items`.
+    assert_eq!(check(&mut list("symbols", "items", SYMBOLS)), Ok(()));
+    let over = format!(
+        "sent {} symbols, over the {SYMBOLS} the app takes",
+        SYMBOLS + 1
+    );
+    let mut many = list("symbols", "items", SYMBOLS + 1);
+    assert_eq!(check(&mut many), Err(over));
+    assert_eq!(SYMBOLS, 5000);
     let over = format!(
         "sent a list of {} items, over the {LIST} the app takes",
         LIST + 1

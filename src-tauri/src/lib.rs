@@ -2452,6 +2452,17 @@ impl Host {
         self.link().send(0, &Control::ListCodeServers)
     }
 
+    /// An open file's symbols (30.4c); the answer arrives as `symbols` with `id`.
+    pub fn outline(&self, id: u64, worktree: String, path: String, seq: u64) -> Result<(), String> {
+        let outline = Control::Outline {
+            id,
+            worktree,
+            path,
+            seq,
+        };
+        self.link().send(0, &outline)
+    }
+
     /// The answer arrives as `file`.
     pub fn open_file(&self, worktree: String, path: String, base: DiffBase) -> Result<(), String> {
         let open = Control::OpenFile {
@@ -3308,6 +3319,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "file_op_failed",
     "code_status",
     "code_log",
+    "symbols",
     "pulls",
     "pull",
     "pull_done",
@@ -3921,6 +3933,18 @@ pub mod commands {
     #[tauri::command]
     pub fn list_code_servers(hive: State<'_, Hive>) -> Result<(), String> {
         hive.on(None)?.list_code_servers()
+    }
+
+    #[tauri::command]
+    pub fn outline(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.outline(id, worktree, path, seq)
     }
 
     #[tauri::command]

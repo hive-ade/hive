@@ -1229,6 +1229,12 @@ pub(super) async fn app_frame(
             state.reply(session, 0, &state.code.log(&worktree, &language));
         }
         Ok(Control::ListCodeServers) => state.list_code_servers(session),
+        Ok(Control::Outline {
+            id,
+            worktree,
+            path,
+            seq,
+        }) => state.outline(session, (id, seq), (worktree, path)),
         Ok(Control::SearchFiles { worktree, query }) => state.projects(session, move |projects| {
             file::answer::search(projects, worktree, query)
         }),
