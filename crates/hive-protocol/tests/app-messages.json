@@ -1098,8 +1098,17 @@
     ]
   },
   {
-    "type": "occurrences",
+    "type": "hover_info",
     "id": 7,
+    "markdown": "```rust\nfn main()\n```",
+    "range": {
+      "from": 3,
+      "to": 7
+    }
+  },
+  {
+    "type": "occurrences",
+    "id": 8,
     "ranges": [
       {
         "from": 4,

@@ -22,9 +22,8 @@ export const MOST_OPEN = 3 << 20;
 
 let lastQuery = 0;
 /**
- * A new id for a code query (30.2b–30.4c: occurrences, references, hover…), from 1: one id space
- * for the whole app, whichever file or host, so an answer finds its query and `cancel_query` ends
- * that one only (the service keys its queries by session and id).
+ * A new id for a code-intelligence query (hover, occurrences, outline…): one counter for every
+ * kind, since the service keys the queries it can cancel by session and id alone.
  */
 export function nextQueryId(): number {
   lastQuery += 1;
@@ -96,10 +95,10 @@ export type CodeSync = {
   /** The editor no longer shows the file. */
   close(): void;
   /**
-   * Sends the edits still gathering at once (30.2b): the `seq` the service then has, for a query
-   * about the buffer as it is now.
+   * The `seq` of the text the service has, the edits waiting sent first, so that a query
+   * (30.4a) is about the buffer as it is now.
    */
-  flush(): number;
+  seq(): number;
 };
 
 /** Opens the file with the buffer's text `doc` for its server and keeps it in step with it. */
@@ -140,7 +139,7 @@ export function startCodeSync(send: CodeSend, doc: Text): CodeSync {
       drop();
       send.close();
     },
-    flush() {
+    seq() {
       if (timer !== null) {
         clearTimeout(timer);
         flush();

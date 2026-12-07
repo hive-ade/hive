@@ -164,6 +164,29 @@ impl State {
             state.reply(&session, 0, &Control::CodeServers { servers });
         });
     }
+
+    /// `hover` (30.4a), off the frame loop: always answered, empty when there is nothing to
+    /// show.
+    pub(super) fn hover(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        id: u64,
+        (worktree, path): (String, String),
+        seq: u64,
+        at: u32,
+    ) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let place = (worktree.as_str(), path.as_str());
+            let (markdown, range) = state.code.hover((session.id, seq), place, at, id).await;
+            let reply = Control::HoverInfo {
+                id,
+                markdown,
+                range,
+            };
+            state.reply(&session, 0, &reply);
+        });
+    }
 }
 
 #[cfg(test)]

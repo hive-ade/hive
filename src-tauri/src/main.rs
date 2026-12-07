@@ -260,6 +260,7 @@ fn main() {
             commands::list_code_servers,
             commands::find_occurrences,
             commands::cancel_query,
+            commands::hover,
             commands::list_dirs,
             commands::list_sessions,
             commands::locate_session,

@@ -2415,6 +2415,9 @@ export function createMockTransport(
       code.findOccurrences(id, worktree, path, at);
     },
     async cancelQuery() {},
+    async hover(id, worktree, path) {
+      code.hover(id, worktree, path);
+    },
     async openInEditor(worktree, path, reveal) {
       // An empty path is the worktree's folder.
       const { error } = path ? fileAt(worktree, path) : { error: null };

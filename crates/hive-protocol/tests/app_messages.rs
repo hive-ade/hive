@@ -123,6 +123,7 @@ sort! {
         | ListCodeServers
         | FindOccurrences
         | CancelQuery
+        | Hover
         | GetSettings
         | Resync
         | SetSettings
@@ -243,6 +244,7 @@ sort! {
         | CodeLog
         | CodeServers
         | Occurrences
+        | HoverInfo
         | EditorTarget
         | Settings
         | SettingsFailed
@@ -992,8 +994,13 @@ fn samples() -> Vec<Control> {
                 note: None,
             }],
         },
-        Occurrences {
+        HoverInfo {
             id: 7,
+            markdown: s("```rust\nfn main()\n```"),
+            range: Some(CodeRange { from: 3, to: 7 }),
+        },
+        Occurrences {
+            id: 8,
             ranges: vec![CodeRange { from: 4, to: 9 }],
             source: CodeSource::Server,
         },

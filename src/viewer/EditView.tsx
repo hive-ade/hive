@@ -21,6 +21,7 @@ import { transport } from "../transport";
 import { type EditBuffer, isFor, resolve } from "./buffer";
 import { type CodeSync, nextQueryId, startCodeSync } from "./codeSync";
 import { createEditor, type Editor, restoreView, revealLine, snapshot } from "./editor";
+import { hoverInfo } from "./hover";
 import { lineMenu, trackView } from "./lineAuthor";
 import { occurrences } from "./occurrences";
 import { saveOpenFile } from "./save";
@@ -90,12 +91,14 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     // "View diff" compares with the disk's text, not the base: its removed lines are not asked
     // about (27.5).
     const menu = lineMenu(file, false);
+    // Hover (30.4a): asked of the host the file is on, about the buffer as it is now.
+    const hover = hoverInfo({ worktree, path, on, seq: code.seq });
     // The symbol under the cursor (30.2b), asked of the file's host about the buffer as it is:
     // its edits still gathering go first. A request that cannot go leaves text matches.
     const found = occurrences({
       find: (offset) => {
         const id = nextQueryId();
-        const asked = transport.findOccurrences(id, worktree, path, code.flush(), offset, on);
+        const asked = transport.findOccurrences(id, worktree, path, code.seq(), offset, on);
         const text: Occurrences = { id, ranges: [], source: "text" };
         void asked.catch(() => found.answer(created.view, text));
         return id;
@@ -107,7 +110,7 @@ export function EditView({ edit }: { edit: EditBuffer }) {
         found.answer(created.view, s.occurrences);
     });
     const at = parent.current as HTMLDivElement;
-    const extra = [menu, found.extension];
+    const extra = [menu, hover, found.extension];
     const created = createEditor(at, path, file.doc, { ...events, select: selectIn(file) }, extra);
     editor.current = created;
     const untrack = trackView(file, created.view);

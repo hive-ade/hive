@@ -167,6 +167,8 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.listCodeServers();
   await tauriTransport.findOccurrences(4, "/r", "a.ts", 2, 7, null);
   await tauriTransport.cancelQuery(4, "gpu-box");
+  await tauriTransport.hover(3, "/r", "a.ts", 2, 5, null);
+  await tauriTransport.hover(4, "/r", "a.ts", 0, 1, "gpu-box");
   await tauriTransport.getSettings();
   await tauriTransport.setSettings(DEFAULT_SETTINGS);
   await tauriTransport.createAccount("Work");
@@ -266,6 +268,8 @@ test("terminal and project actions call their commands", async () => {
     ["list_code_servers", {}],
     ["find_occurrences", { id: 4, worktree: "/r", path: "a.ts", seq: 2, at: 7 }],
     ["cancel_query", { id: 4, host: "gpu-box" }],
+    ["hover", { id: 3, worktree: "/r", path: "a.ts", seq: 2, at: 5 }],
+    ["hover", { id: 4, worktree: "/r", path: "a.ts", seq: 0, at: 1, host: "gpu-box" }],
     ["get_settings", {}],
     ["set_settings", { settings: DEFAULT_SETTINGS }],
     ["create_account", { name: "Work" }],

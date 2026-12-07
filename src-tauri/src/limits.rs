@@ -123,6 +123,8 @@ const CLIPPED_IN: &[(&str, &str)] = &[
 pub(crate) const LONG_TEXT: usize = 4096;
 /// The most characters of a remote language server's log (30.2a: its service keeps 64 KiB).
 pub(crate) const CODE_LOG: usize = hive_protocol::CODE_LOG_LIMIT;
+/// The most bytes of a remote's hover (30.4a: its service sends 32 KiB).
+pub(crate) const HOVER: usize = hive_protocol::HOVER_LIMIT;
 
 /// Fields of one type's messages clipped at [`LONG_TEXT`].
 const CLIPPED_LONG: &[(&str, &str)] = &[("comments", "body")];
@@ -380,6 +382,10 @@ fn walk(value: &mut Value, kind: &str, key: &str) -> Result<(), String> {
                 text.truncate(text.floor_char_boundary(CODE_LOG));
                 text.push('…');
             }
+            Ok(())
+        }
+        Value::String(text) if (kind, key) == ("hover_info", "markdown") => {
+            text.truncate(text.floor_char_boundary(HOVER));
             Ok(())
         }
         Value::String(text) if CLIPPED.contains(&key) || CLIPPED_IN.contains(&(kind, key)) => {

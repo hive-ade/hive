@@ -2452,6 +2452,25 @@ impl Host {
         self.link().send(0, &Control::ListCodeServers)
     }
 
+    /// The answer arrives as `hover_info` (30.4a).
+    pub fn hover(
+        &self,
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        at: u32,
+    ) -> Result<(), String> {
+        let hover = Control::Hover {
+            id,
+            worktree,
+            path,
+            seq,
+            at,
+        };
+        self.link().send(0, &hover)
+    }
+
     /// The occurrences of the symbol at the offset `at` of the open file's text at `seq`
     /// (30.2b); the answer arrives as `occurrences` with `id`.
     pub fn find_occurrences(
@@ -3333,6 +3352,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "code_status",
     "code_log",
     "occurrences",
+    "hover_info",
     "pulls",
     "pull",
     "pull_done",
@@ -3946,6 +3966,19 @@ pub mod commands {
     #[tauri::command]
     pub fn list_code_servers(hive: State<'_, Hive>) -> Result<(), String> {
         hive.on(None)?.list_code_servers()
+    }
+
+    #[tauri::command]
+    pub fn hover(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        at: u32,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.hover(id, worktree, path, seq, at)
     }
 
     #[tauri::command]

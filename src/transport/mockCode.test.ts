@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { ServiceMessage } from "../protocol";
 import { DEFAULT_SETTINGS } from "../store";
 import { createMockTransport, MOCK_REPOS } from "./mock";
-import { MOCK_CODE_LOG, MOCK_CODE_SERVERS, wordMatches } from "./mockCode";
+import { MOCK_CODE_LOG, MOCK_CODE_SERVERS, MOCK_HOVER, wordMatches } from "./mockCode";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const [shop] = MOCK_REPOS;
@@ -123,4 +123,25 @@ test("occurrences come from a ready server as the name's whole words, else from 
   ]);
   expect(wordMatches(text, 3)).toEqual([{ from: 0, to: 3 }]);
   expect(wordMatches("a + b", 2)).toEqual([]);
+});
+
+test("a hover has the fixed text only over a file whose server is ready (30.4a)", async () => {
+  const { transport, messages } = await connected();
+  const hovers = () =>
+    messages.flatMap((m) => (m.type === "hover_info" ? [[m.id, m.markdown]] : []));
+  // Not open, then open but never allowed, a Rust file with no server: nothing.
+  await transport.hover(1, shop.id, "src/a.ts", 0, 0, null);
+  await transport.codeOpen(shop.id, "src/a.ts", "", null);
+  await transport.hover(2, shop.id, "src/a.ts", 0, 0, null);
+  await transport.codeOpen(shop.id, "src/main.rs", "", null);
+  await transport.hover(3, shop.id, "src/main.rs", 0, 0, null);
+  await transport.trustProject(shop.id, true);
+  await transport.hover(4, shop.id, "src/a.ts", 0, 0, null);
+  await tick();
+  expect(hovers()).toEqual([
+    [1, ""],
+    [2, ""],
+    [3, ""],
+    [4, MOCK_HOVER],
+  ]);
 });
