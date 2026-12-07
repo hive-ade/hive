@@ -243,7 +243,7 @@ mod tests {
         // An item left out past the most does not count as one more.
         let mut with_bad = flat.clone();
         with_bad.push(json!({"kind": 5}));
-        assert_eq!(symbols(&json!(with_bad)).1, false);
+        assert!(!symbols(&json!(with_bad)).1);
     }
 
     #[test]
