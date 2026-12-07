@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { ServiceMessage } from "../protocol";
 import { DEFAULT_SETTINGS } from "../store";
 import { createMockTransport, MOCK_REPOS } from "./mock";
-import { MOCK_CODE_LOG, MOCK_CODE_SERVERS } from "./mockCode";
+import { MOCK_CODE_LOG, MOCK_CODE_SERVERS, wordMatches } from "./mockCode";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const [shop] = MOCK_REPOS;
@@ -83,4 +83,44 @@ test("a restart is ready; the log and the servers have fixed answers", async () 
     text: MOCK_CODE_LOG,
   });
   expect(messages[2]).toEqual({ type: "code_servers", servers: MOCK_CODE_SERVERS });
+});
+
+test("occurrences come from a ready server as the name's whole words, else from text", async () => {
+  const { transport, messages } = await connected();
+  const found = () => messages.filter((m) => m.type === "occurrences");
+  const text = "let item = items[0];\nitem.x = $a + $a;";
+  await transport.findOccurrences(1, shop.id, "src/a.ts", 0, 5, null);
+  await transport.codeOpen(shop.id, "src/a.ts", text, null);
+  await transport.findOccurrences(2, shop.id, "src/a.ts", 0, 5, null);
+  await transport.trustProject(shop.id, true);
+  await transport.findOccurrences(3, shop.id, "src/a.ts", 0, 6, null);
+  await transport.codeOpen(shop.id, "README.md", "item", null);
+  await transport.findOccurrences(4, shop.id, "README.md", 0, 0, null);
+  await transport.cancelQuery(4, null);
+  await tick();
+  expect(found()).toEqual([
+    { type: "occurrences", id: 1, ranges: [], source: "text" },
+    { type: "occurrences", id: 2, ranges: [], source: "text" },
+    {
+      type: "occurrences",
+      id: 3,
+      ranges: [
+        { from: 4, to: 8 },
+        { from: 21, to: 25 },
+      ],
+      source: "server",
+    },
+    { type: "occurrences", id: 4, ranges: [], source: "text" },
+  ]);
+  // At the end of a name, `$` a part of it; off any name, nothing.
+  expect(wordMatches(text, 8)).toEqual([
+    { from: 4, to: 8 },
+    { from: 21, to: 25 },
+  ]);
+  expect(wordMatches("x $a + $a", 4)).toEqual([
+    { from: 2, to: 4 },
+    { from: 7, to: 9 },
+  ]);
+  expect(wordMatches(text, 3)).toEqual([{ from: 0, to: 3 }]);
+  expect(wordMatches("a + b", 2)).toEqual([]);
 });

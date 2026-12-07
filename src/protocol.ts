@@ -327,6 +327,9 @@ export type ServiceMessage =
   | { type: "code_log"; worktree: string; language: string; text: string }
   // The servers Settings shows (30.2a), the local service's only.
   | { type: "code_servers"; servers: CodeServerInfo[] }
+  // `find_occurrences`' answer (30.2b): `source` "text" with no ranges when no server answers
+  // for the file, the editor then finding whole-word matches itself.
+  | ({ type: "occurrences" } & Occurrences)
   // Handled by `openTarget` (src/viewer/external.ts), not stored.
   // An empty `path` is the worktree's folder (`openFolder`); an empty `worktree` too, the
   // settings file. `reveal`: a path the service checked only to show in the file manager.
@@ -1196,6 +1199,15 @@ export type CodeServerInfo = {
 
 /** Mirrors `hive_protocol::CodeChange`: UTF-16 offsets in the text before it. */
 export type CodeChange = { from: number; to: number; text: string };
+
+/** Mirrors `hive_protocol::CodeRange`: a stretch of an open file's text, UTF-16 offsets. */
+export type CodeRange = { from: number; to: number };
+
+/** Mirrors `hive_protocol::CodeSource`: who found a query's answer. */
+export type CodeSource = "server" | "text";
+
+/** Mirrors the fields of `hive_protocol::Control::Occurrences` (30.2b). */
+export type Occurrences = { id: number; ranges: CodeRange[]; source: CodeSource };
 
 /** Mirrors `hive_protocol::keymap::Keymap`: what the file holds, checked by the service. */
 export type Keymap = Record<string, string | string[] | null | unknown> | unknown;

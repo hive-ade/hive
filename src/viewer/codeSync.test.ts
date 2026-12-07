@@ -9,6 +9,7 @@ import {
   MOST_OPEN,
   MOST_TEXT,
   MOST_UNITS,
+  nextQueryId,
   startCodeSync,
   toChanges,
 } from "./codeSync";
@@ -148,4 +149,26 @@ test("a change too large for one message hands the buffer over whole, its edits 
       { from: 0, to: 0, text: big.slice(0, 100_000) },
     ]),
   ).toHaveLength(2);
+});
+
+test("a query sends the edits still gathering first, for the seq the service then has", async () => {
+  const { sent, send } = recorder();
+  const sync = startCodeSync(send, text("x"));
+  syncs.push(sync);
+  expect(sync.flush()).toBe(0);
+  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 1), text("ax"));
+  expect(sync.flush()).toBe(1);
+  expect(sent).toEqual([
+    ["open", "x"],
+    ["edit", 1, [{ from: 0, to: 0, text: "a" }]],
+  ]);
+  // Nothing gathering: nothing sent, and no timer left to send it again.
+  expect(sync.flush()).toBe(1);
+  await wait(FLUSH_MS + 20);
+  expect(sent).toHaveLength(2);
+});
+
+test("every code query of the app has an id of its own", () => {
+  const first = nextQueryId();
+  expect(nextQueryId()).toBe(first + 1);
 });

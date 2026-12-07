@@ -165,6 +165,8 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.trustProject("/r", true);
   await tauriTransport.getCodeLog("/r", "rust");
   await tauriTransport.listCodeServers();
+  await tauriTransport.findOccurrences(4, "/r", "a.ts", 2, 7, null);
+  await tauriTransport.cancelQuery(4, "gpu-box");
   await tauriTransport.getSettings();
   await tauriTransport.setSettings(DEFAULT_SETTINGS);
   await tauriTransport.createAccount("Work");
@@ -262,6 +264,8 @@ test("terminal and project actions call their commands", async () => {
     ["trust_project", { project: "/r", allowed: true }],
     ["get_code_log", { worktree: "/r", language: "rust" }],
     ["list_code_servers", {}],
+    ["find_occurrences", { id: 4, worktree: "/r", path: "a.ts", seq: 2, at: 7 }],
+    ["cancel_query", { id: 4, host: "gpu-box" }],
     ["get_settings", {}],
     ["set_settings", { settings: DEFAULT_SETTINGS }],
     ["create_account", { name: "Work" }],

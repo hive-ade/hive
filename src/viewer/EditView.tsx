@@ -2,6 +2,7 @@ import type { ChangeSet } from "@codemirror/state";
 import { useEffect, useRef, useState } from "react";
 import { useFollowTop } from "../following";
 import { trackLine } from "../presence";
+import type { Occurrences } from "../protocol";
 import {
   clearGotoLine,
   forgetCodeFile,
@@ -18,9 +19,10 @@ import {
 import { paneState } from "../tabs";
 import { transport } from "../transport";
 import { type EditBuffer, isFor, resolve } from "./buffer";
-import { type CodeSync, startCodeSync } from "./codeSync";
+import { type CodeSync, nextQueryId, startCodeSync } from "./codeSync";
 import { createEditor, type Editor, restoreView, revealLine, snapshot } from "./editor";
 import { lineMenu, trackView } from "./lineAuthor";
+import { occurrences } from "./occurrences";
 import { saveOpenFile } from "./save";
 
 export { saveOpenFile };
@@ -88,8 +90,25 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     // "View diff" compares with the disk's text, not the base: its removed lines are not asked
     // about (27.5).
     const menu = lineMenu(file, false);
+    // The symbol under the cursor (30.2b), asked of the file's host about the buffer as it is:
+    // its edits still gathering go first. A request that cannot go leaves text matches.
+    const found = occurrences({
+      find: (offset) => {
+        const id = nextQueryId();
+        const asked = transport.findOccurrences(id, worktree, path, code.flush(), offset, on);
+        const text: Occurrences = { id, ranges: [], source: "text" };
+        void asked.catch(() => found.answer(created.view, text));
+        return id;
+      },
+      cancel: (id) => void transport.cancelQuery(id, on),
+    });
+    const answers = useHive.subscribe((s, prev) => {
+      if (s.occurrences && s.occurrences !== prev.occurrences)
+        found.answer(created.view, s.occurrences);
+    });
     const at = parent.current as HTMLDivElement;
-    const created = createEditor(at, path, file.doc, { ...events, select: selectIn(file) }, menu);
+    const extra = [menu, found.extension];
+    const created = createEditor(at, path, file.doc, { ...events, select: selectIn(file) }, extra);
     editor.current = created;
     const untrack = trackView(file, created.view);
     // Shown again in its tab (8.21): as it was left.
@@ -106,6 +125,7 @@ export function EditView({ edit }: { edit: EditBuffer }) {
       created.destroy();
       setSelectedLines(null);
       relink();
+      answers();
       code.close();
       forgetCodeFile(worktree, path);
     };

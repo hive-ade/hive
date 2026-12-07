@@ -19,7 +19,7 @@ export const platform = (): Platform => (isMac() ? "mac" : "windows");
  * Where a command runs: anywhere, or only while a terminal (or a Markdown file) is shown, its
  * chord left to the terminal otherwise. `terminal` and `markdown` never meet.
  */
-export type Context = "any" | "terminal" | "markdown";
+export type Context = "any" | "terminal" | "markdown" | "editor";
 
 /** What the keymap needs of an app command (`COMMANDS` in `src/shortcuts.ts`). */
 export type Bindable = {
@@ -598,6 +598,19 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     label: "Terminal font at the settings' size",
     context: "any",
     defaults: { windows: none, mac: ["Cmd+0"] },
+  },
+  {
+    // 30.2b: VS Code's keys for its next and previous symbol highlight.
+    id: "next-occurrence",
+    label: "Go to the next occurrence of the symbol",
+    context: "editor",
+    defaults: { windows: ["F7"], mac: ["F7"] },
+  },
+  {
+    id: "previous-occurrence",
+    label: "Go to the previous occurrence of the symbol",
+    context: "editor",
+    defaults: { windows: ["Shift+F7"], mac: ["Shift+F7"] },
   },
 ];
 

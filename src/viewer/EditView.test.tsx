@@ -303,3 +303,46 @@ test("a file's close goes to the host it was opened on, whichever is shown by th
   cleanup();
   expect(closes.mock.calls).toEqual([[worktree, "a.ts", null]]);
 });
+
+test("the symbol under the cursor is asked of the file's host and its occurrences painted (30.2b)", async () => {
+  spyOn(transport, "codeOpen").mockImplementation(async () => {});
+  const edits = spyOn(transport, "codeEdit").mockImplementation(async () => {});
+  const finds = spyOn(transport, "findOccurrences").mockImplementation(async () => {});
+  const cancels = spyOn(transport, "cancelQuery").mockImplementation(async () => {});
+  editing("one two one\n");
+  const at = (pos: number) => act(() => view()?.dispatch({ selection: { anchor: pos } }));
+  at(9);
+  await waitFor(() => expect(finds).toHaveBeenCalledTimes(1));
+  const [id, ...asked] = finds.mock.calls[0] as Parameters<typeof transport.findOccurrences>;
+  expect(asked).toEqual([worktree, "a.ts", 0, 9, null]);
+  const ranges = [
+    { from: 0, to: 3 },
+    { from: 8, to: 11 },
+  ];
+  act(() => apply({ type: "occurrences", id, ranges, source: "server" }));
+  expect(document.querySelectorAll(".cm-occurrence")).toHaveLength(2);
+  await waitFor(() =>
+    expect(document.querySelector(".cm-occurrence-count")?.textContent).toBe("2 occurrences"),
+  );
+  // Typed, then rested at once: the edit goes before the query, which asks about its seq.
+  act(() => view()?.dispatch({ changes: { from: 12, insert: "one" } }));
+  at(13);
+  await waitFor(() => expect(finds).toHaveBeenCalledTimes(2));
+  expect(edits).toHaveBeenCalledTimes(1);
+  expect(finds.mock.calls[1]?.slice(1)).toEqual([worktree, "a.ts", 1, 13, null]);
+  // Moved on before the answer: cancelled at the file's host.
+  at(5);
+  expect(cancels.mock.calls).toEqual([[finds.mock.calls[1]?.[0], null]]);
+});
+
+test("a query the app cannot send leaves the text matches (30.2b)", async () => {
+  spyOn(transport, "codeOpen").mockImplementation(async () => {});
+  spyOn(transport, "findOccurrences").mockImplementation(async () => {
+    throw new Error("not connected");
+  });
+  editing("ab ab\n");
+  await waitFor(() => expect(document.querySelectorAll(".cm-occurrence")).toHaveLength(2));
+  cleanup();
+  // Gone with the file: a late answer reaches no editor.
+  act(() => apply({ type: "occurrences", id: 1, ranges: [], source: "text" }));
+});

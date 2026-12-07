@@ -20,6 +20,13 @@ export const MOST_UNITS = 1 << 20;
  */
 export const MOST_OPEN = 3 << 20;
 
+let lastQuery = 0;
+/**
+ * A new id for a code query (30.2b–30.4c: occurrences, references, hover…): one id space for
+ * the whole app, whichever file or host, so an answer finds its query and `cancel_query` ends it.
+ */
+export const nextQueryId = () => ++lastQuery;
+
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 /** The bytes of `text` in a message, as JSON writes it (its quotes left out). */
 const encoded = (text: string) => bytes(JSON.stringify(text)) - 2;
@@ -84,6 +91,11 @@ export type CodeSync = {
   reopen(doc: Text): void;
   /** The editor no longer shows the file. */
   close(): void;
+  /**
+   * Sends the edits still gathering at once (30.2b): the `seq` the service then has, for a query
+   * about the buffer as it is now.
+   */
+  flush(): number;
 };
 
 /** Opens the file with the buffer's text `doc` for its server and keeps it in step with it. */
@@ -123,6 +135,13 @@ export function startCodeSync(send: CodeSend, doc: Text): CodeSync {
     close() {
       drop();
       send.close();
+    },
+    flush() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        flush();
+      }
+      return seq;
     },
   };
 }
