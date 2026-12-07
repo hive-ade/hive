@@ -202,10 +202,36 @@ impl State {
         (worktree, path): (&str, &str),
         symbol: String,
     ) -> Option<Control> {
+        let answer = |files, source, truncated, error| {
+            let (files, cut) = references::within_budget(files);
+            let truncated = truncated || cut;
+            Control::References {
+                id,
+                symbol: symbol.clone(),
+                files,
+                source,
+                truncated,
+                error,
+            }
+        };
+        // Checked once, for either answer.
+        if let Err(err) = references::check_symbol(&symbol) {
+            return Some(answer(
+                Vec::new(),
+                CodeSource::Text,
+                false,
+                Some(err.to_string()),
+            ));
+        }
         let located =
             self.code
                 .locate((session, seq), (worktree, path), (at, id), Kind::References);
         let (files, source, truncated, error) = match located.await? {
+            // A panel waits for it: never left without an answer.
+            Located::Outdated => {
+                let outdated = Some(references::OUTDATED.to_owned());
+                (Vec::new(), CodeSource::Server, false, outdated)
+            }
             Located::Server(locations, truncated) => {
                 let buffer = |path: &str| self.code.buffer(worktree, path);
                 let files = tokio::task::block_in_place(|| {
@@ -225,14 +251,7 @@ impl State {
                 }
             }
         };
-        Some(Control::References {
-            id,
-            symbol,
-            files,
-            source,
-            truncated,
-            error,
-        })
+        Some(answer(files, source, truncated, error))
     }
 
     /// `find_definition` `id` (30.3), off the frame loop: the server's definitions, none
@@ -264,6 +283,8 @@ impl State {
             self.code
                 .locate((session, seq), (worktree, path), (at, id), Kind::Definition);
         let locations = match located.await? {
+            // No panel waits for it: an answer about another text is none.
+            Located::Outdated => return None,
             Located::NoServer => Vec::new(),
             Located::Server(locations, _) => {
                 let (found, named) = tokio::task::block_in_place(|| {

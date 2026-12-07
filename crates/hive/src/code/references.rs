@@ -79,13 +79,34 @@ pub enum Located {
     Server(Vec<Location>, bool),
     /// No server answers for the file (none, not ready, without the provider, or it failed).
     NoServer,
+    /// The text moved past `seq` (before the server answered or after), or the file closed
+    /// meanwhile: an answer would be about another text.
+    Outdated,
 }
+
+impl Located {
+    /// What a request that failed with `why` found (a cancel is no answer, and never comes here).
+    fn after(why: &QueryError) -> Self {
+        if *why == QueryError::Outdated {
+            Self::Outdated
+        } else {
+            Self::NoServer
+        }
+    }
+}
+
+/// What a `references` says when its text moved on (30.3's review: a panel waits for it).
+pub const OUTDATED: &str = "The file changed while searching; search again";
+
+/// The most bytes of a `references` reply's files as JSON, under the frame's `MAX_PAYLOAD` with
+/// room for the rest (30.3's security review: 2,000 matches of long paths and escaped control
+/// characters would not fit, and a frame too large is dropped).
+pub const REPLY_BUDGET: usize = 3_670_016; // 3.5 MiB
 
 impl Manager {
     /// `find_references` or `find_definition` `id` of the session `session`: the server's
     /// locations for the symbol at the offset `at` of its open file's text at `seq`. `None` (no
-    /// answer at all) when it was cancelled (before it started too), the text moved past `seq`
-    /// (before the server answered or after), or the file closed meanwhile.
+    /// answer at all) when it was cancelled (before it started too).
     pub async fn locate(
         &self,
         (session, seq): (u64, u64),
@@ -104,7 +125,7 @@ impl Manager {
         let (position, language) = match found {
             Ok(Some(found)) => found,
             Ok(None) => return Some(Located::NoServer),
-            Err(_) => return None,
+            Err(_) => return Some(Located::Outdated),
         };
         let caps = self.capabilities(worktree, &language);
         if !caps.is_some_and(|caps| provides(&caps, kind.provider())) {
@@ -117,11 +138,17 @@ impl Manager {
         let asked = self.request((session, seq), place, kind.method(), params, Some(id));
         let value = match asked.await {
             Ok(value) => value,
-            Err(QueryError::Cancelled | QueryError::Outdated) => return None,
-            Err(_) => return Some(Located::NoServer),
+            Err(QueryError::Cancelled) => return None,
+            // An edit landing just as it was sent: outdated; a server's failure: no server.
+            Err(why) => return Some(Located::after(&why)),
         };
         // Still about the text it was asked of.
-        self.with_text((session, seq), place, |_, _| ()).ok()??;
+        if !matches!(
+            self.with_text((session, seq), place, |_, _| ()),
+            Ok(Some(()))
+        ) {
+            return Some(Located::Outdated);
+        }
         let (locations, more) = locations(value, kind.most());
         Some(Located::Server(locations, more))
     }
@@ -305,23 +332,62 @@ pub fn definitions(dir: &Path, locations: &[Location]) -> (Vec<DefinitionLocatio
     (found, named)
 }
 
-/// The whole-word, case-sensitive matches of `symbol` in the worktree at `dir` (`plain`: a
-/// folder project's empty repository, as `hive::search`): `git grep -w -F` over tracked files
-/// and untracked ones not ignored, binary ones skipped, in path order, the first match of each
-/// line, at most [`REFERENCES_LIMIT`] (whether there were more). Dropped, its git is killed
-/// (`cancel_query`).
-pub async fn text_matches(
-    dir: &Path,
-    plain: Option<&Path>,
-    symbol: &str,
-) -> io::Result<(Vec<ReferenceFile>, bool)> {
+/// `find_references`' `symbol`, checked once for either answer: 1 to 256 bytes on one line,
+/// without a NUL.
+pub fn check_symbol(symbol: &str) -> io::Result<()> {
     let blank = symbol.trim().is_empty();
-    if blank || symbol.len() > search::QUERY_LIMIT || symbol.contains(['\n', '\r']) {
+    if blank || symbol.len() > search::QUERY_LIMIT || symbol.contains(['\n', '\r', '\0']) {
         return Err(io::Error::other(format!(
             "search for 1 to {} bytes on one line",
             search::QUERY_LIMIT
         )));
     }
+    Ok(())
+}
+
+/// The references `files` cut to fit [`REPLY_BUDGET`] bytes as JSON, in their order, and
+/// whether any were cut. Each file is counted with its path, each match whole.
+pub fn within_budget(files: Vec<ReferenceFile>) -> (Vec<ReferenceFile>, bool) {
+    fn size(value: &impl serde::Serialize) -> usize {
+        serde_json::to_vec(value).map_or(usize::MAX, |json| json.len())
+    }
+    let mut used: usize = 0;
+    let mut kept = Vec::with_capacity(files.len());
+    for file in files {
+        // `{"path":…,"matches":[…]},`: its path and the punctuation around it, the list's too.
+        used = used.saturating_add(size(&file.path)).saturating_add(26);
+        let mut matches = Vec::with_capacity(file.matches.len());
+        for found in file.matches {
+            used = used.saturating_add(size(&found)).saturating_add(1);
+            if used > REPLY_BUDGET {
+                break;
+            }
+            matches.push(found);
+        }
+        if !matches.is_empty() {
+            kept.push(ReferenceFile {
+                path: file.path,
+                matches,
+            });
+        }
+        if used > REPLY_BUDGET {
+            return (kept, true);
+        }
+    }
+    (kept, false)
+}
+
+/// The whole-word, case-sensitive matches of `symbol` in the worktree at `dir` (`plain`: a
+/// folder project's empty repository, as `hive::search`): `git grep -w -F` over tracked files
+/// and untracked ones not ignored, binary ones skipped, in path order, the first match of each
+/// line, at most [`REFERENCES_LIMIT`] (whether there were more). Dropped, its git is killed
+/// (`cancel_query`). `symbol` checked first ([`check_symbol`]).
+pub async fn text_matches(
+    dir: &Path,
+    plain: Option<&Path>,
+    symbol: &str,
+) -> io::Result<(Vec<ReferenceFile>, bool)> {
+    check_symbol(symbol)?;
     let mut command = tokio::process::Command::from(git::command_in(dir, plain)?);
     command
         .args([
@@ -395,12 +461,17 @@ fn parse(out: &[u8], symbol: &str) -> (Vec<ReferenceFile>, bool) {
         let (Some(line), Some(column)) = (line.checked_sub(1), column.checked_sub(1)) else {
             continue;
         };
+        // Its place counted in the raw bytes before it: past the line, or after bytes that are
+        // not UTF-8 (a lossy text would count them otherwise), it is left out.
+        let before = text.get(..column as usize).map(std::str::from_utf8);
+        let Some(Ok(before)) = before else {
+            continue;
+        };
         if count == REFERENCES_LIMIT {
             return (files, true);
         }
         count += 1;
-        let text = String::from_utf8_lossy(text);
-        let before = text.get(..column as usize).unwrap_or_default();
+        let text = String::from_utf8_lossy(text.strip_suffix(b"\r").unwrap_or(text));
         let found = ReferenceMatch {
             line,
             character: u32::try_from(before.encode_utf16().count()).unwrap_or(u32::MAX),
@@ -580,17 +651,17 @@ mod tests {
             },
         ];
         assert_eq!((files, more), (expected, false));
-        // A bad number or a line 0 is skipped; a cut record ends the list; a column past the
-        // text counts from its start.
-        let odd = b"a\x00x\x001\x00t\nb\x000\x001\x00t\nc\x001\x009\x00t\nd\x001";
+        // A bad number, a line 0, a column past the text or after bytes that are not UTF-8 is
+        // skipped; a cut record ends the list; a CRLF line's `\r` is no text.
+        let odd = b"a\x00x\x001\x00t\nb\x000\x001\x00t\nc\x001\x009\x00t\ne\x001\x003\x00\xff t\nf\x002\x003\x00\xc3\xa9t\r\nd\x001";
         let (files, _) = parse(odd, "t");
         // A record cut after its line number ends the list too.
         assert_eq!(parse(b"a\x001\x00", "t"), (vec![], false));
         assert_eq!(
             files,
             vec![ReferenceFile {
-                path: "c".into(),
-                matches: vec![found(0, 0, 1, "t")],
+                path: "f".into(),
+                matches: vec![found(1, 1, 1, "ét")],
             }]
         );
         let long = format!("a\x001\x001\x00{}\n", "é".repeat(LINE_LIMIT + 5));
@@ -641,6 +712,7 @@ mod tests {
             " ",
             "a\nb",
             "a\rb",
+            "a\0b",
             &"x".repeat(search::QUERY_LIMIT + 1),
         ] {
             let err = text_matches(dir.path(), None, bad).await.unwrap_err();
@@ -658,6 +730,46 @@ mod tests {
         let why = err.to_string();
         let said = why.strip_prefix("git grep failed: ").map(str::trim);
         assert!(said.is_some_and(|said| !said.is_empty()), "{why}");
+    }
+
+    #[test]
+    fn a_request_that_failed_is_outdated_or_no_server() {
+        assert_eq!(Located::after(&QueryError::Outdated), Located::Outdated);
+        let failed = QueryError::Failed("no".into());
+        assert_eq!(Located::after(&failed), Located::NoServer);
+    }
+
+    #[test]
+    fn a_reply_keeps_within_its_byte_budget_whatever_its_paths_and_text() {
+        // Long paths and control characters (six bytes each as JSON) in every match.
+        let text: String = "\u{1}".repeat(LINE_LIMIT);
+        let file = |i: usize| ReferenceFile {
+            path: format!("{}{i}\u{2}", "p".repeat(4000)),
+            matches: vec![found(0, 0, 1, &text)],
+        };
+        let files: Vec<ReferenceFile> = (0..REFERENCES_LIMIT).map(file).collect();
+        let whole = serde_json::to_vec(&files).unwrap().len();
+        assert!(whole > REPLY_BUDGET, "{whole}");
+        let (kept, cut) = within_budget(files.clone());
+        assert!(cut);
+        let size = serde_json::to_vec(&kept).unwrap().len();
+        assert!(
+            size <= REPLY_BUDGET && size > REPLY_BUDGET - 12_000,
+            "{size}"
+        );
+        assert_eq!(kept[..], files[..kept.len()]);
+        // Within it: as they were.
+        let few: Vec<ReferenceFile> = (0..10).map(file).collect();
+        assert_eq!(within_budget(few.clone()), (few, false));
+        // A file cut inside its matches keeps those that fit.
+        let many = vec![ReferenceFile {
+            path: "a".into(),
+            matches: vec![found(0, 0, 1, &text); REFERENCES_LIMIT],
+        }];
+        let (kept, cut) = within_budget(many);
+        assert!(cut && kept.len() == 1 && kept[0].matches.len() < REFERENCES_LIMIT);
+        assert!(serde_json::to_vec(&kept).unwrap().len() <= REPLY_BUDGET);
+        assert!(check_symbol("ok").is_ok());
     }
 
     #[test]

@@ -38,6 +38,7 @@
  *                 0:0; 2 `../link.fk` (a link there); any other `null`
  *   references-slow  as `references`, but answers them only by being cancelled
  *   references-many  as `references`, but answers references with 2500 of the position asked
+ *   references-late  as `references`, but answers references 0.5 s late
  *
  * Paths are the `rootUri` of `initialize` and what follows it.
  *
@@ -266,7 +267,7 @@ int main(int argc, char **argv) {
   char root[512] = "";
   long slow = -1;
   int refs = has(argc, argv, "references") || has(argc, argv, "references-slow") ||
-             has(argc, argv, "references-many");
+             has(argc, argv, "references-many") || has(argc, argv, "references-late");
   if (has(argc, argv, "crash-start")) return 3;
   while (has(argc, argv, "noread")) pause();
   if (has(argc, argv, "hang")) signal(SIGTERM, SIG_IGN);
@@ -352,6 +353,7 @@ int main(int argc, char **argv) {
       } else if (asks_references && !has(argc, argv, "references-slow")) {
         char uri[700] = "";
         string_field(body, "uri", uri, sizeof uri);
+        if (has(argc, argv, "references-late")) usleep(500000);
         references(id, root, uri, number_field(body, "line"), number_field(body, "character"),
                    has(argc, argv, "references-many"));
       } else if (strcmp(method, "textDocument/definition") == 0) {

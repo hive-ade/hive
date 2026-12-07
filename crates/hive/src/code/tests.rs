@@ -1389,8 +1389,11 @@ async fn a_cancel_before_a_query_with_no_server_to_ask_ends_it_unanswered() {
         .manager
         .locate((1, 0), (&w, "a.fk"), (0, 3), Kind::References);
     assert_eq!(refs.await, None);
+    fixture.manager.cancel((1, 5));
+    let outline = outline::ask(&fixture.manager, (1, 0), (&w, "a.fk"), 5);
+    assert_eq!(outline.await, None);
     // Each cancel was used up: the same ids would start.
-    for id in 1..=3 {
+    for id in [1, 2, 3, 5] {
         let ran = fixture.manager.run_query((1, id), async { id });
         assert_eq!(ran.await, Some(id));
     }
@@ -1498,8 +1501,9 @@ async fn references_and_definitions_come_from_the_server_as_it_said() {
     assert_eq!(link, Some(Located::Server(linked, false)));
     let none = locate(&fixture, 0, 10, 5, Kind::Definition).await;
     assert_eq!(none, Some(Located::Server(vec![], false)));
-    // About an older text: no answer, and the server is not asked.
-    assert_eq!(locate(&fixture, 1, 0, 6, Kind::Definition).await, None);
+    // About an older text: said so, and the server is not asked.
+    let older = locate(&fixture, 1, 0, 6, Kind::Definition).await;
+    assert_eq!(older, Some(Located::Outdated));
     assert_eq!(fixture.logged("textDocument/definition", 4).await.len(), 4);
     // The text the server answered about.
     let buffer = fixture.manager.buffer(&fixture.worktree("w"), "a.fk");
@@ -1539,6 +1543,31 @@ async fn a_server_without_references_is_never_asked_and_one_cancelled_is_not_ans
     slow.manager.cancel((1, 9));
     assert_eq!(asked.await.unwrap(), None);
     slow.logged("$/cancelRequest", 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn references_about_a_text_edited_or_closed_while_the_server_answered_are_outdated() {
+    let mut fixture = Fixture::new(&["references-late"]);
+    fixture.open("a.fk", "ab");
+    fixture.status(CodeState::Ready).await;
+    let w = fixture.worktree("w");
+    let ask = |seq: u64, id: u64| {
+        let (asking, w) = (fixture.manager.clone(), w.clone());
+        tokio::spawn(async move {
+            let place = (w.as_str(), "a.fk");
+            asking
+                .locate((1, seq), place, (0, id), Kind::References)
+                .await
+        })
+    };
+    let late = ask(0, 1);
+    fixture.logged("textDocument/references", 1).await;
+    assert_eq!(fixture.edit(1, &[(0, 0, "x")]), Ok(()));
+    assert_eq!(late.await.unwrap(), Some(Located::Outdated));
+    let late = ask(1, 2);
+    fixture.logged("textDocument/references", 2).await;
+    fixture.manager.close(1, &w, "a.fk");
+    assert_eq!(late.await.unwrap(), Some(Located::Outdated));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -142,6 +142,10 @@ pub async fn ask(
     place: (&str, &str),
     id: u64,
 ) -> Option<Control> {
+    // Cancelled before it started (30.3's re-review): unanswered, whatever would answer it.
+    if manager.cancelled_early((session, id)) {
+        return None;
+    }
     let no_server = || {
         Some(answer(
             id,
