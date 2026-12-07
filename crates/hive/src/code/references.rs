@@ -7,6 +7,7 @@
 //! named to it ([`Manager::named`]).
 
 use std::collections::{BTreeMap, VecDeque};
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -188,10 +189,7 @@ fn inside(root: &Path, path: &Path) -> Option<String> {
     let real = canonical(path).ok()?;
     // Resolved, its parts are names only.
     let rel = real.strip_prefix(root).ok()?;
-    let parts: Vec<&str> = rel
-        .iter()
-        .map(|part| part.to_str())
-        .collect::<Option<_>>()?;
+    let parts: Vec<&str> = rel.iter().map(OsStr::to_str).collect::<Option<_>>()?;
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 

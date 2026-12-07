@@ -1382,6 +1382,18 @@ pub fn message(
     read: io::Result<(Side, Side)>,
     media: Option<Media>,
 ) -> Control {
+    answer(worktree, path, read, media, false)
+}
+
+/// [`message`]; `external` (30.3, Q5): a file outside every worktree, read-only, so with no
+/// version to save against.
+fn answer(
+    worktree: String,
+    path: String,
+    read: io::Result<(Side, Side)>,
+    media: Option<Media>,
+    external: bool,
+) -> Control {
     let (disk, head, error) = match read {
         Ok((Side::Missing, Side::Missing)) => {
             let error = format!("{path} does not exist");
@@ -1406,12 +1418,12 @@ pub fn message(
         path: path.clone(),
         content,
         base,
-        version: version.clone(),
+        version: version.clone().filter(|_| !external),
         binary,
         too_large,
         error: error.clone(),
         media: media.clone(),
-        external: false,
+        external,
     };
     let reply = file(texts(!too_large), too_large);
     if serde_json::to_vec(&reply).map_or(0, |json| json.len()) <= MAX_PAYLOAD {
@@ -1437,15 +1449,7 @@ pub fn read_external(path: &Path) -> io::Result<Side> {
 /// it, read-only (`external`, no version to save against).
 pub fn external(worktree: String, path: String, read: io::Result<Side>) -> Control {
     let read = read.map(|disk| (disk, Side::Missing));
-    let mut reply = message(worktree, path, read, None);
-    if let Control::File {
-        external, version, ..
-    } = &mut reply
-    {
-        *external = true;
-        *version = None;
-    }
-    reply
+    answer(worktree, path, read, None, true)
 }
 
 #[cfg(test)]

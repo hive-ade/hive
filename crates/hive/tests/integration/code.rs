@@ -638,15 +638,16 @@ async fn references_and_definitions_come_from_the_server_or_the_worktrees_text()
     };
     let expected = vec![place(&real, 3, true), place("b.fk", 0, false)];
     assert_eq!(next(&mut app, definition).await, (5, expected));
-    // No server for the file: none.
-    let none = Control::FindDefinition {
-        id: 6,
+    // About a text the service never had: never answered. No server for the file: none.
+    let find = |id, path: &str, seq| Control::FindDefinition {
+        id,
         worktree: root.clone(),
-        path: "c.md".into(),
-        seq: 0,
+        path: path.into(),
+        seq,
         at: 0,
     };
-    app.send(0, none).await;
+    app.send(0, find(7, "a.fk", 5)).await;
+    app.send(0, find(6, "c.md", 0)).await;
     assert_eq!(next(&mut app, definition).await, (6, vec![]));
     let open_file = |path: &str| Control::OpenFile {
         worktree: root.clone(),
