@@ -24,7 +24,7 @@ die() { echo "release-notes: $*" >&2; exit 1; }
 tag=$1 mode=$2
 
 MAX_BYTES=100000
-FIRST_LAUNCH="First install on a Mac: follow [the first-launch steps](https://github.com/lucasreali/hive#macos)."
+FIRST_LAUNCH="First install on a Mac: follow [the first-launch steps](https://github.com/hive-ade/hive#macos)."
 
 shallow=$(git rev-parse --is-shallow-repository)
 [ "$shallow" = false ] || die "a shallow clone has no previous tag to compare with (actions/checkout: fetch-depth: 0)"

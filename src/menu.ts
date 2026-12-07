@@ -6,8 +6,8 @@ import { transport } from "./transport";
 // The app menu (macOS, 17.13) is the app side's (`src-tauri/src/menu.rs`); a click on one of its
 // own items arrives as `menu {item}` and runs here what the item's shortcut or button runs.
 
-export const HELP_URL = "https://github.com/lucasreali/hive#readme";
-export const ISSUE_URL = "https://github.com/lucasreali/hive/issues/new";
+export const HELP_URL = "https://github.com/hive-ade/hive#readme";
+export const ISSUE_URL = "https://github.com/hive-ade/hive/issues/new";
 
 /** Runs the app command `id` (`COMMANDS`), as its shortcut does. */
 const command = (id: string) => () => COMMANDS.find((c) => c.id === id)?.run();
