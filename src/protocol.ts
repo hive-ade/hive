@@ -335,6 +335,9 @@ export type ServiceMessage =
       seq: number;
       items: CodeDiagnostic[];
     }
+  // The answer to `hover` `id` (30.4a): Markdown, empty when there is nothing to show. Handled by
+  // `hoverAnswered` (src/viewer/hover.tsx), not stored.
+  | { type: "hover_info"; id: number; markdown: string; range: CodeRange | null }
   // Handled by `openTarget` (src/viewer/external.ts), not stored.
   // An empty `path` is the worktree's folder (`openFolder`); an empty `worktree` too, the
   // settings file. `reveal`: a path the service checked only to show in the file manager.
@@ -1221,6 +1224,8 @@ export type CodeDiagnostic = {
   message: string;
   code: string | null;
 };
+/** Mirrors `hive_protocol::CodeRange`: UTF-16 offsets of an open file's text (30.4a). */
+export type CodeRange = { from: number; to: number };
 
 /** Mirrors `hive_protocol::keymap::Keymap`: what the file holds, checked by the service. */
 export type Keymap = Record<string, string | string[] | null | unknown> | unknown;

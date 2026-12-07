@@ -5784,6 +5784,32 @@ button.link:hover {
   line-height: var(--lh-code);
 }
 
+/* A language server's hover (30.4a): the Markdown view's text in a box over the name, as a
+   context menu's; a long one scrolls inside it. */
+.cm-tooltip.cm-tooltip-hover {
+  background: var(--panel);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
+.hover-info {
+  max-width: min(560px, 90vw);
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  color: var(--text);
+}
+
+.hover-info .markdown-doc :is(p, ul, ol, pre, blockquote, .md-table) {
+  margin-bottom: var(--space-3);
+}
+
+/* Code on the editor's background: the syntax colours keep their contrast there. */
+.hover-info .markdown-doc :is(pre, pre code) {
+  background: var(--bg);
+}
+
 /* A code block's copy button (23.8): at its top right, shown on hover and on keyboard focus. */
 .md-code {
   position: relative;

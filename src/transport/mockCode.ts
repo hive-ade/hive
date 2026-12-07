@@ -68,6 +68,9 @@ export function mockDiagnostics(text: string): CodeDiagnostic[] {
   }
   return items;
 }
+/** What `hover` answers over a name of a TypeScript file whose server is ready. */
+export const MOCK_HOVER =
+  "```typescript\nfunction greet(name: string): string\n```\n\nSays hello to **name**.";
 
 /** The fake service's language for a file, by its name (the service decides it). */
 function language(path: string): string | null {
@@ -158,6 +161,13 @@ export function createMockCode(
     },
     listCodeServers() {
       send({ type: "code_servers", servers: MOCK_CODE_SERVERS });
+    },
+    /** Its fixed text for an open file whose server is ready, else nothing (no text fallback). */
+    hover(id: number, worktree: string, path: string) {
+      const last = statusOf(worktree, path).at(-1);
+      const ready =
+        open.has(`${worktree}\n${path}`) && last?.type === "code_status" && last.state === "ready";
+      send({ type: "hover_info", id, markdown: ready ? MOCK_HOVER : "", range: null });
     },
   };
 }

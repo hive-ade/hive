@@ -356,6 +356,14 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     let clipped = &diagnostics["items"][0];
     assert_eq!(clipped["message"], format!("{}…", "m".repeat(TEXT)));
     assert_eq!(clipped["code"], format!("{}…", "c".repeat(TEXT)));
+    // A hover keeps its 32 KiB, never splitting a character (30.4a).
+    assert_eq!(HOVER, 32_768);
+    let mut hover = json!({"type": "hover_info", "markdown": format!("a{}", "é".repeat(HOVER))});
+    check(&mut hover).unwrap();
+    assert_eq!(hover["markdown"], format!("a{}", "é".repeat(HOVER / 2 - 1)));
+    let mut exact = json!({"type": "hover_info", "markdown": "a".repeat(HOVER)});
+    check(&mut exact).unwrap();
+    assert_eq!(exact["markdown"].as_str().map(str::len), Some(HOVER));
 }
 
 #[test]

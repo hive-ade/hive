@@ -227,12 +227,19 @@ test("a file's code intelligence goes to the host it was opened on, not the show
   await transport.codeOpen(MOCK_REMOTE_REPO, "b.md", "", MOCK_HOST);
   await transport.codeOpen(MOCK_REMOTE_REPO, "c.md", "", mockHostName(2));
   await transport.codeEdit(MOCK_REMOTE_REPO, "b.md", 1, [], MOCK_HOST);
+  await transport.hover(1, MOCK_REMOTE_REPO, "b.md", 1, 0, MOCK_HOST);
+  await transport.hover(2, "/home/user/projects/shop", "a.md", 0, 0, null);
   await transport.codeClose(MOCK_REMOTE_REPO, "b.md", MOCK_HOST);
   await settle();
   const answers = got.flatMap((m) => (m.type === "code_status" ? [[m.host, m.path]] : []));
   expect(answers).toEqual([
     [undefined, "a.md"],
     [MOCK_HOST, "b.md"],
+  ]);
+  const hovers = got.flatMap((m) => (m.type === "hover_info" ? [[m.host, m.id]] : []));
+  expect(hovers).toEqual([
+    [MOCK_HOST, 1],
+    [undefined, 2],
   ]);
 });
 

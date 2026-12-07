@@ -77,6 +77,7 @@ export const REMOTE_TYPES = [
   "code_status",
   "code_log",
   "code_diagnostics",
+  "hover_info",
   "pulls",
   "pull",
   "pull_done",

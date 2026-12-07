@@ -18,6 +18,7 @@
 
 mod diagnostics;
 pub mod discover;
+mod hover;
 pub mod lsp;
 mod server;
 pub mod text;
