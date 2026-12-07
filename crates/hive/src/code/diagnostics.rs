@@ -1,0 +1,274 @@
+//! An open file's diagnostics (30.4b, spike §7): pushed by its server
+//! (`textDocument/publishDiagnostics`, pyright) or pulled from one whose capabilities have
+//! `diagnosticProvider` (`textDocument/diagnostic`, TypeScript 7), turned into the app's UTF-16
+//! offsets in the text they are about, capped, and sent to each session that has the file open
+//! with its own `seq` (`code_diagnostics`).
+
+use std::path::PathBuf;
+
+use hive_protocol::{
+    CODE_DIAGNOSTIC_CODE, CODE_DIAGNOSTIC_TEXT, CODE_DIAGNOSTICS, CodeDiagnostic, CodeSeverity,
+    Control,
+};
+use serde_json::{Map, Value};
+
+use super::text::{self, Position};
+use super::{Key, Manager, State, capped, lsp};
+
+/// An open file: its worktree and path.
+type Id = (String, String);
+
+/// `text` cut at `most` characters, without control characters but line breaks and tabs (a
+/// server's message is often several lines).
+fn clip(text: &str, most: usize) -> String {
+    let kept = |c: &char| !c.is_control() || matches!(c, '\n' | '\t');
+    text.chars().filter(kept).take(most).collect()
+}
+
+/// A position of a server's, untrusted: anything but a number is 0.
+fn position(value: &Value) -> Position {
+    let number = |key: &str| u32::try_from(value[key].as_u64().unwrap_or(0)).unwrap_or(u32::MAX);
+    Position {
+        line: number("line"),
+        character: number("character"),
+    }
+}
+
+/// The server's `diagnostics` (LSP's list) about `doc`: at most [`CODE_DIAGNOSTICS`], their
+/// ranges as offsets in it (`to` never before `from`), their texts clipped.
+pub fn items(doc: &text::Doc, diagnostics: Value) -> Vec<CodeDiagnostic> {
+    let (list, _) = capped(diagnostics, CODE_DIAGNOSTICS);
+    let ends: Vec<Position> = (list.iter())
+        .flat_map(|d| [&d["range"]["start"], &d["range"]["end"]].map(position))
+        .collect();
+    let offsets: Vec<u32> = (doc.offsets(&ends).into_iter())
+        .map(|at| u32::try_from(at).unwrap_or(u32::MAX))
+        .collect();
+    (list.iter().zip(offsets.chunks(2)))
+        .map(|(d, at)| CodeDiagnostic {
+            from: at[0],
+            to: at[1].max(at[0]),
+            severity: match d["severity"].as_u64() {
+                Some(2) => CodeSeverity::Warning,
+                Some(3) => CodeSeverity::Info,
+                Some(4) => CodeSeverity::Hint,
+                // LSP leaves a missing one to the client: an error.
+                _ => CodeSeverity::Error,
+            },
+            message: clip(
+                d["message"].as_str().unwrap_or_default(),
+                CODE_DIAGNOSTIC_TEXT,
+            ),
+            code: match &d["code"] {
+                Value::String(code) => Some(clip(code, CODE_DIAGNOSTIC_CODE)),
+                Value::Number(code) => Some(code.to_string()),
+                _ => None,
+            },
+        })
+        .collect()
+}
+
+/// The field `key` of a server's `value`, taken out (`value[key]` would panic on a value that
+/// is not an object).
+fn take(value: &mut Value, key: &str) -> Value {
+    value.get_mut(key).map(Value::take).unwrap_or_default()
+}
+
+/// The file's URI, as its server knows it.
+fn uri((worktree, path): &Id) -> String {
+    lsp::uri(&PathBuf::from(worktree).join(path).to_string_lossy())
+}
+
+impl Manager {
+    /// Whether `language`'s diagnostics are shown (`code.diagnostics_off`).
+    fn diagnosing(state: &State, language: &str) -> bool {
+        !(state.settings.code.diagnostics_off.iter()).any(|off| off == language)
+    }
+
+    /// `items` for the open file `id`, sent to each session that has it open, at its `seq`.
+    fn send_diagnostics(&self, state: &mut State, id: &Id, items: Vec<CodeDiagnostic>) {
+        let Some(doc) = state.docs.get_mut(id) else {
+            return;
+        };
+        doc.diagnosed = !items.is_empty();
+        for (&session, &seq) in &doc.sessions {
+            let message = Control::CodeDiagnostics {
+                worktree: id.0.clone(),
+                path: id.1.clone(),
+                seq,
+                items: items.clone(),
+            };
+            let _ = self.inner.out.send((Some(session), message));
+        }
+    }
+
+    /// The diagnostics shown for `key`'s open files (of its language when `only_off`, those
+    /// turned off) are taken away: its server stopped, or they were turned off.
+    pub(super) fn clear_diagnostics(&self, state: &mut State, key: &Key, only_off: bool) {
+        let ids: Vec<Id> = (state.docs.iter())
+            .filter(|((w, _), d)| *w == key.0 && d.language == key.1 && d.diagnosed)
+            .filter(|(_, d)| !only_off || !Self::diagnosing(state, &d.language))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.send_diagnostics(state, &id, Vec::new());
+        }
+    }
+
+    /// `textDocument/publishDiagnostics` of `key`'s server: for a file open at it, at the text
+    /// it has (its `version`, when the server says), with the language's diagnostics on.
+    pub(super) fn pushed(&self, state: &mut State, key: &Key, mut params: Value) {
+        let wanted = params["uri"].as_str().unwrap_or_default().to_owned();
+        let version = params["version"].as_i64();
+        let open = (state.docs.iter())
+            .find(|(id, d)| id.0 == key.0 && d.language == key.1 && d.synced && uri(id) == wanted);
+        let Some((id, doc)) = open else {
+            return;
+        };
+        let current = version.is_none_or(|v| v == doc.version);
+        let (Some(text), true) = (&doc.text, current && Self::diagnosing(state, &key.1)) else {
+            return;
+        };
+        let items = items(text, take(&mut params, "diagnostics"));
+        let id = id.clone();
+        self.send_diagnostics(state, &id, items);
+    }
+
+    /// The open file `id` changed at its server (opened, edited): its diagnostics are pulled
+    /// after [`super::Config::pull_after`], unless it changes again first, from a server that
+    /// serves them.
+    pub(super) fn pull_later(&self, state: &mut State, id: &Id, capabilities: &Value) {
+        let Some(doc) = state.docs.get_mut(id) else {
+            return;
+        };
+        if capabilities["diagnosticProvider"].is_null() {
+            return;
+        }
+        doc.pull += 1;
+        let (manager, id, pull) = (self.clone(), id.clone(), doc.pull);
+        let wait = self.inner.config.pull_after;
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            manager.pull(&id, pull).await;
+        });
+    }
+
+    /// Pulls the open file `id`'s diagnostics, unless it changed since its `pull`-th change;
+    /// the answer is dropped when the text moved on meanwhile (the next pull is about that).
+    pub(super) async fn pull(&self, id: &Id, pull: u64) {
+        let asked = {
+            let state = self.state();
+            let doc = state.docs.get(id).filter(|d| d.pull == pull);
+            let doc = doc.filter(|d| Self::diagnosing(&state, &d.language));
+            doc.and_then(|d| Some((d.sessions.first_key_value()?, d.version)))
+                .map(|((&session, &seq), version)| (session, seq, version))
+        };
+        let Some((session, seq, version)) = asked else {
+            return;
+        };
+        let method = "textDocument/diagnostic";
+        let place = (id.0.as_str(), id.1.as_str());
+        let answer = self.request((session, seq), place, method, Map::new(), None);
+        let Ok(mut answer) = answer.await else {
+            return;
+        };
+        let mut state = self.state();
+        let doc = state
+            .docs
+            .get(id)
+            .filter(|d| d.version == version && d.synced);
+        // `unchanged` (a result id the service never sends) or anything else: nothing new.
+        let full = answer["kind"] == "full";
+        if let (Some(text), true) = (doc.and_then(|d| d.text.as_ref()), full) {
+            let items = items(text, take(&mut answer, "items"));
+            self.send_diagnostics(&mut state, id, items);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn diagnostic(range: [(u64, u64); 2], rest: Value) -> Value {
+        let mut d = json!({"range": {
+            "start": {"line": range[0].0, "character": range[0].1},
+            "end": {"line": range[1].0, "character": range[1].1},
+        }});
+        d.as_object_mut()
+            .unwrap()
+            .extend(rest.as_object().unwrap().clone());
+        d
+    }
+
+    #[test]
+    fn a_servers_diagnostics_become_offsets_severities_and_clipped_texts() {
+        let doc = text::Doc::new("let x = 1;\nlet y😀 = x;\n");
+        let list = json!([
+            diagnostic(
+                [(0, 4), (0, 5)],
+                json!({"severity": 1, "message": "a", "code": "E1"})
+            ),
+            diagnostic(
+                [(1, 4), (1, 7)],
+                json!({"severity": 2, "message": "b", "code": 7})
+            ),
+            diagnostic(
+                [(1, 0), (5, 0)],
+                json!({"severity": 3, "message": "c\n\td\u{7}"})
+            ),
+            // Ends before it starts: empty, at its start.
+            diagnostic([(1, 2), (0, 0)], json!({"severity": 4})),
+            // No severity is an error; anything else in place of a number is 0.
+            json!({"range": {"start": {"line": "x"}}, "message": 3, "code": [1]}),
+        ]);
+        let got = items(&doc, list);
+        let item = |from, to, severity, message: &str, code: Option<&str>| CodeDiagnostic {
+            from,
+            to,
+            severity,
+            message: message.into(),
+            code: code.map(str::to_owned),
+        };
+        let expected = [
+            item(4, 5, CodeSeverity::Error, "a", Some("E1")),
+            item(15, 18, CodeSeverity::Warning, "b", Some("7")),
+            item(11, 24, CodeSeverity::Info, "c\n\td", None),
+            item(13, 13, CodeSeverity::Hint, "", None),
+            item(0, 0, CodeSeverity::Error, "", None),
+        ];
+        assert_eq!(got, expected);
+        assert_eq!(items(&doc, json!({"not": "a list"})), []);
+    }
+
+    #[test]
+    fn at_most_500_diagnostics_are_kept_their_texts_clipped() {
+        let doc = text::Doc::new("x");
+        let long = json!({"message": "é".repeat(5000), "code": "c".repeat(500)});
+        let list = Value::Array(vec![diagnostic([(0, 0), (0, 1)], long); 600]);
+        let got = items(&doc, list);
+        assert_eq!(got.len(), CODE_DIAGNOSTICS);
+        assert_eq!(got[0].message.chars().count(), CODE_DIAGNOSTIC_TEXT);
+        assert_eq!(
+            got[0].code.as_deref().map(str::len),
+            Some(CODE_DIAGNOSTIC_CODE)
+        );
+        // The most a message can hold fits in one frame, every character as JSON's longest.
+        let worst = CodeDiagnostic {
+            from: u32::MAX,
+            to: u32::MAX,
+            severity: CodeSeverity::Warning,
+            message: "\u{1}".repeat(CODE_DIAGNOSTIC_TEXT),
+            code: Some("\u{1}".repeat(CODE_DIAGNOSTIC_CODE)),
+        };
+        let message = Control::CodeDiagnostics {
+            worktree: "w".repeat(4096),
+            path: "p".repeat(4096),
+            seq: u64::MAX,
+            items: vec![worst; CODE_DIAGNOSTICS],
+        };
+        let size = serde_json::to_vec(&message).unwrap().len();
+        assert!(size < hive_protocol::MAX_PAYLOAD, "{size}");
+    }
+}

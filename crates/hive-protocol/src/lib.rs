@@ -1538,6 +1538,16 @@ pub enum Control {
         worktree: String,
         path: String,
     },
+    /// Service → app (30.4b): the diagnostics of the open file `path`, at the session's edit
+    /// `seq` (offsets in that text's UTF-16 units), each time its server's change; sent to the
+    /// sessions that have it open only, empty once they are gone (the server stopped, the
+    /// language's diagnostics turned off). At most [`CODE_DIAGNOSTICS`] items.
+    CodeDiagnostics {
+        worktree: String,
+        path: String,
+        seq: u64,
+        items: Vec<CodeDiagnostic>,
+    },
     /// The state of a worktree's language server (30.2a, spike §6.6): sent to every app when it
     /// changes, and as the answer to `code_open` (with that `path`; `language` `None` when no
     /// server is known for the file's type, `state` `unsupported`). `message` is the line the
@@ -3045,6 +3055,34 @@ pub const CODE_CHANGES: usize = 1000;
 pub const CODE_EDIT_TEXT: usize = 1_048_576; // 1 MiB
 /// The most bytes of a server's error output kept, for `code_log`.
 pub const CODE_LOG_LIMIT: usize = 65_536;
+/// The most diagnostics of one file in `code_diagnostics` (30.4b, spike §6.3).
+pub const CODE_DIAGNOSTICS: usize = 500;
+/// The most characters of a diagnostic's message (30.4b): with [`CODE_DIAGNOSTICS`] of them,
+/// even as JSON's six bytes a character, one message stays within [`MAX_PAYLOAD`].
+pub const CODE_DIAGNOSTIC_TEXT: usize = 1000;
+/// The most characters of a diagnostic's code (`E0308`, `reportMissingImports`).
+pub const CODE_DIAGNOSTIC_CODE: usize = 100;
+
+/// A diagnostic of an open file (30.4b): from `from` to `to` (UTF-16 offsets in the text at the
+/// message's `seq`), how serious, the server's message and its code, if any.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeDiagnostic {
+    pub from: u32,
+    pub to: u32,
+    pub severity: CodeSeverity,
+    pub message: String,
+    pub code: Option<String>,
+}
+
+/// How serious a diagnostic is: LSP's four kinds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeSeverity {
+    Error,
+    Warning,
+    Info,
+    Hint,
+}
 
 /// One edit of an open file's buffer (30.2a): the text from `from` to `to` (UTF-16 offsets in
 /// the text before it) replaced by `text`.
@@ -3111,6 +3149,8 @@ pub struct CodeSettings {
     pub idle_minutes: u32,
     /// The languages (ids) whose servers never start.
     pub off: Vec<String>,
+    /// The languages (ids) whose diagnostics are not shown (30.4b): some servers are noisy.
+    pub diagnostics_off: Vec<String>,
     /// The user's own servers, before Hive's for the same files.
     pub servers: Vec<CodeServerSetting>,
 }
@@ -3122,6 +3162,7 @@ impl Default for CodeSettings {
             memory_mib: 3072,
             idle_minutes: 10,
             off: Vec::new(),
+            diagnostics_off: Vec::new(),
             servers: Vec::new(),
         }
     }
@@ -5558,7 +5599,7 @@ mod tests {
         };
         assert_eq!(
             &Frame::control(0, &settings).payload[..],
-            br#"{"type":"settings","settings":{"terminal":{"font_family":"\"Hive Mono\", \"Symbols Nerd Font\", monospace","font_size":13,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"servers":[]}},"problems":["p"]}"#
+            br#"{"type":"settings","settings":{"terminal":{"font_family":"\"Hive Mono\", \"Symbols Nerd Font\", monospace","font_size":13,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]}},"problems":["p"]}"#
         );
         let partial: Control = serde_json::from_str(
             r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"dusk","light_theme":"paper","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,

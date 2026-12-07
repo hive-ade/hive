@@ -671,14 +671,17 @@ fn code(code: &hive_protocol::CodeSettings) -> Result<(), String> {
     range("code.max_servers", code.max_servers, 1, 16)?;
     range("code.memory_mib", code.memory_mib, 256, 65_536)?;
     range("code.idle_minutes", code.idle_minutes, 1, 1440)?;
-    if code.off.len() > CODE_SERVERS * 2 {
-        return Err(format!(
-            "code.off must name at most {} languages",
-            CODE_SERVERS * 2
-        ));
-    }
-    for off in &code.off {
-        language("code.off", off)?;
+    for (name, off) in [
+        ("code.off", &code.off),
+        ("code.diagnostics_off", &code.diagnostics_off),
+    ] {
+        if off.len() > CODE_SERVERS * 2 {
+            let most = CODE_SERVERS * 2;
+            return Err(format!("{name} must name at most {most} languages"));
+        }
+        for id in off {
+            language(name, id)?;
+        }
     }
     if code.servers.len() > CODE_SERVERS {
         return Err(format!(
@@ -1034,6 +1037,7 @@ mod tests {
             let mut settings = Settings::default();
             settings.code.servers = vec![server.clone()];
             settings.code.off = vec!["rust".into(), "type_script-2".into()];
+            settings.code.diagnostics_off = vec!["python".into()];
             change(&mut settings.code);
             check(&settings)
         };
@@ -1081,6 +1085,14 @@ mod tests {
                     "code.off: {:?} is not a language id (letters, digits, - and _)",
                     "x".repeat(65)
                 ),
+            ),
+            (
+                &|c| c.diagnostics_off = vec!["a".into(); 65],
+                "code.diagnostics_off must name at most 64 languages",
+            ),
+            (
+                &|c| c.diagnostics_off = vec!["a.b".into()],
+                "code.diagnostics_off: \"a.b\" is not a language id (letters, digits, - and _)",
             ),
             (
                 &|c| c.servers = vec![c.servers[0].clone(); 33],
@@ -1147,6 +1159,7 @@ mod tests {
             c.memory_mib = 65_536;
             c.idle_minutes = 1440;
             c.off = vec!["x".repeat(64); 64];
+            c.diagnostics_off = vec!["x".repeat(64); 64];
             c.servers = vec![c.servers[0].clone(); 32];
             c.servers[0].files = vec!["*.a".into(); 32];
             c.servers[0].program = "x".repeat(4096);

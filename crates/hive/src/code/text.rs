@@ -54,6 +54,24 @@ impl Doc {
         (at < end).then_some(at)
     }
 
+    /// The offset of each of `positions`, the lines counted once (30.4b): one past its line is
+    /// the line's end (before its break), one past the text the text's end, since a server's
+    /// positions are untrusted.
+    pub fn offsets(&self, positions: &[Position]) -> Vec<usize> {
+        let starts = starts(&self.units);
+        let end = self.units.len();
+        let offset = |p: &Position| {
+            let line = usize::try_from(p.line).unwrap_or(usize::MAX);
+            let Some(&start) = starts.get(line) else {
+                return end;
+            };
+            let last = starts.get(line + 1).map_or(end, |next| next - 1);
+            let character = usize::try_from(p.character).unwrap_or(usize::MAX);
+            start.saturating_add(character).min(last)
+        };
+        positions.iter().map(offset).collect()
+    }
+
     /// Applies `changes` in order, each on the text the one before left; their LSP ranges, each
     /// in the text before it. Refused at the first that is outside the text or would take it
     /// past [`CODE_TEXT_LIMIT`] units (the text is then the one before it). The lines are
@@ -170,6 +188,30 @@ mod tests {
         assert_eq!(at(2, 7).json(), json!({"line": 2, "character": 7}));
         // A `\r` at the very end is a break.
         assert_eq!(Doc::new("x\r").position(2), at(1, 0));
+    }
+
+    #[test]
+    fn a_servers_positions_become_offsets_clamped_to_their_line_and_the_text() {
+        let doc = Doc::new("ab\n😀c\nd");
+        let positions = [
+            at(0, 1),
+            at(1, 2),
+            at(1, 3),
+            // Past its line: the line's end, before its break.
+            at(0, 9),
+            at(1, u32::MAX),
+            // The last line ends with the text; past the last line is the text's end.
+            at(2, 0),
+            at(2, 5),
+            at(3, 0),
+            at(u32::MAX, 0),
+        ];
+        assert_eq!(doc.offsets(&positions), [1, 5, 6, 2, 6, 7, 8, 8, 8]);
+        assert_eq!(Doc::new("").offsets(&[at(0, 0), at(0, 1)]), [0, 0]);
+        // Each is the same as `offset` where that finds one.
+        let within = [at(0, 0), at(0, 2), at(1, 0), at(2, 1)];
+        let one: Vec<usize> = within.iter().map(|&p| doc.offset(p).unwrap()).collect();
+        assert_eq!(doc.offsets(&within), one);
     }
 
     #[test]

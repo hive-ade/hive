@@ -261,6 +261,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::CodeStatus { .. }
         | Control::CodeLog { .. }
         | Control::CodeServers { .. }
+        | Control::CodeDiagnostics { .. }
         | Control::Welcome { .. }
         | Control::VersionMismatch { .. }
         | Control::TerminalOpened { .. }
@@ -494,7 +495,7 @@ tables! {
             | Dirs | EditorTarget | Settings | SettingsFailed | Themes | Theme | Sharing
             | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled
             | CodeOpen | CodeEdit | CodeClose | CodeStatus | RestartCodeServer | TrustProject
-            | GetCodeLog | CodeLog | ListCodeServers | CodeServers;
+            | GetCodeLog | CodeLog | ListCodeServers | CodeServers | CodeDiagnostics;
     }
 }
 

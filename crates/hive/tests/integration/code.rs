@@ -335,10 +335,13 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
         let next = tokio::time::timeout(TIMEOUT * 6, statuses.recv())
             .await
             .unwrap();
-        if let Some(Control::CodeStatus {
-            state: CodeState::Ready,
-            ..
-        }) = next
+        if let Some((
+            None,
+            Control::CodeStatus {
+                state: CodeState::Ready,
+                ..
+            },
+        )) = next
         {
             break;
         }

@@ -1085,6 +1085,21 @@
     "text": "error: no Cargo.toml"
   },
   {
+    "type": "code_diagnostics",
+    "worktree": "/r",
+    "path": "src/main.rs",
+    "seq": 3,
+    "items": [
+      {
+        "from": 4,
+        "to": 9,
+        "severity": "error",
+        "message": "mismatched types",
+        "code": "E0308"
+      }
+    ]
+  },
+  {
     "type": "code_servers",
     "servers": [
       {
@@ -1159,6 +1174,7 @@
         "memory_mib": 3072,
         "idle_minutes": 10,
         "off": [],
+        "diagnostics_off": [],
         "servers": []
       }
     },

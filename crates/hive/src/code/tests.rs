@@ -71,7 +71,7 @@ impl FakeClock {
 struct Fixture {
     dir: tempfile::TempDir,
     manager: Manager,
-    out: mpsc::UnboundedReceiver<Control>,
+    out: mpsc::UnboundedReceiver<Out>,
     clock: FakeClock,
     memory: Arc<AtomicU64>,
     settings: Settings,
@@ -94,6 +94,7 @@ fn config() -> Config {
         start_time: Duration::from_secs(10),
         query_time: Duration::from_secs(10),
         tick: Duration::from_millis(10),
+        pull_after: Duration::from_millis(20),
         ..Config::default()
     }
 }
@@ -198,12 +199,15 @@ impl Fixture {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             let next = tokio::time::timeout_at(deadline, self.out.recv()).await;
-            let Ok(Some(Control::CodeStatus {
-                state: got,
-                message,
-                path,
-                ..
-            })) = next
+            let Ok(Some((
+                None,
+                Control::CodeStatus {
+                    state: got,
+                    message,
+                    path,
+                    ..
+                },
+            ))) = next
             else {
                 panic!("no {state:?} status: {next:?}");
             };
@@ -230,6 +234,35 @@ impl Fixture {
     fn settings_changed(&self) {
         self.manager
             .settings_changed(&self.settings, OsString::new());
+    }
+
+    /// Waits (at most 10 s) for the next diagnostics sent to a session, passing over the
+    /// statuses: the session, the path, the `seq` and the items (30.4b).
+    async fn diagnostics(&mut self) -> (u64, String, u64, Vec<hive_protocol::CodeDiagnostic>) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let next = tokio::time::timeout_at(deadline, self.out.recv()).await;
+            match next {
+                Ok(Some((None, Control::CodeStatus { .. }))) => {}
+                Ok(Some((
+                    Some(session),
+                    Control::CodeDiagnostics {
+                        path, seq, items, ..
+                    },
+                ))) => {
+                    return (session, path, seq, items);
+                }
+                other => panic!("no diagnostics: {other:?}"),
+            }
+        }
+    }
+
+    /// Asserts that no session is sent diagnostics for a while (the statuses passed over).
+    async fn no_diagnostics(&mut self) {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        while let Ok(next) = self.out.try_recv() {
+            assert!(next.0.is_none(), "{next:?}");
+        }
     }
 }
 
@@ -612,10 +645,13 @@ async fn past_the_most_servers_the_least_recently_used_stops_and_starts_again_wh
     assert!(
         matches!(
             first,
-            Some(Control::CodeStatus {
-                state: CodeState::Starting,
-                ..
-            })
+            Some((
+                None,
+                Control::CodeStatus {
+                    state: CodeState::Starting,
+                    ..
+                }
+            ))
         ),
         "{first:?}"
     );
@@ -659,9 +695,12 @@ async fn an_edit_counts_as_a_use_for_the_least_recently_used() {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let next = tokio::time::timeout_at(deadline, fixture.out.recv()).await;
-        let Ok(Some(Control::CodeStatus {
-            state, worktree, ..
-        })) = next
+        let Ok(Some((
+            None,
+            Control::CodeStatus {
+                state, worktree, ..
+            },
+        ))) = next
         else {
             panic!("no stopped status: {next:?}");
         };
@@ -685,7 +724,7 @@ async fn a_server_already_stopped_is_not_stopped_again_for_another() {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let next = tokio::time::timeout_at(deadline, fixture.out.recv()).await;
-        let Ok(Some(Control::CodeStatus { state, message, .. })) = next else {
+        let Ok(Some((None, Control::CodeStatus { state, message, .. }))) = next else {
             panic!("no ready status: {next:?}");
         };
         assert_ne!(state, CodeState::Stopped, "{message:?}");
@@ -978,6 +1017,7 @@ async fn the_system_manager_reads_this_machines_memory() {
     );
     assert!(manager.inner.clock.now() <= Instant::now());
     assert_eq!(manager.inner.config.grace, Duration::from_secs(2));
+    assert_eq!(manager.inner.config.pull_after, Duration::from_millis(300));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1154,4 +1194,170 @@ async fn a_query_right_after_a_reopen_counts_from_it() {
         .manager
         .request((1, 0), (&w, "a.fk"), "test/echo", Map::new(), None);
     assert_eq!(asked.await, Ok(json!({"method": "test/echo"})));
+}
+
+/// The fake server's diagnostics (`push=N`, `pull=N`) in `abc\ndef\n`: from line 0 character 1
+/// to line 1 character 2, the severity going round.
+fn fake_items(count: usize) -> Vec<hive_protocol::CodeDiagnostic> {
+    use hive_protocol::CodeSeverity::{Error, Hint, Info, Warning};
+    (0..count)
+        .map(|i| hive_protocol::CodeDiagnostic {
+            from: 1,
+            to: 6,
+            severity: [Error, Warning, Info, Hint][i % 4],
+            message: format!("problem {i}"),
+            code: Some(i.to_string()),
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pushed_diagnostics_reach_each_session_with_the_file_open_at_its_seq() {
+    let mut fixture = Fixture::new(&["push=2"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    // The one for a file never opened (pushed first) is dropped.
+    let expected = (1, "a.fk".to_owned(), 0, fake_items(2));
+    assert_eq!(fixture.diagnostics().await, expected);
+    assert_eq!(fixture.edit(1, &[(8, 8, "x")]), Ok(()));
+    assert_eq!(
+        fixture.diagnostics().await,
+        (1, "a.fk".into(), 1, fake_items(2))
+    );
+    // A second app opens it: each hears at its own seq.
+    fixture.open_as(2, "w", "a.fk", Some("abc\ndef\n"));
+    // (Its server closed it first, and may clear it then: passed over.)
+    let mut both = Vec::new();
+    while both.len() < 2 {
+        let next = fixture.diagnostics().await;
+        if !next.3.is_empty() {
+            both.push(next);
+        }
+    }
+    both.sort_by_key(|d| d.0);
+    let at = |session, seq| (session, "a.fk".to_owned(), seq, fake_items(2));
+    assert_eq!(both, [at(1, 1), at(2, 0)]);
+    // Closed by both: what the server says of it then (pyright clears it) is nobody's.
+    let w = fixture.worktree("w");
+    fixture.manager.close(2, &w, "a.fk");
+    fixture.manager.close(1, &w, "a.fk");
+    fixture.logged("textDocument/didClose", 1).await;
+    fixture.no_diagnostics().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn at_most_500_diagnostics_of_a_file_are_sent() {
+    let mut fixture = Fixture::new(&["push=600"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    let (_, _, _, items) = fixture.diagnostics().await;
+    assert_eq!(items, fake_items(500));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn diagnostics_pushed_for_another_version_of_the_text_are_dropped() {
+    let mut fixture = Fixture::new(&["stale"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    fixture.status(CodeState::Ready).await;
+    fixture.logged("textDocument/didOpen", 1).await;
+    assert_eq!(fixture.edit(1, &[(0, 0, "x")]), Ok(()));
+    fixture.logged("textDocument/didChange", 1).await;
+    fixture.no_diagnostics().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_server_or_diagnostics_turned_off_take_them_away() {
+    let mut fixture = Fixture::new(&["push=1"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    assert_eq!(fixture.diagnostics().await.3, fake_items(1));
+    // Another setting changed: they stay.
+    fixture.settings.code.idle_minutes = 20;
+    fixture.settings_changed();
+    fixture.no_diagnostics().await;
+    // The server started again: gone until it says them again.
+    fixture.manager.restart(&fixture.worktree("w"), "fake");
+    assert_eq!(
+        fixture.diagnostics().await,
+        (1, "a.fk".into(), 0, Vec::new())
+    );
+    assert_eq!(fixture.diagnostics().await.3, fake_items(1));
+    // Turned off for its language: gone, and what it pushes after is dropped.
+    fixture.settings.code.diagnostics_off = vec!["fake".into()];
+    fixture.settings_changed();
+    assert_eq!(
+        fixture.diagnostics().await,
+        (1, "a.fk".into(), 0, Vec::new())
+    );
+    assert_eq!(fixture.edit(1, &[(0, 0, "x")]), Ok(()));
+    fixture.logged("textDocument/didChange", 1).await;
+    fixture.no_diagnostics().await;
+    // Taken away once: a server stopping then has nothing to take.
+    fixture.manager.restart(&fixture.worktree("w"), "fake");
+    fixture.no_diagnostics().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_serves_diagnostics_is_asked_once_typing_pauses() {
+    let mut fixture = Fixture::new(&["pull=3"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    assert_eq!(
+        fixture.diagnostics().await,
+        (1, "a.fk".into(), 0, fake_items(3))
+    );
+    let asked = fixture.logged("textDocument/diagnostic", 1).await;
+    let uri = lsp::uri(&format!("{}/a.fk", fixture.worktree("w")));
+    assert_eq!(asked[0]["textDocument"]["uri"], json!(uri));
+    // Two edits in a row: one pull, about the last.
+    assert_eq!(fixture.edit(1, &[(0, 0, "x")]), Ok(()));
+    assert_eq!(fixture.edit(2, &[(0, 1, "")]), Ok(()));
+    assert_eq!(
+        fixture.diagnostics().await,
+        (1, "a.fk".into(), 2, fake_items(3))
+    );
+    fixture.no_diagnostics().await;
+    assert_eq!(fixture.logged("textDocument/diagnostic", 2).await.len(), 2);
+    // Turned off: never asked.
+    fixture.settings.code.diagnostics_off = vec!["fake".into()];
+    fixture.settings_changed();
+    assert_eq!(fixture.diagnostics().await.3, Vec::new());
+    assert_eq!(fixture.edit(3, &[(0, 0, "y")]), Ok(()));
+    fixture.logged("textDocument/didChange", 3).await;
+    fixture.no_diagnostics().await;
+    assert_eq!(fixture.logged("textDocument/diagnostic", 2).await.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pulled_answer_about_a_text_since_changed_is_dropped() {
+    let mut fixture = Fixture::new(&["pull=1", "pull-wait"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    // Asked about seq 0; changed while the server thinks.
+    fixture.logged("textDocument/diagnostic", 1).await;
+    assert_eq!(fixture.edit(1, &[(8, 8, "x")]), Ok(()));
+    let started = Instant::now();
+    assert_eq!(
+        fixture.diagnostics().await,
+        (1, "a.fk".into(), 1, fake_items(1))
+    );
+    // The first answer (500 ms in) was dropped: this is the second, and the last.
+    assert!(started.elapsed() >= Duration::from_millis(700));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    fixture.no_diagnostics().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_without_diagnostics_to_serve_is_never_asked_for_them() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "abc");
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(fixture.edit(1, &[(0, 0, "x")]), Ok(()));
+    fixture.logged("textDocument/didChange", 1).await;
+    fixture.no_diagnostics().await;
+    let log = log_lines(&fixture.log());
+    assert!(log.iter().all(|l| l["method"] != "textDocument/diagnostic"));
+    // A pull outlived by its file, or by a later change, asks nothing.
+    let id = (fixture.worktree("w"), "a.fk".to_owned());
+    fixture.manager.pull(&id, 99).await;
+    fixture
+        .manager
+        .pull(&("w".into(), "gone.fk".into()), 0)
+        .await;
+    fixture.no_diagnostics().await;
 }

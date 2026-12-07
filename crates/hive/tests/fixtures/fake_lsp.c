@@ -17,7 +17,11 @@
  *   memory        takes 64 MB at start
  *   slow-init     waits 2 s before answering `initialize`
  *   noread        never reads its input (a signal ends it)
- *   diagnostics   on `initialized`, pushes `textDocument/publishDiagnostics`
+ *   push=N        after each `didOpen` and `didChange`, pushes N diagnostics for that file at its
+ *                 version (first one for a file never opened), and none on `didClose`
+ *   stale         as `push=2`, at the version before the file's
+ *   pull=N        serves diagnostics (`diagnosticProvider`): `textDocument/diagnostic` answers N
+ *   pull-wait     with `pull=N`, answers each `textDocument/diagnostic` 500 ms late
  *
  * Every message it reads is appended, one per line, to the file a `log=<path>` argument names. Other
  * requests are answered `{"method": <their method>}`; `test/error` with an error, `test/big`
@@ -66,6 +70,45 @@ static long number_field(const char *body, const char *key) {
   return strtol(at + strlen(pattern), NULL, 10);
 }
 
+/* The integer value of the argument `name=N`, or -1. */
+static long arg_number(int argc, char **argv, const char *name) {
+  size_t n = strlen(name);
+  for (int i = 1; i < argc; i++)
+    if (strncmp(argv[i], name, n) == 0 && argv[i][n] == '=') return strtol(argv[i] + n + 1, NULL, 10);
+  return -1;
+}
+
+/* `count` diagnostics as a JSON list, each from line 0 character 1 to line 1 character 2, its
+ * severity going round 1 to 4; freed by the caller. */
+static char *diagnostic_list(long count) {
+  size_t size = 160 * (size_t)(count > 0 ? count : 0) + 8;
+  char *list = malloc(size);
+  if (!list) exit(4);
+  int n = snprintf(list, size, "[");
+  for (long i = 0; i < count; i++)
+    n += snprintf(list + n, size - n,
+                  "%s{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":1,\"character\":2}},"
+                  "\"severity\":%ld,\"code\":%ld,\"message\":\"problem %ld\"}",
+                  i ? "," : "", i % 4 + 1, i, i);
+  snprintf(list + n, size - n, "]");
+  return list;
+}
+
+/* Pushes `count` diagnostics for `uri` at `version` (none: -1). */
+static void push(const char *uri, long version, long count) {
+  char *list = diagnostic_list(count);
+  size_t size = strlen(list) + strlen(uri) + 160;
+  char *body = malloc(size);
+  if (!body) exit(4);
+  if (version < 0)
+    snprintf(body, size, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"%s\",\"diagnostics\":%s}}", uri, list);
+  else
+    snprintf(body, size, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"%s\",\"version\":%ld,\"diagnostics\":%s}}", uri, version, list);
+  send_body(body);
+  free(body);
+  free(list);
+}
+
 static void log_line(const char *body) {
   const char *file = log_path;
   if (!file) return;
@@ -99,6 +142,8 @@ int main(int argc, char **argv) {
     if (strncmp(argv[i], "log=", 4) == 0) log_path = argv[i] + 4;
   char reply[1024];
   long slow = -1;
+  long pushed = has(argc, argv, "stale") ? 2 : arg_number(argc, argv, "push");
+  long pulled = arg_number(argc, argv, "pull");
   if (has(argc, argv, "crash-start")) return 3;
   while (has(argc, argv, "noread")) pause();
   if (has(argc, argv, "hang")) signal(SIGTERM, SIG_IGN);
@@ -125,8 +170,9 @@ int main(int argc, char **argv) {
     if (strcmp(method, "initialize") == 0) {
       if (has(argc, argv, "slow-init")) sleep(2);
       snprintf(reply, sizeof reply,
-               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d}}}",
-               id, has(argc, argv, "full") ? 1 : 2);
+               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d%s}}}",
+               id, has(argc, argv, "full") ? 1 : 2,
+               pulled >= 0 ? ",\"diagnosticProvider\":{\"interFileDependencies\":false,\"workspaceDiagnostics\":false}" : "");
       send_body(reply);
       if (has(argc, argv, "flood")) {
         printf("Content-Length: 17000000\r\n\r\n{");
@@ -146,13 +192,21 @@ int main(int argc, char **argv) {
       }
       if (has(argc, argv, "progress-end"))
         send_body("{\"jsonrpc\":\"2.0\",\"method\":\"$/progress\",\"params\":{\"token\":\"t\",\"value\":{\"kind\":\"end\"}}}");
-      if (has(argc, argv, "diagnostics"))
-        send_body("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///w/a.fk\",\"diagnostics\":[]}}");
       if (has(argc, argv, "asks")) {
         send_body("{\"jsonrpc\":\"2.0\",\"id\":2001,\"method\":\"workspace/configuration\",\"params\":{\"items\":[{},{}]}}");
         send_body("{\"jsonrpc\":\"2.0\",\"id\":2002,\"method\":\"client/registerCapability\",\"params\":{}}");
         send_body("{\"jsonrpc\":\"2.0\",\"id\":2003,\"method\":\"unknown/method\",\"params\":{}}");
         send_body("{\"jsonrpc\":\"2.0\",\"method\":\"window/logMessage\",\"params\":{\"type\":3,\"message\":\"hi\"}}");
+      }
+    } else if (pushed >= 0 && strncmp(method, "textDocument/did", 16) == 0) {
+      char uri[1024] = "";
+      string_field(body, "uri", uri, sizeof uri);
+      long version = number_field(body, "version");
+      if (strcmp(method, "textDocument/didClose") == 0) {
+        push(uri, -1, 0);
+      } else {
+        push("file:///elsewhere.fk", -1, 1);
+        push(uri, has(argc, argv, "stale") ? version - 1 : version, pushed);
       }
     } else if (strcmp(method, "shutdown") == 0) {
       if (!has(argc, argv, "hang") && !has(argc, argv, "deaf")) {
@@ -177,6 +231,16 @@ int main(int argc, char **argv) {
         snprintf(reply, sizeof reply,
                  "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"error\":{\"code\":-32000,\"message\":\"it failed\"}}", id);
         send_body(reply);
+      } else if (strcmp(method, "textDocument/diagnostic") == 0 && pulled >= 0) {
+        if (has(argc, argv, "pull-wait")) usleep(500 * 1000);
+        char *list = diagnostic_list(pulled);
+        size_t size = strlen(list) + 128;
+        char *answer = malloc(size);
+        if (!answer) return 4;
+        snprintf(answer, size, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"kind\":\"full\",\"items\":%s}}", id, list);
+        send_body(answer);
+        free(answer);
+        free(list);
       } else if (strcmp(method, "test/big") == 0) {
         size_t size = 3000 * 6 + 128;
         char *big = malloc(size);

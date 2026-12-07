@@ -16,6 +16,7 @@
 //! - **Queries** (30.2b–30.4c): [`Manager::request`] sends any request about an open file and
 //!   waits for its answer, which a later [`Manager::cancel`] ends; [`capped`] cuts a list.
 
+mod diagnostics;
 pub mod discover;
 pub mod lsp;
 mod server;
@@ -45,6 +46,10 @@ pub const DOCS: usize = 256;
 
 /// A query of an app's (30.2b–30.4c): its session and its own id, to cancel it.
 pub type QueryId = (u64, u64);
+
+/// A message for the apps: to one session's (an open file's diagnostics, 30.4b), or to every
+/// app's (`None`: the servers' statuses).
+pub type Out = (Option<u64>, Control);
 
 /// Where the manager reads the time (a fake one in the tests).
 pub trait Clock: Send + Sync {
@@ -80,6 +85,9 @@ pub struct Config {
     pub crash_window: Duration,
     /// How long after its second and its third crash a server starts again.
     pub restart_after: [Duration; 2],
+    /// How long after a file opened or changed its diagnostics are pulled (30.4b), so typing
+    /// pulls once it pauses.
+    pub pull_after: Duration,
 }
 
 impl Default for Config {
@@ -92,6 +100,7 @@ impl Default for Config {
             memory_every: Duration::from_secs(10),
             crash_window: Duration::from_secs(600),
             restart_after: [Duration::from_secs(10), Duration::from_secs(60)],
+            pull_after: Duration::from_millis(300),
         }
     }
 }
@@ -132,8 +141,8 @@ struct Inner {
     clock: Box<dyn Clock>,
     memory: Memory,
     config: Config,
-    /// The statuses for every app.
-    out: mpsc::UnboundedSender<Control>,
+    /// The statuses for every app, and the diagnostics for a session's.
+    out: mpsc::UnboundedSender<Out>,
     events: mpsc::UnboundedSender<Event>,
     state: Mutex<State>,
     /// The servers being stopped.
@@ -172,6 +181,11 @@ struct Doc {
     version: i64,
     /// Whether the server has it open (`didOpen` sent).
     synced: bool,
+    /// Whether its sessions were last sent diagnostics (30.4b), to take away when its server
+    /// stops.
+    diagnosed: bool,
+    /// How many times it changed at its server, so a pull waits for the last (30.4b).
+    pull: u64,
 }
 
 struct Server {
@@ -264,9 +278,10 @@ impl State {
 }
 
 impl Manager {
-    /// A manager sending every app's statuses to `out`; [`Manager::run`] drives it.
+    /// A manager sending every app's statuses (and a session's diagnostics) to `out`;
+    /// [`Manager::run`] drives it.
     pub fn new(
-        out: mpsc::UnboundedSender<Control>,
+        out: mpsc::UnboundedSender<Out>,
         config: Config,
         clock: Box<dyn Clock>,
         memory: Memory,
@@ -289,7 +304,7 @@ impl Manager {
     }
 
     /// A manager on the machine's clock and processes.
-    pub fn system(out: mpsc::UnboundedSender<Control>) -> (Self, Driver) {
+    pub fn system(out: mpsc::UnboundedSender<Out>) -> (Self, Driver) {
         let memory = |pid: u32| {
             let pgrp = i32::try_from(pid).unwrap_or_default();
             crate::procs::group_memory(crate::procs::Source::System, pgrp)
@@ -373,6 +388,8 @@ impl Manager {
             sessions,
             version: 0,
             synced: false,
+            diagnosed: false,
+            pull: 0,
         };
         // No server is started for a file it may not see.
         let start = doc.text.is_some();
@@ -495,7 +512,7 @@ impl Manager {
         if let Some(server) = state.servers.get_mut(key) {
             self.launch(server, key, generation, path, now);
             let project = server.project.clone();
-            unsync(state, key);
+            self.unsync(state, key);
             self.publish(state, key, &project);
         }
     }
@@ -562,7 +579,7 @@ impl Manager {
             server.progress = None;
             self.end(server.running.take());
             let project = server.project.clone();
-            unsync(state, key);
+            self.unsync(state, key);
             self.publish(state, key, &project);
         }
     }
@@ -570,7 +587,7 @@ impl Manager {
     /// Stops `key`'s server and forgets it; nobody is told (what follows says why).
     fn remove(&self, state: &mut State, key: &Key) {
         self.end(state.servers.remove(key).and_then(|server| server.running));
-        unsync(state, key);
+        self.unsync(state, key);
     }
 
     /// Ends `running`, if any, in the background ([`Manager::shutdown`] waits for it).
@@ -608,6 +625,7 @@ impl Manager {
             "text": text,
         });
         running.notify("textDocument/didOpen", json!({ "textDocument": item }));
+        self.pull_later(state, id, &running.capabilities());
     }
 
     /// Forgets the open file `path` of `worktree`, closing it at its server.
@@ -703,6 +721,7 @@ impl Manager {
                 "contentChanges": changes,
             });
             running.notify("textDocument/didChange", params);
+            self.pull_later(&mut state, &id, &running.capabilities());
         }
         Ok(())
     }
@@ -780,6 +799,7 @@ impl Manager {
                 .collect();
             for (key, project) in &open {
                 self.publish(&mut state, key, project);
+                self.clear_diagnostics(&mut state, key, true);
             }
             (open.into_iter())
                 .filter(|(key, project)| {
@@ -945,8 +965,17 @@ impl Manager {
                 let project = server.project.clone();
                 self.publish(&mut state, &key, &project);
             }
-            // Diagnostics pushed: 30.4b's to show.
-            Event::Notified { .. } => {}
+            // `publishDiagnostics`, the only one handed on.
+            Event::Notified {
+                key,
+                generation,
+                params,
+                ..
+            } => {
+                if current(&mut state, &key, generation).is_some() {
+                    self.pushed(&mut state, &key, params);
+                }
+            }
             Event::Exited {
                 key,
                 generation,
@@ -981,7 +1010,7 @@ impl Manager {
                     )),
                 };
                 let project = server.project.clone();
-                unsync(&mut state, &key);
+                self.unsync(&mut state, &key);
                 if crashes == 1 {
                     self.spawn(&mut state, &key, now);
                 } else {
@@ -1060,6 +1089,16 @@ impl Manager {
         }
     }
 
+    /// `key`'s open files are no longer open at its server: their diagnostics go.
+    fn unsync(&self, state: &mut State, key: &Key) {
+        self.clear_diagnostics(state, key, false);
+        for ((worktree, _), doc) in state.docs.iter_mut() {
+            if *worktree == key.0 && doc.language == key.1 {
+                doc.synced = false;
+            }
+        }
+    }
+
     /// `key`'s status: its server's, else why none runs.
     fn current(&self, state: &mut State, key: &Key, project: &str) -> Status {
         if let Some(status) = gate(&state.settings, project, &key.1) {
@@ -1114,7 +1153,7 @@ impl Manager {
         }
         state.sent.insert(key.clone(), now);
         let status = self.status(state, key, project, None);
-        let _ = self.inner.out.send(status);
+        let _ = self.inner.out.send((None, status));
     }
 }
 
@@ -1136,15 +1175,6 @@ fn open_for(state: &State, key: &Key) -> bool {
 fn used(state: &mut State, key: &Key, now: Instant) {
     if let Some(server) = state.servers.get_mut(key) {
         server.last_used = now;
-    }
-}
-
-/// `key`'s open files are no longer open at its server.
-fn unsync(state: &mut State, key: &Key) {
-    for ((worktree, _), doc) in state.docs.iter_mut() {
-        if *worktree == key.0 && doc.language == key.1 {
-            doc.synced = false;
-        }
     }
 }
 

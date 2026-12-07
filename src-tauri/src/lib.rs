@@ -3308,6 +3308,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "file_op_failed",
     "code_status",
     "code_log",
+    "code_diagnostics",
     "pulls",
     "pull",
     "pull_done",

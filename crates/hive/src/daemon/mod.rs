@@ -596,7 +596,12 @@ struct State {
     /// Code intelligence's language servers (30.2a).
     code: crate::code::Manager,
     /// What drives them, and their statuses for the apps, until [`serve`] takes them.
-    code_driver: std::sync::Mutex<Option<(crate::code::Driver, mpsc::UnboundedReceiver<Control>)>>,
+    code_driver: std::sync::Mutex<
+        Option<(
+            crate::code::Driver,
+            mpsc::UnboundedReceiver<crate::code::Out>,
+        )>,
+    >,
 }
 
 /// An app connection's link (26.15): what its `hello` asked for.

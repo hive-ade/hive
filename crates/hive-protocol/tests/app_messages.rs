@@ -240,6 +240,7 @@ sort! {
         | CodeStatus
         | CodeLog
         | CodeServers
+        | CodeDiagnostics
         | EditorTarget
         | Settings
         | SettingsFailed
@@ -978,6 +979,18 @@ fn samples() -> Vec<Control> {
             worktree: s("/r"),
             language: s("rust"),
             text: s("error: no Cargo.toml"),
+        },
+        CodeDiagnostics {
+            worktree: s("/r"),
+            path: s("src/main.rs"),
+            seq: 3,
+            items: vec![CodeDiagnostic {
+                from: 4,
+                to: 9,
+                severity: CodeSeverity::Error,
+                message: s("mismatched types"),
+                code: Some(s("E0308")),
+            }],
         },
         CodeServers {
             servers: vec![CodeServerInfo {

@@ -623,6 +623,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "CodeStatus",
     "CodeLog",
     "CodeServers",
+    "CodeDiagnostics",
     "AgentListed",
     "AgentsListed",
     "Welcome",

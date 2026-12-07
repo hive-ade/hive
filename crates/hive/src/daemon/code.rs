@@ -13,8 +13,8 @@ use crate::code::discover;
 use crate::file;
 use crate::projects::Projects;
 
-/// Drives the language servers and sends their statuses to every app, until the servers are
-/// shut down (the service ends).
+/// Drives the language servers and sends their statuses to every app (an open file's
+/// diagnostics to the session that has it), until the servers are shut down (the service ends).
 pub(super) async fn drive(state: Arc<State>) {
     let taken = state
         .code_driver
@@ -27,7 +27,7 @@ pub(super) async fn drive(state: Arc<State>) {
         tokio::pin!(running);
         loop {
             tokio::select! {
-                Some(status) = statuses.recv() => state.to_app(0, &status).await,
+                Some(out) = statuses.recv() => state.code_out(out).await,
                 () = &mut running => return,
             }
         }
@@ -51,6 +51,17 @@ fn seen(text: String) -> Option<String> {
 }
 
 impl State {
+    /// A message of the servers': to every app, or to the session it is for while it is there.
+    async fn code_out(&self, (to, message): crate::code::Out) {
+        let Some(id) = to else {
+            return self.to_app(0, &message).await;
+        };
+        let session = self.apps.all().into_iter().find(|s| s.id == id);
+        if let Some(session) = session {
+            self.reply(&session, 0, &message);
+        }
+    }
+
     /// `code_open`: opened now, on the frame loop, so the session's edits that follow find it;
     /// answered with the file's server's status off it (a server is found, which may run its
     /// `--version`).
@@ -167,6 +178,38 @@ mod tests {
         assert_eq!(seen(emoji + "x"), None);
         assert_eq!(seen("a\0b".into()), None);
         assert_eq!(seen(String::new()), Some(String::new()));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_files_diagnostics_go_to_its_session_alone_and_statuses_to_every_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let (one, mut one_rx, _) = super::super::test_app(&state, None);
+        let (_two, mut two_rx, _) = super::super::test_app(&state, None);
+        let got = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<hive_protocol::Frame>| {
+            let frame = rx.try_recv().ok()?;
+            serde_json::from_slice::<Control>(&frame.payload).ok()
+        };
+        let diagnostics = Control::CodeDiagnostics {
+            worktree: "/w".into(),
+            path: "a.rs".into(),
+            seq: 2,
+            items: Vec::new(),
+        };
+        state.code_out((Some(one.id), diagnostics.clone())).await;
+        assert_eq!(got(&mut one_rx), Some(diagnostics.clone()));
+        assert_eq!(got(&mut two_rx), None);
+        // A session gone gets nothing, nor does anyone else.
+        state.code_out((Some(one.id + 100), diagnostics)).await;
+        assert_eq!((got(&mut one_rx), got(&mut two_rx)), (None, None));
+        let log = Control::CodeLog {
+            worktree: "/w".into(),
+            language: "rust".into(),
+            text: String::new(),
+        };
+        state.code_out((None, log.clone())).await;
+        assert_eq!(got(&mut one_rx), Some(log.clone()));
+        assert_eq!(got(&mut two_rx), Some(log));
     }
 
     #[tokio::test(flavor = "multi_thread")]
