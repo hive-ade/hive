@@ -6,7 +6,7 @@ use hive_protocol::{CodeRange, HOVER_LIMIT};
 use serde_json::{Map, Value};
 
 use super::text::Position;
-use super::{Manager, up};
+use super::{Manager, provides};
 
 impl Manager {
     /// `hover` of the session `session`: the Markdown of the name at the UTF-16 offset `at` of
@@ -20,7 +20,7 @@ impl Manager {
         at: u32,
         id: u64,
     ) -> (String, Option<CodeRange>) {
-        let Some(position) = self.hover_position((worktree, path), at) else {
+        let Some(position) = self.hover_position((session, seq), (worktree, path), at) else {
             return (String::new(), None);
         };
         let params = Map::from_iter([("position".to_owned(), position.json())]);
@@ -33,21 +33,20 @@ impl Manager {
         (clip(markdown(&answer["contents"])), range)
     }
 
-    /// The LSP position of `at` in the open file, when its server is up and can hover.
-    fn hover_position(&self, (worktree, path): (&str, &str), at: u32) -> Option<Position> {
-        let state = self.state();
-        let doc = state.docs.get(&(worktree.to_owned(), path.to_owned()))?;
-        let key = (worktree.to_owned(), doc.language.clone());
-        let (running, _) = up(&state, &key)?;
-        // `true` or the server's hover options.
-        if matches!(
-            running.capabilities()["hoverProvider"],
-            Value::Null | Value::Bool(false)
-        ) {
-            return None;
-        }
+    /// The LSP position of `at` in the session's text at `seq`, when its server can hover.
+    fn hover_position(
+        &self,
+        (session, seq): (u64, u64),
+        (worktree, path): (&str, &str),
+        at: u32,
+    ) -> Option<Position> {
         let at = usize::try_from(at).ok()?;
-        Some(doc.text.as_ref()?.position(at))
+        let found = self.with_text((session, seq), (worktree, path), |doc, language| {
+            (doc.position(at), language.to_owned())
+        });
+        let (position, language) = found.ok()??;
+        let caps = self.capabilities(worktree, &language)?;
+        provides(&caps, "hoverProvider").then_some(position)
     }
 
     /// The answer's `range` as offsets of the session's text, while it is still the one at
@@ -58,17 +57,13 @@ impl Manager {
         (worktree, path): (&str, &str),
         range: &Value,
     ) -> Option<CodeRange> {
-        let state = self.state();
-        let doc = state.docs.get(&(worktree.to_owned(), path.to_owned()))?;
-        if doc.sessions.get(&session) != Some(&seq) {
-            return None;
-        }
-        let text = doc.text.as_ref()?;
-        let offset = |end: &str| {
-            let at = text.offset(position(&range[end])?)?;
-            u32::try_from(at).ok()
-        };
-        let (from, to) = (offset("start")?, offset("end")?);
+        let ends = [position(&range["start"])?, position(&range["end"])?];
+        let found = self.with_text((session, seq), (worktree, path), |text, _| {
+            text.offsets(&ends)
+        });
+        let unit = |at: Option<usize>| u32::try_from(at?).ok();
+        let offsets = found.ok()??;
+        let (from, to) = (unit(offsets[0])?, unit(offsets[1])?);
         (from <= to).then_some(CodeRange { from, to })
     }
 }

@@ -76,6 +76,8 @@ export const REMOTE_TYPES = [
   // A worktree's language server (30.2a): applied to that host's files.
   "code_status",
   "code_log",
+  // Occurrences under the editor's cursor (30.2b): matched to the query by its id.
+  "occurrences",
   "hover_info",
   "symbols",
   "pulls",

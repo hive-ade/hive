@@ -11,6 +11,17 @@ import type { Transport } from ".";
 const send = (cmd: string, args?: InvokeArgs) => showFailure(invoke<void>(cmd, args));
 
 /**
+ * A code query (30.2b–30.4c), sent without the failure toast: it goes at every rest of the
+ * cursor or pointer, and the editor falls back on its own when it cannot go (the promise
+ * still rejects, already handled, as `send`'s).
+ */
+const quiet = (cmd: string, args?: InvokeArgs) => {
+  const action = invoke<void>(cmd, args);
+  action.catch(() => {});
+  return action;
+};
+
+/**
  * The host the UI's requests about spaces, projects, worktrees, files and sessions go to (26.18):
  * the shown one's (`HiveState.host`), whose data the UI shows; absent for the local service.
  */
@@ -143,10 +154,13 @@ export const tauriTransport: Transport = {
   trustProject: (project, allowed) => hosted("trust_project", { project, allowed }),
   getCodeLog: (worktree, language) => hosted("get_code_log", { worktree, language }),
   listCodeServers: () => send("list_code_servers"),
+  findOccurrences: (id, worktree, path, seq, at, on) =>
+    quiet("find_occurrences", { id, worktree, path, seq, at, host: on ?? undefined }),
+  cancelQuery: (id, on) => quiet("cancel_query", { id, host: on ?? undefined }),
   hover: (id, worktree, path, seq, at, on) =>
-    send("hover", { id, worktree, path, seq, at, host: on ?? undefined }),
+    quiet("hover", { id, worktree, path, seq, at, host: on ?? undefined }),
   outline: (id, worktree, path, seq, on) =>
-    send("outline", { id, worktree, path, seq, host: on ?? undefined }),
+    quiet("outline", { id, worktree, path, seq, host: on ?? undefined }),
   getSettings: () => send("get_settings"),
   setSettings: (settings) => send("set_settings", { settings }),
   createAccount: (name) => send("create_account", { name }),

@@ -258,6 +258,8 @@ fn main() {
             commands::trust_project,
             commands::get_code_log,
             commands::list_code_servers,
+            commands::find_occurrences,
+            commands::cancel_query,
             commands::hover,
             commands::outline,
             commands::list_dirs,

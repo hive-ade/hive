@@ -2392,8 +2392,8 @@ export function createMockTransport(
       const path = folder ? `${folder}/${name}` : name;
       fileOp(worktree, null, path, name, () => ({ type: "folder_created", worktree, path }), true);
     },
-    async codeOpen(worktree, path) {
-      code.codeOpen(worktree, path);
+    async codeOpen(worktree, path, text) {
+      code.codeOpen(worktree, path, text);
     },
     async codeEdit() {},
     async codeClose(worktree, path) {
@@ -2411,6 +2411,10 @@ export function createMockTransport(
     async listCodeServers() {
       code.listCodeServers();
     },
+    async findOccurrences(id, worktree, path, _seq, at) {
+      code.findOccurrences(id, worktree, path, at);
+    },
+    async cancelQuery() {},
     async hover(id, worktree, path) {
       code.hover(id, worktree, path);
     },

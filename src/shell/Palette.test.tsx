@@ -558,16 +558,20 @@ test("a Viewer of a joined Hive marks all as seen too: their own marks (29.17)",
 function editorFile() {
   const file = { worktree: fixLogin.path, path: "src/a.ts" };
   const asked: number[] = [];
+  const cancelled: number[] = [];
   const sync = {
     edit() {},
     reopen() {},
     close() {},
     seq: () => 0,
-    outline: (id: number) => void asked.push(id),
+    outline: (id: number) => {
+      asked.push(id);
+      return () => void cancelled.push(id);
+    },
   };
   const forget = keepCodeSync(codeKey(file.worktree, file.path), sync);
   useHive.setState({ openFile: file, fileShown: true });
-  return { file, asked, forget };
+  return { file, asked, cancelled, forget };
 }
 
 /** The line the palette says instead of rows. */
@@ -613,6 +617,29 @@ test("@ lists the open file's symbols, indented, filtered as typed; Enter goes t
     editing: true,
     gotoLine: { ...file, at: 90 },
   });
+  forget();
+});
+
+test("an outline not answered is cancelled once @ is typed anew or the palette closes", () => {
+  const { asked, cancelled, forget } = editorFile();
+  open();
+  type("@");
+  // Asked anew before its answer: the first is cancelled.
+  type("");
+  type("@");
+  expect(asked).toHaveLength(2);
+  expect(cancelled).toEqual([asked[0]]);
+  // Answered, then closed: nothing more to cancel.
+  const id = asked[1] as number;
+  act(() => apply({ type: "symbols", id, items: [], truncated: false, error: null }));
+  key("Escape");
+  act(() => openModal(null));
+  expect(cancelled).toEqual([asked[0]]);
+  // Closed before its answer: cancelled.
+  act(() => openModal("palette"));
+  type("@");
+  act(() => openModal(null));
+  expect(cancelled).toEqual([asked[0], asked[2]]);
   forget();
 });
 

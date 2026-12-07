@@ -227,6 +227,8 @@ test("a file's code intelligence goes to the host it was opened on, not the show
   await transport.codeOpen(MOCK_REMOTE_REPO, "b.md", "", MOCK_HOST);
   await transport.codeOpen(MOCK_REMOTE_REPO, "c.md", "", mockHostName(2));
   await transport.codeEdit(MOCK_REMOTE_REPO, "b.md", 1, [], MOCK_HOST);
+  await transport.findOccurrences(7, MOCK_REMOTE_REPO, "b.md", 0, 0, MOCK_HOST);
+  await transport.cancelQuery(7, MOCK_HOST);
   await transport.hover(1, MOCK_REMOTE_REPO, "b.md", 1, 0, MOCK_HOST);
   await transport.hover(2, "/home/user/projects/shop", "a.md", 0, 0, null);
   // Its outline too (30.4c).
@@ -239,6 +241,8 @@ test("a file's code intelligence goes to the host it was opened on, not the show
     [undefined, "a.md"],
     [MOCK_HOST, "b.md"],
   ]);
+  const found = got.flatMap((m) => (m.type === "occurrences" ? [[m.host, m.id]] : []));
+  expect(found).toEqual([[MOCK_HOST, 7]]);
   const hovers = got.flatMap((m) => (m.type === "hover_info" ? [[m.host, m.id]] : []));
   expect(hovers).toEqual([
     [MOCK_HOST, 1],

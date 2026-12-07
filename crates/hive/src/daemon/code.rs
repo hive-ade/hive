@@ -135,8 +135,27 @@ impl State {
         });
     }
 
+    /// `find_occurrences` `id` (30.2b), off the frame loop: answered unless the text moved past
+    /// `seq` (`cancel_query` ends the server's request).
+    pub(super) fn find_occurrences(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        (id, seq, at): (u64, u64, u32),
+        (worktree, path): (String, String),
+    ) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let place = (worktree.as_str(), path.as_str());
+            let found = state.code.occurrences((session.id, seq), place, at, id);
+            if let Some(reply) = found.await {
+                state.reply(&session, 0, &reply);
+            }
+        });
+    }
+
     /// `outline` (30.4c): the file's symbols, asked of its server off the frame loop; answered
-    /// by `symbols`, with why there are none when no server answers.
+    /// by `symbols`, with why there are none when no server answers, unless `cancel_query`
+    /// ended it.
     pub(super) fn outline(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -146,8 +165,10 @@ impl State {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
             let place = (worktree.as_str(), path.as_str());
-            let reply = outline::ask(&state.code, (session.id, seq), place, id).await;
-            state.reply(&session, 0, &reply);
+            let asked = outline::ask(&state.code, (session.id, seq), place, id);
+            if let Some(reply) = asked.await {
+                state.reply(&session, 0, &reply);
+            }
         });
     }
 

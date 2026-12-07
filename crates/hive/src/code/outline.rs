@@ -11,7 +11,7 @@ use hive_protocol::{CODE_SYMBOLS, CodeState, CodeSymbol, Control, SymbolKind};
 use serde_json::{Map, Value};
 
 use super::text::{Doc, Position};
-use super::{Manager, QueryError, up};
+use super::{Manager, QueryError, provides};
 
 /// The request asked of the server.
 pub const METHOD: &str = "textDocument/documentSymbol";
@@ -43,10 +43,26 @@ pub fn kind(lsp: u64) -> SymbolKind {
 /// Anything but a list is no symbols; an item without a name or a place in `text` is left
 /// out, with its children. Every place is counted in one pass over the text.
 pub fn symbols(answer: &Value, text: &Doc) -> (Vec<CodeSymbol>, bool) {
+    let found = found(answer);
+    let offsets = text.offsets(&positions(&found));
+    placed(found, &offsets)
+}
+
+/// The symbols of the server's answer, in document order, before their places are counted.
+fn found(answer: &Value) -> Vec<Found> {
     let mut found = Vec::new();
     walk(answer, None, 0, &mut found);
-    let positions: Vec<Position> = found.iter().map(|f| f.position).collect();
-    let offsets = text.offsets(&positions);
+    found
+}
+
+/// Where each of `found` is, as the server said.
+fn positions(found: &[Found]) -> Vec<Position> {
+    found.iter().map(|f| f.position).collect()
+}
+
+/// `found` at their `offsets` in the text: one with none, or whose parent was left out, is
+/// left out; cut at [`CODE_SYMBOLS`].
+fn placed(found: Vec<Found>, offsets: &[Option<usize>]) -> (Vec<CodeSymbol>, bool) {
     // Whether each one found is kept: in the text, and its parent kept.
     let mut kept = Vec::with_capacity(found.len());
     let mut out = Vec::new();
@@ -119,50 +135,53 @@ fn symbol(item: &Value, parent: Option<usize>, depth: u32) -> Option<Found> {
 /// `outline` `id` of the session's open file at its edit `seq`: asked of its server, its places
 /// counted in the text still at `seq` (one that moved on meanwhile is `Outdated`). A server up
 /// that lists no symbols (`initialize` did not say `documentSymbolProvider`) is not asked, as
-/// hover's (30.4a): no server for the outline.
+/// hover's (30.4a): no server for the outline. `None` once `cancel_query` ended it.
 pub async fn ask(
     manager: &Manager,
     (session, seq): (u64, u64),
     place: (&str, &str),
     id: u64,
-) -> Control {
-    if manager.lists_no_symbols(place) {
-        return answer(id, Err(QueryError::NoServer(CodeState::Unsupported)));
+) -> Option<Control> {
+    let no_server = || {
+        Some(answer(
+            id,
+            Err(QueryError::NoServer(CodeState::Unsupported)),
+        ))
+    };
+    let language = manager.with_text((session, seq), place, |_, language| language.to_owned());
+    let language = match language {
+        Ok(Some(language)) => language,
+        Ok(None) => return no_server(),
+        Err(why) => return Some(answer(id, Err(why))),
+    };
+    // Not up: the request says why.
+    let caps = manager.capabilities(place.0, &language);
+    if caps.is_some_and(|caps| !provides(&caps, "documentSymbolProvider")) {
+        return no_server();
     }
     let asked = manager.request((session, seq), place, METHOD, Map::new(), Some(id));
-    let answered = asked.await.and_then(|value| {
-        let text = manager.text_at((session, seq), place);
-        Ok((value, text.ok_or(QueryError::Outdated)?))
-    });
-    answer(id, answered)
+    let value = match asked.await {
+        Ok(value) => value,
+        Err(QueryError::Cancelled) => return None,
+        Err(why) => return Some(answer(id, Err(why))),
+    };
+    // The answer walked outside the manager's lock; only its places are counted under it.
+    let found = found(&value);
+    let positions = positions(&found);
+    let offsets = manager.with_text((session, seq), place, |doc, _| doc.offsets(&positions));
+    let placed = match offsets {
+        Ok(Some(offsets)) => Ok(placed(found, &offsets)),
+        // Closed meanwhile, or moved on.
+        Ok(None) | Err(_) => Err(QueryError::Outdated),
+    };
+    Some(answer(id, placed))
 }
 
-impl Manager {
-    /// Whether the open file's server is up and did not say it lists symbols.
-    fn lists_no_symbols(&self, (worktree, path): (&str, &str)) -> bool {
-        let state = self.state();
-        let Some(doc) = state.docs.get(&(worktree.to_owned(), path.to_owned())) else {
-            return false;
-        };
-        let key = (worktree.to_owned(), doc.language.clone());
-        // `true` or the server's options.
-        up(&state, &key).is_some_and(|(running, _)| {
-            matches!(
-                running.capabilities()["documentSymbolProvider"],
-                Value::Null | Value::Bool(false)
-            )
-        })
-    }
-}
-
-/// `symbols` for the `outline` `id`, from the server's answer and the text it was about, or
-/// why there is none.
-pub fn answer(id: u64, answer: Result<(Value, Doc), QueryError>) -> Control {
+/// `symbols` for the `outline` `id`: its symbols and whether they were cut, or why there are
+/// none.
+pub fn answer(id: u64, answer: Result<(Vec<CodeSymbol>, bool), QueryError>) -> Control {
     let (items, truncated, error) = match answer {
-        Ok((value, text)) => {
-            let (items, truncated) = symbols(&value, &text);
-            (items, truncated, None)
-        }
+        Ok((items, truncated)) => (items, truncated, None),
         Err(why) => (Vec::new(), false, Some(why_none(why))),
     };
     Control::Symbols {
@@ -183,6 +202,8 @@ fn why_none(why: QueryError) -> String {
         // Already clipped and without control characters (`server`).
         QueryError::Failed(why) => format!("The language server failed: {why}"),
         QueryError::Outdated => "The file changed while its outline was asked for".to_owned(),
+        // Never answered (`ask`): no one waits for it.
+        QueryError::Cancelled => "The outline was cancelled".to_owned(),
     }
 }
 
@@ -376,7 +397,7 @@ mod tests {
     fn the_answer_carries_the_symbols_or_why_there_are_none() {
         let tree = json!([doc("f", 12, 0, json!([]))]);
         assert_eq!(
-            answer(7, Ok((tree, text(1)))),
+            answer(7, Ok(symbols(&tree, &text(1)))),
             Control::Symbols {
                 id: 7,
                 items: vec![at("f", SymbolKind::Function, (0, 4), 0)],
@@ -404,5 +425,6 @@ mod tests {
         says(QueryError::Failed("it failed".into()), failed);
         let changed = "The file changed while its outline was asked for";
         says(QueryError::Outdated, changed);
+        says(QueryError::Cancelled, "The outline was cancelled");
     }
 }

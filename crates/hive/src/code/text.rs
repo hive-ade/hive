@@ -45,7 +45,8 @@ impl Doc {
         self.offsets(&[position]).pop().flatten()
     }
 
-    /// The offsets of `positions` (each as `offset` would give it), the lines counted once.
+    /// The offset of each of `positions`, as [`Doc::offset`] gives it, the lines counted once
+    /// for all of them (a server's answer may hold a thousand).
     pub fn offsets(&self, positions: &[Position]) -> Vec<Option<usize>> {
         let starts = starts(&self.units);
         let offset = |position: &Position| {
@@ -61,6 +62,7 @@ impl Doc {
         };
         positions.iter().map(offset).collect()
     }
+
     /// Applies `changes` in order, each on the text the one before left; their LSP ranges, each
     /// in the text before it. Refused at the first that is outside the text or would take it
     /// past [`CODE_TEXT_LIMIT`] units (the text is then the one before it). The lines are
@@ -287,17 +289,42 @@ mod tests {
 
     #[test]
     fn offsets_are_each_positions_offset() {
-        let doc = Doc::new("a\r\nbé😀\rc\n\nd\r\n");
+        let doc = Doc::new("a\r\nbé😀\rc\n\nd");
         let mut seed = 11;
+        let random = |seed: &mut u64| u32::try_from(next(seed) % 8).unwrap();
         let positions: Vec<Position> = (0..500)
-            .map(|_| at((next(&mut seed) % 8) as u32, (next(&mut seed) % 8) as u32))
+            .map(|_| at(random(&mut seed), random(&mut seed)))
             .chain([at(u32::MAX, 0), at(0, u32::MAX)])
             .collect();
         let each: Vec<Option<usize>> = positions.iter().map(|&p| doc.offset(p)).collect();
         assert_eq!(doc.offsets(&positions), each);
-        // Both kinds are there: places in the text and outside it.
         assert!(each.iter().any(Option::is_some) && each.iter().any(Option::is_none));
-        assert_eq!(doc.offsets(&[]), []);
+        assert_eq!(doc.offset(at(1, 1)), Some(4));
+        assert_eq!(doc.offsets(&[]), vec![]);
+    }
+
+    #[test]
+    fn a_thousand_offsets_cost_far_less_than_a_count_of_the_text_each() {
+        // Against one count of the whole text, timed alike (best of three, interleaved), so a
+        // loaded machine slows both: a count per position would take some 1,000 of them.
+        let (text, _) = thousand_changes();
+        let doc = Doc::new(&text);
+        let positions: Vec<Position> = (0..1000).map(|i| at(i, 5)).collect();
+        let fastest = |times: &mut Vec<std::time::Duration>| times.iter().min().copied().unwrap();
+        let (mut count, mut offsets) = (Vec::new(), Vec::new());
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            assert_eq!(doc.position(doc.units.len()).line, 1000);
+            count.push(start.elapsed());
+            let start = std::time::Instant::now();
+            assert_eq!(doc.offsets(&positions)[999], Some(999 * 1024 + 5));
+            offsets.push(start.elapsed());
+        }
+        let (count, offsets) = (fastest(&mut count), fastest(&mut offsets));
+        assert!(
+            offsets < count * 50,
+            "{offsets:?} against {count:?} for a count"
+        );
     }
 
     /// A number from `seed`, the next seed with it (a fixed sequence, the same every run).

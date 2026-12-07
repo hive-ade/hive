@@ -428,6 +428,21 @@ export interface Transport {
     on: string | null,
   ): Promise<void>;
   /**
+   * The occurrences of the symbol at the UTF-16 offset `at` of the open file's text at its edit
+   * `seq` (30.2b); answered by `occurrences` with `id` (one id space for every code query),
+   * nothing when the text moved on. `on` as for `codeOpen`.
+   */
+  findOccurrences(
+    id: number,
+    worktree: string,
+    path: string,
+    seq: number,
+    at: number,
+    on: string | null,
+  ): Promise<void>;
+  /** The code query `id` asked of the host `on` is no longer wanted (30.2b). */
+  cancelQuery(id: number, on: string | null): Promise<void>;
+  /**
    * The symbols of an open file at its edit `seq` (30.4c), asked of the host it was opened on
    * (`on`); answered by `symbols` with `id`.
    */

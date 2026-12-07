@@ -706,6 +706,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return { codeLog: { worktree: m.worktree, language: m.language, text: m.text } };
     case "code_servers":
       return { codeServers: m.servers };
+    case "occurrences":
+      return {
+        occurrences: { id: m.id, ranges: m.ranges, source: m.source, host: m.host ?? null },
+      };
     case "symbols": {
       const { id, items, truncated, error } = m;
       // Each outline is answered on its own, so a late answer may come after a newer one: ids
@@ -953,6 +957,8 @@ const SHARED_FIELDS = [
   "sharing",
   "mentions",
   "links",
+  // A query's answer (30.2b): its editor takes it by its id, whichever host is shown.
+  "occurrences",
 ] as const;
 
 /**

@@ -30,6 +30,7 @@ function recorder() {
     edit: (seq, changes) => sent.push(["edit", seq, changes]),
     close: () => sent.push(["close"]),
     outline: (id, seq) => sent.push(["outline", id, seq]),
+    cancel: (id) => sent.push(["cancel", id]),
   };
   return { sent, send };
 }
@@ -193,6 +194,12 @@ test("an outline asks about the buffer as it is: the edits waiting go first (30.
   // Nothing left to send later.
   await wait(FLUSH_MS + 20);
   expect(sent).toHaveLength(4);
+  // What it hands back cancels that ask.
+  sync.outline(3)();
+  expect(sent.slice(4)).toEqual([
+    ["outline", 3, 1],
+    ["cancel", 3],
+  ]);
 });
 
 test("query ids grow, one counter for every kind of query (30.4c)", () => {

@@ -222,17 +222,19 @@ export const OUTLINE_PREFIX = "@";
 /** The deepest indent a symbol's row shows. */
 const MOST_INDENT = 8;
 
+/** An outline asked for: its id, and what cancels it. */
+type Asked = { id: number; cancel: () => void };
+
 /**
  * Asks for the symbols of the file `key` the editor has open, through its sync (its host and
- * buffer); the id asked, or null when the editor has no such file.
+ * buffer); null when the editor has no such file.
  */
-function askOutline(key: string | null): number | null {
+function askOutline(key: string | null): Asked | null {
   const sync = key === null ? undefined : codeSyncOf(key);
   if (!sync) return null;
   // A new id each time, so an answer to an earlier ask is never shown.
   const id = nextQueryId();
-  sync.outline(id);
-  return id;
+  return { id, cancel: sync.outline(id) };
 }
 
 /**
@@ -300,7 +302,14 @@ export function Palette() {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   // The outline asked for when "@" was typed (30.4c); null when the editor has no file.
-  const [asked, setAsked] = useState<number | null>(null);
+  const [asked, setAsked] = useState<Asked | null>(null);
+  // Not answered by the time the palette closes, or "@" is typed anew: no longer wanted.
+  useEffect(() => {
+    if (!asked) return;
+    return () => {
+      if (useHive.getState().symbols?.id !== asked.id) asked.cancel();
+    };
+  }, [asked]);
   const q = query.trim();
   const outlining = q.startsWith(OUTLINE_PREFIX);
   const shown = (s: HiveState) =>
@@ -308,7 +317,7 @@ export function Palette() {
       ? {
           worktree: null,
           searching: false,
-          ...outlineView(s, q.slice(OUTLINE_PREFIX.length).trim(), asked),
+          ...outlineView(s, q.slice(OUTLINE_PREFIX.length).trim(), asked?.id ?? null),
         }
       : { ...paletteView(s, q), note: null };
   // Renders when the text it shows changes, not on every store update (19.17).

@@ -85,6 +85,8 @@ export type CodeSend = {
   edit(seq: number, changes: CodeChange[]): void;
   close(): void;
   outline(id: number, seq: number): void;
+  /** The query `id` is no longer wanted (`cancel_query`). */
+  cancel(id: number): void;
 };
 
 /** One open file's sync with its language server. */
@@ -100,8 +102,11 @@ export type CodeSync = {
    * (30.4a) is about the buffer as it is now.
    */
   seq(): number;
-  /** Asks for the file's symbols as `id` (30.4c), about the buffer as it is now. */
-  outline(id: number): void;
+  /**
+   * Asks for the file's symbols as `id` (30.4c), about the buffer as it is now; what cancels
+   * the ask.
+   */
+  outline(id: number): () => void;
 };
 
 /** The open files' syncs, by `codeKey`: the palette's outline asks through them (30.4c). */
@@ -165,6 +170,7 @@ export function startCodeSync(send: CodeSend, doc: Text): CodeSync {
     },
     outline(id) {
       send.outline(id, this.seq());
+      return () => send.cancel(id);
     },
   };
 }
