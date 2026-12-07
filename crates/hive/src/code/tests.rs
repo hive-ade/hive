@@ -1332,6 +1332,20 @@ async fn a_server_that_serves_diagnostics_is_asked_once_typing_pauses() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_server_asks_again_for_its_own_worktrees_files_only() {
+    let mut fixture = Fixture::new(&["pull=1"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    assert_eq!(fixture.diagnostics().await.1, "a.fk");
+    // The same language open in another worktree, at its own server.
+    fixture.open_in("v", "b.fk", Some("abc\ndef\n"));
+    assert_eq!(fixture.diagnostics().await.1, "b.fk");
+    let key = (fixture.worktree("w"), "fake".to_owned());
+    fixture.manager.repull(&mut fixture.manager.state(), &key);
+    assert_eq!(fixture.diagnostics().await.1, "a.fk");
+    fixture.no_diagnostics().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_pull_failed_while_indexing_is_asked_again_once_it_ends() {
     let mut fixture = Fixture::new(&["pull=2", "indexing"]);
     fixture.open("a.fk", "abc\ndef\n");
