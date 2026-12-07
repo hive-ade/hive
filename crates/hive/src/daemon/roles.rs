@@ -255,6 +255,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::TrustProject { .. }
         | Control::GetCodeLog { .. }
         | Control::ListCodeServers
+        | Control::FindOccurrences { .. }
+        | Control::CancelQuery { .. }
         // Hover (30.4a): a question to the owner's servers, as `code_open`.
         | Control::Hover { .. }
         | Control::ListAgents => Rule::NotAllowed,
@@ -263,6 +265,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::CodeStatus { .. }
         | Control::CodeLog { .. }
         | Control::CodeServers { .. }
+        | Control::Occurrences { .. }
         | Control::CodeDiagnostics { .. }
         | Control::HoverInfo { .. }
         | Control::Welcome { .. }
@@ -499,7 +502,7 @@ tables! {
             | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled
             | CodeOpen | CodeEdit | CodeClose | CodeStatus | RestartCodeServer | TrustProject
             | GetCodeLog | CodeLog | ListCodeServers | CodeServers | Hover | HoverInfo
-            | CodeDiagnostics;
+            | FindOccurrences | Occurrences | CancelQuery | CodeDiagnostics;
     }
 }
 

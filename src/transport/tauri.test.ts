@@ -165,6 +165,8 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.trustProject("/r", true);
   await tauriTransport.getCodeLog("/r", "rust");
   await tauriTransport.listCodeServers();
+  await tauriTransport.findOccurrences(4, "/r", "a.ts", 2, 7, null);
+  await tauriTransport.cancelQuery(4, "gpu-box");
   await tauriTransport.hover(3, "/r", "a.ts", 2, 5, null);
   await tauriTransport.hover(4, "/r", "a.ts", 0, 1, "gpu-box");
   await tauriTransport.getSettings();
@@ -264,6 +266,8 @@ test("terminal and project actions call their commands", async () => {
     ["trust_project", { project: "/r", allowed: true }],
     ["get_code_log", { worktree: "/r", language: "rust" }],
     ["list_code_servers", {}],
+    ["find_occurrences", { id: 4, worktree: "/r", path: "a.ts", seq: 2, at: 7 }],
+    ["cancel_query", { id: 4, host: "gpu-box" }],
     ["hover", { id: 3, worktree: "/r", path: "a.ts", seq: 2, at: 5 }],
     ["hover", { id: 4, worktree: "/r", path: "a.ts", seq: 0, at: 1, host: "gpu-box" }],
     ["get_settings", {}],
@@ -337,6 +341,9 @@ test("a command that fails shows why as an error toast, and rejects already hand
     "playTone",
     "setTray",
     "pastedFiles",
+    "findOccurrences",
+    "cancelQuery",
+    "hover",
   ];
   const methods = Object.entries(tauriTransport).filter(([name]) => !own.includes(name));
   expect(methods.length).toBe(Object.keys(tauriTransport).length - own.length);
@@ -367,6 +374,11 @@ test("a command that fails shows why as an error toast, and rejects already hand
   await expect(tauriTransport.setTray(tray)).rejects.toBe("the hive link is down");
   // A paste whose files cannot be read pastes the clipboard's text (`terminals.ts`).
   await expect(tauriTransport.pastedFiles()).rejects.toBe("the hive link is down");
+  // A code query goes at every rest of the cursor; the editor falls back on its own (30.2b).
+  const down = "the hive link is down";
+  await expect(tauriTransport.findOccurrences(1, "/w", "a", 0, 0, null)).rejects.toBe(down);
+  await expect(tauriTransport.cancelQuery(1, null)).rejects.toBe(down);
+  await expect(tauriTransport.hover(1, "/w", "a", 0, 0, null)).rejects.toBe(down);
   expect(notice()).toBeNull();
 });
 

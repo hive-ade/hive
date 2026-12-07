@@ -39,6 +39,7 @@ import {
 } from "./terminals";
 import { transport } from "./transport";
 import { goToDiagnostic } from "./viewer/diagnostics";
+import { goToOccurrence } from "./viewer/occurrences";
 import { sendReference } from "./viewer/reference";
 import { startComment } from "./viewer/review";
 import { composing } from "./window";
@@ -159,7 +160,7 @@ const HOLDS: Record<Context, (s: HiveState) => boolean> = {
   any: () => true,
   terminal: terminalShown,
   markdown: markdownShown,
-  // The open file shown as editable text (30.4b).
+  // The open file shown as editable text (30.2b, 30.4b).
   editor: (s) => s.fileShown && s.edit !== null,
 };
 
@@ -216,6 +217,8 @@ const RUNS: Record<string, () => void> = {
   "font-bigger": () => zoomTerminals(1),
   "font-smaller": () => zoomTerminals(-1),
   "font-reset": () => zoomTerminals(0),
+  "next-occurrence": () => goToOccurrence(1),
+  "previous-occurrence": () => goToOccurrence(-1),
   "next-diagnostic": () => goToDiagnostic(1),
   "previous-diagnostic": () => goToDiagnostic(-1),
 };

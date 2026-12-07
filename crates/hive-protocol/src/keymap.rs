@@ -60,6 +60,8 @@ pub const COMMAND_IDS: &[&str] = &[
     "font-bigger",
     "font-smaller",
     "font-reset",
+    "next-occurrence",
+    "previous-occurrence",
     "next-diagnostic",
     "previous-diagnostic",
 ];

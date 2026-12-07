@@ -3,7 +3,8 @@ import { expectNoAxeViolations } from "./axe";
 import { mod } from "./host";
 
 // Code intelligence's language servers (30.2a) on the fake service: the trust question in the
-// file's header, Settings → Code intelligence, and the file's diagnostics (30.4b).
+// file's header, Settings → Code intelligence, the occurrences under the cursor (30.2b) and the
+// file's diagnostics (30.4b).
 
 /** Opens fix-login's src/server.ts (no changes: editable text) from the Files panel. */
 async function openServer(page: Page) {
@@ -127,4 +128,52 @@ test("diagnostics: marked in the gutter, underlined, explained over the text or 
   await openServer(page);
   await expect(view.locator(".cm-content")).toBeVisible();
   await expect(view.locator(".cm-diagnostic-dot")).toHaveCount(0);
+});
+
+test("occurrences: text matches without a server, the server's once allowed, F7 and Shift+F7 go round", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const tree = page.getByRole("navigation", { name: "Projects" });
+  await tree.getByRole("button", { name: "fix-login" }).click();
+  const view = await openServer(page);
+  const count = view.locator(".cm-occurrence-count");
+  const active = view.locator(".cm-activeLine");
+  // The cursor in `server` of "// server line 1": 400 whole-word matches, the server not asked.
+  const onServer = async () => {
+    await view.locator(".cm-line").first().click();
+    await page.keyboard.press("Home");
+    for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowRight");
+  };
+  await onServer();
+  await expect(count).toHaveText("400 text matches");
+  await expect(view.locator(".cm-occurrence").first()).toBeVisible();
+  await expectNoAxeViolations(page, [".cm-occurrence-count"]);
+  // Off any word (after "//", before its space): nothing painted or counted, also once the
+  // cursor has rested there longer than the editor waits before asking (250 ms).
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(500);
+  await expect(count).toBeHidden();
+  await expect(view.locator(".cm-occurrence")).toHaveCount(0);
+
+  await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+  // Ready: no state to say (the line keeps the file's diagnostics, 30.4b).
+  await expect(view.locator(".code-status").getByRole("status")).toHaveText("");
+  await onServer();
+  await expect(count).toHaveText("400 occurrences");
+  await page.keyboard.press("F7");
+  await expect(active).toHaveText("// server line 2");
+  await page.keyboard.press("Shift+F7");
+  await page.keyboard.press("Shift+F7");
+  await expect(active).toHaveText("// server line 400");
+  await expect(count).toHaveText("400 occurrences");
+  // Under the find bar while it is open.
+  await page.keyboard.press(`${mod}+f`);
+  const bar = view.locator(".cm-search");
+  await expect(bar).toBeVisible();
+  const barBox = await bar.boundingBox();
+  const countBox = await count.boundingBox();
+  expect(countBox && barBox && countBox.y >= barBox.y + barBox.height - 1).toBe(true);
 });

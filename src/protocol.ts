@@ -327,6 +327,9 @@ export type ServiceMessage =
   | { type: "code_log"; worktree: string; language: string; text: string }
   // The servers Settings shows (30.2a), the local service's only.
   | { type: "code_servers"; servers: CodeServerInfo[] }
+  // `find_occurrences`' answer (30.2b): `source` "text" with no ranges when no server answers
+  // for the file, the editor then finding whole-word matches itself.
+  | ({ type: "occurrences" } & Occurrences)
   // An open file's diagnostics (30.4b), at this app's edit `seq` of it; empty when they went.
   | {
       type: "code_diagnostics";
@@ -1226,6 +1229,12 @@ export type CodeDiagnostic = {
 };
 /** Mirrors `hive_protocol::CodeRange`: UTF-16 offsets of an open file's text (30.4a). */
 export type CodeRange = { from: number; to: number };
+
+/** Mirrors `hive_protocol::CodeSource`: who found a query's answer (30.2b). */
+export type CodeSource = "server" | "text";
+
+/** Mirrors the fields of `hive_protocol::Control::Occurrences` (30.2b). */
+export type Occurrences = { id: number; ranges: CodeRange[]; source: CodeSource };
 
 /** Mirrors `hive_protocol::keymap::Keymap`: what the file holds, checked by the service. */
 export type Keymap = Record<string, string | string[] | null | unknown> | unknown;

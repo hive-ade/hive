@@ -2414,6 +2414,10 @@ export function createMockTransport(
     async listCodeServers() {
       code.listCodeServers();
     },
+    async findOccurrences(id, worktree, path, _seq, at) {
+      code.findOccurrences(id, worktree, path, at);
+    },
+    async cancelQuery() {},
     async hover(id, worktree, path) {
       code.hover(id, worktree, path);
     },

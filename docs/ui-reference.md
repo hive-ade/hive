@@ -288,6 +288,7 @@ Terminal content in the prototype (Claude Code output, sample code) is sample da
 | Add project | Ctrl+Shift+O | Ctrl+O |
 | Next / previous diagnostic of the file, in the editor (30.4b) | Alt+F8 / Alt+Shift+F8 | — |
 | Copy / paste in the terminal | Ctrl+Shift+C / Ctrl+Shift+V (macOS: ⌘C / ⌘V) | — |
+| Next / previous occurrence of the symbol under the cursor, in the editor (30.2b) | F7 / Shift+F7 | — |
 | Move in the tree | ↑ ↓ ← → Enter | same |
 
 macOS only (D17.2, 17.14, D18.10), none reaching the shell as typed (Fn + an arrow only outside the alternate screen):

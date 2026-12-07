@@ -20,6 +20,8 @@ mod diagnostics;
 pub mod discover;
 mod hover;
 pub mod lsp;
+pub mod occurrences;
+mod queries;
 mod server;
 pub mod text;
 
@@ -115,6 +117,8 @@ pub enum QueryError {
     Failed(String),
     /// The text changed since the `seq` asked about: an answer would be about another text.
     Outdated,
+    /// `cancel_query` ended it (30.2b): no answer is wanted.
+    Cancelled,
 }
 
 /// A file [`Manager::open`] opened, for [`Manager::start`].
@@ -168,8 +172,8 @@ struct State {
     memory_read: Option<Instant>,
     /// The last status every app was sent, by server.
     sent: HashMap<Key, Status>,
-    /// The queries waiting, with their server and the server's request id.
-    queries: HashMap<QueryId, (Arc<Running>, u64)>,
+    /// The app's queries waiting, and the cancels that came before theirs.
+    queries: queries::Queries,
 }
 
 /// An open file.
@@ -271,6 +275,15 @@ pub fn capped(value: Value, most: usize) -> (Vec<Value>, bool) {
         }
         _ => (Vec::new(), false),
     }
+}
+
+/// Whether a server's `capabilities` (its answer to `initialize`) offer `provider`: `true` or
+/// its options; absent, `false` or anything else is no (every query kind, 30.2b–30.4c).
+pub fn provides(capabilities: &Value, provider: &str) -> bool {
+    matches!(
+        capabilities.get(provider),
+        Some(Value::Bool(true) | Value::Object(_))
+    )
 }
 
 impl State {
@@ -744,6 +757,7 @@ impl Manager {
     /// are its no more.
     pub fn forget_session(&self, session: u64) {
         let mut state = self.state();
+        state.queries.forget(session);
         let ids: Vec<(String, String)> = (state.docs.iter())
             .filter(|(_, doc)| doc.sessions.contains_key(&session))
             .map(|(id, _)| id.clone())
@@ -892,7 +906,7 @@ impl Manager {
         id: Option<u64>,
     ) -> Result<Value, QueryError> {
         let id = id.map(|id| (session, id));
-        let (running, lsp_id, answer) = {
+        let (running, lsp_id, answer, cancelled) = {
             let now = self.now();
             let mut state = self.state();
             let doc = state.docs.get(&(worktree.to_owned(), path.to_owned()));
@@ -912,18 +926,38 @@ impl Manager {
                 return Err(QueryError::NoServer(state_now));
             };
             used(&mut state, &key, now);
+            // Cancelled before it started: its server never hears of it.
+            let cancelled = match id.map(|id| state.queries.start(id)) {
+                Some(None) => return Err(QueryError::Cancelled),
+                Some(Some(cancelled)) => Some(cancelled),
+                None => None,
+            };
             let uri = lsp::uri(&PathBuf::from(worktree).join(path).to_string_lossy());
             params.insert("textDocument".to_owned(), json!({ "uri": uri }));
             let (lsp_id, answer) = running.send(method, Value::Object(params));
-            if let Some(id) = id {
-                state.queries.insert(id, (running.clone(), lsp_id));
-            }
-            (running, lsp_id, answer)
+            (running, lsp_id, answer, cancelled)
         };
-        let answer = tokio::time::timeout(self.inner.config.query_time, answer).await;
+        // Only a cancel ends the wait: the sender dropped (the query ended) never does.
+        let cancelled = async move {
+            let told = match cancelled {
+                Some(cancelled) => cancelled.await.is_ok(),
+                None => false,
+            };
+            if !told {
+                std::future::pending::<()>().await;
+            }
+        };
+        let answer = tokio::select! {
+            answer = tokio::time::timeout(self.inner.config.query_time, answer) => Some(answer),
+            () = cancelled => None,
+        };
         if let Some(id) = id {
-            self.state().queries.remove(&id);
+            self.state().queries.end(id);
         }
+        let Some(answer) = answer else {
+            running.cancel(lsp_id);
+            return Err(QueryError::Cancelled);
+        };
         match answer {
             Ok(answer) => {
                 (answer.unwrap_or(Err("the server stopped".to_owned()))).map_err(QueryError::Failed)
@@ -935,11 +969,29 @@ impl Manager {
         }
     }
 
-    /// `cancel_query`: the query `id` is no longer wanted; its server is told.
+    /// `cancel_query`: the query `id` is no longer wanted; whatever it waits for is ended (its
+    /// server told), or, not started yet, it never starts.
     pub fn cancel(&self, id: QueryId) {
-        let query = self.state().queries.remove(&id);
-        if let Some((running, lsp_id)) = query {
-            running.cancel(lsp_id);
+        self.state().queries.cancel(id);
+    }
+
+    /// `f` of the file `path` of `worktree`'s text and language, the session `session` having
+    /// it open at `seq` (every query kind, 30.2b–30.4c): `None` when it has not (or no server
+    /// may see its text), refused as [`QueryError::Outdated`] when the text moved past `seq`.
+    fn with_text<T>(
+        &self,
+        (session, seq): (u64, u64),
+        (worktree, path): (&str, &str),
+        f: impl FnOnce(&text::Doc, &str) -> T,
+    ) -> Result<Option<T>, QueryError> {
+        let state = self.state();
+        let Some(doc) = state.docs.get(&(worktree.to_owned(), path.to_owned())) else {
+            return Ok(None);
+        };
+        match doc.sessions.get(&session) {
+            Some(&last) if last != seq => Err(QueryError::Outdated),
+            Some(_) => Ok(doc.text.as_ref().map(|text| f(text, &doc.language))),
+            None => Ok(None),
         }
     }
 

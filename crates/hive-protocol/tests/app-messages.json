@@ -1122,6 +1122,17 @@
     }
   },
   {
+    "type": "occurrences",
+    "id": 8,
+    "ranges": [
+      {
+        "from": 4,
+        "to": 9
+      }
+    ],
+    "source": "server"
+  },
+  {
     "type": "editor_target",
     "worktree": "/r",
     "path": "a.rs",

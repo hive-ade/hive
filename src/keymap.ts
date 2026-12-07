@@ -377,8 +377,12 @@ export function chordText(chord: string): string {
   return symbols + (MAC_KEYS[c.key] ?? c.key);
 }
 
-/** Whether two contexts can hold at once. */
-export const overlap = (a: Context, b: Context) => a === "any" || b === "any" || a === b;
+/**
+ * Whether two contexts can hold at once: a terminal shown is never a file shown, but an editable
+ * Markdown file is both `markdown` and `editor` (30.2b).
+ */
+export const overlap = (a: Context, b: Context) =>
+  a === b || a === "any" || b === "any" || (a !== "terminal" && b !== "terminal");
 
 /**
  * Which of two commands sharing a chord in overlapping contexts runs: a user's chord beats a
@@ -598,6 +602,19 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     label: "Terminal font at the settings' size",
     context: "any",
     defaults: { windows: none, mac: ["Cmd+0"] },
+  },
+  {
+    // 30.2b: VS Code's keys for its next and previous symbol highlight.
+    id: "next-occurrence",
+    label: "Go to the next occurrence of the symbol",
+    context: "editor",
+    defaults: { windows: ["F7"], mac: ["F7"] },
+  },
+  {
+    id: "previous-occurrence",
+    label: "Go to the previous occurrence of the symbol",
+    context: "editor",
+    defaults: { windows: ["Shift+F7"], mac: ["Shift+F7"] },
   },
   {
     // 30.4b: VS Code's keys for its next and previous problem in the file (F8 is #35's next

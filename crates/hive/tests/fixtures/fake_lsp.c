@@ -26,6 +26,12 @@
  *                 `()` and others unescaped)
  *   indexing      with `pull=N`, reports progress from `initialized`, fails the first
  *                 `textDocument/diagnostic` ("still indexing"), then ends the progress
+ *   highlight     offers `documentHighlightProvider` and answers `textDocument/documentHighlight`
+ *                 with three ranges: three characters from the position asked about, the first
+ *                 character of the text, and one on line 99
+ *   highlight-slow  as `highlight`, but answers it only by being cancelled
+ *   highlight-many  as `highlight`, but answers it with 1500 copies of the first character
+ *   highlight-late  as `highlight`, but answers it 0.5 s late
  *   hover         says it can hover; answers `textDocument/hover` by the position's line:
  *                 0 a string, 1 a list of MarkedStrings with a range, 2 plain text, 3 Markdown
  *                 of 36,000 bytes of "€", 4 a range past the text, any other `null`
@@ -222,10 +228,13 @@ int main(int argc, char **argv) {
     long id = number_field(body, "id");
     if (strcmp(method, "initialize") == 0) {
       if (has(argc, argv, "slow-init")) sleep(2);
+      int highlight = has(argc, argv, "highlight") || has(argc, argv, "highlight-slow") ||
+                      has(argc, argv, "highlight-many") || has(argc, argv, "highlight-late");
       snprintf(reply, sizeof reply,
-               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d%s%s}}}",
+               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d%s%s%s}}}",
                id, has(argc, argv, "full") ? 1 : 2,
                pulled >= 0 ? ",\"diagnosticProvider\":{\"interFileDependencies\":false,\"workspaceDiagnostics\":false}" : "",
+               highlight ? ",\"documentHighlightProvider\":true" : "",
                has(argc, argv, "hover") ? ",\"hoverProvider\":true" : "");
       send_body(reply);
       if (has(argc, argv, "flood")) {
@@ -282,8 +291,29 @@ int main(int argc, char **argv) {
     } else if (id >= 0 && method[0]) {
       if (strcmp(method, "textDocument/hover") == 0) {
         hover(id, number_field(body, "line"));
-      } else if (strcmp(method, "test/slow") == 0) {
+      } else if (strcmp(method, "test/slow") == 0 ||
+          (strcmp(method, "textDocument/documentHighlight") == 0 && has(argc, argv, "highlight-slow"))) {
         slow = id;
+      } else if (strcmp(method, "textDocument/documentHighlight") == 0 && has(argc, argv, "highlight-many")) {
+        const char *one = "{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}}}";
+        size_t size = 1500 * (strlen(one) + 1) + 128;
+        char *many = malloc(size);
+        if (!many) return 4;
+        int n = snprintf(many, size, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":[", id);
+        for (int i = 0; i < 1500; i++) n += snprintf(many + n, size - n, i ? ",%s" : "%s", one);
+        snprintf(many + n, size - n, "]}");
+        send_body(many);
+        free(many);
+      } else if (strcmp(method, "textDocument/documentHighlight") == 0) {
+        if (has(argc, argv, "highlight-late")) usleep(500000);
+        long line = number_field(body, "line"), character = number_field(body, "character");
+        snprintf(reply, sizeof reply,
+                 "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":["
+                 "{\"range\":{\"start\":{\"line\":%ld,\"character\":%ld},\"end\":{\"line\":%ld,\"character\":%ld}},\"kind\":2},"
+                 "{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}}},"
+                 "{\"range\":{\"start\":{\"line\":99,\"character\":0},\"end\":{\"line\":99,\"character\":1}}}]}",
+                 id, line, character, line, character + 3);
+        send_body(reply);
       } else if (strcmp(method, "test/error") == 0) {
         snprintf(reply, sizeof reply,
                  "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"error\":{\"code\":-32000,\"message\":\"it failed\"}}", id);

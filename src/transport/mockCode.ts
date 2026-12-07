@@ -79,6 +79,25 @@ function language(path: string): string | null {
   return null;
 }
 
+const WORD = /[\p{L}\p{N}_$]/u;
+
+/** The whole-word matches of the name at (or just before) `at` in `text`, as offsets. */
+export function wordMatches(text: string, at: number): { from: number; to: number }[] {
+  let from = at;
+  while (from > 0 && WORD.test(text[from - 1] ?? "")) from--;
+  let to = at;
+  while (to < text.length && WORD.test(text[to] ?? "")) to++;
+  const word = text.slice(from, to);
+  if (!word) return [];
+  const ranges: { from: number; to: number }[] = [];
+  for (let i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + word.length)) {
+    const end = i + word.length;
+    if (!WORD.test(text[i - 1] ?? "") && !WORD.test(text[end] ?? ""))
+      ranges.push({ from: i, to: end });
+  }
+  return ranges;
+}
+
 /** The project settings' allowed flag (`code`), absent until answered. */
 const trustOf = (settings: Settings, project: string) => settings.projects[project]?.code;
 
@@ -92,7 +111,7 @@ export function createMockCode(
   settings: () => Settings,
   trusted: (project: string, allowed: boolean) => void,
 ) {
-  /** The files open in the editor, by worktree and path, with the text they opened with. */
+  /** The files open in the editor, by worktree and path, with the text they were opened with. */
   const open = new Map<string, { worktree: string; path: string; text: string }>();
   const status = (
     worktree: string,
@@ -170,6 +189,23 @@ export function createMockCode(
         if (lang && off.includes(lang) && !before.code.diagnostics_off.includes(lang))
           send({ type: "code_diagnostics", worktree, path, seq: 0, items: [] });
       }
+    },
+    /**
+     * `find_occurrences` (30.2b): a ready server's answer, the whole-word matches of the name
+     * at `at` in the text the file was opened with (its edits are not kept); else none, from
+     * "text", for the editor to find.
+     */
+    findOccurrences(id: number, worktree: string, path: string, at: number) {
+      const file = open.get(`${worktree}\n${path}`);
+      // Its statuses end ready (its diagnostics, 30.4b, may follow).
+      const ready = statusOf(worktree, path).some(
+        (m) => m.type === "code_status" && m.state === "ready",
+      );
+      if (!file || !ready) {
+        send({ type: "occurrences", id, ranges: [], source: "text" });
+        return;
+      }
+      send({ type: "occurrences", id, ranges: wordMatches(file.text, at), source: "server" });
     },
     /** Its fixed text for an open file whose server is ready, else nothing (no text fallback). */
     hover(id: number, worktree: string, path: string) {

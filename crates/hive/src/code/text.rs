@@ -47,10 +47,11 @@ impl Doc {
 
     /// The offset of `position`; `None` past its line (its break) or the text.
     pub fn offset(&self, position: Position) -> Option<usize> {
-        self.offsets(&[position]).into_iter().next().flatten()
+        self.offsets(&[position]).pop().flatten()
     }
 
-    /// The offsets of `positions` (each as `offset` would give it), the lines counted once.
+    /// The offset of each of `positions`, as [`Doc::offset`] gives it, the lines counted once
+    /// for all of them (a server's answer may hold a thousand).
     pub fn offsets(&self, positions: &[Position]) -> Vec<Option<usize>> {
         let starts = starts(&self.units);
         let offset = |position: &Position| {
@@ -61,7 +62,7 @@ impl Doc {
                 .get(line + 1)
                 .copied()
                 .unwrap_or(self.units.len() + 1);
-            let at = start.checked_add(usize::try_from(position.character).ok()?)?;
+            let at = start + usize::try_from(position.character).ok()?;
             (at < end).then_some(at)
         };
         positions.iter().map(offset).collect()
@@ -252,32 +253,6 @@ mod tests {
     }
 
     #[test]
-    fn a_thousand_offsets_cost_far_less_than_a_count_of_the_text_each() {
-        // 500 diagnostics' two ends on a text of 1 MiB, against one count of the text, timed
-        // alike (best of three, interleaved), so a loaded machine slows both: a count per
-        // position would take some 1,000 of them.
-        let text = "x\n".repeat(CODE_TEXT_LIMIT / 2);
-        let doc = Doc::new(&text);
-        let positions: Vec<Position> = (0..1000).map(|i| at(i * 500, 1)).collect();
-        let fastest = |times: &[std::time::Duration]| times.iter().min().copied().unwrap();
-        let (mut count, mut offsets) = (Vec::new(), Vec::new());
-        for _ in 0..3 {
-            let start = std::time::Instant::now();
-            assert_eq!(doc.position(doc.units.len()).line, 524_288);
-            count.push(start.elapsed());
-            let start = std::time::Instant::now();
-            let found = doc.offsets(&positions);
-            offsets.push(start.elapsed());
-            assert_eq!(found[999], Some(999_000 + 1));
-        }
-        let (count, offsets) = (fastest(&count), fastest(&offsets));
-        assert!(
-            offsets < count * 50,
-            "{offsets:?} against {count:?} for a count"
-        );
-    }
-
-    #[test]
     fn changes_apply_in_utf16_offsets_and_answer_their_range_before() {
         let mut doc = Doc::new("é😀\nxyz");
         assert_eq!(apply(&mut doc, change(3, 3, "!")), Ok((at(0, 3), at(0, 3))));
@@ -380,6 +355,46 @@ mod tests {
         assert!(
             changes < count * 200,
             "{changes:?} against {count:?} for a count"
+        );
+    }
+
+    #[test]
+    fn offsets_are_each_positions_offset() {
+        let doc = Doc::new("a\r\nbé😀\rc\n\nd");
+        let mut seed = 11;
+        let random = |seed: &mut u64| u32::try_from(next(seed) % 8).unwrap();
+        let positions: Vec<Position> = (0..500)
+            .map(|_| at(random(&mut seed), random(&mut seed)))
+            .chain([at(u32::MAX, 0), at(0, u32::MAX)])
+            .collect();
+        let each: Vec<Option<usize>> = positions.iter().map(|&p| doc.offset(p)).collect();
+        assert_eq!(doc.offsets(&positions), each);
+        assert!(each.iter().any(Option::is_some) && each.iter().any(Option::is_none));
+        assert_eq!(doc.offset(at(1, 1)), Some(4));
+        assert_eq!(doc.offsets(&[]), vec![]);
+    }
+
+    #[test]
+    fn a_thousand_offsets_cost_far_less_than_a_count_of_the_text_each() {
+        // Against one count of the whole text, timed alike (best of three, interleaved), so a
+        // loaded machine slows both: a count per position would take some 1,000 of them.
+        let (text, _) = thousand_changes();
+        let doc = Doc::new(&text);
+        let positions: Vec<Position> = (0..1000).map(|i| at(i, 5)).collect();
+        let fastest = |times: &mut Vec<std::time::Duration>| times.iter().min().copied().unwrap();
+        let (mut count, mut offsets) = (Vec::new(), Vec::new());
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            assert_eq!(doc.position(doc.units.len()).line, 1000);
+            count.push(start.elapsed());
+            let start = std::time::Instant::now();
+            assert_eq!(doc.offsets(&positions)[999], Some(999 * 1024 + 5));
+            offsets.push(start.elapsed());
+        }
+        let (count, offsets) = (fastest(&mut count), fastest(&mut offsets));
+        assert!(
+            offsets < count * 50,
+            "{offsets:?} against {count:?} for a count"
         );
     }
 

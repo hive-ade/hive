@@ -624,6 +624,17 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             },
             Owner,
         ),
+        (
+            Control::FindOccurrences {
+                id: 1,
+                worktree: "/r".into(),
+                path: "a.rs".into(),
+                seq: 0,
+                at: 0,
+            },
+            Owner,
+        ),
+        (Control::CancelQuery { id: 1 }, Owner),
     ]
 }
 
@@ -633,6 +644,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "CodeStatus",
     "CodeLog",
     "CodeServers",
+    "Occurrences",
     "CodeDiagnostics",
     "HoverInfo",
     "AgentListed",
