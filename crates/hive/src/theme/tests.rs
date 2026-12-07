@@ -1201,3 +1201,60 @@ fn the_built_ins_are_read_from_their_files_not_the_folder() {
             .is_file()
     );
 }
+
+/// `docs/themes.md`'s reference ("## Every key", up to the next section): each key or section
+/// it names in backticks (a word with a dot, starting with a letter).
+fn documented_keys(doc: &str) -> Vec<&str> {
+    let start = doc.find("\n## Every key\n").unwrap();
+    let section = &doc[start + 1..];
+    let section = &section[..section.find("\n## ").unwrap_or(section.len())];
+    section
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|word| {
+            word.starts_with(|c: char| c.is_ascii_lowercase())
+                && word.contains('.')
+                && !word.contains(char::is_whitespace)
+        })
+        .collect()
+}
+
+/// The user's reference names every key of the service's table, and nothing that is not one.
+#[test]
+fn the_themes_doc_names_every_key_and_no_other() {
+    let doc = include_str!("../../../../docs/themes.md");
+    let named = documented_keys(doc);
+    let missing: Vec<&str> = keys::all()
+        .map(|key| key.path)
+        .filter(|path| !named.contains(path))
+        .collect();
+    let stale: Vec<&str> = named
+        .iter()
+        .copied()
+        .filter(|word| keys::find(word).is_none() && !keys::is_section(word))
+        .collect();
+    assert!(
+        missing.is_empty() && stale.is_empty(),
+        "not in docs/themes.md: {missing:?}; in it, not theme keys: {stale:?}"
+    );
+    // The reading itself: a section's words only, and a key gone from the code is caught.
+    let fake = "`colors.bg`\n## Every key\n`colors.gone` `x.y z` `--bg` `.5` `Run.it`\n## Next\n`colors.bg`";
+    assert_eq!(documented_keys(fake), ["colors.gone"]);
+}
+
+/// The doc's worked example is a theme with no problem and no hint.
+#[test]
+fn the_themes_docs_worked_example_applies_cleanly() {
+    let doc = include_str!("../../../../docs/themes.md");
+    let example = doc.split("\n## A worked example\n").nth(1).unwrap();
+    let json = example.split("```json\n").nth(1).unwrap();
+    let json = &json[..json.find("```").unwrap()];
+    let (_dir, catalog) = dusk(serde_json::from_str(json).unwrap());
+    let theme = resolve(&catalog, "dusk");
+    assert_eq!((theme.name.as_str(), theme.fallback), ("Dusk", false));
+    assert_eq!((theme.problems, theme.hints), (vec![], vec![]));
+    assert_eq!(theme.vars["--accent"], "#e5c07b");
+    assert_eq!(theme.terminal.colors["background"], "#1e2127");
+    assert_eq!(theme.warnings, vec![]);
+}

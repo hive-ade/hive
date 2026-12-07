@@ -97,7 +97,7 @@ The most urgent state wins: a subagent waiting for permission puts its agent in 
 - **Sharing.** Share a remote host's Hive with named teammates, with Owner, Collaborator and Viewer roles. See [Sharing a remote Hive](#sharing-a-remote-hive).
 - **Add project with a folder browser.** With the service in WSL you can pick a WSL folder or a Windows one (under `/mnt/c`; slower, and without live file updates); with it on Windows, any Windows folder (`C:\...`).
 - **Auto-update.** On start Hive checks GitHub for a newer release and shows **Update to vX** in the title bar.
-- **Light and dark themes**, following the system or chosen in the settings, with a color-blind diff palette.
+- **Themes.** One Dark and One Light, following the system or chosen in the settings, with a color-blind diff palette; or your own, a small JSON file applied as you save it. See [Themes](docs/themes.md).
 
 ## Platforms and requirements
 

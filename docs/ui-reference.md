@@ -3,7 +3,7 @@
 > **Proposal pending human approval — stands in for the missing `docs/prototype/README.md`.**
 > Extracted by an agent from `docs/prototype/HiveApp.dc.html`, `Hive Protótipo.dc.html` and `StateIcon.dc.html` (read as source). Decisions #23 (dark theme, Zed / One Dark look), #32 (prototype is the reference), #34 (UI in English, one glossary) and #35 (shortcuts) apply. Where the prototype and #35 disagree on shortcuts, #35 wins. Once the human approves, this file (or its content moved to `docs/prototype/README.md`) is the vocabulary for every screen.
 
-The tokens live as CSS custom properties in `src/styles.css`.
+The tokens live as CSS custom properties in `src/styles.css`, with One Dark's values; the theme shown sets them (30.5). Every theme key, the variable it sets and how to write a theme: [Themes](themes.md).
 
 ## Design tokens
 
