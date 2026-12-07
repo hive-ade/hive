@@ -286,6 +286,7 @@ Terminal content in the prototype (Claude Code output, sample code) is sample da
 | New worktree | Ctrl+Shift+N | Alt+N |
 | Show or hide the side panel's view | Ctrl+Shift+B | Alt+B |
 | Add project | Ctrl+Shift+O | Ctrl+O |
+| Next / previous diagnostic of the file, in the editor (30.4b) | Alt+F8 / Alt+Shift+F8 | — |
 | Copy / paste in the terminal | Ctrl+Shift+C / Ctrl+Shift+V (macOS: ⌘C / ⌘V) | — |
 | Move in the tree | ↑ ↓ ← → Enter | same |
 
