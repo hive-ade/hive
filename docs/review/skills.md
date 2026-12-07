@@ -121,3 +121,42 @@ No async/tokio skill from an established source was found.
 2. Whether CC-BY-SA-4.0 text (Trail of Bits) is acceptable in the repository, with attribution.
 3. Edits to `.claude/agents/security-reviewer.md` from ToB: FFI/concurrency checklists, `git log -S` and attacker-model lines, the fp-check verification method.
 4. New tools or dependencies the adaptations would bring, each needing approval: `proptest` (dev-dependency), `@axe-core/playwright` (dev-dependency), semgrep (a host tool).
+
+## 9. Skills added on 2026-12-07 without review
+
+Written 2026-12-07. Commits `3a9450c3`, `6645573a`, `9c913880`, `32cb2d0c` and `96491ab6` copied 22 skills and 5 agents into `.claude/` with the skills CLI, outside this review. Each was read in full as text against section 1; no script from them was run during the review. Candidate `better-accessibility` (jakubkrehel/skills) was reviewed in the same pass.
+
+| Source | Commit (pinned) | License | Signal |
+|---|---|---|---|
+| https://github.com/emilkowalski/skills | `f2a50de0df80919bea4a498af1c7d2b38bce5ebf` | MIT | newer than `64eb3deb` (section 2); `animate` and `review-animations` stay on the reviewed text |
+| https://github.com/vercel-labs/skills | `fc1cc73bceaeba2ffa1d1d8f8a0096663f504c6b` | MIT | Vercel |
+| https://github.com/Leonxlnx/taste-skill | `952435f63acece7d2fcb4b4d3c1786c1c43603e0` | none shipped | skills.sh audit: a later version CRITICAL (malware in `library/sites.json`, blacklisted domains) |
+| https://github.com/pbakaus/impeccable | v4.13.2, engine 0.1.36 | Apache-2.0 | skills.sh audit: Snyk CRITICAL (3 issues), Socket `gptAnomaly` |
+| https://github.com/jakubkrehel/skills | `0a657eaee0c43cbc6ec32ccb92abe9a946c972a6` | MIT | ~13.7k stars |
+
+| Recommendation | Skills |
+|---|---|
+| **Adapt** (copied with the changes in their `SOURCE.md`) | `animation-performance`, `break-ui` (emilkowalski) · `better-accessibility` (jakubkrehel), merged into `accessibility` |
+| **Skip** (removed) | `design-taste-frontend` · `impeccable` and its five agents · `find-skills` · `emil-design-eng`, `apple-design`, `choreograph`, `gestures`, `find-animation-opportunities`, `remove-animations`, `improve-animations`, `fix-layout-shift`, `mobile-native`, `animate-expo`, `write-swift`, `ask-sonner`, `pick-ui-library`, `prototype`, `ask-emil`, `animation-vocabulary`, `learn-taste` (emilkowalski) |
+
+**design-taste-frontend** (Leonxlnx) — builder for marketing and company websites with ~1,600 assets and 12 Node scripts (headless Chrome checker, "finish gate"). This copy has no `sites.json` and neither blacklisted domain. Conflicts: chooses palettes, fonts and "dealt moments" itself (against the prototype, as `frontend-design`); needs Node 22+, Chrome, ffmpeg; writes `.taste-skill/` and `shots/` into the cwd; no license. Risks: its frontmatter registers a Stop hook (`node gate.mjs --hook claude`, 600 s, can block); fetches from jsDelivr, Wikimedia, picsum and Google Fonts. **Skip**.
+
+**impeccable** (pbakaus) — design director with 20+ modes whose logic is a closed 21 MB engine binary that the launcher downloads to `~/.impeccable/` on first run. Conflicts: grants "out-of-distribution craft" and sources its authority from `PRODUCT.md`/`DESIGN.md`, not the prototype; `npx impeccable …`; writes `.impeccable/` into the repo; three of its agents declare no `tools:` and inherit Write/Edit/Bash. Risks: unsandboxed binary with network access (`api.impeccable.style`, `api.openai.com`, npm registry); installs hooks into `.claude/settings.local.json` and `~/.claude/settings.json`; `live` injects a script into `index.html`, starts a helper on localhost:8400 and patches the CSP; tool output carries `_instructions` that outrank the skill text (an injection channel); uploads critiques to an account. It ran here on 2026-12-07: the hooks were removed in that session; this pass removed `.impeccable/` and its block in `.git/info/exclude`. **Skip**.
+
+**find-skills** (vercel-labs) — finds and installs skills from skills.sh with `npx skills …` (blocked by `guard.py`), `-g -y` installs into the real home (rules 3 and 5), recommends unreviewed skills, and has the broadest trigger of all ("how do I do X"). **Skip**.
+
+**animation-performance** (emilkowalski) — why an animation drops frames: composite-only properties, main thread vs compositor, per-frame `setState`, inherited CSS variables, blur, `will-change` last. Overlap: the "Performance" part of `review-animations`, which is shorter. Conflicts: persona reply, `animate-expo` link, Motion tables, "profile on a mid-range phone". **Adapt**: drop the persona and dead links, Motion as background only, profile in the WKWebView (Safari Web Inspector) and `e2e/animations.e2e.ts`, add animate's "In Hive" block.
+
+**break-ui** (emilkowalski) — feeds a component worst-case data (long or unbreakable names, emoji, 0/1/1,000+) and reports each break with its CSS cause. Fits Hive's long branch, worktree and path names and many agents and tabs. Conflicts: persona reply; an in-app "worst case" toggle or a standalone HTML file (uncovered code under the gates); RTL and translation (#34); "add a limit in both" (a limit is Rust domain logic, #37). **Adapt**: fixtures through the mock transport as Playwright e2e cases, screenshots to the scratchpad, no RTL rows, limits go to the human, fixes through TDD and the gates.
+
+**better-accessibility** (jakubkrehel) — WCAG 2.2 review with criterion citations, HIGH/MEDIUM/LOW severity and a Block/Approve verdict. It corrects two errors in `accessibility` (large text is 24 px / 18.67 px bold; a `currentColor` ring is not contrast-checked by itself) and adds the APG key map, roving tabindex, `aria-activedescendant`, disabled vs `aria-disabled`, the announcement order and toast rules. Conflicts: links to seven other `better-*` skills, `agents/openai.yaml` (Codex), website-only parts, a ⌘/Ctrl+Enter shortcut (#35); its generic trigger would compete with `accessibility` and `web-design-guidelines`. **Adapt** by merging into `accessibility` (see its `SOURCE.md`), not as a second skill.
+
+**emil-design-eng, apple-design, choreograph, gestures** (emilkowalski) — the core philosophy, Apple-style fluid motion, multi-element timing, drag and sheets. `emil-design-eng` repeats `animate`/`review-animations` nearly line for line with a broad trigger; the others push Motion, Vaul or a spring library (new dependencies), touch and haptics, the system font and translucent chrome against the prototype (#23), and `gestures` matches Hive's native reorder (#57). **Skip**.
+
+**find-animation-opportunities, remove-animations, improve-animations** (emilkowalski) — search for, remove, or audit motion app-wide. Adding or removing motion the prototype shows is a look decision (`e2e/animations.e2e.ts` asserts it); `remove-animations` triggers on "feels slow" (also terminal or service latency) and edits code; `improve-animations` stays **Skip** (section 3). **Skip**.
+
+**fix-layout-shift** (emilkowalski) — records layout shifts per route on a throttled network. Needs `npm i -D playwright-core`, `npx … install ffmpeg`, `node` and Chrome; copies `shifts.cjs` and writes `out/layout-shift/` into the cwd; `require()`s a config file; its model (routes, SSR, web fonts) does not fit a Tauri app; a stray `Untitled` file came with it. **Skip** (its CATALOG's text, numbers, interaction-state and overlay sections could later feed `web-design-guidelines`).
+
+**mobile-native, animate-expo, write-swift, ask-sonner, pick-ui-library, prototype, ask-emil, animation-vocabulary, learn-taste** (emilkowalski) — mobile web, Expo, Swift 6 (its trigger can fire during Rust concurrency work), Sonner, a library picker that installs (rule 3), design variants behind a route Hive lacks (and a name clash with "the prototype"), a router over dropped skills, a glossary of low value, and a taste recorder whose target (`docs/ui-reference.md`) is still a proposal. **Skip** (`learn-taste` can be adapted once `ui-reference.md` is decided).
+
+**For the human:** `~/.impeccable/` (the engine binary, account and hook state) is still in the real `HOME`; removing it is the human's call (rule 5).
