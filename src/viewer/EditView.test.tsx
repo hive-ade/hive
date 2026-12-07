@@ -303,3 +303,37 @@ test("a file's close goes to the host it was opened on, whichever is shown by th
   cleanup();
   expect(closes.mock.calls).toEqual([[worktree, "a.ts", null]]);
 });
+
+test("the file's diagnostics show when they are about the text the service has, and go with it", async () => {
+  spyOn(transport, "codeOpen").mockImplementation(async () => {});
+  const edits = spyOn(transport, "codeEdit").mockImplementation(async () => {});
+  spyOn(transport, "codeClose").mockImplementation(async () => {});
+  const diagnose = (seq: number, path = "a.ts") =>
+    act(() => {
+      const items = [{ from: 0, to: 3, severity: "error" as const, message: "m", code: null }];
+      apply({ type: "code_diagnostics", worktree, path, seq, items });
+    });
+  const underlined = () => document.querySelectorAll(".cm-content .cm-diagnostic").length;
+  // Already there when the editor opens: shown.
+  diagnose(0);
+  editing();
+  expect(underlined()).toBe(1);
+  // Typed, not yet sent: those about seq 0 are another text's.
+  type("two\n");
+  act(() => useHive.setState({ codeDiagnostics: {} }));
+  diagnose(0);
+  expect(underlined()).toBe(0);
+  await waitFor(() => expect(edits).toHaveBeenCalledTimes(1));
+  // The ones about seq 1 show; another file's change nothing; none left: none shown.
+  diagnose(1);
+  expect(underlined()).toBe(1);
+  diagnose(1, "b.ts");
+  expect(underlined()).toBe(1);
+  act(() => apply({ type: "code_diagnostics", worktree, path: "a.ts", seq: 1, items: [] }));
+  expect(underlined()).toBe(0);
+  cleanup();
+  // Forgotten with the file.
+  expect(useHive.getState().codeDiagnostics).toEqual({
+    [codeKey(worktree, "b.ts")]: expect.anything(),
+  });
+});

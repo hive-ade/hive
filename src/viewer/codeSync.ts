@@ -84,6 +84,11 @@ export type CodeSync = {
   reopen(doc: Text): void;
   /** The editor no longer shows the file. */
   close(): void;
+  /**
+   * The `seq` the service has the buffer at (30.4b: diagnostics of another are about another
+   * text), or null while edits wait to go.
+   */
+  settled(): number | null;
 };
 
 /** Opens the file with the buffer's text `doc` for its server and keeps it in step with it. */
@@ -124,5 +129,6 @@ export function startCodeSync(send: CodeSend, doc: Text): CodeSync {
       drop();
       send.close();
     },
+    settled: () => (pending.length > 0 ? null : seq),
   };
 }

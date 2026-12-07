@@ -4,6 +4,7 @@ import { useFollowTop } from "../following";
 import { trackLine } from "../presence";
 import {
   clearGotoLine,
+  diagnosticsOf,
   forgetCodeFile,
   type HiveState,
   leaveView,
@@ -96,6 +97,16 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     restoreView(created.view, openFiles.find((f) => isFor(f, file))?.view, takePlace(file));
     // Its first line in view, for presence on a shared Hive (29.15).
     const unline = trackLine(created.view, file);
+    // Its diagnostics (30.4b), only those about the text the service has: the ones shown move
+    // with what is typed until the next come.
+    const show = (s: HiveState) => {
+      const found = diagnosticsOf(s, worktree, path);
+      if (found && found.seq === code.settled()) created.showDiagnostics(found.items);
+    };
+    show(useHive.getState());
+    const undiagnose = useHive.subscribe((s, prev) => {
+      if (diagnosticsOf(s, worktree, path) !== diagnosticsOf(prev, worktree, path)) show(s);
+    });
     return () => {
       const left = snapshot(created.view);
       saveFileView(file, left);
@@ -103,6 +114,7 @@ export function EditView({ edit }: { edit: EditBuffer }) {
       leaveView(file, true, left.top);
       untrack();
       unline();
+      undiagnose();
       created.destroy();
       setSelectedLines(null);
       relink();

@@ -2,12 +2,14 @@ import type { CodeStatus as Status } from "../protocol";
 import { CloseIcon } from "../shell/icons";
 import { openLink } from "../shell/Markdown";
 import { showModal } from "../shell/WorktreeMenu";
-import { closeCodeLog, codeStatusOf, useHive } from "../store";
+import { closeCodeLog, codeStatusOf, diagnosticsOf, useHive } from "../store";
 import { transport } from "../transport";
+import { countText } from "./diagnostics";
 
 // The file's language server under its header (30.2a, spike §6.6): nothing while it is ready,
-// else the line the service wrote and what the user can do about it. The service decides the
-// language, the state and the text (#37).
+// else the line the service wrote and what the user can do about it, and the count of the file's
+// diagnostics (30.4b) whatever the state. The service decides the language, the state and the
+// text (#37).
 
 /** Where the docs say which servers Hive looks for and how to install one. */
 export const CODE_DOCS_URL = "https://github.com/lucasreali/hive#code-intelligence";
@@ -28,15 +30,25 @@ export function statusText(status: Status): string | null {
 /** The open file `path` of `worktree`'s language server, under the file's header. */
 export function CodeStatusLine({ worktree, path }: { worktree: string; path: string }) {
   const status = useHive((s) => codeStatusOf(s, worktree, path));
+  const found = useHive((s) => diagnosticsOf(s, worktree, path));
   const log = useHive((s) => s.codeLog);
   if (!status?.language) return null;
   const text = statusText(status);
-  if (text === null) return null;
+  const count = found ? countText(found.items) : null;
+  if (text === null && count === null) return null;
   const { project, language, state } = status;
   const trust = (allowed: boolean) => void transport.trustProject(project, allowed);
   const shown = log?.worktree === worktree && log.language === language ? log : null;
   return (
     <div className="code-status" data-state={state}>
+      {count && (
+        <span
+          className="code-status-count"
+          data-errors={found?.items.some((d) => d.severity === "error") || undefined}
+        >
+          {count}
+        </span>
+      )}
       <span className="code-status-text" role="status" aria-live="polite">
         {text}
       </span>

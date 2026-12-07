@@ -92,3 +92,34 @@ test("a stopped server restarts, and its log shows until closed", () => {
   fireEvent.click(screen.getByTitle("Close (Esc)"));
   expect(useHive.getState().codeLog).toBeNull();
 });
+
+test("the file's diagnostics are counted beside the state, an error's colour when it has one", () => {
+  const { container } = render(<CodeStatusLine worktree={worktree} path="a.rs" />);
+  shown("ready");
+  const diagnostics = (severities: ("error" | "warning")[]) =>
+    act(() => {
+      const items = severities.map((severity) => ({
+        from: 0,
+        to: 1,
+        severity,
+        message: "m",
+        code: null,
+      }));
+      apply({ type: "code_diagnostics", worktree, path: "a.rs", seq: 0, items });
+    });
+  diagnostics(["warning"]);
+  const count = () => container.querySelector(".code-status-count");
+  expect(count()?.textContent).toBe("1 warning");
+  expect(count()?.hasAttribute("data-errors")).toBe(false);
+  diagnostics(["error", "warning", "error"]);
+  expect(count()?.textContent).toBe("2 errors, 1 warning");
+  expect(count()?.hasAttribute("data-errors")).toBe(true);
+  // Beside the state's line when there is one.
+  shown("indexing", "Rust: indexing…");
+  expect(screen.getByRole("status").textContent).toBe("Rust: indexing…");
+  expect(count()).not.toBeNull();
+  // None left, and ready: nothing at all.
+  diagnostics([]);
+  shown("ready");
+  expect(container.textContent).toBe("");
+});

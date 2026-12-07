@@ -6383,6 +6383,28 @@ button.link:hover {
   color: var(--state-permission);
 }
 
+/* The file's diagnostics (30.4b): a dot in the warnings' colour, the errors' when it has one
+   (the state colours are too faint for text on the panel). */
+.code-status-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.code-status-count::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--state-permission);
+}
+
+.code-status-count[data-errors]::before {
+  background: var(--state-error);
+}
+
 .code-log-text {
   max-height: 50vh;
   overflow: auto;
@@ -6400,7 +6422,7 @@ button.link:hover {
 /* Settings -> Code intelligence (30.2a): one row per server and per project asked. */
 .code-servers {
   display: grid;
-  grid-template-columns: minmax(96px, auto) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(96px, auto) auto minmax(0, 1fr) auto;
   gap: 6px 12px;
   align-items: baseline;
 }

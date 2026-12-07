@@ -1402,6 +1402,15 @@ test("Code intelligence (30.2a): the servers found, a language off, a project re
   await waitFor(() => expect(settings().code.off).toEqual(["rust"]));
   fireEvent.click(screen.getByRole("checkbox", { name: "Rust" }));
   await waitFor(() => expect(settings().code.off).toEqual([]));
+  // Diagnostics off for one language (30.4b), on again.
+  expect(screen.getAllByRole("checkbox", { name: "TypeScript diagnostics" })).toHaveLength(1);
+  const quiet = screen.getByRole("checkbox", { name: "Python diagnostics" }) as HTMLInputElement;
+  expect(quiet.checked).toBe(true);
+  fireEvent.click(quiet);
+  await waitFor(() => expect(settings().code.diagnostics_off).toEqual(["python"]));
+  expect(settings().code.off).toEqual([]);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Python diagnostics" }));
+  await waitFor(() => expect(settings().code.diagnostics_off).toEqual([]));
 
   await transport.trustProject(shop.id, true);
   await waitFor(() => expect(screen.getByText("Allowed")).toBeTruthy());

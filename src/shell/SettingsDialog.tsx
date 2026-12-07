@@ -1903,17 +1903,24 @@ function TerminalPermissions() {
 
 /**
  * Settings → Code intelligence (30.2a): the language servers this Mac's service finds, each
- * language on or off, and the projects allowed to run them (Q4). Hive never installs a server.
+ * language on or off and its diagnostics shown or not (30.4b), and the projects allowed to run
+ * them (Q4). Hive never installs a server.
  */
 function CodeServersPart() {
   const servers = useHive((s) => s.codeServers);
   const off = useHive(useShallow((s) => s.settings.code.off));
+  const quiet = useHive(useShallow((s) => s.settings.code.diagnostics_off));
   // Asked again when the section opens: a server may have been installed meanwhile.
   useEffect(() => void transport.listCodeServers(), []);
+  const flip = (list: string[], language: string) =>
+    list.includes(language) ? list.filter((l) => l !== language) : [...list, language];
   const toggle = (language: string) =>
     saveSettings((s) => {
-      const was = s.code.off.includes(language);
-      s.code.off = was ? s.code.off.filter((l) => l !== language) : [...s.code.off, language];
+      s.code.off = flip(s.code.off, language);
+    });
+  const toggleDiagnostics = (language: string) =>
+    saveSettings((s) => {
+      s.code.diagnostics_off = flip(s.code.diagnostics_off, language);
     });
   return (
     <section className="field settings-group" aria-labelledby="code-servers-title">
@@ -1930,16 +1937,30 @@ function CodeServersPart() {
             <div className="code-server" key={`${server.language}\n${server.program}`}>
               {/* One checkbox per language, on its first server's row. */}
               {servers.findIndex((s) => s.language === server.language) === i ? (
-                <label className="checkbox">
-                  <input
-                    type="checkbox"
-                    checked={!off.includes(server.language)}
-                    onChange={() => toggle(server.language)}
-                  />
-                  {server.name}
-                </label>
+                <>
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={!off.includes(server.language)}
+                      onChange={() => toggle(server.language)}
+                    />
+                    {server.name}
+                  </label>
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      aria-label={`${server.name} diagnostics`}
+                      checked={!quiet.includes(server.language)}
+                      onChange={() => toggleDiagnostics(server.language)}
+                    />
+                    Diagnostics
+                  </label>
+                </>
               ) : (
-                <span />
+                <>
+                  <span />
+                  <span />
+                </>
               )}
               <span className="code-server-where">
                 <code>{server.program}</code> {server.path ?? server.note ?? "not found"}

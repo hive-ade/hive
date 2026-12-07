@@ -41,6 +41,7 @@ import type {
   BringBackPlan,
   Changes,
   ClaudeLogin,
+  CodeDiagnostic,
   CodeServerInfo,
   CodeStatus,
   Commits,
@@ -318,7 +319,14 @@ export const DEFAULT_SETTINGS: Settings = {
   gh: { config_dirs: [] },
   remote: { hosts: [], keep_minutes: 1440, joined: [] },
   keymap: {},
-  code: { max_servers: 4, memory_mib: 3072, idle_minutes: 10, off: [], servers: [] },
+  code: {
+    max_servers: 4,
+    memory_mib: 3072,
+    idle_minutes: 10,
+    off: [],
+    diagnostics_off: [],
+    servers: [],
+  },
 };
 
 /** A tab of the terminal area: a terminal, and the worktree path it was opened in (its title's source). */
@@ -712,6 +720,11 @@ export type HiveState = {
    * by `codeKey(worktree, path)`: null when no server is known for its type.
    */
   codeFiles: Record<string, string | null>;
+  /**
+   * Each open file's diagnostics (30.4b, `code_diagnostics`) by `codeKey(worktree, path)`, at
+   * the edit `seq` they are about.
+   */
+  codeDiagnostics: Record<string, { seq: number; items: CodeDiagnostic[] }>;
   /** The last server log asked for ("Show log"), until closed. */
   codeLog: { worktree: string; language: string; text: string } | null;
   /** The language servers this Mac's service finds (Settings, 30.2a); null until asked. */
@@ -883,6 +896,7 @@ export const initialState: HiveState = {
   searchResults: null,
   codeStatus: {},
   codeFiles: {},
+  codeDiagnostics: {},
   codeLog: null,
   codeServers: null,
   dirs: null,
@@ -953,6 +967,7 @@ export const HOST_FIELDS = [
   "searchResults",
   "codeStatus",
   "codeFiles",
+  "codeDiagnostics",
   "codeLog",
   "dirs",
   "pulls",
@@ -2381,13 +2396,22 @@ export function codeStatusOf(s: HiveState, worktree: string, path: string): Code
   return language ? s.codeStatus[codeKey(worktree, language)] : undefined;
 }
 
-/** The editor no longer shows the file `path` of `worktree` (30.2a): its language is forgotten. */
+/**
+ * The editor no longer shows the file `path` of `worktree` (30.2a): its language and its
+ * diagnostics (30.4b) are forgotten.
+ */
 export function forgetCodeFile(worktree: string, path: string): void {
+  const key = codeKey(worktree, path);
   useHive.setState((s) => {
-    const { [codeKey(worktree, path)]: _, ...rest } = s.codeFiles;
-    return { codeFiles: rest };
+    const { [key]: _, ...rest } = s.codeFiles;
+    const { [key]: _gone, ...left } = s.codeDiagnostics;
+    return { codeFiles: rest, codeDiagnostics: left };
   });
 }
+
+/** The diagnostics of the open file `path` of `worktree` (30.4b), as the service last said. */
+export const diagnosticsOf = (s: HiveState, worktree: string, path: string) =>
+  s.codeDiagnostics[codeKey(worktree, path)];
 
 /** Closes the server log ("Show log", 30.2a). */
 export const closeCodeLog = () => useHive.setState({ codeLog: null });

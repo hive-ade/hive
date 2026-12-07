@@ -327,6 +327,14 @@ export type ServiceMessage =
   | { type: "code_log"; worktree: string; language: string; text: string }
   // The servers Settings shows (30.2a), the local service's only.
   | { type: "code_servers"; servers: CodeServerInfo[] }
+  // An open file's diagnostics (30.4b), at this app's edit `seq` of it; empty when they went.
+  | {
+      type: "code_diagnostics";
+      worktree: string;
+      path: string;
+      seq: number;
+      items: CodeDiagnostic[];
+    }
   // Handled by `openTarget` (src/viewer/external.ts), not stored.
   // An empty `path` is the worktree's folder (`openFolder`); an empty `worktree` too, the
   // settings file. `reveal`: a path the service checked only to show in the file manager.
@@ -1145,6 +1153,8 @@ export type CodeSettings = {
   memory_mib: number;
   idle_minutes: number;
   off: string[];
+  /** The languages whose diagnostics are not shown (30.4b). */
+  diagnostics_off: string[];
   servers: CodeServerSetting[];
 };
 
@@ -1196,6 +1206,21 @@ export type CodeServerInfo = {
 
 /** Mirrors `hive_protocol::CodeChange`: UTF-16 offsets in the text before it. */
 export type CodeChange = { from: number; to: number; text: string };
+
+/** Mirrors `hive_protocol::CodeSeverity`. */
+export type CodeSeverity = "error" | "warning" | "info" | "hint";
+
+/**
+ * Mirrors `hive_protocol::CodeDiagnostic` (30.4b): UTF-16 offsets in the text at the message's
+ * `seq`, the server's message (at most 1,000 characters) and its code.
+ */
+export type CodeDiagnostic = {
+  from: number;
+  to: number;
+  severity: CodeSeverity;
+  message: string;
+  code: string | null;
+};
 
 /** Mirrors `hive_protocol::keymap::Keymap`: what the file holds, checked by the service. */
 export type Keymap = Record<string, string | string[] | null | unknown> | unknown;

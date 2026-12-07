@@ -704,6 +704,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     }
     case "code_log":
       return { codeLog: { worktree: m.worktree, language: m.language, text: m.text } };
+    case "code_diagnostics": {
+      const shown = { seq: m.seq, items: m.items };
+      return { codeDiagnostics: { ...s.codeDiagnostics, [codeKey(m.worktree, m.path)]: shown } };
+    }
     case "code_servers":
       return { codeServers: m.servers };
     case "file_op_failed":

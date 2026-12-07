@@ -21,7 +21,9 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
+import type { CodeDiagnostic } from "../protocol";
 import type { Lines } from "../store";
+import { diagnostics, setDiagnostics } from "./diagnostics";
 import { changeMarkers } from "./gutterMarkers";
 import { codeHighlighter, languageFor } from "./languages";
 import { createSearchPanel } from "./searchPanel";
@@ -354,6 +356,8 @@ export type Editor = {
   compare(original: string | null): void;
   /** The text the change markers compare with (14.4), or null for none. */
   setBase(base: string | null): void;
+  /** The file's diagnostics (30.4b), about the text as it is now. */
+  showDiagnostics(items: readonly CodeDiagnostic[]): void;
   destroy(): void;
 };
 
@@ -402,6 +406,8 @@ export function createEditor(
         drawSelection(),
         markers.of(marked()),
         lineNumbers(),
+        // Between the line numbers and the text (30.4b).
+        diagnostics(),
         highlightActiveLine(),
         highlightActiveLineGutter(),
         codeColors,
@@ -438,6 +444,9 @@ export function createEditor(
     setBase(text) {
       base = text;
       view.dispatch({ effects: markers.reconfigure(marked()) });
+    },
+    showDiagnostics(items) {
+      view.dispatch({ effects: setDiagnostics.of(items) });
     },
     destroy: language.destroy,
   };

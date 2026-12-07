@@ -1,4 +1,10 @@
-import type { CodeServerInfo, CodeStatus, ServiceMessage, Settings } from "../protocol";
+import type {
+  CodeDiagnostic,
+  CodeServerInfo,
+  CodeStatus,
+  ServiceMessage,
+  Settings,
+} from "../protocol";
 
 // The fake service's language servers (30.2a), with fixed answers: a TypeScript server in each
 // project's node_modules, no rust-analyzer, and pyright on the PATH.
@@ -42,6 +48,27 @@ export const MOCK_CODE_SERVERS: CodeServerInfo[] = [
 /** What `get_code_log` answers. */
 export const MOCK_CODE_LOG = "Starting the server…\nerror: tsconfig.json: unknown option";
 
+/**
+ * The fake TypeScript server's diagnostics of `text` (30.4b): an error on its first five
+ * characters and a warning over its second line, when it has them.
+ */
+export function mockDiagnostics(text: string): CodeDiagnostic[] {
+  const items: CodeDiagnostic[] = [];
+  const first = Math.min(text.length, 5);
+  if (first > 0) {
+    const message = "Cannot find name 'shop'.";
+    items.push({ from: 0, to: first, severity: "error", message, code: "2304" });
+  }
+  const second = text.indexOf("\n") + 1;
+  if (second > 0 && second < text.length) {
+    const end = text.indexOf("\n", second);
+    const to = end === -1 ? text.length : end;
+    const message = "'x' is declared but its value is never read.";
+    items.push({ from: second, to, severity: "warning", message, code: "6133" });
+  }
+  return items;
+}
+
 /** The fake service's language for a file, by its name (the service decides it). */
 function language(path: string): string | null {
   if (/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path)) return "typescript";
@@ -62,8 +89,8 @@ export function createMockCode(
   settings: () => Settings,
   trusted: (project: string, allowed: boolean) => void,
 ) {
-  /** The files open in the editor, by worktree and path. */
-  const open = new Map<string, { worktree: string; path: string }>();
+  /** The files open in the editor, by worktree and path, with the text they opened with. */
+  const open = new Map<string, { worktree: string; path: string; text: string }>();
   const status = (
     worktree: string,
     path: string | null,
@@ -101,11 +128,15 @@ export function createMockCode(
       return [status(worktree, path, lang, "ask", ask)];
     }
     const indexing = status(worktree, path, lang, "indexing", "TypeScript: indexing…", "3/12");
-    return [indexing, status(worktree, null, lang, "ready")];
+    const ready = [indexing, status(worktree, null, lang, "ready")];
+    if (settings().code.diagnostics_off.includes(lang)) return ready;
+    const text = open.get(`${worktree}\n${path}`)?.text ?? "";
+    const items = mockDiagnostics(text);
+    return [...ready, { type: "code_diagnostics", worktree, path, seq: 0, items }];
   }
   return {
-    codeOpen(worktree: string, path: string) {
-      open.set(`${worktree}\n${path}`, { worktree, path });
+    codeOpen(worktree: string, path: string, text = "") {
+      open.set(`${worktree}\n${path}`, { worktree, path, text });
       for (const m of statusOf(worktree, path)) send(m);
     },
     codeClose(worktree: string, path: string) {

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { ServiceMessage } from "../protocol";
 import { DEFAULT_SETTINGS } from "../store";
 import { createMockTransport, MOCK_REPOS } from "./mock";
-import { MOCK_CODE_LOG, MOCK_CODE_SERVERS } from "./mockCode";
+import { MOCK_CODE_LOG, MOCK_CODE_SERVERS, mockDiagnostics } from "./mockCode";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const [shop] = MOCK_REPOS;
@@ -83,4 +83,45 @@ test("a restart is ready; the log and the servers have fixed answers", async () 
     text: MOCK_CODE_LOG,
   });
   expect(messages[2]).toEqual({ type: "code_servers", servers: MOCK_CODE_SERVERS });
+});
+
+test("a ready TypeScript file gets fixed diagnostics of its text, none with them off", async () => {
+  const { transport, messages } = await connected();
+  await transport.trustProject(shop.id, true);
+  await transport.codeOpen(shop.id, "src/a.ts", "const x = 1;\nlet y;\n", null);
+  await tick();
+  const sent = messages.filter((m) => m.type === "code_diagnostics");
+  expect(sent).toEqual([
+    {
+      type: "code_diagnostics",
+      worktree: shop.id,
+      path: "src/a.ts",
+      seq: 0,
+      items: mockDiagnostics("const x = 1;\nlet y;\n"),
+    },
+  ]);
+  messages.length = 0;
+  await transport.setSettings({
+    ...DEFAULT_SETTINGS,
+    projects: { [shop.id]: { scripts: { setup: null, archive: null, run: [] }, code: true } },
+    code: { ...DEFAULT_SETTINGS.code, diagnostics_off: ["typescript"] },
+  });
+  await transport.codeOpen(shop.id, "src/b.ts", "x", null);
+  await tick();
+  expect(messages.filter((m) => m.type === "code_diagnostics")).toEqual([]);
+});
+
+test("the fake diagnostics: an error on the first characters, a warning over the second line", () => {
+  expect(mockDiagnostics("")).toEqual([]);
+  expect(mockDiagnostics("ab").map((d) => [d.from, d.to, d.severity])).toEqual([[0, 2, "error"]]);
+  expect(mockDiagnostics("abcdefg\nhi\nj").map((d) => [d.from, d.to, d.severity])).toEqual([
+    [0, 5, "error"],
+    [8, 10, "warning"],
+  ]);
+  expect(mockDiagnostics("a\nbc").map((d) => [d.from, d.to])).toEqual([
+    [0, 4],
+    [2, 4],
+  ]);
+  // A last line break starts no second line.
+  expect(mockDiagnostics("a\n")).toHaveLength(1);
 });

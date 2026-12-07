@@ -149,3 +149,16 @@ test("a change too large for one message hands the buffer over whole, its edits 
     ]),
   ).toHaveLength(2);
 });
+
+test("the seq the service has the buffer at, none while edits wait to go", async () => {
+  const { send } = recorder();
+  const sync = startCodeSync(send, text("x"));
+  syncs.push(sync);
+  expect(sync.settled()).toBe(0);
+  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 1), text("ax"));
+  expect(sync.settled()).toBeNull();
+  await wait(FLUSH_MS + 20);
+  expect(sync.settled()).toBe(1);
+  sync.reopen(text("b"));
+  expect(sync.settled()).toBe(0);
+});
