@@ -125,14 +125,22 @@ class Asker implements PluginValue {
     if (u.docChanged || u.selectionSet) this.schedule();
     const shown = u.state.field(shownOccurrences);
     if (shown !== u.startState.field(shownOccurrences)) this.draw(shown);
+    // A find bar opened or closed above it.
+    else if (!this.count.hidden) this.place();
   }
 
-  /** Shows the count, under the top panels (the find bar) when one is open. */
+  /** Shows the count of `shown`, or hides it. */
   draw(shown: Shown | null) {
     const text = countText(shown);
     this.count.textContent = text;
     this.count.hidden = text === "";
+    this.place();
+  }
+
+  /** Puts the count under the top panels (the find bar) when one is open. */
+  place() {
     this.view.requestMeasure({
+      key: this,
       read: (view) => view.dom.querySelector<HTMLElement>(".cm-panels-top")?.offsetHeight ?? 0,
       write: (top) => {
         this.count.style.top = `${top}px`;
@@ -186,7 +194,7 @@ const theme = EditorView.theme({
     padding: "0 var(--space-3)",
     borderRadius: "0 0 var(--radius) var(--radius)",
     background: "var(--panel)",
-    color: "var(--text-3)",
+    color: "var(--text-2)",
     fontFamily: "var(--font-sans)",
     fontSize: "var(--fs-meta)",
     lineHeight: "var(--lh-body)",
