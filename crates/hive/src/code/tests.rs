@@ -1311,7 +1311,7 @@ async fn a_hover_is_the_servers_text_as_markdown_clipped_with_its_range() {
     let (big, range) = hover(0, 10).await;
     assert_eq!((big.len(), range), (HOVER_LIMIT / 3 * 3, None));
     assert!(big.chars().all(|c| c == '€'));
-    // A range past the text is left out; `null` is nothing.
+    // A range past the text is left out; an error (line 5) is nothing.
     assert_eq!(hover(0, 13).await, none("far"));
     assert_eq!(hover(0, 16).await, none(""));
     // Asked about an older text: nothing, and the server is not asked.
@@ -1391,7 +1391,8 @@ async fn a_cancel_before_a_query_with_no_server_to_ask_ends_it_unanswered() {
     assert_eq!(refs.await, None);
     // Each cancel was used up: the same ids would start.
     for id in 1..=3 {
-        assert!(fixture.manager.start_query((1, id)).is_some(), "{id}");
+        let ran = fixture.manager.run_query((1, id), async { id });
+        assert_eq!(ran.await, Some(id));
     }
     // Without a cancel, the editor's text matches.
     assert_eq!(occurrences(&fixture, 0, 0, 4).await, text_matches(4));
@@ -1413,20 +1414,31 @@ async fn a_query_dropped_while_it_waits_is_forgotten() {
     slow.abort();
     assert!(slow.await.unwrap_err().is_cancelled());
     assert!(fixture.manager.state().queries.idle());
-    // A work of its own (the text search) too, dropped or done.
-    let query = fixture.manager.start_query((1, 6)).unwrap();
-    drop(query);
+    // A work of its own (the text search) too: dropped, done or cancelled, before it starts too.
+    let (running, manager) = (fixture.manager.clone(), fixture.manager.clone());
+    let search = tokio::spawn(async move {
+        manager
+            .run_query((1, 6), std::future::pending::<()>())
+            .await
+    });
+    wait_for(|| !running.state().queries.idle()).await;
+    search.abort();
+    assert!(search.await.unwrap_err().is_cancelled());
     assert!(fixture.manager.state().queries.idle());
-    let query = fixture.manager.start_query((1, 7)).unwrap();
-    assert_eq!(query.run(async { 3 }).await, Some(3));
+    let done = fixture.manager.run_query((1, 7), async { 3 });
+    assert_eq!(done.await, Some(3));
     assert!(fixture.manager.state().queries.idle());
-    let query = fixture.manager.start_query((1, 8)).unwrap();
     let canceller = fixture.manager.clone();
-    let cancelled = query.run(async move {
+    let cancelled = fixture.manager.run_query((1, 8), async move {
         canceller.cancel((1, 8));
         std::future::pending::<()>().await
     });
     assert_eq!(cancelled.await, None);
+    fixture.manager.cancel((1, 9));
+    // Cancelled before it starts: no answer, and its cancel is used up.
+    assert_eq!(fixture.manager.run_query((1, 9), async {}).await, None);
+    assert_eq!(fixture.manager.run_query((1, 9), async {}).await, Some(()));
+    assert!(fixture.manager.state().queries.idle());
 }
 
 /// `find_references` or `find_definition` `id` of session 1 at `seq`, about the offset `at` of

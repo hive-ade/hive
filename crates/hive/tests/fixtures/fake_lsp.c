@@ -26,7 +26,7 @@
  *   highlight-late  as `highlight`, but answers it 0.5 s late
  *   hover         says it can hover; answers `textDocument/hover` by the position's line:
  *                 0 a string, 1 a list of MarkedStrings with a range, 2 plain text, 3 Markdown
- *                 of 36,000 bytes of "€", 4 a range past the text, any other `null`
+ *                 of 36,000 bytes of "€", 4 a range past the text, 5 an error, any other `null`
  *   references    offers `referencesProvider` and `definitionProvider` (30.3). References: the
  *                 position asked about (three characters), `b.fk` at 0:0–0:2, `../out.fk`
  *                 (outside the root) and `a.fk` on line 99. Definitions by the position's line:
@@ -124,6 +124,12 @@ static void hover(long id, long line) {
       "\"end\":{\"line\":9,\"character\":1}}}",
   };
   char head[128];
+  if (line == 5) {
+    snprintf(head, sizeof head,
+             "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"error\":{\"code\":-32603,\"message\":\"no\"}}", id);
+    send_body(head);
+    return;
+  }
   snprintf(head, sizeof head, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":", id);
   if (line == 3) {
     size_t size = 36000 + 256;

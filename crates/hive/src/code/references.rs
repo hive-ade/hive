@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use hive_protocol::{
@@ -186,12 +186,12 @@ fn location(item: &Value) -> Option<Location> {
 /// (links followed): `None` outside it, gone, or not UTF-8.
 fn inside(root: &Path, path: &Path) -> Option<String> {
     let real = canonical(path).ok()?;
+    // Resolved, its parts are names only.
     let rel = real.strip_prefix(root).ok()?;
-    let parts = rel.components().map(|part| match part {
-        Component::Normal(name) => name.to_str(),
-        _ => None,
-    });
-    let parts: Vec<&str> = parts.collect::<Option<_>>()?;
+    let parts: Vec<&str> = rel
+        .iter()
+        .map(|part| part.to_str())
+        .collect::<Option<_>>()?;
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
@@ -342,9 +342,9 @@ pub async fn text_matches(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     let mut child = command.spawn()?;
-    let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
-        return Err(io::Error::other("git grep has no output"));
-    };
+    // Both piped above: always there.
+    let piped = child.stdout.take().zip(child.stderr.take());
+    let (out, err) = piped.ok_or_else(|| io::Error::other("git grep has no output"))?;
     let (mut found, mut why) = (Vec::new(), Vec::new());
     // `out` is closed once read, past the limit too: git ends on the broken pipe, and its error
     // output with it.
@@ -582,6 +582,8 @@ mod tests {
         // text counts from its start.
         let odd = b"a\x00x\x001\x00t\nb\x000\x001\x00t\nc\x001\x009\x00t\nd\x001";
         let (files, _) = parse(odd, "t");
+        // A record cut after its line number ends the list too.
+        assert_eq!(parse(b"a\x001\x00", "t"), (vec![], false));
         assert_eq!(
             files,
             vec![ReferenceFile {

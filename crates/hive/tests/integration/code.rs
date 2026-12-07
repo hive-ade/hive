@@ -638,6 +638,16 @@ async fn references_and_definitions_come_from_the_server_or_the_worktrees_text()
     };
     let expected = vec![place(&real, 3, true), place("b.fk", 0, false)];
     assert_eq!(next(&mut app, definition).await, (5, expected));
+    // No server for the file: none.
+    let none = Control::FindDefinition {
+        id: 6,
+        worktree: root.clone(),
+        path: "c.md".into(),
+        seq: 0,
+        at: 0,
+    };
+    app.send(0, none).await;
+    assert_eq!(next(&mut app, definition).await, (6, vec![]));
     let open_file = |path: &str| Control::OpenFile {
         worktree: root.clone(),
         path: path.into(),

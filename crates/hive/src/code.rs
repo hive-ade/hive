@@ -114,7 +114,7 @@ pub enum QueryError {
     Cancelled,
 }
 
-/// A query registered ([`Manager::start_query`]): it waits for its work or its cancel, and is
+/// A query registered ([`Manager::run_query`], [`Manager::request`]): it waits for its work or its cancel, and is
 /// forgotten once it ends, whichever way (answered, cancelled, or dropped with its task), so
 /// none is left waiting.
 pub struct Query {
@@ -973,10 +973,11 @@ impl Manager {
         })
     }
 
-    /// The query `id` registered (work of its own, as the text search of 30.3); `None` when its
-    /// cancel came first.
-    pub fn start_query(&self, id: QueryId) -> Option<Query> {
-        self.query(&mut self.state(), id)
+    /// `work` as the query `id` (work of its own, as the text search of 30.3): its output, or
+    /// `None` when it is cancelled, before it starts too (`work` never runs then).
+    pub async fn run_query<T>(&self, id: QueryId, work: impl Future<Output = T>) -> Option<T> {
+        let query = self.query(&mut self.state(), id)?;
+        query.run(work).await
     }
 
     /// Whether the query `id` was cancelled before it started, for a query answered without

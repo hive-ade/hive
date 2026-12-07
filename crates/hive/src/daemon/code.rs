@@ -168,51 +168,52 @@ impl State {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
             let place = (worktree.as_str(), path.as_str());
-            let located = state
-                .code
-                .locate((session.id, seq), place, (at, id), Kind::References);
-            let answer = |files, source, truncated, error| Control::References {
-                id,
-                symbol: symbol.clone(),
-                files,
-                source,
-                truncated,
-                error,
-            };
-            let reply = match located.await {
-                None => return,
-                Some(Located::Server(locations, truncated)) => {
-                    let files = tokio::task::block_in_place(|| {
-                        let buffer = |path: &str| state.code.buffer(&worktree, path);
-                        references::reference_files(Path::new(&worktree), &locations, buffer)
-                    });
-                    answer(files, CodeSource::Server, truncated, None)
-                }
-                Some(Located::NoServer) => {
-                    let Some(query) = state.code.start_query((session.id, id)) else {
-                        return;
-                    };
-                    let tree = tokio::task::block_in_place(|| state.projects.tree(&worktree));
-                    let searched = match tree {
-                        Ok((dir, plain)) => {
-                            let search = references::text_matches(&dir, plain.as_deref(), &symbol);
-                            query.run(search).await
-                        }
-                        Err(err) => Some(Err(err)),
-                    };
-                    match searched {
-                        None => return,
-                        Some(Ok((files, truncated))) => {
-                            answer(files, CodeSource::Text, truncated, None)
-                        }
-                        Some(Err(err)) => {
-                            answer(Vec::new(), CodeSource::Text, false, Some(err.to_string()))
-                        }
-                    }
-                }
-            };
-            state.reply(&session, 0, &reply);
+            let found = state.references(session.id, (id, seq, at), place, symbol);
+            if let Some(reply) = found.await {
+                state.reply(&session, 0, &reply);
+            }
         });
+    }
+
+    /// [`State::find_references`]' answer, `None` when it is not answered.
+    async fn references(
+        &self,
+        session: u64,
+        (id, seq, at): (u64, u64, u32),
+        (worktree, path): (&str, &str),
+        symbol: String,
+    ) -> Option<Control> {
+        let located =
+            self.code
+                .locate((session, seq), (worktree, path), (at, id), Kind::References);
+        let (files, source, truncated, error) = match located.await? {
+            Located::Server(locations, truncated) => {
+                let buffer = |path: &str| self.code.buffer(worktree, path);
+                let files = tokio::task::block_in_place(|| {
+                    references::reference_files(Path::new(worktree), &locations, buffer)
+                });
+                (files, CodeSource::Server, truncated, None)
+            }
+            Located::NoServer => {
+                let search = async {
+                    let (dir, plain) =
+                        tokio::task::block_in_place(|| self.projects.tree(worktree))?;
+                    references::text_matches(&dir, plain.as_deref(), &symbol).await
+                };
+                match self.code.run_query((session, id), search).await? {
+                    Ok((files, truncated)) => (files, CodeSource::Text, truncated, None),
+                    Err(err) => (Vec::new(), CodeSource::Text, false, Some(err.to_string())),
+                }
+            }
+        };
+        Some(Control::References {
+            id,
+            symbol,
+            files,
+            source,
+            truncated,
+            error,
+        })
     }
 
     /// `find_definition` `id` (30.3), off the frame loop: the server's definitions, none
@@ -227,22 +228,33 @@ impl State {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
             let place = (worktree.as_str(), path.as_str());
-            let located = state
-                .code
-                .locate((session.id, seq), place, (at, id), Kind::Definition);
-            let locations = match located.await {
-                None => return,
-                Some(Located::NoServer) => Vec::new(),
-                Some(Located::Server(locations, _)) => {
-                    let (found, named) = tokio::task::block_in_place(|| {
-                        references::definitions(Path::new(&worktree), &locations)
-                    });
-                    state.code.name(session.id, named);
-                    found
-                }
-            };
-            state.reply(&session, 0, &Control::Definition { id, locations });
+            if let Some(reply) = state.definition(session.id, (id, seq, at), place).await {
+                state.reply(&session, 0, &reply);
+            }
         });
+    }
+
+    /// [`State::find_definition`]'s answer, `None` when it is not answered.
+    async fn definition(
+        &self,
+        session: u64,
+        (id, seq, at): (u64, u64, u32),
+        (worktree, path): (&str, &str),
+    ) -> Option<Control> {
+        let located =
+            self.code
+                .locate((session, seq), (worktree, path), (at, id), Kind::Definition);
+        let locations = match located.await? {
+            Located::NoServer => Vec::new(),
+            Located::Server(locations, _) => {
+                let (found, named) = tokio::task::block_in_place(|| {
+                    references::definitions(Path::new(worktree), &locations)
+                });
+                self.code.name(session, named);
+                found
+            }
+        };
+        Some(Control::Definition { id, locations })
     }
 
     /// `open_file` of an absolute `path` (30.3, Q5), off the frame loop: read-only, and only a
