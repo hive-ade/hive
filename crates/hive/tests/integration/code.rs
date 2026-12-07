@@ -274,6 +274,80 @@ async fn an_apps_files_are_closed_at_their_server_when_it_drops() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_open_files_outline_is_its_servers_symbols() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let fake = fake_server(&repo.env);
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.app().await;
+    follow(&mut app, &root).await;
+    let mut settings = Settings::default();
+    settings.code.servers = vec![CodeServerSetting {
+        language: "fake".into(),
+        files: vec!["*.fk".into()],
+        program: fake.to_string_lossy().into_owned(),
+        args: vec!["symbols".into(), "symbols-slow".into()],
+    }];
+    let allowed = ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    settings.projects.insert(root.clone(), allowed);
+    app.send(0, Control::SetSettings { settings }).await;
+    let outline = |id, path: &str| Control::Outline {
+        id,
+        worktree: root.clone(),
+        path: path.into(),
+        seq: 0,
+    };
+    // Not open: no server answers for it.
+    app.send(0, outline(1, "a.fk")).await;
+    let none = loop {
+        if let (_, Control::Symbols { id: 1, error, .. }) = app.control().await {
+            break error;
+        }
+    };
+    assert_eq!(none.as_deref(), Some("No language server for this file"));
+    // Lines of 10 characters: `line`:`character` is at `line * 11 + character`.
+    app.send(0, open(&root, "a.fk", &"0123456789\n".repeat(5)))
+        .await;
+    reaches(&mut app, CodeState::Ready).await;
+    app.send(0, outline(2, "a.fk")).await;
+    let (items, error) = loop {
+        if let (
+            _,
+            Control::Symbols {
+                id: 2,
+                items,
+                error,
+                ..
+            },
+        ) = app.control().await
+        {
+            break (items, error);
+        }
+    };
+    assert_eq!(error, None);
+    let places: Vec<(&str, u32, u32)> = (items.iter())
+        .map(|s| (s.name.as_str(), s.at, s.depth))
+        .collect();
+    assert_eq!(places, [("Outer", 6, 0), ("inner", 15, 1), ("free", 42, 0)]);
+    // One cancelled (`cancel_query`) while its server answers is never answered: the next
+    // `symbols` is the following outline's.
+    app.send(0, outline(3, "a.fk")).await;
+    app.send(0, Control::CancelQuery { id: 3 }).await;
+    app.send(0, outline(4, "a.fk")).await;
+    let next = loop {
+        if let (_, Control::Symbols { id, .. }) = app.control().await {
+            break id;
+        }
+    };
+    assert_eq!(next, 4);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();

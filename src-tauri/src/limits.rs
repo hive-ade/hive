@@ -69,6 +69,8 @@ const SIZES: &[(&str, &str, (u64, u64))] = &[
 pub(crate) const PEOPLE: usize = 128;
 /// The most mentions a remote's `mentions` lists (29.17: its service keeps 100 a person).
 pub(crate) const MENTIONS: usize = hive_protocol::multiplayer::MENTIONS_MOST;
+/// The most symbols in a remote's `symbols` (30.4c: its service sends at most 5,000).
+pub(crate) const SYMBOLS: usize = hive_protocol::CODE_SYMBOLS;
 /// The most diagnostics a remote's `code_diagnostics` lists (30.4b: its service sends at most
 /// 500), so drawing them never stalls the window.
 pub(crate) const DIAGNOSTICS: usize = hive_protocol::CODE_DIAGNOSTICS;
@@ -362,15 +364,20 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
             return Err(format!("sent {len} {list}, over the {most} the app takes"));
         }
     }
-    let mentions = message["items"].as_array().map_or(0, Vec::len);
-    if kind == "mentions" && mentions > MENTIONS {
+    let items = message["items"].as_array().map_or(0, Vec::len);
+    if kind == "mentions" && items > MENTIONS {
         return Err(format!(
-            "sent {mentions} mentions, over the {MENTIONS} the app takes"
+            "sent {items} mentions, over the {MENTIONS} the app takes"
         ));
     }
-    if kind == "code_diagnostics" && mentions > DIAGNOSTICS {
+    if kind == "symbols" && items > SYMBOLS {
         return Err(format!(
-            "sent {mentions} diagnostics, over the {DIAGNOSTICS} the app takes"
+            "sent {items} symbols, over the {SYMBOLS} the app takes"
+        ));
+    }
+    if kind == "code_diagnostics" && items > DIAGNOSTICS {
+        return Err(format!(
+            "sent {items} diagnostics, over the {DIAGNOSTICS} the app takes"
         ));
     }
     walk(message, &kind, "")

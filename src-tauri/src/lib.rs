@@ -2495,6 +2495,17 @@ impl Host {
         self.link().send(0, &Control::CancelQuery { id })
     }
 
+    /// An open file's symbols (30.4c); the answer arrives as `symbols` with `id`.
+    pub fn outline(&self, id: u64, worktree: String, path: String, seq: u64) -> Result<(), String> {
+        let outline = Control::Outline {
+            id,
+            worktree,
+            path,
+            seq,
+        };
+        self.link().send(0, &outline)
+    }
+
     /// The answer arrives as `file`.
     pub fn open_file(&self, worktree: String, path: String, base: DiffBase) -> Result<(), String> {
         let open = Control::OpenFile {
@@ -3354,6 +3365,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "occurrences",
     "code_diagnostics",
     "hover_info",
+    "symbols",
     "pulls",
     "pull",
     "pull_done",
@@ -4003,6 +4015,18 @@ pub mod commands {
         id: u64,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.cancel_query(id)
+    }
+
+    #[tauri::command]
+    pub fn outline(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.outline(id, worktree, path, seq)
     }
 
     #[tauri::command]

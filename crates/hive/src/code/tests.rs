@@ -1677,3 +1677,163 @@ async fn a_hovers_range_is_taken_only_inside_the_text_it_was_asked_about() {
         .hover_range((2, 0), (&w, "a.fk"), &json!({}));
     assert_eq!(other, None);
 }
+
+/// The outline (30.4c) of `a.fk`, asked of a server started with `modes`.
+async fn outline_of(modes: &[&str]) -> Control {
+    let mut fixture = Fixture::new(modes);
+    let w = fixture.worktree("w");
+    // Lines of 10 characters: `line`:`character` is at `line * 11 + character`.
+    fixture.open("a.fk", &"0123456789\n".repeat(5002));
+    fixture.status(CodeState::Ready).await;
+    outline::ask(&fixture.manager, (1, 0), (&w, "a.fk"), 4)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_servers_outline_is_its_tree_or_list_flattened_and_capped() {
+    use hive_protocol::{CODE_SYMBOLS, CodeSymbol, SymbolKind};
+    let at = |name: &str, kind, line: u32, character: u32, depth| CodeSymbol {
+        name: name.into(),
+        kind,
+        at: line * 11 + character,
+        depth,
+    };
+    let Control::Symbols { id, items, .. } = outline_of(&["symbols"]).await else {
+        panic!("no symbols");
+    };
+    assert_eq!(id, 4);
+    assert_eq!(
+        items,
+        [
+            at("Outer", SymbolKind::Class, 0, 6, 0),
+            at("inner", SymbolKind::Method, 1, 4, 1),
+            at("free", SymbolKind::Function, 3, 9, 0),
+        ]
+    );
+    let Control::Symbols { items, .. } = outline_of(&["symbols", "symbols-flat"]).await else {
+        panic!("no symbols");
+    };
+    assert_eq!(
+        items,
+        [
+            at("Outer", SymbolKind::Class, 0, 2, 0),
+            at("inner", SymbolKind::Method, 1, 2, 0),
+            at("free", SymbolKind::Function, 3, 2, 0),
+        ]
+    );
+    let Control::Symbols {
+        items, truncated, ..
+    } = outline_of(&["symbols", "symbols-many"]).await
+    else {
+        panic!("no symbols");
+    };
+    assert!(truncated);
+    assert_eq!(items.len(), CODE_SYMBOLS);
+    let last = at("v4998", SymbolKind::Variable, 4999, 4, 1);
+    assert_eq!(items[CODE_SYMBOLS - 1], last);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outline_asked_about_an_older_text_says_so() {
+    let mut fixture = Fixture::new(&["symbols"]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    // A file no server may see, or another session's: no server for it.
+    fixture.open_in("w", "b.fk", None);
+    for (session, path) in [(1, "b.fk"), (2, "a.fk")] {
+        let asked = outline::ask(&fixture.manager, (session, 0), (&w, path), 4).await;
+        let Some(Control::Symbols { error, .. }) = asked else {
+            panic!("no symbols");
+        };
+        assert_eq!(error.as_deref(), Some("No language server for this file"));
+    }
+    assert_eq!(fixture.edit(1, &[(0, 0, "y")]), Ok(()));
+    let asked = outline::ask(&fixture.manager, (1, 0), (&w, "a.fk"), 5)
+        .await
+        .unwrap();
+    let Control::Symbols { items, error, .. } = asked else {
+        panic!("no symbols");
+    };
+    assert!(items.is_empty());
+    let changed = "The file changed while its outline was asked for";
+    assert_eq!(error.as_deref(), Some(changed));
+    // The server was never asked.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let asked = log_lines(&fixture.log());
+    assert!(!asked.iter().any(|l| l["method"] == outline::METHOD));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outline_whose_text_moved_on_before_the_answer_says_so() {
+    let mut fixture = Fixture::new(&["symbols", "symbols-slow"]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", &"0123456789\n".repeat(5));
+    fixture.status(CodeState::Ready).await;
+    let manager = fixture.manager.clone();
+    let place = w.clone();
+    let asked =
+        tokio::spawn(async move { outline::ask(&manager, (1, 0), (&place, "a.fk"), 6).await });
+    // Asked at 0; an edit lands while the server takes 500 ms to answer.
+    fixture.logged(outline::METHOD, 1).await;
+    assert_eq!(fixture.edit(1, &[(0, 0, "y")]), Ok(()));
+    let Some(Control::Symbols { items, error, .. }) = asked.await.unwrap() else {
+        panic!("no symbols");
+    };
+    assert!(items.is_empty());
+    let changed = "The file changed while its outline was asked for";
+    assert_eq!(error.as_deref(), Some(changed));
+    // `cancel_query` while the server takes its time: no answer at all.
+    let manager = fixture.manager.clone();
+    let place = w.clone();
+    let asked =
+        tokio::spawn(async move { outline::ask(&manager, (1, 1), (&place, "a.fk"), 9).await });
+    fixture.logged(outline::METHOD, 2).await;
+    fixture.manager.cancel((1, 9));
+    assert_eq!(asked.await.unwrap(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_lists_no_symbols_is_not_asked_for_them() {
+    let mut fixture = Fixture::new(&[]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    let asked = outline::ask(&fixture.manager, (1, 0), (&w, "a.fk"), 7)
+        .await
+        .unwrap();
+    let Control::Symbols { items, error, .. } = asked else {
+        panic!("no symbols");
+    };
+    assert!(items.is_empty());
+    assert_eq!(error.as_deref(), Some("No language server for this file"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let asked = log_lines(&fixture.log());
+    assert!(!asked.iter().any(|l| l["method"] == outline::METHOD));
+    // Not open: the request says why, as before.
+    let other = outline::ask(&fixture.manager, (1, 0), (&w, "b.fk"), 8)
+        .await
+        .unwrap();
+    let Control::Symbols { error, .. } = other else {
+        panic!("no symbols");
+    };
+    assert_eq!(error.as_deref(), Some("No language server for this file"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outline_asked_before_its_server_is_up_says_it_is_not_ready() {
+    let fixture = Fixture::new(&["symbols", "slow-init"]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "x");
+    let asked = outline::ask(&fixture.manager, (1, 0), (&w, "a.fk"), 10)
+        .await
+        .unwrap();
+    let Control::Symbols { error, .. } = asked else {
+        panic!("no symbols");
+    };
+    assert_eq!(
+        error.as_deref(),
+        Some("The language server is not ready yet")
+    );
+}

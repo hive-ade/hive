@@ -6,6 +6,7 @@ import {
   MOCK_CODE_LOG,
   MOCK_CODE_SERVERS,
   MOCK_HOVER,
+  MOCK_SYMBOLS,
   mockDiagnostics,
   wordMatches,
 } from "./mockCode";
@@ -205,5 +206,23 @@ test("a hover has the fixed text only over a file whose server is ready (30.4a)"
     [2, ""],
     [3, ""],
     [4, MOCK_HOVER],
+  ]);
+});
+
+test("an open file whose server is ready has the fixed symbols; another, why not (30.4c)", async () => {
+  const { transport, messages } = await connected();
+  await transport.trustProject(shop.id, true);
+  await transport.codeOpen(shop.id, "src/a.ts", "", null);
+  await transport.codeOpen(shop.id, "src/main.rs", "", null);
+  await transport.outline(1, shop.id, "src/a.ts", 0, null);
+  await transport.outline(2, shop.id, "src/main.rs", 0, null);
+  await transport.outline(3, shop.id, "src/b.ts", 0, null);
+  await tick();
+  const answers = messages.flatMap((m) => (m.type === "symbols" ? [m] : []));
+  const none = { items: [], truncated: false, error: "No language server for this file" };
+  expect(answers).toEqual([
+    { type: "symbols", id: 1, items: MOCK_SYMBOLS, truncated: false, error: null },
+    { type: "symbols", id: 2, ...none },
+    { type: "symbols", id: 3, ...none },
   ]);
 });

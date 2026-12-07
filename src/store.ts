@@ -76,6 +76,7 @@ import type {
   ShareRole,
   SharingState,
   Space,
+  Symbols,
   TableEdit,
   TableText,
   UninstallFailure,
@@ -731,6 +732,8 @@ export type HiveState = {
   codeDiagnostics: Record<string, { seq: number; items: CodeDiagnostic[] }>;
   /** The last server log asked for ("Show log"), until closed. */
   codeLog: { worktree: string; language: string; text: string } | null;
+  /** The last outline the service answered (30.4c), kept only for the `id` the palette asked. */
+  symbols: Symbols | null;
   /** The language servers this Mac's service finds (Settings, 30.2a); null until asked. */
   codeServers: CodeServerInfo[] | null;
   /**
@@ -749,7 +752,8 @@ export type HiveState = {
   /** Older sessions were left out of the list. */
   sessionsTruncated: boolean;
   /** A line to show once the open file's text is there (a search result), then cleared. */
-  gotoLine: (OpenFile & { line: number }) | null;
+  /** `at`, a UTF-16 offset (30.4c: a symbol of the outline), wins over `line` where given. */
+  gotoLine: (OpenFile & { line: number; at?: number }) | null;
   /** The other apps of the host's shared service and where they are (29.15, `presence`). */
   presence: PresencePerson[];
   /**
@@ -908,6 +912,7 @@ export const initialState: HiveState = {
   codeDiagnostics: {},
   codeLog: null,
   occurrences: null,
+  symbols: null,
   codeServers: null,
   dirs: null,
   sharedTerminals: [],
@@ -979,6 +984,7 @@ export const HOST_FIELDS = [
   "codeFiles",
   "codeDiagnostics",
   "codeLog",
+  "symbols",
   "dirs",
   "pulls",
   "openPull",

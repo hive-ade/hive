@@ -241,6 +241,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   code_servers: { servers: true },
   occurrences: { id: true, ranges: true, source: true },
   hover_info: { id: true, markdown: true, range: true },
+  symbols: { id: true, items: true, truncated: true, error: true },
   editor_target: { worktree: true, path: true, reveal: true, windows_path: true, error: true },
   disconnected: { reason: true, bundled: true },
   app_mode: { mode: true, wsl: true },

@@ -9,7 +9,7 @@ use hive_protocol::{CODE_TEXT_LIMIT, Control};
 
 use super::State;
 use super::session::Session;
-use crate::code::discover;
+use crate::code::{discover, outline};
 use crate::file;
 use crate::projects::Projects;
 
@@ -159,6 +159,25 @@ impl State {
             let place = (worktree.as_str(), path.as_str());
             let found = state.code.occurrences((session.id, seq), place, at, id);
             if let Some(reply) = found.await {
+                state.reply(&session, 0, &reply);
+            }
+        });
+    }
+
+    /// `outline` (30.4c): the file's symbols, asked of its server off the frame loop; answered
+    /// by `symbols`, with why there are none when no server answers, unless `cancel_query`
+    /// ended it.
+    pub(super) fn outline(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        (id, seq): (u64, u64),
+        (worktree, path): (String, String),
+    ) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let place = (worktree.as_str(), path.as_str());
+            let asked = outline::ask(&state.code, (session.id, seq), place, id);
+            if let Some(reply) = asked.await {
                 state.reply(&session, 0, &reply);
             }
         });

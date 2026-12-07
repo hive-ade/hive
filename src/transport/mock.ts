@@ -2421,6 +2421,9 @@ export function createMockTransport(
     async hover(id, worktree, path) {
       code.hover(id, worktree, path);
     },
+    async outline(id, worktree, path) {
+      code.outline(id, worktree, path);
+    },
     async openInEditor(worktree, path, reveal) {
       // An empty path is the worktree's folder.
       const { error } = path ? fileAt(worktree, path) : { error: null };

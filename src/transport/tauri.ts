@@ -159,6 +159,8 @@ export const tauriTransport: Transport = {
   cancelQuery: (id, on) => quiet("cancel_query", { id, host: on ?? undefined }),
   hover: (id, worktree, path, seq, at, on) =>
     quiet("hover", { id, worktree, path, seq, at, host: on ?? undefined }),
+  outline: (id, worktree, path, seq, on) =>
+    quiet("outline", { id, worktree, path, seq, host: on ?? undefined }),
   getSettings: () => send("get_settings"),
   setSettings: (settings) => send("set_settings", { settings }),
   createAccount: (name) => send("create_account", { name }),

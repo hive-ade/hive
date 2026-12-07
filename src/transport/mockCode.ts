@@ -2,6 +2,7 @@ import type {
   CodeDiagnostic,
   CodeServerInfo,
   CodeStatus,
+  CodeSymbol,
   ServiceMessage,
   Settings,
 } from "../protocol";
@@ -43,6 +44,18 @@ export const MOCK_CODE_SERVERS: CodeServerInfo[] = [
     version: "pyright 1.1.400",
     note: null,
   },
+];
+
+/**
+ * What `outline` answers for a file whose server is ready: offsets in the mock's
+ * src/server.ts (lines "// server line N"), "total" on its 10th line.
+ */
+export const MOCK_SYMBOLS: CodeSymbol[] = [
+  { name: "Cart", kind: "class", at: 47, depth: 0 },
+  { name: "items", kind: "property", at: 53, depth: 1 },
+  { name: "add", kind: "method", at: 87, depth: 1 },
+  { name: "total", kind: "method", at: 155, depth: 1 },
+  { name: "formatPrice", kind: "function", at: 259, depth: 0 },
 ];
 
 /** What `get_code_log` answers. */
@@ -215,6 +228,17 @@ export function createMockCode(
         open.has(`${worktree}\n${path}`) &&
         said.some((m) => m.type === "code_status" && m.state === "ready");
       send({ type: "hover_info", id, markdown: ready ? MOCK_HOVER : "", range: null });
+    },
+    /** The same symbols for any open file whose server is ready (30.4c), else why not. */
+    outline(id: number, worktree: string, path: string) {
+      // Its statuses end ready (its diagnostics, 30.4b, may follow).
+      const up = statusOf(worktree, path).some(
+        (m) => m.type === "code_status" && m.state === "ready",
+      );
+      const ready = up && open.has(`${worktree}\n${path}`);
+      const items = ready ? MOCK_SYMBOLS : [];
+      const error = ready ? null : "No language server for this file";
+      send({ type: "symbols", id, items, truncated: false, error });
     },
   };
 }

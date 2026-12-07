@@ -341,6 +341,8 @@ export type ServiceMessage =
   // The answer to `hover` `id` (30.4a): Markdown, empty when there is nothing to show. Handled by
   // `hoverAnswered` (src/viewer/hover.tsx), not stored.
   | { type: "hover_info"; id: number; markdown: string; range: CodeRange | null }
+  // An open file's outline (30.4c), the answer to `outline` with its `id`.
+  | ({ type: "symbols" } & Symbols)
   // Handled by `openTarget` (src/viewer/external.ts), not stored.
   // An empty `path` is the worktree's folder (`openFolder`); an empty `worktree` too, the
   // settings file. `reveal`: a path the service checked only to show in the file manager.
@@ -1229,6 +1231,40 @@ export type CodeDiagnostic = {
 };
 /** Mirrors `hive_protocol::CodeRange`: UTF-16 offsets of an open file's text (30.4a). */
 export type CodeRange = { from: number; to: number };
+/** Mirrors `hive_protocol::SymbolKind`: LSP's kinds folded into the few the outline shows. */
+export type SymbolKind =
+  | "module"
+  | "class"
+  | "interface"
+  | "struct"
+  | "enum"
+  | "member"
+  | "function"
+  | "method"
+  | "property"
+  | "variable"
+  | "constant"
+  | "type"
+  | "other";
+
+/** Mirrors `hive_protocol::CodeSymbol`: `at` is where its name starts, a UTF-16 offset. */
+export type CodeSymbol = {
+  name: string;
+  kind: SymbolKind;
+  at: number;
+  depth: number;
+};
+
+/** Mirrors the fields of `hive_protocol::Control::Symbols` (30.4c). */
+export type Symbols = {
+  id: number;
+  /** In document order, a nested one right after its parent; at most 5,000. */
+  items: CodeSymbol[];
+  /** The server listed more than 5,000. */
+  truncated: boolean;
+  /** Why there are none: no server for the file, or it failed. */
+  error: string | null;
+};
 
 /** Mirrors `hive_protocol::CodeSource`: who found a query's answer (30.2b). */
 export type CodeSource = "server" | "text";

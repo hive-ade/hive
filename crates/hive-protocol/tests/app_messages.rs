@@ -124,6 +124,7 @@ sort! {
         | FindOccurrences
         | CancelQuery
         | Hover
+        | Outline
         | GetSettings
         | Resync
         | SetSettings
@@ -246,6 +247,7 @@ sort! {
         | Occurrences
         | CodeDiagnostics
         | HoverInfo
+        | Symbols
         | EditorTarget
         | Settings
         | SettingsFailed
@@ -1016,6 +1018,17 @@ fn samples() -> Vec<Control> {
             id: 8,
             ranges: vec![CodeRange { from: 4, to: 9 }],
             source: CodeSource::Server,
+        },
+        Symbols {
+            id: 3,
+            items: vec![CodeSymbol {
+                name: s("main"),
+                kind: SymbolKind::Function,
+                at: 40,
+                depth: 1,
+            }],
+            truncated: false,
+            error: None,
         },
         EditorTarget {
             worktree: s("/r"),

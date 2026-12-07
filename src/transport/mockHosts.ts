@@ -324,7 +324,16 @@ export async function createHostsTransport(
   );
   /** A file's code intelligence goes to the host it was opened on (`on`), whichever is shown. */
   const codeOn =
-    (name: "codeOpen" | "codeEdit" | "codeClose" | "hover" | "findOccurrences" | "cancelQuery") =>
+    (
+      name:
+        | "codeOpen"
+        | "codeEdit"
+        | "codeClose"
+        | "hover"
+        | "findOccurrences"
+        | "cancelQuery"
+        | "outline",
+    ) =>
     async (...args: unknown[]) => {
       const on = args.at(-1) as string | null;
       if (on !== null && seeded.has(on)) return nowhere();
@@ -342,6 +351,7 @@ export async function createHostsTransport(
     findOccurrences: codeOn("findOccurrences"),
     cancelQuery: codeOn("cancelQuery"),
     hover: codeOn("hover"),
+    outline: codeOn("outline"),
     async connect(onMessage) {
       send = onMessage;
       await local.connect((message) => {

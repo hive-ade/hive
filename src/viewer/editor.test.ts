@@ -13,6 +13,7 @@ import {
   type Editor,
   editorSearchKeymap,
   restoreView,
+  revealAt,
   revealLine,
   selectedLines,
   snapshot,
@@ -255,6 +256,17 @@ test("a line is revealed selected, clamped to the text", () => {
   expect(selected()).toBe("three");
   revealLine(view, 0);
   expect(selected()).toBe("one");
+});
+
+test("an offset is revealed as the cursor there, clamped to the text (30.4c)", () => {
+  viewer = createViewer(document.body, "a.txt");
+  viewer.show({ content: "one\ntwo", original: null });
+  const { view } = viewer;
+  revealAt(view, 5);
+  expect(view.state.selection.main.head).toBe(5);
+  expect(view.state.selection.main.empty).toBe(true);
+  revealAt(view, 99);
+  expect(view.state.selection.main.head).toBe(7);
 });
 
 test("a view's scroll is the line at its top at its last scroll, kept when hidden or put back", () => {

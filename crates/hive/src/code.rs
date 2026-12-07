@@ -21,6 +21,7 @@ pub mod discover;
 mod hover;
 pub mod lsp;
 pub mod occurrences;
+pub mod outline;
 mod queries;
 mod server;
 pub mod text;
