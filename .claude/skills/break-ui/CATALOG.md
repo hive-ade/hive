@@ -4,7 +4,31 @@ Realistic values that break UI, grouped by what kind of value the component rend
 
 Use `example.com`, `example.org`, or `.test` domains for emails and URLs, so the fixture never points at a real inbox or site.
 
+Hive's UI is English only (#34): there are no RTL or translation rows. Every value goes into the mock transport (`src/transport/mock.ts`), never into a component.
+
 ---
+
+## Hive values
+
+Start here; the sections after it are background for fields Hive renders less often.
+
+| Value | Breaks |
+| --- | --- |
+| Branch `aleksandra/JIRA-48213-migrate-legacy-billing-reconciliation-to-event-sourcing` | Long, slash-separated, few break points; pushes trailing actions off the tree row and the tab |
+| Branch `feature/x` and `feature/x-2`, `release/2026.12.07-hotfix-1` and `-hotfix-2` | Share a long prefix and differ at the end: end-truncation makes them identical |
+| Branch `fix/ünïcödé-naïve-café` / `docs/更新-readme` | Non-ASCII in a ref; width, grapheme handling, search |
+| Branch `j` / worktree `j` | One letter; nearly empty row, tiny click target if the name is the link |
+| Worktree folder `platform-monorepo.worktrees/JIRA-48213-migrate-legacy-billing-reconciliation` | Unbreakable folder name; overflow in breadcrumbs and the title bar |
+| Path `/Users/aleksandra.wisniewska-kowalczyk/Development/clients/northwind-industries-holdings/platform-monorepo/packages/billing/src/reconciliation/__tests__/ledger.snapshot.test.ts` | Deep path; end-truncation hides the file name, the part that differs |
+| Folder `🐝 hive-sandbox` / file `🚀 launch notes.md` | Emoji first; `.charAt(0)` returns half a surrogate pair (`�`), icon alignment |
+| Folder `My Projects (old) [archive] & stuff` | Spaces, brackets, ampersand; escaping and quoting |
+| Agent or tab title of 120 characters (a full prompt as the title) | Tab width, tooltips, the status bar |
+| 0 agents, 0 tabs, 0 changed files, 0 projects (`?mock=empty`) | Empty states, and whether one exists at all |
+| 1 agent, 1 tab, 1 changed file, 1 comment | Plurals: "1 agents", "1 files" |
+| 1,284 changed files / 1,000+ tree rows | Thousands separator, count badge width, scroll performance |
+| 14 agents across 40 tabs, every agent state at once (`?mock=states`) | Tab overflow, tree height, badge widths that vary by state |
+| Many hosts (`?mock=remote&hosts=50`) | Grouped lists and status bar items that grow with the count |
+
 
 ## People and names
 
@@ -18,7 +42,6 @@ Use `example.com`, `example.org`, or `.test` domains for emails and URLs, so the
 | `Ólafur Darri Ólafsson` | Leading accented capital; uppercase/sort logic, initials `ÓÓ` |
 | `Đặng Thị Ngọc Hân` | Stacked Vietnamese diacritics; clipped by tight `line-height` + `overflow: hidden` |
 | `王秀英` | CJK, no spaces; "first + last word" initials logic finds one word, and CJK breaks anywhere |
-| `نور الهدى عبد الرحمن` | RTL; punctuation and icons land on the wrong side without `dir="auto"` |
 | `Seán O'Brien-Ó Súilleabháin` | Apostrophe and accents; escaping, initials, search |
 | `María José de la Cruz y Fernández` | Lowercase particles; initials `Md` or `MF`, sorting by "last name" |
 | `dana` | All lowercase; initials should still be uppercase |
@@ -49,8 +72,6 @@ Unbreakable strings: they have no spaces, so the browser has nowhere to wrap the
 | --- | --- |
 | `Senior Product Design Engineer, Platform Infrastructure` | Long job title; wraps to three lines in a secondary slot |
 | `Invitation expired 12 days ago` | Long status badge; badge wraps or squeezes the name column |
-| `Benachrichtigungseinstellungen` | German compound (30 chars, no spaces); label overflow, unbreakable |
-| `Paramètres de confidentialité et de sécurité` | French expansion of "Privacy & security"; UI copy runs ~30% longer in translation |
 | Twelve tags on one item: `design`, `frontend`, `q3`, `urgent`, `needs-review`, … | Tag rows that wrap into a wall; needs a `+8` overflow |
 | A tag named `customer-feedback-from-enterprise-onboarding` | One tag wider than its container |
 | `Untitled` / empty string / `   ` | Title missing; collapsed heading, zero-height row |
@@ -71,7 +92,6 @@ Unbreakable strings: they have no spaces, so the browser has nowhere to wrap the
 | `0.1 + 0.2` | `0.30000000000000004` rendered raw |
 | `142%` / `-3%` | Progress bars and meters past their bounds |
 | `null` / `undefined` / `NaN` | Rendered literally |
-| `1.284` in `de-DE` vs `1,284` in `en-US` | Locale formatting; hardcoded separators are wrong for half the world |
 | A value that changes live (`99` → `100`) | Width jump and jitter without `tabular-nums` |
 
 ## Collections
@@ -126,10 +146,9 @@ Not data, but checked the same way: flip to the worst case, then change these.
 
 | Condition | Breaks |
 | --- | --- |
-| Container at 320px | Every overflow above, at once |
+| Hive's smallest window (800×500) | Every overflow above, at once |
 | Narrow sidebar placement | Components designed full-width, reused in a 280px column |
 | 2560px wide | Lines too long to read, content stranded on one side |
 | Browser zoom 200% / large text setting | Fixed heights that clip growing text |
 | Dark mode | Hardcoded colors, invisible borders and logos |
-| `dir="rtl"` | Icons, chevrons, padding, and the order of trailing actions |
 | Touch device | Hover-only actions (the ••• that appears on hover) are unreachable |
