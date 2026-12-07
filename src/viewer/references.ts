@@ -2,6 +2,9 @@ import { Facet } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { DefinitionLocation, ReferenceFile, References } from "../protocol";
 import {
+  codeStatusOf,
+  hostView,
+  onHost,
   type ReferencesShown,
   setEditing,
   setOpenFile,
@@ -20,7 +23,7 @@ import { shownEditor } from "./occurrences";
 // file's host about the word at a place of its buffer. References fill the References view,
 // grouped by file: the server's, or, without one, the worktree's whole-word text matches
 // (`git grep`, "Text matches for …"). A definition opens at its line: inside the worktree as
-// editable text, outside it read-only (Q5); several open the first and list the rest.
+// editable text, outside it read-only (Q5); several open the first and list them all.
 
 /** The file an editor asks about: on the host `on` it was opened on, at the buffer's `seq()`. */
 export type CodeFile = { worktree: string; path: string; on: string | null; seq: () => number };
@@ -30,73 +33,129 @@ const codeFile = Facet.define<CodeFile, CodeFile | null>({ combine: (all) => all
 
 type Kind = "references" | "definition";
 
-/** The one query waiting for its answer: a newer one cancels it. */
-let waiting: { id: number; kind: Kind; file: CodeFile; symbol: string } | null = null;
+/** A query waiting for its answer; a references one with the view its host showed before. */
+type Asked = { id: number; file: CodeFile; symbol: string; before?: ReferencesShown | null };
 
-/** The answer `m` (`id` from `host`) is the one waited for, of `kind`: taken, it waits no more. */
-function take(id: number, host: string | null | undefined, kind: Kind) {
-  const asked = waiting;
-  if (asked?.id !== id || asked.kind !== kind || (host ?? null) !== asked.file.on) return null;
-  waiting = null;
-  // A file opens, and the view lists, on the host shown: one switched since drops it.
-  return (useHive.getState().host ?? null) === asked.file.on ? asked : null;
+/** One query waiting of each kind: a newer one of the same kind cancels it, never the other. */
+const waiting: Record<Kind, Asked | null> = { references: null, definition: null };
+
+/** The answer `id` from `host` is the one of `kind` waited for: taken, it waits no more. */
+function take(id: number, host: string | null | undefined, kind: Kind): Asked | null {
+  const asked = waiting[kind];
+  if (asked?.id !== id || (host ?? null) !== asked.file.on) return null;
+  waiting[kind] = null;
+  return asked;
 }
 
-const showList = (references: ReferencesShown) => {
-  useHive.setState({ references });
-  showPanelView("references");
-};
+const shownHost = () => useHive.getState().host ?? null;
 
 /**
- * Asks the file's host about the word at `pos` of `view` (none there: nothing): its references
- * or its definition. A teammate's editor asks nothing: the owner's servers are the owner's.
+ * `references` (null: none) for the References view of the host `on`: its data, shown or kept
+ * while another host shows, so an answer that comes meanwhile is there when it shows again. The
+ * view opens when that host shows.
+ */
+function showList(on: string | null, references: ReferencesShown | null) {
+  useHive.setState((s) => onHost(s, on, () => ({ references })));
+  if (shownHost() === on) showPanelView("references");
+}
+
+/**
+ * Asks the file's host about the word at `pos` of `view` (none there, or no file: nothing): its
+ * references or its definition. A teammate's editor asks nothing: the owner's servers are the
+ * owner's.
  */
 export function ask(view: EditorView, pos: number, kind: Kind): boolean {
   const file = view.state.facet(codeFile);
   const word = view.state.wordAt(pos);
   if (!file || !word) return false;
   const symbol = view.state.sliceDoc(word.from, word.to);
-  if (waiting) void transport.cancelQuery(waiting.id, waiting.file.on);
-  waiting = null;
-  if (shownRole({ host: file.on, links: useHive.getState().links }) !== "owner") {
+  if (!owned(file)) {
     showNotice("info", "References and definitions come from the owner's language servers");
     return true;
   }
+  const previous = waiting[kind];
+  if (previous) {
+    void transport.cancelQuery(previous.id, previous.file.on);
+    // Its view as it was before it: never left searching.
+    if (kind === "references") showList(previous.file.on, previous.before ?? null);
+  }
   const id = nextQueryId();
-  waiting = { id, kind, file, symbol };
   const { worktree, path, on } = file;
   const seq = file.seq();
   if (kind === "references") {
-    const searching = { truncated: false, error: null, files: null };
-    showList({ worktree, symbol, kind: "references", ...searching });
-  }
+    const before = hostView(useHive.getState(), on).references;
+    waiting.references = { id, file, symbol, before };
+    showList(on, {
+      worktree,
+      symbol,
+      kind: "references",
+      files: null,
+      truncated: false,
+      error: null,
+    });
+  } else waiting.definition = { id, file, symbol };
   const asked =
     kind === "references"
       ? transport.findReferences(id, worktree, path, seq, pos, symbol, on)
       : transport.findDefinition(id, worktree, path, seq, pos, on);
   void asked.catch((err: unknown) => {
-    if (waiting?.id !== id) return;
-    waiting = null;
+    if (waiting[kind]?.id !== id) return;
+    waiting[kind] = null;
     const why = `Cannot ask for the ${kind === "references" ? "references" : "definition"}: ${err}`;
     if (kind === "definition") showNotice("error", why);
     else
-      showList({ worktree, symbol, kind: "references", files: [], truncated: false, error: why });
+      showList(on, {
+        worktree,
+        symbol,
+        kind: "references",
+        files: [],
+        truncated: false,
+        error: why,
+      });
   });
   return true;
 }
 
-/** A `references` came: the query waiting for it fills the References view. */
+/** Whether the file's host is this app's own, or one whose owner it is. */
+const owned = (file: CodeFile) =>
+  shownRole({ host: file.on, links: useHive.getState().links }) === "owner";
+
+/** A `references` came: the query waiting for it fills its host's References view. */
 export function referencesAnswered(m: References & { host?: string | null }): void {
   const asked = take(m.id, m.host, "references");
   if (!asked) return;
   const { truncated, error, files } = m;
   const kind = m.source === "server" ? "references" : "text";
-  showList({ worktree: asked.file.worktree, symbol: asked.symbol, kind, files, truncated, error });
+  const { worktree, on } = asked.file;
+  showList(on, { worktree, symbol: asked.symbol, kind, files, truncated, error });
+}
+
+/** Why no definition came for `symbol`: the file's server is not there, starting, or knew none. */
+function noDefinition(file: CodeFile, symbol: string): string {
+  const state = codeStatusOf(useHive.getState(), file.worktree, file.path)?.state;
+  if (state === "ready") return `No definition found for “${symbol}”`;
+  if (state === "starting" || state === "indexing")
+    return `The language server is starting: no definition of “${symbol}” yet`;
+  return `No language server to find the definition of “${symbol}”`;
+}
+
+/** Definitions grouped by file, in the order they came, each listed once. */
+function byFile(locations: DefinitionLocation[]): (ReferenceFile & { external: boolean })[] {
+  const files = new Map<string, ReferenceFile & { external: boolean }>();
+  for (const d of locations) {
+    const file = files.get(d.path) ?? { path: d.path, external: d.external, matches: [] };
+    files.set(d.path, file);
+    const place = { line: d.line, character: d.character, length: 0, text: "" };
+    const same = (m: typeof place) => m.line === place.line && m.character === place.character;
+    if (!file.matches.some(same)) file.matches.push(place);
+  }
+  return [...files.values()];
 }
 
 /**
- * A `definition` came: the query waiting for it opens the first one at its line, and lists the
- * others in the References view; none is said in a toast.
+ * A `definition` came: the query waiting for it opens the first one at its line, on the host
+ * still shown; several are all listed in the References view, the first too, to go back to it.
+ * None says why in a toast.
  */
 export function definitionAnswered(m: {
   id: number;
@@ -104,22 +163,17 @@ export function definitionAnswered(m: {
   host?: string | null;
 }): void {
   const asked = take(m.id, m.host, "definition");
-  if (!asked) return;
-  const [first, ...rest] = m.locations;
-  const { worktree } = asked.file;
+  if (!asked || shownHost() !== asked.file.on) return;
+  const [first] = m.locations;
+  const { worktree, on } = asked.file;
   if (!first) {
-    showNotice("info", `No definition found for “${asked.symbol}”`);
+    showNotice("info", noDefinition(asked.file, asked.symbol));
     return;
   }
   openAt(worktree, first.path, first.line, first.external);
-  if (rest.length === 0) return;
-  const files = rest.map((d): ReferenceFile & { external: boolean } => ({
-    path: d.path,
-    external: d.external,
-    matches: [{ line: d.line, character: d.character, length: 0, text: "" }],
-  }));
-  const list = { worktree, symbol: asked.symbol, files, truncated: false, error: null };
-  showList({ ...list, kind: "definitions" });
+  if (m.locations.length === 1) return;
+  const list = { worktree, symbol: asked.symbol, truncated: false, error: null };
+  showList(on, { ...list, kind: "definitions", files: byFile(m.locations) });
 }
 
 /**
@@ -133,10 +187,14 @@ export function openAt(worktree: string, path: string, line: number, external = 
   if (s.editing !== editing && !(s.edit && isDirty(s.edit))) setEditing(editing);
 }
 
-/** ⌘-click (Ctrl+click off macOS) on a word: its definition, instead of a new cursor. */
+/**
+ * ⌘-click (Ctrl+click off macOS) on a word: its definition. A teammate's click stays
+ * CodeMirror's own: the servers are the owner's.
+ */
 export function definitionClick(event: MouseEvent, view: EditorView): boolean {
   const held = commandKey(event) && !event.altKey && !event.shiftKey;
-  if (event.button !== 0 || !held) return false;
+  const file = view.state.facet(codeFile);
+  if (event.button !== 0 || !held || !file || !owned(file)) return false;
   const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
   if (pos === null || !ask(view, pos, "definition")) return false;
   event.preventDefault();

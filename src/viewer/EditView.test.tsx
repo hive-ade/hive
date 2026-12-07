@@ -10,6 +10,7 @@ import { TerminalArea } from "../shell/TerminalArea";
 import { codeKey, initialState, setOpenFile, useHive } from "../store";
 import { transport } from "../transport";
 import { saveOpenFile } from "./EditView";
+import { atCursor } from "./references";
 
 afterEach(() => {
   mock.restore();
@@ -188,6 +189,22 @@ test("the header shows no badge for a working agent and opens the file elsewhere
   expect(opened.mock.calls).toEqual([[worktree, "a.ts", false]]);
   act(() => useHive.setState({ editorNotice: "Only the Hive app opens an external editor" }));
   expect(screen.getByText("Only the Hive app opens an external editor")).toBeDefined();
+});
+
+test("F12 and Shift+F12 ask of a repository's file, never of a folder project's (30.3)", () => {
+  const defs = spyOn(transport, "findDefinition").mockImplementation(async () => {});
+  const refs = spyOn(transport, "findReferences").mockImplementation(async () => {});
+  editing("word\n");
+  // One selection only: ⌘-click took no add-cursor away (the ledger's 30.3 row).
+  expect(view()?.state.facet(EditorState.allowMultipleSelections)).toBe(false);
+  atCursor("definition");
+  expect(defs).toHaveBeenCalledTimes(1);
+  cleanup();
+  useHive.setState({ projects: { [worktree]: { folder: true, worktrees: [] } as never } });
+  editing("word\n");
+  atCursor("definition");
+  atCursor("references");
+  expect([defs.mock.calls.length, refs.mock.calls.length]).toEqual([1, 0]);
 });
 
 test("a definition's file outside the worktree shows read-only, even when asked to edit (Q5)", () => {

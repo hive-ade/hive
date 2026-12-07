@@ -72,7 +72,7 @@ export function ReferencesView({ worktree }: { worktree: string }) {
                 </div>
                 <ul>
                   {file.matches.map((m) => (
-                    <li key={`${m.line}:${m.character}`}>
+                    <li key={`${m.line}:${m.character}:${m.length}`}>
                       <button
                         type="button"
                         className="result-line"

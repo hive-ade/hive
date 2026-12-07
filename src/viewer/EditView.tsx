@@ -117,8 +117,10 @@ export function EditView({ edit }: { edit: EditBuffer }) {
         found.answer(created.view, s.occurrences);
     });
     const at = parent.current as HTMLDivElement;
-    // References and definitions (30.3), asked of the same host about the same buffer.
-    const nav = navigation({ worktree, path, on, seq: code.seq });
+    // References and definitions (30.3), asked of the same host about the same buffer; not in
+    // a folder project, whose rail has no References view (23.1).
+    const folder = useHive.getState().projects?.[worktree]?.folder;
+    const nav = folder ? [] : navigation({ worktree, path, on, seq: code.seq });
     const extra = [menu, hover, found.extension, nav];
     const created = createEditor(at, path, file.doc, { ...events, select: selectIn(file) }, extra);
     editor.current = created;

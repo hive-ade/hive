@@ -3,7 +3,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { onMessage } from "../connect";
 import type { References } from "../protocol";
-import { initialState, useHive } from "../store";
+import { hostView, initialState, switchedHost, useHive } from "../store";
 import { transport } from "../transport";
 import { isMac } from "../window";
 import { startEdit, toText } from "./buffer";
@@ -74,10 +74,16 @@ test("references: the word asked about, the view searching, then the server's fi
   expect(useHive.getState().references).toMatchObject({ kind: "text", truncated: true });
 });
 
-test("only the answer waited for is taken: its id, kind and host, on the host still shown", () => {
+const show = (host: string | null) =>
+  useHive.setState((s) => ({
+    links: { "gpu-box": { state: "connected", since: 0 } },
+    ...switchedHost(s, host),
+  }));
+
+test("only the answer waited for is taken: its id, kind and host", () => {
   const v = editor("let total = 1;", "gpu-box");
   const { refs, cancels } = asking();
-  useHive.setState({ host: "gpu-box" });
+  show("gpu-box");
   ask(v, 5, "references");
   const first = idOf(refs);
   // A newer one cancels it, on its host.
@@ -88,12 +94,52 @@ test("only the answer waited for is taken: its id, kind and host, on the host st
   answer(id);
   defined(id, [{ path: "x.ts", line: 0, character: 0, external: false }], "gpu-box");
   expect(useHive.getState().references?.files).toBeNull();
-  // Taken once; another host shown meanwhile drops it.
-  useHive.setState({ host: null });
   answer(id, { host: "gpu-box" } as never);
-  useHive.setState({ host: "gpu-box" });
-  answer(id, { host: "gpu-box" } as never);
+  expect(useHive.getState().references?.files).toHaveLength(1);
+});
+
+test("an answer while another host shows is there when its host shows again", () => {
+  const v = editor("let total = 1;", "gpu-box");
+  const { refs } = asking();
+  show("gpu-box");
+  ask(v, 5, "references");
+  show(null);
+  expect(useHive.getState().references).toBeNull();
+  answer(idOf(refs), { host: "gpu-box" } as never);
+  expect(useHive.getState().references).toBeNull();
+  show("gpu-box");
+  expect(useHive.getState().references?.files).toHaveLength(1);
+});
+
+test("a definition never cancels the search; a search replaced leaves its view as it was", () => {
+  const v = editor("let total = 1;");
+  const { refs, defs, cancels } = asking();
+  useHive.setState({ links: { "gpu-box": { state: "connected", since: 0 } } });
+  // Whatever an earlier test left waiting goes first.
+  ask(v, 5, "references");
+  answer(idOf(refs));
+  ask(v, 5, "definition");
+  defined(idOf(defs), []);
+  const start = cancels.length;
+  ask(v, 5, "references");
+  ask(v, 5, "definition");
+  expect(cancels.length - start).toBe(0);
+  answer(idOf(refs));
+  expect(useHive.getState().references?.files).toHaveLength(1);
+  // Replaced from another host's file: this host's view goes back to its last list, never left
+  // searching.
+  ask(v, 5, "references");
   expect(useHive.getState().references?.files).toBeNull();
+  const there = editor("let total = 1;", "gpu-box");
+  ask(there, 5, "references");
+  expect(cancels.slice(start)).toEqual([[idOf(refs) - 1, null]]);
+  expect(useHive.getState().references?.files).toHaveLength(1);
+  expect(hostView(useHive.getState(), "gpu-box").references?.files).toBeNull();
+  // A first search replaced leaves no view at all, as before it.
+  useHive.setState({ references: null });
+  ask(v, 5, "references");
+  ask(there, 5, "references");
+  expect(useHive.getState().references).toBeNull();
 });
 
 test("a definition opens at its line: in the worktree as text to edit, outside it read-only", () => {
@@ -105,12 +151,15 @@ test("a definition opens at its line: in the worktree as text to edit, outside i
   let s = useHive.getState();
   expect([s.openFile, s.editing]).toEqual([{ worktree: "/w", path: "src/b.ts" }, true]);
   expect(s.gotoLine).toEqual({ worktree: "/w", path: "src/b.ts", line: 10 });
-  // Several: the first opens, the others are listed.
+  // Several: the first opens, all are listed by file, the first too (to go back to it).
   ask(v, 2, "definition");
   const lib = "/usr/lib/lib.d.ts";
+  const place = (line: number, character: number) => ({ line, character, length: 0, text: "" });
   defined(idOf(defs), [
     { path: lib, line: 2, character: 3, external: true },
     { path: "src/c.ts", line: 0, character: 1, external: false },
+    { path: lib, line: 7, character: 0, external: true },
+    { path: lib, line: 2, character: 3, external: true },
   ]);
   s = useHive.getState();
   expect([s.openFile?.path, s.editing]).toEqual([lib, false]);
@@ -119,23 +168,32 @@ test("a definition opens at its line: in the worktree as text to edit, outside i
     symbol: "total",
     kind: "definitions",
     files: [
-      {
-        path: "src/c.ts",
-        external: false,
-        matches: [{ line: 0, character: 1, length: 0, text: "" }],
-      },
+      { path: lib, external: true, matches: [place(2, 3), place(7, 0)] },
+      { path: "src/c.ts", external: false, matches: [place(0, 1)] },
     ],
     truncated: false,
     error: null,
   });
   expect(s.panelView).toBe("references");
-  // None: said so.
+  // None: why, as the file's server stands.
+  const none = (state: string | null) => {
+    const codeFiles = { "/w\na.ts": "typescript" };
+    const status = { language: "typescript", state } as never;
+    useHive.setState({ codeFiles, codeStatus: state ? { "/w\ntypescript": status } : {} });
+    ask(v, 2, "definition");
+    defined(idOf(defs), []);
+    return useHive.getState().notices.at(-1)?.text;
+  };
+  expect(none("ready")).toBe("No definition found for “total”");
+  expect(none("indexing")).toBe("The language server is starting: no definition of “total” yet");
+  expect(none("starting")).toBe("The language server is starting: no definition of “total” yet");
+  expect(none("not_trusted")).toBe("No language server to find the definition of “total”");
+  expect(none(null)).toBe("No language server to find the definition of “total”");
+  // On a host no longer shown: nothing opens.
   ask(v, 2, "definition");
-  defined(idOf(defs), []);
-  expect(useHive.getState().notices.at(-1)).toMatchObject({
-    kind: "info",
-    text: "No definition found for “total”",
-  });
+  useHive.setState({ host: "gpu-box" });
+  defined(idOf(defs), [{ path: "src/d.ts", line: 0, character: 0, external: false }]);
+  expect(useHive.getState().openFile?.path).toBe(lib);
 });
 
 test("a file outside the worktree never gets an edit buffer (Q5)", () => {
@@ -174,6 +232,16 @@ test("nothing is asked without a word, of an editor that is not a file's, or by 
   expect(useHive.getState().notices.at(-1)?.text).toBe(
     "References and definitions come from the owner's language servers",
   );
+  // Their ⌘-click stays CodeMirror's own, with no toast; an editor not a file's too.
+  useHive.setState({ notices: [] });
+  spyOn(theirs, "posAtCoords").mockReturnValue(1);
+  const held = isMac() ? { metaKey: true } : { ctrlKey: true };
+  const click = new MouseEvent("mousedown", { cancelable: true, button: 0, ...held });
+  expect([definitionClick(click, theirs), click.defaultPrevented]).toEqual([false, false]);
+  expect(definitionClick(click, new EditorView({ state: EditorState.create({ doc: "w" }) }))).toBe(
+    false,
+  );
+  expect([useHive.getState().notices, defs]).toEqual([[], []]);
 });
 
 test("a query that cannot go says why: in the view, or for a definition as a toast", async () => {

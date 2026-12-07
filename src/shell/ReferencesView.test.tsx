@@ -63,6 +63,19 @@ test("the files with their counts, each line marked and opening its file there",
   ]);
 });
 
+test("matches at one place of different lengths are rows of their own", () => {
+  const twice = [
+    { line: 3, character: 1, length: 2, text: "abc" },
+    { line: 3, character: 1, length: 3, text: "abc" },
+  ];
+  useHive.setState({ references: shown({ files: [{ path: "a.ts", matches: twice }] }) });
+  const errors = spyOn(console, "error");
+  render(<ReferencesView worktree="/w" />);
+  expect(screen.getAllByTitle("a.ts:4")).toHaveLength(2);
+  expect([...document.querySelectorAll("mark")].map((m) => m.textContent)).toEqual(["bc"]);
+  expect(errors).not.toHaveBeenCalled();
+});
+
 test("a definition outside the worktree opens read-only", () => {
   spyOn(transport, "openFile").mockImplementation(async () => {});
   const lib = "/usr/lib/lib.d.ts";

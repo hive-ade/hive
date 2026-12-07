@@ -81,7 +81,9 @@ test("go to definition: F12 and ⌘-click open the fake library read-only, the o
   await expect(library.getByRole("button", { name: "Edit" })).toHaveCount(0);
   const panel = page.getByRole("region", { name: "References" });
   await expect(panel.getByRole("status")).toContainText("Definitions of “value”");
-  await expect(panel.locator(".result-file")).toHaveCount(2);
+  // All of them, the library first (opened), to go back to it.
+  await expect(panel.locator(".result-file")).toHaveCount(3);
+  await expect(panel.locator(".result-file").first()).toHaveAttribute("title", LIBRARY);
 
   // ⌘-click (Ctrl+click off macOS) on the name does the same.
   view = await openLogin(page);
