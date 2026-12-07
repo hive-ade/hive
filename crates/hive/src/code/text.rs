@@ -40,34 +40,29 @@ impl Doc {
         position_in(&starts(&self.units), at.min(self.units.len()))
     }
 
-    /// The offset of `position`; `None` past its line (its break) or the text.
-    pub fn offset(&self, position: Position) -> Option<usize> {
-        let starts = starts(&self.units);
-        let line = usize::try_from(position.line).ok()?;
-        let start = *starts.get(line)?;
-        // A line ends where the next starts (its break included); the last one at the end.
-        let end = starts
-            .get(line + 1)
-            .copied()
-            .unwrap_or(self.units.len() + 1);
-        let at = start + usize::try_from(position.character).ok()?;
-        (at < end).then_some(at)
+    /// The text's length, in UTF-16 units.
+    pub fn units(&self) -> usize {
+        self.units.len()
     }
 
-    /// The offset of each of `positions`, the lines counted once (30.4b): one past its line is
-    /// the line's end (before its break), one past the text the text's end, since a server's
-    /// positions are untrusted.
-    pub fn offsets(&self, positions: &[Position]) -> Vec<usize> {
+    /// The offset of `position`; `None` past its line (its break) or the text.
+    pub fn offset(&self, position: Position) -> Option<usize> {
+        self.offsets(&[position]).into_iter().next().flatten()
+    }
+
+    /// The offsets of `positions` (each as `offset` would give it), the lines counted once.
+    pub fn offsets(&self, positions: &[Position]) -> Vec<Option<usize>> {
         let starts = starts(&self.units);
-        let end = self.units.len();
-        let offset = |p: &Position| {
-            let line = usize::try_from(p.line).unwrap_or(usize::MAX);
-            let Some(&start) = starts.get(line) else {
-                return end;
-            };
-            let last = starts.get(line + 1).map_or(end, |next| next - 1);
-            let character = usize::try_from(p.character).unwrap_or(usize::MAX);
-            start.saturating_add(character).min(last)
+        let offset = |position: &Position| {
+            let line = usize::try_from(position.line).ok()?;
+            let start = *starts.get(line)?;
+            // A line ends where the next starts (its break included); the last one at the end.
+            let end = starts
+                .get(line + 1)
+                .copied()
+                .unwrap_or(self.units.len() + 1);
+            let at = start.checked_add(usize::try_from(position.character).ok()?)?;
+            (at < end).then_some(at)
         };
         positions.iter().map(offset).collect()
     }
@@ -191,27 +186,79 @@ mod tests {
     }
 
     #[test]
-    fn a_servers_positions_become_offsets_clamped_to_their_line_and_the_text() {
+    fn positions_become_offsets_within_their_line_and_the_text() {
         let doc = Doc::new("ab\n😀c\nd");
         let positions = [
             at(0, 1),
             at(1, 2),
+            // A line's break is on it; past it, or past the text, is nothing.
             at(1, 3),
-            // Past its line: the line's end, before its break.
+            at(1, 4),
             at(0, 9),
             at(1, u32::MAX),
-            // The last line ends with the text; past the last line is the text's end.
-            at(2, 0),
-            at(2, 5),
+            // The last line ends with the text.
+            at(2, 1),
+            at(2, 2),
             at(3, 0),
-            at(u32::MAX, 0),
+            at(u32::MAX, u32::MAX),
         ];
-        assert_eq!(doc.offsets(&positions), [1, 5, 6, 2, 6, 7, 8, 8, 8]);
-        assert_eq!(Doc::new("").offsets(&[at(0, 0), at(0, 1)]), [0, 0]);
-        // Each is the same as `offset` where that finds one.
-        let within = [at(0, 0), at(0, 2), at(1, 0), at(2, 1)];
-        let one: Vec<usize> = within.iter().map(|&p| doc.offset(p).unwrap()).collect();
-        assert_eq!(doc.offsets(&within), one);
+        let some = |at: usize| Some(at);
+        let expected = [
+            some(1),
+            some(5),
+            some(6),
+            None,
+            None,
+            None,
+            some(8),
+            None,
+            None,
+            None,
+        ];
+        assert_eq!(doc.offsets(&positions), expected);
+        assert_eq!(Doc::new("").offsets(&[at(0, 0), at(0, 1)]), [Some(0), None]);
+        assert_eq!(doc.offsets(&[]), []);
+    }
+
+    #[test]
+    fn offsets_are_each_offset_for_any_position() {
+        let doc = Doc::new("a\r\nbé\rc😀\n\nd\n");
+        let mut seed = 11;
+        let positions: Vec<Position> = (0..2000)
+            .map(|_| {
+                let line = u32::try_from(next(&mut seed) % 8).unwrap();
+                at(line, u32::try_from(next(&mut seed) % 9).unwrap())
+            })
+            .collect();
+        let one: Vec<Option<usize>> = positions.iter().map(|&p| doc.offset(p)).collect();
+        assert_eq!(doc.offsets(&positions), one);
+        assert!(one.iter().any(Option::is_some) && one.iter().any(Option::is_none));
+    }
+
+    #[test]
+    fn a_thousand_offsets_cost_far_less_than_a_count_of_the_text_each() {
+        // 500 diagnostics' two ends on a text of 1 MiB, against one count of the text, timed
+        // alike (best of three, interleaved), so a loaded machine slows both: a count per
+        // position would take some 1,000 of them.
+        let text = "x\n".repeat(CODE_TEXT_LIMIT / 2);
+        let doc = Doc::new(&text);
+        let positions: Vec<Position> = (0..1000).map(|i| at(i * 500, 1)).collect();
+        let fastest = |times: &[std::time::Duration]| times.iter().min().copied().unwrap();
+        let (mut count, mut offsets) = (Vec::new(), Vec::new());
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            assert_eq!(doc.position(doc.units.len()).line, 524_288);
+            count.push(start.elapsed());
+            let start = std::time::Instant::now();
+            let found = doc.offsets(&positions);
+            offsets.push(start.elapsed());
+            assert_eq!(found[999], Some(999_000 + 1));
+        }
+        let (count, offsets) = (fastest(&count), fastest(&offsets));
+        assert!(
+            offsets < count * 50,
+            "{offsets:?} against {count:?} for a count"
+        );
     }
 
     #[test]

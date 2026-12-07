@@ -34,6 +34,33 @@ fn position(value: &Value) -> Position {
     }
 }
 
+/// The offsets of `ends` in `doc`, the lines counted once: one past its line is the line's end
+/// (before its break, as LSP has clients take it), one past the text the text's end, since a
+/// server's positions are untrusted. Each end is asked with the start of the line after it,
+/// one before which its line ends.
+fn clamped(doc: &text::Doc, ends: &[Position]) -> Vec<u32> {
+    let asked: Vec<Position> = (ends.iter())
+        .flat_map(|&p| {
+            [
+                p,
+                Position {
+                    line: p.line.saturating_add(1),
+                    character: 0,
+                },
+            ]
+        })
+        .collect();
+    let end = doc.units();
+    (doc.offsets(&asked).chunks(2))
+        .map(|found| match found {
+            [Some(at), _] => *at,
+            [None, Some(next)] => next - 1,
+            _ => end,
+        })
+        .map(|at| u32::try_from(at).unwrap_or(u32::MAX))
+        .collect()
+}
+
 /// The server's `diagnostics` (LSP's list) about `doc`: at most [`CODE_DIAGNOSTICS`], their
 /// ranges as offsets in it (`to` never before `from`), their texts clipped.
 pub fn items(doc: &text::Doc, diagnostics: Value) -> Vec<CodeDiagnostic> {
@@ -41,9 +68,7 @@ pub fn items(doc: &text::Doc, diagnostics: Value) -> Vec<CodeDiagnostic> {
     let ends: Vec<Position> = (list.iter())
         .flat_map(|d| [&d["range"]["start"], &d["range"]["end"]].map(position))
         .collect();
-    let offsets: Vec<u32> = (doc.offsets(&ends).into_iter())
-        .map(|at| u32::try_from(at).unwrap_or(u32::MAX))
-        .collect();
+    let offsets = clamped(doc, &ends);
     (list.iter().zip(offsets.chunks(2)))
         .map(|(d, at)| CodeDiagnostic {
             from: at[0],
@@ -222,6 +247,8 @@ mod tests {
             diagnostic([(1, 2), (0, 0)], json!({"severity": 4})),
             // No severity is an error; anything else in place of a number is 0.
             json!({"range": {"start": {"line": "x"}}, "message": 3, "code": [1]}),
+            // Past its line: the line's end, before its break.
+            diagnostic([(0, 99), (1, 99)], json!({"severity": 1})),
         ]);
         let got = items(&doc, list);
         let item = |from, to, severity, message: &str, code: Option<&str>| CodeDiagnostic {
@@ -237,9 +264,36 @@ mod tests {
             item(11, 24, CodeSeverity::Info, "c\n\td", None),
             item(13, 13, CodeSeverity::Hint, "", None),
             item(0, 0, CodeSeverity::Error, "", None),
+            item(10, 23, CodeSeverity::Error, "", None),
         ];
         assert_eq!(got, expected);
         assert_eq!(items(&doc, json!({"not": "a list"})), []);
+    }
+
+    #[test]
+    fn five_hundred_diagnostics_cost_far_less_than_a_count_of_the_text_each() {
+        // On a text of 1 MiB, against one count of the text, timed alike (best of three,
+        // interleaved), so a loaded machine slows both: a count per end would take some 1,000.
+        let doc = text::Doc::new(&"x\n".repeat(hive_protocol::CODE_TEXT_LIMIT / 2));
+        let list: Vec<Value> = (0..500)
+            .map(|i| diagnostic([(i * 1000, 0), (i * 1000, 1)], json!({})))
+            .collect();
+        let fastest = |times: &[std::time::Duration]| times.iter().min().copied().unwrap();
+        let (mut count, mut converted) = (Vec::new(), Vec::new());
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            assert_eq!(doc.position(doc.units()).line, 524_288);
+            count.push(start.elapsed());
+            let start = std::time::Instant::now();
+            let got = items(&doc, Value::Array(list.clone()));
+            converted.push(start.elapsed());
+            assert_eq!((got[499].from, got[499].to), (998_000, 998_001));
+        }
+        let (count, converted) = (fastest(&count), fastest(&converted));
+        assert!(
+            converted < count * 50,
+            "{converted:?} against {count:?} for a count"
+        );
     }
 
     #[test]
