@@ -13,7 +13,7 @@ use hive_protocol::{
 use serde_json::{Map, Value};
 
 use super::text::{self, Position};
-use super::{Key, Manager, State, capped, lsp};
+use super::{Doc, Key, Manager, State, capped, current, lsp};
 
 /// An open file: its worktree and path.
 type Id = (String, String);
@@ -85,13 +85,11 @@ impl Manager {
         !(state.settings.code.diagnostics_off.iter()).any(|off| off == language)
     }
 
-    /// `items` for the open file `id` (open: its callers found it), sent to each session that
-    /// has it open, at its `seq`.
-    fn send_diagnostics(&self, state: &mut State, id: &Id, items: Vec<CodeDiagnostic>) {
-        if let Some(doc) = state.docs.get_mut(id) {
-            doc.diagnosed = !items.is_empty();
-        }
-        for (&session, &seq) in state.docs.get(id).iter().flat_map(|d| &d.sessions) {
+    /// `items` for the open file `id` (`doc`), sent to each session that has it open, at its
+    /// `seq`.
+    fn send_diagnostics(&self, id: &Id, doc: &mut Doc, items: Vec<CodeDiagnostic>) {
+        doc.diagnosed = !items.is_empty();
+        for (&session, &seq) in &doc.sessions {
             let message = Control::CodeDiagnostics {
                 worktree: id.0.clone(),
                 path: id.1.clone(),
@@ -105,33 +103,35 @@ impl Manager {
     /// The diagnostics shown for `key`'s open files (of its language when `only_off`, those
     /// turned off) are taken away: its server stopped, or they were turned off.
     pub(super) fn clear_diagnostics(&self, state: &mut State, key: &Key, only_off: bool) {
-        let ids: Vec<Id> = (state.docs.iter())
-            .filter(|((w, _), d)| *w == key.0 && d.language == key.1 && d.diagnosed)
-            .filter(|(_, d)| !only_off || !Self::diagnosing(state, &d.language))
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in ids {
-            self.send_diagnostics(state, &id, Vec::new());
+        let off = !Self::diagnosing(state, &key.1);
+        let shown = (state.docs.iter_mut())
+            .filter(|((w, _), d)| *w == key.0 && d.language == key.1 && d.diagnosed);
+        for (id, doc) in shown.filter(|_| !only_off || off) {
+            self.send_diagnostics(id, doc, Vec::new());
         }
     }
 
-    /// `textDocument/publishDiagnostics` of `key`'s server: for a file open at it, at the text
-    /// it has (its `version`, when the server says), with the language's diagnostics on.
-    pub(super) fn pushed(&self, state: &mut State, key: &Key, mut params: Value) {
+    /// `textDocument/publishDiagnostics` of `key`'s server, still its `generation`: for a file
+    /// open at it, at the text it has (its `version`, when the server says), with the
+    /// language's diagnostics on.
+    pub(super) fn pushed(&self, state: &mut State, (key, generation): (&Key, u64), params: Value) {
+        let mut params = params;
+        let up = current(state, key, generation).is_some();
+        let diagnosing = Self::diagnosing(state, &key.1);
         let wanted = params["uri"].as_str().unwrap_or_default().to_owned();
         let version = params["version"].as_i64();
-        let open = (state.docs.iter())
-            .find(|(id, d)| id.0 == key.0 && d.language == key.1 && d.synced && uri(id) == wanted);
+        let open = (state.docs.iter_mut()).find(|(id, d)| {
+            up && id.0 == key.0 && d.language == key.1 && d.synced && uri(id) == wanted
+        });
         let Some((id, doc)) = open else {
             return;
         };
-        let current = version.is_none_or(|v| v == doc.version);
-        let (Some(text), true) = (&doc.text, current && Self::diagnosing(state, &key.1)) else {
+        let fresh = version.is_none_or(|v| v == doc.version);
+        let (Some(text), true) = (&doc.text, fresh && diagnosing) else {
             return;
         };
-        let items = items(text, take(&mut params, "diagnostics"));
-        let id = id.clone();
-        self.send_diagnostics(state, &id, items);
+        let found = items(text, take(&mut params, "diagnostics"));
+        self.send_diagnostics(id, doc, found);
     }
 
     /// The open file `id` changed at its server (opened, edited): its diagnostics are pulled
@@ -175,15 +175,13 @@ impl Manager {
             return;
         };
         let mut state = self.state();
-        let doc = state
-            .docs
-            .get(id)
-            .filter(|d| d.version == version && d.synced);
         // `unchanged` (a result id the service never sends) or anything else: nothing new.
         let full = answer["kind"] == "full";
-        if let (Some(text), true) = (doc.and_then(|d| d.text.as_ref()), full) {
-            let items = items(text, take(&mut answer, "items"));
-            self.send_diagnostics(&mut state, id, items);
+        let fresh = |d: &&mut Doc| full && d.version == version && d.synced;
+        if let Some(doc) = state.docs.get_mut(id).filter(fresh) {
+            let list = take(&mut answer, "items");
+            let found = (doc.text.as_ref()).map_or_else(Vec::new, |text| items(text, list));
+            self.send_diagnostics(id, doc, found);
         }
     }
 }

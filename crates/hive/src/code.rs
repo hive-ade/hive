@@ -971,11 +971,7 @@ impl Manager {
                 generation,
                 params,
                 ..
-            } => {
-                if current(&mut state, &key, generation).is_some() {
-                    self.pushed(&mut state, &key, params);
-                }
-            }
+            } => self.pushed(&mut state, (&key, generation), params),
             Event::Exited {
                 key,
                 generation,
