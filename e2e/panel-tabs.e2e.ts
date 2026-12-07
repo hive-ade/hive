@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { keyLabel, mac, mod } from "./host";
 
-const LABELS = ["Files", "Diff", "Comments", "Scripts", "PRs", "Actions", "Sessions"];
+const LABELS = ["Files", "Diff", "Comments", "Scripts", "References", "PRs", "Actions", "Sessions"];
 const RAIL_WIDTH = 36;
 
 const rightPanel = (page: Page) => page.getByRole("complementary", { name: "Side panel" });
@@ -62,6 +62,7 @@ const CONTENT: Record<string, string> = {
   Diff: '[role="treeitem"]',
   Comments: ".comments .hint",
   Scripts: ".scripts ul li",
+  References: ".search-hint",
   PRs: ".pull",
   Actions: ".session.run",
   Sessions: '.sessions-count:has-text("shown")',
