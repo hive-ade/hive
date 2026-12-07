@@ -5,6 +5,8 @@
 //! [`EARLY`] of them, so that query ends as soon as it would start.
 
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
 
 use tokio::sync::oneshot;
 
@@ -12,6 +14,9 @@ use super::QueryId;
 
 /// The most cancels kept for queries not registered yet.
 pub const EARLY: usize = 64;
+
+/// What resolves once its query is cancelled: never when the query just ends.
+pub type Cancelled = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// The queries waiting, each with what tells it it was cancelled.
 #[derive(Default)]
@@ -22,16 +27,30 @@ pub struct Queries {
 }
 
 impl Queries {
-    /// Registers the query `id`: what says it was cancelled (it resolves `Ok` then), or `None`
-    /// when its cancel came first.
-    pub fn start(&mut self, id: QueryId) -> Option<oneshot::Receiver<()>> {
-        if let Some(at) = self.early.iter().position(|&early| early == id) {
-            self.early.remove(at);
+    /// Registers the query `id`: what resolves once it is cancelled, or `None` when its cancel
+    /// came first (that cancel is used up).
+    pub fn start(&mut self, id: QueryId) -> Option<Cancelled> {
+        if self.cancelled_early(id) {
             return None;
         }
         let (tx, rx) = oneshot::channel();
         self.waiting.insert(id, tx);
-        Some(rx)
+        Some(Box::pin(async move {
+            // Its sender dropped (the query ended): no cancel ever comes.
+            if rx.await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }))
+    }
+
+    /// Whether the query `id`, not registered, was cancelled already; that cancel is used up
+    /// (a query that answers without registering: no server to ask).
+    pub fn cancelled_early(&mut self, id: QueryId) -> bool {
+        let Some(at) = self.early.iter().position(|&early| early == id) else {
+            return false;
+        };
+        self.early.remove(at);
+        true
     }
 
     /// The query `id` is done: a later cancel of it changes nothing.
@@ -72,7 +91,14 @@ impl Queries {
 
 #[cfg(test)]
 mod tests {
+    use futures_util::FutureExt;
+
     use super::*;
+
+    /// Whether `cancelled` resolved by now.
+    fn told(cancelled: &mut Cancelled) -> bool {
+        cancelled.as_mut().now_or_never().is_some()
+    }
 
     #[test]
     fn a_cancel_tells_its_query_once_and_one_before_it_ends_it_at_its_start() {
@@ -80,11 +106,12 @@ mod tests {
         let mut first = queries.start((1, 1)).unwrap();
         let mut second = queries.start((1, 2)).unwrap();
         queries.cancel((1, 1));
-        assert_eq!(first.try_recv(), Ok(()));
-        assert!(second.try_recv().is_err());
-        // Ended: a cancel then is one before a start, of an id never used again.
+        assert!(told(&mut first));
+        assert!(!told(&mut second));
+        // Ended: a cancel then is one before a start, of an id never used again; the end itself
+        // is no cancel.
         queries.end((1, 2));
-        assert!(second.try_recv().is_err());
+        assert!(!told(&mut second));
         assert!(queries.waiting.is_empty());
         // Cancelled before it started: it never starts, and the cancel is used up.
         queries.cancel((2, 7));
@@ -94,6 +121,18 @@ mod tests {
         // Another session's id is another query.
         queries.cancel((3, 7));
         assert!(queries.start((4, 7)).is_some());
+    }
+
+    #[test]
+    fn an_early_cancel_is_used_up_by_a_query_that_never_registers() {
+        let mut queries = Queries::default();
+        assert!(!queries.cancelled_early((1, 1)));
+        queries.cancel((1, 1));
+        queries.cancel((1, 2));
+        assert!(queries.cancelled_early((1, 1)));
+        assert!(!queries.cancelled_early((1, 1)));
+        assert!(queries.start((1, 1)).is_some());
+        assert_eq!(queries.early, [(1, 2)]);
     }
 
     #[test]
@@ -117,8 +156,8 @@ mod tests {
         queries.cancel((1, 9));
         queries.cancel((2, 9));
         queries.forget(1);
-        assert_eq!(mine.try_recv(), Ok(()));
-        assert!(theirs.try_recv().is_err());
+        assert!(told(&mut mine));
+        assert!(!told(&mut theirs));
         assert!(queries.start((1, 9)).is_some());
         assert!(queries.start((2, 9)).is_none());
         queries.end((1, 9));

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hive_protocol::{
-    CodeChange, CodeRange, CodeServerSetting, CodeSource, CodeState, Control, ProjectSettings,
-    Settings,
+    CodeChange, CodeRange, CodeServerSetting, CodeSource, CodeState, Control, DefinitionLocation,
+    DiffBase, ProjectSettings, ReferenceFile, ReferenceMatch, Settings,
 };
 use serde_json::{Value, json};
 
@@ -499,15 +499,168 @@ async fn occurrences_are_asked_of_the_server_and_cancelled_by_their_id() {
     };
     let cancelled = wait_logged(&log, "$/cancelRequest", 1);
     assert!(cancelled[0]["id"].is_u64());
-    // Cancelled as it was sent: never asked of the server.
+    // Cancelled as it was sent: never answered. Its query starts off the frame loop, its cancel
+    // on it: asked of the server only if it started first, and then the server is told.
     app.send(0, find(4, "a.fk", 0)).await;
     app.send(0, Control::CancelQuery { id: 4 }).await;
     // A file not open: the editor finds text matches. The first answer: neither the stale
     // query nor a cancelled one is answered.
     app.send(0, find(3, "b.md", 0)).await;
     assert_eq!(occurrences(&mut app).await, text(3));
-    let asked = logged(&log).into_iter();
-    let highlights = asked.filter(|l| l["method"] == "textDocument/documentHighlight");
-    assert!(highlights.count() <= 2);
+    let count = |method: &str| {
+        (logged(&log).iter())
+            .filter(|l| l["method"] == method)
+            .count()
+    };
+    wait_until(|| count("textDocument/documentHighlight") == count("$/cancelRequest"));
+    assert!(count("textDocument/documentHighlight") <= 2);
+    stop(daemon);
+}
+
+/// The next message `pick` takes, skipping the others.
+async fn next<T>(app: &mut Conn, pick: impl Fn(Control) -> Option<T>) -> T {
+    loop {
+        if let Some(found) = pick(app.control().await.1) {
+            return found;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn references_and_definitions_come_from_the_server_or_the_worktrees_text() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let fake = fake_server(&repo.env);
+    let log = repo.env.path("lsp.log");
+    std::fs::write(repo.root.join("a.fk"), "ab\ncdef\nx\n").unwrap();
+    std::fs::write(repo.root.join("b.fk"), "xy\n").unwrap();
+    let out = repo.root.join("../out.fk");
+    std::fs::write(&out, "pub out\n").unwrap();
+    std::fs::write(repo.root.join("../other.fk"), "other\n").unwrap();
+    let daemon = repo.env.daemon();
+    let mut app = repo.env.app().await;
+    follow(&mut app, &root).await;
+    let mut settings = Settings::default();
+    settings.code.servers = vec![CodeServerSetting {
+        language: "fake".into(),
+        files: vec!["*.fk".into()],
+        program: fake.to_string_lossy().into_owned(),
+        args: vec!["references".into(), format!("log={}", log.display())],
+    }];
+    let allowed = ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    settings.projects.insert(root.clone(), allowed);
+    app.send(0, Control::SetSettings { settings }).await;
+    app.send(0, open(&root, "a.fk", "ab\ncdef\nx\n")).await;
+    reaches(&mut app, CodeState::Ready).await;
+    wait_logged(&log, "textDocument/didOpen", 1);
+    let find = |id, path: &str, symbol: &str| Control::FindReferences {
+        id,
+        worktree: root.clone(),
+        path: path.into(),
+        seq: 0,
+        at: 4,
+        symbol: symbol.into(),
+    };
+    let references = |m| match m {
+        Control::References { .. } => Some(m),
+        _ => None,
+    };
+    // The server's, inside the worktree, each on its line: `../out.fk` and line 99 left out.
+    app.send(0, find(1, "a.fk", "cdef")).await;
+    let found = |path: &str, (line, character, length), text: &str| ReferenceFile {
+        path: path.into(),
+        matches: vec![ReferenceMatch {
+            line,
+            character,
+            length,
+            text: text.into(),
+        }],
+    };
+    let answer = |id, symbol: &str, files, source| Control::References {
+        id,
+        symbol: symbol.into(),
+        files,
+        source,
+        truncated: false,
+        error: None,
+    };
+    let server = vec![
+        found("a.fk", (1, 1, 3), "cdef"),
+        found("b.fk", (0, 0, 2), "xy"),
+    ];
+    let expected = answer(1, "cdef", server, CodeSource::Server);
+    assert_eq!(next(&mut app, references).await, expected);
+    // No server for the file: the worktree's whole words, by git.
+    app.send(0, find(2, "c.md", "xy")).await;
+    let text = vec![found("b.fk", (0, 0, 2), "xy")];
+    let expected = answer(2, "xy", text, CodeSource::Text);
+    assert_eq!(next(&mut app, references).await, expected);
+    // Cancelled as it was sent: never answered (nor its search, if it started).
+    app.send(0, find(3, "c.md", "xy")).await;
+    app.send(0, Control::CancelQuery { id: 3 }).await;
+    app.send(0, find(4, "c.md", "")).await;
+    let refused = next(&mut app, references).await;
+    let Control::References { id: 4, error, .. } = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(
+        error.as_deref(),
+        Some("search for 1 to 256 bytes on one line")
+    );
+
+    // A definition outside the worktree is named by its resolved path, which this app alone
+    // may then open, read-only.
+    app.send(
+        0,
+        Control::FindDefinition {
+            id: 5,
+            worktree: root.clone(),
+            path: "a.fk".into(),
+            seq: 0,
+            at: 4,
+        },
+    )
+    .await;
+    let definition = |m| match m {
+        Control::Definition { id, locations } => Some((id, locations)),
+        _ => None,
+    };
+    let real = std::fs::canonicalize(&out).unwrap();
+    let real = real.to_string_lossy().into_owned();
+    let place = |path: &str, character, external| DefinitionLocation {
+        path: path.into(),
+        line: 0,
+        character,
+        external,
+    };
+    let expected = vec![place(&real, 3, true), place("b.fk", 0, false)];
+    assert_eq!(next(&mut app, definition).await, (5, expected));
+    let open_file = |path: &str| Control::OpenFile {
+        worktree: root.clone(),
+        path: path.into(),
+        base: DiffBase::Head,
+    };
+    let file = |m| match m {
+        Control::File {
+            path,
+            content,
+            error,
+            external,
+            ..
+        } => Some((path, content, error, external)),
+        _ => None,
+    };
+    app.send(0, open_file(&real)).await;
+    let read = (real.clone(), Some("pub out\n".to_owned()), None, true);
+    assert_eq!(next(&mut app, file).await, read);
+    // Never another file outside it (another session's are its own: `code` unit tests).
+    let other = std::fs::canonicalize(repo.root.join("../other.fk")).unwrap();
+    let other = other.to_string_lossy().into_owned();
+    app.send(0, open_file(&other)).await;
+    let refused = Some("not a definition a language server named in this app".to_owned());
+    assert_eq!(next(&mut app, file).await, (other, None, refused, true));
     stop(daemon);
 }

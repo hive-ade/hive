@@ -124,6 +124,8 @@ sort! {
         | FindOccurrences
         | CancelQuery
         | Hover
+        | FindReferences
+        | FindDefinition
         | GetSettings
         | Resync
         | SetSettings
@@ -245,6 +247,8 @@ sort! {
         | CodeServers
         | Occurrences
         | HoverInfo
+        | References
+        | Definition
         | EditorTarget
         | Settings
         | SettingsFailed
@@ -907,6 +911,7 @@ fn samples() -> Vec<Control> {
                 token: s("t"),
                 version: s("4-1"),
             }),
+            external: false,
         },
         FileRange {
             id: 1,
@@ -1003,6 +1008,31 @@ fn samples() -> Vec<Control> {
             id: 8,
             ranges: vec![CodeRange { from: 4, to: 9 }],
             source: CodeSource::Server,
+        },
+        References {
+            id: 9,
+            symbol: s("show"),
+            files: vec![ReferenceFile {
+                path: s("src/a.ts"),
+                matches: vec![ReferenceMatch {
+                    line: 4,
+                    character: 2,
+                    length: 4,
+                    text: s("  show();"),
+                }],
+            }],
+            source: CodeSource::Text,
+            truncated: false,
+            error: None,
+        },
+        Definition {
+            id: 10,
+            locations: vec![DefinitionLocation {
+                path: s("/usr/lib/node_modules/x/index.d.ts"),
+                line: 12,
+                character: 4,
+                external: true,
+            }],
         },
         EditorTarget {
             worktree: s("/r"),

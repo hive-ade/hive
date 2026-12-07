@@ -1243,11 +1243,32 @@ pub(super) async fn app_frame(
             seq,
             at,
         }) => state.find_occurrences(session, (id, seq, at), (worktree, path)),
+        Ok(Control::FindReferences {
+            id,
+            worktree,
+            path,
+            seq,
+            at,
+            symbol,
+        }) => state.find_references(session, (id, seq, at), (worktree, path), symbol),
+        Ok(Control::FindDefinition {
+            id,
+            worktree,
+            path,
+            seq,
+            at,
+        }) => state.find_definition(session, (id, seq, at), (worktree, path)),
         // Any of the session's code queries (30.2b–30.4c): one id space, one way to end them.
         Ok(Control::CancelQuery { id }) => state.code.cancel((session.id, id)),
         Ok(Control::SearchFiles { worktree, query }) => state.projects(session, move |projects| {
             file::answer::search(projects, worktree, query)
         }),
+        // A definition's file outside the worktree (30.3, Q5): only one named to this session.
+        Ok(Control::OpenFile { worktree, path, .. })
+            if std::path::Path::new(&path).is_absolute() =>
+        {
+            state.open_external(session, worktree, path);
+        }
         Ok(Control::OpenFile {
             worktree,
             path,

@@ -100,6 +100,32 @@ pub fn uri(path: &str) -> String {
     out
 }
 
+/// The absolute path a server's `file://` URI names (an empty or `localhost` host), its
+/// percent-encoded bytes decoded; `None` for any other URI, a bad escape, a NUL, or a path that
+/// is not UTF-8 (the app could not name it back).
+pub fn path(uri: &str) -> Option<std::path::PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(rest.len());
+    let mut input = rest.bytes();
+    while let Some(byte) = input.next() {
+        if byte != b'%' {
+            bytes.push(byte);
+            continue;
+        }
+        let hex = [input.next()?, input.next()?];
+        if !hex.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    (!text.contains('\0')).then(|| text.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +212,29 @@ mod tests {
     fn uris_encode_every_byte_a_path_may_hold_but_the_plain_ones() {
         assert_eq!(uri("/r/src/a-b_c.~d.rs"), "file:///r/src/a-b_c.~d.rs");
         assert_eq!(uri("/r/my file#1%é"), "file:///r/my%20file%231%25%C3%A9");
+    }
+
+    #[test]
+    fn a_file_uri_is_its_absolute_path_decoded_and_anything_else_none() {
+        let path = |uri: &str| path(uri).map(|p| p.to_string_lossy().into_owned());
+        let odd = "/r/my file#1%é";
+        assert_eq!(path(&uri(odd)).as_deref(), Some(odd));
+        assert_eq!(path("file:///a/b").as_deref(), Some("/a/b"));
+        assert_eq!(path("file:///a%2fb").as_deref(), Some("/a/b"));
+        assert_eq!(path("file://localhost/a").as_deref(), Some("/a"));
+        for not in [
+            "file://host/a",
+            "file:a",
+            "http:///a",
+            "file:///a%2",
+            "file:///a%zz",
+            "file:///a%+1",
+            "file:///a%00b",
+            "file:///%FF",
+            "file://",
+            "",
+        ] {
+            assert_eq!(path(not), None, "{not}");
+        }
     }
 }

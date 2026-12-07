@@ -1368,6 +1368,10 @@ pub enum Control {
         /// cap: the viewer shows it through the app's `hive-file:` scheme.
         #[serde(default)]
         media: Option<Media>,
+        /// A file outside the worktree a language server named as a definition (30.3, Q5):
+        /// `path` is absolute; shown read-only, never edited or saved.
+        #[serde(default)]
+        external: bool,
     },
     /// App → service: `len` bytes (at most [`READ_LIMIT`]) from `offset` of the file `path`
     /// of the worktree `token` names ([`Media::token`]), for the app's `hive-file:` scheme
@@ -1630,6 +1634,49 @@ pub enum Control {
     /// answered.
     CancelQuery {
         id: u64,
+    },
+    /// App → service (30.3): every reference across the worktree to the symbol at the UTF-16
+    /// offset `at` of the open file `path`, in its text at `seq`; `symbol` is the word there
+    /// (the panel's title, and what the text search looks for when no server answers: 1 to 256
+    /// bytes on one line). Answered by `References` with the same `id`, nothing when the text
+    /// moved past `seq` or it was cancelled.
+    FindReferences {
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        at: u32,
+        symbol: String,
+    },
+    /// The references `FindReferences` `id` asked for, grouped by file in path order, at most
+    /// [`REFERENCES_LIMIT`] (`truncated` when there were more), each file inside the worktree.
+    /// `source` `server` from the language server; `text` from `git grep -w -F` when no server
+    /// answers for the file (the panel says "Text matches for …"). `error` says why nothing
+    /// could be searched.
+    References {
+        id: u64,
+        symbol: String,
+        files: Vec<ReferenceFile>,
+        source: CodeSource,
+        truncated: bool,
+        error: Option<String>,
+    },
+    /// App → service (30.3): where the symbol at the UTF-16 offset `at` of the open file `path`
+    /// (its text at `seq`) is defined. Answered by `Definition` with the same `id`, nothing when
+    /// the text moved past `seq` or it was cancelled.
+    FindDefinition {
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        at: u32,
+    },
+    /// The definitions `FindDefinition` `id` asked for, at most [`DEFINITIONS_LIMIT`]; none
+    /// when no server answers for the file or it knows none. One outside the worktree is
+    /// `external`, its path absolute: `open_file` reads it, read-only, for this app alone (Q5).
+    Definition {
+        id: u64,
+        locations: Vec<DefinitionLocation>,
     },
     /// App → service: where Windows sees this file, to open it with its default app; an empty
     /// `path` is the worktree's folder, for the Windows Explorer. With `reveal`, a file or
@@ -3104,6 +3151,38 @@ pub struct CodeChange {
 
 /// The most occurrences in one `occurrences` (30.2b, spike §6.3's document highlights).
 pub const OCCURRENCES_LIMIT: usize = 1000;
+
+/// The most references in one `references` (30.3, spike §6.3).
+pub const REFERENCES_LIMIT: usize = 2000;
+/// The most definitions in one `definition` (30.3).
+pub const DEFINITIONS_LIMIT: usize = 100;
+
+/// A file's references (30.3): its path relative to the worktree, `/`-separated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReferenceFile {
+    pub path: String,
+    pub matches: Vec<ReferenceMatch>,
+}
+
+/// One reference (30.3, spike §8): its line (0-based) and where on it (UTF-16 units), and the
+/// line's text cut at 300 characters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReferenceMatch {
+    pub line: u32,
+    pub character: u32,
+    pub length: u32,
+    pub text: String,
+}
+
+/// Where a symbol is defined (30.3, spike §8): the line (0-based) and character (UTF-16 units)
+/// in `path`, relative to the worktree, or absolute when `external` (outside it, Q5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DefinitionLocation {
+    pub path: String,
+    pub line: u32,
+    pub character: u32,
+    pub external: bool,
+}
 
 /// A range of an open file's text (30.4a, 30.2b): UTF-16 offsets, as [`CodeChange`]'s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -5310,12 +5389,13 @@ mod tests {
             too_large: false,
             error: None,
             media: None,
+            external: false,
         };
         assert_eq!(
             &Frame::control(0, &file).payload[..],
-            br#"{"type":"file","worktree":"/r","path":"a","content":"x","base":null,"version":"v","binary":false,"too_large":false,"error":null,"media":null}"#
+            br#"{"type":"file","worktree":"/r","path":"a","content":"x","base":null,"version":"v","binary":false,"too_large":false,"error":null,"media":null,"external":false}"#
         );
-        // Without `media` (an older service), none.
+        // Without `media` and `external` (an older service), none.
         let old = br#"{"type":"file","worktree":"/r","path":"a","content":"x","base":null,"version":"v","binary":false,"too_large":false,"error":null}"#;
         let old = Frame {
             kind: FrameType::Control,

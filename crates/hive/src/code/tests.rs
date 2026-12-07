@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use hive_protocol::{CodeRange, CodeServerSetting, HOVER_LIMIT, ProjectSettings};
 
+use super::references::{Kind, Located, Location};
+
 use super::*;
 
 /// The fake language server (`tests/fixtures/fake_lsp.c`), built once with `cc`.
@@ -1370,4 +1372,192 @@ async fn a_hovers_range_is_taken_only_inside_the_text_it_was_asked_about() {
         .manager
         .hover_range((2, 0), (&w, "a.fk"), &json!({}));
     assert_eq!(other, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_before_a_query_with_no_server_to_ask_ends_it_unanswered() {
+    let fixture = Fixture::new(&["highlight", "hover"]);
+    let w = fixture.worktree("w");
+    // No file open: neither would reach a server, and neither answers.
+    fixture.manager.cancel((1, 1));
+    assert_eq!(occurrences(&fixture, 0, 0, 1).await, None);
+    fixture.manager.cancel((1, 2));
+    let hover = fixture.manager.hover((1, 0), (&w, "a.fk"), 0, 2);
+    assert_eq!(hover.await, (String::new(), None));
+    fixture.manager.cancel((1, 3));
+    let refs = fixture
+        .manager
+        .locate((1, 0), (&w, "a.fk"), (0, 3), Kind::References);
+    assert_eq!(refs.await, None);
+    // Each cancel was used up: the same ids would start.
+    for id in 1..=3 {
+        assert!(fixture.manager.start_query((1, id)).is_some(), "{id}");
+    }
+    // Without a cancel, the editor's text matches.
+    assert_eq!(occurrences(&fixture, 0, 0, 4).await, text_matches(4));
+    assert!(fixture.manager.state().queries.idle());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_dropped_while_it_waits_is_forgotten() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    let (asking, w) = (fixture.manager.clone(), fixture.worktree("w"));
+    let slow = tokio::spawn(async move {
+        let asked = asking.request((1, 0), (&w, "a.fk"), "test/slow", Map::new(), Some(5));
+        asked.await
+    });
+    fixture.logged("test/slow", 1).await;
+    assert!(!fixture.manager.state().queries.idle());
+    slow.abort();
+    assert!(slow.await.unwrap_err().is_cancelled());
+    assert!(fixture.manager.state().queries.idle());
+    // A work of its own (the text search) too, dropped or done.
+    let query = fixture.manager.start_query((1, 6)).unwrap();
+    drop(query);
+    assert!(fixture.manager.state().queries.idle());
+    let query = fixture.manager.start_query((1, 7)).unwrap();
+    assert_eq!(query.run(async { 3 }).await, Some(3));
+    assert!(fixture.manager.state().queries.idle());
+    let query = fixture.manager.start_query((1, 8)).unwrap();
+    let canceller = fixture.manager.clone();
+    let cancelled = query.run(async move {
+        canceller.cancel((1, 8));
+        std::future::pending::<()>().await
+    });
+    assert_eq!(cancelled.await, None);
+}
+
+/// `find_references` or `find_definition` `id` of session 1 at `seq`, about the offset `at` of
+/// `a.fk` in `w` (30.3).
+async fn locate(fixture: &Fixture, seq: u64, at: u32, id: u64, kind: Kind) -> Option<Located> {
+    let w = fixture.worktree("w");
+    let place = (w.as_str(), "a.fk");
+    fixture
+        .manager
+        .locate((1, seq), place, (at, id), kind)
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn references_and_definitions_come_from_the_server_as_it_said() {
+    let mut fixture = Fixture::new(&["references"]);
+    let w = PathBuf::from(fixture.worktree("w"));
+    assert_eq!(
+        locate(&fixture, 0, 0, 1, Kind::References).await,
+        Some(Located::NoServer)
+    );
+    fixture.open("a.fk", "ab\ncdef\nx\n");
+    fixture.status(CodeState::Ready).await;
+    let place = |path: PathBuf, line, (from, to)| Location {
+        path,
+        start: text::Position {
+            line,
+            character: from,
+        },
+        end: text::Position {
+            line,
+            character: to,
+        },
+    };
+    let found = locate(&fixture, 0, 4, 2, Kind::References).await;
+    let expected = vec![
+        place(w.join("a.fk"), 1, (1, 4)),
+        place(w.join("b.fk"), 0, (0, 2)),
+        place(w.join("../out.fk"), 0, (0, 1)),
+        place(w.join("a.fk"), 99, (0, 1)),
+    ];
+    assert_eq!(found, Some(Located::Server(expected, false)));
+    let asked = fixture.logged("textDocument/references", 1).await;
+    assert_eq!(asked[0]["position"], json!({"line": 1, "character": 1}));
+    assert_eq!(asked[0]["context"], json!({"includeDeclaration": true}));
+    let found = locate(&fixture, 0, 0, 3, Kind::Definition).await;
+    let one = vec![place(w.join("b.fk"), 1, (4, 5))];
+    assert_eq!(found, Some(Located::Server(one, false)));
+    let found = locate(&fixture, 0, 3, 4, Kind::Definition).await;
+    let two = vec![
+        place(w.join("../out.fk"), 0, (3, 4)),
+        place(w.join("b.fk"), 0, (0, 1)),
+    ];
+    assert_eq!(found, Some(Located::Server(two, false)));
+    let link = locate(&fixture, 0, 8, 5, Kind::Definition).await;
+    let linked = vec![place(w.join("../link.fk"), 0, (0, 1))];
+    assert_eq!(link, Some(Located::Server(linked, false)));
+    let none = locate(&fixture, 0, 10, 5, Kind::Definition).await;
+    assert_eq!(none, Some(Located::Server(vec![], false)));
+    // About an older text: no answer, and the server is not asked.
+    assert_eq!(locate(&fixture, 1, 0, 6, Kind::Definition).await, None);
+    assert_eq!(fixture.logged("textDocument/definition", 4).await.len(), 4);
+    // The text the server answered about.
+    let buffer = fixture.manager.buffer(&fixture.worktree("w"), "a.fk");
+    assert_eq!(buffer.as_deref(), Some("ab\ncdef\nx\n"));
+    assert_eq!(fixture.manager.buffer(&fixture.worktree("w"), "b.fk"), None);
+
+    let mut many = Fixture::new(&["references-many"]);
+    many.open("a.fk", "ab");
+    many.status(CodeState::Ready).await;
+    let Some(Located::Server(found, more)) = locate(&many, 0, 0, 1, Kind::References).await else {
+        panic!("no references");
+    };
+    assert_eq!((found.len(), more), (hive_protocol::REFERENCES_LIMIT, true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_without_references_is_never_asked_and_one_cancelled_is_not_answered() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "ab");
+    fixture.status(CodeState::Ready).await;
+    for kind in [Kind::References, Kind::Definition] {
+        let found = locate(&fixture, 0, 0, 1, kind).await;
+        assert_eq!(found, Some(Located::NoServer), "{kind:?}");
+    }
+    let log = log_lines(&fixture.log());
+    assert!(log.iter().all(|l| l["method"] != "textDocument/references"));
+
+    let mut slow = Fixture::new(&["references-slow"]);
+    slow.open("a.fk", "ab");
+    slow.status(CodeState::Ready).await;
+    let (asking, w) = (slow.manager.clone(), slow.worktree("w"));
+    let asked = tokio::spawn(async move {
+        let place = (w.as_str(), "a.fk");
+        asking.locate((1, 0), place, (0, 9), Kind::References).await
+    });
+    slow.logged("textDocument/references", 1).await;
+    slow.manager.cancel((1, 9));
+    assert_eq!(asked.await.unwrap(), None);
+    slow.logged("$/cancelRequest", 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn references_a_server_fails_or_gives_too_late_are_text_matches() {
+    let config = Config {
+        query_time: Duration::from_millis(300),
+        ..config()
+    };
+    let mut fixture = Fixture::with(&["references-slow"], config);
+    fixture.open("a.fk", "ab");
+    fixture.status(CodeState::Ready).await;
+    let found = locate(&fixture, 0, 0, 1, Kind::References).await;
+    assert_eq!(found, Some(Located::NoServer));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_paths_a_definition_named_are_the_sessions_own_up_to_their_most() {
+    let fixture = Fixture::new(&[]);
+    let path = |i: usize| PathBuf::from(format!("/lib/{i}.rs"));
+    fixture.manager.name(1, vec![path(0), path(1)]);
+    assert!(fixture.manager.named(1, &path(0)));
+    assert!(!fixture.manager.named(2, &path(0)));
+    assert!(!fixture.manager.named(1, &path(2)));
+    // Named again, it is the latest: the oldest others go first.
+    fixture.manager.name(1, vec![path(0)]);
+    fixture
+        .manager
+        .name(1, (2..=references::NAMED).map(path).collect());
+    assert!(!fixture.manager.named(1, &path(1)));
+    assert!(fixture.manager.named(1, &path(0)));
+    assert!(fixture.manager.named(1, &path(references::NAMED)));
+    fixture.manager.forget_session(1);
+    assert!(!fixture.manager.named(1, &path(0)));
 }

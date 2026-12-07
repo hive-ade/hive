@@ -12,7 +12,8 @@ impl Manager {
     /// `hover` of the session `session`: the Markdown of the name at the UTF-16 offset `at` of
     /// its open file `path` of `worktree`, in its text at `seq`, and the name's range; `id`
     /// lets [`Manager::cancel`] end it. Empty when there is nothing to show: no server, one
-    /// that cannot hover, a text that moved past `seq`, or a failure.
+    /// that cannot hover, a text that moved past `seq`, a failure, or a cancel (before it
+    /// started too).
     pub async fn hover(
         &self,
         (session, seq): (u64, u64),
@@ -20,6 +21,9 @@ impl Manager {
         at: u32,
         id: u64,
     ) -> (String, Option<CodeRange>) {
+        if self.cancelled_early((session, id)) {
+            return (String::new(), None);
+        }
         let Some(position) = self.hover_position((session, seq), (worktree, path), at) else {
             return (String::new(), None);
         };
