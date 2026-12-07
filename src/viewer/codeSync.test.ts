@@ -97,6 +97,23 @@ test("a reopen and a close drop the edits not sent yet", async () => {
   expect(sent).toEqual([["open", "x"], ["open", "ax"], ["close"], ["close"]]);
 });
 
+test("asking for the seq sends the edits waiting first (30.4a)", async () => {
+  const { sent, send } = recorder();
+  const sync = startCodeSync(send, text("x"));
+  syncs.push(sync);
+  expect(sync.seq()).toBe(0);
+  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 1), text("ax"));
+  expect(sync.seq()).toBe(1);
+  expect(sent).toEqual([
+    ["open", "x"],
+    ["edit", 1, [{ from: 0, to: 0, text: "a" }]],
+  ]);
+  expect(sync.seq()).toBe(1);
+  // Not sent again after the pause.
+  await wait(FLUSH_MS + 20);
+  expect(sent).toHaveLength(2);
+});
+
 test("a reopen counts the edits from 1 again, as the service does", async () => {
   const { sent, send } = recorder();
   const sync = startCodeSync(send, text("x"));

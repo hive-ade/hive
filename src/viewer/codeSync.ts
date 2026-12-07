@@ -84,6 +84,11 @@ export type CodeSync = {
   reopen(doc: Text): void;
   /** The editor no longer shows the file. */
   close(): void;
+  /**
+   * The `seq` of the text the service has, the edits waiting sent first, so that a query
+   * (30.4a) is about the buffer as it is now.
+   */
+  seq(): number;
 };
 
 /** Opens the file with the buffer's text `doc` for its server and keeps it in step with it. */
@@ -123,6 +128,13 @@ export function startCodeSync(send: CodeSend, doc: Text): CodeSync {
     close() {
       drop();
       send.close();
+    },
+    seq() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        flush();
+      }
+      return seq;
     },
   };
 }

@@ -729,6 +729,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "move_session_failed":
     case "restore_sessions":
     case "editor_target":
+    case "hover_info":
     case "notification_clicked":
     case "quit_requested":
     case "menu":
