@@ -4,7 +4,7 @@ import { openLink } from "../shell/Markdown";
 import { showModal } from "../shell/WorktreeMenu";
 import { closeCodeLog, codeStatusOf, diagnosticsOf, useHive } from "../store";
 import { transport } from "../transport";
-import { countText } from "./diagnostics";
+import { countText, worstOf } from "./diagnostics";
 
 // The file's language server under its header (30.2a, spike §6.6): nothing while it is ready,
 // else the line the service wrote and what the user can do about it, and the count of the file's
@@ -42,10 +42,7 @@ export function CodeStatusLine({ worktree, path }: { worktree: string; path: str
   return (
     <div className="code-status" data-state={state}>
       {count && (
-        <span
-          className="code-status-count"
-          data-errors={found?.items.some((d) => d.severity === "error") || undefined}
-        >
+        <span className="code-status-count" data-worst={worstOf(found?.items ?? [])}>
           {count}
         </span>
       )}

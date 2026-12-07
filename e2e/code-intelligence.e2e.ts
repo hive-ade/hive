@@ -73,7 +73,7 @@ test("code intelligence: the project is asked once, allowed, then managed in Set
   );
 });
 
-test("diagnostics: marked in the gutter, underlined, explained over the text, off per language", async ({
+test("diagnostics: marked in the gutter, underlined, explained over the text or by keyboard, off per language", async ({
   page,
 }) => {
   await page.goto("/");
@@ -88,12 +88,29 @@ test("diagnostics: marked in the gutter, underlined, explained over the text, of
   const error = view.locator(".cm-content .cm-diagnostic-error");
   await expect(error).toHaveCount(1);
   await error.hover();
+  // Each names its severity in words, not by colour alone.
   const tooltip = page.locator(".cm-diagnostic-tooltip");
-  await expect(tooltip).toHaveText("Cannot find name 'shop'. (2304)");
+  await expect(tooltip).toHaveText("Error: Cannot find name 'shop'. (2304)");
   await expectNoAxeViolations(page, [".code-status", ".cm-diagnostic-tooltip"]);
   await expect(view.locator(".cm-content .cm-diagnostic-warning")).toHaveCount(1);
+  await page.mouse.move(0, 0);
+  await expect(tooltip).toHaveCount(0);
 
-  // Turned off for TypeScript: none once the file opens again.
+  // By keyboard: from the text's start, the next is the warning, the previous the error, each
+  // shown at the cursor.
+  await view.locator(".cm-content").click();
+  await page.keyboard.press(`${mod}+Home`);
+  await page.keyboard.press("Alt+F8");
+  const pinned = page.locator(".cm-tooltip.cm-diagnostic-tooltip");
+  await expect(pinned).toHaveText("Warning: 'x' is declared but its value is never read. (6133)");
+  await page.keyboard.press("Alt+Shift+F8");
+  await expect(pinned).toHaveText("Error: Cannot find name 'shop'. (2304)");
+  await expectNoAxeViolations(page, [".cm-diagnostic-tooltip"]);
+  // Moving on takes it away.
+  await page.keyboard.press("ArrowRight");
+  await expect(pinned).toHaveCount(0);
+
+  // Turned off for TypeScript: gone at once, the file still open.
   await page.keyboard.press(`${mod}+,`);
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Code intelligence" }).click();
@@ -102,9 +119,12 @@ test("diagnostics: marked in the gutter, underlined, explained over the text, of
   await diagnostics.click();
   await expect(diagnostics).not.toBeChecked();
   await page.keyboard.press("Escape");
+  await expect(view.locator(".cm-diagnostic-dot")).toHaveCount(0);
+  await expect(view.locator(".cm-content .cm-diagnostic")).toHaveCount(0);
+  await expect(view.locator(".code-status")).toBeHidden();
+  // And none when it opens again.
   await closeServer(page);
   await openServer(page);
   await expect(view.locator(".cm-content")).toBeVisible();
   await expect(view.locator(".cm-diagnostic-dot")).toHaveCount(0);
-  await expect(view.locator(".code-status")).toBeHidden();
 });

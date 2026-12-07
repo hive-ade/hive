@@ -308,32 +308,40 @@ test("the file's diagnostics show when they are about the text the service has, 
   spyOn(transport, "codeOpen").mockImplementation(async () => {});
   const edits = spyOn(transport, "codeEdit").mockImplementation(async () => {});
   spyOn(transport, "codeClose").mockImplementation(async () => {});
-  const diagnose = (seq: number, path = "a.ts") =>
+  const diagnose = (seq: number, path = "a.ts", n = 1) =>
     act(() => {
-      const items = [{ from: 0, to: 3, severity: "error" as const, message: "m", code: null }];
+      const items = Array.from({ length: n }, () => ({
+        from: 0,
+        to: 3,
+        severity: "error" as const,
+        message: "m",
+        code: null,
+      }));
       apply({ type: "code_diagnostics", worktree, path, seq, items });
     });
   const underlined = () => document.querySelectorAll(".cm-content .cm-diagnostic").length;
-  // Already there when the editor opens: shown.
+  const kept = () => Object.keys(useHive.getState().codeDiagnostics);
+  // A file the editor has not sent to its server: dropped.
   diagnose(0);
+  expect(kept()).toEqual([]);
   editing();
-  expect(underlined()).toBe(1);
-  // Typed, not yet sent: those about seq 0 are another text's.
-  type("two\n");
-  act(() => useHive.setState({ codeDiagnostics: {} }));
   diagnose(0);
+  expect(underlined()).toBe(1);
+  // Typed, not yet sent: those about seq 0 are another text's; none left is none, whatever.
+  act(() => view()?.dispatch({ changes: { from: 4, insert: "x" } }));
+  diagnose(0, "a.ts", 2);
+  expect(underlined()).toBe(1);
+  diagnose(0, "a.ts", 0);
   expect(underlined()).toBe(0);
   await waitFor(() => expect(edits).toHaveBeenCalledTimes(1));
-  // The ones about seq 1 show; another file's change nothing; none left: none shown.
+  // The ones about seq 1 show; another file's (never sent) are dropped.
   diagnose(1);
   expect(underlined()).toBe(1);
   diagnose(1, "b.ts");
-  expect(underlined()).toBe(1);
-  act(() => apply({ type: "code_diagnostics", worktree, path: "a.ts", seq: 1, items: [] }));
-  expect(underlined()).toBe(0);
+  expect(kept()).toEqual([codeKey(worktree, "a.ts")]);
   cleanup();
-  // Forgotten with the file.
-  expect(useHive.getState().codeDiagnostics).toEqual({
-    [codeKey(worktree, "b.ts")]: expect.anything(),
-  });
+  // Forgotten with the file, and a late one is not kept.
+  expect(kept()).toEqual([]);
+  diagnose(1);
+  expect(kept()).toEqual([]);
 });

@@ -1814,8 +1814,11 @@ export function createMockTransport(
         config_dir: a.config_dir.replace(/(.)\/+$/, "$1"),
       }));
       const claude = { ...next.claude, accounts: kept, default_name: default_name || "Default" };
+      const before = settings;
       settings = { ...next, claude, gh: { config_dirs: dirs } };
       later(settingsMessage());
+      // As the service: diagnostics turned off are taken away (30.4b).
+      code.settingsChanged(before);
       // As the service: the scripts the app has follow the settings (23.4).
       if (scriptsAsked) later(scriptsOfWorktree(scriptsAsked));
     },

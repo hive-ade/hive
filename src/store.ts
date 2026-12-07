@@ -2409,6 +2409,17 @@ export function forgetCodeFile(worktree: string, path: string): void {
   });
 }
 
+/**
+ * The editor sends the file `path` of `worktree` to its server (30.4b): until it is forgotten,
+ * its diagnostics are kept (its language unknown, null, until the service answers).
+ */
+export function openCodeFile(worktree: string, path: string): void {
+  const key = codeKey(worktree, path);
+  useHive.setState((s) =>
+    key in s.codeFiles ? {} : { codeFiles: { ...s.codeFiles, [key]: null } },
+  );
+}
+
 /** The diagnostics of the open file `path` of `worktree` (30.4b), as the service last said. */
 export const diagnosticsOf = (s: HiveState, worktree: string, path: string) =>
   s.codeDiagnostics[codeKey(worktree, path)];

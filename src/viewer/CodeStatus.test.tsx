@@ -110,10 +110,10 @@ test("the file's diagnostics are counted beside the state, an error's colour whe
   diagnostics(["warning"]);
   const count = () => container.querySelector(".code-status-count");
   expect(count()?.textContent).toBe("1 warning");
-  expect(count()?.hasAttribute("data-errors")).toBe(false);
+  expect(count()?.getAttribute("data-worst")).toBe("warning");
   diagnostics(["error", "warning", "error"]);
   expect(count()?.textContent).toBe("2 errors, 1 warning");
-  expect(count()?.hasAttribute("data-errors")).toBe(true);
+  expect(count()?.getAttribute("data-worst")).toBe("error");
   // Beside the state's line when there is one.
   shown("indexing", "Rust: indexing…");
   expect(screen.getByRole("status").textContent).toBe("Rust: indexing…");

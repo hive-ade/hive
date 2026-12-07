@@ -38,6 +38,7 @@ import {
   zoomTerminals,
 } from "./terminals";
 import { transport } from "./transport";
+import { goToDiagnostic } from "./viewer/diagnostics";
 import { sendReference } from "./viewer/reference";
 import { startComment } from "./viewer/review";
 import { composing } from "./window";
@@ -158,6 +159,8 @@ const HOLDS: Record<Context, (s: HiveState) => boolean> = {
   any: () => true,
   terminal: terminalShown,
   markdown: markdownShown,
+  // The open file shown as editable text (30.4b).
+  editor: (s) => s.fileShown && s.edit !== null,
 };
 
 /**
@@ -213,6 +216,8 @@ const RUNS: Record<string, () => void> = {
   "font-bigger": () => zoomTerminals(1),
   "font-smaller": () => zoomTerminals(-1),
   "font-reset": () => zoomTerminals(0),
+  "next-diagnostic": () => goToDiagnostic(1),
+  "previous-diagnostic": () => goToDiagnostic(-1),
 };
 
 /**
@@ -247,7 +252,9 @@ function fieldsOwn(event: KeyboardEvent): boolean {
     target instanceof Element &&
     target.closest("input, textarea, [contenteditable], .cm-editor") !== null &&
     target.closest(".xterm") === null;
-  return field && event.altKey && !event.ctrlKey && !event.metaKey;
+  // Only a key that types a character (Option+P is π): Alt+F8 types none (30.4b).
+  const types = [...event.key].length === 1;
+  return field && types && event.altKey && !event.ctrlKey && !event.metaKey;
 }
 
 /**

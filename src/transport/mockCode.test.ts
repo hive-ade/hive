@@ -108,6 +108,21 @@ test("a ready TypeScript file gets fixed diagnostics of its text, none with them
   });
   await transport.codeOpen(shop.id, "src/b.ts", "x", null);
   await tick();
+  // Turned off: the open file's are taken away, and a file opened then gets none.
+  const cleared = {
+    type: "code_diagnostics" as const,
+    worktree: shop.id,
+    path: "src/a.ts",
+    seq: 0,
+  };
+  expect(messages.filter((m) => m.type === "code_diagnostics")).toEqual([
+    { ...cleared, items: [] },
+  ]);
+  // Another change leaves them be.
+  messages.length = 0;
+  const still = { ...DEFAULT_SETTINGS.code, diagnostics_off: ["typescript"], idle_minutes: 20 };
+  await transport.setSettings({ ...DEFAULT_SETTINGS, code: still });
+  await tick();
   expect(messages.filter((m) => m.type === "code_diagnostics")).toEqual([]);
 });
 

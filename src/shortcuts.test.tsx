@@ -14,8 +14,16 @@ import { App } from "./App";
 import type { AgentState, Project } from "./protocol";
 import { apply } from "./reduce";
 import { paletteCommands } from "./shell/Palette";
-import { newTerminal, nextPending, shortcut } from "./shortcuts";
-import { initialState, openModal, renderedShown, select, setOpenFile, useHive } from "./store";
+import { COMMANDS, newTerminal, nextPending, shortcut } from "./shortcuts";
+import {
+  type HiveState,
+  initialState,
+  openModal,
+  renderedShown,
+  select,
+  setOpenFile,
+  useHive,
+} from "./store";
 import { closeTerminal, openTerminal, terminal } from "./terminals";
 import { transport } from "./transport";
 import { agentStatus, MOCK_GROUP, MOCK_REPOS } from "./transport/mock";
@@ -669,6 +677,10 @@ test("a key a field took, or an Alt character typed into it, is the field's", ()
   // Outside a field the Alt chord is the app's.
   expect(press({ key: "π", code: "KeyP", altKey: true })).toBe(true);
   act(() => useHive.setState({ modal: null }));
+  // An Alt chord that types no character is the app's even in a field (30.4b).
+  rebind({ palette: "Alt+F9" });
+  expect(press({ key: "F9", code: "F9", altKey: true }, field)).toBe(true);
+  act(() => useHive.setState({ modal: null }));
   // A key some handler took first is not run again.
   const taken = (e: Event) => e.preventDefault();
   field.addEventListener("keydown", taken);
@@ -725,4 +737,22 @@ test("a dead key or a composing key is never a shortcut, even on an Alt chord's 
   // The same chord, not composing, runs.
   expect(press({ key: "e", code: "KeyE", altKey: true })).toBe(true);
   expect(useHive.getState().modal).toBe("palette");
+});
+
+test("Alt+F8 and Alt+Shift+F8 go to an editable file's next and previous diagnostic, only there", () => {
+  const key = (shiftKey = false) =>
+    new KeyboardEvent("keydown", { key: "F8", code: "F8", altKey: true, shiftKey });
+  const run = (id: string) => COMMANDS.find((c) => c.id === id)?.run;
+  // No file shown as editable text: the keys are not the app's.
+  expect(shortcut(key())).toBeNull();
+  act(() => useHive.setState({ fileShown: true, edit: {} as HiveState["edit"] }));
+  expect(shortcut(key())).toBe(run("next-diagnostic") as () => void);
+  expect(shortcut(key(true))).toBe(run("previous-diagnostic") as () => void);
+  // With no editor on screen, they do nothing.
+  run("next-diagnostic")?.();
+  run("previous-diagnostic")?.();
+  // F8 alone is still the next pending agent (#35).
+  expect(shortcut(new KeyboardEvent("keydown", { key: "F8" }))).toBe(nextPending);
+  act(() => useHive.setState({ fileShown: false }));
+  expect(shortcut(key())).toBeNull();
 });

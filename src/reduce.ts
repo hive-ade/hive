@@ -705,8 +705,12 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "code_log":
       return { codeLog: { worktree: m.worktree, language: m.language, text: m.text } };
     case "code_diagnostics": {
+      // Only for a file the editor sent to its server and has not forgotten (a late one, or a
+      // remote's for any path, is dropped).
+      const key = codeKey(m.worktree, m.path);
+      if (!(key in s.codeFiles)) return {};
       const shown = { seq: m.seq, items: m.items };
-      return { codeDiagnostics: { ...s.codeDiagnostics, [codeKey(m.worktree, m.path)]: shown } };
+      return { codeDiagnostics: { ...s.codeDiagnostics, [key]: shown } };
     }
     case "code_servers":
       return { codeServers: m.servers };

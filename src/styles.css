@@ -6409,8 +6409,8 @@ button.link:hover {
   color: var(--state-permission);
 }
 
-/* The file's diagnostics (30.4b): a dot in the warnings' colour, the errors' when it has one
-   (the state colours are too faint for text on the panel). */
+/* The file's diagnostics (30.4b): a dot in its most serious one's colour, neutral for notes and
+   hints (the state colours are too faint for text on the panel). */
 .code-status-count {
   flex: none;
   display: inline-flex;
@@ -6424,11 +6424,15 @@ button.link:hover {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--state-permission);
+  background: var(--text-3);
 }
 
-.code-status-count[data-errors]::before {
+.code-status-count[data-worst="error"]::before {
   background: var(--state-error);
+}
+
+.code-status-count[data-worst="warning"]::before {
+  background: var(--state-permission);
 }
 
 .code-log-text {

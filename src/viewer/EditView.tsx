@@ -9,6 +9,7 @@ import {
   type HiveState,
   leaveView,
   type OpenFile,
+  openCodeFile,
   saveFileView,
   selectIn,
   setEdit,
@@ -63,7 +64,10 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     const on = host ?? null;
     const code = startCodeSync(
       {
-        open: (text) => void transport.codeOpen(worktree, path, text, on),
+        open: (text) => {
+          openCodeFile(worktree, path);
+          void transport.codeOpen(worktree, path, text, on);
+        },
         edit: (seq, changes) => void transport.codeEdit(worktree, path, seq, changes, on),
         close: () => void transport.codeClose(worktree, path, on),
       },
@@ -105,7 +109,9 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     // with what is typed until the next come.
     const show = (s: HiveState) => {
       const found = diagnosticsOf(s, worktree, path);
-      if (found && found.seq === code.settled()) created.showDiagnostics(found.items);
+      // None left (the server stopped, or they were turned off) holds whatever the text.
+      const now = found && (found.items.length === 0 || found.seq === code.settled());
+      if (now) created.showDiagnostics(found.items);
     };
     show(useHive.getState());
     const undiagnose = useHive.subscribe((s, prev) => {

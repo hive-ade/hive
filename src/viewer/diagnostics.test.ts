@@ -1,7 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
+import { EditorSelection } from "@codemirror/state";
 import type { CodeDiagnostic } from "../protocol";
 import { toText } from "./buffer";
-import { countText, diagnosticsAt, draw, said, tooltipAt } from "./diagnostics";
+import {
+  countText,
+  diagnosticsAt,
+  draw,
+  goToDiagnostic,
+  said,
+  stepDiagnostic,
+  tooltipAt,
+  worstOf,
+} from "./diagnostics";
 import { createEditor, type Editor } from "./editor";
 
 const item = (
@@ -68,11 +78,22 @@ test("a line's mark is its most serious diagnostic, every message its title", ()
     got.push([from, mark.severity, mark.messages]);
   });
   expect(got).toEqual([
-    [0, "error", "w\ne (E1)"],
-    [3, "info", "h\ni"],
+    [0, "error", "Warning: w\nError: e (E1)"],
+    [3, "info", "Hint: h\nNote: i"],
   ]);
-  expect(said(item(0, 1, "error", "m", "7"))).toBe("m (7)");
-  expect(said(item(0, 1, "error", "m"))).toBe("m");
+  // Each names its severity in words, never by colour alone.
+  expect(said(item(0, 1, "error", "m", "7"))).toBe("Error: m (7)");
+  expect(said(item(0, 1, "info", "m"))).toBe("Note: m");
+});
+
+test("many diagnostics on one line are gathered in a time that grows with their number", () => {
+  // 50,000 on one line of an empty text (nothing to underline): a copy of the line's list per
+  // diagnostic took seconds.
+  const many = Array.from({ length: 50_000 }, () => item(0, 0, "hint"));
+  const start = performance.now();
+  const { lines, marks } = draw(toText(""), many);
+  expect([lines.size, marks.size]).toEqual([1, 0]);
+  expect(performance.now() - start).toBeLessThan(2000);
 });
 
 test("the header counts them by severity, nothing for none", () => {
@@ -85,6 +106,55 @@ test("the header counts them by severity, nothing for none", () => {
   expect(countText([item(0, 1, "info"), item(0, 1, "info"), item(0, 1, "warning")])).toBe(
     "1 warning, 2 notes",
   );
+  // The most serious, for the count's colour.
+  expect(worstOf([])).toBeNull();
+  expect(worstOf([item(0, 1, "hint"), item(0, 1, "info")])).toBe("info");
+  expect(worstOf([item(0, 1, "warning"), item(0, 1, "error")])).toBe("error");
+});
+
+test("the keyboard steps through them, wrapping, the tooltip shown and read at the cursor", () => {
+  // Shown as the file view shows it, for the keymap to find without the focus.
+  document.body.classList.add("code-view");
+  const editor = editing("one two\nthree four\n");
+  const { view } = editor;
+  const head = () => view.state.selection.main.head;
+  const tip = () => document.querySelector(".cm-tooltip.cm-diagnostic-tooltip")?.textContent;
+  // None: nothing moves.
+  expect(stepDiagnostic(view, 1)).toBe(false);
+  goToDiagnostic(1);
+  expect(head()).toBe(0);
+  editor.showDiagnostics([
+    item(4, 7, "warning", "w"),
+    item(14, 18, "error", "e", "E2"),
+    item(14, 15, "hint", "h"),
+  ]);
+  expect(stepDiagnostic(view, 1)).toBe(true);
+  expect(head()).toBe(4);
+  expect(tip()).toBe("Warning: w");
+  goToDiagnostic(1);
+  expect(head()).toBe(14);
+  expect(tip()).toBe("Error: e (E2)Hint: h");
+  // Past the last: the first again; back from the first: the last.
+  goToDiagnostic(1);
+  expect(head()).toBe(4);
+  goToDiagnostic(-1);
+  expect(head()).toBe(14);
+  goToDiagnostic(-1);
+  expect(head()).toBe(4);
+  // The cursor or the text moving takes the tooltip away.
+  view.dispatch({ selection: EditorSelection.cursor(0) });
+  expect(tip()).toBeUndefined();
+  stepDiagnostic(view, -1);
+  expect(tip()).toBe("Error: e (E2)Hint: h");
+  view.dispatch({ effects: [] });
+  expect(tip()).toBe("Error: e (E2)Hint: h");
+  view.dispatch({ changes: { from: 0, insert: "x" } });
+  expect(tip()).toBeUndefined();
+  // In the focused editor first.
+  view.focus();
+  document.body.classList.remove("code-view");
+  goToDiagnostic(1);
+  expect(head()).toBe(5);
 });
 
 test("the editor shows them in its gutter and underlines, moved with the text typed", () => {
@@ -96,7 +166,7 @@ test("the editor shows them in its gutter and underlines, moved with the text ty
     );
   expect(dots()).toEqual([]);
   editor.showDiagnostics([item(4, 5, "warning", "unused", "6133"), item(11, 14, "error", "no")]);
-  expect(dots()).toEqual(["unused (6133)", "no"]);
+  expect(dots()).toEqual(["Warning: unused (6133)", "Error: no"]);
   expect(view.contentDOM.querySelector(".cm-diagnostic-warning")?.textContent).toBe("a");
   expect(view.contentDOM.querySelector(".cm-diagnostic-error")?.textContent).toBe("let");
   // Their gutter sits right of the line numbers.
@@ -104,18 +174,18 @@ test("the editor shows them in its gutter and underlines, moved with the text ty
   expect(gutters.at(-1)).toContain("cm-diagnosticGutter");
   // Typed before them: they move with the text.
   view.dispatch({ changes: { from: 0, insert: "// x\n" } });
-  expect(diagnosticsAt(view, 9).map((d) => d.message)).toEqual(["unused"]);
-  expect(diagnosticsAt(view, 4)).toEqual([]);
+  expect(diagnosticsAt(view.state, 9).map((d) => d.message)).toEqual(["unused"]);
+  expect(diagnosticsAt(view.state, 4)).toEqual([]);
   // At one place, the most serious first.
   editor.showDiagnostics([item(0, 4, "hint", "h"), item(2, 3, "error", "e")]);
-  expect(diagnosticsAt(view, 2).map((d) => d.message)).toEqual(["e", "h"]);
+  expect(diagnosticsAt(view.state, 2).map((d) => d.message)).toEqual(["e", "h"]);
   // Over them, a tooltip with each message, its severity a class; elsewhere none.
   const tip = tooltipAt(view, 2);
   const dom = tip?.create(view).dom as HTMLElement;
   const rows = [...dom.querySelectorAll(".cm-diagnostic-message")];
   expect(rows.map((r) => [r.className, r.textContent])).toEqual([
-    ["cm-diagnostic-message cm-diagnostic-error", "e"],
-    ["cm-diagnostic-message cm-diagnostic-hint", "h"],
+    ["cm-diagnostic-message cm-diagnostic-error", "Error: e"],
+    ["cm-diagnostic-message cm-diagnostic-hint", "Hint: h"],
   ]);
   expect(tip?.pos).toBe(2);
   expect(tooltipAt(view, 9)).toBeNull();

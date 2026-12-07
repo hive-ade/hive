@@ -162,6 +162,15 @@ export function createMockCode(
     listCodeServers() {
       send({ type: "code_servers", servers: MOCK_CODE_SERVERS });
     },
+    /** The settings were `before`: the open files whose diagnostics were turned off lose them. */
+    settingsChanged(before: Settings) {
+      const off = settings().code.diagnostics_off;
+      for (const { worktree, path } of open.values()) {
+        const lang = language(path);
+        if (lang && off.includes(lang) && !before.code.diagnostics_off.includes(lang))
+          send({ type: "code_diagnostics", worktree, path, seq: 0, items: [] });
+      }
+    },
     /** Its fixed text for an open file whose server is ready, else nothing (no text fallback). */
     hover(id: number, worktree: string, path: string) {
       // Its statuses end ready (its diagnostics, 30.4b, may follow).
