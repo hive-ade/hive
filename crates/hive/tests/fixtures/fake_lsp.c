@@ -26,6 +26,9 @@
  *                 `()` and others unescaped)
  *   indexing      with `pull=N`, reports progress from `initialized`, fails the first
  *                 `textDocument/diagnostic` ("still indexing"), then ends the progress
+ *   pull-false    says `"diagnosticProvider": false` (no pulls)
+ *   push-uri=U    after each `didOpen` and `didChange` of another file, pushes one diagnostic
+ *                 for the URI U (any number of them)
  *   highlight     offers `documentHighlightProvider` and answers `textDocument/documentHighlight`
  *                 with three ranges: three characters from the position asked about, the first
  *                 character of the text, and one on line 99
@@ -250,6 +253,9 @@ int main(int argc, char **argv) {
   long slow = -1;
   long pushed = has(argc, argv, "stale") ? 2 : arg_number(argc, argv, "push");
   long pulled = arg_number(argc, argv, "pull");
+  int others = 0;
+  for (int i = 1; i < argc; i++)
+    if (strncmp(argv[i], "push-uri=", 9) == 0) others = 1;
   int indexed = !has(argc, argv, "indexing");
   if (has(argc, argv, "crash-start")) return 3;
   while (has(argc, argv, "noread")) pause();
@@ -281,7 +287,8 @@ int main(int argc, char **argv) {
       snprintf(reply, sizeof reply,
                "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d%s%s%s%s}}}",
                id, has(argc, argv, "full") ? 1 : 2,
-               pulled >= 0 ? ",\"diagnosticProvider\":{\"interFileDependencies\":false,\"workspaceDiagnostics\":false}" : "",
+               pulled >= 0 ? ",\"diagnosticProvider\":{\"interFileDependencies\":false,\"workspaceDiagnostics\":false}"
+               : has(argc, argv, "pull-false") ? ",\"diagnosticProvider\":false" : "",
                highlight ? ",\"documentHighlightProvider\":true" : "",
                has(argc, argv, "hover") ? ",\"hoverProvider\":true" : "",
                has(argc, argv, "symbols") ? ",\"documentSymbolProvider\":true" : "");
@@ -310,16 +317,21 @@ int main(int argc, char **argv) {
         send_body("{\"jsonrpc\":\"2.0\",\"id\":2003,\"method\":\"unknown/method\",\"params\":{}}");
         send_body("{\"jsonrpc\":\"2.0\",\"method\":\"window/logMessage\",\"params\":{\"type\":3,\"message\":\"hi\"}}");
       }
-    } else if (pushed >= 0 && strncmp(method, "textDocument/did", 16) == 0) {
+    } else if ((pushed >= 0 || others) && strncmp(method, "textDocument/did", 16) == 0) {
       char uri[1024] = "";
       string_field(body, "uri", uri, sizeof uri);
       long version = number_field(body, "version");
       if (strcmp(method, "textDocument/didClose") == 0) {
-        push(uri, -1, 0);
+        if (pushed >= 0) push(uri, -1, 0);
       } else {
-        push("file:///elsewhere.fk", -1, 1);
-        if (has(argc, argv, "raw-uri")) decode(uri);
-        push(uri, has(argc, argv, "stale") ? version - 1 : version, pushed);
+        for (int i = 1; i < argc; i++)
+          if (strncmp(argv[i], "push-uri=", 9) == 0 && strcmp(argv[i] + 9, uri) != 0)
+            push(argv[i] + 9, -1, 1);
+        if (pushed >= 0) {
+          push("file:///elsewhere.fk", -1, 1);
+          if (has(argc, argv, "raw-uri")) decode(uri);
+          push(uri, has(argc, argv, "stale") ? version - 1 : version, pushed);
+        }
       }
     } else if (strcmp(method, "shutdown") == 0) {
       if (!has(argc, argv, "hang") && !has(argc, argv, "deaf")) {

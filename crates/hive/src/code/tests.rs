@@ -1350,6 +1350,179 @@ async fn a_server_asks_again_for_its_own_worktrees_files_only() {
     fixture.no_diagnostics().await;
 }
 
+/// The fake server's diagnostic `i` from `from` to `to`.
+fn fake_at(i: usize, from: u32, to: u32) -> hive_protocol::CodeDiagnostic {
+    let item = fake_items(i + 1).swap_remove(i);
+    hive_protocol::CodeDiagnostic { from, to, ..item }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_servers_pushed_and_pulled_diagnostics_show_together_at_most_500() {
+    // rust-analyzer pulls its own and pushes `cargo check`'s: neither replaces the other.
+    let mut fixture = Fixture::new(&["push=400", "pull=400"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    let mut items = Vec::new();
+    while items.len() < 500 {
+        items = fixture.diagnostics().await.3;
+    }
+    let both: Vec<_> = fake_items(400).into_iter().chain(fake_items(100)).collect();
+    assert_eq!(items, both);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_sources_diagnostics_move_with_an_edit_until_its_next_come() {
+    let mut fixture = Fixture::new(&["push=1", "pull=1"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    while fixture.diagnostics().await.3.len() < 2 {}
+    // Two units typed first: the push for the new text comes at once, the pulled one moved.
+    assert_eq!(fixture.edit(1, &[(0, 0, "xx")]), Ok(()));
+    let after = fixture.diagnostics().await;
+    assert_eq!(after.2, 1);
+    assert_eq!(after.3, [fake_at(0, 1, 8), fake_at(0, 3, 8)]);
+    // Then the pull's, about the new text too.
+    assert_eq!(
+        fixture.diagnostics().await.3,
+        [fake_at(0, 1, 8), fake_at(0, 1, 8)]
+    );
+}
+
+#[test]
+fn diagnostics_follow_each_change_in_turn() {
+    let doc = text::Doc::new("");
+    let mut doc = Doc {
+        project: String::new(),
+        language: String::new(),
+        text: Some(doc),
+        sessions: BTreeMap::new(),
+        version: 0,
+        synced: true,
+        diagnosed: true,
+        pull: 0,
+        pushed: vec![fake_at(0, 2, 6), fake_at(0, 10, 10)],
+        pulled: vec![fake_at(0, 4, 5), fake_at(0, 0, 1)],
+    };
+    let change = |from, to, text: &str| CodeChange {
+        from,
+        to,
+        text: text.to_owned(),
+    };
+    // Before them, inside them (taken to the change's start), after them; 😀 is two units.
+    diagnostics::follow(&mut doc, &[change(0, 1, "😀😀"), change(4, 6, "")]);
+    assert_eq!(doc.pushed, [fake_at(0, 4, 7), fake_at(0, 11, 11)]);
+    assert_eq!(doc.pulled, [fake_at(0, 5, 6), fake_at(0, 0, 4)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turned_on_again_a_push_only_servers_files_are_sent_anew_so_it_pushes() {
+    let mut fixture = Fixture::new(&["push=1"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    assert_eq!(fixture.diagnostics().await.3, fake_items(1));
+    fixture.settings.code.diagnostics_off = vec!["fake".into()];
+    fixture.settings_changed();
+    assert_eq!(fixture.diagnostics().await.3, []);
+    // Another setting changed while they are off: nothing is sent anew.
+    fixture.settings.code.idle_minutes = 20;
+    fixture.settings_changed();
+    fixture.no_diagnostics().await;
+    assert_eq!(fixture.logged("textDocument/didOpen", 1).await.len(), 1);
+    // On again: closed and opened at its server, which pushes them again, no edit needed (an
+    // empty push first, for the close, as pyright does).
+    fixture.settings.code.diagnostics_off.clear();
+    fixture.settings_changed();
+    let mut again = fixture.diagnostics().await;
+    while again.3.is_empty() {
+        again = fixture.diagnostics().await;
+    }
+    assert_eq!(again, (1, "a.fk".into(), 0, fake_items(1)));
+    let closed = fixture.logged("textDocument/didClose", 1).await;
+    let opened = fixture.logged("textDocument/didOpen", 2).await;
+    assert_eq!(
+        closed[0]["textDocument"]["uri"],
+        opened[1]["textDocument"]["uri"]
+    );
+    assert!(
+        opened[1]["textDocument"]["version"].as_i64()
+            > opened[0]["textDocument"]["version"].as_i64()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_that_does_not_fit_takes_the_files_diagnostics_away() {
+    let mut fixture = Fixture::new(&["push=1"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    assert_eq!(fixture.diagnostics().await.3, fake_items(1));
+    assert!(fixture.edit(1, &[(99, 99, "x")]).is_err());
+    assert_eq!(
+        fixture.diagnostics().await,
+        (1, "a.fk".into(), 1, Vec::new())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_progress_end_with_none_begun_asks_for_nothing_again() {
+    let mut fixture = Fixture::new(&["pull=1"]);
+    fixture.open("a.fk", "abc\ndef\n");
+    assert_eq!(fixture.diagnostics().await.3, fake_items(1));
+    let key = (fixture.worktree("w"), "fake".to_owned());
+    let generation = fixture.manager.state().servers[&key].generation;
+    fixture.manager.handle(Event::Progress {
+        key,
+        generation,
+        text: None,
+    });
+    fixture.no_diagnostics().await;
+    assert_eq!(fixture.logged("textDocument/diagnostic", 1).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_says_it_serves_no_diagnostics_is_never_asked() {
+    let mut fixture = Fixture::new(&["pull-false"]);
+    fixture.open("a.fk", "abc");
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(fixture.edit(1, &[(0, 0, "x")]), Ok(()));
+    fixture.logged("textDocument/didChange", 1).await;
+    fixture.no_diagnostics().await;
+    let log = log_lines(&fixture.log());
+    assert!(log.iter().all(|l| l["method"] != "textDocument/diagnostic"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_pushes_only_for_its_own_worktrees_files_of_its_language() {
+    let mut fixture = Fixture::new(&[]);
+    // A worktree inside `w` (`.claude/worktrees/x`), allowed, its own server.
+    let nested = "w/.claude/worktrees/x";
+    std::fs::create_dir_all(fixture.dir.path().join(nested)).unwrap();
+    let project = ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    fixture
+        .settings
+        .projects
+        .insert(fixture.worktree(nested), project);
+    // Another language in `w`, at a server of its own.
+    let mut other = fixture.settings.code.servers[0].clone();
+    other.language = "fake2".into();
+    other.files = vec!["*.fk2".into()];
+    let file =
+        |worktree: &str, path: &str| lsp::uri(&format!("{}/{path}", fixture.worktree(worktree)));
+    let targets = [file(nested, "b.fk"), file("w", "c.fk2"), file("w", "d.fk")];
+    let args = &mut fixture.settings.code.servers[0].args;
+    args.extend(targets.iter().map(|uri| format!("push-uri={uri}")));
+    fixture.settings.code.servers.push(other);
+    fixture.open_in(nested, "b.fk", Some("abc"));
+    fixture.logged("textDocument/didOpen", 1).await;
+    fixture.open_in("w", "c.fk2", Some("abc"));
+    fixture.logged("textDocument/didOpen", 2).await;
+    fixture.open_in("w", "d.fk", Some("abc"));
+    fixture.logged("textDocument/didOpen", 3).await;
+    // `w`'s server, on `a.fk`, pushes for all three: only its own worktree's and language's
+    // file is taken.
+    fixture.open_in("w", "a.fk", Some("abc"));
+    assert_eq!(fixture.diagnostics().await.1, "d.fk");
+    fixture.no_diagnostics().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pull_failed_while_indexing_is_asked_again_once_it_ends() {
     let mut fixture = Fixture::new(&["pull=2", "indexing"]);
@@ -1389,6 +1562,8 @@ async fn a_push_names_its_file_however_the_server_escapes_it() {
     assert_eq!(super::diagnostics::decoded("%C3%A9"), "é".as_bytes());
     // Two hex digits after anything but `%` stay as they are.
     assert_eq!(super::diagnostics::decoded("x41%41"), b"x41A");
+    // `+F` is no number of two hex digits.
+    assert_eq!(super::diagnostics::decoded("%+41"), b"%+41");
 }
 
 #[tokio::test(flavor = "multi_thread")]

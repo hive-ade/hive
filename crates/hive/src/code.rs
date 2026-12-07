@@ -195,6 +195,10 @@ struct Doc {
     diagnosed: bool,
     /// How many times it changed at its server, so a pull waits for the last (30.4b).
     pull: u64,
+    /// Its diagnostics its server pushed, and those it answered a pull with (30.4b): kept
+    /// apart, so one never takes the other's place.
+    pushed: Vec<hive_protocol::CodeDiagnostic>,
+    pulled: Vec<hive_protocol::CodeDiagnostic>,
 }
 
 struct Server {
@@ -408,6 +412,8 @@ impl Manager {
             synced: false,
             diagnosed: false,
             pull: 0,
+            pushed: Vec::new(),
+            pulled: Vec::new(),
         };
         // No server is started for a file it may not see.
         let start = doc.text.is_some();
@@ -647,6 +653,28 @@ impl Manager {
         self.pull_later(state, id, &running.capabilities());
     }
 
+    /// `key`'s open files are sent to its server anew, closed then opened at a new version
+    /// (30.4b): a server that only pushes its diagnostics (pyright) says them again, one that
+    /// serves them is asked.
+    fn resync(&self, state: &mut State, key: &Key) {
+        let running = up(state, key).map(|(running, _)| running);
+        let ids: Vec<(String, String)> = (state.docs.iter_mut())
+            .filter(|((w, _), d)| *w == key.0 && d.language == key.1 && d.synced)
+            .map(|(id, d)| {
+                d.synced = false;
+                id.clone()
+            })
+            .collect();
+        for id in ids {
+            let uri = lsp::uri(&PathBuf::from(&id.0).join(&id.1).to_string_lossy());
+            let close = json!({"textDocument": {"uri": uri}});
+            running
+                .iter()
+                .for_each(|r| r.notify("textDocument/didClose", close.clone()));
+            self.sync(state, &id);
+        }
+    }
+
     /// Forgets the open file `path` of `worktree`, closing it at its server.
     fn forget_doc(&self, state: &mut State, worktree: &str, path: &str) {
         let id = (worktree.to_owned(), path.to_owned());
@@ -716,6 +744,7 @@ impl Manager {
                 .collect(),
             Err(why) => {
                 doc.text = None;
+                self.unshow(&id, doc);
                 let synced = std::mem::replace(&mut doc.synced, false);
                 if let Some((running, _)) = up(&state, &key).filter(|_| synced) {
                     running.notify(
@@ -726,6 +755,7 @@ impl Manager {
                 return Err(why);
             }
         };
+        diagnostics::follow(doc, changes);
         let synced = doc.synced;
         used(&mut state, &key, now);
         let server = up(&state, &key).filter(|_| synced);
@@ -823,9 +853,10 @@ impl Manager {
             for (key, project) in &open {
                 self.publish(&mut state, key, project);
                 self.clear_diagnostics(&mut state, key, true);
-                // Turned on again: a server that serves them is asked at once.
-                if quiet.contains(&key.1) {
-                    self.repull(&mut state, key);
+                // Turned on again: its files are sent anew, so its server says them again.
+                let on = !state.settings.code.diagnostics_off.contains(&key.1);
+                if on && quiet.contains(&key.1) {
+                    self.resync(&mut state, key);
                 }
             }
             (open.into_iter())
@@ -1027,7 +1058,7 @@ impl Manager {
                     return;
                 };
                 // Done indexing: a pull that failed meanwhile is asked again (30.4b).
-                let indexed = text.is_none();
+                let indexed = server.progress.is_some() && text.is_none();
                 server.progress = text;
                 let project = server.project.clone();
                 self.publish(&mut state, &key, &project);

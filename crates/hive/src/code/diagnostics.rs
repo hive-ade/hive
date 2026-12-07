@@ -7,13 +7,13 @@
 use std::path::PathBuf;
 
 use hive_protocol::{
-    CODE_DIAGNOSTIC_CODE, CODE_DIAGNOSTIC_TEXT, CODE_DIAGNOSTICS, CodeDiagnostic, CodeSeverity,
-    Control,
+    CODE_DIAGNOSTIC_CODE, CODE_DIAGNOSTIC_TEXT, CODE_DIAGNOSTICS, CodeChange, CodeDiagnostic,
+    CodeSeverity, Control,
 };
 use serde_json::{Map, Value};
 
 use super::text::{self, Position};
-use super::{Doc, Key, Manager, State, capped, current, lsp, up};
+use super::{Doc, Key, Manager, State, capped, current, lsp, provides, up};
 
 /// An open file: its worktree and path.
 type Id = (String, String);
@@ -99,6 +99,25 @@ fn take(value: &mut Value, key: &str) -> Value {
     value.get_mut(key).map(Value::take).unwrap_or_default()
 }
 
+/// `doc`'s diagnostics moved through `changes` (applied in order, each on the text the one
+/// before left), so those of one source still match the text when the other's come first (a
+/// push after an edit, the pull still about to go).
+pub(super) fn follow(doc: &mut Doc, changes: &[CodeChange]) {
+    for change in changes {
+        let (from, to) = (change.from, change.to);
+        let added = u32::try_from(change.text.encode_utf16().count()).unwrap_or(u32::MAX);
+        let moved = |at: u32| match at {
+            at if at <= from => at,
+            at if at >= to => (at - (to - from)).saturating_add(added),
+            _ => from,
+        };
+        for d in doc.pushed.iter_mut().chain(doc.pulled.iter_mut()) {
+            d.from = moved(d.from);
+            d.to = moved(d.to).max(d.from);
+        }
+    }
+}
+
 /// The file's URI, as the service writes it.
 fn uri((worktree, path): &Id) -> String {
     lsp::uri(&PathBuf::from(worktree).join(path).to_string_lossy())
@@ -116,8 +135,9 @@ pub(super) fn decoded(uri: &str) -> Vec<u8> {
             skip -= 1;
             continue;
         }
-        let hex = bytes
-            .get(i + 1..i + 3)
+        // Two hex digits only: `from_str_radix` would take `+F` as a number.
+        let hex = (bytes.get(i + 1..i + 3))
+            .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
             .and_then(|h| std::str::from_utf8(h).ok());
         match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
             Some(decoded) if byte == b'%' => {
@@ -136,9 +156,12 @@ impl Manager {
         !(state.settings.code.diagnostics_off.iter()).any(|off| off == language)
     }
 
-    /// `items` for the open file `id` (`doc`), sent to each session that has it open, at its
-    /// `seq`.
-    fn send_diagnostics(&self, id: &Id, doc: &mut Doc, items: Vec<CodeDiagnostic>) {
+    /// The open file `id`'s (`doc`'s) diagnostics, the pushed and the pulled (rust-analyzer
+    /// pulls its own and pushes `cargo check`'s), at most [`CODE_DIAGNOSTICS`], sent to each
+    /// session that has it open, at its `seq`.
+    fn send_diagnostics(&self, id: &Id, doc: &mut Doc) {
+        let both = doc.pushed.iter().chain(&doc.pulled);
+        let items: Vec<CodeDiagnostic> = both.take(CODE_DIAGNOSTICS).cloned().collect();
         doc.diagnosed = !items.is_empty();
         for (&session, &seq) in &doc.sessions {
             let message = Control::CodeDiagnostics {
@@ -151,6 +174,16 @@ impl Manager {
         }
     }
 
+    /// The open file `id`'s (`doc`'s) diagnostics are forgotten, and taken away from its
+    /// sessions when they had any.
+    pub(super) fn unshow(&self, id: &Id, doc: &mut Doc) {
+        doc.pushed.clear();
+        doc.pulled.clear();
+        if doc.diagnosed {
+            self.send_diagnostics(id, doc);
+        }
+    }
+
     /// The diagnostics shown for `key`'s open files (of its language when `only_off`, those
     /// turned off) are taken away: its server stopped, or they were turned off.
     pub(super) fn clear_diagnostics(&self, state: &mut State, key: &Key, only_off: bool) {
@@ -158,7 +191,7 @@ impl Manager {
         let shown = (state.docs.iter_mut())
             .filter(|((w, _), d)| *w == key.0 && d.language == key.1 && d.diagnosed);
         for (id, doc) in shown.filter(|_| !only_off || off) {
-            self.send_diagnostics(id, doc, Vec::new());
+            self.unshow(id, doc);
         }
     }
 
@@ -181,8 +214,8 @@ impl Manager {
         let (Some(text), true) = (&doc.text, fresh && diagnosing) else {
             return;
         };
-        let found = items(text, take(&mut params, "diagnostics"));
-        self.send_diagnostics(id, doc, found);
+        doc.pushed = items(text, take(&mut params, "diagnostics"));
+        self.send_diagnostics(id, doc);
     }
 
     /// The open file `id` changed at its server (opened, edited): its diagnostics are pulled
@@ -193,7 +226,7 @@ impl Manager {
         let doc = state
             .docs
             .get_mut(id)
-            .filter(|_| !capabilities["diagnosticProvider"].is_null());
+            .filter(|_| provides(capabilities, "diagnosticProvider"));
         let Some(doc) = doc else {
             return;
         };
@@ -246,8 +279,8 @@ impl Manager {
         let fresh = |d: &&mut Doc| full && on && d.version == version && d.synced;
         if let Some(doc) = state.docs.get_mut(id).filter(fresh) {
             let list = take(&mut answer, "items");
-            let found = (doc.text.as_ref()).map_or_else(Vec::new, |text| items(text, list));
-            self.send_diagnostics(id, doc, found);
+            doc.pulled = (doc.text.as_ref()).map_or_else(Vec::new, |text| items(text, list));
+            self.send_diagnostics(id, doc);
         }
     }
 }
@@ -325,8 +358,9 @@ mod tests {
             let start = std::time::Instant::now();
             assert_eq!(doc.position(doc.units()).line, 524_288);
             count.push(start.elapsed());
+            let asked = Value::Array(list.clone());
             let start = std::time::Instant::now();
-            let got = items(&doc, Value::Array(list.clone()));
+            let got = items(&doc, asked);
             converted.push(start.elapsed());
             assert_eq!((got[499].from, got[499].to), (998_000, 998_001));
         }
