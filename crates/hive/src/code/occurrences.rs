@@ -90,7 +90,8 @@ impl Manager {
             .await
         {
             Ok(value) => value,
-            Err(QueryError::Outdated) => return None,
+            // Outdated only if an edit came between the two looks at `seq` just above; the app
+            // drops an answer to a query it no longer waits for.
             Err(_) => return text(),
         };
         let (items, _) = capped(value, OCCURRENCES_LIMIT);
