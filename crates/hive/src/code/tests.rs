@@ -1359,5 +1359,9 @@ async fn a_server_without_diagnostics_to_serve_is_never_asked_for_them() {
         .manager
         .pull(&("w".into(), "gone.fk".into()), 0)
         .await;
+    // One its server cannot be asked about (a text it may not see): nothing.
+    fixture.open_in("v", "c.fk", None);
+    let unseen = (fixture.worktree("v"), "c.fk".to_owned());
+    fixture.manager.pull(&unseen, 0).await;
     fixture.no_diagnostics().await;
 }

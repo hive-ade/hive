@@ -85,13 +85,13 @@ impl Manager {
         !(state.settings.code.diagnostics_off.iter()).any(|off| off == language)
     }
 
-    /// `items` for the open file `id`, sent to each session that has it open, at its `seq`.
+    /// `items` for the open file `id` (open: its callers found it), sent to each session that
+    /// has it open, at its `seq`.
     fn send_diagnostics(&self, state: &mut State, id: &Id, items: Vec<CodeDiagnostic>) {
-        let Some(doc) = state.docs.get_mut(id) else {
-            return;
-        };
-        doc.diagnosed = !items.is_empty();
-        for (&session, &seq) in &doc.sessions {
+        if let Some(doc) = state.docs.get_mut(id) {
+            doc.diagnosed = !items.is_empty();
+        }
+        for (&session, &seq) in state.docs.get(id).iter().flat_map(|d| &d.sessions) {
             let message = Control::CodeDiagnostics {
                 worktree: id.0.clone(),
                 path: id.1.clone(),
@@ -138,12 +138,14 @@ impl Manager {
     /// after [`super::Config::pull_after`], unless it changes again first, from a server that
     /// serves them.
     pub(super) fn pull_later(&self, state: &mut State, id: &Id, capabilities: &Value) {
-        let Some(doc) = state.docs.get_mut(id) else {
+        // Its callers found it open.
+        let doc = state
+            .docs
+            .get_mut(id)
+            .filter(|_| !capabilities["diagnosticProvider"].is_null());
+        let Some(doc) = doc else {
             return;
         };
-        if capabilities["diagnosticProvider"].is_null() {
-            return;
-        }
         doc.pull += 1;
         let (manager, id, pull) = (self.clone(), id.clone(), doc.pull);
         let wait = self.inner.config.pull_after;
