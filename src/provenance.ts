@@ -5,6 +5,7 @@ import {
   type HiveState,
   type LineAsk,
   type Provenance,
+  panelWorktree,
   showFailure,
   useHive,
 } from "./store";
@@ -65,13 +66,39 @@ export function whoWrote(ask: LineAsk): void {
  */
 export function showEdit(s: HiveState, edit: LineEdit, path: string): Partial<HiveState> {
   const open = s.openSessionFiles;
+  const opened = !open.includes(edit.session);
   return {
     provenance: null,
     rightPanel: "files",
     panelView: "sessions",
-    sessionFocus: { edit, path },
-    openSessionFiles: open.includes(edit.session) ? open : [...open, edit.session],
+    sessionFocus: { edit, path, opened },
+    openSessionFiles: opened ? [...open, edit.session] : open,
   };
+}
+
+/** The worktree whose Sessions view is on screen (null: the view is not shown). */
+const sessionsShown = (s: HiveState) =>
+  s.rightPanel && s.panelView === "sessions" ? (panelWorktree(s)?.worktree.path ?? null) : null;
+
+/**
+ * Keeps the found edit (27.5) on its session's row while the Sessions view shows it, and takes
+ * it away once that view is left: another tab, the panel closed, or another worktree shown
+ * (the human, 2026-12-07). The files list it opened closes with it. Returns the unsubscribe.
+ */
+export function followSessionFocus(): () => void {
+  return useHive.subscribe((s, before) => {
+    const focus = s.sessionFocus;
+    if (!focus || focus !== before.sessionFocus) return;
+    const was = sessionsShown(before);
+    if (was === null || was === sessionsShown(s)) return;
+    const id = focus.edit.session;
+    useHive.setState({
+      sessionFocus: null,
+      openSessionFiles: focus.opened
+        ? s.openSessionFiles.filter((x) => x !== id)
+        : s.openSessionFiles,
+    });
+  });
 }
 
 /** "Show session" of a probable answer: as a live one. */
