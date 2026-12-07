@@ -20,6 +20,16 @@ export const MOST_UNITS = 1 << 20;
  */
 export const MOST_OPEN = 3 << 20;
 
+let lastQuery = 0;
+/**
+ * A new id for a code-intelligence query (hover, occurrences, outline…): one counter for every
+ * kind, since the service keys the queries it can cancel by session and id alone.
+ */
+export function nextQueryId(): number {
+  lastQuery += 1;
+  return lastQuery;
+}
+
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 /** The bytes of `text` in a message, as JSON writes it (its quotes left out). */
 const encoded = (text: string) => bytes(JSON.stringify(text)) - 2;
@@ -74,6 +84,9 @@ export type CodeSend = {
   open(text: string): void;
   edit(seq: number, changes: CodeChange[]): void;
   close(): void;
+  outline(id: number, seq: number): void;
+  /** The query `id` is no longer wanted (`cancel_query`). */
+  cancel(id: number): void;
 };
 
 /** One open file's sync with its language server. */
@@ -84,7 +97,31 @@ export type CodeSync = {
   reopen(doc: Text): void;
   /** The editor no longer shows the file. */
   close(): void;
+  /**
+   * The `seq` of the text the service has, the edits waiting sent first, so that a query
+   * (30.4a) is about the buffer as it is now.
+   */
+  seq(): number;
+  /**
+   * Asks for the file's symbols as `id` (30.4c), about the buffer as it is now; what cancels
+   * the ask.
+   */
+  outline(id: number): () => void;
 };
+
+/** The open files' syncs, by `codeKey`: the palette's outline asks through them (30.4c). */
+const syncs = new Map<string, CodeSync>();
+
+/** `sync` is the open file `key`'s until it is forgotten. */
+export function keepCodeSync(key: string, sync: CodeSync): () => void {
+  syncs.set(key, sync);
+  return () => {
+    if (syncs.get(key) === sync) syncs.delete(key);
+  };
+}
+
+/** The sync of the open file `key` (`codeKey(worktree, path)`), when the editor has it. */
+export const codeSyncOf = (key: string): CodeSync | undefined => syncs.get(key);
 
 /** Opens the file with the buffer's text `doc` for its server and keeps it in step with it. */
 export function startCodeSync(send: CodeSend, doc: Text): CodeSync {
@@ -123,6 +160,17 @@ export function startCodeSync(send: CodeSend, doc: Text): CodeSync {
     close() {
       drop();
       send.close();
+    },
+    seq() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        flush();
+      }
+      return seq;
+    },
+    outline(id) {
+      send.outline(id, this.seq());
+      return () => send.cancel(id);
     },
   };
 }

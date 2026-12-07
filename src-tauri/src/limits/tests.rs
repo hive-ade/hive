@@ -226,6 +226,15 @@ fn projects_sessions_commits_and_any_list_are_capped() {
     );
     assert_eq!(check(&mut list("files", "items", MENTIONS + 1)), Ok(()));
     assert_eq!(MENTIONS, 100);
+    // A file's outline (30.4c), in its `items`.
+    assert_eq!(check(&mut list("symbols", "items", SYMBOLS)), Ok(()));
+    let over = format!(
+        "sent {} symbols, over the {SYMBOLS} the app takes",
+        SYMBOLS + 1
+    );
+    let mut many = list("symbols", "items", SYMBOLS + 1);
+    assert_eq!(check(&mut many), Err(over));
+    assert_eq!(SYMBOLS, 5000);
     let over = format!(
         "sent a list of {} items, over the {LIST} the app takes",
         LIST + 1
@@ -349,6 +358,14 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     let mut status = json!({"type": "code_status", "progress": "é".repeat(TEXT + 1)});
     check(&mut status).unwrap();
     assert_eq!(status["progress"], format!("{}…", "é".repeat(TEXT)));
+    // A hover keeps its 32 KiB, never splitting a character (30.4a).
+    assert_eq!(HOVER, 32_768);
+    let mut hover = json!({"type": "hover_info", "markdown": format!("a{}", "é".repeat(HOVER))});
+    check(&mut hover).unwrap();
+    assert_eq!(hover["markdown"], format!("a{}", "é".repeat(HOVER / 2 - 1)));
+    let mut exact = json!({"type": "hover_info", "markdown": "a".repeat(HOVER)});
+    check(&mut exact).unwrap();
+    assert_eq!(exact["markdown"].as_str().map(str::len), Some(HOVER));
 }
 
 #[test]

@@ -287,6 +287,7 @@ Terminal content in the prototype (Claude Code output, sample code) is sample da
 | Show or hide the side panel's view | Ctrl+Shift+B | Alt+B |
 | Add project | Ctrl+Shift+O | Ctrl+O |
 | Copy / paste in the terminal | Ctrl+Shift+C / Ctrl+Shift+V (macOS: ⌘C / ⌘V) | — |
+| Next / previous occurrence of the symbol under the cursor, in the editor (30.2b) | F7 / Shift+F7 | — |
 | Move in the tree | ↑ ↓ ← → Enter | same |
 
 macOS only (D17.2, 17.14, D18.10), none reaching the shell as typed (Fn + an arrow only outside the alternate screen):

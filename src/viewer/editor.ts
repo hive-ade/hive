@@ -335,6 +335,15 @@ export function revealLine(view: EditorView, line: number): void {
   });
 }
 
+/** Puts the cursor at the UTF-16 offset `at` (at most the text's end), in the middle (30.4c). */
+export function revealAt(view: EditorView, at: number): void {
+  const anchor = Math.min(at, view.state.doc.length);
+  view.dispatch({
+    selection: { anchor },
+    effects: EditorView.scrollIntoView(anchor, { y: "center" }),
+  });
+}
+
 /**
  * CodeMirror's search keys (18.38): Mod-f opens the panel (⌘F on macOS, Ctrl+F elsewhere), Enter
  * / F3 / Mod-g find the next match, Shift with them the previous one, Esc closes it. Mod-Shift-l

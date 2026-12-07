@@ -4,6 +4,7 @@ import { useFollowTop } from "../following";
 import { trackLine } from "../presence";
 import {
   clearGotoLine,
+  codeKey,
   forgetCodeFile,
   type HiveState,
   leaveView,
@@ -12,15 +13,18 @@ import {
   selectIn,
   setEdit,
   setSelectedLines,
+  shownRole,
   takePlace,
   useHive,
 } from "../store";
 import { paneState } from "../tabs";
 import { transport } from "../transport";
 import { type EditBuffer, isFor, resolve } from "./buffer";
-import { type CodeSync, startCodeSync } from "./codeSync";
-import { createEditor, type Editor, restoreView, revealLine, snapshot } from "./editor";
+import { type CodeSync, keepCodeSync, startCodeSync } from "./codeSync";
+import { createEditor, type Editor, restoreView, revealAt, revealLine, snapshot } from "./editor";
+import { hoverInfo } from "./hover";
 import { lineMenu, trackView } from "./lineAuthor";
+import { occurrences } from "./occurrences";
 import { saveOpenFile } from "./save";
 
 export { saveOpenFile };
@@ -64,10 +68,13 @@ export function EditView({ edit }: { edit: EditBuffer }) {
         open: (text) => void transport.codeOpen(worktree, path, text, on),
         edit: (seq, changes) => void transport.codeEdit(worktree, path, seq, changes, on),
         close: () => void transport.codeClose(worktree, path, on),
+        outline: (id, seq) => void transport.outline(id, worktree, path, seq, on),
+        cancel: (id) => void transport.cancelQuery(id, on),
       },
       file.doc,
     );
     sync.current = code;
+    const forget = keepCodeSync(codeKey(worktree, path), code);
     // Its service forgot the file when the link dropped (or it restarted): opened again, with
     // the buffer as it is, once the link is back.
     const linked = (s: HiveState) =>
@@ -88,8 +95,29 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     // "View diff" compares with the disk's text, not the base: its removed lines are not asked
     // about (27.5).
     const menu = lineMenu(file, false);
+    // Hover (30.4a): asked of the host the file is on, about the buffer as it is now.
+    const hover = hoverInfo({ worktree, path, on, seq: code.seq });
+    // The symbol under the cursor (30.2b), asked of the file's host about the buffer as it is:
+    // its edits still gathering go first. A request that cannot go leaves text matches.
+    const found = occurrences({
+      on,
+      find: (id, offset) => {
+        const text = () => found.answer(created.view, { id, ranges: [], source: "text", host: on });
+        // A teammate's request is refused (the owner's servers are the owner's alone): text
+        // matches at once, never a refusal at each rest of the cursor.
+        if (shownRole({ host: on, links: useHive.getState().links }) !== "owner") return text();
+        const asked = transport.findOccurrences(id, worktree, path, code.seq(), offset, on);
+        void asked.catch(text);
+      },
+      cancel: (id) => void transport.cancelQuery(id, on),
+    });
+    const answers = useHive.subscribe((s, prev) => {
+      if (s.occurrences && s.occurrences !== prev.occurrences)
+        found.answer(created.view, s.occurrences);
+    });
     const at = parent.current as HTMLDivElement;
-    const created = createEditor(at, path, file.doc, { ...events, select: selectIn(file) }, menu);
+    const extra = [menu, hover, found.extension];
+    const created = createEditor(at, path, file.doc, { ...events, select: selectIn(file) }, extra);
     editor.current = created;
     const untrack = trackView(file, created.view);
     // Shown again in its tab (8.21): as it was left.
@@ -106,6 +134,8 @@ export function EditView({ edit }: { edit: EditBuffer }) {
       created.destroy();
       setSelectedLines(null);
       relink();
+      answers();
+      forget();
       code.close();
       forgetCodeFile(worktree, path);
     };
@@ -125,7 +155,8 @@ export function EditView({ edit }: { edit: EditBuffer }) {
   useEffect(() => {
     const view = editor.current?.view;
     if (!view || !goto || goto.path !== path || goto.worktree !== edit.worktree) return;
-    revealLine(view, goto.line);
+    if (goto.at === undefined) revealLine(view, goto.line);
+    else revealAt(view, goto.at);
     clearGotoLine();
   }, [goto, path, edit.worktree]);
   // The base text the service sent with the file (`HEAD` or the merge-base), for the markers.

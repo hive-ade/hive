@@ -18,6 +18,19 @@
  *   slow-init     waits 2 s before answering `initialize`
  *   noread        never reads its input (a signal ends it)
  *   diagnostics   on `initialized`, pushes `textDocument/publishDiagnostics`
+ *   highlight     offers `documentHighlightProvider` and answers `textDocument/documentHighlight`
+ *                 with three ranges: three characters from the position asked about, the first
+ *                 character of the text, and one on line 99
+ *   highlight-slow  as `highlight`, but answers it only by being cancelled
+ *   highlight-many  as `highlight`, but answers it with 1500 copies of the first character
+ *   highlight-late  as `highlight`, but answers it 0.5 s late
+ *   hover         says it can hover; answers `textDocument/hover` by the position's line:
+ *                 0 a string, 1 a list of MarkedStrings with a range, 2 plain text, 3 Markdown
+ *                 of 36,000 bytes of "€", 4 a range past the text, any other `null`
+ *   symbols       says it lists symbols (`documentSymbolProvider`)
+ *   symbols-flat  answers `textDocument/documentSymbol` with a flat list, not a tree
+ *   symbols-many  answers it with 5002 symbols
+ *   symbols-slow  answers it after 500 ms
  *
  * Every message it reads is appended, one per line, to the file a `log=<path>` argument names. Other
  * requests are answered `{"method": <their method>}`; `test/error` with an error, `test/big`
@@ -75,6 +88,50 @@ static void log_line(const char *body) {
   fclose(log);
 }
 
+/* `documentSymbol`'s answer (30.4c): a tree (class `Outer` on line 0 holding method `inner`
+ * on line 1, then function `free` on line 3), or with `flat` the same three as a flat list of
+ * `SymbolInformation`s, or with `many` a class holding 5001 variables `v0`… on lines 1…. */
+static void send_symbols(long id, int flat, int many) {
+  static const char *range =
+      "\"range\":{\"start\":{\"line\":%d,\"character\":0},\"end\":{\"line\":%d,\"character\":1}},"
+      "\"selectionRange\":{\"start\":{\"line\":%d,\"character\":%d},\"end\":{\"line\":%d,\"character\":9}}";
+  size_t size = 5002 * 256 + 256;
+  char *out = malloc(size);
+  if (!out) exit(4);
+  int n = snprintf(out, size, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":[", id);
+  if (flat) {
+    const char *names[] = {"Outer", "inner", "free"};
+    int kinds[] = {5, 6, 12}, lines[] = {0, 1, 3};
+    for (int i = 0; i < 3; i++)
+      n += snprintf(out + n, size - n,
+                    "%s{\"name\":\"%s\",\"kind\":%d,\"location\":{\"uri\":\"file:///w/a.fk\","
+                    "\"range\":{\"start\":{\"line\":%d,\"character\":2},\"end\":{\"line\":%d,\"character\":3}}}}",
+                    i ? "," : "", names[i], kinds[i], lines[i], lines[i]);
+  } else {
+    int count = many ? 5001 : 1;
+    n += snprintf(out + n, size - n, "{\"name\":\"Outer\",\"kind\":5,");
+    n += snprintf(out + n, size - n, range, 0, 9, 0, 6, 0);
+    n += snprintf(out + n, size - n, ",\"children\":[");
+    for (int i = 0; i < count; i++) {
+      if (many)
+        n += snprintf(out + n, size - n, "%s{\"name\":\"v%d\",\"kind\":13,", i ? "," : "", i);
+      else
+        n += snprintf(out + n, size - n, "{\"name\":\"inner\",\"kind\":6,");
+      n += snprintf(out + n, size - n, range, i + 1, i + 1, i + 1, 4, i + 1);
+      n += snprintf(out + n, size - n, "}");
+    }
+    n += snprintf(out + n, size - n, "]}");
+    if (!many) {
+      n += snprintf(out + n, size - n, ",{\"name\":\"free\",\"kind\":12,");
+      n += snprintf(out + n, size - n, range, 3, 4, 3, 9, 3);
+      n += snprintf(out + n, size - n, "}");
+    }
+  }
+  snprintf(out + n, size - n, "]}");
+  send_body(out);
+  free(out);
+}
+
 /* One message's body, or NULL at the end of stdin. */
 static char *read_message(void) {
   char line[256];
@@ -92,6 +149,36 @@ static char *read_message(void) {
   }
   body[length] = 0;
   return body;
+}
+
+/* The answer to `textDocument/hover` `id` at `line`. */
+static void hover(long id, long line) {
+  static const char *results[] = {
+      "{\"contents\":\"**x**: number\"}",
+      "{\"contents\":[\"A *value*\",{\"language\":\"rust\",\"value\":\"let x: u8\"}],"
+      "\"range\":{\"start\":{\"line\":1,\"character\":1},\"end\":{\"line\":1,\"character\":3}}}",
+      "{\"contents\":{\"kind\":\"plaintext\",\"value\":\"a < b\"}}",
+      NULL,
+      "{\"contents\":\"far\",\"range\":{\"start\":{\"line\":9,\"character\":0},"
+      "\"end\":{\"line\":9,\"character\":1}}}",
+  };
+  char head[128];
+  snprintf(head, sizeof head, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":", id);
+  if (line == 3) {
+    size_t size = 36000 + 256;
+    char *big = malloc(size);
+    if (!big) return;
+    int n = snprintf(big, size, "%s{\"contents\":{\"kind\":\"markdown\",\"value\":\"", head);
+    for (int i = 0; i < 12000; i++) n += snprintf(big + n, size - n, "\xe2\x82\xac");
+    snprintf(big + n, size - n, "\"}}}");
+    send_body(big);
+    free(big);
+    return;
+  }
+  const char *result = line >= 0 && line <= 4 ? results[line] : "null";
+  char reply[512];
+  snprintf(reply, sizeof reply, "%s%s}", head, result);
+  send_body(reply);
 }
 
 int main(int argc, char **argv) {
@@ -124,9 +211,14 @@ int main(int argc, char **argv) {
     long id = number_field(body, "id");
     if (strcmp(method, "initialize") == 0) {
       if (has(argc, argv, "slow-init")) sleep(2);
+      int highlight = has(argc, argv, "highlight") || has(argc, argv, "highlight-slow") ||
+                      has(argc, argv, "highlight-many") || has(argc, argv, "highlight-late");
       snprintf(reply, sizeof reply,
-               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d}}}",
-               id, has(argc, argv, "full") ? 1 : 2);
+               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d%s%s%s}}}",
+               id, has(argc, argv, "full") ? 1 : 2,
+               highlight ? ",\"documentHighlightProvider\":true" : "",
+               has(argc, argv, "hover") ? ",\"hoverProvider\":true" : "",
+               has(argc, argv, "symbols") ? ",\"documentSymbolProvider\":true" : "");
       send_body(reply);
       if (has(argc, argv, "flood")) {
         printf("Content-Length: 17000000\r\n\r\n{");
@@ -171,12 +263,38 @@ int main(int argc, char **argv) {
         slow = -1;
       }
     } else if (id >= 0 && method[0]) {
-      if (strcmp(method, "test/slow") == 0) {
+      if (strcmp(method, "textDocument/hover") == 0) {
+        hover(id, number_field(body, "line"));
+      } else if (strcmp(method, "test/slow") == 0 ||
+          (strcmp(method, "textDocument/documentHighlight") == 0 && has(argc, argv, "highlight-slow"))) {
         slow = id;
+      } else if (strcmp(method, "textDocument/documentHighlight") == 0 && has(argc, argv, "highlight-many")) {
+        const char *one = "{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}}}";
+        size_t size = 1500 * (strlen(one) + 1) + 128;
+        char *many = malloc(size);
+        if (!many) return 4;
+        int n = snprintf(many, size, "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":[", id);
+        for (int i = 0; i < 1500; i++) n += snprintf(many + n, size - n, i ? ",%s" : "%s", one);
+        snprintf(many + n, size - n, "]}");
+        send_body(many);
+        free(many);
+      } else if (strcmp(method, "textDocument/documentHighlight") == 0) {
+        if (has(argc, argv, "highlight-late")) usleep(500000);
+        long line = number_field(body, "line"), character = number_field(body, "character");
+        snprintf(reply, sizeof reply,
+                 "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":["
+                 "{\"range\":{\"start\":{\"line\":%ld,\"character\":%ld},\"end\":{\"line\":%ld,\"character\":%ld}},\"kind\":2},"
+                 "{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}}},"
+                 "{\"range\":{\"start\":{\"line\":99,\"character\":0},\"end\":{\"line\":99,\"character\":1}}}]}",
+                 id, line, character, line, character + 3);
+        send_body(reply);
       } else if (strcmp(method, "test/error") == 0) {
         snprintf(reply, sizeof reply,
                  "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"error\":{\"code\":-32000,\"message\":\"it failed\"}}", id);
         send_body(reply);
+      } else if (strcmp(method, "textDocument/documentSymbol") == 0) {
+        if (has(argc, argv, "symbols-slow")) usleep(500 * 1000);
+        send_symbols(id, has(argc, argv, "symbols-flat"), has(argc, argv, "symbols-many"));
       } else if (strcmp(method, "test/big") == 0) {
         size_t size = 3000 * 6 + 128;
         char *big = malloc(size);

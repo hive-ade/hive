@@ -5,7 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use hive_protocol::{CodeChange, CodeServerSetting, CodeState, Control, ProjectSettings, Settings};
+use hive_protocol::{
+    CodeChange, CodeRange, CodeServerSetting, CodeSource, CodeState, Control, ProjectSettings,
+    Settings,
+};
 use serde_json::{Value, json};
 
 use crate::common::{Conn, Env, TIMEOUT, stop, wait_until};
@@ -271,6 +274,80 @@ async fn an_apps_files_are_closed_at_their_server_when_it_drops() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_open_files_outline_is_its_servers_symbols() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let fake = fake_server(&repo.env);
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.app().await;
+    follow(&mut app, &root).await;
+    let mut settings = Settings::default();
+    settings.code.servers = vec![CodeServerSetting {
+        language: "fake".into(),
+        files: vec!["*.fk".into()],
+        program: fake.to_string_lossy().into_owned(),
+        args: vec!["symbols".into(), "symbols-slow".into()],
+    }];
+    let allowed = ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    settings.projects.insert(root.clone(), allowed);
+    app.send(0, Control::SetSettings { settings }).await;
+    let outline = |id, path: &str| Control::Outline {
+        id,
+        worktree: root.clone(),
+        path: path.into(),
+        seq: 0,
+    };
+    // Not open: no server answers for it.
+    app.send(0, outline(1, "a.fk")).await;
+    let none = loop {
+        if let (_, Control::Symbols { id: 1, error, .. }) = app.control().await {
+            break error;
+        }
+    };
+    assert_eq!(none.as_deref(), Some("No language server for this file"));
+    // Lines of 10 characters: `line`:`character` is at `line * 11 + character`.
+    app.send(0, open(&root, "a.fk", &"0123456789\n".repeat(5)))
+        .await;
+    reaches(&mut app, CodeState::Ready).await;
+    app.send(0, outline(2, "a.fk")).await;
+    let (items, error) = loop {
+        if let (
+            _,
+            Control::Symbols {
+                id: 2,
+                items,
+                error,
+                ..
+            },
+        ) = app.control().await
+        {
+            break (items, error);
+        }
+    };
+    assert_eq!(error, None);
+    let places: Vec<(&str, u32, u32)> = (items.iter())
+        .map(|s| (s.name.as_str(), s.at, s.depth))
+        .collect();
+    assert_eq!(places, [("Outer", 6, 0), ("inner", 15, 1), ("free", 42, 0)]);
+    // One cancelled (`cancel_query`) while its server answers is never answered: the next
+    // `symbols` is the following outline's.
+    app.send(0, outline(3, "a.fk")).await;
+    app.send(0, Control::CancelQuery { id: 3 }).await;
+    app.send(0, outline(4, "a.fk")).await;
+    let next = loop {
+        if let (_, Control::Symbols { id, .. }) = app.control().await {
+            break id;
+        }
+    };
+    assert_eq!(next, 4);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -365,6 +442,146 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
         .filter_map(|h| h["range"]["start"]["line"].as_u64())
         .collect();
     assert_eq!(lines, [0, 1, 2]);
+    // As offsets of the text (30.2b): `hello` at 16, 27 and 36.
+    let found = manager
+        .occurrences((1, 0), (&worktree, "a.ts"), 28, 1)
+        .await;
+    let Some(Control::Occurrences { ranges, source, .. }) = found else {
+        panic!("{found:?}");
+    };
+    assert_eq!(source, CodeSource::Server);
+    let starts: Vec<u32> = ranges.iter().map(|r| r.from).collect();
+    assert_eq!(starts, [16, 27, 36]);
+    assert!(ranges.iter().all(|r| r.to == r.from + 5));
     manager.shutdown().await;
     driving.abort();
+}
+
+/// The next `hover_info`, skipping other messages.
+async fn hover_info(app: &mut Conn) -> Control {
+    loop {
+        let message = app.control().await.1;
+        if matches!(message, Control::HoverInfo { .. }) {
+            return message;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hover_is_answered_with_the_servers_markdown_or_nothing() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let fake = fake_server(&repo.env);
+    let log = repo.env.path("lsp.log");
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.app().await;
+    follow(&mut app, &root).await;
+    let mut settings = Settings::default();
+    settings.code.servers = vec![CodeServerSetting {
+        language: "fake".into(),
+        files: vec!["*.fk".into()],
+        program: fake.to_string_lossy().into_owned(),
+        args: vec!["hover".into(), format!("log={}", log.display())],
+    }];
+    let allowed = ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    settings.projects.insert(root.clone(), allowed);
+    app.send(0, Control::SetSettings { settings }).await;
+    let hover = |id, at| Control::Hover {
+        id,
+        worktree: root.clone(),
+        path: "a.fk".into(),
+        seq: 0,
+        at,
+    };
+    // A file not open: nothing to show.
+    app.send(0, hover(1, 0)).await;
+    let nothing = Control::HoverInfo {
+        id: 1,
+        markdown: String::new(),
+        range: None,
+    };
+    assert_eq!(hover_info(&mut app).await, nothing);
+    app.send(0, open(&root, "a.fk", "x0\nx1y\n")).await;
+    reaches(&mut app, CodeState::Ready).await;
+    wait_logged(&log, "textDocument/didOpen", 1);
+    app.send(0, hover(2, 4)).await;
+    let answer = Control::HoverInfo {
+        id: 2,
+        markdown: "A *value*\n\n```rust\nlet x: u8\n```".into(),
+        range: Some(CodeRange { from: 4, to: 6 }),
+    };
+    assert_eq!(hover_info(&mut app).await, answer);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// The next `occurrences`, skipping other messages.
+async fn occurrences(app: &mut Conn) -> Control {
+    loop {
+        let message = app.control().await.1;
+        if matches!(message, Control::Occurrences { .. }) {
+            return message;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn occurrences_are_asked_of_the_server_and_cancelled_by_their_id() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let fake = fake_server(&repo.env);
+    let log = repo.env.path("lsp.log");
+    let daemon = repo.env.daemon();
+    let mut app = repo.env.app().await;
+    follow(&mut app, &root).await;
+    let mut settings = Settings::default();
+    settings.code.servers = vec![CodeServerSetting {
+        language: "fake".into(),
+        files: vec!["*.fk".into()],
+        program: fake.to_string_lossy().into_owned(),
+        args: vec!["highlight-slow".into(), format!("log={}", log.display())],
+    }];
+    let allowed = ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    settings.projects.insert(root.clone(), allowed);
+    app.send(0, Control::SetSettings { settings }).await;
+    app.send(0, open(&root, "a.fk", "ab\ncd")).await;
+    reaches(&mut app, CodeState::Ready).await;
+    wait_logged(&log, "textDocument/didOpen", 1);
+    let find = |id, path: &str, seq| Control::FindOccurrences {
+        id,
+        worktree: root.clone(),
+        path: path.into(),
+        seq,
+        at: 4,
+    };
+    // About a text the service never had: never answered.
+    app.send(0, find(1, "a.fk", 5)).await;
+    app.send(0, find(2, "a.fk", 0)).await;
+    let asked = wait_logged(&log, "textDocument/documentHighlight", 1);
+    assert_eq!(asked[0]["position"], json!({"line": 1, "character": 1}));
+    app.send(0, Control::CancelQuery { id: 2 }).await;
+    let text = |id| Control::Occurrences {
+        id,
+        ranges: vec![],
+        source: CodeSource::Text,
+    };
+    let cancelled = wait_logged(&log, "$/cancelRequest", 1);
+    assert!(cancelled[0]["id"].is_u64());
+    // Cancelled as it was sent: never asked of the server.
+    app.send(0, find(4, "a.fk", 0)).await;
+    app.send(0, Control::CancelQuery { id: 4 }).await;
+    // A file not open: the editor finds text matches. The first answer: neither the stale
+    // query nor a cancelled one is answered.
+    app.send(0, find(3, "b.md", 0)).await;
+    assert_eq!(occurrences(&mut app).await, text(3));
+    let asked = logged(&log).into_iter();
+    let highlights = asked.filter(|l| l["method"] == "textDocument/documentHighlight");
+    assert!(highlights.count() <= 2);
+    stop(daemon);
 }

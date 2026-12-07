@@ -4,14 +4,15 @@ import { Profiler } from "react";
 import { asMac } from "../../test/mac";
 import { detachAfterAll } from "../../test/transport";
 import { App } from "../App";
-import type { Project } from "../protocol";
+import type { CodeSymbol, Project } from "../protocol";
 import { apply } from "../reduce";
 import { COMMANDS } from "../shortcuts";
-import { DEFAULT_SETTINGS, initialState, NO_SCRIPTS, openModal, useHive } from "../store";
+import { codeKey, DEFAULT_SETTINGS, initialState, NO_SCRIPTS, openModal, useHive } from "../store";
 import { closeTerminal } from "../terminals";
 import { transport } from "../transport";
 import { agentStatus, MOCK_FOLDER, MOCK_GROUP, MOCK_REPOS } from "../transport/mock";
 import { mockThemes } from "../transport/mockThemes";
+import { keepCodeSync } from "../viewer/codeSync";
 import { createViewer } from "../viewer/editor";
 import { trackView } from "../viewer/lineAuthor";
 import { FILE_LIMIT, fuzzy, Palette, type PaletteItem, paletteCommands, rank } from "./Palette";
@@ -627,4 +628,133 @@ test("Theme: Edit current opens the theme shown when it is yours; Open folder th
   expect(labels().filter((l) => l.startsWith("Theme:"))).toEqual(["Theme: Select…"]);
   openTheme.mockRestore();
   folder.mockRestore();
+});
+
+/** The editor has `a.ts` of fix-login open: its sync records the outlines asked (30.4c). */
+function editorFile() {
+  const file = { worktree: fixLogin.path, path: "src/a.ts" };
+  const asked: number[] = [];
+  const cancelled: number[] = [];
+  const sync = {
+    edit() {},
+    reopen() {},
+    close() {},
+    seq: () => 0,
+    outline: (id: number) => {
+      asked.push(id);
+      return () => void cancelled.push(id);
+    },
+  };
+  const forget = keepCodeSync(codeKey(file.worktree, file.path), sync);
+  useHive.setState({ openFile: file, fileShown: true });
+  return { file, asked, cancelled, forget };
+}
+
+/** The line the palette says instead of rows. */
+const paletteNote = () => document.querySelector(".palette [role=status]")?.textContent;
+
+const symbol = (name: string, depth: number, at: number) =>
+  ({ name, kind: depth ? "method" : "class", at, depth }) as const;
+
+test("@ lists the open file's symbols, indented, filtered as typed; Enter goes to its line (30.4c)", () => {
+  const { file, asked, forget } = editorFile();
+  open();
+  type("@");
+  expect(asked).toHaveLength(1);
+  expect(paletteNote()).toBe("Asking the language server…");
+  // Typing on asks nothing more; an answer to another ask is never shown.
+  type("@ ");
+  expect(asked).toHaveLength(1);
+  const id = asked[0] as number;
+  const items = [symbol("Cart", 0, 20), symbol("add", 1, 50), symbol("total", 1, 90)];
+  act(() => apply({ type: "symbols", id: id - 1, items, truncated: false, error: null }));
+  expect(paletteNote()).toBe("Asking the language server…");
+  act(() => apply({ type: "symbols", id, items, truncated: false, error: null }));
+  expect(paletteNote()).toBeUndefined();
+  expect(groups()).toEqual([["Symbols in a.ts", ["Cart", "add", "total"]]]);
+  const names = [...document.querySelectorAll<HTMLElement>(".picker-name")];
+  expect(names.map((n) => n.style.paddingInlineStart)).toEqual(["", "1em", "1em"]);
+  expect(screen.getAllByText("method")).toHaveLength(2);
+  // Filtered in document order, not by score ("add" matches best), so each indent holds; by
+  // name, not by kind.
+  type("@a");
+  expect(groups()).toEqual([["Symbols in a.ts", ["Cart", "add", "total"]]]);
+  type("@method");
+  expect(screen.getByText("No matches")).toBeDefined();
+  type("@ tot");
+  expect(groups()).toEqual([["Symbols in a.ts", ["total"]]]);
+  type("@ nothing");
+  expect(screen.getByText("No matches")).toBeDefined();
+  type("@tot");
+  key("Enter");
+  expect(useHive.getState()).toMatchObject({
+    modal: null,
+    openFile: file,
+    editing: true,
+    gotoLine: { ...file, at: 90 },
+  });
+  forget();
+});
+
+test("an outline not answered is cancelled once @ is typed anew or the palette closes", () => {
+  const { asked, cancelled, forget } = editorFile();
+  open();
+  type("@");
+  // Asked anew before its answer: the first is cancelled.
+  type("");
+  type("@");
+  expect(asked).toHaveLength(2);
+  expect(cancelled).toEqual([asked[0]]);
+  // Answered, then closed: nothing more to cancel.
+  const id = asked[1] as number;
+  act(() => apply({ type: "symbols", id, items: [], truncated: false, error: null }));
+  key("Escape");
+  act(() => openModal(null));
+  expect(cancelled).toEqual([asked[0]]);
+  // Closed before its answer: cancelled.
+  act(() => openModal("palette"));
+  type("@");
+  act(() => openModal(null));
+  expect(cancelled).toEqual([asked[0], asked[2]]);
+  forget();
+});
+
+test("a late outline answer never replaces a newer one (30.4c)", () => {
+  const answer = (id: number, name: string) =>
+    apply({ type: "symbols", id, items: [symbol(name, 0, 0)], truncated: false, error: null });
+  act(() => answer(5, "newer"));
+  act(() => answer(4, "late"));
+  expect(useHive.getState().symbols?.items[0]?.name).toBe("newer");
+  act(() => answer(6, "newest"));
+  expect(useHive.getState().symbols?.id).toBe(6);
+});
+
+test("@ says why there are no symbols: no file in the editor, no server, none, too many", () => {
+  open();
+  type("@");
+  const said = () => paletteNote();
+  expect(said()).toBe("Open a file in the editor to list its symbols");
+  type("");
+  const { asked, forget } = editorFile();
+  // Left open behind a terminal: not the file shown.
+  act(() => useHive.setState({ fileShown: false }));
+  type("@");
+  expect(said()).toBe("Open a file in the editor to list its symbols");
+  expect(asked).toEqual([]);
+  act(() => useHive.setState({ fileShown: true }));
+  const answer = (truncated: boolean, error: string | null, items: CodeSymbol[] = []) => {
+    type("");
+    type("@");
+    const id = asked.at(-1) as number;
+    act(() => apply({ type: "symbols", id, items, truncated, error }));
+  };
+  answer(false, "No language server for this file");
+  expect(said()).toBe("No language server for this file");
+  answer(false, null);
+  expect(said()).toBe("No symbols in this file");
+  expect(screen.queryByText("No matches")).toBeNull();
+  answer(true, null, [symbol("Cart", 0, 20)]);
+  expect(said()).toBe("Only the first 5,000 symbols are listed");
+  expect(groups()).toEqual([["Symbols in a.ts", ["Cart"]]]);
+  forget();
 });

@@ -8,14 +8,14 @@
 
 See every agent's state, subagents, worktree and changes at a glance, while you keep working in real terminals.
 
-[![Latest release](https://img.shields.io/github/v/release/lucasreali/hive?label=release&color=f5a623)](https://github.com/lucasreali/hive/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/lucasreali/hive/ci.yml?branch=main&label=ci)](https://github.com/lucasreali/hive/actions/workflows/ci.yml)
-[![macOS](https://img.shields.io/github/actions/workflow/status/lucasreali/hive/macos.yml?branch=main&label=macos)](https://github.com/lucasreali/hive/actions/workflows/macos.yml)
+[![Latest release](https://img.shields.io/github/v/release/hive-ade/hive?label=release&color=f5a623)](https://github.com/hive-ade/hive/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/hive-ade/hive/ci.yml?branch=main&label=ci)](https://github.com/hive-ade/hive/actions/workflows/ci.yml)
+[![macOS](https://img.shields.io/github/actions/workflow/status/hive-ade/hive/macos.yml?branch=main&label=macos)](https://github.com/hive-ade/hive/actions/workflows/macos.yml)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-lightgrey)
 ![Built with](https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%20%2B%20React-b7410e)
 ![Coverage](https://img.shields.io/badge/line%20coverage-100%25-brightgreen)
 
-[**Download**](https://github.com/lucasreali/hive/releases/latest) · [Features](#features) · [Installation](#installation) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Development](#development)
+[**Download**](https://github.com/hive-ade/hive/releases/latest) · [Features](#features) · [Installation](#installation) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Development](#development)
 
 </div>
 
@@ -116,7 +116,7 @@ Nothing else is needed: the service ships inside the app, so there is no `cargo`
 
 ## Installation
 
-Download the latest release from [GitHub Releases](https://github.com/lucasreali/hive/releases).
+Download the latest release from [GitHub Releases](https://github.com/hive-ade/hive/releases).
 
 ### Windows
 
@@ -183,6 +183,7 @@ A program in Hive's terminals, such as Claude Code's Computer Use, gets its macO
 | Send the selected lines to the terminal | Ctrl+Shift+L | ⇧⌘L |
 | Copy / paste in the terminal | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |
 | Save (in the editor) | Ctrl+S | ⌘S |
+| Next / previous occurrence of the symbol under the cursor (in the editor) | F7 / Shift+F7 | F7 / ⇧F7 |
 | Move in the tree | ↑ ↓ ← → Enter | ↑ ↓ ← → Enter |
 
 Every other key goes to the terminal untouched.
@@ -422,7 +423,7 @@ Only through the package managers' CLIs, never by editing manifests or lockfiles
 
 ## Status
 
-A personal project in active development (see the [releases](https://github.com/lucasreali/hive/releases)): expect rough edges. Bug reports and ideas are welcome in [issues](https://github.com/lucasreali/hive/issues).
+A personal project in active development (see the [releases](https://github.com/hive-ade/hive/releases)): expect rough edges. Bug reports and ideas are welcome in [issues](https://github.com/hive-ade/hive/issues).
 
 ## License
 

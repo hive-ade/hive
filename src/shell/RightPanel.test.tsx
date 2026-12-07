@@ -1403,6 +1403,16 @@ test("the line asked for is shown once the file's text is there, in the diff or 
   act(() => setOpenFile({ worktree: fixLogin.path, path: "b.ts" }, true, 1));
   expect(useHive.getState().gotoLine).toBeNull();
   expect(selected()).toBe("one");
+  // An offset instead (30.4c: a symbol of the outline): the cursor goes there.
+  const cursor = () => {
+    const view = EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement);
+    return view?.state.selection.main.head;
+  };
+  act(() =>
+    useHive.setState({ gotoLine: { worktree: fixLogin.path, path: "b.ts", line: 0, at: 5 } }),
+  );
+  expect(useHive.getState().gotoLine).toBeNull();
+  expect(cursor()).toBe(5);
 });
 
 test("the files menu targets a folder, a file's folder, or the root; a deleted file has no rename", () => {

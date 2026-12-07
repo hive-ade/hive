@@ -3,6 +3,7 @@ import {
   GitBranchIcon,
   type Icon,
   LightningIcon,
+  ListBulletsIcon,
   PaletteIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
@@ -14,6 +15,7 @@ import { whoWrote } from "../provenance";
 import { runScript, worktreeScripts } from "../scripts";
 import { COMMANDS, commandHolds, currentProject, goToAgent } from "../shortcuts";
 import {
+  codeKey,
   type HiveState,
   mayChange,
   mayOwn,
@@ -32,6 +34,7 @@ import { isPinned, shownTab } from "../tabs";
 import { showOpenFailure } from "../terminals";
 import { shownTheme } from "../theme";
 import { transport } from "../transport";
+import { codeSyncOf, nextQueryId } from "../viewer/codeSync";
 import { openTheme, openThemesFolder } from "../viewer/external";
 import { cursorAsk } from "../viewer/lineAuthor";
 import { commentsTarget, openComments, sendOpenComments } from "../viewer/review";
@@ -45,13 +48,14 @@ import { saveSettings } from "./SettingsDialog";
 // and the lines of the selected worktree's files holding the typed text.
 
 /**
- * A palette row; `keys` is the shortcut hint of a command; `preview` what reaching it with the
- * arrow keys shows (a theme, 30.5).
+ * A palette row; `keys` is the shortcut hint of a command, `indent` how deep a symbol is
+ * nested (30.4c); `preview` what reaching it with the arrow keys shows (a theme, 30.5).
  */
 export type PaletteItem = {
   label: string;
   detail?: string;
   keys?: string;
+  indent?: number;
   run: () => void;
   preview?: () => void;
 };
@@ -251,6 +255,62 @@ export function themeItems(s: HiveState): PaletteItem[] {
 
 const close = () => openModal(null);
 
+/** What starts the palette's outline mode (30.4c): the open file's symbols. */
+export const OUTLINE_PREFIX = "@";
+
+/** The deepest indent a symbol's row shows. */
+const MOST_INDENT = 8;
+
+/** An outline asked for: its id, and what cancels it. */
+type Asked = { id: number; cancel: () => void };
+
+/**
+ * Asks for the symbols of the file `key` the editor has open, through its sync (its host and
+ * buffer); null when the editor has no such file.
+ */
+function askOutline(key: string | null): Asked | null {
+  const sync = key === null ? undefined : codeSyncOf(key);
+  if (!sync) return null;
+  // A new id each time, so an answer to an earlier ask is never shown.
+  const id = nextQueryId();
+  return { id, cancel: sync.outline(id) };
+}
+
+/**
+ * The outline mode's rows: the open file's symbols whose name matches `q`, nested ones
+ * indented, each with its kind; or the line said instead (no file in the editor, not answered
+ * yet, no server).
+ */
+function outlineView(s: HiveState, q: string, asked: number | null) {
+  const file = s.openFile;
+  if (!file || asked === null) {
+    return { groups: [], note: "Open a file in the editor to list its symbols" };
+  }
+  const answer = s.symbols?.id === asked ? s.symbols : null;
+  if (!answer) return { groups: [], note: "Asking the language server…" };
+  if (answer.error !== null) return { groups: [], note: answer.error };
+  const symbols: PaletteItem[] = answer.items.map((symbol) => ({
+    label: symbol.name,
+    detail: symbol.kind,
+    indent: Math.min(symbol.depth, MOST_INDENT),
+    run: () => {
+      // As a search result opens: editable text, then the place once the buffer is there.
+      leaveFile(file, true);
+      useHive.setState({ gotoLine: { ...file, line: 0, at: symbol.at } });
+    },
+  }));
+  // In document order, as VS Code's "@": a nested one stays under its parent, so its indent holds.
+  const items = symbols.filter((symbol) => fuzzy(q, symbol.label) !== null);
+  const name = `Symbols in ${file.path.split("/").at(-1)}`;
+  const groups: Group[] = items.length > 0 ? [{ name, icon: ListBulletsIcon, items }] : [];
+  const note = answer.truncated
+    ? "Only the first 5,000 symbols are listed"
+    : answer.items.length === 0
+      ? "No symbols in this file"
+      : null;
+  return { groups, note };
+}
+
 /** What the palette shows for `q`: its groups, the worktree it searches, whether it still is. */
 function paletteView(s: HiveState, q: string, themes = false) {
   if (themes) {
@@ -290,19 +350,38 @@ export function Palette({ themes = false }: { themes?: boolean }) {
   const [before] = useState(() => useHive.getState().settings.appearance.theme);
   const previewed = useRef(false);
   const picked = useRef(false);
+  // The outline asked for when "@" was typed (30.4c); null when the editor has no file.
+  const [asked, setAsked] = useState<Asked | null>(null);
+  // Not answered by the time the palette closes, or "@" is typed anew: no longer wanted.
+  useEffect(() => {
+    if (!asked) return;
+    return () => {
+      if (useHive.getState().symbols?.id !== asked.id) asked.cancel();
+    };
+  }, [asked]);
   const q = query.trim();
+  // The theme list has no outline mode.
+  const outlining = !themes && q.startsWith(OUTLINE_PREFIX);
+  const shown = (s: HiveState) =>
+    outlining
+      ? {
+          worktree: null,
+          searching: false,
+          ...outlineView(s, q.slice(OUTLINE_PREFIX.length).trim(), asked?.id ?? null),
+        }
+      : { ...paletteView(s, q, themes), note: null };
   // Renders when the text it shows changes, not on every store update (19.17).
   useHive(
     useShallow((s) => {
-      const { worktree, groups, searching } = paletteView(s, q, themes);
+      const { worktree, groups, searching, note } = shown(s);
       const rows = groups.flatMap((g) => [
         g.name,
-        ...g.items.flatMap((i) => [i.label, i.detail, i.keys]),
+        ...g.items.flatMap((i) => [i.label, i.detail, i.keys, i.indent]),
       ]);
-      return [worktree, searching, ...rows];
+      return [worktree, searching, note, ...rows];
     }),
   );
-  const { worktree, groups, searching } = paletteView(useHive.getState(), q, themes);
+  const { worktree, groups, searching, note } = shown(useHive.getState());
   // The shown worktree's scripts, the repository's too (23.4).
   // Not a Viewer's of a joined Hive (29.13b: a Collaborator's only).
   const change = useHive(mayChange);
@@ -317,7 +396,7 @@ export function Palette({ themes = false }: { themes?: boolean }) {
   const items = groups.flatMap((g) => g.items);
   // Row `i` as the current state builds it: same text, same rows, the latest actions.
   const run = (i: number) => {
-    const item = paletteView(useHive.getState(), q, themes).groups.flatMap((g) => g.items)[i];
+    const item = shown(useHive.getState()).groups.flatMap((g) => g.items)[i];
     if (!item) return;
     picked.current = true;
     close();
@@ -368,11 +447,21 @@ export function Palette({ themes = false }: { themes?: boolean }) {
         <input
           value={query}
           onChange={(e) => {
-            setQuery(e.target.value);
+            const next = e.target.value;
+            // "@" typed: the open file's symbols are asked for once, then filtered as typed.
+            if (!outlining && next.trim().startsWith(OUTLINE_PREFIX)) {
+              // The file shown, not one left open behind a terminal.
+              const { openFile: file, fileShown } = useHive.getState();
+              const key = file && fileShown ? codeKey(file.worktree, file.path) : null;
+              setAsked(askOutline(key));
+            }
+            setQuery(next);
             setIndex(0);
           }}
           placeholder={
-            themes ? "Type a theme…" : "Type a command, agent, worktree or text in files…"
+            themes
+              ? "Type a theme…"
+              : "Type a command, agent, worktree or text in files… (@ for symbols)"
           }
           aria-label={themes ? "Search themes" : "Search commands, agents, worktrees and files"}
           spellCheck={false}
@@ -398,7 +487,12 @@ export function Palette({ themes = false }: { themes?: boolean }) {
                   onMouseEnter={() => setIndex(i)}
                   onClick={() => run(i)}
                 >
-                  <span className="picker-name">{item.label}</span>
+                  <span
+                    className="picker-name"
+                    style={item.indent ? { paddingInlineStart: `${item.indent}em` } : undefined}
+                  >
+                    {item.label}
+                  </span>
                   <span className="picker-path">{item.detail}</span>
                   {item.keys && <kbd>{item.keys}</kbd>}
                 </button>
@@ -407,7 +501,14 @@ export function Palette({ themes = false }: { themes?: boolean }) {
           </section>
         ))}
         {searching && <div className="branch-empty">Searching files…</div>}
-        {items.length === 0 && !searching && <div className="branch-empty">No matches</div>}
+        {note !== null && (
+          <div className="branch-empty" role="status">
+            {note}
+          </div>
+        )}
+        {items.length === 0 && !searching && note === null && (
+          <div className="branch-empty">No matches</div>
+        )}
       </div>
       <footer className="picker-hints">
         <span>

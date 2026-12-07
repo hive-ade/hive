@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hive_protocol::{CodeServerSetting, ProjectSettings};
+use hive_protocol::{CodeRange, CodeServerSetting, HOVER_LIMIT, ProjectSettings};
 
 use super::*;
 
@@ -805,14 +805,20 @@ async fn queries_are_answered_failed_cancelled_or_given_up() {
     let slow = tokio::spawn(query("test/slow", Some(2)));
     fixture.logged("test/slow", 2).await;
     fixture.manager.cancel((1, 2));
-    assert_eq!(
-        slow.await.unwrap(),
-        Err(QueryError::Failed("cancelled".into()))
-    );
+    assert_eq!(slow.await.unwrap(), Err(QueryError::Cancelled));
     fixture.manager.cancel((1, 2));
     // Not waited for any more: the server is not told again.
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(fixture.logged("$/cancelRequest", 2).await.len(), 2);
+    // Cancelled before it started (the cancel on the frame loop, the query off it): its
+    // server never hears of it, and the cancel is used up.
+    fixture.manager.cancel((1, 4));
+    assert_eq!(
+        query("test/echo", Some(4)).await,
+        Err(QueryError::Cancelled)
+    );
+    assert_eq!(fixture.logged("test/echo", 1).await.len(), 1);
+    assert!(query("test/echo", Some(4)).await.is_ok());
     // Not a list, or one cut to its most.
     assert_eq!(capped(json!({"a": 1}), 2), (vec![], false));
     assert_eq!(capped(json!([1, 2]), 2), (vec![json!(1), json!(2)], false));
@@ -827,8 +833,7 @@ async fn queries_are_answered_failed_cancelled_or_given_up() {
         slow.await.unwrap(),
         Err(QueryError::Failed("the server stopped".into()))
     );
-    fixture.manager.cancel((1, 3));
-    assert!(fixture.manager.state().queries.is_empty());
+    assert!(fixture.manager.state().queries.idle());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1154,4 +1159,375 @@ async fn a_query_right_after_a_reopen_counts_from_it() {
         .manager
         .request((1, 0), (&w, "a.fk"), "test/echo", Map::new(), None);
     assert_eq!(asked.await, Ok(json!({"method": "test/echo"})));
+}
+
+/// The answer to `find_occurrences` `id` of session 1 at `seq`, about the offset `at` of
+/// `a.fk` in `w` (30.2b).
+async fn occurrences(fixture: &Fixture, seq: u64, at: u32, id: u64) -> Option<Control> {
+    let w = fixture.worktree("w");
+    fixture
+        .manager
+        .occurrences((1, seq), (&w, "a.fk"), at, id)
+        .await
+}
+
+fn text_matches(id: u64) -> Option<Control> {
+    Some(Control::Occurrences {
+        id,
+        ranges: vec![],
+        source: hive_protocol::CodeSource::Text,
+    })
+}
+
+fn ranges_of(answer: Option<Control>) -> Vec<(u32, u32)> {
+    match answer {
+        Some(Control::Occurrences {
+            ranges,
+            source: hive_protocol::CodeSource::Server,
+            ..
+        }) => ranges.iter().map(|r| (r.from, r.to)).collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn occurrences_come_from_the_server_as_offsets_of_the_text() {
+    let mut fixture = Fixture::new(&["highlight"]);
+    // Not open: the editor finds text matches.
+    assert_eq!(occurrences(&fixture, 0, 0, 1).await, text_matches(1));
+    fixture.open("a.fk", "ab\r\ncdef");
+    // Not ready yet.
+    assert_eq!(occurrences(&fixture, 0, 0, 2).await, text_matches(2));
+    fixture.status(CodeState::Ready).await;
+    // Offset 5 is line 1, character 1 (`\r\n` one break); the server's line 99 is no range.
+    let answer = occurrences(&fixture, 0, 5, 3).await;
+    assert!(matches!(answer, Some(Control::Occurrences { id: 3, .. })));
+    assert_eq!(ranges_of(answer), vec![(5, 8), (0, 1)]);
+    let asked = fixture.logged("textDocument/documentHighlight", 1).await;
+    assert_eq!(asked[0]["position"], json!({"line": 1, "character": 1}));
+    assert!(asked[0]["textDocument"]["uri"].is_string());
+    // About another text than the one there now: no answer.
+    assert_eq!(occurrences(&fixture, 1, 0, 4).await, None);
+    assert_eq!(fixture.edit(1, &[(0, 0, "x")]), Ok(()));
+    let edited = occurrences(&fixture, 1, 0, 5).await;
+    assert_eq!(ranges_of(edited), vec![(0, 3), (0, 1)]);
+    // Past the end: at the end (line 1, character 4: its range runs past the line).
+    let end = occurrences(&fixture, 1, u32::MAX, 6).await;
+    assert_eq!(ranges_of(end), vec![(0, 1)]);
+    // Another session's text, or a file no server may see.
+    let w = fixture.worktree("w");
+    let other = fixture.manager.occurrences((2, 0), (&w, "a.fk"), 0, 7);
+    assert_eq!(other.await, text_matches(7));
+    fixture.open_in("w", "b.fk", None);
+    let binary = fixture.manager.occurrences((1, 0), (&w, "b.fk"), 0, 8);
+    assert_eq!(binary.await, text_matches(8));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_without_highlights_leaves_text_matches() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "ab");
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(occurrences(&fixture, 0, 0, 1).await, text_matches(1));
+    fixture.logged("textDocument/didOpen", 1).await;
+    let log = log_lines(&fixture.log());
+    assert!(
+        !(log.iter()).any(|l| l["method"] == "textDocument/documentHighlight"),
+        "never asked"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn occurrences_cancelled_are_not_answered_and_at_most_1000_are_kept() {
+    let mut fixture = Fixture::new(&["highlight-slow"]);
+    fixture.open("a.fk", "ab");
+    fixture.status(CodeState::Ready).await;
+    let asking = fixture.manager.clone();
+    let w = fixture.worktree("w");
+    let slow = tokio::spawn(async move { asking.occurrences((1, 0), (&w, "a.fk"), 0, 9).await });
+    fixture.logged("textDocument/documentHighlight", 1).await;
+    fixture.manager.cancel((1, 9));
+    assert_eq!(slow.await.unwrap(), None);
+    let cancelled = fixture.logged("$/cancelRequest", 1).await;
+    let asked = (log_lines(&fixture.log()).into_iter())
+        .find(|l| l["method"] == "textDocument/documentHighlight")
+        .map(|l| l["id"].clone());
+    assert_eq!(Some(cancelled[0]["id"].clone()), asked);
+
+    let mut many = Fixture::new(&["highlight-many"]);
+    many.open("a.fk", "ab");
+    many.status(CodeState::Ready).await;
+    let ranges = ranges_of(occurrences(&many, 0, 0, 1).await);
+    assert_eq!(ranges.len(), hive_protocol::OCCURRENCES_LIMIT);
+    assert!(ranges.iter().all(|&r| r == (0, 1)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_about_a_text_edited_or_closed_meanwhile_is_dropped() {
+    let mut fixture = Fixture::new(&["highlight-late"]);
+    fixture.open("a.fk", "ab");
+    fixture.status(CodeState::Ready).await;
+    let w = fixture.worktree("w");
+    let ask = |seq: u64, id: u64| {
+        let (asking, w) = (fixture.manager.clone(), w.clone());
+        tokio::spawn(async move { asking.occurrences((1, seq), (&w, "a.fk"), 0, id).await })
+    };
+    let late = ask(0, 1);
+    fixture.logged("textDocument/documentHighlight", 1).await;
+    assert_eq!(fixture.edit(1, &[(0, 0, "x")]), Ok(()));
+    assert_eq!(late.await.unwrap(), None);
+    let late = ask(1, 2);
+    fixture.logged("textDocument/documentHighlight", 2).await;
+    fixture.manager.close(1, &w, "a.fk");
+    assert_eq!(late.await.unwrap(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hover_is_the_servers_text_as_markdown_clipped_with_its_range() {
+    let mut fixture = Fixture::new(&["hover"]);
+    let w = fixture.worktree("w");
+    let manager = fixture.manager.clone();
+    let hover = |seq, at| manager.hover((1, seq), (&w, "a.fk"), at, 9);
+    // No file open: nothing.
+    assert_eq!(hover(0, 0).await, (String::new(), None));
+    fixture.open("a.fk", "x0\nx1y\nz2\nw3\nv4\n");
+    fixture.status(CodeState::Ready).await;
+    let none = |markdown: &str| (markdown.to_owned(), None);
+    assert_eq!(hover(0, 0).await, none("**x**: number"));
+    let asked = fixture.logged("textDocument/hover", 1).await;
+    let uri = lsp::uri(&format!("{w}/a.fk"));
+    assert_eq!(
+        asked[0],
+        json!({"position": {"line": 0, "character": 0}, "textDocument": {"uri": uri}})
+    );
+    let listed = "A *value*\n\n```rust\nlet x: u8\n```".to_owned();
+    assert_eq!(
+        hover(0, 4).await,
+        (listed, Some(CodeRange { from: 4, to: 6 }))
+    );
+    assert_eq!(hover(0, 7).await, none("a \\< b"));
+    let (big, range) = hover(0, 10).await;
+    assert_eq!((big.len(), range), (HOVER_LIMIT / 3 * 3, None));
+    assert!(big.chars().all(|c| c == '€'));
+    // A range past the text is left out; `null` is nothing.
+    assert_eq!(hover(0, 13).await, none("far"));
+    assert_eq!(hover(0, 16).await, none(""));
+    // Asked about an older text: nothing, and the server is not asked.
+    assert_eq!(fixture.edit(1, &[(0, 0, "a")]), Ok(()));
+    assert_eq!(hover(0, 1).await, none(""));
+    assert_eq!(fixture.logged("textDocument/hover", 6).await.len(), 6);
+    // Cancelled before it started (30.2b): nothing, and the server is not asked.
+    fixture.manager.cancel((1, 9));
+    assert_eq!(hover(1, 1).await, none(""));
+    assert_eq!(fixture.logged("textDocument/hover", 6).await.len(), 6);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn occurrences_a_server_does_not_give_in_time_are_text_matches() {
+    let config = Config {
+        query_time: Duration::from_millis(300),
+        ..config()
+    };
+    let mut fixture = Fixture::with(&["highlight-slow"], config);
+    fixture.open("a.fk", "ab");
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(occurrences(&fixture, 0, 0, 1).await, text_matches(1));
+    fixture.logged("$/cancelRequest", 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_cannot_hover_is_never_asked() {
+    let mut fixture = Fixture::new(&[]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    let hover = fixture.manager.hover((1, 0), (&w, "a.fk"), 0, 1);
+    assert_eq!(hover.await, (String::new(), None));
+    let _ = fixture
+        .manager
+        .request((1, 0), (&w, "a.fk"), "test/echo", Map::new(), None)
+        .await;
+    let log = log_lines(&fixture.log());
+    assert!(log.iter().all(|l| l["method"] != "textDocument/hover"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hovers_range_is_taken_only_inside_the_text_it_was_asked_about() {
+    let fixture = Fixture::new(&["hover"]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "ab\ncd");
+    let range = |seq, start: (u32, u32), end: (u32, u32)| {
+        let at = |(line, character)| json!({"line": line, "character": character});
+        let value = json!({"start": at(start), "end": at(end)});
+        fixture.manager.hover_range((1, seq), (&w, "a.fk"), &value)
+    };
+    let empty = Some(CodeRange { from: 4, to: 4 });
+    assert_eq!(range(0, (1, 1), (1, 1)), empty);
+    assert_eq!(range(0, (1, 1), (0, 1)), None);
+    assert_eq!(range(0, (0, 0), (2, 0)), None);
+    assert_eq!(range(1, (0, 0), (0, 1)), None);
+    let other = fixture
+        .manager
+        .hover_range((2, 0), (&w, "a.fk"), &json!({}));
+    assert_eq!(other, None);
+}
+
+/// The outline (30.4c) of `a.fk`, asked of a server started with `modes`.
+async fn outline_of(modes: &[&str]) -> Control {
+    let mut fixture = Fixture::new(modes);
+    let w = fixture.worktree("w");
+    // Lines of 10 characters: `line`:`character` is at `line * 11 + character`.
+    fixture.open("a.fk", &"0123456789\n".repeat(5002));
+    fixture.status(CodeState::Ready).await;
+    outline::ask(&fixture.manager, (1, 0), (&w, "a.fk"), 4)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_servers_outline_is_its_tree_or_list_flattened_and_capped() {
+    use hive_protocol::{CODE_SYMBOLS, CodeSymbol, SymbolKind};
+    let at = |name: &str, kind, line: u32, character: u32, depth| CodeSymbol {
+        name: name.into(),
+        kind,
+        at: line * 11 + character,
+        depth,
+    };
+    let Control::Symbols { id, items, .. } = outline_of(&["symbols"]).await else {
+        panic!("no symbols");
+    };
+    assert_eq!(id, 4);
+    assert_eq!(
+        items,
+        [
+            at("Outer", SymbolKind::Class, 0, 6, 0),
+            at("inner", SymbolKind::Method, 1, 4, 1),
+            at("free", SymbolKind::Function, 3, 9, 0),
+        ]
+    );
+    let Control::Symbols { items, .. } = outline_of(&["symbols", "symbols-flat"]).await else {
+        panic!("no symbols");
+    };
+    assert_eq!(
+        items,
+        [
+            at("Outer", SymbolKind::Class, 0, 2, 0),
+            at("inner", SymbolKind::Method, 1, 2, 0),
+            at("free", SymbolKind::Function, 3, 2, 0),
+        ]
+    );
+    let Control::Symbols {
+        items, truncated, ..
+    } = outline_of(&["symbols", "symbols-many"]).await
+    else {
+        panic!("no symbols");
+    };
+    assert!(truncated);
+    assert_eq!(items.len(), CODE_SYMBOLS);
+    let last = at("v4998", SymbolKind::Variable, 4999, 4, 1);
+    assert_eq!(items[CODE_SYMBOLS - 1], last);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outline_asked_about_an_older_text_says_so() {
+    let mut fixture = Fixture::new(&["symbols"]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    // A file no server may see, or another session's: no server for it.
+    fixture.open_in("w", "b.fk", None);
+    for (session, path) in [(1, "b.fk"), (2, "a.fk")] {
+        let asked = outline::ask(&fixture.manager, (session, 0), (&w, path), 4).await;
+        let Some(Control::Symbols { error, .. }) = asked else {
+            panic!("no symbols");
+        };
+        assert_eq!(error.as_deref(), Some("No language server for this file"));
+    }
+    assert_eq!(fixture.edit(1, &[(0, 0, "y")]), Ok(()));
+    let asked = outline::ask(&fixture.manager, (1, 0), (&w, "a.fk"), 5)
+        .await
+        .unwrap();
+    let Control::Symbols { items, error, .. } = asked else {
+        panic!("no symbols");
+    };
+    assert!(items.is_empty());
+    let changed = "The file changed while its outline was asked for";
+    assert_eq!(error.as_deref(), Some(changed));
+    // The server was never asked.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let asked = log_lines(&fixture.log());
+    assert!(!asked.iter().any(|l| l["method"] == outline::METHOD));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outline_whose_text_moved_on_before_the_answer_says_so() {
+    let mut fixture = Fixture::new(&["symbols", "symbols-slow"]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", &"0123456789\n".repeat(5));
+    fixture.status(CodeState::Ready).await;
+    let manager = fixture.manager.clone();
+    let place = w.clone();
+    let asked =
+        tokio::spawn(async move { outline::ask(&manager, (1, 0), (&place, "a.fk"), 6).await });
+    // Asked at 0; an edit lands while the server takes 500 ms to answer.
+    fixture.logged(outline::METHOD, 1).await;
+    assert_eq!(fixture.edit(1, &[(0, 0, "y")]), Ok(()));
+    let Some(Control::Symbols { items, error, .. }) = asked.await.unwrap() else {
+        panic!("no symbols");
+    };
+    assert!(items.is_empty());
+    let changed = "The file changed while its outline was asked for";
+    assert_eq!(error.as_deref(), Some(changed));
+    // `cancel_query` while the server takes its time: no answer at all.
+    let manager = fixture.manager.clone();
+    let place = w.clone();
+    let asked =
+        tokio::spawn(async move { outline::ask(&manager, (1, 1), (&place, "a.fk"), 9).await });
+    fixture.logged(outline::METHOD, 2).await;
+    fixture.manager.cancel((1, 9));
+    assert_eq!(asked.await.unwrap(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_lists_no_symbols_is_not_asked_for_them() {
+    let mut fixture = Fixture::new(&[]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    let asked = outline::ask(&fixture.manager, (1, 0), (&w, "a.fk"), 7)
+        .await
+        .unwrap();
+    let Control::Symbols { items, error, .. } = asked else {
+        panic!("no symbols");
+    };
+    assert!(items.is_empty());
+    assert_eq!(error.as_deref(), Some("No language server for this file"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let asked = log_lines(&fixture.log());
+    assert!(!asked.iter().any(|l| l["method"] == outline::METHOD));
+    // Not open: the request says why, as before.
+    let other = outline::ask(&fixture.manager, (1, 0), (&w, "b.fk"), 8)
+        .await
+        .unwrap();
+    let Control::Symbols { error, .. } = other else {
+        panic!("no symbols");
+    };
+    assert_eq!(error.as_deref(), Some("No language server for this file"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outline_asked_before_its_server_is_up_says_it_is_not_ready() {
+    let fixture = Fixture::new(&["symbols", "slow-init"]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "x");
+    let asked = outline::ask(&fixture.manager, (1, 0), (&w, "a.fk"), 10)
+        .await
+        .unwrap();
+    let Control::Symbols { error, .. } = asked else {
+        panic!("no symbols");
+    };
+    assert_eq!(
+        error.as_deref(),
+        Some("The language server is not ready yet")
+    );
 }

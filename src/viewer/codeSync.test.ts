@@ -4,11 +4,14 @@ import type { CodeChange } from "../protocol";
 import {
   batches,
   type CodeSend,
+  codeSyncOf,
   FLUSH_MS,
+  keepCodeSync,
   MOST_CHANGES,
   MOST_OPEN,
   MOST_TEXT,
   MOST_UNITS,
+  nextQueryId,
   startCodeSync,
   toChanges,
 } from "./codeSync";
@@ -26,6 +29,8 @@ function recorder() {
     open: (text) => sent.push(["open", text]),
     edit: (seq, changes) => sent.push(["edit", seq, changes]),
     close: () => sent.push(["close"]),
+    outline: (id, seq) => sent.push(["outline", id, seq]),
+    cancel: (id) => sent.push(["cancel", id]),
   };
   return { sent, send };
 }
@@ -97,6 +102,30 @@ test("a reopen and a close drop the edits not sent yet", async () => {
   expect(sent).toEqual([["open", "x"], ["open", "ax"], ["close"], ["close"]]);
 });
 
+test("every query gets an id of its own, whatever its kind (30.4a)", () => {
+  const first = nextQueryId();
+  const second = nextQueryId();
+  expect(first).toBeGreaterThanOrEqual(1);
+  expect(second).not.toBe(first);
+});
+
+test("asking for the seq sends the edits waiting first (30.4a)", async () => {
+  const { sent, send } = recorder();
+  const sync = startCodeSync(send, text("x"));
+  syncs.push(sync);
+  expect(sync.seq()).toBe(0);
+  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 1), text("ax"));
+  expect(sync.seq()).toBe(1);
+  expect(sent).toEqual([
+    ["open", "x"],
+    ["edit", 1, [{ from: 0, to: 0, text: "a" }]],
+  ]);
+  expect(sync.seq()).toBe(1);
+  // Not sent again after the pause.
+  await wait(FLUSH_MS + 20);
+  expect(sent).toHaveLength(2);
+});
+
 test("a reopen counts the edits from 1 again, as the service does", async () => {
   const { sent, send } = recorder();
   const sync = startCodeSync(send, text("x"));
@@ -148,4 +177,48 @@ test("a change too large for one message hands the buffer over whole, its edits 
       { from: 0, to: 0, text: big.slice(0, 100_000) },
     ]),
   ).toHaveLength(2);
+});
+
+test("an outline asks about the buffer as it is: the edits waiting go first (30.4c)", async () => {
+  const { sent, send } = recorder();
+  const sync = startCodeSync(send, text("x"));
+  syncs.push(sync);
+  sync.outline(1);
+  sync.edit(ChangeSet.of([{ from: 0, insert: "a" }], 1), text("ax"));
+  sync.outline(2);
+  expect(sent.slice(1)).toEqual([
+    ["outline", 1, 0],
+    ["edit", 1, [{ from: 0, to: 0, text: "a" }]],
+    ["outline", 2, 1],
+  ]);
+  // Nothing left to send later.
+  await wait(FLUSH_MS + 20);
+  expect(sent).toHaveLength(4);
+  // What it hands back cancels that ask.
+  sync.outline(3)();
+  expect(sent.slice(4)).toEqual([
+    ["outline", 3, 1],
+    ["cancel", 3],
+  ]);
+});
+
+test("query ids grow, one counter for every kind of query (30.4c)", () => {
+  const first = nextQueryId();
+  expect(nextQueryId()).toBe(first + 1);
+  expect(first).toBeGreaterThan(0);
+});
+
+test("an open file's sync is found by its key until it is forgotten, not by another's", () => {
+  const { send } = recorder();
+  const first = startCodeSync(send, text("x"));
+  const second = startCodeSync(send, text("x"));
+  syncs.push(first, second);
+  const forgetFirst = keepCodeSync("k", first);
+  expect(codeSyncOf("k")).toBe(first);
+  const forgetSecond = keepCodeSync("k", second);
+  // The first's going leaves the second's in place.
+  forgetFirst();
+  expect(codeSyncOf("k")).toBe(second);
+  forgetSecond();
+  expect(codeSyncOf("k")).toBeUndefined();
 });

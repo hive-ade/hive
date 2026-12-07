@@ -5,6 +5,7 @@ import {
   commitLine,
   editAuthor,
   editLine,
+  followSessionFocus,
   NO_SESSION,
   probably,
   shortId,
@@ -12,8 +13,17 @@ import {
   whoWrote,
 } from "./provenance";
 import { apply } from "./reduce";
-import { initialState, type LineAsk, setDiffBase, useHive } from "./store";
+import {
+  initialState,
+  type LineAsk,
+  select,
+  setDiffBase,
+  setPanelView,
+  setRightPanel,
+  useHive,
+} from "./store";
 import { transport } from "./transport";
+import { MOCK_REPOS } from "./transport/mock";
 
 afterEach(() => {
   mock.restore();
@@ -104,7 +114,7 @@ test("a live session's answer opens the Sessions view at its edit; others show b
   expect(s.provenance).toBeNull();
   expect(s.rightPanel).toBe("files");
   expect(s.panelView).toBe("sessions");
-  expect(s.sessionFocus).toEqual({ edit, path: "a.ts" });
+  expect(s.sessionFocus).toEqual({ edit, path: "a.ts", opened: true });
   expect(s.openSessionFiles).toEqual(["other", "s"]);
 
   // A probable one shows by the line; "Show session" does what a live one does.
@@ -114,9 +124,48 @@ test("a live session's answer opens the Sessions view at its edit; others show b
   useHive.setState({ sessionFocus: null });
   showSession(edit, "a.ts");
   expect(useHive.getState().provenance).toBeNull();
-  expect(useHive.getState().sessionFocus).toEqual({ edit, path: "a.ts" });
+  expect(useHive.getState().sessionFocus).toEqual({ edit, path: "a.ts", opened: false });
   // Its files list was open already.
   expect(useHive.getState().openSessionFiles).toEqual(["other", "s"]);
+});
+
+test("the found edit stays while its Sessions view shows, and goes once the view is left", () => {
+  const [shop] = MOCK_REPOS;
+  const [main, login] = shop.worktrees;
+  const stop = followSessionFocus();
+  apply({ type: "projects", projects: [shop] });
+  select(main.id);
+  const found = () => useHive.getState().sessionFocus;
+  const lists = () => useHive.getState().openSessionFiles;
+  const show = () => showSession(edit, "a.ts");
+
+  // Shown: kept through anything else, its files list open.
+  show();
+  useHive.setState({ sessionsError: "x" });
+  expect(found()).toEqual({ edit, path: "a.ts", opened: true });
+  expect(lists()).toEqual(["s"]);
+  // Another tab: gone, and the list it opened closed.
+  setPanelView("files");
+  expect(found()).toBeNull();
+  expect(lists()).toEqual([]);
+
+  // The panel closed: gone; a list open before it stays open.
+  useHive.setState({ openSessionFiles: ["s"] });
+  show();
+  setRightPanel(null);
+  expect(found()).toBeNull();
+  expect(lists()).toEqual(["s"]);
+
+  // Another worktree shown: gone.
+  show();
+  select(login.id);
+  expect(found()).toBeNull();
+
+  // A view that was not showing it leaves it alone, and so does the next edit found.
+  useHive.setState({ sessionFocus: { edit, path: "b.ts", opened: false }, panelView: "files" });
+  select(main.id);
+  expect(found()).toEqual({ edit, path: "b.ts", opened: false });
+  stop();
 });
 
 test("a session's files are kept by session", () => {

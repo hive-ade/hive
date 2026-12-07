@@ -246,6 +246,10 @@ test("conflicts are equal chords in contexts that meet; the user's chord runs", 
     overlap("terminal", "terminal"),
   ]).toEqual([true, true, true]);
   expect(overlap("terminal", "markdown")).toBe(false);
+  // An editable Markdown file is both (30.2b); a terminal is never a file.
+  expect([overlap("editor", "markdown"), overlap("markdown", "editor")]).toEqual([true, true]);
+  expect([overlap("terminal", "editor"), overlap("editor", "terminal")]).toEqual([false, false]);
+  expect(overlap("editor", "editor")).toBe(true);
   const commands = [A, B, T, M];
   // A terminal's and a Markdown file's chord never meet.
   expect(conflicts(commands, bindings({}, commands, "windows")).size).toBe(0);

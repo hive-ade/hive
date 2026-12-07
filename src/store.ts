@@ -57,6 +57,7 @@ import type {
   Mention,
   NameCheck,
   NotificationPermission,
+  Occurrences,
   PresencePerson,
   ProgressState,
   Project,
@@ -73,6 +74,7 @@ import type {
   ShareRole,
   SharingState,
   Space,
+  Symbols,
   TableEdit,
   TableText,
   ThemeInfo,
@@ -222,8 +224,11 @@ export type Lines = { from: number; to: number };
 export type LineAsk = OpenFile & { line: number; side: LineSide; x: number; y: number };
 /** The last line asked about, with the service's answer once it came (null until then). */
 export type Provenance = LineAsk & { origin: LineOrigin | null };
-/** The edit the Sessions view shows (27.5): its session's row, with file `path` highlighted. */
-export type SessionFocus = { edit: LineEdit; path: string };
+/**
+ * The edit the Sessions view shows (27.5): its session's row, with file `path` highlighted;
+ * `opened` when showing it opened the session's files list (closed again with it).
+ */
+export type SessionFocus = { edit: LineEdit; path: string; opened: boolean };
 /** A session's changed files, as the service last listed them (27.5). */
 export type SessionFiles = { files: SessionFile[]; truncated: boolean };
 
@@ -716,8 +721,15 @@ export type HiveState = {
   codeFiles: Record<string, string | null>;
   /** The last server log asked for ("Show log"), until closed. */
   codeLog: { worktree: string; language: string; text: string } | null;
+  /** The last outline the service answered (30.4c), kept only for the `id` the palette asked. */
+  symbols: Symbols | null;
   /** The language servers this Mac's service finds (Settings, 30.2a); null until asked. */
   codeServers: CodeServerInfo[] | null;
+  /**
+   * The last `occurrences` any service answered (30.2b), whichever host: the editor that asked
+   * takes it by its query's id (one id space for the app).
+   */
+  occurrences: (Occurrences & { host: string | null }) | null;
   /** The last folder listing for "Add project". */
   dirs: Dirs | null;
   /** A shared service's terminals (29.14a, `terminals`), to watch from the sidebar. */
@@ -729,7 +741,8 @@ export type HiveState = {
   /** Older sessions were left out of the list. */
   sessionsTruncated: boolean;
   /** A line to show once the open file's text is there (a search result), then cleared. */
-  gotoLine: (OpenFile & { line: number }) | null;
+  /** `at`, a UTF-16 offset (30.4c: a symbol of the outline), wins over `line` where given. */
+  gotoLine: (OpenFile & { line: number; at?: number }) | null;
   /** The other apps of the host's shared service and where they are (29.15, `presence`). */
   presence: PresencePerson[];
   /**
@@ -888,6 +901,8 @@ export const initialState: HiveState = {
   codeStatus: {},
   codeFiles: {},
   codeLog: null,
+  occurrences: null,
+  symbols: null,
   codeServers: null,
   dirs: null,
   sharedTerminals: [],
@@ -958,6 +973,7 @@ export const HOST_FIELDS = [
   "codeStatus",
   "codeFiles",
   "codeLog",
+  "symbols",
   "dirs",
   "pulls",
   "openPull",

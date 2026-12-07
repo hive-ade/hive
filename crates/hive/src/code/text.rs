@@ -42,16 +42,25 @@ impl Doc {
 
     /// The offset of `position`; `None` past its line (its break) or the text.
     pub fn offset(&self, position: Position) -> Option<usize> {
+        self.offsets(&[position]).pop().flatten()
+    }
+
+    /// The offset of each of `positions`, as [`Doc::offset`] gives it, the lines counted once
+    /// for all of them (a server's answer may hold a thousand).
+    pub fn offsets(&self, positions: &[Position]) -> Vec<Option<usize>> {
         let starts = starts(&self.units);
-        let line = usize::try_from(position.line).ok()?;
-        let start = *starts.get(line)?;
-        // A line ends where the next starts (its break included); the last one at the end.
-        let end = starts
-            .get(line + 1)
-            .copied()
-            .unwrap_or(self.units.len() + 1);
-        let at = start + usize::try_from(position.character).ok()?;
-        (at < end).then_some(at)
+        let offset = |position: &Position| {
+            let line = usize::try_from(position.line).ok()?;
+            let start = *starts.get(line)?;
+            // A line ends where the next starts (its break included); the last one at the end.
+            let end = starts
+                .get(line + 1)
+                .copied()
+                .unwrap_or(self.units.len() + 1);
+            let at = start + usize::try_from(position.character).ok()?;
+            (at < end).then_some(at)
+        };
+        positions.iter().map(offset).collect()
     }
 
     /// Applies `changes` in order, each on the text the one before left; their LSP ranges, each
@@ -275,6 +284,46 @@ mod tests {
         assert!(
             changes < count * 200,
             "{changes:?} against {count:?} for a count"
+        );
+    }
+
+    #[test]
+    fn offsets_are_each_positions_offset() {
+        let doc = Doc::new("a\r\nbé😀\rc\n\nd");
+        let mut seed = 11;
+        let random = |seed: &mut u64| u32::try_from(next(seed) % 8).unwrap();
+        let positions: Vec<Position> = (0..500)
+            .map(|_| at(random(&mut seed), random(&mut seed)))
+            .chain([at(u32::MAX, 0), at(0, u32::MAX)])
+            .collect();
+        let each: Vec<Option<usize>> = positions.iter().map(|&p| doc.offset(p)).collect();
+        assert_eq!(doc.offsets(&positions), each);
+        assert!(each.iter().any(Option::is_some) && each.iter().any(Option::is_none));
+        assert_eq!(doc.offset(at(1, 1)), Some(4));
+        assert_eq!(doc.offsets(&[]), vec![]);
+    }
+
+    #[test]
+    fn a_thousand_offsets_cost_far_less_than_a_count_of_the_text_each() {
+        // Against one count of the whole text, timed alike (best of three, interleaved), so a
+        // loaded machine slows both: a count per position would take some 1,000 of them.
+        let (text, _) = thousand_changes();
+        let doc = Doc::new(&text);
+        let positions: Vec<Position> = (0..1000).map(|i| at(i, 5)).collect();
+        let fastest = |times: &mut Vec<std::time::Duration>| times.iter().min().copied().unwrap();
+        let (mut count, mut offsets) = (Vec::new(), Vec::new());
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            assert_eq!(doc.position(doc.units.len()).line, 1000);
+            count.push(start.elapsed());
+            let start = std::time::Instant::now();
+            assert_eq!(doc.offsets(&positions)[999], Some(999 * 1024 + 5));
+            offsets.push(start.elapsed());
+        }
+        let (count, offsets) = (fastest(&mut count), fastest(&mut offsets));
+        assert!(
+            offsets < count * 50,
+            "{offsets:?} against {count:?} for a count"
         );
     }
 

@@ -1,4 +1,4 @@
-import type { CodeServerInfo, CodeStatus, ServiceMessage, Settings } from "../protocol";
+import type { CodeServerInfo, CodeStatus, CodeSymbol, ServiceMessage, Settings } from "../protocol";
 
 // The fake service's language servers (30.2a), with fixed answers: a TypeScript server in each
 // project's node_modules, no rust-analyzer, and pyright on the PATH.
@@ -39,14 +39,49 @@ export const MOCK_CODE_SERVERS: CodeServerInfo[] = [
   },
 ];
 
+/**
+ * What `outline` answers for a file whose server is ready: offsets in the mock's
+ * src/server.ts (lines "// server line N"), "total" on its 10th line.
+ */
+export const MOCK_SYMBOLS: CodeSymbol[] = [
+  { name: "Cart", kind: "class", at: 47, depth: 0 },
+  { name: "items", kind: "property", at: 53, depth: 1 },
+  { name: "add", kind: "method", at: 87, depth: 1 },
+  { name: "total", kind: "method", at: 155, depth: 1 },
+  { name: "formatPrice", kind: "function", at: 259, depth: 0 },
+];
+
 /** What `get_code_log` answers. */
 export const MOCK_CODE_LOG = "Starting the server…\nerror: tsconfig.json: unknown option";
+
+/** What `hover` answers over a name of a TypeScript file whose server is ready. */
+export const MOCK_HOVER =
+  "```typescript\nfunction greet(name: string): string\n```\n\nSays hello to **name**.";
 
 /** The fake service's language for a file, by its name (the service decides it). */
 function language(path: string): string | null {
   if (/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path)) return "typescript";
   if (path.endsWith(".rs")) return "rust";
   return null;
+}
+
+const WORD = /[\p{L}\p{N}_$]/u;
+
+/** The whole-word matches of the name at (or just before) `at` in `text`, as offsets. */
+export function wordMatches(text: string, at: number): { from: number; to: number }[] {
+  let from = at;
+  while (from > 0 && WORD.test(text[from - 1] ?? "")) from--;
+  let to = at;
+  while (to < text.length && WORD.test(text[to] ?? "")) to++;
+  const word = text.slice(from, to);
+  if (!word) return [];
+  const ranges: { from: number; to: number }[] = [];
+  for (let i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + word.length)) {
+    const end = i + word.length;
+    if (!WORD.test(text[i - 1] ?? "") && !WORD.test(text[end] ?? ""))
+      ranges.push({ from: i, to: end });
+  }
+  return ranges;
 }
 
 /** The project settings' allowed flag (`code`), absent until answered. */
@@ -62,8 +97,8 @@ export function createMockCode(
   settings: () => Settings,
   trusted: (project: string, allowed: boolean) => void,
 ) {
-  /** The files open in the editor, by worktree and path. */
-  const open = new Map<string, { worktree: string; path: string }>();
+  /** The files open in the editor, by worktree and path, with the text they were opened with. */
+  const open = new Map<string, { worktree: string; path: string; text: string }>();
   const status = (
     worktree: string,
     path: string | null,
@@ -104,8 +139,8 @@ export function createMockCode(
     return [indexing, status(worktree, null, lang, "ready")];
   }
   return {
-    codeOpen(worktree: string, path: string) {
-      open.set(`${worktree}\n${path}`, { worktree, path });
+    codeOpen(worktree: string, path: string, text = "") {
+      open.set(`${worktree}\n${path}`, { worktree, path, text });
       for (const m of statusOf(worktree, path)) send(m);
     },
     codeClose(worktree: string, path: string) {
@@ -127,6 +162,36 @@ export function createMockCode(
     },
     listCodeServers() {
       send({ type: "code_servers", servers: MOCK_CODE_SERVERS });
+    },
+    /**
+     * `find_occurrences` (30.2b): a ready server's answer, the whole-word matches of the name
+     * at `at` in the text the file was opened with (its edits are not kept); else none, from
+     * "text", for the editor to find.
+     */
+    findOccurrences(id: number, worktree: string, path: string, at: number) {
+      const file = open.get(`${worktree}\n${path}`);
+      const ready = statusOf(worktree, path).at(-1);
+      if (!file || ready?.type !== "code_status" || ready.state !== "ready") {
+        send({ type: "occurrences", id, ranges: [], source: "text" });
+        return;
+      }
+      send({ type: "occurrences", id, ranges: wordMatches(file.text, at), source: "server" });
+    },
+    /** Its fixed text for an open file whose server is ready, else nothing (no text fallback). */
+    hover(id: number, worktree: string, path: string) {
+      const last = statusOf(worktree, path).at(-1);
+      const ready =
+        open.has(`${worktree}\n${path}`) && last?.type === "code_status" && last.state === "ready";
+      send({ type: "hover_info", id, markdown: ready ? MOCK_HOVER : "", range: null });
+    },
+    /** The same symbols for any open file whose server is ready (30.4c), else why not. */
+    outline(id: number, worktree: string, path: string) {
+      const last = statusOf(worktree, path).at(-1);
+      const up = last?.type === "code_status" && last.state === "ready";
+      const ready = up && open.has(`${worktree}\n${path}`);
+      const items = ready ? MOCK_SYMBOLS : [];
+      const error = ready ? null : "No language server for this file";
+      send({ type: "symbols", id, items, truncated: false, error });
     },
   };
 }

@@ -706,6 +706,17 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return { codeLog: { worktree: m.worktree, language: m.language, text: m.text } };
     case "code_servers":
       return { codeServers: m.servers };
+    case "occurrences":
+      return {
+        occurrences: { id: m.id, ranges: m.ranges, source: m.source, host: m.host ?? null },
+      };
+    case "symbols": {
+      const { id, items, truncated, error } = m;
+      // Each outline is answered on its own, so a late answer may come after a newer one: ids
+      // only grow (`nextQueryId`), so the newer stays.
+      if (s.symbols && id < s.symbols.id) return {};
+      return { symbols: { id, items, truncated, error } };
+    }
     case "file_op_failed":
       // Under the dialog's field, else (a drag) as a toast.
       return s.fileDialog?.worktree === m.worktree
@@ -729,6 +740,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "move_session_failed":
     case "restore_sessions":
     case "editor_target":
+    case "hover_info":
     case "notification_clicked":
     case "quit_requested":
     case "menu":
@@ -948,6 +960,8 @@ const SHARED_FIELDS = [
   "sharing",
   "mentions",
   "links",
+  // A query's answer (30.2b): its editor takes it by its id, whichever host is shown.
+  "occurrences",
 ] as const;
 
 /**

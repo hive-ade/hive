@@ -121,6 +121,10 @@ sort! {
         | TrustProject
         | GetCodeLog
         | ListCodeServers
+        | FindOccurrences
+        | CancelQuery
+        | Hover
+        | Outline
         | GetSettings
         | Resync
         | SetSettings
@@ -240,6 +244,9 @@ sort! {
         | CodeStatus
         | CodeLog
         | CodeServers
+        | Occurrences
+        | HoverInfo
+        | Symbols
         | EditorTarget
         | Settings
         | SettingsFailed
@@ -988,6 +995,27 @@ fn samples() -> Vec<Control> {
                 version: Some(s("rust-analyzer 1.95.0")),
                 note: None,
             }],
+        },
+        HoverInfo {
+            id: 7,
+            markdown: s("```rust\nfn main()\n```"),
+            range: Some(CodeRange { from: 3, to: 7 }),
+        },
+        Occurrences {
+            id: 8,
+            ranges: vec![CodeRange { from: 4, to: 9 }],
+            source: CodeSource::Server,
+        },
+        Symbols {
+            id: 3,
+            items: vec![CodeSymbol {
+                name: s("main"),
+                kind: SymbolKind::Function,
+                at: 40,
+                depth: 1,
+            }],
+            truncated: false,
+            error: None,
         },
         EditorTarget {
             worktree: s("/r"),

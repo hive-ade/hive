@@ -19,6 +19,7 @@ import { initialState, openModal, renderedShown, select, setOpenFile, useHive } 
 import { closeTerminal, openTerminal, terminal } from "./terminals";
 import { transport } from "./transport";
 import { agentStatus, MOCK_GROUP, MOCK_REPOS } from "./transport/mock";
+import type { EditBuffer } from "./viewer/buffer";
 
 detachAfterAll();
 
@@ -725,4 +726,22 @@ test("a dead key or a composing key is never a shortcut, even on an Alt chord's 
   // The same chord, not composing, runs.
   expect(press({ key: "e", code: "KeyE", altKey: true })).toBe(true);
   expect(useHive.getState().modal).toBe("palette");
+});
+
+test("F7 and Shift+F7 go round the occurrences only while an editable file is shown (30.2b)", () => {
+  const f7 = (shiftKey = false) => shortcut(new KeyboardEvent("keydown", { key: "F7", shiftKey }));
+  // A terminal, or a file shown read-only: not theirs (F7 goes on to the terminal).
+  useHive.setState({ fileShown: false, edit: null });
+  expect([f7(), f7(true)]).toEqual([null, null]);
+  useHive.setState({ fileShown: true, edit: null });
+  expect([f7(), f7(true)]).toEqual([null, null]);
+  // An editable file's text shown, its editor not there yet: they run and move nothing.
+  useHive.setState({ fileShown: true, edit: {} as EditBuffer });
+  const [next, previous] = [f7(), f7(true)];
+  expect(next).not.toBeNull();
+  expect(previous).not.toBeNull();
+  expect(next).not.toBe(previous);
+  next?.();
+  previous?.();
+  expect(document.querySelector(".cm-editor")).toBeNull();
 });

@@ -68,6 +68,8 @@ const SIZES: &[(&str, &str, (u64, u64))] = &[
 pub(crate) const PEOPLE: usize = 128;
 /// The most mentions a remote's `mentions` lists (29.17: its service keeps 100 a person).
 pub(crate) const MENTIONS: usize = hive_protocol::multiplayer::MENTIONS_MOST;
+/// The most symbols in a remote's `symbols` (30.4c: its service sends at most 5,000).
+pub(crate) const SYMBOLS: usize = hive_protocol::CODE_SYMBOLS;
 /// The most items of any other list in a remote's message (its service lists at most 50,000
 /// files).
 pub(crate) const LIST: usize = 50_000;
@@ -123,6 +125,8 @@ const CLIPPED_IN: &[(&str, &str)] = &[
 pub(crate) const LONG_TEXT: usize = 4096;
 /// The most characters of a remote language server's log (30.2a: its service keeps 64 KiB).
 pub(crate) const CODE_LOG: usize = hive_protocol::CODE_LOG_LIMIT;
+/// The most bytes of a remote's hover (30.4a: its service sends 32 KiB).
+pub(crate) const HOVER: usize = hive_protocol::HOVER_LIMIT;
 
 /// Fields of one type's messages clipped at [`LONG_TEXT`].
 const CLIPPED_LONG: &[(&str, &str)] = &[("comments", "body")];
@@ -354,10 +358,15 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
             return Err(format!("sent {len} {list}, over the {most} the app takes"));
         }
     }
-    let mentions = message["items"].as_array().map_or(0, Vec::len);
-    if kind == "mentions" && mentions > MENTIONS {
+    let items = message["items"].as_array().map_or(0, Vec::len);
+    if kind == "mentions" && items > MENTIONS {
         return Err(format!(
-            "sent {mentions} mentions, over the {MENTIONS} the app takes"
+            "sent {items} mentions, over the {MENTIONS} the app takes"
+        ));
+    }
+    if kind == "symbols" && items > SYMBOLS {
+        return Err(format!(
+            "sent {items} symbols, over the {SYMBOLS} the app takes"
         ));
     }
     walk(message, &kind, "")
@@ -380,6 +389,10 @@ fn walk(value: &mut Value, kind: &str, key: &str) -> Result<(), String> {
                 text.truncate(text.floor_char_boundary(CODE_LOG));
                 text.push('…');
             }
+            Ok(())
+        }
+        Value::String(text) if (kind, key) == ("hover_info", "markdown") => {
+            text.truncate(text.floor_char_boundary(HOVER));
             Ok(())
         }
         Value::String(text) if CLIPPED.contains(&key) || CLIPPED_IN.contains(&(kind, key)) => {

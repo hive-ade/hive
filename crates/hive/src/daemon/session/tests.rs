@@ -699,3 +699,25 @@ fn an_own_terminal_watched_counts_its_queue_and_is_listed_until_disowned() {
     watched.disown(3);
     assert!(watched.watches(3));
 }
+
+#[test]
+fn every_message_of_a_worktree_or_project_audience_names_its_place() {
+    // The protocol's sample of every message the app receives (9.25): a teammate's session
+    // filters each by the place its audience reads, so none may lack it.
+    let samples: Vec<Control> = serde_json::from_str(include_str!(
+        "../../../../hive-protocol/tests/app-messages.json"
+    ))
+    .unwrap();
+    let mut placed = 0;
+    for message in &samples {
+        let place = match roles::audience(message) {
+            Audience::Status | Audience::Worktree => worktree_of(message).map(str::to_owned),
+            Audience::Project => project_of(message).map(|p| p.id.clone()),
+            Audience::ProjectId => project_id_of(message).map(str::to_owned),
+            _ => continue,
+        };
+        assert!(place.is_some_and(|p| !p.is_empty()), "{message:?}");
+        placed += 1;
+    }
+    assert!(placed > 30, "{placed}");
+}

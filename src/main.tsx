@@ -12,6 +12,7 @@ import {
   followView,
 } from "./follow";
 import { followPerson, stopOnInput } from "./following";
+import { followSessionFocus } from "./provenance";
 import { setFocused, setSystemAppearance, setVisible } from "./store";
 import { followTheme, showSavedLook } from "./theme";
 import { transport } from "./transport";
@@ -34,6 +35,7 @@ followPerson();
 stopOnInput();
 followDock();
 followTray();
+followSessionFocus();
 watchColorScheme(setSystemAppearance);
 placeDialogs(document.body);
 // Before the first render: the last run's look (18.33, checked by `savedLook`; else the style

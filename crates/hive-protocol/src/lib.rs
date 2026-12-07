@@ -1586,6 +1586,68 @@ pub enum Control {
     CodeServers {
         servers: Vec<CodeServerInfo>,
     },
+    /// App → service (30.4a): the server's type and docs for the name at `at` (a UTF-16 offset)
+    /// of the open file `path`, in its text at `seq` (its last `code_edit`'s, 0 after
+    /// `code_open`). Answered by `HoverInfo` with `id`.
+    Hover {
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        at: u32,
+    },
+    /// The answer to `hover` `id` (30.4a): the server's text as Markdown, at most
+    /// [`HOVER_LIMIT`] bytes; empty when there is none to show (no server, one that cannot
+    /// hover, a text that changed since, a failure). `range` is the name it is about, when the
+    /// server said.
+    HoverInfo {
+        id: u64,
+        markdown: String,
+        range: Option<CodeRange>,
+    },
+    /// App → service (30.2b): the occurrences in the open file `path` of the symbol at the
+    /// UTF-16 offset `at` of its text at the session's edit `seq` (`documentHighlight`).
+    /// Answered by `Occurrences` with the same `id`, nothing when the text moved past `seq` or
+    /// it was cancelled.
+    FindOccurrences {
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        at: u32,
+    },
+    /// The occurrences `FindOccurrences` `id` asked for, at most [`OCCURRENCES_LIMIT`], each a
+    /// UTF-16 range of the text at its `seq`; `source` `text` with none when no server answers
+    /// for the file (none, not ready, or without `documentHighlight`): the editor finds the
+    /// whole-word matches itself (Q3).
+    Occurrences {
+        id: u64,
+        ranges: Vec<CodeRange>,
+        source: CodeSource,
+    },
+    /// App → service (30.2b): the query `id` (any of the app's code queries: hover,
+    /// occurrences…) is no longer wanted; its server is sent `$/cancelRequest`. Nothing is
+    /// answered.
+    CancelQuery {
+        id: u64,
+    },
+    /// App → service (30.4c): the symbols of `path`, open in the editor at its edit `seq`
+    /// (LSP's `documentSymbol`). Answered by `Symbols` with the same `id`.
+    Outline {
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+    },
+    /// The file's symbols in document order, a nested one after its parent with one more
+    /// `depth`; at most [`CODE_SYMBOLS`] (`truncated` when the server listed more). `error`
+    /// says why there are none: no server answers for the file, or it failed.
+    Symbols {
+        id: u64,
+        items: Vec<CodeSymbol>,
+        truncated: bool,
+        error: Option<String>,
+    },
     /// App → service: where Windows sees this file, to open it with its default app; an empty
     /// `path` is the worktree's folder, for the Windows Explorer. With `reveal`, a file or
     /// folder to show in the Explorer or the Finder, never to open (D19.1). Answered by
@@ -3045,6 +3107,8 @@ pub const CODE_CHANGES: usize = 1000;
 pub const CODE_EDIT_TEXT: usize = 1_048_576; // 1 MiB
 /// The most bytes of a server's error output kept, for `code_log`.
 pub const CODE_LOG_LIMIT: usize = 65_536;
+/// The most bytes of a `hover_info`'s Markdown (30.4a, spike §6.3).
+pub const HOVER_LIMIT: usize = 32_768;
 
 /// One edit of an open file's buffer (30.2a): the text from `from` to `to` (UTF-16 offsets in
 /// the text before it) replaced by `text`.
@@ -3053,6 +3117,65 @@ pub struct CodeChange {
     pub from: u32,
     pub to: u32,
     pub text: String,
+}
+
+/// The most occurrences in one `occurrences` (30.2b, spike §6.3's document highlights).
+pub const OCCURRENCES_LIMIT: usize = 1000;
+
+/// A range of an open file's text (30.4a, 30.2b): UTF-16 offsets, as [`CodeChange`]'s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeRange {
+    pub from: u32,
+    pub to: u32,
+}
+
+/// Who found a query's answer (30.2b): the language server, or none answers and the editor
+/// finds text matches itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeSource {
+    Server,
+    Text,
+}
+
+/// The most symbols one `symbols` lists (30.4c, spike §6.3).
+pub const CODE_SYMBOLS: usize = 5000;
+
+/// One symbol of a file's outline (30.4c): where its name starts, a UTF-16 offset in the
+/// text asked about, and how deeply it is nested.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeSymbol {
+    pub name: String,
+    pub kind: SymbolKind,
+    pub at: u32,
+    pub depth: u32,
+}
+
+/// What a symbol is: LSP's 26 kinds folded into the few the outline shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SymbolKind {
+    /// A file, module, namespace or package.
+    Module,
+    Class,
+    Interface,
+    Struct,
+    Enum,
+    /// An enum's member.
+    Member,
+    /// A function or an operator.
+    Function,
+    /// A method or a constructor.
+    Method,
+    /// A property, field or key.
+    Property,
+    Variable,
+    /// A constant, or a literal (string, number, boolean, null).
+    Constant,
+    /// A type parameter.
+    Type,
+    /// Anything else (an array, object or event, or a kind LSP does not define).
+    Other,
 }
 
 /// A worktree's language server's state, as the file's header shows it (30.2a, spike §6.6).
