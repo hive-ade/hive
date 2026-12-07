@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
 import { mod } from "./host";
 
 // The file outline (30.4c) on the fake service: "@" in the palette lists the open file's
@@ -38,6 +39,8 @@ test("outline: @ in the palette lists the open file's symbols and goes to one", 
     "formatPrice",
   ]);
   await expect(symbols.getByRole("button", { name: /^add/ })).toContainText("method");
+  // The names only: the grey kind and the hints (`--text-3`) are 3.6:1, the human's to decide.
+  await expectNoAxeViolations(page, [".palette .picker-name"]);
   await field.fill("@total");
   await expect(symbols.locator(".picker-name")).toHaveText(["total"]);
   await page.keyboard.press("Enter");

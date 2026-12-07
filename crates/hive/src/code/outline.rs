@@ -1,5 +1,5 @@
-//! A file's outline (30.4c, spike §7): `outline` asks the file's server for its symbols
-//! (`textDocument/documentSymbol`) and `symbols` answers with them as one flat list, in
+//! A file's outline (30.4c, spike §8; its limits §6.3): `outline` asks the file's server for
+//! its symbols (`textDocument/documentSymbol`) and `symbols` answers with them as one flat list, in
 //! document order, each nested one right after its parent with one more `depth`. A server
 //! answers with a tree of `DocumentSymbol`s or a flat list of `SymbolInformation`s (depth 0);
 //! either way its answer is untrusted: at most [`CODE_SYMBOLS`], cut where the walk reaches
@@ -11,7 +11,7 @@ use hive_protocol::{CODE_SYMBOLS, CodeState, CodeSymbol, Control, SymbolKind};
 use serde_json::{Map, Value};
 
 use super::text::{Doc, Position};
-use super::{Manager, QueryError};
+use super::{Manager, QueryError, up};
 
 /// The request asked of the server.
 pub const METHOD: &str = "textDocument/documentSymbol";
@@ -117,19 +117,42 @@ fn symbol(item: &Value, parent: Option<usize>, depth: u32) -> Option<Found> {
 }
 
 /// `outline` `id` of the session's open file at its edit `seq`: asked of its server, its places
-/// counted in the text still at `seq` (one that moved on meanwhile is `Outdated`).
+/// counted in the text still at `seq` (one that moved on meanwhile is `Outdated`). A server up
+/// that lists no symbols (`initialize` did not say `documentSymbolProvider`) is not asked, as
+/// hover's (30.4a): no server for the outline.
 pub async fn ask(
     manager: &Manager,
     (session, seq): (u64, u64),
     place: (&str, &str),
     id: u64,
 ) -> Control {
+    if manager.lists_no_symbols(place) {
+        return answer(id, Err(QueryError::NoServer(CodeState::Unsupported)));
+    }
     let asked = manager.request((session, seq), place, METHOD, Map::new(), Some(id));
     let answered = asked.await.and_then(|value| {
         let text = manager.text_at((session, seq), place);
         Ok((value, text.ok_or(QueryError::Outdated)?))
     });
     answer(id, answered)
+}
+
+impl Manager {
+    /// Whether the open file's server is up and did not say it lists symbols.
+    fn lists_no_symbols(&self, (worktree, path): (&str, &str)) -> bool {
+        let state = self.state();
+        let Some(doc) = state.docs.get(&(worktree.to_owned(), path.to_owned())) else {
+            return false;
+        };
+        let key = (worktree.to_owned(), doc.language.clone());
+        // `true` or the server's options.
+        up(&state, &key).is_some_and(|(running, _)| {
+            matches!(
+                running.capabilities()["documentSymbolProvider"],
+                Value::Null | Value::Bool(false)
+            )
+        })
+    }
 }
 
 /// `symbols` for the `outline` `id`, from the server's answer and the text it was about, or

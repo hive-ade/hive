@@ -21,8 +21,10 @@
  *   hover         says it can hover; answers `textDocument/hover` by the position's line:
  *                 0 a string, 1 a list of MarkedStrings with a range, 2 plain text, 3 Markdown
  *                 of 36,000 bytes of "€", 4 a range past the text, any other `null`
+ *   symbols       says it lists symbols (`documentSymbolProvider`)
  *   symbols-flat  answers `textDocument/documentSymbol` with a flat list, not a tree
  *   symbols-many  answers it with 5002 symbols
+ *   symbols-slow  answers it after 500 ms
  *
  * Every message it reads is appended, one per line, to the file a `log=<path>` argument names. Other
  * requests are answered `{"method": <their method>}`; `test/error` with an error, `test/big`
@@ -204,9 +206,10 @@ int main(int argc, char **argv) {
     if (strcmp(method, "initialize") == 0) {
       if (has(argc, argv, "slow-init")) sleep(2);
       snprintf(reply, sizeof reply,
-               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d%s}}}",
+               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d%s%s}}}",
                id, has(argc, argv, "full") ? 1 : 2,
-               has(argc, argv, "hover") ? ",\"hoverProvider\":true" : "");
+               has(argc, argv, "hover") ? ",\"hoverProvider\":true" : "",
+               has(argc, argv, "symbols") ? ",\"documentSymbolProvider\":true" : "");
       send_body(reply);
       if (has(argc, argv, "flood")) {
         printf("Content-Length: 17000000\r\n\r\n{");
@@ -260,6 +263,7 @@ int main(int argc, char **argv) {
                  "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"error\":{\"code\":-32000,\"message\":\"it failed\"}}", id);
         send_body(reply);
       } else if (strcmp(method, "textDocument/documentSymbol") == 0) {
+        if (has(argc, argv, "symbols-slow")) usleep(500 * 1000);
         send_symbols(id, has(argc, argv, "symbols-flat"), has(argc, argv, "symbols-many"));
       } else if (strcmp(method, "test/big") == 0) {
         size_t size = 3000 * 6 + 128;

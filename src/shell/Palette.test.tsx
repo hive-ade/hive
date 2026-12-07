@@ -595,6 +595,12 @@ test("@ lists the open file's symbols, indented, filtered as typed; Enter goes t
   const names = [...document.querySelectorAll<HTMLElement>(".picker-name")];
   expect(names.map((n) => n.style.paddingInlineStart)).toEqual(["", "1em", "1em"]);
   expect(screen.getAllByText("method")).toHaveLength(2);
+  // Filtered in document order, not by score ("add" matches best), so each indent holds; by
+  // name, not by kind.
+  type("@a");
+  expect(groups()).toEqual([["Symbols in a.ts", ["Cart", "add", "total"]]]);
+  type("@method");
+  expect(screen.getByText("No matches")).toBeDefined();
   type("@ tot");
   expect(groups()).toEqual([["Symbols in a.ts", ["total"]]]);
   type("@ nothing");
@@ -608,6 +614,16 @@ test("@ lists the open file's symbols, indented, filtered as typed; Enter goes t
     gotoLine: { ...file, at: 90 },
   });
   forget();
+});
+
+test("a late outline answer never replaces a newer one (30.4c)", () => {
+  const answer = (id: number, name: string) =>
+    apply({ type: "symbols", id, items: [symbol(name, 0, 0)], truncated: false, error: null });
+  act(() => answer(5, "newer"));
+  act(() => answer(4, "late"));
+  expect(useHive.getState().symbols?.items[0]?.name).toBe("newer");
+  act(() => answer(6, "newest"));
+  expect(useHive.getState().symbols?.id).toBe(6);
 });
 
 test("@ says why there are no symbols: no file in the editor, no server, none, too many", () => {

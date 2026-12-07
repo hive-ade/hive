@@ -285,7 +285,7 @@ async fn an_open_files_outline_is_its_servers_symbols() {
         language: "fake".into(),
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
-        args: vec![],
+        args: vec!["symbols".into()],
     }];
     let allowed = ProjectSettings {
         code: Some(true),

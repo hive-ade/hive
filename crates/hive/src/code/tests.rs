@@ -1248,7 +1248,7 @@ async fn a_servers_outline_is_its_tree_or_list_flattened_and_capped() {
         at: line * 11 + character,
         depth,
     };
-    let Control::Symbols { id, items, .. } = outline_of(&[]).await else {
+    let Control::Symbols { id, items, .. } = outline_of(&["symbols"]).await else {
         panic!("no symbols");
     };
     assert_eq!(id, 4);
@@ -1260,7 +1260,7 @@ async fn a_servers_outline_is_its_tree_or_list_flattened_and_capped() {
             at("free", SymbolKind::Function, 3, 9, 0),
         ]
     );
-    let Control::Symbols { items, .. } = outline_of(&["symbols-flat"]).await else {
+    let Control::Symbols { items, .. } = outline_of(&["symbols", "symbols-flat"]).await else {
         panic!("no symbols");
     };
     assert_eq!(
@@ -1273,7 +1273,7 @@ async fn a_servers_outline_is_its_tree_or_list_flattened_and_capped() {
     );
     let Control::Symbols {
         items, truncated, ..
-    } = outline_of(&["symbols-many"]).await
+    } = outline_of(&["symbols", "symbols-many"]).await
     else {
         panic!("no symbols");
     };
@@ -1285,7 +1285,7 @@ async fn a_servers_outline_is_its_tree_or_list_flattened_and_capped() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_outline_asked_about_an_older_text_says_so() {
-    let mut fixture = Fixture::new(&[]);
+    let mut fixture = Fixture::new(&["symbols"]);
     let w = fixture.worktree("w");
     fixture.open("a.fk", "x");
     fixture.status(CodeState::Ready).await;
@@ -1311,4 +1311,48 @@ async fn an_outline_asked_about_an_older_text_says_so() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     let asked = log_lines(&fixture.log());
     assert!(!asked.iter().any(|l| l["method"] == outline::METHOD));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_outline_whose_text_moved_on_before_the_answer_says_so() {
+    let mut fixture = Fixture::new(&["symbols", "symbols-slow"]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", &"0123456789\n".repeat(5));
+    fixture.status(CodeState::Ready).await;
+    let manager = fixture.manager.clone();
+    let place = w.clone();
+    let asked =
+        tokio::spawn(async move { outline::ask(&manager, (1, 0), (&place, "a.fk"), 6).await });
+    // Asked at 0; an edit lands while the server takes 500 ms to answer.
+    fixture.logged(outline::METHOD, 1).await;
+    assert_eq!(fixture.edit(1, &[(0, 0, "y")]), Ok(()));
+    let Control::Symbols { items, error, .. } = asked.await.unwrap() else {
+        panic!("no symbols");
+    };
+    assert!(items.is_empty());
+    let changed = "The file changed while its outline was asked for";
+    assert_eq!(error.as_deref(), Some(changed));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_lists_no_symbols_is_not_asked_for_them() {
+    let mut fixture = Fixture::new(&[]);
+    let w = fixture.worktree("w");
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    let asked = outline::ask(&fixture.manager, (1, 0), (&w, "a.fk"), 7).await;
+    let Control::Symbols { items, error, .. } = asked else {
+        panic!("no symbols");
+    };
+    assert!(items.is_empty());
+    assert_eq!(error.as_deref(), Some("No language server for this file"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let asked = log_lines(&fixture.log());
+    assert!(!asked.iter().any(|l| l["method"] == outline::METHOD));
+    // Not open: the request says why, as before.
+    let other = outline::ask(&fixture.manager, (1, 0), (&w, "b.fk"), 8).await;
+    let Control::Symbols { error, .. } = other else {
+        panic!("no symbols");
+    };
+    assert_eq!(error.as_deref(), Some("No language server for this file"));
 }

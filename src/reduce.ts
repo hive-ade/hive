@@ -708,6 +708,9 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return { codeServers: m.servers };
     case "symbols": {
       const { id, items, truncated, error } = m;
+      // Each outline is answered on its own, so a late answer may come after a newer one: ids
+      // only grow (`nextQueryId`), so the newer stays.
+      if (s.symbols && id < s.symbols.id) return {};
       return { symbols: { id, items, truncated, error } };
     }
     case "file_op_failed":

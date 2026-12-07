@@ -236,8 +236,9 @@ function askOutline(key: string | null): number | null {
 }
 
 /**
- * The outline mode's rows: the open file's symbols matching `q`, nested ones indented, each
- * with its kind; or the line said instead (no file in the editor, not answered yet, no server).
+ * The outline mode's rows: the open file's symbols whose name matches `q`, nested ones
+ * indented, each with its kind; or the line said instead (no file in the editor, not answered
+ * yet, no server).
  */
 function outlineView(s: HiveState, q: string, asked: number | null) {
   const file = s.openFile;
@@ -257,7 +258,8 @@ function outlineView(s: HiveState, q: string, asked: number | null) {
       useHive.setState({ gotoLine: { ...file, line: 0, at: symbol.at } });
     },
   }));
-  const items = rank(symbols, q);
+  // In document order, as VS Code's "@": a nested one stays under its parent, so its indent holds.
+  const items = symbols.filter((symbol) => fuzzy(q, symbol.label) !== null);
   const name = `Symbols in ${file.path.split("/").at(-1)}`;
   const groups: Group[] = items.length > 0 ? [{ name, icon: ListBulletsIcon, items }] : [];
   const note = answer.truncated
