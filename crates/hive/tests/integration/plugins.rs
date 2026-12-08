@@ -44,9 +44,19 @@ async fn a_plugins_theme_is_listed_and_shown_and_its_server_runs_in_an_allowed_p
     std::fs::write(env.path("data/hive/plugins.json"), installed.to_string()).unwrap();
     let path = format!("{}:/usr/bin:/bin", bin.display());
     let mut daemon = env.daemon_with(env.hive().env("PATH", path));
-    let mut app = env.app().await;
-    // Read in the background: the themes list gains it once the plugins are read.
+    let mut app = env.connect(Role::App).await;
+    // Read in the background: the plugin first, usable and in use…
+    let plugins = loop {
+        if let Control::Plugins { plugins } = app.plugin_control().await
+            && !plugins.is_empty()
+        {
+            break plugins;
+        }
+    };
+    assert!(plugins[0].enabled && plugins[0].usable, "{plugins:?}");
+    // …then the themes list gains its theme (asked again until the themes are read again).
     loop {
+        app.send(0, Control::ListThemes).await;
         if let Control::Themes { themes, .. } = app.theme_control().await
             && let Some(dawn) = themes.iter().find(|t| t.id == "dusk-pack.dawn")
         {
@@ -57,6 +67,7 @@ async fn a_plugins_theme_is_listed_and_shown_and_its_server_runs_in_an_allowed_p
             );
             break;
         }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     let mut settings = Settings::default();
     settings.appearance.theme = "dusk-pack.dawn".into();
