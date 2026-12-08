@@ -304,7 +304,7 @@ test("a ready server completes after a word or a dot, or when asked, over the ty
     [6, 0, 0],
   ]);
   expect(labels(1)?.slice(0, 3)).toEqual(["const", "console", "ConstantSourceNode"]);
-  expect(answers()[1]?.items[4]).toEqual({
+  expect(answers()[1]?.items[3]).toEqual({
     label: "consoleLog",
     detail: "function consoleLog(message: string): void",
     edit: { from: 2, to: 6, text: "consoleLog(message)" },
