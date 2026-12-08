@@ -2294,7 +2294,7 @@ mod tests {
         let (mine, theirs) = tokio::io::split(client);
         let mut frames = FramedRead::new(mine, FrameCodec);
         let mut to_service = FramedWrite::new(theirs, FrameCodec);
-        let got = controls(&mut frames, 12).await;
+        let got = controls(&mut frames, 13).await;
         let idle = |id: &str| Control::AgentState {
             id: id.into(),
             state: hive_protocol::AgentState::Idle,

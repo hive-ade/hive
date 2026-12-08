@@ -182,7 +182,8 @@ async fn the_layout_merges_the_plugins_then_the_settings() {
     ]});
     std::fs::write(env.path("data/hive/settings.json"), user.to_string()).unwrap();
     let mut daemon = env.daemon();
-    let mut app = env.connect(Role::App).await;
+    // Its settings are not the defaults `connect` expects: the layout's wait skips them.
+    let mut app = env.handshake(Role::App).await;
     let mine = [
         change("statusbar.version", "", Some("statusbar.left")),
         change("panel.pulls", "", Some("panel.rail")),
