@@ -1794,6 +1794,12 @@ pub enum Control {
     PluginProblems {
         problems: Vec<plugin::PluginProblem>,
     },
+    /// Service → app (31.2b): the grammars of the plugins in use (switched on and usable), by
+    /// plugin id then file, for the editor's languages. Sent after `plugin_problems`, and again
+    /// when they change; never by a remote service.
+    PluginGrammars {
+        grammars: Vec<plugin::PluginGrammar>,
+    },
     /// App → service (30.5c): the themes; answered by `Themes` (the built-ins only on a remote
     /// service, which reads no themes).
     ListThemes,

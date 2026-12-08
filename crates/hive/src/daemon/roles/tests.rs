@@ -783,6 +783,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Theme",
     "Plugins",
     "PluginProblems",
+    "PluginGrammars",
     "Sharing",
     "SharingFailed",
     "Busy",

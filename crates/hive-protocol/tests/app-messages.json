@@ -1384,6 +1384,30 @@
     ]
   },
   {
+    "type": "plugin_grammars",
+    "grammars": [
+      {
+        "plugin": "prisma",
+        "file": "grammars/prisma.json",
+        "name": "Prisma",
+        "files": [
+          "*.prisma"
+        ],
+        "comment": {
+          "line": "//"
+        },
+        "states": {
+          "start": [
+            {
+              "match": "model",
+              "token": "keyword"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
     "type": "sharing",
     "sharing": {
       "on": true,
