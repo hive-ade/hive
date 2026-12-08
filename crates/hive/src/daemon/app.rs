@@ -16,7 +16,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio_util::codec::{FramedRead, FramedWrite};
 
-use super::plugins::Request;
+use super::plugins::{Change, Fetch};
 use super::session::{Cap, Session};
 use super::{Gone, State};
 use crate::VERSION;
@@ -739,23 +739,20 @@ pub(super) async fn app_frame(
             });
             state.reply(session, 0, &target);
         }
-        Ok(Control::PluginInstall { from }) => {
-            state.plugin_request(session, Request::Install(from)).await;
-        }
+        Ok(Control::PluginInstall { from }) => state.plugin_fetch(session, Fetch::Install(from)),
+        Ok(Control::PluginCheckUpdates) => state.plugin_fetch(session, Fetch::Updates),
         Ok(Control::PluginConfirm { review }) => {
-            state
-                .plugin_request(session, Request::Confirm(review))
-                .await;
+            state.plugin_change(session, Change::Confirm(review)).await;
         }
         Ok(Control::PluginCancel { review }) => {
-            state.plugin_request(session, Request::Cancel(review)).await;
+            state.plugin_change(session, Change::Cancel(review)).await;
         }
         Ok(Control::PluginRemove { id }) => {
-            state.plugin_request(session, Request::Remove(id)).await;
+            state.plugin_change(session, Change::Remove(id)).await;
         }
         Ok(Control::PluginEnable { id, enabled }) => {
             state
-                .plugin_request(session, Request::Enable(id, enabled))
+                .plugin_change(session, Change::Enable(id, enabled))
                 .await;
         }
         Ok(Control::PluginGrant {
@@ -763,11 +760,8 @@ pub(super) async fn app_frame(
             permission,
             granted,
         }) => {
-            let grant = Request::Grant(id, permission, granted);
-            state.plugin_request(session, grant).await;
-        }
-        Ok(Control::PluginCheckUpdates) => {
-            state.plugin_request(session, Request::CheckUpdates).await;
+            let grant = Change::Grant(id, permission, granted);
+            state.plugin_change(session, grant).await;
         }
         Ok(Control::GetShared) => {
             let shared = tokio::task::block_in_place(|| crate::shared::list(&state.shared_dir()));

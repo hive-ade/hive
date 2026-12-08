@@ -295,10 +295,11 @@ impl Reviews {
     /// Keeps `pending` as review `review`, dropping the oldest past [`REVIEW_LIMIT`].
     pub fn keep(&mut self, review: u64, pending: Pending) {
         self.pending.insert(review, pending);
-        while self.pending.len() > REVIEW_LIMIT {
-            if let Some((_, old)) = self.pending.pop_first() {
-                drop_staged(&old);
-            }
+        // One more than the limit at most: they are kept one at a time.
+        if self.pending.len() > REVIEW_LIMIT
+            && let Some((_, old)) = self.pending.pop_first()
+        {
+            drop_staged(&old);
         }
     }
 
@@ -522,9 +523,7 @@ fn copy(folder: &Path, manifest: &manifest::Manifest, code: bool, into: &Path) -
     for name in files {
         let bytes = super::read(&folder.join(&name), FOLDER_LIMIT)?;
         let target = into.join(&name);
-        if let Some(parent) = target.parent() {
-            make(parent)?;
-        }
+        make(target.parent().unwrap_or(into))?;
         let mut options = fs::OpenOptions::new();
         let mut out =
             crate::mode::create(options.write(true).create_new(true), 0o600).open(&target)?;
@@ -557,9 +556,13 @@ pub fn confirm(dir: &Path, file: &Path, pending: &Pending) -> Result<(), String>
         granted: union(&had, &pending.newly).within(&pending.asked),
     };
     installed.plugins.insert(pending.id.clone(), entry);
-    installed
-        .save(file)
-        .map_err(|e| format!("Can't save plugins.json: {e}"))
+    save(&installed, file)
+}
+
+/// Writes `installed` to `file`, or says why not.
+fn save(installed: &Installed, file: &Path) -> Result<(), String> {
+    let saved = installed.save(file);
+    saved.map_err(|e| format!("Can't save plugins.json: {e}"))
 }
 
 /// Renames `staged` to `dir/<id>`, the folder there moved aside first and removed after.
@@ -607,9 +610,8 @@ pub fn remove(dir: &Path, file: &Path, data: &Path, id: &str) -> Result<(), Stri
     if there && !dev {
         // Moved aside first: the catalog never reads it half removed.
         let leaving = hidden(dir, LEAVING);
-        fs::rename(&folder, &leaving)
-            .and_then(|()| fs::remove_dir_all(&leaving))
-            .map_err(|e| format!("Can't remove {id}: {e}"))?;
+        let gone = fs::rename(&folder, &leaving).and_then(|()| fs::remove_dir_all(&leaving));
+        gone.map_err(|e| format!("Can't remove {id}: {e}"))?;
     }
     match fs::remove_dir_all(data.join(id)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
@@ -618,9 +620,7 @@ pub fn remove(dir: &Path, file: &Path, data: &Path, id: &str) -> Result<(), Stri
         _ => {}
     }
     if entry.is_some() {
-        installed
-            .save(file)
-            .map_err(|e| format!("Can't save plugins.json: {e}"))?;
+        save(&installed, file)?;
     }
     Ok(())
 }
@@ -639,9 +639,7 @@ fn entry<'a>(installed: &'a mut Installed, id: &str) -> Result<&'a mut super::En
 pub fn enable(file: &Path, id: &str, enabled: bool) -> Result<(), String> {
     let (mut installed, _) = Installed::load(file);
     entry(&mut installed, id)?.enabled = enabled;
-    installed
-        .save(file)
-        .map_err(|e| format!("Can't save plugins.json: {e}"))
+    save(&installed, file)
 }
 
 /// Grants (all its manifest `asked` of that kind) or revokes one permission of plugin `id`.
@@ -663,9 +661,7 @@ pub fn grant(
         PluginPermission::Agents => held.agents = granted && asked.agents,
         PluginPermission::Notify => held.notify = granted && asked.notify,
     }
-    installed
-        .save(file)
-        .map_err(|e| format!("Can't save plugins.json: {e}"))
+    save(&installed, file)
 }
 
 /// The newer version tags of the plugins installed from Git (`file`), each compared with its

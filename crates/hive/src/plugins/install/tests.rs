@@ -292,7 +292,7 @@ fn permissions_add_and_take_away() {
 #[test]
 fn a_folder_is_reviewed_then_installed_with_its_declared_files_only() {
     let home = home();
-    let source = home.root.join("src/dusk");
+    let source = home.root.join("src").join("dusk");
     plugin(
         &source,
         "dusk",
@@ -365,7 +365,7 @@ fn a_folder_is_reviewed_then_installed_with_its_declared_files_only() {
 fn the_copy_and_plugins_json_are_private() {
     use std::os::unix::fs::PermissionsExt;
     let home = home();
-    let source = home.root.join("src/dusk");
+    let source = home.root.join("src").join("dusk");
     plugin(&source, "dusk", "1.0.0", json!({}));
     let (_, pending) = review_folder(&home, &source, &none, 1);
     confirm(&home.dir, &home.file, &pending.unwrap()).unwrap();
@@ -379,7 +379,7 @@ fn the_copy_and_plugins_json_are_private() {
 #[test]
 fn an_update_shows_what_it_asks_more_and_keeps_what_the_user_revoked() {
     let home = home();
-    let source = home.root.join("src/dusk");
+    let source = home.root.join("src").join("dusk");
     plugin(
         &source,
         "dusk",
@@ -441,7 +441,7 @@ fn an_update_shows_what_it_asks_more_and_keeps_what_the_user_revoked() {
 #[test]
 fn an_installed_plugin_the_catalog_lost_is_compared_with_its_grants() {
     let home = home();
-    let source = home.root.join("src/dusk");
+    let source = home.root.join("src").join("dusk");
     plugin(&source, "dusk", "1.0.0", json!({"notify": true}));
     let (_, pending) = review_folder(&home, &source, &none, 1);
     confirm(&home.dir, &home.file, &pending.unwrap()).unwrap();
@@ -465,7 +465,7 @@ fn an_installed_plugin_the_catalog_lost_is_compared_with_its_grants() {
 #[test]
 fn a_plugin_with_problems_is_shown_but_never_copied() {
     let home = home();
-    let source = home.root.join("src/dusk");
+    let source = home.root.join("src").join("dusk");
     plugin(&source, "dusk", "1.0.0", json!({}));
     fs::remove_file(source.join("grammars/prisma.json")).unwrap();
     let (shown, pending) = review_folder(&home, &source, &none, 1);
@@ -474,7 +474,7 @@ fn a_plugin_with_problems_is_shown_but_never_copied() {
     assert!(shown.problems[0].contains("grammars/prisma.json"));
     assert_eq!(listed(&home.dir), Vec::<String>::new());
     // A manifest whose id is not an id: shown with its problem, nothing copied.
-    let bad = home.root.join("src/bad");
+    let bad = home.root.join("src").join("bad");
     write(
         &bad,
         &[(manifest::FILE, &manifest_text("Bad", "1.0.0", &json!({})))],
@@ -484,7 +484,7 @@ fn a_plugin_with_problems_is_shown_but_never_copied() {
     assert!(!shown.problems.is_empty());
     assert_eq!(listed(&home.dir), Vec::<String>::new());
     // No manifest at all: not a plugin.
-    let empty = home.root.join("src/empty");
+    let empty = home.root.join("src").join("empty");
     fs::create_dir_all(&empty).unwrap();
     let from = PluginFrom::Folder {
         path: empty.to_string_lossy().into_owned(),
@@ -502,8 +502,8 @@ fn a_plugin_with_problems_is_shown_but_never_copied() {
 #[test]
 fn an_id_installed_from_elsewhere_is_taken() {
     let home = home();
-    let first = home.root.join("src/one");
-    let second = home.root.join("src/two");
+    let first = home.root.join("src").join("one");
+    let second = home.root.join("src").join("two");
     plugin(&first, "dusk", "1.0.0", json!({}));
     plugin(&second, "dusk", "1.0.0", json!({}));
     let (_, pending) = review_folder(&home, &first, &none, 1);
@@ -525,7 +525,7 @@ fn an_id_installed_from_elsewhere_is_taken() {
 #[test]
 fn a_dev_plugin_is_loaded_in_place_and_never_deleted() {
     let home = home();
-    let source = home.root.join("src/dusk");
+    let source = home.root.join("src").join("dusk");
     plugin(&source, "dusk", "1.0.0", json!({"notify": true}));
     let folder = source.to_string_lossy().into_owned();
     let (shown, pending) = review_dev(&home.dir, &home.file, &folder, &none, 1).unwrap();
@@ -557,7 +557,7 @@ fn a_dev_plugin_is_loaded_in_place_and_never_deleted() {
 #[test]
 fn removing_takes_the_folder_the_data_and_the_entry() {
     let home = home();
-    let source = home.root.join("src/dusk");
+    let source = home.root.join("src").join("dusk");
     plugin(&source, "dusk", "1.0.0", json!({}));
     let (_, pending) = review_folder(&home, &source, &none, 1);
     confirm(&home.dir, &home.file, &pending.unwrap()).unwrap();
@@ -586,7 +586,7 @@ fn removing_takes_the_folder_the_data_and_the_entry() {
 #[test]
 fn switches_and_grants_need_an_installed_plugin() {
     let home = home();
-    let source = home.root.join("src/dusk");
+    let source = home.root.join("src").join("dusk");
     let permissions = json!({"files": "read", "network": ["api.github.com"], "process": ["docker"], "agents": "read", "notify": true});
     plugin(&source, "dusk", "1.0.0", permissions);
     let (_, pending) = review_folder(&home, &source, &none, 1);
@@ -674,7 +674,7 @@ fn switches_and_grants_need_an_installed_plugin() {
 #[test]
 fn reviews_wait_up_to_a_limit_and_a_cancel_drops_the_copy() {
     let home = home();
-    let source = home.root.join("src/dusk");
+    let source = home.root.join("src").join("dusk");
     plugin(&source, "dusk", "1.0.0", json!({}));
     let mut reviews = Reviews::default();
     assert!(reviews.is_empty());
@@ -711,7 +711,7 @@ fn reviews_wait_up_to_a_limit_and_a_cancel_drops_the_copy() {
 #[test]
 fn a_copy_that_is_not_what_was_checked_is_refused() {
     let home = home();
-    let source = home.root.join("src/dusk");
+    let source = home.root.join("src").join("dusk");
     plugin(&source, "dusk", "1.0.0", json!({}));
     let manifest = check(&source).manifest.unwrap();
     let into = home.dir.join(".install-a");
@@ -798,7 +798,10 @@ fn remote(tags: &[&str]) -> Remote {
     }
     git(&root, &["clone", "-q", "--bare", "work", "dusk.git"]);
     let config = root.join("gitconfig");
-    let base = format!("file://{}", bare.display());
+    // A URL's path: `/...` on Unix, `/C:/...` on Windows.
+    let path = bare.to_string_lossy().replace('\\', "/");
+    let slash = if path.starts_with('/') { "" } else { "/" };
+    let base = format!("file://{slash}{path}");
     fs::write(
         &config,
         format!("[url \"{base}\"]\n\tinsteadOf = {URL}\n[protocol \"file\"]\n\tallow = always\n"),
@@ -989,7 +992,7 @@ fn every_review_and_hidden_folder_has_its_own_number() {
 #[test]
 fn what_can_not_be_moved_or_removed_says_why() {
     let home = home();
-    let source = home.root.join("src/dusk");
+    let source = home.root.join("src").join("dusk");
     plugin(&source, "dusk", "1.0.0", json!({}));
     // A copy gone before it is confirmed: nothing installed.
     let (_, pending) = review_folder(&home, &source, &none, 1);
@@ -1021,7 +1024,7 @@ fn a_long_git_error_is_cut() {
 #[test]
 fn a_folder_of_the_copy_that_cannot_be_made_stops_it() {
     let home = home();
-    let source = home.root.join("src/dusk");
+    let source = home.root.join("src").join("dusk");
     plugin(&source, "dusk", "1.0.0", json!({}));
     let manifest = check(&source).manifest.unwrap();
     // Where its grammars go, a file.

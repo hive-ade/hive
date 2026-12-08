@@ -31,15 +31,19 @@ pub(super) enum Asked {
     Dev(String),
 }
 
-/// A plugin request of the app (`plugin_install` … `plugin_check_updates`).
-pub(super) enum Request {
+/// A plugin request of the app that fetches: the install dialog, the check for updates.
+pub(super) enum Fetch {
     Install(PluginFrom),
+    Updates,
+}
+
+/// A plugin request of the app that changes `plugins.json`.
+pub(super) enum Change {
     Confirm(u64),
     Cancel(u64),
     Remove(String),
     Enable(String, bool),
     Grant(String, PluginPermission, bool),
-    CheckUpdates,
 }
 
 impl State {
@@ -51,45 +55,53 @@ impl State {
         Some((dir, file, data))
     }
 
-    /// Answers a plugin request of `session`: a fetch or a check for updates off the frame loop
-    /// (a clone or an `ls-remote` takes long), every change of `plugins.json` in it, so they
-    /// are made in the order asked (a switch flipped twice ends as the user left it).
-    pub(super) async fn plugin_request(self: &Arc<Self>, session: &Arc<Session>, request: Request) {
-        if let Request::Install(_) | Request::CheckUpdates = request {
-            let (state, session, work) = (self.clone(), session.clone(), session.clone());
-            work.spawn(async move {
-                if let Some(reply) = state.plugin_answer(request).await {
-                    state.reply(&session, 0, &reply);
-                }
-            });
-        } else if let Some(reply) = self.plugin_answer(request).await {
-            self.reply(session, 0, &reply);
-        }
+    /// Answers a fetch of `session` off the frame loop: a clone or an `ls-remote` takes long.
+    pub(super) fn plugin_fetch(self: &Arc<Self>, session: &Arc<Session>, fetch: Fetch) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let reply = state.plugin_fetched(fetch).await;
+            state.reply(&session, 0, &reply);
+        });
     }
 
-    /// The answer to a plugin request, if any: a change made is answered by the `plugins` every
-    /// app is then sent.
-    async fn plugin_answer(self: &Arc<Self>, request: Request) -> Option<Control> {
-        let Some((dir, file, data)) = self.plugin_places() else {
-            return Some(failed(REMOTE));
+    /// The answer to a fetch: the install dialog, or the newer tags.
+    async fn plugin_fetched(&self, fetch: Fetch) -> Control {
+        let Some((dir, file, _)) = self.plugin_places() else {
+            return failed(REMOTE);
         };
-        let done = match request {
-            Request::Install(from) => {
-                return Some(self.plugin_review(&dir, &file, Asked::Install(from)).await);
-            }
-            Request::CheckUpdates => {
+        match fetch {
+            Fetch::Install(from) => self.plugin_review(&dir, &file, Asked::Install(from)).await,
+            Fetch::Updates => {
                 let versions = self.plugin_versions().await;
                 let version = |id: &str| versions.get(id).cloned();
                 let (updates, problems) =
                     tokio::task::block_in_place(|| install::updates(&dir, &file, &version, &[]));
-                return Some(Control::PluginUpdates { updates, problems });
+                Control::PluginUpdates { updates, problems }
             }
-            Request::Cancel(review) => {
+        }
+    }
+
+    /// Makes a change of `session` in the frame loop, so changes are made in the order asked (a
+    /// switch flipped twice ends as the user left it). One made is answered by the `plugins`
+    /// every app is then sent; one refused by `plugin_failed`.
+    pub(super) async fn plugin_change(self: &Arc<Self>, session: &Arc<Session>, change: Change) {
+        if let Some(reply) = self.plugin_changed(change).await {
+            self.reply(session, 0, &reply);
+        }
+    }
+
+    /// [`State::plugin_change`]'s answer, if any.
+    async fn plugin_changed(self: &Arc<Self>, change: Change) -> Option<Control> {
+        let Some((dir, file, data)) = self.plugin_places() else {
+            return Some(failed(REMOTE));
+        };
+        let done = match change {
+            Change::Cancel(review) => {
                 let mut changes = self.plugin_changes.lock().await;
                 tokio::task::block_in_place(|| changes.cancel(review));
                 return None;
             }
-            Request::Confirm(review) => {
+            Change::Confirm(review) => {
                 let mut changes = self.plugin_changes.lock().await;
                 match changes.take(review) {
                     Some(pending) => {
@@ -98,15 +110,15 @@ impl State {
                     None => Err("This install is no longer waiting: start it again".to_owned()),
                 }
             }
-            Request::Remove(id) => {
+            Change::Remove(id) => {
                 let _changing = self.plugin_changes.lock().await;
                 tokio::task::block_in_place(|| install::remove(&dir, &file, &data, &id))
             }
-            Request::Enable(id, enabled) => {
+            Change::Enable(id, enabled) => {
                 let _changing = self.plugin_changes.lock().await;
                 tokio::task::block_in_place(|| install::enable(&file, &id, enabled))
             }
-            Request::Grant(id, permission, granted) => {
+            Change::Grant(id, permission, granted) => {
                 let asked = self.plugin_info(&id).await.map(|info| info.permissions);
                 let _changing = self.plugin_changes.lock().await;
                 let asked = asked.unwrap_or_default();
