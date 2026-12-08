@@ -662,7 +662,7 @@ async fn the_spaces_are_offered_by_id_and_name() {
 
 /// A git repository `name` in `dir`, by its canonical path.
 /// The owner's app, connected through its own socket (a pair): its client end, after its
-/// `welcome` and `settings`.
+/// `welcome`, `settings`, the themes and the plugins.
 async fn owner(state: &Arc<State>) -> Client {
     let mut owner = raw_owner(state).await;
     assert!(matches!(
@@ -672,6 +672,11 @@ async fn owner(state: &Arc<State>) -> Client {
     assert!(matches!(next(&mut owner).await, Control::Settings { .. }));
     assert!(matches!(next(&mut owner).await, Control::Themes { .. }));
     assert!(matches!(next(&mut owner).await, Control::Theme { .. }));
+    assert!(matches!(next(&mut owner).await, Control::Plugins { .. }));
+    assert!(matches!(
+        next(&mut owner).await,
+        Control::PluginProblems { .. }
+    ));
     owner
 }
 

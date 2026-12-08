@@ -805,6 +805,8 @@ const SERVICE_MESSAGES: &[&str] = &[
     "SettingsFailed",
     "Themes",
     "Theme",
+    "Plugins",
+    "PluginProblems",
     "Sharing",
     "SharingFailed",
     "Busy",

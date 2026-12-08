@@ -261,6 +261,8 @@ sort! {
         | SettingsFailed
         | Themes
         | Theme
+        | Plugins
+        | PluginProblems
         | Sharing
         | SharingFailed
         | Busy
@@ -1151,6 +1153,32 @@ fn samples() -> Vec<Control> {
                 hints: vec![],
                 warnings: vec![],
             })),
+        },
+        Plugins {
+            plugins: vec![plugin::PluginInfo {
+                id: s("dusk-pack"),
+                name: s("Dusk"),
+                version: s("1.0.0"),
+                description: m(),
+                source: Some(plugin::PluginSource::Folder { path: s("/p") }),
+                enabled: true,
+                usable: true,
+                permissions: plugin::Permissions {
+                    network: vec![s("api.github.com")],
+                    ..Default::default()
+                },
+                granted: plugin::Permissions::default(),
+                contributes: plugin::Contributions {
+                    themes: 1,
+                    ..Default::default()
+                },
+            }],
+        },
+        PluginProblems {
+            problems: vec![plugin::PluginProblem {
+                plugin: s("dusk-pack"),
+                message: m(),
+            }],
         },
         Sharing {
             sharing: hive_protocol::Sharing {

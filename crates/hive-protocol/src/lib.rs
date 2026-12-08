@@ -14,6 +14,7 @@ use tokio_util::codec::{Decoder, Encoder};
 
 pub mod keymap;
 pub mod multiplayer;
+pub mod plugin;
 pub mod theme;
 
 /// Bumped on every incompatible change to frames or control messages.
@@ -1823,6 +1824,18 @@ pub enum Control {
         dark: Option<Box<theme::ResolvedTheme>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         light: Option<Box<theme::ResolvedTheme>>,
+    },
+    /// Service → app (31.2a): the plugins Settings → Plugins lists, by id: those of
+    /// `~/.hive/plugins/<id>/` and those loaded in place (`dev`). Sent after the themes, and
+    /// again when they change; never by a remote service (plugins are this Mac's).
+    Plugins {
+        plugins: Vec<plugin::PluginInfo>,
+    },
+    /// Service → app (31.2a): every problem of the plugins, one line each: a plugin's (its
+    /// manifest, a file, a limit), or the folder's and `plugins.json`'s (`plugin` empty).
+    /// Empty when none. Sent after `plugins`, and again when they change.
+    PluginProblems {
+        problems: Vec<plugin::PluginProblem>,
     },
     /// App → service (30.5c): the themes; answered by `Themes` (the built-ins only on a remote
     /// service, which reads no themes).

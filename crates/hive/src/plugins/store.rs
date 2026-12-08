@@ -1,0 +1,185 @@
+//! `~/.hive/plugins.json` (spike §6, §7): for each installed plugin whether it is switched on,
+//! where it came from and what the user granted it. The service's own file (0600, written whole
+//! and renamed into place), never the plugin's folder, which an update replaces. Read as
+//! untrusted all the same: a file that cannot be read is ignored with a problem (every plugin
+//! then off, nothing granted), kept as it is until the next save moves it aside; an entry that
+//! is not right is dropped with a problem, the others kept.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::Path;
+
+use hive_protocol::plugin::{Permissions, PluginSource};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value as Json};
+
+use super::manifest::{is_host, is_program};
+use super::{PLUGIN_LIMIT, clip, is_id};
+use crate::changes::open_nonblocking;
+use crate::git::read_limited;
+use crate::wrapper::write_atomic;
+
+/// The most bytes of `plugins.json`, read or written.
+pub const FILE_LIMIT: u64 = 256 * 1024;
+/// The most characters of a source's path, URL, ref or commit.
+const SOURCE_TEXT_LIMIT: usize = 4096;
+
+/// One installed plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub enabled: bool,
+    pub source: PluginSource,
+    #[serde(default)]
+    pub granted: Permissions,
+}
+
+/// The file's content.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Installed {
+    #[serde(default)]
+    pub plugins: BTreeMap<String, Entry>,
+}
+
+impl Installed {
+    /// Reads `file`: a missing one is empty; one that cannot be used is empty too, with why.
+    /// Each entry is read on its own: one that is not right (its shape, its id, its source, a
+    /// grant) is dropped with a problem, the others kept.
+    pub fn load(file: &Path) -> (Self, Vec<String>) {
+        match parse(file) {
+            Ok(read) => read,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (Self::default(), Vec::new()),
+            Err(e) => (Self::default(), vec![ignoring(&e.to_string())]),
+        }
+    }
+
+    /// Writes `file` whole (0600), its folder made when missing. A file there that cannot be
+    /// used is first moved aside to `plugins.json.corrupt`, so the user's grants are never lost
+    /// by saving over them.
+    pub fn save(&self, file: &Path) -> io::Result<()> {
+        let json = serde_json::to_vec_pretty(self)?;
+        if json.len() as u64 > FILE_LIMIT {
+            return Err(io::Error::other(format!(
+                "plugins.json would be larger than {FILE_LIMIT} bytes"
+            )));
+        }
+        let make = |dir: &Path| {
+            crate::mode::folder(std::fs::DirBuilder::new().recursive(true), 0o700).create(dir)
+        };
+        file.parent().map_or(Ok(()), make)?;
+        if parse(file).is_err_and(|e| e.kind() != io::ErrorKind::NotFound) {
+            // Renamed, never copied: a link is moved as itself, never followed.
+            std::fs::rename(file, file.with_extension("json.corrupt"))?;
+        }
+        write_atomic(file, &json, 0o600)
+    }
+
+    /// Why `id` cannot be installed from `source` (spike §7.1): it is already installed from
+    /// another one. The same place again (a folder, a dev folder, a Git URL) is an update.
+    pub fn taken(&self, id: &str, source: &PluginSource) -> Option<String> {
+        let entry = self.plugins.get(id)?;
+        (place(&entry.source) != place(source)).then(|| {
+            format!(
+                "{id} is already installed from {}: remove it first",
+                clip(place(&entry.source))
+            )
+        })
+    }
+}
+
+/// The folder or URL a source names.
+pub fn place(source: &PluginSource) -> &str {
+    match source {
+        PluginSource::Folder { path } | PluginSource::Dev { path } => path,
+        PluginSource::Git { url, .. } => url,
+    }
+}
+
+/// The problem of a file that cannot be used.
+fn ignoring(why: &str) -> String {
+    format!(
+        "Ignoring ~/.hive/plugins.json: {}. Every plugin is off until it is saved again.",
+        clip(why)
+    )
+}
+
+/// `file` read: its entries and the problems of those dropped; `Err` when the file itself
+/// cannot be used (missing, not a regular file, too large, not a JSON object holding a
+/// `plugins` object).
+fn parse(file: &Path) -> io::Result<(Installed, Vec<String>)> {
+    let bytes = read(file)?;
+    let json: Json = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let entries = match json.get("plugins") {
+        None if json.is_object() => &Map::new(),
+        Some(Json::Object(entries)) => entries,
+        _ => {
+            return Err(io::Error::other(
+                "not a JSON object with a \"plugins\" object",
+            ));
+        }
+    };
+    let mut problems = Vec::new();
+    if entries.len() > PLUGIN_LIMIT {
+        problems.push(format!(
+            "plugins.json: only the first {PLUGIN_LIMIT} plugins are read"
+        ));
+    }
+    let mut read = Installed::default();
+    for (id, value) in entries.iter().take(PLUGIN_LIMIT) {
+        let entry = serde_json::from_value::<Entry>(value.clone()).map_err(|e| e.to_string());
+        match entry.and_then(|entry| check(id, &entry).map(|()| entry)) {
+            Ok(entry) => {
+                read.plugins.insert(id.clone(), entry);
+            }
+            Err(why) => problems.push(format!(
+                "plugins.json: {} is ignored: {}",
+                clip(id),
+                clip(&why)
+            )),
+        }
+    }
+    Ok((read, problems))
+}
+
+/// `file`'s bytes: a regular file (a link is never followed) of at most [`FILE_LIMIT`].
+fn read(file: &Path) -> io::Result<Vec<u8>> {
+    let mut opened = open_nonblocking(file)?;
+    if !opened.metadata()?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    read_limited(&mut opened, FILE_LIMIT)
+}
+
+/// Whether an entry read from the file is right: an id, an absolute folder or an `https` URL,
+/// and grants in the manifest's own shapes.
+fn check(id: &str, entry: &Entry) -> Result<(), String> {
+    if !is_id(id) {
+        return Err("not a plugin's id".into());
+    }
+    let text = |value: &str| {
+        !value.is_empty()
+            && value.len() <= SOURCE_TEXT_LIMIT
+            && !value.chars().any(char::is_control)
+    };
+    let source_ok = match &entry.source {
+        PluginSource::Folder { path } | PluginSource::Dev { path } => {
+            text(path) && Path::new(path).is_absolute()
+        }
+        PluginSource::Git {
+            url,
+            reference,
+            commit,
+        } => text(url) && url.starts_with("https://") && text(reference) && text(commit),
+    };
+    if !source_ok {
+        return Err("its source is not an absolute folder or an https URL".into());
+    }
+    let granted = &entry.granted;
+    let hosts = granted.network.iter().all(|host| is_host(host));
+    if !hosts || !granted.process.iter().all(|program| is_program(program)) {
+        return Err("a grant is not a host or a program's name".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

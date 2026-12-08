@@ -136,6 +136,7 @@ fn expected(data: bool, accounts: bool) -> Vec<(&'static str, UninstallKind)> {
     let mut items = Vec::new();
     if data {
         items.extend([
+            (".hive/plugins", Data),
             (".hive/ports.json", Data),
             (".hive/shared", Data),
             (".hive/themes", Data),

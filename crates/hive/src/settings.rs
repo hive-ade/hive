@@ -706,32 +706,37 @@ fn code(code: &hive_protocol::CodeSettings) -> Result<(), String> {
         ));
     }
     for server in &code.servers {
-        language("code.servers.language", &server.language)?;
-        if server.files.is_empty() || server.files.len() > CODE_FILES {
+        self::server("code.servers", server)?;
+    }
+    Ok(())
+}
+
+/// A language server's entry (30.2a), named `at` in the message: the settings' own
+/// (`code.servers`) or a plugin's (31.2a, `servers`).
+pub fn server(at: &str, server: &hive_protocol::CodeServerSetting) -> Result<(), String> {
+    language(&format!("{at}.language"), &server.language)?;
+    if server.files.is_empty() || server.files.len() > CODE_FILES {
+        return Err(format!("{at}.files must hold 1 to {CODE_FILES} patterns"));
+    }
+    for pattern in &server.files {
+        text(&format!("{at}.files"), pattern)?;
+        if pattern.contains('/') || pattern == "*" {
             return Err(format!(
-                "code.servers.files must hold 1 to {CODE_FILES} patterns"
+                "{at}.files: {} is not *.ext or a file name",
+                shown(pattern)
             ));
         }
-        for pattern in &server.files {
-            text("code.servers.files", pattern)?;
-            if pattern.contains('/') || pattern == "*" {
-                return Err(format!(
-                    "code.servers.files: {pattern:?} is not *.ext or a file name"
-                ));
-            }
-        }
-        long("code.servers.program", &server.program)?;
-        if server.args.len() > CODE_ARGS {
+    }
+    long(&format!("{at}.program"), &server.program)?;
+    if server.args.len() > CODE_ARGS {
+        return Err(format!("{at}.args must hold at most {CODE_ARGS} arguments"));
+    }
+    for arg in &server.args {
+        if arg.len() > CODE_TEXT || arg.chars().any(char::is_control) {
             return Err(format!(
-                "code.servers.args must hold at most {CODE_ARGS} arguments"
+                "{at}.args: {} is too long or holds control characters",
+                shown(arg)
             ));
-        }
-        for arg in &server.args {
-            if arg.len() > CODE_TEXT || arg.chars().any(char::is_control) {
-                return Err(format!(
-                    "code.servers.args: {arg:?} is too long or holds control characters"
-                ));
-            }
         }
     }
     Ok(())
@@ -742,10 +747,17 @@ fn language(name: &str, id: &str) -> Result<(), String> {
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     if id.is_empty() || id.len() > 64 || !id.chars().all(plain) {
         return Err(format!(
-            "{name}: {id:?} is not a language id (letters, digits, - and _)"
+            "{name}: {} is not a language id (letters, digits, - and _)",
+            shown(id)
         ));
     }
     Ok(())
+}
+
+/// `value` quoted for a message, clipped first: a value of any size (or one escaped many times
+/// over, such as combining marks) gives a line of bounded length.
+fn shown(value: &str) -> String {
+    format!("{:?}", crate::plugins::clip(value))
 }
 
 /// Not blank, at most [`CODE_TEXT`] bytes, no control characters.
@@ -1105,6 +1117,13 @@ mod tests {
                 ),
             ),
             (
+                &|c| c.off = vec!["x".repeat(81)],
+                &format!(
+                    "code.off: \"{}…\" is not a language id (letters, digits, - and _)",
+                    "x".repeat(80)
+                ),
+            ),
+            (
                 &|c| c.diagnostics_off = vec!["a".into(); 65],
                 "code.diagnostics_off must name at most 64 languages",
             ),
@@ -1162,9 +1181,10 @@ mod tests {
             ),
             (
                 &|c| c.servers[0].args = vec!["x".repeat(4097)],
+                // Quoted clipped: a value of any size gives a short line.
                 &format!(
-                    "code.servers.args: {:?} is too long or holds control characters",
-                    "x".repeat(4097)
+                    "code.servers.args: \"{}…\" is too long or holds control characters",
+                    "x".repeat(80)
                 ),
             ),
         ];

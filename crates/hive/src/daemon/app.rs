@@ -412,6 +412,7 @@ where
     }
     state.send_settings(&session).await;
     state.send_themes(&session).await;
+    state.send_plugins(&session).await;
     shared_terminals(state, &session);
     // The owner's: from memory, nothing to list (a teammate's are sent from `share`).
     state.welcome_mentions(&session);
@@ -570,6 +571,7 @@ pub(super) async fn app_frame(
         Ok(Control::GetSettings) => {
             state.send_settings(session).await;
             state.send_themes(session).await;
+            state.send_plugins(session).await;
         }
         #[cfg(unix)]
         Ok(Control::GetSharing) => {
@@ -2304,7 +2306,7 @@ mod tests {
         let (mine, theirs) = tokio::io::split(client);
         let mut frames = FramedRead::new(mine, FrameCodec);
         let mut to_service = FramedWrite::new(theirs, FrameCodec);
-        let got = controls(&mut frames, 10).await;
+        let got = controls(&mut frames, 12).await;
         let idle = |id: &str| Control::AgentState {
             id: id.into(),
             state: hive_protocol::AgentState::Idle,
@@ -2364,17 +2366,20 @@ mod tests {
         // Then the themes and the theme shown (30.5c).
         let built_ins = crate::theme::folder::Sent::default();
         let [list, theme] = built_ins.messages().map(|m| (0, m.clone()));
-        let after_settings = [(0, settings), list, theme];
-        assert_eq!(got[1..3], after_settings[1..]);
-        check(&got[3..]);
+        // Then the plugins and their problems (31.2a).
+        let none = crate::plugins::Sent::default();
+        let [plugins, problems] = none.messages().map(|m| (0, m.clone()));
+        let after_settings = [(0, settings), list, theme, plugins, problems];
+        assert_eq!(got[1..5], after_settings[1..]);
+        check(&got[5..]);
         // A reloaded UI (18.21) gets all of it again, without the settings.
         let resync = Frame::control(0, &Control::Resync);
         to_service.send(resync).await.unwrap();
         check(&controls(&mut frames, 7).await);
-        // It asks for the settings again (`replay`): the themes come with them.
+        // It asks for the settings again (`replay`): the themes and plugins come with them.
         let get = Frame::control(0, &Control::GetSettings);
         to_service.send(get).await.unwrap();
-        assert_eq!(controls(&mut frames, 3).await, after_settings);
+        assert_eq!(controls(&mut frames, 5).await, after_settings);
         drop((frames, to_service));
         assert_eq!(serving.await.unwrap(), Some(Gone::End));
     }
