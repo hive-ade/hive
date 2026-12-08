@@ -1,0 +1,787 @@
+use std::path::{Path, PathBuf};
+
+use hive_protocol::plugin::Contributions;
+use serde_json::{Value as Json, json};
+
+use super::*;
+
+/// A valid manifest with `extra`'s keys on top.
+fn manifest(id: &str, extra: Json) -> String {
+    let mut base = json!({"schema": 1, "api": "1.0", "id": id, "name": "Dusk", "version": "1.0.0"});
+    for (key, value) in extra.as_object().unwrap() {
+        base[key] = value.clone();
+    }
+    base.to_string()
+}
+
+/// Writes `files` (relative path → content) under `dir`.
+fn write(dir: &Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+/// A plugin folder `dir` holding a valid manifest of `id`, with `extra` keys.
+fn plugin(dir: &Path, id: &str, extra: Json) {
+    write(dir, &[(manifest::FILE, &manifest(id, extra))]);
+}
+
+fn temp() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
+}
+
+#[test]
+fn ids_names_and_paths() {
+    for good in ["a", "9", "dusk-pack", &"a".repeat(48)] {
+        assert!(is_id(good), "{good}");
+    }
+    for bad in ["", "-a", "A", "a_b", "a.b", "a/b", &"a".repeat(49)] {
+        assert!(!is_id(bad), "{bad}");
+    }
+    let settings = Path::new("/h/.hive/settings.json");
+    assert_eq!(dir(settings), Path::new("/h/.hive/plugins"));
+    assert_eq!(file(settings), Path::new("/h/.hive/plugins.json"));
+    assert_eq!(clip(&"x".repeat(80)), "x".repeat(80));
+    assert_eq!(clip(&"é".repeat(81)), format!("{}…", "é".repeat(80)));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_folder_is_made_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = temp();
+    let dir = home.path().join("hive/plugins");
+    make(&dir).unwrap();
+    let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    // Again: already there.
+    make(&dir).unwrap();
+}
+
+#[test]
+fn a_valid_folder_passes() {
+    let home = temp();
+    let dir = home.path();
+    plugin(
+        dir,
+        "dusk",
+        json!({"grammars": ["grammars/a.json"], "themes": ["themes/dusk.json"]}),
+    );
+    write(
+        dir,
+        &[
+            ("grammars/a.json", "{}"),
+            ("themes/dusk.json", "{}"),
+            ("README.md", "r"),
+        ],
+    );
+    let checked = check(dir);
+    assert_eq!(checked.problems, Vec::<String>::new());
+    assert!(checked.usable());
+    assert!(!checked.code);
+    assert_eq!(checked.manifest.unwrap().grammars, ["grammars/a.json"]);
+}
+
+#[test]
+fn a_declared_file_must_be_there_and_within_its_limit() {
+    let home = temp();
+    let dir = home.path();
+    plugin(
+        dir,
+        "dusk",
+        json!({
+            "grammars": ["grammars/a.json", "grammars/b.json"],
+            "themes": ["themes/dusk.json", "themes/big.json"],
+            "commands": [{"id": "c", "label": "C"}],
+        }),
+    );
+    let at_limit = "x".repeat(GRAMMAR_FILE_LIMIT as usize);
+    let over = "x".repeat(crate::theme::FILE_LIMIT as usize + 1);
+    write(
+        dir,
+        &[
+            ("grammars/a.json", &at_limit),
+            ("grammars/b.json", &format!("{at_limit}x")),
+            ("themes/big.json", &over),
+        ],
+    );
+    let checked = check(dir);
+    assert_eq!(
+        checked.problems,
+        [
+            "grammars/b.json: larger than 65536 bytes",
+            "themes/dusk.json: there is none, and hive-plugin.json names it",
+            "themes/big.json: larger than 65536 bytes",
+            "plugin.wasm: there is none, and the manifest's commands, views, status items or events need it",
+        ]
+    );
+    assert!(!checked.usable());
+    assert!(checked.manifest.is_some());
+}
+
+#[test]
+fn the_code_is_within_its_limit() {
+    let home = temp();
+    let dir = home.path();
+    plugin(
+        dir,
+        "dusk",
+        json!({"status": [{"id": "s", "side": "left"}]}),
+    );
+    let wasm = std::fs::File::create(dir.join(WASM)).unwrap();
+    wasm.set_len(WASM_LIMIT).unwrap();
+    let checked = check(dir);
+    assert_eq!(checked.problems, Vec::<String>::new());
+    assert!(checked.code);
+    wasm.set_len(WASM_LIMIT + 1).unwrap();
+    assert_eq!(
+        check(dir).problems,
+        ["plugin.wasm: larger than 33554432 bytes"]
+    );
+    // Code a data plugin does not need is still counted, never refused.
+    plugin(dir, "dusk", json!({}));
+    wasm.set_len(1).unwrap();
+    let checked = check(dir);
+    assert!(checked.usable() && checked.code);
+}
+
+#[test]
+fn a_manifest_that_cannot_be_read_is_said() {
+    let home = temp();
+    let dir = home.path();
+    assert_eq!(check(dir).problems, ["hive-plugin.json: there is none"]);
+    write(dir, &[(manifest::FILE, "not json")]);
+    let checked = check(dir);
+    assert_eq!(checked.manifest, None);
+    assert!(!checked.usable());
+    assert_eq!(
+        checked.problems,
+        ["hive-plugin.json line 1, column 2: expected ident"]
+    );
+    let big = format!("{{\"id\": \"{}\"}}", "a".repeat(MANIFEST_LIMIT as usize));
+    write(dir, &[(manifest::FILE, &big)]);
+    assert_eq!(
+        check(dir).problems,
+        ["hive-plugin.json: larger than 65536 bytes"]
+    );
+    // At the limit it is read (and then found wanting).
+    let mut text = manifest("dusk", json!({})).into_bytes();
+    text.resize(MANIFEST_LIMIT as usize, b' ');
+    std::fs::write(dir.join(manifest::FILE), text).unwrap();
+    assert_eq!(check(dir).problems, Vec::<String>::new());
+}
+
+#[test]
+fn a_plugin_is_a_folder() {
+    let home = temp();
+    let file = home.path().join("file");
+    write(home.path(), &[("file", "x")]);
+    assert_eq!(
+        check(&file).problems,
+        [
+            "the plugin is not a folder (links are not followed)",
+            "hive-plugin.json: there is none"
+        ]
+    );
+    let missing = check(&home.path().join("missing")).problems;
+    assert!(
+        missing[0].starts_with("can't read the plugin's folder: "),
+        "{missing:?}"
+    );
+}
+
+#[cfg(unix)]
+mod hostile {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn a_link_anywhere_is_refused_and_never_followed() {
+        let home = temp();
+        let dir = home.path().join("p");
+        let outside = home.path().join("outside");
+        write(&outside, &[("secret.json", "{}"), ("big", "x")]);
+        plugin(&dir, "dusk", json!({"themes": ["themes/dusk.json"]}));
+        std::fs::create_dir_all(dir.join("themes")).unwrap();
+        symlink(outside.join("secret.json"), dir.join("themes/dusk.json")).unwrap();
+        symlink(&outside, dir.join("folder")).unwrap();
+        let checked = check(&dir);
+        assert_eq!(
+            checked.problems,
+            [
+                "folder: a link (a plugin holds no links)",
+                "themes/dusk.json: a link (a plugin holds no links)",
+                "themes/dusk.json: there is none, and hive-plugin.json names it",
+            ]
+        );
+        // The manifest itself, and the plugin's folder.
+        let manifest_dir = home.path().join("m");
+        std::fs::create_dir_all(&manifest_dir).unwrap();
+        let real = home.path().join("real.json");
+        std::fs::write(&real, manifest("dusk", json!({}))).unwrap();
+        symlink(&real, manifest_dir.join(manifest::FILE)).unwrap();
+        assert_eq!(
+            check(&manifest_dir).problems,
+            [
+                "hive-plugin.json: a link (a plugin holds no links)",
+                "hive-plugin.json: there is none"
+            ]
+        );
+        let linked = home.path().join("linked");
+        symlink(&dir, &linked).unwrap();
+        assert_eq!(
+            check(&linked).problems[0],
+            "the plugin is not a folder (links are not followed)"
+        );
+    }
+
+    #[test]
+    fn a_fifo_or_a_socket_is_not_a_file() {
+        let home = temp();
+        let dir = home.path();
+        plugin(dir, "dusk", json!({}));
+        nix::unistd::mkfifo(&dir.join("pipe"), nix::sys::stat::Mode::S_IRWXU).unwrap();
+        assert_eq!(check(dir).problems, ["pipe: not a regular file"]);
+    }
+
+    #[test]
+    fn a_manifest_swapped_for_a_fifo_is_not_waited_on() {
+        let home = temp();
+        let path = home.path().join("fifo");
+        nix::unistd::mkfifo(&path, nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let err = read(&path, 10).unwrap_err();
+        assert_eq!(err.to_string(), "not a regular file");
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_is_said() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let home = temp();
+        let dir = home.path();
+        plugin(dir, "dusk", json!({}));
+        let name = OsStr::from_bytes(b"bad\xff");
+        if std::fs::write(dir.join(name), "x").is_err() {
+            // macOS' APFS refuses such a name: nothing to check.
+            return;
+        }
+        assert_eq!(
+            check(dir).problems,
+            ["bad\u{fffd}: a file name that is not UTF-8"]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unreadable_folder_is_said() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = temp();
+        let dir = home.path();
+        plugin(dir, "dusk", json!({}));
+        let shut = dir.join("shut");
+        std::fs::create_dir(&shut).unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let problems = check(dir).problems;
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Root reads anything.
+        if !nix::unistd::geteuid().is_root() {
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert!(problems[0].starts_with("shut: "), "{problems:?}");
+        }
+    }
+}
+
+#[test]
+fn at_most_256_files_and_folders() {
+    let home = temp();
+    let dir = home.path();
+    plugin(dir, "dusk", json!({}));
+    // The manifest, a folder and 254 files: 256.
+    for i in 0..254 {
+        write(dir, &[(&format!("data/f{i:03}"), "")]);
+    }
+    assert_eq!(check(dir).problems, Vec::<String>::new());
+    write(dir, &[("data/f254", "")]);
+    assert_eq!(check(dir).problems, ["more than 256 files and folders"]);
+}
+
+#[test]
+fn a_flat_folder_of_257_files_stops_the_walk() {
+    let home = temp();
+    let dir = home.path();
+    // A theme it names that is not there: the walk stopped before it could know.
+    plugin(dir, "dusk", json!({"themes": ["themes/gone.json"]}));
+    for i in 0..256 {
+        write(dir, &[(&format!("f{i:03}"), "")]);
+    }
+    let checked = check(dir);
+    assert_eq!(checked.problems, ["more than 256 files and folders"]);
+    // Its manifest is still read, past the entries the walk never reached.
+    assert_eq!(checked.manifest.unwrap().id, "dusk");
+    std::fs::remove_file(dir.join(manifest::FILE)).unwrap();
+    write(dir, &[("f256", "")]);
+    let problems = check(dir).problems;
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(
+        problems[1].starts_with("hive-plugin.json: "),
+        "{problems:?}"
+    );
+    assert!(!problems[1].contains("there is none"), "{problems:?}");
+}
+
+#[test]
+fn at_most_64_mib_in_all() {
+    let home = temp();
+    let dir = home.path();
+    plugin(dir, "dusk", json!({}));
+    let size = std::fs::metadata(dir.join(manifest::FILE)).unwrap().len();
+    // Sparse: the size counts, never the disk.
+    let big = std::fs::File::create(dir.join("big")).unwrap();
+    big.set_len(FOLDER_LIMIT - size).unwrap();
+    assert_eq!(check(dir).problems, Vec::<String>::new());
+    big.set_len(FOLDER_LIMIT - size + 1).unwrap();
+    assert_eq!(
+        check(dir).problems,
+        ["the plugin is larger than 67108864 bytes"]
+    );
+}
+
+#[test]
+fn at_most_8_folders_deep() {
+    let home = temp();
+    let dir = home.path();
+    plugin(dir, "dusk", json!({}));
+    write(dir, &[("a/b/c/d/e/f/g/h/file", "")]);
+    assert_eq!(check(dir).problems, Vec::<String>::new());
+    write(dir, &[("a/b/c/d/e/f/g/h/i/file", "")]);
+    assert_eq!(
+        check(dir).problems,
+        ["a/b/c/d/e/f/g/h/i: more than 8 folders deep"]
+    );
+}
+
+#[test]
+fn problems_are_capped() {
+    let many: Vec<String> = (0..40).map(|i| format!("p{i}")).collect();
+    let capped = capped(many.clone());
+    assert_eq!(capped.len(), PROBLEM_LIMIT + 1);
+    assert_eq!(capped[..PROBLEM_LIMIT], many[..PROBLEM_LIMIT]);
+    assert_eq!(capped[PROBLEM_LIMIT], "… and 8 more");
+    assert_eq!(super::capped(many[..32].to_vec()).len(), 32);
+}
+
+/// A Hive folder: `plugins/` and `plugins.json`.
+struct Hive {
+    _home: tempfile::TempDir,
+    dir: PathBuf,
+    file: PathBuf,
+}
+
+impl Hive {
+    fn new() -> Self {
+        let home = temp();
+        let dir = home.path().join("plugins");
+        let file = home.path().join("plugins.json");
+        std::fs::create_dir(&dir).unwrap();
+        Self {
+            _home: home,
+            dir,
+            file,
+        }
+    }
+
+    fn install(&self, entries: Json) {
+        std::fs::write(&self.file, json!({ "plugins": entries }).to_string()).unwrap();
+    }
+
+    fn read(&self) -> Catalog {
+        Catalog::read(&self.dir, &self.file)
+    }
+}
+
+fn problems(catalog: &Catalog) -> Vec<(String, String)> {
+    let Control::PluginProblems { problems } = catalog.problems() else {
+        unreachable!()
+    };
+    let pairs = problems.into_iter().map(|p| (p.plugin, p.message));
+    pairs.collect()
+}
+
+fn pair(plugin: &str, message: &str) -> (String, String) {
+    (plugin.to_owned(), message.to_owned())
+}
+
+#[test]
+fn the_catalog_lists_every_plugin_with_its_state() {
+    let hive = Hive::new();
+    let asks = json!({"permissions": {"process": ["docker"], "notify": true}});
+    plugin(&hive.dir.join("on"), "on", asks.clone());
+    plugin(&hive.dir.join("off"), "off", json!({}));
+    plugin(
+        &hive.dir.join("by-hand"),
+        "by-hand",
+        json!({"description": "d"}),
+    );
+    write(&hive.dir.join("broken"), &[(manifest::FILE, "{}")]);
+    hive.install(json!({
+        "on": {"enabled": true, "source": {"kind": "folder", "path": "/src/on"},
+               "granted": {"process": ["docker", "rm"], "files": true, "notify": true}},
+        "off": {"enabled": false, "source": {"kind": "git", "url": "https://x.com/off", "ref": "v1", "commit": "c"}},
+        "broken": {"enabled": true, "source": {"kind": "folder", "path": "/src/broken"}},
+    }));
+    let catalog = hive.read();
+    let ids: Vec<&str> = catalog
+        .plugins()
+        .iter()
+        .map(|p| p.info.id.as_str())
+        .collect();
+    assert_eq!(ids, ["broken", "by-hand", "off", "on"]);
+    let info = |id: &str| {
+        let plugin = catalog.plugins().iter().find(|p| p.info.id == id).unwrap();
+        plugin.info.clone()
+    };
+    let on = info("on");
+    assert!(on.enabled && on.usable);
+    assert_eq!(on.name, "Dusk");
+    assert_eq!(on.version, "1.0.0");
+    assert_eq!(
+        on.source,
+        Some(PluginSource::Folder {
+            path: "/src/on".into()
+        })
+    );
+    // Only what the manifest asks.
+    assert_eq!(
+        on.granted,
+        Permissions {
+            process: vec!["docker".into()],
+            notify: true,
+            ..Permissions::default()
+        }
+    );
+    assert_eq!(on.permissions.process, ["docker"]);
+    let off = info("off");
+    assert!(!off.enabled && off.usable);
+    let by_hand = info("by-hand");
+    assert!(!by_hand.enabled && by_hand.usable);
+    assert_eq!(by_hand.source, None);
+    assert_eq!(by_hand.description, "d");
+    assert_eq!(by_hand.granted, Permissions::default());
+    let broken = info("broken");
+    assert!(!broken.enabled && !broken.usable);
+    assert_eq!(broken.name, "broken");
+    assert_eq!(broken.version, "");
+    assert_eq!(broken.contributes, Contributions::default());
+    let enabled: Vec<&str> = catalog.enabled().map(|p| p.info.id.as_str()).collect();
+    assert_eq!(enabled, ["on"]);
+    let on_plugin = catalog.enabled().next().unwrap();
+    assert_eq!(on_plugin.dir, hive.dir.join("on"));
+    assert_eq!(on_plugin.enabled().unwrap().id, "on");
+    assert_eq!(on_plugin.granted().process, ["docker"]);
+    assert_eq!(catalog.plugins()[2].enabled(), None);
+    assert_eq!(catalog.plugins()[0].manifest, None);
+    let found = problems(&catalog);
+    assert_eq!(found.len(), 5, "{found:?}");
+    assert!(found.iter().all(|(plugin, _)| plugin == "broken"));
+    assert_eq!(
+        found[0].1,
+        "hive-plugin.json: schema is missing: write \"schema\": 1"
+    );
+    let Control::Plugins { plugins } = catalog.list() else {
+        unreachable!()
+    };
+    assert_eq!(plugins.len(), 4);
+    assert_eq!(plugins[3], on);
+}
+
+#[test]
+fn the_folder_and_the_manifest_name_the_same_id() {
+    let hive = Hive::new();
+    plugin(&hive.dir.join("dusk"), "dawn", json!({}));
+    let catalog = hive.read();
+    assert!(!catalog.plugins()[0].info.usable);
+    assert_eq!(
+        problems(&catalog),
+        [pair(
+            "dusk",
+            "hive-plugin.json: id is dawn, but the plugin's folder is dusk"
+        )]
+    );
+    // A bad id is said once, by the manifest's own problem.
+    plugin(&hive.dir.join("dusk"), "Dusk", json!({}));
+    let found = problems(&hive.read());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].1.starts_with("hive-plugin.json: id must be"));
+}
+
+#[test]
+fn the_folder_holds_plugins_named_by_their_ids() {
+    let hive = Hive::new();
+    plugin(&hive.dir.join("ok"), "ok", json!({}));
+    write(&hive.dir, &[(".DS_Store", ""), ("Bad Name/x", "")]);
+    std::fs::create_dir(hive.dir.join(".installing")).unwrap();
+    hive.install(json!({"gone": {"enabled": true, "source": {"kind": "folder", "path": "/g"}}}));
+    let catalog = hive.read();
+    let ids: Vec<&str> = catalog
+        .plugins()
+        .iter()
+        .map(|p| p.info.id.as_str())
+        .collect();
+    assert_eq!(ids, ["ok"]);
+    assert_eq!(
+        problems(&catalog),
+        [
+            pair(
+                "",
+                "~/.hive/plugins/Bad Name: a plugin's folder is named by its id: lower case letters, digits and '-'"
+            ),
+            pair(
+                "gone",
+                "plugins.json names gone, which is not in ~/.hive/plugins"
+            ),
+        ]
+    );
+    // The bad names are counted past the limit.
+    for i in 0..40 {
+        std::fs::create_dir(hive.dir.join(format!("Bad{i:02}"))).unwrap();
+    }
+    let found = problems(&hive.read());
+    let folder: Vec<&str> = found
+        .iter()
+        .filter(|(plugin, _)| plugin.is_empty())
+        .map(|(_, message)| message.as_str())
+        .collect();
+    assert_eq!(folder.len(), PROBLEM_LIMIT + 1);
+    assert_eq!(folder[PROBLEM_LIMIT], "… and 9 more");
+}
+
+#[test]
+fn a_missing_folder_has_no_plugin() {
+    let hive = Hive::new();
+    std::fs::remove_dir(&hive.dir).unwrap();
+    assert_eq!(hive.read(), Catalog::default());
+    // A file where the folder should be.
+    std::fs::write(&hive.dir, "").unwrap();
+    let found = problems(&hive.read());
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0].1.starts_with("Can't read ~/.hive/plugins: "),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_bad_plugins_file_leaves_every_plugin_off() {
+    let hive = Hive::new();
+    plugin(&hive.dir.join("ok"), "ok", json!({}));
+    std::fs::write(&hive.file, "[").unwrap();
+    let catalog = hive.read();
+    assert!(!catalog.plugins()[0].info.enabled);
+    let found = problems(&catalog);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].0, "");
+    assert!(found[0].1.starts_with("Ignoring ~/.hive/plugins.json"));
+}
+
+#[test]
+fn a_dev_plugin_is_read_in_place() {
+    let hive = Hive::new();
+    let src = temp();
+    plugin(src.path(), "dusk", json!({}));
+    plugin(
+        &hive.dir.join("dusk"),
+        "dusk",
+        json!({"description": "installed"}),
+    );
+    let path = src.path().to_string_lossy().into_owned();
+    hive.install(json!({"dusk": {"enabled": true, "source": {"kind": "dev", "path": path}}}));
+    let catalog = hive.read();
+    assert_eq!(catalog.plugins().len(), 1);
+    let dusk = &catalog.plugins()[0];
+    assert_eq!(dusk.dir, src.path());
+    assert_eq!(dusk.info.description, "");
+    assert!(dusk.info.enabled);
+    assert_eq!(
+        problems(&catalog),
+        [pair(
+            "dusk",
+            "~/.hive/plugins/dusk is not read while dusk is loaded from its own folder (dev)"
+        )]
+    );
+}
+
+#[test]
+fn at_most_64_plugins_are_read() {
+    let hive = Hive::new();
+    for i in 0..PLUGIN_LIMIT {
+        let id = format!("p{i:03}");
+        std::fs::create_dir(hive.dir.join(&id)).unwrap();
+    }
+    let catalog = hive.read();
+    assert_eq!(catalog.plugins().len(), PLUGIN_LIMIT);
+    assert!(
+        problems(&catalog)
+            .iter()
+            .all(|(plugin, _)| !plugin.is_empty())
+    );
+    for i in PLUGIN_LIMIT..PLUGIN_LIMIT + 40 {
+        std::fs::create_dir(hive.dir.join(format!("p{i:03}"))).unwrap();
+    }
+    let catalog = hive.read();
+    assert_eq!(catalog.plugins().len(), PLUGIN_LIMIT);
+    assert_eq!(catalog.plugins()[63].info.id, "p063");
+    let folder: Vec<String> = problems(&catalog)
+        .into_iter()
+        .filter(|(plugin, _)| plugin.is_empty())
+        .map(|(_, message)| message)
+        .collect();
+    // 32 named (clipped), 8 counted.
+    assert_eq!(folder.len(), 1);
+    assert!(
+        folder[0].starts_with("Only 64 plugins are read: p064, p065, "),
+        "{folder:?}"
+    );
+    assert!(folder[0].ends_with("… and 8 more ignored"), "{folder:?}");
+    // One past the limit: named, none counted.
+    for i in PLUGIN_LIMIT + 1..PLUGIN_LIMIT + 40 {
+        std::fs::remove_dir(hive.dir.join(format!("p{i:03}"))).unwrap();
+    }
+    let folder: Vec<String> = problems(&hive.read())
+        .into_iter()
+        .filter(|(plugin, _)| plugin.is_empty())
+        .map(|(_, message)| message)
+        .collect();
+    assert_eq!(folder, ["Only 64 plugins are read: p064 ignored"]);
+}
+
+#[test]
+fn sent_tells_only_what_changed() {
+    let hive = Hive::new();
+    let mut sent = Sent::default();
+    let [list, problems] = sent.messages();
+    assert_eq!(*list, Control::Plugins { plugins: vec![] });
+    assert_eq!(*problems, Control::PluginProblems { problems: vec![] });
+    assert_eq!(sent.update(hive.read()), Vec::<Control>::new());
+    plugin(&hive.dir.join("ok"), "ok", json!({}));
+    let changed = sent.update(hive.read());
+    assert_eq!(changed.len(), 1);
+    assert!(matches!(&changed[0], Control::Plugins { plugins } if plugins.len() == 1));
+    assert_eq!(sent.catalog().plugins().len(), 1);
+    write(&hive.dir.join("ok"), &[(manifest::FILE, "{")]);
+    let changed = sent.update(hive.read());
+    assert_eq!(changed.len(), 2);
+    assert!(matches!(&changed[1], Control::PluginProblems { problems } if problems.len() == 1));
+    assert_eq!(*sent.messages()[1], changed[1]);
+    assert_eq!(sent.update(hive.read()), Vec::<Control>::new());
+}
+
+#[test]
+fn permissions_in_the_install_dialogs_words() {
+    assert_eq!(describe(&Permissions::default()), Vec::<String>::new());
+    let all = Permissions {
+        files: true,
+        network: vec!["api.github.com".into(), "*.sentry.io".into()],
+        process: vec!["docker".into(), "kubectl".into(), "helm".into()],
+        agents: true,
+        notify: true,
+    };
+    assert_eq!(
+        describe(&all),
+        [
+            "Read files in your projects' worktrees",
+            "Connect to api.github.com and *.sentry.io",
+            "Run docker, kubectl and helm",
+            "See your agents' states, titles and activity",
+            "Show notifications",
+        ]
+    );
+    assert_eq!(and(&[]), "");
+    assert_eq!(and(&["a".into()]), "a");
+}
+
+#[test]
+fn what_a_manifest_adds_in_words() {
+    let home = temp();
+    let dir = home.path();
+    plugin(dir, "dusk", json!({}));
+    let empty = check(dir).manifest.unwrap();
+    assert_eq!(adds(&empty, false), "nothing");
+    assert_eq!(adds(&empty, true), "code");
+    plugin(
+        dir,
+        "dusk",
+        json!({
+            "grammars": ["grammars/a.json"],
+            "themes": ["themes/a.json", "themes/b.json"],
+            "permissions": {"process": ["pls"]},
+            "servers": [{"language": "p", "files": ["*.p"], "program": "pls"}],
+            "commands": [{"id": "c", "label": "C"}],
+            "views": [{"id": "v", "label": "V", "icon": "box", "place": "tab"}],
+            "status": [{"id": "s", "side": "left"}],
+            "layout": [{"hide": "titlebar.update"}],
+            "settings": {"k": {"type": "boolean", "label": "K"}},
+        }),
+    );
+    let full = check(dir).manifest.unwrap();
+    assert_eq!(
+        adds(&full, true),
+        "1 grammar, 2 themes, 1 language server, 1 command, 1 view, 1 status item, 1 layout change, 1 setting, code"
+    );
+}
+
+#[test]
+fn check_command_says_what_it_found() {
+    let hive = Hive::new();
+    let src = temp();
+    let dir = src.path();
+    let run = |dir: &Path| {
+        let mut out = Vec::new();
+        let ok = check_command(dir, &hive.file, &mut out).unwrap();
+        (ok, String::from_utf8(out).unwrap())
+    };
+    plugin(
+        dir,
+        "dusk",
+        json!({"name": "Dusk \u{202e}pack", "permissions": {"files": "read", "process": ["docker"]}}),
+    );
+    assert_eq!(
+        run(dir),
+        (
+            true,
+            "dusk 1.0.0: Dusk  pack\nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker\nok\n"
+                .to_owned()
+        )
+    );
+    // Installed from this very folder: an update.
+    let here = crate::paths::canonical(dir).unwrap();
+    let path = here.to_string_lossy().into_owned();
+    hive.install(json!({"dusk": {"enabled": true, "source": {"kind": "folder", "path": path}}}));
+    assert!(run(dir).0);
+    // From elsewhere: taken.
+    hive.install(
+        json!({"dusk": {"enabled": true, "source": {"kind": "folder", "path": "/other"}}}),
+    );
+    let (ok, out) = run(dir);
+    assert!(!ok);
+    assert!(
+        out.ends_with(
+            "problem: dusk is already installed from /other: remove it first\n1 problem\n"
+        )
+    );
+    let empty = temp();
+    assert_eq!(
+        run(empty.path()),
+        (
+            false,
+            "problem: hive-plugin.json: there is none\n1 problem\n".to_owned()
+        )
+    );
+    write(empty.path(), &[(manifest::FILE, "{\"schema\": 1}")]);
+    let (ok, out) = run(empty.path());
+    assert!(!ok);
+    assert!(out.ends_with("4 problems\n"), "{out}");
+    assert!(out.starts_with(" : \nadds: nothing\nproblem: "), "{out}");
+}

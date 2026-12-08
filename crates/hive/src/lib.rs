@@ -39,6 +39,7 @@ pub mod mode;
 pub mod offers;
 pub mod osc;
 pub mod paths;
+pub mod plugins;
 pub mod power;
 pub mod presence;
 pub mod procs;

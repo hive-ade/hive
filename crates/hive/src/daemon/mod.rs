@@ -104,6 +104,11 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     if let Some(Err(err)) = themes_dir.as_deref().map(crate::theme::folder::make) {
         eprintln!("hive: warning: cannot make the themes folder: {err}");
     }
+    // The plugins' folder (31.2a), this Mac's too.
+    let plugins_dir = (!remote).then(|| crate::plugins::dir(&paths.settings()));
+    if let Some(Err(err)) = plugins_dir.as_deref().map(crate::plugins::make) {
+        eprintln!("hive: warning: cannot make the plugins folder: {err}");
+    }
     wrapper::install(paths, &std::env::current_exe()?)?;
     // Handle SIGTERM before anyone can connect, so an early one still cleans up.
     #[cfg(unix)]
@@ -193,6 +198,7 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
         #[cfg(unix)]
         share,
         themes_dir,
+        plugins_dir,
         ..state
     });
     serve(listener, hold, terminated, state).await
@@ -343,6 +349,7 @@ async fn serve(
         }
         Err(_) => None,
     };
+    state.reload_plugins().await;
     let mut check = tokio::time::interval(CLAIM_CHECK);
     // Its shared socket, when sharing is on (29.12); group lookups may block.
     #[cfg(unix)]
@@ -530,6 +537,12 @@ struct State {
     /// `~/.hive/themes` (30.5c), beside the settings file; `None` on a remote service, which
     /// reads no themes (spike §3).
     themes_dir: Option<PathBuf>,
+    /// The plugins as last read and what the apps were sent (31.2a); held while they are read
+    /// again, so two reloads never send out of order. No terminal path takes it.
+    plugins: Mutex<crate::plugins::Sent>,
+    /// `~/.hive/plugins` (31.2a), beside the settings file; `None` on a remote service, which
+    /// has no plugins (spike §4.7).
+    plugins_dir: Option<PathBuf>,
     ports: Ports,
     /// The pull requests already offered for removing their worktree (17.27).
     offers: crate::offers::Offers,
@@ -642,6 +655,7 @@ impl State {
         let (statuses, code_statuses) = mpsc::unbounded_channel();
         let (code, code_driver) = crate::code::Manager::system(statuses);
         let settings_themes = settings.file().with_file_name("themes");
+        let settings_plugins = crate::plugins::dir(settings.file());
         Self {
             apps: Default::default(),
             next_session: AtomicU64::new(0),
@@ -665,6 +679,8 @@ impl State {
             settings,
             themes: Default::default(),
             themes_dir: Some(settings_themes),
+            plugins: Default::default(),
+            plugins_dir: Some(settings_plugins),
             ports,
             offers,
             // In Hive's folder, with the open sessions: `<data>/seen.json`.
@@ -1199,6 +1215,32 @@ impl State {
         }
         let appearance = self.settings.get().0.appearance;
         for message in sent.update(catalog, &appearance) {
+            self.to_app(0, &message).await;
+        }
+    }
+
+    /// The plugins, then their problems, to `session` (after the themes); nothing from a remote
+    /// service.
+    async fn send_plugins(&self, session: &Session) {
+        let sent = self.plugins.lock().await;
+        let local = self.plugins_dir.is_some();
+        for message in sent.messages().into_iter().filter(|_| local) {
+            self.reply(session, 0, message);
+        }
+    }
+
+    /// Reads the plugins again (the folder and `plugins.json`), off the runtime's threads, and
+    /// sends every app what changed; a remote service has none.
+    async fn reload_plugins(&self) {
+        let mut sent = self.plugins.lock().await;
+        let Some(dir) = self.plugins_dir.clone() else {
+            return;
+        };
+        let file = dir.with_extension("json");
+        let read = tokio::task::spawn_blocking(move || crate::plugins::Catalog::read(&dir, &file));
+        // A read that panicked keeps the catalog as it was.
+        let Ok(catalog) = read.await else { return };
+        for message in sent.update(catalog) {
             self.to_app(0, &message).await;
         }
     }

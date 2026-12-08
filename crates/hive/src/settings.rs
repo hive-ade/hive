@@ -706,32 +706,35 @@ fn code(code: &hive_protocol::CodeSettings) -> Result<(), String> {
         ));
     }
     for server in &code.servers {
-        language("code.servers.language", &server.language)?;
-        if server.files.is_empty() || server.files.len() > CODE_FILES {
+        self::server("code.servers", server)?;
+    }
+    Ok(())
+}
+
+/// A language server's entry (30.2a), named `at` in the message: the settings' own
+/// (`code.servers`) or a plugin's (31.2a, `servers`).
+pub fn server(at: &str, server: &hive_protocol::CodeServerSetting) -> Result<(), String> {
+    language(&format!("{at}.language"), &server.language)?;
+    if server.files.is_empty() || server.files.len() > CODE_FILES {
+        return Err(format!("{at}.files must hold 1 to {CODE_FILES} patterns"));
+    }
+    for pattern in &server.files {
+        text(&format!("{at}.files"), pattern)?;
+        if pattern.contains('/') || pattern == "*" {
             return Err(format!(
-                "code.servers.files must hold 1 to {CODE_FILES} patterns"
+                "{at}.files: {pattern:?} is not *.ext or a file name"
             ));
         }
-        for pattern in &server.files {
-            text("code.servers.files", pattern)?;
-            if pattern.contains('/') || pattern == "*" {
-                return Err(format!(
-                    "code.servers.files: {pattern:?} is not *.ext or a file name"
-                ));
-            }
-        }
-        long("code.servers.program", &server.program)?;
-        if server.args.len() > CODE_ARGS {
+    }
+    long(&format!("{at}.program"), &server.program)?;
+    if server.args.len() > CODE_ARGS {
+        return Err(format!("{at}.args must hold at most {CODE_ARGS} arguments"));
+    }
+    for arg in &server.args {
+        if arg.len() > CODE_TEXT || arg.chars().any(char::is_control) {
             return Err(format!(
-                "code.servers.args must hold at most {CODE_ARGS} arguments"
+                "{at}.args: {arg:?} is too long or holds control characters"
             ));
-        }
-        for arg in &server.args {
-            if arg.len() > CODE_TEXT || arg.chars().any(char::is_control) {
-                return Err(format!(
-                    "code.servers.args: {arg:?} is too long or holds control characters"
-                ));
-            }
         }
     }
     Ok(())

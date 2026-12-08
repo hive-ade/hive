@@ -89,6 +89,11 @@ enum Command {
         #[command(subcommand)]
         command: WorktreeCommand,
     },
+    /// Hive plugins (31.2a).
+    Plugin {
+        #[command(subcommand)]
+        command: PluginCommand,
+    },
     /// Remove Hive: lists what goes and asks first. On macOS it goes to the Trash. Never
     /// touches ~/.claude, ~/.claude.json, the projects, their worktrees or branches.
     #[cfg(unix)]
@@ -104,6 +109,14 @@ enum Command {
         #[arg(long, short)]
         yes: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum PluginCommand {
+    /// Check a plugin's folder as installing it would: its manifest, every file it declares,
+    /// its size and file count, no links. Prints what it adds and asks for, and each problem;
+    /// exits 1 when it has one.
+    Check { folder: std::path::PathBuf },
 }
 
 #[derive(Debug, Subcommand)]
@@ -208,6 +221,15 @@ pub fn run() -> ExitCode {
                 }
             }),
         Command::Worktree { command } => run_worktree(command, &paths),
+        Command::Plugin {
+            command: PluginCommand::Check { folder },
+        } => {
+            let installed = crate::plugins::file(&paths.settings());
+            match crate::plugins::check_command(&folder, &installed, &mut io::stdout()) {
+                Ok(false) => return ExitCode::FAILURE,
+                done => done.map(drop),
+            }
+        }
         #[cfg(unix)]
         Command::Uninstall {
             keep_data,

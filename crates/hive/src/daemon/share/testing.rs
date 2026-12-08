@@ -190,7 +190,7 @@ impl GuestClient {
     }
 
     /// The owner's app on its own socket (a pair), welcomed: past its `welcome`, `settings`,
-    /// `themes` and `theme`.
+    /// `themes`, `theme`, `plugins` and `plugin_problems`.
     pub async fn owner(state: &Arc<State>) -> Self {
         let (theirs, ours) = UnixStream::pair().unwrap();
         let (gone, gone_rx) = tokio::sync::mpsc::channel(1);
@@ -203,6 +203,8 @@ impl GuestClient {
         assert!(matches!(owner.next().await, Control::Settings { .. }));
         assert!(matches!(owner.next().await, Control::Themes { .. }));
         assert!(matches!(owner.next().await, Control::Theme { .. }));
+        assert!(matches!(owner.next().await, Control::Plugins { .. }));
+        assert!(matches!(owner.next().await, Control::PluginProblems { .. }));
         owner
     }
 

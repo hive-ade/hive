@@ -355,15 +355,20 @@ impl Conn {
         }
     }
 
-    /// Next control frame, skipping terminal output, `worktree_status` and the themes (30.5c:
+    /// Next control frame, skipping terminal output, `worktree_status`, the themes (30.5c:
     /// `themes` and `theme`, sent after `settings` and whenever the themes folder changes; see
-    /// [`Conn::theme_control`]).
+    /// [`Conn::theme_control`]) and the plugins (31.2a: `plugins` and `plugin_problems`, sent
+    /// after the themes; see [`Conn::plugin_control`]).
     pub async fn any_control(&mut self) -> (u32, Control) {
         loop {
             let frame = self.next().await.expect("connection closed");
             match frame.to_control() {
                 Ok(
-                    Control::WorktreeStatus { .. } | Control::Themes { .. } | Control::Theme { .. },
+                    Control::WorktreeStatus { .. }
+                    | Control::Themes { .. }
+                    | Control::Theme { .. }
+                    | Control::Plugins { .. }
+                    | Control::PluginProblems { .. },
                 )
                 | Err(_) => {}
                 Ok(mut message) => {
@@ -379,6 +384,18 @@ impl Conn {
         loop {
             let frame = self.next().await.expect("connection closed");
             if let Ok(message @ (Control::Themes { .. } | Control::Theme { .. })) =
+                frame.to_control()
+            {
+                return message;
+            }
+        }
+    }
+
+    /// The next `plugins` or `plugin_problems`, skipping every other frame.
+    pub async fn plugin_control(&mut self) -> Control {
+        loop {
+            let frame = self.next().await.expect("connection closed");
+            if let Ok(message @ (Control::Plugins { .. } | Control::PluginProblems { .. })) =
                 frame.to_control()
             {
                 return message;
