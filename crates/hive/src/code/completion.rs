@@ -804,6 +804,40 @@ mod tests {
         assert_eq!(raws.len(), items.len());
         let size = serde_json::to_vec(&items).unwrap().len();
         assert!(size <= BUDGET && size > BUDGET - 30_000, "{size}");
+        // Exactly the budget is kept whole; a byte more is cut.
+        let sized = |text: String| Found {
+            raw: Value::Null,
+            label: "x".into(),
+            detail: None,
+            text,
+            range: None,
+            edits: Vec::new(),
+        };
+        let one = |text: &str| {
+            let item = CompletionItem {
+                label: "x".into(),
+                detail: None,
+                edit: CodeChange {
+                    from: 0,
+                    to: 0,
+                    text: text.into(),
+                },
+                edits: Vec::new(),
+            };
+            serde_json::to_vec(&item).unwrap().len()
+        };
+        let big = "\u{1}".repeat(COMPLETION_TEXT);
+        let full = BUDGET / one(&big);
+        let rest = BUDGET - full * one(&big) - one("");
+        let exact = |extra: usize| {
+            let mut all: Vec<Found> = (0..full).map(|_| sized(big.clone())).collect();
+            all.push(sized("a".repeat(rest + extra)));
+            placed(all, &[], (0, 0))
+        };
+        let (items, _, cut) = exact(0);
+        assert_eq!((items.len(), cut), (full + 1, false));
+        let (items, _, cut) = exact(1);
+        assert_eq!((items.len(), cut), (full, true));
     }
 
     #[test]

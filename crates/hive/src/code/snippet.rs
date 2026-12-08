@@ -21,13 +21,16 @@ pub fn plain(snippet: &str) -> String {
         too_deep: false,
     };
     let mut out = String::with_capacity(snippet.len());
-    while reader.at < reader.chars.len() {
+    // Every loop here takes at least a character a turn, so none turns more than the snippet
+    // has characters.
+    for _ in 0..=reader.chars.len() {
         reader.read(&mut out, 0);
         // A `}` outside any placeholder is text.
-        if let Some(c) = reader.get(reader.at) {
-            out.push(c);
-            reader.at += 1;
-        }
+        let Some(c) = reader.get(reader.at) else {
+            break;
+        };
+        out.push(c);
+        reader.at += 1;
     }
     out
 }
@@ -54,10 +57,19 @@ impl Snippet {
         self.chars.get(at).copied()
     }
 
+    /// Passes over the name (or number) at the reader's place.
+    fn skip_name(&mut self) {
+        let rest = self.chars.get(self.at..).unwrap_or_default();
+        self.at += rest.iter().take_while(|&&c| name(c)).count();
+    }
+
     /// Reads into `out` until the end or an unescaped `}` (left there), `depth` placeholders
     /// deep.
     fn read(&mut self, out: &mut String, depth: usize) {
-        while let Some(c) = self.get(self.at) {
+        for _ in 0..self.chars.len() {
+            let Some(c) = self.get(self.at) else {
+                return;
+            };
             if self.too_deep {
                 return;
             }
@@ -82,11 +94,7 @@ impl Snippet {
         let start = self.at;
         self.at = start + 1;
         match self.get(start + 1) {
-            Some(c) if name(c) => {
-                while self.get(self.at).is_some_and(name) {
-                    self.at += 1;
-                }
-            }
+            Some(c) if name(c) => self.skip_name(),
             Some('{') if self.failed.contains(&start) => out.push('$'),
             Some('{') if depth == NESTING => self.too_deep = true,
             Some('{') => {
@@ -112,9 +120,7 @@ impl Snippet {
     /// is none of them.
     fn braced(&mut self, out: &mut String, depth: usize) -> bool {
         let first = self.at;
-        while self.get(self.at).is_some_and(name) {
-            self.at += 1;
-        }
+        self.skip_name();
         if self.at == first {
             return false;
         }
@@ -141,7 +147,10 @@ impl Snippet {
     fn choice(&mut self, out: &mut String) -> bool {
         self.at += 1;
         let mut first = true;
-        while let Some(c) = self.get(self.at) {
+        for _ in 0..self.chars.len() {
+            let Some(c) = self.get(self.at) else {
+                break;
+            };
             self.at += 1;
             let escaped = c == '\\' && matches!(self.get(self.at), Some(',' | '|' | '\\'));
             if escaped {
@@ -165,7 +174,10 @@ impl Snippet {
     /// closing `}`.
     fn transform(&mut self) -> bool {
         let mut slashes = 0;
-        while let Some(c) = self.get(self.at) {
+        for _ in 0..self.chars.len() {
+            let Some(c) = self.get(self.at) else {
+                break;
+            };
             self.at += 1;
             match c {
                 '\\' => self.at += 1,
@@ -194,6 +206,9 @@ mod tests {
         assert_eq!(plain("${1|one,two,three|}"), "one");
         assert_eq!(plain("${1|a\\,b,c|}"), "a,b");
         assert_eq!(plain("${1|x\\|y\\\\|}"), "x|y\\");
+        // A transform ends at a `}` after its three `/`, never an escaped one.
+        assert_eq!(plain("${a/b/c/\\}x}y"), "y");
+        assert_eq!(plain("${a/b}x"), "${a/b}x");
         // An escape in another option is skipped with it.
         assert_eq!(plain("${1|a,b\\,c\\|d|}"), "a");
         assert_eq!(
