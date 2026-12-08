@@ -106,7 +106,9 @@ for (const theme of ["one-dark", "one-light"]) {
     }, panel);
     expect(background).toBe(probe);
 
-    // The selected item's docs, below the list.
+    // The selected item's docs, below the list. CodeMirror takes no key in the popup's first
+    // 75 ms (`interactionDelay`): an arrow then moves the cursor, which closes it.
+    await page.waitForTimeout(100);
     await page.keyboard.press("ArrowDown");
     await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
     const docs = popup.locator(".cm-completionInfo .completion-doc");

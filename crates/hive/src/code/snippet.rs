@@ -194,6 +194,8 @@ mod tests {
         assert_eq!(plain("${1|one,two,three|}"), "one");
         assert_eq!(plain("${1|a\\,b,c|}"), "a,b");
         assert_eq!(plain("${1|x\\|y\\\\|}"), "x|y\\");
+        // An escape in another option is skipped with it.
+        assert_eq!(plain("${1|a,b\\,c\\|d|}"), "a");
         assert_eq!(
             plain("$TM_FILENAME ${TM_SELECTED_TEXT} ${UNKNOWN:fallback}"),
             "  fallback"

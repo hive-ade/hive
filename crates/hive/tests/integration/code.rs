@@ -608,6 +608,42 @@ async fn completions_and_an_items_docs_are_answered_from_the_server() {
         edits: Vec::new(),
     };
     assert_eq!(completed(&mut app).await, doc);
+    // The text moved on: asked about the older one, neither is answered; the next one is.
+    let edit = Control::CodeEdit {
+        worktree: root.clone(),
+        path: "a.fk".into(),
+        seq: 1,
+        changes: vec![CodeChange {
+            from: 11,
+            to: 11,
+            text: "c".into(),
+        }],
+    };
+    app.send(0, edit).await;
+    app.send(0, complete(4, 10)).await;
+    let stale = Control::ResolveCompletion {
+        id: 5,
+        worktree: root.clone(),
+        path: "a.fk".into(),
+        seq: 0,
+        completion: 2,
+        index: 0,
+    };
+    app.send(0, stale).await;
+    let now = Control::Complete {
+        id: 6,
+        worktree: root.clone(),
+        path: "a.fk".into(),
+        seq: 1,
+        at: 12,
+        explicit: false,
+    };
+    app.send(0, now).await;
+    let answered = completed(&mut app).await;
+    assert!(
+        matches!(answered, Control::Completions { id: 6, .. }),
+        "{answered:?}"
+    );
     drop(app);
     assert!(daemon.wait_exit().success());
 }
