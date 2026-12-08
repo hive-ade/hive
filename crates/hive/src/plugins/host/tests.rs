@@ -342,7 +342,7 @@ async fn frames_past_the_rates_end_it() {
     let flood: Vec<FromPlugin> = (1..=101).map(log).collect();
     let fake = Fake::answering(&[flood]);
     let (hosts, _) = fake.hosts();
-    let failure = call(&hosts, &code("dusk"), command()).await;
+    let failure = call(&hosts, &code("dusk"), render()).await;
     let why = "DUSK crashed: it made more than 100 host calls in a second";
     assert_eq!(failure, Err(Failure::Crashed(why.into())));
     // As many as a second allows.
@@ -359,7 +359,7 @@ async fn frames_past_the_rates_end_it() {
     let size = frames(&value(1, json!("x".repeat(1000)))).len() as u64;
     fake.config.byte_rate = size - 1;
     let (hosts, _) = fake.hosts();
-    let failure = call(&hosts, &code("dusk"), command()).await;
+    let failure = call(&hosts, &code("dusk"), render()).await;
     let why = format!(
         "DUSK crashed: it sent more than {} bytes in a second",
         size - 1
@@ -372,7 +372,7 @@ async fn frames_past_the_rates_end_it() {
     let mut fake = Fake::new("head -c 2000 /dev/zero >&2; exec cat > /dev/null");
     fake.config.byte_rate = 1000;
     let (hosts, _) = fake.hosts();
-    let failure = call(&hosts, &code("dusk"), command()).await;
+    let failure = call(&hosts, &code("dusk"), render()).await;
     let why = "DUSK crashed: it sent more than 1000 bytes in a second";
     assert_eq!(failure, Err(Failure::Crashed(why.into())));
 }
