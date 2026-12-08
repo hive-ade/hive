@@ -978,3 +978,36 @@ fn a_protocol_other_than_https_is_refused_by_git_itself() {
         "{refused}"
     );
 }
+
+#[test]
+fn every_review_and_hidden_folder_has_its_own_number() {
+    assert_ne!(number(), number());
+    let dir = Path::new("/h");
+    assert_ne!(hidden(dir, STAGING), hidden(dir, STAGING));
+}
+
+#[test]
+fn what_can_not_be_moved_or_removed_says_why() {
+    let home = home();
+    let source = home.root.join("src/dusk");
+    plugin(&source, "dusk", "1.0.0", json!({}));
+    // A copy gone before it is confirmed: nothing installed.
+    let (_, pending) = review_folder(&home, &source, &none, 1);
+    let pending = pending.unwrap();
+    fs::remove_dir_all(pending.staged.as_ref().unwrap()).unwrap();
+    let refused = confirm(&home.dir, &home.file, &pending).unwrap_err();
+    assert!(refused.starts_with("Can't install dusk: "), "{refused}");
+    assert!(!home.file.exists());
+    // A plugins folder that is a file.
+    let file = home.root.join("a-file");
+    fs::write(&file, "").unwrap();
+    assert!(place(&file, "dusk", &home.dir.join(".install-x")).is_err());
+    // Its data that can't be removed: a file where its folder would be.
+    write(&home.dir.join("byhand"), &[(manifest::FILE, "{}")]);
+    write(&home.data, &[("byhand", "not a folder")]);
+    let refused = remove(&home.dir, &home.file, &home.data, "byhand").unwrap_err();
+    assert!(
+        refused.starts_with("Can't remove byhand's data: "),
+        "{refused}"
+    );
+}
