@@ -173,11 +173,14 @@ jobs:
       # Joined before anything signs it: `sign-hive` then signs both slices, and `lipo` afterwards
       # would keep each slice's own signature as it is.
       - run: |
-          cargo build --release --locked -p hive --target aarch64-apple-darwin
-          cargo build --release --locked -p hive --target x86_64-apple-darwin
+          cargo build --release --locked -p hive -p hive-plugins --target aarch64-apple-darwin
+          cargo build --release --locked -p hive -p hive-plugins --target x86_64-apple-darwin
           mkdir -p src-tauri/resources
           lipo -create -output src-tauri/resources/hive \
             target/aarch64-apple-darwin/release/hive target/x86_64-apple-darwin/release/hive
+          # The plugins' process (TODO 31.2f), beside `hive` and only in the macOS app (Q15).
+          lipo -create -output src-tauri/resources/hive-plugins \
+            target/aarch64-apple-darwin/release/hive-plugins target/x86_64-apple-darwin/release/hive-plugins
       # Data to codesign: the app's signature seals them as resources, nothing signs them.
       - uses: actions/download-artifact@v7
         with:
@@ -192,6 +195,7 @@ jobs:
       - if: steps.signing.outputs.mode == 'adhoc'
         run: |
           scripts/macos-bundle.sh sign-hive src-tauri/resources/hive
+          scripts/macos-bundle.sh sign-plugins src-tauri/resources/hive-plugins
           bun tauri bundle --target universal-apple-darwin --config src-tauri/tauri.release.macos.conf.json
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -221,6 +225,7 @@ jobs:
         run: |
           export APPLE_API_KEY_PATH=$RUNNER_TEMP/api-key.p8
           scripts/macos-bundle.sh sign-hive src-tauri/resources/hive
+          scripts/macos-bundle.sh sign-plugins src-tauri/resources/hive-plugins
           bun tauri bundle --target universal-apple-darwin --config src-tauri/tauri.release.macos.conf.json \
             --config "$(jq -cn --arg id "$APPLE_SIGNING_IDENTITY" '{bundle: {macOS: {signingIdentity: $id}}}')"
       # The nested `hive` and the app with the certificate, by its SHA-1. No APPLE_* variable is
@@ -232,6 +237,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           scripts/macos-bundle.sh sign-hive src-tauri/resources/hive
+          scripts/macos-bundle.sh sign-plugins src-tauri/resources/hive-plugins
           bun tauri bundle --target universal-apple-darwin --config src-tauri/tauri.release.macos.conf.json \
             --config "$(jq -cn --arg id "$HIVE_CERTIFICATE_SHA1" '{bundle: {macOS: {signingIdentity: $id}}}')"
       - if: always()

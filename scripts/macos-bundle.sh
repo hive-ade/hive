@@ -18,6 +18,9 @@
 #       timestamp, as notarization requires), else $HIVE_CERTIFICATE_SHA1 (the self-signed
 #       certificate, with the hardened runtime; no timestamp, which nothing here would check), else
 #       ad-hoc ("-").
+#   macos-bundle.sh sign-plugins <hive-plugins binary>
+#       Signs the plugins' process (TODO 31.2f) as sign-hive signs the service, with its own
+#       identifier and src-tauri/Plugins.entitlements (its compiled plugins are memory it runs).
 #   macos-bundle.sh check <Hive.app> [--developer-id | --self-signed <certificate SHA-1>]
 #       The app's binary and the nested `hive` hold both architectures (`lipo -archs`, TODO 26.5). The
 #       bundle validates (`codesign --verify --deep --strict`); in each architecture the nested `hive`
@@ -63,10 +66,16 @@ NSAppleEventsUsageDescription NSLocalNetworkUsageDescription"
 # Every architecture a release holds, as `lipo` and `codesign --arch` name them.
 ARCHS="arm64 x86_64"
 
-sign_hive() {
+# The entitlements of the nested `hive-plugins` (TODO 31.2f): `wasmtime` compiles a plugin into
+# memory it then runs, which the hardened runtime allows only with this.
+PLUGINS_ENTITLEMENTS=src-tauri/Plugins.entitlements
+
+# sign_nested <binary> <identifier> [<entitlements>]
+sign_nested() {
   local bin=$1 identity=${APPLE_SIGNING_IDENTITY:-${HIVE_CERTIFICATE_SHA1:--}}
   [ -f "$bin" ] || die "no such binary: $bin"
-  local args=(--force --sign "$identity" --identifier com.lucas.hive.service)
+  local args=(--force --sign "$identity" --identifier "$2")
+  [ -z "${3:-}" ] || args+=(--entitlements "$3")
   if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
     args+=(--options runtime --timestamp)
   elif [ "$identity" != - ]; then
@@ -74,6 +83,9 @@ sign_hive() {
   fi
   codesign "${args[@]}" "$bin"
 }
+
+sign_hive() { sign_nested "$1" com.lucas.hive.service; }
+sign_plugins() { sign_nested "$1" com.lucas.hive.plugins "$PLUGINS_ENTITLEMENTS"; }
 
 # Twenty years: a new certificate is a new identity, and every macOS grant is asked again.
 new_certificate() {
@@ -187,11 +199,14 @@ check() {
     *) die "unknown option: $option" ;;
   esac
   local hive=$app/Contents/Resources/hive plist=$app/Contents/Info.plist
+  local plugins=$app/Contents/Resources/hive-plugins
   [ -f "$hive" ] || die "no hive in $app"
+  [ -f "$plugins" ] || die "no hive-plugins in $app"
   local exe
   exe=$(plutil -extract CFBundleExecutable raw -o - "$plist" 2>/dev/null) || die "Info.plist has no CFBundleExecutable"
   both_archs "$app/Contents/MacOS/$exe"
   both_archs "$hive"
+  both_archs "$plugins"
   local version build
   version=$(plutil -extract CFBundleShortVersionString raw -o - "$plist" 2>/dev/null) ||
     die "Info.plist has no CFBundleShortVersionString"
@@ -204,14 +219,23 @@ check() {
   # --arch names another, so each is asked for by name.
   codesign --verify --deep --strict "$app" || die "the bundle does not validate"
   codesign --verify --strict "$hive" || die "the nested hive does not validate"
+  codesign --verify --strict "$plugins" || die "the nested hive-plugins does not validate"
 
-  local arch entitlements hive_signer app_signer
+  local arch entitlements hive_signer app_signer plugins_signer
   for arch in $ARCHS; do
     case ",$(flags "$hive" "$arch")," in *,linker-signed,*) die "the nested hive's $arch slice is only linker-signed" ;; esac
+    case ",$(flags "$plugins" "$arch")," in *,linker-signed,*) die "the nested hive-plugins's $arch slice is only linker-signed" ;; esac
     hive_signer=$(signer "$hive" "$arch")
     app_signer=$(signer "$app" "$arch")
     [ "$hive_signer" = "$app_signer" ] ||
       die "the nested hive ($hive_signer) and the app ($app_signer) have different signers in $arch"
+    plugins_signer=$(signer "$plugins" "$arch")
+    [ "$plugins_signer" = "$app_signer" ] ||
+      die "the nested hive-plugins ($plugins_signer) and the app ($app_signer) have different signers in $arch"
+    entitlements=$(codesign --arch "$arch" -d --entitlements - --xml "$plugins" 2>/dev/null) ||
+      die "no hive-plugins entitlements in $arch"
+    grep -q '<key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>' <<<"${entitlements//[$'\t\n ']/}" ||
+      die "the $arch hive-plugins entitlements do not allow its compiled plugins"
 
     entitlements=$(codesign --arch "$arch" -d --entitlements - --xml "$app" 2>/dev/null) || die "no entitlements in $arch"
     grep -q '<key>com.apple.security.cs.allow-jit</key><true/>' <<<"${entitlements//[$'\t\n ']/}" ||
@@ -234,6 +258,7 @@ check() {
   if [ -n "$option" ]; then
     for arch in $ARCHS; do
       case ",$(flags "$hive" "$arch")," in *,runtime,*) ;; *) die "the nested hive's $arch slice lacks the hardened runtime" ;; esac
+      case ",$(flags "$plugins" "$arch")," in *,runtime,*) ;; *) die "the nested hive-plugins's $arch slice lacks the hardened runtime" ;; esac
     done
   fi
   if [ "$option" = --self-signed ]; then
@@ -243,6 +268,7 @@ check() {
       case ",$(flags "$app" "$arch")," in *,runtime,*) ;; *) die "the app's $arch slice lacks the hardened runtime" ;; esac
       names_certificate "$app" "$arch" "$id" "$certificate"
       names_certificate "$hive" "$arch" com.lucas.hive.service "$certificate"
+      names_certificate "$plugins" "$arch" com.lucas.hive.plugins "$certificate"
     done
   fi
   if [ "$option" = --developer-id ]; then
@@ -266,6 +292,9 @@ smoke() {
     [ -z "$first" ] || [ "$first" = "$version" ] || die "the slices disagree: $first, and in $arch $version"
     first=$version
     echo "ok    $arch $version"
+    version=$(arch "-$arch" "$1/Contents/Resources/hive-plugins" --version 2>&1) ||
+      die "the $arch hive-plugins does not run"
+    echo "ok    $arch hive-plugins $version"
   done
 
   local exe home pid tick
@@ -401,6 +430,7 @@ case ${1:-} in
   new-certificate) [ $# = 2 ] || die "usage: $0 new-certificate <new folder>"; new_certificate "$2" ;;
   import-certificate) [ $# = 2 ] || die "usage: $0 import-certificate <new keychain>"; import_certificate "$2" ;;
   sign-hive) [ $# = 2 ] || die "usage: $0 sign-hive <hive binary>"; sign_hive "$2" ;;
+  sign-plugins) [ $# = 2 ] || die "usage: $0 sign-plugins <hive-plugins binary>"; sign_plugins "$2" ;;
   release-notes) [ $# = 2 ] || die "usage: $0 release-notes <signing mode>"; release_notes "$2" ;;
   dsyms) [ $# = 3 ] || die "usage: $0 dsyms <Hive.app> <folder>"; dsyms "$2" "$3" ;;
   join-dsyms) [ $# = 4 ] || die "usage: $0 join-dsyms <arm64 folder> <x86_64 folder> <new folder>"; join_dsyms "$2" "$3" "$4" ;;
@@ -410,5 +440,5 @@ case ${1:-} in
     [ $# -ge 2 ] && [ $# -le 4 ] || die "usage: $0 check <Hive.app> [--developer-id | --self-signed <SHA-1>]"
     check "$2" "${3:-}" "${4:-}"
     ;;
-  *) die "usage: $0 signing-mode | new-certificate <new folder> | import-certificate <new keychain> | sign-hive <hive binary> | release-notes <signing mode> | check <Hive.app> [--developer-id | --self-signed <SHA-1>] | dsyms <Hive.app> <folder> | join-dsyms <arm64 folder> <x86_64 folder> <new folder> | check-updater <latest.json> | smoke <Hive.app>" ;;
+  *) die "usage: $0 signing-mode | new-certificate <new folder> | import-certificate <new keychain> | sign-hive <hive binary> | sign-plugins <hive-plugins binary> | release-notes <signing mode> | check <Hive.app> [--developer-id | --self-signed <SHA-1>] | dsyms <Hive.app> <folder> | join-dsyms <arm64 folder> <x86_64 folder> <new folder> | check-updater <latest.json> | smoke <Hive.app>" ;;
 esac
