@@ -1676,7 +1676,7 @@ mod tests {
         assert!(!output.watch(watcher(&queued), 0));
         output.ring();
         output.ring();
-        assert!(output.send(b"hello").await);
+        assert!(flows(output.send(b"hello")).await);
         // From the start (past the end: from the end): what the ring holds, on its channel.
         assert!(output.watch(watcher(&queued), 0));
         let frame = watched.try_recv().unwrap();
@@ -1688,7 +1688,7 @@ mod tests {
         // holds at most that, and the PTY goes on as the driver acknowledges.
         let chunk = vec![b'x'; 64 * 1024];
         for _ in 0..(RING / chunk.len() + 16) {
-            assert!(output.send(&chunk).await);
+            assert!(flows(output.send(&chunk)).await);
             output.ack(u32::MAX);
         }
         while driver.try_recv().is_ok() {}
@@ -1723,7 +1723,7 @@ mod tests {
         };
         assert!(output.watch(another, u64::MAX));
         output.unwatch(9);
-        assert!(output.send(b"more").await);
+        assert!(flows(output.send(b"more")).await);
         output.watched(9, u32::MAX);
         assert!(watched.try_recv().is_err());
         let frame = other.try_recv().unwrap();
@@ -1754,7 +1754,7 @@ mod tests {
         assert!(output.watch(watcher, 0));
         let chunk = vec![b'x'; 64 * 1024];
         for _ in 0..12 {
-            assert!(output.send(&chunk).await);
+            assert!(flows(output.send(&chunk)).await);
             output.ack(u32::MAX);
         }
         let mut sent = 0;
@@ -1771,7 +1771,7 @@ mod tests {
         };
         assert!(output.watch(another, u64::MAX));
         assert!(output.drive(driver(&watching), None));
-        assert!(output.send(b"on").await);
+        assert!(flows(output.send(b"on")).await);
         output.ack(u32::MAX);
         let frame = others.try_recv().unwrap();
         assert_eq!((frame.channel, &frame.payload[..]), (5, &b"on"[..]));
@@ -1798,7 +1798,7 @@ mod tests {
         while others.try_recv().is_ok() {}
         while watched.try_recv().is_ok() {}
         // A chunk large enough not to wait for their queues.
-        assert!(output.send(&chunk).await);
+        assert!(flows(output.send(&chunk)).await);
         output.ack(u32::MAX);
         assert_eq!(others.try_recv().unwrap().channel, 5);
         assert_eq!(watched.try_recv().unwrap().channel, 3);
@@ -1814,7 +1814,7 @@ mod tests {
         };
         assert!(behind.watch(watcher, 0));
         for _ in 0..(RING / chunk.len() + 4) {
-            assert!(behind.send(&chunk).await);
+            assert!(flows(behind.send(&chunk)).await);
             behind.ack(u32::MAX);
         }
         assert!(behind.drive(driver(&late), None));
