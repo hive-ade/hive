@@ -1011,3 +1011,21 @@ fn what_can_not_be_moved_or_removed_says_why() {
         "{refused}"
     );
 }
+
+#[test]
+fn a_long_git_error_is_cut() {
+    assert_eq!(clip_long(&"é".repeat(512)), "é".repeat(512));
+    assert_eq!(clip_long(&"é".repeat(600)), format!("{}…", "é".repeat(512)));
+}
+
+#[test]
+fn a_folder_of_the_copy_that_cannot_be_made_stops_it() {
+    let home = home();
+    let source = home.root.join("src/dusk");
+    plugin(&source, "dusk", "1.0.0", json!({}));
+    let manifest = check(&source).manifest.unwrap();
+    // Where its grammars go, a file.
+    let into = home.dir.join(".install-a");
+    write(&into, &[("grammars", "")]);
+    assert!(copy(&source, &manifest, false, &into).is_err());
+}

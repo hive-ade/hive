@@ -64,13 +64,16 @@ async fn answer<S: AsyncRead + AsyncWrite>(
     stream: S,
     time: Duration,
 ) -> io::Result<Vec<ListedAgent>> {
+    timed(time, ask(stream)).await
+}
+
+/// `work`, given up after `time`.
+async fn timed<T>(time: Duration, work: impl Future<Output = io::Result<T>>) -> io::Result<T> {
     let late = |_| {
         let why = "the Hive service did not answer in time";
         io::Error::new(io::ErrorKind::TimedOut, why)
     };
-    tokio::time::timeout(time, ask(stream))
-        .await
-        .map_err(late)?
+    tokio::time::timeout(time, work).await.map_err(late)?
 }
 
 /// Sends `list_agents` on a hook-role connection and reads the answer.
@@ -121,12 +124,7 @@ const DEV_TIME: Duration = Duration::from_secs(30);
 pub async fn plugin_dev(paths: &Paths, folder: String) -> Result<Control, Failure> {
     let stream = paths.connect().await.map_err(Failure::NotRunning)?;
     let asked = request(stream, Control::PluginDev { folder });
-    let late = |_| {
-        let why = "the Hive service did not answer in time";
-        io::Error::new(io::ErrorKind::TimedOut, why)
-    };
-    let answered = tokio::time::timeout(DEV_TIME, asked).await.map_err(late);
-    answered.and_then(|answer| answer).map_err(Failure::Other)
+    timed(DEV_TIME, asked).await.map_err(Failure::Other)
 }
 
 /// Sends `message` on a hook-role connection and reads the one message that answers it.

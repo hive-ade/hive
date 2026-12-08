@@ -135,11 +135,9 @@ pub fn version(text: &str) -> Option<(u64, u64, u64)> {
     if !manifest::is_version(text) || text.contains('-') {
         return None;
     }
-    let mut parts = text.split('.').map(str::parse::<u64>);
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch))) => Some((major, minor, patch)),
-        _ => None,
-    }
+    // Each of its three parts is a number already (`is_version`).
+    let mut parts = text.split('.').map(|part| part.parse::<u64>().ok());
+    Some((parts.next()??, parts.next()??, parts.next()??))
 }
 
 /// The highest stable version tag (`vX.Y.Z`) `git ls-remote --tags --refs` printed.

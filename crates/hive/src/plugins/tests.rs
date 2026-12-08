@@ -933,3 +933,55 @@ fn check_command_says_what_it_found() {
         "{out}"
     );
 }
+
+#[test]
+fn hive_plugin_dev_says_what_the_service_answered() {
+    let review = hive_protocol::plugin::PluginReview {
+        review: 1,
+        id: "dusk".into(),
+        name: "Dusk\u{1b}[2J".into(),
+        version: "1.0.0".into(),
+        description: String::new(),
+        source: PluginSource::Dev { path: "/d".into() },
+        adds: "1 grammar".into(),
+        asks: vec!["Run docker".into()],
+        problems: Vec::new(),
+        update: None,
+    };
+    let report = |answer: &Control| {
+        let mut out = Vec::new();
+        let waiting = dev_report(answer, &mut out).unwrap();
+        (waiting, String::from_utf8(out).unwrap())
+    };
+    let shown = Control::PluginReview {
+        review: review.clone(),
+    };
+    let (waiting, text) = report(&shown);
+    assert!(waiting);
+    assert_eq!(
+        text,
+        "dusk 1.0.0: Dusk [2J\nadds: 1 grammar\nasks: Run docker\nConfirm it in Hive: it is loaded from this folder and read again when its files change.\n"
+    );
+    for (problems, last) in [(1, "1 problem"), (2, "2 problems")] {
+        let review = hive_protocol::plugin::PluginReview {
+            problems: vec!["x: no".into(); problems],
+            ..review.clone()
+        };
+        let (waiting, text) = report(&Control::PluginReview { review });
+        assert!(!waiting);
+        assert!(text.contains("problem: x: no\n"), "{text}");
+        assert!(text.ends_with(&format!("{last}\n")), "{text}");
+    }
+    let failed = Control::PluginFailed {
+        message: "no".into(),
+    };
+    assert_eq!(report(&failed), (false, "hive: no\n".to_owned()));
+    let odd = report(&Control::Resync);
+    assert_eq!(
+        odd,
+        (
+            false,
+            "hive: unexpected answer from the Hive service\n".to_owned()
+        )
+    );
+}
