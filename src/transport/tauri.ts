@@ -170,6 +170,17 @@ export const tauriTransport: Transport = {
     quiet("find_definition", { id, worktree, path, seq, at, host: on ?? undefined }),
   hover: (id, worktree, path, seq, at, on) =>
     quiet("hover", { id, worktree, path, seq, at, host: on ?? undefined }),
+  complete: (id, worktree, path, seq, at, explicit, on) =>
+    quiet("complete", { id, worktree, path, seq, cursor: [at, explicit], host: on ?? undefined }),
+  resolveCompletion: (id, worktree, path, seq, completion, index, on) =>
+    quiet("resolve_completion", {
+      id,
+      worktree,
+      path,
+      seq,
+      item: [completion, index],
+      host: on ?? undefined,
+    }),
   outline: (id, worktree, path, seq, on) =>
     quiet("outline", { id, worktree, path, seq, host: on ?? undefined }),
   getSettings: () => send("get_settings"),

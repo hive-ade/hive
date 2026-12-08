@@ -84,7 +84,7 @@ fn position(value: &Value) -> Option<Position> {
 /// A hover's `contents` as Markdown: a `MarkedString` (Markdown, or `{language, value}` code),
 /// a list of them (one paragraph each), or `MarkupContent` (`markdown`, or `plaintext` with its
 /// Markdown escaped and its lines kept). Anything else is empty.
-fn markdown(contents: &Value) -> String {
+pub(super) fn markdown(contents: &Value) -> String {
     match contents {
         Value::String(text) => text.clone(),
         Value::Array(items) => {
@@ -106,7 +106,7 @@ fn markdown(contents: &Value) -> String {
 
 /// `value` as a fenced code block of `language` (only its word characters), its fence longer
 /// than any run of backticks in it.
-fn fenced(language: &str, value: &str) -> String {
+pub(super) fn fenced(language: &str, value: &str) -> String {
     let language: String = (language.chars())
         .filter(|c| c.is_ascii_alphanumeric() || "-_+.#".contains(*c))
         .collect();
@@ -117,7 +117,7 @@ fn fenced(language: &str, value: &str) -> String {
 
 /// Plain text as Markdown that shows it as it is: every ASCII punctuation escaped, each line
 /// break a hard one (its trailing ones dropped: a hard break ending the text shows as a `\`).
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     let escaped = text.trim_end_matches(['\n', '\r']).lines().map(|line| {
         let mut out = String::with_capacity(line.len());
         for c in line.chars() {

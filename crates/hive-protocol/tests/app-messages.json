@@ -1123,6 +1123,36 @@
     }
   },
   {
+    "type": "completions",
+    "id": 10,
+    "from": 4,
+    "items": [
+      {
+        "label": "console",
+        "detail": "var console: Console",
+        "edit": {
+          "from": 4,
+          "to": 6,
+          "text": "console"
+        },
+        "edits": [
+          {
+            "from": 0,
+            "to": 0,
+            "text": "import { console } from \"./log\";\n"
+          }
+        ]
+      }
+    ],
+    "incomplete": false
+  },
+  {
+    "type": "completion_doc",
+    "id": 11,
+    "markdown": "```typescript\nvar console: Console\n```",
+    "edits": []
+  },
+  {
     "type": "occurrences",
     "id": 8,
     "ranges": [

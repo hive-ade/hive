@@ -139,6 +139,15 @@ pub(crate) const HOVER: usize = hive_protocol::HOVER_LIMIT;
 pub(crate) const REFERENCES: usize = hive_protocol::REFERENCES_LIMIT;
 /// The most locations a remote's `definition` holds (30.3: its service sends 100).
 pub(crate) const DEFINITIONS: usize = hive_protocol::DEFINITIONS_LIMIT;
+/// The most items a remote's `completions` holds (31.5: its service sends 200).
+pub(crate) const COMPLETIONS: usize = hive_protocol::COMPLETION_ITEMS;
+/// The most further edits (an import) of a remote's completion item or its docs (31.5).
+pub(crate) const COMPLETION_EDITS: usize = hive_protocol::COMPLETION_EDITS;
+/// The most bytes of a text a remote's completion inserts (31.5): longer is no edit its
+/// service sends, and a text cut short would be wrong code.
+pub(crate) const COMPLETION_TEXT: usize = hive_protocol::COMPLETION_TEXT;
+/// The most bytes of a remote's completion docs (31.5: its service sends 32 KiB).
+pub(crate) const COMPLETION_DOC: usize = hive_protocol::COMPLETION_DOC_LIMIT;
 
 /// Fields of one type's messages clipped at [`LONG_TEXT`].
 const CLIPPED_LONG: &[(&str, &str)] = &[("comments", "body")];
@@ -411,7 +420,32 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
             "sent {items} diagnostics, over the {DIAGNOSTICS} the app takes"
         ));
     }
+    completions(message, &kind)?;
     walk(message, &kind, "")
+}
+
+/// A remote's `completions` and `completion_doc` (31.5): at most [`COMPLETIONS`] items, each
+/// (and the docs) with at most [`COMPLETION_EDITS`] further edits.
+fn completions(message: &Value, kind: &str) -> Result<(), String> {
+    let edits = |value: &Value| value["edits"].as_array().map_or(0, Vec::len);
+    let list = message["items"].as_array().map_or(&[][..], Vec::as_slice);
+    if kind == "completions" && list.len() > COMPLETIONS {
+        return Err(format!(
+            "sent {} completions, over the {COMPLETIONS} the app takes",
+            list.len()
+        ));
+    }
+    let most = match kind {
+        "completions" => list.iter().map(edits).max().unwrap_or(0),
+        "completion_doc" => edits(message),
+        _ => 0,
+    };
+    if most > COMPLETION_EDITS {
+        return Err(format!(
+            "sent a completion with {most} edits, over the {COMPLETION_EDITS} the app takes"
+        ));
+    }
+    Ok(())
 }
 
 /// Checks every list in `value` (a field `key` of a `kind` message) and clips its text.
@@ -435,6 +469,31 @@ fn walk(value: &mut Value, kind: &str, key: &str) -> Result<(), String> {
         }
         Value::String(text) if (kind, key) == ("hover_info", "markdown") => {
             text.truncate(text.floor_char_boundary(HOVER));
+            Ok(())
+        }
+        // A completion (31.5): its labels and details clipped as its service clips them, its
+        // docs at 32 KiB; a text it would insert is never cut.
+        Value::String(text) if (kind, key) == ("completions", "label") => {
+            clip(text, hive_protocol::COMPLETION_LABEL);
+            Ok(())
+        }
+        Value::String(text) if (kind, key) == ("completions", "detail") => {
+            clip(text, hive_protocol::COMPLETION_DETAIL);
+            Ok(())
+        }
+        Value::String(text) if (kind, key) == ("completion_doc", "markdown") => {
+            text.truncate(text.floor_char_boundary(COMPLETION_DOC));
+            Ok(())
+        }
+        Value::String(text)
+            if key == "text" && matches!(kind, "completions" | "completion_doc") =>
+        {
+            if text.len() > COMPLETION_TEXT {
+                return Err(format!(
+                    "sent a completion's text of {} bytes, over the {COMPLETION_TEXT} the app takes",
+                    text.len()
+                ));
+            }
             Ok(())
         }
         Value::String(text) if CLIPPED.contains(&key) || CLIPPED_IN.contains(&(kind, key)) => {

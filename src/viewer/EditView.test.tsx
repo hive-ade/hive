@@ -3,6 +3,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { asMac } from "../../test/mac";
+import { onMessage } from "../connect";
 import type { FileText } from "../protocol";
 import { apply } from "../reduce";
 import { ConfirmDialog } from "../shell/ConfirmDialog";
@@ -432,6 +433,53 @@ test("a query the app cannot send leaves the text matches (30.2b)", async () => 
   act(() => apply({ type: "occurrences", id: 1, ranges: [], source: "text" }));
   expect(document.querySelector(".cm-occurrence")).toBeNull();
   expect(useHive.getState().occurrences).toEqual({ id: 1, ranges: [], source: "text", host: null });
+});
+
+test("completions are asked of the file's host about the buffer as it is, their docs too (31.5)", async () => {
+  spyOn(transport, "codeOpen").mockImplementation(async () => {});
+  const edits = spyOn(transport, "codeEdit").mockImplementation(async () => {});
+  const completes = spyOn(transport, "complete").mockImplementation(async () => {});
+  const resolves = spyOn(transport, "resolveCompletion").mockImplementation(async () => {});
+  editing("x\n");
+  act(() =>
+    view()?.dispatch({
+      changes: { from: 1, insert: "co" },
+      selection: { anchor: 3 },
+      userEvent: "input.type",
+    }),
+  );
+  await waitFor(() => expect(completes).toHaveBeenCalledTimes(1));
+  // The edit went first: the query is about its seq.
+  expect(edits).toHaveBeenCalledTimes(1);
+  const [id, ...asked] = completes.mock.calls[0] as Parameters<typeof transport.complete>;
+  expect(asked).toEqual([worktree, "a.ts", 1, 3, false, null]);
+  const item = { label: "xco", detail: null, edit: { from: 0, to: 3, text: "xco" }, edits: [] };
+  act(() => onMessage({ type: "completions", id, from: 0, items: [item], incomplete: false }));
+  await waitFor(() => expect(resolves).toHaveBeenCalledTimes(1));
+  expect(resolves.mock.calls[0]?.slice(1)).toEqual([worktree, "a.ts", 1, id, 0, null]);
+});
+
+test("a teammate's editor asks for no completions (31.5)", async () => {
+  spyOn(transport, "codeOpen").mockImplementation(async () => {});
+  const completes = spyOn(transport, "complete").mockImplementation(async () => {});
+  const host = "alice@gpu";
+  const you = { name: "bob", display: "Bob", role: "collaborator" } as const;
+  act(() => setOpenFile({ worktree, path: "a.ts" }, true));
+  act(() => answer("x\n"));
+  useHive.setState({
+    host,
+    links: { [host]: { state: "connected", since: 0, owner: "alice", you } },
+  });
+  render(<TerminalArea />);
+  act(() =>
+    view()?.dispatch({
+      changes: { from: 1, insert: "co" },
+      selection: { anchor: 3 },
+      userEvent: "input.type",
+    }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  expect(completes).not.toHaveBeenCalled();
 });
 
 test("a teammate's editor finds text matches itself, never asking the owner's servers (30.2b)", async () => {

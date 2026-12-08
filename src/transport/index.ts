@@ -430,6 +430,33 @@ export interface Transport {
     on: string | null,
   ): Promise<void>;
   /**
+   * The server's completions at `at` (a UTF-16 offset) of the open file, in its text at edit
+   * `seq` (31.5), `explicit` when the keymap asked; answered by `completions` with `id` (none
+   * when cancelled or the text moved on). `on` as for `codeOpen`.
+   */
+  complete(
+    id: number,
+    worktree: string,
+    path: string,
+    seq: number,
+    at: number,
+    explicit: boolean,
+    on: string | null,
+  ): Promise<void>;
+  /**
+   * The docs and imports of item `index` of the completion `completion` (31.5); answered by
+   * `completion_doc` with `id`. `on` as for `codeOpen`.
+   */
+  resolveCompletion(
+    id: number,
+    worktree: string,
+    path: string,
+    seq: number,
+    completion: number,
+    index: number,
+    on: string | null,
+  ): Promise<void>;
+  /**
    * The occurrences of the symbol at the UTF-16 offset `at` of the open file's text at its edit
    * `seq` (30.2b); answered by `occurrences` with `id` (one id space for every code query),
    * nothing when the text moved on. `on` as for `codeOpen`.

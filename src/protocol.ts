@@ -350,6 +350,16 @@ export type ServiceMessage =
   // The answer to `hover` `id` (30.4a): Markdown, empty when there is nothing to show. Handled by
   // `hoverAnswered` (src/viewer/hover.tsx), not stored.
   | { type: "hover_info"; id: number; markdown: string; range: CodeRange | null }
+  // The answer to `complete` `id` (31.5) and to `resolve_completion` `id`: handled by
+  // `completionAnswered` (src/viewer/completion.tsx), not stored.
+  | {
+      type: "completions";
+      id: number;
+      from: number;
+      items: CompletionItem[];
+      incomplete: boolean;
+    }
+  | { type: "completion_doc"; id: number; markdown: string; edits: CodeChange[] }
   // `find_references`' answer (30.3): `source` "text" for `git grep` matches. Handled by
   // `referencesAnswered` (src/viewer/references.ts), which keeps it for the panel.
   | ({ type: "references" } & References)
@@ -1235,6 +1245,17 @@ export type CodeServerInfo = {
 
 /** Mirrors `hive_protocol::CodeChange`: UTF-16 offsets in the text before it. */
 export type CodeChange = { from: number; to: number; text: string };
+
+/**
+ * Mirrors `hive_protocol::CompletionItem` (31.5): the label and detail the popup shows, the
+ * edit accepting it makes and its further edits (an import), offsets of the text asked about.
+ */
+export type CompletionItem = {
+  label: string;
+  detail: string | null;
+  edit: CodeChange;
+  edits: CodeChange[];
+};
 
 /** Mirrors `hive_protocol::CodeSeverity`. */
 export type CodeSeverity = "error" | "warning" | "info" | "hint";

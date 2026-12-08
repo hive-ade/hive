@@ -660,6 +660,28 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Owner,
         ),
         (
+            Control::Complete {
+                id: 1,
+                worktree: "/r".into(),
+                path: "a.rs".into(),
+                seq: 0,
+                at: 0,
+                explicit: true,
+            },
+            Owner,
+        ),
+        (
+            Control::ResolveCompletion {
+                id: 2,
+                worktree: "/r".into(),
+                path: "a.rs".into(),
+                seq: 0,
+                completion: 1,
+                index: 0,
+            },
+            Owner,
+        ),
+        (
             Control::FindOccurrences {
                 id: 1,
                 worktree: "/r".into(),
@@ -703,6 +725,8 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Occurrences",
     "CodeDiagnostics",
     "HoverInfo",
+    "Completions",
+    "CompletionDoc",
     "References",
     "Definition",
     "Symbols",
