@@ -1,0 +1,30 @@
+//! `hive-plugins` (31.2f, `docs/spike/plugins.md` §4): the process that runs one plugin's code,
+//! a WebAssembly component of the `hive:plugin@1.0.0` world (`wit/plugin.wit`). The service
+//! starts one per plugin in use (`hive::plugins::host`), so whatever the plugin, or `wasmtime`
+//! itself, does ends at worst this process, never a terminal.
+//!
+//! Inside, one `wasmtime` engine with epoch interruption ([`runtime`]): each call has its
+//! deadline, the instance's memory its cap, and the component's WASI imports an empty context
+//! (no folders, sockets, environment or arguments). Every effect is a host call to the service
+//! over the frames of [`serve`].
+//!
+//! `hive-plugins host <id> <plugin.wasm>` serves the plugin on stdin and stdout;
+//! `hive-plugins check <plugin.wasm>` says whether a component fits the world, running nothing
+//! of it (spike §7.1).
+
+pub mod cli;
+pub mod runtime;
+pub mod serve;
+
+#[cfg(test)]
+#[path = "../tests/support/components.rs"]
+mod components;
+
+/// The bindings of `wit/plugin.wit`, the API every plugin is built against (spike §8).
+mod bindings {
+    wasmtime::component::bindgen!({
+        path: "wit",
+        world: "plugin",
+        imports: { default: trappable },
+    });
+}

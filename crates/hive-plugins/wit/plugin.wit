@@ -1,0 +1,61 @@
+/// Hive's plugin API (31.2f, `docs/spike/plugins.md` §8): what a plugin's WebAssembly component
+/// imports from Hive and must export. A plugin built against 1.x runs on any Hive whose API is
+/// 1.y with y >= x: a later minor version only adds functions (31.2g, 31.2h), never changes one.
+package hive:plugin@1.0.0;
+
+/// What Hive gives a plugin. Every effect a plugin has goes through here, checked against what
+/// the user granted it (31.2g).
+interface host {
+    /// How much a line of the log matters.
+    enum level {
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    /// A line of the plugin's log, the one Settings → Plugins shows ("Show log"); never in
+    /// Hive's own log.
+    log: func(level: level, message: string);
+}
+
+world plugin {
+    import host;
+
+    /// Where the user is when a call is made (spike §4.7).
+    record context {
+        /// The space's host alias; none on this Mac.
+        host: option<string>,
+        /// The worktree in view, by its path; none when there is none.
+        worktree: option<string>,
+    }
+
+    /// An agent as the `agents` permission shows it (31.2g): never what it was told or wrote.
+    record agent {
+        id: string,
+        state: string,
+        title: string,
+        activity: string,
+    }
+
+    /// What a plugin subscribed to in its manifest's `events` (spike §5.6).
+    variant event {
+        /// The worktree in view changed (the call's context names it).
+        worktree-shown,
+        /// A file of a followed worktree was saved, by its path within the worktree.
+        file-saved(string),
+        /// An agent's state, title or activity changed.
+        agent-state(agent),
+        /// The manifest's `timer` came round.
+        timer,
+    }
+
+    /// The user ran the command `id` of the manifest's `commands`.
+    export run-command: func(id: string, context: context) -> result<_, string>;
+    /// The view or status item `id` of the manifest as a view tree, in JSON (31.2h).
+    export render-view: func(id: string, context: context) -> result<string, string>;
+    /// The user acted on `action` of the view `view`.
+    export on-action: func(view: string, action: string, context: context) -> result<_, string>;
+    /// Something the plugin subscribed to happened.
+    export on-event: func(event: event, context: context) -> result<_, string>;
+}

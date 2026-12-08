@@ -1,0 +1,217 @@
+use std::time::Instant;
+
+use hive_protocol::plugin::host::PluginAgent;
+
+use super::*;
+use crate::components::{self, ERR, GROW, HANG, OK, TRAP, VIEW};
+
+/// A host that keeps each host call and answers `answer`.
+struct Recorder {
+    calls: Vec<(String, Json)>,
+    answer: Result<Answer, String>,
+}
+
+fn recorder(answer: Result<Answer, String>) -> Arc<Mutex<Recorder>> {
+    Arc::new(Mutex::new(Recorder {
+        calls: Vec::new(),
+        answer,
+    }))
+}
+
+impl Host for Recorder {
+    fn call(&mut self, call: &str, args: Json) -> Result<Answer, String> {
+        self.calls.push((call.to_owned(), args));
+        self.answer.clone()
+    }
+}
+
+fn instance(body: &str) -> (Instance, Arc<Mutex<Recorder>>) {
+    let host = recorder(Ok(Answer::Value(Json::Null)));
+    let runtime = Runtime::new(&components::plugin(body)).unwrap();
+    (runtime.instance(host.clone()).unwrap(), host)
+}
+
+fn context() -> PluginContext {
+    PluginContext {
+        host: Some("box".into()),
+        worktree: Some("/w".into()),
+    }
+}
+
+fn command(id: &str) -> PluginCall {
+    PluginCall::RunCommand {
+        command: id.into(),
+        context: context(),
+    }
+}
+
+fn render() -> PluginCall {
+    PluginCall::RenderView {
+        view: "list".into(),
+        context: context(),
+    }
+}
+
+/// One call of each export, each event of the world among them.
+fn every_call() -> Vec<PluginCall> {
+    let event = |event| PluginCall::OnEvent {
+        event,
+        context: PluginContext::default(),
+    };
+    let agent = PluginAgent {
+        id: "a1".into(),
+        state: "working".into(),
+        title: "fix".into(),
+        activity: "Edit".into(),
+    };
+    vec![
+        command("restart"),
+        render(),
+        PluginCall::OnAction {
+            view: "list".into(),
+            action: "stop".into(),
+            context: context(),
+        },
+        event(PluginEvent::WorktreeShown),
+        event(PluginEvent::FileSaved {
+            path: "src/a.rs".into(),
+        }),
+        event(PluginEvent::AgentState { agent }),
+        event(PluginEvent::Timer),
+    ]
+}
+
+#[test]
+fn each_export_answers_what_the_plugin_returned() {
+    let (mut ok, _) = instance(OK);
+    for call in every_call() {
+        let empty = match call {
+            PluginCall::RenderView { .. } => Json::String(String::new()),
+            _ => Json::Null,
+        };
+        assert_eq!(ok.call(&call), Answer::Value(empty), "{call:?}");
+    }
+    let (mut err, _) = instance(ERR);
+    for call in every_call() {
+        assert_eq!(err.call(&call), Answer::Error("boom".into()), "{call:?}");
+    }
+    let (mut view, _) = instance(VIEW);
+    assert_eq!(view.call(&render()), Answer::Value(json!("{\"x\":1}")));
+}
+
+#[test]
+fn a_call_past_its_deadline_is_stopped() {
+    let (mut hang, _) = instance(HANG);
+    let started = Instant::now();
+    // On a thread: a deadline that never comes fails the test instead of hanging it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(hang.call(&render())));
+    let answer = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(
+        answer,
+        Answer::Timeout("it did not answer within 2s".into())
+    );
+    // The deadline, not a tick sooner.
+    assert!(started.elapsed() >= Duration::from_secs(2));
+}
+
+#[test]
+fn a_trap_is_answered_with_why() {
+    let (mut trap, _) = instance(TRAP);
+    let Answer::Trap(why) = trap.call(&command("go")) else {
+        panic!("not a trap");
+    };
+    assert!(why.contains("unreachable"), "{why}");
+    assert!(!why.contains('\n'), "{why}");
+}
+
+#[test]
+fn memory_past_the_limit_is_refused() {
+    // The guest answers `ok` only when its growth was refused at 128 MiB exactly.
+    let (mut grow, _) = instance(GROW);
+    assert_eq!(grow.call(&command("go")), Answer::Value(Json::Null));
+}
+
+#[test]
+fn logs_go_to_the_host_at_their_level() {
+    for (level, name) in [(0, "debug"), (1, "info"), (2, "warn"), (3, "error")] {
+        let body =
+            format!("(call $log (i32.const {level}) (i32.const 80) (i32.const 5)) i32.const 0");
+        let (mut logs, host) = instance(&body);
+        assert_eq!(logs.call(&command("go")), Answer::Value(Json::Null));
+        let calls = host.lock().unwrap().calls.clone();
+        let args = json!({"level": name, "message": "hello"});
+        assert_eq!(calls, [("log".to_owned(), args)]);
+    }
+    // A host that cannot be asked traps the guest, saying why.
+    let runtime = Runtime::new(&components::plugin(components::LOG)).unwrap();
+    let broken = recorder(Err("the frames broke".into()));
+    let mut logs = runtime.instance(broken).unwrap();
+    let Answer::Trap(why) = logs.call(&command("go")) else {
+        panic!("not a trap");
+    };
+    assert!(why.contains("the frames broke"), "{why}");
+}
+
+#[test]
+fn a_component_that_does_not_fit_the_world_is_refused() {
+    let err = |wasm: &[u8]| Runtime::new(wasm).err().unwrap();
+    assert!(
+        err(b"not wasm").starts_with("it is not a WebAssembly component: "),
+        "{}",
+        err(b"not wasm")
+    );
+    let missing = components::build(OK, &["run-command", "render-view", "on-action"], None, "");
+    let why = err(&missing);
+    assert!(
+        why.starts_with("an export of the plugin world is missing: "),
+        "{why}"
+    );
+    assert!(why.contains("on-event"), "{why}");
+    let foreign = r#"(import "evil:net/socket@1.0.0" (instance (export "open" (func))))"#;
+    let why = err(&components::build(OK, &[], None, foreign));
+    assert!(why.starts_with("an import Hive does not give: "), "{why}");
+    assert!(why.contains("evil:net/socket"), "{why}");
+    // A component that fits but cannot start says so when it is started.
+    let exports = components::EXPORTS.map(|(name, _)| name);
+    let trapping = components::build(OK, &exports, Some("unreachable"), "");
+    let runtime = Runtime::new(&trapping).unwrap();
+    let why = runtime
+        .instance(recorder(Err(String::new())))
+        .err()
+        .unwrap();
+    assert!(why.starts_with("it did not start: "), "{why}");
+}
+
+#[test]
+fn a_line_is_cut_at_its_limit() {
+    let long = "x".repeat(ERROR_CHARS);
+    assert_eq!(one_line(&long), long);
+    assert_eq!(one_line(&format!("{long}y")), format!("{long}…"));
+    assert_eq!(one_line("a\n  b\tc"), "a b c");
+}
+
+/// A host that only counts its calls.
+struct Counter(u64);
+
+impl Host for Counter {
+    fn call(&mut self, _: &str, _: Json) -> Result<Answer, String> {
+        self.0 += 1;
+        Ok(Answer::Value(Json::Null))
+    }
+}
+
+#[test]
+fn a_flood_of_host_calls_runs_into_the_deadline() {
+    // The service ends the process for the flood itself (its rates); here the call's own
+    // deadline still stops it.
+    let runtime = Runtime::new(&components::plugin(components::FLOOD)).unwrap();
+    let counter = Arc::new(Mutex::new(Counter(0)));
+    let mut flood = runtime.instance(counter.clone()).unwrap();
+    let answer = flood.call(&render());
+    assert_eq!(
+        answer,
+        Answer::Timeout("it did not answer within 2s".into())
+    );
+    assert!(counter.lock().unwrap().0 > 100);
+}
