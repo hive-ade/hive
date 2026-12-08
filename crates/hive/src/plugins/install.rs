@@ -132,10 +132,10 @@ pub fn tag_version(tag: &str) -> Option<(u64, u64, u64)> {
 
 /// A stable version's numbers: `1.2.3` (no pre-release).
 pub fn version(text: &str) -> Option<(u64, u64, u64)> {
-    if !manifest::is_version(text) || text.contains('-') {
+    if !manifest::is_version(text) {
         return None;
     }
-    // Each of its three parts is a number already (`is_version`).
+    // `is_version` checked each part; a pre-release (`3-rc.1`) is no number, so no version.
     let mut parts = text.split('.').map(|part| part.parse::<u64>().ok());
     Some((parts.next()??, parts.next()??, parts.next()??))
 }

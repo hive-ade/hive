@@ -689,6 +689,7 @@ fn reviews_wait_up_to_a_limit_and_a_cancel_drops_the_copy() {
         reviews.keep(n, pending);
     }
     assert_eq!(reviews.len(), REVIEW_LIMIT);
+    assert!(!reviews.is_empty());
     // The oldest dropped with its copy.
     assert!(!copies[0].exists());
     assert_eq!(reviews.take(1), None);
