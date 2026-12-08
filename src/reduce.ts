@@ -25,6 +25,7 @@ import {
   runsKey,
   selected,
   spacePlace,
+  stopKey,
   switchedHost,
   type Terminal,
   useHive,
@@ -821,6 +822,12 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return { plugins: { ...s.plugins, plugins: m.plugins } };
     case "plugin_problems":
       return { plugins: { ...s.plugins, problems: m.problems } };
+    // The editor's plugin languages (31.2b); a stop is kept while its grammar is unchanged.
+    case "plugin_grammars": {
+      const keys = new Set(m.grammars.map(stopKey));
+      const grammarStops = s.grammarStops.filter((stop) => keys.has(stop.key));
+      return { plugins: { ...s.plugins, grammars: m.grammars }, grammarStops };
+    }
     default:
       // Every known type has its case: a new one fails the typecheck here, and a type the app
       // does not know (a newer service) changes nothing.

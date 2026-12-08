@@ -11,6 +11,8 @@ import {
 import { languages } from "@codemirror/language-data";
 import type { Extension } from "@codemirror/state";
 import { tags as t, tagHighlighter } from "@lezer/highlight";
+import type { PluginGrammar } from "../protocol";
+import { pluginLanguage } from "./grammarHighlight";
 
 /**
  * The editor's languages by file name (30.1, code-intelligence spike §3.2): language-data's, with
@@ -419,8 +421,24 @@ export const extraLanguages: LanguageDescription[] = [
 /** Every language the editor knows, Hive's first (for file names and fenced code alike). */
 const all: LanguageDescription[] = [...extraLanguages, ...languages];
 
-/** The language of the file at `path` (its name, or `.vscode/*.json` by its folder), or null. */
-export function languageFor(path: string): LanguageDescription | null {
+/**
+ * The language of the file at `path` (its name, or `.vscode/*.json` by its folder), or null: a
+ * built-in one first, else one of the plugins' `grammars` (31.2b), which never replace a built-in.
+ */
+export function languageFor(
+  path: string,
+  grammars: readonly PluginGrammar[] = [],
+): LanguageDescription | null {
   if (/(?:^|\/)\.vscode\/[^/]+\.json$/.test(path)) return jsoncDescription;
-  return LanguageDescription.matchFilename(all, path.split("/").pop() ?? path);
+  const name = path.split("/").pop() ?? path;
+  return LanguageDescription.matchFilename(all, name) ?? pluginLanguage(grammars, name);
+}
+
+/**
+ * Every built-in language's name, aliases and file endings (31.2b): the service refuses a
+ * plugin's grammar that would replace one (`crates/hive/src/plugins/languages.json`, written by
+ * this file's tests from this list, never by hand).
+ */
+export function builtinLanguages() {
+  return all.map((d) => ({ name: d.name, alias: d.alias, extensions: d.extensions }));
 }

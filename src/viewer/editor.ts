@@ -1,5 +1,5 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { syntaxHighlighting } from "@codemirror/language";
+import { type LanguageDescription, syntaxHighlighting } from "@codemirror/language";
 import { unifiedMergeView } from "@codemirror/merge";
 import { search, searchKeymap } from "@codemirror/search";
 import {
@@ -131,7 +131,8 @@ export function selectedLines(state: EditorState): Lines | null {
 /**
  * The file name's language for `view`, loaded on demand, and the theme's dark flag (30.5: the
  * base theme's own light or dark details), following the theme shown: `extension()` is what to
- * put in a new state (no language until loaded), and a view still open gets each change.
+ * put in a new state (no language until loaded), and a view still open gets each change. A
+ * plugin's language (31.2b) follows the plugins' grammars too: one that comes, changes or goes.
  */
 function highlighting(view: EditorView, path: string) {
   const language = new Compartment();
@@ -139,14 +140,30 @@ function highlighting(view: EditorView, path: string) {
   const darkness = () => EditorView.darkTheme.of(shownAppearance(useHive.getState()) === "dark");
   let support: Extension = [];
   let destroyed = false;
-  const found = languageFor(path);
-  void found?.load().then((loaded) => {
-    support = loaded;
-    if (!destroyed) view.dispatch({ effects: language.reconfigure(loaded) });
-  });
+  let found: LanguageDescription | null = null;
+  const use = (description: LanguageDescription | null) => {
+    found = description;
+    if (!description) {
+      support = [];
+      view.dispatch({ effects: language.reconfigure([]) });
+      return;
+    }
+    void description.load().then((loaded) => {
+      if (found !== description) return;
+      support = loaded;
+      if (!destroyed) view.dispatch({ effects: language.reconfigure(loaded) });
+    });
+  };
+  const resolve = () => languageFor(path, useHive.getState().plugins.grammars);
+  found = resolve();
+  if (found) use(found);
   const unsubscribe = useHive.subscribe((s, prev) => {
     if (shownAppearance(s) !== shownAppearance(prev)) {
       view.dispatch({ effects: dark.reconfigure(darkness()) });
+    }
+    if (s.plugins.grammars !== prev.plugins.grammars) {
+      const now = resolve();
+      if (now !== found) use(now);
     }
   });
   return {
