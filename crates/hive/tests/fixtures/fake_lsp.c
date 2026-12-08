@@ -43,6 +43,7 @@
  *                 eight items (one the word "cons" does not match, snippets, a text edit to the
  *                 position, an import, a range on line 9), 1 a bare list of one, 2 250 items "c000"…,
  *                 3 an error, 5 201 items "d000"… the first on line 9, 6 200 items "e000"…,
+ *                 7 an incomplete list of one,
  *                 any other `null`; `completionItem/resolve` with its docs (for
  *                 `consImport` an error; and for
  *                 `console` an import)
@@ -308,6 +309,8 @@ static void complete(long id, long line, long character) {
     n += snprintf(out + n, size - n, "]}");
   } else if (line == 3) {
     n += snprintf(out + n, size - n, "\"error\":{\"code\":-32603,\"message\":\"no\"}}");
+  } else if (line == 7) {
+    n += snprintf(out + n, size - n, "\"result\":{\"isIncomplete\":true,\"items\":[{\"label\":\"g\"}]}}");
   } else if (line == 5 || line == 6) {
     /* 5: 201 items "d000"…, the first's edit on line 9; 6: 200 items "e000"…. */
     int count = line == 5 ? 201 : 200;

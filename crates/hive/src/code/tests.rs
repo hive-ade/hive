@@ -2525,7 +2525,7 @@ async fn a_server_that_resolves_no_items_gives_the_lists_own_docs() {
 #[tokio::test(flavor = "multi_thread")]
 async fn more_matches_than_the_most_ask_again_even_when_some_were_left_out() {
     let mut fixture = Fixture::new(&["complete"]);
-    fixture.open("a.fk", "\n\n\n\n\nd\ne\n");
+    fixture.open("a.fk", "\n\n\n\n\nd\ne\ng\n");
     fixture.status(CodeState::Ready).await;
     // 201 match, the first out of the text: 200 answered, and typing on asks again.
     let Some(Control::Completions {
@@ -2544,6 +2544,12 @@ async fn more_matches_than_the_most_ask_again_even_when_some_were_left_out() {
         panic!("no completions");
     };
     assert_eq!((items.len(), incomplete), (COMPLETION_ITEMS, false));
+    // A few, but the server says its list is incomplete: asked again too.
+    let one = vec![item("g", None, change(9, 10, "g"))];
+    assert_eq!(
+        complete(&fixture, 0, 10, 3, false).await,
+        completions(3, 9, one, true)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
