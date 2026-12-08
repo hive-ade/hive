@@ -774,6 +774,10 @@ mod tests {
         assert_eq!(items[1].edit, typed);
         assert_eq!((items[2].edit.from, items[2].edit.to), (3, 4));
         assert_eq!((items[3].edit.clone(), items[3].edits.len()), (typed, 0));
+        // An item's range is read past the edits of the one before it.
+        let two = vec![item(None, 1), item(Some((1, 3)), 0)];
+        let (items, _, _) = placed(two, &[Some(0), Some(0), Some(1), Some(3)], (1, 3));
+        assert_eq!(items.len(), 2);
         // A range outside the text is left out too.
         let (items, _, _) = placed(vec![item(Some((0, 1)), 0)], &[None, Some(3)], (1, 3));
         assert!(items.is_empty());
