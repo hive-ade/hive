@@ -322,6 +322,7 @@ fn main() {
             commands::create_theme,
             commands::open_theme,
             commands::open_themes_folder,
+            commands::run_plugin_command,
             commands::title_bar_action,
             commands::show_notification,
             commands::check_notifications,

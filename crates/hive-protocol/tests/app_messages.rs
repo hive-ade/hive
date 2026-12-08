@@ -142,6 +142,7 @@ sort! {
         | CreateTheme
         | OpenTheme
         | OpenThemesFolder
+        | RunPluginCommand
         | ListUninstall
         | Uninstall
         // Not the app's either way: `hive agents` asks and reads the answer (28.10).
@@ -259,6 +260,7 @@ sort! {
         | Theme
         | Plugins
         | PluginProblems
+        | PluginCommandFailed
         | Sharing
         | SharingFailed
         | Busy
@@ -1144,6 +1146,10 @@ fn samples() -> Vec<Control> {
                     themes: 1,
                     ..Default::default()
                 },
+                commands: vec![plugin::PluginCommand {
+                    id: s("restart"),
+                    label: s("Restart"),
+                }],
             }],
         },
         PluginProblems {
@@ -1151,6 +1157,11 @@ fn samples() -> Vec<Control> {
                 plugin: s("dusk-pack"),
                 message: m(),
             }],
+        },
+        PluginCommandFailed {
+            plugin: s("dusk-pack"),
+            command: s("restart"),
+            message: m(),
         },
         Sharing {
             sharing: hive_protocol::Sharing {

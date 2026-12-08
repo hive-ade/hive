@@ -1794,6 +1794,24 @@ pub enum Control {
     PluginProblems {
         problems: Vec<plugin::PluginProblem>,
     },
+    /// App → service (31.2d, spike §5.4): run the command `command` of the plugin `plugin` (its
+    /// palette row or its keymap chord). `host` and `worktree` are where the user is, the
+    /// plugin's context: the shown host's alias (`None`: this Mac) and the selected worktree's
+    /// path (`None`: none selected). Answered by `PluginCommandFailed` when it cannot run;
+    /// until `hive-plugins` (31.2f) runs a plugin's code, always.
+    RunPluginCommand {
+        plugin: String,
+        command: String,
+        host: Option<String>,
+        worktree: Option<String>,
+    },
+    /// Service → app (31.2d): the command `command` of `plugin` did not run; `message` says
+    /// why, shown as is.
+    PluginCommandFailed {
+        plugin: String,
+        command: String,
+        message: String,
+    },
     /// App → service (30.5c): the themes; answered by `Themes` (the built-ins only on a remote
     /// service, which reads no themes).
     ListThemes,

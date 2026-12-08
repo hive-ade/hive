@@ -219,18 +219,28 @@ pub const COMMAND_ITEMS: &[(&str, &str)] = &[
 /// The accelerator (Tauri's form) of each item of [`COMMAND_ITEMS`] for the settings'
 /// `keymap`: the first of its command's chords (its entry's, else its default) that the UI
 /// gives to that command, as `shortcut()` decides it: a chord another command's entry holds
-/// beats a default, and of two entries the command first in [`COMMAND_IDS`] wins. None when it
-/// wins none, so the menu never shows (or takes) a key the UI gives to another command.
+/// beats a default, and of two entries the command first in [`COMMAND_IDS`] wins. Any other
+/// entry (a plugin's command, 31.2d, which the UI lists after Hive's) counts as one after them:
+/// whether its plugin is in use is the UI's to know, and a key left to the WebView still runs
+/// what the UI decides. None when it wins none, so the menu never shows (or takes) a key the UI
+/// gives to another command.
 pub fn accelerators(keymap: &Keymap) -> Vec<(&'static str, Option<String>)> {
-    let place = |id: &str| COMMAND_IDS.iter().position(|c| *c == id);
+    let place = |id: &str| {
+        let found = COMMAND_IDS.iter().position(|c| *c == id);
+        found.unwrap_or(COMMAND_IDS.len())
+    };
     let entry = |id: &str| keymap.chords(id, Platform::Mac);
+    let others: Vec<&str> = keymap.0.as_object().map_or_else(Vec::new, |map| {
+        let added = map.keys().filter(|id| !COMMAND_IDS.contains(&id.as_str()));
+        added.map(String::as_str).collect()
+    });
     let accelerator = |id: &'static str, default: &str| {
         let own = entry(id);
         let default = Chord::parse(default, Platform::Mac).into_iter().collect();
         let mine: Vec<Chord> = own.clone().unwrap_or(default);
         // Its own entry counts as one that does not come before it.
         let wins = |chord: &Chord| {
-            COMMAND_IDS.iter().all(|other| {
+            COMMAND_IDS.iter().chain(&others).all(|other| {
                 let theirs = entry(other).unwrap_or_default();
                 !theirs.contains(chord) || (own.is_some() && place(other) >= place(id))
             })
