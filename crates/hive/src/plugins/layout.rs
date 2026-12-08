@@ -311,10 +311,9 @@ fn arrange(
     for element in elements {
         let id = element.id.as_str();
         let Some((at, by, change)) = last.get(id).copied() else {
-            // Its own slot is always one of `SLOTS`.
-            if let Some(ids) = slots.get_mut(element.home) {
-                ids.push(element.id.clone());
-            }
+            // Its own slot, always one of `SLOTS`.
+            let home = slots.entry(element.home.to_owned()).or_default();
+            home.push(element.id.clone());
             continue;
         };
         let (to, order) = match change {
