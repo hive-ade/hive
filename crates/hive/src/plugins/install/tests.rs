@@ -1053,3 +1053,36 @@ fn a_folder_of_the_copy_that_cannot_be_made_stops_it() {
     write(&into, &[("grammars", "")]);
     assert!(copy(&source, &manifest, false, &into).is_err());
 }
+
+#[test]
+fn a_plugins_json_that_cannot_be_written_says_why() {
+    let home = home();
+    let source = home.root.join("src").join("dusk");
+    plugin(&source, "dusk", "1.0.0", json!({}));
+    let folder = source.to_string_lossy().into_owned();
+    let (_, pending) = review_dev(&home.dir, &home.file, &folder, &none, 1).unwrap();
+    // Its folder is a file.
+    let blocked = home.root.join("a-file");
+    fs::write(&blocked, "").unwrap();
+    let file = blocked.join("plugins.json");
+    let refused = confirm(&home.dir, &file, &pending.unwrap()).unwrap_err();
+    assert!(
+        refused.starts_with("Can't save plugins.json: "),
+        "{refused}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_moved_aside_is_not_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = home();
+    write(&home.dir.join("byhand"), &[(manifest::FILE, "{}")]);
+    let mode = |m: u32| fs::set_permissions(&home.dir, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    let refused = remove(&home.dir, &home.file, &home.data, "byhand");
+    mode(0o700);
+    let refused = refused.unwrap_err();
+    assert!(refused.starts_with("Can't remove byhand: "), "{refused}");
+    assert!(home.dir.join("byhand").join(manifest::FILE).exists());
+}

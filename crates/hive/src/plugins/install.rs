@@ -159,7 +159,7 @@ fn remote_git(
     time: Duration,
     env: &[(&str, &OsStr)],
 ) -> Result<Vec<u8>, String> {
-    let mut command = git::command(dir).map_err(|e| e.to_string())?;
+    let mut command = git::command(dir).map_err(text)?;
     command
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -168,7 +168,12 @@ fn remote_git(
     let shown: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
     let keep = Stdout::Max(OUTPUT_LIMIT);
     git::limited(command, "git", &shown, &[], &[0], keep, Some(time))
-        .map_err(|e| clip_long(&e.to_string()))
+        .map_err(|e| clip_long(&text(e)))
+}
+
+/// An error's text.
+fn text(e: io::Error) -> String {
+    e.to_string()
 }
 
 /// `text` cut at 512 characters: git's own errors can be long.
@@ -238,10 +243,10 @@ fn fetch(dir: &Path, from: &PluginFrom, env: &[(&str, &OsStr)]) -> Result<Fetche
                 .and_then(|_| {
                     let head =
                         git::output_within(&into, &["rev-parse", "HEAD"], &[0], git::TIME_LIMIT);
-                    head.map_err(|e| e.to_string())
+                    head.map_err(text)
                 })
                 .and_then(|head| {
-                    fs::remove_dir_all(into.join(".git")).map_err(|e| e.to_string())?;
+                    fs::remove_dir_all(into.join(".git")).map_err(text)?;
                     Ok(String::from_utf8_lossy(&head).trim().to_owned())
                 });
             match cloned {
