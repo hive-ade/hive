@@ -205,17 +205,10 @@ fn walk(folder: &Path, problems: &mut Vec<String>) -> (BTreeMap<String, u64>, bo
                 continue;
             }
         };
-        let mut names: Vec<_> = Vec::new();
-        for entry in entries {
-            // Bounded by the input: one more than the limit is enough to say so.
-            if count + names.len() > FILE_COUNT {
-                break;
-            }
-            match entry {
-                Ok(entry) => names.push(entry),
-                Err(e) => problems.push(format!("{}: {e}", shown(&at))),
-            }
-        }
+        // Bounded by the input: one more than the limit is enough to say so. An entry the
+        // system fails to list is not there for the check (and never copied, 31.2i).
+        let room = (FILE_COUNT + 1).saturating_sub(count);
+        let mut names: Vec<_> = entries.take(room).filter_map(Result::ok).collect();
         names.sort_by_key(fs::DirEntry::file_name);
         for entry in names {
             count += 1;
@@ -223,42 +216,37 @@ fn walk(folder: &Path, problems: &mut Vec<String>) -> (BTreeMap<String, u64>, bo
                 problems.push(format!("more than {FILE_COUNT} files and folders"));
                 return (files, false);
             }
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                let name = entry.file_name().to_string_lossy().into_owned();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.contains(char::REPLACEMENT_CHARACTER) {
                 problems.push(format!("{}: a file name that is not UTF-8", clip(&name)));
                 continue;
-            };
+            }
             let path = if at.is_empty() {
                 name
             } else {
                 format!("{at}/{name}")
             };
-            let meta = match fs::symlink_metadata(entry.path()) {
-                Ok(meta) => meta,
-                Err(e) => {
-                    problems.push(format!("{}: {e}", clip(&path)));
-                    continue;
+            // Gone since it was listed: as a file that is not regular.
+            match fs::symlink_metadata(entry.path()) {
+                Ok(meta) if meta.is_symlink() => {
+                    problems.push(format!("{}: a link (a plugin holds no links)", clip(&path)));
                 }
-            };
-            let kind = meta.file_type();
-            if kind.is_symlink() {
-                problems.push(format!("{}: a link (a plugin holds no links)", clip(&path)));
-            } else if kind.is_dir() && depth >= DEPTH_LIMIT {
-                problems.push(format!(
-                    "{}: more than {DEPTH_LIMIT} folders deep",
-                    clip(&path)
-                ));
-            } else if kind.is_dir() {
-                pending.push((path, depth + 1));
-            } else if !kind.is_file() {
-                problems.push(format!("{}: not a regular file", clip(&path)));
-            } else {
-                bytes = bytes.saturating_add(meta.len());
-                if bytes > FOLDER_LIMIT {
-                    problems.push(format!("the plugin is larger than {FOLDER_LIMIT} bytes"));
-                    return (files, false);
+                Ok(meta) if meta.is_dir() && depth >= DEPTH_LIMIT => {
+                    problems.push(format!(
+                        "{}: more than {DEPTH_LIMIT} folders deep",
+                        clip(&path)
+                    ));
                 }
-                files.insert(path, meta.len());
+                Ok(meta) if meta.is_dir() => pending.push((path, depth + 1)),
+                Ok(meta) if meta.is_file() => {
+                    bytes = bytes.saturating_add(meta.len());
+                    if bytes > FOLDER_LIMIT {
+                        problems.push(format!("the plugin is larger than {FOLDER_LIMIT} bytes"));
+                        return (files, false);
+                    }
+                    files.insert(path, meta.len());
+                }
+                _ => problems.push(format!("{}: not a regular file", clip(&path))),
             }
         }
     }

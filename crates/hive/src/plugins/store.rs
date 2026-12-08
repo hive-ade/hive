@@ -77,9 +77,10 @@ impl Installed {
                 "plugins.json would be larger than {FILE_LIMIT} bytes"
             )));
         }
-        if let Some(dir) = file.parent() {
-            crate::mode::folder(std::fs::DirBuilder::new().recursive(true), 0o700).create(dir)?;
-        }
+        let make = |dir: &Path| {
+            crate::mode::folder(std::fs::DirBuilder::new().recursive(true), 0o700).create(dir)
+        };
+        file.parent().map_or(Ok(()), make)?;
         write_atomic(file, &json, 0o600)
     }
 

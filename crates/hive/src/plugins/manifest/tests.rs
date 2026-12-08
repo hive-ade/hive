@@ -688,6 +688,10 @@ fn commands_views_and_status_items_are_checked() {
         ["status[0].side must be one of left, right (got \"top\")"]
     );
     assert_eq!(
+        problems(json!({"status": [{"id": "s"}]})),
+        ["status[0].side must be one of left, right (got nothing)"]
+    );
+    assert_eq!(
         problems(json!({"status": [{"id": "S", "side": "left"}]})),
         [
             "status[0].id must be lower case letters, digits and '-', at most 48 characters (got \"S\")"

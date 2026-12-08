@@ -844,7 +844,8 @@ impl Reader {
         let kind = self.word(&format!("{at}.type"), map.get("type"), &types)?;
         let default = map.get("default");
         let fail = |read: &mut Self, what: String| {
-            let got = default.map_or_else(|| "nothing".to_owned(), quote);
+            // Only ever called with a default given.
+            let got = default.map(quote).unwrap_or_default();
             read.problem(format!("{at}.default must be {what} (got {got})"));
             None
         };

@@ -263,34 +263,51 @@ mod hostile {
         let home = temp();
         let dir = home.path();
         plugin(dir, "dusk", json!({}));
+        // A name read with a replacement character is refused, whether the system wrote one or
+        // the bytes were not UTF-8 (macOS' APFS refuses those).
+        std::fs::write(dir.join("odd\u{fffd}"), "x").unwrap();
         let name = OsStr::from_bytes(b"bad\xff");
-        if std::fs::write(dir.join(name), "x").is_err() {
-            // macOS' APFS refuses such a name: nothing to check.
-            return;
+        let bytes = std::fs::write(dir.join(name), "x").is_ok();
+        let mut want = vec!["odd\u{fffd}: a file name that is not UTF-8"];
+        if bytes {
+            want.insert(0, "bad\u{fffd}: a file name that is not UTF-8");
         }
-        assert_eq!(
-            check(dir).problems,
-            ["bad\u{fffd}: a file name that is not UTF-8"]
-        );
+        assert_eq!(check(dir).problems, want);
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn an_unreadable_folder_is_said() {
         use std::os::unix::fs::PermissionsExt;
+        // Root reads anything.
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let mode = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
         let home = temp();
-        let dir = home.path();
-        plugin(dir, "dusk", json!({}));
+        let dir = home.path().join("p");
+        plugin(&dir, "dusk", json!({}));
         let shut = dir.join("shut");
         std::fs::create_dir(&shut).unwrap();
-        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let problems = check(dir).problems;
-        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
-        // Root reads anything.
-        if !nix::unistd::geteuid().is_root() {
-            assert_eq!(problems.len(), 1, "{problems:?}");
-            assert!(problems[0].starts_with("shut: "), "{problems:?}");
-        }
+        mode(&shut, 0o000);
+        let problems = check(&dir).problems;
+        mode(&shut, 0o700);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].starts_with("shut: "), "{problems:?}");
+        // The plugin's folder itself.
+        mode(&dir, 0o000);
+        let problems = check(&dir).problems;
+        mode(&dir, 0o700);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(
+            problems[0].starts_with("the plugin's folder: "),
+            "{problems:?}"
+        );
+        assert!(
+            problems[1].starts_with("hive-plugin.json: "),
+            "{problems:?}"
+        );
     }
 }
 
@@ -784,4 +801,10 @@ fn check_command_says_what_it_found() {
     assert!(!ok);
     assert!(out.ends_with("4 problems\n"), "{out}");
     assert!(out.starts_with(" : \nadds: nothing\nproblem: "), "{out}");
+    let (ok, out) = run(&empty.path().join("missing"));
+    assert!(!ok);
+    assert!(
+        out.starts_with("problem: can't read the plugin's folder: "),
+        "{out}"
+    );
 }

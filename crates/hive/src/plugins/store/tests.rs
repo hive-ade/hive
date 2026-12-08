@@ -236,6 +236,37 @@ fn too_much_is_never_saved() {
         "plugins.json would be larger than 262144 bytes"
     );
     assert!(!file.exists());
+    // Exactly at the limit, it is saved.
+    let sized = |n: usize| {
+        let mut installed = Installed::default();
+        let path = format!("/{}", "a".repeat(n));
+        installed.plugins.insert("p".into(), entry(folder(&path)));
+        installed
+    };
+    let base = serde_json::to_vec_pretty(&sized(0)).unwrap().len();
+    let at_limit = sized(FILE_LIMIT as usize - base);
+    assert_eq!(
+        serde_json::to_vec_pretty(&at_limit).unwrap().len() as u64,
+        FILE_LIMIT
+    );
+    at_limit.save(&file).unwrap();
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), FILE_LIMIT);
+}
+
+#[test]
+fn a_source_is_at_most_4096_characters() {
+    let (_dir, file) = temp();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let path = |n: usize| format!("/{}", "a".repeat(n - 1));
+    let plugins = json!({
+        "at": {"enabled": true, "source": {"kind": "dev", "path": path(4096)}},
+        "over": {"enabled": true, "source": {"kind": "dev", "path": path(4097)}},
+    });
+    std::fs::write(&file, json!({ "plugins": plugins }).to_string()).unwrap();
+    let (read, problems) = Installed::load(&file);
+    let kept: Vec<&str> = read.plugins.keys().map(String::as_str).collect();
+    assert_eq!(kept, ["at"]);
+    assert_eq!(problems.len(), 1);
 }
 
 #[test]
