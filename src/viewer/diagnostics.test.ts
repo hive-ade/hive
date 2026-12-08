@@ -137,6 +137,26 @@ test("a diagnostic ending where another starts is not the other's", () => {
   expect(tip).toBe("Error: b");
 });
 
+test("under the pointer, the side of a position decides at a diagnostic's edges", () => {
+  const editor = editing("abcdefghij");
+  const { view } = editor;
+  editor.showDiagnostics([item(4, 7, "warning", "a"), item(7, 9, "error", "b")]);
+  const said = (pos: number, side: -1 | 1) =>
+    tooltipAt(view, pos, side)?.create(view).dom.textContent?.trim() ?? null;
+  // The right half of the last character: still its own.
+  expect(said(9, -1)).toBe("Error: b");
+  expect(said(9, 1)).toBeNull();
+  // Where one ends and the other starts: the left one before, the right one after.
+  expect(said(7, -1)).toBe("Warning: a");
+  expect(said(7, 1)).toBe("Error: b");
+  // Before the first's start: not it.
+  expect(said(4, -1)).toBeNull();
+  expect(said(4, 1)).toBe("Warning: a");
+  // An empty one, drawn a character wide, is shown over its whole character.
+  editor.showDiagnostics([item(2, 2, "hint", "h")]);
+  expect([said(2, 1), said(3, -1)]).toEqual(["Hint: h", "Hint: h"]);
+});
+
 test("the keyboard steps through them, wrapping, the tooltip shown and read at the cursor", () => {
   // Shown as the file view shows it, for the keymap to find without the focus.
   document.body.classList.add("code-view");
@@ -205,7 +225,7 @@ test("the editor shows them in its gutter and underlines, moved with the text ty
   editor.showDiagnostics([item(0, 4, "hint", "h"), item(2, 3, "error", "e")]);
   expect(diagnosticsAt(view.state, 2).map((d) => d.message)).toEqual(["e", "h"]);
   // Over them, a tooltip with each message, its severity a class; elsewhere none.
-  const tip = tooltipAt(view, 2);
+  const tip = tooltipAt(view, 2, 1);
   const dom = tip?.create(view).dom as HTMLElement;
   const rows = [...dom.querySelectorAll(".cm-diagnostic-message")];
   expect(rows.map((r) => [r.className, r.textContent])).toEqual([
@@ -213,7 +233,7 @@ test("the editor shows them in its gutter and underlines, moved with the text ty
     ["cm-diagnostic-message cm-diagnostic-hint", "Hint: h"],
   ]);
   expect(tip?.pos).toBe(2);
-  expect(tooltipAt(view, 9)).toBeNull();
+  expect(tooltipAt(view, 9, 1)).toBeNull();
   editor.showDiagnostics([]);
   expect(dots()).toEqual([]);
 });

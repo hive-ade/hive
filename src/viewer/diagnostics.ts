@@ -103,20 +103,24 @@ const shown = StateField.define<Shown>({
 });
 
 /**
- * The diagnostics shown at `pos` (from their start to before their end, so one ending where
- * another starts is not the other's), the most serious first.
+ * The diagnostics shown at `pos`, the most serious first. At the cursor (`side` 0) from their
+ * start to before their end, so one ending where another starts is not the other's; under the
+ * pointer, the side of `pos` it is on decides at their edges (`@codemirror/lint`'s rule): their
+ * end is theirs from before it (-1), their start from after it (1).
  */
-export function diagnosticsAt(state: EditorState, pos: number): CodeDiagnostic[] {
+export function diagnosticsAt(state: EditorState, pos: number, side = 0): CodeDiagnostic[] {
   const found: CodeDiagnostic[] = [];
   state.field(shown).marks.between(pos, pos, (from, to, mark) => {
-    if (from <= pos && pos < to) found.push(mark.spec.d as CodeDiagnostic);
+    const starts = side === 0 ? from <= pos : pos > from || side > 0;
+    const ends = side === 0 ? pos < to : pos < to || side < 0;
+    if (starts && ends) found.push(mark.spec.d as CodeDiagnostic);
   });
   return found.sort((a, b) => rank(a.severity) - rank(b.severity));
 }
 
-/** The tooltip of the diagnostics at `pos` in `state`, or null for none. */
-function card(state: EditorState, pos: number): Tooltip | null {
-  const here = diagnosticsAt(state, pos);
+/** The tooltip of the diagnostics at `pos` (on its `side`) in `state`, or null for none. */
+function card(state: EditorState, pos: number, side = 0): Tooltip | null {
+  const here = diagnosticsAt(state, pos, side);
   if (here.length === 0) return null;
   return {
     pos,
@@ -135,7 +139,8 @@ function card(state: EditorState, pos: number): Tooltip | null {
 }
 
 /** The tooltip over `pos` (the pointer resting there), or null for none. */
-export const tooltipAt = (view: EditorView, pos: number) => card(view.state, pos);
+export const tooltipAt = (view: EditorView, pos: number, side: -1 | 1) =>
+  card(view.state, pos, side);
 
 /** Shows the tooltip of the diagnostics at a position, until the cursor or the text moves. */
 const pin = StateEffect.define<number>();
