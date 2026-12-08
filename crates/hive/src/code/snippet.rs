@@ -361,6 +361,15 @@ mod tests {
     }
 
     #[test]
+    fn the_budget_is_spent_past_its_last_step() {
+        let (_, mut reader) = flatten("abc");
+        reader.steps = reader.budget;
+        assert!(!reader.spent());
+        assert!(!reader.step());
+        assert!(reader.spent());
+    }
+
+    #[test]
     fn a_snippet_a_server_means_reads_in_about_a_step_a_character() {
         for snippet in [
             "fn ${1:name}(${2:arg}) {\n\t$0\n}",
