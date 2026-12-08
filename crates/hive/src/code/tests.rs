@@ -1415,6 +1415,38 @@ fn diagnostics_follow_each_change_in_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn turned_on_again_each_worktrees_files_of_that_language_are_sent_anew_once() {
+    let mut fixture = Fixture::new(&[]);
+    // Another language in `w`, never turned off.
+    let mut other = fixture.settings.code.servers[0].clone();
+    other.language = "fake2".into();
+    other.files = vec!["*.fk2".into()];
+    fixture.settings.code.servers.push(other);
+    fixture.open_in("w", "a.fk", Some("x"));
+    fixture.open_in("v", "b.fk", Some("x"));
+    fixture.open_in("w", "c.fk2", Some("x"));
+    fixture.logged("textDocument/didOpen", 3).await;
+    fixture.settings.code.diagnostics_off = vec!["fake".into()];
+    fixture.settings_changed();
+    fixture.settings.code.diagnostics_off.clear();
+    fixture.settings_changed();
+    fixture.logged("textDocument/didOpen", 5).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Each `.fk` file closed and opened once, at its own server; the `.fk2` one left alone.
+    let closed = fixture.logged("textDocument/didClose", 2).await;
+    let mut uris: Vec<String> = (closed.iter())
+        .map(|c| c["textDocument"]["uri"].as_str().unwrap().to_owned())
+        .collect();
+    uris.sort();
+    let file =
+        |worktree: &str, path: &str| lsp::uri(&format!("{}/{path}", fixture.worktree(worktree)));
+    let mut expected = vec![file("w", "a.fk"), file("v", "b.fk")];
+    expected.sort();
+    assert_eq!(uris, expected);
+    assert_eq!(fixture.logged("textDocument/didOpen", 5).await.len(), 5);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn turned_on_again_a_push_only_servers_files_are_sent_anew_so_it_pushes() {
     let mut fixture = Fixture::new(&["push=1"]);
     fixture.open("a.fk", "abc\ndef\n");
