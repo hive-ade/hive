@@ -47,7 +47,14 @@ export function mockThemes() {
       const theme = { ...parent, id, name, fallback: false, problems: [], hints: [], warnings: [] };
       slots.dark[id] = theme;
       slots.light[id] = theme;
-      const info = { id, name, appearance: parent.appearance, builtin: false, problems: 0 };
+      const info = {
+        id,
+        name,
+        appearance: parent.appearance,
+        builtin: false,
+        problems: 0,
+        plugin: null,
+      };
       list.push(info);
     },
     /** `dusk.json` edited on disk: what the watch then resolves. */

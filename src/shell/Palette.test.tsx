@@ -15,7 +15,15 @@ import { mockThemes } from "../transport/mockThemes";
 import { keepCodeSync } from "../viewer/codeSync";
 import { createViewer } from "../viewer/editor";
 import { trackView } from "../viewer/lineAuthor";
-import { FILE_LIMIT, fuzzy, Palette, type PaletteItem, paletteCommands, rank } from "./Palette";
+import {
+  FILE_LIMIT,
+  fuzzy,
+  Palette,
+  type PaletteItem,
+  paletteCommands,
+  rank,
+  themeItems,
+} from "./Palette";
 
 detachAfterAll();
 
@@ -566,7 +574,12 @@ test("Theme: Select… previews each theme the arrows reach; Esc puts the one be
   type("Theme: Select");
   key("Enter");
   const dialog = screen.getByRole("dialog", { name: "Select a theme" }) as HTMLDialogElement;
-  expect(groups()).toEqual([["Themes", ["System", "One Dark", "One Light", "Broken", "Dusk"]]]);
+  expect(groups()).toEqual([
+    ["Themes", ["System", "One Dark", "One Light", "Broken", "Dusk", "Dawn"]],
+  ]);
+  // A plugin's theme says whose it is (31.2c).
+  const dawn = themeItems(useHive.getState()).find((t) => t.label === "Dawn");
+  expect(dawn?.detail).toBe("Dusk Pack, light");
   const themes = () => screen.getByRole("textbox", { name: "Search themes" });
   const arrow = (key: string) => fireEvent.keyDown(themes(), { key });
   const theme = () => useHive.getState().settings.appearance.theme;
@@ -579,7 +592,7 @@ test("Theme: Select… previews each theme the arrows reach; Esc puts the one be
   arrow("ArrowDown");
   await waitFor(() => expect(theme()).toBe("one-light"));
   // The mouse only moves the highlight.
-  fireEvent.mouseEnter(screen.getByRole("button", { name: /Dusk/ }));
+  fireEvent.mouseEnter(screen.getByRole("button", { name: /^Dusk/ }));
   expect(theme()).toBe("one-light");
   act(() => dialog.close());
   await waitFor(() => expect(theme()).toBe("one-dark"));
@@ -587,7 +600,8 @@ test("Theme: Select… previews each theme the arrows reach; Esc puts the one be
   // Enter keeps the theme reached; typing filters the list.
   act(() => openModal("themes"));
   fireEvent.change(themes(), { target: { value: "dusk" } });
-  expect(groups()).toEqual([["Themes", ["Dusk"]]]);
+  // Dusk Pack's Dawn too, by its plugin's name.
+  expect(groups()).toEqual([["Themes", ["Dusk", "Dawn"]]]);
   fireEvent.keyDown(themes(), { key: "Enter" });
   await waitFor(() => expect(theme()).toBe("dusk"));
   expect(useHive.getState().modal).toBeNull();
@@ -624,6 +638,9 @@ test("Theme: Edit current opens the theme shown when it is yours; Open folder th
   type("Theme: Open folder");
   key("Enter");
   expect(folder).toHaveBeenCalledTimes(1);
+  // A plugin's theme has no file of yours to edit (31.2c).
+  act(() => apply(mockThemes().theme({ ...DEFAULT_SETTINGS.appearance, theme: "dusk-pack.dawn" })));
+  expect(labels()).not.toContain("Theme: Edit current");
   // Neither in a remote space: themes are this Mac's.
   act(() => useHive.setState({ host: "gpu-box" }));
   expect(labels().filter((l) => l.startsWith("Theme:"))).toEqual(["Theme: Select…"]);

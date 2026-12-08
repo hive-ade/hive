@@ -1418,7 +1418,10 @@ export type Shared = {
   error: string | null;
 };
 
-/** A theme of the list (30.5): built-ins first, then `~/.hive/themes/<id>.json` by id. */
+/**
+ * A theme of the list (30.5): built-ins first, then `~/.hive/themes/<id>.json` by id, then the
+ * plugins' themes (`<plugin>.<name>`, 31.2c) by id.
+ */
 export type ThemeInfo = {
   id: string;
   name: string;
@@ -1426,6 +1429,8 @@ export type ThemeInfo = {
   builtin: boolean;
   /** Its count of errors. */
   problems: number;
+  /** The name of the plugin whose theme it is; null for a built-in or one of yours. */
+  plugin: string | null;
 };
 
 /** What a plugin may reach (31.2a): what its manifest asks for, or what the user granted. */
