@@ -1262,7 +1262,8 @@
         "name": "Dusk",
         "appearance": "dark",
         "builtin": false,
-        "problems": 1
+        "problems": 1,
+        "plugin": "Dusk Pack"
       }
     ],
     "problems": [
