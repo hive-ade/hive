@@ -2189,6 +2189,9 @@ async fn watch_files(
         state.rescript(Some(&path)).await;
         // Started: the places it held while it did go back.
         held.clear();
+        // Stays stoppable even if a wait returned at once every time (31.7): aborted with its
+        // session, or with the runtime, it never keeps a worker listing git forever.
+        tokio::task::yield_now().await;
         // A folder opened or closed mid-burst ends the wait too: the re-list covers both, and
         // the changes go with it as after any change.
         watching = tokio::select! {

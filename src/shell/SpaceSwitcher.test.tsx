@@ -107,6 +107,47 @@ test("one section per host, this Mac first, with its link; one New space… (27.
   select.mockRestore();
 });
 
+test("a host's link: a short state beside its name, the whole sentence once below (31.6)", () => {
+  show();
+  const older = { version: "0.34.0", app_version: "0.35.0", terminals: 0 };
+  const sentence =
+    "disconnected: version 0.34.0, this app 0.35.0: restart the remote service to update it";
+  act(() =>
+    apply({
+      type: "host_link",
+      host: "vps",
+      state: "disconnected",
+      reason: "version",
+      kind: "version",
+      ...older,
+    }),
+  );
+  host("old", { state: "disconnected", reason: "version", kind: "version", ...older }, [home]);
+  host("lab", { state: "reconnecting", reason: "gone", retry_secs: 5 }, [home]);
+  open();
+  expect(headers()).toEqual([
+    "connected This Mac",
+    "disconnected vpsdisconnected",
+    "disconnected olddisconnected",
+    "reconnecting labreconnecting",
+  ]);
+  const titles = [...document.querySelectorAll(".space-host")].map((h) => h.getAttribute("title"));
+  expect(titles).toEqual([null, sentence, sentence, "reconnecting"]);
+  // The sentence once per host, under its header: alone without spaces, before them with some;
+  // a state with nothing more to say has no hint.
+  const hints = (n: number) =>
+    [...document.querySelectorAll(`.space-section:nth-of-type(${n}) .space-hint`)].map(
+      (h) => h.textContent,
+    );
+  expect(hints(2)).toEqual([sentence]);
+  expect(hints(3)).toEqual([sentence]);
+  expect(hints(4)).toEqual([]);
+  const old = document.querySelector(".space-section:nth-of-type(3)");
+  expect(
+    [...(old?.children ?? [])].map((c) => c.className || c.getAttribute("aria-label")),
+  ).toEqual(["space-host", "space-hint", "Home · old"]);
+});
+
 test("a host's space shows its projects; while its link is down it stays, dimmed (26.18)", () => {
   const select = spyOn(transport, "selectSpace").mockResolvedValue();
   show();

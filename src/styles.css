@@ -3582,9 +3582,15 @@ button.chevron:hover {
   color: var(--text-3);
 }
 
+/* A host's name stays whole (31.6): it gives way only when it alone is wider than the line; its
+   short state takes what is left after it, ending in an ellipsis, never over the name. */
+.space-host > .select-value {
+  flex: 0 1 auto;
+}
+
 .space-host-state {
-  flex: none;
-  max-width: 50%;
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-3);
@@ -3607,13 +3613,15 @@ button.chevron:hover {
   cursor: default;
 }
 
+/* Why a host has no spaces, or its link's whole sentence (31.6): wrapped, never clipped. */
 .space-hint {
-  height: 22px;
+  min-height: 22px;
   display: flex;
   align-items: center;
-  padding-left: 26px;
+  padding: var(--space-1) var(--space-4) var(--space-1) 26px;
   color: var(--text-4);
   font-size: var(--fs-small);
+  overflow-wrap: anywhere;
 }
 
 .space-list hr {
