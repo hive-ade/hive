@@ -290,6 +290,7 @@ Terminal content in the prototype (Claude Code output, sample code) is sample da
 | Copy / paste in the terminal | Ctrl+Shift+C / Ctrl+Shift+V (macOS: ⌘C / ⌘V) | — |
 | Next / previous occurrence of the symbol under the cursor, in the editor (30.2b) | F7 / Shift+F7 | — |
 | Go to definition / find all references, in the editor (30.3; ⌘-click or Ctrl+click on a name too) | F12 / Shift+F12 | — |
+| Show completions, in the editor (31.5; they also open while typing), Ctrl+Space on macOS too | Ctrl+Space | — |
 | Move in the tree | ↑ ↓ ← → Enter | same |
 
 macOS only (D17.2, 17.14, D18.10), none reaching the shell as typed (Fn + an arrow only outside the alternate screen):
