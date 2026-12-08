@@ -357,8 +357,9 @@ impl Conn {
 
     /// Next control frame, skipping terminal output, `worktree_status`, the themes (30.5c:
     /// `themes` and `theme`, sent after `settings` and whenever the themes folder changes; see
-    /// [`Conn::theme_control`]) and the plugins (31.2a: `plugins` and `plugin_problems`, sent
-    /// after the themes; see [`Conn::plugin_control`]).
+    /// [`Conn::theme_control`]), the plugins (31.2a: `plugins` and `plugin_problems`, sent
+    /// after the themes; see [`Conn::plugin_control`]) and the layout (31.2e: after the
+    /// plugins, and when saved settings change it; see [`Conn::layout_control`]).
     pub async fn any_control(&mut self) -> (u32, Control) {
         loop {
             let frame = self.next().await.expect("connection closed");
@@ -368,7 +369,8 @@ impl Conn {
                     | Control::Themes { .. }
                     | Control::Theme { .. }
                     | Control::Plugins { .. }
-                    | Control::PluginProblems { .. },
+                    | Control::PluginProblems { .. }
+                    | Control::Layout { .. },
                 )
                 | Err(_) => {}
                 Ok(mut message) => {

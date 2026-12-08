@@ -213,7 +213,15 @@ async fn the_layout_merges_the_plugins_then_the_settings() {
     // A saved `layout` sends it again: the plugin's alone.
     let settings = hive_protocol::Settings::default();
     app.send(0, Control::SetSettings { settings }).await;
-    let (changes, problems) = layout(app.layout_control().await);
+    // An app that connected while the plugins were read may get the merged one twice (on
+    // connecting, and as what changed).
+    let merged = changes;
+    let (changes, problems) = loop {
+        let (changes, problems) = layout(app.layout_control().await);
+        if changes != merged {
+            break (changes, problems);
+        }
+    };
     assert_eq!(
         changes,
         [
