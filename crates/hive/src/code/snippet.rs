@@ -3,20 +3,35 @@
 //! placeholders (nested ones too), `${1|one,two|}` choices, `$name`, `${name}`,
 //! `${name:default}` and `${name/regex/format/options}` variables, and `\` taking the next `$`,
 //! `}` or `\` (in a choice, `,` and `|` too) as it is. A snippet comes from a language server:
-//! what is not its syntax is kept as text, and it is read in a time its length bounds.
+//! what is not its syntax is kept as text. A `${` that is not one is read again as text, so an
+//! unclosed one may cost a scan to the end: the whole read takes at most [`STEPS`] steps a
+//! character (and [`SPARE`] more), and once they are spent, the rest is kept as it is written.
 
 use std::collections::HashSet;
 
 /// The most placeholders inside one another; one placeholder deeper makes the outermost one
 /// text.
 const NESTING: usize = 16;
+/// The most steps a snippet's reading takes, a character: a snippet a server means reads in
+/// about one.
+pub const STEPS: usize = 8;
+/// The steps any snippet may take besides.
+pub const SPARE: usize = 64;
 
 /// `snippet` as plain text: each tab stop gone, each placeholder its default text, a choice
 /// its first option, a variable its default (none: nothing).
 pub fn plain(snippet: &str) -> String {
+    flatten(snippet).0
+}
+
+/// `snippet` as plain text, and how it was read.
+fn flatten(snippet: &str) -> (String, Snippet) {
+    let chars: Vec<char> = snippet.chars().collect();
     let mut reader = Snippet {
-        chars: snippet.chars().collect(),
+        budget: chars.len().saturating_mul(STEPS).saturating_add(SPARE),
+        chars,
         at: 0,
+        steps: 0,
         failed: HashSet::new(),
         too_deep: false,
     };
@@ -25,6 +40,11 @@ pub fn plain(snippet: &str) -> String {
     // has characters.
     for _ in 0..=reader.chars.len() {
         reader.read(&mut out, 0);
+        if reader.spent() {
+            // What is left is kept as written.
+            out.extend(reader.chars.get(reader.at..).unwrap_or_default());
+            break;
+        }
         // A `}` outside any placeholder is text.
         let Some(c) = reader.get(reader.at) else {
             break;
@@ -32,13 +52,16 @@ pub fn plain(snippet: &str) -> String {
         out.push(c);
         reader.at += 1;
     }
-    out
+    (out, reader)
 }
 
 /// A snippet being read.
 struct Snippet {
     chars: Vec<char>,
     at: usize,
+    /// The steps taken (a turn of any loop), and the most it may take.
+    steps: usize,
+    budget: usize,
     /// Where a `${` was found not to be one: text when met again, so no part of the snippet is
     /// tried as a `${…}` twice.
     failed: HashSet<usize>,
@@ -57,6 +80,17 @@ impl Snippet {
         self.chars.get(at).copied()
     }
 
+    /// Takes a step; false once the budget is spent, when every loop stops.
+    fn step(&mut self) -> bool {
+        self.steps += 1;
+        !self.spent()
+    }
+
+    /// Whether the steps are spent.
+    fn spent(&self) -> bool {
+        self.steps > self.budget
+    }
+
     /// Passes over the name (or number) at the reader's place.
     fn skip_name(&mut self) {
         let rest = self.chars.get(self.at..).unwrap_or_default();
@@ -64,13 +98,13 @@ impl Snippet {
     }
 
     /// Reads into `out` until the end or an unescaped `}` (left there), `depth` placeholders
-    /// deep.
+    /// deep, or the steps are spent.
     fn read(&mut self, out: &mut String, depth: usize) {
         for _ in 0..self.chars.len() {
             let Some(c) = self.get(self.at) else {
                 return;
             };
-            if self.too_deep {
+            if self.too_deep || !self.step() {
                 return;
             }
             match c {
@@ -103,8 +137,9 @@ impl Snippet {
                 if self.braced(&mut inner, depth) {
                     out.push_str(&inner);
                 } else {
-                    // Not a snippet's `${…}` (or too deep): its `$` is text, and what follows
-                    // is read again, every `${` that failed in it as text.
+                    // Not a snippet's `${…}` (or too deep, or the steps spent): its `$` is
+                    // text, and what follows is read again, every `${` that failed in it as
+                    // text.
                     self.failed.insert(start);
                     out.push('$');
                     self.at = start + 1;
@@ -117,7 +152,7 @@ impl Snippet {
 
     /// Reads a `${…}` from just after its `{` into `out`: `${1}`, `${1:default}`,
     /// `${1|one,two|}`, `${name}`, `${name:default}` or `${name/regex/format/}`. False when it
-    /// is none of them.
+    /// is none of them, or the steps were spent reading it.
     fn braced(&mut self, out: &mut String, depth: usize) -> bool {
         let first = self.at;
         self.skip_name();
@@ -133,7 +168,7 @@ impl Snippet {
             Some(':') => {
                 self.at += 1;
                 self.read(out, depth + 1);
-                let closed = self.get(self.at) == Some('}');
+                let closed = self.get(self.at) == Some('}') && !self.spent();
                 self.at += 1;
                 closed
             }
@@ -151,6 +186,9 @@ impl Snippet {
             let Some(c) = self.get(self.at) else {
                 break;
             };
+            if !self.step() {
+                break;
+            }
             self.at += 1;
             let escaped = c == '\\' && matches!(self.get(self.at), Some(',' | '|' | '\\'));
             if escaped {
@@ -178,6 +216,9 @@ impl Snippet {
             let Some(c) = self.get(self.at) else {
                 break;
             };
+            if !self.step() {
+                break;
+            }
             self.at += 1;
             match c {
                 '\\' => self.at += 1,
@@ -285,5 +326,56 @@ mod tests {
         let start = std::time::Instant::now();
         assert_eq!(plain(&nasty), nasty);
         assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    /// The most steps a reading may show: its budget, and one more a loop it stops.
+    fn most(reader: &Snippet) -> usize {
+        reader.budget + NESTING + 2
+    }
+
+    #[test]
+    fn unclosed_choices_and_transforms_stop_at_their_budget_the_rest_as_written() {
+        // The code review's: each unclosed `${` scanned to the end, 21 s for 201 items.
+        let mixed: String = (0..512)
+            .map(|i| if i % 2 == 0 { "${1|" } else { "${a/" })
+            .collect();
+        for nasty in ["${1|".repeat(1024), "${a/".repeat(1024), mixed] {
+            let start = std::time::Instant::now();
+            let (out, reader) = flatten(&nasty);
+            assert_eq!(out, nasty);
+            assert!(reader.spent(), "{}", &nasty[..8]);
+            assert!(reader.steps <= most(&reader), "{}", reader.steps);
+            assert_eq!(reader.budget, nasty.chars().count() * STEPS + SPARE);
+            assert!(start.elapsed() < std::time::Duration::from_millis(500));
+        }
+        // What was read before the budget ran out stays read; the rest is as written.
+        let later = format!("${{1:a}} {}", "${1|".repeat(1024));
+        let (out, reader) = flatten(&later);
+        assert!(reader.spent());
+        assert_eq!(out, format!("a {}", "${1|".repeat(1024)));
+        // A placeholder whose reading spent the budget is not one.
+        let inside = format!("${{1:{}x}}", "${1|".repeat(1024));
+        let (out, reader) = flatten(&inside);
+        assert!(reader.spent());
+        assert_eq!(out, inside);
+    }
+
+    #[test]
+    fn a_snippet_a_server_means_reads_in_about_a_step_a_character() {
+        for snippet in [
+            "fn ${1:name}(${2:arg}) {\n\t$0\n}",
+            "${1|one,two|} ${TM_FILENAME/(.*)/$1/} \\$x",
+            "plain text, no snippet at all",
+        ] {
+            let (_, reader) = flatten(snippet);
+            assert!(!reader.spent());
+            assert!(
+                reader.steps <= snippet.chars().count(),
+                "{snippet}: {}",
+                reader.steps
+            );
+            assert!(reader.steps > 0);
+        }
+        assert_eq!(flatten("").1.steps, 0);
     }
 }
