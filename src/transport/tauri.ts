@@ -186,6 +186,8 @@ export const tauriTransport: Transport = {
   createTheme: (id, name, extends_) => send("create_theme", { id, name, extends: extends_ }),
   openTheme: (id) => send("open_theme", { id }),
   openThemesFolder: () => send("open_themes_folder"),
+  runPluginCommand: (plugin, command, host, worktree) =>
+    send("run_plugin_command", { plugin, command, shownHost: host, worktree }),
   checkUpdate: (manual = false) => send("check_update", { manual }),
   installUpdate: () => send("install_update"),
   showNotification: (title, body, agent) => send("show_notification", { title, body, agent }),

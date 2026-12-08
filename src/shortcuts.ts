@@ -1,6 +1,14 @@
 import { agentHost } from "./hosts";
-import { altGr, type Bindable, COMMAND_TABLE, type Context, effective, presses } from "./keymap";
-import type { Agent } from "./protocol";
+import {
+  altGr,
+  type Bindable,
+  bindablesOf,
+  COMMAND_TABLE,
+  type Context,
+  effective,
+  presses,
+} from "./keymap";
+import type { Agent, PluginInfo } from "./protocol";
 import { closeFile } from "./shell/RightPanel";
 import { findInTerminal } from "./shell/TerminalSearch";
 import {
@@ -14,6 +22,7 @@ import {
   mayOwn,
   openModal,
   owner,
+  panelWorktree,
   pendingAgents,
   renderedShown,
   selectedPlace,
@@ -236,6 +245,34 @@ export const COMMANDS: readonly Command[] = COMMAND_TABLE.map((c) => ({
 }));
 
 /**
+ * Runs a plugin's command (31.2d): the service runs it, with where the user is as its context
+ * (the shown host, the selected worktree); why it did not run comes back as a toast.
+ */
+export function runPluginCommand(plugin: string, command: string): void {
+  const s = useHive.getState();
+  const worktree = panelWorktree(s)?.worktree.path ?? null;
+  void transport.runPluginCommand(plugin, command, s.host, worktree);
+}
+
+/** The last command list worked out, for the keymap's list it came from. */
+let listed: { of: readonly Bindable[]; commands: readonly Command[] } | null = null;
+
+/**
+ * Every command now, with its action: `COMMANDS`, then the commands of the plugins in use
+ * (`bindablesOf`, 31.2d), run by the service. Worked out again only when the plugins change.
+ */
+export function commandsOf(plugins: readonly PluginInfo[]): readonly Command[] {
+  const of = bindablesOf(plugins);
+  if (listed === null || listed.of !== of) {
+    const added = of.flatMap(({ plugin, ...c }) =>
+      plugin ? [{ ...c, plugin, run: () => runPluginCommand(plugin.id, plugin.command) }] : [],
+    );
+    listed = { of, commands: [...COMMANDS, ...added] };
+  }
+  return listed.commands;
+}
+
+/**
  * Whether no app command may run now: under the connection block nothing works, and with a
  * dialog open its keys are its own. A dialog closed by Esc clears `modal` only on its `close`
  * event, which the browser sends in a later task: it counts closed as soon as it is.
@@ -275,7 +312,7 @@ export function shortcut(event: KeyboardEvent): (() => void) | null {
   const dead = composing(event) || event.key === "Dead";
   if (dead || commandsBlocked(s) || fieldsOwn(event) || altGr(event)) return null;
   const of = effective();
-  const pressed = COMMANDS.filter(
+  const pressed = commandsOf(s.plugins.plugins).filter(
     (c) => commandHolds(c, s) && (of.get(c.id)?.chords ?? []).some((k) => presses(k, event)),
   );
   const command = pressed.find((c) => of.get(c.id)?.user) ?? pressed[0];

@@ -821,6 +821,9 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return { plugins: { ...s.plugins, plugins: m.plugins } };
     case "plugin_problems":
       return { plugins: { ...s.plugins, problems: m.problems } };
+    // 31.2d: why a plugin's command did not run, the service's words.
+    case "plugin_command_failed":
+      return withNotice(s, "error", m.message);
     default:
       // Every known type has its case: a new one fails the typecheck here, and a type the app
       // does not know (a newer service) changes nothing.
