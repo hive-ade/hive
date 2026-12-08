@@ -13,6 +13,7 @@ use hive_protocol::CodeServerSetting;
 use hive_protocol::plugin::{Contributions, Permissions};
 use serde_json::{Map, Value as Json};
 
+use super::layout::Known;
 use super::{ID_LIMIT, NAME_LIMIT, clip, is_id, quote};
 
 /// The manifest's file name, at the plugin folder's root.
@@ -126,11 +127,20 @@ pub struct Status {
     pub side: Side,
 }
 
-/// A layout change (spike §5.5); which ids and slots exist is 31.2e's.
+/// A layout change (spike §5.5): its element and slot are known ones ([`super::layout`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Layout {
     Hide { id: String },
     Move { id: String, to: String, order: u64 },
+}
+
+impl Layout {
+    /// The element it changes.
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Hide { id } | Self::Move { id, .. } => id,
+        }
+    }
 }
 
 /// The events the plugin's code is called for (spike §5.6).
@@ -206,7 +216,7 @@ impl Manifest {
 
 /// The manifest from `bytes`, with every problem; `None` when it is not a JSON object.
 pub fn parse(bytes: &[u8]) -> (Option<Manifest>, Vec<String>) {
-    let mut read = Reader::default();
+    let mut read = Reader::manifest();
     let json: Json = match serde_json::from_slice(bytes) {
         Ok(json) => json,
         Err(e) => {
@@ -282,7 +292,18 @@ pub fn parse(bytes: &[u8]) -> (Option<Manifest>, Vec<String>) {
         "views and status",
         items.chain(status.iter().map(|s| s.id.as_str())),
     );
-    let layout = read.list("layout", top.get("layout"), LAYOUT_LIMIT, Reader::layout);
+    // Each names an element of Hive's or of this plugin, and a slot it may go in; one of
+    // another plugin's is checked once the plugins in use are known (31.2e).
+    let own = Known::own(&id, &views, &status);
+    let layout = read.list(
+        "layout",
+        top.get("layout"),
+        LAYOUT_LIMIT,
+        |read, at, value| {
+            let change = read.layout(at, value)?;
+            read.allowed(at, change, &own)
+        },
+    );
     let events = read.events(top.get("events"), &permissions);
     let settings = read.settings(top.get("settings"));
     let manifest = Manifest {
@@ -329,22 +350,81 @@ const TOP_KEYS: &[&str] = &[
     "settings",
 ];
 
-/// Reads a manifest's values, keeping a problem for each one that is not right.
-#[derive(Default)]
+/// The user's own `layout` in the settings (31.2e, Q4): each change read as a manifest's is,
+/// with its index, and a problem for each one that is not right (`layout[2].to must be …`),
+/// which is then left out. At most [`LAYOUT_LIMIT`] are read. Whether its element and slot are
+/// known is [`super::layout`]'s.
+pub fn user_layout(value: &Json) -> (Vec<(usize, Layout)>, Vec<String>) {
+    let mut read = Reader {
+        file: None,
+        problems: Vec::new(),
+    };
+    let Some(items) = value.as_array() else {
+        let got = quote(value);
+        read.problem(format!("layout must be a list of changes (got {got})"));
+        return (Vec::new(), read.problems);
+    };
+    if items.len() > LAYOUT_LIMIT {
+        read.problem(format!(
+            "layout holds {} changes: only the first {LAYOUT_LIMIT} are used",
+            items.len()
+        ));
+    }
+    let mut changes = Vec::new();
+    for (i, value) in items.iter().take(LAYOUT_LIMIT).enumerate() {
+        if let Some(change) = read.layout(&format!("layout[{i}]"), value) {
+            changes.push((i, change));
+        }
+    }
+    (changes, read.problems)
+}
+
+/// Reads a manifest's values (or the settings' `layout`), keeping a problem for each one that
+/// is not right.
 struct Reader {
+    /// What each problem starts with: the manifest's name; `None` in the settings, whose
+    /// problems name their key only, as the keymap's do.
+    file: Option<&'static str>,
     problems: Vec<String>,
 }
 
 impl Reader {
+    /// The manifest's reader.
+    fn manifest() -> Self {
+        Self {
+            file: Some(FILE),
+            problems: Vec::new(),
+        }
+    }
+
     fn problem(&mut self, line: String) {
-        self.problems.push(format!("{FILE}: {line}"));
+        match self.file {
+            Some(file) => self.problems.push(format!("{file}: {line}")),
+            None => self.problems.push(line),
+        }
     }
 
     /// A problem for each key of `map` (at `at`) that is not one of `known`.
     fn unknown(&mut self, at: &str, map: &Map<String, Json>, known: &[&str]) {
+        let what = if self.file.is_some() {
+            "a manifest key"
+        } else {
+            "a key of a layout change"
+        };
         for key in map.keys().filter(|key| !known.contains(&key.as_str())) {
             let key = clip(&format!("{at}{key}"));
-            self.problem(format!("{key} is not a manifest key"));
+            self.problem(format!("{key} is not {what}"));
+        }
+    }
+
+    /// `change` at `at` when [`Known`] allows it, else a problem.
+    fn allowed(&mut self, at: &str, change: Layout, known: &Known) -> Option<Layout> {
+        match known.refused(&change) {
+            Some(why) => {
+                self.problem(format!("{at}.{why}"));
+                None
+            }
+            None => Some(change),
         }
     }
 

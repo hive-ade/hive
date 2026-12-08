@@ -128,13 +128,98 @@ async fn a_remote_service_has_no_plugins() {
         let frame = app.next().await.expect("connection closed");
         match frame.to_control() {
             Ok(Control::Themes { .. }) => break,
-            Ok(message @ (Control::Plugins { .. } | Control::PluginProblems { .. })) => {
+            Ok(
+                message @ (Control::Plugins { .. }
+                | Control::PluginProblems { .. }
+                | Control::Layout { .. }),
+            ) => {
                 panic!("a remote service sent {message:?}")
             }
             _ => {}
         }
     }
     assert!(!env.path("data/hive/plugins").exists());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// A layout change as `(id, by, to)`.
+type Change = (String, String, Option<String>);
+
+/// A `layout`'s changes and its problems.
+fn layout(message: Control) -> (Vec<Change>, Vec<String>) {
+    match message {
+        Control::Layout {
+            changes, problems, ..
+        } => {
+            let changes = changes.into_iter().map(|c| (c.id, c.by, c.to)).collect();
+            (changes, problems)
+        }
+        other => panic!("expected layout, got {other:?}"),
+    }
+}
+
+fn change(id: &str, by: &str, to: Option<&str>) -> Change {
+    (id.into(), by.into(), to.map(Into::into))
+}
+
+#[tokio::test]
+async fn the_layout_merges_the_plugins_then_the_settings() {
+    let env = Env::new();
+    let mut tidy = valid("tidy");
+    tidy["layout"] = json!([{"hide": "titlebar.update"}, {"hide": "panel.pulls"}]);
+    plugin(&env.path("data/hive/plugins/tidy"), tidy);
+    let installed = json!({"plugins": {"tidy": {
+        "enabled": true,
+        "source": {"kind": "folder", "path": "/src/tidy"},
+    }}});
+    std::fs::write(env.path("data/hive/plugins.json"), installed.to_string()).unwrap();
+    // The user's own, after the plugin's: the PRs view shown again, at the top.
+    let user = json!({"layout": [
+        {"move": "statusbar.version", "to": "statusbar.left"},
+        {"move": "panel.pulls", "to": "panel.rail"},
+        {"hide": "nowhere.x"},
+    ]});
+    std::fs::write(env.path("data/hive/settings.json"), user.to_string()).unwrap();
+    let mut daemon = env.daemon();
+    let mut app = env.connect(Role::App).await;
+    let mine = [
+        change("statusbar.version", "", Some("statusbar.left")),
+        change("panel.pulls", "", Some("panel.rail")),
+    ];
+    // The user's from the start; the plugin's once the plugins are read.
+    let (changes, problems) = loop {
+        let (changes, problems) = layout(app.layout_control().await);
+        if changes.len() == 2 {
+            assert_eq!(changes, mine);
+        } else {
+            break (changes, problems);
+        }
+    };
+    assert_eq!(
+        changes,
+        [
+            change("titlebar.update", "tidy", None),
+            mine[0].clone(),
+            mine[1].clone()
+        ]
+    );
+    assert_eq!(problems, ["layout[2].hide: no plugin in use has nowhere.x"]);
+    // A saved `layout` sends it again: the plugin's alone.
+    let settings = hive_protocol::Settings::default();
+    app.send(0, Control::SetSettings { settings }).await;
+    let (changes, problems) = layout(app.layout_control().await);
+    assert_eq!(
+        changes,
+        [
+            change("titlebar.update", "tidy", None),
+            change("panel.pulls", "tidy", None)
+        ]
+    );
+    assert_eq!(problems, Vec::<String>::new());
+    // A reloaded UI asks for the settings again: the layout comes with them.
+    app.send(0, Control::GetSettings).await;
+    assert_eq!(layout(app.layout_control().await).0.len(), 2);
     drop(app);
     assert!(daemon.wait_exit().success());
 }

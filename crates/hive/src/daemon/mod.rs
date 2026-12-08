@@ -664,6 +664,8 @@ impl State {
         let (code, code_driver) = crate::code::Manager::system(statuses);
         let settings_themes = settings.file().with_file_name("themes");
         let settings_plugins = crate::plugins::dir(settings.file());
+        // The user's own layout from the start, before the plugins are read (31.2e).
+        let plugins = crate::plugins::Sent::new(&settings.get().0.layout.0);
         Self {
             apps: Default::default(),
             next_session: AtomicU64::new(0),
@@ -687,7 +689,7 @@ impl State {
             settings,
             themes: Default::default(),
             themes_dir: Some(settings_themes),
-            plugins: Default::default(),
+            plugins: Mutex::new(plugins),
             plugins_reload: Default::default(),
             plugins_dir: Some(settings_plugins),
             ports,
@@ -1228,8 +1230,8 @@ impl State {
         }
     }
 
-    /// The plugins, then their problems, to `session` (after the themes); nothing from a remote
-    /// service.
+    /// The plugins, their problems, then the layout, to `session` (after the themes); nothing
+    /// from a remote service.
     async fn send_plugins(&self, session: &Session) {
         let sent = self.plugins.lock().await;
         let local = self.plugins_dir.is_some();
@@ -1250,7 +1252,22 @@ impl State {
         // A read that panicked keeps the catalog as it was.
         let Ok(catalog) = read.await else { return };
         let mut sent = self.plugins.lock().await;
-        for message in sent.update(catalog) {
+        // Read under the lock, as `relayout` does: the last one sent has the latest layout.
+        let user = self.settings.get().0.layout;
+        for message in sent.update(catalog, &user.0) {
+            self.to_app(0, &message).await;
+        }
+    }
+
+    /// Sends every app the layout when the settings' own `layout` changed it (31.2e); a remote
+    /// service has none.
+    async fn relayout(&self) {
+        if self.plugins_dir.is_none() {
+            return;
+        }
+        let mut sent = self.plugins.lock().await;
+        let user = self.settings.get().0.layout;
+        if let Some(message) = sent.relayout(&user.0) {
             self.to_app(0, &message).await;
         }
     }

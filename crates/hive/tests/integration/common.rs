@@ -403,6 +403,16 @@ impl Conn {
         }
     }
 
+    /// The next `layout` (31.2e), skipping every other frame.
+    pub async fn layout_control(&mut self) -> Control {
+        loop {
+            let frame = self.next().await.expect("connection closed");
+            if let Ok(message @ Control::Layout { .. }) = frame.to_control() {
+                return message;
+            }
+        }
+    }
+
     /// The next `worktree_status` for `path`, skipping every other frame.
     pub async fn worktree_status(&mut self, path: &str) -> Option<WorktreeStatus> {
         loop {

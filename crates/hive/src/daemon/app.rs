@@ -622,6 +622,10 @@ pub(super) async fn app_frame(
             // Nothing when the theme shown is the same (a refusal changes nothing).
             state.themes_changed(&mut themes, None).await;
             drop(themes);
+            // The user's own layout changes (31.2e): nothing when the layout is the same.
+            if saved {
+                state.relayout().await;
+            }
             // An account switch shows another account's windows, also while the tick sleeps.
             state.send_usage().await;
             // A project's run scripts come first in its worktrees' scripts (23.4).
@@ -2350,12 +2354,12 @@ mod tests {
         // Then the themes and the theme shown (30.5c).
         let built_ins = crate::theme::folder::Sent::default();
         let [list, theme] = built_ins.messages().map(|m| (0, m.clone()));
-        // Then the plugins and their problems (31.2a).
+        // Then the plugins, their problems (31.2a) and the layout (31.2e).
         let none = crate::plugins::Sent::default();
-        let [plugins, problems] = none.messages().map(|m| (0, m.clone()));
-        let after_settings = [(0, settings), list, theme, plugins, problems];
-        assert_eq!(got[1..5], after_settings[1..]);
-        check(&got[5..]);
+        let [plugins, problems, layout] = none.messages().map(|m| (0, m.clone()));
+        let after_settings = [(0, settings), list, theme, plugins, problems, layout];
+        assert_eq!(got[1..6], after_settings[1..]);
+        check(&got[6..]);
         // A reloaded UI (18.21) gets all of it again, without the settings.
         let resync = Frame::control(0, &Control::Resync);
         to_service.send(resync).await.unwrap();
@@ -2363,7 +2367,7 @@ mod tests {
         // It asks for the settings again (`replay`): the themes and plugins come with them.
         let get = Frame::control(0, &Control::GetSettings);
         to_service.send(get).await.unwrap();
-        assert_eq!(controls(&mut frames, 5).await, after_settings);
+        assert_eq!(controls(&mut frames, 6).await, after_settings);
         drop((frames, to_service));
         assert_eq!(serving.await.unwrap(), Some(Gone::End));
     }

@@ -825,7 +825,9 @@ fn layout_changes_hide_or_move() {
         layout(json!({"move": "a", "to": "b", "hide": "c"})),
         [
             "layout[0].move is not a manifest key",
-            "layout[0].to is not a manifest key"
+            "layout[0].to is not a manifest key",
+            // Its element is one Hive knows (31.2e, `layout::Known`).
+            "layout[0].hide: c is not an element that can be hidden or moved"
         ]
     );
     assert_eq!(
@@ -840,7 +842,9 @@ fn layout_changes_hide_or_move() {
     for bad in ["", ".a", "-a", "A", "a_b", "a/b", &"a".repeat(98)] {
         assert!(!is_layout_id(bad), "{bad}");
     }
-    let many: Vec<Json> = (0..65).map(|i| json!({"hide": format!("x{i}")})).collect();
+    let many: Vec<Json> = (0..65)
+        .map(|_| json!({"hide": "titlebar.update"}))
+        .collect();
     assert_eq!(
         problems(json!({ "layout": many })),
         ["layout must hold at most 64 items (got 65)"]

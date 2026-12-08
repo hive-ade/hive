@@ -13,6 +13,7 @@
 //! The service sends the app the list (`plugins`) and every problem (`plugin_problems`) after
 //! the themes, and again when they change ([`Sent`]); a remote service has no plugins.
 
+pub mod layout;
 pub mod manifest;
 pub mod store;
 
@@ -22,7 +23,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use hive_protocol::Control;
-use hive_protocol::plugin::{Permissions, PluginInfo, PluginProblem, PluginSource};
+use hive_protocol::plugin::{LayoutSettings, Permissions, PluginInfo, PluginProblem, PluginSource};
 use serde_json::Value as Json;
 
 use crate::changes::open_nonblocking;
@@ -406,6 +407,9 @@ impl Catalog {
                 catalog.problems.push(problem(id, why));
             }
         }
+        // A layout change naming another plugin's element that no plugin in use has (31.2e).
+        let refused = layout::problems(&catalog);
+        catalog.problems.extend(refused);
         catalog
     }
 
@@ -521,48 +525,72 @@ fn empty(id: &str) -> Manifest {
     }
 }
 
-/// The catalog in use and the last `plugins` and `plugin_problems` the apps were sent.
+/// The catalog in use and the last `plugins`, `plugin_problems` and `layout` the apps were
+/// sent.
 #[derive(Debug)]
 pub struct Sent {
     catalog: Catalog,
     list: Control,
     problems: Control,
+    layout: Control,
 }
 
-/// No plugin.
+/// No plugin, and no layout change of the user's.
 impl Default for Sent {
     fn default() -> Self {
-        let catalog = Catalog::default();
-        Self {
-            list: catalog.list(),
-            problems: catalog.problems(),
-            catalog,
-        }
+        Self::new(&LayoutSettings::default().0)
     }
 }
 
 impl Sent {
+    /// No plugin yet, with the user's own `layout` (the settings' value as written).
+    pub fn new(user: &Json) -> Self {
+        let catalog = Catalog::default();
+        Self {
+            list: catalog.list(),
+            problems: catalog.problems(),
+            layout: layout::resolve(&catalog, user),
+            catalog,
+        }
+    }
+
     pub fn catalog(&self) -> &Catalog {
         &self.catalog
     }
 
-    /// What a new app is sent: the list, then the problems.
-    pub fn messages(&self) -> [&Control; 2] {
-        [&self.list, &self.problems]
+    /// What a new app is sent: the list, the problems, then the layout.
+    pub fn messages(&self) -> [&Control; 3] {
+        [&self.list, &self.problems, &self.layout]
     }
 
-    /// Takes `catalog` (read again); the messages that differ from the ones last sent.
-    pub fn update(&mut self, catalog: Catalog) -> Vec<Control> {
+    /// Takes `catalog` (read again) with the user's `layout`; the messages that differ from the
+    /// ones last sent.
+    pub fn update(&mut self, catalog: Catalog, user: &Json) -> Vec<Control> {
         let (list, problems) = (catalog.list(), catalog.problems());
+        let layout = layout::resolve(&catalog, user);
         self.catalog = catalog;
         let mut changed = Vec::new();
-        for (sent, now) in [(&mut self.list, list), (&mut self.problems, problems)] {
+        let messages = [
+            (&mut self.list, list),
+            (&mut self.problems, problems),
+            (&mut self.layout, layout),
+        ];
+        for (sent, now) in messages {
             if *sent != now {
                 *sent = now.clone();
                 changed.push(now);
             }
         }
         changed
+    }
+
+    /// The `layout` with the user's `layout` changed, when it differs from the one last sent.
+    pub fn relayout(&mut self, user: &Json) -> Option<Control> {
+        let now = layout::resolve(&self.catalog, user);
+        (self.layout != now).then(|| {
+            self.layout = now.clone();
+            now
+        })
     }
 }
 
