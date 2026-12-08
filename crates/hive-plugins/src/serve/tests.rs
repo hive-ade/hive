@@ -71,10 +71,22 @@ fn result(id: u64, answer: Answer) -> FromPlugin {
 }
 
 fn run(body: &str, messages: &[ToPlugin]) -> (Result<(), String>, Vec<FromPlugin>) {
-    let runtime = Runtime::new(&components::plugin(body)).unwrap();
     let output = Output::default();
-    let done = serve(&runtime, Link::new(input(messages), output.clone()));
+    let done = served(
+        &components::plugin(body),
+        Link::new(input(messages), output.clone()),
+    );
     (done, output.messages())
+}
+
+/// [`serve`] of the component `wasm` on `link`, within [`crate::bounded`]'s 20 s.
+fn served<R, W>(wasm: &[u8], link: Link<R, W>) -> Result<(), String>
+where
+    R: Read + Send + 'static,
+    W: Write + Send + 'static,
+{
+    let runtime = Runtime::new(wasm).unwrap();
+    crate::bounded(move || serve(&runtime, link))
 }
 
 /// Traps when the command's id is 4 bytes long; else answers `ok` the first time, and
@@ -142,10 +154,9 @@ fn an_instance_is_kept_until_it_traps() {
 fn a_plugin_that_cannot_start_answers_each_call_so() {
     let exports = components::EXPORTS.map(|(name, _)| name);
     let wasm = components::build(OK, &exports, Some("unreachable"), "");
-    let runtime = Runtime::new(&wasm).unwrap();
     let output = Output::default();
     let link = Link::new(input(&[call(1, "a"), call(2, "a")]), output.clone());
-    assert_eq!(serve(&runtime, link), Ok(()));
+    assert_eq!(served(&wasm, link), Ok(()));
     for (message, id) in output.messages().into_iter().zip([1, 2]) {
         let FromPlugin::Result {
             id: answered,
@@ -167,10 +178,10 @@ fn input_that_is_not_the_protocol_ends_it() {
     };
     let (done, _) = run(OK, &[stray]);
     assert_eq!(done, Err("an answer to no host call (5)".into()));
-    let runtime = Runtime::new(&components::plugin(OK)).unwrap();
+    let ok = components::plugin(OK);
     let broken = |bytes: &[u8]| {
         let link = Link::new(Cursor::new(bytes.to_vec()), Output::default());
-        serve(&runtime, link).unwrap_err()
+        served(&ok, link).unwrap_err()
     };
     let cut = broken(&[0, 0, 0, 0, 0, 0, 0, 0, 9, b'{']);
     assert_eq!(cut, "the frames broke: the input ended inside a frame");
@@ -200,18 +211,11 @@ fn a_host_call_the_service_does_not_answer_ends_it() {
     let (done, _) = run(LOG, &[call(1, "go")]);
     assert_eq!(done, Err("the frames broke: unexpected end of file".into()));
     // Its output gone.
-    let runtime = Runtime::new(&components::plugin(LOG)).unwrap();
-    let link = Link::new(input(&[call(1, "go")]), Closed);
-    assert_eq!(
-        serve(&runtime, link),
-        Err("the frames broke: broken pipe".into())
-    );
-    let runtime = Runtime::new(&components::plugin(TRAP)).unwrap();
-    let link = Link::new(input(&[call(1, "go")]), Closed);
-    assert_eq!(
-        serve(&runtime, link),
-        Err("the frames broke: broken pipe".into())
-    );
+    for body in [LOG, TRAP] {
+        let link = Link::new(input(&[call(1, "go")]), Closed);
+        let done = served(&components::plugin(body), link);
+        assert_eq!(done, Err("the frames broke: broken pipe".into()));
+    }
 }
 
 #[test]

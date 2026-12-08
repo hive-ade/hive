@@ -20,6 +20,18 @@ pub mod serve;
 #[path = "../tests/support/components.rs"]
 mod components;
 
+/// `f` on a thread of its own, failing the test past 20 s: a deadline that never comes (or a
+/// loop a change makes endless) fails it instead of hanging it.
+#[cfg(test)]
+fn bounded<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(f()));
+    match rx.recv_timeout(std::time::Duration::from_secs(20)) {
+        Ok(done) => done,
+        Err(e) => panic!("not done within 20 s: {e}"),
+    }
+}
+
 /// The bindings of `wit/plugin.wit`, the API every plugin is built against (spike §8).
 mod bindings {
     // On one line: coverage counts each generated function's lines, and none runs them all.

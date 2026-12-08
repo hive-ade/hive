@@ -5,15 +5,15 @@ use crate::components::{self, OK};
 
 /// The exit code and what was said, of `args`.
 fn said(args: &[&str]) -> (u8, String) {
-    let args = std::iter::once("hive-plugins").chain(args.iter().copied());
-    let mut errors = Vec::new();
-    let code = run(
-        args.map(OsString::from),
-        Cursor::new(Vec::new()),
-        Vec::new(),
-        &mut errors,
-    );
-    (code, String::from_utf8(errors).unwrap())
+    let args: Vec<OsString> = std::iter::once("hive-plugins")
+        .chain(args.iter().copied())
+        .map(OsString::from)
+        .collect();
+    crate::bounded(move || {
+        let mut errors = Vec::new();
+        let code = run(args, Cursor::new(Vec::new()), Vec::new(), &mut errors);
+        (code, String::from_utf8(errors).unwrap())
+    })
 }
 
 #[test]
@@ -30,8 +30,15 @@ fn check_says_whether_a_component_fits() {
         why.starts_with("it is not a WebAssembly component: "),
         "{why}"
     );
-    // Larger than the limit: never read past it.
+    // At the limit, it is read; past it, never read past it.
     let file = std::fs::File::create(&wasm).unwrap();
+    file.set_len(WASM_LIMIT).unwrap();
+    let (code, why) = said(&["check", path]);
+    assert_eq!(code, 1);
+    assert!(
+        why.starts_with("it is not a WebAssembly component: "),
+        "{why}"
+    );
     file.set_len(WASM_LIMIT + 1).unwrap();
     let too_large = format!("{path}: larger than 33554432 bytes\n");
     assert_eq!(said(&["check", path]), (1, too_large));

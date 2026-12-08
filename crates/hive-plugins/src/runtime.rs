@@ -89,7 +89,7 @@ fn text(error: wasmtime::Error) -> String {
 }
 
 /// The address space a linear memory keeps for growing in place (16 MiB): past it, it moves.
-const GROWTH: u64 = 16 << 20;
+const GROWTH: u64 = 16_777_216;
 
 /// The engine every plugin runs in: epoch interruption, and linear memories that reserve little
 /// more address space than they use (the process's own limit counts address space on Linux):

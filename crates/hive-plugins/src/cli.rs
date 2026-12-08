@@ -14,7 +14,7 @@ pub const WASM_LIMIT: u64 = 32 << 20;
 /// that runs away. Its memory itself (256 MiB, spike §4.6) is what the service watches, on
 /// every system: address space also counts what `wasmtime` and the allocator only reserve, and a
 /// linear memory that moves as it grows is mapped twice for a moment.
-pub const MEMORY_LIMIT: u64 = 1 << 30;
+pub const MEMORY_LIMIT: u64 = 1_073_741_824;
 
 const USAGE: &str = "usage: hive-plugins host <id> <plugin.wasm> | check <plugin.wasm>";
 

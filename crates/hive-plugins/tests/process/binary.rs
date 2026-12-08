@@ -228,6 +228,63 @@ fn frames(messages: &[ToPlugin]) -> Vec<u8> {
     out.to_vec()
 }
 
+/// `child`'s end and all it wrote, failing past 20 s (and ending it) instead of hanging.
+fn exited(mut child: std::process::Child) -> (std::process::ExitStatus, Vec<u8>) {
+    let mut stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = stdout.read_to_end(&mut out);
+        tx.send(out)
+    });
+    match rx.recv_timeout(Duration::from_secs(20)) {
+        Ok(out) => (child.wait().unwrap(), out),
+        Err(e) => {
+            let _ = child.kill();
+            panic!("it did not end within 20 s: {e}");
+        }
+    }
+}
+
+/// On Linux the process caps its own address space and makes no core dump.
+#[cfg(target_os = "linux")]
+#[test]
+fn its_address_space_is_capped_on_linux() {
+    let plugin = Plugin::new(&components::plugin(components::OK));
+    let mut child = Command::new(BIN)
+        .arg("host")
+        .arg("dusk")
+        .arg(plugin.wasm())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let limits = format!("/proc/{}/limits", child.id());
+    let line = |name: &str| {
+        let text = std::fs::read_to_string(&limits).unwrap_or_default();
+        let found = text.lines().find(|line| line.starts_with(name));
+        found
+            .unwrap_or_default()
+            .split_whitespace()
+            .skip(2)
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while line("Max address space") != "1073741824 1073741824" {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{}",
+            line("Max address space")
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(line("Max core file size"), "0 0");
+    drop(child.stdin.take());
+    assert!(exited(child).0.success());
+}
+
 #[test]
 fn the_binary_serves_frames_until_its_input_ends() {
     let plugin = Plugin::new(&components::plugin(components::OK));
@@ -250,9 +307,8 @@ fn the_binary_serves_frames_until_its_input_ends() {
         .unwrap()
         .write_all(&frames(&calls))
         .unwrap();
-    let mut out = Vec::new();
-    child.stdout.take().unwrap().read_to_end(&mut out).unwrap();
-    assert!(child.wait().unwrap().success());
+    let (status, out) = exited(child);
+    assert!(status.success());
     let mut buf = BytesMut::from(&out[..]);
     let mut answers = Vec::new();
     while let Some(frame) = FrameCodec.decode(&mut buf).unwrap() {

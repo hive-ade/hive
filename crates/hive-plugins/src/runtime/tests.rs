@@ -103,10 +103,7 @@ fn each_export_answers_what_the_plugin_returned() {
 fn a_call_past_its_deadline_is_stopped() {
     let (mut hang, _) = instance(HANG);
     let started = Instant::now();
-    // On a thread: a deadline that never comes fails the test instead of hanging it.
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || tx.send(hang.call(&render())));
-    let answer = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    let answer = crate::bounded(move || hang.call(&render()));
     assert_eq!(
         answer,
         Answer::Timeout("it did not answer within 2s".into())
@@ -215,7 +212,7 @@ fn a_flood_of_host_calls_runs_into_the_deadline() {
     let runtime = Runtime::new(&components::plugin(components::FLOOD)).unwrap();
     let counter = Arc::new(Mutex::new(Counter(0)));
     let mut flood = runtime.instance(counter.clone()).unwrap();
-    let answer = flood.call(&render());
+    let answer = crate::bounded(move || flood.call(&render()));
     assert_eq!(
         answer,
         Answer::Timeout("it did not answer within 2s".into())
