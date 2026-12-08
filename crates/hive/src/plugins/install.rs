@@ -568,14 +568,14 @@ fn save(installed: &Installed, file: &Path) -> Result<(), String> {
 /// Renames `staged` to `dir/<id>`, the folder there moved aside first and removed after.
 fn place(dir: &Path, id: &str, staged: &Path) -> io::Result<()> {
     let target = dir.join(id);
+    // One that can't be looked at is not moved aside: the rename below then says why.
     let old = match fs::symlink_metadata(&target) {
         Ok(_) => {
             let old = hidden(dir, LEAVING);
             fs::rename(&target, &old)?;
             Some(old)
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
+        Err(_) => None,
     };
     if let Err(e) = fs::rename(staged, &target) {
         if let Some(old) = &old {
