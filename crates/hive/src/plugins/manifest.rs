@@ -810,30 +810,21 @@ impl Reader {
 
     /// `settings`: `{<key>: {type, label, …}}`.
     fn settings(&mut self, value: Option<&Json>) -> Vec<Setting> {
-        let Some(map) = value.and_then(|value| self.object("settings", value)) else {
-            return Vec::new();
-        };
-        if map.len() > SETTING_LIMIT {
-            self.problem(format!(
-                "settings must hold at most {SETTING_LIMIT} keys (got {})",
-                map.len()
-            ));
-            return Vec::new();
-        }
-        let mut settings = Vec::new();
-        for (key, value) in map {
-            let at = format!("settings.{}", clip(key));
-            if !is_id(key) {
-                self.problem(format!(
-                    "{at}: a setting's key is lower case letters, digits and '-', at most {ID_LIMIT} characters"
-                ));
-                continue;
-            }
-            let Some(entry) = self.object(&at, value) else {
-                continue;
+        let settings = self.list("settings", value, SETTING_LIMIT, |read, at, value| {
+            let map = read.object(at, value)?;
+            let key = match map.get("key") {
+                Some(Json::String(key)) if is_id(key) => key.clone(),
+                other => {
+                    let got = other.map_or_else(|| "nothing".to_owned(), quote);
+                    read.problem(format!(
+                        "{at}.key must be lower case letters, digits and '-', at most {ID_LIMIT} characters (got {got})"
+                    ));
+                    return None;
+                }
             };
-            settings.extend(self.setting(&at, key, entry));
-        }
+            read.setting(at, &key, map)
+        });
+        self.unique("settings", settings.iter().map(|s| s.key.as_str()));
         settings
     }
 
@@ -851,7 +842,7 @@ impl Reader {
         };
         let kind = match kind {
             "boolean" => {
-                self.unknown(&format!("{at}."), map, &["type", "label", "default"]);
+                self.unknown(&format!("{at}."), map, &["key", "type", "label", "default"]);
                 match default.map(Json::as_bool) {
                     None => Some(SettingKind::Boolean { default: false }),
                     Some(Some(default)) => Some(SettingKind::Boolean { default }),
@@ -862,12 +853,12 @@ impl Reader {
                 self.unknown(
                     &format!("{at}."),
                     map,
-                    &["type", "label", "default", "min", "max"],
+                    &["key", "type", "label", "default", "min", "max"],
                 );
                 self.number(at, map)
             }
             "text" => {
-                self.unknown(&format!("{at}."), map, &["type", "label", "default"]);
+                self.unknown(&format!("{at}."), map, &["key", "type", "label", "default"]);
                 let text = default.map(|value| value.as_str().filter(|t| is_text_setting(t)));
                 match text {
                     None => Some(SettingKind::Text {
@@ -888,12 +879,12 @@ impl Reader {
                 self.unknown(
                     &format!("{at}."),
                     map,
-                    &["type", "label", "default", "choices"],
+                    &["key", "type", "label", "default", "choices"],
                 );
                 self.choice(at, map)
             }
             _ => {
-                self.unknown(&format!("{at}."), map, &["type", "label"]);
+                self.unknown(&format!("{at}."), map, &["key", "type", "label"]);
                 Some(SettingKind::Secret)
             }
         };
@@ -997,11 +988,11 @@ pub fn is_version(text: &str) -> bool {
         None => (text, None),
     };
     let parts: Vec<&str> = core.split('.').collect();
+    // Each dot-separated part of a pre-release is 1 or more letters, digits or `-`.
     let pre_ok = pre.is_none_or(|pre| {
-        !pre.is_empty()
-            && pre
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        pre.split('.').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
     });
     text.len() <= VERSION_LIMIT
         && parts.len() == 3
@@ -1034,8 +1025,9 @@ fn is_data_file(folder: &str, path: &str) -> bool {
 }
 
 /// A host name `network` may name: lower case labels of letters, digits and `-` (none at a
-/// label's ends), at least two of them, optionally under one `*.`; never an address (every
-/// label digits), `localhost` or a `.localhost`, `.local` or `.internal` name (Q6).
+/// label's ends), at least two of them, optionally under one `*.`; never an address (a last
+/// label of digits, or `0x…`, which resolvers read as a number: `127.1`, `0x7f.0x1`),
+/// `localhost` or a `.localhost`, `.local` or `.internal` name (Q6).
 pub fn is_host(text: &str) -> bool {
     let host = text.strip_prefix("*.").unwrap_or(text);
     let labels: Vec<&str> = host.split('.').collect();
@@ -1047,10 +1039,8 @@ pub fn is_host(text: &str) -> bool {
             && !label.starts_with('-')
             && !label.ends_with('-')
     };
-    let numeric = labels
-        .iter()
-        .all(|label| label.bytes().all(|b| b.is_ascii_digit()));
     let last = labels.last().copied().unwrap_or_default();
+    let numeric = last.bytes().all(|b| b.is_ascii_digit()) || last.starts_with("0x");
     host.len() <= HOST_TEXT_LIMIT
         && labels.len() >= 2
         && labels.iter().all(label_ok)

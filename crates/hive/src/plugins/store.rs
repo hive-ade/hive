@@ -2,7 +2,8 @@
 //! where it came from and what the user granted it. The service's own file (0600, written whole
 //! and renamed into place), never the plugin's folder, which an update replaces. Read as
 //! untrusted all the same: a file that cannot be read is ignored with a problem (every plugin
-//! then off, nothing granted), and kept as it is until the next save.
+//! then off, nothing granted), kept as it is until the next save moves it aside; an entry that
+//! is not right is dropped with a problem, the others kept.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -10,6 +11,7 @@ use std::path::Path;
 
 use hive_protocol::plugin::{Permissions, PluginSource};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value as Json};
 
 use super::manifest::{is_host, is_program};
 use super::{PLUGIN_LIMIT, clip, is_id};
@@ -40,36 +42,19 @@ pub struct Installed {
 
 impl Installed {
     /// Reads `file`: a missing one is empty; one that cannot be used is empty too, with why.
-    /// An entry that is not right (its id, its source, a grant) is dropped with a problem.
+    /// Each entry is read on its own: one that is not right (its shape, its id, its source, a
+    /// grant) is dropped with a problem, the others kept.
     pub fn load(file: &Path) -> (Self, Vec<String>) {
-        let bytes = match read(file) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return (Self::default(), Vec::new()),
-            Err(e) => return (Self::default(), vec![ignoring(&e.to_string())]),
-        };
-        let mut read: Self = match serde_json::from_slice(&bytes) {
+        match parse(file) {
             Ok(read) => read,
-            Err(e) => return (Self::default(), vec![ignoring(&e.to_string())]),
-        };
-        let mut problems = Vec::new();
-        if read.plugins.len() > PLUGIN_LIMIT {
-            problems.push(format!(
-                "plugins.json: only the first {PLUGIN_LIMIT} plugins are read"
-            ));
-            let kept = read.plugins.into_iter().take(PLUGIN_LIMIT);
-            read.plugins = kept.collect();
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (Self::default(), Vec::new()),
+            Err(e) => (Self::default(), vec![ignoring(&e.to_string())]),
         }
-        read.plugins.retain(|id, entry| match check(id, entry) {
-            Ok(()) => true,
-            Err(why) => {
-                problems.push(format!("plugins.json: {} is ignored: {why}", clip(id)));
-                false
-            }
-        });
-        (read, problems)
     }
 
-    /// Writes `file` whole (0600), its folder made when missing.
+    /// Writes `file` whole (0600), its folder made when missing. A file there that cannot be
+    /// used is first moved aside to `plugins.json.corrupt`, so the user's grants are never lost
+    /// by saving over them.
     pub fn save(&self, file: &Path) -> io::Result<()> {
         let json = serde_json::to_vec_pretty(self)?;
         if json.len() as u64 > FILE_LIMIT {
@@ -81,6 +66,10 @@ impl Installed {
             crate::mode::folder(std::fs::DirBuilder::new().recursive(true), 0o700).create(dir)
         };
         file.parent().map_or(Ok(()), make)?;
+        if parse(file).is_err_and(|e| e.kind() != io::ErrorKind::NotFound) {
+            // Renamed, never copied: a link is moved as itself, never followed.
+            std::fs::rename(file, file.with_extension("json.corrupt"))?;
+        }
         write_atomic(file, &json, 0o600)
     }
 
@@ -111,6 +100,44 @@ fn ignoring(why: &str) -> String {
         "Ignoring ~/.hive/plugins.json: {}. Every plugin is off until it is saved again.",
         clip(why)
     )
+}
+
+/// `file` read: its entries and the problems of those dropped; `Err` when the file itself
+/// cannot be used (missing, not a regular file, too large, not a JSON object holding a
+/// `plugins` object).
+fn parse(file: &Path) -> io::Result<(Installed, Vec<String>)> {
+    let bytes = read(file)?;
+    let json: Json = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let entries = match json.get("plugins") {
+        None if json.is_object() => &Map::new(),
+        Some(Json::Object(entries)) => entries,
+        _ => {
+            return Err(io::Error::other(
+                "not a JSON object with a \"plugins\" object",
+            ));
+        }
+    };
+    let mut problems = Vec::new();
+    if entries.len() > PLUGIN_LIMIT {
+        problems.push(format!(
+            "plugins.json: only the first {PLUGIN_LIMIT} plugins are read"
+        ));
+    }
+    let mut read = Installed::default();
+    for (id, value) in entries.iter().take(PLUGIN_LIMIT) {
+        let entry = serde_json::from_value::<Entry>(value.clone()).map_err(|e| e.to_string());
+        match entry.and_then(|entry| check(id, &entry).map(|()| entry)) {
+            Ok(entry) => {
+                read.plugins.insert(id.clone(), entry);
+            }
+            Err(why) => problems.push(format!(
+                "plugins.json: {} is ignored: {}",
+                clip(id),
+                clip(&why)
+            )),
+        }
+    }
+    Ok((read, problems))
 }
 
 /// `file`'s bytes: a regular file (a link is never followed) of at most [`FILE_LIMIT`].

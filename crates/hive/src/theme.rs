@@ -530,6 +530,18 @@ fn parse(id: &str, bytes: &[u8]) -> Result<Layer, Unusable> {
     Ok(layer)
 }
 
+/// The errors of the theme file `file` (named so in each line, e.g. a plugin's
+/// `themes/dusk.json`, 31.2a) read alone from its `bytes`: why it cannot be used, or each value
+/// ignored. Hints and contrast warnings are not errors; whether its parent exists is known only
+/// with the other themes.
+pub fn errors(file: &str, bytes: &[u8]) -> Vec<String> {
+    let id = file.strip_suffix(".json").unwrap_or(file);
+    match parse(id, bytes) {
+        Ok(layer) => layer.problems,
+        Err(unusable) => vec![unusable.reason],
+    }
+}
+
 /// A theme's name: trimmed, 1 to [`NAME_LIMIT`] characters, no control characters.
 fn name(value: &Json) -> Option<String> {
     let name = value.as_str()?.trim();

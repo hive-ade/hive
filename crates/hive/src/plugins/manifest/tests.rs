@@ -88,13 +88,14 @@ fn every_key_is_read() {
             {"move": "panel.scripts", "to": "panel.rail"},
         ],
         "events": {"worktree-shown": true, "file-saved": true, "agent-state": false, "timer": 60},
-        "settings": {
-            "compose-file": {"type": "text", "label": "Compose file", "default": "compose.yaml"},
-            "refresh": {"type": "number", "label": "Refresh", "min": 10, "max": 600, "default": 30},
-            "show-stopped": {"type": "boolean", "label": "Show stopped", "default": true},
-            "mode": {"type": "choice", "label": "Mode", "choices": ["all", "running"], "default": "running"},
-            "token": {"type": "secret", "label": "Token"},
-        },
+        // In the author's order, as Settings → Plugins shows them.
+        "settings": [
+            {"key": "compose-file", "type": "text", "label": "Compose file", "default": "compose.yaml"},
+            {"key": "refresh", "type": "number", "label": "Refresh", "min": 10, "max": 600, "default": 30},
+            {"key": "show-stopped", "type": "boolean", "label": "Show stopped", "default": true},
+            {"key": "mode", "type": "choice", "label": "Mode", "choices": ["all", "running"], "default": "running"},
+            {"key": "token", "type": "secret", "label": "Token"},
+        ],
     }));
     assert_eq!(manifest.description, "Dusk colours");
     assert_eq!(manifest.authors, ["Ana", "Bo"]);
@@ -168,7 +169,7 @@ fn every_key_is_read() {
             timer: Some(60),
         }
     );
-    // By key.
+    // In the manifest's order, never sorted.
     let kinds: Vec<(&str, &SettingKind)> = manifest
         .settings
         .iter()
@@ -184,13 +185,6 @@ fn every_key_is_read() {
                 }
             ),
             (
-                "mode",
-                &SettingKind::Choice {
-                    choices: vec!["all".into(), "running".into()],
-                    default: "running".into()
-                }
-            ),
-            (
                 "refresh",
                 &SettingKind::Number {
                     min: 10.0,
@@ -199,6 +193,13 @@ fn every_key_is_read() {
                 }
             ),
             ("show-stopped", &SettingKind::Boolean { default: true }),
+            (
+                "mode",
+                &SettingKind::Choice {
+                    choices: vec!["all".into(), "running".into()],
+                    default: "running".into()
+                }
+            ),
             ("token", &SettingKind::Secret),
         ]
     );
@@ -327,7 +328,14 @@ fn the_api_must_be_one_this_hive_runs() {
 
 #[test]
 fn a_version_is_semver() {
-    for good in ["0.0.0", "1.2.3", "10.20.30", "1.2.3-beta.1", "1.2.3-rc-1"] {
+    for good in [
+        "0.0.0",
+        "1.2.3",
+        "10.20.30",
+        "1.2.3-beta.1",
+        "1.2.3-rc-1",
+        "1.0.0-a.b.1",
+    ] {
         assert!(is_version(good), "{good}");
     }
     let long = format!("1.2.3-{}", "a".repeat(58));
@@ -344,6 +352,9 @@ fn a_version_is_semver() {
         "1.2.3-",
         "1.2.3-a b",
         "1.2.3+build",
+        "1.0.0-a..b",
+        "1.0.0-a.",
+        "1.0.0-.a",
         "v1.2.3",
         "a.b.c",
         &longer,
@@ -482,6 +493,9 @@ fn a_host_is_a_public_name() {
         "a-b.example.co",
         "x1.io",
         "123.example.com",
+        "0x7f.example.com",
+        "a.b0x",
+        "a.io1",
     ] {
         assert!(is_host(good), "{good}");
     }
@@ -501,6 +515,10 @@ fn a_host_is_a_public_name() {
         "printer.local",
         "db.internal",
         "127.0.0.1",
+        "127.1",
+        "0x7f.0x1",
+        "127.0.0.0x1",
+        "a.0x1",
         "10.0.0.1",
         "[::1]",
         "Api.github.com",
@@ -615,6 +633,20 @@ fn a_server_runs_a_program_the_plugin_may_run() {
         problems(json!({"servers": servers, "permissions": {"process": process}}))
     };
     assert_eq!(with_process(json!([server]), json!(["pls"])), none());
+    // A long value is quoted clipped, however it is escaped: every line stays short, so many
+    // such plugins never push `plugin_problems` past a frame.
+    let marks = "a\u{301}".repeat(2500);
+    let long_arg = json!({"language": "p", "files": ["*.p"], "program": "pls", "args": [marks]});
+    let long_language = json!({"language": "é".repeat(2500), "files": ["*.p"], "program": "pls"});
+    for (server, starts) in [
+        (long_arg, "servers[0].args: \"a\\u{301}a"),
+        (long_language, "servers[0].language: \"éé"),
+    ] {
+        let found = with_process(json!([server]), json!(["pls"]));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].starts_with(starts), "{found:?}");
+        assert!(found[0].len() < 1024, "{}", found[0].len());
+    }
     assert_eq!(
         with_process(json!([server]), json!(["other"])),
         ["servers[0]: runs pls, which \"permissions\": {\"process\": [...]} must name"]
@@ -893,26 +925,33 @@ fn only_a_command_that_opens_a_view_needs_no_code() {
         "grammars": ["grammars/a.json"],
         "themes": ["themes/a.json"],
         "layout": [{"hide": "titlebar.update"}],
-        "settings": {"a": {"type": "boolean", "label": "A"}},
+        "settings": [{"key": "a", "type": "boolean", "label": "A"}],
     }));
     assert!(!only_data.has_logic());
 }
 
 #[test]
 fn settings_are_typed() {
-    let setting = |entry: Json| problems(json!({"settings": {"key": entry}}));
-    let kind = |entry: Json| {
-        ok(json!({"settings": {"key": entry}})).settings[0]
-            .kind
-            .clone()
+    // `entry` as the first setting, keyed `key` when it is an object.
+    let keyed = |mut entry: Json| {
+        if let Some(map) = entry.as_object_mut() {
+            map.insert("key".into(), json!("key"));
+        }
+        json!({ "settings": [entry] })
     };
+    let setting = |entry: Json| problems(keyed(entry));
+    let kind = |entry: Json| ok(keyed(entry)).settings[0].kind.clone();
+    assert_eq!(
+        ok(keyed(json!({"type": "secret", "label": "S"}))).settings[0].key,
+        "key"
+    );
     assert_eq!(
         kind(json!({"type": "boolean", "label": "B"})),
         SettingKind::Boolean { default: false }
     );
     assert_eq!(
         setting(json!({"type": "boolean", "label": "B", "default": "yes"})),
-        ["settings.key.default must be true or false (got \"yes\")"]
+        ["settings[0].default must be true or false (got \"yes\")"]
     );
     assert_eq!(
         kind(json!({"type": "number", "label": "N", "min": -1.5, "max": 2})),
@@ -932,20 +971,20 @@ fn settings_are_typed() {
     );
     assert_eq!(
         setting(json!({"type": "number", "label": "N", "min": 2, "max": 1})),
-        ["settings.key: min must not be above max"]
+        ["settings[0]: min must not be above max"]
     );
     assert_eq!(
         setting(json!({"type": "number", "label": "N", "max": "1"})),
         [
-            "settings.key.min must be a number (got nothing)",
-            "settings.key.max must be a number (got \"1\")",
+            "settings[0].min must be a number (got nothing)",
+            "settings[0].max must be a number (got \"1\")",
         ]
     );
     for out in [json!(0.5), json!(3), json!("1")] {
         assert_eq!(
             setting(json!({"type": "number", "label": "N", "min": 1, "max": 2, "default": out})),
             [format!(
-                "settings.key.default must be a number from 1 to 2 (got {out})"
+                "settings[0].default must be a number from 1 to 2 (got {out})"
             )]
         );
     }
@@ -963,7 +1002,7 @@ fn settings_are_typed() {
         let found = setting(json!({"type": "text", "label": "T", "default": bad}));
         assert_eq!(found.len(), 1, "{bad}");
         assert!(found[0].starts_with(
-            "settings.key.default must be text of at most 256 bytes, without control characters"
+            "settings[0].default must be text of at most 256 bytes, without control characters"
         ));
     }
     assert_eq!(
@@ -975,64 +1014,74 @@ fn settings_are_typed() {
     );
     assert_eq!(
         setting(json!({"type": "choice", "label": "C", "choices": []})),
-        ["settings.key.choices must hold 1 to 32 choices"]
+        ["settings[0].choices must hold 1 to 32 choices"]
     );
     assert_eq!(
         setting(json!({"type": "choice", "label": "C"})),
-        ["settings.key.choices must hold 1 to 32 choices"]
+        ["settings[0].choices must hold 1 to 32 choices"]
     );
     assert_eq!(
         setting(json!({"type": "choice", "label": "C", "choices": ["a", "a"], "default": "b"})),
         [
-            "settings.key.choices: a is used twice",
-            "settings.key.default must be one of the choices (got \"b\")",
+            "settings[0].choices: a is used twice",
+            "settings[0].default must be one of the choices (got \"b\")",
         ]
     );
     let found = setting(json!({"type": "choice", "label": "C", "choices": ["a", ""]}));
     assert_eq!(found.len(), 1);
-    assert!(found[0].starts_with("settings.key.choices[1] must be 1 to 64 characters"));
+    assert!(found[0].starts_with("settings[0].choices[1] must be 1 to 64 characters"));
     let many: Vec<String> = (0..33).map(|i| format!("c{i}")).collect();
     assert_eq!(
         setting(json!({"type": "choice", "label": "C", "choices": many})),
         [
-            "settings.key.choices must hold at most 32 items (got 33)",
-            "settings.key.choices must hold 1 to 32 choices",
+            "settings[0].choices must hold at most 32 items (got 33)",
+            "settings[0].choices must hold 1 to 32 choices",
         ]
     );
     assert_eq!(
         setting(json!({"type": "secret", "label": "S", "default": "hunter2"})),
-        ["settings.key.default is not a manifest key"]
+        ["settings[0].default is not a manifest key"]
     );
     assert_eq!(
         setting(json!({"type": "color", "label": "S"})),
-        ["settings.key.type must be one of boolean, number, text, choice, secret (got \"color\")"]
+        ["settings[0].type must be one of boolean, number, text, choice, secret (got \"color\")"]
     );
     assert_eq!(
         setting(json!({"type": "boolean"})),
-        ["settings.key.label is missing"]
+        ["settings[0].label is missing"]
     );
     assert_eq!(
         setting(json!(true)),
-        ["settings.key must be an object (got true)"]
+        ["settings[0] must be an object (got true)"]
     );
     assert_eq!(
-        problems(json!({"settings": {"Bad": {"type": "boolean", "label": "B"}}})),
+        problems(json!({"settings": [{"key": "Bad", "type": "boolean", "label": "B"}]})),
         [
-            "settings.Bad: a setting's key is lower case letters, digits and '-', at most 48 characters"
+            "settings[0].key must be lower case letters, digits and '-', at most 48 characters (got \"Bad\")"
         ]
     );
-    let many: serde_json::Map<String, Json> = (0..33)
-        .map(|i| (format!("k{i}"), json!({"type": "boolean", "label": "B"})))
+    assert_eq!(
+        problems(json!({"settings": [{"type": "boolean", "label": "B"}]})),
+        [
+            "settings[0].key must be lower case letters, digits and '-', at most 48 characters (got nothing)"
+        ]
+    );
+    let twice = json!({"key": "k", "type": "boolean", "label": "B"});
+    assert_eq!(
+        problems(json!({"settings": [twice.clone(), twice]})),
+        ["settings: k is used twice"]
+    );
+    let many: Vec<Json> = (0..33)
+        .map(|i| json!({"key": format!("k{i}"), "type": "boolean", "label": "B"}))
         .collect();
     assert_eq!(
-        problems(json!({ "settings": many.clone() })),
-        ["settings must hold at most 32 keys (got 33)"]
+        problems(json!({ "settings": many })),
+        ["settings must hold at most 32 items (got 33)"]
     );
-    let fewer: serde_json::Map<String, Json> = many.into_iter().take(32).collect();
-    assert_eq!(problems(json!({ "settings": fewer })), none());
+    assert_eq!(problems(json!({ "settings": many[..32] })), none());
     assert_eq!(
-        problems(json!({"settings": []})),
-        ["settings must be an object (got [])"]
+        problems(json!({"settings": {}})),
+        ["settings must be an array (got {})"]
     );
 }
 

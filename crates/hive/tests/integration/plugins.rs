@@ -40,7 +40,7 @@ async fn the_plugins_are_sent_after_the_themes() {
     let env = Env::new();
     let dir = env.path("data/hive/plugins");
     plugin(&dir.join("dusk"), valid("dusk"));
-    plugin(&dir.join("broken"), json!({"schema": 1}));
+    plugin(&dir.join("broken"), json!({}));
     let installed = json!({"plugins": {"dusk": {
         "enabled": true,
         "source": {"kind": "folder", "path": "/src/dusk"},
@@ -52,7 +52,16 @@ async fn the_plugins_are_sent_after_the_themes() {
     // In order: the themes, then the plugins and their problems.
     assert!(matches!(app.theme_control().await, Control::Themes { .. }));
     assert!(matches!(app.theme_control().await, Control::Theme { .. }));
-    let plugins = listed(app.plugin_control().await);
+    // The first read runs in the background: an app that connects before it ends gets none,
+    // then what changed once read.
+    let plugins = loop {
+        let plugins = listed(app.plugin_control().await);
+        if plugins.is_empty() {
+            assert_eq!(problems(app.plugin_control().await), vec![]);
+        } else {
+            break plugins;
+        }
+    };
     let ids: Vec<&str> = plugins.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(ids, ["broken", "dusk"]);
     let dusk = &plugins[1];
@@ -66,7 +75,8 @@ async fn the_plugins_are_sent_after_the_themes() {
     assert_eq!(dusk.granted.process, ["docker"]);
     assert!(!plugins[0].usable);
     let found = problems(app.plugin_control().await);
-    assert!(!found.is_empty());
+    // Its schema, api, id, name and version.
+    assert_eq!(found.len(), 5, "{found:?}");
     assert!(found.iter().all(|p| p.plugin == "broken"), "{found:?}");
     // A reloaded UI asks for the settings again: the plugins come with them.
     app.send(0, Control::GetSettings).await;

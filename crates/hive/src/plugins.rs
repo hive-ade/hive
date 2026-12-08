@@ -16,7 +16,7 @@
 pub mod manifest;
 pub mod store;
 
-use std::collections::{BTreeMap, btree_map};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -141,6 +141,16 @@ pub fn check(folder: &Path) -> Checked {
             let missing = format!("{file}: there is none, and {} names it", manifest::FILE);
             problems.extend(size(&files, file, limit, Some(missing)));
         }
+        // A theme is checked as the themes folder's are (28.16 §5): a file that can't be used
+        // or a value ignored. Grammars' content is 31.2b's.
+        for file in &manifest.themes {
+            if files.get(file).is_some_and(|len| *len <= theme_limit) {
+                match read(&folder.join(file), theme_limit) {
+                    Ok(bytes) => problems.extend(crate::theme::errors(file, &bytes)),
+                    Err(e) => problems.push(format!("{file}: {e}")),
+                }
+            }
+        }
         let missing = manifest.has_logic().then(|| {
             format!("{WASM}: there is none, and the manifest's commands, views, status items or events need it")
         });
@@ -262,8 +272,10 @@ fn shown(at: &str) -> String {
     }
 }
 
-/// `path`'s bytes: opened only while it is a regular file (a link or a FIFO swapped in after
-/// the walk is neither followed nor waited on), at most `limit` of them.
+/// `path`'s bytes, at most `limit` of them, opened only while it is a regular file: the file
+/// itself swapped for a link or a FIFO after the walk is neither followed nor waited on
+/// (`O_NOFOLLOW`, non-blocking). A folder above it swapped for a link IS followed: the walk's
+/// "no links" holds for what it saw, not for a folder changed under it afterwards.
 pub fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let mut file = open_nonblocking(path)?;
     if !file.metadata()?.is_file() {
@@ -285,7 +297,8 @@ pub struct Plugin {
 }
 
 impl Plugin {
-    /// The manifest of a plugin in use (switched on and usable).
+    /// The manifest of a plugin in use: switched on and usable (`manifest` is there only for
+    /// a usable one).
     pub fn enabled(&self) -> Option<&Manifest> {
         self.manifest.as_ref().filter(|_| self.info.enabled)
     }
@@ -312,12 +325,15 @@ impl Catalog {
             plugins: Vec::new(),
             problems: problems.into_iter().map(|line| problem("", line)).collect(),
         };
-        let mut found: BTreeMap<String, PathBuf> = BTreeMap::new();
+        // Loaded in place: always read (`plugins.json` holds at most PLUGIN_LIMIT), never
+        // pushed out by folders copied by hand.
+        let mut dev: BTreeMap<String, PathBuf> = BTreeMap::new();
         for (id, entry) in &installed.plugins {
             if let PluginSource::Dev { path } = &entry.source {
-                found.insert(id.clone(), PathBuf::from(path));
+                dev.insert(id.clone(), PathBuf::from(path));
             }
         }
+        let mut found: BTreeMap<String, PathBuf> = BTreeMap::new();
         let entries = match fs::read_dir(dir) {
             Ok(entries) => Some(entries),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
@@ -343,30 +359,25 @@ impl Catalog {
                         clip(&name)
                     ));
                 }
+            } else if dev.contains_key(&name) {
+                catalog.problems.push(problem(
+                    &name,
+                    format!("~/.hive/plugins/{name} is not read while {name} is loaded from its own folder (dev)"),
+                ));
             } else {
-                match found.entry(name) {
-                    btree_map::Entry::Occupied(dev) => {
-                        let name = dev.key();
-                        catalog.problems.push(problem(
-                            name,
-                            format!("~/.hive/plugins/{name} is not read while {name} is loaded from its own folder (dev)"),
-                        ));
-                    }
-                    btree_map::Entry::Vacant(slot) => {
-                        slot.insert(path);
-                        // The first ones by id are kept, and enough more to name in the
-                        // problem: no folder fills the memory.
-                        if found.len() > KEPT && found.pop_last().is_some() {
-                            dropped += 1;
-                        }
-                    }
+                found.insert(name, path);
+                // The first ones by id are kept, and enough more to name in the problem: no
+                // folder fills the memory.
+                if found.len() > KEPT && found.pop_last().is_some() {
+                    dropped += 1;
                 }
             }
         }
         if bad > PROBLEM_LIMIT {
             catalog.folder_problem(format!("… and {} more", bad - PROBLEM_LIMIT));
         }
-        let ignored: Vec<String> = found.keys().skip(PLUGIN_LIMIT).cloned().collect();
+        let room = PLUGIN_LIMIT.saturating_sub(dev.len());
+        let ignored: Vec<String> = found.keys().skip(room).cloned().collect();
         if !ignored.is_empty() {
             found.retain(|id, _| !ignored.contains(id));
             let more = if dropped > 0 {
@@ -379,16 +390,20 @@ impl Catalog {
                 clip(&ignored.join(", "))
             ));
         }
+        found.append(&mut dev);
         for (id, plugin_dir) in found {
             let plugin = catalog.plugin(&id, plugin_dir, installed.plugins.get(&id));
             catalog.plugins.push(plugin);
         }
         for id in installed.plugins.keys() {
             if !catalog.plugins.iter().any(|plugin| plugin.info.id == *id) {
-                catalog.problems.push(problem(
-                    id,
-                    format!("plugins.json names {id}, which is not in ~/.hive/plugins"),
-                ));
+                // Its folder may be there, past the plugins read.
+                let why = if fs::symlink_metadata(dir.join(id)).is_ok() {
+                    format!("{id} is not read: only {PLUGIN_LIMIT} plugins are read")
+                } else {
+                    format!("plugins.json names {id}, which is not in ~/.hive/plugins")
+                };
+                catalog.problems.push(problem(id, why));
             }
         }
         catalog
@@ -414,8 +429,10 @@ impl Catalog {
             ));
         }
         let usable = checked.manifest.is_some() && problems.is_empty();
+        // What was read of it is shown even when it can't be used; only a manifest that
+        // could not be read at all leaves nothing but the id.
+        let read = checked.manifest.clone().unwrap_or_else(|| empty(id));
         let manifest = checked.manifest.filter(|_| usable);
-        let read = manifest.clone().unwrap_or_else(|| empty(id));
         let asked = &read.permissions;
         let info = PluginInfo {
             id: id.to_owned(),
@@ -427,7 +444,8 @@ impl Catalog {
             version: read.version.clone(),
             description: read.description.clone(),
             source: entry.map(|entry| entry.source.clone()),
-            enabled: usable && entry.is_some_and(|entry| entry.enabled),
+            // The user's switch as stored; in use only when usable too (`Plugin::enabled`).
+            enabled: entry.is_some_and(|entry| entry.enabled),
             usable,
             permissions: asked.clone(),
             granted: entry

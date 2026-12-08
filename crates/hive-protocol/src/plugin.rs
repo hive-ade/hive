@@ -90,7 +90,8 @@ pub struct PluginInfo {
     pub description: String,
     /// `None`: a folder Hive did not install (copied by hand), which stays off.
     pub source: Option<PluginSource>,
-    /// Whether it is in use: switched on, and usable.
+    /// The user's switch, as `plugins.json` keeps it (false for one Hive did not install). It is
+    /// in use only when also `usable`.
     pub enabled: bool,
     /// Whether its folder passed every check; one that did not is never loaded, its reasons in
     /// `plugin_problems`.

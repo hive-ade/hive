@@ -349,7 +349,12 @@ async fn serve(
         }
         Err(_) => None,
     };
-    state.reload_plugins().await;
+    // In the background: a dev plugin's folder on a mount that no longer answers must never
+    // keep the service from serving, nor from ending.
+    let plugins = tokio::spawn({
+        let state = state.clone();
+        async move { state.reload_plugins().await }
+    });
     let mut check = tokio::time::interval(CLAIM_CHECK);
     // Its shared socket, when sharing is on (29.12); group lookups may block.
     #[cfg(unix)]
@@ -404,7 +409,7 @@ async fn serve(
     // Every language server ended, its children with it (30.2a); their driver ends with them.
     state.code.shutdown().await;
     let files = watches_left(&state).await;
-    for task in [watcher, health, registry, logs, provenance, code]
+    for task in [watcher, health, registry, logs, provenance, code, plugins]
         .into_iter()
         .chain(themes)
         .chain(files)
@@ -540,6 +545,9 @@ struct State {
     /// The plugins as last read and what the apps were sent (31.2a); held while they are read
     /// again, so two reloads never send out of order. No terminal path takes it.
     plugins: Mutex<crate::plugins::Sent>,
+    /// Held while the plugins are read again, so two reloads never send out of order; the read
+    /// itself never holds [`State::plugins`], which a new app waits on.
+    plugins_reload: Mutex<()>,
     /// `~/.hive/plugins` (31.2a), beside the settings file; `None` on a remote service, which
     /// has no plugins (spike §4.7).
     plugins_dir: Option<PathBuf>,
@@ -680,6 +688,7 @@ impl State {
             themes: Default::default(),
             themes_dir: Some(settings_themes),
             plugins: Default::default(),
+            plugins_reload: Default::default(),
             plugins_dir: Some(settings_plugins),
             ports,
             offers,
@@ -1232,14 +1241,15 @@ impl State {
     /// Reads the plugins again (the folder and `plugins.json`), off the runtime's threads, and
     /// sends every app what changed; a remote service has none.
     async fn reload_plugins(&self) {
-        let mut sent = self.plugins.lock().await;
         let Some(dir) = self.plugins_dir.clone() else {
             return;
         };
+        let _reloading = self.plugins_reload.lock().await;
         let file = dir.with_extension("json");
         let read = tokio::task::spawn_blocking(move || crate::plugins::Catalog::read(&dir, &file));
         // A read that panicked keeps the catalog as it was.
         let Ok(catalog) = read.await else { return };
+        let mut sent = self.plugins.lock().await;
         for message in sent.update(catalog) {
             self.to_app(0, &message).await;
         }

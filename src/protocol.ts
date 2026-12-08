@@ -1451,6 +1451,7 @@ export type PluginInfo = {
   description: string;
   /** `null`: a folder Hive did not install, which stays off. */
   source: PluginSource | null;
+  /** The user's switch as stored; in use only when also `usable`. */
   enabled: boolean;
   usable: boolean;
   permissions: PluginPermissions;

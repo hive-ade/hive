@@ -84,7 +84,7 @@ fn a_valid_folder_passes() {
         dir,
         &[
             ("grammars/a.json", "{}"),
-            ("themes/dusk.json", "{}"),
+            ("themes/dusk.json", DUSK),
             ("README.md", "r"),
         ],
     );
@@ -93,6 +93,58 @@ fn a_valid_folder_passes() {
     assert!(checked.usable());
     assert!(!checked.code);
     assert_eq!(checked.manifest.unwrap().grammars, ["grammars/a.json"]);
+}
+
+/// A valid theme file.
+const DUSK: &str = r##"{"name": "Dusk", "extends": "one-dark", "colors": {"bg": "#101010"}}"##;
+
+#[test]
+fn a_theme_is_checked_as_the_themes_folders_are() {
+    let home = temp();
+    let dir = home.path();
+    let themes = json!({"themes": ["themes/dusk.json", "themes/bad.json", "themes/value.json"]});
+    plugin(dir, "dusk", themes);
+    write(
+        dir,
+        &[
+            ("themes/dusk.json", DUSK),
+            ("themes/bad.json", r#"{"name": "Bad"}"#),
+            (
+                "themes/value.json",
+                r#"{"extends": "one-dark", "colors": {"bg": "red"}}"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        check(dir).problems,
+        [
+            "themes/bad.json: a theme without \"extends\" needs \"appearance\": \"dark\" or \"light\"",
+            "themes/value.json: colors.bg must be a colour like #rrggbb (got \"red\")",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_theme_that_cannot_be_opened_is_said() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = temp();
+    let dir = home.path();
+    plugin(dir, "dusk", json!({"themes": ["themes/dusk.json"]}));
+    write(dir, &[("themes/dusk.json", DUSK)]);
+    let file = dir.join("themes/dusk.json");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let problems = check(dir).problems;
+    if nix::unistd::geteuid().is_root() {
+        // Root opens it anyway: it is read and passes.
+        assert_eq!(problems, Vec::<String>::new());
+    } else {
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].starts_with("themes/dusk.json: "),
+            "{problems:?}"
+        );
+    }
 }
 
 #[test]
@@ -289,10 +341,6 @@ mod hostile {
     #[test]
     fn an_unreadable_folder_is_said() {
         use std::os::unix::fs::PermissionsExt;
-        // Root reads anything.
-        if nix::unistd::geteuid().is_root() {
-            return;
-        }
         let mode = |path: &Path, mode| {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
         };
@@ -304,12 +352,19 @@ mod hostile {
         mode(&shut, 0o000);
         let problems = check(&dir).problems;
         mode(&shut, 0o700);
+        mode(&dir, 0o000);
+        let whole = check(&dir).problems;
+        mode(&dir, 0o700);
+        // Root reads anything: both folders are read, and the plugin passes.
+        if nix::unistd::geteuid().is_root() {
+            assert_eq!(problems, Vec::<String>::new());
+            assert_eq!(whole, Vec::<String>::new());
+            return;
+        }
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].starts_with("shut: "), "{problems:?}");
         // The plugin's folder itself.
-        mode(&dir, 0o000);
-        let problems = check(&dir).problems;
-        mode(&dir, 0o700);
+        let problems = whole;
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert!(
             problems[0].starts_with("the plugin's folder: "),
@@ -499,7 +554,9 @@ fn the_catalog_lists_every_plugin_with_its_state() {
     assert_eq!(by_hand.description, "d");
     assert_eq!(by_hand.granted, Permissions::default());
     let broken = info("broken");
-    assert!(!broken.enabled && !broken.usable);
+    // The user's switch as stored, though it can't be used: never in use.
+    assert!(broken.enabled && !broken.usable);
+    assert_eq!(catalog.plugins()[0].enabled(), None);
     assert_eq!(broken.name, "broken");
     assert_eq!(broken.version, "");
     assert_eq!(broken.contributes, Contributions::default());
@@ -528,9 +585,25 @@ fn the_catalog_lists_every_plugin_with_its_state() {
 #[test]
 fn the_folder_and_the_manifest_name_the_same_id() {
     let hive = Hive::new();
-    plugin(&hive.dir.join("dusk"), "dawn", json!({}));
+    plugin(
+        &hive.dir.join("dusk"),
+        "dawn",
+        json!({"description": "d", "permissions": {"notify": true}}),
+    );
     let catalog = hive.read();
-    assert!(!catalog.plugins()[0].info.usable);
+    let info = &catalog.plugins()[0].info;
+    assert!(!info.usable);
+    // What its manifest says is still shown.
+    assert_eq!(
+        (
+            info.name.as_str(),
+            info.version.as_str(),
+            info.description.as_str()
+        ),
+        ("Dusk", "1.0.0", "d")
+    );
+    assert!(info.permissions.notify);
+    assert_eq!(catalog.plugins()[0].manifest, None);
     assert_eq!(
         problems(&catalog),
         [pair(
@@ -695,6 +768,40 @@ fn at_most_64_plugins_are_read() {
 }
 
 #[test]
+fn a_dev_plugin_is_never_pushed_out_by_folders() {
+    let hive = Hive::new();
+    for i in 0..PLUGIN_LIMIT {
+        std::fs::create_dir(hive.dir.join(format!("p{i:03}"))).unwrap();
+    }
+    let src = temp();
+    plugin(src.path(), "zz-dev", json!({}));
+    let path = src.path().to_string_lossy().into_owned();
+    hive.install(json!({
+        "zz-dev": {"enabled": true, "source": {"kind": "dev", "path": path}},
+        "p063": {"enabled": true, "source": {"kind": "folder", "path": abs("p063")}},
+    }));
+    let catalog = hive.read();
+    let ids: Vec<&str> = catalog
+        .plugins()
+        .iter()
+        .map(|p| p.info.id.as_str())
+        .collect();
+    assert_eq!(ids.len(), PLUGIN_LIMIT);
+    assert_eq!(ids.last(), Some(&"zz-dev"));
+    assert!(!ids.contains(&"p063"));
+    let found = problems(&catalog);
+    assert!(
+        found.contains(&pair("", "Only 64 plugins are read: p063 ignored")),
+        "{found:?}"
+    );
+    // Its folder is there: past the plugins read, not missing.
+    assert!(
+        found.contains(&pair("p063", "p063 is not read: only 64 plugins are read")),
+        "{found:?}"
+    );
+}
+
+#[test]
 fn sent_tells_only_what_changed() {
     let hive = Hive::new();
     let mut sent = Sent::default();
@@ -759,7 +866,7 @@ fn what_a_manifest_adds_in_words() {
             "views": [{"id": "v", "label": "V", "icon": "box", "place": "tab"}],
             "status": [{"id": "s", "side": "left"}],
             "layout": [{"hide": "titlebar.update"}],
-            "settings": {"k": {"type": "boolean", "label": "K"}},
+            "settings": [{"key": "k", "type": "boolean", "label": "K"}],
         }),
     );
     let full = check(dir).manifest.unwrap();

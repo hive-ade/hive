@@ -107,6 +107,37 @@ fn a_file_that_cannot_be_used_is_ignored_with_why() {
     std::fs::create_dir(&file).unwrap();
     let (_, problems) = Installed::load(&file);
     assert_eq!(problems.len(), 1, "{problems:?}");
+    std::fs::remove_dir(&file).unwrap();
+    // JSON, but not the file's shape.
+    for shape in ["[1]", "{\"plugins\": []}", "7"] {
+        std::fs::write(&file, shape).unwrap();
+        assert_eq!(
+            Installed::load(&file),
+            (
+                Installed::default(),
+                vec![ignoring("not a JSON object with a \"plugins\" object")]
+            ),
+            "{shape}"
+        );
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_used_is_moved_aside_by_the_next_save() {
+    let (_dir, file) = temp();
+    let aside = file.with_extension("json.corrupt");
+    let mut installed = Installed::default();
+    installed
+        .plugins
+        .insert("dusk".into(), entry(folder(&abs("p"))));
+    // A good file is written over, nothing set aside.
+    installed.save(&file).unwrap();
+    installed.save(&file).unwrap();
+    assert!(!aside.exists());
+    std::fs::write(&file, "{ broken").unwrap();
+    installed.save(&file).unwrap();
+    assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{ broken");
+    assert_eq!(Installed::load(&file), (installed, Vec::new()));
 }
 
 #[cfg(unix)]
@@ -161,6 +192,7 @@ fn an_entry_that_is_not_right_is_dropped() {
         "git": source(json!({"kind": "git", "url": "https://x.com/a", "ref": "v1", "commit": "c"})),
         "host": {"enabled": true, "source": {"kind": "folder", "path": abs("p")}, "granted": {"network": ["localhost"]}},
         "program": {"enabled": true, "source": {"kind": "folder", "path": abs("p")}, "granted": {"process": ["/bin/sh"]}},
+        "shape": {"enabled": "yes", "source": {"kind": "folder", "path": abs("p")}},
     });
     std::fs::write(&file, json!({ "plugins": plugins }).to_string()).unwrap();
     let (read, problems) = Installed::load(&file);
@@ -187,6 +219,8 @@ fn an_entry_that_is_not_right_is_dropped() {
             source_problem("plain-http"),
             grant("program"),
             source_problem("relative"),
+            "plugins.json: shape is ignored: invalid type: string \"yes\", expected a boolean"
+                .to_owned(),
         ]
     );
 }
