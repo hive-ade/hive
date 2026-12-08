@@ -286,6 +286,15 @@ async fn a_folder_is_installed_switched_granted_and_removed_through_the_app() {
     app.send(0, revoke).await;
     let plugins = listed(app.plugin_control().await);
     assert_eq!(plugins[0].granted.process, Vec::<String>::new());
+    // Granted again: what its manifest asks.
+    let grant = Control::PluginGrant {
+        id: "dusk".into(),
+        permission: PluginPermission::Process,
+        granted: true,
+    };
+    app.send(0, grant).await;
+    let plugins = listed(app.plugin_control().await);
+    assert_eq!(plugins[0].granted.process, ["docker"]);
     let off = Control::PluginEnable {
         id: "dusk".into(),
         enabled: false,
@@ -388,6 +397,21 @@ async fn a_git_url_is_installed_at_a_tag_and_offers_the_next() {
     let review = reviewed(answer(&mut app).await);
     assert_eq!(review.version, "1.1.0");
     assert_eq!(review.update.map(|u| u.version), Some("1.0.0".to_owned()));
+    // Updated: nothing newer.
+    let number = review.review;
+    app.send(0, Control::PluginConfirm { review: number }).await;
+    loop {
+        let plugins = listed(app.plugin_control().await);
+        if plugins.first().is_some_and(|p| p.version == "1.1.0") {
+            break;
+        }
+    }
+    app.send(0, Control::PluginCheckUpdates).await;
+    let none = Control::PluginUpdates {
+        updates: vec![],
+        problems: vec![],
+    };
+    assert_eq!(answer(&mut app).await, none);
     // A refused URL runs no git.
     let http = PluginFrom::Git {
         url: "http://plugins.test/dusk".into(),
@@ -436,12 +460,14 @@ async fn hive_plugin_dev_is_confirmed_in_the_app_and_read_again_on_each_edit() {
     app.send(0, Control::PluginConfirm { review: number }).await;
     let plugins = plugins_with(&mut app, "dusk").await;
     assert!(plugins[0].granted.notify);
-    // An edit of its folder is read again.
-    full(&source, "dusk", "1.1.0", json!({"notify": true}));
-    loop {
-        let plugins = listed(app.plugin_control().await);
-        if plugins.first().is_some_and(|p| p.version == "1.1.0") {
-            break;
+    // Each edit of its folder is read again.
+    for version in ["1.1.0", "1.2.0"] {
+        full(&source, "dusk", version, json!({"notify": true}));
+        loop {
+            let plugins = listed(app.plugin_control().await);
+            if plugins.first().is_some_and(|p| p.version == version) {
+                break;
+            }
         }
     }
     // A folder with a problem: said, exit 1, nothing sent to the app.

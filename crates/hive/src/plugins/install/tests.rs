@@ -547,8 +547,11 @@ fn a_dev_plugin_is_loaded_in_place_and_never_deleted() {
         }
     );
     assert!(read.plugins["dusk"].granted.notify);
+    // A folder of the same id copied into ~/.hive/plugins by hand is not the dev plugin's.
+    write(&home.dir.join("dusk"), &[(manifest::FILE, "{}")]);
     remove(&home.dir, &home.file, &home.data, "dusk").unwrap();
     assert!(source.join(manifest::FILE).exists());
+    assert!(home.dir.join("dusk").join(manifest::FILE).exists());
     assert!(Installed::load(&home.file).0.plugins.is_empty());
     let refused = review_dev(&home.dir, &home.file, "relative", &none, 2).unwrap_err();
     assert!(refused.contains("not an absolute folder"));
@@ -914,6 +917,23 @@ fn a_git_url_is_cloned_at_its_highest_tag_without_its_git_folder() {
         0
     );
     drop(remote.work);
+}
+
+#[test]
+fn many_tags_are_read_whole() {
+    let remote = remote(&["v1.0.0"]);
+    // Tags enough to print more than a few KiB.
+    for n in 1..=100 {
+        git(&remote.work, &["tag", &format!("v0.0.{n}")]);
+    }
+    let bare = remote.config.with_file_name("dusk.git");
+    git(
+        &remote.work,
+        &["push", "-q", "--tags", &bare.to_string_lossy()],
+    );
+    let home = home();
+    let tag = latest_tag(&home.dir, URL, &remote.env()).unwrap();
+    assert_eq!(tag, "v1.0.0");
 }
 
 #[test]
