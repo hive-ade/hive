@@ -1468,6 +1468,8 @@ export type PluginInfo = {
     settings: number;
     code: boolean;
   };
+  /** Why Hive turned it off for its crashes (31.2f); `null` while it may run. */
+  stopped: string | null;
 };
 
 /** A problem of the plugins (31.2a): a plugin's, or the folder's (`plugin` empty). */

@@ -1144,6 +1144,7 @@ fn samples() -> Vec<Control> {
                     themes: 1,
                     ..Default::default()
                 },
+                stopped: Some(m()),
             }],
         },
         PluginProblems {
