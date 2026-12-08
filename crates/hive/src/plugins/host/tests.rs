@@ -565,8 +565,10 @@ fn the_program_is_beside_the_services_own() {
     assert_eq!((config.idle, config.most), (IDLE, MOST_RUNNING));
     assert_eq!((config.call_rate, config.byte_rate), (CALL_RATE, BYTE_RATE));
     assert_eq!(config.memory_limit, MEMORY_LIMIT);
-    // No such group: nothing to stop it for.
+    // No such group: nothing to stop it for. This test's own group takes more than a MiB.
     assert_eq!((config.memory)(999_999_999), 0);
+    let own = u32::try_from(nix::unistd::getpgrp().as_raw()).unwrap();
+    assert!((config.memory)(own) > 1 << 20);
 }
 
 #[test]
@@ -617,4 +619,18 @@ async fn a_child_without_its_pipes_is_ended() {
     assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
     let status = tokio::time::timeout(Duration::from_secs(20), child.wait()).await;
     assert!(!status.unwrap().unwrap().success());
+}
+
+#[test]
+fn no_group_but_a_plugins_own_is_ever_signalled() {
+    // 0 is the caller's own group, 1 `kill(-1)`: every process.
+    for group in [i32::MIN, -1, 0, 1, nix::unistd::getpgrp().as_raw()] {
+        assert!(!may_signal(group), "{group}");
+    }
+    let other = if nix::unistd::getpgrp().as_raw() == 2 {
+        3
+    } else {
+        2
+    };
+    assert!(may_signal(other));
 }

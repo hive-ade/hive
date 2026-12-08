@@ -625,10 +625,17 @@ async fn wait(mut child: Child, kill: oneshot::Receiver<()>) -> String {
 #[cfg(unix)]
 fn end_group(pgid: u32) {
     use nix::sys::signal::{Signal, killpg};
-    use nix::unistd::{Pid, getpgrp};
+    use nix::unistd::Pid;
+    // Past `i32` it is no group: 0 is never signalled.
     let group = i32::try_from(pgid).unwrap_or(0);
-    let other = group > 1 && Pid::from_raw(group) != getpgrp();
-    let _ = other.then(|| killpg(Pid::from_raw(group), Signal::SIGKILL));
+    let _ = may_signal(group).then(|| killpg(Pid::from_raw(group), Signal::SIGKILL));
+}
+
+/// Whether the group `group` may be signalled: not 0 (the service's own), not 1 (`kill(-1)`:
+/// every process), not the service's group.
+#[cfg(unix)]
+fn may_signal(group: i32) -> bool {
+    group > 1 && nix::unistd::Pid::from_raw(group) != nix::unistd::getpgrp()
 }
 
 /// Writes each message to the process's input.
