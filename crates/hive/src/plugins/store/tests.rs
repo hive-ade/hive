@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use serde_json::json;
 
 use super::*;
+use crate::plugins::tests::abs;
 
 fn temp() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -148,18 +149,18 @@ fn an_entry_that_is_not_right_is_dropped() {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let source = |source: Json| json!({"enabled": true, "source": source});
     let plugins = json!({
-        "ok": source(json!({"kind": "folder", "path": "/p"})),
-        "Bad": source(json!({"kind": "folder", "path": "/p"})),
+        "ok": source(json!({"kind": "folder", "path": abs("p")})),
+        "Bad": source(json!({"kind": "folder", "path": abs("p")})),
         "relative": source(json!({"kind": "folder", "path": "p"})),
         "empty": source(json!({"kind": "dev", "path": ""})),
         "control": source(json!({"kind": "dev", "path": "/a\nb"})),
-        "long": source(json!({"kind": "dev", "path": format!("/{}", "a".repeat(4096))})),
+        "long": source(json!({"kind": "dev", "path": format!("{}{}", abs(""), "a".repeat(4096))})),
         "plain-http": source(json!({"kind": "git", "url": "http://x.com/a", "ref": "v1", "commit": "c"})),
         "no-ref": source(json!({"kind": "git", "url": "https://x.com/a", "ref": "", "commit": "c"})),
         "no-commit": source(json!({"kind": "git", "url": "https://x.com/a", "ref": "v1", "commit": ""})),
         "git": source(json!({"kind": "git", "url": "https://x.com/a", "ref": "v1", "commit": "c"})),
-        "host": {"enabled": true, "source": {"kind": "folder", "path": "/p"}, "granted": {"network": ["localhost"]}},
-        "program": {"enabled": true, "source": {"kind": "folder", "path": "/p"}, "granted": {"process": ["/bin/sh"]}},
+        "host": {"enabled": true, "source": {"kind": "folder", "path": abs("p")}, "granted": {"network": ["localhost"]}},
+        "program": {"enabled": true, "source": {"kind": "folder", "path": abs("p")}, "granted": {"process": ["/bin/sh"]}},
     });
     std::fs::write(&file, json!({ "plugins": plugins }).to_string()).unwrap();
     let (read, problems) = Installed::load(&file);
@@ -196,7 +197,7 @@ fn only_the_first_plugins_are_read() {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let plugins: serde_json::Map<String, Json> = (0..PLUGIN_LIMIT + 1)
         .map(|i| {
-            let entry = json!({"enabled": true, "source": {"kind": "folder", "path": "/p"}});
+            let entry = json!({"enabled": true, "source": {"kind": "folder", "path": abs("p")}});
             (format!("p{i:03}"), entry)
         })
         .collect();
@@ -257,7 +258,7 @@ fn too_much_is_never_saved() {
 fn a_source_is_at_most_4096_characters() {
     let (_dir, file) = temp();
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let path = |n: usize| format!("/{}", "a".repeat(n - 1));
+    let path = |n: usize| format!("{}{}", abs(""), "a".repeat(n - abs("").len()));
     let plugins = json!({
         "at": {"enabled": true, "source": {"kind": "dev", "path": path(4096)}},
         "over": {"enabled": true, "source": {"kind": "dev", "path": path(4097)}},

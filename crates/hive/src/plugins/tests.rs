@@ -32,6 +32,17 @@ fn temp() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
 }
 
+/// An absolute folder `name` on this system (`plugins.json` refuses any other).
+#[cfg(unix)]
+pub(super) fn abs(name: &str) -> String {
+    format!("/{name}")
+}
+
+#[cfg(windows)]
+pub(super) fn abs(name: &str) -> String {
+    format!("C:\\{name}")
+}
+
 #[test]
 fn ids_names_and_paths() {
     for good in ["a", "9", "dusk-pack", &"a".repeat(48)] {
@@ -444,10 +455,10 @@ fn the_catalog_lists_every_plugin_with_its_state() {
     );
     write(&hive.dir.join("broken"), &[(manifest::FILE, "{}")]);
     hive.install(json!({
-        "on": {"enabled": true, "source": {"kind": "folder", "path": "/src/on"},
+        "on": {"enabled": true, "source": {"kind": "folder", "path": abs("src-on")},
                "granted": {"process": ["docker", "rm"], "files": true, "notify": true}},
         "off": {"enabled": false, "source": {"kind": "git", "url": "https://x.com/off", "ref": "v1", "commit": "c"}},
-        "broken": {"enabled": true, "source": {"kind": "folder", "path": "/src/broken"}},
+        "broken": {"enabled": true, "source": {"kind": "folder", "path": abs("src-broken")}},
     }));
     let catalog = hive.read();
     let ids: Vec<&str> = catalog
@@ -467,7 +478,7 @@ fn the_catalog_lists_every_plugin_with_its_state() {
     assert_eq!(
         on.source,
         Some(PluginSource::Folder {
-            path: "/src/on".into()
+            path: abs("src-on")
         })
     );
     // Only what the manifest asks.
@@ -540,7 +551,9 @@ fn the_folder_holds_plugins_named_by_their_ids() {
     plugin(&hive.dir.join("ok"), "ok", json!({}));
     write(&hive.dir, &[(".DS_Store", ""), ("Bad Name/x", "")]);
     std::fs::create_dir(hive.dir.join(".installing")).unwrap();
-    hive.install(json!({"gone": {"enabled": true, "source": {"kind": "folder", "path": "/g"}}}));
+    hive.install(
+        json!({"gone": {"enabled": true, "source": {"kind": "folder", "path": abs("g")}}}),
+    );
     let catalog = hive.read();
     let ids: Vec<&str> = catalog
         .plugins()
@@ -786,15 +799,13 @@ fn check_command_says_what_it_found() {
     assert!(run(dir).0);
     // From elsewhere: taken.
     hive.install(
-        json!({"dusk": {"enabled": true, "source": {"kind": "folder", "path": "/other"}}}),
+        json!({"dusk": {"enabled": true, "source": {"kind": "folder", "path": abs("other")}}}),
     );
     let (ok, out) = run(dir);
     assert!(!ok);
-    assert!(
-        out.ends_with(
-            "problem: dusk is already installed from /other: remove it first\n1 problem\n"
-        )
-    );
+    let other = abs("other");
+    let taken = format!("problem: dusk is already installed from {other}: remove it first\n");
+    assert!(out.ends_with(&format!("{taken}1 problem\n")), "{out}");
     let empty = temp();
     assert_eq!(
         run(empty.path()),
