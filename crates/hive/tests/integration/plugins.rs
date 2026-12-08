@@ -54,8 +54,14 @@ async fn a_plugins_theme_is_listed_and_shown_and_its_server_runs_in_an_allowed_p
         }
     };
     assert!(plugins[0].enabled && plugins[0].usable, "{plugins:?}");
-    // …then the themes list gains its theme (asked again until the themes are read again).
+    // …then the themes list gains its theme (asked again until the themes are read again; at
+    // most for TIMEOUT, so a service that never reads them again fails, not hangs).
+    let deadline = std::time::Instant::now() + crate::common::TIMEOUT;
     loop {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the plugin's theme was never listed"
+        );
         app.send(0, Control::ListThemes).await;
         if let Control::Themes { themes, .. } = app.theme_control().await
             && let Some(dawn) = themes.iter().find(|t| t.id == "dusk-pack.dawn")
