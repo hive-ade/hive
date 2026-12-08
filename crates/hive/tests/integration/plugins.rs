@@ -117,7 +117,7 @@ async fn a_plugin_in_use_has_its_commands_bound_and_answered_until_its_code_runs
     let settings = json!({"keymap": keymap});
     std::fs::write(env.path("data/hive/settings.json"), settings.to_string()).unwrap();
     let mut daemon = env.daemon();
-    let mut app = env.connect(Role::App).await;
+    let mut app = env.handshake(Role::App).await;
     // Read at start in the background: once read, the settings come again, a command of the
     // plugin in use no longer a problem; the disabled plugin's still is. The file's entries
     // stay as written until a save.
