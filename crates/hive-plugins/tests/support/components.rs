@@ -21,6 +21,9 @@ pub const GROW: &str = "(drop (memory.grow (i32.const 15))) (block $full (loop $
 /// Logs `hello` without end.
 pub const FLOOD: &str =
     "(loop $l (call $log (i32.const 1) (i32.const 80) (i32.const 5)) (br $l)) unreachable";
+/// Reads the monotonic clock and the environment (WASI), then answers `ok` if the environment
+/// is empty, else `err("boom")`.
+pub const WASI: &str = "(drop (call $now)) (call $env (i32.const 200)) (if (i32.load (i32.const 204)) (then (return (i32.const 16)))) i32.const 0";
 /// Logs `hello` (level info), then answers `ok`.
 pub const LOG: &str = "(call $log (i32.const 1) (i32.const 80) (i32.const 5)) i32.const 0";
 
@@ -77,15 +80,27 @@ fn text(body: &str, exports: &[&str], start: Option<&str>, import: &str) -> Stri
     (export "level" (type $l (eq $level)))
     (export "log" (func (param "level" $l) (param "message" string)))
   ))
+  (import "wasi:clocks/monotonic-clock@0.2.0" (instance $clock
+    (export "now" (func (result u64)))))
+  (import "wasi:cli/environment@0.2.0" (instance $environment
+    (export "get-environment" (func (result (list (tuple string string)))))))
   {import}
   (core module $libc
     (memory (export "memory") 1)
     (global $bump (mut i32) (i32.const 4096))
     (func (export "realloc") (param i32 i32 i32 i32) (result i32)
       (local $at i32)
+      ;; The next address aligned to its third argument, then as many bytes as the fourth.
       global.get $bump
-      local.set $at
-      global.get $bump
+      local.get 2
+      i32.add
+      i32.const 1
+      i32.sub
+      i32.const 0
+      local.get 2
+      i32.sub
+      i32.and
+      local.tee $at
       local.get 3
       i32.add
       global.set $bump
@@ -98,14 +113,21 @@ fn text(body: &str, exports: &[&str], start: Option<&str>, import: &str) -> Stri
   (core instance $libc (instantiate $libc))
   (alias export $host "log" (func $log))
   (core func $log (canon lower (func $log) (memory (core memory $libc "memory"))))
+  (alias export $clock "now" (func $now))
+  (core func $now (canon lower (func $now)))
+  (alias export $environment "get-environment" (func $get-environment))
+  (core func $env (canon lower (func $get-environment) (memory (core memory $libc "memory")) (realloc (core func $libc "realloc"))))
   (core module $main
     (import "libc" "memory" (memory 1))
     (import "host" "log" (func $log (param i32 i32 i32)))
+    (import "wasi" "now" (func $now (result i64)))
+    (import "wasi" "env" (func $env (param i32)))
     {start}
     {core})
   (core instance $main (instantiate $main
     (with "libc" (instance $libc))
-    (with "host" (instance (export "log" (func $log))))))
+    (with "host" (instance (export "log" (func $log))))
+    (with "wasi" (instance (export "now" (func $now)) (export "env" (func $env))))))
   (type $context' (record (field "host" (option string)) (field "worktree" (option string))))
   (export $context "context" (type $context'))
   (type $agent' (record (field "id" string) (field "state" string) (field "title" string) (field "activity" string)))

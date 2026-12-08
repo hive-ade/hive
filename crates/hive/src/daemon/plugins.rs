@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use hive_protocol::Control;
+use tokio::sync::mpsc;
 
 use super::State;
 use crate::plugins::host::TurnedOff;
@@ -16,10 +17,10 @@ pub(super) async fn drive(state: Arc<State>) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take();
-    if let Some(mut turned_off) = taken {
-        while let Some(off) = turned_off.recv().await {
-            state.plugin_turned_off(off).await;
-        }
+    // Taken already: nothing to tell, at once.
+    let mut turned_off = taken.unwrap_or_else(|| mpsc::unbounded_channel().1);
+    while let Some(off) = turned_off.recv().await {
+        state.plugin_turned_off(off).await;
     }
 }
 

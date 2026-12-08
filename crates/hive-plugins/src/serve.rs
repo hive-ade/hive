@@ -91,10 +91,8 @@ impl<R: Read, W: Write> Link<R, W> {
 }
 
 impl<R: Read + Send, W: Write + Send> Host for Link<R, W> {
+    /// Once the frames broke, the guest traps and [`serve`] ends: it never calls again.
     fn call(&mut self, call: &str, args: Json) -> Result<Answer, String> {
-        if let Some(why) = &self.broken {
-            return Err(why.clone());
-        }
         self.ask(call, args).map_err(|e| {
             let why = format!("the frames broke: {e}");
             self.broken = Some(why.clone());

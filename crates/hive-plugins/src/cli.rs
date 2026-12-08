@@ -10,9 +10,11 @@ use crate::serve::{Link, serve};
 
 /// The most bytes of `plugin.wasm` (as `hive::plugins::WASM_LIMIT`).
 pub const WASM_LIMIT: u64 = 32 << 20;
-/// The most memory of the whole process (256 MiB, spike §4.6): Linux caps its address space at
-/// this; the service watches its footprint on macOS.
-pub const MEMORY_LIMIT: u64 = 256 << 20;
+/// The most address space of the whole process on Linux (1 GiB): a backstop for an allocation
+/// that runs away. Its memory itself (256 MiB, spike §4.6) is what the service watches, on
+/// every system: address space also counts what `wasmtime` and the allocator only reserve, and a
+/// linear memory that moves as it grows is mapped twice for a moment.
+pub const MEMORY_LIMIT: u64 = 1 << 30;
 
 const USAGE: &str = "usage: hive-plugins host <id> <plugin.wasm> | check <plugin.wasm>";
 

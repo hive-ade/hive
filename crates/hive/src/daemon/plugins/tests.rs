@@ -98,6 +98,9 @@ async fn a_plugin_that_keeps_crashing_is_turned_off_and_the_apps_told() {
     let message = "gone was turned off: w".to_owned();
     assert_eq!(next(&mut control).await, Control::Notice { message });
     drive.abort();
+    // Its receiver taken by the first, a second drive ends at once.
+    let again = tokio::time::timeout(Duration::from_secs(20), super::drive(state.clone())).await;
+    assert!(again.is_ok());
 }
 
 #[tokio::test]

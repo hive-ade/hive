@@ -126,6 +126,13 @@ fn a_trap_is_answered_with_why() {
 }
 
 #[test]
+fn the_wasi_context_is_empty_but_its_clock_runs() {
+    // The guest answers `ok` only when it read the clock and found no environment.
+    let (mut wasi, _) = instance(components::WASI);
+    assert_eq!(wasi.call(&command("go")), Answer::Value(Json::Null));
+}
+
+#[test]
 fn memory_past_the_limit_is_refused() {
     // The guest answers `ok` only when its growth was refused at 128 MiB exactly.
     let (mut grow, _) = instance(GROW);

@@ -14,8 +14,8 @@
 #   - macos-bundle.sh check-updater: every macOS key of latest.json has the one tarball (TODO 26.5)
 #   - macos-bundle.sh (macOS only): its bundle check passes a correctly signed universal bundle and
 #     fails each broken one, in either architecture (TODO 17.11, 26.5), the remote Linux builds
-#     included (26.13); join-dsyms; smoke, with a fake `arch` (the real one under Rosetta runs in
-#     macos.yml's bundle job)
+#     included (26.13), and the plugins' process (31.2f); join-dsyms; smoke, with a fake `arch` (the
+#     real one under Rosetta runs in macos.yml's bundle job)
 # Never touches the real environment: a temporary HOME, a scratch repository outside this one.
 # The one exception is for a CI runner only, whose keychain search list is disposable: with both
 # GITHUB_ACTIONS and REQUIRE_REAL_CERTIFICATE set (macos.yml), a real certificate signs a bundle in
@@ -561,6 +561,9 @@ if [ "$(uname)" = Darwin ]; then
   plutil -insert CFBundleIconName -string AppIcon "$app/Contents/Info.plist"
   cp src-tauri/icons/Assets.car "$app/Contents/Resources/Assets.car"
   new_hive() { universal "$app/Contents/Resources/hive"; }
+  plugins_bin=$app/Contents/Resources/hive-plugins
+  new_plugins() { universal "$plugins_bin" && scripts/macos-bundle.sh sign-plugins "$plugins_bin" 2>/dev/null; }
+  new_plugins
   plutil -insert CFBundleShortVersionString -string 1.2.3 "$app/Contents/Info.plist"
   # A small ELF (TODO 26.13): its header, its program headers of these types (1 PT_LOAD, 3
   # PT_INTERP, which a dynamically linked one has, 6 PT_PHDR), then the version it carries.
@@ -588,7 +591,28 @@ EOF
   for slice in x86_64 arm64; do
     check "bundle: the nested hive is signed in $slice" \
       'has "$(codesign --arch "$slice" -dv "$app/Contents/Resources/hive" 2>&1)" "Signature=adhoc" "Identifier=com.lucas.hive.service"'
+    check "bundle: the nested hive-plugins is signed in $slice" \
+      'has "$(codesign --arch "$slice" -dv "$plugins_bin" 2>&1)" "Signature=adhoc" "Identifier=com.lucas.hive.plugins"'
   done
+  # The plugins' process (TODO 31.2f): there, in both slices, signed with its entitlements.
+  plugins_says() { [[ $(scripts/macos-bundle.sh check "$app" 2>&1) == *"$1"* ]]; }
+  mv "$plugins_bin" "$tmp/plugins.saved"
+  seal --entitlements src-tauri/Entitlements.plist
+  check "bundle: no hive-plugins fails" 'plugins_says "no hive-plugins in"'
+  lipo "$tmp/plugins.saved" -thin arm64 -output "$plugins_bin"
+  scripts/macos-bundle.sh sign-plugins "$plugins_bin" 2>/dev/null
+  seal --entitlements src-tauri/Entitlements.plist
+  check "bundle: a hive-plugins of arm64 alone fails" 'plugins_says "hive-plugins has no x86_64 slice"'
+  universal "$plugins_bin"
+  seal --entitlements src-tauri/Entitlements.plist
+  check "bundle: a linker-signed hive-plugins fails" '! bundle_check'
+  scripts/macos-bundle.sh sign-hive "$plugins_bin" 2>/dev/null
+  seal --entitlements src-tauri/Entitlements.plist
+  check "bundle: a hive-plugins without its entitlements fails" \
+    'plugins_says "hive-plugins entitlements do not allow its compiled plugins"'
+  new_plugins
+  seal --entitlements src-tauri/Entitlements.plist
+  check "bundle: with hive-plugins again, it passes" 'bundle_check'
   # A thin hive or app: what a build that skipped `lipo` or the universal target would ship.
   hive_bin=$app/Contents/Resources/hive app_bin=$app/Contents/MacOS/fake
   check_says() { [[ $(scripts/macos-bundle.sh check "$app" 2>&1) == *"$1"* ]]; }
@@ -785,18 +809,24 @@ EOF
 [ "$FAKE_ARCH" != "$FAKE_OTHER" ] || { echo "not it"; exit 0; }
 echo "hive 1.2.3"
 EOF
+  cat >"$smoke_app/Contents/Resources/hive-plugins" <<'EOF'
+#!/bin/sh
+[ "$FAKE_ARCH" != "$FAKE_PLUGINS_BROKEN" ] || exit 1
+echo "0.1.0" >&2
+EOF
   cat >"$smoke_app/Contents/MacOS/smoke-app" <<'EOF'
 #!/bin/sh
 echo "$HOME" >"$FAKE_APP_HOME"
 [ -z "$FAKE_APP_ENDS" ] || exit 1
 exec sleep 30
 EOF
-  chmod +x "$tmp/fake-arch/arch" "$smoke_app/Contents/Resources/hive" "$smoke_app/Contents/MacOS/smoke-app"
+  chmod +x "$tmp/fake-arch/arch" "$smoke_app/Contents/Resources/hive" \
+    "$smoke_app/Contents/Resources/hive-plugins" "$smoke_app/Contents/MacOS/smoke-app"
   export FAKE_ARCH_LOG=$tmp/arch.log FAKE_APP_HOME=$tmp/app.home SMOKE_APP_TICKS=2
   smoke_run() { env PATH="$tmp/fake-arch:$PATH" GITHUB_ACTIONS=1 "$@" scripts/macos-bundle.sh smoke "$smoke_app" 2>&1; }
   check "smoke: both slices and the Intel app pass" 'smoke_run >/dev/null'
-  check "smoke: it runs hive in both architectures, then the app in x86_64" \
-    '[ "$(tr "\n" " " <"$FAKE_ARCH_LOG")" = "-arm64 $smoke_app/Contents/Resources/hive -x86_64 $smoke_app/Contents/Resources/hive -x86_64 $smoke_app/Contents/MacOS/smoke-app " ]'
+  check "smoke: it runs hive and hive-plugins in both architectures, then the app in x86_64" \
+    '[ "$(tr "\n" " " <"$FAKE_ARCH_LOG")" = "-arm64 $smoke_app/Contents/Resources/hive -arm64 $smoke_app/Contents/Resources/hive-plugins -x86_64 $smoke_app/Contents/Resources/hive -x86_64 $smoke_app/Contents/Resources/hive-plugins -x86_64 $smoke_app/Contents/MacOS/smoke-app " ]'
   check "smoke: the app has a temporary HOME, gone after" \
     '[ "$(cat "$FAKE_APP_HOME")" != "$HOME" ] && [ ! -e "$(cat "$FAKE_APP_HOME")" ]'
   check "smoke: outside CI it refuses" \
@@ -804,6 +834,8 @@ EOF
   check "smoke: a hive that does not run in x86_64 fails, naming Rosetta" \
     '[[ $(smoke_run FAKE_BROKEN=-x86_64) == *"x86_64 hive does not run"*Rosetta* ]]'
   check "smoke: a hive that does not run in arm64 fails" '! smoke_run FAKE_BROKEN=-arm64 >/dev/null'
+  check "smoke: a hive-plugins that does not run fails" \
+    '[[ $(smoke_run FAKE_PLUGINS_BROKEN=-x86_64) == *"x86_64 hive-plugins does not run"* ]]'
   check "smoke: slices of different versions fail" '[[ $(smoke_run FAKE_OLDER=-x86_64) == *"slices disagree"* ]]'
   check "smoke: another answer fails" '[[ $(smoke_run FAKE_OTHER=-x86_64) == *"answers: not it"* ]]'
   check "smoke: an app that ends at once fails" '[[ $(smoke_run FAKE_APP_ENDS=1) == *"x86_64 app ended"* ]]'
@@ -851,6 +883,7 @@ case " $* " in
     path=${args[${#args[@]} - 1]}
     case $path in
       */Resources/hive) id=com.lucas.hive.service sha1=${FAKE_HIVE_SHA1:-$FAKE_SHA1} ;;
+      */Resources/hive-plugins) id=com.lucas.hive.plugins sha1=${FAKE_PLUGINS_SHA1:-$FAKE_SHA1} ;;
       *) id=${FAKE_ID:-com.example.fake} sha1=$FAKE_SHA1 ;;
     esac
     echo "Executable=$path" >&2
@@ -879,6 +912,10 @@ EOF
   check "sign-hive: a Developer ID comes first, with a secure timestamp" \
     '[[ $(cat "$FAKE_LOG") == *"--sign dev --identifier com.lucas.hive.service --options runtime --timestamp "* ]]'
   HIVE_CERTIFICATE_SHA1=$sha1 scripts/macos-bundle.sh sign-hive "$app/Contents/Resources/hive" 2>/dev/null
+  : >"$FAKE_LOG"
+  HIVE_CERTIFICATE_SHA1=$sha1 scripts/macos-bundle.sh sign-plugins "$plugins_bin" 2>/dev/null
+  check "sign-plugins: it signs with the certificate, its identifier, its entitlements and the runtime" \
+    'holds "$(cat "$FAKE_LOG")" "--sign $sha1 --identifier com.lucas.hive.plugins --entitlements src-tauri/Plugins.entitlements --options runtime --timestamp=none"'
   seal --entitlements src-tauri/Entitlements.plist
   check "self-signed: this certificate's bundle passes" 'bundle_check --self-signed "$sha1"'
   check "self-signed: its SHA-1 may be lowercase" 'bundle_check --self-signed "$lower"'
@@ -888,6 +925,8 @@ EOF
   check "self-signed: an extra word after a mode fails" '! bundle_check --developer-id "$sha1"'
   check "self-signed: a nested hive under another certificate fails" \
     '! FAKE_HIVE_SHA1=$other bundle_check --self-signed "$sha1"'
+  check "self-signed: a nested hive-plugins under another certificate fails" \
+    '! FAKE_PLUGINS_SHA1=$other bundle_check --self-signed "$sha1"'
   check "self-signed: an app of another identifier fails" \
     '! FAKE_ID=com.example.other bundle_check --self-signed "$sha1"'
   codesign --force --sign - --entitlements src-tauri/Entitlements.plist "$app" 2>/dev/null
@@ -901,6 +940,13 @@ EOF
   export PATH=$tmp/selfsign:$PATH
   check "self-signed: a nested hive without the hardened runtime fails" \
     '[[ $(scripts/macos-bundle.sh check "$app" --self-signed "$sha1" 2>&1) == *"hardened runtime"* ]]'
+  export PATH=$saved_path
+  HIVE_CERTIFICATE_SHA1=$sha1 PATH=$tmp/selfsign:$PATH scripts/macos-bundle.sh sign-hive "$app/Contents/Resources/hive" 2>/dev/null
+  new_plugins
+  seal --entitlements src-tauri/Entitlements.plist
+  export PATH=$tmp/selfsign:$PATH
+  check "self-signed: a nested hive-plugins without the hardened runtime fails" \
+    '[[ $(scripts/macos-bundle.sh check "$app" --self-signed "$sha1" 2>&1) == *"hive-plugins"*"hardened runtime"* ]]'
   export PATH=$saved_path
 
   # The real thing, on a CI runner only, whose keychain search list is disposable: the certificate
@@ -916,6 +962,7 @@ EOF
       scripts/macos-bundle.sh import-certificate "$keychain" >/dev/null 2>&1
     check "real certificate: it is imported" 'security find-identity -p codesigning "$keychain" | grep -q "$sha1"'
     HIVE_CERTIFICATE_SHA1=$sha1 scripts/macos-bundle.sh sign-hive "$app/Contents/Resources/hive"
+    HIVE_CERTIFICATE_SHA1=$sha1 scripts/macos-bundle.sh sign-plugins "$plugins_bin"
     codesign --force -s "$sha1" --options runtime --entitlements src-tauri/Entitlements.plist "$app"
     check "real certificate: the bundle passes" \
       'scripts/macos-bundle.sh check "$app" --self-signed "$sha1"'
