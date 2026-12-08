@@ -14,6 +14,7 @@ mod app;
 mod claim;
 mod code;
 mod drive;
+mod plugins;
 mod presence;
 mod roles;
 mod session;
@@ -340,6 +341,9 @@ async fn serve(
     let logs = tokio::spawn(watch_sessions(state.clone(), session_watch::Watch::new()));
     let provenance = tokio::spawn(keep_provenance(state.clone()));
     let code = tokio::spawn(code::drive(state.clone()));
+    // The plugins' processes, none at start (31.2f).
+    let plugin_hosts = tokio::spawn(state.plugin_hosts.clone().watch());
+    let plugins_off = tokio::spawn(plugins::drive(state.clone()));
     let themes = match state.themes_dir() {
         Ok(dir) => {
             let watch = crate::theme::folder::Watch::new(&dir);
@@ -408,11 +412,15 @@ async fn serve(
     state.end_sharing();
     // Every language server ended, its children with it (30.2a); their driver ends with them.
     state.code.shutdown().await;
+    // Every plugin's process too (31.2f).
+    state.plugin_hosts.shutdown();
     let files = watches_left(&state).await;
+    let plugin_tasks = [plugin_hosts, plugins_off];
     for task in [watcher, health, registry, logs, provenance, code, plugins]
         .into_iter()
         .chain(themes)
         .chain(files)
+        .chain(plugin_tasks)
     {
         stop(task).await;
     }
@@ -623,6 +631,10 @@ struct State {
             mpsc::UnboundedReceiver<crate::code::Out>,
         )>,
     >,
+    /// The plugins' processes (31.2f): every call of a plugin's code goes through them.
+    plugin_hosts: crate::plugins::host::Hosts,
+    /// The plugins turned off for their crashes, until [`serve`] takes them.
+    plugins_off: std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::plugins::host::TurnedOff>>>,
 }
 
 /// An app connection's link (26.15): what its `hello` asked for.
@@ -662,6 +674,11 @@ impl State {
         let restore_file = restore.file.clone();
         let (statuses, code_statuses) = mpsc::unbounded_channel();
         let (code, code_driver) = crate::code::Manager::system(statuses);
+        // `hive-plugins` beside this program (31.2f), in the app bundle as in a build.
+        let program = crate::plugins::host::program();
+        let program = program.unwrap_or_else(|_| PathBuf::from("hive-plugins"));
+        let (plugin_hosts, plugins_off) =
+            crate::plugins::host::Hosts::new(crate::plugins::host::Config::new(program));
         let settings_themes = settings.file().with_file_name("themes");
         let settings_plugins = crate::plugins::dir(settings.file());
         Self {
@@ -729,6 +746,8 @@ impl State {
             presence: Default::default(),
             code,
             code_driver: std::sync::Mutex::new(Some((code_driver, code_statuses))),
+            plugin_hosts,
+            plugins_off: std::sync::Mutex::new(Some(plugins_off)),
         }
     }
 
@@ -755,6 +774,15 @@ impl State {
     /// Keeps the turn snapshots in `snapshots` (27.2).
     fn with_snapshots(mut self, snapshots: crate::snapshot::Snapshots) -> Self {
         self.snapshots = Arc::new(snapshots);
+        self
+    }
+
+    /// The plugins' processes run by `config` (tests).
+    #[cfg(all(test, unix))]
+    fn with_plugin_hosts(mut self, config: crate::plugins::host::Config) -> Self {
+        let (hosts, off) = crate::plugins::host::Hosts::new(config);
+        self.plugin_hosts = hosts;
+        self.plugins_off = std::sync::Mutex::new(Some(off));
         self
     }
 
@@ -1248,9 +1276,19 @@ impl State {
         let file = dir.with_extension("json");
         let read = tokio::task::spawn_blocking(move || crate::plugins::Catalog::read(&dir, &file));
         // A read that panicked keeps the catalog as it was.
-        let Ok(catalog) = read.await else { return };
+        let Ok(mut catalog) = read.await else { return };
+        catalog.set_stopped(&self.plugin_hosts.turned_off());
         let mut sent = self.plugins.lock().await;
-        for message in sent.update(catalog) {
+        let before = sent.catalog().clone();
+        let messages = sent.update(catalog);
+        // A plugin turned off, removed or changed (a new version, new grants) runs again only
+        // on its next call, as it is now (31.2f).
+        let now = sent.catalog();
+        self.plugin_hosts.retain(|id| {
+            let plugin = now.find(id).filter(|plugin| plugin.enabled().is_some());
+            plugin.is_some_and(|plugin| before.find(id) == Some(plugin))
+        });
+        for message in messages {
             self.to_app(0, &message).await;
         }
     }

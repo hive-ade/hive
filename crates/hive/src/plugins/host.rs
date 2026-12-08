@@ -1,0 +1,744 @@
+//! The plugins' processes (31.2f, `docs/spike/plugins.md` §4.2–§4.6): the service's side of
+//! `hive-plugins`. A plugin's code runs in a process of its own, `hive-plugins host <id>
+//! <plugin.wasm>` (separate arguments, at nice 10, in a process group of its own), started on
+//! the first call that needs it, never at start, and stopped after [`IDLE`] without a call
+//! (unless held, by a view in sight), when it is turned off, removed or updated, and with the
+//! service. At most [`MOST_RUNNING`] run at once: one more stops the one idle longest.
+//!
+//! Everything the process says is untrusted: its frames and error output are capped at
+//! [`CALL_RATE`] host calls and [`BYTE_RATE`] bytes a second, its memory at [`MEMORY_LIMIT`]
+//! (watched every [`Config::tick`]), and a call it does not answer within its deadline and
+//! [`GRACE`] ends it. Each of those, a trap, and a process that ends unasked is a crash; after
+//! [`CRASHES`] in [`CRASH_WINDOW`] the plugin is turned off until the service starts again (or
+//! [`Hosts::reset`]), with why. Its error output and its `log` calls are its log (the last
+//! [`LOG_SIZE`] bytes), never the service's.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use hive_protocol::FrameCodec;
+use hive_protocol::plugin::host::{Answer, FromPlugin, PluginCall, ToPlugin, frame, message};
+use serde_json::Value as Json;
+use tokio::io::AsyncReadExt;
+use tokio::process::{Child, Command};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
+use tokio_util::codec::{FramedRead, FramedWrite};
+
+use crate::ring::Ring;
+
+/// How long a process may sit without a call before it is stopped.
+pub const IDLE: Duration = Duration::from_secs(300);
+/// The most plugin processes at once.
+pub const MOST_RUNNING: usize = 8;
+/// Crashes within [`CRASH_WINDOW`] that turn a plugin off.
+pub const CRASHES: usize = 3;
+pub const CRASH_WINDOW: Duration = Duration::from_secs(600);
+/// The most host calls a process may make in a second.
+pub const CALL_RATE: u64 = 100;
+/// The most bytes a process may send in a second, frames and error output (16 MiB).
+pub const BYTE_RATE: u64 = 16 << 20;
+/// The most memory of a process (256 MiB).
+pub const MEMORY_LIMIT: u64 = 256 << 20;
+/// The most of a plugin's log kept (64 KiB).
+pub const LOG_SIZE: usize = 64 << 10;
+/// How much longer than a call's own deadline the process has to answer it: past that, the
+/// process itself is stuck.
+pub const GRACE: Duration = Duration::from_secs(1);
+/// What a new process's first call has on top, to compile the plugin.
+pub const START: Duration = Duration::from_secs(10);
+/// The most characters of a log line, or of what a process said, kept.
+const LINE_CHARS: usize = 1024;
+/// Where the program that lowers a process's priority is (nice 10, spike §4.2).
+const NICE: &str = "/usr/bin/nice";
+
+/// How the processes are run.
+#[derive(Clone)]
+pub struct Config {
+    /// `hive-plugins`, run as `<program> <args…> host <id> <plugin.wasm>`.
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    /// `nice`, when it is there.
+    pub nice: Option<PathBuf>,
+    pub idle: Duration,
+    pub most: usize,
+    pub grace: Duration,
+    pub start: Duration,
+    pub call_rate: u64,
+    pub byte_rate: u64,
+    pub memory_limit: u64,
+    /// The memory of a process group, by its id.
+    pub memory: fn(u32) -> u64,
+    /// How often idle processes and memory are looked at.
+    pub tick: Duration,
+}
+
+impl Config {
+    /// `program` with the spike's limits.
+    pub fn new(program: PathBuf) -> Self {
+        Self {
+            program,
+            args: Vec::new(),
+            nice: cfg!(unix).then(|| PathBuf::from(NICE)),
+            idle: IDLE,
+            most: MOST_RUNNING,
+            grace: GRACE,
+            start: START,
+            call_rate: CALL_RATE,
+            byte_rate: BYTE_RATE,
+            memory_limit: MEMORY_LIMIT,
+            memory: system_memory,
+            tick: Duration::from_secs(1),
+        }
+    }
+}
+
+/// The memory of the process group `pgid` on this machine.
+fn system_memory(pgid: u32) -> u64 {
+    let pgrp = i32::try_from(pgid).unwrap_or_default();
+    crate::procs::group_memory(crate::procs::Source::System, pgrp)
+}
+
+/// `hive-plugins` beside the service's own program, where the app bundle and a build put it.
+pub fn program() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(exe.with_file_name(format!("hive-plugins{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// A plugin's code: its id, its name for people, and its `plugin.wasm`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Code {
+    pub id: String,
+    pub name: String,
+    pub wasm: PathBuf,
+}
+
+/// Why a call has no value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The plugin said why (its own `err`).
+    Said(String),
+    /// It did not answer in time.
+    NoAnswer(String),
+    /// It crashed (a trap, or its process ended or was ended).
+    Crashed(String),
+    /// It is turned off, with why.
+    Off(String),
+    /// Its process could not be started (`hive-plugins` missing), or [`MOST_RUNNING`] are busy.
+    Unavailable(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Failure::Said(text)
+        | Failure::NoAnswer(text)
+        | Failure::Crashed(text)
+        | Failure::Off(text)
+        | Failure::Unavailable(text)) = self;
+        f.write_str(text)
+    }
+}
+
+/// A plugin turned off after its crashes: its id and why, for the apps (a notice, and
+/// `stopped` in its `plugins` entry).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnedOff {
+    pub id: String,
+    pub why: String,
+}
+
+/// Every plugin's process. Cheap to clone.
+#[derive(Clone)]
+pub struct Hosts {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    config: Config,
+    state: Mutex<State>,
+    off: mpsc::UnboundedSender<TurnedOff>,
+}
+
+#[derive(Default)]
+struct State {
+    slots: HashMap<String, Slot>,
+    /// The number of the last process started.
+    generation: u64,
+}
+
+/// One plugin's process, crashes and log.
+struct Slot {
+    process: Option<Arc<Process>>,
+    crashes: VecDeque<Instant>,
+    off: Option<String>,
+    held: bool,
+    log: Arc<Mutex<Ring>>,
+}
+
+impl Default for Slot {
+    fn default() -> Self {
+        Self {
+            process: None,
+            crashes: VecDeque::new(),
+            off: None,
+            held: false,
+            log: Arc::new(Mutex::new(Ring::new(LOG_SIZE))),
+        }
+    }
+}
+
+/// A running process.
+struct Process {
+    generation: u64,
+    pid: u32,
+    out: mpsc::UnboundedSender<ToPlugin>,
+    /// The calls waiting for their answer; `None` once it ended.
+    pending: Mutex<Option<HashMap<u64, oneshot::Sender<Answer>>>>,
+    next: AtomicU64,
+    /// One call at a time: the process serves them in turn.
+    turn: tokio::sync::Mutex<()>,
+    busy: AtomicUsize,
+    /// When it was last called, or started.
+    last: Mutex<Instant>,
+    /// Whether it answered a call yet (the first one also compiles the plugin).
+    answered: AtomicBool,
+    /// Why it is being ended: a crash's reason, or `None` when asked (idle, turned off).
+    why: Mutex<Option<String>>,
+    /// Set when the service ends it on purpose (not a crash).
+    asked: AtomicBool,
+    /// The last line of its error output (`hive-plugins` says there why it stopped).
+    said: Mutex<String>,
+    kill: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `text` on one line without control characters, at most [`LINE_CHARS`] characters.
+fn clipped(text: &str) -> String {
+    let text: String = (text.chars().map(|c| if c.is_control() { ' ' } else { c }))
+        .take(LINE_CHARS)
+        .collect();
+    text
+}
+
+impl Process {
+    /// Ends it, `why` the crash it is (`None`: asked, not a crash).
+    fn end(&self, why: Option<String>) {
+        match why {
+            Some(why) => {
+                lock(&self.why).get_or_insert(why);
+            }
+            None => self.asked.store(true, Ordering::SeqCst),
+        }
+        if let Some(kill) = lock(&self.kill).take() {
+            let _ = kill.send(());
+        }
+    }
+}
+
+/// What a process sent within the current second.
+struct Rate {
+    since: Instant,
+    calls: u64,
+    bytes: u64,
+}
+
+impl Rate {
+    fn new() -> Self {
+        Self {
+            since: Instant::now(),
+            calls: 0,
+            bytes: 0,
+        }
+    }
+
+    /// Counts `calls` and `bytes` more; why that is past `config`'s rates, if it is.
+    fn add(&mut self, calls: u64, bytes: u64, config: &Config) -> Option<String> {
+        if self.since.elapsed() >= Duration::from_secs(1) {
+            *self = Rate::new();
+        }
+        self.calls += calls;
+        self.bytes += bytes;
+        if self.calls > config.call_rate {
+            return Some(format!(
+                "it made more than {} host calls in a second",
+                config.call_rate
+            ));
+        }
+        (self.bytes > config.byte_rate)
+            .then(|| format!("it sent more than {} bytes in a second", config.byte_rate))
+    }
+}
+
+impl Hosts {
+    /// No process yet; a plugin turned off is told on the receiver.
+    pub fn new(config: Config) -> (Self, mpsc::UnboundedReceiver<TurnedOff>) {
+        let (off, turned_off) = mpsc::unbounded_channel();
+        let inner = Inner {
+            config,
+            state: Mutex::default(),
+            off,
+        };
+        let hosts = Self {
+            inner: Arc::new(inner),
+        };
+        (hosts, turned_off)
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        lock(&self.inner.state)
+    }
+
+    /// Calls `code` with `call`, starting its process when none runs.
+    pub async fn call(&self, code: &Code, call: PluginCall) -> Result<Json, Failure> {
+        let process = self.process(code)?;
+        process.busy.fetch_add(1, Ordering::SeqCst);
+        let answer = self.ask(&process, call).await;
+        *lock(&process.last) = Instant::now();
+        process.busy.fetch_sub(1, Ordering::SeqCst);
+        let name = &code.name;
+        match answer {
+            Ok(Answer::Value(value)) => Ok(value),
+            Ok(Answer::Error(why)) => Err(Failure::Said(format!("{name}: {}", clipped(&why)))),
+            Ok(Answer::Timeout(why)) => Err(Failure::NoAnswer(format!(
+                "{name} did not answer: {}",
+                clipped(&why)
+            ))),
+            Ok(Answer::Trap(why)) => {
+                let why = clipped(&why);
+                self.crashed(&code.id, &why);
+                Err(Failure::Crashed(format!("{name} crashed: {why}")))
+            }
+            // Its end is counted where it is seen ending.
+            Err(why) => Err(Failure::Crashed(format!("{name} crashed: {why}"))),
+        }
+    }
+
+    /// `call` sent to `process` in its turn; its answer, or why the process ended first (or was
+    /// ended for not answering in time).
+    async fn ask(&self, process: &Arc<Process>, call: PluginCall) -> Result<Answer, String> {
+        let _turn = process.turn.lock().await;
+        let id = process.next.fetch_add(1, Ordering::SeqCst);
+        let mut deadline = call.deadline() + self.inner.config.grace;
+        if !process.answered.load(Ordering::SeqCst) {
+            deadline += self.inner.config.start;
+        }
+        let (tx, rx) = oneshot::channel();
+        // Ended since it was found: the call is dropped at once, and its end says why.
+        lock(&process.pending)
+            .as_mut()
+            .map(|pending| pending.insert(id, tx));
+        let _ = process.out.send(ToPlugin::Call { id, call });
+        match tokio::time::timeout(deadline, rx).await {
+            Ok(Ok(answer)) => {
+                process.answered.store(true, Ordering::SeqCst);
+                Ok(answer)
+            }
+            // Its end dropped the call, once it said why.
+            Ok(Err(_)) => Err(lock(&process.why).clone().unwrap_or_default()),
+            Err(_) => {
+                lock(&process.pending)
+                    .as_mut()
+                    .map(|pending| pending.remove(&id));
+                let why = format!("it did not answer within {deadline:?}");
+                process.end(Some(why.clone()));
+                Err(why)
+            }
+        }
+    }
+
+    /// `code`'s running process, or a new one; an error when it is turned off or cannot run.
+    fn process(&self, code: &Code) -> Result<Arc<Process>, Failure> {
+        let mut state = self.state();
+        let slot = state.slots.entry(code.id.clone()).or_default();
+        if let Some(why) = &slot.off {
+            return Err(Failure::Off(format!("{} is turned off: {why}", code.name)));
+        }
+        if let Some(process) = &slot.process {
+            return Ok(process.clone());
+        }
+        let running: Vec<(String, Arc<Process>, bool)> = (state.slots.iter())
+            .filter_map(|(id, slot)| Some((id.clone(), slot.process.clone()?, slot.held)))
+            .collect();
+        if running.len() >= self.inner.config.most {
+            let idle = (running.iter())
+                .filter(|(_, process, held)| !held && process.busy.load(Ordering::SeqCst) == 0)
+                .min_by_key(|(_, process, _)| *lock(&process.last));
+            let Some((id, oldest, _)) = idle else {
+                let most = self.inner.config.most;
+                return Err(Failure::Unavailable(format!(
+                    "{} cannot start: {most} plugins are running and busy",
+                    code.name
+                )));
+            };
+            oldest.end(None);
+            if let Some(slot) = state.slots.get_mut(id) {
+                slot.process = None;
+            }
+        }
+        state.generation += 1;
+        let generation = state.generation;
+        let log = state.slots.entry(code.id.clone()).or_default().log.clone();
+        let process = self.spawn(code, generation, log).map_err(|e| {
+            Failure::Unavailable(format!("{} cannot start: hive-plugins: {e}", code.name))
+        })?;
+        state.slots.entry(code.id.clone()).or_default().process = Some(process.clone());
+        Ok(process)
+    }
+
+    /// Starts `code`'s process as `generation`, its error output and log calls kept in `log`.
+    fn spawn(
+        &self,
+        code: &Code,
+        generation: u64,
+        log: Arc<Mutex<Ring>>,
+    ) -> std::io::Result<Arc<Process>> {
+        let config = &self.inner.config;
+        let mut command = match config.nice.as_ref().filter(|nice| nice.is_file()) {
+            Some(nice) => {
+                let mut command = Command::new(nice);
+                command.args(["-n", "10", "--"]).arg(&config.program);
+                command
+            }
+            None => Command::new(&config.program),
+        };
+        command
+            .args(&config.args)
+            .arg("host")
+            .arg(&code.id)
+            .arg(&code.wasm)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
+        let mut child = command.spawn()?;
+        let pid = child.id().unwrap_or_default();
+        let (stdin, stdout, stderr) = piped(&mut child)?;
+        let (out, to_write) = mpsc::unbounded_channel();
+        let (kill, killed) = oneshot::channel();
+        let process = Arc::new(Process {
+            generation,
+            pid,
+            out,
+            pending: Mutex::new(Some(HashMap::new())),
+            next: AtomicU64::new(1),
+            turn: tokio::sync::Mutex::new(()),
+            busy: AtomicUsize::new(0),
+            last: Mutex::new(Instant::now()),
+            answered: AtomicBool::new(false),
+            why: Mutex::default(),
+            asked: AtomicBool::new(false),
+            said: Mutex::default(),
+            kill: Mutex::new(Some(kill)),
+        });
+        let rate = Arc::new(Mutex::new(Rate::new()));
+        tokio::spawn(write(stdin, to_write));
+        let errors = tokio::spawn(keep_log(
+            stderr,
+            log.clone(),
+            (process.clone(), rate.clone()),
+            config.clone(),
+        ));
+        let reader = tokio::spawn(read(stdout, log, (process.clone(), rate), config.clone()));
+        let hosts = self.clone();
+        let (id, watched) = (code.id.clone(), process.clone());
+        tokio::spawn(async move {
+            let status = wait(child, killed).await;
+            // What it said before it ended is still read.
+            let _ = tokio::join!(reader, errors);
+            let asked = watched.asked.load(Ordering::SeqCst);
+            // An end it was not asked for says what it said last, if anything.
+            let said = lock(&watched.said).clone();
+            let status = status.map(|status| match said.is_empty() {
+                true => status,
+                false => format!("{status}: {said}"),
+            });
+            let why = lock(&watched.why).clone().or(status);
+            let why = why.unwrap_or_else(|| "it ended".to_owned());
+            *lock(&watched.why) = Some(why.clone());
+            // Every call still waiting ends, and reads why; none waits on it from now on.
+            *lock(&watched.pending) = None;
+            hosts.ended(&id, &watched, (!asked).then_some(why));
+        });
+        Ok(process)
+    }
+
+    /// `process` of `id` ended, a crash with `why` unless asked.
+    fn ended(&self, id: &str, process: &Process, why: Option<String>) {
+        {
+            let mut state = self.state();
+            let slot = state.slots.get_mut(id);
+            let generation = |p: &Arc<Process>| p.generation == process.generation;
+            if let Some(slot) = slot.filter(|slot| slot.process.as_ref().is_some_and(generation)) {
+                slot.process = None;
+            }
+        }
+        if let Some(why) = why {
+            self.crashed(id, &why);
+        }
+    }
+
+    /// A crash of `id`, for `why`: counted, and past [`CRASHES`] in [`CRASH_WINDOW`] the plugin
+    /// is turned off (its process ended) and the apps told.
+    fn crashed(&self, id: &str, why: &str) {
+        self.crashed_at(id, why, Instant::now());
+    }
+
+    /// [`Hosts::crashed`] at `now`.
+    fn crashed_at(&self, id: &str, why: &str, now: Instant) {
+        let mut state = self.state();
+        let slot = state.slots.entry(id.to_owned()).or_default();
+        slot.crashes.push_back(now);
+        while (slot.crashes.front()).is_some_and(|at| now.duration_since(*at) > CRASH_WINDOW) {
+            slot.crashes.pop_front();
+        }
+        if slot.crashes.len() < CRASHES || slot.off.is_some() {
+            return;
+        }
+        let off = format!("it crashed {CRASHES} times in 10 minutes, last: {why}");
+        slot.off = Some(off.clone());
+        if let Some(process) = slot.process.take() {
+            process.end(None);
+        }
+        let _ = self.inner.off.send(TurnedOff {
+            id: id.to_owned(),
+            why: off,
+        });
+    }
+
+    /// Why each plugin turned off is off, by id.
+    pub fn turned_off(&self) -> std::collections::BTreeMap<String, String> {
+        let state = self.state();
+        (state.slots.iter())
+            .filter_map(|(id, slot)| Some((id.clone(), slot.off.clone()?)))
+            .collect()
+    }
+
+    /// `id` may run again (the user turned it on again, 31.2i): its crashes are forgotten.
+    pub fn reset(&self, id: &str) {
+        if let Some(slot) = self.state().slots.get_mut(id) {
+            slot.off = None;
+            slot.crashes.clear();
+        }
+    }
+
+    /// Whether `id`'s process is kept running while idle (a view or status item in sight, 31.2h).
+    pub fn hold(&self, id: &str, held: bool) {
+        self.state().slots.entry(id.to_owned()).or_default().held = held;
+    }
+
+    /// Whether `id` has a process running.
+    pub fn running(&self, id: &str) -> bool {
+        let state = self.state();
+        (state.slots.get(id)).is_some_and(|slot| slot.process.is_some())
+    }
+
+    /// The last of `id`'s log (its error output and `log` calls).
+    pub fn log(&self, id: &str) -> Vec<u8> {
+        let state = self.state();
+        let Some(slot) = state.slots.get(id) else {
+            return Vec::new();
+        };
+        let log = lock(&slot.log);
+        log.read(log.start(), LOG_SIZE).unwrap_or_default()
+    }
+
+    /// Ends the processes of the plugins `keep` does not keep (turned off, removed, or a new
+    /// version: each starts again on its next call).
+    pub fn retain(&self, mut keep: impl FnMut(&str) -> bool) {
+        let mut state = self.state();
+        for (id, slot) in state.slots.iter_mut() {
+            if !keep(id)
+                && let Some(process) = slot.process.take()
+            {
+                process.end(None);
+            }
+        }
+    }
+
+    /// Ends every process (the service is ending).
+    pub fn shutdown(&self) {
+        self.retain(|_| false);
+    }
+
+    /// Stops the processes idle for longer than [`Config::idle`] and those past
+    /// [`Config::memory_limit`], every [`Config::tick`]; runs until it is dropped.
+    pub async fn watch(self) {
+        let mut every = tokio::time::interval(self.inner.config.tick);
+        loop {
+            every.tick().await;
+            // Off the runtime: a scan of `/proc` on Linux.
+            let hosts = self.clone();
+            let _ = tokio::task::spawn_blocking(move || hosts.look()).await;
+        }
+    }
+
+    /// One look at every process: idle, or over its memory.
+    fn look(&self) {
+        let config = &self.inner.config;
+        let running: Vec<(Arc<Process>, bool)> = (self.state().slots.values())
+            .filter_map(|slot| Some((slot.process.clone()?, slot.held)))
+            .collect();
+        for (process, held) in running {
+            let idle = lock(&process.last).elapsed() >= config.idle;
+            if idle && !held && process.busy.load(Ordering::SeqCst) == 0 {
+                process.end(None);
+                continue;
+            }
+            let used = (config.memory)(process.pid);
+            if used > config.memory_limit {
+                let most = config.memory_limit >> 20;
+                process.end(Some(format!("it used more than {most} MiB of memory")));
+            }
+        }
+    }
+}
+
+/// Waits for `child` to end, ending it when `kill` says so; why, when it was not a plain exit.
+async fn wait(mut child: Child, kill: oneshot::Receiver<()>) -> Option<String> {
+    let pid = child.id().unwrap_or_default();
+    let status = tokio::select! {
+        status = child.wait() => status,
+        _ = kill => {
+            let _ = child.start_kill();
+            child.wait().await
+        }
+    };
+    // What its children left, holding its output open: ended with it.
+    #[cfg(unix)]
+    end_group(pid);
+    #[cfg(windows)]
+    let _ = pid;
+    let status = status.ok()?;
+    Some(format!("it ended ({status})"))
+}
+
+/// Kills every process of the group `pgid` (the process's own, made at its start); never the
+/// service's group, nor `kill(-1)`.
+#[cfg(unix)]
+fn end_group(pgid: u32) {
+    use nix::sys::signal::{Signal, killpg};
+    use nix::unistd::{Pid, getpgrp};
+    let group = i32::try_from(pgid).unwrap_or(0);
+    let other = group > 1 && Pid::from_raw(group) != getpgrp();
+    let _ = other.then(|| killpg(Pid::from_raw(group), Signal::SIGKILL));
+}
+
+/// Writes each message to the process's input.
+async fn write(stdin: tokio::process::ChildStdin, mut messages: mpsc::UnboundedReceiver<ToPlugin>) {
+    let mut out = FramedWrite::new(stdin, FrameCodec);
+    // Until it is gone, or its input is.
+    while let Some(message) = messages.recv().await
+        && out.send(frame(&message)).await.is_ok()
+    {}
+}
+
+/// The pipes of `child`, started with all three piped; a child without them (never) is
+/// killed, so none is left running unseen.
+fn piped(
+    child: &mut Child,
+) -> std::io::Result<(
+    tokio::process::ChildStdin,
+    tokio::process::ChildStdout,
+    tokio::process::ChildStderr,
+)> {
+    let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let (Some(stdin), Some(stdout), Some(stderr)) = pipes else {
+        let _ = child.start_kill();
+        return Err(std::io::ErrorKind::BrokenPipe.into());
+    };
+    Ok((stdin, stdout, stderr))
+}
+
+/// Keeps the process's error output in `log`, counted against the rates.
+async fn keep_log(
+    mut stderr: tokio::process::ChildStderr,
+    log: Arc<Mutex<Ring>>,
+    (process, rate): (Arc<Process>, Arc<Mutex<Rate>>),
+    config: Config,
+) {
+    let mut buf = vec![0; 8192];
+    while let Ok(n) = stderr.read(&mut buf).await {
+        if n == 0 {
+            break;
+        }
+        lock(&log).push(&buf[..n]);
+        let text = String::from_utf8_lossy(&buf[..n]);
+        if let Some(line) = text.lines().rfind(|line| !line.trim().is_empty()) {
+            *lock(&process.said) = clipped(line.trim());
+        }
+        if let Some(why) = lock(&rate).add(0, n as u64, &config) {
+            process.end(Some(why));
+            break;
+        }
+    }
+}
+
+/// Reads the process's frames: answers to calls go to their caller; host calls are answered
+/// (`log` into `log`; every other one `unsupported` until 31.2g). Frames past the rates, or
+/// that are not the protocol's, end the process.
+async fn read(
+    stdout: tokio::process::ChildStdout,
+    log: Arc<Mutex<Ring>>,
+    (process, rate): (Arc<Process>, Arc<Mutex<Rate>>),
+    config: Config,
+) {
+    let mut frames = FramedRead::new(stdout, FrameCodec);
+    while let Some(read) = frames.next().await {
+        let message = read.and_then(|frame| {
+            let size = frame.payload.len() as u64 + 9;
+            let calls = message::<FromPlugin>(&frame)?;
+            Ok((calls, size))
+        });
+        let (message, size) = match message {
+            Ok(read) => read,
+            Err(e) => {
+                process.end(Some(format!("it broke the frames: {e}")));
+                return;
+            }
+        };
+        let calls = u64::from(matches!(message, FromPlugin::Host { .. }));
+        if let Some(why) = lock(&rate).add(calls, size, &config) {
+            process.end(Some(why));
+            return;
+        }
+        match message {
+            FromPlugin::Result { id, answer } => {
+                let waiting = lock(&process.pending).as_mut().and_then(|p| p.remove(&id));
+                if let Some(waiting) = waiting {
+                    let _ = waiting.send(answer);
+                }
+            }
+            FromPlugin::Host { id, call, args } => {
+                let answer = host_call(&call, &args, &log);
+                let _ = process.out.send(ToPlugin::Result { id, answer });
+            }
+        }
+    }
+}
+
+/// The answer to the host call `call` with `args`.
+fn host_call(call: &str, args: &Json, log: &Mutex<Ring>) -> Answer {
+    match call {
+        "log" => {
+            let level = args["level"].as_str().unwrap_or("info");
+            let text = args["message"].as_str().unwrap_or_default();
+            let line = format!("[{}] {}\n", clipped(level), clipped(text));
+            lock(log).push(line.as_bytes());
+            Answer::Value(Json::Null)
+        }
+        _ => Answer::Error("unsupported".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

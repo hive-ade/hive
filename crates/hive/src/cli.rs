@@ -225,7 +225,11 @@ pub fn run() -> ExitCode {
             command: PluginCommand::Check { folder },
         } => {
             let installed = crate::plugins::file(&paths.settings());
-            match crate::plugins::check_command(&folder, &installed, &mut io::stdout()) {
+            // `hive-plugins` beside this program checks the component (31.2f).
+            let checker = crate::plugins::host::program();
+            let checker = checker.unwrap_or_else(|_| "hive-plugins".into());
+            let mut out = io::stdout();
+            match crate::plugins::check_command(&folder, &installed, &checker, &mut out) {
                 Ok(false) => return ExitCode::FAILURE,
                 done => done.map(drop),
             }
