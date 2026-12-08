@@ -122,7 +122,11 @@ async fn a_remote_service_has_no_plugins() {
     let mut daemon = crate::common::Daemon(hive.spawn().unwrap());
     crate::common::wait_until(|| std::os::unix::net::UnixStream::connect(env.socket()).is_ok());
     let mut app = env.connect(Role::App).await;
-    // Nothing of the plugins before the answer to a request sent after connecting.
+    // Nothing of the plugins before the answer to a request sent after connecting, nor a layout
+    // for saved settings that change it (31.2e).
+    let mut settings = hive_protocol::Settings::default();
+    settings.layout.0 = json!([{"hide": "titlebar.update"}]);
+    app.send(0, Control::SetSettings { settings }).await;
     app.send(0, Control::ListThemes).await;
     loop {
         let frame = app.next().await.expect("connection closed");
