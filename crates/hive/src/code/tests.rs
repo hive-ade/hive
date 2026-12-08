@@ -2453,6 +2453,9 @@ async fn an_items_docs_and_import_come_from_resolving_it_or_from_the_list() {
     assert_eq!(asked[0]["label"], "console");
     assert_eq!(asked[0]["documentation"], "The console.");
     assert!(asked[0].get("textDocument").is_none());
+    // A resolve the server fails: the list's own item (its import).
+    let own = vec![change(0, 0, "import x;\n")];
+    assert_eq!(resolve(&fixture, 0, (1, 5), 2).await, doc("", own));
     // Another completion's item, or one past its items: nothing.
     assert_eq!(resolve(&fixture, 0, (9, 1), 2).await, doc("", vec![]));
     assert_eq!(resolve(&fixture, 0, (1, 6), 2).await, doc("", vec![]));
@@ -2467,7 +2470,7 @@ async fn an_items_docs_and_import_come_from_resolving_it_or_from_the_list() {
     assert_eq!(resolve(&fixture, 0, (1, 1), 3).await, None);
     fixture.manager.forget_session(1);
     assert!(fixture.manager.state().completions.is_empty());
-    assert_eq!(fixture.logged("completionItem/resolve", 1).await.len(), 1);
+    assert_eq!(fixture.logged("completionItem/resolve", 2).await.len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

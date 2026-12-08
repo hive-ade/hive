@@ -42,7 +42,8 @@
  *                 31.5) and answers `textDocument/completion` by the position's line: 0 a list of
  *                 eight items (one the word "cons" does not match, snippets, a text edit to the
  *                 position, an import, a range on line 9), 1 a bare list of one, 2 250 items "c000"…,
- *                 3 an error, any other `null`; `completionItem/resolve` with its docs (and for
+ *                 3 an error, any other `null`; `completionItem/resolve` with its docs (for
+ *                 `consImport` an error; and for
  *                 `console` an import)
  *   complete-late as `complete`, answering completions and resolves 0.5 s late
  *   complete-noresolve  offers `completionProvider: {}` (no resolving; answered as `complete`)
@@ -317,6 +318,12 @@ static void complete(long id, long line, long character) {
  * for `console` an import. */
 static void resolve(long id, const char *label) {
   char reply[1024];
+  if (strcmp(label, "consImport") == 0) {
+    snprintf(reply, sizeof reply,
+             "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"error\":{\"code\":-32603,\"message\":\"no\"}}", id);
+    send_body(reply);
+    return;
+  }
   snprintf(reply, sizeof reply,
            "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"label\":\"%s\",\"detail\":\"resolved %s\","
            "\"documentation\":{\"kind\":\"markdown\",\"value\":\"Docs of *%s*\"}%s}}",
