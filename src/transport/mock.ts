@@ -2469,7 +2469,9 @@ export function createMockTransport(
     async codeOpen(worktree, path, text) {
       code.codeOpen(worktree, path, text);
     },
-    async codeEdit() {},
+    async codeEdit(worktree, path, _seq, changes) {
+      code.codeEdit(worktree, path, changes);
+    },
     async codeClose(worktree, path) {
       code.codeClose(worktree, path);
     },
@@ -2491,6 +2493,12 @@ export function createMockTransport(
     async cancelQuery() {},
     async hover(id, worktree, path) {
       code.hover(id, worktree, path);
+    },
+    async complete(id, worktree, path, _seq, at, explicit) {
+      code.complete(id, worktree, path, at, explicit);
+    },
+    async resolveCompletion(id, _worktree, _path, _seq, completion, index) {
+      code.resolveCompletion(id, completion, index);
     },
     async outline(id, worktree, path) {
       code.outline(id, worktree, path);

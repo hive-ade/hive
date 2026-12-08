@@ -1,4 +1,5 @@
 import type {
+  CodeChange,
   CodeDiagnostic,
   CodeServerInfo,
   CodeStatus,
@@ -84,6 +85,55 @@ export function mockDiagnostics(text: string): CodeDiagnostic[] {
 /** What `hover` answers over a name of a TypeScript file whose server is ready. */
 export const MOCK_HOVER =
   "```typescript\nfunction greet(name: string): string\n```\n\nSays hello to **name**.";
+
+/**
+ * What the fake TypeScript server completes (31.5), in its order: typing `cons` shows what
+ * the human's screenshot of Zed shows. `text` is what accepting inserts (a snippet already made
+ * plain text by the service), `docs` the selected item's Markdown, `import` an edit at the
+ * file's start that comes when it is resolved.
+ */
+export const MOCK_COMPLETIONS: {
+  label: string;
+  detail: string | null;
+  text?: string;
+  docs?: string;
+  import?: string;
+}[] = [
+  { label: "const", detail: null },
+  {
+    label: "console",
+    detail: "var console: Console",
+    docs: "```typescript\nvar console: Console\n```\n\nThe **console** object gives access to the debugging console.",
+  },
+  { label: "ConstantSourceNode", detail: "interface ConstantSourceNode" },
+  { label: "constructor", detail: null },
+  {
+    label: "consoleLog",
+    detail: "function consoleLog(message: string): void",
+    text: "consoleLog(message)",
+  },
+  { label: "Console", detail: "interface Console" },
+  { label: "continue", detail: null },
+  { label: "confirm", detail: "function confirm(message?: string): boolean" },
+  { label: "ConvolverNode", detail: "interface ConvolverNode" },
+  {
+    label: "CountQueuingStrategy",
+    detail:
+      "var CountQueuingStrategy: { new (init: QueuingStrategyInit): CountQueuingStrategy; prototype: CountQueuingStrategy }",
+  },
+  { label: "CompositionEvent", detail: "interface CompositionEvent" },
+  { label: "close", detail: "function close(): void" },
+  { label: "closed", detail: "var closed: boolean" },
+  { label: "clearTimeout", detail: "function clearTimeout(id: number | undefined): void" },
+  { label: "crypto", detail: "var crypto: Crypto" },
+  { label: "customElements", detail: "var customElements: CustomElementRegistry" },
+  {
+    label: "formatPrice",
+    detail: "function formatPrice(cents: number): string",
+    docs: "```typescript\nfunction formatPrice(cents: number): string\n```\n\nFormats a price in cents.",
+    import: 'import { formatPrice } from "./price";\n',
+  },
+];
 
 /** The fake service's language for a file, by its name (the service decides it). */
 function language(path: string): string | null {
@@ -207,10 +257,53 @@ export function createMockCode(
     );
     return open.has(`${worktree}\n${path}`) && up;
   }
+  /** Each open file's text as the editor has it now, its edits applied (31.5). */
+  const buffers = new Map<string, string>();
+  /** The last completion answered: its id and the items it listed. */
+  let completed: { id: number; items: typeof MOCK_COMPLETIONS } = { id: 0, items: [] };
   return {
     codeOpen(worktree: string, path: string, text = "") {
       open.set(`${worktree}\n${path}`, { worktree, path, text });
+      buffers.set(`${worktree}\n${path}`, text);
       for (const m of statusOf(worktree, path)) send(m);
+    },
+    /** The editor's changes, each on the text the one before left (UTF-16 offsets). */
+    codeEdit(worktree: string, path: string, changes: CodeChange[]) {
+      const key = `${worktree}\n${path}`;
+      let text = buffers.get(key);
+      if (text === undefined) return;
+      for (const c of changes) text = text.slice(0, c.from) + c.text + text.slice(c.to);
+      buffers.set(key, text);
+    },
+    /**
+     * `complete` (31.5): a ready server's items after a word or a `.`, or when asked, each
+     * replacing the word typed before `at`; else none.
+     */
+    complete(id: number, worktree: string, path: string, at: number, explicit: boolean) {
+      const text = buffers.get(`${worktree}\n${path}`) ?? "";
+      let from = Math.min(at, text.length);
+      while (from > 0 && WORD.test(text[from - 1] ?? "")) from--;
+      const asked = explicit || from < at || text[at - 1] === ".";
+      const items = ready(worktree, path) && asked ? MOCK_COMPLETIONS : [];
+      completed = { id, items };
+      send({
+        type: "completions",
+        id,
+        from,
+        items: items.map((item) => ({
+          label: item.label,
+          detail: item.detail,
+          edit: { from, to: at, text: item.text ?? item.label },
+          edits: [],
+        })),
+        incomplete: false,
+      });
+    },
+    /** `resolve_completion`: the item's docs, and its import, from the last completion. */
+    resolveCompletion(id: number, completion: number, index: number) {
+      const item = completion === completed.id ? completed.items[index] : undefined;
+      const edits = item?.import ? [{ from: 0, to: 0, text: item.import }] : [];
+      send({ type: "completion_doc", id, markdown: item?.docs ?? "", edits });
     },
     codeClose(worktree: string, path: string) {
       open.delete(`${worktree}\n${path}`);

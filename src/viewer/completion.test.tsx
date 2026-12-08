@@ -1,0 +1,446 @@
+import { afterEach, expect, test } from "bun:test";
+import {
+  acceptCompletion,
+  type Completion,
+  CompletionContext,
+  type CompletionResult,
+  closeCompletion,
+  completionStatus,
+  currentCompletions,
+  moveCompletionSelection,
+  selectedCompletion,
+} from "@codemirror/autocomplete";
+import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorView, type Rect } from "@codemirror/view";
+import { act } from "@testing-library/react";
+import { onMessage } from "../connect";
+import type { CompletionItem } from "../protocol";
+import {
+  belowList,
+  type CompletionAsk,
+  completeHere,
+  completion,
+  completionAnswered,
+  completionSource,
+} from "./completion";
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+let views: EditorView[] = [];
+afterEach(() => {
+  for (const v of views) v.destroy();
+  views = [];
+  document.body.innerHTML = "";
+});
+
+/** What the editor asked the service, and an `ask` recording it (on the host `on`). */
+function recorder(on: string | null = null, allowed = true) {
+  const asked: { id: number; at: number; explicit: boolean }[] = [];
+  const resolved: { id: number; of: number; index: number }[] = [];
+  const cancelled: number[] = [];
+  const failing = { complete: false, resolve: false };
+  const ask: CompletionAsk = {
+    on,
+    allowed: () => allowed,
+    complete: async (id, at, explicit) => {
+      if (failing.complete) throw new Error("down");
+      asked.push({ id, at, explicit });
+    },
+    resolve: async (id, of, index) => {
+      if (failing.resolve) throw new Error("down");
+      resolved.push({ id, of, index });
+    },
+    cancel: (id) => cancelled.push(id),
+  };
+  return { ask, asked, resolved, cancelled, failing };
+}
+
+/** A view of `doc`, the cursor at `at`, with completion asked through `ask`. */
+function editor(doc: string, at: number, ask: CompletionAsk) {
+  const parent = document.createElement("div");
+  parent.className = "code-view";
+  document.body.appendChild(parent);
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc,
+      selection: EditorSelection.cursor(at),
+      extensions: [completion(ask)],
+    }),
+  });
+  views.push(view);
+  return view;
+}
+
+const item = (label: string, from: number, to: number, text = label): CompletionItem => ({
+  label,
+  detail: null,
+  edit: { from, to, text },
+  edits: [],
+});
+
+/** Asks `source` at the view's cursor; the context, to abort it, and the result's promise. */
+function asking(view: EditorView, ask: CompletionAsk, explicit = false) {
+  const context = new CompletionContext(view.state, view.state.selection.main.head, explicit, view);
+  const result = completionSource(ask)(context) as Promise<CompletionResult | null>;
+  return { context, result };
+}
+
+test("the popup's items are the service's, matched by label in its order (31.5)", async () => {
+  const { ask, asked } = recorder("gpu-box");
+  const view = editor("x cons", 6, ask);
+  const { result } = asking(view, ask, true);
+  expect(asked).toEqual([{ id: asked[0]?.id as number, at: 6, explicit: true }]);
+  const id = asked[0]?.id as number;
+  const items = [
+    { ...item("const", 2, 6), detail: null },
+    { ...item("console", 2, 6), detail: "var console: Console" },
+  ];
+  // From another host, or for another query: not this one's.
+  completionAnswered({ id, from: 2, items: [], incomplete: false });
+  completionAnswered({ id: id + 1, from: 2, items, incomplete: false, host: "gpu-box" });
+  completionAnswered({ id, from: 2, items, incomplete: false, host: "gpu-box" });
+  const got = (await result) as CompletionResult;
+  expect(got.from).toBe(2);
+  expect(got.options.map((o) => [o.label, o.detail, o.sortText])).toEqual([
+    ["const", undefined, "0000"],
+    ["console", "var console: Console", "0001"],
+  ]);
+  // Typing on filters these while it stays a word; an incomplete list is asked again.
+  expect(got.validFor).toBeInstanceOf(RegExp);
+  expect((got.validFor as RegExp).test("consé_$1")).toBe(true);
+  expect((got.validFor as RegExp).test("a.")).toBe(false);
+  const again = asking(view, ask);
+  completionAnswered({
+    id: asked[1]?.id as number,
+    from: 2,
+    items,
+    incomplete: true,
+    host: "gpu-box",
+  });
+  expect(((await again.result) as CompletionResult).validFor).toBeUndefined();
+});
+
+test("an item whose edit is not around the cursor is left out, and none is no popup", async () => {
+  const { ask, asked } = recorder();
+  const view = editor("ab cd", 4, ask);
+  const { result } = asking(view, ask);
+  const items = [
+    item("before", 0, 2),
+    item("after", 5, 5),
+    item("past", 4, 9),
+    item("negative", -1, 4),
+    item("kept", 3, 4),
+  ];
+  // A start past the cursor is the cursor.
+  completionAnswered({ id: asked[0]?.id as number, from: 5, items, incomplete: false });
+  const got = (await result) as CompletionResult;
+  expect([got.from, got.options.map((o) => o.label)]).toEqual([4, ["kept"]]);
+  const none = asking(view, ask);
+  completionAnswered({ id: asked[1]?.id as number, from: 3, items: [], incomplete: false });
+  expect(await none.result).toBeNull();
+  const negative = asking(view, ask);
+  completionAnswered({
+    id: asked[2]?.id as number,
+    from: -1,
+    items: [item("k", 4, 4)],
+    incomplete: false,
+  });
+  expect(((await negative.result) as CompletionResult).from).toBe(4);
+});
+
+test("typing on cancels the query, a refused one or a teammate's shows nothing", async () => {
+  const { ask, asked, cancelled, failing } = recorder();
+  const view = editor("co", 2, ask);
+  const { context, result } = asking(view, ask);
+  const id = asked[0]?.id as number;
+  // CodeMirror aborts it on a change of the text: its listeners, as it calls them.
+  const listeners = (context as unknown as { abortListeners: (() => void)[] }).abortListeners;
+  for (const abort of listeners) abort();
+  expect(await result).toBeNull();
+  expect(cancelled).toEqual([id]);
+  // Its late answer is nobody's.
+  completionAnswered({ id, from: 0, items: [item("co", 0, 2)], incomplete: false });
+  failing.complete = true;
+  expect(await asking(view, ask).result).toBeNull();
+  // Aborted after it failed: nothing more to cancel.
+  expect(cancelled).toEqual([id]);
+  const teammate = recorder(null, false);
+  const context2 = new CompletionContext(view.state, 2, true, view);
+  expect(completionSource(teammate.ask)(context2)).toBeNull();
+  expect(teammate.asked).toEqual([]);
+});
+
+/** The options of a result answered with `items` (from `from`) for a view of `doc` at `at`. */
+async function options(doc: string, at: number, items: CompletionItem[], from: number) {
+  const recorded = recorder();
+  const view = editor(doc, at, recorded.ask);
+  const { result } = asking(view, recorded.ask);
+  const id = recorded.asked[0]?.id as number;
+  completionAnswered({ id, from, items, incomplete: false });
+  const got = (await result) as CompletionResult;
+  return {
+    ...recorded,
+    view,
+    id,
+    got,
+    option: (label: string) => got.options.find((o) => o.label === label) as Completion,
+  };
+}
+
+/** Applies `option` as CodeMirror does once the text from `from` to the cursor was typed. */
+function apply(view: EditorView, option: Completion, from: number) {
+  const head = view.state.selection.main.head;
+  (option.apply as (v: EditorView, c: Completion, f: number, t: number) => void)(
+    view,
+    option,
+    from,
+    head,
+  );
+}
+
+test("accepting applies the item's edit, moved by what was typed since, its imports first", async () => {
+  const doc = "let x;\nfoo.co(1)";
+  const edited = {
+    ...item("count", 11, 13, "count"),
+    edits: [{ from: 0, to: 0, text: "import c;\n" }],
+  };
+  const replacing = item("cost", 11, 16, "cost()");
+  const { view, option } = await options(doc, 13, [edited, replacing], 11);
+  // "u" typed after the answer: the popup still offers it.
+  view.dispatch({ changes: { from: 13, insert: "u" }, selection: { anchor: 14 } });
+  apply(view, option("count"), 11);
+  expect(view.state.doc.toString()).toBe("import c;\nlet x;\nfoo.count(1)");
+  expect(view.state.selection.main.head).toBe("import c;\nlet x;\nfoo.count".length);
+  view.dispatch({
+    changes: { from: 0, to: view.state.doc.length, insert: doc },
+    selection: { anchor: 13 },
+  });
+  // An edit past the cursor takes what follows it too ("(1)" here).
+  apply(view, option("cost"), 11);
+  expect(view.state.doc.toString()).toBe("let x;\nfoo.cost()");
+  expect(view.state.selection.main.head).toBe(view.state.doc.length);
+});
+
+test("imports that overlap, reach past the word or leave the text are not applied", async () => {
+  const doc = "ab cd";
+  const bad = [
+    [{ from: 0, to: 4, text: "x" }],
+    [
+      { from: 0, to: 2, text: "x" },
+      { from: 1, to: 2, text: "y" },
+    ],
+    [{ from: 2, to: 1, text: "x" }],
+    [{ from: -1, to: 0, text: "x" }],
+  ];
+  for (const edits of bad) {
+    const { view, option } = await options(doc, 5, [{ ...item("cdx", 3, 5), edits }], 3);
+    apply(view, option("cdx"), 3);
+    expect(view.state.doc.toString()).toBe("ab cdx");
+  }
+  // Two apart, given out of order: both.
+  const edits = [
+    { from: 2, to: 2, text: "2" },
+    { from: 0, to: 0, text: "1" },
+  ];
+  const { view, option } = await options(doc, 5, [{ ...item("cdx", 3, 5), edits }], 3);
+  apply(view, option("cdx"), 3);
+  expect(view.state.doc.toString()).toBe("1ab2 cdx");
+});
+
+/** The info `option` shows: its DOM's text, or null. */
+async function info(option: Completion): Promise<HTMLElement | null> {
+  let shown: { dom: Node; destroy?: () => void } | null = null;
+  await act(async () => {
+    shown = (await (option.info as (c: Completion) => Promise<typeof shown>)(option)) ?? null;
+  });
+  const got = shown as { dom: Node; destroy?: () => void } | null;
+  if (!got) return null;
+  // As it showed, before it is taken down.
+  const dom = got.dom.cloneNode(true) as HTMLElement;
+  await act(async () => {
+    got.destroy?.();
+    await Promise.resolve();
+  });
+  return dom;
+}
+
+test("the selected item's docs are asked once, sanitised, and its import comes with them", async () => {
+  const { view, option, resolved, cancelled, id } = await options(
+    "x co",
+    4,
+    [item("const", 2, 4), item("console", 2, 4)],
+    2,
+  );
+  const docs = info(option("console"));
+  expect(resolved).toEqual([{ id: resolved[0]?.id as number, of: id, index: 1 }]);
+  const markdown = "**console**\n\n<img src=x onerror=alert(1)><script>bad()</script>";
+  const imports = [{ from: 0, to: 0, text: "import { console } from 'c';\n" }];
+  completionAnswered({ id: resolved[0]?.id as number, markdown, edits: imports });
+  const dom = (await docs) as HTMLElement;
+  expect(dom.className).toBe("completion-doc");
+  expect(dom.querySelector("strong")?.textContent).toBe("console");
+  expect(dom.querySelector("script, img, [onerror]")).toBeNull();
+  // Asked again: the same answer, not asked again.
+  expect(((await info(option("console"))) as HTMLElement).textContent).toContain("console");
+  expect([resolved.length, cancelled]).toEqual([1, []]);
+  // The resolved import is the one applied.
+  apply(view, option("console"), 2);
+  expect(view.state.doc.toString()).toBe("import { console } from 'c';\nx console");
+  // An empty answer: no docs.
+  const other = await options("x co", 4, [item("const", 2, 4)], 2);
+  const none = info(other.option("const"));
+  completionAnswered({ id: other.resolved[0]?.id as number, markdown: "", edits: [] });
+  expect(await none).toBeNull();
+});
+
+test("a docs request that cannot go, or is passed over, is asked again later", async () => {
+  const recorded = await options("x co", 4, [item("const", 2, 4), item("console", 2, 4)], 2);
+  recorded.failing.resolve = true;
+  expect(await info(recorded.option("const"))).toBeNull();
+  recorded.failing.resolve = false;
+  const docsOf = (label: string) => {
+    const option = recorded.option(label);
+    return (option.info as (c: Completion) => Promise<unknown>)(option);
+  };
+  const again = docsOf("const");
+  expect(recorded.resolved).toHaveLength(1);
+  // Passed over for another before its answer: cancelled, and asked anew when selected again.
+  const other = docsOf("console");
+  expect(recorded.cancelled).toEqual([recorded.resolved[0]?.id as number]);
+  expect(await again).toBeNull();
+  completionAnswered({ id: recorded.resolved[1]?.id as number, markdown: "", edits: [] });
+  expect(await other).toBeNull();
+  const third = info(recorded.option("const"));
+  expect(recorded.resolved).toHaveLength(3);
+  completionAnswered({ id: recorded.resolved[2]?.id as number, markdown: "k", edits: [] });
+  expect(((await third) as HTMLElement).textContent).toContain("k");
+});
+
+test("an import known only once resolved is added after, if nothing changed meanwhile", async () => {
+  const late = await options("x co", 4, [item("const", 2, 4)], 2);
+  apply(late.view, late.option("const"), 2);
+  expect(late.view.state.doc.toString()).toBe("x const");
+  // Accepting asked for it.
+  expect(late.resolved).toHaveLength(1);
+  completionAnswered({
+    id: late.resolved[0]?.id as number,
+    markdown: "",
+    edits: [{ from: 0, to: 0, text: "i;\n" }],
+  });
+  await wait(0);
+  expect(late.view.state.doc.toString()).toBe("i;\nx const");
+  // Typed meanwhile: not added.
+  const typed = await options("x co", 4, [item("const", 2, 4)], 2);
+  apply(typed.view, typed.option("const"), 2);
+  typed.view.dispatch({ changes: { from: 7, insert: ";" } });
+  completionAnswered({
+    id: typed.resolved[0]?.id as number,
+    markdown: "",
+    edits: [{ from: 0, to: 0, text: "i;\n" }],
+  });
+  await wait(0);
+  expect(typed.view.state.doc.toString()).toBe("x const;");
+  // None came: nothing more. The list's own import: not asked again.
+  const empty = await options("x co", 4, [item("const", 2, 4)], 2);
+  apply(empty.view, empty.option("const"), 2);
+  completionAnswered({ id: empty.resolved[0]?.id as number, markdown: "", edits: [] });
+  await wait(0);
+  expect(empty.view.state.doc.toString()).toBe("x const");
+  const own = await options(
+    "x co",
+    4,
+    [{ ...item("const", 2, 4), edits: [{ from: 0, to: 0, text: "o;\n" }] }],
+    2,
+  );
+  apply(own.view, own.option("const"), 2);
+  expect([own.view.state.doc.toString(), own.resolved.length]).toEqual(["o;\nx const", 0]);
+});
+
+test("the docs show below the list, or above it when there is more room there", () => {
+  const rect = (top: number, bottom: number): Rect => ({ top, bottom, left: 10, right: 210 });
+  const view = editor("", 0, recorder().ask);
+  const space = rect(0, 600);
+  expect(belowList(view, rect(100, 300), rect(100, 120), rect(0, 200), space)).toEqual({
+    style: "top: 200px; left: 0; min-width: 200px",
+    class: "below",
+  });
+  expect(belowList(view, rect(300, 500), rect(300, 320), rect(0, 200), space)).toEqual({
+    style: "bottom: 200px; left: 0; min-width: 200px",
+    class: "above",
+  });
+  // Too tall either way: the side with more room.
+  expect(belowList(view, rect(100, 200), rect(100, 120), rect(0, 900), space).class).toBe("below");
+});
+
+test("typing a word opens the popup; Ctrl+Space's command, the keys, accept and Esc", async () => {
+  const { ask, asked } = recorder();
+  const view = editor("", 0, ask);
+  view.dispatch({
+    changes: { from: 0, insert: "co" },
+    selection: { anchor: 2 },
+    userEvent: "input.type",
+  });
+  await wait(150);
+  expect(asked.map((a) => [a.at, a.explicit])).toEqual([[2, false]]);
+  const items = [item("const", 0, 2), item("console", 0, 2)];
+  completionAnswered({ id: asked[0]?.id as number, from: 0, items, incomplete: false });
+  await wait(150);
+  expect(completionStatus(view.state)).toBe("active");
+  expect(currentCompletions(view.state).map((c) => c.label)).toEqual(["const", "console"]);
+  expect(view.dom.querySelector(".completion-popup")).not.toBeNull();
+  // CodeMirror takes no key in the popup's first 75 ms.
+  await wait(100);
+  expect(moveCompletionSelection(true)(view)).toBe(true);
+  expect(selectedCompletion(view.state)?.label).toBe("console");
+  expect(acceptCompletion(view)).toBe(true);
+  expect(view.state.doc.toString()).toBe("console");
+  // The keymap's "complete" in the editor shown: asked, explicitly, at the cursor.
+  completeHere();
+  await wait(100);
+  expect(asked.at(-1)).toMatchObject({ at: 7, explicit: true });
+  completionAnswered({
+    id: asked.at(-1)?.id as number,
+    from: 0,
+    items: [item("console", 0, 7)],
+    incomplete: false,
+  });
+  await wait(250);
+  expect(completionStatus(view.state)).toBe("active");
+  expect(closeCompletion(view)).toBe(true);
+  expect(completionStatus(view.state)).toBeNull();
+  // The keys of the popup are its own only while it is open.
+  const keys = ["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Enter", "Tab", "Escape"];
+  for (const key of keys) {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    view.contentDOM.dispatchEvent(event);
+    expect([key, event.defaultPrevented]).toEqual([key, false]);
+  }
+});
+
+test("a completion answer from the service reaches the query waiting for it", async () => {
+  const { ask, asked } = recorder();
+  const view = editor("co", 2, ask);
+  const { result } = asking(view, ask);
+  onMessage({
+    type: "completions",
+    id: asked[0]?.id as number,
+    from: 0,
+    items: [item("co", 0, 2)],
+    incomplete: false,
+  });
+  expect(((await result) as CompletionResult).options).toHaveLength(1);
+  const docs = await options("co", 2, [item("co", 0, 2)], 0);
+  const shown = info(docs.option("co"));
+  onMessage({
+    type: "completion_doc",
+    id: docs.resolved[0]?.id as number,
+    markdown: "d",
+    edits: [],
+  });
+  expect(((await shown) as HTMLElement).textContent).toContain("d");
+});
+
+test("no editor shown: the command does nothing", () => {
+  expect(() => completeHere()).not.toThrow();
+});

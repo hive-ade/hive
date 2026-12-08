@@ -242,6 +242,8 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   code_servers: { servers: true },
   occurrences: { id: true, ranges: true, source: true },
   hover_info: { id: true, markdown: true, range: true },
+  completions: { id: true, from: true, items: true, incomplete: true },
+  completion_doc: { id: true, markdown: true, edits: true },
   references: { id: true, symbol: true, files: true, source: true, truncated: true, error: true },
   definition: { id: true, locations: true },
   symbols: { id: true, items: true, truncated: true, error: true },
