@@ -427,6 +427,92 @@ fn references_and_definitions_are_capped_and_their_paths_and_words_clipped() {
 }
 
 #[test]
+fn a_remote_s_completions_are_capped_clipped_and_their_texts_never_cut() {
+    assert_eq!(
+        (
+            COMPLETIONS,
+            COMPLETION_EDITS,
+            COMPLETION_TEXT,
+            COMPLETION_DOC
+        ),
+        (200, 8, 4096, 32_768)
+    );
+    let edit = |text: &str| json!({"from": 0, "to": 0, "text": text});
+    let item = |edits: usize| json!({"label": "l", "detail": null, "edit": edit("x"), "edits": vec![edit("i"); edits]});
+    let completions = |items: Vec<Value>| json!({"type": "completions", "id": 1, "from": 0, "items": items, "incomplete": false});
+    assert_eq!(check(&mut completions(vec![item(0); COMPLETIONS])), Ok(()));
+    let over = format!(
+        "sent {} completions, over the {COMPLETIONS} the app takes",
+        COMPLETIONS + 1
+    );
+    assert_eq!(
+        check(&mut completions(vec![item(0); COMPLETIONS + 1])),
+        Err(over)
+    );
+    assert_eq!(
+        check(&mut completions(vec![item(1), item(COMPLETION_EDITS)])),
+        Ok(())
+    );
+    let over = format!(
+        "sent a completion with {} edits, over the {COMPLETION_EDITS} the app takes",
+        COMPLETION_EDITS + 1
+    );
+    let many = completions(vec![item(0), item(COMPLETION_EDITS + 1)]);
+    assert_eq!(check(&mut many.clone()), Err(over.clone()));
+    let doc = |edits: usize, markdown: String| json!({"type": "completion_doc", "id": 2, "markdown": markdown, "edits": vec![edit("i"); edits]});
+    assert_eq!(check(&mut doc(COMPLETION_EDITS, String::new())), Ok(()));
+    assert_eq!(
+        check(&mut doc(COMPLETION_EDITS + 1, String::new())),
+        Err(over)
+    );
+    // Only in their own messages.
+    let other = json!({"type": "symbols", "items": vec![item(COMPLETION_EDITS + 1); 3]});
+    assert_eq!(check(&mut other.clone()), Ok(()));
+    // Labels and details clipped, the docs at 32 KiB on a character's boundary.
+    let mut long = completions(vec![item(0)]);
+    long["items"][0]["label"] = json!("l".repeat(101));
+    long["items"][0]["detail"] = json!("d".repeat(201));
+    check(&mut long).unwrap();
+    assert_eq!(long["items"][0]["label"], format!("{}…", "l".repeat(100)));
+    assert_eq!(long["items"][0]["detail"], format!("{}…", "d".repeat(200)));
+    let mut big = doc(0, format!("a{}", "é".repeat(COMPLETION_DOC)));
+    check(&mut big).unwrap();
+    assert_eq!(
+        big["markdown"],
+        format!("a{}", "é".repeat(COMPLETION_DOC / 2 - 1))
+    );
+    // A text to insert: kept whole up to its most (past `TEXT`), refused past it.
+    let mut longest = completions(vec![item(0)]);
+    longest["items"][0]["edit"] = edit(&"t".repeat(COMPLETION_TEXT));
+    longest["items"][0]["edits"] = json!([edit(&"i".repeat(COMPLETION_TEXT))]);
+    check(&mut longest).unwrap();
+    assert_eq!(
+        longest["items"][0]["edit"]["text"].as_str().map(str::len),
+        Some(COMPLETION_TEXT)
+    );
+    assert_eq!(
+        longest["items"][0]["edits"][0]["text"]
+            .as_str()
+            .map(str::len),
+        Some(COMPLETION_TEXT)
+    );
+    let too_long = format!(
+        "sent a completion's text of {} bytes, over the {COMPLETION_TEXT} the app takes",
+        COMPLETION_TEXT + 1
+    );
+    let mut past = completions(vec![item(0)]);
+    past["items"][0]["edit"] = edit(&"t".repeat(COMPLETION_TEXT + 1));
+    assert_eq!(check(&mut past), Err(too_long.clone()));
+    let mut import = doc(0, String::new());
+    import["edits"] = json!([edit(&"t".repeat(COMPLETION_TEXT + 1))]);
+    assert_eq!(check(&mut import), Err(too_long));
+    // Elsewhere a `text` is still clipped as before.
+    let mut log = json!({"type": "notice", "text": "t".repeat(TEXT + 1)});
+    check(&mut log).unwrap();
+    assert_eq!(log["text"], format!("{}…", "t".repeat(TEXT)));
+}
+
+#[test]
 fn quitting_follows_a_bounded_set_of_agents() {
     let mut link = Link::default();
     let working = |id: &str| json!({"type": "agent_state", "id": id, "state": "working"});

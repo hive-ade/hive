@@ -16,6 +16,7 @@
 //! - **Queries** (30.2b–30.4c): [`Manager::request`] sends any request about an open file and
 //!   waits for its answer, which a later [`Manager::cancel`] ends; [`capped`] cuts a list.
 
+mod completion;
 mod diagnostics;
 pub mod discover;
 mod hover;
@@ -25,6 +26,7 @@ pub mod outline;
 mod queries;
 pub mod references;
 mod server;
+mod snippet;
 pub mod text;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -204,6 +206,9 @@ struct State {
     queries: queries::Queries,
     /// The paths outside the worktrees each session's definitions named (30.3, Q5).
     named: HashMap<u64, std::collections::VecDeque<PathBuf>>,
+    /// Each session's last completion, its items as the server gave them, for their docs
+    /// (31.5).
+    completions: HashMap<u64, completion::Kept>,
 }
 
 /// An open file.
@@ -819,6 +824,7 @@ impl Manager {
         let mut state = self.state();
         state.queries.forget(session);
         state.named.remove(&session);
+        state.completions.remove(&session);
         let ids: Vec<(String, String)> = (state.docs.iter())
             .filter(|(_, doc)| doc.sessions.contains_key(&session))
             .map(|(id, _)| id.clone())
@@ -964,7 +970,22 @@ impl Manager {
         (session, seq): (u64, u64),
         (worktree, path): (&str, &str),
         method: &str,
-        mut params: Map<String, Value>,
+        params: Map<String, Value>,
+        id: Option<u64>,
+    ) -> Result<Value, QueryError> {
+        let place = (worktree, path);
+        self.ask((session, seq), place, method, (params, true), id)
+            .await
+    }
+
+    /// [`Manager::request`], the file named in `params` as `textDocument` only with `named`
+    /// (31.5: `completionItem/resolve`'s parameters are the item alone).
+    async fn ask(
+        &self,
+        (session, seq): (u64, u64),
+        (worktree, path): (&str, &str),
+        method: &str,
+        (mut params, named): (Map<String, Value>, bool),
         id: Option<u64>,
     ) -> Result<Value, QueryError> {
         let id = id.map(|id| (session, id));
@@ -993,8 +1014,10 @@ impl Manager {
                 Some(id) => Some(self.query(&mut state, id).ok_or(QueryError::Cancelled)?),
                 None => None,
             };
-            let uri = lsp::uri(&PathBuf::from(worktree).join(path).to_string_lossy());
-            params.insert("textDocument".to_owned(), json!({ "uri": uri }));
+            if named {
+                let uri = lsp::uri(&PathBuf::from(worktree).join(path).to_string_lossy());
+                params.insert("textDocument".to_owned(), json!({ "uri": uri }));
+            }
             let (lsp_id, answer) = running.send(method, Value::Object(params));
             (running, lsp_id, answer, query)
         };

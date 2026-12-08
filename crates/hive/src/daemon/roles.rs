@@ -263,6 +263,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::FindReferences { .. }
         | Control::FindDefinition { .. }
         | Control::Outline { .. }
+        // Completion (31.5): questions to the owner's servers, as `hover`.
+        | Control::Complete { .. }
+        | Control::ResolveCompletion { .. }
         | Control::ListAgents => Rule::NotAllowed,
         Control::AgentListed { .. }
         | Control::AgentsListed
@@ -272,6 +275,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::Occurrences { .. }
         | Control::CodeDiagnostics { .. }
         | Control::HoverInfo { .. }
+        | Control::Completions { .. }
+        | Control::CompletionDoc { .. }
         | Control::References { .. }
         | Control::Definition { .. }
         | Control::Symbols { .. }
@@ -510,7 +515,8 @@ tables! {
             | CodeOpen | CodeEdit | CodeClose | CodeStatus | RestartCodeServer | TrustProject
             | GetCodeLog | CodeLog | ListCodeServers | CodeServers | Hover | HoverInfo
             | FindOccurrences | Occurrences | CancelQuery | Outline | Symbols | FindReferences
-            | References | FindDefinition | Definition | CodeDiagnostics;
+            | References | FindDefinition | Definition | CodeDiagnostics | Complete | Completions
+            | ResolveCompletion | CompletionDoc;
     }
 }
 

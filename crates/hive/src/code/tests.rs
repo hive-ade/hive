@@ -2,7 +2,9 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use hive_protocol::{CodeRange, CodeServerSetting, HOVER_LIMIT, ProjectSettings};
+use hive_protocol::{
+    COMPLETION_ITEMS, CodeRange, CodeServerSetting, CompletionItem, HOVER_LIMIT, ProjectSettings,
+};
 
 use super::references::{Kind, Located, Location};
 
@@ -2274,4 +2276,312 @@ async fn an_outline_asked_before_its_server_is_up_says_it_is_not_ready() {
         error.as_deref(),
         Some("The language server is not ready yet")
     );
+}
+
+/// The text completions are asked about (31.5): the fake server answers by line.
+const TYPED: &str = "x cons\nab.\nc\nq\nr\n";
+
+/// `complete` `id` of session 1 at `seq`, at the offset `at` of `a.fk`.
+async fn complete(
+    fixture: &Fixture,
+    seq: u64,
+    at: u32,
+    id: u64,
+    explicit: bool,
+) -> Option<Control> {
+    let w = fixture.worktree("w");
+    let place = (w.as_str(), "a.fk");
+    fixture
+        .manager
+        .complete((1, seq), place, (at, id), explicit)
+        .await
+}
+
+/// `resolve_completion` `id` of session 1 at `seq`: item `index` of the completion `of`.
+async fn resolve(fixture: &Fixture, seq: u64, (of, index): (u64, u32), id: u64) -> Option<Control> {
+    let w = fixture.worktree("w");
+    let place = (w.as_str(), "a.fk");
+    let asked = fixture
+        .manager
+        .resolve_completion((1, seq), place, (of, index), id);
+    asked.await
+}
+
+fn change(from: u32, to: u32, text: &str) -> CodeChange {
+    let text = text.to_owned();
+    CodeChange { from, to, text }
+}
+
+fn item(label: &str, detail: Option<&str>, edit: CodeChange) -> CompletionItem {
+    CompletionItem {
+        label: label.to_owned(),
+        detail: detail.map(str::to_owned),
+        edit,
+        edits: Vec::new(),
+    }
+}
+
+fn completions(
+    id: u64,
+    from: u32,
+    items: Vec<CompletionItem>,
+    incomplete: bool,
+) -> Option<Control> {
+    Some(Control::Completions {
+        id,
+        from,
+        items,
+        incomplete,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn completions_are_the_servers_items_the_word_matches_in_its_order_as_offsets() {
+    let mut fixture = Fixture::new(&["complete"]);
+    fixture.open("a.fk", TYPED);
+    fixture.status(CodeState::Ready).await;
+    let typed = change(2, 6, "const");
+    let mut import = item("consImport", None, change(2, 6, "consImport"));
+    import.edits = vec![change(0, 0, "import x;\n")];
+    let expected = vec![
+        item("const", None, typed),
+        item(
+            "console",
+            Some("var console: Console"),
+            change(2, 6, "console"),
+        ),
+        item(
+            "ConstantSourceNode",
+            Some("interface ConstantSourceNode"),
+            change(2, 6, "ConstantSourceNode"),
+        ),
+        item("consLog", None, change(2, 6, "console.log(msg)")),
+        item("consEdit", None, change(2, 6, "constEdited")),
+        import,
+    ];
+    assert_eq!(
+        complete(&fixture, 0, 6, 1, false).await,
+        completions(1, 2, expected, false)
+    );
+    let asked = fixture.logged("textDocument/completion", 1).await;
+    let uri = lsp::uri(&format!("{}/a.fk", fixture.worktree("w")));
+    let params = json!({"position": {"line": 0, "character": 6}, "context": {"triggerKind": 1},
+        "textDocument": {"uri": uri}});
+    assert_eq!(asked[0], params);
+    // The items' raw values are kept for their docs, in the answer's order.
+    {
+        let state = fixture.manager.state();
+        let kept = &state.completions[&1];
+        let labels: Vec<&Value> = kept.items.iter().map(|item| &item["label"]).collect();
+        let order = [
+            "const",
+            "console",
+            "ConstantSourceNode",
+            "consLog",
+            "consEdit",
+            "consImport",
+        ];
+        assert_eq!(labels, order.map(Value::from).iter().collect::<Vec<_>>());
+        assert_eq!((kept.id, kept.path.as_str()), (1, "a.fk"));
+    }
+    // After a trigger character, the bare list's item at the cursor.
+    let len = vec![item("len", Some("usize"), change(10, 10, "len"))];
+    assert_eq!(
+        complete(&fixture, 0, 10, 2, false).await,
+        completions(2, 10, len, false)
+    );
+    let asked = fixture.logged("textDocument/completion", 2).await;
+    let dot = json!({"triggerKind": 2, "triggerCharacter": "."});
+    assert_eq!(asked[1]["context"], dot);
+    // Nothing typed there: no question, unless the keymap asked.
+    assert_eq!(
+        complete(&fixture, 0, 7, 3, false).await,
+        completions(3, 7, vec![], false)
+    );
+    let len = vec![item("len", Some("usize"), change(7, 7, "len"))];
+    assert_eq!(
+        complete(&fixture, 0, 7, 4, true).await,
+        completions(4, 7, len, false)
+    );
+    assert_eq!(fixture.logged("textDocument/completion", 3).await.len(), 3);
+    // 250 items: the first 200, and typing more asks again.
+    let Some(Control::Completions {
+        items, incomplete, ..
+    }) = complete(&fixture, 0, 12, 5, false).await
+    else {
+        panic!("no completions");
+    };
+    assert_eq!((items.len(), incomplete), (COMPLETION_ITEMS, true));
+    assert_eq!(
+        (items[0].label.as_str(), items[199].label.as_str()),
+        ("c000", "c199")
+    );
+    // An error, or `null`: nothing.
+    assert_eq!(
+        complete(&fixture, 0, 14, 6, false).await,
+        completions(6, 13, vec![], false)
+    );
+    assert_eq!(
+        complete(&fixture, 0, 16, 7, false).await,
+        completions(7, 15, vec![], false)
+    );
+    // A cursor past the text is at its end.
+    assert_eq!(
+        complete(&fixture, 0, 999, 8, false).await,
+        completions(8, 17, vec![], false)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_items_docs_and_import_come_from_resolving_it_or_from_the_list() {
+    let mut fixture = Fixture::new(&["complete"]);
+    fixture.open("a.fk", TYPED);
+    fixture.status(CodeState::Ready).await;
+    complete(&fixture, 0, 6, 1, false).await.unwrap();
+    let doc = |markdown: &str, edits| {
+        Some(Control::CompletionDoc {
+            id: 2,
+            markdown: markdown.to_owned(),
+            edits,
+        })
+    };
+    let resolved = "```fake\nresolved console\n```\n\nDocs of *console*";
+    let import = vec![change(0, 0, "import console;\n")];
+    assert_eq!(resolve(&fixture, 0, (1, 1), 2).await, doc(resolved, import));
+    // Asked with the item alone, as the server gave it.
+    let asked = fixture.logged("completionItem/resolve", 1).await;
+    assert_eq!(asked[0]["label"], "console");
+    assert_eq!(asked[0]["documentation"], "The console.");
+    assert!(asked[0].get("textDocument").is_none());
+    // Another completion's item, or one past its items: nothing.
+    assert_eq!(resolve(&fixture, 0, (9, 1), 2).await, doc("", vec![]));
+    assert_eq!(resolve(&fixture, 0, (1, 6), 2).await, doc("", vec![]));
+    // Another session's completions are not this one's.
+    let w = fixture.worktree("w");
+    let other = fixture
+        .manager
+        .resolve_completion((2, 0), (&w, "a.fk"), (1, 1), 2);
+    assert_eq!(other.await, doc("", vec![]));
+    // An older text: no answer; a session gone forgets its completion.
+    assert_eq!(fixture.edit(1, &[(17, 17, "z")]), Ok(()));
+    assert_eq!(resolve(&fixture, 0, (1, 1), 3).await, None);
+    fixture.manager.forget_session(1);
+    assert!(fixture.manager.state().completions.is_empty());
+    assert_eq!(fixture.logged("completionItem/resolve", 1).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_resolves_no_items_gives_the_lists_own_docs() {
+    let mut fixture = Fixture::new(&["complete-noresolve"]);
+    fixture.open("a.fk", TYPED);
+    fixture.status(CodeState::Ready).await;
+    complete(&fixture, 0, 6, 1, false).await.unwrap();
+    let doc = Some(Control::CompletionDoc {
+        id: 2,
+        markdown: "```fake\nvar console: Console\n```\n\nThe console\\.".to_owned(),
+        edits: Vec::new(),
+    });
+    assert_eq!(resolve(&fixture, 0, (1, 1), 2).await, doc);
+    // No trigger characters: a `.` asks nothing.
+    assert_eq!(
+        complete(&fixture, 0, 10, 3, false).await,
+        completions(3, 10, vec![], false)
+    );
+    let import = Some(Control::CompletionDoc {
+        id: 4,
+        markdown: String::new(),
+        edits: vec![change(0, 0, "import x;\n")],
+    });
+    assert_eq!(resolve(&fixture, 0, (1, 5), 4).await, import);
+    let log = log_lines(&fixture.log());
+    assert!(log.iter().all(|l| l["method"] != "completionItem/resolve"));
+    assert_eq!(fixture.logged("textDocument/completion", 1).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_cannot_complete_or_no_file_open_offers_nothing() {
+    let mut fixture = Fixture::new(&[]);
+    // No file open: nothing, at the cursor.
+    assert_eq!(
+        complete(&fixture, 0, 3, 1, true).await,
+        completions(1, 3, vec![], false)
+    );
+    let empty = Some(Control::CompletionDoc {
+        id: 2,
+        markdown: String::new(),
+        edits: Vec::new(),
+    });
+    assert_eq!(resolve(&fixture, 0, (1, 0), 2).await, empty);
+    fixture.open("a.fk", TYPED);
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(
+        complete(&fixture, 0, 6, 3, true).await,
+        completions(3, 2, vec![], false)
+    );
+    let log = log_lines(&fixture.log());
+    assert!(log.iter().all(|l| l["method"] != "textDocument/completion"));
+    assert!(fixture.manager.state().completions.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_completion_about_an_older_text_or_cancelled_is_not_answered() {
+    let mut fixture = Fixture::new(&["complete-late"]);
+    fixture.open("a.fk", TYPED);
+    fixture.status(CodeState::Ready).await;
+    let ask = |seq: u64, id: u64| {
+        let (asking, w) = (fixture.manager.clone(), fixture.worktree("w"));
+        tokio::spawn(async move {
+            asking
+                .complete((1, seq), (&w, "a.fk"), (6, id), false)
+                .await
+        })
+    };
+    // The text moved on while the server answered: dropped.
+    let late = ask(0, 1);
+    fixture.logged("textDocument/completion", 1).await;
+    assert_eq!(fixture.edit(1, &[(17, 17, "z")]), Ok(()));
+    assert_eq!(late.await.unwrap(), None);
+    // Asked about an older text: not asked of the server.
+    assert_eq!(complete(&fixture, 0, 6, 2, false).await, None);
+    // Cancelled while it waits: its server told.
+    let waiting = ask(1, 3);
+    fixture.logged("textDocument/completion", 2).await;
+    fixture.manager.cancel((1, 3));
+    assert_eq!(waiting.await.unwrap(), None);
+    fixture.logged("$/cancelRequest", 1).await;
+    // Cancelled before it started: neither asked nor answered, and so its docs.
+    fixture.manager.cancel((1, 4));
+    assert_eq!(complete(&fixture, 1, 6, 4, false).await, None);
+    fixture.manager.cancel((1, 5));
+    assert_eq!(resolve(&fixture, 1, (3, 0), 5).await, None);
+    assert_eq!(fixture.logged("textDocument/completion", 2).await.len(), 2);
+    assert!(fixture.manager.state().queries.idle());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resolve_cancelled_while_it_waits_is_not_answered() {
+    let mut fixture = Fixture::new(&["complete-late"]);
+    fixture.open("a.fk", "x cons");
+    fixture.status(CodeState::Ready).await;
+    complete(&fixture, 0, 6, 1, false).await.unwrap();
+    let (asking, w) = (fixture.manager.clone(), fixture.worktree("w"));
+    let resolving = tokio::spawn(async move {
+        asking
+            .resolve_completion((1, 0), (&w, "a.fk"), (1, 0), 2)
+            .await
+    });
+    fixture.logged("completionItem/resolve", 1).await;
+    fixture.manager.cancel((1, 2));
+    assert_eq!(resolving.await.unwrap(), None);
+    // Its text moved on while it was asked: not answered either.
+    let (asking, w) = (fixture.manager.clone(), fixture.worktree("w"));
+    let resolving = tokio::spawn(async move {
+        asking
+            .resolve_completion((1, 0), (&w, "a.fk"), (1, 0), 3)
+            .await
+    });
+    fixture.logged("completionItem/resolve", 2).await;
+    assert_eq!(fixture.edit(1, &[(0, 0, "y")]), Ok(()));
+    assert_eq!(resolving.await.unwrap(), None);
+    assert!(fixture.manager.state().queries.idle());
 }

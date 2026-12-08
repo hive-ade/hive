@@ -342,6 +342,48 @@ impl State {
         });
     }
 
+    /// `complete` `id` (31.5), off the frame loop: answered unless the text moved past `seq` or
+    /// it was cancelled (`cancel_query` ends the server's request).
+    pub(super) fn complete(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        (id, seq, at): (u64, u64, u32),
+        (worktree, path): (String, String),
+        explicit: bool,
+    ) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let place = (worktree.as_str(), path.as_str());
+            let asked = state
+                .code
+                .complete((session.id, seq), place, (at, id), explicit);
+            if let Some(reply) = asked.await {
+                state.reply(&session, 0, &reply);
+            }
+        });
+    }
+
+    /// `resolve_completion` `id` (31.5), off the frame loop: answered unless the text moved past
+    /// `seq` or it was cancelled.
+    pub(super) fn resolve_completion(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        (id, seq): (u64, u64),
+        (worktree, path): (String, String),
+        item: (u64, u32),
+    ) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let place = (worktree.as_str(), path.as_str());
+            let asked = state
+                .code
+                .resolve_completion((session.id, seq), place, item, id);
+            if let Some(reply) = asked.await {
+                state.reply(&session, 0, &reply);
+            }
+        });
+    }
+
     /// `hover` (30.4a), off the frame loop: always answered, empty when there is nothing to
     /// show.
     pub(super) fn hover(

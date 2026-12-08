@@ -1475,6 +1475,28 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         at: 9,
     };
     assert_eq!(service.control().await, (0, hover));
+    hive.complete(5, ("/r".into(), "a.rs".into()), 2, (9, true))
+        .unwrap();
+    let complete = Control::Complete {
+        id: 5,
+        worktree: "/r".into(),
+        path: "a.rs".into(),
+        seq: 2,
+        at: 9,
+        explicit: true,
+    };
+    assert_eq!(service.control().await, (0, complete));
+    hive.resolve_completion(6, ("/r".into(), "a.rs".into()), 2, (5, 1))
+        .unwrap();
+    let resolve = Control::ResolveCompletion {
+        id: 6,
+        worktree: "/r".into(),
+        path: "a.rs".into(),
+        seq: 2,
+        completion: 5,
+        index: 1,
+    };
+    assert_eq!(service.control().await, (0, resolve));
     hive.find_occurrences(4, ("/r".into(), "a.rs".into()), 2, 7)
         .unwrap();
     let find = Control::FindOccurrences {
@@ -2467,6 +2489,12 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     );
     assert_eq!(hive.cancel_query(1), not_connected);
     assert_eq!(hive.hover(1, "/r".into(), "a".into(), 0, 0), not_connected);
+    let place = || ("/r".to_owned(), "a".to_owned());
+    assert_eq!(hive.complete(1, place(), 0, (0, false)), not_connected);
+    assert_eq!(
+        hive.resolve_completion(1, place(), 0, (1, 0)),
+        not_connected
+    );
     let place = ("/r".to_owned(), "a".to_owned());
     assert_eq!(
         hive.find_references(1, place.clone(), 0, (0, "a".into())),
@@ -2796,6 +2824,8 @@ fn commands_reach_the_managed_hive() {
             find_occurrences,
             cancel_query,
             hover,
+            complete,
+            resolve_completion,
             find_references,
             find_definition,
             outline,
@@ -2955,6 +2985,9 @@ fn commands_reach_the_managed_hive() {
     let outline = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0});
     let code_server = json!({"worktree": "/r", "language": "rust"});
     let hover = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "at": 2});
+    let complete =
+        json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "cursor": [2, false]});
+    let resolve = json!({"id": 2, "worktree": "/r", "path": "a.rs", "seq": 0, "item": [1, 0]});
     let trust = json!({"project": "/r", "allowed": true});
     let find = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "at": 0});
     let references = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "word": [0, "a"]});
@@ -3033,6 +3066,8 @@ fn commands_reach_the_managed_hive() {
         ("find_occurrences", &find),
         ("cancel_query", &query),
         ("hover", &hover),
+        ("complete", &complete),
+        ("resolve_completion", &resolve),
         ("find_references", &references),
         ("find_definition", &find),
         ("outline", &outline),
@@ -3197,6 +3232,8 @@ fn commands_reach_the_managed_hive() {
         ("find_occurrences", find.clone()),
         ("cancel_query", query),
         ("hover", hover),
+        ("complete", complete),
+        ("resolve_completion", resolve),
         ("find_references", references),
         ("find_definition", find),
         ("outline", outline),
