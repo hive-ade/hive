@@ -672,9 +672,15 @@ fn commands_views_and_status_items_are_checked() {
             problems(json!({"views": [{"id": "v", "label": "V", "icon": bad, "place": "tab"}]}));
         assert_eq!(found.len(), 1, "{bad}");
     }
-    let icon = "a".repeat(32);
-    let view32 = json!({"id": "v", "label": "V", "icon": icon, "place": "tab"});
-    assert_eq!(problems(json!({ "views": [view32] })), none());
+    for icon in [
+        "a".repeat(32),
+        "git-branch-2".into(),
+        "9".into(),
+        "-".into(),
+    ] {
+        let view = json!({"id": "v", "label": "V", "icon": icon, "place": "tab"});
+        assert_eq!(problems(json!({ "views": [view] })), none(), "{icon}");
+    }
     assert_eq!(
         problems(json!({"views": [{"label": "V", "icon": "box", "place": "tab"}]})),
         ["views[0].id is missing"]

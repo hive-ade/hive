@@ -561,18 +561,25 @@ fn the_folder_holds_plugins_named_by_their_ids() {
             ),
         ]
     );
-    // The bad names are counted past the limit.
-    for i in 0..40 {
+    let folder = |hive: &Hive| -> Vec<String> {
+        let found = problems(&hive.read());
+        let named = found.into_iter().filter(|(plugin, _)| plugin.is_empty());
+        named.map(|(_, message)| message).collect()
+    };
+    // Every bad name is named up to the limit (with `gone`'s problem, which is a plugin's)…
+    for i in 0..31 {
         std::fs::create_dir(hive.dir.join(format!("Bad{i:02}"))).unwrap();
     }
-    let found = problems(&hive.read());
-    let folder: Vec<&str> = found
-        .iter()
-        .filter(|(plugin, _)| plugin.is_empty())
-        .map(|(_, message)| message.as_str())
-        .collect();
-    assert_eq!(folder.len(), PROBLEM_LIMIT + 1);
-    assert_eq!(folder[PROBLEM_LIMIT], "… and 9 more");
+    let at_limit = folder(&hive);
+    assert_eq!(at_limit.len(), PROBLEM_LIMIT);
+    assert!(at_limit.iter().all(|line| !line.starts_with('…')));
+    // …and counted past it.
+    for i in 31..40 {
+        std::fs::create_dir(hive.dir.join(format!("Bad{i:02}"))).unwrap();
+    }
+    let past = folder(&hive);
+    assert_eq!(past.len(), PROBLEM_LIMIT + 1);
+    assert_eq!(past[PROBLEM_LIMIT], "… and 9 more");
 }
 
 #[test]
