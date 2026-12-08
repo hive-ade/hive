@@ -266,7 +266,7 @@ fn its_address_space_is_capped_on_linux() {
         found
             .unwrap_or_default()
             .split_whitespace()
-            .skip(2)
+            .skip(name.split_whitespace().count())
             .take(2)
             .collect::<Vec<_>>()
             .join(" ")
