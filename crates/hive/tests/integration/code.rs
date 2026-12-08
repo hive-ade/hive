@@ -637,6 +637,17 @@ async fn completions_and_an_items_docs_are_answered_from_the_server() {
         edits: Vec::new(),
     };
     assert_eq!(completed(&mut app).await, docs_only);
+    // Cancelled before it started: not answered.
+    app.send(0, Control::CancelQuery { id: 7 }).await;
+    let cancelled = Control::ResolveCompletion {
+        id: 7,
+        worktree: root.clone(),
+        path: "a.fk".into(),
+        seq: 1,
+        completion: 2,
+        index: 0,
+    };
+    app.send(0, cancelled).await;
     let now = Control::Complete {
         id: 6,
         worktree: root.clone(),
