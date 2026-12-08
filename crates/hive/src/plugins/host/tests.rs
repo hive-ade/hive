@@ -153,9 +153,9 @@ async fn it_runs_in_a_group_of_its_own_with_separate_arguments() {
     std::fs::write(fake.path("answer1.bin"), frames(&value(1, json!(1)))).unwrap();
     let (hosts, _) = fake.hosts();
     assert_eq!(call(&hosts, &code("dusk"), command()).await, Ok(json!(1)));
-    // Through `nice`, at 10.
+    // Through `nice`: lower than the service (10 lower, but a runner may run the tests niced).
     let mut niced = Fake::new(&format!(
-        "[ \"$(ps -o nice= -p $$ | tr -d ' ')\" = 10 ] || exit 9\n{ANSWERING}"
+        "[ \"$(ps -o nice= -p $$)\" -gt \"$(ps -o nice= -p $PPID)\" ] || exit 9\n{ANSWERING}"
     ));
     niced.config.nice = Some(PathBuf::from("/usr/bin/nice"));
     std::fs::write(niced.path("answer1.bin"), frames(&value(1, json!(1)))).unwrap();

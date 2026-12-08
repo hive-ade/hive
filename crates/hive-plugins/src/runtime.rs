@@ -1,18 +1,19 @@
 //! A plugin's component in `wasmtime` (spike §4.2, §4.6): compiled once ([`Runtime`]), then
 //! instantiated in a store of its own ([`Instance`]) as often as a trap leaves the last one
-//! unusable. The engine ticks its epoch every [`TICK`] on a thread of its own, so a call past
-//! its deadline traps wherever the guest loops; the store's limits cap the instance's memory at
+//! unusable. The engine ticks its epoch every [`TICK`] on a thread of its own, and at each tick
+//! the guest looks at the clock: a call past its deadline traps wherever the guest loops (by the
+//! clock, so a thread that sleeps late never stretches it); the store's limits cap the instance's memory at
 //! [`MEMORY_LIMIT`]. WASI is linked with an empty context: no folders, sockets, name lookups,
 //! environment, arguments or input; the guest's output goes to the process's error output, which
 //! the service keeps as the plugin's log.
 
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hive_protocol::plugin::host::{Answer, PluginCall, PluginContext, PluginEvent};
 use serde_json::{Value as Json, json};
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, Trap};
+use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, Trap, UpdateDeadline};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 use crate::bindings::hive::plugin::host::Level;
@@ -20,7 +21,7 @@ use crate::bindings::{Agent, Context, Event, Plugin, PluginPre};
 
 /// The most linear memory an instance may have (128 MiB): past it `memory.grow` fails.
 pub const MEMORY_LIMIT: usize = 128 << 20;
-/// How often the engine's epoch moves on: a deadline is counted in these.
+/// How often the engine's epoch moves on, and a running guest looks at its deadline.
 pub const TICK: Duration = Duration::from_millis(10);
 /// The most characters of a trap's message passed on.
 pub const ERROR_CHARS: usize = 300;
@@ -35,12 +36,14 @@ pub trait Host: Send {
 /// The host of every instance of a process: one at a time calls it.
 pub type Shared = Arc<Mutex<dyn Host>>;
 
-/// What a store holds: the empty WASI context, the limits and the host.
+/// What a store holds: the empty WASI context, the limits, the host, and when the running call
+/// (or start) must end.
 pub struct Guest {
     wasi: WasiCtx,
     table: ResourceTable,
     limits: StoreLimits,
     host: Shared,
+    deadline: Instant,
 }
 
 impl WasiView for Guest {
@@ -164,22 +167,22 @@ impl Runtime {
                 .table_elements(100_000)
                 .build(),
             host,
+            // Its start may loop too.
+            deadline: Instant::now() + hive_protocol::plugin::host::RENDER_DEADLINE,
         };
         let mut store = Store::new(&self.engine, guest);
         store.limiter(|guest| &mut guest.limits);
-        // Its start may loop too.
-        store.set_epoch_deadline(ticks(hive_protocol::plugin::host::RENDER_DEADLINE));
+        store.epoch_deadline_callback(|state| match Instant::now() < state.data().deadline {
+            true => Ok(UpdateDeadline::Continue(1)),
+            false => Ok(UpdateDeadline::Interrupt),
+        });
+        store.set_epoch_deadline(1);
         let plugin = self
             .pre
             .instantiate(&mut store)
             .map_err(|e| format!("it did not start: {}", said(&e)))?;
         Ok(Instance { store, plugin })
     }
-}
-
-/// `deadline` in [`TICK`]s.
-fn ticks(deadline: Duration) -> u64 {
-    (deadline.as_millis() / TICK.as_millis()) as u64
 }
 
 /// A running instance of the plugin.
@@ -193,7 +196,8 @@ impl Instance {
     /// instance unusable: the next call needs a new one.
     pub fn call(&mut self, call: &PluginCall) -> Answer {
         let deadline = call.deadline();
-        self.store.set_epoch_deadline(ticks(deadline));
+        self.store.data_mut().deadline = Instant::now() + deadline;
+        self.store.set_epoch_deadline(1);
         let (plugin, store) = (&self.plugin, &mut self.store);
         let done = match call {
             PluginCall::RunCommand { command, context } => plugin
