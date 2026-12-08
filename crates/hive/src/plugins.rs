@@ -459,23 +459,21 @@ impl Catalog {
                     Some(format!("{what} is {}'s ({})", other.plugin, other.name))
                 });
                 let size = serde_json::to_vec(grammar).map_or(usize::MAX, |json| json.len());
-                let why = taken.or_else(|| {
-                    (size > room).then(|| {
+                let why = match (taken, room.checked_sub(size)) {
+                    (Some(why), _) => why,
+                    (None, None) => {
                         format!(
                             "the grammars in use are at most {GRAMMARS_SENT_LIMIT} bytes in all"
                         )
-                    })
-                });
-                match why {
-                    Some(why) => self.problems.push(problem(
-                        &plugin.info.id,
-                        format!("{}: not used: {why}", grammar.file),
-                    )),
-                    None => {
-                        room -= size;
-                        used.push(grammar.clone());
                     }
-                }
+                    (None, Some(left)) => {
+                        room = left;
+                        used.push(grammar.clone());
+                        continue;
+                    }
+                };
+                let line = format!("{}: not used: {why}", grammar.file);
+                self.problems.push(problem(&plugin.info.id, line));
             }
         }
         self.grammars = used;

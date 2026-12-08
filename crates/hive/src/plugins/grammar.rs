@@ -482,10 +482,10 @@ impl Portable<'_> {
             LiteralKind::Meta | LiteralKind::Superfluous => escaped(literal.c),
             LiteralKind::HexFixed(kind) => *kind != HexLiteralKind::UnicodeLong,
             LiteralKind::HexBrace(kind) => *kind == HexLiteralKind::UnicodeShort,
-            LiteralKind::Special(kind) => {
-                !matches!(kind, SpecialLiteralKind::Bell | SpecialLiteralKind::Space)
-            }
-            LiteralKind::Octal => false,
+            // `\a`, and `\ ` and octal (which need flags, refused before): not JavaScript's.
+            LiteralKind::Special(SpecialLiteralKind::Bell | SpecialLiteralKind::Space)
+            | LiteralKind::Octal => false,
+            LiteralKind::Special(_) => true,
         };
         if fine {
             Ok(())
