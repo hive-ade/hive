@@ -198,9 +198,13 @@ fn changes(
     around: Option<(u32, u32)>,
 ) -> Vec<CodeChange> {
     let unit = |at: Option<usize>| u32::try_from(at?).ok();
+    // Two ends an edit, or none is a place of the text.
+    if offsets.len() != edits.len() * 2 {
+        return Vec::new();
+    }
     let mut out: Vec<CodeChange> = Vec::with_capacity(edits.len());
-    for ((_, _, text), ends) in edits.iter().zip(offsets.chunks(2)) {
-        let (Some(from), Some(to)) = (unit(ends[0]), unit(ends[1])) else {
+    for ((_, _, text), &[start, end]) in edits.iter().zip(offsets.as_chunks::<2>().0) {
+        let (Some(from), Some(to)) = (unit(start), unit(end)) else {
             return Vec::new();
         };
         if from > to {
@@ -248,9 +252,10 @@ fn placed(
         } else {
             (Some(from), Some(at))
         };
-        let edits = &offsets[next..next + item.edits.len() * 2];
+        let edits = offsets.get(next..next + item.edits.len() * 2);
         next += item.edits.len() * 2;
-        let (Some(start), Some(end)) = ends else {
+        // Places missing (never, as `places` counts them): the item is left out.
+        let (Some(start), Some(end), Some(edits)) = (ends.0, ends.1, edits) else {
             continue;
         };
         if !(start <= at && at <= end) {
@@ -392,15 +397,20 @@ impl Manager {
         };
         let (items, defaults, incomplete) = listed(answer);
         // Read only up to one past the most: whether there were more is all the rest says.
-        let found: Vec<Found> = (sorted(items, &typed.word).into_iter())
-            .filter_map(|item| found(item, &defaults))
-            .take(COMPLETION_ITEMS + 1)
-            .collect();
+        // Thousands of items, and snippets read up to their budget: off the async workers.
+        let found: Vec<Found> = tokio::task::block_in_place(|| {
+            (sorted(items, &typed.word).into_iter())
+                .filter_map(|item| found(item, &defaults))
+                .take(COMPLETION_ITEMS + 1)
+                .collect()
+        });
         let places = places(&found);
         let offsets = self.with_text((session, seq), place, |doc, _| doc.offsets(&places));
         let Ok(Some(offsets)) = offsets else {
             return None;
         };
+        // More than the most matched: typing on is to ask again, whatever `placed` left out.
+        let more = found.len() > COMPLETION_ITEMS;
         let (items, raws, cut) = placed(found, &offsets, (from, at));
         let kept = Kept {
             id,
@@ -413,14 +423,15 @@ impl Manager {
             id,
             from,
             items,
-            incomplete: incomplete || cut,
+            incomplete: incomplete || cut || more,
         })
     }
 
     /// `resolve_completion` `id` of the session `session`: the docs and further edits of item
     /// `index` of its completion `completion` of the file's text at `seq`, resolved by the
-    /// server when it resolves items, else as the list gave it. `None` when it was cancelled or
-    /// the text moved past `seq`; empty when the item is not the session's last completion's.
+    /// server when it resolves items, else as the list gave it. Always answered but when it was
+    /// cancelled: without further edits once the text moved past `seq`, empty when the item is
+    /// not the session's last completion's or the file is not open.
     pub async fn resolve_completion(
         &self,
         (session, seq): (u64, u64),
@@ -445,36 +456,45 @@ impl Manager {
             let index = usize::try_from(index).unwrap_or(usize::MAX);
             kept.and_then(|k| k.items.get(index).cloned())
         };
-        let language = self.with_text((session, seq), place, |_, language| language.to_owned());
-        let (raw, language) = match (raw, language) {
-            (_, Err(_)) => return None,
-            (Some(raw), Ok(Some(language))) => (raw, language),
-            _ => return empty,
+        // The docs are no text's: asked about the text as it is now, whatever `seq` was.
+        let (Some(raw), Some((now, language))) = (raw, self.opened(session, place)) else {
+            return empty;
         };
         let caps = self.capabilities(worktree, &language).unwrap_or_default();
         let resolves = caps["completionProvider"]["resolveProvider"] == true;
         let mut item = raw;
         if let (true, Value::Object(fields)) = (resolves, &mut item) {
             let asked = (fields.clone(), false);
-            let resolved = self.ask((session, seq), place, RESOLVE, asked, Some(id));
+            let resolved = self.ask((session, now), place, RESOLVE, asked, Some(id));
             match resolved.await {
                 // The server's, over the list's: a field it left out stays as the list gave it.
                 Ok(Value::Object(resolved)) => fields.extend(resolved),
-                Err(QueryError::Cancelled | QueryError::Outdated) => return None,
+                Err(QueryError::Cancelled) => return None,
                 _ => {}
             }
         }
+        // Its imports are places of the text at `seq`: none once it moved on.
         let edits = further(&item["additionalTextEdits"]);
         let ends: Vec<Position> = edits.iter().flat_map(|&(s, e, _)| [s, e]).collect();
         let offsets = self.with_text((session, seq), place, |doc, _| doc.offsets(&ends));
-        let Ok(Some(offsets)) = offsets else {
-            return None;
+        let edits = match offsets {
+            Ok(Some(offsets)) => changes(&edits, &offsets, None),
+            _ => Vec::new(),
         };
         Some(Control::CompletionDoc {
             id,
             markdown: docs(&item, &language),
-            edits: changes(&edits, &offsets, None),
+            edits,
         })
+    }
+
+    /// The session's last edit `seq` of the open file `path` of `worktree`, and its language;
+    /// `None` when the session has it not open.
+    fn opened(&self, session: u64, (worktree, path): (&str, &str)) -> Option<(u64, String)> {
+        let state = self.state();
+        let doc = state.docs.get(&(worktree.to_owned(), path.to_owned()))?;
+        let seq = *doc.sessions.get(&session)?;
+        Some((seq, doc.language.clone()))
     }
 }
 
@@ -713,6 +733,9 @@ mod tests {
         assert!(changes(&edits(1), &[some(3), some(2)], None).is_empty());
         let overlapping = [some(0), some(3), some(2), some(4)];
         assert!(changes(&edits(2), &overlapping, None).is_empty());
+        // Places not two an edit: none.
+        assert!(changes(&edits(2), &[some(0), some(1), some(2)], None).is_empty());
+        assert!(changes(&edits(1), &[some(0), some(1), some(2), some(3)], None).is_empty());
         // Touching is apart.
         let touching = [some(0), some(2), some(2), some(4)];
         assert_eq!(changes(&edits(2), &touching, None).len(), 2);
@@ -778,6 +801,13 @@ mod tests {
         let two = vec![item(None, 1), item(Some((1, 3)), 0)];
         let (items, _, _) = placed(two, &[Some(0), Some(0), Some(1), Some(3)], (1, 3));
         assert_eq!(items.len(), 2);
+        // Places missing (never, as `places` counts them): left out, never a panic.
+        assert!(placed(vec![item(None, 1)], &[Some(0)], (1, 3)).0.is_empty());
+        assert!(
+            placed(vec![item(Some((1, 3)), 0)], &[], (1, 3))
+                .0
+                .is_empty()
+        );
         // A range outside the text is left out too.
         let (items, _, _) = placed(vec![item(Some((0, 1)), 0)], &[None, Some(3)], (1, 3));
         assert!(items.is_empty());

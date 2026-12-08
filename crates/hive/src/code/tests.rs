@@ -2465,12 +2465,33 @@ async fn an_items_docs_and_import_come_from_resolving_it_or_from_the_list() {
         .manager
         .resolve_completion((2, 0), (&w, "a.fk"), (1, 1), 2);
     assert_eq!(other.await, doc("", vec![]));
-    // An older text: no answer; a session gone forgets its completion.
+    // Asked about an older text (the code review): its docs all the same, asked of the server
+    // about the text as it is, without imports (places of a text gone).
     assert_eq!(fixture.edit(1, &[(17, 17, "z")]), Ok(()));
-    assert_eq!(resolve(&fixture, 0, (1, 1), 3).await, None);
+    let docs_only = Some(Control::CompletionDoc {
+        id: 3,
+        markdown: resolved.to_owned(),
+        edits: Vec::new(),
+    });
+    assert_eq!(resolve(&fixture, 0, (1, 1), 3).await, docs_only);
+    assert_eq!(fixture.logged("completionItem/resolve", 3).await.len(), 3);
+    // The file closed: no docs, the server not asked; a session gone forgets its completion.
+    fixture.manager.close(1, &w, "a.fk");
+    let empty = Some(Control::CompletionDoc {
+        id: 4,
+        markdown: String::new(),
+        edits: Vec::new(),
+    });
+    assert_eq!(resolve(&fixture, 1, (1, 1), 4).await, empty);
     fixture.manager.forget_session(1);
     assert!(fixture.manager.state().completions.is_empty());
-    assert_eq!(fixture.logged("completionItem/resolve", 2).await.len(), 2);
+    assert_eq!(
+        log_lines(&fixture.log())
+            .iter()
+            .filter(|l| l["method"] == "completionItem/resolve")
+            .count(),
+        3
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2499,6 +2520,30 @@ async fn a_server_that_resolves_no_items_gives_the_lists_own_docs() {
     let log = log_lines(&fixture.log());
     assert!(log.iter().all(|l| l["method"] != "completionItem/resolve"));
     assert_eq!(fixture.logged("textDocument/completion", 1).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn more_matches_than_the_most_ask_again_even_when_some_were_left_out() {
+    let mut fixture = Fixture::new(&["complete"]);
+    fixture.open("a.fk", "\n\n\n\n\nd\ne\n");
+    fixture.status(CodeState::Ready).await;
+    // 201 match, the first out of the text: 200 answered, and typing on asks again.
+    let Some(Control::Completions {
+        items, incomplete, ..
+    }) = complete(&fixture, 0, 6, 1, false).await
+    else {
+        panic!("no completions");
+    };
+    assert_eq!((items.len(), incomplete), (COMPLETION_ITEMS, true));
+    assert_eq!(items[0].label, "d001");
+    // Exactly the most: whole.
+    let Some(Control::Completions {
+        items, incomplete, ..
+    }) = complete(&fixture, 0, 8, 2, false).await
+    else {
+        panic!("no completions");
+    };
+    assert_eq!((items.len(), incomplete), (COMPLETION_ITEMS, false));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2576,7 +2621,7 @@ async fn a_resolve_cancelled_while_it_waits_is_not_answered() {
     fixture.logged("completionItem/resolve", 1).await;
     fixture.manager.cancel((1, 2));
     assert_eq!(resolving.await.unwrap(), None);
-    // Its text moved on while it was asked: not answered either.
+    // Its text moved on while it was asked: its docs all the same, without imports.
     let (asking, w) = (fixture.manager.clone(), fixture.worktree("w"));
     let resolving = tokio::spawn(async move {
         asking
@@ -2585,6 +2630,11 @@ async fn a_resolve_cancelled_while_it_waits_is_not_answered() {
     });
     fixture.logged("completionItem/resolve", 2).await;
     assert_eq!(fixture.edit(1, &[(0, 0, "y")]), Ok(()));
-    assert_eq!(resolving.await.unwrap(), None);
+    let docs = Control::CompletionDoc {
+        id: 3,
+        markdown: "```fake\nresolved const\n```\n\nDocs of *const*".to_owned(),
+        edits: Vec::new(),
+    };
+    assert_eq!(resolving.await.unwrap(), Some(docs));
     assert!(fixture.manager.state().queries.idle());
 }

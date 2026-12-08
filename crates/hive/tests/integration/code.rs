@@ -608,7 +608,7 @@ async fn completions_and_an_items_docs_are_answered_from_the_server() {
         edits: Vec::new(),
     };
     assert_eq!(completed(&mut app).await, doc);
-    // The text moved on: asked about the older one, neither is answered; the next one is.
+    // The text moved on: a completion asked about the older one is not answered; the next is.
     let edit = Control::CodeEdit {
         worktree: root.clone(),
         path: "a.fk".into(),
@@ -630,6 +630,13 @@ async fn completions_and_an_items_docs_are_answered_from_the_server() {
         index: 0,
     };
     app.send(0, stale).await;
+    // Docs are no text's: answered all the same, without the imports of a text gone.
+    let docs_only = Control::CompletionDoc {
+        id: 5,
+        markdown: "```fake\nresolved len\n```\n\nDocs of *len*".into(),
+        edits: Vec::new(),
+    };
+    assert_eq!(completed(&mut app).await, docs_only);
     let now = Control::Complete {
         id: 6,
         worktree: root.clone(),
