@@ -6516,6 +6516,11 @@ button.link:hover {
   color: var(--text-2);
 }
 
+/* On the selected row's colour the dimmer text would read too faintly (WCAG AA). */
+.completion-popup li[aria-selected] .cm-completionDetail {
+  color: var(--text);
+}
+
 .cm-editor .completion-popup .cm-tooltip.cm-completionInfo {
   max-width: min(560px, 90vw);
   max-height: 240px;

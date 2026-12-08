@@ -106,7 +106,6 @@ export const MOCK_COMPLETIONS: {
     docs: "```typescript\nvar console: Console\n```\n\nThe **console** object gives access to the debugging console.",
   },
   { label: "ConstantSourceNode", detail: "interface ConstantSourceNode" },
-  { label: "constructor", detail: null },
   {
     label: "consoleLog",
     detail: "function consoleLog(message: string): void",
