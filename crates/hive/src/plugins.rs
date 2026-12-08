@@ -13,6 +13,7 @@
 //! The service sends the app the list (`plugins`) and every problem (`plugin_problems`) after
 //! the themes, and again when they change ([`Sent`]); a remote service has no plugins.
 
+pub mod install;
 pub mod manifest;
 pub mod store;
 
@@ -597,7 +598,7 @@ fn and(items: &[String]) -> String {
 }
 
 /// What a manifest adds, in words: `1 grammar, 2 themes, code`.
-fn adds(manifest: &Manifest, code: bool) -> String {
+pub fn adds(manifest: &Manifest, code: bool) -> String {
     let counted = [
         (manifest.grammars.len(), "grammar"),
         (manifest.themes.len(), "theme"),
@@ -658,6 +659,45 @@ pub fn check_command(folder: &Path, installed: &Path, out: &mut dyn Write) -> io
         writeln!(out, "{line}")?;
     }
     Ok(problems.is_empty())
+}
+
+/// `hive plugin dev <folder>` (31.2i): writes what the service's `answer` says to `out`, as
+/// `hive plugin check` does, and whether the plugin waits for the user's confirmation in Hive.
+pub fn dev_report(answer: &Control, out: &mut dyn Write) -> io::Result<bool> {
+    let mut lines = Vec::new();
+    let waiting = match answer {
+        Control::PluginReview { review } => {
+            let (id, version, name) = (&review.id, &review.version, &review.name);
+            lines.push(format!("{id} {version}: {name}"));
+            lines.push(format!("adds: {}", review.adds));
+            lines.extend(review.asks.iter().map(|line| format!("asks: {line}")));
+            let problems = review.problems.iter();
+            lines.extend(problems.map(|line| format!("problem: {line}")));
+            let waiting = review.problems.is_empty();
+            lines.push(match review.problems.len() {
+                0 => "Confirm it in Hive: it is loaded from this folder and read again when its files change.".to_owned(),
+                1 => "1 problem".to_owned(),
+                n => format!("{n} problems"),
+            });
+            waiting
+        }
+        Control::PluginFailed { message } => {
+            lines.push(format!("hive: {message}"));
+            false
+        }
+        _ => {
+            lines.push("hive: unexpected answer from the Hive service".to_owned());
+            false
+        }
+    };
+    for line in lines {
+        let line: String = line
+            .chars()
+            .map(|c| if crate::adapter::invisible(c) { ' ' } else { c })
+            .collect();
+        writeln!(out, "{line}")?;
+    }
+    Ok(waiting)
 }
 
 #[cfg(test)]

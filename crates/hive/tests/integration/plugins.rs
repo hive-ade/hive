@@ -1,14 +1,17 @@
 //! Plugins in the service (31.2a): the folder made at start, the catalog and its problems sent
-//! after the themes, nothing on a remote service, and `hive plugin check`.
+//! after the themes, nothing on a remote service, and `hive plugin check`; installing, updating
+//! and removing them through the app, and `hive plugin dev` (31.2i).
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use hive_protocol::plugin::{PluginInfo, PluginProblem, PluginSource};
+use hive_protocol::plugin::{
+    PluginFrom, PluginInfo, PluginPermission, PluginProblem, PluginReview, PluginSource,
+};
 use hive_protocol::{Control, Role};
 use serde_json::json;
 
-use crate::common::Env;
+use crate::common::{Conn, Env};
 
 /// Writes a plugin folder `dir` whose manifest is `manifest`.
 fn plugin(dir: &Path, manifest: serde_json::Value) {
@@ -189,4 +192,310 @@ fn hive_plugin_check_says_what_it_found() {
         text.ends_with("problem: dusk is already installed from https://x.com/dusk: remove it first\n1 problem\n"),
         "{text}"
     );
+}
+
+/// A plugin folder of `id` at `version` with one grammar, asking `permissions`.
+fn full(dir: &Path, id: &str, version: &str, permissions: serde_json::Value) {
+    let manifest = json!({"schema": 1, "api": "1.0", "id": id, "name": "Dusk",
+        "version": version, "grammars": ["grammars/prisma.json"], "permissions": permissions});
+    plugin(dir, manifest);
+    std::fs::create_dir_all(dir.join("grammars")).unwrap();
+    std::fs::write(dir.join("grammars/prisma.json"), "{}").unwrap();
+}
+
+/// The next control that is not about the themes or the plugins' list.
+async fn answer(app: &mut Conn) -> Control {
+    app.control().await.1
+}
+
+fn reviewed(message: Control) -> PluginReview {
+    match message {
+        Control::PluginReview { review } => review,
+        other => panic!("expected plugin_review, got {other:?}"),
+    }
+}
+
+/// The plugins once a list holds `id`.
+async fn plugins_with(app: &mut Conn, id: &str) -> Vec<PluginInfo> {
+    loop {
+        if let Control::Plugins { plugins } = app.plugin_control().await
+            && plugins.iter().any(|p| p.id == id)
+        {
+            return plugins;
+        }
+    }
+}
+
+/// Waits for a list without `id`.
+async fn plugins_without(app: &mut Conn, id: &str) {
+    loop {
+        if let Control::Plugins { plugins } = app.plugin_control().await
+            && !plugins.iter().any(|p| p.id == id)
+        {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_folder_is_installed_switched_granted_and_removed_through_the_app() {
+    let env = Env::new();
+    let source = env.path("src/dusk");
+    full(
+        &source,
+        "dusk",
+        "1.0.0",
+        json!({"process": ["docker"], "notify": true}),
+    );
+    let mut daemon = env.daemon();
+    let mut app = env.connect(Role::App).await;
+    let from = PluginFrom::Folder {
+        path: source.to_string_lossy().into_owned(),
+    };
+    app.send(0, Control::PluginInstall { from: from.clone() })
+        .await;
+    let review = reviewed(answer(&mut app).await);
+    assert_eq!(review.asks, ["Run docker", "Show notifications"]);
+    assert_eq!(review.problems, Vec::<String>::new());
+    // Nothing installed before the answer; a cancelled one leaves nothing.
+    let number = review.review;
+    app.send(0, Control::PluginCancel { review: number }).await;
+    app.send(0, Control::PluginConfirm { review: number }).await;
+    let failed = Control::PluginFailed {
+        message: "This install is no longer waiting: start it again".into(),
+    };
+    assert_eq!(answer(&mut app).await, failed);
+    app.send(0, Control::PluginInstall { from }).await;
+    let review = reviewed(answer(&mut app).await);
+    let number = review.review;
+    app.send(0, Control::PluginConfirm { review: number }).await;
+    let plugins = plugins_with(&mut app, "dusk").await;
+    let dusk = &plugins[0];
+    assert!(dusk.enabled && dusk.usable);
+    assert_eq!(dusk.granted.process, ["docker"]);
+    assert!(
+        env.path("data/hive/plugins/dusk/grammars/prisma.json")
+            .is_file()
+    );
+    // A permission revoked, then the switch off.
+    let revoke = Control::PluginGrant {
+        id: "dusk".into(),
+        permission: PluginPermission::Process,
+        granted: false,
+    };
+    app.send(0, revoke).await;
+    let plugins = listed(app.plugin_control().await);
+    assert_eq!(plugins[0].granted.process, Vec::<String>::new());
+    let off = Control::PluginEnable {
+        id: "dusk".into(),
+        enabled: false,
+    };
+    app.send(0, off).await;
+    assert!(!listed(app.plugin_control().await)[0].enabled);
+    // No plugin from Git: nothing to update.
+    app.send(0, Control::PluginCheckUpdates).await;
+    let none = Control::PluginUpdates {
+        updates: vec![],
+        problems: vec![],
+    };
+    assert_eq!(answer(&mut app).await, none);
+    app.send(0, Control::PluginRemove { id: "dusk".into() })
+        .await;
+    plugins_without(&mut app, "dusk").await;
+    assert!(!env.path("data/hive/plugins/dusk").exists());
+    app.send(0, Control::PluginRemove { id: "dusk".into() })
+        .await;
+    let failed = Control::PluginFailed {
+        message: "No plugin dusk".into(),
+    };
+    assert_eq!(answer(&mut app).await, failed);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// Git as the tests run it: no user or system config, a fixed identity.
+fn git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+#[tokio::test]
+async fn a_git_url_is_installed_at_a_tag_and_offers_the_next() {
+    let env = Env::new();
+    // A local bare repository served as `https://plugins.test/dusk` by the service's git config
+    // (production allows `https` alone; the tests' config also allows `file`).
+    let work = env.path("work");
+    std::fs::create_dir_all(&work).unwrap();
+    git(&work, &["init", "-q", "-b", "main"]);
+    for tag in ["v1.0.0", "v1.1.0"] {
+        full(&work, "dusk", tag.trim_start_matches('v'), json!({}));
+        git(&work, &["add", "-A"]);
+        git(&work, &["commit", "-q", "-m", tag]);
+        git(&work, &["tag", tag]);
+    }
+    git(
+        &env.path(""),
+        &["clone", "-q", "--bare", "work", "dusk.git"],
+    );
+    let config = env.path("gitconfig");
+    let text = format!(
+        "[url \"file://{}\"]\n\tinsteadOf = https://plugins.test/dusk\n[protocol \"file\"]\n\tallow = always\n",
+        env.path("dusk.git").display()
+    );
+    std::fs::write(&config, text).unwrap();
+    let mut daemon = env.daemon_with(env.hive().env("GIT_CONFIG_GLOBAL", &config));
+    let mut app = env.connect(Role::App).await;
+    let url = "https://plugins.test/dusk".to_owned();
+    let from = PluginFrom::Git {
+        url: url.clone(),
+        reference: Some("v1.0.0".into()),
+    };
+    app.send(0, Control::PluginInstall { from }).await;
+    let review = reviewed(answer(&mut app).await);
+    assert_eq!(review.version, "1.0.0");
+    let number = review.review;
+    app.send(0, Control::PluginConfirm { review: number }).await;
+    let plugins = plugins_with(&mut app, "dusk").await;
+    let tag = match &plugins[0].source {
+        Some(PluginSource::Git { reference, .. }) => reference.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(tag, "v1.0.0");
+    app.send(0, Control::PluginCheckUpdates).await;
+    let Control::PluginUpdates { updates, problems } = answer(&mut app).await else {
+        panic!("no plugin_updates")
+    };
+    assert_eq!(problems, Vec::<String>::new());
+    let found: Vec<(&str, &str)> = updates
+        .iter()
+        .map(|u| (u.id.as_str(), u.reference.as_str()))
+        .collect();
+    assert_eq!(found, [("dusk", "v1.1.0")]);
+    // The update's dialog says from which version.
+    let from = PluginFrom::Git {
+        url,
+        reference: None,
+    };
+    app.send(0, Control::PluginInstall { from }).await;
+    let review = reviewed(answer(&mut app).await);
+    assert_eq!(review.version, "1.1.0");
+    assert_eq!(review.update.map(|u| u.version), Some("1.0.0".to_owned()));
+    // A refused URL runs no git.
+    let http = PluginFrom::Git {
+        url: "http://plugins.test/dusk".into(),
+        reference: None,
+    };
+    app.send(0, Control::PluginInstall { from: http }).await;
+    let Control::PluginFailed { message } = answer(&mut app).await else {
+        panic!("an http URL was fetched")
+    };
+    assert!(message.contains("only https://"), "{message}");
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+#[tokio::test]
+async fn hive_plugin_dev_is_confirmed_in_the_app_and_read_again_on_each_edit() {
+    let env = Env::new();
+    let source = env.path("src/dusk");
+    full(&source, "dusk", "1.0.0", json!({"notify": true}));
+    let dev = |folder: &Path| {
+        let mut hive = env.hive();
+        hive.args(["plugin", "dev"]).arg(folder);
+        hive.output().unwrap()
+    };
+    // No service: says so.
+    assert_eq!(dev(&source).status.code(), Some(3));
+    // A dev plugin whose folder is gone: listed with its problem, its folder not watched.
+    std::fs::create_dir_all(env.path("data/hive")).unwrap();
+    let gone = env.path("src/gone").to_string_lossy().into_owned();
+    let installed = json!({"plugins": {"gone": {"enabled": true,
+        "source": {"kind": "dev", "path": gone}}}});
+    std::fs::write(env.path("data/hive/plugins.json"), installed.to_string()).unwrap();
+    let mut daemon = env.daemon();
+    let mut app = env.connect(Role::App).await;
+    let out = dev(&source);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let said = "dusk 1.0.0: Dusk\nadds: 1 grammar\nasks: Show notifications\nConfirm it in Hive";
+    assert!(text.starts_with(said), "{text}");
+    // The app gets the same review, and confirms it.
+    let review = reviewed(answer(&mut app).await);
+    let path = hive::paths::canonical(&source).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    assert_eq!(review.source, PluginSource::Dev { path });
+    let number = review.review;
+    app.send(0, Control::PluginConfirm { review: number }).await;
+    let plugins = plugins_with(&mut app, "dusk").await;
+    assert!(plugins[0].granted.notify);
+    // An edit of its folder is read again.
+    full(&source, "dusk", "1.1.0", json!({"notify": true}));
+    loop {
+        let plugins = listed(app.plugin_control().await);
+        if plugins.first().is_some_and(|p| p.version == "1.1.0") {
+            break;
+        }
+    }
+    // A folder with a problem: said, exit 1, nothing sent to the app.
+    let bad = env.path("src/bad");
+    let manifest = json!({"schema": 1, "api": "1.0", "id": "bad", "name": "Bad", "version": "x"});
+    plugin(&bad, manifest);
+    let out = dev(&bad);
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("problem: hive-plugin.json"), "{text}");
+    let out = dev(&env.path("src/none"));
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8(out.stdout).unwrap().starts_with("hive: "));
+    // Removed: its own folder stays.
+    app.send(0, Control::PluginRemove { id: "dusk".into() })
+        .await;
+    plugins_without(&mut app, "dusk").await;
+    assert!(source.join("hive-plugin.json").is_file());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+#[tokio::test]
+async fn a_remote_service_installs_no_plugin() {
+    let env = Env::new();
+    let mut hive = env.hive();
+    hive.args(["daemon", "--remote"])
+        .stdin(std::process::Stdio::null());
+    let mut daemon = crate::common::Daemon(hive.spawn().unwrap());
+    crate::common::wait_until(|| std::os::unix::net::UnixStream::connect(env.socket()).is_ok());
+    let mut app = env.connect(Role::App).await;
+    let failed = Control::PluginFailed {
+        message: "Plugins are this Mac's: a remote host has none".into(),
+    };
+    app.send(0, Control::PluginCheckUpdates).await;
+    assert_eq!(answer(&mut app).await, failed);
+    app.send(0, Control::PluginRemove { id: "dusk".into() })
+        .await;
+    assert_eq!(answer(&mut app).await, failed);
+    let from = PluginFrom::Folder { path: "/p".into() };
+    app.send(0, Control::PluginInstall { from }).await;
+    assert_eq!(answer(&mut app).await, failed);
+    let out = env
+        .hive()
+        .args(["plugin", "dev"])
+        .arg(env.path("src"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        text,
+        "hive: Plugins are this Mac's: a remote host has none\n"
+    );
+    drop(app);
+    assert!(daemon.wait_exit().success());
 }

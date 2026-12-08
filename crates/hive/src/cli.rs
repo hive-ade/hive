@@ -117,6 +117,10 @@ enum PluginCommand {
     /// its size and file count, no links. Prints what it adds and asks for, and each problem;
     /// exits 1 when it has one.
     Check { folder: std::path::PathBuf },
+    /// Load a plugin in place from its folder, for developing it: the running Hive asks for
+    /// its permissions, then reads it again whenever its files change. Exits 1 when it has a
+    /// problem.
+    Dev { folder: std::path::PathBuf },
 }
 
 #[derive(Debug, Subcommand)]
@@ -229,6 +233,24 @@ pub fn run() -> ExitCode {
                 Ok(false) => return ExitCode::FAILURE,
                 done => done.map(drop),
             }
+        }
+        Command::Plugin {
+            command: PluginCommand::Dev { folder },
+        } => {
+            // The service resolves it as given: a relative folder is the shell's.
+            let folder = std::path::absolute(&folder).unwrap_or(folder);
+            let folder = folder.to_string_lossy().into_owned();
+            let asked = block_on(async { Ok(crate::query::plugin_dev(&paths, folder).await) });
+            asked.and_then(|answered| match answered {
+                Ok(answer) => crate::plugins::dev_report(&answer, &mut io::stdout()).map(|ok| {
+                    code = u8::from(!ok);
+                }),
+                Err(failure) => {
+                    eprintln!("hive: {failure}");
+                    code = failure.code();
+                    Ok(())
+                }
+            })
         }
         #[cfg(unix)]
         Command::Uninstall {

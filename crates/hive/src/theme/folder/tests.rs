@@ -329,3 +329,20 @@ async fn a_watch_without_events_waits_forever_and_a_missing_folder_is_not_watche
     let dir = tempfile::tempdir().unwrap();
     assert!(Watch::new(&dir.path().join("gone")).is_err());
 }
+
+#[tokio::test]
+async fn a_recursive_watch_sees_a_change_in_a_folder_inside() {
+    let dir = tempfile::tempdir().unwrap();
+    let inner = dir.path().join("themes");
+    std::fs::create_dir(&inner).unwrap();
+    let mut watch = Watch::recursive(dir.path()).unwrap();
+    // FSEvents may still report the folder made just before the watch: past those first.
+    let quiet = Duration::from_millis(500);
+    for _ in 0..20 {
+        if tokio::time::timeout(quiet, watch.changed()).await.is_err() {
+            break;
+        }
+    }
+    std::fs::write(inner.join("dusk.json"), "{}").unwrap();
+    tokio::time::timeout(SEEN, watch.changed()).await.unwrap();
+}

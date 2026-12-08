@@ -16,6 +16,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio_util::codec::{FramedRead, FramedWrite};
 
+use super::plugins::Request;
 use super::session::{Cap, Session};
 use super::{Gone, State};
 use crate::VERSION;
@@ -162,6 +163,12 @@ async fn hook_connection<R, W>(
     }
     match frame.to_control() {
         Ok(Control::ListAgents) => list_agents(writer, state, LIST_TIME).await,
+        // `hive plugin dev` (31.2i): its review, which the apps get too.
+        Ok(Control::PluginDev { folder }) => {
+            let reply = state.plugin_dev(folder).await;
+            let mut writer = writer;
+            let _ = writer.send(Frame::control(0, &reply)).await;
+        }
         Ok(Control::Badge { text }) => {
             let channel = frame.channel;
             // Held while sending, so a badge cannot follow the terminal's `terminal_exited`.
@@ -731,6 +738,36 @@ pub(super) async fn app_frame(
                 theme_target("", made)
             });
             state.reply(session, 0, &target);
+        }
+        Ok(Control::PluginInstall { from }) => {
+            state.plugin_request(session, Request::Install(from)).await;
+        }
+        Ok(Control::PluginConfirm { review }) => {
+            state
+                .plugin_request(session, Request::Confirm(review))
+                .await;
+        }
+        Ok(Control::PluginCancel { review }) => {
+            state.plugin_request(session, Request::Cancel(review)).await;
+        }
+        Ok(Control::PluginRemove { id }) => {
+            state.plugin_request(session, Request::Remove(id)).await;
+        }
+        Ok(Control::PluginEnable { id, enabled }) => {
+            state
+                .plugin_request(session, Request::Enable(id, enabled))
+                .await;
+        }
+        Ok(Control::PluginGrant {
+            id,
+            permission,
+            granted,
+        }) => {
+            let grant = Request::Grant(id, permission, granted);
+            state.plugin_request(session, grant).await;
+        }
+        Ok(Control::PluginCheckUpdates) => {
+            state.plugin_request(session, Request::CheckUpdates).await;
         }
         Ok(Control::GetShared) => {
             let shared = tokio::task::block_in_place(|| crate::shared::list(&state.shared_dir()));

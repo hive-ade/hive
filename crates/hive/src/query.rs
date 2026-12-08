@@ -113,6 +113,48 @@ async fn ask<S: AsyncRead + AsyncWrite>(stream: S) -> io::Result<Vec<ListedAgent
     }
 }
 
+/// How long `hive plugin dev` waits for the service's review of its folder.
+const DEV_TIME: Duration = Duration::from_secs(30);
+
+/// `hive plugin dev <folder>` (31.2i): the running service's review of the plugin `folder`
+/// (`plugin_review`), or why it did nothing (`plugin_failed`).
+pub async fn plugin_dev(paths: &Paths, folder: String) -> Result<Control, Failure> {
+    let stream = paths.connect().await.map_err(Failure::NotRunning)?;
+    let asked = request(stream, Control::PluginDev { folder });
+    let late = |_| {
+        let why = "the Hive service did not answer in time";
+        io::Error::new(io::ErrorKind::TimedOut, why)
+    };
+    let answered = tokio::time::timeout(DEV_TIME, asked).await.map_err(late);
+    answered.and_then(|answer| answer).map_err(Failure::Other)
+}
+
+/// Sends `message` on a hook-role connection and reads the one message that answers it.
+async fn request<S: AsyncRead + AsyncWrite>(stream: S, message: Control) -> io::Result<Control> {
+    let (read, write) = tokio::io::split(stream);
+    let mut reader = FramedRead::new(read, FrameCodec);
+    let mut writer = FramedWrite::new(write, FrameCodec);
+    let hello = Control::hello(Role::Hook, VERSION);
+    for frame in [hello, message] {
+        let sent = writer.send(Frame::control(0, &frame)).await;
+        sent.map_err(io::Error::other)?;
+    }
+    match next(&mut reader).await? {
+        Control::Welcome { .. } => {}
+        Control::VersionMismatch { version, .. } => {
+            return Err(io::Error::other(format!(
+                "the Hive service is version {}, this hive is {VERSION}",
+                clean(&version)
+            )));
+        }
+        other => return Err(unexpected(&other)),
+    }
+    match next(&mut reader).await? {
+        answer @ (Control::PluginReview { .. } | Control::PluginFailed { .. }) => Ok(answer),
+        other => Err(unexpected(&other)),
+    }
+}
+
 /// The next control message; the end of the connection is an error.
 async fn next<R: AsyncRead + Unpin>(reader: &mut FramedRead<R, FrameCodec>) -> io::Result<Control> {
     let frame = reader.next().await.ok_or_else(|| {
@@ -335,6 +377,70 @@ mod tests {
         });
         assert!(ask(client).await.is_err());
         service.await.unwrap();
+    }
+
+    /// A service that reads the hello and `plugin_dev`, then sends `answer` and closes.
+    async fn served_dev(answer: Vec<Control>) -> io::Result<Control> {
+        let (client, server) = tokio::io::duplex(1 << 20);
+        let service = tokio::spawn(async move {
+            let (read, write) = tokio::io::split(server);
+            let mut reader = FramedRead::new(read, FrameCodec);
+            let mut writer = FramedWrite::new(write, FrameCodec);
+            let hello = reader.next().await.unwrap().unwrap().to_control().unwrap();
+            assert!(matches!(
+                hello,
+                Control::Hello {
+                    role: Role::Hook,
+                    ..
+                }
+            ));
+            let ask = reader.next().await.unwrap().unwrap().to_control().unwrap();
+            assert_eq!(
+                ask,
+                Control::PluginDev {
+                    folder: "/d".into()
+                }
+            );
+            for message in answer {
+                let _ = writer.send(Frame::control(0, &message)).await;
+            }
+        });
+        let result = request(
+            client,
+            Control::PluginDev {
+                folder: "/d".into(),
+            },
+        )
+        .await;
+        service.await.unwrap();
+        result
+    }
+
+    #[tokio::test]
+    async fn a_dev_plugin_gets_its_review_or_why_not() {
+        let failed = Control::PluginFailed {
+            message: "no".into(),
+        };
+        let answer = served_dev(vec![welcome(), failed.clone()]).await.unwrap();
+        assert_eq!(answer, failed);
+        let mismatch = Control::VersionMismatch {
+            protocol: PROTOCOL_VERSION,
+            version: "9.9.9".into(),
+            terminals: None,
+        };
+        let err = served_dev(vec![mismatch]).await.unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("the Hive service is version 9.9.9")
+        );
+        let odd = served_dev(vec![Control::Resync]).await.unwrap_err();
+        assert_eq!(odd.to_string(), "unexpected answer from the Hive service");
+        let odd = served_dev(vec![welcome(), Control::Resync])
+            .await
+            .unwrap_err();
+        assert_eq!(odd.to_string(), "unexpected answer from the Hive service");
+        let short = served_dev(vec![welcome()]).await.unwrap_err();
+        assert_eq!(short.kind(), io::ErrorKind::UnexpectedEof);
     }
 
     #[test]
