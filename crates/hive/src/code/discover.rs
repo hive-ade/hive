@@ -299,11 +299,26 @@ pub fn version(program: &Path) -> Option<String> {
     status.success().then_some(line)
 }
 
-/// Every server Settings shows: the settings' own, then Hive's, each found on `path` or not.
-pub fn list(settings: &CodeSettings, path: &OsStr) -> Vec<CodeServerInfo> {
+/// Every server Settings shows: the settings' own, then the plugins' (`plugins`, each with its
+/// plugin's name, 31.2c), then Hive's, each found on `path` or not.
+pub fn list(
+    settings: &CodeSettings,
+    plugins: &[(String, CodeServerSetting)],
+    path: &OsStr,
+) -> Vec<CodeServerInfo> {
     let own = settings.servers.iter().map(|own| {
         let found = absolute(&own.program, path);
         info(&own.language, &own.program, found, None)
+    });
+    let theirs = plugins.iter().map(|(plugin, server)| {
+        let found = absolute(&server.program, path);
+        let mut shown = info(&server.language, &server.program, found, None);
+        let from = format!("From the plugin {plugin}");
+        shown.note = Some(match shown.note {
+            Some(note) => format!("{from}. {note}"),
+            None => from,
+        });
+        shown
     });
     let known = LANGUAGES.iter().flat_map(|l| {
         l.servers.iter().map(|c| {
@@ -316,7 +331,7 @@ pub fn list(settings: &CodeSettings, path: &OsStr) -> Vec<CodeServerInfo> {
             info(l.id, c.program, found, note)
         })
     });
-    own.chain(known).collect()
+    own.chain(theirs).chain(known).collect()
 }
 
 fn info(

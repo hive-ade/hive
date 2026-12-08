@@ -1,14 +1,104 @@
 //! Plugins in the service (31.2a): the folder made at start, the catalog and its problems sent
-//! after the themes, nothing on a remote service, and `hive plugin check`.
+//! after the themes, nothing on a remote service, and `hive plugin check`; a plugin's theme
+//! and language server in use (31.2c).
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use hive_protocol::plugin::{PluginInfo, PluginProblem, PluginSource};
-use hive_protocol::{Control, Role};
+use hive_protocol::theme::{Appearance, Shown};
+use hive_protocol::{CodeState, Control, Role, Settings};
 use serde_json::json;
 
+use crate::code::{fake_server, follow, open, reaches, wait_logged};
 use crate::common::Env;
+use crate::worktree::Repo;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugins_theme_is_listed_and_shown_and_its_server_runs_in_an_allowed_project() {
+    let repo = Repo::new();
+    let env = &repo.env;
+    let root = repo.root.to_string_lossy().into_owned();
+    // The server is a program's name, found on the login `PATH`.
+    let bin = env.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::rename(fake_server(env), bin.join("fake-lsp")).unwrap();
+    let dir = env.path("data/hive/plugins/dusk-pack");
+    let log = env.path("lsp.log");
+    let server = json!({"language": "fake", "files": ["*.fk"], "program": "fake-lsp",
+                        "args": [format!("log={}", log.display())]});
+    plugin(
+        &dir,
+        json!({"schema": 1, "api": "1.0", "id": "dusk-pack", "name": "Dusk Pack",
+               "version": "1.0.0", "themes": ["themes/dawn.json"], "servers": [server],
+               "permissions": {"process": ["fake-lsp"]}}),
+    );
+    std::fs::create_dir(dir.join("themes")).unwrap();
+    let dawn = json!({"name": "Dawn", "extends": "one-light", "colors": {"accent": "#a626a4"}});
+    std::fs::write(dir.join("themes/dawn.json"), dawn.to_string()).unwrap();
+    let installed = json!({"plugins": {"dusk-pack": {
+        "enabled": true,
+        "source": {"kind": "folder", "path": "/src/dusk-pack"},
+        "granted": {"process": ["fake-lsp"]},
+    }}});
+    std::fs::write(env.path("data/hive/plugins.json"), installed.to_string()).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let mut daemon = env.daemon_with(env.hive().env("PATH", path));
+    let mut app = env.app().await;
+    // Read in the background: the themes list gains it once the plugins are read.
+    loop {
+        if let Control::Themes { themes, .. } = app.theme_control().await
+            && let Some(dawn) = themes.iter().find(|t| t.id == "dusk-pack.dawn")
+        {
+            assert_eq!(dawn.plugin.as_deref(), Some("Dusk Pack"));
+            assert_eq!(
+                (dawn.name.as_str(), dawn.appearance),
+                ("Dawn", Appearance::Light)
+            );
+            break;
+        }
+    }
+    let mut settings = Settings::default();
+    settings.appearance.theme = "dusk-pack.dawn".into();
+    app.send(0, Control::SetSettings { settings }).await;
+    assert!(matches!(app.control().await.1, Control::Settings { .. }));
+    let shown = loop {
+        if let Control::Theme {
+            shown: Shown::Light,
+            light: Some(light),
+            ..
+        } = app.theme_control().await
+        {
+            break light;
+        }
+    };
+    assert_eq!(
+        (shown.id.as_str(), shown.fallback),
+        ("dusk-pack.dawn", false)
+    );
+    assert_eq!(shown.vars["--accent"], "#a626a4");
+    // Settings lists its server, saying whose it is.
+    app.send(0, Control::ListCodeServers).await;
+    let Control::CodeServers { servers } = app.control().await.1 else {
+        panic!("no servers");
+    };
+    let theirs = servers.iter().find(|s| s.program == "fake-lsp").unwrap();
+    assert_eq!(theirs.note.as_deref(), Some("From the plugin Dusk Pack"));
+    // Started only once the project is allowed (Q4), as any server.
+    follow(&mut app, &root).await;
+    app.send(0, open(&root, "a.fk", "hello\n")).await;
+    reaches(&mut app, CodeState::Ask).await;
+    let trust = Control::TrustProject {
+        project: root.clone(),
+        allowed: true,
+    };
+    app.send(0, trust).await;
+    reaches(&mut app, CodeState::Ready).await;
+    let opened = wait_logged(&log, "textDocument/didOpen", 1);
+    assert_eq!(opened[0]["textDocument"]["text"], json!("hello\n"));
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
 
 /// Writes a plugin folder `dir` whose manifest is `manifest`.
 fn plugin(dir: &Path, manifest: serde_json::Value) {

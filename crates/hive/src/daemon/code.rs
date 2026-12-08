@@ -79,7 +79,7 @@ impl State {
                 Box::new(Control::Error { message })
             };
             let project = place(&self.projects, &worktree, &path).map_err(error)?;
-            let (settings, _) = self.settings.get();
+            let settings = self.code_view();
             let place = (worktree.as_str(), project.as_str(), path.as_str());
             self.code.open(session.id, place, seen(text), &settings)
         });
@@ -143,7 +143,7 @@ impl State {
         let state = self.clone();
         tokio::spawn(async move {
             let login = crate::login_path::known().unwrap_or_default();
-            let (settings, _) = state.settings.get();
+            let settings = state.code_view();
             tokio::task::block_in_place(|| state.code.settings_changed(&settings, login));
         });
     }
@@ -336,8 +336,10 @@ impl State {
         work.spawn(async move {
             let login = state.users_path().await;
             let (settings, _) = state.settings.get();
+            let plugins = state.plugin_servers();
             let path = discover::search_path(Some(login));
-            let servers = tokio::task::block_in_place(|| discover::list(&settings.code, &path));
+            let servers =
+                tokio::task::block_in_place(|| discover::list(&settings.code, &plugins, &path));
             state.reply(&session, 0, &Control::CodeServers { servers });
         });
     }

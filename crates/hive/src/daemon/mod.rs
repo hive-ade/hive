@@ -551,6 +551,9 @@ struct State {
     /// `~/.hive/plugins` (31.2a), beside the settings file; `None` on a remote service, which
     /// has no plugins (spike §4.7).
     plugins_dir: Option<PathBuf>,
+    /// The language servers of the plugins in use, each with its plugin's name (31.2c), after
+    /// the settings' own `code.servers`.
+    plugin_servers: std::sync::Mutex<Vec<(String, hive_protocol::CodeServerSetting)>>,
     ports: Ports,
     /// The pull requests already offered for removing their worktree (17.27).
     offers: crate::offers::Offers,
@@ -690,6 +693,7 @@ impl State {
             plugins: Default::default(),
             plugins_reload: Default::default(),
             plugins_dir: Some(settings_plugins),
+            plugin_servers: Default::default(),
             ports,
             offers,
             // In Hive's folder, with the open sessions: `<data>/seen.json`.
@@ -1202,12 +1206,15 @@ impl State {
         }
     }
 
-    /// Reads the themes folder again, off the runtime's threads, and sends every app what
-    /// changed.
+    /// Reads the themes folder and the plugins' themes again, off the runtime's threads, and
+    /// sends every app what changed.
     async fn reload_themes(&self) {
         let mut sent = self.themes.lock().await;
         let Ok(dir) = self.themes_dir() else { return };
-        let read = tokio::task::spawn_blocking(move || crate::theme::Catalog::read(&dir));
+        // Under the themes' lock, so the last read has the last plugins (31.2c).
+        let plugins = self.plugins.lock().await.catalog().themes();
+        let read =
+            tokio::task::spawn_blocking(move || crate::theme::Catalog::read_with(&dir, &plugins));
         // A read that panicked keeps the catalog as it was.
         self.themes_changed(&mut sent, read.await.ok()).await;
     }
@@ -1239,8 +1246,9 @@ impl State {
     }
 
     /// Reads the plugins again (the folder and `plugins.json`), off the runtime's threads, and
-    /// sends every app what changed; a remote service has none.
-    async fn reload_plugins(&self) {
+    /// sends every app what changed; a remote service has none. Their servers follow, and their
+    /// themes are read again when those changed (31.2c).
+    async fn reload_plugins(self: &Arc<Self>) {
         let Some(dir) = self.plugins_dir.clone() else {
             return;
         };
@@ -1249,10 +1257,40 @@ impl State {
         let read = tokio::task::spawn_blocking(move || crate::plugins::Catalog::read(&dir, &file));
         // A read that panicked keeps the catalog as it was.
         let Ok(catalog) = read.await else { return };
+        let (themes, servers) = (catalog.themes(), catalog.servers());
         let mut sent = self.plugins.lock().await;
+        let themed = sent.catalog().themes() != themes;
         for message in sent.update(catalog) {
             self.to_app(0, &message).await;
         }
+        drop(sent);
+        *self.plugin_servers_held() = servers;
+        self.code_settings();
+        if themed {
+            self.reload_themes().await;
+        }
+    }
+
+    /// The settings as code intelligence uses them: `code.servers` with the plugins' servers
+    /// after the user's own (31.2c).
+    fn code_view(&self) -> hive_protocol::Settings {
+        let (mut settings, _) = self.settings.get();
+        let plugins = self.plugin_servers_held();
+        let theirs = plugins.iter().map(|(_, server)| server.clone());
+        settings.code.servers.extend(theirs);
+        settings
+    }
+
+    /// The plugins' language servers, each with its plugin's name.
+    fn plugin_servers(&self) -> Vec<(String, hive_protocol::CodeServerSetting)> {
+        self.plugin_servers_held().clone()
+    }
+
+    fn plugin_servers_held(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Vec<(String, hive_protocol::CodeServerSetting)>> {
+        let held = self.plugin_servers.lock();
+        held.unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The `HIVE_*` environment (6.8) of a process in the `place` (`projects::place`) of its

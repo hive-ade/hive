@@ -24,7 +24,8 @@ pub enum Appearance {
     Light,
 }
 
-/// One theme of the list (Settings → Appearance): the built-ins first, then the files by id.
+/// One theme of the list (Settings → Appearance): the built-ins first, then the files by id, then
+/// the plugins' themes by id (31.2c).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThemeInfo {
     /// The file's name without `.json`, or a built-in's id.
@@ -35,6 +36,10 @@ pub struct ThemeInfo {
     /// How many errors the theme has (a value ignored, or the theme unusable), so the select can
     /// mark a broken one; hints and contrast warnings are not counted.
     pub problems: u32,
+    /// The name of the plugin whose theme it is (`<plugin>.<name>`, 31.2c), which Settings lists
+    /// it under; `None` for a built-in or a user's.
+    #[serde(default)]
+    pub plugin: Option<String>,
 }
 
 /// Which of a [`Control::Theme`](crate::Control::Theme)'s themes the app shows: the one of a
@@ -132,13 +137,14 @@ mod tests {
                 appearance: Appearance::Light,
                 builtin: false,
                 problems: 2,
+                plugin: Some("Dusk Pack".into()),
             }],
             problems: vec!["p".into()],
         };
         let text = serde_json::to_string(&themes).unwrap();
         assert_eq!(
             text,
-            r#"{"type":"themes","themes":[{"id":"dusk","name":"Dusk","appearance":"light","builtin":false,"problems":2}],"problems":["p"]}"#
+            r#"{"type":"themes","themes":[{"id":"dusk","name":"Dusk","appearance":"light","builtin":false,"problems":2,"plugin":"Dusk Pack"}],"problems":["p"]}"#
         );
         assert_eq!(serde_json::from_str::<Control>(&text).unwrap(), themes);
         let theme = ResolvedTheme {

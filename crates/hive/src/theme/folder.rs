@@ -14,7 +14,7 @@ use serde_json::Value as Json;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use super::{Catalog, builtin, clip, is_id};
+use super::{Catalog, builtin, clip, is_id, is_user_id};
 use crate::files::{self, Debounce};
 
 /// The folder is read again once its events have stopped for this long (§6)…
@@ -98,7 +98,16 @@ pub fn missing(
     let (_, new, _) = keys
         .into_iter()
         .find(|(old, new, system)| old != new && unknown(new, *system))?;
-    Some(format!("No theme {} in ~/.hive/themes", clip(new)))
+    Some(missing_text(new))
+}
+
+/// "No theme dusk in ~/.hive/themes", or for a plugin's theme that no plugin in use has.
+fn missing_text(id: &str) -> String {
+    if id.contains('.') {
+        format!("No theme {}: no plugin in use has it", clip(id))
+    } else {
+        format!("No theme {} in ~/.hive/themes", clip(id))
+    }
 }
 
 /// The folder at start (§3), private (0700); one there already keeps its mode.
@@ -107,16 +116,21 @@ pub fn make(dir: &Path) -> io::Result<()> {
 }
 
 /// The file of the user theme `id`, to open in an editor: a regular file of `dir` (a link is
-/// never handed to the editor), never a built-in.
+/// never handed to the editor), never a built-in or a plugin's.
 pub fn file(dir: &Path, id: &str) -> Result<PathBuf, String> {
     if builtin(id).is_some() {
         return Err(format!(
             "{id} is a built-in theme: make a new theme that extends it"
         ));
     }
+    if is_id(id) && !is_user_id(id) {
+        return Err(format!(
+            "{id} is a plugin's theme: make a new theme that extends it"
+        ));
+    }
     let path = dir.join(format!("{id}.json"));
     // An id first: nothing out of the folder is even looked at.
-    let meta = is_id(id).then(|| std::fs::symlink_metadata(&path).ok());
+    let meta = is_user_id(id).then(|| std::fs::symlink_metadata(&path).ok());
     match meta.flatten() {
         Some(meta) if meta.file_type().is_file() => Ok(path),
         _ => Err(format!("No theme {} in ~/.hive/themes", clip(id))),
@@ -132,9 +146,9 @@ pub fn create(
     name: &str,
     extends: &str,
 ) -> Result<PathBuf, String> {
-    if !is_id(id) {
+    if !is_user_id(id) {
         return Err(format!(
-            "A theme's id is lower case letters, digits, '.', '_' and '-', at most {} characters",
+            "A theme's id is lower case letters, digits, '_' and '-', at most {} characters",
             super::NAME_LIMIT
         ));
     }
@@ -148,7 +162,7 @@ pub fn create(
         ));
     };
     if !catalog.has(extends) {
-        return Err(format!("No theme {} in ~/.hive/themes", clip(extends)));
+        return Err(missing_text(extends));
     }
     let exists = || format!("{id}.json already exists");
     if catalog.has(id) {

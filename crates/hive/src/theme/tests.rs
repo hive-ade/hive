@@ -30,7 +30,9 @@ fn resolve(catalog: &Catalog, id: &str) -> ResolvedTheme {
 
 fn builtin_values(id: &str) -> BTreeMap<&'static str, Value> {
     let index = builtin(id).unwrap();
-    parse(id, BUILTINS[index].1.as_bytes()).unwrap().values
+    parse(id, &format!("{id}.json"), BUILTINS[index].1.as_bytes())
+        .unwrap()
+        .values
 }
 
 /// The custom properties of the rule of `src/styles.css` whose selector is `selector`, as the
@@ -149,15 +151,19 @@ fn the_mock_transports_themes_are_written_by_the_service() {
     };
     let broken = json!({ "name": "Broken", "extends": "nowhere" }).to_string();
     let dir = folder(&[("dusk.json", dusk("#e5c07b")), ("broken.json", broken)]);
-    let catalog = Catalog::read(dir.path());
-    let ids = [ONE_DARK, ONE_LIGHT, "dusk", "broken"];
+    // A plugin's theme (31.2c): "Dawn" of the plugin "Dusk Pack".
+    let dawn = json!({ "name": "Dawn", "extends": "one-light", "colors": { "accent": "#a626a4" } });
+    let (_pack, dusk_pack) = pack("dusk-pack", "Dusk Pack", &[("dawn.json", dawn.to_string())]);
+    let plugins = [dusk_pack];
+    let catalog = Catalog::read_with(dir.path(), &plugins);
+    let ids = [ONE_DARK, ONE_LIGHT, "dusk", "broken", "dusk-pack.dawn"];
     let slot = |appearance: Appearance| -> BTreeMap<&str, ResolvedTheme> {
         ids.iter()
             .map(|id| (*id, catalog.resolve(id, appearance)))
             .collect()
     };
     std::fs::write(dir.path().join("dusk.json"), dusk("#c678dd")).unwrap();
-    let edited = Catalog::read(dir.path()).resolve("dusk", Appearance::Dark);
+    let edited = Catalog::read_with(dir.path(), &plugins).resolve("dusk", Appearance::Dark);
     let fixture = json!({
         "themes": catalog.list(),
         "dark": slot(Appearance::Dark),
@@ -171,6 +177,8 @@ fn the_mock_transports_themes_are_written_by_the_service() {
     assert_eq!(fixture["light"]["broken"]["name"], "Broken");
     assert_eq!(fixture["light"]["broken"]["appearance"], "light");
     assert_ne!(fixture["edited"]["vars"], dusk["vars"]);
+    assert_eq!(fixture["dark"]["dusk-pack.dawn"]["appearance"], "light");
+    assert_eq!(fixture["themes"]["themes"][4]["plugin"], "Dusk Pack");
 
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -747,6 +755,20 @@ fn ids_names_and_quotes_have_their_limits() {
     ] {
         assert!(!is_id(bad), "{bad}");
     }
+    // A '.' is a plugin's theme's alone (31.2c).
+    for (id, yours) in [
+        ("dusk", true),
+        ("my_theme-2", true),
+        ("dusk-pack.dawn", false),
+        ("", false),
+    ] {
+        assert_eq!(is_user_id(id), yours, "{id}");
+    }
+    assert_eq!(nowhere("dusk"), "there is no dusk.json in ~/.hive/themes");
+    assert_eq!(
+        nowhere("dusk-pack.dawn"),
+        "no plugin in use has the theme dusk-pack.dawn"
+    );
     assert_eq!(name(&json!(" Dusk ")).as_deref(), Some("Dusk"));
     assert_eq!(
         name(&json!("é".repeat(NAME_LIMIT))),
@@ -903,6 +925,7 @@ fn the_folder_reads_json_files_named_as_ids_and_lists_the_rest_as_problems() {
         ),
         ("alpha.json", theme.clone()),
         ("Solarized.json", theme.clone()),
+        ("my.theme.json", theme.clone()),
         ("one-dark.json", theme.clone()),
         (".hidden.json", theme.clone()),
         ("README.md", "x".into()),
@@ -938,7 +961,8 @@ fn the_folder_reads_json_files_named_as_ids_and_lists_the_rest_as_problems() {
     assert_eq!(
         problems,
         [
-            "Solarized.json: a theme's file name is lower case letters, digits, '.', '_' and '-'",
+            "Solarized.json: a theme's file name is lower case letters, digits, '_' and '-' (a '.' is a plugin's theme)",
+            "my.theme.json: a theme's file name is lower case letters, digits, '_' and '-' (a '.' is a plugin's theme)",
             "one-dark is a built-in theme: name yours otherwise and set \"extends\": \"one-dark\"",
         ]
     );
@@ -950,6 +974,7 @@ fn the_folder_reads_json_files_named_as_ids_and_lists_the_rest_as_problems() {
     );
     assert!(catalog.has("alpha") && catalog.has("folder") && catalog.has(ONE_LIGHT));
     assert!(!catalog.has("Solarized") && !catalog.has("readme") && !catalog.has(".hidden"));
+    assert!(!catalog.has("my.theme"));
 }
 
 #[test]
@@ -1096,7 +1121,7 @@ fn a_link_is_never_followed_and_an_unreadable_file_says_why() {
         "{problem}"
     );
     // A file gone between the listing and the read.
-    let gone = read_file(&dir.path().join("gone.json")).unwrap_err();
+    let gone = read_file(&dir.path().join("gone.json"), "gone.json").unwrap_err();
     assert!(
         gone.reason.starts_with("gone.json: No such file"),
         "{}",
@@ -1257,4 +1282,144 @@ fn the_themes_docs_worked_example_applies_cleanly() {
     assert_eq!(theme.vars["--accent"], "#e5c07b");
     assert_eq!(theme.terminal.colors["background"], "#1e2127");
     assert_eq!(theme.warnings, vec![]);
+}
+
+/// A plugin `id` named `name` whose folder holds `themes` (name → contents) under `themes/`.
+fn pack(id: &str, name: &str, themes: &[(&str, String)]) -> (tempfile::TempDir, PluginThemes) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("themes")).unwrap();
+    let mut files = Vec::new();
+    for (file, contents) in themes {
+        std::fs::write(dir.path().join("themes").join(file), contents).unwrap();
+        files.push(format!("themes/{file}"));
+    }
+    let plugin = PluginThemes {
+        id: id.into(),
+        name: name.into(),
+        dir: dir.path().to_owned(),
+        files,
+    };
+    (dir, plugin)
+}
+
+#[test]
+fn a_plugins_themes_are_listed_after_yours_under_its_name_and_resolve_as_files_do() {
+    let yours = folder(&[
+        (
+            "zeta.json",
+            json!({"extends": "dusk-pack.dawn", "colors": {"bg": "#010203"}}).to_string(),
+        ),
+        ("alpha.json", json!({"appearance": "dark"}).to_string()),
+    ]);
+    let dawn = json!({"name": "Dawn", "extends": "alpha", "colors": {"accent": "#a626a4"}});
+    let (_a, dusk_pack) = pack(
+        "dusk-pack",
+        "Dusk Pack",
+        &[
+            ("dawn.json", dawn.to_string()),
+            (
+                "noon.json",
+                json!({"extends": "dusk-pack.dawn"}).to_string(),
+            ),
+            ("bad.json", "{".into()),
+        ],
+    );
+    let (_b, other) = pack(
+        "a-pack",
+        "A Pack",
+        &[("one.json", json!({"appearance": "light"}).to_string())],
+    );
+    let catalog = Catalog::read_with(yours.path(), &[dusk_pack, other]);
+    let Control::Themes { themes, problems } = catalog.list() else {
+        panic!()
+    };
+    assert_eq!(problems, Vec::<String>::new());
+    let listed: Vec<(&str, Option<&str>, u32)> = themes
+        .iter()
+        .map(|t| (t.id.as_str(), t.plugin.as_deref(), t.problems))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("one-dark", None, 0),
+            ("one-light", None, 0),
+            ("alpha", None, 0),
+            ("zeta", None, 0),
+            ("a-pack.one", Some("A Pack"), 0),
+            ("dusk-pack.bad", Some("Dusk Pack"), 1),
+            ("dusk-pack.dawn", Some("Dusk Pack"), 0),
+            ("dusk-pack.noon", Some("Dusk Pack"), 0),
+        ]
+    );
+    // A plugin's theme on top of a theme of yours, and yours on top of it.
+    let dawn = resolve(&catalog, "dusk-pack.dawn");
+    assert_eq!((dawn.name.as_str(), dawn.fallback), ("Dawn", false));
+    assert_eq!(dawn.vars["--accent"], "#a626a4");
+    let noon = resolve(&catalog, "dusk-pack.noon");
+    assert_eq!(noon.vars["--accent"], "#a626a4");
+    let zeta = resolve(&catalog, "zeta");
+    assert_eq!(zeta.vars["--bg"], "#010203");
+    assert_eq!(zeta.vars["--accent"], "#a626a4");
+    // Its file is named by the plugin's id in a problem.
+    let bad = resolve(&catalog, "dusk-pack.bad").problems;
+    assert_eq!(bad.len(), 1);
+    assert!(
+        bad[0].starts_with("dusk-pack.bad can't be used: dusk-pack/themes/bad.json line 1, "),
+        "{bad:?}"
+    );
+    // A plugin no longer in use: its theme falls back as a deleted file's does.
+    let gone = Catalog::read(yours.path());
+    assert!(!gone.has("dusk-pack.dawn"));
+    assert_eq!(
+        resolve(&gone, "dusk-pack.dawn").problems,
+        [
+            "dusk-pack.dawn can't be used: no plugin in use has the theme dusk-pack.dawn. Showing One Dark."
+        ]
+    );
+}
+
+#[test]
+fn only_the_first_64_plugins_themes_are_read_and_a_file_not_a_theme_is_skipped() {
+    let theme = json!({"appearance": "dark"}).to_string();
+    let named: Vec<(String, String)> = (0..=THEME_LIMIT)
+        .map(|i| (format!("t{i:02}.json"), theme.clone()))
+        .collect();
+    let files: Vec<(&str, String)> = named.iter().map(|(n, c)| (n.as_str(), c.clone())).collect();
+    let (_dir, mut many) = pack("p", "P", &files);
+    many.files.insert(0, "grammars/x.json".into());
+    let empty = tempfile::tempdir().unwrap();
+    let catalog = Catalog::read_with(empty.path(), std::slice::from_ref(&many));
+    let Control::Themes { themes, problems } = catalog.list() else {
+        panic!()
+    };
+    assert_eq!(themes.len(), 2 + THEME_LIMIT);
+    assert_eq!(
+        problems,
+        ["Only 64 plugins' themes are read: p.t64 ignored"]
+    );
+    assert!(catalog.has("p.t63") && !catalog.has("p.t64") && !catalog.has("p.x"));
+    // Exactly 64: no problem.
+    many.files.pop();
+    let catalog = Catalog::read_with(empty.path(), &[many]);
+    let Control::Themes { problems, .. } = catalog.list() else {
+        panic!()
+    };
+    assert_eq!(problems, Vec::<String>::new());
+}
+
+#[test]
+fn a_theme_files_errors_and_what_it_extends_are_told_alone() {
+    let (found, parent) = errors(
+        "themes/a.json",
+        br#"{"extends": "dusk.b", "colors": {"bg": "red"}}"#,
+    );
+    assert_eq!(
+        found,
+        [r#"themes/a.json: colors.bg must be a colour like #rrggbb (got "red")"#]
+    );
+    assert_eq!(parent.as_deref(), Some("dusk.b"));
+    let (found, parent) = errors("themes/x.json", b"{");
+    assert_eq!((found.len(), parent), (1, None));
+    let fine = errors("themes/x.json", br#"{"appearance": "dark"}"#);
+    assert_eq!(fine, (vec![], None));
 }

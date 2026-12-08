@@ -87,6 +87,12 @@ fn a_changed_theme_setting_must_name_a_theme_and_an_unchanged_one_never_blocks_a
             Some("No theme dawn in ~/.hive/themes"),
             "{key}"
         );
+        // A plugin's theme no plugin in use has (31.2c).
+        assert_eq!(
+            missing(&catalog, &old, &with(key, "dusk-pack.dawn")).as_deref(),
+            Some("No theme dusk-pack.dawn: no plugin in use has it"),
+            "{key}"
+        );
         // Not an id: `settings::check` says so.
         assert_eq!(missing(&catalog, &old, &with(key, "Dawn")), None, "{key}");
     }
@@ -134,6 +140,12 @@ fn only_a_user_themes_own_regular_file_is_opened() {
     assert_eq!(
         file(dir, "dawn"),
         Err("No theme dawn in ~/.hive/themes".into())
+    );
+    // A plugin's theme is the plugin's file, never opened as one of yours (31.2c).
+    std::fs::write(dir.join("dusk-pack.dawn.json"), "{}").unwrap();
+    assert_eq!(
+        file(dir, "dusk-pack.dawn"),
+        Err("dusk-pack.dawn is a plugin's theme: make a new theme that extends it".into())
     );
     // A folder named as a theme, or a name that is not an id (out of the folder here).
     std::fs::create_dir(dir.join("dir.json")).unwrap();
@@ -199,13 +211,21 @@ fn a_new_theme_extends_the_one_asked_for_and_sets_nothing_yet() {
 fn a_new_theme_is_refused_with_nothing_written_when_its_id_name_or_parent_is_wrong() {
     let (dir, catalog) = folder(&[("dusk.json", json!({"name": "Dusk"}))]);
     let dir = dir.path();
-    let id = "A theme's id is lower case letters, digits, '.', '_' and '-', at most 64 characters";
+    let id = "A theme's id is lower case letters, digits, '_' and '-', at most 64 characters";
     let name = "A theme's name is 1 to 64 characters, without control characters";
     let long = "é".repeat(super::super::NAME_LIMIT + 1);
     for (id_, name_, extends, why) in [
         ("Dawn", "Dawn", ONE_DARK, id.to_owned()),
         ("../dawn", "Dawn", ONE_DARK, id.to_owned()),
         ("", "Dawn", ONE_DARK, id.to_owned()),
+        // A '.' is a plugin's theme's (31.2c).
+        ("my.dawn", "Dawn", ONE_DARK, id.to_owned()),
+        (
+            "dawn",
+            "Dawn",
+            "dusk-pack.gone",
+            "No theme dusk-pack.gone: no plugin in use has it".into(),
+        ),
         (
             ONE_DARK,
             "Dawn",

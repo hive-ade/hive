@@ -1081,6 +1081,7 @@ fn samples() -> Vec<Control> {
                 appearance: theme::Appearance::Dark,
                 builtin: false,
                 problems: 1,
+                plugin: Some(s("Dusk Pack")),
             }],
             problems: vec![m()],
         },

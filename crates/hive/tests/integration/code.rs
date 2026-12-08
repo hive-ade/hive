@@ -15,7 +15,7 @@ use crate::common::{Conn, Env, TIMEOUT, stop, wait_until};
 use crate::worktree::Repo;
 
 /// The fake language server, built with `cc` at `<env>/fake-lsp`.
-fn fake_server(env: &Env) -> PathBuf {
+pub(crate) fn fake_server(env: &Env) -> PathBuf {
     let path = env.path("fake-lsp");
     let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_lsp.c");
     let cc = std::process::Command::new("cc")
@@ -36,7 +36,7 @@ fn logged(log: &Path) -> Vec<Value> {
 }
 
 /// The params of each `method` the fake server logged, once there are `count`.
-fn wait_logged(log: &Path, method: &str, count: usize) -> Vec<Value> {
+pub(crate) fn wait_logged(log: &Path, method: &str, count: usize) -> Vec<Value> {
     let of = || -> Vec<Value> {
         (logged(log).into_iter())
             .filter(|l| l["method"] == method)
@@ -58,7 +58,7 @@ async fn status(app: &mut Conn) -> Control {
 }
 
 /// Waits for a status of `state` (the one every app is sent, or an answer).
-async fn reaches(app: &mut Conn, state: CodeState) -> Control {
+pub(crate) async fn reaches(app: &mut Conn, state: CodeState) -> Control {
     loop {
         let message = status(app).await;
         if matches!(&message, Control::CodeStatus { state: got, .. } if *got == state) {
@@ -67,7 +67,7 @@ async fn reaches(app: &mut Conn, state: CodeState) -> Control {
     }
 }
 
-async fn follow(app: &mut Conn, root: &str) {
+pub(crate) async fn follow(app: &mut Conn, root: &str) {
     app.send(0, Control::AddProject { path: root.into() }).await;
     loop {
         if let Control::ProjectAdded { .. } = app.control().await.1 {
@@ -76,7 +76,7 @@ async fn follow(app: &mut Conn, root: &str) {
     }
 }
 
-fn open(root: &str, path: &str, text: &str) -> Control {
+pub(crate) fn open(root: &str, path: &str, text: &str) -> Control {
     Control::CodeOpen {
         worktree: root.into(),
         path: path.into(),

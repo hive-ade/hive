@@ -230,8 +230,22 @@ fn settings_list_every_server_found_or_not_with_its_version() {
         servers: vec![own("zig", &["*.zig"], "zls")],
         ..CodeSettings::default()
     };
-    let list = list(&settings, bin.as_os_str());
-    assert_eq!(list.len(), 1 + 3 + 1 + 2 + 1);
+    script(&bin, "prisma-ls", "prisma 6", 0);
+    let plugins = [
+        ("Dusk".to_owned(), own("prisma", &["*.prisma"], "prisma-ls")),
+        ("Gone".to_owned(), own("nix", &["*.nix"], "nil")),
+    ];
+    let list = list(&settings, &plugins, bin.as_os_str());
+    assert_eq!(list.len(), 1 + 2 + 3 + 1 + 2 + 1);
+    // The settings' own first, then the plugins', each saying whose.
+    let programs: Vec<&str> = list.iter().take(4).map(|s| s.program.as_str()).collect();
+    assert_eq!(programs, ["zls", "prisma-ls", "nil", "tsc"]);
+    assert_eq!(list[1].note.as_deref(), Some("From the plugin Dusk"));
+    assert_eq!(list[1].version.as_deref(), Some("prisma 6"));
+    assert_eq!(
+        list[2].note.as_deref(),
+        Some("From the plugin Gone. Not found on PATH")
+    );
     let row = |program: &str| list.iter().find(|s| s.program == program).unwrap().clone();
     assert_eq!(row("zls").note.as_deref(), Some("Not found on PATH"));
     assert_eq!(
