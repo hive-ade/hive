@@ -106,10 +106,15 @@ test("the popup's items are the service's, matched by label in its order (31.5)"
     ["const", undefined, "0000"],
     ["console", "var console: Console", "0001"],
   ]);
-  // Typing on filters these while it stays a word; an incomplete list is asked again.
-  expect(got.validFor).toBeInstanceOf(RegExp);
-  expect((got.validFor as RegExp).test("consé_$1")).toBe(true);
-  expect((got.validFor as RegExp).test("a.")).toBe(false);
+  // Typing on filters these while it stays a longer form of the word the service matched
+  // (`cons`); a shorter one (Backspace) may match items it left out, and is asked again; an
+  // incomplete list is asked again at every keystroke.
+  const valid = got.validFor as (text: string) => boolean;
+  expect(valid("cons")).toBe(true);
+  expect(valid("consé_$1")).toBe(true);
+  expect(valid("con")).toBe(false);
+  expect(valid("cons.")).toBe(false);
+  expect(valid("xcons")).toBe(false);
   const again = asking(view, ask);
   completionAnswered({
     id: asked[1]?.id as number,
@@ -439,6 +444,119 @@ test("a completion answer from the service reaches the query waiting for it", as
     edits: [],
   });
   expect(((await shown) as HTMLElement).textContent).toContain("d");
+});
+
+test("Backspace past the word asked about asks again (the code review)", async () => {
+  const { ask, asked } = recorder();
+  const view = editor("", 0, ask);
+  const type = (text: string) =>
+    view.dispatch({
+      changes: { from: view.state.doc.length, insert: text },
+      selection: { anchor: view.state.doc.length + text.length },
+      userEvent: "input.type",
+    });
+  type("cons");
+  await wait(150);
+  expect(asked.map((a) => a.at)).toEqual([4]);
+  const items = [item("const", 0, 4), item("console", 0, 4)];
+  completionAnswered({ id: asked[0]?.id as number, from: 0, items, incomplete: false });
+  await wait(150);
+  expect(completionStatus(view.state)).toBe("active");
+  // Typed on: filtered here, not asked again.
+  type("o");
+  await wait(150);
+  expect(asked).toHaveLength(1);
+  // Back to `cons`, then to `con`: the service's list was for `cons`, so `con` asks again.
+  const back = () =>
+    view.dispatch({
+      changes: { from: view.state.doc.length - 1, to: view.state.doc.length },
+      userEvent: "delete.backward",
+    });
+  back();
+  await wait(150);
+  expect(asked).toHaveLength(1);
+  back();
+  await wait(150);
+  expect(asked.map((a) => a.at)).toEqual([4, 3]);
+});
+
+test("docs asked are forgotten once the text changes or the popup closes (the code review)", async () => {
+  const recorded = await options("x co", 4, [item("const", 2, 4), item("console", 2, 4)], 2);
+  const { got, resolved, cancelled } = recorded;
+  const pending = (recorded.option("const").info as (c: Completion) => Promise<unknown>)(
+    recorded.option("const"),
+  );
+  // Typed while it was asked: cancelled; asked again when shown again.
+  (got.map as (r: CompletionResult, c: unknown) => CompletionResult)(got, null);
+  expect(await pending).toBeNull();
+  expect(cancelled).toEqual([resolved[0]?.id as number]);
+  const again = info(recorded.option("const"));
+  expect(resolved).toHaveLength(2);
+  completionAnswered({ id: resolved[1]?.id as number, markdown: "k", edits: [] });
+  expect(((await again) as HTMLElement).textContent).toContain("k");
+  // An answer already in stays shown after the text changed, not asked again.
+  (got.map as (r: CompletionResult, c: unknown) => CompletionResult)(got, null);
+  expect(((await info(recorded.option("const"))) as HTMLElement).textContent).toContain("k");
+  expect(resolved).toHaveLength(2);
+  // The popup closed: what it asked and nobody waits for is cancelled.
+  const { ask, asked, resolved: shown, cancelled: dropped } = recorder();
+  const view = editor("", 0, ask);
+  view.dispatch({
+    changes: { from: 0, insert: "co" },
+    selection: { anchor: 2 },
+    userEvent: "input.type",
+  });
+  await wait(150);
+  const items = [item("const", 0, 2)];
+  completionAnswered({ id: asked[0]?.id as number, from: 0, items, incomplete: false });
+  await wait(250);
+  expect(shown).toHaveLength(1);
+  closeCompletion(view);
+  expect(dropped).toEqual([shown[0]?.id as number]);
+  // Its late answer is nobody's.
+  completionAnswered({ id: shown[0]?.id as number, markdown: "late", edits: [] });
+});
+
+test("accepting with docs about an older text, or still asked, asks again and never waits for ever", async () => {
+  // Answered, then the text changed (typed on): its empty imports may be a text gone's, so the
+  // list's are taken, and with none it is asked again about the text accepting left.
+  const older = await options("x co", 4, [item("const", 2, 4)], 2);
+  const first = info(older.option("const"));
+  completionAnswered({ id: older.resolved[0]?.id as number, markdown: "d", edits: [] });
+  await first;
+  (older.got.map as (r: CompletionResult, c: unknown) => CompletionResult)(older.got, null);
+  apply(older.view, older.option("const"), 2);
+  expect(older.view.state.doc.toString()).toBe("x const");
+  expect(older.resolved).toHaveLength(2);
+  const imports = [{ from: 0, to: 0, text: "i;\n" }];
+  completionAnswered({ id: older.resolved[1]?.id as number, markdown: "d", edits: imports });
+  await wait(0);
+  expect(older.view.state.doc.toString()).toBe("i;\nx const");
+  // Still asked when accepted: that one is cancelled, asked again, and the import comes.
+  const asking = await options("x co", 4, [item("const", 2, 4)], 2);
+  const shown = (asking.option("const").info as (c: Completion) => Promise<unknown>)(
+    asking.option("const"),
+  );
+  apply(asking.view, asking.option("const"), 2);
+  expect(await shown).toBeNull();
+  expect(asking.cancelled).toEqual([asking.resolved[0]?.id as number]);
+  expect(asking.resolved).toHaveLength(2);
+  completionAnswered({ id: asking.resolved[1]?.id as number, markdown: "", edits: imports });
+  await wait(0);
+  expect(asking.view.state.doc.toString()).toBe("i;\nx const");
+  // Answered about this text with no imports: taken as it is, not asked again.
+  const current = await options("x co", 4, [item("const", 2, 4)], 2);
+  const known = info(current.option("const"));
+  completionAnswered({ id: current.resolved[0]?.id as number, markdown: "d", edits: [] });
+  await known;
+  apply(current.view, current.option("const"), 2);
+  expect([current.view.state.doc.toString(), current.resolved.length]).toEqual(["x const", 1]);
+  // A resolve that cannot go ends the wait at once.
+  const down = await options("x co", 4, [item("const", 2, 4)], 2);
+  down.failing.resolve = true;
+  apply(down.view, down.option("const"), 2);
+  await wait(0);
+  expect(down.view.state.doc.toString()).toBe("x const");
 });
 
 test("no editor shown: the command does nothing", () => {

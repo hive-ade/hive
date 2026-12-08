@@ -2469,8 +2469,8 @@ export function createMockTransport(
     async codeOpen(worktree, path, text) {
       code.codeOpen(worktree, path, text);
     },
-    async codeEdit(worktree, path, _seq, changes) {
-      code.codeEdit(worktree, path, changes);
+    async codeEdit(worktree, path, seq, changes) {
+      code.codeEdit(worktree, path, seq, changes);
     },
     async codeClose(worktree, path) {
       code.codeClose(worktree, path);
@@ -2497,8 +2497,8 @@ export function createMockTransport(
     async complete(id, worktree, path, _seq, at, explicit) {
       code.complete(id, worktree, path, at, explicit);
     },
-    async resolveCompletion(id, _worktree, _path, _seq, completion, index) {
-      code.resolveCompletion(id, completion, index);
+    async resolveCompletion(id, worktree, path, seq, completion, index) {
+      code.resolveCompletion(id, worktree, path, seq, completion, index);
     },
     async outline(id, worktree, path) {
       code.outline(id, worktree, path);

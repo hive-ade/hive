@@ -5,12 +5,13 @@ import {
   type CompletionContext,
   type CompletionResult,
   closeCompletion,
+  completionStatus,
   moveCompletionSelection,
   pickedCompletion,
   startCompletion,
 } from "@codemirror/autocomplete";
 import { type ChangeSpec, Prec, type Text } from "@codemirror/state";
-import { type EditorView, keymap, type Rect } from "@codemirror/view";
+import { EditorView, keymap, type Rect } from "@codemirror/view";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { CodeChange, CompletionItem } from "../protocol";
@@ -84,8 +85,19 @@ function wait<T extends Answer>(id: number, on: string | null) {
   return { answer, drop };
 }
 
-/** What the popup keeps of an item's docs: asked once, its answer when it came. */
-type Docs = { answer: Promise<CompletionDocAnswer | null>; got?: CompletionDocAnswer | null };
+/**
+ * An item's docs asked: its query (`drop` ends the wait), its answer once it came (`null`: none
+ * came), whether accepting waits for it (`kept`), and how many times the text had changed when
+ * it was asked.
+ */
+type Docs = {
+  id: number;
+  answer: Promise<CompletionDocAnswer | null>;
+  drop: () => boolean;
+  got?: CompletionDocAnswer | null;
+  kept: boolean;
+  changed: number;
+};
 
 /** Whether `changes` are inside `doc`, each before `before`, apart: an import of the item's. */
 function before(changes: readonly CodeChange[], at: number, doc: Text): boolean {
@@ -121,37 +133,45 @@ const WORD = /^[\p{L}\p{N}_$]*$/u;
 
 /**
  * The popup's result for `answer`, asked at `pos` of `doc`: its items whose edit lies around
- * `pos` in `doc` (a remote's answer is untrusted), each applied as the service said.
+ * `pos` in `doc` (a remote's answer is untrusted), each applied as the service said; and what
+ * forgets its docs still asked for, once the popup closes.
  */
 function result(
   answer: CompletionsAnswer,
   pos: number,
   doc: Text,
   ask: CompletionAsk,
-): CompletionResult | null {
+): { result: CompletionResult; close: () => void } | null {
   const from = 0 <= answer.from && answer.from <= pos ? answer.from : pos;
-  /** Each item's docs, asked once: the one asked before it, not answered yet, is cancelled. */
+  /** The word the service matched the items against: only its longer forms keep them. */
+  const asked = doc.sliceString(from, pos);
+  /** How many times the text changed since the answer: a docs answer is about the text then. */
+  let changed = 0;
+  /** Each item's docs: one asked at a time, the one asked before it cancelled. */
   const docs = new Map<number, Docs>();
-  let asking: { index: number; id: number; drop: () => boolean } | null = null;
+  /** Forgets `entry`, its query cancelled at the service when it was `sent`. */
+  const forget = (index: number, entry: Docs, sent = true) => {
+    if (entry.drop() && sent) ask.cancel(entry.id);
+    if (docs.get(index) === entry) docs.delete(index);
+  };
+  /** The docs asked for and not answered, but those accepting waits for. */
+  const forgetAsked = () => {
+    for (const [index, entry] of docs)
+      if (entry.got === undefined && !entry.kept) forget(index, entry);
+  };
   const docsOf = (index: number): Docs => {
     const known = docs.get(index);
-    if (known) return known;
-    if (asking?.drop()) {
-      ask.cancel(asking.id);
-      docs.delete(asking.index);
-    }
+    if (known && known.got !== null) return known;
+    forgetAsked();
     const id = nextQueryId();
     const { answer: got, drop } = wait<CompletionDocAnswer>(id, ask.on);
-    const entry: Docs = { answer: got };
+    const entry: Docs = { id, answer: got, drop, kept: false, changed };
     void got.then((doc) => {
       entry.got = doc;
     });
     docs.set(index, entry);
-    asking = { index, id, drop };
     // Not sent (the link is down): no docs, asked again when selected again.
-    void ask.resolve(id, answer.id, index).catch(() => {
-      if (drop()) docs.delete(index);
-    });
+    void ask.resolve(id, answer.id, index).catch(() => forget(index, entry, false));
     return entry;
   };
   const options = answer.items.flatMap((item, index): Completion[] => {
@@ -170,10 +190,12 @@ function result(
           // The text typed since moved what is past the cursor; nothing before the word.
           const at = start + (edit.from - from);
           const to = end + (edit.to - pos);
-          // Its imports: the resolved item's once it came (they hold the list's), else the
-          // list's; any of them before the word, the text there unchanged since it was asked.
+          // Its imports: the resolved item's when it came about the text as it is (they hold
+          // the list's), else the list's; any of them before the word, the text there unchanged
+          // since it was asked.
           const word = Math.min(from, edit.from);
-          const resolved = docs.get(index)?.got;
+          const entry = docs.get(index);
+          const resolved = entry?.got && entry.changed === changed ? entry.got : null;
           const edits = resolved ? resolved.edits : item.edits;
           const extra = imports(edits, word, view.state.doc);
           const changes = view.state.changes([...extra, { from: at, to, insert: edit.text }]);
@@ -184,10 +206,16 @@ function result(
             userEvent: "input.complete",
             annotations: pickedCompletion.of(completion),
           });
-          if (resolved !== undefined || item.edits.length > 0) return;
-          // Its imports may come once it is resolved: added if nothing changed meanwhile.
+          if (resolved || item.edits.length > 0) return;
+          // Not resolved about this text (asked before it changed, not answered, or never
+          // asked): asked now, about the text accepting left; its imports added if nothing
+          // changed meanwhile. The service answers every resolve (`edits` empty once the text
+          // moved on), and one that cannot go ends at once: nothing waits for ever.
+          if (entry) forget(index, entry);
           const after = view.state.doc;
-          void docsOf(index).answer.then((got) => {
+          const fresh = docsOf(index);
+          fresh.kept = true;
+          void fresh.answer.then((got) => {
             const late = got ? imports(got.edits, word, after) : [];
             if (late.length === 0 || view.state.doc !== after) return;
             view.dispatch({ changes: late, userEvent: "input.complete" });
@@ -197,14 +225,39 @@ function result(
     ];
   });
   if (options.length === 0) return null;
-  return { from, options, validFor: answer.incomplete ? undefined : WORD };
+  return {
+    result: {
+      from,
+      options,
+      // A shorter word (Backspace) may match items the service left out: asked again.
+      validFor: answer.incomplete
+        ? undefined
+        : (text: string) => WORD.test(text) && text.startsWith(asked),
+      // The text changed: docs asked about the text before are no more waited for.
+      map: (current) => {
+        changed += 1;
+        forgetAsked();
+        return current;
+      },
+    },
+    close: forgetAsked,
+  };
+}
+
+/** What forgets each view's open result's docs still asked for, once its popup closes. */
+const closers = new WeakMap<EditorView, () => void>();
+
+/** The popup of `view` closed, or another result took its place: its docs asked are forgotten. */
+function closed(view: EditorView): void {
+  closers.get(view)?.();
+  closers.delete(view);
 }
 
 /** What the popup asks the service for, at the cursor: `null` when the service may not be asked. */
 export function completionSource(ask: CompletionAsk) {
   return (context: CompletionContext): Promise<CompletionResult | null> | null => {
     if (!ask.allowed()) return null;
-    const { pos, state } = context;
+    const { pos, state, view } = context;
     const id = nextQueryId();
     const { answer, drop } = wait<CompletionsAnswer>(id, ask.on);
     // Typing on asks again with the text as it is then: this one is no longer wanted, and
@@ -215,7 +268,15 @@ export function completionSource(ask: CompletionAsk) {
     context.addEventListener("abort", abort, { onDocChange: true });
     // Not sent: no popup.
     void ask.complete(id, pos, context.explicit).catch(drop);
-    return answer.then((got) => (got ? result(got, pos, state.doc, ask) : null));
+    return answer.then((got) => {
+      const made = got ? result(got, pos, state.doc, ask) : null;
+      if (!made) return null;
+      if (view) {
+        closed(view);
+        closers.set(view, made.close);
+      }
+      return made.result;
+    });
   };
 }
 
@@ -245,6 +306,11 @@ export function completion(ask: CompletionAsk) {
       icons: false,
       positionInfo: belowList,
       tooltipClass: () => "completion-popup",
+    }),
+    // The popup closed: the docs its items asked for and nobody waits for are forgotten.
+    EditorView.updateListener.of((u) => {
+      if (completionStatus(u.startState) !== null && completionStatus(u.state) === null)
+        closed(u.view);
     }),
     Prec.highest(
       keymap.of([

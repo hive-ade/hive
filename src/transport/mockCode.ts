@@ -256,30 +256,31 @@ export function createMockCode(
     );
     return open.has(`${worktree}\n${path}`) && up;
   }
-  /** Each open file's text as the editor has it now, its edits applied (31.5). */
-  const buffers = new Map<string, string>();
+  /** Each open file's text as the editor has it now, its edits applied, and their `seq` (31.5). */
+  const buffers = new Map<string, { text: string; seq: number }>();
   /** The last completion answered: its id and the items it listed. */
   let completed: { id: number; items: typeof MOCK_COMPLETIONS } = { id: 0, items: [] };
   return {
     codeOpen(worktree: string, path: string, text = "") {
       open.set(`${worktree}\n${path}`, { worktree, path, text });
-      buffers.set(`${worktree}\n${path}`, text);
+      buffers.set(`${worktree}\n${path}`, { text, seq: 0 });
       for (const m of statusOf(worktree, path)) send(m);
     },
-    /** The editor's changes, each on the text the one before left (UTF-16 offsets). */
-    codeEdit(worktree: string, path: string, changes: CodeChange[]) {
+    /** The editor's changes at `seq`, each on the text the one before left (UTF-16 offsets). */
+    codeEdit(worktree: string, path: string, seq: number, changes: CodeChange[]) {
       const key = `${worktree}\n${path}`;
-      let text = buffers.get(key);
-      if (text === undefined) return;
+      const buffer = buffers.get(key);
+      if (buffer === undefined) return;
+      let text = buffer.text;
       for (const c of changes) text = text.slice(0, c.from) + c.text + text.slice(c.to);
-      buffers.set(key, text);
+      buffers.set(key, { text, seq });
     },
     /**
      * `complete` (31.5): a ready server's items after a word or a `.`, or when asked, each
      * replacing the word typed before `at`; else none.
      */
     complete(id: number, worktree: string, path: string, at: number, explicit: boolean) {
-      const text = buffers.get(`${worktree}\n${path}`) ?? "";
+      const text = buffers.get(`${worktree}\n${path}`)?.text ?? "";
       let from = Math.min(at, text.length);
       while (from > 0 && WORD.test(text[from - 1] ?? "")) from--;
       const asked = explicit || from < at || text[at - 1] === ".";
@@ -298,10 +299,21 @@ export function createMockCode(
         incomplete: false,
       });
     },
-    /** `resolve_completion`: the item's docs, and its import, from the last completion. */
-    resolveCompletion(id: number, completion: number, index: number) {
+    /**
+     * `resolve_completion`: the item's docs from the last completion, and its import only when
+     * asked about the text as it is (`seq`), as the service answers.
+     */
+    resolveCompletion(
+      id: number,
+      worktree: string,
+      path: string,
+      seq: number,
+      completion: number,
+      index: number,
+    ) {
       const item = completion === completed.id ? completed.items[index] : undefined;
-      const edits = item?.import ? [{ from: 0, to: 0, text: item.import }] : [];
+      const current = buffers.get(`${worktree}\n${path}`)?.seq === seq;
+      const edits = item?.import && current ? [{ from: 0, to: 0, text: item.import }] : [];
       send({ type: "completion_doc", id, markdown: item?.docs ?? "", edits });
     },
     codeClose(worktree: string, path: string) {

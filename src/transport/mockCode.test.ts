@@ -325,6 +325,10 @@ test("an item's docs and import are the last completion's (31.5)", async () => {
   // Another completion's, or past its items: nothing.
   await transport.resolveCompletion(5, shop.id, "src/a.ts", 0, 9, console, null);
   await transport.resolveCompletion(6, shop.id, "src/a.ts", 0, 1, 999, null);
+  // Asked about a text since edited: its docs, no import; about the text now: its import.
+  await transport.codeEdit(shop.id, "src/a.ts", 1, [{ from: 2, to: 2, text: "r" }], null);
+  await transport.resolveCompletion(7, shop.id, "src/a.ts", 0, 1, price, null);
+  await transport.resolveCompletion(8, shop.id, "src/a.ts", 1, 1, price, null);
   await tick();
   const docs = messages.flatMap((m) => (m.type === "completion_doc" ? [m] : []));
   expect(docs.map((d) => [d.id, d.markdown.length > 0, d.edits.length])).toEqual([
@@ -333,6 +337,8 @@ test("an item's docs and import are the last completion's (31.5)", async () => {
     [4, false, 0],
     [5, false, 0],
     [6, false, 0],
+    [7, true, 0],
+    [8, true, 1],
   ]);
   expect(docs[0]?.edits[0]).toEqual({
     from: 0,
