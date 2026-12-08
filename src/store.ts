@@ -59,6 +59,8 @@ import type {
   NameCheck,
   NotificationPermission,
   Occurrences,
+  PluginInfo,
+  PluginProblem,
   PresencePerson,
   ProgressState,
   Project,
@@ -594,6 +596,8 @@ export type HiveState = {
   themes: { themes: ThemeInfo[]; problems: string[] };
   /** The last `theme`: the theme shown, resolved by the service (`shownTheme` in `theme.ts`). */
   theme: Omit<Extract<ServiceMessage, { type: "theme" }>, "type"> | null;
+  /** The last `plugins` and `plugin_problems` (31.2a), for Settings → Plugins (31.2i). */
+  plugins: { plugins: PluginInfo[]; problems: PluginProblem[] };
   /**
    * Whether the app window is visible at all (`watchVisible` in `src/window.ts`): timed
    * refreshes pause while it is hidden (D18.11).
@@ -861,6 +865,7 @@ export const initialState: HiveState = {
   systemAppearance: "dark",
   themes: { themes: [], problems: [] },
   theme: null,
+  plugins: { plugins: [], problems: [] },
   visible: true,
   host: null,
   stash: {},

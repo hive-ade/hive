@@ -1331,6 +1331,59 @@
     }
   },
   {
+    "type": "plugins",
+    "plugins": [
+      {
+        "id": "dusk-pack",
+        "name": "Dusk",
+        "version": "1.0.0",
+        "description": "m",
+        "source": {
+          "kind": "folder",
+          "path": "/p"
+        },
+        "enabled": true,
+        "usable": true,
+        "permissions": {
+          "files": false,
+          "network": [
+            "api.github.com"
+          ],
+          "process": [],
+          "agents": false,
+          "notify": false
+        },
+        "granted": {
+          "files": false,
+          "network": [],
+          "process": [],
+          "agents": false,
+          "notify": false
+        },
+        "contributes": {
+          "grammars": 0,
+          "themes": 1,
+          "servers": 0,
+          "commands": 0,
+          "views": 0,
+          "status": 0,
+          "layout": 0,
+          "settings": 0,
+          "code": false
+        }
+      }
+    ]
+  },
+  {
+    "type": "plugin_problems",
+    "problems": [
+      {
+        "plugin": "dusk-pack",
+        "message": "m"
+      }
+    ]
+  },
+  {
     "type": "sharing",
     "sharing": {
       "on": true,

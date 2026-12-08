@@ -816,6 +816,11 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const { type: _, ...theme } = m;
       return { theme };
     }
+    // Kept for Settings → Plugins (31.2i).
+    case "plugins":
+      return { plugins: { ...s.plugins, plugins: m.plugins } };
+    case "plugin_problems":
+      return { plugins: { ...s.plugins, problems: m.problems } };
     default:
       // Every known type has its case: a new one fails the typecheck here, and a type the app
       // does not know (a newer service) changes nothing.

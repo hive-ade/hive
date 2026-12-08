@@ -42,6 +42,10 @@ export type ServiceMessage =
       dark?: ResolvedTheme;
       light?: ResolvedTheme;
     }
+  // 31.2a: the plugins Settings → Plugins lists, by id, and every problem of them (`plugin`
+  // empty: the folder's or `plugins.json`'s). Kept for 31.2i's Settings → Plugins.
+  | { type: "plugins"; plugins: PluginInfo[] }
+  | { type: "plugin_problems"; problems: PluginProblem[] }
   | ({ type: "diagnostics" } & Diagnostics)
   | ({ type: "shared" } & Shared)
   // 23.5: what uninstalling with these choices removes, and the account folders Hive made.
@@ -1423,6 +1427,50 @@ export type ThemeInfo = {
   /** Its count of errors. */
   problems: number;
 };
+
+/** What a plugin may reach (31.2a): what its manifest asks for, or what the user granted. */
+export type PluginPermissions = {
+  files: boolean;
+  network: string[];
+  process: string[];
+  agents: boolean;
+  notify: boolean;
+};
+
+/** Where an installed plugin came from (31.2a). */
+export type PluginSource =
+  | { kind: "folder"; path: string }
+  | { kind: "git"; url: string; ref: string; commit: string }
+  | { kind: "dev"; path: string };
+
+/** A plugin of the list (31.2a), checked by the service. */
+export type PluginInfo = {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  /** `null`: a folder Hive did not install, which stays off. */
+  source: PluginSource | null;
+  enabled: boolean;
+  usable: boolean;
+  permissions: PluginPermissions;
+  granted: PluginPermissions;
+  /** How many of each contribution; `code`: it has `plugin.wasm`. */
+  contributes: {
+    grammars: number;
+    themes: number;
+    servers: number;
+    commands: number;
+    views: number;
+    status: number;
+    layout: number;
+    settings: number;
+    code: boolean;
+  };
+};
+
+/** A problem of the plugins (31.2a): a plugin's, or the folder's (`plugin` empty). */
+export type PluginProblem = { plugin: string; message: string };
 
 /** A theme ready to apply (30.5): every value checked and written by the service. */
 export type ResolvedTheme = {
