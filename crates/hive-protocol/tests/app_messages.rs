@@ -142,6 +142,14 @@ sort! {
         | CreateTheme
         | OpenTheme
         | OpenThemesFolder
+        | PluginInstall
+        | PluginDev
+        | PluginConfirm
+        | PluginCancel
+        | PluginRemove
+        | PluginEnable
+        | PluginGrant
+        | PluginCheckUpdates
         | ListUninstall
         | Uninstall
         // Not the app's either way: `hive agents` asks and reads the answer (28.10).
@@ -259,6 +267,9 @@ sort! {
         | Theme
         | Plugins
         | PluginProblems
+        | PluginReview
+        | PluginUpdates
+        | PluginFailed
         | Sharing
         | SharingFailed
         | Busy
@@ -1152,6 +1163,37 @@ fn samples() -> Vec<Control> {
                 message: m(),
             }],
         },
+        PluginReview {
+            review: plugin::PluginReview {
+                review: 1,
+                id: s("dusk-pack"),
+                name: s("Dusk"),
+                version: s("1.1.0"),
+                description: m(),
+                source: plugin::PluginSource::Git {
+                    url: s("https://example.com/dusk"),
+                    reference: s("v1.1.0"),
+                    commit: s("abc"),
+                },
+                adds: s("1 theme"),
+                asks: vec![s("Run docker")],
+                problems: vec![m()],
+                update: Some(plugin::PluginChange {
+                    version: s("1.0.0"),
+                    asks: vec![s("Run docker")],
+                    drops: vec![m()],
+                }),
+            },
+        },
+        PluginUpdates {
+            updates: vec![plugin::PluginUpdate {
+                id: s("dusk-pack"),
+                url: s("https://example.com/dusk"),
+                reference: s("v1.1.0"),
+            }],
+            problems: vec![m()],
+        },
+        PluginFailed { message: m() },
         Sharing {
             sharing: hive_protocol::Sharing {
                 on: true,

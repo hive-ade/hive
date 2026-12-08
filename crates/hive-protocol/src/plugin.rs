@@ -111,6 +111,73 @@ pub struct PluginProblem {
     pub message: String,
 }
 
+/// Where the user asks a plugin to be installed from (31.2i, spike §7.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PluginFrom {
+    /// A folder, whose declared files are copied.
+    Folder { path: String },
+    /// An `https://` Git URL at the tag `ref` (`None`: its highest `vX.Y.Z` tag).
+    Git {
+        url: String,
+        #[serde(rename = "ref")]
+        reference: Option<String>,
+    },
+}
+
+/// One permission kind, as Settings → Plugins switches it (spike §6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginPermission {
+    Files,
+    Network,
+    Process,
+    Agents,
+    Notify,
+}
+
+/// What the install dialog shows before anything is installed (31.2i, spike §6, §7): the
+/// plugin as checked, in words. Installed only once the user confirms `review`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginReview {
+    /// What `plugin_confirm` and `plugin_cancel` name.
+    pub review: u64,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub source: PluginSource,
+    /// What it adds, in words: `1 grammar, 2 themes, code`.
+    pub adds: String,
+    /// What it asks for, one line each in the words of spike §6.
+    pub asks: Vec<String>,
+    /// Why it cannot be installed; empty when it can.
+    pub problems: Vec<String>,
+    /// When it replaces an installed plugin: what changes.
+    pub update: Option<PluginChange>,
+}
+
+/// What an update changes (spike §7.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginChange {
+    /// The installed version.
+    pub version: String,
+    /// What it asks for that the installed one did not, one line each.
+    pub asks: Vec<String>,
+    /// What the installed one asked for that it no longer does.
+    pub drops: Vec<String>,
+}
+
+/// A newer version of a plugin installed from Git (spike §7.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginUpdate {
+    pub id: String,
+    pub url: String,
+    /// The tag found, `v1.2.0`.
+    #[serde(rename = "ref")]
+    pub reference: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,6 +282,70 @@ mod tests {
             ),
         ] {
             assert_eq!(serde_json::to_string(&source).unwrap(), json);
+        }
+    }
+
+    #[test]
+    fn the_install_requests_are_tagged_json() {
+        let cases = [
+            (
+                Control::PluginInstall {
+                    from: PluginFrom::Git {
+                        url: "https://example.com/dusk".into(),
+                        reference: None,
+                    },
+                },
+                r#"{"type":"plugin_install","from":{"kind":"git","url":"https://example.com/dusk","ref":null}}"#,
+            ),
+            (
+                Control::PluginInstall {
+                    from: PluginFrom::Folder { path: "/p".into() },
+                },
+                r#"{"type":"plugin_install","from":{"kind":"folder","path":"/p"}}"#,
+            ),
+            (
+                Control::PluginGrant {
+                    id: "dusk".into(),
+                    permission: PluginPermission::Network,
+                    granted: true,
+                },
+                r#"{"type":"plugin_grant","id":"dusk","permission":"network","granted":true}"#,
+            ),
+            (
+                Control::PluginDev {
+                    folder: "/d".into(),
+                },
+                r#"{"type":"plugin_dev","folder":"/d"}"#,
+            ),
+            (
+                Control::PluginCheckUpdates,
+                r#"{"type":"plugin_check_updates"}"#,
+            ),
+            (
+                Control::PluginUpdates {
+                    updates: vec![PluginUpdate {
+                        id: "dusk".into(),
+                        url: "https://example.com/dusk".into(),
+                        reference: "v1.1.0".into(),
+                    }],
+                    problems: vec![],
+                },
+                r#"{"type":"plugin_updates","updates":[{"id":"dusk","url":"https://example.com/dusk","ref":"v1.1.0"}],"problems":[]}"#,
+            ),
+        ];
+        for (message, json) in cases {
+            assert_eq!(serde_json::to_string(&message).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Control>(json).unwrap(), message);
+        }
+        let all = [
+            (PluginPermission::Files, "files"),
+            (PluginPermission::Process, "process"),
+            (PluginPermission::Agents, "agents"),
+            (PluginPermission::Notify, "notify"),
+        ];
+        for (permission, name) in all {
+            let text = serde_json::to_string(&permission).unwrap();
+            assert_eq!(text, format!("\"{name}\""));
         }
     }
 }
