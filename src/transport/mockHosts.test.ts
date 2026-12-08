@@ -236,6 +236,9 @@ test("a file's code intelligence goes to the host it was opened on, not the show
   await transport.outline(8, MOCK_REMOTE_REPO, "c.md", 0, mockHostName(2));
   await transport.findReferences(3, MOCK_REMOTE_REPO, "b.md", 1, 0, "x", MOCK_HOST);
   await transport.findDefinition(4, MOCK_REMOTE_REPO, "b.md", 1, 0, MOCK_HOST);
+  // Its completions and their docs (31.5).
+  await transport.complete(5, MOCK_REMOTE_REPO, "b.md", 1, 0, true, MOCK_HOST);
+  await transport.resolveCompletion(6, MOCK_REMOTE_REPO, "b.md", 1, 5, 0, MOCK_HOST);
   await transport.codeClose(MOCK_REMOTE_REPO, "b.md", MOCK_HOST);
   await settle();
   const answers = got.flatMap((m) => (m.type === "code_status" ? [[m.host, m.path]] : []));
@@ -257,6 +260,10 @@ test("a file's code intelligence goes to the host it was opened on, not the show
   expect([...queries("references"), ...queries("definition")]).toEqual([
     [MOCK_HOST, 3],
     [MOCK_HOST, 4],
+  ]);
+  expect([...queries("completions"), ...queries("completion_doc")]).toEqual([
+    [MOCK_HOST, 5],
+    [MOCK_HOST, 6],
   ]);
 });
 

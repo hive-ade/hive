@@ -565,6 +565,21 @@ fn initialize(root: &str) -> Value {
                 "references": {},
                 "definition": {"linkSupport": false},
                 "hover": {"contentFormat": ["markdown", "plaintext"]},
+                // 31.5: snippets are taken and made plain text; an item's docs and imports
+                // may come when it is resolved.
+                "completion": {
+                    "completionItem": {
+                        "snippetSupport": true,
+                        "documentationFormat": ["markdown", "plaintext"],
+                        "insertReplaceSupport": true,
+                        "labelDetailsSupport": true,
+                        "resolveSupport": {
+                            "properties": ["documentation", "detail", "additionalTextEdits"]
+                        }
+                    },
+                    "contextSupport": true,
+                    "completionList": {"itemDefaults": ["editRange", "insertTextFormat"]}
+                },
                 "documentSymbol": {"hierarchicalDocumentSymbolSupport": true},
                 "publishDiagnostics": {},
                 "diagnostic": {}

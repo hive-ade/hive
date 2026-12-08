@@ -38,6 +38,17 @@
  *   hover         says it can hover; answers `textDocument/hover` by the position's line:
  *                 0 a string, 1 a list of MarkedStrings with a range, 2 plain text, 3 Markdown
  *                 of 36,000 bytes of "€", 4 a range past the text, 5 an error, any other `null`
+ *   complete      offers `completionProvider` (trigger characters `.` and `::`, resolving items,
+ *                 31.5) and answers `textDocument/completion` by the position's line: 0 a list of
+ *                 eight items (one the word "cons" does not match, snippets, a text edit to the
+ *                 position, an import, a range on line 9), 1 a bare list of one, 2 250 items "c000"…,
+ *                 3 an error, 5 201 items "d000"… the first on line 9, 6 200 items "e000"…,
+ *                 7 an incomplete list of one,
+ *                 any other `null`; `completionItem/resolve` with its docs (for
+ *                 `consImport` an error; and for
+ *                 `console` an import)
+ *   complete-late as `complete`, answering completions and resolves 0.5 s late
+ *   complete-noresolve  offers `completionProvider: {}` (no resolving; answered as `complete`)
  *   symbols       says it lists symbols (`documentSymbolProvider`)
  *   symbols-flat  answers `textDocument/documentSymbol` with a flat list, not a tree
  *   symbols-many  answers it with 5002 symbols
@@ -262,6 +273,86 @@ static void hover(long id, long line) {
   send_body(reply);
 }
 
+/* The answer to `textDocument/completion` `id` at `line`:`character` (31.5). */
+static void complete(long id, long line, long character) {
+  size_t size = 250 * 64 + 4096;
+  char *out = malloc(size);
+  if (!out) return;
+  int n = snprintf(out, size, "{\"jsonrpc\":\"2.0\",\"id\":%ld,", id);
+  if (line == 0) {
+    n += snprintf(out + n, size - n,
+                  "\"result\":{\"isIncomplete\":false,\"items\":["
+                  "{\"label\":\"zebra\",\"sortText\":\"00\"},"
+                  "{\"label\":\"console\",\"detail\":\"var console: Console\",\"sortText\":\"15\","
+                  "\"documentation\":\"The console.\"},"
+                  "{\"label\":\"const\",\"kind\":14,\"sortText\":\"11\"},"
+                  "{\"label\":\"ConstantSourceNode\",\"sortText\":\"15\","
+                  "\"labelDetails\":{\"description\":\"interface ConstantSourceNode\"}},"
+                  "{\"label\":\"consLog\",\"insertText\":\"console.log(${1:msg})$0\","
+                  "\"insertTextFormat\":2,\"sortText\":\"20\"},"
+                  "{\"label\":\"consEdit\",\"sortText\":\"30\",\"textEdit\":{\"range\":{\"start\":"
+                  "{\"line\":%ld,\"character\":2},\"end\":{\"line\":%ld,\"character\":%ld}},"
+                  "\"newText\":\"constEdited\"}},"
+                  "{\"label\":\"consImport\",\"sortText\":\"40\",\"additionalTextEdits\":[{\"range\":"
+                  "{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},"
+                  "\"newText\":\"import x;\\n\"}]},"
+                  "{\"label\":\"consFar\",\"sortText\":\"50\",\"textEdit\":{\"range\":{\"start\":"
+                  "{\"line\":9,\"character\":0},\"end\":{\"line\":9,\"character\":1}},"
+                  "\"newText\":\"far\"}}]}}",
+                  line, line, character);
+  } else if (line == 1) {
+    n += snprintf(out + n, size - n, "\"result\":[{\"label\":\"len\",\"detail\":\"usize\"}]}");
+  } else if (line == 2) {
+    n += snprintf(out + n, size - n, "\"result\":[");
+    for (int i = 0; i < 250; i++)
+      n += snprintf(out + n, size - n, "%s{\"label\":\"c%03d\"}", i ? "," : "", i);
+    n += snprintf(out + n, size - n, "]}");
+  } else if (line == 3) {
+    n += snprintf(out + n, size - n, "\"error\":{\"code\":-32603,\"message\":\"no\"}}");
+  } else if (line == 7) {
+    n += snprintf(out + n, size - n, "\"result\":{\"isIncomplete\":true,\"items\":[{\"label\":\"g\"}]}}");
+  } else if (line == 5 || line == 6) {
+    /* 5: 201 items "d000"…, the first's edit on line 9; 6: 200 items "e000"…. */
+    int count = line == 5 ? 201 : 200;
+    n += snprintf(out + n, size - n, "\"result\":[");
+    for (int i = 0; i < count; i++) {
+      if (i == 0 && line == 5)
+        n += snprintf(out + n, size - n,
+                      "{\"label\":\"d000\",\"textEdit\":{\"range\":{\"start\":{\"line\":9,\"character\":0},"
+                      "\"end\":{\"line\":9,\"character\":1}},\"newText\":\"x\"}}");
+      else
+        n += snprintf(out + n, size - n, "%s{\"label\":\"%c%03d\"}", i ? "," : "",
+                      line == 5 ? 'd' : 'e', i);
+    }
+    n += snprintf(out + n, size - n, "]}");
+  } else {
+    n += snprintf(out + n, size - n, "\"result\":null}");
+  }
+  send_body(out);
+  free(out);
+}
+
+/* The answer to `completionItem/resolve` `id` of the item labelled `label` (31.5): its docs, and
+ * for `console` an import. */
+static void resolve(long id, const char *label) {
+  char reply[1024];
+  if (strcmp(label, "consImport") == 0) {
+    snprintf(reply, sizeof reply,
+             "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"error\":{\"code\":-32603,\"message\":\"no\"}}", id);
+    send_body(reply);
+    return;
+  }
+  snprintf(reply, sizeof reply,
+           "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"label\":\"%s\",\"detail\":\"resolved %s\","
+           "\"documentation\":{\"kind\":\"markdown\",\"value\":\"Docs of *%s*\"}%s}}",
+           id, label, label, label,
+           strcmp(label, "console") == 0
+               ? ",\"additionalTextEdits\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},"
+                 "\"end\":{\"line\":0,\"character\":0}},\"newText\":\"import console;\\n\"}]"
+               : "");
+  send_body(reply);
+}
+
 /* A location: `uri` with a range on `line` from `from` to `to`, into `out` (`size` bytes). */
 static int location(char *out, size_t size, const char *uri, long line, long from, long to) {
   return snprintf(out, size,
@@ -367,9 +458,14 @@ int main(int argc, char **argv) {
       string_field(body, "rootUri", root, sizeof root);
       int highlight = has(argc, argv, "highlight") || has(argc, argv, "highlight-slow") ||
                       has(argc, argv, "highlight-many") || has(argc, argv, "highlight-late");
+      const char *completes =
+          has(argc, argv, "complete") || has(argc, argv, "complete-late")
+              ? ",\"completionProvider\":{\"triggerCharacters\":[\".\",\"::\"],\"resolveProvider\":true}"
+          : has(argc, argv, "complete-noresolve") ? ",\"completionProvider\":{}"
+                                                  : "";
       snprintf(reply, sizeof reply,
-               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d%s%s%s%s%s}}}",
-               id, has(argc, argv, "full") ? 1 : 2,
+               "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{\"textDocumentSync\":%d%s%s%s%s%s%s}}}",
+               id, has(argc, argv, "full") ? 1 : 2, completes,
                pulled >= 0 ? ",\"diagnosticProvider\":{\"interFileDependencies\":false,\"workspaceDiagnostics\":false}"
                : has(argc, argv, "pull-false") ? ",\"diagnosticProvider\":false" : "",
                highlight ? ",\"documentHighlightProvider\":true" : "",
@@ -437,6 +533,14 @@ int main(int argc, char **argv) {
       int asks_references = strcmp(method, "textDocument/references") == 0;
       if (strcmp(method, "textDocument/hover") == 0) {
         hover(id, number_field(body, "line"));
+      } else if (strcmp(method, "textDocument/completion") == 0) {
+        if (has(argc, argv, "complete-late")) usleep(500000);
+        complete(id, number_field(body, "line"), number_field(body, "character"));
+      } else if (strcmp(method, "completionItem/resolve") == 0) {
+        char label[256] = "";
+        string_field(body, "label", label, sizeof label);
+        if (has(argc, argv, "complete-late")) usleep(500000);
+        resolve(id, label);
       } else if (asks_references && !has(argc, argv, "references-slow")) {
         char uri[700] = "";
         string_field(body, "uri", uri, sizeof uri);

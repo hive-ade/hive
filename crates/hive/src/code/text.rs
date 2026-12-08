@@ -45,6 +45,12 @@ impl Doc {
         self.units.len()
     }
 
+    /// The text before the offset `at` (at most the text's length), in UTF-16 units (31.5: the
+    /// word typed there, a trigger character).
+    pub fn before(&self, at: usize) -> &[u16] {
+        &self.units[..at.min(self.units.len())]
+    }
+
     /// The offset of `position`; `None` past its line (its break) or the text.
     pub fn offset(&self, position: Position) -> Option<usize> {
         self.offsets(&[position]).pop().flatten()

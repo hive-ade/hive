@@ -1272,6 +1272,22 @@ pub(super) async fn app_frame(
             path,
             seq,
         }) => state.outline(session, (id, seq), (worktree, path)),
+        Ok(Control::Complete {
+            id,
+            worktree,
+            path,
+            seq,
+            at,
+            explicit,
+        }) => state.complete(session, (id, seq, at), (worktree, path), explicit),
+        Ok(Control::ResolveCompletion {
+            id,
+            worktree,
+            path,
+            seq,
+            completion,
+            index,
+        }) => state.resolve_completion(session, (id, seq), (worktree, path), (completion, index)),
         Ok(Control::SearchFiles { worktree, query }) => state.projects(session, move |projects| {
             file::answer::search(projects, worktree, query)
         }),

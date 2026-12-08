@@ -5810,12 +5810,14 @@ button.link:hover {
   color: var(--text);
 }
 
-.hover-info .markdown-doc :is(p, ul, ol, pre, blockquote, .md-table) {
+.hover-info .markdown-doc :is(p, ul, ol, pre, blockquote, .md-table),
+.completion-doc .markdown-doc :is(p, ul, ol, pre, blockquote, .md-table) {
   margin-bottom: var(--space-3);
 }
 
 /* Code on the editor's background: the syntax colours keep their contrast there. */
-.hover-info .markdown-doc :is(pre, pre code) {
+.hover-info .markdown-doc :is(pre, pre code),
+.completion-doc .markdown-doc :is(pre, pre code) {
   background: var(--bg);
 }
 
@@ -6528,4 +6530,72 @@ button.link:hover {
 .layout-change,
 .layout-by {
   color: var(--text-2);
+}
+
+/* Completion (31.5, after Zed): the server's items in the hover's box, in the editor's font,
+   about a dozen rows then a scroll; each label's typed characters in bold, its detail after it
+   dimmer, one line clipped. The selected item's docs in a box of their own below the list (above
+   it when there is no room). The base theme's colours (its blue selection) never win. */
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete.completion-popup {
+  background: var(--panel);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete.completion-popup > ul {
+  min-width: 240px;
+  max-width: min(560px, 90vw);
+  max-height: calc(12 * (var(--lh-code) + 2px) + 2 * var(--space-1));
+  padding: var(--space-1) 0;
+  font-family: var(--font-code);
+  font-size: var(--fs-code);
+}
+
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete.completion-popup > ul > li {
+  padding: 1px var(--space-3);
+  line-height: var(--lh-code);
+  color: var(--text);
+}
+
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete.completion-popup > ul > li[aria-selected] {
+  background: var(--selected);
+  color: var(--text);
+}
+
+.completion-popup .cm-completionMatchedText {
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.completion-popup .cm-completionDetail {
+  margin-left: var(--space-4);
+  font-style: normal;
+  color: var(--text-2);
+}
+
+/* On the selected row's colour the dimmer text would read too faintly (WCAG AA). */
+.completion-popup li[aria-selected] .cm-completionDetail {
+  color: var(--text);
+}
+
+.cm-editor .completion-popup .cm-tooltip.cm-completionInfo {
+  max-width: min(560px, 90vw);
+  max-height: 240px;
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  white-space: normal;
+  background: var(--panel);
+  color: var(--text);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
+.cm-editor .completion-popup .cm-tooltip.cm-completionInfo.below {
+  margin-top: var(--space-2);
+}
+
+.cm-editor .completion-popup .cm-tooltip.cm-completionInfo.above {
+  margin-bottom: var(--space-2);
 }
