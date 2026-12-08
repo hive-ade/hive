@@ -1,4 +1,5 @@
 import { keymapProblems, platform } from "../keymap";
+import { DEFAULT_LAYOUT } from "../layout";
 import type {
   AgentState,
   Alert,
@@ -15,6 +16,7 @@ import type {
   GhLogin,
   LineOrigin,
   LineSide,
+  PluginInfo,
   ProgressState,
   Project,
   ReviewComment,
@@ -1102,7 +1104,61 @@ export type MockOptions = {
   claude?: boolean;
   /** Whether it may be shared (29.12): a remote Linux host's; false when left out. */
   shareable?: boolean;
+  /**
+   * Whether the plugin "Tidy bar" (`MOCK_TIDY`) is in use (31.2e, `?layout=tidy`): it hides the
+   * update button and moves the version first in the status bar's left.
+   */
+  tidy?: boolean;
 };
+
+/** The fake plugin of `?layout=tidy` (31.2e). */
+export const MOCK_TIDY: PluginInfo = {
+  id: "tidy-bar",
+  name: "Tidy bar",
+  version: "1.0.0",
+  description: "Hides the update button and moves the version",
+  source: { kind: "folder", path: "/home/mock/tidy-bar" },
+  enabled: true,
+  usable: true,
+  permissions: { files: false, network: [], process: [], agents: false, notify: false },
+  granted: { files: false, network: [], process: [], agents: false, notify: false },
+  contributes: {
+    grammars: 0,
+    themes: 0,
+    servers: 0,
+    commands: 0,
+    views: 0,
+    status: 0,
+    layout: 2,
+    settings: 0,
+    code: false,
+  },
+};
+
+/**
+ * The `layout` the fake service sends, as the service resolves it (31.2e): every element in its
+ * own slot, or with "Tidy bar" in use, the update button hidden and the version moved first in
+ * the status bar's left.
+ */
+export function mockLayout(tidy: boolean): ServiceMessage {
+  const { slots } = DEFAULT_LAYOUT;
+  if (!tidy) return { type: "layout", ...DEFAULT_LAYOUT };
+  const without = (slot: string, id: string) => (slots[slot] ?? []).filter((x) => x !== id);
+  return {
+    type: "layout",
+    slots: {
+      ...slots,
+      "titlebar.right": without("titlebar.right", "titlebar.update"),
+      "statusbar.left": ["statusbar.version", ...(slots["statusbar.left"] ?? [])],
+      "statusbar.right": without("statusbar.right", "statusbar.version"),
+    },
+    changes: [
+      { id: "titlebar.update", by: MOCK_TIDY.id, to: null, order: 0 },
+      { id: "statusbar.version", by: MOCK_TIDY.id, to: "statusbar.left", order: 0 },
+    ],
+    problems: [],
+  };
+}
 
 /** Why the fake service cannot be shared (29.12): the service's own words. */
 export const MOCK_UNSHAREABLE = "Only the Hive of a remote Linux host can be shared";
@@ -1404,11 +1460,16 @@ export function createMockTransport(
   });
   /** Its themes folder (30.5): the built-ins, a fine theme and a broken one. */
   const themes = mockThemes();
-  /** The settings, then the themes and the theme shown, as the service sends them (30.5c). */
+  /**
+   * The settings, then the themes and the theme shown (30.5c), then the plugins with "Tidy bar"
+   * (none without) and the layout (31.2e), as the service sends them.
+   */
   const settingsAndThemes = () => {
     later(settingsMessage());
     later(themes.themes());
     later(themes.theme(settings.appearance));
+    if (options.tidy) later({ type: "plugins", plugins: [MOCK_TIDY] });
+    later(mockLayout(options.tidy === true));
   };
   // The language servers (30.2a): `trust_project` is kept in the settings, as the service does.
   const code = createMockCode(

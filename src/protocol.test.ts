@@ -18,6 +18,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   theme: { shown: true, dark: true, light: true },
   plugins: { plugins: true },
   plugin_problems: { problems: true },
+  layout: { slots: true, changes: true, problems: true },
   diagnostics: { settings_file: true, wrapper: true, claude: true, git_error: true },
   shared: {
     folder: true,

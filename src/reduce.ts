@@ -821,6 +821,13 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return { plugins: { ...s.plugins, plugins: m.plugins } };
     case "plugin_problems":
       return { plugins: { ...s.plugins, problems: m.problems } };
+    // The app's own layout (31.2e): this Mac's service's only, whichever host is shown; a
+    // remote's would move this Mac's buttons, and a remote has no plugins (spike §4.7).
+    case "layout": {
+      if (m.host !== undefined) return {};
+      const { type: _, host: __, ...layout } = m;
+      return { layout };
+    }
     default:
       // Every known type has its case: a new one fails the typecheck here, and a type the app
       // does not know (a newer service) changes nothing.
@@ -978,6 +985,8 @@ const SHARED_FIELDS = [
   "links",
   // A query's answer (30.2b): its editor takes it by its id, whichever host is shown.
   "occurrences",
+  // The app's layout (31.2e): this Mac's, also while a remote host is shown.
+  "layout",
 ] as const;
 
 /**

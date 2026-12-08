@@ -46,6 +46,15 @@ export type ServiceMessage =
   // empty: the folder's or `plugins.json`'s). Kept for 31.2i's Settings → Plugins.
   | { type: "plugins"; plugins: PluginInfo[] }
   | { type: "plugin_problems"; problems: PluginProblem[] }
+  // 31.2e: the layout to show, the plugins' changes and the user's own `layout` merged by the
+  // service: each slot's elements in order (a hidden one in none), the changes in effect, and
+  // the problems of the user's `layout`. Only the local service sends it.
+  | {
+      type: "layout";
+      slots: Record<string, string[]>;
+      changes: LayoutChange[];
+      problems: string[];
+    }
   | ({ type: "diagnostics" } & Diagnostics)
   | ({ type: "shared" } & Shared)
   // 23.5: what uninstalling with these choices removes, and the account folders Hive made.
@@ -1165,6 +1174,11 @@ export type Settings = {
   keymap: Keymap;
   /** Code intelligence's language servers (30.2a), checked by the service. */
   code: CodeSettings;
+  /**
+   * The user's own layout changes (31.2e), as the file holds them: checked and merged by the
+   * service (the `layout` message), passed back untouched.
+   */
+  layout: unknown;
 };
 
 /**
@@ -1472,6 +1486,12 @@ export type PluginInfo = {
 
 /** A problem of the plugins (31.2a): a plugin's, or the folder's (`plugin` empty). */
 export type PluginProblem = { plugin: string; message: string };
+
+/**
+ * A layout change in effect (31.2e): the element, the plugin that made it (empty: the user's
+ * settings), the slot it moved to (null: hidden) and its place there (0 the first).
+ */
+export type LayoutChange = { id: string; by: string; to: string | null; order: number };
 
 /** A theme ready to apply (30.5): every value checked and written by the service. */
 export type ResolvedTheme = {

@@ -1,6 +1,7 @@
 import type { Text } from "@codemirror/state";
 import { create } from "zustand";
 import type { GitState, PushTarget, Workflows } from "./git";
+import { DEFAULT_LAYOUT, type Layout } from "./layout";
 import {
   clampWidth,
   type HostPlaces,
@@ -324,6 +325,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gh: { config_dirs: [] },
   remote: { hosts: [], keep_minutes: 1440, joined: [] },
   keymap: {},
+  layout: [],
   code: {
     max_servers: 4,
     memory_mib: 3072,
@@ -598,6 +600,8 @@ export type HiveState = {
   theme: Omit<Extract<ServiceMessage, { type: "theme" }>, "type"> | null;
   /** The last `plugins` and `plugin_problems` (31.2a), for Settings → Plugins (31.2i). */
   plugins: { plugins: PluginInfo[]; problems: PluginProblem[] };
+  /** The last `layout` of the local service (31.2e): each slot's elements, and its changes. */
+  layout: Layout;
   /**
    * Whether the app window is visible at all (`watchVisible` in `src/window.ts`): timed
    * refreshes pause while it is hidden (D18.11).
@@ -866,6 +870,7 @@ export const initialState: HiveState = {
   themes: { themes: [], problems: [] },
   theme: null,
   plugins: { plugins: [], problems: [] },
+  layout: DEFAULT_LAYOUT,
   visible: true,
   host: null,
   stash: {},

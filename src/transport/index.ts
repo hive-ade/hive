@@ -584,8 +584,10 @@ export interface Transport {
  * takes this user for a Viewer, or with `&role=collaborator` a Collaborator (29.13c, in
  * `?mock=remote` too once joined); `?mock=choose` first asks where the service runs (12.5.4); `?mock=update` offers an update that fails; `?mock=states` adds agents in every state;
  * `?mock=load[&cast=<url>]` replays a recording into
- * every terminal (the load test, 1.11). The fake service is a chunk of its own, loaded only
- * then (9.24): the app's startup bundle does not carry it.
+ * every terminal (the load test, 1.11). `&layout=tidy` (with any of these but `remote` and
+ * `guest`) has the plugin "Tidy bar" in use, which hides the update button and moves the
+ * version (31.2e). The fake service is a chunk of its own, loaded only then (9.24): the app's
+ * startup bundle does not carry it.
  */
 export async function pickTransport(
   tauri = isTauri(),
@@ -601,7 +603,7 @@ export async function pickTransport(
     return createHostsTransport(params.get("cast"), hosts, role, mock === "guest");
   }
   const { createMockTransport } = await import("./mock");
-  return createMockTransport(mock, params.get("cast"));
+  return createMockTransport(mock, params.get("cast"), { tidy: params.get("layout") === "tidy" });
 }
 
 export const transport = await pickTransport();

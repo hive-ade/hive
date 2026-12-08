@@ -20,7 +20,7 @@ test("shows the app version at the right end of the status line", () => {
   render(<StatusBar />);
   act(() => apply({ type: "welcome", version: "0.1.0", distro: "Ubuntu" }));
   const bar = screen.getByRole("contentinfo");
-  expect(bar.lastElementChild?.textContent).toBe(`v${version}`);
+  expect(bar.lastElementChild?.lastElementChild?.textContent).toBe(`v${version}`);
   expect(bar.textContent).toBe(`WSL: Ubuntuconnected${EMPTY}v${version}`);
 });
 
@@ -224,10 +224,12 @@ test("with an account besides the default one, the current space's account is sh
   expect(useHive.getState().modal).toBe("edit-space");
   // Its session usage (12.1) sits right after it.
   act(() => apply({ type: "session_usage", usage: { used_percentage: 7, resets_at: 1 } }));
-  const group = shown()?.closest(".statusbar-account");
-  expect(group?.lastElementChild?.className).toBe("session-usage");
+  const wrap = shown()?.closest(".layout-item");
+  expect(wrap?.nextElementSibling?.firstElementChild?.className).toBe("session-usage");
   // Next to the version, which stays last.
-  expect(screen.getByRole("contentinfo").lastElementChild?.textContent).toBe(`v${version}`);
+  expect(screen.getByRole("contentinfo").lastElementChild?.lastElementChild?.textContent).toBe(
+    `v${version}`,
+  );
   // Another space, the default account; a folder no account has is the default one too.
   act(() => spaces("default"));
   expect(shown()?.textContent).toBe("Default");

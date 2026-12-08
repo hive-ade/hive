@@ -29,6 +29,7 @@ import {
   platform,
   withChords,
 } from "../keymap";
+import { changeText, elementName } from "../layout";
 import type {
   Account,
   AppMode,
@@ -2224,6 +2225,57 @@ function CodeProjectsPart() {
   );
 }
 
+/**
+ * Settings → Appearance → Layout (31.2e): the layout changes in effect, each with who made it
+ * (a plugin, or the settings file's own `layout`, which comes last), and the problems of the
+ * file's. The service merges them (the `layout` message); a change is made in the file or by
+ * a plugin.
+ */
+function LayoutPart() {
+  const layout = useHive((s) => s.layout);
+  const plugins = useHive((s) => s.plugins.plugins);
+  const remote = useHive(onRemote);
+  const by = (id: string) =>
+    id === "" ? "Settings file" : (plugins.find((p) => p.id === id)?.name ?? id);
+  const { changes, problems } = layout;
+  return (
+    <section className="field settings-group" aria-labelledby="layout-title">
+      <h3 id="layout-title">Layout</h3>
+      <p className="field-help">
+        Plugins and <code>layout</code> in the settings file hide or move parts of the window; the
+        file's changes come last.
+      </p>
+      {problems.map((p, i) => (
+        // Two equal lines (two hand-typed copies) each keep a key.
+        <p
+          className="field-warning"
+          key={`${p} ${problems.slice(0, i).filter((q) => q === p).length}`}
+        >
+          {p}
+        </p>
+      ))}
+      {changes.length === 0 ? (
+        <p className="field-help">No changes: every part is in its place.</p>
+      ) : (
+        <ul className="layout-changes" aria-label="Layout changes">
+          {changes.map((c) => (
+            <li key={c.id} className="layout-row">
+              <span className="layout-element">{elementName(c.id)}</span>
+              <span className="layout-change">{changeText(c, layout)}</span>
+              <span className="layout-by">{by(c.by)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!remote && (
+        <button type="button" className="secondary" onClick={openSettingsFile}>
+          Open settings file
+        </button>
+      )}
+    </section>
+  );
+}
+
 function Content({ section, query }: { section: Section; query: string }) {
   const modes = useHive((s) => s.appMode?.wsl === true);
   const windows = useHive((s) => s.appMode?.mode === "native");
@@ -2291,6 +2343,14 @@ function Content({ section, query }: { section: Section; query: string }) {
       <>
         {shown}
         <TerminalPermissions />
+      </>
+    );
+  }
+  if (section === "Appearance") {
+    return (
+      <>
+        {shown}
+        <LayoutPart />
       </>
     );
   }
