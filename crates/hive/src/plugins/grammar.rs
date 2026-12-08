@@ -426,12 +426,17 @@ pub fn check_pattern(pattern: &str) -> Result<(), String> {
             kind => format!("is not a regular expression: {kind}"),
         })?;
     ast::visit(&parsed, Portable { pattern })?;
+    // What the visitor lets through always translates (no flags, no `\p{…}`); were one not to,
+    // it would be refused as a pattern that takes nothing.
     let translated = hir::translate::Translator::new().translate(pattern, &parsed);
-    let hir = translated.map_err(|e| format!("is not a regular expression: {}", e.kind()))?;
-    if hir.properties().minimum_len() == Some(0) {
+    let hir = translated.ok();
+    let least = hir
+        .as_ref()
+        .map_or(Some(0), |hir| hir.properties().minimum_len());
+    if least == Some(0) {
         return Err("can match an empty text: a rule must take at least one character".to_owned());
     }
-    repetitions(&hir, false)
+    hir.as_ref().map_or(Ok(()), |hir| repetitions(hir, false))
 }
 
 /// A repetition inside one that repeats (`(a+)+`), or one of a part that can match nothing
