@@ -634,3 +634,17 @@ fn no_group_but_a_plugins_own_is_ever_signalled() {
     };
     assert!(may_signal(other));
 }
+
+#[tokio::test]
+async fn a_process_that_ends_late_never_takes_its_successors_place() {
+    let fake = Fake::answering(&[value(1, json!(1))]);
+    let (hosts, _) = fake.hosts();
+    let dusk = code("dusk");
+    assert_eq!(call(&hosts, &dusk, command()).await, Ok(json!(1)));
+    // Ended, and a new one started before the first is seen ending.
+    hosts.retain(|_| false);
+    assert_eq!(call(&hosts, &dusk, command()).await, Ok(json!(1)));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(hosts.running("dusk"));
+    hosts.shutdown();
+}
