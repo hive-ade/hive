@@ -384,6 +384,12 @@ impl Keymap {
         self.0.as_object().into_iter().flatten().take(ENTRY_LIMIT)
     }
 
+    /// The command ids of the entries read, as [`Keymap::entries`]: at most [`ENTRY_LIMIT`],
+    /// none when the keymap is not an object.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.entries().map(|(id, _)| id.as_str())
+    }
+
     /// The valid shortcuts of the command `id` (the bad ones ignored), or `None` when the
     /// keymap has no entry for it, one of the wrong type, or one whose every shortcut is bad:
     /// the command keeps its default (an empty entry, `[]` or null, is no shortcut).
@@ -833,6 +839,12 @@ mod tests {
         assert!(!full.iter().any(|p| p.contains("entries")), "{full:?}");
         past.insert("palette".into(), json!("ctrl+k"));
         let past = Keymap(Value::Object(past));
+        // Its ids too: the ones read.
+        let ids: Vec<&str> = past.ids().collect();
+        assert_eq!(ids.len(), ENTRY_LIMIT);
+        assert_eq!((ids[0], ids[ENTRY_LIMIT - 1]), ("a000", "a127"));
+        assert!(!ids.contains(&"palette"));
+        assert_eq!(Keymap(json!("x")).ids().count(), 0);
         assert_eq!(past.chords("palette", Windows), None);
         let mut normalized = past.clone();
         normalize(&mut normalized, Windows, &[]);

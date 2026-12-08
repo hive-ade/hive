@@ -5221,6 +5221,18 @@ fn the_menus_command_items_take_their_keys_from_the_keymap() {
             ("close-tab", Some("Super+W")),
         ])
     );
+    // An id that is no command and not a plugin's (a typo) takes nothing.
+    assert_eq!(keys(json!({"palete": "Cmd+,"})), owned(&defaults));
+    // Only the entries the keymap reads (the first 128) count.
+    let mut many: serde_json::Map<String, Value> = (0..128)
+        .map(|n| (format!("a.c{n:03}"), json!("Cmd+J")))
+        .collect();
+    many.insert("z.late".into(), json!("Cmd+,"));
+    // (The keys are read sorted: `z.late` is the 129th.)
+    let settings = ("settings", Some("Super+,".to_owned()));
+    assert_eq!(keys(Value::Object(many.clone()))[0], settings);
+    many.insert("a.b".into(), json!("Cmd+,"));
+    assert_eq!(keys(Value::Object(many))[0], ("settings", None));
     // Each one is a Hive item of the menu, whose built-in key is that default.
     for (id, default) in COMMAND_ITEMS {
         let keys = MENUS
