@@ -43,9 +43,14 @@ export type ServiceMessage =
       light?: ResolvedTheme;
     }
   // 31.2a: the plugins Settings → Plugins lists, by id, and every problem of them (`plugin`
-  // empty: the folder's or `plugins.json`'s). Kept for 31.2i's Settings → Plugins.
+  // empty: the folder's or `plugins.json`'s).
   | { type: "plugins"; plugins: PluginInfo[] }
   | { type: "plugin_problems"; problems: PluginProblem[] }
+  // 31.2i: the install dialog of a plugin fetched and checked (also from `hive plugin dev`), the
+  // newer tags of the plugins installed from Git, and why a plugin request did nothing.
+  | { type: "plugin_review"; review: PluginReview }
+  | { type: "plugin_updates"; updates: PluginUpdate[]; problems: string[] }
+  | { type: "plugin_failed"; message: string }
   | ({ type: "diagnostics" } & Diagnostics)
   | ({ type: "shared" } & Shared)
   // 23.5: what uninstalling with these choices removes, and the account folders Hive made.
@@ -1472,6 +1477,35 @@ export type PluginInfo = {
 
 /** A problem of the plugins (31.2a): a plugin's, or the folder's (`plugin` empty). */
 export type PluginProblem = { plugin: string; message: string };
+
+/** Where a plugin is installed from (31.2i): a folder, or an `https://` Git URL at a tag. */
+export type PluginFrom =
+  | { kind: "folder"; path: string }
+  | { kind: "git"; url: string; ref: string | null };
+
+/** One permission kind, as Settings → Plugins switches it (31.2i). */
+export type PluginPermission = "files" | "network" | "process" | "agents" | "notify";
+
+/** The install dialog (31.2i), in the service's words; installed only once confirmed. */
+export type PluginReview = {
+  review: number;
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  source: PluginSource;
+  /** What it adds: `1 grammar, 2 themes, code`. */
+  adds: string;
+  /** What it asks for, one line each. */
+  asks: string[];
+  /** Why it cannot be installed; empty when it can. */
+  problems: string[];
+  /** When it replaces an installed version: that version, what it newly asks and no longer asks. */
+  update: { version: string; asks: string[]; drops: string[] } | null;
+};
+
+/** A newer version tag of a plugin installed from Git (31.2i). */
+export type PluginUpdate = { id: string; url: string; ref: string };
 
 /** A theme ready to apply (30.5): every value checked and written by the service. */
 export type ResolvedTheme = {

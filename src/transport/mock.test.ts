@@ -47,6 +47,7 @@ import {
   mockVersion,
   sharedHere,
 } from "./mock";
+import { mockPlugins } from "./mockPlugins";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
 
@@ -84,6 +85,8 @@ test("welcomes the UI asynchronously", async () => {
     // The service's themes after the settings (30.5c): the mock's folder, One Dark shown.
     mockThemes().themes(),
     mockThemes().theme(DEFAULT_SETTINGS.appearance),
+    // Its plugins after the themes (31.2i).
+    ...mockPlugins().messages(),
     { type: "spaces", spaces: [space("default", "Default", [SHOP, API])], current: "default" },
     { type: "projects", projects: MOCK_REPOS.slice(0, 2) },
     {
@@ -417,7 +420,20 @@ test("a scenario fails the connection instead", async () => {
   for (const [scenario, types] of [
     ["mismatch", ["version_mismatch"]],
     ["disconnected", ["disconnected"]],
-    ["", ["welcome", "settings", "themes", "theme", "spaces", "projects", "session_usage"]],
+    [
+      "",
+      [
+        "welcome",
+        "settings",
+        "themes",
+        "theme",
+        "plugins",
+        "plugin_problems",
+        "spaces",
+        "projects",
+        "session_usage",
+      ],
+    ],
     [
       "states",
       [
@@ -425,6 +441,8 @@ test("a scenario fails the connection instead", async () => {
         "settings",
         "themes",
         "theme",
+        "plugins",
+        "plugin_problems",
         "spaces",
         "projects",
         ...MOCK_STATES.flatMap(() => ["agent_detected", "agent_state", "agent_usage"]),
@@ -444,7 +462,7 @@ test("states: shop also lists the worktree a subagent owns", async () => {
   const messages: ServiceMessage[] = [];
   await createMockTransport("states").connect((m) => messages.push(m));
   await tick();
-  const [, , , , , listed] = messages;
+  const listed = messages.find((m) => m.type === "projects");
   const shop = listed?.type === "projects" ? listed.projects[0] : undefined;
   expect(shop?.worktrees.map((w) => w.id).at(-1)).toBe(MOCK_OWN_WORKTREE);
   const owners = MOCK_STATES.flatMap(([, , subs]) => subs).filter((s) => s.worktree);
@@ -462,6 +480,7 @@ test("projects are added from the fake repositories only", async () => {
   await transport.connect((m) => messages.push(m));
   await tick();
   expect(messages.at(-2)).toEqual({ type: "projects", projects: [] });
+  const welcomed = messages.length;
 
   const [shop] = MOCK_REPOS;
   await transport.addProject(shop.path);
@@ -474,7 +493,7 @@ test("projects are added from the fake repositories only", async () => {
     spaces: [space("default", "Default", [SHOP])],
     current: "default",
   };
-  expect(messages.slice(7)).toEqual([
+  expect(messages.slice(welcomed)).toEqual([
     spaces,
     { type: "project_added", project: shop },
     spaces,
@@ -2435,4 +2454,35 @@ test("the mock's shared terminals are watched with what they printed, and unwatc
   await expect(transport.watchTerminal(999, "/w", () => {})).rejects.toThrow(
     "terminal 999 is not open",
   );
+});
+
+test("the plugin requests are answered by its plugins (31.2i)", async () => {
+  const { transport, messages } = await connected();
+  const after = async (act: () => Promise<void>) => {
+    messages.length = 0;
+    await act();
+    await tick();
+    return [...messages];
+  };
+  const [review] = await after(() =>
+    transport.installPlugin({ kind: "folder", path: "/p/prisma" }),
+  );
+  expect(review).toMatchObject({ type: "plugin_review", review: { id: "prisma" } });
+  const number = review?.type === "plugin_review" ? review.review.review : 0;
+  expect(await after(() => transport.cancelPlugin(number))).toEqual([]);
+  const [listed] = await after(() => transport.confirmPlugin(number));
+  expect(listed).toMatchObject({ type: "plugin_failed" });
+  expect(await after(() => transport.enablePlugin("dusk", false))).toMatchObject([
+    { type: "plugins" },
+  ]);
+  expect(await after(() => transport.grantPlugin("docker", "notify", true))).toMatchObject([
+    { type: "plugins" },
+  ]);
+  expect(await after(() => transport.checkPluginUpdates())).toMatchObject([
+    { type: "plugin_updates", updates: [{ id: "docker" }] },
+  ]);
+  expect(await after(() => transport.removePlugin("dusk"))).toMatchObject([
+    { type: "plugins" },
+    { type: "plugin_problems" },
+  ]);
 });

@@ -61,6 +61,8 @@ import type {
   Occurrences,
   PluginInfo,
   PluginProblem,
+  PluginReview,
+  PluginUpdate,
   PresencePerson,
   ProgressState,
   Project,
@@ -349,7 +351,36 @@ export type PaneId = number | string;
 /** Two tabs side by side (6.11, a pair: 20.5, any kind: 25.1), left and right, of one worktree. */
 export type Split = { left: PaneId; right: PaneId };
 
+/** What Settings → Plugins shows (31.2a, 31.2i), from the service's messages. */
+export type PluginsState = {
+  /** The last `plugins`. */
+  plugins: PluginInfo[];
+  /** The last `plugin_problems`. */
+  problems: PluginProblem[];
+  /** The install dialog's plugin (`plugin_review`), until answered. */
+  review: PluginReview | null;
+  /** The last `plugin_updates`: null until checked. */
+  updates: PluginUpdate[] | null;
+  /** Why the last check could not ask a plugin. */
+  updateProblems: string[];
+  /** The last `plugin_failed`, until the next change. */
+  error: string | null;
+  /** A request sent whose answer has not come: the dialog's fetch, or the check for updates. */
+  waiting: "install" | "updates" | null;
+};
+
+export const NO_PLUGINS: PluginsState = {
+  plugins: [],
+  problems: [],
+  review: null,
+  updates: null,
+  updateProblems: [],
+  error: null,
+  waiting: null,
+};
+
 export type Modal =
+  | "plugin-install"
   | "new-worktree"
   | "add-project"
   | "worktree-picker"
@@ -596,8 +627,8 @@ export type HiveState = {
   themes: { themes: ThemeInfo[]; problems: string[] };
   /** The last `theme`: the theme shown, resolved by the service (`shownTheme` in `theme.ts`). */
   theme: Omit<Extract<ServiceMessage, { type: "theme" }>, "type"> | null;
-  /** The last `plugins` and `plugin_problems` (31.2a), for Settings → Plugins (31.2i). */
-  plugins: { plugins: PluginInfo[]; problems: PluginProblem[] };
+  /** Settings → Plugins (31.2a, 31.2i). */
+  plugins: PluginsState;
   /**
    * Whether the app window is visible at all (`watchVisible` in `src/window.ts`): timed
    * refreshes pause while it is hidden (D18.11).
@@ -865,7 +896,7 @@ export const initialState: HiveState = {
   systemAppearance: "dark",
   themes: { themes: [], problems: [] },
   theme: null,
-  plugins: { plugins: [], problems: [] },
+  plugins: NO_PLUGINS,
   visible: true,
   host: null,
   stash: {},

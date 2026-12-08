@@ -184,6 +184,13 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.createTheme("dawn", "Dawn", "one-light");
   await tauriTransport.openTheme("dusk");
   await tauriTransport.openThemesFolder();
+  await tauriTransport.installPlugin({ kind: "git", url: "https://x.com/d", ref: null });
+  await tauriTransport.confirmPlugin(2);
+  await tauriTransport.cancelPlugin(3);
+  await tauriTransport.removePlugin("dusk");
+  await tauriTransport.enablePlugin("dusk", false);
+  await tauriTransport.grantPlugin("dusk", "notify", true);
+  await tauriTransport.checkPluginUpdates();
   await tauriTransport.listUninstall(true, false);
   await tauriTransport.uninstall(false, true);
   await tauriTransport.checkUpdate();
@@ -292,6 +299,13 @@ test("terminal and project actions call their commands", async () => {
     ["create_theme", { id: "dawn", name: "Dawn", extends: "one-light" }],
     ["open_theme", { id: "dusk" }],
     ["open_themes_folder", {}],
+    ["plugin_install", { from: { kind: "git", url: "https://x.com/d", ref: null } }],
+    ["plugin_confirm", { review: 2 }],
+    ["plugin_cancel", { review: 3 }],
+    ["plugin_remove", { id: "dusk" }],
+    ["plugin_enable", { id: "dusk", enabled: false }],
+    ["plugin_grant", { id: "dusk", permission: "notify", granted: true }],
+    ["plugin_check_updates", {}],
     ["list_uninstall", { keepData: true, accounts: false }],
     ["uninstall", { keepData: false, accounts: true }],
     ["check_update", { manual: false }],

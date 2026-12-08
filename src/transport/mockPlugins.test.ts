@@ -1,0 +1,126 @@
+import { expect, test } from "bun:test";
+import type { PluginInfo, PluginReview, ServiceMessage } from "../protocol";
+import { asksOf, mockPlugins } from "./mockPlugins";
+
+// 31.2i: the mock service's plugins answer as `hive::plugins` would.
+
+const listed = (messages: ServiceMessage[]): PluginInfo[] => {
+  const list = messages.find((m) => m.type === "plugins");
+  return list?.type === "plugins" ? list.plugins : [];
+};
+
+const reviewOf = (messages: ServiceMessage[]): PluginReview => {
+  const [m] = messages;
+  if (m?.type !== "plugin_review") throw new Error(`no review: ${JSON.stringify(m)}`);
+  return m.review;
+};
+
+const none = { files: false, network: [], process: [], agents: false, notify: false };
+
+test("permissions read as the install dialog's words", () => {
+  expect(asksOf(none)).toEqual([]);
+  const all = {
+    files: true,
+    network: ["a.com", "b.com", "c.com"],
+    process: ["docker"],
+    agents: true,
+    notify: true,
+  };
+  expect(asksOf(all)).toEqual([
+    "Read files in your projects' worktrees",
+    "Connect to a.com, b.com and c.com",
+    "Run docker",
+    "See your agents' states, titles and activity",
+    "Show notifications",
+  ]);
+});
+
+test("a folder is reviewed, then installed once confirmed", () => {
+  const plugins = mockPlugins();
+  const [list, problems] = plugins.messages();
+  expect(listed([list as ServiceMessage]).map((p) => p.id)).toEqual(["broken", "docker", "dusk"]);
+  expect(problems).toEqual({
+    type: "plugin_problems",
+    problems: [{ plugin: "broken", message: "hive-plugin.json: there is none" }],
+  });
+  const review = reviewOf(plugins.install({ kind: "folder", path: "/src/Prisma Dusk" }));
+  expect(review).toMatchObject({ id: "prisma-dusk", adds: "1 grammar, 1 theme", problems: [] });
+  expect(review.update).toBeNull();
+  const after = listed(plugins.confirm(review.review));
+  expect(after.map((p) => p.id)).toEqual(["broken", "docker", "dusk", "prisma-dusk"]);
+  // Confirmed once only.
+  expect(plugins.confirm(review.review)).toEqual([
+    { type: "plugin_failed", message: "This install is no longer waiting: start it again" },
+  ]);
+  // A folder with a problem is shown, never kept.
+  const bad = reviewOf(plugins.install({ kind: "folder", path: "/src/bad" }));
+  expect(bad.problems).toHaveLength(1);
+  expect(plugins.confirm(bad.review)[0]).toMatchObject({ type: "plugin_failed" });
+  expect(plugins.install({ kind: "folder", path: "/missing" })).toEqual([
+    { type: "plugin_failed", message: "/missing: No such file or directory" },
+  ]);
+  const cancelled = reviewOf(plugins.install({ kind: "folder", path: "/" }));
+  expect(cancelled.id).toBe("plugin");
+  plugins.cancel(cancelled.review);
+  expect(plugins.confirm(cancelled.review)[0]).toMatchObject({ type: "plugin_failed" });
+});
+
+test("Git: https only, docker's URL updates it with one more host", () => {
+  const plugins = mockPlugins();
+  expect(plugins.install({ kind: "git", url: "http://x.com/a", ref: null })).toEqual([
+    { type: "plugin_failed", message: "http://x.com/a: only https:// Git URLs are installed" },
+  ]);
+  const other = reviewOf(
+    plugins.install({ kind: "git", url: "https://x.com/lint", ref: "v2.0.0" }),
+  );
+  expect(other.source).toEqual({
+    kind: "git",
+    url: "https://x.com/lint",
+    ref: "v2.0.0",
+    commit: "0c4d2e8",
+  });
+  expect(plugins.updates()).toEqual([
+    {
+      type: "plugin_updates",
+      updates: [{ id: "docker", url: "https://github.com/hive-ade/example-docker", ref: "v1.1.0" }],
+      problems: [],
+    },
+  ]);
+  const url = "https://github.com/hive-ade/example-docker";
+  const update = reviewOf(plugins.install({ kind: "git", url, ref: null }));
+  expect(update.version).toBe("1.1.0");
+  expect(update.update).toEqual({
+    version: "1.0.0",
+    asks: ["Connect to hub.docker.com"],
+    drops: [],
+  });
+  const docker = listed(plugins.confirm(update.review)).find((p) => p.id === "docker");
+  // Granted the new host; notify, revoked before, still revoked.
+  expect(docker?.granted).toEqual({ ...none, process: ["docker"], network: ["hub.docker.com"] });
+  expect(docker?.version).toBe("1.1.0");
+  expect(plugins.updates()).toEqual([{ type: "plugin_updates", updates: [], problems: [] }]);
+});
+
+test("switches, grants and removal", () => {
+  const plugins = mockPlugins();
+  const dusk = listed(plugins.enable("dusk", false)).find((p) => p.id === "dusk");
+  expect(dusk?.enabled).toBe(false);
+  let docker = listed(plugins.grant("docker", "notify", true)).find((p) => p.id === "docker");
+  expect(docker?.granted.notify).toBe(true);
+  docker = listed(plugins.grant("docker", "process", false)).find((p) => p.id === "docker");
+  expect(docker?.granted.process).toEqual([]);
+  docker = listed(plugins.grant("docker", "process", true)).find((p) => p.id === "docker");
+  expect(docker?.granted.process).toEqual(["docker"]);
+  expect(plugins.enable("broken", true)).toEqual([
+    {
+      type: "plugin_failed",
+      message: "broken was not installed by Hive: install it from its folder",
+    },
+  ]);
+  const removed = plugins.remove("broken");
+  expect(listed(removed).map((p) => p.id)).toEqual(["docker", "dusk"]);
+  expect(removed[1]).toEqual({ type: "plugin_problems", problems: [] });
+  expect(plugins.remove("broken")).toEqual([
+    { type: "plugin_failed", message: "No plugin broken" },
+  ]);
+});

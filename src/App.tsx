@@ -8,6 +8,7 @@ import { LineMenu, LinePopover } from "./shell/LineAuthor";
 import { NewPullDialog } from "./shell/NewPullDialog";
 import { NewWorktreeDialog } from "./shell/NewWorktreeDialog";
 import { Palette } from "./shell/Palette";
+import { PluginInstallDialog } from "./shell/PluginInstallDialog";
 import { PushDialog } from "./shell/PushDialog";
 import { BringBackDialog, DiscardReviewDialog, ReviewWorktreeDialog } from "./shell/ReviewDialogs";
 import { RightPanel } from "./shell/RightPanel";
@@ -85,6 +86,7 @@ export function App() {
         {modal === "update-app" && <CloseAppDialog updating />}
         {modal === "translocated" && <TranslocatedDialog />}
         {modal === "uninstall" && <UninstallDialog />}
+        {modal === "plugin-install" && !blocked && <PluginInstallDialog />}
         {!blocked && <WorktreeMenu />}
         {!blocked && <ProjectMenu />}
         {!blocked && <SessionMenu />}

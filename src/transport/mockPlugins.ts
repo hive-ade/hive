@@ -1,0 +1,219 @@
+import type {
+  PluginFrom,
+  PluginInfo,
+  PluginPermission,
+  PluginPermissions,
+  PluginProblem,
+  PluginReview,
+  ServiceMessage,
+} from "../protocol";
+
+// The mock service's plugins (31.2i): what `hive::plugins` would list and answer, so Settings →
+// Plugins and the install dialog can be driven without a service. Three installed (`dusk` a
+// theme from a folder, `docker` code from Git with one permission revoked, `broken` copied by
+// hand and unusable); a folder whose path has `bad` in it has a problem, `/missing` is not
+// there; a Git URL other than `https://` is refused; `docker`'s own URL offers v1.1.0, which
+// asks for one more host.
+
+const NONE: PluginPermissions = {
+  files: false,
+  network: [],
+  process: [],
+  agents: false,
+  notify: false,
+};
+
+const COUNTS = {
+  grammars: 0,
+  themes: 0,
+  servers: 0,
+  commands: 0,
+  views: 0,
+  status: 0,
+  layout: 0,
+  settings: 0,
+  code: false,
+};
+
+const DOCKER_URL = "https://github.com/hive-ade/example-docker";
+
+const INSTALLED: PluginInfo[] = [
+  {
+    id: "broken",
+    name: "broken",
+    version: "",
+    description: "",
+    source: null,
+    enabled: false,
+    usable: false,
+    permissions: NONE,
+    granted: NONE,
+    contributes: COUNTS,
+  },
+  {
+    id: "docker",
+    name: "Docker",
+    version: "1.0.0",
+    description: "The worktree's Compose containers.",
+    source: { kind: "git", url: DOCKER_URL, ref: "v1.0.0", commit: "4f2a9c1" },
+    enabled: true,
+    usable: true,
+    permissions: { ...NONE, process: ["docker"], notify: true },
+    granted: { ...NONE, process: ["docker"] },
+    contributes: { ...COUNTS, commands: 1, views: 1, status: 1, code: true },
+  },
+  {
+    id: "dusk",
+    name: "Dusk",
+    version: "1.0.0",
+    description: "A warm dark theme.",
+    source: { kind: "folder", path: "/home/mock/plugins/dusk" },
+    enabled: true,
+    usable: true,
+    permissions: NONE,
+    granted: NONE,
+    contributes: { ...COUNTS, themes: 1 },
+  },
+];
+
+const PROBLEMS: PluginProblem[] = [
+  { plugin: "broken", message: "hive-plugin.json: there is none" },
+];
+
+/** What the install dialog says a permission does, as `plugins::describe`. */
+export function asksOf(p: PluginPermissions): string[] {
+  const and = (items: string[]) =>
+    items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join("");
+  return [
+    p.files ? "Read files in your projects' worktrees" : null,
+    p.network.length > 0 ? `Connect to ${and(p.network)}` : null,
+    p.process.length > 0 ? `Run ${and(p.process)}` : null,
+    p.agents ? "See your agents' states, titles and activity" : null,
+    p.notify ? "Show notifications" : null,
+  ].filter((line) => line !== null);
+}
+
+/** A plugin as a review offers it, then as it is listed once installed. */
+type Offer = { review: PluginReview; info: PluginInfo };
+
+/** The plugins of the mock service, and its answers to the plugin requests. */
+export function mockPlugins() {
+  let plugins = INSTALLED.map((p) => ({ ...p }));
+  let problems = PROBLEMS;
+  const offers = new Map<number, Offer>();
+  let next = 1;
+  const list = (): ServiceMessage => ({ type: "plugins", plugins });
+  const failed = (message: string): ServiceMessage => ({ type: "plugin_failed", message });
+  const changed = (id: string, change: (p: PluginInfo) => PluginInfo): ServiceMessage[] => {
+    const found = plugins.find((p) => p.id === id);
+    if (!found?.source)
+      return [failed(`${id} was not installed by Hive: install it from its folder`)];
+    plugins = plugins.map((p) => (p.id === id ? change(p) : p));
+    return [list()];
+  };
+  /** The review of `info`, kept as an offer when it has no problem. */
+  const offer = (info: PluginInfo, bad: string[], update: PluginReview["update"]) => {
+    const review: PluginReview = {
+      review: next++,
+      id: info.id,
+      name: info.name,
+      version: info.version,
+      description: info.description,
+      source: info.source as PluginReview["source"],
+      adds: info.contributes.code ? "1 command, 1 view, 1 status item, code" : "1 grammar, 1 theme",
+      asks: asksOf(info.permissions),
+      problems: bad,
+      update,
+    };
+    if (bad.length === 0) offers.set(review.review, { review, info });
+    return { type: "plugin_review", review } as ServiceMessage;
+  };
+  return {
+    /** What a new app is sent after the themes. */
+    messages: (): ServiceMessage[] => [list(), { type: "plugin_problems", problems }],
+    install(from: PluginFrom): ServiceMessage[] {
+      if (from.kind === "git") {
+        if (!from.url.startsWith("https://"))
+          return [failed(`${from.url}: only https:// Git URLs are installed`)];
+        const tag = from.ref ?? "v1.1.0";
+        if (from.url === DOCKER_URL) {
+          const docker = plugins.find((p) => p.id === "docker") as PluginInfo;
+          const asks = { ...docker.permissions, network: ["hub.docker.com"] };
+          const info: PluginInfo = {
+            ...docker,
+            version: tag.replace(/^v/, ""),
+            source: { kind: "git", url: from.url, ref: tag, commit: "9b1e07d" },
+            permissions: asks,
+          };
+          const update = {
+            version: docker.version,
+            asks: ["Connect to hub.docker.com"],
+            drops: [],
+          };
+          return [offer(info, [], update)];
+        }
+        const name = from.url.split("/").at(-1) ?? "plugin";
+        const source = { kind: "git" as const, url: from.url, ref: tag, commit: "0c4d2e8" };
+        return [offer(newPlugin(name, source), [], null)];
+      }
+      if (from.path === "/missing") return [failed(`${from.path}: No such file or directory`)];
+      const name = from.path.split("/").at(-1) || "plugin";
+      const bad = from.path.includes("bad")
+        ? ["grammars/prisma.json: there is none, and hive-plugin.json names it"]
+        : [];
+      return [offer(newPlugin(name, { kind: "folder", path: from.path }), bad, null)];
+    },
+    confirm(review: number): ServiceMessage[] {
+      const found = offers.get(review);
+      offers.delete(review);
+      if (!found) return [failed("This install is no longer waiting: start it again")];
+      const { info } = found;
+      const before = plugins.find((p) => p.id === info.id);
+      const granted = before
+        ? { ...before.granted, network: info.permissions.network }
+        : info.permissions;
+      const installed = { ...info, enabled: before?.enabled ?? true, granted };
+      plugins = [...plugins.filter((p) => p.id !== info.id), installed].sort((a, b) =>
+        a.id.localeCompare(b.id),
+      );
+      return [list()];
+    },
+    cancel(review: number) {
+      offers.delete(review);
+    },
+    remove(id: string): ServiceMessage[] {
+      if (!plugins.some((p) => p.id === id)) return [failed(`No plugin ${id}`)];
+      plugins = plugins.filter((p) => p.id !== id);
+      problems = problems.filter((p) => p.plugin !== id);
+      return [list(), { type: "plugin_problems", problems }];
+    },
+    enable: (id: string, enabled: boolean) => changed(id, (p) => ({ ...p, enabled })),
+    grant: (id: string, permission: PluginPermission, granted: boolean) =>
+      changed(id, (p) => {
+        const asked = p.permissions[permission];
+        const empty = Array.isArray(asked) ? [] : false;
+        return { ...p, granted: { ...p.granted, [permission]: granted ? asked : empty } };
+      }),
+    updates(): ServiceMessage[] {
+      const docker = plugins.find((p) => p.id === "docker" && p.version === "1.0.0");
+      const updates = docker ? [{ id: "docker", url: DOCKER_URL, ref: "v1.1.0" }] : [];
+      return [{ type: "plugin_updates", updates, problems: [] }];
+    },
+  };
+}
+
+/** A data-only plugin named `name` from `source`, asking nothing. */
+function newPlugin(name: string, source: PluginInfo["source"]): PluginInfo {
+  return {
+    id: name.toLowerCase().replace(/[^a-z0-9-]/g, "-"),
+    name,
+    version: "1.0.0",
+    description: "",
+    source,
+    enabled: true,
+    usable: true,
+    permissions: NONE,
+    granted: NONE,
+    contributes: { ...COUNTS, grammars: 1, themes: 1 },
+  };
+}

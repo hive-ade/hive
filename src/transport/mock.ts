@@ -42,6 +42,7 @@ import type { Tray } from "../tray";
 import type { Transport } from ".";
 import { createMockCode, MOCK_LIBRARY, MOCK_LIBRARY_TEXT, wholeWords } from "./mockCode";
 import { createMockGit } from "./mockGit";
+import { mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
@@ -1405,10 +1406,15 @@ export function createMockTransport(
   /** Its themes folder (30.5): the built-ins, a fine theme and a broken one. */
   const themes = mockThemes();
   /** The settings, then the themes and the theme shown, as the service sends them (30.5c). */
+  /** Its plugins (31.2i): sent after the themes, as the service does (31.2a). */
+  const plugins = mockPlugins();
   const settingsAndThemes = () => {
     later(settingsMessage());
     later(themes.themes());
     later(themes.theme(settings.appearance));
+  };
+  const answer = (messages: ServiceMessage[]) => {
+    for (const message of messages) later(message);
   };
   // The language servers (30.2a): `trust_project` is kept in the settings, as the service does.
   const code = createMockCode(
@@ -1661,6 +1667,8 @@ export function createMockTransport(
     later(failure ?? (mode === "native" ? { ...WELCOME, distro: null } : WELCOME));
     if (failure) return;
     settingsAndThemes();
+    // The plugins after the themes (31.2a); a reloaded UI keeps the ones it has.
+    answer(plugins.messages());
     sendSpaces();
     later({ type: "projects", projects });
     if (scenario === "states") {
@@ -1931,6 +1939,27 @@ export function createMockTransport(
         windows_path,
         error: null,
       });
+    },
+    async installPlugin(from) {
+      answer(plugins.install(from));
+    },
+    async confirmPlugin(review) {
+      answer(plugins.confirm(review));
+    },
+    async cancelPlugin(review) {
+      plugins.cancel(review);
+    },
+    async removePlugin(id) {
+      answer(plugins.remove(id));
+    },
+    async enablePlugin(id, enabled) {
+      answer(plugins.enable(id, enabled));
+    },
+    async grantPlugin(id, permission, granted) {
+      answer(plugins.grant(id, permission, granted));
+    },
+    async checkPluginUpdates() {
+      answer(plugins.updates());
     },
     async getDiagnostics() {
       later({ type: "diagnostics", ...MOCK_DIAGNOSTICS });

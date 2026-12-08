@@ -816,11 +816,24 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const { type: _, ...theme } = m;
       return { theme };
     }
-    // Kept for Settings → Plugins (31.2i).
+    // Settings → Plugins (31.2i): a new list means a change was made, so no failure stands.
     case "plugins":
-      return { plugins: { ...s.plugins, plugins: m.plugins } };
+      return { plugins: { ...s.plugins, plugins: m.plugins, error: null } };
     case "plugin_problems":
       return { plugins: { ...s.plugins, problems: m.problems } };
+    // The install dialog opens over Settings or nothing; over another dialog it waits, and
+    // Settings → Plugins offers it.
+    case "plugin_review": {
+      const plugins = { ...s.plugins, review: m.review, waiting: null, error: null };
+      const free = s.modal === null || s.modal === "settings";
+      return { plugins, ...(free ? { modal: "plugin-install" as const } : {}) };
+    }
+    case "plugin_updates":
+      return {
+        plugins: { ...s.plugins, updates: m.updates, updateProblems: m.problems, waiting: null },
+      };
+    case "plugin_failed":
+      return { plugins: { ...s.plugins, error: m.message, waiting: null } };
     default:
       // Every known type has its case: a new one fails the typecheck here, and a type the app
       // does not know (a newer service) changes nothing.

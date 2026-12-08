@@ -7,6 +7,8 @@ import type {
   DiffBase,
   GhAccount,
   LineSide,
+  PluginFrom,
+  PluginPermission,
   ServiceMessage,
   SessionTarget,
   Settings,
@@ -530,6 +532,23 @@ export interface Transport {
   openTheme(id: string): Promise<void>;
   /** The themes folder, made when missing; answered by `editor_target` with the `path` `themes`. */
   openThemesFolder(): Promise<void>;
+  /**
+   * Fetches and checks a plugin (31.2i), nothing installed yet; answered by `plugin_review` (the
+   * install dialog) or `plugin_failed`. Plugins are this Mac's: refused for a remote host.
+   */
+  installPlugin(from: PluginFrom): Promise<void>;
+  /** Installs the plugin of `review` and grants what it asks; answered by `plugins` or `plugin_failed`. */
+  confirmPlugin(review: number): Promise<void>;
+  /** Drops the plugin of `review`, nothing installed; nothing answers it. */
+  cancelPlugin(review: number): Promise<void>;
+  /** Removes plugin `id`, its data and grants; answered by `plugins` or `plugin_failed`. */
+  removePlugin(id: string): Promise<void>;
+  /** Switches plugin `id` on or off; answered by `plugins` or `plugin_failed`. */
+  enablePlugin(id: string, enabled: boolean): Promise<void>;
+  /** Grants or revokes one permission of plugin `id`; answered by `plugins` or `plugin_failed`. */
+  grantPlugin(id: string, permission: PluginPermission, granted: boolean): Promise<void>;
+  /** Asks each plugin installed from Git for a newer tag; answered by `plugin_updates`. */
+  checkPluginUpdates(): Promise<void>;
   /**
    * Asks GitHub for a newer release and downloads it; answered by `update_ready` only once one is
    * downloaded. `manual` (the menu's "Check for Updates…") also answers "up to date" and a failed
