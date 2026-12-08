@@ -242,13 +242,23 @@ export function SpaceSwitcher() {
 
   if (current === null) return null;
   const listId = `${id}-list`;
+  // A host's link when it is not connected: its whole sentence and the short state its header
+  // shows (31.6), the sentence's start ("disconnected"); the rest is said once, in the hint.
+  const linkSaid = (host: string | null) => {
+    const link = host !== null ? links[host] : undefined;
+    if (!link || link.state === "connected") return null;
+    const full = linkText(link);
+    return { full, short: full.split(": ", 1)[0] };
+  };
   const rows = (x: SwitcherSection) => {
     const down = linkDown({ links }, x.host);
     if (x.spaces.length === 0) {
       const why = x.host !== null && links[x.host] ? linkText(links[x.host]) : "no spaces";
       return <div className="space-hint">{down ? why : "No spaces"}</div>;
     }
-    return x.spaces.map((space) => {
+    const said = linkSaid(x.host);
+    const hint = said && said.short !== said.full && <div className="space-hint">{said.full}</div>;
+    const spaces = x.spaces.map((space) => {
       const item: Item = { kind: "space", host: x.host, id: space.id };
       const n = down ? -1 : at(item);
       const selected = x.host === shown && space.id === current;
@@ -277,10 +287,16 @@ export function SpaceSwitcher() {
         </div>
       );
     });
+    return (
+      <>
+        {hint}
+        {spaces}
+      </>
+    );
   };
   const header = (x: SwitcherSection) => {
     const status = hostStatus({ connection, links }, x.host);
-    const state = x.host !== null && links[x.host]?.state !== "connected" && links[x.host];
+    const said = linkSaid(x.host);
     const body = (
       <>
         {x.collapsible &&
@@ -291,13 +307,18 @@ export function SpaceSwitcher() {
           ))}
         <HostDot status={status} />
         <span className="select-value">{hostName(x.host)}</span>
-        {state && <span className="space-host-state">{linkText(state)}</span>}
+        {said && <span className="space-host-state">{said.short}</span>}
       </>
     );
     const down = linkDown({ links }, x.host) || undefined;
     if (!x.collapsible) {
       return (
-        <div className="space-host" id={`${id}-h-${hostKey(x.host)}`} data-dimmed={down}>
+        <div
+          className="space-host"
+          id={`${id}-h-${hostKey(x.host)}`}
+          title={said?.full}
+          data-dimmed={down}
+        >
           {body}
         </div>
       );
@@ -313,6 +334,7 @@ export function SpaceSwitcher() {
         tabIndex={-1}
         aria-selected={false}
         aria-label={`${hostName(x.host)}, ${x.spaces.length === 1 ? "1 space" : `${x.spaces.length} spaces`}, ${x.open ? "open" : "collapsed"}`}
+        title={said?.full}
         data-active={n === activeAt}
         data-dimmed={down}
         onMouseMove={() => setActive(n)}

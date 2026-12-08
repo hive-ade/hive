@@ -205,3 +205,71 @@ test("Settings → Hosts adds a host by its alias, shows its link, tests and rem
   await expect(page.locator(".hosts-item")).toHaveText("1 host");
   await expect(dialog.getByRole("button", { name: "Remove gpu-box" })).toBeVisible();
 });
+
+// 31.6: a remote whose service is older, with a long name, at the menu's narrowest (the sidebar
+// at its narrowest): the header keeps the name whole and a short state beside it, never over it;
+// the full sentence shows once, wrapped, in the hint below, and as the header's title.
+const LONG_HOST = "visus-vps-production-eu";
+const SENTENCE =
+  "disconnected: version 0.34.0, this app 0.35.0: restart the remote service to update it";
+
+for (const theme of ["one-dark", "one-light"]) {
+  test(`the switcher's host line stays readable for an older remote with a long name (${theme})`, async ({
+    page,
+  }) => {
+    await open(page, theme);
+    await page.evaluate(async (host) => {
+      const [store, persist] = ["/src/store.ts", "/src/persist.ts"];
+      const [{ useHive }, { LIMITS }] = await Promise.all([
+        import(/* @vite-ignore */ store),
+        import(/* @vite-ignore */ persist),
+      ]);
+      useHive.setState((s: { links: Record<string, unknown> }) => ({
+        sidebarWidth: LIMITS.sidebar.min,
+        links: {
+          ...s.links,
+          [host]: {
+            state: "disconnected",
+            reason: "version",
+            kind: "version",
+            version: "0.34.0",
+            app_version: "0.35.0",
+            terminals: 0,
+          },
+        },
+      }));
+    }, LONG_HOST);
+    await page.getByRole("combobox", { name: "Space" }).click();
+    const list = page.locator(".space-list");
+    await expect(list).toBeVisible();
+    // The menu at its narrowest: no wider than its own width.
+    expect((await list.boundingBox())?.width).toBeLessThanOrEqual(280);
+
+    const header = list.locator(".space-host", { hasText: LONG_HOST });
+    const name = header.locator(".select-value");
+    const state = header.locator(".space-host-state");
+    await expect(name).toHaveText(LONG_HOST);
+    await expect(state).toBeVisible();
+    await expect(header).toHaveAttribute("title", SENTENCE);
+    // The name is whole, and the state sits after it, inside the header, never over it.
+    expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const [row, nameBox, stateBox] = await Promise.all([
+      header.boundingBox(),
+      name.boundingBox(),
+      state.boundingBox(),
+    ]);
+    if (!row || !nameBox || !stateBox) throw new Error("the host line is not laid out");
+    expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(stateBox.x);
+    expect(stateBox.x + stateBox.width).toBeLessThanOrEqual(row.x + row.width);
+    // The full sentence shows once: wrapped in the hint below, whole and inside the menu.
+    await expect(list.getByText(SENTENCE)).toHaveCount(1);
+    const hint = list.locator(".space-hint", { hasText: SENTENCE });
+    await expect(hint).toBeVisible();
+    expect(await hint.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const [menu, hintBox] = await Promise.all([list.boundingBox(), hint.boundingBox()]);
+    if (!menu || !hintBox) throw new Error("the hint is not laid out");
+    expect(hintBox.height).toBeGreaterThan(22);
+    expect(hintBox.x + hintBox.width).toBeLessThanOrEqual(menu.x + menu.width);
+    await page.screenshot({ path: `target/e2e/hosts-switcher-older-remote-${theme}.png` });
+  });
+}
