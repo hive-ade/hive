@@ -106,6 +106,13 @@ async fn a_plugin_answers_through_the_service() {
     };
     let failure = call(&hosts, &code, command()).await;
     assert_eq!(failure, Err(Failure::Said("Dusk: boom".into())));
+    // Its WASI context, in the process too: a clock, no environment.
+    let wasi = Plugin::new(&components::plugin(components::WASI));
+    let code = Code {
+        id: "wasi".into(),
+        ..wasi.code()
+    };
+    assert_eq!(call(&hosts, &code, command()).await, Ok(json!(null)));
     let logs = Plugin::new(&components::plugin(components::LOG));
     let code = Code {
         id: "logs".into(),

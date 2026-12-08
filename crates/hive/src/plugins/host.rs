@@ -237,9 +237,9 @@ impl Process {
             }
             None => self.asked.store(true, Ordering::SeqCst),
         }
-        if let Some(kill) = lock(&self.kill).take() {
-            let _ = kill.send(());
-        }
+        // Taken once: a second end has nothing more to do.
+        let kill = lock(&self.kill).take();
+        let _ = kill.map(|kill| kill.send(()));
     }
 }
 
@@ -379,9 +379,7 @@ impl Hosts {
                 )));
             };
             oldest.end(None);
-            if let Some(slot) = state.slots.get_mut(id) {
-                slot.process = None;
-            }
+            state.slots.entry(id.clone()).or_default().process = None;
         }
         state.generation += 1;
         let generation = state.generation;
@@ -458,12 +456,11 @@ impl Hosts {
             let asked = watched.asked.load(Ordering::SeqCst);
             // An end it was not asked for says what it said last, if anything.
             let said = lock(&watched.said).clone();
-            let status = status.map(|status| match said.is_empty() {
+            let status = match said.is_empty() {
                 true => status,
                 false => format!("{status}: {said}"),
-            });
-            let why = lock(&watched.why).clone().or(status);
-            let why = why.unwrap_or_else(|| "it ended".to_owned());
+            };
+            let why = lock(&watched.why).clone().unwrap_or(status);
             *lock(&watched.why) = Some(why.clone());
             // Every call still waiting ends, and reads why; none waits on it from now on.
             *lock(&watched.pending) = None;
@@ -604,7 +601,7 @@ impl Hosts {
 }
 
 /// Waits for `child` to end, ending it when `kill` says so; why, when it was not a plain exit.
-async fn wait(mut child: Child, kill: oneshot::Receiver<()>) -> Option<String> {
+async fn wait(mut child: Child, kill: oneshot::Receiver<()>) -> String {
     let pid = child.id().unwrap_or_default();
     let status = tokio::select! {
         status = child.wait() => status,
@@ -618,8 +615,9 @@ async fn wait(mut child: Child, kill: oneshot::Receiver<()>) -> Option<String> {
     end_group(pid);
     #[cfg(windows)]
     let _ = pid;
-    let status = status.ok()?;
-    Some(format!("it ended ({status})"))
+    // A wait that fails (never, for a child of ours) says nothing more.
+    let status = status.map(|status| status.to_string()).unwrap_or_default();
+    format!("it ended ({status})")
 }
 
 /// Kills every process of the group `pgid` (the process's own, made at its start); never the

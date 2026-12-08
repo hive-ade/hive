@@ -22,9 +22,6 @@ mod components;
 
 /// The bindings of `wit/plugin.wit`, the API every plugin is built against (spike §8).
 mod bindings {
-    wasmtime::component::bindgen!({
-        path: "wit",
-        world: "plugin",
-        imports: { default: trappable },
-    });
+    // On one line: coverage counts each generated function's lines, and none runs them all.
+    wasmtime::component::bindgen!({ path: "wit", world: "plugin", imports: { default: trappable } });
 }

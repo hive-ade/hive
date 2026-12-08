@@ -83,6 +83,11 @@ fn said(error: &wasmtime::Error) -> String {
     one_line(&format!("{error:#}"))
 }
 
+/// [`said`] of an error given away (for `map_err`).
+fn text(error: wasmtime::Error) -> String {
+    said(&error)
+}
+
 /// The address space a linear memory keeps for growing in place (16 MiB): past it, it moves.
 const GROWTH: u64 = 16 << 20;
 
@@ -123,12 +128,12 @@ impl Runtime {
     /// gives (the `hive:plugin` world's, or WASI's), every export of the world there, each of
     /// its type. `Err` says why not, on one line.
     pub fn new(wasm: &[u8]) -> Result<Runtime, String> {
-        let engine = engine().map_err(|e| said(&e))?;
+        let engine = engine().map_err(text)?;
         let component = Component::new(&engine, wasm)
             .map_err(|e| format!("it is not a WebAssembly component: {}", said(&e)))?;
         let mut linker = Linker::new(&engine);
-        wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| said(&e))?;
-        Plugin::add_to_linker::<_, HasSelf<_>>(&mut linker, |guest| guest).map_err(|e| said(&e))?;
+        wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(text)?;
+        Plugin::add_to_linker::<_, HasSelf<_>>(&mut linker, |guest| guest).map_err(text)?;
         let pre = linker
             .instantiate_pre(&component)
             .map_err(|e| format!("an import Hive does not give: {}", said(&e)))?;
@@ -214,7 +219,7 @@ impl Instance {
             Err(error) if error.downcast_ref::<Trap>() == Some(&Trap::Interrupt) => {
                 Answer::Timeout(format!("it did not answer within {deadline:?}"))
             }
-            Err(error) => Answer::Trap(said(&error)),
+            Err(error) => Answer::Trap(text(error)),
         }
     }
 }
