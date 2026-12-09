@@ -1333,8 +1333,8 @@ fn a_tree_past_the_limits_is_refused_before_a_file_is_written() {
     let too_long = refused(long(PATH_LIMIT + 1));
     let said = format!(": a path longer than {PATH_LIMIT} bytes");
     assert!(too_long.ends_with(&said), "{too_long}");
-    // Folders count as they are found, each once: one file in each of 255 nested-folder chains
-    // fills the count at its last folder, before the files after it are read.
+    // Folders count as they are found, each once: 85 files each in two folders of its own fill
+    // 255 of the 256, and one more is past it.
     let chain = |n: usize| entry("100644", "blob", "1", &format!("x{n}/y/f"));
     let filled: String = (0..FILE_COUNT / 3).map(chain).collect();
     assert_eq!(tree(filled.as_bytes()), Ok(()));

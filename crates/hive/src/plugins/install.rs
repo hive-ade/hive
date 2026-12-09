@@ -168,20 +168,17 @@ pub fn tree(listed: &[u8]) -> Result<(), String> {
             return Err(format!("{shown}: a path longer than {PATH_LIMIT} bytes"));
         }
         files += 1;
-        let many = || Err(format!("more than {FILE_COUNT} files and folders"));
-        // Up to the first folder already counted: those above it are too.
+        // Up to the first folder already counted (those above it are too): at most
+        // DEPTH_LIMIT folders for each entry, counted before the next is read.
         let mut at = path;
         while let Some((folder, _)) = at.rsplit_once('/') {
             if !folders.insert(folder.to_owned()) {
                 break;
             }
-            if files + folders.len() > FILE_COUNT {
-                return many();
-            }
             at = folder;
         }
         if files + folders.len() > FILE_COUNT {
-            return many();
+            return Err(format!("more than {FILE_COUNT} files and folders"));
         }
         if bytes > FOLDER_LIMIT {
             return Err(format!("larger than {FOLDER_LIMIT} bytes"));
