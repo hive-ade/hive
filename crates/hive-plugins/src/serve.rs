@@ -15,10 +15,11 @@ use tokio_util::codec::{Decoder, Encoder};
 
 use crate::runtime::{Host, Instance, Runtime, Shared};
 
-/// The service, at the other end of the frames.
-pub struct Link<R, W> {
-    input: R,
-    output: W,
+/// The service, at the other end of the frames. Not generic: coverage counts each copy of a
+/// generic function on its own, and none of them runs every line.
+pub struct Link {
+    input: Box<dyn Read + Send>,
+    output: Box<dyn Write + Send>,
     buf: BytesMut,
     /// The number of the last host call.
     last: u64,
@@ -26,11 +27,11 @@ pub struct Link<R, W> {
     broken: Option<String>,
 }
 
-impl<R: Read, W: Write> Link<R, W> {
-    pub fn new(input: R, output: W) -> Self {
+impl Link {
+    pub fn new(input: impl Read + Send + 'static, output: impl Write + Send + 'static) -> Self {
         Self {
-            input,
-            output,
+            input: Box::new(input),
+            output: Box::new(output),
             buf: BytesMut::new(),
             last: 0,
             broken: None,
@@ -90,7 +91,7 @@ impl<R: Read, W: Write> Link<R, W> {
     }
 }
 
-impl<R: Read + Send, W: Write + Send> Host for Link<R, W> {
+impl Host for Link {
     /// Once the frames broke, the guest traps and [`serve`] ends: it never calls again.
     fn call(&mut self, call: &str, args: Json) -> Result<Answer, String> {
         self.ask(call, args).map_err(|e| {
@@ -104,11 +105,7 @@ impl<R: Read + Send, W: Write + Send> Host for Link<R, W> {
 /// Serves `runtime`'s plugin to the service at `link` until its input ends (`Ok`) or the frames
 /// break (`Err`, why). An instance that trapped or ran out of time is replaced before the next
 /// call; one that cannot start answers that call with why.
-pub fn serve<R, W>(runtime: &Runtime, link: Link<R, W>) -> Result<(), String>
-where
-    R: Read + Send + 'static,
-    W: Write + Send + 'static,
-{
+pub fn serve(runtime: &Runtime, link: Link) -> Result<(), String> {
     let link = Arc::new(Mutex::new(link));
     let host: Shared = link.clone();
     let lock = || link.lock().unwrap_or_else(PoisonError::into_inner);

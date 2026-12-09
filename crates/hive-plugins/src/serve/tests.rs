@@ -80,11 +80,7 @@ fn run(body: &str, messages: &[ToPlugin]) -> (Result<(), String>, Vec<FromPlugin
 }
 
 /// [`serve`] of the component `wasm` on `link`, within [`crate::bounded`]'s 20 s.
-fn served<R, W>(wasm: &[u8], link: Link<R, W>) -> Result<(), String>
-where
-    R: Read + Send + 'static,
-    W: Write + Send + 'static,
-{
+fn served(wasm: &[u8], link: Link) -> Result<(), String> {
     let runtime = Runtime::new(wasm).unwrap();
     crate::bounded(move || serve(&runtime, link))
 }

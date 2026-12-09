@@ -18,27 +18,19 @@ pub const MEMORY_LIMIT: u64 = 1_073_741_824;
 
 const USAGE: &str = "usage: hive-plugins host <id> <plugin.wasm> | check <plugin.wasm>";
 
-/// Runs the command `args` (the program's name first) with `input` and `output` as the frames'
-/// ends and `errors` as the log; the process's exit code: 0 done, 1 a problem, 2 a bad command.
-pub fn run<R, W>(
-    args: impl IntoIterator<Item = OsString>,
-    input: R,
-    output: W,
-    errors: &mut dyn Write,
-) -> u8
-where
-    R: Read + Send + 'static,
-    W: Write + Send + 'static,
-{
-    let args: Vec<OsString> = args.into_iter().skip(1).collect();
-    let args: Vec<&str> = args.iter().map(|arg| arg.to_str().unwrap_or("")).collect();
+/// Runs the command `args` (the program's name first) with `link` as the frames' ends and
+/// `errors` as the log; the process's exit code: 0 done, 1 a problem, 2 a bad command.
+pub fn run(args: Vec<OsString>, link: Link, errors: &mut dyn Write) -> u8 {
+    let args: Vec<&str> = (args.iter().skip(1))
+        .map(|arg| arg.to_str().unwrap_or(""))
+        .collect();
     let (code, said) = match args.as_slice() {
         ["--version"] => (0, env!("CARGO_PKG_VERSION").to_owned()),
         ["check", wasm] => match load(Path::new(wasm)) {
             Ok(_) => (0, "ok".to_owned()),
             Err(why) => (1, why),
         },
-        ["host", id, wasm] => match host(Path::new(wasm), Link::new(input, output)) {
+        ["host", id, wasm] => match host(Path::new(wasm), link) {
             Ok(()) => return 0,
             Err(why) => (1, format!("hive-plugins: {id}: {why}")),
         },
@@ -50,14 +42,11 @@ where
 }
 
 /// The plugin at `wasm` served on `link`, within the process's memory limit.
-fn host<R, W>(wasm: &Path, link: Link<R, W>) -> Result<(), String>
-where
-    R: Read + Send + 'static,
-    W: Write + Send + 'static,
-{
+fn host(wasm: &Path, link: Link) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
-    limit_memory().map_err(|e| format!("cannot limit its memory: {e}"))?;
-    serve(&load(wasm)?, link)
+    limit_memory()?;
+    serve(&load(wasm)?, link)?;
+    Ok(())
 }
 
 /// The component at `wasm`, at most [`WASM_LIMIT`] bytes, compiled and checked.

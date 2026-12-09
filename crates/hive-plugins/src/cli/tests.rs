@@ -11,7 +11,8 @@ fn said(args: &[&str]) -> (u8, String) {
         .collect();
     crate::bounded(move || {
         let mut errors = Vec::new();
-        let code = run(args, Cursor::new(Vec::new()), Vec::new(), &mut errors);
+        let link = Link::new(Cursor::new(Vec::new()), Vec::new());
+        let code = run(args, link, &mut errors);
         (code, String::from_utf8(errors).unwrap())
     })
 }

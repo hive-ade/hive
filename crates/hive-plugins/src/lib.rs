@@ -26,10 +26,8 @@ mod components;
 fn bounded<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || tx.send(f()));
-    match rx.recv_timeout(std::time::Duration::from_secs(20)) {
-        Ok(done) => done,
-        Err(e) => panic!("not done within 20 s: {e}"),
-    }
+    rx.recv_timeout(std::time::Duration::from_secs(20))
+        .expect("not done within 20 s")
 }
 
 /// The bindings of `wit/plugin.wit`, the API every plugin is built against (spike §8).

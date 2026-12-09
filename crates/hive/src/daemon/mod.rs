@@ -676,7 +676,7 @@ impl State {
         let (code, code_driver) = crate::code::Manager::system(statuses);
         // `hive-plugins` beside this program (31.2f), in the app bundle as in a build.
         let program = crate::plugins::host::program();
-        let program = program.unwrap_or_else(|_| PathBuf::from("hive-plugins"));
+        let program = program.unwrap_or_default();
         let (plugin_hosts, plugins_off) =
             crate::plugins::host::Hosts::new(crate::plugins::host::Config::new(program));
         let settings_themes = settings.file().with_file_name("themes");

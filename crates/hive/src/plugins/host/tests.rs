@@ -311,7 +311,7 @@ async fn a_process_that_ends_is_a_crash_and_starts_again_on_the_next_call() {
     );
     // What it said last before it ended says why.
     let fake = Fake::new(
-        "dd bs=1 count=1 2>/dev/null >/dev/null; printf 'compiling\\nhive-plugins: dusk: no export\\n\\n' >&2; exit 1",
+        "dd bs=1 count=1 2>/dev/null >/dev/null; printf '\\n \\n' >&2; sleep 0.5; printf 'compiling\\nhive-plugins: dusk: no export\\n\\n' >&2; exit 1",
     );
     let (hosts, _) = fake.hosts();
     let failure = call(&hosts, &dusk, command()).await.unwrap_err();
