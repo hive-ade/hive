@@ -114,19 +114,24 @@ pub fn serve(runtime: &Runtime, link: Link) -> Result<(), String> {
         let next = lock()
             .next()
             .map_err(|e| format!("the frames broke: {e}"))?;
-        let (id, call) = match next {
-            Some(ToPlugin::Call { id, call }) => (id, call),
+        let (id, call, network) = match next {
+            Some(ToPlugin::Call { id, call, network }) => (id, call, network),
             Some(ToPlugin::Result { id, .. }) => {
                 return Err(format!("an answer to no host call ({id})"));
             }
             None => return Ok(()),
         };
-        let answer = match instance.as_mut() {
-            Some(running) => running.call(&call),
-            None => match runtime.instance(host.clone()) {
-                Ok(started) => instance.insert(started).call(&call),
-                Err(why) => Answer::Trap(why),
-            },
+        let started = match instance.take() {
+            Some(running) => Ok(running),
+            None => runtime.instance(host.clone()),
+        };
+        let answer = match started {
+            Ok(running) => {
+                let running = instance.insert(running);
+                running.grant(network);
+                running.call(&call)
+            }
+            Err(why) => Answer::Trap(why),
         };
         if let Some(why) = lock().broken.clone() {
             return Err(why);

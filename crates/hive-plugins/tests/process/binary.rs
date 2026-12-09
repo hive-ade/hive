@@ -39,6 +39,8 @@ impl Plugin {
             id: "dusk".into(),
             name: "Dusk".into(),
             wasm: self.wasm(),
+            granted: Default::default(),
+            settings: Vec::new(),
         }
     }
 }
@@ -307,6 +309,7 @@ fn the_binary_serves_frames_until_its_input_ends() {
     let calls = [1, 2].map(|id| ToPlugin::Call {
         id,
         call: command(),
+        network: Vec::new(),
     });
     child
         .stdin

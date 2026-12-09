@@ -343,8 +343,10 @@ async fn serve(
     let code = tokio::spawn(code::drive(state.clone()));
     // The plugins' processes, none at start (31.2f); a remote service has no plugins.
     let plugin_tasks = (state.plugins_dir.is_some()).then(|| {
+        state.serve_plugins();
         let watch = tokio::spawn(state.plugin_hosts.clone().watch());
-        [watch, tokio::spawn(plugins::drive(state.clone()))]
+        let timers = tokio::spawn(plugins::timers(state.clone()));
+        [watch, tokio::spawn(plugins::drive(state.clone())), timers]
     });
     let themes = match state.themes_dir() {
         Ok(dir) => {
@@ -636,6 +638,8 @@ struct State {
     plugin_hosts: crate::plugins::host::Hosts,
     /// The plugins turned off for their crashes, until [`serve`] takes them.
     plugins_off: std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::plugins::host::TurnedOff>>>,
+    /// The followed worktree the owner's app shows, for the plugins' events (31.2g).
+    plugin_shown: std::sync::Mutex<Option<String>>,
 }
 
 /// An app connection's link (26.15): what its `hello` asked for.
@@ -749,6 +753,7 @@ impl State {
             code_driver: std::sync::Mutex::new(Some((code_driver, code_statuses))),
             plugin_hosts,
             plugins_off: std::sync::Mutex::new(Some(plugins_off)),
+            plugin_shown: Default::default(),
         }
     }
 
@@ -1317,17 +1322,10 @@ impl State {
         (plugin, command): (String, String),
         context: hive_protocol::plugin::host::PluginContext,
     ) {
-        let host = context.host.as_deref().unwrap_or_default();
-        let worktree = context.worktree.as_deref().unwrap_or_default();
-        let place = host.len() <= hive_protocol::HOST_ALIAS_LIMIT
-            && worktree.len() <= crate::dirs::PATH_LIMIT;
-        let found = match place {
-            true => self.plugin_command(&plugin, &command).await,
-            false => Err(format!(
-                "Where the command runs is too long: a host alias of at most {} bytes, a worktree path of at most {} bytes",
-                hive_protocol::HOST_ALIAS_LIMIT,
-                crate::dirs::PATH_LIMIT
-            )),
+        // Where the user is, as this service knows it (31.2g): never taken on the app's word.
+        let found = match self.plugin_place(&context) {
+            Ok(()) => self.plugin_command(&plugin, &command).await,
+            Err(why) => Err(why),
         };
         let message = match found {
             Err(message) => message,
@@ -1377,11 +1375,8 @@ impl State {
                 "{name}: {label}: a plugin's views are not shown yet"
             ));
         }
-        Ok(crate::plugins::host::Code {
-            id: plugin.to_owned(),
-            name: name.clone(),
-            wasm: found.dir.join(crate::plugins::WASM),
-        })
+        // In use: it has its code.
+        found.code().ok_or_else(|| format!("{name} is not in use"))
     }
 
     /// The `HIVE_*` environment (6.8) of a process in the `place` (`projects::place`) of its

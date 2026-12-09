@@ -63,6 +63,7 @@ fn call(id: u64, command: &str) -> ToPlugin {
             command: command.into(),
             context: PluginContext::default(),
         },
+        network: Vec::new(),
     }
 }
 
@@ -224,6 +225,7 @@ fn an_answer_too_large_for_a_frame_is_an_error() {
             view: "v".into(),
             context: PluginContext::default(),
         },
+        network: Vec::new(),
     };
     let (done, sent) = run(body, &[render]);
     assert_eq!(done, Ok(()));

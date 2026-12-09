@@ -46,6 +46,15 @@ impl Permissions {
     }
 }
 
+/// A plugin's entry of the settings' `plugins` (31.2g, spike §5.7, Q10): its settings by key,
+/// each a boolean, a number or a text, read by its code through `get-setting` against the
+/// types and ranges its manifest declares.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginSettings {
+    pub settings: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
 /// Where an installed plugin came from (spike §7.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

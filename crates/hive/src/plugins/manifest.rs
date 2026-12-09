@@ -1079,7 +1079,7 @@ fn is_layout_id(text: &str) -> bool {
 }
 
 /// A text setting's default: at most [`TEXT_SETTING_LIMIT`] bytes, no control character.
-fn is_text_setting(text: &str) -> bool {
+pub(crate) fn is_text_setting(text: &str) -> bool {
     text.len() <= TEXT_SETTING_LIMIT && !text.chars().any(char::is_control)
 }
 

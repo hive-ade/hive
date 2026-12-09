@@ -74,6 +74,12 @@ impl State {
             if let Some(channel) = event.terminal_id.as_deref().and_then(|t| t.parse().ok()) {
                 self.detect(channel, event).await;
             }
+            // A new agent, for the plugins that asked (31.2g).
+            if let Some(id) = agent_id(event)
+                && let Some(agent) = self.agents.lock().await.get(&id)
+            {
+                self.plugin_agent_changed(&id, agent, None);
+            }
             return;
         }
         let Some(id) = &event.session_id else { return };
@@ -81,6 +87,8 @@ impl State {
         let Some(agent) = agents.get_mut(id) else {
             return;
         };
+        // As the plugins saw it (31.2g).
+        let before = super::plugins::plugin_agent(id, agent);
         let channel = agent.channel;
         let place = |cwd: &str| {
             let place = tokio::task::block_in_place(|| projects::place(&self.projects.list(), cwd));
@@ -113,6 +121,7 @@ impl State {
         if event.subagent.is_none() && (agent.title.is_none() || turn) {
             self.retitle(id, agent).await;
         }
+        self.plugin_agent_changed(id, agent, Some(before));
         if event.subagent.is_none() && matches!(event.kind, EventKind::SessionEnded { .. }) {
             agents.remove(id);
             let id = id.clone();

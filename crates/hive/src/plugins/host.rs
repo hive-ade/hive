@@ -12,17 +12,24 @@
 //! [`CRASHES`] in [`CRASH_WINDOW`] the plugin is turned off until the service starts again (or
 //! [`Hosts::reset`]), with why. Its error output and its `log` calls are its log (the last
 //! [`LOG_SIZE`] bytes), never the service's.
+//!
+//! Its other host calls (31.2g) are answered by [`super::calls`], judged by the grants of the
+//! call running ([`Code::granted`], from the catalog the service read), never by what the
+//! process says; the call carries its `network` grant for the process's own requests. Events
+//! ([`Hosts::event`]) are coalesced: at most one waits per plugin and kind.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use hive_protocol::plugin::Permissions;
 use hive_protocol::plugin::host::{
-    Answer, FromPlugin, PluginCall, RENDER_DEADLINE, ToPlugin, frame, message,
+    Answer, FromPlugin, PluginCall, PluginContext, PluginEvent, RENDER_DEADLINE, ToPlugin, frame,
+    message,
 };
 use hive_protocol::{FrameCodec, MAX_PAYLOAD};
 use serde_json::Value as Json;
@@ -32,6 +39,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use tokio_util::codec::{FramedRead, FramedWrite};
 
+use super::calls::{self, Current, Limits, Service};
+use super::manifest::Setting;
 use crate::ring::Ring;
 
 /// How long a process may sit without a call before it is stopped.
@@ -130,12 +139,15 @@ pub fn program() -> std::io::Result<PathBuf> {
     Ok(exe.with_file_name(format!("hive-plugins{}", std::env::consts::EXE_SUFFIX)))
 }
 
-/// A plugin's code: its id, its name for people, and its `plugin.wasm`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A plugin's code: its id, its name for people, its `plugin.wasm`, what the user granted it
+/// (within what it asks) and the settings its manifest declares (31.2g).
+#[derive(Debug, Clone, PartialEq)]
 pub struct Code {
     pub id: String,
     pub name: String,
     pub wasm: PathBuf,
+    pub granted: Permissions,
+    pub settings: Vec<Setting>,
 }
 
 /// Why a call has no value.
@@ -182,6 +194,17 @@ struct Inner {
     config: Config,
     state: Mutex<State>,
     off: mpsc::UnboundedSender<TurnedOff>,
+    /// What the host calls reach, once the service serves ([`Hosts::serve`]).
+    service: OnceLock<Arc<dyn Service>>,
+    /// The events waiting, by plugin and kind.
+    events: Mutex<HashMap<(String, &'static str), Waiting>>,
+}
+
+/// A plugin's event of one kind: the latest one not delivered yet, and whether one is being.
+#[derive(Default)]
+struct Waiting {
+    next: Option<(Code, PluginEvent, PluginContext)>,
+    running: bool,
 }
 
 #[derive(Default)]
@@ -198,6 +221,8 @@ struct Slot {
     off: Option<String>,
     held: bool,
     log: Arc<Mutex<Ring>>,
+    /// Its rates, across its processes.
+    limits: Arc<Mutex<Limits>>,
 }
 
 impl Default for Slot {
@@ -208,6 +233,7 @@ impl Default for Slot {
             off: None,
             held: false,
             log: Arc::new(Mutex::new(Ring::new(LOG_SIZE))),
+            limits: Arc::default(),
         }
     }
 }
@@ -236,6 +262,9 @@ struct Process {
     /// The last line of its error output (`hive-plugins` says there why it stopped).
     said: Mutex<String>,
     kill: Mutex<Option<oneshot::Sender<()>>>,
+    /// The call it runs, which its host calls are judged by.
+    current: Mutex<Option<Current>>,
+    limits: Arc<Mutex<Limits>>,
 }
 
 fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -262,6 +291,11 @@ impl Process {
         // Taken once: a second end has nothing more to do.
         let kill = lock(&self.kill).take();
         let _ = kill.map(|kill| kill.send(()));
+    }
+
+    /// Whether it is being ended: no call is given to it any more.
+    fn ending(&self) -> bool {
+        lock(&self.kill).is_none()
     }
 }
 
@@ -307,6 +341,8 @@ impl Hosts {
             config,
             state: Mutex::default(),
             off,
+            service: OnceLock::new(),
+            events: Mutex::default(),
         };
         let hosts = Self {
             inner: Arc::new(inner),
@@ -318,13 +354,20 @@ impl Hosts {
         lock(&self.inner.state)
     }
 
+    /// The host calls reach `service` from now on (once: the service's own).
+    pub fn serve(&self, service: Arc<dyn Service>) {
+        let _ = self.inner.service.set(service);
+    }
+
     /// Calls `code` with `call`, starting its process when none runs.
     pub async fn call(&self, code: &Code, call: PluginCall) -> Result<Json, Failure> {
         let name = &code.name;
-        // Too large for a frame: never sent, and no fault of the plugin's.
+        // Too large for a frame: never sent, and no fault of the plugin's. Measured with the
+        // largest id it may have.
         let size = frame(&ToPlugin::Call {
-            id: 0,
+            id: u64::MAX,
             call: call.clone(),
+            network: code.granted.network.clone(),
         })
         .payload
         .len();
@@ -334,7 +377,7 @@ impl Hosts {
             return Err(Failure::Unavailable(why));
         }
         let process = self.process(code)?;
-        let answer = self.ask(&process, call).await;
+        let answer = self.ask(&process, code, call).await;
         *lock(&process.last) = Instant::now();
         process.busy.fetch_sub(1, Ordering::SeqCst);
         match answer {
@@ -356,23 +399,40 @@ impl Hosts {
 
     /// `call` sent to `process` in its turn; its answer, or why the process ended first (or was
     /// ended for not answering in time).
-    async fn ask(&self, process: &Arc<Process>, call: PluginCall) -> Result<Answer, String> {
+    async fn ask(
+        &self,
+        process: &Arc<Process>,
+        code: &Code,
+        call: PluginCall,
+    ) -> Result<Answer, String> {
         let _turn = process.turn.lock().await;
         let id = process.next.fetch_add(1, Ordering::SeqCst);
-        let mut deadline = call.deadline() + self.inner.config.grace;
+        let mut within = call.deadline();
         if !process.answered.load(Ordering::SeqCst) {
-            deadline += self.inner.config.start;
+            within += self.inner.config.start;
         }
         if process.restart.load(Ordering::SeqCst) {
-            deadline += RESTART;
+            within += RESTART;
         }
+        let deadline = within + self.inner.config.grace;
         let (tx, rx) = oneshot::channel();
         // Ended since it was found: the call is dropped at once, and its end says why.
         lock(&process.pending)
             .as_mut()
             .map(|pending| pending.insert(id, tx));
-        let _ = process.out.send(ToPlugin::Call { id, call });
-        match tokio::time::timeout(deadline, rx).await {
+        *lock(&process.current) = Some(Current {
+            id: code.id.clone(),
+            name: code.name.clone(),
+            granted: code.granted.clone(),
+            settings: code.settings.clone(),
+            context: call.context().clone(),
+            until: Instant::now() + within,
+        });
+        let network = code.granted.network.clone();
+        let _ = process.out.send(ToPlugin::Call { id, call, network });
+        let answered = tokio::time::timeout(deadline, rx).await;
+        *lock(&process.current) = None;
+        match answered {
             Ok(Ok(answer)) => {
                 process.answered.store(true, Ordering::SeqCst);
                 let restarts = matches!(answer, Answer::Trap(_) | Answer::Timeout(_));
@@ -401,6 +461,14 @@ impl Hosts {
         let slot = state.slots.entry(code.id.clone()).or_default();
         if let Some(why) = &slot.off {
             return Err(Failure::Off(format!("{name} is turned off: {why}")));
+        }
+        // One being ended (idle, over its memory) is gone: a new one starts.
+        if slot
+            .process
+            .as_ref()
+            .is_some_and(|process| process.ending())
+        {
+            slot.process = None;
         }
         if let Some(process) = &slot.process {
             if process.busy.load(Ordering::SeqCst) >= WAITING {
@@ -438,8 +506,9 @@ impl Hosts {
         }
         state.generation += 1;
         let generation = state.generation;
-        let log = state.slots.entry(code.id.clone()).or_default().log.clone();
-        let process = self.spawn(code, generation, log).map_err(|e| {
+        let slot = state.slots.entry(code.id.clone()).or_default();
+        let kept = (slot.log.clone(), slot.limits.clone());
+        let process = self.spawn(code, generation, kept).map_err(|e| {
             Failure::Unavailable(format!("{} cannot start: hive-plugins: {e}", code.name))
         })?;
         process.busy.fetch_add(1, Ordering::SeqCst);
@@ -447,12 +516,13 @@ impl Hosts {
         Ok(process)
     }
 
-    /// Starts `code`'s process as `generation`, its error output and log calls kept in `log`.
+    /// Starts `code`'s process as `generation`, its error output and log calls kept in `log`,
+    /// its rates in `limits`.
     fn spawn(
         &self,
         code: &Code,
         generation: u64,
-        log: Arc<Mutex<Ring>>,
+        (log, limits): (Arc<Mutex<Ring>>, Arc<Mutex<Limits>>),
     ) -> std::io::Result<Arc<Process>> {
         let config = &self.inner.config;
         let mut command = match config.nice.as_ref().filter(|nice| nice.is_file()) {
@@ -496,6 +566,8 @@ impl Hosts {
             asked: AtomicBool::new(false),
             said: Mutex::default(),
             kill: Mutex::new(Some(kill)),
+            current: Mutex::default(),
+            limits,
         });
         let rate = Arc::new(Mutex::new(Rate::new()));
         tokio::spawn(write(stdin, to_write));
@@ -505,7 +577,13 @@ impl Hosts {
             (process.clone(), rate.clone()),
             config.clone(),
         ));
-        let reader = tokio::spawn(read(stdout, log, (process.clone(), rate), config.clone()));
+        let service = self.inner.service.get().cloned();
+        let reader = tokio::spawn(read(
+            stdout,
+            (log, service),
+            (process.clone(), rate),
+            config.clone(),
+        ));
         let hosts = self.clone();
         let (id, watched) = (code.id.clone(), process.clone());
         tokio::spawn(async move {
@@ -569,6 +647,42 @@ impl Hosts {
             id: id.to_owned(),
             why: off,
         });
+    }
+
+    /// Calls `code` for `event` (spike §5.6) in the background, starting its process if need
+    /// be. Coalesced: while one of its kind is delivered, only the latest one after it waits.
+    pub fn event(&self, code: Code, event: PluginEvent, context: PluginContext) {
+        let key = (code.id.clone(), kind(&event));
+        let mut events = lock(&self.inner.events);
+        let waiting = events.entry(key.clone()).or_default();
+        waiting.next = Some((code, event, context));
+        if waiting.running {
+            return;
+        }
+        waiting.running = true;
+        let hosts = self.clone();
+        tokio::spawn(async move { hosts.deliver(key).await });
+    }
+
+    /// Delivers the events waiting under `key`, one after the other, until none is left.
+    async fn deliver(&self, key: (String, &'static str)) {
+        loop {
+            let next = {
+                let mut events = lock(&self.inner.events);
+                let next = (events.get_mut(&key)).and_then(|waiting| waiting.next.take());
+                if next.is_none() {
+                    events.remove(&key);
+                }
+                next
+            };
+            let Some((code, event, context)) = next else {
+                return;
+            };
+            // How it went is the plugin's: its crashes are counted where they are seen.
+            let _ = self
+                .call(&code, PluginCall::OnEvent { event, context })
+                .await;
+        }
     }
 
     /// Why each plugin turned off is off, by id.
@@ -638,24 +752,40 @@ impl Hosts {
         }
     }
 
-    /// One look at every process: idle, or over its memory.
+    /// One look at every process: idle, or over its memory. An idle one is taken from its
+    /// slot under the lock, so no call is given to it meanwhile.
     fn look(&self) {
         let config = &self.inner.config;
-        let running: Vec<(Arc<Process>, bool)> = (self.state().slots.values())
-            .filter_map(|slot| Some((slot.process.clone()?, slot.held)))
-            .collect();
-        for (process, held) in running {
+        let mut running = Vec::new();
+        for slot in self.state().slots.values_mut() {
+            let Some(process) = slot.process.clone() else {
+                continue;
+            };
             let idle = lock(&process.last).elapsed() >= config.idle;
-            if idle && !held && process.busy.load(Ordering::SeqCst) == 0 {
+            if idle && !slot.held && process.busy.load(Ordering::SeqCst) == 0 {
+                slot.process = None;
                 process.end(None);
                 continue;
             }
+            running.push(process);
+        }
+        for process in running {
             let used = (config.memory)(process.pid);
             if used > config.memory_limit {
                 let most = config.memory_limit >> 20;
                 process.end(Some(format!("it used more than {most} MiB of memory")));
             }
         }
+    }
+}
+
+/// The kind of `event`, which events are coalesced by.
+fn kind(event: &PluginEvent) -> &'static str {
+    match event {
+        PluginEvent::WorktreeShown => "worktree-shown",
+        PluginEvent::FileSaved { .. } => "file-saved",
+        PluginEvent::AgentState { .. } => "agent-state",
+        PluginEvent::Timer => "timer",
     }
 }
 
@@ -683,7 +813,7 @@ async fn wait(mut child: Child, kill: oneshot::Receiver<()>) -> String {
 /// Kills every process of the group `pgid` (the process's own, made at its start); never the
 /// service's group, nor `kill(-1)`.
 #[cfg(unix)]
-fn end_group(pgid: u32) {
+pub(crate) fn end_group(pgid: u32) {
     use nix::sys::signal::{Signal, killpg};
     use nix::unistd::Pid;
     // Past `i32` it is no group: 0 is never signalled.
@@ -749,11 +879,11 @@ async fn keep_log(
 }
 
 /// Reads the process's frames: answers to calls go to their caller; host calls are answered
-/// (`log` into `log`; every other one `unsupported` until 31.2g). Frames past the rates, or
-/// that are not the protocol's, end the process.
+/// in turn (`log` into `log`, the others by [`calls::answer`] with `service`). Frames past the
+/// rates, or that are not the protocol's, end the process.
 async fn read(
     stdout: tokio::process::ChildStdout,
-    log: Arc<Mutex<Ring>>,
+    (log, service): (Arc<Mutex<Ring>>, Option<Arc<dyn Service>>),
     (process, rate): (Arc<Process>, Arc<Mutex<Rate>>),
     config: Config,
 ) {
@@ -784,25 +914,27 @@ async fn read(
                 }
             }
             FromPlugin::Host { id, call, args } => {
-                let answer = host_call(&call, &args, &log);
+                let answer = match call.as_str() {
+                    "log" => log_line(&args, &log),
+                    _ => {
+                        let current = lock(&process.current).clone();
+                        let asked = (call.as_str(), &args);
+                        calls::answer(service.clone(), current, &process.limits, asked).await
+                    }
+                };
                 let _ = process.out.send(ToPlugin::Result { id, answer });
             }
         }
     }
 }
 
-/// The answer to the host call `call` with `args`.
-fn host_call(call: &str, args: &Json, log: &Mutex<Ring>) -> Answer {
-    match call {
-        "log" => {
-            let level = args["level"].as_str().unwrap_or("info");
-            let text = args["message"].as_str().unwrap_or_default();
-            let line = format!("[{}] {}\n", clipped(level), clipped(text));
-            lock(log).push(line.as_bytes());
-            Answer::Value(Json::Null)
-        }
-        _ => Answer::Error("unsupported".into()),
-    }
+/// `log {level, message}`: a line of the plugin's log.
+fn log_line(args: &Json, log: &Mutex<Ring>) -> Answer {
+    let level = args["level"].as_str().unwrap_or("info");
+    let text = args["message"].as_str().unwrap_or_default();
+    let line = format!("[{}] {}\n", clipped(level), clipped(text));
+    lock(log).push(line.as_bytes());
+    Answer::Value(Json::Null)
 }
 
 #[cfg(test)]

@@ -5,20 +5,27 @@
 //!
 //! Inside, one `wasmtime` engine with epoch interruption ([`runtime`]): each call has its
 //! deadline, the instance's memory its cap, and the component's WASI imports an empty context
-//! (no folders, sockets, environment or arguments). Every effect is a host call to the service
-//! over the frames of [`serve`].
+//! (no folders, sockets, environment or arguments). Every effect is a host call ([`calls`]): to
+//! the service over the frames of [`serve`], which checks it against what the user granted, or
+//! an `https` request made here ([`net`]) within the `network` the service granted the call.
 //!
 //! `hive-plugins host <id> <plugin.wasm>` serves the plugin on stdin and stdout;
 //! `hive-plugins check <plugin.wasm>` says whether a component fits the world, running nothing
 //! of it (spike §7.1).
 
+pub mod calls;
 pub mod cli;
+pub mod net;
 pub mod runtime;
 pub mod serve;
 
 #[cfg(test)]
 #[path = "../tests/support/components.rs"]
 mod components;
+
+#[cfg(test)]
+#[path = "../tests/support/https.rs"]
+mod https;
 
 /// `f` on a thread of its own, failing the test past 20 s: a deadline that never comes (or a
 /// loop a change makes endless) fails it instead of hanging it.
@@ -33,5 +40,5 @@ fn bounded<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
 /// The bindings of `wit/plugin.wit`, the API every plugin is built against (spike §8).
 mod bindings {
     // On one line: coverage counts each generated function's lines, and none runs them all.
-    wasmtime::component::bindgen!({ path: "wit", world: "plugin", imports: { default: trappable } });
+    wasmtime::component::bindgen!({ path: "wit", world: "plugin", imports: { default: trappable }, additional_derives: [PartialEq] });
 }

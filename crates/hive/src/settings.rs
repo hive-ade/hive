@@ -661,6 +661,7 @@ pub fn check(settings: &Settings) -> Result<(), String> {
     )?;
     range("agents.silence_secs", settings.agents.silence_secs, 2, 60)?;
     code(&settings.code)?;
+    plugins(&settings.plugins)?;
     if let Some(family) = &terminal.font_family {
         text("terminal.font_family", family)?;
     }
@@ -696,6 +697,47 @@ pub fn check(settings: &Settings) -> Result<(), String> {
             if scripts.run[..i].iter().any(|r| r.name == run.name) {
                 let run = &run.name;
                 return Err(format!("{} {run:?} is used twice", name("run.name")));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Each plugin's own settings (31.2g, Q10): at most [`crate::plugins::PLUGIN_LIMIT`] plugins
+/// by their ids, each at most [`crate::plugins::manifest::SETTING_LIMIT`] keys that are ids,
+/// each value a boolean, a finite number or a text of a `text` setting. Their declared types
+/// and ranges are the plugin's to say: `get-setting` reads a value that does not fit as its
+/// default.
+fn plugins(
+    plugins: &std::collections::BTreeMap<String, hive_protocol::plugin::PluginSettings>,
+) -> Result<(), String> {
+    use crate::plugins::{PLUGIN_LIMIT, is_id, manifest};
+    use serde_json::Value as Json;
+    if plugins.len() > PLUGIN_LIMIT {
+        return Err(format!("plugins must hold at most {PLUGIN_LIMIT} plugins"));
+    }
+    for (id, entry) in plugins {
+        let at = format!("plugins.{}", crate::plugins::clip(id));
+        if !is_id(id) {
+            return Err(format!("{at} is not a plugin's id"));
+        }
+        if entry.settings.len() > manifest::SETTING_LIMIT {
+            let most = manifest::SETTING_LIMIT;
+            return Err(format!("{at}.settings must hold at most {most} settings"));
+        }
+        for (key, value) in &entry.settings {
+            let fits = match value {
+                Json::Bool(_) => true,
+                Json::Number(n) => n.as_f64().is_some_and(f64::is_finite),
+                Json::String(text) => manifest::is_text_setting(text),
+                _ => false,
+            };
+            if !is_id(key) || !fits {
+                let key = crate::plugins::clip(key);
+                return Err(format!(
+                    "{at}.settings.{key} must be a setting's id with true, false, a number or a text of at most {} bytes",
+                    manifest::TEXT_SETTING_LIMIT
+                ));
             }
         }
     }

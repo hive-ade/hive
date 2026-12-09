@@ -2065,6 +2065,10 @@ pub struct Settings {
     pub keymap: keymap::Keymap,
     /// Code intelligence's language servers (30.2a).
     pub code: CodeSettings,
+    /// Each plugin's own settings, by its id (31.2g, `docs/spike/plugins.md` §5.7, Q10): what
+    /// the user set of the keys its manifest declares. Never a `secret` (the Keychain's).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugins: BTreeMap<String, plugin::PluginSettings>,
 }
 
 /// The remote hosts the app connects to over ssh (26.17), kept in the local service's settings.

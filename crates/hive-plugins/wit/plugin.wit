@@ -1,7 +1,7 @@
 /// Hive's plugin API (31.2f, `docs/spike/plugins.md` §8): what a plugin's WebAssembly component
 /// imports from Hive and must export. A plugin built against 1.x runs on any Hive whose API is
 /// 1.y with y >= x: a later minor version only adds functions (31.2g, 31.2h), never changes one.
-/// Until Hive 1.0 ships, 1.0.0 itself still grows (31.2g's host calls, 31.2h's view tree).
+/// Until Hive 1.0 ships, 1.0.0 itself still grows (31.2h's view tree).
 package hive:plugin@1.0.0;
 
 /// The types the host calls and the exports share.
@@ -35,20 +35,24 @@ interface types {
     }
 
     /// Why a host call did not do what it was asked (31.2g).
-    enum error {
-        /// The user did not grant what it needs.
+    variant error {
+        /// The user did not grant what it needs, or it reaches past what was granted (a path
+        /// outside the worktree, a host or a program not granted).
         denied,
-        /// Not here (e.g. `files` in a remote space).
+        /// Not here (`files` and `process` in a remote space, secrets where there is no
+        /// Keychain).
         unsupported,
-        /// It took longer than its limit.
+        /// It took longer than its limit, or than what was left of the call's.
         timeout,
+        /// It could not be done: why, on one line (a missing file, a limit, a network error).
+        failed(string),
     }
 }
 
 /// What Hive gives a plugin. Every effect a plugin has goes through here, checked against what
 /// the user granted it (31.2g).
 interface host {
-    use types.{error};
+    use types.{error, agent};
 
     /// How much a line of the log matters.
     enum level {
@@ -61,6 +65,73 @@ interface host {
     /// A line of the plugin's log, the one Settings → Plugins shows ("Show log"); never in
     /// Hive's own log.
     log: func(level: level, message: string);
+
+    /// An entry of a folder: its name, and whether it is a folder (a link is not one).
+    record dir-entry {
+        name: string,
+        folder: bool,
+    }
+
+    /// `files: "read"`: the entries of the folder `path` (relative; `""` for its root) of the
+    /// followed worktree `worktree` (its path), sorted by name, at most 4,096; never `.git`.
+    list-dir: func(worktree: string, path: string) -> result<list<dir-entry>, error>;
+    /// `files: "read"`: the text of the file `path` of the followed worktree `worktree`, at
+    /// most 1 MiB of UTF-8; never inside `.git`, never through a link that leads out.
+    read-file: func(worktree: string, path: string) -> result<string, error>;
+
+    /// An `https` request: `method` (`GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`,
+    /// `OPTIONS`), its `url`, at most 64 headers and a body of at most 1 MiB.
+    record request {
+        method: string,
+        url: string,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+    }
+
+    /// What the server answered: never followed when it redirects.
+    record response {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+    }
+
+    /// `network`: `request` to a host of the grant, over `https` only, never to a private
+    /// address; the response at most 8 MiB, within 30 s, at most 10 requests a second.
+    https-request: func(request: request) -> result<response, error>;
+
+    /// How a program ended: its exit status (none when a signal ended it) and its output.
+    record output {
+        status: option<s32>,
+        stdout: string,
+        stderr: string,
+    }
+
+    /// `process`: the granted program `program`, by name (found on the login `PATH`), with
+    /// `args`, in the followed worktree `cwd`; no input, at most 4 MiB of output, 60 s.
+    run: func(program: string, args: list<string>, cwd: string) -> result<output, error>;
+
+    /// `agents: "read"`: every live agent, its state, title and activity only.
+    list-agents: func() -> result<list<agent>, error>;
+
+    /// `notify`: a notification, `title` at most 256 characters and `body` 1,024, at most 3
+    /// a minute.
+    notify: func(title: string, body: string) -> result<_, error>;
+
+    /// A setting's value.
+    variant setting {
+        boolean(bool),
+        number(f64),
+        text(string),
+    }
+
+    /// The setting `key` of the manifest's `settings`: the user's value, else its default; a
+    /// `secret` from the Keychain, none until the user gives one.
+    get-setting: func(key: string) -> result<option<setting>, error>;
+
+    /// The value kept under `key` in the plugin's own store (1 MiB in all), if any.
+    storage-get: func(key: string) -> result<option<string>, error>;
+    /// Keeps `value` under `key` in the plugin's own store; none removes it.
+    storage-set: func(key: string, value: option<string>) -> result<_, error>;
 }
 
 world plugin {

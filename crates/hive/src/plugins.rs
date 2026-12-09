@@ -13,9 +13,11 @@
 //! The service sends the app the list (`plugins`) and every problem (`plugin_problems`) after
 //! the themes, and again when they change ([`Sent`]); a remote service has no plugins.
 
+pub mod calls;
 pub mod grammar;
 pub mod host;
 pub mod manifest;
+pub mod secrets;
 pub mod store;
 
 use std::collections::BTreeMap;
@@ -336,6 +338,19 @@ impl Plugin {
     /// What it was granted, within what it asks.
     pub fn granted(&self) -> &Permissions {
         &self.info.granted
+    }
+
+    /// Its code, when it is in use (31.2f, 31.2g): what a call of it runs, with its grants and
+    /// declared settings.
+    pub fn code(&self) -> Option<host::Code> {
+        let manifest = self.enabled()?;
+        Some(host::Code {
+            id: self.info.id.clone(),
+            name: self.info.name.clone(),
+            wasm: self.dir.join(WASM),
+            granted: self.info.granted.clone(),
+            settings: manifest.settings.clone(),
+        })
     }
 }
 

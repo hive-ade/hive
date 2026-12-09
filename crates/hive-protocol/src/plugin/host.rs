@@ -78,7 +78,40 @@ impl PluginCall {
             PluginCall::RenderView { .. } | PluginCall::OnEvent { .. } => RENDER_DEADLINE,
         }
     }
+
+    /// Where the user is when it is made.
+    pub fn context(&self) -> &PluginContext {
+        match self {
+            PluginCall::RunCommand { context, .. }
+            | PluginCall::RenderView { context, .. }
+            | PluginCall::OnAction { context, .. }
+            | PluginCall::OnEvent { context, .. } => context,
+        }
+    }
 }
+
+/// The host calls a plugin's process asks the service (31.2g, the WIT's `host` interface),
+/// each with its JSON `args`: `log {level, message}`, `list-dir {worktree, path}`,
+/// `read-file {worktree, path}`, `run {program, args, cwd}`, `list-agents {}`,
+/// `notify {title, body}`, `get-setting {key}`, `storage-get {key}`, `storage-set {key, value}`.
+/// A refusal is an [`Answer::Error`] of [`DENIED`], [`UNSUPPORTED`] or [`TIMEOUT`]; any other
+/// text of one says why it failed.
+pub const HOST_CALLS: [&str; 9] = [
+    "log",
+    "list-dir",
+    "read-file",
+    "run",
+    "list-agents",
+    "notify",
+    "get-setting",
+    "storage-get",
+    "storage-set",
+];
+/// A host call's refusals, as [`Answer::Error`]'s text: not granted (or past the grant), not
+/// here, longer than its limit.
+pub const DENIED: &str = "denied";
+pub const UNSUPPORTED: &str = "unsupported";
+pub const TIMEOUT: &str = "timeout";
 
 /// How a call or a host call ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,7 +133,15 @@ pub enum Answer {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToPlugin {
     /// Calls the plugin's code; answered by [`FromPlugin::Result`] with the same `id`.
-    Call { id: u64, call: PluginCall },
+    /// `network`: the hosts the plugin is granted for this call (31.2g), which the process's
+    /// `https-request` may reach (the process does the requests, so the service never does
+    /// network, spike §4.2).
+    Call {
+        id: u64,
+        call: PluginCall,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        network: Vec<String>,
+    },
     /// The answer to the host call `id`.
     Result { id: u64, answer: Answer },
 }
@@ -109,7 +150,8 @@ pub enum ToPlugin {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FromPlugin {
-    /// A host call of the plugin's code (`log`; 31.2g's), answered by [`ToPlugin::Result`].
+    /// A host call of the plugin's code (one of [`HOST_CALLS`]; `https-request` is the
+    /// process's own), answered by [`ToPlugin::Result`].
     Host { id: u64, call: String, args: Json },
     /// The answer to the call `id`.
     Result { id: u64, answer: Answer },
@@ -156,8 +198,9 @@ mod tests {
                         command: "restart".into(),
                         context: context(),
                     },
+                    network: vec!["api.example.com".into()],
                 }),
-                json!({"type": "call", "id": 7, "call": {"function": "run-command", "args": {"command": "restart", "context": {"host": "box", "worktree": "/w"}}}}),
+                json!({"type": "call", "id": 7, "call": {"function": "run-command", "args": {"command": "restart", "context": {"host": "box", "worktree": "/w"}}}, "network": ["api.example.com"]}),
             ),
             (
                 frame(&ToPlugin::Call {
@@ -168,6 +211,7 @@ mod tests {
                         },
                         context: PluginContext::default(),
                     },
+                    network: Vec::new(),
                 }),
                 json!({"type": "call", "id": 1, "call": {"function": "on-event", "args": {"event": {"kind": "file-saved", "path": "a.rs"}, "context": {"host": null, "worktree": null}}}}),
             ),
@@ -223,6 +267,7 @@ mod tests {
                 event: agent,
                 context: context(),
             },
+            network: vec!["*.example.com".into()],
         };
         assert_eq!(message::<ToPlugin>(&frame(&call)).unwrap(), call);
         let timeout = Answer::Timeout("did not answer".into());

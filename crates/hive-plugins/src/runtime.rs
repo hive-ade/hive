@@ -7,18 +7,21 @@
 //! environment, arguments or input; the guest's output goes to the process's error output, which
 //! the service keeps as the plugin's log.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hive_protocol::plugin::host::{Answer, PluginCall, PluginContext, PluginEvent};
-use serde_json::{Value as Json, json};
-use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
+use serde_json::Value as Json;
+use wasmtime::component::{Component, HasData, HasSelf, Linker, Resource, ResourceTable};
 use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, UpdateDeadline};
+use wasmtime_wasi::clocks::{WasiClocksCtxView, WasiClocksView};
+use wasmtime_wasi::p2::DynPollable;
+use wasmtime_wasi::p2::bindings::clocks::monotonic_clock;
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
-use crate::bindings::hive::plugin::host::Level;
 use crate::bindings::hive::plugin::types::{Agent, Context, Event};
 use crate::bindings::{Plugin, PluginPre};
+use crate::net::Net;
 
 /// The most linear memory an instance may have, all its memories together (128 MiB): past it
 /// `memory.grow` fails.
@@ -32,17 +35,28 @@ pub const MEMORIES: usize = 4;
 pub const TABLES: usize = 8;
 
 /// What an instance's memories and tables take, all together, within [`MEMORY_LIMIT`] and
-/// [`TABLE_LIMIT`] (`wasmtime`'s own limits count each memory on its own).
+/// [`TABLE_LIMIT`] (`wasmtime`'s own limits count each memory on its own). A growth it approved
+/// that then fails (past the memory's own maximum, or the system's) is given back, so a guest
+/// cannot inflate its count by failing growths.
 #[derive(Debug, Default)]
 pub struct Budget {
     memory: usize,
     elements: usize,
+    /// What the last approved growth of a memory, and of a table, added.
+    memory_added: usize,
+    elements_added: usize,
 }
 
-/// `used` with one of its parts grown from `current` to `desired`, if that stays within `limit`.
-fn grown(used: usize, current: usize, desired: usize, limit: usize) -> Option<usize> {
+/// `used` with one of its parts grown from `current` to `desired`, if that stays within `limit`
+/// and the part's own `maximum`.
+fn grown(
+    used: usize,
+    (current, desired): (usize, usize),
+    maximum: Option<usize>,
+    limit: usize,
+) -> Option<usize> {
     let after = used.saturating_sub(current).saturating_add(desired);
-    (after <= limit).then_some(after)
+    (after <= limit && maximum.is_none_or(|most| desired <= most)).then_some(after)
 }
 
 impl ResourceLimiter for Budget {
@@ -50,22 +64,38 @@ impl ResourceLimiter for Budget {
         &mut self,
         current: usize,
         desired: usize,
-        _maximum: Option<usize>,
+        maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        let after = grown(self.memory, current, desired, MEMORY_LIMIT);
+        let after = grown(self.memory, (current, desired), maximum, MEMORY_LIMIT);
+        self.memory_added = after.map_or(0, |after| after.saturating_sub(self.memory));
         self.memory = after.unwrap_or(self.memory);
         Ok(after.is_some())
+    }
+
+    fn memory_grow_failed(&mut self, _: wasmtime::Error) -> wasmtime::Result<()> {
+        self.memory = self
+            .memory
+            .saturating_sub(std::mem::take(&mut self.memory_added));
+        Ok(())
     }
 
     fn table_growing(
         &mut self,
         current: usize,
         desired: usize,
-        _maximum: Option<usize>,
+        maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        let after = grown(self.elements, current, desired, TABLE_LIMIT);
+        let after = grown(self.elements, (current, desired), maximum, TABLE_LIMIT);
+        self.elements_added = after.map_or(0, |after| after.saturating_sub(self.elements));
         self.elements = after.unwrap_or(self.elements);
         Ok(after.is_some())
+    }
+
+    fn table_grow_failed(&mut self, _: wasmtime::Error) -> wasmtime::Result<()> {
+        self.elements = self
+            .elements
+            .saturating_sub(std::mem::take(&mut self.elements_added));
+        Ok(())
     }
 
     fn instances(&self) -> usize {
@@ -95,14 +125,39 @@ pub trait Host: Send {
 /// The host of every instance of a process: one at a time calls it.
 pub type Shared = Arc<Mutex<dyn Host>>;
 
-/// What a store holds: the empty WASI context, the limits, the host, and when the running call
-/// (or start) must end.
+/// What a store holds: the empty WASI context, the limits, the host, the requests, what the
+/// running call was granted of `network`, and when it (or the start) must end.
 pub struct Guest {
     wasi: WasiCtx,
     table: ResourceTable,
     limits: Budget,
-    host: Shared,
-    deadline: Instant,
+    pub(crate) host: Shared,
+    pub(crate) net: Arc<Mutex<Net>>,
+    pub(crate) network: Vec<String>,
+    pub(crate) deadline: Instant,
+}
+
+impl Guest {
+    /// A store's data: the empty WASI context, host calls to `host`, requests made with `net`;
+    /// its start has a render's deadline (it may loop too).
+    pub(crate) fn new(host: Shared, net: Arc<Mutex<Net>>) -> Self {
+        let mut wasi = WasiCtx::builder();
+        // Its output is the plugin's log, never the frames on stdout.
+        wasi.stdout(std::io::stderr())
+            .stderr(std::io::stderr())
+            .allow_tcp(false)
+            .allow_udp(false)
+            .allow_ip_name_lookup(false);
+        Guest {
+            wasi: wasi.build(),
+            table: ResourceTable::new(),
+            limits: Budget::default(),
+            host,
+            net,
+            network: Vec::new(),
+            deadline: Instant::now() + hive_protocol::plugin::host::RENDER_DEADLINE,
+        }
+    }
 }
 
 impl WasiView for Guest {
@@ -114,25 +169,52 @@ impl WasiView for Guest {
     }
 }
 
-/// The shared types: nothing to call.
-impl crate::bindings::hive::plugin::types::Host for Guest {}
+/// WASI's monotonic clock, whose waits never outlast the running call (31.2g): a guest asleep
+/// in a WASI call runs no code to see its deadline, so a sleep or a poll on the clock is cut at
+/// what is left of the call, and the guest is stopped as soon as it runs again.
+struct Clamped<'a> {
+    clocks: WasiClocksCtxView<'a>,
+    left: Duration,
+}
 
-impl crate::bindings::hive::plugin::host::Host for Guest {
-    fn log(&mut self, level: Level, message: String) -> wasmtime::Result<()> {
-        let level = match level {
-            Level::Debug => "debug",
-            Level::Info => "info",
-            Level::Warn => "warn",
-            Level::Error => "error",
-        };
-        let args = json!({"level": level, "message": message});
-        let mut host = self.host.lock().unwrap_or_else(PoisonError::into_inner);
-        // What the service answered a log does not matter to the plugin.
-        host.call("log", args)
-            .map(drop)
-            .map_err(wasmtime::Error::msg)
+impl monotonic_clock::Host for Clamped<'_> {
+    fn now(&mut self) -> wasmtime::Result<u64> {
+        self.clocks.now()
+    }
+
+    fn resolution(&mut self) -> wasmtime::Result<u64> {
+        self.clocks.resolution()
+    }
+
+    fn subscribe_instant(&mut self, when: u64) -> wasmtime::Result<Resource<DynPollable>> {
+        let now = self.clocks.now()?;
+        self.subscribe_duration(when.saturating_sub(now))
+    }
+
+    fn subscribe_duration(&mut self, nanos: u64) -> wasmtime::Result<Resource<DynPollable>> {
+        let left = u64::try_from(self.left.as_nanos()).unwrap_or(u64::MAX);
+        self.clocks.subscribe_duration(nanos.min(left))
     }
 }
+
+/// [`Clamped`] as the linker's data.
+struct ClampedClock;
+
+impl HasData for ClampedClock {
+    type Data<'a> = Clamped<'a>;
+}
+
+/// A guest's monotonic clock, its waits cut at its deadline.
+fn clamped(guest: &mut Guest) -> Clamped<'_> {
+    let left = guest.deadline.saturating_duration_since(Instant::now());
+    Clamped {
+        clocks: guest.clocks(),
+        left,
+    }
+}
+
+/// The shared types: nothing to call.
+impl crate::bindings::hive::plugin::types::Host for Guest {}
 
 /// `text` on one line, cut at [`ERROR_CHARS`] characters.
 pub fn one_line(text: &str) -> String {
@@ -186,6 +268,8 @@ fn tick(engine: &Engine) {
 pub struct Runtime {
     engine: Engine,
     pre: PluginPre<Guest>,
+    /// The requests of every instance, held to one rate.
+    net: Arc<Mutex<Net>>,
 }
 
 impl Runtime {
@@ -198,6 +282,11 @@ impl Runtime {
             .map_err(|e| format!("it is not a WebAssembly component: {}", said(&e)))?;
         let mut linker = Linker::new(&engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(text)?;
+        // Its clock instead of WASI's own: waits cut at the call's deadline.
+        linker.allow_shadowing(true);
+        monotonic_clock::add_to_linker::<Guest, ClampedClock>(&mut linker, clamped)
+            .map_err(text)?;
+        linker.allow_shadowing(false);
         Plugin::add_to_linker::<_, HasSelf<_>>(&mut linker, |guest| guest).map_err(text)?;
         let pre = linker
             .instantiate_pre(&component)
@@ -205,27 +294,20 @@ impl Runtime {
         let pre = PluginPre::new(pre)
             .map_err(|e| format!("an export of the plugin world is missing: {}", said(&e)))?;
         tick(&engine);
-        Ok(Runtime { engine, pre })
+        let net = Arc::new(Mutex::new(Net::default()));
+        Ok(Runtime { engine, pre, net })
+    }
+
+    /// Its requests made with `net` instead of the system's resolver.
+    pub fn with_net(mut self, net: Net) -> Self {
+        self.net = Arc::new(Mutex::new(net));
+        self
     }
 
     /// A new instance whose host calls go to `host`; `Err` when it could not start (its start
     /// trapped, or it needs more memory than [`MEMORY_LIMIT`]).
     pub fn instance(&self, host: Shared) -> Result<Instance, String> {
-        let mut wasi = WasiCtx::builder();
-        // Its output is the plugin's log, never the frames on stdout.
-        wasi.stdout(std::io::stderr())
-            .stderr(std::io::stderr())
-            .allow_tcp(false)
-            .allow_udp(false)
-            .allow_ip_name_lookup(false);
-        let guest = Guest {
-            wasi: wasi.build(),
-            table: ResourceTable::new(),
-            limits: Budget::default(),
-            host,
-            // Its start may loop too.
-            deadline: Instant::now() + hive_protocol::plugin::host::RENDER_DEADLINE,
-        };
+        let guest = Guest::new(host, self.net.clone());
         let mut store = Store::new(&self.engine, guest);
         store.limiter(|guest| &mut guest.limits);
         // Nothing left of the deadline: stopped; else looked at again at the next tick.
@@ -255,6 +337,11 @@ pub struct Instance {
 }
 
 impl Instance {
+    /// The hosts its calls from now on may reach (`network`, 31.2g).
+    pub fn grant(&mut self, network: Vec<String>) {
+        self.store.data_mut().network = network;
+    }
+
     /// Runs `call` within its deadline. A [`Answer::Trap`] or [`Answer::Timeout`] leaves the
     /// instance unusable: the next call needs a new one.
     pub fn call(&mut self, call: &PluginCall) -> Answer {

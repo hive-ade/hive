@@ -97,6 +97,8 @@ fn code(id: &str) -> Code {
         id: id.into(),
         name: id.to_uppercase(),
         wasm: PathBuf::from("/p/plugin.wasm"),
+        granted: Permissions::default(),
+        settings: Vec::new(),
     }
 }
 
@@ -577,9 +579,11 @@ async fn a_call_too_large_for_a_frame_is_never_sent() {
         command: "x".repeat(len),
         context: PluginContext::default(),
     };
+    // Measured with the largest id a call may have.
     let empty = frame(&ToPlugin::Call {
-        id: 0,
+        id: u64::MAX,
         call: sized(0),
+        network: Vec::new(),
     });
     let most = MAX_PAYLOAD - empty.payload.len();
     let failure = call(&hosts, &code("dusk"), sized(most + 1)).await;

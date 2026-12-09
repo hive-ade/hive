@@ -2,6 +2,8 @@ use std::time::Instant;
 
 use hive_protocol::plugin::host::PluginAgent;
 
+use serde_json::json;
+
 use super::*;
 use crate::components::{self, ERR, GROW, HANG, OK, TRAP, VIEW};
 
@@ -125,6 +127,32 @@ fn a_call_past_its_deadline_is_stopped() {
 }
 
 #[test]
+fn a_guest_asleep_in_wasi_is_stopped_at_its_deadline() {
+    // A sleep of 10 s, by a duration or until an instant, in a render of 2 s: woken at the
+    // deadline (so the call ends in time, never a crash of the process); one that sleeps again
+    // is stopped there.
+    let sleepers = [
+        (components::SLEEP, Answer::Value(json!(""))),
+        (components::SLEEP_UNTIL, Answer::Value(json!(""))),
+        (components::SLEEPS, Answer::Timeout("2s".into())),
+    ];
+    for (body, expected) in sleepers {
+        let (mut sleeper, _) = instance(body);
+        let started = Instant::now();
+        let answer = crate::bounded(move || sleeper.call(&render()));
+        assert_eq!(answer, expected);
+        let took = started.elapsed();
+        assert!(took >= Duration::from_secs(2), "{took:?}");
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+    // A nap within the deadline is a nap.
+    let (mut napper, _) = instance(components::NAP);
+    let started = Instant::now();
+    assert_eq!(napper.call(&render()), Answer::Value(json!("")));
+    assert!(started.elapsed() >= Duration::from_millis(10));
+}
+
+#[test]
 fn a_trap_is_answered_with_why() {
     let (mut trap, _) = instance(TRAP);
     let Answer::Trap(why) = trap.call(&command("go")) else {
@@ -176,6 +204,47 @@ fn the_budget_counts_every_memory_and_table_together() {
     let counts = (budget.instances(), budget.memories(), budget.tables());
     assert_eq!(counts, (INSTANCES, MEMORIES, TABLES));
     assert_eq!((INSTANCES, MEMORIES, TABLES), (16, 4, 8));
+}
+
+#[test]
+fn a_growth_past_a_parts_own_maximum_or_that_fails_is_given_back() {
+    let mut budget = Budget::default();
+    assert!(budget.memory_growing(0, 100, Some(200)).unwrap());
+    // Past its own maximum: refused here, nothing counted.
+    assert!(!budget.memory_growing(100, 201, Some(200)).unwrap());
+    assert!(budget.memory_growing(100, 200, Some(200)).unwrap());
+    // An approved growth that then failed (the system's memory): given back, so failing growths
+    // never fill the budget.
+    budget
+        .memory_grow_failed(wasmtime::Error::msg("no memory"))
+        .unwrap();
+    assert!(budget.memory_growing(100, MEMORY_LIMIT, None).unwrap());
+    assert!(!budget.memory_growing(0, 1, None).unwrap());
+    // A failure with no growth approved before it gives nothing back.
+    budget
+        .memory_grow_failed(wasmtime::Error::msg("again"))
+        .unwrap();
+    budget
+        .memory_grow_failed(wasmtime::Error::msg("again"))
+        .unwrap();
+    assert!(!budget.memory_growing(0, 1, None).unwrap());
+    // Tables alike.
+    let mut budget = Budget::default();
+    assert!(budget.table_growing(0, 10, Some(20)).unwrap());
+    assert!(!budget.table_growing(10, 21, Some(20)).unwrap());
+    assert!(budget.table_growing(10, 20, Some(20)).unwrap());
+    budget
+        .table_grow_failed(wasmtime::Error::msg("no"))
+        .unwrap();
+    assert!(budget.table_growing(10, TABLE_LIMIT, None).unwrap());
+    assert!(!budget.table_growing(0, 1, None).unwrap());
+    budget
+        .table_grow_failed(wasmtime::Error::msg("again"))
+        .unwrap();
+    budget
+        .table_grow_failed(wasmtime::Error::msg("again"))
+        .unwrap();
+    assert!(!budget.table_growing(0, 1, None).unwrap());
 }
 
 #[test]

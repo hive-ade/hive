@@ -1,0 +1,593 @@
+//! A plugin's host calls, as the service answers them (31.2g, `docs/spike/plugins.md` §5.7, §6):
+//! every one but `log` (kept by [`super::host`]) and `https-request` (made by `hive-plugins`
+//! itself, within the `network` the call was granted). Each is judged by the grants of the call
+//! that is running ([`Current`], what the service sent, never what the plugin says) and answers
+//! a value, or `denied` (not granted, or past the grant), `unsupported` (`files` and `process`
+//! in a remote space, Q7; a secret with no Keychain), `timeout`, or why it failed.
+//!
+//! What a call may reach: `files` the followed worktrees' files (inside them after resolving
+//! links, never `.git`, text of at most [`crate::file::TEXT_LIMIT`]); `process` its granted
+//! programs by name on the login `PATH`, with separate arguments and no shell, a bounded
+//! environment, time and output; `agents` their states, titles and activity (Q12); `notify` a
+//! toast, [`NOTIFY_RATE`] a minute; its own settings and secrets; its own store, one file of at
+//! most [`STORAGE_LIMIT`] bytes in `~/.hive/plugins-data/<id>/`, never a path the plugin gave.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::ffi::OsString;
+use std::future::Future;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use hive_protocol::plugin::Permissions;
+use hive_protocol::plugin::host::{
+    Answer, DENIED, HOST_CALLS, PluginAgent, PluginContext, TIMEOUT, UNSUPPORTED,
+};
+use serde_json::{Value as Json, json};
+use tokio::io::AsyncReadExt;
+use tokio::time::Instant;
+
+use super::manifest::{Setting, SettingKind};
+use super::secrets::Secrets;
+use crate::paths::canonical;
+
+/// The most entries of a folder `list-dir` answers.
+pub const ENTRY_LIMIT: usize = 4096;
+/// The most arguments of a program, and bytes of one.
+pub const ARG_COUNT: usize = 256;
+pub const ARG_LIMIT: usize = 4096;
+/// The most bytes of a program's arguments together (128 KiB, well within every system's).
+pub const ARGS_TOTAL: usize = 128 << 10;
+/// The most bytes a program may print, both outputs together (4 MiB).
+pub const OUTPUT_LIMIT: usize = 4 << 20;
+/// The longest a program may run.
+pub const RUN_TIME: Duration = Duration::from_secs(60);
+/// The most notifications of a plugin within [`NOTIFY_WINDOW`].
+pub const NOTIFY_RATE: usize = 3;
+pub const NOTIFY_WINDOW: Duration = Duration::from_secs(60);
+/// The most characters of a notification's title and body (26.19's lengths).
+pub const TITLE_CHARS: usize = 256;
+pub const BODY_CHARS: usize = 1024;
+/// The most bytes of a plugin's store (1 MiB), of one of its keys, and the most keys.
+pub const STORAGE_LIMIT: usize = 1 << 20;
+pub const KEY_LIMIT: usize = 256;
+pub const KEY_COUNT: usize = 1024;
+/// The store's file, in the plugin's own folder of `~/.hive/plugins-data`.
+pub const STORAGE_FILE: &str = "storage.json";
+/// The environment a program gets of the service's, beside the login `PATH`.
+const PROGRAM_ENV: [&str; 6] = ["HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR"];
+
+/// A future of the service's.
+pub type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// What the host calls reach of the service.
+pub trait Service: Send + Sync {
+    /// The folder of `worktree` (its path), when the service follows it here.
+    fn worktree(&self, worktree: &str) -> io::Result<PathBuf>;
+    /// Every live agent: its state, title and activity only.
+    fn agents(&self) -> Pending<'_, Vec<PluginAgent>>;
+    /// Shows `message` to the user (a toast).
+    fn notify(&self, message: String) -> Pending<'_, ()>;
+    /// What the settings keep of plugin `id`'s own (`plugins.<id>.settings`).
+    fn settings(&self, id: &str) -> BTreeMap<String, Json>;
+    /// The plugins' data, `~/.hive/plugins-data`.
+    fn data(&self) -> PathBuf;
+    /// The Keychain, where there is one.
+    fn secrets(&self) -> Option<Arc<dyn Secrets>>;
+    /// The login `PATH` programs are found on.
+    fn path(&self) -> Option<OsString>;
+}
+
+/// The call of a plugin's code that is running: whose, granted what, where, and until when.
+#[derive(Debug, Clone)]
+pub struct Current {
+    pub id: String,
+    pub name: String,
+    pub granted: Permissions,
+    /// The settings its manifest declares.
+    pub settings: Vec<Setting>,
+    /// Where the user is, as the service checked it.
+    pub context: PluginContext,
+    /// When the call's own deadline is past: no host call outlasts it.
+    pub until: Instant,
+}
+
+/// What a plugin may still do within its rates, kept across its processes.
+#[derive(Debug, Default)]
+pub struct Limits {
+    /// When it last notified, at most [`NOTIFY_RATE`].
+    notified: VecDeque<Instant>,
+}
+
+impl Limits {
+    /// One more notification at `now`, unless [`NOTIFY_RATE`] were within [`NOTIFY_WINDOW`].
+    fn notify(&mut self, now: Instant) -> bool {
+        let notified = &mut self.notified;
+        while (notified.front()).is_some_and(|at| now.duration_since(*at) >= NOTIFY_WINDOW) {
+            notified.pop_front();
+        }
+        let room = notified.len() < NOTIFY_RATE;
+        if room {
+            notified.push_back(now);
+        }
+        room
+    }
+}
+
+/// Why a host call did not do what it was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    Denied,
+    Unsupported,
+    Timeout,
+    Failed(String),
+}
+
+impl Refusal {
+    fn failed(why: impl std::fmt::Display) -> Self {
+        Refusal::Failed(super::clip(&why.to_string()))
+    }
+
+    /// As an answer's error text.
+    pub fn text(self) -> String {
+        match self {
+            Refusal::Denied => DENIED.to_owned(),
+            Refusal::Unsupported => UNSUPPORTED.to_owned(),
+            Refusal::Timeout => TIMEOUT.to_owned(),
+            Refusal::Failed(why) => why,
+        }
+    }
+}
+
+type Done = Result<Json, Refusal>;
+
+fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The answer to the host call `call` with `args`, made while `current` runs; with no call
+/// running (or no service yet) nothing is granted.
+pub async fn answer(
+    service: Option<Arc<dyn Service>>,
+    current: Option<Current>,
+    limits: &Mutex<Limits>,
+    (call, args): (&str, &Json),
+) -> Answer {
+    // A call Hive does not have (`https-request` is the process's own).
+    if !HOST_CALLS.contains(&call) || call == "log" {
+        return Answer::Error(UNSUPPORTED.to_owned());
+    }
+    let (Some(service), Some(current)) = (service, current) else {
+        return Answer::Error(DENIED.to_owned());
+    };
+    let done = match call {
+        "list-dir" => files(service, &current, args, list_dir).await,
+        "read-file" => files(service, &current, args, read_file).await,
+        "run" => run(&*service, &current, args).await,
+        "list-agents" => agents(&*service, &current).await,
+        "notify" => notify(&*service, &current, args, limits).await,
+        "get-setting" => setting(service, &current, args).await,
+        "storage-get" => storage(service, &current, args, false).await,
+        // `storage-set`, the last of them.
+        _ => storage(service, &current, args, true).await,
+    };
+    match done {
+        Ok(value) => Answer::Value(value),
+        Err(refusal) => Answer::Error(refusal.text()),
+    }
+}
+
+/// The text `args` has as `key`.
+fn text<'a>(args: &'a Json, key: &str) -> Result<&'a str, Refusal> {
+    let value = args.get(key).and_then(Json::as_str);
+    value.ok_or_else(|| Refusal::Failed(format!("it needs {key:?} as text")))
+}
+
+/// `work` off the runtime's threads; one that panicked failed.
+async fn blocking(work: impl FnOnce() -> Done + Send + 'static) -> Done {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.unwrap_or_else(|e| Err(Refusal::failed(e)))
+}
+
+/// `files`: `read` of the `path` of `args`' worktree, a local one the service follows.
+async fn files(
+    service: Arc<dyn Service>,
+    current: &Current,
+    args: &Json,
+    read: fn(&Path, &str) -> Done,
+) -> Done {
+    if !current.granted.files {
+        return Err(Refusal::Denied);
+    }
+    if current.context.host.is_some() {
+        return Err(Refusal::Unsupported);
+    }
+    let worktree = text(args, "worktree")?.to_owned();
+    let path = text(args, "path")?.to_owned();
+    blocking(move || {
+        let dir = service.worktree(&worktree).map_err(|_| Refusal::Denied)?;
+        read(&dir, &path)
+    })
+    .await
+}
+
+/// The folder or file `path` (relative, `""` the root) of the worktree at `root` (canonical),
+/// resolved: never outside it after following links, never `.git` or inside it.
+fn inside(root: &Path, path: &str) -> Result<PathBuf, Refusal> {
+    if path.is_empty() {
+        return Ok(root.to_path_buf());
+    }
+    let rel = crate::file::relative(path).map_err(|_| Refusal::Denied)?;
+    let real = canonical(&root.join(rel)).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => Refusal::Failed(format!("{path}: not found")),
+        _ => Refusal::failed(format_args!("{path}: {e}")),
+    })?;
+    let git = root.join(".git");
+    match real.starts_with(root) && !real.starts_with(git) {
+        true => Ok(real),
+        false => Err(Refusal::Denied),
+    }
+}
+
+/// `list-dir`: the entries of the folder `path` of the worktree at `dir`, by name, at most
+/// [`ENTRY_LIMIT`]; names that are not UTF-8, and `.git`, left out.
+fn list_dir(dir: &Path, path: &str) -> Done {
+    let root = canonical(dir).map_err(Refusal::failed)?;
+    let folder = inside(&root, path)?;
+    let read =
+        std::fs::read_dir(&folder).map_err(|e| Refusal::failed(format_args!("{path}: {e}")))?;
+    let mut entries: Vec<(String, bool)> = Vec::new();
+    for entry in read.flatten().take(ENTRY_LIMIT) {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if folder == root && name == ".git" {
+            continue;
+        }
+        // Not followed: a link is never a folder.
+        let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        entries.push((name, is_folder));
+    }
+    entries.sort();
+    let listed = entries
+        .into_iter()
+        .map(|(name, folder)| json!({"name": name, "folder": folder}));
+    Ok(Json::Array(listed.collect()))
+}
+
+/// `read-file`: the text of the file `path` of the worktree at `dir`.
+fn read_file(dir: &Path, path: &str) -> Done {
+    let root = canonical(dir).map_err(Refusal::failed)?;
+    inside(&root, path)?;
+    let opened = crate::file::open_inside(&root, path);
+    let mut file = match opened {
+        Ok(Some(file)) => file,
+        Ok(None) => return Err(Refusal::Failed(format!("{path}: not found"))),
+        Err(e) => return Err(Refusal::failed(format_args!("{path}: {e}"))),
+    };
+    let read = crate::file::limited(&mut file).map_err(Refusal::failed)?;
+    let crate::file::Side::Bytes(bytes) = read else {
+        let limit = crate::file::TEXT_LIMIT;
+        return Err(Refusal::Failed(format!(
+            "{path}: larger than {limit} bytes"
+        )));
+    };
+    let text =
+        String::from_utf8(bytes).map_err(|_| Refusal::Failed(format!("{path}: not text")))?;
+    Ok(Json::String(text))
+}
+
+/// The program `program` on `path`: the first executable file of that name in one of its
+/// folders (absolute ones only).
+fn find(program: &str, path: Option<&OsString>) -> Option<PathBuf> {
+    std::env::split_paths(path?)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(program))
+        .find(|at| executable(at))
+}
+
+/// Whether `at` is a file this service may run.
+fn executable(at: &Path) -> bool {
+    let meta = std::fs::metadata(at);
+    #[cfg(unix)]
+    let ok = {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    #[cfg(windows)]
+    let ok = meta.is_ok_and(|meta| meta.is_file());
+    ok
+}
+
+/// The arguments of `args`: at most [`ARG_COUNT`] texts of at most [`ARG_LIMIT`] bytes each and
+/// [`ARGS_TOTAL`] together, without a NUL.
+fn arguments(args: &Json) -> Result<Vec<String>, Refusal> {
+    let bad = || {
+        Refusal::Failed(format!(
+            "its arguments must be at most {ARG_COUNT} texts of at most {ARG_LIMIT} bytes, {ARGS_TOTAL} in all"
+        ))
+    };
+    let list = args.get("args").and_then(Json::as_array).ok_or_else(bad)?;
+    if list.len() > ARG_COUNT {
+        return Err(bad());
+    }
+    let arg = |value: &Json| {
+        let text = value
+            .as_str()
+            .filter(|t| t.len() <= ARG_LIMIT && !t.contains('\0'));
+        text.map(str::to_owned).ok_or_else(bad)
+    };
+    let argv: Vec<String> = list.iter().map(arg).collect::<Result<_, _>>()?;
+    match argv.iter().map(String::len).sum::<usize>() <= ARGS_TOTAL {
+        true => Ok(argv),
+        false => Err(bad()),
+    }
+}
+
+/// `process`: the granted program of `args`, by name, in the followed worktree `cwd`.
+async fn run(service: &dyn Service, current: &Current, args: &Json) -> Done {
+    let program = text(args, "program")?;
+    // A name the grant holds (the manifest's names have no `/`); never a path.
+    let named =
+        !program.contains(['/', '\\']) && current.granted.process.iter().any(|p| p == program);
+    if !named {
+        return Err(Refusal::Denied);
+    }
+    if current.context.host.is_some() {
+        return Err(Refusal::Unsupported);
+    }
+    let argv = arguments(args)?;
+    let cwd = service
+        .worktree(text(args, "cwd")?)
+        .map_err(|_| Refusal::Denied)?;
+    let path = service.path();
+    let Some(found) = find(program, path.as_ref()) else {
+        return Err(Refusal::Failed(format!(
+            "{program} is not on the login PATH"
+        )));
+    };
+    let mut command = std::process::Command::new(found);
+    command
+        .args(argv)
+        .current_dir(cwd)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    for name in PROGRAM_ENV {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let left = current.until.saturating_duration_since(Instant::now());
+    ran(tokio::process::Command::from(command), left.min(RUN_TIME)).await
+}
+
+/// Runs `command` for at most `time`, its outputs together at most [`OUTPUT_LIMIT`]; past
+/// either it is killed, with its group.
+async fn ran(mut command: tokio::process::Command, time: Duration) -> Done {
+    let mut child = command
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(Refusal::failed)?;
+    let pid = child.id().unwrap_or_default();
+    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(Refusal::failed("its output could not be read"));
+    };
+    let outputs = async {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let (mut out_open, mut err_open) = (true, true);
+        while out_open || err_open {
+            let (mut one, mut two) = ([0; 8192], [0; 8192]);
+            let (n, chunk, into, open) = tokio::select! {
+                n = stdout.read(&mut one), if out_open => (n, &one, &mut out, &mut out_open),
+                n = stderr.read(&mut two), if err_open => (n, &two, &mut err, &mut err_open),
+            };
+            // A read that fails ends that output.
+            let n = n.unwrap_or_default();
+            *open = n > 0;
+            into.extend_from_slice(&chunk[..n]);
+            if out.len() + err.len() > OUTPUT_LIMIT {
+                return Err(Refusal::Failed(format!(
+                    "it printed more than {OUTPUT_LIMIT} bytes"
+                )));
+            }
+        }
+        Ok((out, err))
+    };
+    let done = async {
+        let (out, err) = outputs.await?;
+        let status = child.wait().await.map_err(Refusal::failed)?;
+        Ok(json!({
+            "status": status.code(),
+            "stdout": String::from_utf8_lossy(&out),
+            "stderr": String::from_utf8_lossy(&err),
+        }))
+    };
+    let done = match tokio::time::timeout(time, done).await {
+        Ok(done) => done,
+        Err(_) => Err(Refusal::Timeout),
+    };
+    if done.is_err() {
+        // What it started too, while its group is its own.
+        #[cfg(unix)]
+        super::host::end_group(pid);
+        #[cfg(windows)]
+        let _ = pid;
+    }
+    done
+}
+
+/// `agents`: every live agent.
+async fn agents(service: &dyn Service, current: &Current) -> Done {
+    if !current.granted.agents {
+        return Err(Refusal::Denied);
+    }
+    let agents = service.agents().await;
+    serde_json::to_value(agents).map_err(Refusal::failed)
+}
+
+/// `text` without control or invisible characters, trimmed, at most `chars` characters.
+fn shown(text: &str, chars: usize) -> String {
+    let visible = |c: char| if crate::adapter::invisible(c) { ' ' } else { c };
+    let text: String = text.chars().map(visible).take(chars).collect();
+    text.trim().to_owned()
+}
+
+/// `notify`: a toast, "<name>: <title> — <body>", at most [`NOTIFY_RATE`] a minute.
+async fn notify(
+    service: &dyn Service,
+    current: &Current,
+    args: &Json,
+    limits: &Mutex<Limits>,
+) -> Done {
+    if !current.granted.notify {
+        return Err(Refusal::Denied);
+    }
+    let title = shown(text(args, "title")?, TITLE_CHARS);
+    let body = shown(text(args, "body")?, BODY_CHARS);
+    if title.is_empty() {
+        return Err(Refusal::Failed("a notification needs a title".into()));
+    }
+    if !lock(limits).notify(Instant::now()) {
+        return Err(Refusal::Failed(format!(
+            "at most {NOTIFY_RATE} notifications a minute"
+        )));
+    }
+    let name = &current.name;
+    let message = match body.is_empty() {
+        true => format!("{name}: {title}"),
+        false => format!("{name}: {title} — {body}"),
+    };
+    service.notify(message).await;
+    Ok(Json::Null)
+}
+
+/// `get-setting`: the setting `key` its manifest declares: the user's value when it fits the
+/// declared type and range, else its default; a secret from the Keychain.
+async fn setting(service: Arc<dyn Service>, current: &Current, args: &Json) -> Done {
+    let key = text(args, "key")?;
+    let Some(declared) = current.settings.iter().find(|s| s.key == key) else {
+        return Err(Refusal::Failed(format!(
+            "{key:?} is not one of its settings"
+        )));
+    };
+    if declared.kind == SettingKind::Secret {
+        let Some(secrets) = service.secrets() else {
+            return Err(Refusal::Unsupported);
+        };
+        let (id, key) = (current.id.clone(), key.to_owned());
+        return blocking(move || {
+            let secret = secrets.get(&id, &key).map_err(Refusal::failed)?;
+            Ok(secret.map_or(Json::Null, Json::String))
+        })
+        .await;
+    }
+    let stored = service
+        .settings(&current.id)
+        .remove(key)
+        .unwrap_or_default();
+    Ok(value(&declared.kind, &stored))
+}
+
+/// `stored` as the setting `kind` reads it: itself when it fits, else the default.
+fn value(kind: &SettingKind, stored: &Json) -> Json {
+    match kind {
+        SettingKind::Boolean { default } => Json::Bool(stored.as_bool().unwrap_or(*default)),
+        SettingKind::Number { min, max, default } => {
+            let number = stored.as_f64().filter(|n| (*min..=*max).contains(n));
+            json!(number.unwrap_or(*default))
+        }
+        SettingKind::Text { default } => {
+            let text = stored
+                .as_str()
+                .filter(|t| super::manifest::is_text_setting(t));
+            Json::String(text.unwrap_or(default).to_owned())
+        }
+        SettingKind::Choice { choices, default } => {
+            let choice = stored.as_str().filter(|c| choices.iter().any(|x| x == c));
+            Json::String(choice.unwrap_or(default).to_owned())
+        }
+        // Never in the settings: [`setting`] asks the Keychain.
+        SettingKind::Secret => Json::Null,
+    }
+}
+
+/// `storage-get` (`set` false) or `storage-set` of `args`' key, in the plugin's own store.
+async fn storage(service: Arc<dyn Service>, current: &Current, args: &Json, set: bool) -> Done {
+    let key = text(args, "key")?.to_owned();
+    if key.is_empty() || key.len() > KEY_LIMIT || key.chars().any(char::is_control) {
+        return Err(Refusal::Failed(format!(
+            "a key is 1 to {KEY_LIMIT} bytes without control characters"
+        )));
+    }
+    let value = match (set, args.get("value")) {
+        (false, _) => None,
+        (true, Some(Json::Null) | None) => Some(None),
+        (true, Some(Json::String(value))) => Some(Some(value.clone())),
+        (true, Some(_)) => return Err(Refusal::Failed("a value is text".into())),
+    };
+    // The catalog's id, never a path of the plugin's.
+    let folder = service.data().join(&current.id);
+    blocking(move || {
+        let mut store = read_store(&folder)?;
+        let Some(value) = value else {
+            return Ok(store.remove(&key).map_or(Json::Null, Json::String));
+        };
+        match value {
+            Some(value) => store.insert(key, value),
+            None => store.remove(&key),
+        };
+        write_store(&folder, &store)?;
+        Ok(Json::Null)
+    })
+    .await
+}
+
+/// The store in `folder`: none yet is empty.
+fn read_store(folder: &Path) -> Result<BTreeMap<String, String>, Refusal> {
+    let file = folder.join(STORAGE_FILE);
+    let bytes = match super::read(&file, STORAGE_LIMIT as u64) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(Refusal::failed(format_args!("its store: {e}"))),
+    };
+    serde_json::from_slice(&bytes).map_err(|e| Refusal::failed(format_args!("its store: {e}")))
+}
+
+/// Writes `store` into `folder` (0700, made when missing) as its file (0600), whole: a new file
+/// renamed over the old one.
+fn write_store(folder: &Path, store: &BTreeMap<String, String>) -> Result<(), Refusal> {
+    let bytes = serde_json::to_vec(store).map_err(Refusal::failed)?;
+    if bytes.len() > STORAGE_LIMIT || store.len() > KEY_COUNT {
+        return Err(Refusal::Failed(format!(
+            "its store would hold more than {STORAGE_LIMIT} bytes or {KEY_COUNT} keys"
+        )));
+    }
+    let written = (|| {
+        let mut folders = std::fs::DirBuilder::new();
+        folders.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folders, 0o700);
+        folders.create(folder)?;
+        let new = folder.join(format!("{STORAGE_FILE}.new"));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        std::io::Write::write_all(&mut options.open(&new)?, &bytes)?;
+        std::fs::rename(&new, folder.join(STORAGE_FILE))
+    })();
+    written.map_err(|e| Refusal::failed(format_args!("its store: {e}")))
+}
+
+#[cfg(test)]
+mod tests;

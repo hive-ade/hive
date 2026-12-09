@@ -46,6 +46,8 @@ fn dusk(dir: &Path) -> Code {
         id: "dusk".into(),
         name: "Dusk".into(),
         wasm: dir.join("plugins/dusk/plugin.wasm"),
+        granted: Permissions::default(),
+        settings: Vec::new(),
     }
 }
 
