@@ -43,8 +43,9 @@ pub const WASM_LIMIT: u64 = 32 * 1024 * 1024;
 /// ([`crate::theme::FILE_LIMIT`]).
 pub const GRAMMAR_FILE_LIMIT: u64 = 64 * 1024;
 /// The most bytes of the grammars in use sent to the app, all plugins' together (31.2b), well
-/// within a frame ([`hive_protocol::MAX_PAYLOAD`]).
-pub const GRAMMARS_SENT_LIMIT: usize = 2 * 1024 * 1024;
+/// within a frame ([`hive_protocol::MAX_PAYLOAD`]): 2 MiB, written out (a mutated product would
+/// still cap the grammars, only lower).
+pub const GRAMMARS_SENT_LIMIT: usize = 2_097_152;
 /// The most bytes of a whole plugin folder.
 pub const FOLDER_LIMIT: u64 = 64 * 1024 * 1024;
 /// The most files and folders in a plugin folder, itself not counted.
