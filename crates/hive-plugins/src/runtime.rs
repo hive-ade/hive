@@ -2,8 +2,8 @@
 //! instantiated in a store of its own ([`Instance`]) as often as a trap leaves the last one
 //! unusable. The engine ticks its epoch every [`TICK`] on a thread of its own, and at each tick
 //! the guest looks at the clock: a call past its deadline traps wherever the guest loops (by the
-//! clock, so a thread that sleeps late never stretches it); the store's limits cap the instance's memory at
-//! [`MEMORY_LIMIT`]. WASI is linked with an empty context: no folders, sockets, name lookups,
+//! clock, so a thread that sleeps late never stretches it); the store's [`Budget`] caps all the
+//! instance's memories together at [`MEMORY_LIMIT`]. WASI is linked with an empty context: no folders, sockets, name lookups,
 //! environment, arguments or input; the guest's output goes to the process's error output, which
 //! the service keeps as the plugin's log.
 
@@ -13,14 +13,73 @@ use std::time::{Duration, Instant};
 use hive_protocol::plugin::host::{Answer, PluginCall, PluginContext, PluginEvent};
 use serde_json::{Value as Json, json};
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, Trap, UpdateDeadline};
+use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, UpdateDeadline};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 use crate::bindings::hive::plugin::host::Level;
-use crate::bindings::{Agent, Context, Event, Plugin, PluginPre};
+use crate::bindings::hive::plugin::types::{Agent, Context, Event};
+use crate::bindings::{Plugin, PluginPre};
 
-/// The most linear memory an instance may have (128 MiB): past it `memory.grow` fails.
+/// The most linear memory an instance may have, all its memories together (128 MiB): past it
+/// `memory.grow` fails.
 pub const MEMORY_LIMIT: usize = 128 << 20;
+/// The most table elements, all its tables together.
+pub const TABLE_LIMIT: usize = 100_000;
+/// The most core instances, memories and tables of an instance: a Rust component has a few
+/// of each.
+pub const INSTANCES: usize = 16;
+pub const MEMORIES: usize = 4;
+pub const TABLES: usize = 8;
+
+/// What an instance's memories and tables take, all together, within [`MEMORY_LIMIT`] and
+/// [`TABLE_LIMIT`] (`wasmtime`'s own limits count each memory on its own).
+#[derive(Debug, Default)]
+pub struct Budget {
+    memory: usize,
+    elements: usize,
+}
+
+/// `used` with one of its parts grown from `current` to `desired`, if that stays within `limit`.
+fn grown(used: usize, current: usize, desired: usize, limit: usize) -> Option<usize> {
+    let after = used.saturating_sub(current).saturating_add(desired);
+    (after <= limit).then_some(after)
+}
+
+impl ResourceLimiter for Budget {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let after = grown(self.memory, current, desired, MEMORY_LIMIT);
+        self.memory = after.unwrap_or(self.memory);
+        Ok(after.is_some())
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let after = grown(self.elements, current, desired, TABLE_LIMIT);
+        self.elements = after.unwrap_or(self.elements);
+        Ok(after.is_some())
+    }
+
+    fn instances(&self) -> usize {
+        INSTANCES
+    }
+
+    fn tables(&self) -> usize {
+        TABLES
+    }
+
+    fn memories(&self) -> usize {
+        MEMORIES
+    }
+}
 /// How often the engine's epoch moves on, and a running guest looks at its deadline.
 pub const TICK: Duration = Duration::from_millis(10);
 /// The most characters of a trap's message passed on.
@@ -41,7 +100,7 @@ pub type Shared = Arc<Mutex<dyn Host>>;
 pub struct Guest {
     wasi: WasiCtx,
     table: ResourceTable,
-    limits: StoreLimits,
+    limits: Budget,
     host: Shared,
     deadline: Instant,
 }
@@ -54,6 +113,9 @@ impl WasiView for Guest {
         }
     }
 }
+
+/// The shared types: nothing to call.
+impl crate::bindings::hive::plugin::types::Host for Guest {}
 
 impl crate::bindings::hive::plugin::host::Host for Guest {
     fn log(&mut self, level: Level, message: String) -> wasmtime::Result<()> {
@@ -159,13 +221,7 @@ impl Runtime {
         let guest = Guest {
             wasi: wasi.build(),
             table: ResourceTable::new(),
-            limits: StoreLimitsBuilder::new()
-                .memory_size(MEMORY_LIMIT)
-                .instances(64)
-                .tables(64)
-                .memories(16)
-                .table_elements(100_000)
-                .build(),
+            limits: Budget::default(),
             host,
             // Its start may loop too.
             deadline: Instant::now() + hive_protocol::plugin::host::RENDER_DEADLINE,
@@ -228,7 +284,7 @@ impl Instance {
             Ok(Ok(value)) => Answer::Value(value),
             Ok(Err(why)) => Answer::Error(one_line(&why)),
             Err(error) if error.downcast_ref::<Trap>() == Some(&Trap::Interrupt) => {
-                Answer::Timeout(format!("it did not answer within {deadline:?}"))
+                Answer::Timeout(format!("{deadline:?}"))
             }
             Err(error) => Answer::Trap(text(error)),
         }

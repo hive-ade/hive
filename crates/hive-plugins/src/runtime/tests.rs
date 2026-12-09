@@ -5,6 +5,21 @@ use hive_protocol::plugin::host::PluginAgent;
 use super::*;
 use crate::components::{self, ERR, GROW, HANG, OK, TRAP, VIEW};
 
+/// `tests/fixtures/plugin.wasm`: the component `macos-bundle.sh smoke` has the bundled
+/// `hive-plugins` check, so a signed build really compiles code. Rewritten when stale.
+#[test]
+fn the_committed_component_is_one_that_fits() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/plugin.wasm");
+    let before = std::fs::read(path).unwrap_or_default();
+    let now = components::plugin(OK);
+    std::fs::write(path, &now).unwrap();
+    assert!(
+        before == now,
+        "{path} was stale and has been rewritten: commit it"
+    );
+    assert!(Runtime::new(&now).is_ok());
+}
+
 /// A host that keeps each host call and answers `answer`.
 struct Recorder {
     calls: Vec<(String, Json)>,
@@ -104,10 +119,7 @@ fn a_call_past_its_deadline_is_stopped() {
     let (mut hang, _) = instance(HANG);
     let started = Instant::now();
     let answer = crate::bounded(move || hang.call(&render()));
-    assert_eq!(
-        answer,
-        Answer::Timeout("it did not answer within 2s".into())
-    );
+    assert_eq!(answer, Answer::Timeout("2s".into()));
     // The deadline, not a tick sooner.
     assert!(started.elapsed() >= Duration::from_secs(2));
 }
@@ -134,6 +146,36 @@ fn memory_past_the_limit_is_refused() {
     // The guest answers `ok` only when its growth was refused at 128 MiB exactly.
     let (mut grow, _) = instance(GROW);
     assert_eq!(grow.call(&command("go")), Answer::Value(Json::Null));
+    // Two memories share the 128 MiB: the second's growth past it is refused.
+    let (mut two, _) = instance(components::TWO_MEMORIES);
+    assert_eq!(two.call(&command("go")), Answer::Value(Json::Null));
+}
+
+#[test]
+fn the_budget_counts_every_memory_and_table_together() {
+    let mut budget = Budget::default();
+    // Up to the limit, from nothing; then not a byte more, however it is split.
+    assert!(budget.memory_growing(0, MEMORY_LIMIT - 10, None).unwrap());
+    assert!(budget.memory_growing(0, 10, None).unwrap());
+    assert!(!budget.memory_growing(10, 11, None).unwrap());
+    assert!(!budget.memory_growing(0, 1, None).unwrap());
+    // A memory that grows again counts once, at its new size.
+    assert!(budget.memory_growing(10, 10, None).unwrap());
+    assert!(budget.table_growing(0, TABLE_LIMIT, None).unwrap());
+    assert!(!budget.table_growing(0, 1, None).unwrap());
+    assert!(
+        !budget
+            .table_growing(TABLE_LIMIT, TABLE_LIMIT + 1, None)
+            .unwrap()
+    );
+    assert!(
+        budget
+            .table_growing(TABLE_LIMIT, TABLE_LIMIT, None)
+            .unwrap()
+    );
+    let counts = (budget.instances(), budget.memories(), budget.tables());
+    assert_eq!(counts, (INSTANCES, MEMORIES, TABLES));
+    assert_eq!((INSTANCES, MEMORIES, TABLES), (16, 4, 8));
 }
 
 #[test]
@@ -220,9 +262,6 @@ fn a_flood_of_host_calls_runs_into_the_deadline() {
     let counter = Arc::new(Mutex::new(Counter(0)));
     let mut flood = runtime.instance(counter.clone()).unwrap();
     let answer = crate::bounded(move || flood.call(&render()));
-    assert_eq!(
-        answer,
-        Answer::Timeout("it did not answer within 2s".into())
-    );
+    assert_eq!(answer, Answer::Timeout("2s".into()));
     assert!(counter.lock().unwrap().0 > 100);
 }

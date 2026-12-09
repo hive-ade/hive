@@ -24,6 +24,9 @@ pub const FLOOD: &str =
 /// Reads the monotonic clock and the environment (WASI), then answers `ok` if the environment
 /// is empty, else `err("boom")`.
 pub const WASI: &str = "(drop (call $now)) (call $env (i32.const 200)) (if (i32.load (i32.const 204)) (then (return (i32.const 16)))) i32.const 0";
+/// Grows its memory to 100 MiB, then its second memory by 100 MiB more: answers `ok` when that
+/// is refused (the instance's memories count together), else `err("boom")`.
+pub const TWO_MEMORIES: &str = "(drop (memory.grow (i32.const 1599))) (if (i32.eq (call $grow2 (i32.const 1600)) (i32.const -1)) (then (return (i32.const 0)))) i32.const 16";
 /// Logs `hello` (level info), then answers `ok`.
 pub const LOG: &str = "(call $log (i32.const 1) (i32.const 80) (i32.const 5)) i32.const 0";
 
@@ -75,6 +78,16 @@ fn text(body: &str, exports: &[&str], start: Option<&str>, import: &str) -> Stri
         .unwrap_or_default();
     format!(
         r#"(component
+  (import "hive:plugin/types@1.0.0" (instance $types
+    (type $c (record (field "host" (option string)) (field "worktree" (option string))))
+    (export "context" (type (eq $c)))
+    (type $a (record (field "id" string) (field "state" string) (field "title" string) (field "activity" string)))
+    (export "agent" (type $agent (eq $a)))
+    (type $e (variant (case "worktree-shown") (case "file-saved" string) (case "agent-state" $agent) (case "timer")))
+    (export "event" (type (eq $e)))
+  ))
+  (alias export $types "context" (type $context))
+  (alias export $types "event" (type $event))
   (import "hive:plugin/host@1.0.0" (instance $host
     (type $level (enum "debug" "info" "warn" "error"))
     (export "level" (type $l (eq $level)))
@@ -87,6 +100,10 @@ fn text(body: &str, exports: &[&str], start: Option<&str>, import: &str) -> Stri
   {import}
   (core module $libc
     (memory (export "memory") 1)
+    (memory $second 0)
+    ;; Grows the second memory by its argument's pages: the old size, or -1 when refused.
+    (func (export "grow2") (param i32) (result i32)
+      (memory.grow $second (local.get 0)))
     (global $bump (mut i32) (i32.const 4096))
     (func (export "realloc") (param i32 i32 i32 i32) (result i32)
       (local $at i32)
@@ -119,6 +136,7 @@ fn text(body: &str, exports: &[&str], start: Option<&str>, import: &str) -> Stri
   (core func $env (canon lower (func $get-environment) (memory (core memory $libc "memory")) (realloc (core func $libc "realloc"))))
   (core module $main
     (import "libc" "memory" (memory 1))
+    (import "libc" "grow2" (func $grow2 (param i32) (result i32)))
     (import "host" "log" (func $log (param i32 i32 i32)))
     (import "wasi" "now" (func $now (result i64)))
     (import "wasi" "env" (func $env (param i32)))
@@ -128,12 +146,6 @@ fn text(body: &str, exports: &[&str], start: Option<&str>, import: &str) -> Stri
     (with "libc" (instance $libc))
     (with "host" (instance (export "log" (func $log))))
     (with "wasi" (instance (export "now" (func $now)) (export "env" (func $env))))))
-  (type $context' (record (field "host" (option string)) (field "worktree" (option string))))
-  (export $context "context" (type $context'))
-  (type $agent' (record (field "id" string) (field "state" string) (field "title" string) (field "activity" string)))
-  (export $agent "agent" (type $agent'))
-  (type $event' (variant (case "worktree-shown") (case "file-saved" string) (case "agent-state" $agent) (case "timer")))
-  (export $event "event" (type $event'))
   (type $done (result (error string)))
   (type $text (result string (error string)))
   {lifted})"#

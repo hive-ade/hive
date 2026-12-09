@@ -131,7 +131,7 @@ async fn a_plugin_that_hangs_is_stopped_and_its_process_stays() {
     let code = plugin.code();
     for _ in 0..3 {
         let failure = call(&hosts, &code, render()).await;
-        let why = "Dusk did not answer: it did not answer within 2s";
+        let why = "Dusk did not answer within 2s";
         assert_eq!(failure, Err(Failure::NoAnswer(why.into())));
         assert!(hosts.running("dusk"));
     }
@@ -166,6 +166,13 @@ async fn a_plugin_that_grows_is_refused_memory() {
         call(&hosts, &plugin.code(), command()).await,
         Ok(json!(null))
     );
+    // Its memories together: a second one cannot take another 100 MiB past 100 MiB.
+    let two = Plugin::new(&components::plugin(components::TWO_MEMORIES));
+    let code = Code {
+        id: "two".into(),
+        ..two.code()
+    };
+    assert_eq!(call(&hosts, &code, command()).await, Ok(json!(null)));
     hosts.shutdown();
     watch.abort();
     // The whole process, past the service's limit: ended.

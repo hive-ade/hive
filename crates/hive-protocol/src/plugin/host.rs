@@ -91,7 +91,7 @@ pub enum Answer {
     Error(String),
     /// The plugin's code trapped (a crash: counted towards turning it off).
     Trap(String),
-    /// The plugin's code ran past its deadline and was stopped.
+    /// The plugin's code ran past its deadline (which it names, `2s`) and was stopped.
     Timeout(String),
 }
 
