@@ -247,43 +247,30 @@ fn the_budget_counts_every_memory_and_table_together() {
 }
 
 #[test]
-fn a_growth_past_a_parts_own_maximum_or_that_fails_is_given_back() {
+fn a_growth_past_a_parts_own_maximum_is_refused_and_a_failure_gives_nothing_back() {
     let mut budget = Budget::default();
     assert!(budget.memory_growing(0, 100, Some(200)).unwrap());
     // Past its own maximum: refused here, nothing counted.
     assert!(!budget.memory_growing(100, 201, Some(200)).unwrap());
     assert!(budget.memory_growing(100, 200, Some(200)).unwrap());
-    // An approved growth that then failed (the system's memory): given back, so failing growths
-    // never fill the budget.
-    budget
-        .memory_grow_failed(wasmtime::Error::msg("no memory"))
-        .unwrap();
-    assert!(budget.memory_growing(100, MEMORY_LIMIT, None).unwrap());
-    assert!(!budget.memory_growing(0, 1, None).unwrap());
-    // A failure with no growth approved before it gives nothing back.
-    budget
-        .memory_grow_failed(wasmtime::Error::msg("again"))
-        .unwrap();
-    budget
-        .memory_grow_failed(wasmtime::Error::msg("again"))
-        .unwrap();
+    // A growth approved and done, then a failure `wasmtime` reports without asking first (a
+    // size a 32-bit memory cannot hold): nothing is given back, however often.
+    for _ in 0..3 {
+        let failed = budget.memory_grow_failed(wasmtime::Error::msg("too large"));
+        failed.unwrap();
+    }
+    assert!(budget.memory_growing(0, MEMORY_LIMIT - 200, None).unwrap());
     assert!(!budget.memory_growing(0, 1, None).unwrap());
     // Tables alike.
     let mut budget = Budget::default();
     assert!(budget.table_growing(0, 10, Some(20)).unwrap());
     assert!(!budget.table_growing(10, 21, Some(20)).unwrap());
     assert!(budget.table_growing(10, 20, Some(20)).unwrap());
-    budget
-        .table_grow_failed(wasmtime::Error::msg("no"))
-        .unwrap();
-    assert!(budget.table_growing(10, TABLE_LIMIT, None).unwrap());
-    assert!(!budget.table_growing(0, 1, None).unwrap());
-    budget
-        .table_grow_failed(wasmtime::Error::msg("again"))
-        .unwrap();
-    budget
-        .table_grow_failed(wasmtime::Error::msg("again"))
-        .unwrap();
+    for _ in 0..3 {
+        let failed = budget.table_grow_failed(wasmtime::Error::msg("overflow"));
+        failed.unwrap();
+    }
+    assert!(budget.table_growing(0, TABLE_LIMIT - 20, None).unwrap());
     assert!(!budget.table_growing(0, 1, None).unwrap());
 }
 

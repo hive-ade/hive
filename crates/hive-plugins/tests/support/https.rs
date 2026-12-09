@@ -6,7 +6,8 @@
 //! connection to the server: the check itself stays as it is.
 //!
 //! Each connection is answered with what `answer` makes of its request, as raw bytes, so a test
-//! can send a redirect or a huge body; [`PAUSE`] in them holds the rest back for 2 s.
+//! can send a redirect or a huge body; after [`TRICKLE`] in them, the rest goes one byte every
+//! 300 ms.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
@@ -17,8 +18,8 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 /// The name the certificate is for.
 pub const HOST: &str = "api.plugin.test";
-/// Where an answer pauses for 2 s before the rest is sent.
-pub const PAUSE: &[u8] = b"<pause>";
+/// Where an answer starts to trickle: one byte every 300 ms.
+pub const TRICKLE: &[u8] = b"<trickle>";
 
 /// A global address the test resolver gives for any name.
 pub const GLOBAL: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 215, 14));
@@ -74,18 +75,18 @@ pub fn serve(answer: impl Fn(&Seen) -> Vec<u8> + Send + Sync + 'static) -> Serve
                 };
                 kept.lock().unwrap().push(request.clone());
                 let bytes = answer(&request);
-                let at = bytes.windows(PAUSE.len()).position(|w| w == PAUSE);
+                let at = bytes.windows(TRICKLE.len()).position(|w| w == TRICKLE);
                 let (first, rest) = match at {
-                    Some(at) => (&bytes[..at], &bytes[at + PAUSE.len()..]),
+                    Some(at) => (&bytes[..at], &bytes[at + TRICKLE.len()..]),
                     None => (&bytes[..], &[][..]),
                 };
                 let _ = stream.write_all(first);
                 let _ = stream.flush();
-                if at.is_some() {
-                    std::thread::sleep(std::time::Duration::from_secs(2));
+                for byte in rest {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    let _ = stream.write_all(&[*byte]);
+                    let _ = stream.flush();
                 }
-                let _ = stream.write_all(rest);
-                let _ = stream.flush();
                 stream.conn.send_close_notify();
                 let _ = stream.flush();
             });

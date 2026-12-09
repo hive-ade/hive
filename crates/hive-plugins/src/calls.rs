@@ -35,6 +35,23 @@ fn refusal(why: &str) -> Error {
     }
 }
 
+/// A writer that only counts, and fails past [`ARGS_LIMIT`] bytes.
+struct Counted(usize);
+
+impl std::io::Write for Counted {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        match self.0 > ARGS_LIMIT {
+            true => Err(std::io::ErrorKind::FileTooLarge.into()),
+            false => Ok(buf.len()),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// An answer the call does not read.
 fn strange(value: &Json) -> Error {
     Error::Failed(format!("the service answered {value}"))
@@ -122,7 +139,10 @@ impl Guest {
 
     /// [`Guest::ask`]'s answer, its value as the service gave it.
     fn answer(&mut self, call: &str, args: Json) -> wasmtime::Result<Result<Json, Error>> {
-        if args.to_string().len() > ARGS_LIMIT {
+        // Measured as it is written, given up past the limit: never the whole of a guest's
+        // 100 MiB text, escaped.
+        let mut counted = Counted(0);
+        if serde_json::to_writer(&mut counted, &args).is_err() {
             let why = format!("its arguments are larger than {ARGS_LIMIT} bytes");
             return Ok(Err(Error::Failed(why)));
         }

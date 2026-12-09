@@ -159,12 +159,13 @@ fn a_refusal_is_the_errors_case_and_a_strange_answer_fails() {
     }
     assert_eq!(read(&mut guest), strange("7"));
     let listed = guest.list_dir("/w".into(), String::new()).unwrap();
-    assert!(listed.is_err());
-    for _ in 0..2 {
-        let ran = guest.run("p".into(), Vec::new(), "/w".into()).unwrap();
-        assert!(ran.is_err());
-    }
-    assert!(guest.list_agents().unwrap().is_err());
+    assert_eq!(listed, strange(r#"[{"name":"a"}]"#));
+    let ran = |guest: &mut Guest| guest.run("p".into(), Vec::new(), "/w".into()).unwrap();
+    let fraction = r#"{"status":1.5,"stderr":"","stdout":""}"#;
+    assert_eq!(ran(&mut guest), strange(fraction));
+    let wide = r#"{"status":4294967296,"stderr":"","stdout":""}"#;
+    assert_eq!(ran(&mut guest), strange(wide));
+    assert_eq!(guest.list_agents().unwrap(), strange(r#"[{"id":"s1"}]"#));
     assert_eq!(
         guest.get_setting("k".into()).unwrap(),
         strange(r#"{"x":1}"#)

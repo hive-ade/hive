@@ -230,7 +230,7 @@ fn a_request_out_of_its_limits_is_refused() {
     };
     let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
     let failed = |why: &str| Err(Refusal::Failed(why.to_owned()));
-    let cases: [(Request, Result<Response, Refusal>); 8] = [
+    let cases: [(Request, Result<Response, Refusal>); 9] = [
         (
             with(&|r| r.method = "TRACE".into()),
             failed(r#""TRACE" is not a method Hive sends"#),
@@ -262,6 +262,10 @@ fn a_request_out_of_its_limits_is_refused() {
         (
             with(&|r| r.headers = vec![header("transfer-encoding", "chunked")]),
             failed(r#"the header "transfer-encoding" is Hive's to set"#),
+        ),
+        (
+            with(&|r| r.headers = vec![header("Proxy-Anything", "x")]),
+            failed(r#"the header "Proxy-Anything" is Hive's to set"#),
         ),
     ];
     for (request, expected) in cases {
@@ -448,7 +452,7 @@ fn a_server_that_does_not_answer_in_time_times_out() {
         // The head at once, the body after the time is up.
         if seen.line.contains("/body") {
             let mut head = b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nab".to_vec();
-            head.extend_from_slice(https::PAUSE);
+            head.extend_from_slice(https::TRICKLE);
             head.extend_from_slice(b"cdefghij");
             return head;
         }
@@ -463,6 +467,84 @@ fn a_server_that_does_not_answer_in_time_times_out() {
     assert_eq!(late, Err(Refusal::Timeout));
     let cut = net.request(&grant(), &get(&url(&server, "/cut")), short);
     assert!(matches!(cut, Err(Refusal::Failed(_))), "{cut:?}");
+}
+
+/// [`Routed`], each lookup taking `delay`.
+struct Slow {
+    routed: Routed,
+    delay: Duration,
+}
+
+impl Resolve for Slow {
+    fn lookup(&self, host: &str) -> std::io::Result<Vec<IpAddr>> {
+        std::thread::sleep(self.delay);
+        self.routed.lookup(host)
+    }
+
+    fn route(&self, ip: IpAddr) -> IpAddr {
+        self.routed.route(ip)
+    }
+
+    fn roots(&self) -> Option<Vec<Certificate>> {
+        self.routed.roots()
+    }
+}
+
+#[test]
+fn the_lookup_the_connection_and_every_byte_share_one_deadline() {
+    let server = serve(|seen| {
+        // Its whole body one byte every 300 ms: each read is quick, all of them are not.
+        let mut trickled = b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n".to_vec();
+        if seen.line.contains("/two") {
+            trickled = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n".to_vec();
+        }
+        trickled.extend_from_slice(https::TRICKLE);
+        trickled.extend_from_slice(b"0123456789");
+        trickled
+    });
+    let mut net = routed(&[&GLOBAL.to_string()]);
+    let started = Instant::now();
+    let trickled = net.request(
+        &grant(),
+        &get(&url(&server, "/ten")),
+        Duration::from_secs(1),
+    );
+    assert_eq!(trickled, Err(Refusal::Timeout));
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(1800), "{took:?}");
+    // A trickle that ends in time is read whole.
+    let two = net
+        .request(&grant(), &get(&url(&server, "/two")), LONG)
+        .unwrap();
+    assert_eq!(two.body, b"01");
+    // The lookup's time is the request's: what it took is not given again.
+    let slow = Slow {
+        routed: Routed {
+            ips: vec![GLOBAL],
+            roots: Some(vec![https::ca()]),
+        },
+        delay: Duration::from_millis(700),
+    };
+    let mut net = Net::new(Arc::new(slow));
+    let started = Instant::now();
+    let late = net.request(
+        &grant(),
+        &get(&url(&server, "/ten")),
+        Duration::from_secs(1),
+    );
+    assert_eq!(late, Err(Refusal::Timeout));
+    assert!(started.elapsed() < Duration::from_millis(1800));
+}
+
+#[test]
+fn a_thread_the_system_will_not_start_fails() {
+    // A stack no system gives.
+    let refused = spawn(1 << 60, || {});
+    assert!(
+        matches!(&refused, Err(Refusal::Failed(why)) if why.starts_with("no thread: ")),
+        "{refused:?}"
+    );
+    assert_eq!(spawn(STACK, || {}), Ok(()));
 }
 
 #[test]

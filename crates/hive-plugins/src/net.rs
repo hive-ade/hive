@@ -11,17 +11,19 @@
 //!   the name.
 //! - No redirect is followed (the plugin gets the `3xx`), no cookie kept, no proxy used.
 //! - At most [`RATE`] requests a second, [`HEADERS`] headers, a body of [`REQUEST_LIMIT`] bytes
-//!   and an answer of [`RESPONSE_LIMIT`], within [`TIME_LIMIT`] or what is left of the call's
-//!   deadline, whichever is first.
+//!   and an answer of [`RESPONSE_LIMIT`], all of it (the lookup, the connection and every byte of
+//!   the answer) within one deadline: [`TIME_LIMIT`] or what is left of the call, whichever is
+//!   first.
 
 use std::collections::VecDeque;
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::sync::Arc;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use reqwest::blocking::Client;
-use reqwest::{Certificate, Url};
+use reqwest::{Certificate, Method, Url};
 
 /// The most bytes of a request's body (1 MiB).
 pub const REQUEST_LIMIT: usize = 1 << 20;
@@ -39,9 +41,18 @@ pub const HEADER_VALUE: usize = 8192;
 /// The most bytes of a URL.
 pub const URL_LIMIT: usize = 8192;
 /// The methods a plugin may use.
-pub const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
-/// Headers the client sets itself, or that would change how the connection is used.
-const OWN_HEADERS: [&str; 10] = [
+pub const METHODS: [(&str, Method); 7] = [
+    ("GET", Method::GET),
+    ("HEAD", Method::HEAD),
+    ("POST", Method::POST),
+    ("PUT", Method::PUT),
+    ("PATCH", Method::PATCH),
+    ("DELETE", Method::DELETE),
+    ("OPTIONS", Method::OPTIONS),
+];
+/// Headers the client sets itself, or that would change how the connection is used; and every
+/// `proxy-*` one.
+const OWN_HEADERS: [&str; 8] = [
     "host",
     "content-length",
     "transfer-encoding",
@@ -50,9 +61,11 @@ const OWN_HEADERS: [&str; 10] = [
     "upgrade",
     "te",
     "trailer",
-    "proxy-authorization",
-    "proxy-connection",
 ];
+/// The stack of the threads that look up a name and read an answer.
+pub const STACK: usize = 256 << 10;
+/// How much of an answer is read at a time.
+const CHUNK: usize = 64 << 10;
 
 /// A plugin's request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,17 +215,16 @@ impl Net {
         left: Duration,
     ) -> Result<Response, Refusal> {
         let url = granted(network, &request.url)?;
-        check(request)?;
-        let time = left.min(TIME_LIMIT);
-        if time.is_zero() {
-            return Err(Refusal::Timeout);
-        }
+        let method = check(request)?;
+        // One deadline for the lookup, the connection and the whole answer.
+        let deadline = Instant::now() + left.min(TIME_LIMIT);
+        remaining(deadline)?;
         self.count(Instant::now())?;
         // A URL `granted` passed has a domain.
         let host = url.domain().unwrap_or_default().to_owned();
-        let addresses = self.lookup(&host, time)?;
-        let client = self.client(&host, &addresses, &url, time)?;
-        send(&client, request, url)
+        let addresses = self.lookup(&host, remaining(deadline)?)?;
+        let client = self.client(&host, &addresses, &url, remaining(deadline)?)?;
+        send(&client, (method, request, url), deadline)
     }
 
     /// One more request at `now`, unless [`RATE`] were made within the second before.
@@ -232,14 +244,12 @@ impl Net {
 
     /// The addresses of `host`, every one of them global, within `time`.
     fn lookup(&self, host: &str, time: Duration) -> Result<Vec<IpAddr>, Refusal> {
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = mpsc::channel();
         let (resolve, name) = (self.resolve.clone(), host.to_owned());
         // A lookup cannot be stopped: one that hangs is left behind, its answer dropped.
-        std::thread::spawn(move || tx.send(resolve.lookup(&name)));
-        let found = match rx.recv_timeout(time) {
-            Ok(found) => found.map_err(|e| Refusal::Failed(format!("{host}: {e}")))?,
-            Err(_) => return Err(Refusal::Timeout),
-        };
+        spawn(STACK, move || drop(tx.send(resolve.lookup(&name))))?;
+        let found = rx.recv_timeout(time).map_err(|_| Refusal::Timeout)?;
+        let found = found.map_err(|e| Refusal::Failed(format!("{host}: {e}")))?;
         if found.is_empty() {
             return Err(Refusal::Failed(format!("{host} has no address")));
         }
@@ -296,12 +306,31 @@ fn granted(network: &[String], url: &str) -> Result<Url, Refusal> {
     }
 }
 
-/// Whether `request`'s method, headers and body are within the limits.
-fn check(request: &Request) -> Result<(), Refusal> {
-    let failed = |why: String| Err(Refusal::Failed(why));
-    if !METHODS.contains(&request.method.as_str()) {
-        return failed(format!("{:?} is not a method Hive sends", request.method));
+/// What is left until `deadline`; nothing left is a timeout.
+fn remaining(deadline: Instant) -> Result<Duration, Refusal> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    match left.is_zero() {
+        true => Err(Refusal::Timeout),
+        false => Ok(left),
     }
+}
+
+/// Runs `work` on a thread of its own with a stack of `stack` bytes; why not, when the system
+/// would not start one.
+pub fn spawn(stack: usize, work: impl FnOnce() + Send + 'static) -> Result<(), Refusal> {
+    let started = std::thread::Builder::new().stack_size(stack).spawn(work);
+    started
+        .map(drop)
+        .map_err(|e| Refusal::Failed(format!("no thread: {e}")))
+}
+
+/// `request`'s method, when it and its headers and body are within the limits.
+fn check(request: &Request) -> Result<Method, Refusal> {
+    let failed = |why: String| Err(Refusal::Failed(why));
+    let method = METHODS.iter().find(|(name, _)| *name == request.method);
+    let Some((_, method)) = method else {
+        return failed(format!("{:?} is not a method Hive sends", request.method));
+    };
     if request.body.len() > REQUEST_LIMIT {
         return failed(format!("the body is larger than {REQUEST_LIMIT} bytes"));
     }
@@ -314,17 +343,21 @@ fn check(request: &Request) -> Result<(), Refusal> {
                 "a header longer than {HEADER_NAME} bytes or with a value longer than {HEADER_VALUE}"
             ));
         }
-        if OWN_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+        let lower = name.to_ascii_lowercase();
+        if OWN_HEADERS.contains(&lower.as_str()) || lower.starts_with("proxy-") {
             return failed(format!("the header {name:?} is Hive's to set"));
         }
     }
-    Ok(())
+    Ok(method.clone())
 }
 
-/// Sends `request` to `url` with `client`, and reads the answer within its limits.
-fn send(client: &Client, request: &Request, url: Url) -> Result<Response, Refusal> {
-    // One of `METHODS`, as `check` found.
-    let method = reqwest::Method::from_bytes(request.method.as_bytes()).unwrap_or_default();
+/// Sends `request` (as `method`, to `url`) with `client`, and reads the answer within its limits
+/// by `deadline`.
+fn send(
+    client: &Client,
+    (method, request, url): (Method, &Request, Url),
+    deadline: Instant,
+) -> Result<Response, Refusal> {
     let mut builder = client.request(method, url).body(request.body.clone());
     for (name, value) in &request.headers {
         builder = builder.header(name, value);
@@ -340,25 +373,58 @@ fn send(client: &Client, request: &Request, url: Url) -> Result<Response, Refusa
             (name.as_str().to_owned(), value)
         })
         .collect();
-    let mut body = Vec::new();
-    answer
-        .take(RESPONSE_LIMIT + 1)
-        .read_to_end(&mut body)
-        .map_err(|e| {
-            // The client's own error, inside the reader's.
-            let inner = e.get_ref().and_then(|e| e.downcast_ref::<reqwest::Error>());
-            inner.map_or(Refusal::Failed(said(&e)), failure)
-        })?;
-    if body.len() as u64 > RESPONSE_LIMIT {
-        return Err(Refusal::Failed(format!(
-            "the response is larger than {RESPONSE_LIMIT} bytes"
-        )));
-    }
+    let body = body(answer, deadline, STACK)?;
     Ok(Response {
         status,
         headers,
         body,
     })
+}
+
+/// The body of `answer`, at most [`RESPONSE_LIMIT`] bytes, all of it by `deadline`. It is read
+/// on a thread of its own (with a stack of `stack` bytes) that hands each chunk over: the client's
+/// own timeout counts each read on its own, so a server that trickles one byte at a time would
+/// hold it far past the deadline.
+fn body(
+    mut answer: reqwest::blocking::Response,
+    deadline: Instant,
+    stack: usize,
+) -> Result<Vec<u8>, Refusal> {
+    let (tx, rx) = mpsc::channel();
+    spawn(stack, move || {
+        let mut chunk = vec![0; CHUNK];
+        // Until the answer ends or fails, or nobody waits for it any more.
+        loop {
+            let read = answer.read(&mut chunk);
+            let end = !matches!(read, Ok(n) if n > 0);
+            let sent = tx.send(read.map(|n| chunk[..n].to_vec()));
+            if end || sent.is_err() {
+                break;
+            }
+        }
+    })?;
+    let mut body = Vec::new();
+    loop {
+        let chunk = rx.recv_timeout(remaining(deadline)?);
+        let chunk = chunk.map_err(|_| Refusal::Timeout)?.map_err(read_failure)?;
+        if chunk.is_empty() {
+            return Ok(body);
+        }
+        body.extend_from_slice(&chunk);
+        if body.len() as u64 > RESPONSE_LIMIT {
+            return Err(Refusal::Failed(format!(
+                "the response is larger than {RESPONSE_LIMIT} bytes"
+            )));
+        }
+    }
+}
+
+/// Why reading an answer failed: the client's own error, inside the reader's.
+fn read_failure(error: std::io::Error) -> Refusal {
+    let inner = error
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<reqwest::Error>());
+    inner.map_or(Refusal::Failed(said(&error)), failure)
 }
 
 /// [`failure`] of an error given away (for `map_err`).

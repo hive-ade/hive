@@ -35,16 +35,15 @@ pub const MEMORIES: usize = 4;
 pub const TABLES: usize = 8;
 
 /// What an instance's memories and tables take, all together, within [`MEMORY_LIMIT`] and
-/// [`TABLE_LIMIT`] (`wasmtime`'s own limits count each memory on its own). A growth it approved
-/// that then fails (past the memory's own maximum, or the system's) is given back, so a guest
-/// cannot inflate its count by failing growths.
+/// [`TABLE_LIMIT`] (`wasmtime`'s own limits count each memory on its own). A growth past a
+/// part's own maximum is refused here, so `wasmtime` never fails one it approved for that. One
+/// that fails anyway (the system out of memory) stays counted: nothing is ever given back, since
+/// `wasmtime` also reports failures it never asked about (an unrepresentable size), and giving
+/// back on those would let a guest grow past the cap. Counting too much only hurts the guest.
 #[derive(Debug, Default)]
 pub struct Budget {
     memory: usize,
     elements: usize,
-    /// What the last approved growth of a memory, and of a table, added.
-    memory_added: usize,
-    elements_added: usize,
 }
 
 /// `used` with one of its parts grown from `current` to `desired`, if that stays within `limit`
@@ -67,16 +66,8 @@ impl ResourceLimiter for Budget {
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
         let after = grown(self.memory, (current, desired), maximum, MEMORY_LIMIT);
-        self.memory_added = after.map_or(0, |after| after.saturating_sub(self.memory));
         self.memory = after.unwrap_or(self.memory);
         Ok(after.is_some())
-    }
-
-    fn memory_grow_failed(&mut self, _: wasmtime::Error) -> wasmtime::Result<()> {
-        self.memory = self
-            .memory
-            .saturating_sub(std::mem::take(&mut self.memory_added));
-        Ok(())
     }
 
     fn table_growing(
@@ -86,16 +77,8 @@ impl ResourceLimiter for Budget {
         maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
         let after = grown(self.elements, (current, desired), maximum, TABLE_LIMIT);
-        self.elements_added = after.map_or(0, |after| after.saturating_sub(self.elements));
         self.elements = after.unwrap_or(self.elements);
         Ok(after.is_some())
-    }
-
-    fn table_grow_failed(&mut self, _: wasmtime::Error) -> wasmtime::Result<()> {
-        self.elements = self
-            .elements
-            .saturating_sub(std::mem::take(&mut self.elements_added));
-        Ok(())
     }
 
     fn instances(&self) -> usize {
