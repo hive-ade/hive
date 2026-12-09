@@ -323,8 +323,8 @@ fn check(request: &Request) -> Result<(), Refusal> {
 
 /// Sends `request` to `url` with `client`, and reads the answer within its limits.
 fn send(client: &Client, request: &Request, url: Url) -> Result<Response, Refusal> {
-    let method = reqwest::Method::from_bytes(request.method.as_bytes())
-        .map_err(|e| Refusal::Failed(e.to_string()))?;
+    // One of `METHODS`, as `check` found.
+    let method = reqwest::Method::from_bytes(request.method.as_bytes()).unwrap_or_default();
     let mut builder = client.request(method, url).body(request.body.clone());
     for (name, value) in &request.headers {
         builder = builder.header(name, value);

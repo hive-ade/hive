@@ -356,9 +356,8 @@ async fn run(service: &dyn Service, current: &Current, args: &Json) -> Done {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(path) = path {
-        command.env("PATH", path);
-    }
+    // The path it was found on.
+    command.envs(path.map(|path| ("PATH", path)));
     for name in PROGRAM_ENV {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
