@@ -41,8 +41,9 @@ import { commentsTarget, openComments, sendOpenComments } from "../viewer/review
 import { composing, isMac, keyText } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
 import { ICON, SearchIcon, STATE_LABEL } from "./icons";
+import { checkUpdates } from "./PluginsSettings";
 import { leaveFile, markSeen, panelViews, SEARCH_DELAY_MS, unseenFiles } from "./RightPanel";
-import { saveSettings } from "./SettingsDialog";
+import { openSettings, saveSettings } from "./SettingsDialog";
 
 // The command palette (Ctrl+Shift+P, 6.3): one filtered list of commands, agents and worktrees,
 // and the lines of the selected worktree's files holding the typed text.
@@ -180,6 +181,14 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
     });
   }
   if (!onRemote(s)) extra.push({ label: "Theme: Open folder", run: openThemesFolder });
+  // Plugins (31.2i, spike §7.2): this Mac's; the answer shows in Settings → Plugins.
+  extra.push({
+    label: "Plugins: Check for updates",
+    run: () => {
+      openSettings("Plugins");
+      checkUpdates();
+    },
+  });
   // As the app menu's item (23.5): only macOS has an app to remove; Windows keeps its own
   // uninstaller.
   if (isMac()) extra.push({ label: "Uninstall Hive…", run: () => openModal("uninstall") });

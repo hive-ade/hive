@@ -357,8 +357,8 @@ export type PluginsState = {
   plugins: PluginInfo[];
   /** The last `plugin_problems`. */
   problems: PluginProblem[];
-  /** The install dialog's plugin (`plugin_review`), until answered. */
-  review: PluginReview | null;
+  /** The install dialogs (`plugin_review`) waiting for an answer, the one shown first. */
+  reviews: PluginReview[];
   /** The last `plugin_updates`: null until checked. */
   updates: PluginUpdate[] | null;
   /** Why the last check could not ask a plugin. */
@@ -372,7 +372,7 @@ export type PluginsState = {
 export const NO_PLUGINS: PluginsState = {
   plugins: [],
   problems: [],
-  review: null,
+  reviews: [],
   updates: null,
   updateProblems: [],
   error: null,

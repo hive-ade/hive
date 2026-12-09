@@ -15,6 +15,9 @@ use super::State;
 use super::session::Session;
 use crate::plugins::install::{self, Before};
 
+/// The system's git, with nothing added to its environment.
+const SYSTEM: install::System<'static> = install::System { env: &[] };
+
 /// Why a remote service does nothing for plugins.
 const REMOTE: &str = "Plugins are this Mac's: a remote host has none";
 
@@ -74,8 +77,9 @@ impl State {
             Fetch::Updates => {
                 let versions = self.plugin_versions().await;
                 let version = |id: &str| versions.get(id).cloned();
-                let (updates, problems) =
-                    tokio::task::block_in_place(|| install::updates(&dir, &file, &version, &[]));
+                let (updates, problems) = tokio::task::block_in_place(|| {
+                    install::updates(&dir, &file, &version, &SYSTEM)
+                });
                 Control::PluginUpdates { updates, problems }
             }
         }
@@ -121,10 +125,12 @@ impl State {
             Change::Grant(id, permission, granted) => {
                 let asked = self.plugin_info(&id).await.map(|info| info.permissions);
                 let _changing = self.plugin_changes.lock().await;
-                let asked = asked.unwrap_or_default();
-                tokio::task::block_in_place(|| {
-                    install::grant(&file, &id, &asked, permission, granted)
-                })
+                match asked {
+                    Some(asked) => tokio::task::block_in_place(|| {
+                        install::grant(&file, &id, &asked, permission, granted)
+                    }),
+                    None => Err(format!("No plugin {}", crate::plugins::clip(&id))),
+                }
             }
         };
         match done {
@@ -142,7 +148,7 @@ impl State {
         let before = |id: &str| befores.get(id).cloned();
         let number = install::number();
         let made = tokio::task::block_in_place(|| match &asked {
-            Asked::Install(from) => install::review(dir, file, from, &before, number, &[]),
+            Asked::Install(from) => install::review(dir, file, from, &before, number, &SYSTEM),
             Asked::Dev(folder) => install::review_dev(dir, file, folder, &before, number),
         });
         match made {
@@ -228,21 +234,20 @@ impl State {
                 continue;
             }
             let state = Arc::downgrade(self);
-            let watch = crate::theme::folder::Watch::recursive(&folder);
-            let task = tokio::spawn(watch_dev(state, folder.clone(), watch));
+            let task = tokio::spawn(watch_dev(state, folder.clone()));
             watches.insert(folder, task);
         }
     }
 }
 
 /// Pokes the plugins' reload each time the dev plugin's `folder` changes, while the service
-/// lives; a folder that can't be watched is only read again when asked.
-async fn watch_dev(
-    state: std::sync::Weak<State>,
-    folder: PathBuf,
-    watch: std::io::Result<crate::theme::folder::Watch>,
-) {
-    let mut watch = match watch {
+/// lives; a folder that can't be watched is only read again when asked. The watch is made off
+/// the runtime's threads: it walks the folder.
+async fn watch_dev(state: std::sync::Weak<State>, folder: PathBuf) {
+    let at = folder.clone();
+    let made = tokio::task::spawn_blocking(move || crate::theme::folder::Watch::recursive(&at));
+    let watch = made.await.map_err(std::io::Error::other);
+    let mut watch = match watch.and_then(std::convert::identity) {
         Ok(watch) => watch,
         Err(err) => {
             let shown = folder.display();

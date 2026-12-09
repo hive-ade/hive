@@ -1,12 +1,5 @@
 import { useState } from "react";
-import type {
-  PluginFrom,
-  PluginInfo,
-  PluginPermission,
-  PluginPermissions,
-  PluginProblem,
-  PluginUpdate,
-} from "../protocol";
+import type { PluginFrom, PluginInfo, PluginProblem, PluginUpdate } from "../protocol";
 import { ask, openModal, useHive } from "../store";
 import { transport } from "../transport";
 import { FolderField } from "./FolderField";
@@ -25,8 +18,8 @@ export function installPlugin(from: PluginFrom): void {
 /** A request whose answer will not come (the command failed, already shown). */
 const stopWaiting = () => useHive.setState((s) => ({ plugins: { ...s.plugins, waiting: null } }));
 
-/** Asks each Git plugin for a newer tag. */
-function checkUpdates(): void {
+/** Asks each Git plugin for a newer tag (also the palette's "Plugins: Check for updates"). */
+export function checkUpdates(): void {
   useHive.setState((s) => ({ plugins: { ...s.plugins, waiting: "updates", error: null } }));
   transport.checkPluginUpdates().catch(() => stopWaiting());
 }
@@ -46,58 +39,23 @@ export function askRemovePlugin(plugin: PluginInfo): void {
   });
 }
 
-/** Each permission kind a plugin may ask for, in the install dialog's words. */
-export function permissionLines(p: PluginPermissions): { kind: PluginPermission; text: string }[] {
-  const and = (items: string[]) =>
-    items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join("");
-  const lines: { kind: PluginPermission; text: string | null }[] = [
-    { kind: "files", text: p.files ? "Read files in your projects' worktrees" : null },
-    { kind: "network", text: p.network.length > 0 ? `Connect to ${and(p.network)}` : null },
-    { kind: "process", text: p.process.length > 0 ? `Run ${and(p.process)}` : null },
-    { kind: "agents", text: p.agents ? "See your agents' states, titles and activity" : null },
-    { kind: "notify", text: p.notify ? "Show notifications" : null },
-  ];
-  return lines.filter((line): line is { kind: PluginPermission; text: string } => !!line.text);
-}
-
-/** Whether `granted` holds permission `kind`. */
-const holds = (granted: PluginPermissions, kind: PluginPermission) => {
-  const value = granted[kind];
-  return Array.isArray(value) ? value.length > 0 : value;
-};
-
 /** Where a plugin came from, in words. */
 export function sourceText(plugin: PluginInfo): string {
   const source = plugin.source;
-  if (source === null) return "Copied into ~/.hive/plugins by hand: not installed by Hive";
+  if (source === null) {
+    return "Copied into ~/.hive/plugins by hand, so Hive does not run it: install it from its folder, or remove it";
+  }
   if (source.kind === "folder") return `From ${source.path}`;
   if (source.kind === "dev") return `Loaded from ${source.path}`;
   return `From ${source.url} at ${source.ref}`;
 }
 
-/** What a plugin adds, from its counts. */
-export function addsText(c: PluginInfo["contributes"]): string {
-  const counted: [number, string][] = [
-    [c.grammars, "grammar"],
-    [c.themes, "theme"],
-    [c.servers, "language server"],
-    [c.commands, "command"],
-    [c.views, "view"],
-    [c.status, "status item"],
-    [c.layout, "layout change"],
-    [c.settings, "setting"],
-  ];
-  const parts = counted
-    .filter(([n]) => n > 0)
-    .map(([n, what]) => `${n} ${what}${n === 1 ? "" : "s"}`);
-  if (c.code) parts.push("code");
-  return parts.length > 0 ? parts.join(", ") : "nothing";
-}
-
 /** The section. */
 export function PluginsSettings() {
   const view = useHive((s) => s.plugins);
-  const waitingReview = useHive((s) => s.plugins.review !== null && s.modal !== "plugin-install");
+  const waitingReview = useHive(
+    (s) => s.plugins.reviews.length > 0 && s.modal !== "plugin-install",
+  );
   const [adding, setAdding] = useState<"folder" | "git" | null>(null);
   const folderProblems = view.problems.filter((p) => p.plugin === "");
   return (
@@ -272,7 +230,7 @@ function PluginRow(props: {
   const { plugin, update } = props;
   const problems = props.problems.filter((p) => p.plugin === plugin.id);
   const installed = plugin.source !== null;
-  const asked = permissionLines(plugin.permissions);
+
   const titleId = `plugin-${plugin.id}`;
   return (
     <li className="plugin" aria-labelledby={titleId}>
@@ -295,22 +253,27 @@ function PluginRow(props: {
       </div>
       {plugin.description && <p className="plugin-description">{plugin.description}</p>}
       <p className="field-help">
-        {sourceText(plugin)} · Adds {addsText(plugin.contributes)}
+        {sourceText(plugin)} · Adds {plugin.adds}
       </p>
-      {asked.length > 0 && (
+      {plugin.asks.length > 0 && (
         <fieldset className="plugin-permissions">
           <legend>Permissions</legend>
-          {asked.map(({ kind, text }) => (
-            <label className="checkbox" key={kind}>
+          {plugin.asks.map(({ permission, text, granted }) => (
+            <label className="checkbox" key={permission}>
               <input
                 type="checkbox"
-                checked={holds(plugin.granted, kind)}
+                checked={granted === "whole"}
+                // Some of its hosts or programs granted: neither on nor off; a click grants all.
+                ref={(box) => {
+                  if (box) box.indeterminate = granted === "part";
+                }}
                 disabled={!installed}
                 onChange={() =>
-                  void transport.grantPlugin(plugin.id, kind, !holds(plugin.granted, kind))
+                  void transport.grantPlugin(plugin.id, permission, granted !== "whole")
                 }
               />
               {text}
+              {granted === "part" && <span className="plugin-partly"> (partly granted)</span>}
             </label>
           ))}
         </fieldset>

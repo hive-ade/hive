@@ -1185,6 +1185,12 @@ fn samples() -> Vec<Control> {
                     themes: 1,
                     ..Default::default()
                 },
+                adds: s("1 theme"),
+                asks: vec![plugin::PluginAsk {
+                    permission: plugin::PluginPermission::Network,
+                    text: s("Connect to api.github.com"),
+                    granted: plugin::Granted::Nothing,
+                }],
                 commands: vec![plugin::PluginCommand {
                     id: s("restart"),
                     label: s("Restart"),
@@ -1216,6 +1222,7 @@ fn samples() -> Vec<Control> {
                     version: s("1.0.0"),
                     asks: vec![s("Run docker")],
                     drops: vec![m()],
+                    off: vec![m()],
                 }),
             },
         },

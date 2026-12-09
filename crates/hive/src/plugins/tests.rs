@@ -1032,3 +1032,71 @@ fn hive_plugin_dev_says_what_the_service_answered() {
         )
     );
 }
+
+#[test]
+fn each_kind_asked_says_how_much_of_it_is_granted() {
+    use hive_protocol::plugin::{Granted, PluginAsk, PluginPermission};
+    let asked = Permissions {
+        files: true,
+        network: vec!["a.com".into(), "b.com".into()],
+        process: vec!["docker".into()],
+        agents: true,
+        notify: true,
+    };
+    let granted = Permissions {
+        files: true,
+        network: vec!["a.com".into()],
+        process: Vec::new(),
+        agents: false,
+        notify: true,
+    };
+    let ask = |permission, text: &str, granted| PluginAsk {
+        permission,
+        text: text.into(),
+        granted,
+    };
+    let files = "Read files in your projects' worktrees";
+    let agents = "See your agents' states, titles and activity";
+    assert_eq!(
+        asks(&asked, &granted),
+        vec![
+            ask(PluginPermission::Files, files, Granted::Whole),
+            ask(
+                PluginPermission::Network,
+                "Connect to a.com and b.com",
+                Granted::Part
+            ),
+            ask(PluginPermission::Process, "Run docker", Granted::Nothing),
+            ask(PluginPermission::Agents, agents, Granted::Nothing),
+            ask(
+                PluginPermission::Notify,
+                "Show notifications",
+                Granted::Whole
+            ),
+        ]
+    );
+    let all = asks(&asked, &asked);
+    assert!(all.iter().all(|ask| ask.granted == Granted::Whole));
+    assert_eq!(asks(&Permissions::default(), &asked), vec![]);
+}
+
+#[test]
+fn a_walk_that_reached_a_limit_is_not_bounded() {
+    let home = temp();
+    let dir = home.path();
+    plugin(dir, "dusk", json!({}));
+    assert!(check(dir).bounded);
+    // Deeper than the walk goes.
+    let deep: String = (0..=DEPTH_LIMIT).map(|n| format!("d{n}/")).collect();
+    std::fs::create_dir_all(dir.join(&deep)).unwrap();
+    assert!(!check(dir).bounded);
+    // More files than it reads.
+    let other = temp();
+    plugin(other.path(), "dusk", json!({}));
+    for n in 0..FILE_COUNT {
+        std::fs::write(other.path().join(format!("f{n}")), "").unwrap();
+    }
+    assert!(!check(other.path()).bounded);
+    // Not a folder: nothing to walk, nothing past a limit.
+    assert!(check(&dir.join("gone")).bounded);
+}

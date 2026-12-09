@@ -420,6 +420,14 @@ async fn a_folder_is_installed_switched_granted_and_removed_through_the_app() {
         message: "No plugin dusk".into(),
     };
     assert_eq!(answer(&mut app).await, failed);
+    // A grant for a plugin no longer there says so too.
+    let grant = Control::PluginGrant {
+        id: "dusk".into(),
+        permission: PluginPermission::Notify,
+        granted: true,
+    };
+    app.send(0, grant).await;
+    assert_eq!(answer(&mut app).await, failed);
     drop(app);
     assert!(daemon.wait_exit().success());
 }

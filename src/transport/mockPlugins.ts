@@ -1,4 +1,5 @@
 import type {
+  PluginAsk,
   PluginFrom,
   PluginInfo,
   PluginPermission,
@@ -13,7 +14,11 @@ import type {
 // theme from a folder, `docker` code from Git with one permission revoked, `broken` copied by
 // hand and unusable); a folder whose path has `bad` in it has a problem, `/missing` is not
 // there; a Git URL other than `https://` is refused; `docker`'s own URL offers v1.1.0, which
-// asks for one more host.
+// asks for one more host. As the service, it words what each plugin adds and asks
+// (`plugins::adds`, `plugins::asks`).
+
+/** A plugin as the mock keeps it: what the service would word is worded when listed. */
+type Kept = Omit<PluginInfo, "adds" | "asks">;
 
 const NONE: PluginPermissions = {
   files: false,
@@ -37,7 +42,7 @@ const COUNTS = {
 
 const DOCKER_URL = "https://github.com/hive-ade/example-docker";
 
-const INSTALLED: PluginInfo[] = [
+const INSTALLED: Kept[] = [
   {
     id: "broken",
     name: "broken",
@@ -83,31 +88,82 @@ const PROBLEMS: PluginProblem[] = [
   { plugin: "broken", message: "hive-plugin.json: there is none" },
 ];
 
-/** What the install dialog says a permission does, as `plugins::describe`. */
-export function asksOf(p: PluginPermissions): string[] {
+/** Each kind `p` holds, in the install dialog's words, as `plugins::kinds`. */
+function kinds(p: PluginPermissions): [PluginPermission, string][] {
   const and = (items: string[]) =>
     items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join("");
-  return [
-    p.files ? "Read files in your projects' worktrees" : null,
-    p.network.length > 0 ? `Connect to ${and(p.network)}` : null,
-    p.process.length > 0 ? `Run ${and(p.process)}` : null,
-    p.agents ? "See your agents' states, titles and activity" : null,
-    p.notify ? "Show notifications" : null,
-  ].filter((line) => line !== null);
+  const all: [PluginPermission, string | null][] = [
+    ["files", p.files ? "Read files in your projects' worktrees" : null],
+    ["network", p.network.length > 0 ? `Connect to ${and(p.network)}` : null],
+    ["process", p.process.length > 0 ? `Run ${and(p.process)}` : null],
+    ["agents", p.agents ? "See your agents' states, titles and activity" : null],
+    ["notify", p.notify ? "Show notifications" : null],
+  ];
+  return all.filter((kind): kind is [PluginPermission, string] => kind[1] !== null);
 }
 
+/** What the install dialog says a permission does, as `plugins::describe`. */
+export function asksOf(p: PluginPermissions): string[] {
+  return kinds(p).map(([, text]) => text);
+}
+
+/** Each kind `asked` holds with how much of it `granted` holds, as `plugins::asks`. */
+export function asksOfGranted(asked: PluginPermissions, granted: PluginPermissions): PluginAsk[] {
+  return kinds(asked).map(([permission, text]) => {
+    const want = asked[permission];
+    const have = granted[permission];
+    const share =
+      Array.isArray(want) && Array.isArray(have)
+        ? have.length === 0
+          ? "nothing"
+          : have.length >= want.length
+            ? "whole"
+            : "part"
+        : have
+          ? "whole"
+          : "nothing";
+    return { permission, text, granted: share };
+  });
+}
+
+/** What a plugin adds, as `plugins::adds`. */
+export function addsOf(c: PluginInfo["contributes"]): string {
+  const counted: [number, string][] = [
+    [c.grammars, "grammar"],
+    [c.themes, "theme"],
+    [c.servers, "language server"],
+    [c.commands, "command"],
+    [c.views, "view"],
+    [c.status, "status item"],
+    [c.layout, "layout change"],
+    [c.settings, "setting"],
+  ];
+  const parts = counted
+    .filter(([n]) => n > 0)
+    .map(([n, what]) => `${n} ${what}${n === 1 ? "" : "s"}`);
+  if (c.code) parts.push("code");
+  return parts.length > 0 ? parts.join(", ") : "nothing";
+}
+
+/** `kept` as the service lists it. */
+const listed = (kept: Kept): PluginInfo => ({
+  ...kept,
+  adds: addsOf(kept.contributes),
+  asks: asksOfGranted(kept.permissions, kept.granted),
+});
+
 /** A plugin as a review offers it, then as it is listed once installed. */
-type Offer = { review: PluginReview; info: PluginInfo };
+type Offer = { review: PluginReview; info: Kept };
 
 /** The plugins of the mock service, and its answers to the plugin requests. */
-export function mockPlugins(given?: PluginInfo[]) {
-  let plugins = (given ?? INSTALLED).map((p) => ({ ...p }));
+export function mockPlugins(given?: Kept[]) {
+  let plugins: Kept[] = (given ?? INSTALLED).map((p) => ({ ...p }));
   let problems = given ? [] : PROBLEMS;
   const offers = new Map<number, Offer>();
   let next = 1;
-  const list = (): ServiceMessage => ({ type: "plugins", plugins });
+  const list = (): ServiceMessage => ({ type: "plugins", plugins: plugins.map(listed) });
   const failed = (message: string): ServiceMessage => ({ type: "plugin_failed", message });
-  const changed = (id: string, change: (p: PluginInfo) => PluginInfo): ServiceMessage[] => {
+  const changed = (id: string, change: (p: Kept) => Kept): ServiceMessage[] => {
     const found = plugins.find((p) => p.id === id);
     if (!found?.source)
       return [failed(`${id} was not installed by Hive: install it from its folder`)];
@@ -115,7 +171,7 @@ export function mockPlugins(given?: PluginInfo[]) {
     return [list()];
   };
   /** The review of `info`, kept as an offer when it has no problem. */
-  const offer = (info: PluginInfo, bad: string[], update: PluginReview["update"]) => {
+  const offer = (info: Kept, bad: string[], update: PluginReview["update"]) => {
     const review: PluginReview = {
       review: next++,
       id: info.id,
@@ -123,7 +179,7 @@ export function mockPlugins(given?: PluginInfo[]) {
       version: info.version,
       description: info.description,
       source: info.source as PluginReview["source"],
-      adds: info.contributes.code ? "1 command, 1 view, 1 status item, code" : "1 grammar, 1 theme",
+      adds: addsOf(info.contributes),
       asks: asksOf(info.permissions),
       problems: bad,
       update,
@@ -140,9 +196,9 @@ export function mockPlugins(given?: PluginInfo[]) {
           return [failed(`${from.url}: only https:// Git URLs are installed`)];
         const tag = from.ref ?? "v1.1.0";
         if (from.url === DOCKER_URL) {
-          const docker = plugins.find((p) => p.id === "docker") as PluginInfo;
+          const docker = plugins.find((p) => p.id === "docker") as Kept;
           const asks = { ...docker.permissions, network: ["hub.docker.com"] };
-          const info: PluginInfo = {
+          const info: Kept = {
             ...docker,
             version: tag.replace(/^v/, ""),
             source: { kind: "git", url: from.url, ref: tag, commit: "9b1e07d" },
@@ -152,6 +208,7 @@ export function mockPlugins(given?: PluginInfo[]) {
             version: docker.version,
             asks: ["Connect to hub.docker.com"],
             drops: [],
+            off: [],
           };
           return [offer(info, [], update)];
         }
@@ -206,7 +263,7 @@ export function mockPlugins(given?: PluginInfo[]) {
 }
 
 /** A data-only plugin named `name` from `source`, asking nothing. */
-function newPlugin(name: string, source: PluginInfo["source"]): PluginInfo {
+function newPlugin(name: string, source: PluginInfo["source"]): Kept {
   return {
     id: name.toLowerCase().replace(/[^a-z0-9-]/g, "-"),
     name,

@@ -6,9 +6,11 @@
 //! entry. A dev plugin (`hive plugin dev`) is loaded in place: never copied, never deleted.
 //!
 //! Git always runs with separate arguments ([`clone_args`], [`list_args`]): `https://` only,
-//! every other protocol refused by git itself, no hooks, no submodules, no LFS, no prompt.
+//! every other protocol refused by git itself, no hooks, no submodules, no LFS, no prompt. A
+//! clone is made without its files; they are written only once the tree git lists passed the
+//! folder's limits ([`tree`]), so a repository never fills the disk before it is checked.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -21,7 +23,10 @@ use hive_protocol::plugin::{
     PluginUpdate,
 };
 
-use super::{FOLDER_LIMIT, Installed, WASM, adds, check, clip, describe, is_id, manifest};
+use super::{
+    FILE_COUNT, FOLDER_LIMIT, Installed, WASM, WASM_LIMIT, adds, check, clip, describe, is_id,
+    manifest,
+};
 use crate::git::{self, Stdout};
 
 /// The most characters of a Git URL.
@@ -107,6 +112,7 @@ pub fn clone_args(url: &str, reference: &str, into: &Path) -> Vec<OsString> {
         "1",
         "--no-tags",
         "--no-recurse-submodules",
+        "--no-checkout",
         "--branch",
         reference,
         "--",
@@ -115,6 +121,52 @@ pub fn clone_args(url: &str, reference: &str, into: &Path) -> Vec<OsString> {
     args.extend(clone.iter().map(OsString::from));
     args.push(into.as_os_str().to_owned());
     args
+}
+
+/// A local git call on a clone with the same first arguments as a remote one (no hook).
+pub fn local_args(args: &[&str]) -> Vec<OsString> {
+    let mut all: Vec<OsString> = SAFE.iter().map(OsString::from).collect();
+    all.extend(args.iter().map(OsString::from));
+    all
+}
+
+/// Why the tree of a clone, as `git ls-tree -r -l -z HEAD` listed it, is refused before any of
+/// it is written: a link or a submodule, more than [`FILE_COUNT`] files and folders, a file
+/// larger than [`WASM_LIMIT`] (the largest a plugin's file may be) or more than
+/// [`FOLDER_LIMIT`] bytes in all.
+pub fn tree(listed: &[u8]) -> Result<(), String> {
+    let (mut files, mut bytes) = (0usize, 0u64);
+    let mut folders = BTreeSet::new();
+    for entry in listed.split(|b| *b == 0).filter(|entry| !entry.is_empty()) {
+        let text = String::from_utf8_lossy(entry);
+        let (meta, path) = text.split_once('\t').unwrap_or((&text, ""));
+        let mut parts = meta.split(' ').filter(|part| !part.is_empty());
+        let (mode, kind) = (parts.next().unwrap_or_default(), parts.next());
+        let size = parts.nth(1).and_then(|size| size.parse::<u64>().ok());
+        let shown = clip(path);
+        match (mode, kind, size) {
+            ("120000", ..) => return Err(format!("{shown}: a link (a plugin holds no links)")),
+            ("160000", ..) => return Err(format!("{shown}: a submodule (a plugin holds none)")),
+            (_, Some("blob"), Some(size)) if size > WASM_LIMIT => {
+                return Err(format!("{shown}: larger than {WASM_LIMIT} bytes"));
+            }
+            (_, Some("blob"), Some(size)) => bytes = bytes.saturating_add(size),
+            _ => return Err(format!("{}: not a file git lists", clip(&text))),
+        }
+        files += 1;
+        let mut at = path;
+        while let Some((folder, _)) = at.rsplit_once('/') {
+            folders.insert(folder.to_owned());
+            at = folder;
+        }
+        if files + folders.len() > FILE_COUNT {
+            return Err(format!("more than {FILE_COUNT} files and folders"));
+        }
+        if bytes > FOLDER_LIMIT {
+            return Err(format!("larger than {FOLDER_LIMIT} bytes"));
+        }
+    }
+    Ok(())
 }
 
 /// `git ls-remote` of `url`'s tags, without their peeled lines.
@@ -127,17 +179,23 @@ pub fn list_args(url: &str) -> Vec<OsString> {
 
 /// A stable version tag's numbers: `v1.2.3` (no pre-release).
 pub fn tag_version(tag: &str) -> Option<(u64, u64, u64)> {
-    version(tag.strip_prefix('v')?)
+    let ((core, release), _) = (rank(tag.strip_prefix('v')?)?, ());
+    release.then_some(core)
 }
 
-/// A stable version's numbers: `1.2.3` (no pre-release).
-pub fn version(text: &str) -> Option<(u64, u64, u64)> {
+/// A version's numbers and whether it is a release: `1.2.3` comes after `1.2.3-rc.1`, which
+/// comes after `1.2.2`.
+pub fn rank(text: &str) -> Option<((u64, u64, u64), bool)> {
     if !manifest::is_version(text) {
         return None;
     }
-    // `is_version` checked each part; a pre-release (`3-rc.1`) is no number, so no version.
-    let mut parts = text.split('.').map(|part| part.parse::<u64>().ok());
-    Some((parts.next()??, parts.next()??, parts.next()??))
+    let (core, release) = match text.split_once('-') {
+        Some((core, _)) => (core, false),
+        None => (text, true),
+    };
+    // `is_version` checked each part is a number.
+    let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
+    Some(((parts.next()??, parts.next()??, parts.next()??), release))
 }
 
 /// The highest stable version tag (`vX.Y.Z`) `git ls-remote --tags --refs` printed.
@@ -151,8 +209,31 @@ pub fn latest(listed: &str) -> Option<String> {
         .map(|(_, tag)| tag.to_owned())
 }
 
-/// Runs remote git `args` in `dir` within `time`, never prompting; `env` is added to its
-/// environment (the tests' own git config).
+/// How an install runs git and removes a folder: the system's ([`System`]), or a test's that
+/// fails one step.
+pub trait Runner {
+    /// Git `args` in `dir`, within `time`: what it printed, at most 1 MiB.
+    fn git(&self, dir: &Path, args: &[OsString], time: Duration) -> Result<Vec<u8>, String>;
+    /// Removes the folder `path` and what it holds.
+    fn remove(&self, path: &Path) -> io::Result<()>;
+}
+
+/// The system's git, with `env` added to its environment (the tests' own git config).
+pub struct System<'a> {
+    pub env: &'a [(&'a str, &'a OsStr)],
+}
+
+impl Runner for System<'_> {
+    fn git(&self, dir: &Path, args: &[OsString], time: Duration) -> Result<Vec<u8>, String> {
+        remote_git(dir, args, time, self.env)
+    }
+
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        fs::remove_dir_all(path)
+    }
+}
+
+/// Runs git `args` in `dir` within `time`, never prompting, `env` added to its environment.
 fn remote_git(
     dir: &Path,
     args: &[OsString],
@@ -185,9 +266,9 @@ fn clip_long(text: &str) -> String {
 }
 
 /// The highest stable version tag of `url`.
-pub fn latest_tag(dir: &Path, url: &str, env: &[(&str, &OsStr)]) -> Result<String, String> {
+pub fn latest_tag(dir: &Path, url: &str, git: &dyn Runner) -> Result<String, String> {
     git_url(url)?;
-    let listed = remote_git(dir, &list_args(url), LIST_TIME, env)?;
+    let listed = git.git(dir, &list_args(url), LIST_TIME)?;
     latest(&String::from_utf8_lossy(&listed))
         .ok_or_else(|| format!("{} has no version tag (v1.2.3)", clip(url)))
 }
@@ -217,9 +298,9 @@ struct Fetched {
 }
 
 /// Fetches `from` into `dir` (`~/.hive/plugins`): a folder is taken as it is; a Git URL is
-/// cloned at its tag (the highest version tag when none is named) into a hidden folder, its
-/// `.git` then dropped, so it is checked as the files it holds.
-fn fetch(dir: &Path, from: &PluginFrom, env: &[(&str, &OsStr)]) -> Result<Fetched, String> {
+/// cloned at its tag (the highest version tag when none is named) into a hidden folder
+/// ([`clone`]).
+fn fetch(dir: &Path, from: &PluginFrom, git: &dyn Runner) -> Result<Fetched, String> {
     match from {
         PluginFrom::Folder { path } => {
             let folder = located(path)?;
@@ -236,20 +317,10 @@ fn fetch(dir: &Path, from: &PluginFrom, env: &[(&str, &OsStr)]) -> Result<Fetche
             let reference = match reference {
                 Some(tag) if is_tag(tag) => tag.clone(),
                 Some(tag) => return Err(format!("{}: not a tag's name", clip(tag))),
-                None => latest_tag(dir, url, env)?,
+                None => latest_tag(dir, url, git)?,
             };
             let into = hidden(dir, FETCHING);
-            let cloned = remote_git(dir, &clone_args(url, &reference, &into), CLONE_TIME, env)
-                .and_then(|_| {
-                    let head =
-                        git::output_within(&into, &["rev-parse", "HEAD"], &[0], git::TIME_LIMIT);
-                    head.map_err(text)
-                })
-                .and_then(|head| {
-                    fs::remove_dir_all(into.join(".git")).map_err(text)?;
-                    Ok(String::from_utf8_lossy(&head).trim().to_owned())
-                });
-            match cloned {
+            match clone(dir, url, &reference, &into, git) {
                 Ok(commit) => Ok(Fetched {
                     folder: into.clone(),
                     temporary: Some(into),
@@ -260,12 +331,40 @@ fn fetch(dir: &Path, from: &PluginFrom, env: &[(&str, &OsStr)]) -> Result<Fetche
                     },
                 }),
                 Err(why) => {
-                    let _ = fs::remove_dir_all(&into);
+                    let _ = git.remove(&into);
                     Err(why)
                 }
             }
         }
     }
+}
+
+/// Clones `url` at `reference` into `into` without its files, reads its commit, lists its tree
+/// and refuses it past the folder's limits ([`tree`]); only then writes its files, and drops
+/// its `.git`, so it is checked as the files it holds. Each failure says which step failed.
+fn clone(
+    dir: &Path,
+    url: &str,
+    reference: &str,
+    into: &Path,
+    git: &dyn Runner,
+) -> Result<String, String> {
+    let shown = format!("{} at {}", clip(url), clip(reference));
+    let args = clone_args(url, reference, into);
+    git.git(dir, &args, CLONE_TIME)
+        .map_err(|why| format!("Can't clone {shown}: {why}"))?;
+    let head = git.git(into, &local_args(&["rev-parse", "HEAD"]), git::TIME_LIMIT);
+    let head = head.map_err(|why| format!("Can't read the commit of {shown}: {why}"))?;
+    let listing = ["ls-tree", "-r", "-l", "-z", "HEAD"];
+    let listed = git.git(into, &local_args(&listing), LIST_TIME);
+    let listed = listed.map_err(|why| format!("Can't list the files of {shown}: {why}"))?;
+    tree(&listed).map_err(|why| format!("{shown} is not installed: {why}"))?;
+    let checkout = ["checkout", "-q", "HEAD", "--", "."];
+    let written = git.git(into, &local_args(&checkout), CLONE_TIME);
+    written.map_err(|why| format!("Can't write the files of {shown}: {why}"))?;
+    let dropped = git.remove(&into.join(".git"));
+    dropped.map_err(|e| format!("Can't remove the .git of {shown}: {e}"))?;
+    Ok(String::from_utf8_lossy(&head).trim().to_owned())
 }
 
 /// `path` as an absolute folder, links resolved.
@@ -288,6 +387,9 @@ pub struct Pending {
     /// What it asks that the installed version did not (all it asks for a new one): granted
     /// when confirmed, with what the user had granted before.
     pub newly: Permissions,
+    /// The kinds the user had turned off (asked by the installed version, none of it granted):
+    /// they stay off, whatever the update asks of them.
+    pub off: Permissions,
 }
 
 /// The installs waiting for the user's answer, by review number.
@@ -345,6 +447,43 @@ pub struct Before {
     pub asked: Permissions,
 }
 
+/// The kinds `before` asked of which `had` holds nothing, as `asked` asks them now: what an
+/// update keeps off.
+pub fn turned_off(before: &Permissions, had: &Permissions, asked: &Permissions) -> Permissions {
+    let list = |before: &[String], had: &[String], asked: &[String]| {
+        if !before.is_empty() && had.is_empty() {
+            asked.to_vec()
+        } else {
+            Vec::new()
+        }
+    };
+    Permissions {
+        files: before.files && !had.files && asked.files,
+        network: list(&before.network, &had.network, &asked.network),
+        process: list(&before.process, &had.process, &asked.process),
+        agents: before.agents && !had.agents && asked.agents,
+        notify: before.notify && !had.notify && asked.notify,
+    }
+}
+
+/// `granted` without the kinds `off` holds.
+pub fn except(granted: &Permissions, off: &Permissions) -> Permissions {
+    let list = |granted: &[String], off: &[String]| {
+        if off.is_empty() {
+            granted.to_vec()
+        } else {
+            Vec::new()
+        }
+    };
+    Permissions {
+        files: granted.files && !off.files,
+        network: list(&granted.network, &off.network),
+        process: list(&granted.process, &off.process),
+        agents: granted.agents && !off.agents,
+        notify: granted.notify && !off.notify,
+    }
+}
+
 /// What of `a` `b` does not hold.
 pub fn minus(a: &Permissions, b: &Permissions) -> Permissions {
     let only = |a: &[String], b: &[String]| a.iter().filter(|x| !b.contains(x)).cloned().collect();
@@ -383,12 +522,12 @@ pub fn review(
     from: &PluginFrom,
     before: &dyn Fn(&str) -> Option<Before>,
     review: u64,
-    env: &[(&str, &OsStr)],
+    git: &dyn Runner,
 ) -> Result<(PluginReview, Option<Pending>), String> {
-    let fetched = fetch(dir, from, env)?;
+    let fetched = fetch(dir, from, git)?;
     let made = examine(dir, file, &fetched, before, review);
     if let Some(temporary) = &fetched.temporary {
-        let _ = fs::remove_dir_all(temporary);
+        let _ = git.remove(temporary);
     }
     made
 }
@@ -436,8 +575,11 @@ fn examine(
     }
     let (installed, _) = Installed::load(file);
     problems.extend(installed.taken(&id, &fetched.source));
+    let dev = matches!(fetched.source, PluginSource::Dev { .. });
+    problems.extend(copied_by_hand(dir, &installed, &id).filter(|_| !dev));
+    let entry = installed.plugins.get(&id);
     // An installed one not in the catalog: what it was granted stands for what it asked.
-    let before = installed.plugins.get(&id).map(|entry| {
+    let before = entry.map(|entry| {
         before(&id).unwrap_or_else(|| Before {
             version: String::new(),
             asked: entry.granted.clone(),
@@ -447,13 +589,16 @@ fn examine(
     let previous = before
         .as_ref()
         .map_or_else(Permissions::default, |b| b.asked.clone());
+    let had = entry.map_or_else(Permissions::default, |entry| entry.granted.clone());
+    let off = turned_off(&previous, &had, &asked);
     let change = before.as_ref().map(|before| PluginChange {
         version: before.version.clone(),
-        asks: describe(&minus(&asked, &before.asked)),
+        asks: describe(&except(&minus(&asked, &before.asked), &off)),
         drops: describe(&minus(&before.asked, &asked)),
+        off: describe(&off),
     });
     let mut staged = None;
-    if problems.is_empty() && !matches!(fetched.source, PluginSource::Dev { .. }) {
+    if problems.is_empty() && !dev {
         let into = hidden(dir, STAGING);
         problems.extend(stage(&fetched.folder, &manifest, checked.code, &into));
         staged = Some(into);
@@ -464,6 +609,7 @@ fn examine(
         source: fetched.source.clone(),
         staged,
         newly: minus(&asked, &previous),
+        off,
         asked,
     };
     if shown.problems.is_empty() {
@@ -472,6 +618,15 @@ fn examine(
         drop_staged(&pending);
         Ok((shown, None))
     }
+}
+
+/// Why `id` can't be installed over what is in `dir`: a folder of that id that Hive did not
+/// install (copied there by hand), which an install would replace.
+fn copied_by_hand(dir: &Path, installed: &Installed, id: &str) -> Option<String> {
+    let there = fs::symlink_metadata(dir.join(id)).is_ok();
+    (there && !installed.plugins.contains_key(id)).then(|| {
+        format!("~/.hive/plugins/{id} exists and was not installed by Hive: remove it first")
+    })
 }
 
 /// Copies the plugin `manifest` declares from `folder` into `into` and checks the copy again:
@@ -543,7 +698,9 @@ fn copy(folder: &Path, manifest: &manifest::Manifest, code: bool, into: &Path) -
 /// installed version did not, with what the user had granted it before.
 pub fn confirm(dir: &Path, file: &Path, pending: &Pending) -> Result<(), String> {
     let (mut installed, _) = Installed::load(file);
-    if let Some(why) = installed.taken(&pending.id, &pending.source) {
+    let dev = matches!(pending.source, PluginSource::Dev { .. });
+    let by_hand = copied_by_hand(dir, &installed, &pending.id).filter(|_| !dev);
+    if let Some(why) = installed.taken(&pending.id, &pending.source).or(by_hand) {
         drop_staged(pending);
         return Err(why);
     }
@@ -558,7 +715,10 @@ pub fn confirm(dir: &Path, file: &Path, pending: &Pending) -> Result<(), String>
     let entry = super::Entry {
         enabled: previous.is_none_or(|entry| entry.enabled),
         source: pending.source.clone(),
-        granted: union(&had, &pending.newly).within(&pending.asked),
+        granted: except(
+            &union(&had, &pending.newly).within(&pending.asked),
+            &pending.off,
+        ),
     };
     installed.plugins.insert(pending.id.clone(), entry);
     save(&installed, file)
@@ -573,14 +733,14 @@ fn save(installed: &Installed, file: &Path) -> Result<(), String> {
 /// Renames `staged` to `dir/<id>`, the folder there moved aside first and removed after.
 fn place(dir: &Path, id: &str, staged: &Path) -> io::Result<()> {
     let target = dir.join(id);
-    // One that can't be looked at is not moved aside: the rename below then says why.
     let old = match fs::symlink_metadata(&target) {
         Ok(_) => {
             let old = hidden(dir, LEAVING);
             fs::rename(&target, &old)?;
             Some(old)
         }
-        Err(_) => None,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
     };
     if let Err(e) = fs::rename(staged, &target) {
         if let Some(old) = &old {
@@ -608,7 +768,11 @@ pub fn remove(dir: &Path, file: &Path, data: &Path, id: &str) -> Result<(), Stri
         Some(PluginSource::Dev { .. })
     );
     let folder = dir.join(id);
-    let there = fs::symlink_metadata(&folder).is_ok();
+    let there = match fs::symlink_metadata(&folder) {
+        Ok(_) => true,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(format!("Can't look at ~/.hive/plugins/{id}: {e}")),
+    };
     if entry.is_none() && !there {
         return Err(format!("No plugin {id}"));
     }
@@ -670,12 +834,13 @@ pub fn grant(
 }
 
 /// The newer version tags of the plugins installed from Git (`file`), each compared with its
-/// installed version (`version`, from the catalog), and why one could not be asked.
+/// installed version (`version`, from the catalog: a release comes after its pre-releases;
+/// none is offered when it is not known), and why one could not be asked.
 pub fn updates(
     dir: &Path,
     file: &Path,
     version: &dyn Fn(&str) -> Option<String>,
-    env: &[(&str, &OsStr)],
+    git: &dyn Runner,
 ) -> (Vec<PluginUpdate>, Vec<String>) {
     let (installed, _) = Installed::load(file);
     let (mut found, mut problems) = (Vec::new(), Vec::new());
@@ -683,10 +848,11 @@ pub fn updates(
         let PluginSource::Git { url, .. } = &entry.source else {
             continue;
         };
-        match latest_tag(dir, url, env) {
+        match latest_tag(dir, url, git) {
             Ok(tag) => {
-                let now = version(id).as_deref().and_then(self::version);
-                if tag_version(&tag) > now {
+                let now = version(id).as_deref().and_then(rank);
+                let newer = tag_version(&tag).map(|core| (core, true));
+                if now.is_some_and(|now| newer > Some(now)) {
                     found.push(PluginUpdate {
                         id: id.clone(),
                         url: url.clone(),

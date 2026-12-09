@@ -103,7 +103,15 @@ fn review_folder(
     let from = PluginFrom::Folder {
         path: folder.to_string_lossy().into_owned(),
     };
-    review(&home.dir, &home.file, &from, before, n, &[]).unwrap()
+    review(
+        &home.dir,
+        &home.file,
+        &from,
+        before,
+        n,
+        &System { env: &[] },
+    )
+    .unwrap()
 }
 
 #[test]
@@ -192,6 +200,7 @@ fn git_runs_with_separate_arguments_and_only_https() {
         "1",
         "--no-tags",
         "--no-recurse-submodules",
+        "--no-checkout",
         "--branch",
         "v1.2.0",
         "--",
@@ -202,6 +211,20 @@ fn git_runs_with_separate_arguments_and_only_https() {
     .map(OsString::from)
     .collect();
     assert_eq!(args, expected);
+    let local: Vec<OsString> = [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "protocol.allow=never",
+        "-c",
+        "protocol.https.allow=always",
+        "rev-parse",
+        "HEAD",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    assert_eq!(local_args(&["rev-parse", "HEAD"]), local);
     let list = list_args("https://example.com/dusk");
     let expected: Vec<OsString> = [
         "-c",
@@ -242,8 +265,12 @@ no tab here
     assert_eq!(tag_version("v1.2.3"), Some((1, 2, 3)));
     assert_eq!(tag_version("1.2.3"), None);
     assert_eq!(tag_version("v1.2.3-rc.1"), None);
-    assert_eq!(version("10.0.7"), Some((10, 0, 7)));
-    assert_eq!(version("1.2"), None);
+    assert_eq!(rank("10.0.7"), Some(((10, 0, 7), true)));
+    assert_eq!(rank("2.0.0-rc.1"), Some(((2, 0, 0), false)));
+    // A release comes after its pre-releases, which come after the release before.
+    assert!(rank("2.0.0") > rank("2.0.0-rc.1"));
+    assert!(rank("2.0.0-rc.1") > rank("1.99.0"));
+    assert_eq!(rank("1.2"), None);
     // Ordered by number, not by text.
     assert!(tag_version("v1.10.0") > tag_version("v1.9.0"));
     assert!(tag_version("v2.0.0") > tag_version("v1.99.99"));
@@ -489,12 +516,13 @@ fn a_plugin_with_problems_is_shown_but_never_copied() {
     let from = PluginFrom::Folder {
         path: empty.to_string_lossy().into_owned(),
     };
-    let refused = review(&home.dir, &home.file, &from, &none, 3, &[]).unwrap_err();
+    let refused = review(&home.dir, &home.file, &from, &none, 3, &System { env: &[] }).unwrap_err();
     assert_eq!(refused, "Not a plugin: hive-plugin.json: there is none");
     // A relative or missing folder.
     for path in ["dusk", "/no/such/folder"] {
         let from = PluginFrom::Folder { path: path.into() };
-        let refused = review(&home.dir, &home.file, &from, &none, 4, &[]).unwrap_err();
+        let refused =
+            review(&home.dir, &home.file, &from, &none, 4, &System { env: &[] }).unwrap_err();
         assert!(refused.starts_with(path), "{refused}");
     }
 }
@@ -757,7 +785,7 @@ fn placing_over_an_installed_folder_swaps_it() {
     assert_eq!(listed(&home.dir), texts(&["dusk", "dusk/new.txt"]));
     // A copy that is gone: the installed folder is put back.
     let refused = place(&home.dir, "dusk", &home.dir.join(".install-gone"));
-    assert!(refused.is_err());
+    assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::NotFound);
     assert_eq!(listed(&home.dir), texts(&["dusk", "dusk/new.txt"]));
 }
 
@@ -835,7 +863,15 @@ fn a_git_url_is_cloned_at_its_highest_tag_without_its_git_folder() {
         url: URL.into(),
         reference: None,
     };
-    let (shown, pending) = review(&home.dir, &home.file, &from, &none, 1, &remote.env()).unwrap();
+    let (shown, pending) = review(
+        &home.dir,
+        &home.file,
+        &from,
+        &none,
+        1,
+        &System { env: &remote.env() },
+    )
+    .unwrap();
     assert_eq!(shown.version, "1.10.0");
     let PluginSource::Git {
         url,
@@ -871,14 +907,27 @@ fn a_git_url_is_cloned_at_its_highest_tag_without_its_git_folder() {
         url: URL.into(),
         reference: Some("v1.0.0".into()),
     };
-    let (shown, pending) = review(&home.dir, &home.file, &from, &none, 2, &remote.env()).unwrap();
+    let (shown, pending) = review(
+        &home.dir,
+        &home.file,
+        &from,
+        &none,
+        2,
+        &System { env: &remote.env() },
+    )
+    .unwrap();
     assert_eq!(shown.version, "1.0.0");
     // An older version than the one installed, from the same URL: an update, dropped here.
     assert_eq!(shown.update.as_ref().map(|u| u.asks.len()), Some(0));
     drop_staged(&pending.unwrap());
     // A newer tag than the installed version is an update; the same one is not.
     let older = |_: &str| Some("1.2.0".to_owned());
-    let (found, problems) = updates(&home.dir, &home.file, &older, &remote.env());
+    let (found, problems) = updates(
+        &home.dir,
+        &home.file,
+        &older,
+        &System { env: &remote.env() },
+    );
     assert_eq!(problems, Vec::<String>::new());
     let update = PluginUpdate {
         id: "dusk".into(),
@@ -888,7 +937,7 @@ fn a_git_url_is_cloned_at_its_highest_tag_without_its_git_folder() {
     assert_eq!(found, vec![update]);
     let same = |_: &str| Some("1.10.0".to_owned());
     assert_eq!(
-        updates(&home.dir, &home.file, &same, &remote.env()).0,
+        updates(&home.dir, &home.file, &same, &System { env: &remote.env() }).0,
         vec![]
     );
     // A tag that is not there, a tag git must never be asked for, a refused URL: nothing left.
@@ -896,19 +945,43 @@ fn a_git_url_is_cloned_at_its_highest_tag_without_its_git_folder() {
         url: URL.into(),
         reference: Some("v9.0.0".into()),
     };
-    let refused = review(&home.dir, &home.file, &missing, &none, 3, &remote.env()).unwrap_err();
+    let refused = review(
+        &home.dir,
+        &home.file,
+        &missing,
+        &none,
+        3,
+        &System { env: &remote.env() },
+    )
+    .unwrap_err();
     assert!(refused.contains("v9.0.0"), "{refused}");
     let bad = PluginFrom::Git {
         url: URL.into(),
         reference: Some("--upload-pack=x".into()),
     };
-    let refused = review(&home.dir, &home.file, &bad, &none, 4, &remote.env()).unwrap_err();
+    let refused = review(
+        &home.dir,
+        &home.file,
+        &bad,
+        &none,
+        4,
+        &System { env: &remote.env() },
+    )
+    .unwrap_err();
     assert!(refused.contains("not a tag's name"), "{refused}");
     let http = PluginFrom::Git {
         url: "http://plugins.test/dusk".into(),
         reference: None,
     };
-    let refused = review(&home.dir, &home.file, &http, &none, 5, &remote.env()).unwrap_err();
+    let refused = review(
+        &home.dir,
+        &home.file,
+        &http,
+        &none,
+        5,
+        &System { env: &remote.env() },
+    )
+    .unwrap_err();
     assert!(refused.contains("only https://"), "{refused}");
     assert_eq!(
         listed(&home.dir)
@@ -933,7 +1006,7 @@ fn many_tags_are_read_whole() {
         &["push", "-q", "--tags", &bare.to_string_lossy()],
     );
     let home = home();
-    let tag = latest_tag(&home.dir, URL, &remote.env()).unwrap();
+    let tag = latest_tag(&home.dir, URL, &System { env: &remote.env() }).unwrap();
     assert_eq!(tag, "v1.0.0");
 }
 
@@ -945,7 +1018,15 @@ fn a_repository_with_no_version_tag_or_out_of_reach_is_a_problem() {
         url: URL.into(),
         reference: None,
     };
-    let refused = review(&home.dir, &home.file, &from, &none, 1, &remote.env()).unwrap_err();
+    let refused = review(
+        &home.dir,
+        &home.file,
+        &from,
+        &none,
+        1,
+        &System { env: &remote.env() },
+    )
+    .unwrap_err();
     assert_eq!(
         refused,
         "https://plugins.test/dusk has no version tag (v1.2.3)"
@@ -974,7 +1055,12 @@ fn a_repository_with_no_version_tag_or_out_of_reach_is_a_problem() {
     );
     installed.save(&home.file).unwrap();
     let unknown = |_: &str| None;
-    let (found, problems) = updates(&home.dir, &home.file, &unknown, &remote.env());
+    let (found, problems) = updates(
+        &home.dir,
+        &home.file,
+        &unknown,
+        &System { env: &remote.env() },
+    );
     assert_eq!(found, vec![]);
     assert_eq!(problems.len(), 1);
     assert!(problems[0].starts_with("gone: "), "{problems:?}");
@@ -996,7 +1082,7 @@ fn a_protocol_other_than_https_is_refused_by_git_itself() {
         ("GIT_CONFIG_GLOBAL", config.as_os_str()),
         ("GIT_CONFIG_NOSYSTEM", OsStr::new("1")),
     ];
-    let refused = latest_tag(&home.dir, URL, &env).unwrap_err();
+    let refused = latest_tag(&home.dir, URL, &System { env: &env }).unwrap_err();
     assert!(
         refused.contains("transport 'file' not allowed"),
         "{refused}"
@@ -1025,7 +1111,11 @@ fn what_can_not_be_moved_or_removed_says_why() {
     // A plugins folder that is a file.
     let file = home.root.join("a-file");
     fs::write(&file, "").unwrap();
-    assert!(place(&file, "dusk", &home.dir.join(".install-x")).is_err());
+    let refused = place(&file, "dusk", &home.dir.join(".install-x")).unwrap_err();
+    #[cfg(unix)]
+    assert_eq!(refused.kind(), io::ErrorKind::NotADirectory);
+    #[cfg(windows)]
+    assert_eq!(refused.kind(), io::ErrorKind::NotFound);
     // Its data that can't be removed: a file where its folder would be.
     write(&home.dir.join("byhand"), &[(manifest::FILE, "{}")]);
     write(&home.data, &[("byhand", "not a folder")]);
@@ -1051,7 +1141,8 @@ fn a_folder_of_the_copy_that_cannot_be_made_stops_it() {
     // Where its grammars go, a file.
     let into = home.dir.join(".install-a");
     write(&into, &[("grammars", "")]);
-    assert!(copy(&source, &manifest, false, &into).is_err());
+    let refused = copy(&source, &manifest, false, &into).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
 }
 
 #[test]
@@ -1085,4 +1176,340 @@ fn a_folder_that_cannot_be_moved_aside_is_not_removed() {
     let refused = refused.unwrap_err();
     assert!(refused.starts_with("Can't remove byhand: "), "{refused}");
     assert!(home.dir.join("byhand").join(manifest::FILE).exists());
+}
+
+/// A runner that records each git call and fails the one whose arguments hold `fail` (or the
+/// removal of a `.git` when `fail` is `.git`), the others run by the system's git.
+struct Failing<'a> {
+    real: System<'a>,
+    fail: &'static str,
+    calls: std::cell::RefCell<Vec<String>>,
+}
+
+impl Runner for Failing<'_> {
+    fn git(
+        &self,
+        dir: &Path,
+        args: &[OsString],
+        time: std::time::Duration,
+    ) -> Result<Vec<u8>, String> {
+        let shown: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let shown = shown.join(" ");
+        self.calls.borrow_mut().push(shown.clone());
+        if shown.contains(self.fail) {
+            return Err(format!("{} failed", self.fail));
+        }
+        self.real.git(dir, args, time)
+    }
+
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        if self.fail == ".git" && path.ends_with(".git") {
+            return Err(io::Error::other(".git failed"));
+        }
+        self.real.remove(path)
+    }
+}
+
+#[test]
+fn each_step_of_a_clone_says_why_it_failed_and_leaves_nothing() {
+    let remote = remote(&["v1.0.0"]);
+    let env = remote.env();
+    let home = home();
+    let from = PluginFrom::Git {
+        url: URL.into(),
+        reference: Some("v1.0.0".into()),
+    };
+    for (fail, said) in [
+        (
+            " clone ",
+            "Can't clone https://plugins.test/dusk at v1.0.0: ",
+        ),
+        (
+            "rev-parse",
+            "Can't read the commit of https://plugins.test/dusk at v1.0.0: ",
+        ),
+        (
+            "ls-tree",
+            "Can't list the files of https://plugins.test/dusk at v1.0.0: ",
+        ),
+        (
+            "checkout -q",
+            "Can't write the files of https://plugins.test/dusk at v1.0.0: ",
+        ),
+        (
+            ".git",
+            "Can't remove the .git of https://plugins.test/dusk at v1.0.0: ",
+        ),
+    ] {
+        let git = Failing {
+            real: System { env: &env },
+            fail,
+            calls: Default::default(),
+        };
+        let refused = review(&home.dir, &home.file, &from, &none, 1, &git).unwrap_err();
+        assert!(refused.starts_with(said), "{fail}: {refused}");
+        assert!(refused.ends_with(" failed"), "{fail}: {refused}");
+        assert_eq!(listed(&home.dir), Vec::<String>::new(), "{fail}");
+    }
+}
+
+#[test]
+fn a_tree_past_the_limits_is_refused_before_a_file_is_written() {
+    let entry = |mode: &str, kind: &str, size: &str, path: &str| {
+        format!("{mode} {kind} 0123456789abcdef {size:>7}\t{path}\0")
+    };
+    let fine = [
+        entry("100644", "blob", "100", "hive-plugin.json"),
+        entry("100644", "blob", "20", "grammars/prisma.json"),
+        entry("100755", "blob", "20", "a/b/c/run"),
+    ]
+    .concat();
+    assert_eq!(tree(fine.as_bytes()), Ok(()));
+    assert_eq!(tree(b""), Ok(()));
+    let refused = |listed: String| tree(listed.as_bytes()).unwrap_err();
+    assert_eq!(
+        refused(entry("120000", "blob", "4", "link")),
+        "link: a link (a plugin holds no links)"
+    );
+    assert_eq!(
+        refused(entry("160000", "commit", "-", "vendor")),
+        "vendor: a submodule (a plugin holds none)"
+    );
+    let big = (WASM_LIMIT + 1).to_string();
+    assert_eq!(
+        refused(entry("100644", "blob", &big, "plugin.wasm")),
+        format!("plugin.wasm: larger than {WASM_LIMIT} bytes")
+    );
+    // Within each file's limit, too many bytes in all.
+    let third = (FOLDER_LIMIT / 3 + 1).to_string();
+    let two = [
+        entry("100644", "blob", &third, "a"),
+        entry("100644", "blob", &third, "b"),
+        entry("100644", "blob", &third, "c"),
+    ]
+    .concat();
+    assert_eq!(refused(two), format!("larger than {FOLDER_LIMIT} bytes"));
+    // At both limits: a file of the largest size, and the whole folder's.
+    let largest = WASM_LIMIT.to_string();
+    let rest = (FOLDER_LIMIT - WASM_LIMIT).to_string();
+    let full = [
+        entry("100644", "blob", &largest, "plugin.wasm"),
+        entry("100644", "blob", &rest, "b"),
+    ]
+    .concat();
+    assert_eq!(tree(full.as_bytes()), Ok(()));
+    // Files and the folders they are in count, as the walk counts them.
+    let many: String = (0..FILE_COUNT)
+        .map(|n| entry("100644", "blob", "1", &format!("d/{n}")))
+        .collect();
+    assert_eq!(
+        refused(many),
+        format!("more than {FILE_COUNT} files and folders")
+    );
+    let at: String = (0..FILE_COUNT - 1)
+        .map(|n| entry("100644", "blob", "1", &format!("d/{n}")))
+        .collect();
+    assert_eq!(tree(at.as_bytes()), Ok(()));
+    assert!(refused("garbage".into()).ends_with("not a file git lists"));
+    assert!(refused(entry("100644", "tree", "-", "d")).ends_with("not a file git lists"));
+    // From a repository: its tree is listed, never checked out.
+    let remote = remote(&["v1.0.0"]);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("hive-plugin.json", remote.work.join("link")).unwrap();
+        git(&remote.work, &["add", "-A"]);
+        git(&remote.work, &["commit", "-q", "-m", "link"]);
+        git(&remote.work, &["tag", "v1.1.0"]);
+        let bare = remote.config.with_file_name("dusk.git");
+        git(
+            &remote.work,
+            &["push", "-q", "--tags", &bare.to_string_lossy()],
+        );
+        let env = remote.env();
+        let git = Failing {
+            real: System { env: &env },
+            fail: "no step fails",
+            calls: Default::default(),
+        };
+        let home = home();
+        let from = PluginFrom::Git {
+            url: URL.into(),
+            reference: Some("v1.1.0".into()),
+        };
+        let refused = review(&home.dir, &home.file, &from, &none, 1, &git).unwrap_err();
+        assert_eq!(
+            refused,
+            "https://plugins.test/dusk at v1.1.0 is not installed: link: a link (a plugin holds no links)"
+        );
+        let calls = git.calls.borrow();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.contains(" clone ") && c.contains("--no-checkout"))
+        );
+        assert!(
+            !calls.iter().any(|c| c.contains("checkout -q")),
+            "{calls:?}"
+        );
+        assert_eq!(listed(&home.dir), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn an_update_keeps_off_a_kind_the_user_turned_off() {
+    let home = home();
+    let source = home.root.join("src").join("dusk");
+    let first = json!({"network": ["a.com"], "process": ["docker"]});
+    plugin(&source, "dusk", "1.0.0", first);
+    let (_, pending) = review_folder(&home, &source, &none, 1);
+    confirm(&home.dir, &home.file, &pending.unwrap()).unwrap();
+    let asked = Permissions {
+        network: texts(&["a.com"]),
+        process: texts(&["docker"]),
+        ..Permissions::default()
+    };
+    grant(&home.file, "dusk", &asked, PluginPermission::Network, false).unwrap();
+    // 1.1.0 asks for b.com and kubectl too.
+    let second = json!({"network": ["a.com", "b.com"], "process": ["docker", "kubectl"]});
+    plugin(&source, "dusk", "1.1.0", second);
+    let before = |_: &str| {
+        Some(Before {
+            version: "1.0.0".into(),
+            asked: asked.clone(),
+        })
+    };
+    let (shown, pending) = review_folder(&home, &source, &before, 2);
+    let change = shown.update.unwrap();
+    assert_eq!(change.asks, texts(&["Run kubectl"]));
+    assert_eq!(change.off, texts(&["Connect to a.com and b.com"]));
+    confirm(&home.dir, &home.file, &pending.unwrap()).unwrap();
+    let granted = Installed::load(&home.file).0.plugins["dusk"]
+        .granted
+        .clone();
+    let kept = Permissions {
+        process: texts(&["docker", "kubectl"]),
+        ..Permissions::default()
+    };
+    assert_eq!(granted, kept);
+    // Flags too: one turned off stays off, and the turned-off kinds are only those.
+    let before = Permissions {
+        files: true,
+        agents: true,
+        notify: true,
+        ..asked.clone()
+    };
+    let had = Permissions {
+        agents: true,
+        ..Permissions::default()
+    };
+    let now = Permissions {
+        files: true,
+        agents: true,
+        notify: false,
+        network: texts(&["a.com"]),
+        process: Vec::new(),
+    };
+    let off = Permissions {
+        files: true,
+        network: texts(&["a.com"]),
+        ..Permissions::default()
+    };
+    assert_eq!(turned_off(&before, &had, &now), off);
+    assert_eq!(
+        except(&now, &off),
+        Permissions {
+            agents: true,
+            ..Permissions::default()
+        }
+    );
+}
+
+#[test]
+fn a_folder_copied_by_hand_is_never_installed_over() {
+    let home = home();
+    write(&home.dir.join("dusk"), &[("mine.txt", "the user's")]);
+    let source = home.root.join("src").join("dusk");
+    plugin(&source, "dusk", "1.0.0", json!({}));
+    let (shown, pending) = review_folder(&home, &source, &none, 1);
+    assert_eq!(pending, None);
+    let said = "~/.hive/plugins/dusk exists and was not installed by Hive: remove it first";
+    assert_eq!(shown.problems, texts(&[said]));
+    // Copied there after the review: refused when confirmed, the user's folder kept.
+    fs::remove_dir_all(home.dir.join("dusk")).unwrap();
+    let (_, pending) = review_folder(&home, &source, &none, 2);
+    let pending = pending.unwrap();
+    write(&home.dir.join("dusk"), &[("mine.txt", "the user's")]);
+    assert_eq!(
+        confirm(&home.dir, &home.file, &pending),
+        Err(said.to_owned())
+    );
+    assert!(home.dir.join("dusk").join("mine.txt").exists());
+    // A dev plugin is loaded from its own folder: the one there is not replaced.
+    let folder = source.to_string_lossy().into_owned();
+    let (shown, _) = review_dev(&home.dir, &home.file, &folder, &none, 3).unwrap();
+    assert_eq!(shown.problems, Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_plugins_folder_that_cannot_be_searched_is_an_error_not_an_empty_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = home();
+    let source = home.root.join("src").join("dusk");
+    plugin(&source, "dusk", "1.0.0", json!({}));
+    let (_, pending) = review_folder(&home, &source, &none, 1);
+    let pending = pending.unwrap();
+    confirm(&home.dir, &home.file, &pending).unwrap();
+    let mode = |m: u32| fs::set_permissions(&home.dir, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o600);
+    let staged = home.root.join("staged");
+    fs::create_dir(&staged).unwrap();
+    let placed = place(&home.dir, "dusk", &staged);
+    let removed = remove(&home.dir, &home.file, &home.data, "dusk");
+    mode(0o700);
+    assert_eq!(placed.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    let removed = removed.unwrap_err();
+    assert!(
+        removed.starts_with("Can't look at ~/.hive/plugins/dusk: "),
+        "{removed}"
+    );
+    // Nothing was dropped: the entry and the folder are there.
+    assert!(Installed::load(&home.file).0.plugins.contains_key("dusk"));
+    assert!(home.dir.join("dusk").join(manifest::FILE).exists());
+}
+
+#[test]
+fn an_update_is_offered_only_past_a_known_installed_version() {
+    let remote = remote(&["v1.0.0", "v1.5.0"]);
+    let env = remote.env();
+    let home = home();
+    let from = PluginFrom::Git {
+        url: URL.into(),
+        reference: Some("v1.0.0".into()),
+    };
+    let (_, pending) = review(
+        &home.dir,
+        &home.file,
+        &from,
+        &none,
+        1,
+        &System { env: &env },
+    )
+    .unwrap();
+    confirm(&home.dir, &home.file, &pending.unwrap()).unwrap();
+    let offered = |installed: Option<&'static str>| {
+        let version = move |_: &str| installed.map(str::to_owned);
+        let (found, _) = updates(&home.dir, &home.file, &version, &System { env: &env });
+        found.into_iter().map(|u| u.reference).collect::<Vec<_>>()
+    };
+    assert_eq!(offered(Some("1.0.0")), texts(&["v1.5.0"]));
+    // The release of a pre-release installed is newer; an older release is no update.
+    assert_eq!(offered(Some("1.5.0-rc.1")), texts(&["v1.5.0"]));
+    assert_eq!(offered(Some("2.0.0-rc.1")), Vec::<String>::new());
+    assert_eq!(offered(Some("1.5.0")), Vec::<String>::new());
+    // An installed version not known: nothing offered.
+    assert_eq!(offered(None), Vec::<String>::new());
 }

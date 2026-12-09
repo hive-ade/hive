@@ -825,8 +825,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return { plugins: { ...s.plugins, problems: m.problems } };
     // The install dialog opens over Settings or nothing; over another dialog it waits, and
     // Settings → Plugins offers it.
+    // One more waits behind the one shown (a dev plugin's while the user answers another).
     case "plugin_review": {
-      const plugins = { ...s.plugins, review: m.review, waiting: null, error: null };
+      const reviews = [...s.plugins.reviews, m.review];
+      const plugins = { ...s.plugins, reviews, waiting: null, error: null };
       const free = s.modal === null || s.modal === "settings";
       return { plugins, ...(free ? { modal: "plugin-install" as const } : {}) };
     }

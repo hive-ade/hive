@@ -1401,6 +1401,14 @@
           "settings": 0,
           "code": false
         },
+        "adds": "1 theme",
+        "asks": [
+          {
+            "permission": "network",
+            "text": "Connect to api.github.com",
+            "granted": "nothing"
+          }
+        ],
         "commands": [
           {
             "id": "restart",
@@ -1446,6 +1454,9 @@
           "Run docker"
         ],
         "drops": [
+          "m"
+        ],
+        "off": [
           "m"
         ]
       }

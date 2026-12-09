@@ -4,7 +4,7 @@ import type { PluginInfo } from "../protocol";
 import { apply } from "../reduce";
 import { initialState, NO_PLUGINS, useHive } from "../store";
 import { transport } from "../transport";
-import { addsText, PluginsSettings, permissionLines, sourceText } from "./PluginsSettings";
+import { PluginsSettings, sourceText } from "./PluginsSettings";
 
 // 31.2i: Settings → Plugins lists what the service sends and sends the user's choices back.
 
@@ -32,6 +32,11 @@ const docker: PluginInfo = {
   permissions: { ...none, process: ["docker"], notify: true },
   granted: { ...none, process: ["docker"] },
   contributes: { ...counts, commands: 1, code: true },
+  adds: "1 command, code",
+  asks: [
+    { permission: "process", text: "Run docker", granted: "whole" },
+    { permission: "notify", text: "Show notifications", granted: "nothing" },
+  ],
   commands: [],
 };
 
@@ -47,6 +52,8 @@ const handmade: PluginInfo = {
   permissions: none,
   granted: none,
   contributes: counts,
+  adds: "nothing",
+  asks: [],
 };
 
 const spies: ReturnType<typeof spyOn>[] = [];
@@ -69,34 +76,13 @@ const show = (plugins: PluginInfo[], problems = NO_PLUGINS.problems) =>
     apply({ type: "plugin_problems", problems });
   });
 
-test("words for sources, contributions and permissions", () => {
+test("where a plugin comes from, in words", () => {
   expect(sourceText(docker)).toBe("From https://x.com/docker at v1.0.0");
-  expect(sourceText(handmade)).toMatch(/by hand/);
+  expect(sourceText(handmade)).toBe(
+    "Copied into ~/.hive/plugins by hand, so Hive does not run it: install it from its folder, or remove it",
+  );
   expect(sourceText({ ...docker, source: { kind: "folder", path: "/p" } })).toBe("From /p");
   expect(sourceText({ ...docker, source: { kind: "dev", path: "/d" } })).toBe("Loaded from /d");
-  expect(addsText(counts)).toBe("nothing");
-  expect(addsText({ ...counts, themes: 2, grammars: 1, layout: 1, code: true })).toBe(
-    "1 grammar, 2 themes, 1 layout change, code",
-  );
-  expect(addsText({ ...counts, servers: 1, commands: 2, views: 1, status: 3, settings: 1 })).toBe(
-    "1 language server, 2 commands, 1 view, 3 status items, 1 setting",
-  );
-  const all = {
-    files: true,
-    network: ["a.com", "b.com"],
-    process: ["x"],
-    agents: true,
-    notify: true,
-  };
-  expect(permissionLines(all).map((l) => l.kind)).toEqual([
-    "files",
-    "network",
-    "process",
-    "agents",
-    "notify",
-  ]);
-  expect(permissionLines(all)[1]?.text).toBe("Connect to a.com and b.com");
-  expect(permissionLines(none)).toEqual([]);
 });
 
 test("each plugin with its switch, permissions, problems and log", () => {
@@ -141,6 +127,26 @@ test("each plugin with its switch, permissions, problems and log", () => {
   // A dev plugin says so.
   show([{ ...docker, source: { kind: "dev", path: "/d" } }]);
   expect(screen.getByText("dev")).toBeDefined();
+});
+
+test("a kind partly granted is neither on nor off; a click grants all of it", () => {
+  const grant = spy("grantPlugin");
+  render(<PluginsSettings />);
+  const asks = [
+    {
+      permission: "network" as const,
+      text: "Connect to a.com and b.com",
+      granted: "part" as const,
+    },
+  ];
+  show([{ ...docker, asks }]);
+  const row = screen.getByRole("listitem", { name: "Docker" });
+  const box = within(row).getByRole("checkbox", { name: /Connect to a.com and b.com/ });
+  expect((box as HTMLInputElement).checked).toBe(false);
+  expect((box as HTMLInputElement).indeterminate).toBe(true);
+  expect(within(row).getByText("(partly granted)")).toBeDefined();
+  fireEvent.click(box);
+  expect(grant).toHaveBeenCalledWith("docker", "network", true);
 });
 
 test("Remove asks first, then goes back to Settings", () => {
@@ -204,18 +210,20 @@ test("a review waiting behind another dialog is offered", () => {
       modal: "settings",
       plugins: {
         ...NO_PLUGINS,
-        review: {
-          review: 1,
-          id: "d",
-          name: "D",
-          version: "1.0.0",
-          description: "",
-          source: { kind: "dev", path: "/d" },
-          adds: "nothing",
-          asks: [],
-          problems: [],
-          update: null,
-        },
+        reviews: [
+          {
+            review: 1,
+            id: "d",
+            name: "D",
+            version: "1.0.0",
+            description: "",
+            source: { kind: "dev", path: "/d" },
+            adds: "nothing",
+            asks: [],
+            problems: [],
+            update: null,
+          },
+        ],
       },
     }),
   );

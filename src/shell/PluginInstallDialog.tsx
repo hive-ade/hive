@@ -7,8 +7,9 @@ import { showModal } from "./WorktreeMenu";
 
 // The install dialog (31.2i, `docs/spike/plugins.md` §6): the plugin the service fetched and
 // checked, what it adds and every permission it asks for, by name, before anything is
-// installed. An update says what it asks for that the installed version did not. Nothing is
-// granted until Install; Cancel leaves nothing behind.
+// installed. An update says what it asks for that the installed version did not, and what
+// stays off because the user had turned it off. Nothing is granted until Install; Cancel leaves
+// nothing behind. Several waiting are answered one after the other, none ever dropped unanswered.
 
 /** Where the plugin comes from, in words. */
 export function reviewSource(review: PluginReview): string {
@@ -19,23 +20,27 @@ export function reviewSource(review: PluginReview): string {
   return source.path;
 }
 
-/** Answers the dialog and goes back to Settings → Plugins. */
+/** Answers the dialog shown: the next one waiting shows, else Settings → Plugins. */
 function answer(review: PluginReview, install: boolean): void {
-  useHive.setState((s) => ({ plugins: { ...s.plugins, review: null } }));
-  openSettings("Plugins");
+  const rest = useHive.getState().plugins.reviews.filter((r) => r.review !== review.review);
+  useHive.setState((s) => ({ plugins: { ...s.plugins, reviews: rest } }));
+  if (rest.length === 0) openSettings("Plugins");
   if (install) void transport.confirmPlugin(review.review);
   else void transport.cancelPlugin(review.review);
 }
 
 export function PluginInstallDialog() {
-  const review = useHive((s) => s.plugins.review);
+  const review = useHive((s) => s.plugins.reviews[0]);
   if (!review) return null;
   const blocked = review.problems.length > 0;
   const update = review.update;
   const verb = update ? "Update" : "Install";
   const cancel = () => answer(review, false);
+  const granting = update ? update.asks : review.asks;
   return (
+    // Its own element for each review, so the next one opens as a dialog of its own.
     <dialog
+      key={review.review}
       className="dialog plugin-install"
       aria-labelledby="plugin-install-title"
       ref={showModal(blocked ? ".secondary" : ".primary")}
@@ -73,6 +78,9 @@ export function PluginInstallDialog() {
               {update.drops.length > 0 && (
                 <Lines title="It no longer asks to" lines={update.drops} />
               )}
+              {update.off.length > 0 && (
+                <Lines title="Stays off, as you turned it off" lines={update.off} />
+              )}
             </>
           ) : (
             <Lines title="It asks to" lines={review.asks} empty="It asks for no permission." />
@@ -87,7 +95,7 @@ export function PluginInstallDialog() {
               </ul>
             </div>
           )}
-          {!blocked && review.asks.length > 0 && (
+          {!blocked && granting.length > 0 && (
             <p className="field-help">
               {verb} grants these. Each can be revoked in Settings → Plugins.
             </p>

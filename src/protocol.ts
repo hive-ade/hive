@@ -1485,6 +1485,10 @@ export type PluginInfo = {
   usable: boolean;
   permissions: PluginPermissions;
   granted: PluginPermissions;
+  /** What it adds, in the service's words: `1 grammar, 2 themes, code`, or `nothing`. */
+  adds: string;
+  /** Each permission kind it asks (31.2i), in the install dialog's words, and how much of it is granted. */
+  asks: PluginAsk[];
   /** How many of each contribution; `code`: it has `plugin.wasm`. */
   contributes: {
     grammars: number;
@@ -1506,6 +1510,14 @@ export type PluginCommand = { id: string; label: string };
 
 /** A problem of the plugins (31.2a): a plugin's, or the folder's (`plugin` empty). */
 export type PluginProblem = { plugin: string; message: string };
+
+/** One permission kind a plugin asks (31.2i): Settings → Plugins' switch for it. */
+export type PluginAsk = {
+  permission: PluginPermission;
+  text: string;
+  /** Every host or program it asks of this kind (or the flag), some of them, or none. */
+  granted: "whole" | "part" | "nothing";
+};
 
 /** Where a plugin is installed from (31.2i): a folder, or an `https://` Git URL at a tag. */
 export type PluginFrom =
@@ -1529,8 +1541,11 @@ export type PluginReview = {
   asks: string[];
   /** Why it cannot be installed; empty when it can. */
   problems: string[];
-  /** When it replaces an installed version: that version, what it newly asks and no longer asks. */
-  update: { version: string; asks: string[]; drops: string[] } | null;
+  /**
+   * When it replaces an installed version: that version, what it newly asks, what it no longer
+   * asks, and what it asks of a kind the user had turned off (which stays off).
+   */
+  update: { version: string; asks: string[]; drops: string[]; off: string[] } | null;
 };
 
 /** A newer version tag of a plugin installed from Git (31.2i). */

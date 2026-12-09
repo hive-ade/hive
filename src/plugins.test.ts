@@ -30,6 +30,8 @@ const dusk: PluginInfo = {
     settings: 0,
     code: false,
   },
+  adds: "1 theme",
+  asks: [{ permission: "process", text: "Run docker", granted: "nothing" }],
   commands: [],
 };
 
@@ -73,7 +75,11 @@ test("a review opens the install dialog over Settings or nothing, else waits", (
   });
   apply({ type: "plugin_review", review });
   expect(useHive.getState().modal).toBe("plugin-install");
-  expect(useHive.getState().plugins).toEqual({ ...NO_PLUGINS, review });
+  expect(useHive.getState().plugins).toEqual({ ...NO_PLUGINS, reviews: [review] });
+  // A second one while the first is shown waits behind it, the first kept.
+  const second = { ...review, review: 5, id: "dawn" };
+  apply({ type: "plugin_review", review: second });
+  expect(useHive.getState().plugins.reviews).toEqual([review, second]);
   useHive.setState({ modal: null, plugins: NO_PLUGINS });
   apply({ type: "plugin_review", review });
   expect(useHive.getState().modal).toBe("plugin-install");
@@ -81,7 +87,7 @@ test("a review opens the install dialog over Settings or nothing, else waits", (
   useHive.setState({ modal: "push", plugins: NO_PLUGINS });
   apply({ type: "plugin_review", review });
   expect(useHive.getState().modal).toBe("push");
-  expect(useHive.getState().plugins.review).toEqual(review);
+  expect(useHive.getState().plugins.reviews).toEqual([review]);
 });
 
 test("updates, failures and a new list end the wait", () => {

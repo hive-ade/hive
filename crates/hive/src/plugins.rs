@@ -23,7 +23,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use hive_protocol::Control;
-use hive_protocol::plugin::{Permissions, PluginCommand, PluginInfo, PluginProblem, PluginSource};
+use hive_protocol::plugin::{
+    Granted, Permissions, PluginAsk, PluginCommand, PluginInfo, PluginPermission, PluginProblem,
+    PluginSource,
+};
 use serde_json::Value as Json;
 
 use crate::changes::open_nonblocking;
@@ -109,6 +112,9 @@ pub struct Checked {
     pub code: bool,
     /// Every problem, each `<file>: <what>`, at most [`PROBLEM_LIMIT`] and a count of the rest.
     pub problems: Vec<String>,
+    /// Whether the walk saw all of it: no limit of files, bytes or depth reached (a dev
+    /// plugin's folder is watched only then, 31.2i).
+    pub bounded: bool,
 }
 
 impl Checked {
@@ -121,7 +127,8 @@ impl Checked {
 /// Checks the plugin folder `folder`, reading nothing outside it and following no link.
 pub fn check(folder: &Path) -> Checked {
     let mut problems = Vec::new();
-    let (files, whole) = walk(folder, &mut problems);
+    let mut deep = false;
+    let (files, whole) = walk(folder, &mut problems, &mut deep);
     // A walk stopped at a limit has not seen every file: the manifest is still read (the
     // author sees its problems too), the declared files are not looked for.
     let (manifest, mut more) = if files.contains_key(manifest::FILE) || !whole {
@@ -161,6 +168,7 @@ pub fn check(folder: &Path) -> Checked {
         manifest,
         code,
         problems: capped(problems),
+        bounded: whole && !deep,
     }
 }
 
@@ -192,8 +200,12 @@ fn capped(mut problems: Vec<String>) -> Vec<String> {
 /// The regular files of `folder` (relative, `/`-separated) with their sizes, walked without
 /// following a link, at most [`DEPTH_LIMIT`] folders below it; it stops at the first entry past
 /// [`FILE_COUNT`] or past [`FOLDER_LIMIT`] bytes, so no folder makes it read for long. `false`
-/// when it stopped so.
-fn walk(folder: &Path, problems: &mut Vec<String>) -> (BTreeMap<String, u64>, bool) {
+/// when it stopped so; `deep` says whether a folder past [`DEPTH_LIMIT`] was left out.
+fn walk(
+    folder: &Path,
+    problems: &mut Vec<String>,
+    deep: &mut bool,
+) -> (BTreeMap<String, u64>, bool) {
     let mut files = BTreeMap::new();
     match fs::symlink_metadata(folder) {
         Ok(meta) if meta.is_dir() => {}
@@ -243,6 +255,7 @@ fn walk(folder: &Path, problems: &mut Vec<String>) -> (BTreeMap<String, u64>, bo
                     problems.push(format!("{}: a link (a plugin holds no links)", clip(&path)));
                 }
                 Ok(meta) if meta.is_dir() && depth >= DEPTH_LIMIT => {
+                    *deep = true;
                     problems.push(format!(
                         "{}: more than {DEPTH_LIMIT} folders deep",
                         clip(&path)
@@ -295,6 +308,8 @@ pub struct Plugin {
     pub manifest: Option<Manifest>,
     /// What the app is sent; `granted` already within what the manifest asks.
     pub info: PluginInfo,
+    /// Whether its folder's walk saw all of it ([`Checked::bounded`]).
+    pub bounded: bool,
 }
 
 impl Plugin {
@@ -435,6 +450,7 @@ impl Catalog {
         let read = checked.manifest.clone().unwrap_or_else(|| empty(id));
         let manifest = checked.manifest.filter(|_| usable);
         let asked = &read.permissions;
+        let granted = (entry.map(|entry| entry.granted.within(asked))).unwrap_or_default();
         let info = PluginInfo {
             id: id.to_owned(),
             name: if read.name.is_empty() {
@@ -449,10 +465,10 @@ impl Catalog {
             enabled: entry.is_some_and(|entry| entry.enabled),
             usable,
             permissions: asked.clone(),
-            granted: entry
-                .map(|entry| entry.granted.within(asked))
-                .unwrap_or_default(),
+            granted: granted.clone(),
             contributes: read.contributions(checked.code),
+            adds: adds(&read, checked.code),
+            asks: asks(asked, &granted),
             commands: (read.commands.iter())
                 .map(|command| PluginCommand {
                     id: command.id.clone(),
@@ -466,6 +482,7 @@ impl Catalog {
             dir,
             manifest,
             info,
+            bounded: checked.bounded,
         }
     }
 
@@ -595,23 +612,62 @@ impl Sent {
 
 /// What the install dialog says a permission does (spike §6), one line each.
 pub fn describe(permissions: &Permissions) -> Vec<String> {
+    kinds(permissions)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect()
+}
+
+/// Each permission kind `permissions` holds, with the install dialog's words for it.
+pub fn kinds(permissions: &Permissions) -> Vec<(PluginPermission, String)> {
     let mut lines = Vec::new();
     if permissions.files {
-        lines.push("Read files in your projects' worktrees".to_owned());
+        let line = "Read files in your projects' worktrees".to_owned();
+        lines.push((PluginPermission::Files, line));
     }
     if !permissions.network.is_empty() {
-        lines.push(format!("Connect to {}", and(&permissions.network)));
+        let line = format!("Connect to {}", and(&permissions.network));
+        lines.push((PluginPermission::Network, line));
     }
     if !permissions.process.is_empty() {
-        lines.push(format!("Run {}", and(&permissions.process)));
+        let line = format!("Run {}", and(&permissions.process));
+        lines.push((PluginPermission::Process, line));
     }
     if permissions.agents {
-        lines.push("See your agents' states, titles and activity".to_owned());
+        let line = "See your agents' states, titles and activity".to_owned();
+        lines.push((PluginPermission::Agents, line));
     }
     if permissions.notify {
-        lines.push("Show notifications".to_owned());
+        lines.push((PluginPermission::Notify, "Show notifications".to_owned()));
     }
     lines
+}
+
+/// Each kind `asked` holds, in words, with how much of it `granted` holds (Settings' switches).
+pub fn asks(asked: &Permissions, granted: &Permissions) -> Vec<PluginAsk> {
+    let share = |asked: &[String], granted: &[String]| match granted.len() {
+        0 => Granted::Nothing,
+        n if n >= asked.len() => Granted::Whole,
+        _ => Granted::Part,
+    };
+    let flag = |on: bool| if on { Granted::Whole } else { Granted::Nothing };
+    let lines = kinds(asked).into_iter();
+    lines
+        .map(|(permission, text)| {
+            let granted = match permission {
+                PluginPermission::Files => flag(granted.files),
+                PluginPermission::Network => share(&asked.network, &granted.network),
+                PluginPermission::Process => share(&asked.process, &granted.process),
+                PluginPermission::Agents => flag(granted.agents),
+                PluginPermission::Notify => flag(granted.notify),
+            };
+            PluginAsk {
+                permission,
+                text,
+                granted,
+            }
+        })
+        .collect()
 }
 
 /// `a`, `a and b`, `a, b and c`.

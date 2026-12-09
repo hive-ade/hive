@@ -22,7 +22,7 @@ const review: PluginReview = {
 
 const showing = (shown: PluginReview) =>
   act(() =>
-    useHive.setState({ modal: "plugin-install", plugins: { ...NO_PLUGINS, review: shown } }),
+    useHive.setState({ modal: "plugin-install", plugins: { ...NO_PLUGINS, reviews: [shown] } }),
   );
 
 let confirm: ReturnType<typeof spyOn>;
@@ -60,25 +60,35 @@ test("a new plugin lists every permission; Install confirms it", () => {
   expect(confirm).toHaveBeenCalledWith(7);
   expect(useHive.getState().modal).toBe("settings");
   expect(useHive.getState().settingsSection).toBe("Plugins");
-  expect(useHive.getState().plugins.review).toBeNull();
+  expect(useHive.getState().plugins.reviews).toEqual([]);
 });
 
 test("an update shows what it asks more and no longer; Cancel drops it", () => {
   render(<PluginInstallDialog />);
   showing({
     ...review,
-    update: { version: "1.0.0", asks: ["Run docker"], drops: ["Show notifications"] },
+    update: {
+      version: "1.0.0",
+      asks: ["Run docker"],
+      drops: ["Show notifications"],
+      off: ["Connect to a.com"],
+    },
   });
   expect(screen.getByRole("heading", { name: "Update Docker?" })).toBeDefined();
   expect(screen.getByText("It now also asks to:")).toBeDefined();
   expect(screen.getByText("It no longer asks to:")).toBeDefined();
+  expect(screen.getByText("Stays off, as you turned it off:")).toBeDefined();
+  expect(screen.getByText("Connect to a.com")).toBeDefined();
+  expect(screen.getByText(/Update grants these/)).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(cancel).toHaveBeenCalledWith(7);
   expect(confirm).not.toHaveBeenCalled();
-  // Nothing new asked, nothing asked at all.
-  showing({ ...review, update: { version: "", asks: [], drops: [] } });
+  // Nothing new asked (what it asks was granted before): nothing to grant, said so.
+  showing({ ...review, update: { version: "", asks: [], drops: [], off: [] } });
   expect(screen.getByText("Nothing new is asked.")).toBeDefined();
   expect(screen.queryByText("It no longer asks to:")).toBeNull();
+  expect(screen.queryByText(/Stays off/)).toBeNull();
+  expect(screen.queryByText(/grants these/)).toBeNull();
   showing({ ...review, asks: [] });
   expect(screen.getByText("It asks for no permission.")).toBeDefined();
   expect(screen.queryByText(/grants these/)).toBeNull();
@@ -95,4 +105,23 @@ test("a plugin with problems can only be closed", () => {
   expect(confirm).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(cancel).toHaveBeenCalledWith(7);
+});
+
+test("reviews waiting are answered one after the other", () => {
+  render(<PluginInstallDialog />);
+  const second = { ...review, review: 8, name: "Dawn" };
+  act(() =>
+    useHive.setState({
+      modal: "plugin-install",
+      plugins: { ...NO_PLUGINS, reviews: [review, second] },
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(cancel).toHaveBeenCalledWith(7);
+  // The next one shows, still in the install dialog.
+  expect(useHive.getState().modal).toBe("plugin-install");
+  expect(screen.getByRole("heading", { name: "Install Dawn?" })).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Install" }));
+  expect(confirm).toHaveBeenCalledWith(8);
+  expect(useHive.getState().modal).toBe("settings");
 });

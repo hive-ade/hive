@@ -33,6 +33,8 @@ export function pluginInfo(
       settings: 0,
       code: true,
     },
+    adds: commands.length === 1 ? "1 command, code" : `${commands.length} commands, code`,
+    asks: [],
     commands,
   };
 }

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PluginInfo, PluginReview, ServiceMessage } from "../protocol";
-import { asksOf, mockPlugins } from "./mockPlugins";
+import { addsOf, asksOf, asksOfGranted, mockPlugins } from "./mockPlugins";
 
 // 31.2i: the mock service's plugins answer as `hive::plugins` would.
 
@@ -93,6 +93,7 @@ test("Git: https only, docker's URL updates it with one more host", () => {
     version: "1.0.0",
     asks: ["Connect to hub.docker.com"],
     drops: [],
+    off: [],
   });
   const docker = listed(plugins.confirm(update.review)).find((p) => p.id === "docker");
   // Granted the new host; notify, revoked before, still revoked.
@@ -123,4 +124,49 @@ test("switches, grants and removal", () => {
   expect(plugins.remove("broken")).toEqual([
     { type: "plugin_failed", message: "No plugin broken" },
   ]);
+});
+
+test("each kind is worded with how much of it is granted, and what a plugin adds", () => {
+  const asked = {
+    files: true,
+    network: ["a.com", "b.com"],
+    process: ["x"],
+    agents: false,
+    notify: true,
+  };
+  const granted = { files: false, network: ["a.com"], process: ["x"], agents: false, notify: true };
+  expect(asksOfGranted(asked, granted)).toEqual([
+    { permission: "files", text: "Read files in your projects' worktrees", granted: "nothing" },
+    { permission: "network", text: "Connect to a.com and b.com", granted: "part" },
+    { permission: "process", text: "Run x", granted: "whole" },
+    { permission: "notify", text: "Show notifications", granted: "whole" },
+  ]);
+  const none = {
+    grammars: 0,
+    themes: 0,
+    servers: 0,
+    commands: 0,
+    views: 0,
+    status: 0,
+    layout: 0,
+    settings: 0,
+    code: false,
+  };
+  expect(addsOf(none)).toBe("nothing");
+  expect(
+    addsOf({
+      ...none,
+      grammars: 1,
+      themes: 2,
+      servers: 1,
+      commands: 2,
+      views: 1,
+      status: 3,
+      layout: 1,
+      settings: 1,
+      code: true,
+    }),
+  ).toBe(
+    "1 grammar, 2 themes, 1 language server, 2 commands, 1 view, 3 status items, 1 layout change, 1 setting, code",
+  );
 });
