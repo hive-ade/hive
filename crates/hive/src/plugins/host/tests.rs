@@ -771,7 +771,9 @@ fn recording(answers: &[(usize, Vec<FromPlugin>)]) -> Fake {
 /// Every message the process received so far.
 fn received(fake: &Fake) -> Vec<ToPlugin> {
     let text = std::fs::read_to_string(fake.path("in")).unwrap_or_default();
-    let lines = text.lines().filter(|line| !line.is_empty());
+    // Only whole lines: the process may be writing the next one.
+    let whole = &text[..text.rfind('\n').map_or(0, |end| end + 1)];
+    let lines = whole.lines().filter(|line| !line.is_empty());
     lines
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()

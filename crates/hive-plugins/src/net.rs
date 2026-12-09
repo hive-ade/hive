@@ -342,9 +342,10 @@ fn send(client: &Client, request: &Request, url: Url) -> Result<Response, Refusa
     answer
         .take(RESPONSE_LIMIT + 1)
         .read_to_end(&mut body)
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::TimedOut => Refusal::Timeout,
-            _ => Refusal::Failed(said(&e)),
+        .map_err(|e| {
+            // The client's own error, inside the reader's.
+            let inner = e.get_ref().and_then(|e| e.downcast_ref::<reqwest::Error>());
+            inner.map_or_else(|| Refusal::Failed(said(&e)), failure)
         })?;
     if body.len() as u64 > RESPONSE_LIMIT {
         return Err(Refusal::Failed(format!(

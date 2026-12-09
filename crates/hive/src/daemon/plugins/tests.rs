@@ -322,7 +322,9 @@ done
 /// The events plugin `id`'s process was called with, and where.
 fn events_of(dir: &Path, id: &str) -> Vec<(PluginEvent, PluginContext)> {
     let text = std::fs::read_to_string(dir.join(format!("in-{id}"))).unwrap_or_default();
-    let messages = text.lines().filter(|line| !line.is_empty());
+    // Only whole lines: the process may be writing the next one.
+    let whole = &text[..text.rfind('\n').map_or(0, |end| end + 1)];
+    let messages = whole.lines().filter(|line| !line.is_empty());
     let messages = messages.map(|line| serde_json::from_str::<ToPlugin>(line).unwrap());
     messages
         .filter_map(|message| match message {
@@ -501,4 +503,49 @@ async fn the_host_calls_reach_the_state_while_it_lives() {
     weak.notify("lost".into()).await;
     assert!(weak.settings("tide").is_empty());
     assert_eq!(weak.data(), PathBuf::from("plugins-data"));
+}
+
+#[test]
+fn an_event_is_a_plugins_when_it_asked_and_was_granted_what_it_needs() {
+    use crate::plugins::manifest::Events;
+    let every = Events {
+        worktree_shown: true,
+        file_saved: true,
+        agent_state: true,
+        timer: Some(10),
+    };
+    let granted = Permissions {
+        files: true,
+        agents: true,
+        ..Permissions::default()
+    };
+    let none = Permissions::default();
+    let agent = PluginEvent::AgentState {
+        agent: PluginAgent::default(),
+    };
+    let saved = PluginEvent::FileSaved { path: "a".into() };
+    let kinds = [PluginEvent::WorktreeShown, saved, agent, PluginEvent::Timer];
+    for event in &kinds {
+        assert!(subscribed(&every, &granted, event), "{event:?}");
+        assert!(
+            !subscribed(&Events::default(), &granted, event),
+            "{event:?}"
+        );
+    }
+    // Files and agents need their permission; the others none.
+    let ungranted = kinds
+        .each_ref()
+        .map(|event| subscribed(&every, &none, event));
+    assert_eq!(ungranted, [true, false, false, true]);
+}
+
+#[tokio::test]
+async fn a_plugin_without_a_timer_is_never_called_for_one() {
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path(), true);
+    let state = state(dir.path(), "exit 0");
+    state.reload_plugins().await;
+    let mut last = HashMap::new();
+    state.timer_tick(&mut last, Instant::now()).await;
+    assert!(last.is_empty());
 }

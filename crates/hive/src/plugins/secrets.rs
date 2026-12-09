@@ -114,9 +114,9 @@ impl Secrets for Keychain {
         let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
         let line = format!("add-generic-password -U -s {service} -a {account} -X {hex}\n");
         let mut child = (self.command()).arg("-i").stdin(Stdio::piped()).spawn()?;
-        if let Some(mut input) = child.stdin.take() {
-            input.write_all(line.as_bytes())?;
-        }
+        let mut input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        input.write_all(line.as_bytes())?;
+        drop(input);
         let output = child.wait_with_output()?;
         // `security -i` says so on its error output, whatever its status.
         match output.status.success() && output.stderr.is_empty() {

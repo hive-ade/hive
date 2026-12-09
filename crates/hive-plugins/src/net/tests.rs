@@ -441,10 +441,14 @@ fn a_response_past_its_limits_fails() {
 #[test]
 fn a_server_that_does_not_answer_in_time_times_out() {
     let server = serve(|seen| {
+        // The head at once, then the connection closed.
+        if seen.line.contains("/cut") {
+            return b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nab".to_vec();
+        }
         // The head at once, the body after the time is up.
         if seen.line.contains("/body") {
             let mut head = b"HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nab".to_vec();
-            std::thread::sleep(Duration::from_secs(2));
+            head.extend_from_slice(https::PAUSE);
             head.extend_from_slice(b"cdefghij");
             return head;
         }
@@ -457,6 +461,8 @@ fn a_server_that_does_not_answer_in_time_times_out() {
     assert_eq!(late, Err(Refusal::Timeout));
     let late = net.request(&grant(), &get(&url(&server, "/body")), short);
     assert_eq!(late, Err(Refusal::Timeout));
+    let cut = net.request(&grant(), &get(&url(&server, "/cut")), short);
+    assert!(matches!(cut, Err(Refusal::Failed(_))), "{cut:?}");
 }
 
 #[test]

@@ -298,12 +298,6 @@ impl Runtime {
         Ok(Runtime { engine, pre, net })
     }
 
-    /// Its requests made with `net` instead of the system's resolver.
-    pub fn with_net(mut self, net: Net) -> Self {
-        self.net = Arc::new(Mutex::new(net));
-        self
-    }
-
     /// A new instance whose host calls go to `host`; `Err` when it could not start (its start
     /// trapped, or it needs more memory than [`MEMORY_LIMIT`]).
     pub fn instance(&self, host: Shared) -> Result<Instance, String> {

@@ -239,18 +239,16 @@ fn list_dir(dir: &Path, path: &str) -> Done {
     let folder = inside(&root, path)?;
     let read =
         std::fs::read_dir(&folder).map_err(|e| Refusal::failed(format_args!("{path}: {e}")))?;
-    let mut entries: Vec<(String, bool)> = Vec::new();
-    for entry in read.flatten().take(ENTRY_LIMIT) {
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        if folder == root && name == ".git" {
-            continue;
-        }
-        // Not followed: a link is never a folder.
+    let at_root = folder == root;
+    // A link is never a folder (not followed).
+    let entry = |entry: std::fs::DirEntry| {
+        let name = entry.file_name().into_string().ok()?;
         let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        entries.push((name, is_folder));
-    }
+        Some((name, is_folder)).filter(|(name, _)| !(at_root && name == ".git"))
+    };
+    let mut entries: Vec<(String, bool)> = (read.flatten().take(ENTRY_LIMIT))
+        .filter_map(entry)
+        .collect();
     entries.sort();
     let listed = entries
         .into_iter()
@@ -262,12 +260,10 @@ fn list_dir(dir: &Path, path: &str) -> Done {
 fn read_file(dir: &Path, path: &str) -> Done {
     let root = canonical(dir).map_err(Refusal::failed)?;
     inside(&root, path)?;
-    let opened = crate::file::open_inside(&root, path);
-    let mut file = match opened {
-        Ok(Some(file)) => file,
-        Ok(None) => return Err(Refusal::Failed(format!("{path}: not found"))),
-        Err(e) => return Err(Refusal::failed(format_args!("{path}: {e}"))),
-    };
+    // One gone since: not found.
+    let opened = crate::file::open_inside(&root, path)
+        .and_then(|file| file.ok_or_else(|| io::ErrorKind::NotFound.into()));
+    let mut file = opened.map_err(|e| Refusal::failed(format_args!("{path}: {e}")))?;
     let read = crate::file::limited(&mut file).map_err(Refusal::failed)?;
     let crate::file::Side::Bytes(bytes) = read else {
         let limit = crate::file::TEXT_LIMIT;
@@ -379,9 +375,8 @@ async fn ran(mut command: tokio::process::Command, time: Duration) -> Done {
         .spawn()
         .map_err(Refusal::failed)?;
     let pid = child.id().unwrap_or_default();
-    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        return Err(Refusal::failed("its output could not be read"));
-    };
+    let pipes = child.stdout.take().zip(child.stderr.take());
+    let (mut stdout, mut stderr) = pipes.ok_or_else(|| Refusal::failed("no output"))?;
     let outputs = async {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let (mut out_open, mut err_open) = (true, true);

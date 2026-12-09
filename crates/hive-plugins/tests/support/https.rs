@@ -6,7 +6,7 @@
 //! connection to the server: the check itself stays as it is.
 //!
 //! Each connection is answered with what `answer` makes of its request, as raw bytes, so a test
-//! can send a redirect, a huge body, or nothing for a while.
+//! can send a redirect or a huge body; [`PAUSE`] in them holds the rest back for 2 s.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
@@ -17,6 +17,9 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 /// The name the certificate is for.
 pub const HOST: &str = "api.plugin.test";
+/// Where an answer pauses for 2 s before the rest is sent.
+pub const PAUSE: &[u8] = b"<pause>";
+
 /// A global address the test resolver gives for any name.
 pub const GLOBAL: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 215, 14));
 
@@ -70,7 +73,18 @@ pub fn serve(answer: impl Fn(&Seen) -> Vec<u8> + Send + Sync + 'static) -> Serve
                     return;
                 };
                 kept.lock().unwrap().push(request.clone());
-                let _ = stream.write_all(&answer(&request));
+                let bytes = answer(&request);
+                let at = bytes.windows(PAUSE.len()).position(|w| w == PAUSE);
+                let (first, rest) = match at {
+                    Some(at) => (&bytes[..at], &bytes[at + PAUSE.len()..]),
+                    None => (&bytes[..], &[][..]),
+                };
+                let _ = stream.write_all(first);
+                let _ = stream.flush();
+                if at.is_some() {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+                let _ = stream.write_all(rest);
                 let _ = stream.flush();
                 stream.conn.send_close_notify();
                 let _ = stream.flush();

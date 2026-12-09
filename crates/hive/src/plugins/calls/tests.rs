@@ -358,6 +358,11 @@ async fn a_path_never_leads_out_of_the_worktree_or_into_git() {
     assert_eq!(gone, error("gone.txt: not found"));
     let gone = ask("list-dir", "gone").await;
     assert_eq!(gone, error("gone: not found"));
+    // Through a file, as if it were a folder.
+    let Answer::Error(why) = ask("read-file", "ok.txt/x").await else {
+        panic!("read through a file");
+    };
+    assert!(why.starts_with("ok.txt/x: "), "{why}");
     // Not a folder, not a file.
     let Answer::Error(why) = ask("list-dir", "ok.txt").await else {
         panic!("listed a file");

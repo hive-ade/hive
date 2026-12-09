@@ -170,6 +170,17 @@ fn a_host_call_of_the_guest_reaches_the_host_and_comes_back() {
 }
 
 #[test]
+fn the_clamped_clock_is_wasis_own_but_for_its_waits() {
+    use wasmtime_wasi::p2::bindings::clocks::monotonic_clock::Host as _;
+    let net = Arc::new(Mutex::new(crate::net::Net::default()));
+    let mut guest = Guest::new(recorder(Ok(Answer::Value(Json::Null))), net);
+    let mut clock = clamped(&mut guest);
+    assert!(clock.resolution().unwrap() > 0);
+    let before = clock.now().unwrap();
+    assert!(clock.now().unwrap() >= before);
+}
+
+#[test]
 fn a_trap_is_answered_with_why() {
     let (mut trap, _) = instance(TRAP);
     let Answer::Trap(why) = trap.call(&command("go")) else {
