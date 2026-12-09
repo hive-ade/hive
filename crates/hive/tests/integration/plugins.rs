@@ -166,11 +166,12 @@ async fn a_plugin_in_use_has_its_commands_bound_and_answered_until_its_code_runs
     // Running a command: its code runs in `hive-plugins` beside `hive` (31.2f). Built there
     // (a test of the whole workspace builds it), it crashes on this `plugin.wasm` (no
     // component), saying why; not built (a test of `hive` alone), it is not installed.
+    // Where the user is: no worktree (one the service does not follow is refused, below).
     let run = |plugin: &str| Control::RunPluginCommand {
         plugin: plugin.into(),
         command: "restart".into(),
         host: None,
-        worktree: Some("/r".into()),
+        worktree: None,
     };
     app.send(0, run("docker")).await;
     let (channel, reply) = app.control().await;
@@ -200,6 +201,19 @@ async fn a_plugin_in_use_has_its_commands_bound_and_answered_until_its_code_runs
             assert_eq!(message, missing);
         }
     }
+    let unfollowed = Control::RunPluginCommand {
+        plugin: "docker".into(),
+        command: "restart".into(),
+        host: None,
+        worktree: Some("/r".into()),
+    };
+    app.send(0, unfollowed).await;
+    let refused = Control::PluginCommandFailed {
+        plugin: "docker".into(),
+        command: "restart".into(),
+        message: "Where the command runs is not a worktree Hive follows".into(),
+    };
+    assert_eq!(app.control().await, (0, refused));
     app.send(0, run("off")).await;
     let failed = Control::PluginCommandFailed {
         plugin: "off".into(),

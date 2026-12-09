@@ -326,4 +326,33 @@ mod tests {
             assert_eq!(call.deadline(), Duration::from_secs(2));
         }
     }
+
+    #[test]
+    fn every_call_says_where_the_user_is() {
+        let at = |worktree: &str| PluginContext {
+            host: None,
+            worktree: Some(worktree.into()),
+        };
+        let calls = [
+            PluginCall::RunCommand {
+                command: "c".into(),
+                context: at("/a"),
+            },
+            PluginCall::RenderView {
+                view: "v".into(),
+                context: at("/b"),
+            },
+            PluginCall::OnAction {
+                view: "v".into(),
+                action: "a".into(),
+                context: at("/c"),
+            },
+            PluginCall::OnEvent {
+                event: PluginEvent::Timer,
+                context: at("/d"),
+            },
+        ];
+        let places = calls.each_ref().map(|call| call.context().clone());
+        assert_eq!(places, [at("/a"), at("/b"), at("/c"), at("/d")]);
+    }
 }
