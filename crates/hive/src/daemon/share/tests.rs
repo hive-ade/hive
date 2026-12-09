@@ -677,6 +677,10 @@ async fn owner(state: &Arc<State>) -> Client {
         next(&mut owner).await,
         Control::PluginProblems { .. }
     ));
+    assert!(matches!(
+        next(&mut owner).await,
+        Control::PluginGrammars { .. }
+    ));
     owner
 }
 

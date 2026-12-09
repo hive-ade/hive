@@ -28,6 +28,7 @@ import {
   MOCK_FILES,
   MOCK_FOLDER,
   MOCK_FOLDER_FILES,
+  MOCK_GRAMMARS,
   MOCK_GROUP,
   MOCK_IGNORED,
   MOCK_INPUT,
@@ -85,6 +86,8 @@ test("welcomes the UI asynchronously", async () => {
     // The service's themes after the settings (30.5c): the mock's folder, One Dark shown.
     mockThemes().themes(),
     mockThemes().theme(DEFAULT_SETTINGS.appearance),
+    // Then the plugins' grammars (31.2b).
+    { type: "plugin_grammars", grammars: MOCK_GRAMMARS },
     { type: "spaces", spaces: [space("default", "Default", [SHOP, API])], current: "default" },
     { type: "projects", projects: MOCK_REPOS.slice(0, 2) },
     {
@@ -126,12 +129,13 @@ test("keeps the settings it is given in memory", async () => {
   await transport.setSettings(settings);
   await transport.getSettings();
   await tick();
-  // `get_settings` is answered with the themes too, for a reloaded UI.
-  expect(messages.slice(-4)).toEqual([
+  // `get_settings` is answered with the themes and the grammars too, for a reloaded UI.
+  expect(messages.slice(-5)).toEqual([
     { type: "settings", settings, problems: [] },
     { type: "settings", settings, problems: [] },
     mockThemes().themes(),
     mockThemes().theme(settings.appearance),
+    { type: "plugin_grammars", grammars: MOCK_GRAMMARS },
   ]);
 });
 
@@ -465,7 +469,19 @@ test("a scenario fails the connection instead", async () => {
   for (const [scenario, types] of [
     ["mismatch", ["version_mismatch"]],
     ["disconnected", ["disconnected"]],
-    ["", ["welcome", "settings", "themes", "theme", "spaces", "projects", "session_usage"]],
+    [
+      "",
+      [
+        "welcome",
+        "settings",
+        "themes",
+        "theme",
+        "plugin_grammars",
+        "spaces",
+        "projects",
+        "session_usage",
+      ],
+    ],
     [
       "states",
       [
@@ -473,6 +489,7 @@ test("a scenario fails the connection instead", async () => {
         "settings",
         "themes",
         "theme",
+        "plugin_grammars",
         "spaces",
         "projects",
         ...MOCK_STATES.flatMap(() => ["agent_detected", "agent_state", "agent_usage"]),
@@ -492,7 +509,7 @@ test("states: shop also lists the worktree a subagent owns", async () => {
   const messages: ServiceMessage[] = [];
   await createMockTransport("states").connect((m) => messages.push(m));
   await tick();
-  const [, , , , , listed] = messages;
+  const [, , , , , , listed] = messages;
   const shop = listed?.type === "projects" ? listed.projects[0] : undefined;
   expect(shop?.worktrees.map((w) => w.id).at(-1)).toBe(MOCK_OWN_WORKTREE);
   const owners = MOCK_STATES.flatMap(([, , subs]) => subs).filter((s) => s.worktree);
@@ -522,7 +539,7 @@ test("projects are added from the fake repositories only", async () => {
     spaces: [space("default", "Default", [SHOP])],
     current: "default",
   };
-  expect(messages.slice(7)).toEqual([
+  expect(messages.slice(8)).toEqual([
     spaces,
     { type: "project_added", project: shop },
     spaces,

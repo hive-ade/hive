@@ -25,6 +25,7 @@ import {
   runsKey,
   selected,
   spacePlace,
+  stopKey,
   switchedHost,
   type Terminal,
   useHive,
@@ -823,6 +824,12 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return { plugins: { ...s.plugins, plugins: m.plugins } };
     case "plugin_problems":
       return { plugins: { ...s.plugins, problems: m.problems } };
+    // The editor's plugin languages (31.2b); a stop is kept while its grammar is unchanged.
+    case "plugin_grammars": {
+      const keys = new Set(m.grammars.map(stopKey));
+      const grammarStops = s.grammarStops.filter((stop) => keys.has(stop.key));
+      return { plugins: { ...s.plugins, grammars: m.grammars }, grammarStops };
+    }
     // 31.2d: why a plugin's command did not run, the service's words.
     case "plugin_command_failed":
       return withNotice(s, "error", m.message);
@@ -987,6 +994,8 @@ const SHARED_FIELDS = [
   // This Mac's plugins (31.2a, 31.2d): only the local service sends them (a remote's are never
   // passed on, `REMOTE_TO_UI`), and their commands are the palette's and keymap's in any space.
   "plugins",
+  // The plugin grammars this app stopped (31.2b): their languages colour any host's files.
+  "grammarStops",
 ] as const;
 
 /**

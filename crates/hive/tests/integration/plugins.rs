@@ -1,11 +1,11 @@
-//! Plugins in the service (31.2a): the folder made at start, the catalog and its problems sent
-//! after the themes, nothing on a remote service, and `hive plugin check`; a plugin's theme
-//! and language server in use (31.2c).
+//! Plugins in the service (31.2a): the folder made at start, the catalog, its problems and (31.2b)
+//! its grammars sent after the themes, nothing on a remote service, and `hive plugin check`; a
+//! plugin's theme and language server in use (31.2c).
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use hive_protocol::plugin::{PluginInfo, PluginProblem, PluginSource};
+use hive_protocol::plugin::{PluginGrammar, PluginInfo, PluginProblem, PluginSource};
 use hive_protocol::theme::{Appearance, Shown};
 use hive_protocol::{CodeState, Control, Role, Settings};
 use serde_json::json;
@@ -140,11 +140,24 @@ fn problems(message: Control) -> Vec<PluginProblem> {
     }
 }
 
+fn grammars(message: Control) -> Vec<PluginGrammar> {
+    match message {
+        Control::PluginGrammars { grammars } => grammars,
+        other => panic!("expected plugin_grammars, got {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn the_plugins_are_sent_after_the_themes() {
     let env = Env::new();
     let dir = env.path("data/hive/plugins");
-    plugin(&dir.join("dusk"), valid("dusk"));
+    let mut dusk = valid("dusk");
+    dusk["grammars"] = json!(["grammars/dusk.json"]);
+    plugin(&dir.join("dusk"), dusk);
+    let grammar = json!({"name": "Dusk", "files": ["*.dusk"],
+                         "states": {"start": [{"match": "#.*", "token": "comment"}]}});
+    std::fs::create_dir_all(dir.join("dusk/grammars")).unwrap();
+    std::fs::write(dir.join("dusk/grammars/dusk.json"), grammar.to_string()).unwrap();
     plugin(&dir.join("broken"), json!({}));
     let installed = json!({"plugins": {"dusk": {
         "enabled": true,
@@ -154,7 +167,7 @@ async fn the_plugins_are_sent_after_the_themes() {
     std::fs::write(env.path("data/hive/plugins.json"), installed.to_string()).unwrap();
     let mut daemon = env.daemon();
     let mut app = env.connect(Role::App).await;
-    // In order: the themes, then the plugins and their problems.
+    // In order: the themes, then the plugins, their problems and their grammars.
     assert!(matches!(app.theme_control().await, Control::Themes { .. }));
     assert!(matches!(app.theme_control().await, Control::Theme { .. }));
     // The first read runs in the background: an app that connects before it ends gets none,
@@ -163,6 +176,7 @@ async fn the_plugins_are_sent_after_the_themes() {
         let plugins = listed(app.plugin_control().await);
         if plugins.is_empty() {
             assert_eq!(problems(app.plugin_control().await), vec![]);
+            assert_eq!(grammars(app.plugin_control().await), vec![]);
         } else {
             break plugins;
         }
@@ -183,10 +197,18 @@ async fn the_plugins_are_sent_after_the_themes() {
     // Its schema, api, id, name and version.
     assert_eq!(found.len(), 5, "{found:?}");
     assert!(found.iter().all(|p| p.plugin == "broken"), "{found:?}");
+    // The grammar of the plugin in use.
+    let used = grammars(app.plugin_control().await);
+    let names: Vec<(&str, &str)> = used
+        .iter()
+        .map(|g| (g.plugin.as_str(), g.name.as_str()))
+        .collect();
+    assert_eq!(names, [("dusk", "Dusk")]);
     // A reloaded UI asks for the settings again: the plugins come with them.
     app.send(0, Control::GetSettings).await;
     assert_eq!(listed(app.plugin_control().await), plugins);
     assert_eq!(problems(app.plugin_control().await), found);
+    assert_eq!(grammars(app.plugin_control().await), used);
     drop(app);
     assert!(daemon.wait_exit().success());
 }
@@ -321,7 +343,11 @@ async fn a_remote_service_has_no_plugins() {
         let frame = app.next().await.expect("connection closed");
         match frame.to_control() {
             Ok(Control::Themes { .. }) => break,
-            Ok(message @ (Control::Plugins { .. } | Control::PluginProblems { .. })) => {
+            Ok(
+                message @ (Control::Plugins { .. }
+                | Control::PluginProblems { .. }
+                | Control::PluginGrammars { .. }),
+            ) => {
                 panic!("a remote service sent {message:?}")
             }
             _ => {}
