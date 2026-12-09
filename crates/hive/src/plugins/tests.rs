@@ -1786,10 +1786,18 @@ fn the_mock_transports_example_plugin_is_written_by_the_service() {
         resolved.vars.get("--bg").map(String::as_str),
         Some("#24212e")
     );
-    let layout = layout::resolve(&catalog, &Json::Null);
-    let Control::Layout { ref changes, .. } = layout else {
+    // The settings' own `layout` as a new settings file has it (`LayoutSettings::default()`).
+    let user = hive_protocol::plugin::LayoutSettings::default().0;
+    let layout = layout::resolve(&catalog, &user);
+    let Control::Layout {
+        ref changes,
+        ref problems,
+        ..
+    } = layout
+    else {
         unreachable!()
     };
+    assert_eq!(problems, &Vec::<String>::new());
     let made: Vec<(&str, &str, Option<&str>, u64)> = (changes.iter())
         .map(|c| (c.id.as_str(), c.by.as_str(), c.to.as_deref(), c.order))
         .collect();

@@ -266,9 +266,12 @@ test("one long line is read in linear time in every state, as 30.1's mode was", 
       expect([stack, shape, ratio < 24]).toEqual([stack, shape, true]);
     }
   }
-});
+  // As 30.1's: a slow runner's time limit, not the check's.
+}, 120_000);
 
-test("a 40,000-character line stays fast in every state", () => {
+// A 40,000-character line (30.1's hardening): the reader takes its first LINE_LIMIT (10,000)
+// characters and leaves the rest plain, so what this times is those 10,000 and the cut.
+test("a 40,000-character line is read to LINE_LIMIT and stays fast in every state", () => {
   for (const stack of STACKS) {
     for (const shape of SHAPES) {
       const line = shape.repeat(Math.ceil(40_000 / shape.length));

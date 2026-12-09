@@ -347,9 +347,7 @@
         "to": "panel.rail"
       }
     ],
-    "problems": [
-      "layout must be a list of changes (got null)"
-    ],
+    "problems": [],
     "slots": {
       "panel.rail": [
         "panel.files",

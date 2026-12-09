@@ -59,10 +59,12 @@ test("the example plugin installed from a folder: its language, theme and layout
   await group.getByRole("option", { name: "Dusk (dark)" }).click();
   await expect.poll(() => cssVar(page, "--bg")).toBe(DUSK["--bg"]);
   expect(await cssVar(page, "--accent")).toBe(DUSK["--accent"]);
-  // The layout change, listed with who made it.
-  await expect(settings.getByRole("region", { name: "Layout" }).getByRole("listitem")).toHaveText([
+  // The layout change, listed with who made it; the settings' own `layout` has no problem.
+  const layoutPart = settings.getByRole("region", { name: "Layout" });
+  await expect(layoutPart.getByRole("listitem")).toHaveText([
     "Scripts view (panel.scripts)Moved to the side panel: 2 of 8Prisma Dusk (prisma-dusk)",
   ]);
+  await expect(layoutPart.locator(".field-warning")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
 
