@@ -1,21 +1,42 @@
+import type { Layout } from "../layout";
 import type {
   PluginAsk,
   PluginFrom,
+  PluginGrammar,
   PluginInfo,
   PluginPermission,
   PluginPermissions,
   PluginProblem,
   PluginReview,
+  ResolvedTheme,
   ServiceMessage,
+  ThemeInfo,
 } from "../protocol";
+import exampleFixture from "./mockExample.json";
 
 // The mock service's plugins (31.2i): what `hive::plugins` would list and answer, so Settings →
 // Plugins and the install dialog can be driven without a service. Three installed (`dusk` a
 // theme from a folder, `docker` code from Git with one permission revoked, `broken` copied by
 // hand and unusable); a folder whose path has `bad` in it has a problem, `/missing` is not
-// there; a Git URL other than `https://` is refused; `docker`'s own URL offers v1.1.0, which
-// asks for one more host. As the service, it words what each plugin adds and asks
-// (`plugins::adds`, `plugins::asks`).
+// there; a folder named `example-prisma-dusk` is Hive's example plugin (31.2k); a Git URL other
+// than `https://` is refused; `docker`'s own URL offers v1.1.0, which asks for one more host. As
+// the service, it words what each plugin adds and asks (`plugins::adds`, `plugins::asks`).
+
+/**
+ * Hive's example plugin (31.2k, `plugins/example-prisma-dusk`) as the service lists it and sends
+ * what it adds once in use: its Prisma grammar as checked, its theme listed and resolved, and the
+ * layout with its one change (`mockExample.json`, written by `hive::plugins`' tests from the
+ * plugin's own folder, never by hand). Its `source` is where the mock installs it from.
+ */
+export const MOCK_EXAMPLE = exampleFixture as unknown as {
+  plugin: PluginInfo;
+  grammars: PluginGrammar[];
+  theme: { info: ThemeInfo; resolved: ResolvedTheme };
+  layout: Layout;
+};
+
+/** The folder name the mock installs the example plugin from, wherever it is. */
+const EXAMPLE_FOLDER = "example-prisma-dusk";
 
 /** A plugin as the mock keeps it: what the service would word is worded when listed. */
 type Kept = Omit<PluginInfo, "adds" | "asks">;
@@ -197,6 +218,9 @@ export function mockPlugins(given?: Kept[]) {
   return {
     /** What a new app is sent after the themes. */
     messages: (): ServiceMessage[] => [list(), { type: "plugin_problems", problems }],
+    /** Whether plugin `id` is in use (switched on, usable, not stopped), as `Catalog::enabled`. */
+    inUse: (id: string) =>
+      plugins.some((p) => p.id === id && p.enabled && p.usable && p.stopped === null),
     install(from: PluginFrom): ServiceMessage[] {
       if (from.kind === "git") {
         if (!from.url.startsWith("https://"))
@@ -225,6 +249,10 @@ export function mockPlugins(given?: Kept[]) {
       }
       if (from.path === "/missing") return [failed(`${from.path}: No such file or directory`)];
       const name = from.path.split("/").at(-1) || "plugin";
+      if (name === EXAMPLE_FOLDER) {
+        const { adds: _adds, asks: _asks, ...example } = MOCK_EXAMPLE.plugin;
+        return [offer({ ...example, source: { kind: "folder", path: from.path } }, [], null)];
+      }
       const bad = from.path.includes("bad")
         ? ["grammars/prisma.json: there is none, and hive-plugin.json names it"]
         : [];

@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import type { PluginInfo, PluginReview, ServiceMessage } from "../protocol";
-import { addsOf, asksOf, asksOfGranted, MOCK_PLUGIN_LOG, mockPlugins } from "./mockPlugins";
+import {
+  addsOf,
+  asksOf,
+  asksOfGranted,
+  MOCK_EXAMPLE,
+  MOCK_PLUGIN_LOG,
+  mockPlugins,
+} from "./mockPlugins";
 
 // 31.2i: the mock service's plugins answer as `hive::plugins` would.
 
@@ -63,6 +70,43 @@ test("a folder is reviewed, then installed once confirmed", () => {
   expect(cancelled.id).toBe("plugin");
   plugins.cancel(cancelled.review);
   expect(plugins.confirm(cancelled.review)[0]).toMatchObject({ type: "plugin_failed" });
+});
+
+test("a folder named example-prisma-dusk is Hive's example plugin, in use once confirmed (31.2k)", () => {
+  const plugins = mockPlugins();
+  const path = "/home/mock/plugins/example-prisma-dusk";
+  const review = reviewOf(plugins.install({ kind: "folder", path }));
+  expect(review).toMatchObject({
+    id: "prisma-dusk",
+    name: "Prisma Dusk",
+    source: { kind: "folder", path },
+    adds: "1 grammar, 1 theme, 1 layout change",
+    asks: [],
+    problems: [],
+  });
+  expect(plugins.inUse("prisma-dusk")).toBe(false);
+  const after = listed(plugins.confirm(review.review));
+  expect(after.find((p) => p.id === "prisma-dusk")).toMatchObject({
+    enabled: true,
+    usable: true,
+    source: { kind: "folder", path },
+    adds: "1 grammar, 1 theme, 1 layout change",
+  });
+  expect(plugins.inUse("prisma-dusk")).toBe(true);
+  plugins.enable("prisma-dusk", false);
+  expect(plugins.inUse("prisma-dusk")).toBe(false);
+  // What it adds, as the service sends it.
+  expect(MOCK_EXAMPLE.grammars.map((g) => [g.plugin, g.name, g.files])).toEqual([
+    ["prisma-dusk", "Prisma", ["*.prisma"]],
+  ]);
+  expect(MOCK_EXAMPLE.theme.info).toMatchObject({
+    id: "prisma-dusk.dusk",
+    name: "Dusk",
+    plugin: { id: "prisma-dusk", name: "Prisma Dusk" },
+  });
+  expect(MOCK_EXAMPLE.layout.changes).toEqual([
+    { id: "panel.scripts", by: "prisma-dusk", to: "panel.rail", order: 1 },
+  ]);
 });
 
 test("Git: https only, docker's URL updates it with one more host", () => {
