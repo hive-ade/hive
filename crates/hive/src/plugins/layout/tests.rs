@@ -17,6 +17,7 @@ fn plugin(id: &str, extra: Json, enabled: bool) -> Plugin {
     Plugin {
         dir: PathBuf::new(),
         manifest,
+        grammars: Vec::new(),
         info: PluginInfo {
             id: id.into(),
             name: id.into(),
@@ -37,6 +38,7 @@ fn catalog(plugins: Vec<Plugin>) -> Catalog {
     Catalog {
         plugins,
         problems: Vec::new(),
+        grammars: Vec::new(),
     }
 }
 
@@ -489,7 +491,7 @@ fn sent_tells_the_layout_only_when_it_changed() {
     assert_eq!(sent.relayout(&user), None);
     let shown = sent.relayout(&json!([])).unwrap();
     assert_eq!(shown, resolve(&catalog(Vec::new()), &json!([])));
-    assert_eq!(*sent.messages()[2], shown);
+    assert_eq!(*sent.messages()[3], shown);
     assert_eq!(sent.relayout(&json!([])), None);
     // A plugin read again that changes it: sent with the list.
     let hider = plugin("hider", json!({"layout": [{"hide": "panel.files"}]}), true);
@@ -497,8 +499,8 @@ fn sent_tells_the_layout_only_when_it_changed() {
     assert_eq!(changed.len(), 2, "{changed:?}");
     assert!(matches!(&changed[1], Control::Layout { changes, .. } if changes.len() == 1));
     assert_eq!(
-        Sent::default().messages()[2],
-        Sent::new(&json!([])).messages()[2]
+        Sent::default().messages()[3],
+        Sent::new(&json!([])).messages()[3]
     );
 }
 

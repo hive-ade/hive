@@ -357,9 +357,10 @@ impl Conn {
 
     /// Next control frame, skipping terminal output, `worktree_status`, the themes (30.5c:
     /// `themes` and `theme`, sent after `settings` and whenever the themes folder changes; see
-    /// [`Conn::theme_control`]), the plugins (31.2a: `plugins` and `plugin_problems`, sent
-    /// after the themes; see [`Conn::plugin_control`]) and the layout (31.2e: after the
-    /// plugins, and when saved settings change it; see [`Conn::layout_control`]).
+    /// [`Conn::theme_control`]), the plugins (31.2a: `plugins` and `plugin_problems`, and
+    /// 31.2b's `plugin_grammars`, sent after the themes; see [`Conn::plugin_control`]) and the
+    /// layout (31.2e: after them, and when saved settings change it; see
+    /// [`Conn::layout_control`]).
     pub async fn any_control(&mut self) -> (u32, Control) {
         loop {
             let frame = self.next().await.expect("connection closed");
@@ -370,6 +371,7 @@ impl Conn {
                     | Control::Theme { .. }
                     | Control::Plugins { .. }
                     | Control::PluginProblems { .. }
+                    | Control::PluginGrammars { .. }
                     | Control::Layout { .. },
                 )
                 | Err(_) => {}
@@ -393,12 +395,15 @@ impl Conn {
         }
     }
 
-    /// The next `plugins` or `plugin_problems`, skipping every other frame.
+    /// The next `plugins`, `plugin_problems` or `plugin_grammars`, skipping every other frame.
     pub async fn plugin_control(&mut self) -> Control {
         loop {
             let frame = self.next().await.expect("connection closed");
-            if let Ok(message @ (Control::Plugins { .. } | Control::PluginProblems { .. })) =
-                frame.to_control()
+            if let Ok(
+                message @ (Control::Plugins { .. }
+                | Control::PluginProblems { .. }
+                | Control::PluginGrammars { .. }),
+            ) = frame.to_control()
             {
                 return message;
             }

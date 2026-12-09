@@ -384,6 +384,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::Plugins { .. }
         | Control::PluginProblems { .. }
         | Control::Layout { .. }
+        | Control::PluginGrammars { .. }
         | Control::PluginCommandFailed { .. }
         | Control::Sharing { .. }
         | Control::SharingFailed { .. }
@@ -517,7 +518,7 @@ tables! {
             | WorkflowStarted | WorkflowFailed | PushTarget | RestoreSessions | SessionLocated
             | SessionDeleted | DeleteSessionFailed | SessionMoved | MoveSessionFailed
             | Dirs | EditorTarget | Settings | SettingsFailed | Themes | Theme | Plugins
-            | PluginProblems | Layout | PluginCommandFailed | Sharing
+            | PluginProblems | Layout | PluginGrammars | PluginCommandFailed | Sharing
             | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled
             | CodeOpen | CodeEdit | CodeClose | CodeStatus | RestartCodeServer | TrustProject
             | GetCodeLog | CodeLog | ListCodeServers | CodeServers | Hover | HoverInfo

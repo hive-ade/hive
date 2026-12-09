@@ -1,0 +1,96 @@
+{
+  "grammars": [
+    {
+      "comment": {
+        "block": {
+          "close": "*/",
+          "open": "/*"
+        },
+        "line": "#"
+      },
+      "file": "grammars/dusk.json",
+      "files": [
+        "*.dusk"
+      ],
+      "name": "Dusk",
+      "plugin": "dusk-lang",
+      "states": {
+        "comment": [
+          {
+            "match": "\\*/",
+            "pop": true,
+            "token": "comment"
+          },
+          {
+            "match": "[^*]+",
+            "token": "comment"
+          },
+          {
+            "match": "\\*",
+            "token": "comment"
+          }
+        ],
+        "fname": [
+          {
+            "match": "\\s+",
+            "token": "plain"
+          },
+          {
+            "match": "[A-Za-z_]\\w*",
+            "pop": true,
+            "token": "function"
+          },
+          {
+            "match": "[^\\sA-Za-z_]",
+            "pop": true,
+            "token": "plain"
+          }
+        ],
+        "start": [
+          {
+            "match": "#.*",
+            "token": "comment"
+          },
+          {
+            "match": "/\\*",
+            "push": "comment",
+            "token": "comment"
+          },
+          {
+            "match": "\"(?:[^\"\\\\]|\\\\.)*\"",
+            "token": "string"
+          },
+          {
+            "match": "\\bfn\\b",
+            "push": "fname",
+            "token": "keyword"
+          },
+          {
+            "match": "\\b(?:let|if|else|return)\\b",
+            "token": "keyword"
+          },
+          {
+            "match": "\\b(?:true|false|nil)\\b",
+            "token": "constant"
+          },
+          {
+            "match": "\\b\\d+(?:\\.\\d+)?\\b",
+            "token": "constant"
+          },
+          {
+            "match": "\\b[A-Z]\\w*",
+            "token": "type"
+          },
+          {
+            "match": "[a-z_]\\w*",
+            "token": "name"
+          },
+          {
+            "match": "[-+*/=<>!:]+",
+            "token": "operator"
+          }
+        ]
+      }
+    }
+  ]
+}

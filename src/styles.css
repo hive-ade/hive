@@ -6420,6 +6420,17 @@ button.link:hover {
   color: var(--state-permission);
 }
 
+/* A plugin grammar stopped (31.2b): why its file shows plain text, above the text. */
+.grammar-stopped {
+  padding: 4px 8px 4px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--panel);
+  font-family: var(--font-sans);
+  font-size: var(--fs-small);
+  color: var(--state-permission);
+  overflow-wrap: anywhere;
+}
+
 /* The file's diagnostics (30.4b): a dot in its most serious one's colour, neutral for notes and
    hints (the state colours are too faint for text on the panel). */
 .code-status-count {

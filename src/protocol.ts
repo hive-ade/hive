@@ -46,6 +46,8 @@ export type ServiceMessage =
   // empty: the folder's or `plugins.json`'s). Kept for 31.2i's Settings → Plugins.
   | { type: "plugins"; plugins: PluginInfo[] }
   | { type: "plugin_problems"; problems: PluginProblem[] }
+  // 31.2b: the grammars of the plugins in use, for the editor's languages.
+  | { type: "plugin_grammars"; grammars: PluginGrammar[] }
   // 31.2e: the layout to show, the plugins' changes and the user's own `layout` merged by the
   // service: each slot's elements in order (a hidden one in none), the changes in effect, and
   // the problems of the user's `layout`. Only the local service sends it.
@@ -1515,6 +1517,47 @@ export type PluginCommand = { id: string; label: string };
 
 /** A problem of the plugins (31.2a): a plugin's, or the folder's (`plugin` empty). */
 export type PluginProblem = { plugin: string; message: string };
+
+/** What a plugin's grammar may colour a match as: the theme's syntax groups (31.2b). */
+export type GrammarToken =
+  | "keyword"
+  | "name"
+  | "function"
+  | "constant"
+  | "type"
+  | "operator"
+  | "comment"
+  | "string"
+  | "plain";
+
+/**
+ * A rule of a grammar's state (31.2b): `match` run at the reader's place as a sticky regex, what
+ * it matched coloured as `token`, then `next` replaces the state, `push` enters one over it, or
+ * `pop` goes back to the one below.
+ */
+export type GrammarRule = {
+  match: string;
+  token: GrammarToken;
+  next?: string;
+  push?: string;
+  pop?: boolean;
+};
+
+/**
+ * A language's highlighting from a plugin (31.2b, spike §5.1), checked by the service: run by
+ * Hive's own worker (`src/viewer/grammarWorker.ts`), never as plugin code.
+ */
+export type PluginGrammar = {
+  plugin: string;
+  /** Its file in the plugin, `grammars/<name>.json`. */
+  file: string;
+  name: string;
+  /** `*.<ending>` or a whole file name, as `code.servers`' `files`. */
+  files: string[];
+  comment: { line?: string; block?: { open: string; close: string } };
+  /** By name, `start` among them. */
+  states: Record<string, GrammarRule[]>;
+};
 
 /**
  * A layout change in effect (31.2e): the element, the plugin that made it (empty: the user's

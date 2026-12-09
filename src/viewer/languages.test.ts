@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
@@ -574,4 +574,19 @@ test("the style sheet gives each class its group's tokens, in One Dark's rule or
     expect({ name, dark: name in ONE_DARK.vars }).toEqual({ name, dark: true });
     expect({ name, light: name in ONE_LIGHT.vars }).toEqual({ name, light: true });
   }
+});
+
+test("the service's list of built-in languages is this one (31.2b)", async () => {
+  const { builtinLanguages } = await import("./languages");
+  const path = join(import.meta.dir, "../../crates/hive/src/plugins/languages.json");
+  const now = `${JSON.stringify(builtinLanguages(), null, 2)}\n`;
+  let before = "";
+  try {
+    before = readFileSync(path, "utf8");
+  } catch {}
+  // Written only when it changed (as the service's fixtures are): commit it then.
+  if (before !== now) writeFileSync(path, now);
+  expect(before === now, `${path} was stale and has been rewritten: commit it`).toBe(true);
+  expect(builtinLanguages().find((l) => l.name === "Prisma")?.extensions).toEqual(["prisma"]);
+  expect(builtinLanguages().find((l) => l.name === "TypeScript")?.extensions).toContain("ts");
 });

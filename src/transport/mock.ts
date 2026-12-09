@@ -16,6 +16,7 @@ import type {
   GhLogin,
   LineOrigin,
   LineSide,
+  PluginGrammar,
   PluginInfo,
   ProgressState,
   Project,
@@ -44,11 +45,18 @@ import type { Tray } from "../tray";
 import type { Transport } from ".";
 import { createMockCode, MOCK_LIBRARY, MOCK_LIBRARY_TEXT, wholeWords } from "./mockCode";
 import { createMockGit } from "./mockGit";
+import grammarsFixture from "./mockGrammars.json";
 import { createMockPulls } from "./mockPulls";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
 import { loadReplay, type ReplayEvent } from "./replay";
+
+/**
+ * The plugin grammars of the mock service (31.2b): `dusk-lang`'s Dusk for `*.dusk`, as the
+ * service checks and sends it (`mockGrammars.json`, written by `hive::plugins`' tests).
+ */
+export const MOCK_GRAMMARS = grammarsFixture.grammars as PluginGrammar[];
 
 /** The mock shell's prompt, marked as fish 4 marks it (OSC 133 `A`, 17.25). */
 const PROMPT = "\x1b]133;A\x07mock$ ";
@@ -1472,7 +1480,8 @@ export function createMockTransport(
   const themes = mockThemes();
   /**
    * The settings, then the themes and the theme shown (30.5c), then its plugins (31.2a, "Tidy
-   * bar" last when in use) and the layout (31.2e), as the service sends them.
+   * bar" last when in use), the plugins' grammars (31.2b) and the layout (31.2e), as the
+   * service sends them.
    */
   const settingsAndThemes = () => {
     later(settingsMessage());
@@ -1480,6 +1489,7 @@ export function createMockTransport(
     later(themes.theme(settings.appearance));
     const plugins = options.tidy ? [...(options.plugins ?? []), MOCK_TIDY] : options.plugins;
     if (plugins) later({ type: "plugins", plugins });
+    later({ type: "plugin_grammars", grammars: MOCK_GRAMMARS });
     later(mockLayout(options.tidy === true));
   };
   // The language servers (30.2a): `trust_project` is kept in the settings, as the service does.
