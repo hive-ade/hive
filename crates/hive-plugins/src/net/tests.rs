@@ -545,6 +545,15 @@ fn a_thread_the_system_will_not_start_fails() {
         "{refused:?}"
     );
     assert_eq!(spawn(STACK, || {}), Ok(()));
+    // The answer's reader, likewise: the request fails, saying why.
+    let server = serve(|_| answer("200 OK", &[], b"x"));
+    let mut net = routed(&[&GLOBAL.to_string()]);
+    net.reader = 1 << 60;
+    let refused = net.request(&grant(), &get(&url(&server, "/")), LONG);
+    assert!(
+        matches!(&refused, Err(Refusal::Failed(why)) if why.starts_with("no thread: ")),
+        "{refused:?}"
+    );
 }
 
 #[test]

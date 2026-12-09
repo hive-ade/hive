@@ -142,7 +142,8 @@ impl Guest {
         // Measured as it is written, given up past the limit: never the whole of a guest's
         // 100 MiB text, escaped.
         let mut counted = Counted(0);
-        if serde_json::to_writer(&mut counted, &args).is_err() {
+        let written = serde_json::to_writer(&mut counted, &args).is_ok();
+        if !(written && std::io::Write::flush(&mut counted).is_ok()) {
             let why = format!("its arguments are larger than {ARGS_LIMIT} bytes");
             return Ok(Err(Error::Failed(why)));
         }

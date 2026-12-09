@@ -126,6 +126,9 @@ pub struct Net {
     resolve: Arc<dyn Resolve>,
     /// When the last requests were made, at most [`RATE`].
     made: VecDeque<Instant>,
+    /// The stack of the thread that reads an answer ([`STACK`]; a test's may be one no system
+    /// gives).
+    pub(crate) reader: usize,
 }
 
 impl Default for Net {
@@ -204,6 +207,7 @@ impl Net {
         Self {
             resolve,
             made: VecDeque::new(),
+            reader: STACK,
         }
     }
 
@@ -224,7 +228,7 @@ impl Net {
         let host = url.domain().unwrap_or_default().to_owned();
         let addresses = self.lookup(&host, remaining(deadline)?)?;
         let client = self.client(&host, &addresses, &url, remaining(deadline)?)?;
-        send(&client, (method, request, url), deadline)
+        send(&client, (method, request, url), (deadline, self.reader))
     }
 
     /// One more request at `now`, unless [`RATE`] were made within the second before.
@@ -356,7 +360,7 @@ fn check(request: &Request) -> Result<Method, Refusal> {
 fn send(
     client: &Client,
     (method, request, url): (Method, &Request, Url),
-    deadline: Instant,
+    (deadline, reader): (Instant, usize),
 ) -> Result<Response, Refusal> {
     let mut builder = client.request(method, url).body(request.body.clone());
     for (name, value) in &request.headers {
@@ -373,7 +377,7 @@ fn send(
             (name.as_str().to_owned(), value)
         })
         .collect();
-    let body = body(answer, deadline, STACK)?;
+    let body = body(answer, deadline, reader)?;
     Ok(Response {
         status,
         headers,
