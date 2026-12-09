@@ -57,7 +57,7 @@ const EMPTY: string[] = [];
 export const inSlot = (layout: Layout, slot: Slot): string[] => layout.slots[slot] ?? EMPTY;
 
 /** How Settings names Hive's elements; a plugin's goes by its id. */
-const ELEMENT_NAMES: Record<string, string> = {
+export const ELEMENT_NAMES: Record<string, string> = {
   "titlebar.presence": "Who is here",
   "titlebar.update": "Update button",
   "titlebar.pending": "Notifications bell",

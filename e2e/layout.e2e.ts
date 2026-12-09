@@ -39,9 +39,14 @@ test("a plugin hides the update button and moves the version (31.2e)", async ({ 
   const part = dialog.getByRole("region", { name: "Layout" });
   const rows = part.getByRole("listitem");
   await expect(rows).toHaveText([
-    "Update button (titlebar.update)HiddenTidy bar",
-    "Version (statusbar.version)Moved to the status bar, left: 1 of 2Tidy bar",
+    "Update button (titlebar.update)HiddenTidy bar (tidy-bar)",
+    "Version (statusbar.version)Moved to the status bar, left: 1 of 2Tidy bar (tidy-bar)",
   ]);
-  // The list itself (the group's heading and help share every settings group's colours).
-  await expectNoAxeViolations(page, [".layout-changes"]);
+  // The list and the group's button (its heading and help share every settings group's
+  // colours).
+  await expect(part.getByRole("button", { name: "Open settings file" })).toBeVisible();
+  await expectNoAxeViolations(page, [
+    ".layout-changes",
+    'section[aria-labelledby="layout-title"] > button',
+  ]);
 });

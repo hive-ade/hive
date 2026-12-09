@@ -2239,15 +2239,20 @@ function LayoutPart() {
   const layout = useHive((s) => s.layout);
   const plugins = useHive((s) => s.plugins.plugins);
   const remote = useHive(onRemote);
-  const by = (id: string) =>
-    id === "" ? "Settings file" : (plugins.find((p) => p.id === id)?.name ?? id);
+  // A plugin always shows with its id, so none can pass for the settings file by its name.
+  const by = (id: string) => {
+    if (id === "") return "Settings file";
+    const name = plugins.find((p) => p.id === id)?.name;
+    return name ? `${name} (${id})` : id;
+  };
   const { changes, problems } = layout;
   return (
     <section className="field settings-group" aria-labelledby="layout-title">
       <h3 id="layout-title">Layout</h3>
       <p className="field-help">
         Plugins and <code>layout</code> in the settings file hide or move parts of the window; the
-        file's changes come last.
+        file's changes come last. A hand edit of the file applies when the service restarts, and
+        changing a setting here saves Hive's own copy over it.
       </p>
       {problems.map((p, i) => (
         // Two equal lines (two hand-typed copies) each keep a key.

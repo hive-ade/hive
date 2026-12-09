@@ -546,9 +546,14 @@ export function RightPanel() {
   const views = panelViews(project);
   const order = useHive((s) => inSlot(s.layout, "panel.rail"));
   const rail = railViews(views, order);
-  // A view the shown place lacks shows the rail's first (its files when none: every icon
-  // hidden). A view whose icon is hidden still shows when a command opened it (31.2e).
-  const shown = (views.find((v) => v.view === selected) ?? rail[0] ?? views[0]) as PanelViewEntry;
+  const opened = useHive((s) => s.panelViewOpened);
+  // A view whose icon the layout hides shows only when a command, a link or the rail opened it
+  // (31.2e); otherwise, as a view the shown place lacks, the rail's first shows (its files when
+  // every icon is hidden).
+  const picked = rail.some((v) => v.view === selected) || opened === selected;
+  const shown = ((picked ? views.find((v) => v.view === selected) : undefined) ??
+    rail[0] ??
+    views[0]) as PanelViewEntry;
   const width = useHive((s) => s.panelWidth);
   return (
     <aside

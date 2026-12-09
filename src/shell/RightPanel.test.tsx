@@ -1948,6 +1948,27 @@ test("a view whose icon is hidden still shows when opened; the arrows start from
   expect(document.querySelector(".panel-title")?.textContent).toBe("Comments");
 });
 
+test("a hidden view no command opened gives way to the rail's first (31.2e)", () => {
+  render(<RightPanel />);
+  // The default view, Files, with its icon hidden: the panel opens on the rail's first.
+  act(() => {
+    railed(RAIL.filter((x) => x !== "panel.files"));
+    setRightPanel("files");
+  });
+  expect(useHive.getState().panelViewOpened).toBeNull();
+  expect(document.querySelector(".panel-title")?.textContent).toBe("Diff");
+  expect(selectedIcons()).toEqual(["Diff"]);
+  // A view a worktree remembered, hidden too: the same.
+  act(() => useHive.setState({ panelView: "pulls", panelViewOpened: "comments" }));
+  act(() => railed(RAIL.filter((x) => x !== "panel.pulls")));
+  expect(document.querySelector(".panel-title")?.textContent).toBe("Files");
+  // Opened by a command: shown, with no icon selected.
+  act(() => setPanelView("pulls"));
+  expect(useHive.getState().panelViewOpened).toBe("pulls");
+  expect(document.querySelector(".panel-title")?.textContent).toBe("PRs");
+  expect(selectedIcons()).toEqual([]);
+});
+
 test("a view the place lacks shows the rail's first (31.2e)", () => {
   panel();
   act(() => {
