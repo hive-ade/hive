@@ -397,15 +397,9 @@ fn body(
     let (tx, rx) = mpsc::channel();
     spawn(stack, move || {
         let mut chunk = vec![0; CHUNK];
-        // Until the answer ends or fails, or nobody waits for it any more.
-        loop {
-            let read = answer.read(&mut chunk);
-            let end = !matches!(read, Ok(n) if n > 0);
-            let sent = tx.send(read.map(|n| chunk[..n].to_vec()));
-            if end || sent.is_err() {
-                break;
-            }
-        }
+        // Until nobody waits for more: its end (an empty chunk), its failure or the deadline
+        // ends the wait, and with it this.
+        while (tx.send(answer.read(&mut chunk).map(|n| chunk[..n].to_vec()))).is_ok() {}
     })?;
     let mut body = Vec::new();
     loop {

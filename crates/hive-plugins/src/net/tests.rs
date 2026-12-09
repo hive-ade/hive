@@ -545,6 +545,7 @@ fn a_thread_the_system_will_not_start_fails() {
         "{refused:?}"
     );
     assert_eq!(spawn(STACK, || {}), Ok(()));
+    assert_eq!(STACK, 262_144);
     // The answer's reader, likewise: the request fails, saying why.
     let server = serve(|_| answer("200 OK", &[], b"x"));
     let mut net = routed(&[&GLOBAL.to_string()]);
