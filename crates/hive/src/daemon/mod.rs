@@ -1248,9 +1248,9 @@ impl State {
     /// Reads the plugins again (the folder and `plugins.json`), off the runtime's threads, and
     /// sends every app what changed; a remote service has none. When the commands of the
     /// plugins in use changed, the settings follow, their keymap's problems checked again
-    /// (31.2d). Their servers follow, and their themes are read again when those changed
-    /// (31.2c).
-    async fn reload_plugins(self: &Arc<Self>) {
+    /// (31.2d). Their servers are kept for the files opened next, and their themes are read
+    /// again when those changed (31.2c).
+    async fn reload_plugins(&self) {
         let Some(dir) = self.plugins_dir.clone() else {
             return;
         };
@@ -1270,8 +1270,9 @@ impl State {
             self.to_app(0, &settings).await;
         }
         drop(sent);
+        // Taken by each file opened from now on (`code_view`); a server already running keeps
+        // going until it is idle.
         *self.plugin_servers_held() = servers;
-        self.code_settings();
         if themed {
             self.reload_themes().await;
         }
