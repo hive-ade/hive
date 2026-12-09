@@ -135,16 +135,18 @@ impl State {
     /// The plugins' host calls reach this state from now on (31.2g), the Keychain where there
     /// is one.
     pub(super) fn serve_plugins(self: &Arc<Self>) {
-        // The Keychain is macOS's (Windows is frozen, D17.0, and gets none).
-        let keychain = cfg!(target_os = "macos").then(|| Keychain::found(SECURITY.into()));
-        let found = keychain.flatten();
-        self.serve_plugins_with(found.map(|k| Arc::new(k) as Arc<dyn Secrets>));
+        let host = self.plugin_service(SECURITY.as_ref());
+        self.plugin_hosts.serve(Arc::new(host));
     }
 
-    /// [`State::serve_plugins`] with `secrets` as the Keychain.
-    pub(super) fn serve_plugins_with(self: &Arc<Self>, secrets: Option<Arc<dyn Secrets>>) {
-        let state = Arc::downgrade(self);
-        self.plugin_hosts.serve(Arc::new(Host { state, secrets }));
+    /// What the host calls reach: this state, and the Keychain through `security` when it is
+    /// there (macOS's only: Windows is frozen, D17.0, and gets none).
+    fn plugin_service(self: &Arc<Self>, security: &std::path::Path) -> Host {
+        let found = Keychain::found(security.to_path_buf());
+        Host {
+            state: Arc::downgrade(self),
+            secrets: found.map(|k| Arc::new(k) as Arc<dyn Secrets>),
+        }
     }
 
     /// Whether `context` is where this service may say a plugin's call is made (31.2g): here,
@@ -184,11 +186,12 @@ impl State {
         }
     }
 
-    /// The worktree shown is now `worktree` (the owner's `view`): `worktree-shown` when it
-    /// changed to one this service follows.
-    pub(super) async fn plugin_shown(&self, worktree: Option<String>) {
-        let followed =
-            worktree.filter(|w| tokio::task::block_in_place(|| self.projects.tree(w)).is_ok());
+    /// The worktree shown is now `worktree` (an app's `view`, the `owner`'s or not):
+    /// `worktree-shown` when the owner's changed to one this service follows. A teammate's view
+    /// is not where the user is.
+    pub(super) async fn plugin_shown(&self, owner: bool, worktree: Option<String>) {
+        let followed = (worktree.filter(|_| owner))
+            .filter(|w| tokio::task::block_in_place(|| self.projects.tree(w)).is_ok());
         let changed = {
             let mut shown =
                 (self.plugin_shown.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);

@@ -275,7 +275,7 @@ impl Net {
         };
         // The process's own TLS: once, and the same every time.
         let _ = rustls::crypto::ring::default_provider().install_default();
-        builder.build().map_err(|e| Refusal::Failed(said(&e)))
+        builder.build().map_err(failed)
     }
 }
 
@@ -329,7 +329,7 @@ fn send(client: &Client, request: &Request, url: Url) -> Result<Response, Refusa
     for (name, value) in &request.headers {
         builder = builder.header(name, value);
     }
-    let built = builder.build().map_err(|e| Refusal::Failed(said(&e)))?;
+    let built = builder.build().map_err(failed)?;
     let answer = client.execute(built).map_err(|e| failure(&e))?;
     let status = answer.status().as_u16();
     let headers = (answer.headers().iter())
@@ -347,7 +347,7 @@ fn send(client: &Client, request: &Request, url: Url) -> Result<Response, Refusa
         .map_err(|e| {
             // The client's own error, inside the reader's.
             let inner = e.get_ref().and_then(|e| e.downcast_ref::<reqwest::Error>());
-            inner.map_or_else(|| Refusal::Failed(said(&e)), failure)
+            inner.map_or(Refusal::Failed(said(&e)), failure)
         })?;
     if body.len() as u64 > RESPONSE_LIMIT {
         return Err(Refusal::Failed(format!(
@@ -359,6 +359,11 @@ fn send(client: &Client, request: &Request, url: Url) -> Result<Response, Refusa
         headers,
         body,
     })
+}
+
+/// [`failure`] of an error given away (for `map_err`).
+fn failed(error: reqwest::Error) -> Refusal {
+    failure(&error)
 }
 
 /// A client's error: a timeout, or why it failed.

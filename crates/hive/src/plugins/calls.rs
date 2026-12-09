@@ -28,6 +28,7 @@ use hive_protocol::plugin::host::{
 };
 use serde_json::{Value as Json, json};
 use tokio::io::AsyncReadExt;
+use tokio::process::{ChildStderr, ChildStdout};
 use tokio::time::Instant;
 
 use super::manifest::{Setting, SettingKind};
@@ -189,7 +190,7 @@ fn text<'a>(args: &'a Json, key: &str) -> Result<&'a str, Refusal> {
 /// `work` off the runtime's threads; one that panicked failed.
 async fn blocking(work: impl FnOnce() -> Done + Send + 'static) -> Done {
     let done = tokio::task::spawn_blocking(work).await;
-    done.unwrap_or_else(|e| Err(Refusal::failed(e)))
+    done.map_err(Refusal::failed)?
 }
 
 /// `files`: `read` of the `path` of `args`' worktree, a local one the service follows.
@@ -265,7 +266,7 @@ fn read_file(dir: &Path, path: &str) -> Done {
     inside(&root, path)?;
     // One gone since: not found.
     let opened = crate::file::open_inside(&root, path)
-        .and_then(|file| file.ok_or_else(|| io::ErrorKind::NotFound.into()));
+        .and_then(|file| file.ok_or(io::ErrorKind::NotFound.into()));
     let mut file = opened.map_err(|e| Refusal::failed(format_args!("{path}: {e}")))?;
     let read = crate::file::limited(&mut file).map_err(Refusal::failed)?;
     let crate::file::Side::Bytes(bytes) = read else {
@@ -375,8 +376,7 @@ async fn ran(mut command: tokio::process::Command, time: Duration) -> Done {
         .spawn()
         .map_err(Refusal::failed)?;
     let pid = child.id().unwrap_or_default();
-    let pipes = child.stdout.take().zip(child.stderr.take());
-    let (mut stdout, mut stderr) = pipes.ok_or_else(|| Refusal::failed("no output"))?;
+    let (mut stdout, mut stderr) = outputs(&mut child)?;
     let outputs = async {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let (mut out_open, mut err_open) = (true, true);
@@ -419,6 +419,12 @@ async fn ran(mut command: tokio::process::Command, time: Duration) -> Done {
         let _ = pid;
     }
     done
+}
+
+/// The outputs of `child`, started with both piped.
+fn outputs(child: &mut tokio::process::Child) -> Result<(ChildStdout, ChildStderr), Refusal> {
+    let pipes = child.stdout.take().zip(child.stderr.take());
+    pipes.ok_or(Refusal::Failed("its output could not be read".into()))
 }
 
 /// `agents`: every live agent.

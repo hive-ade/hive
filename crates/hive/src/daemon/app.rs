@@ -557,9 +557,7 @@ pub(super) async fn app_frame(
             session.watch(shown.and_then(|t| session.terminal_of(t)).unwrap_or(0));
             state.view().await;
             // The owner's view is where the plugins' events happen (31.2g).
-            if session.owner() {
-                state.plugin_shown(worktree.clone()).await;
-            }
+            state.plugin_shown(session.owner(), worktree.clone()).await;
             let viewed = super::presence::Viewed {
                 terminal,
                 worktree,

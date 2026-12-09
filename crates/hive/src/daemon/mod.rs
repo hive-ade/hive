@@ -1432,10 +1432,12 @@ impl State {
         let sent = self.plugins.lock().await;
         let found = sent.catalog().find(plugin);
         let manifest = found.and_then(|found| Some((found, found.enabled()?)));
+        // In use: it has its code.
         let entry = manifest.and_then(|(found, manifest)| {
-            Some((found, manifest.commands.iter().find(|c| c.id == command)?))
+            let entry = manifest.commands.iter().find(|c| c.id == command)?;
+            Some((found, entry, found.code()?))
         });
-        let Some((found, entry)) = entry else {
+        let Some((found, entry, code)) = entry else {
             let named = crate::plugins::clip(&format!("{plugin}.{command}"));
             return Err(format!("No plugin in use has the command {named:?}"));
         };
@@ -1446,8 +1448,7 @@ impl State {
                 "{name}: {label}: a plugin's views are not shown yet"
             ));
         }
-        // In use: it has its code.
-        found.code().ok_or_else(|| format!("{name} is not in use"))
+        Ok(code)
     }
 
     /// The `HIVE_*` environment (6.8) of a process in the `place` (`projects::place`) of its

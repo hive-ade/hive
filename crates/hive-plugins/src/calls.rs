@@ -35,6 +35,11 @@ fn refusal(why: &str) -> Error {
     }
 }
 
+/// An answer the call does not read.
+fn strange(value: &Json) -> Error {
+    Error::Failed(format!("the service answered {value}"))
+}
+
 /// The text of `value`.
 fn text(value: &Json) -> Option<String> {
     value.as_str().map(str::to_owned)
@@ -110,6 +115,13 @@ impl Guest {
         args: Json,
         read: fn(&Json) -> Option<T>,
     ) -> wasmtime::Result<Result<T, Error>> {
+        Ok(self
+            .answer(call, args)?
+            .and_then(|value| read(&value).ok_or(strange(&value))))
+    }
+
+    /// [`Guest::ask`]'s answer, its value as the service gave it.
+    fn answer(&mut self, call: &str, args: Json) -> wasmtime::Result<Result<Json, Error>> {
         if args.to_string().len() > ARGS_LIMIT {
             let why = format!("its arguments are larger than {ARGS_LIMIT} bytes");
             return Ok(Err(Error::Failed(why)));
@@ -118,9 +130,7 @@ impl Guest {
             .call(call, args)
             .map_err(wasmtime::Error::msg)?;
         Ok(match answer {
-            Answer::Value(value) => {
-                read(&value).ok_or_else(|| Error::Failed(format!("the service answered {value}")))
-            }
+            Answer::Value(value) => Ok(value),
             Answer::Error(why) => Err(refusal(&why)),
             Answer::Trap(why) | Answer::Timeout(why) => Err(Error::Failed(one_line(&why))),
         })

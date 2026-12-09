@@ -374,12 +374,14 @@ async fn events_go_to_the_plugins_in_use_that_asked_and_were_granted() {
         .await;
     until(tide(1)).await;
     // The worktree shown: told when it changes to one followed.
-    state.plugin_shown(Some(worktree.clone())).await;
+    // A teammate's view is not where the user is.
+    state.plugin_shown(false, Some(worktree.clone())).await;
+    state.plugin_shown(true, Some(worktree.clone())).await;
     until(tide(2)).await;
-    state.plugin_shown(Some(worktree.clone())).await;
-    state.plugin_shown(Some("/elsewhere".into())).await;
-    state.plugin_shown(None).await;
-    state.plugin_shown(Some(worktree.clone())).await;
+    state.plugin_shown(true, Some(worktree.clone())).await;
+    state.plugin_shown(true, Some("/elsewhere".into())).await;
+    state.plugin_shown(true, None).await;
+    state.plugin_shown(true, Some(worktree.clone())).await;
     until(tide(3)).await;
     // An agent changed: its state, title and activity.
     let mut agent = crate::states::Agent::new(1, std::time::Instant::now(), 0);
@@ -453,6 +455,20 @@ async fn the_timers_tick_until_the_service_ends() {
     timers.abort();
     // Served: the host calls reach it (the system's Keychain looked for, never asked).
     state.serve_plugins();
+}
+
+#[tokio::test]
+async fn the_keychain_is_served_where_its_program_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path(), "exit 0");
+    // A stand-in, never run here: only found.
+    let security = dir.path().join("security");
+    std::fs::write(&security, "").unwrap();
+    let served = state.plugin_service(&security);
+    assert!(served.secrets().is_some());
+    assert!(Arc::ptr_eq(&served.state.upgrade().unwrap(), &state));
+    let none = state.plugin_service(&dir.path().join("gone"));
+    assert!(none.secrets().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -576,7 +592,8 @@ async fn once_served_a_host_call_reaches_the_state() {
     answers(dir.path(), "answer1", &[host, result]);
     let state = state(dir.path(), &format!("ID=\"$2\"\n{RECORDING}"));
     state.reload_plugins().await;
-    state.serve_plugins_with(None);
+    let served = state.plugin_service(&dir.path().join("no-security"));
+    state.plugin_hosts.serve(Arc::new(served));
     let code = {
         let sent = state.plugins.lock().await;
         sent.catalog()

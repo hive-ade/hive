@@ -821,14 +821,23 @@ async fn the_store_is_the_plugins_own_file_within_its_limits() {
         panic!("read a store too large");
     };
     assert!(why.contains("larger than"), "{why}");
-    // A store whose folder cannot be made.
+    // A store that cannot be written (its new file's place taken by a folder).
     std::fs::remove_file(folder.join(STORAGE_FILE)).unwrap();
+    std::fs::create_dir(folder.join(format!("{STORAGE_FILE}.new"))).unwrap();
+    let Answer::Error(why) = ask("storage-set", json!({"key": "a", "value": "1"})).await else {
+        panic!("wrote over a folder");
+    };
+    assert!(why.starts_with("its store: "), "{why}");
+    // A store whose folder cannot be made.
+    std::fs::remove_dir(folder.join(format!("{STORAGE_FILE}.new"))).unwrap();
     std::fs::remove_dir(&folder).unwrap();
     std::fs::write(&folder, b"").unwrap();
     let Answer::Error(why) = ask("storage-set", json!({"key": "a", "value": "1"})).await else {
         panic!("wrote into a file");
     };
     assert!(why.starts_with("its store: "), "{why}");
+    let gone = std::fs::metadata(&folder).unwrap();
+    assert!(gone.is_file());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -845,4 +854,28 @@ async fn the_store_holds_exactly_its_most() {
     assert_eq!(set(STORAGE_LIMIT - 9).await, past);
     let file = env.fake.data.join("dusk").join(STORAGE_FILE);
     assert_eq!(std::fs::metadata(file).unwrap().len(), STORAGE_LIMIT as u64);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_cannot_start_or_be_read_fails() {
+    let env = Env::new();
+    // Found and runnable, but its interpreter is not there: the start itself fails.
+    env.program("broken", "");
+    let broken = env.bin().join("broken");
+    std::fs::write(&broken, "#!/nonexistent/sh\n").unwrap();
+    let granted = current(process(&["broken"]));
+    let run = json!({"program": "broken", "args": [], "cwd": env.at()});
+    let Answer::Error(why) = env.ask(granted, "run", run).await else {
+        panic!("a program that cannot start ran");
+    };
+    assert!(why.contains("No such file"), "{why}");
+    // A child whose outputs are not piped has none to read.
+    let mut child = tokio::process::Command::new("/bin/sh")
+        .args(["-c", "exit 0"])
+        .spawn()
+        .unwrap();
+    let refused = outputs(&mut child).err();
+    let why = Refusal::Failed("its output could not be read".into());
+    assert_eq!(refused, Some(why));
+    child.wait().await.unwrap();
 }
