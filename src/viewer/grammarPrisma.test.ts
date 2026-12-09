@@ -246,15 +246,18 @@ function readTime(line: string, stack: Stack) {
 const SHAPES = ["a", "a(", "((", "@", "@a.", '"', '\\"', "//", "1.", "-1", "a ", " ", "a:", "}{"];
 
 test("one long line is read in linear time in every state, as 30.1's mode was", () => {
+  // Earlier tests' garbage collected once, not before each shape: in the whole suite's heap a
+  // full collection takes long enough that one per shape outruns the test's time.
+  Bun.gc(true);
   for (const stack of STACKS) {
     for (const shape of SHAPES) {
       // A line 8 times longer takes about 8 times as long when reading is linear, 64 when
-      // quadratic: a ratio of CPU times (best of interleaved runs), never a wall-clock limit.
+      // quadratic: a ratio of CPU times (best of interleaved runs, which drops the pauses),
+      // never a wall-clock limit.
       const short = shape.repeat(Math.ceil(LINE_LIMIT / 8 / shape.length));
       const long = short.repeat(8).slice(0, LINE_LIMIT);
       let shortBest = Number.POSITIVE_INFINITY;
       let longBest = Number.POSITIVE_INFINITY;
-      Bun.gc(true);
       for (let run = 0; run < 3; run++) {
         shortBest = Math.min(shortBest, readTime(short, stack));
         longBest = Math.min(longBest, readTime(long, stack));
