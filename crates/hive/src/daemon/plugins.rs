@@ -137,10 +137,8 @@ impl State {
     pub(super) fn serve_plugins(self: &Arc<Self>) {
         // The Keychain is macOS's (Windows is frozen, D17.0, and gets none).
         let keychain = cfg!(target_os = "macos").then(|| Keychain::found(SECURITY.into()));
-        let secrets = keychain
-            .flatten()
-            .map(|keychain| Arc::new(keychain) as Arc<dyn Secrets>);
-        self.serve_plugins_with(secrets);
+        let found = keychain.flatten();
+        self.serve_plugins_with(found.map(|k| Arc::new(k) as Arc<dyn Secrets>));
     }
 
     /// [`State::serve_plugins`] with `secrets` as the Keychain.
