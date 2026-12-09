@@ -42,7 +42,7 @@ jobs:
             grep -qvE '\.md$|^docs/|^\.claude/(skills|agents)/' <<< "$files" ||
               grep -qx 'docs/architecture\.md' <<< "$files" ||
               code=false
-            grep -qE '^(src-tauri/|([^/]*/)?tauri[^/]*\.json$|Cargo\.(toml|lock)$|package\.json$|bun\.lock$|scripts/macos-bundle\.sh$|scripts/linux-smoke\.sh$|\.github/workflows/(macos|linux-remote)\.yml$)' <<< "$files" ||
+            grep -qE '^(src-tauri/|crates/hive-plugins/|([^/]*/)?tauri[^/]*\.json$|Cargo\.(toml|lock)$|package\.json$|bun\.lock$|scripts/macos-bundle\.sh$|scripts/linux-smoke\.sh$|\.github/workflows/(macos|linux-remote)\.yml$)' <<< "$files" ||
               bundle=false
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"

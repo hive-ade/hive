@@ -18,7 +18,8 @@
 #       timestamp, as notarization requires), else $HIVE_CERTIFICATE_SHA1 (the self-signed
 #       certificate, with the hardened runtime; no timestamp, which nothing here would check), else
 #       ad-hoc ("-").
-#   macos-bundle.sh sign-plugins <hive-plugins binary>
+#   macos-bundle.sh sign-plugins <hive-plugins binary> (the app and hive never get its entitlement:
+#       check fails on either holding it; smoke has it compile a committed component)
 #       Signs the plugins' process (TODO 31.2f) as sign-hive signs the service, with its own
 #       identifier and src-tauri/Plugins.entitlements (its compiled plugins are memory it runs).
 #   macos-bundle.sh check <Hive.app> [--developer-id | --self-signed <certificate SHA-1>]
@@ -69,6 +70,9 @@ ARCHS="arm64 x86_64"
 # The entitlements of the nested `hive-plugins` (TODO 31.2f): `wasmtime` compiles a plugin into
 # memory it then runs, which the hardened runtime allows only with this.
 PLUGINS_ENTITLEMENTS=src-tauri/Plugins.entitlements
+# A tiny plugin component `smoke` has the bundled hive-plugins compile (kept current by
+# hive-plugins' tests).
+PLUGIN_FIXTURE=${PLUGIN_FIXTURE:-crates/hive-plugins/tests/fixtures/plugin.wasm}
 
 # sign_nested <binary> <identifier> [<entitlements>]
 sign_nested() {
@@ -242,6 +246,12 @@ check() {
       die "the $arch entitlements do not allow the WebView's JIT"
     grep -q '<key>com.apple.security.automation.apple-events</key><true/>' <<<"${entitlements//[$'\t\n ']/}" ||
       die "the $arch entitlements do not allow the terminals' Apple Events"
+    # Only hive-plugins runs code it made: neither the app nor the service may.
+    ! grep -q 'com.apple.security.cs.allow-unsigned-executable-memory' <<<"$entitlements" ||
+      die "the $arch app entitlements allow unsigned executable memory"
+    entitlements=$(codesign --arch "$arch" -d --entitlements - --xml "$hive" 2>/dev/null) || true
+    ! grep -q 'com.apple.security.cs.allow-unsigned-executable-memory' <<<"$entitlements" ||
+      die "the $arch hive entitlements allow unsigned executable memory"
   done
 
   local key text
@@ -294,7 +304,10 @@ smoke() {
     echo "ok    $arch $version"
     version=$(arch "-$arch" "$1/Contents/Resources/hive-plugins" --version 2>&1) ||
       die "the $arch hive-plugins does not run"
-    echo "ok    $arch hive-plugins $version"
+    # A component compiled and checked: the signed build may run the code it makes.
+    checked=$(arch "-$arch" "$1/Contents/Resources/hive-plugins" check "$PLUGIN_FIXTURE" 2>&1) ||
+      die "the $arch hive-plugins does not compile a plugin: $checked"
+    echo "ok    $arch hive-plugins $version compiles a plugin"
   done
 
   local exe home pid tick

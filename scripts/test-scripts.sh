@@ -610,6 +610,22 @@ EOF
   seal --entitlements src-tauri/Entitlements.plist
   check "bundle: a hive-plugins without its entitlements fails" \
     'plugins_says "hive-plugins entitlements do not allow its compiled plugins"'
+  # Its entitlement is its own: on the app or the service, it fails.
+  new_plugins
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
+    '<key>com.apple.security.cs.allow-jit</key><true/>' \
+    '<key>com.apple.security.automation.apple-events</key><true/>' \
+    '<key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>' \
+    '</dict></plist>' >"$tmp/both.plist"
+  seal --entitlements "$tmp/both.plist"
+  check "bundle: an app allowed unsigned executable memory fails" \
+    'plugins_says "app entitlements allow unsigned executable memory"'
+  codesign --force --sign - --identifier com.lucas.hive.service --entitlements src-tauri/Plugins.entitlements \
+    "$app/Contents/Resources/hive" 2>/dev/null
+  seal --entitlements src-tauri/Entitlements.plist
+  check "bundle: a hive allowed unsigned executable memory fails" \
+    'plugins_says "hive entitlements allow unsigned executable memory"'
+  scripts/macos-bundle.sh sign-hive "$app/Contents/Resources/hive" 2>/dev/null
   new_plugins
   seal --entitlements src-tauri/Entitlements.plist
   check "bundle: with hive-plugins again, it passes" 'bundle_check'
@@ -812,7 +828,10 @@ EOF
   cat >"$smoke_app/Contents/Resources/hive-plugins" <<'EOF'
 #!/bin/sh
 [ "$FAKE_ARCH" != "$FAKE_PLUGINS_BROKEN" ] || exit 1
-echo "0.1.0" >&2
+case $1 in
+  check) [ "$FAKE_ARCH" != "$FAKE_PLUGINS_NO_JIT" ] && [ -f "$2" ] || { echo "no JIT" >&2; exit 1; }; echo ok >&2 ;;
+  *) echo "0.1.0" >&2 ;;
+esac
 EOF
   cat >"$smoke_app/Contents/MacOS/smoke-app" <<'EOF'
 #!/bin/sh
@@ -825,8 +844,8 @@ EOF
   export FAKE_ARCH_LOG=$tmp/arch.log FAKE_APP_HOME=$tmp/app.home SMOKE_APP_TICKS=2
   smoke_run() { env PATH="$tmp/fake-arch:$PATH" GITHUB_ACTIONS=1 "$@" scripts/macos-bundle.sh smoke "$smoke_app" 2>&1; }
   check "smoke: both slices and the Intel app pass" 'smoke_run >/dev/null'
-  check "smoke: it runs hive and hive-plugins in both architectures, then the app in x86_64" \
-    '[ "$(tr "\n" " " <"$FAKE_ARCH_LOG")" = "-arm64 $smoke_app/Contents/Resources/hive -arm64 $smoke_app/Contents/Resources/hive-plugins -x86_64 $smoke_app/Contents/Resources/hive -x86_64 $smoke_app/Contents/Resources/hive-plugins -x86_64 $smoke_app/Contents/MacOS/smoke-app " ]'
+  check "smoke: it runs hive and hive-plugins (twice: its version, a check) in both architectures, then the app in x86_64" \
+    '[ "$(tr "\n" " " <"$FAKE_ARCH_LOG")" = "-arm64 $smoke_app/Contents/Resources/hive -arm64 $smoke_app/Contents/Resources/hive-plugins -arm64 $smoke_app/Contents/Resources/hive-plugins -x86_64 $smoke_app/Contents/Resources/hive -x86_64 $smoke_app/Contents/Resources/hive-plugins -x86_64 $smoke_app/Contents/Resources/hive-plugins -x86_64 $smoke_app/Contents/MacOS/smoke-app " ]'
   check "smoke: the app has a temporary HOME, gone after" \
     '[ "$(cat "$FAKE_APP_HOME")" != "$HOME" ] && [ ! -e "$(cat "$FAKE_APP_HOME")" ]'
   check "smoke: outside CI it refuses" \
@@ -836,6 +855,8 @@ EOF
   check "smoke: a hive that does not run in arm64 fails" '! smoke_run FAKE_BROKEN=-arm64 >/dev/null'
   check "smoke: a hive-plugins that does not run fails" \
     '[[ $(smoke_run FAKE_PLUGINS_BROKEN=-x86_64) == *"x86_64 hive-plugins does not run"* ]]'
+  check "smoke: a hive-plugins that cannot compile a plugin fails" \
+    '[[ $(smoke_run FAKE_PLUGINS_NO_JIT=-arm64) == *"arm64 hive-plugins does not compile a plugin: no JIT"* ]]'
   check "smoke: slices of different versions fail" '[[ $(smoke_run FAKE_OLDER=-x86_64) == *"slices disagree"* ]]'
   check "smoke: another answer fails" '[[ $(smoke_run FAKE_OTHER=-x86_64) == *"answers: not it"* ]]'
   check "smoke: an app that ends at once fails" '[[ $(smoke_run FAKE_APP_ENDS=1) == *"x86_64 app ended"* ]]'
