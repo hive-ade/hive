@@ -714,6 +714,15 @@ async fn a_folder_is_installed_switched_granted_and_removed_through_the_app() {
     };
     app.send(0, off).await;
     assert!(!next_list(&mut app).await[0].enabled);
+    // On again, and off for the rest.
+    let switch = |enabled| Control::PluginEnable {
+        id: "dusk".into(),
+        enabled,
+    };
+    app.send(0, switch(true)).await;
+    assert!(next_list(&mut app).await[0].enabled);
+    app.send(0, switch(false)).await;
+    assert!(!next_list(&mut app).await[0].enabled);
     // No plugin from Git: nothing to update.
     app.send(0, Control::PluginCheckUpdates).await;
     let none = Control::PluginUpdates {
