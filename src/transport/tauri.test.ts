@@ -193,6 +193,7 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.enablePlugin("dusk", false);
   await tauriTransport.grantPlugin("dusk", "notify", true);
   await tauriTransport.checkPluginUpdates();
+  await tauriTransport.runPluginCommand("docker", "restart", "gpu-box", "/r");
   await tauriTransport.listUninstall(true, false);
   await tauriTransport.uninstall(false, true);
   await tauriTransport.checkUpdate();
@@ -313,6 +314,10 @@ test("terminal and project actions call their commands", async () => {
     ["plugin_enable", { id: "dusk", enabled: false }],
     ["plugin_grant", { id: "dusk", permission: "notify", granted: true }],
     ["plugin_check_updates", {}],
+    [
+      "run_plugin_command",
+      { plugin: "docker", command: "restart", shownHost: "gpu-box", worktree: "/r" },
+    ],
     ["list_uninstall", { keepData: true, accounts: false }],
     ["uninstall", { keepData: false, accounts: true }],
     ["check_update", { manual: false }],

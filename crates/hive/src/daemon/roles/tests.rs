@@ -568,6 +568,15 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Owner,
         ),
         (
+            Control::RunPluginCommand {
+                plugin: "docker".into(),
+                command: "restart".into(),
+                host: None,
+                worktree: Some("/r".into()),
+            },
+            Owner,
+        ),
+        (
             Control::PluginGrant {
                 id: "dusk".into(),
                 permission: hive_protocol::plugin::PluginPermission::Files,
@@ -836,6 +845,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "PluginReview",
     "PluginUpdates",
     "PluginFailed",
+    "PluginCommandFailed",
     "Sharing",
     "SharingFailed",
     "Busy",

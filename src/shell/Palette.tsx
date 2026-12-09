@@ -13,7 +13,7 @@ import { shortcutText } from "../keymap";
 import { people, placeText, shownName } from "../presence";
 import { whoWrote } from "../provenance";
 import { runScript, worktreeScripts } from "../scripts";
-import { COMMANDS, commandHolds, currentProject, goToAgent } from "../shortcuts";
+import { commandHolds, commandsOf, currentProject, goToAgent } from "../shortcuts";
 import {
   codeKey,
   type HiveState,
@@ -193,11 +193,15 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
   const tab = shownTab(s);
   const pin = tab && isPinned(s, tab) ? "Unpin the tab" : "Pin the tab";
   const offered = (id: string) => id !== "palette" && (id !== "pin-tab" || !!tab);
-  const commands = COMMANDS.filter((c) => offered(c.id) && commandHolds(c, s)).map((c) => ({
-    label: c.id === "pin-tab" ? pin : c.label,
-    keys: shortcutText(c.id) || undefined,
-    run: c.run,
-  }));
+  // The plugins' commands in use too (31.2d), after the app's, as "<plugin>: <label>".
+  const all = commandsOf(s.plugins.plugins);
+  const commands = all
+    .filter((c) => offered(c.id) && commandHolds(c, s))
+    .map((c) => ({
+      label: c.id === "pin-tab" ? pin : c.label,
+      keys: shortcutText(c.id) || undefined,
+      run: c.run,
+    }));
   return [...commands, ...extra];
 }
 

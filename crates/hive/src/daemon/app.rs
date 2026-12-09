@@ -617,7 +617,7 @@ pub(super) async fn app_frame(
                 None => state.settings.set_with(settings, &using, &using_gh),
             };
             let reply = match tokio::task::block_in_place(set) {
-                Ok(settings) => crate::settings::message(settings),
+                Ok(settings) => state.settings.message(settings),
                 Err(message) => Control::SettingsFailed { message },
             };
             let saved = matches!(reply, Control::Settings { .. });
@@ -638,7 +638,7 @@ pub(super) async fn app_frame(
         }
         Ok(Control::CreateAccount { name }) => {
             let reply = match tokio::task::block_in_place(|| state.settings.create_account(&name)) {
-                Ok(settings) => crate::settings::message(settings),
+                Ok(settings) => state.settings.message(settings),
                 Err(message) => Control::SettingsFailed { message },
             };
             state.changed(session, &reply).await;
@@ -659,7 +659,7 @@ pub(super) async fn app_frame(
             };
             if let Some(settings) = settings {
                 state
-                    .changed(session, &crate::settings::message(settings))
+                    .changed(session, &state.settings.message(settings))
                     .await;
             }
             if let Some(message) = why {
@@ -763,6 +763,10 @@ pub(super) async fn app_frame(
             let grant = Change::Grant(id, permission, granted);
             state.plugin_change(session, grant).await;
         }
+        // Its context (`host`, `worktree`) is 31.2f's, which runs the plugin's code.
+        Ok(Control::RunPluginCommand {
+            plugin, command, ..
+        }) => state.run_plugin_command(session, plugin, command).await,
         Ok(Control::GetShared) => {
             let shared = tokio::task::block_in_place(|| crate::shared::list(&state.shared_dir()));
             state.reply(session, 0, &shared);

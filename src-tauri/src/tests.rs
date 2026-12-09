@@ -1894,6 +1894,17 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     assert_eq!(service.control().await, (0, grant));
     hive.plugin_check_updates().unwrap();
     assert_eq!(service.control().await, (0, Control::PluginCheckUpdates));
+    // A plugin's command (31.2d) goes with its context.
+    let (host, worktree) = (Some("gpu".to_owned()), Some("/r".to_owned()));
+    hive.run_plugin_command("docker".into(), "restart".into(), host, worktree)
+        .unwrap();
+    let run = Control::RunPluginCommand {
+        plugin: "docker".into(),
+        command: "restart".into(),
+        host: Some("gpu".into()),
+        worktree: Some("/r".into()),
+    };
+    assert_eq!(service.control().await, (0, run));
     service
         .send(0, Control::Projects { projects: vec![] })
         .await;
@@ -2509,6 +2520,8 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     let files = hive_protocol::plugin::PluginPermission::Files;
     assert_eq!(hive.plugin_grant("d".into(), files, true), not_connected);
     assert_eq!(hive.plugin_check_updates(), not_connected);
+    let run = hive.run_plugin_command("d".into(), "r".into(), None, None);
+    assert_eq!(run, not_connected);
     assert_eq!(hive.get_diagnostics(), not_connected);
     assert_eq!(hive.search_files("/r".into(), "q".into()), not_connected);
     assert_eq!(
@@ -2936,7 +2949,8 @@ fn commands_reach_the_managed_hive() {
             plugin_remove,
             plugin_enable,
             plugin_grant,
-            plugin_check_updates
+            plugin_check_updates,
+            run_plugin_command
         ])
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -3203,6 +3217,10 @@ fn commands_reach_the_managed_hive() {
             &json!({"id": "dusk", "permission": "notify", "granted": false}),
         ),
         ("plugin_check_updates", &json!({})),
+        (
+            "run_plugin_command",
+            &json!({"plugin": "docker", "command": "restart", "shownHost": null, "worktree": "/r"}),
+        ),
     ] {
         assert_eq!(invoke(&webview, cmd, args.clone()), not_connected, "{cmd}");
     }
@@ -5293,6 +5311,29 @@ fn the_menus_command_items_take_their_keys_from_the_keymap() {
         keys(json!({"close-tab": ["Hyper+W"]}))[2],
         ("close-tab", Some("Super+W".to_owned()))
     );
+    // A plugin's command (31.2d) comes after Hive's: its entry takes a default, as any entry
+    // does, but never a chord a Hive command's own entry holds.
+    let plugin = json!({"docker.restart": ["Cmd+,", "Shift+Cmd+B"], "toggle-panel": "Shift+Cmd+B"});
+    assert_eq!(
+        keys(plugin),
+        owned(&[
+            ("settings", None),
+            ("toggle-panel", Some("Shift+Super+B")),
+            ("close-tab", Some("Super+W")),
+        ])
+    );
+    // An id that is no command and not a plugin's (a typo) takes nothing.
+    assert_eq!(keys(json!({"palete": "Cmd+,"})), owned(&defaults));
+    // Only the entries the keymap reads (the first 128) count.
+    let mut many: serde_json::Map<String, Value> = (0..128)
+        .map(|n| (format!("a.c{n:03}"), json!("Cmd+J")))
+        .collect();
+    many.insert("z.late".into(), json!("Cmd+,"));
+    // (The keys are read sorted: `z.late` is the 129th.)
+    let settings = ("settings", Some("Super+,".to_owned()));
+    assert_eq!(keys(Value::Object(many.clone()))[0], settings);
+    many.insert("a.b".into(), json!("Cmd+,"));
+    assert_eq!(keys(Value::Object(many))[0], ("settings", None));
     // Each one is a Hive item of the menu, whose built-in key is that default.
     for (id, default) in COMMAND_ITEMS {
         let keys = MENUS

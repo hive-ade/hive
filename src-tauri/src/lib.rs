@@ -2940,6 +2940,25 @@ impl Host {
         self.opens()?.send(0, &Control::OpenTheme { id })
     }
 
+    /// Runs a plugin's command (31.2d) with its context, `host` (the shown host's alias) and
+    /// `worktree`; the answer arrives as `plugin_command_failed` when it does not run. Plugins
+    /// are this Mac's: a remote host's is refused.
+    pub fn run_plugin_command(
+        &self,
+        plugin: String,
+        command: String,
+        host: Option<String>,
+        worktree: Option<String>,
+    ) -> Result<(), String> {
+        let run = Control::RunPluginCommand {
+            plugin,
+            command,
+            host,
+            worktree,
+        };
+        self.opens()?.send(0, &run)
+    }
+
     /// The answer arrives as `editor_target` with an empty `worktree` and the `path` `themes`.
     pub fn open_themes_folder(&self) -> Result<(), String> {
         self.opens()?.send(0, &Control::OpenThemesFolder)
@@ -4914,6 +4933,20 @@ pub mod commands {
     #[tauri::command]
     pub fn plugin_check_updates(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
         hive.on(host.as_deref())?.plugin_check_updates()
+    }
+
+    /// To the local service always (plugins are this Mac's, 31.2d); `shown_host` is the
+    /// command's context, never where it goes.
+    #[tauri::command]
+    pub fn run_plugin_command(
+        hive: State<'_, Hive>,
+        plugin: String,
+        command: String,
+        shown_host: Option<String>,
+        worktree: Option<String>,
+    ) -> Result<(), String> {
+        hive.on(None)?
+            .run_plugin_command(plugin, command, shown_host, worktree)
     }
 
     /// What the UI does on a double click on the empty title bar (macOS): `zoom`, `minimize`

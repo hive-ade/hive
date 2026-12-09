@@ -49,6 +49,7 @@ const INSTALLED: PluginInfo[] = [
     permissions: NONE,
     granted: NONE,
     contributes: COUNTS,
+    commands: [],
   },
   {
     id: "docker",
@@ -61,6 +62,7 @@ const INSTALLED: PluginInfo[] = [
     permissions: { ...NONE, process: ["docker"], notify: true },
     granted: { ...NONE, process: ["docker"] },
     contributes: { ...COUNTS, commands: 1, views: 1, status: 1, code: true },
+    commands: [],
   },
   {
     id: "dusk",
@@ -73,6 +75,7 @@ const INSTALLED: PluginInfo[] = [
     permissions: NONE,
     granted: NONE,
     contributes: { ...COUNTS, themes: 1 },
+    commands: [],
   },
 ];
 
@@ -97,9 +100,9 @@ export function asksOf(p: PluginPermissions): string[] {
 type Offer = { review: PluginReview; info: PluginInfo };
 
 /** The plugins of the mock service, and its answers to the plugin requests. */
-export function mockPlugins() {
-  let plugins = INSTALLED.map((p) => ({ ...p }));
-  let problems = PROBLEMS;
+export function mockPlugins(given?: PluginInfo[]) {
+  let plugins = (given ?? INSTALLED).map((p) => ({ ...p }));
+  let problems = given ? [] : PROBLEMS;
   const offers = new Map<number, Offer>();
   let next = 1;
   const list = (): ServiceMessage => ({ type: "plugins", plugins });
@@ -215,5 +218,6 @@ function newPlugin(name: string, source: PluginInfo["source"]): PluginInfo {
     permissions: NONE,
     granted: NONE,
     contributes: { ...COUNTS, grammars: 1, themes: 1 },
+    commands: [],
   };
 }

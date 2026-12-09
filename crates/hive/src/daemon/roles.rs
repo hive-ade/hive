@@ -253,6 +253,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::PluginGrant { .. }
         | Control::PluginCheckUpdates
         | Control::PluginDev { .. }
+        // Plugins are the owner's (31.2a): a teammate is sent none, so runs none (31.2d).
+        | Control::RunPluginCommand { .. }
         | Control::ListUninstall { .. }
         | Control::Uninstall { .. }
         // Code intelligence (30.2a): its servers run the project's build tools, on the owner's
@@ -393,6 +395,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::PluginReview { .. }
         | Control::PluginUpdates { .. }
         | Control::PluginFailed { .. }
+        | Control::PluginCommandFailed { .. }
         | Control::Sharing { .. }
         | Control::SharingFailed { .. }
         | Control::Busy { .. }
@@ -516,7 +519,7 @@ tables! {
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing
             | SetSharing | OpenSettingsFile | GetDiagnostics | GetShared | OpenShared
-            | ListThemes | CreateTheme | OpenTheme | OpenThemesFolder
+            | ListThemes | CreateTheme | OpenTheme | OpenThemesFolder | RunPluginCommand
             | PluginInstall | PluginDev | PluginReview | PluginConfirm | PluginCancel
             | PluginRemove | PluginEnable | PluginGrant | PluginCheckUpdates | PluginUpdates
             | PluginFailed
@@ -528,7 +531,7 @@ tables! {
             | WorkflowStarted | WorkflowFailed | PushTarget | RestoreSessions | SessionLocated
             | SessionDeleted | DeleteSessionFailed | SessionMoved | MoveSessionFailed
             | Dirs | EditorTarget | Settings | SettingsFailed | Themes | Theme | Plugins
-            | PluginProblems | Sharing
+            | PluginProblems | PluginCommandFailed | Sharing
             | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled
             | CodeOpen | CodeEdit | CodeClose | CodeStatus | RestartCodeServer | TrustProject
             | GetCodeLog | CodeLog | ListCodeServers | CodeServers | Hover | HoverInfo

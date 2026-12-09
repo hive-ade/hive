@@ -15,6 +15,7 @@ import type {
   GhLogin,
   LineOrigin,
   LineSide,
+  PluginInfo,
   ProgressState,
   Project,
   ReviewComment,
@@ -1103,6 +1104,11 @@ export type MockOptions = {
   claude?: boolean;
   /** Whether it may be shared (29.12): a remote Linux host's; false when left out. */
   shareable?: boolean;
+  /**
+   * Its plugins (31.2a), sent after the themes as the service sends them; when left out, it sends
+   * no `plugins` (as a remote service).
+   */
+  plugins?: PluginInfo[];
 };
 
 /** Why the fake service cannot be shared (29.12): the service's own words. */
@@ -1397,21 +1403,26 @@ export function createMockTransport(
   let copied = "";
   // Kept in memory; the real service checks the ranges and saves them.
   let settings: Settings = options.settings ?? DEFAULT_SETTINGS;
+  /** The plugins in use (31.2d): enabled and usable, as the service's `Catalog::enabled`. */
+  const pluginsInUse = (options.plugins ?? []).filter((p) => p.enabled && p.usable);
+  /** Their commands as the keymap names them, `<plugin>.<id>`. */
+  const pluginCommands = pluginsInUse.flatMap((p) => p.commands.map((c) => `${p.id}.${c.id}`));
   /** The settings with the keymap's problems, as the service sends them (28.7). */
   const settingsMessage = (): ServiceMessage => ({
     type: "settings",
     settings,
-    problems: keymapProblems(settings.keymap, platform()),
+    problems: keymapProblems(settings.keymap, platform(), pluginCommands),
   });
   /** Its themes folder (30.5): the built-ins, a fine theme and a broken one. */
   const themes = mockThemes();
   /** The settings, then the themes and the theme shown, as the service sends them (30.5c). */
   /** Its plugins (31.2i): sent after the themes, as the service does (31.2a). */
-  const plugins = mockPlugins();
+  const plugins = mockPlugins(options.plugins);
   const settingsAndThemes = () => {
     later(settingsMessage());
     later(themes.themes());
     later(themes.theme(settings.appearance));
+    if (options.plugins) later({ type: "plugins", plugins: options.plugins });
   };
   const answer = (messages: ServiceMessage[]) => {
     for (const message of messages) later(message);
@@ -1668,7 +1679,7 @@ export function createMockTransport(
     if (failure) return;
     settingsAndThemes();
     // The plugins after the themes (31.2a); a reloaded UI keeps the ones it has.
-    answer(plugins.messages());
+    if (!options.plugins) answer(plugins.messages());
     sendSpaces();
     later({ type: "projects", projects });
     if (scenario === "states") {
@@ -1928,6 +1939,16 @@ export function createMockTransport(
           : `No theme ${id} in ~/.hive/themes`;
       const windows_path = error ? null : `/home/mock/.hive/${path}`;
       later({ type: "editor_target", worktree: "", path, reveal: false, windows_path, error });
+    },
+    async runPluginCommand(plugin, command) {
+      // As the service before 31.2f runs plugins' code: never run, and why.
+      const owner = pluginsInUse.find((p) => p.id === plugin);
+      const found = owner?.commands.find((c) => c.id === command);
+      const message =
+        owner && found
+          ? `${owner.name}: ${found.label}: the plugin is not running`
+          : `No plugin in use has the command ${JSON.stringify(`${plugin}.${command}`)}`;
+      later({ type: "plugin_command_failed", plugin, command, message });
     },
     async openThemesFolder() {
       const windows_path = "/home/mock/.hive/themes";

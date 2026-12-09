@@ -39,6 +39,9 @@ pub struct Store {
     /// ([`Store::migrate_account`]): `Some(None)` for the default account or a folder no
     /// account has.
     selected: Mutex<Option<Option<String>>>,
+    /// The `<plugin>.<id>` commands of the plugins in use (31.2d), which the keymap may bind:
+    /// none until the plugins are read ([`Store::set_plugin_commands`]).
+    plugin_commands: Mutex<Vec<String>>,
 }
 
 impl Store {
@@ -64,6 +67,7 @@ impl Store {
             current: Mutex::new(current),
             accounts: PathBuf::new(),
             selected: Mutex::new(selected),
+            plugin_commands: Mutex::default(),
         }
     }
 
@@ -104,6 +108,28 @@ impl Store {
         self.current().clone()
     }
 
+    /// The `<plugin>.<id>` commands of the plugins in use (31.2d).
+    fn plugin_commands(&self) -> Vec<String> {
+        let commands = self.plugin_commands.lock();
+        commands.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Takes the `<plugin>.<id>` commands of the plugins in use (31.2d), read again; whether
+    /// they changed, and with them the keymap's problems.
+    pub fn set_plugin_commands(&self, commands: Vec<String>) -> bool {
+        let known = self.plugin_commands.lock();
+        let mut known = known.unwrap_or_else(PoisonError::into_inner);
+        let changed = *known != commands;
+        *known = commands;
+        changed
+    }
+
+    /// The `settings` message for `settings`, with the keymap's problems: a plugin's command is
+    /// known while the plugin is in use ([`message`]).
+    pub fn message(&self, settings: Settings) -> Control {
+        message(settings, &self.plugin_commands())
+    }
+
     /// [`Store::set_with`] where no space uses an account.
     #[cfg(test)]
     pub fn set(&self, settings: Settings) -> Result<Settings, String> {
@@ -121,7 +147,7 @@ impl Store {
         using: &dyn Fn(&str) -> Option<String>,
         using_gh: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Settings, String> {
-        tidy(&mut settings);
+        tidy(&mut settings, &self.plugin_commands());
         check(&settings)?;
         let mut current = self.current();
         let known = &current.0.claude.accounts;
@@ -409,7 +435,8 @@ fn read(file: &Path) -> io::Result<(Settings, Option<Option<String>>)> {
         .and_then(|c| c.get("account"))
         .map(|a| a.as_str().map(|dir| spaces::trimmed(dir).to_owned()));
     let mut settings: Settings = serde_json::from_value(value).map_err(io::Error::other)?;
-    tidy(&mut settings);
+    // No plugin is read yet: their entries stay as written until the next save.
+    tidy(&mut settings, &[]);
     check(&settings).map_err(io::Error::other)?;
     // Compared as both are kept (22.2): `/x/` and `/x` are one folder.
     let accounts = &settings.claude.accounts;
@@ -442,17 +469,19 @@ fn save(file: &Path, settings: &Settings) -> io::Result<()> {
 }
 
 /// The `settings` message for `settings`, with the keymap's problems (28.7): a bad keymap
-/// entry is ignored and listed, never a refused file.
-pub fn message(settings: Settings) -> Control {
-    let problems = keymap::check(&settings.keymap, keymap::CURRENT);
+/// entry is ignored and listed, never a refused file. `plugins`: the `<plugin>.<id>` commands of
+/// the plugins in use (31.2d), which it may bind.
+pub fn message(settings: Settings, plugins: &[String]) -> Control {
+    let problems = keymap::check(&settings.keymap, keymap::CURRENT, plugins);
     Control::Settings { settings, problems }
 }
 
 /// Each account's folder without trailing separators ([`spaces::trimmed`], 22.2), as a space
 /// names it: before [`check`], which would take `/x/` for a blank or padded folder. The
-/// keymap's valid entries in one form (28.7, [`keymap::normalize`]).
-fn tidy(settings: &mut Settings) {
-    keymap::normalize(&mut settings.keymap, keymap::CURRENT);
+/// keymap's valid entries in one form (28.7, [`keymap::normalize`]), `plugins` its known plugin
+/// commands.
+fn tidy(settings: &mut Settings, plugins: &[String]) {
+    keymap::normalize(&mut settings.keymap, keymap::CURRENT, plugins);
     for account in &mut settings.claude.accounts {
         account.config_dir = spaces::trimmed(&account.config_dir).to_owned();
     }
@@ -887,7 +916,7 @@ mod tests {
             serde_json::json!({"comment": 3, "palette": "Ctrl+Shift+K", "palete": "Ctrl+J"});
         assert_eq!(settings.keymap.0, keymap);
         assert_eq!(
-            message(settings.clone()),
+            message(settings.clone(), &[]),
             Control::Settings {
                 settings,
                 problems: vec![
@@ -902,14 +931,14 @@ mod tests {
         assert_eq!((settings.agents.silence_secs, warning), (9, None));
         let problem = "keymap: it is a list holding something other than texts where command ids and their shortcuts were expected";
         assert_eq!(
-            message(settings.clone()),
+            message(settings.clone(), &[]),
             Control::Settings {
                 settings,
                 problems: vec![problem.into()]
             }
         );
         assert_eq!(
-            message(Settings::default()),
+            message(Settings::default(), &[]),
             Control::Settings {
                 settings: Settings::default(),
                 problems: Vec::new()
@@ -932,6 +961,40 @@ mod tests {
         assert_eq!(saved.keymap.0, keymap);
         let file = tmp.path().join("hive/settings.json");
         assert_eq!(Store::load(file).get().0.keymap.0, keymap);
+    }
+
+    #[test]
+    fn a_plugin_in_use_has_its_commands_known_to_the_keymap() {
+        let (_tmp, store) = store();
+        let keymap = serde_json::json!({"docker.restart": "ctrl+alt+r"});
+        let settings = Settings {
+            keymap: keymap::Keymap(keymap.clone()),
+            ..Settings::default()
+        };
+        // No plugin read yet: an unknown command, kept as written.
+        let saved = store.set(settings.clone()).unwrap();
+        assert_eq!(saved.keymap.0, keymap);
+        let unknown = r#"keymap: Hive has no command "docker.restart""#.to_owned();
+        let sent = Control::Settings {
+            settings: saved.clone(),
+            problems: vec![unknown],
+        };
+        assert_eq!(store.message(saved), sent);
+        // Read: known, normalised on the next save; told only when they change.
+        let commands = vec!["docker.restart".to_owned()];
+        assert!(store.set_plugin_commands(commands.clone()));
+        assert!(!store.set_plugin_commands(commands));
+        let saved = store.set(settings).unwrap();
+        assert_eq!(
+            saved.keymap.0,
+            serde_json::json!({"docker.restart": "Ctrl+Alt+R"})
+        );
+        let sent = Control::Settings {
+            settings: saved.clone(),
+            problems: Vec::new(),
+        };
+        assert_eq!(store.message(saved), sent);
+        assert!(store.set_plugin_commands(Vec::new()));
     }
 
     #[test]

@@ -3,7 +3,10 @@
 //! in it keeps #35's default, which the app knows. The service owns the grammar: it parses
 //! every shortcut, saves the valid ones in one form ([`normalize`]) and lists every unknown
 //! command, bad shortcut or fixed key as a problem ([`check`]). Nothing here ever fails: a bad
-//! entry is ignored, and kept in the file as written.
+//! entry is ignored, and kept in the file as written. A plugin's commands (31.2d,
+//! `docs/spike/plugins.md` §5.4) are bound as `<plugin>.<id>`, known only while the plugin is
+//! in use: the service passes their ids to [`check`] and [`normalize`]; none has a default
+//! (Q5).
 
 use std::fmt;
 
@@ -382,6 +385,12 @@ impl Keymap {
         self.0.as_object().into_iter().flatten().take(ENTRY_LIMIT)
     }
 
+    /// The command ids of the entries read, as [`Keymap::entries`]: at most [`ENTRY_LIMIT`],
+    /// none when the keymap is not an object.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.entries().map(|(id, _)| id.as_str())
+    }
+
     /// The valid shortcuts of the command `id` (the bad ones ignored), or `None` when the
     /// keymap has no entry for it, one of the wrong type, or one whose every shortcut is bad:
     /// the command keeps its default (an empty entry, `[]` or null, is no shortcut).
@@ -394,9 +403,17 @@ impl Keymap {
     }
 }
 
+/// Whether `id` is a command the keymap may bind: one of [`COMMAND_IDS`], or one of `plugins`,
+/// the `<plugin>.<id>` commands of the plugins in use (31.2d).
+fn known(id: &str, plugins: &[String]) -> bool {
+    COMMAND_IDS.contains(&id) || plugins.iter().any(|command| command == id)
+}
+
 /// Every problem of `keymap` on `platform`, one line each (at most [`PROBLEM_LIMIT`], then one
-/// counting the rest); empty when it has none. Never fails.
-pub fn check(keymap: &Keymap, platform: Platform) -> Vec<String> {
+/// counting the rest); empty when it has none. `plugins`: the `<plugin>.<id>` commands of the
+/// plugins in use; another plugin's command (unknown, off or unusable) is an unknown command.
+/// Never fails.
+pub fn check(keymap: &Keymap, platform: Platform, plugins: &[String]) -> Vec<String> {
     let mut problems = Vec::new();
     match keymap.0.as_object() {
         None => problems.push(format!(
@@ -409,7 +426,7 @@ pub fn check(keymap: &Keymap, platform: Platform) -> Vec<String> {
         Some(_) => {}
     }
     for (id, value) in keymap.entries() {
-        if !COMMAND_IDS.contains(&id.as_str()) {
+        if !known(id, plugins) {
             problems.push(format!("keymap: Hive has no command {}", quote(id)));
             continue;
         }
@@ -441,13 +458,14 @@ pub fn check(keymap: &Keymap, platform: Platform) -> Vec<String> {
 
 /// Saves each valid entry in one form: its shortcuts normalised ([`Chord`]'s `Display`), each
 /// once, one as a text, none or several as a list. An entry with any problem stays as written,
-/// so a save never erases a mistake the user has not seen.
-pub fn normalize(keymap: &mut Keymap, platform: Platform) {
+/// so a save never erases a mistake the user has not seen: also one of a plugin not in
+/// `plugins` (the `<plugin>.<id>` commands of the plugins in use, as for [`check`]).
+pub fn normalize(keymap: &mut Keymap, platform: Platform, plugins: &[String]) {
     let Some(map) = keymap.0.as_object_mut() else {
         return;
     };
     for (id, value) in map.iter_mut().take(ENTRY_LIMIT) {
-        if !COMMAND_IDS.contains(&id.as_str()) {
+        if !known(id, plugins) {
             continue;
         }
         let Some((texts, false)) = texts(value) else {
@@ -741,7 +759,7 @@ mod tests {
             "worktree-picker": true,
         }));
         assert_eq!(
-            check(&keymap, Mac),
+            check(&keymap, Mac, &[]),
             [
                 r#"keymap.comment: a shortcut is a text like "Ctrl+Alt+M" or a list of them (got a number)"#,
                 r#"keymap.next-pending: a shortcut is a text like "Ctrl+Alt+M" or a list of them (got a list holding something other than texts)"#,
@@ -752,13 +770,16 @@ mod tests {
                 r#"keymap.worktree-picker: a shortcut is a text like "Ctrl+Alt+M" or a list of them (got true or false)"#,
             ]
         );
-        assert_eq!(check(&Keymap::default(), Windows), Vec::<String>::new());
         assert_eq!(
-            check(&Keymap(json!("x")), Mac),
+            check(&Keymap::default(), Windows, &[]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            check(&Keymap(json!("x")), Mac, &[]),
             ["keymap: it is a text where command ids and their shortcuts were expected"]
         );
         assert_eq!(
-            check(&Keymap(json!(1)), Mac),
+            check(&Keymap(json!(1)), Mac, &[]),
             ["keymap: it is a number where command ids and their shortcuts were expected"]
         );
         for (value, kind) in [
@@ -766,7 +787,7 @@ mod tests {
             (json!([]), "a list holding something other than texts"),
         ] {
             assert_eq!(
-                check(&Keymap(value), Windows),
+                check(&Keymap(value), Windows, &[]),
                 [format!(
                     "keymap: it is {kind} where command ids and their shortcuts were expected"
                 )]
@@ -779,18 +800,18 @@ mod tests {
         let nine: Vec<String> = (1..=9).map(|n| format!("Ctrl+{n}")).collect();
         let keymap = Keymap(json!({"palette": nine}));
         assert_eq!(
-            check(&keymap, Windows),
+            check(&keymap, Windows, &[]),
             ["keymap.palette: more than 8 shortcuts, the rest are ignored"]
         );
         let chords = keymap.chords("palette", Windows).unwrap();
         assert_eq!(chords.len(), CHORDS_LIMIT);
         let eight = Keymap(json!({"palette": nine[..8]}));
-        assert_eq!(check(&eight, Windows), Vec::<String>::new());
+        assert_eq!(check(&eight, Windows, &[]), Vec::<String>::new());
 
         let many: serde_json::Map<String, Value> = (0..ENTRY_LIMIT + 1)
             .map(|n| (format!("x{n:03}"), json!("Ctrl+P")))
             .collect();
-        let problems = check(&Keymap(Value::Object(many.clone())), Windows);
+        let problems = check(&Keymap(Value::Object(many.clone())), Windows, &[]);
         assert_eq!(
             problems[0],
             "keymap: more than 128 entries, the rest are ignored"
@@ -803,7 +824,7 @@ mod tests {
         );
         let exactly: serde_json::Map<String, Value> =
             many.into_iter().take(PROBLEM_LIMIT).collect();
-        let problems = check(&Keymap(Value::Object(exactly)), Windows);
+        let problems = check(&Keymap(Value::Object(exactly)), Windows, &[]);
         assert_eq!(problems.len(), PROBLEM_LIMIT);
         assert!(
             problems
@@ -815,13 +836,19 @@ mod tests {
         let mut past: serde_json::Map<String, Value> = (0..ENTRY_LIMIT)
             .map(|n| (format!("a{n:03}"), json!("Ctrl+P")))
             .collect();
-        let full = check(&Keymap(Value::Object(past.clone())), Windows);
+        let full = check(&Keymap(Value::Object(past.clone())), Windows, &[]);
         assert!(!full.iter().any(|p| p.contains("entries")), "{full:?}");
         past.insert("palette".into(), json!("ctrl+k"));
         let past = Keymap(Value::Object(past));
+        // Its ids too: the ones read.
+        let ids: Vec<&str> = past.ids().collect();
+        assert_eq!(ids.len(), ENTRY_LIMIT);
+        assert_eq!((ids[0], ids[ENTRY_LIMIT - 1]), ("a000", "a127"));
+        assert!(!ids.contains(&"palette"));
+        assert_eq!(Keymap(json!("x")).ids().count(), 0);
         assert_eq!(past.chords("palette", Windows), None);
         let mut normalized = past.clone();
-        normalize(&mut normalized, Windows);
+        normalize(&mut normalized, Windows, &[]);
         assert_eq!(normalized, past);
     }
 
@@ -845,7 +872,7 @@ mod tests {
         let bad = Keymap(json!({"palette": ["Hyper+P", "Cmd+C"], "comment": "M"}));
         assert_eq!(bad.chords("palette", Mac), None);
         assert_eq!(bad.chords("comment", Mac), None);
-        assert_eq!(check(&bad, Mac).len(), 3);
+        assert_eq!(check(&bad, Mac, &[]).len(), 3);
     }
 
     #[test]
@@ -860,7 +887,7 @@ mod tests {
             "tab-1": [],
             "toggle-panel": "cmd+shift+b",
         }));
-        normalize(&mut keymap, Mac);
+        normalize(&mut keymap, Mac, &[]);
         assert_eq!(
             keymap.0,
             json!({
@@ -877,10 +904,57 @@ mod tests {
         let mut nine =
             Keymap(json!({"palette": (1..=9).map(|n| format!("ctrl+{n}")).collect::<Vec<_>>()}));
         let before = nine.clone();
-        normalize(&mut nine, Windows);
+        normalize(&mut nine, Windows, &[]);
         assert_eq!(nine, before);
         let mut odd = Keymap(json!("x"));
-        normalize(&mut odd, Mac);
+        normalize(&mut odd, Mac, &[]);
         assert_eq!(odd.0, json!("x"));
+    }
+
+    #[test]
+    fn a_plugin_in_use_has_its_commands_bound_and_any_other_is_unknown() {
+        let in_use = ["docker.restart".to_owned(), "docker.logs".to_owned()];
+        let keymap = Keymap(json!({
+            "docker.restart": "ctrl+alt+r",
+            "docker.logs": ["Hyper+L"],
+            "docker.gone": "Ctrl+Alt+G",
+            "off.run": "Ctrl+Alt+O",
+        }));
+        assert_eq!(
+            check(&keymap, Windows, &in_use),
+            [
+                r#"keymap: Hive has no command "docker.gone""#,
+                r#"keymap.docker.logs: "Hyper+L" is not a shortcut: "Hyper" is not a modifier"#,
+                r#"keymap: Hive has no command "off.run""#,
+            ]
+        );
+        // No plugin in use: each of them is an unknown command.
+        let none = check(&keymap, Windows, &[]);
+        assert_eq!(none.len(), 4);
+        assert!(none.iter().all(|p| p.starts_with("keymap: Hive has no")));
+        // A plugin command's chords are read as any command's: no fixed key, no default.
+        let fixed = Keymap(json!({"docker.restart": ["Ctrl+Shift+V", "Ctrl+Alt+R"]}));
+        assert_eq!(
+            check(&fixed, Windows, &in_use),
+            [r#"keymap.docker.restart: "Ctrl+Shift+V" is the terminal's Paste and stays fixed"#]
+        );
+        let chords = fixed.chords("docker.restart", Windows).unwrap();
+        assert_eq!(chords[0].to_string(), "Ctrl+Alt+R");
+
+        // Only a plugin in use has its entry normalised; another's stays as written.
+        let mut normalized = keymap.clone();
+        normalize(&mut normalized, Windows, &in_use);
+        assert_eq!(
+            normalized.0,
+            json!({
+                "docker.restart": "Ctrl+Alt+R",
+                "docker.logs": ["Hyper+L"],
+                "docker.gone": "Ctrl+Alt+G",
+                "off.run": "Ctrl+Alt+O",
+            })
+        );
+        let mut kept = Keymap(json!({"docker.restart": "ctrl+alt+r"}));
+        normalize(&mut kept, Windows, &[]);
+        assert_eq!(kept.0, json!({"docker.restart": "ctrl+alt+r"}));
     }
 }

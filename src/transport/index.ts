@@ -577,6 +577,18 @@ export interface Transport {
   /** Asks each plugin installed from Git for a newer tag; answered by `plugin_updates`. */
   checkPluginUpdates(): Promise<void>;
   /**
+   * Runs the command `command` of the plugin `plugin` (31.2d), the local service's (plugins are
+   * this Mac's), with where the user is as its context: `host` the shown host (null: this Mac)
+   * and `worktree` the selected worktree's path. Answered by `plugin_command_failed` when it
+   * does not run.
+   */
+  runPluginCommand(
+    plugin: string,
+    command: string,
+    host: string | null,
+    worktree: string | null,
+  ): Promise<void>;
+  /**
    * Asks GitHub for a newer release and downloads it; answered by `update_ready` only once one is
    * downloaded. `manual` (the menu's "Check for Updates…") also answers "up to date" and a failed
    * check (`update_checked`), and offers again an update already downloaded.

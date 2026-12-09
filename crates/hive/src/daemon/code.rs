@@ -127,7 +127,7 @@ impl State {
             self.settings.trust(&project, allowed)
         });
         let reply = match saved {
-            Ok(settings) => crate::settings::message(settings),
+            Ok(settings) => self.settings.message(settings),
             Err(message) => Control::SettingsFailed { message },
         };
         self.changed(session, &reply).await;

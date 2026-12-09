@@ -32,6 +32,7 @@ const docker: PluginInfo = {
   permissions: { ...none, process: ["docker"], notify: true },
   granted: { ...none, process: ["docker"] },
   contributes: { ...counts, commands: 1, code: true },
+  commands: [],
 };
 
 const handmade: PluginInfo = {
