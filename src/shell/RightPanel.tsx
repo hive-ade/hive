@@ -29,6 +29,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { stageFiles } from "../git";
 import { useKeymap, withKeys } from "../keymap";
+import { inSlot } from "../layout";
 import type {
   ChangedFile,
   Changes,
@@ -420,6 +421,13 @@ export const panelViews = (project: Project | undefined) =>
   project?.folder ? VIEWS.filter((v) => v.view === "files" || v.view === "sessions") : VIEWS;
 
 /**
+ * The rail's views (31.2e): those of `views` in the layout's `order` (`panel.<view>`); one the
+ * layout hides, or the place lacks, has no icon.
+ */
+const railViews = (views: PanelViewEntry[], order: string[]): PanelViewEntry[] =>
+  order.flatMap((id) => views.filter((v) => `panel.${v.view}` === id));
+
+/**
  * The panel's view switcher (25.3): a vertical tablist of icons on the panel's outer edge, the
  * same at every width and with the view closed, when no icon shows as selected and the last
  * view keeps the Tab stop (26.12). One Tab stop: ↑/↓, Home and End move along it, selecting as
@@ -427,11 +435,17 @@ export const panelViews = (project: Project | undefined) =>
  */
 function PanelRail(props: { views: PanelViewEntry[]; view: PanelView; open: boolean }) {
   const { views, view, open } = props;
+  // The view shown may have no icon here (31.2e: hidden, opened by a command): the first one
+  // keeps the Tab stop, and the arrows start from the ends.
+  const at = views.findIndex((v) => v.view === view);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const count = views.length;
-    const at = views.findIndex((v) => v.view === view);
-    const next = { ArrowDown: at + 1, ArrowUp: at + count - 1, Home: 0, End: count - 1 }[event.key];
-    if (next === undefined) return;
+    const moves =
+      at < 0
+        ? { ArrowDown: 0, ArrowUp: count - 1, Home: 0, End: count - 1 }
+        : { ArrowDown: at + 1, ArrowUp: at + count - 1, Home: 0, End: count - 1 };
+    const next = moves[event.key as keyof typeof moves];
+    if (next === undefined || count === 0) return;
     event.preventDefault();
     showPanelView((views[next % count] as PanelViewEntry).view);
     const tabs = event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]');
@@ -456,7 +470,7 @@ function PanelRail(props: { views: PanelViewEntry[]; view: PanelView; open: bool
             aria-selected={open && view === v.view}
             aria-label={v.label}
             title={v.label}
-            tabIndex={view === v.view ? 0 : -1}
+            tabIndex={view === v.view || (at < 0 && i === 0) ? 0 : -1}
             onClick={() => showPanelView(v.view)}
           >
             {v.icon}
@@ -530,8 +544,16 @@ export function RightPanel() {
   const selected = useHive((s) => s.panelView);
   const open = useHive((s) => s.rightPanel === "files");
   const views = panelViews(project);
-  // A view the shown place lacks shows its files.
-  const shown = (views.find((v) => v.view === selected) ?? views[0]) as PanelViewEntry;
+  const order = useHive((s) => inSlot(s.layout, "panel.rail"));
+  const rail = railViews(views, order);
+  const opened = useHive((s) => s.panelViewOpened);
+  // A view whose icon the layout hides shows only when a command, a link or the rail opened it
+  // (31.2e); otherwise, as a view the shown place lacks, the rail's first shows (its files when
+  // every icon is hidden).
+  const picked = rail.some((v) => v.view === selected) || opened === selected;
+  const shown = ((picked ? views.find((v) => v.view === selected) : undefined) ??
+    rail[0] ??
+    views[0]) as PanelViewEntry;
   const width = useHive((s) => s.panelWidth);
   return (
     <aside
@@ -540,7 +562,7 @@ export function RightPanel() {
       style={open ? { width } : undefined}
     >
       {open && <ResizeHandle side="panel" />}
-      <PanelRail views={views} view={shown.view} open={open} />
+      <PanelRail views={rail} view={shown.view} open={open} />
       {open && <OpenView shown={shown} />}
     </aside>
   );

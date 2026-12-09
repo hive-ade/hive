@@ -206,6 +206,7 @@ impl GuestClient {
         assert!(matches!(owner.next().await, Control::Plugins { .. }));
         assert!(matches!(owner.next().await, Control::PluginProblems { .. }));
         assert!(matches!(owner.next().await, Control::PluginGrammars { .. }));
+        assert!(matches!(owner.next().await, Control::Layout { .. }));
         owner
     }
 

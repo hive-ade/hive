@@ -830,6 +830,13 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const grammarStops = s.grammarStops.filter((stop) => keys.has(stop.key));
       return { plugins: { ...s.plugins, grammars: m.grammars }, grammarStops };
     }
+    // The app's own layout (31.2e): this Mac's service's only, whichever host is shown; a
+    // remote's would move this Mac's buttons, and a remote has no plugins (spike §4.7).
+    case "layout": {
+      if (m.host !== undefined) return {};
+      const { type: _, host: __, ...layout } = m;
+      return { layout };
+    }
     // 31.2d: why a plugin's command did not run, the service's words.
     case "plugin_command_failed":
       return withNotice(s, "error", m.message);
@@ -991,6 +998,8 @@ const SHARED_FIELDS = [
   "links",
   // A query's answer (30.2b): its editor takes it by its id, whichever host is shown.
   "occurrences",
+  // The app's layout (31.2e): this Mac's, also while a remote host is shown.
+  "layout",
   // This Mac's plugins (31.2a, 31.2d): only the local service sends them (a remote's are never
   // passed on, `REMOTE_TO_UI`), and their commands are the palette's and keymap's in any space.
   "plugins",

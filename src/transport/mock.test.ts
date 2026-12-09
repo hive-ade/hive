@@ -42,8 +42,10 @@ import {
   MOCK_SHARED,
   MOCK_STATES,
   MOCK_TEXTS,
+  MOCK_TIDY,
   MOCK_TURNS,
   mockDirs,
+  mockLayout,
   mockSessionFiles,
   mockUninstall,
   mockVersion,
@@ -88,6 +90,8 @@ test("welcomes the UI asynchronously", async () => {
     mockThemes().theme(DEFAULT_SETTINGS.appearance),
     // Then the plugins' grammars (31.2b).
     { type: "plugin_grammars", grammars: MOCK_GRAMMARS },
+    // Then the layout (31.2e): every element in its own slot.
+    mockLayout(false),
     { type: "spaces", spaces: [space("default", "Default", [SHOP, API])], current: "default" },
     { type: "projects", projects: MOCK_REPOS.slice(0, 2) },
     {
@@ -129,14 +133,41 @@ test("keeps the settings it is given in memory", async () => {
   await transport.setSettings(settings);
   await transport.getSettings();
   await tick();
-  // `get_settings` is answered with the themes and the grammars too, for a reloaded UI.
-  expect(messages.slice(-5)).toEqual([
+  // `get_settings` is answered with the themes, the grammars and the layout too, for a
+  // reloaded UI.
+  expect(messages.slice(-6)).toEqual([
     { type: "settings", settings, problems: [] },
     { type: "settings", settings, problems: [] },
     mockThemes().themes(),
     mockThemes().theme(settings.appearance),
     { type: "plugin_grammars", grammars: MOCK_GRAMMARS },
+    mockLayout(false),
   ]);
+});
+
+test("?layout=tidy has a plugin hide the update button and move the version (31.2e)", async () => {
+  const transport = createMockTransport(null, null, { tidy: true });
+  const messages: ServiceMessage[] = [];
+  await transport.connect((m) => messages.push(m));
+  await tick();
+  expect(messages.slice(4, 7)).toEqual([
+    { type: "plugins", plugins: [MOCK_TIDY] },
+    { type: "plugin_grammars", grammars: MOCK_GRAMMARS },
+    mockLayout(true),
+  ]);
+  const tidy = mockLayout(true);
+  if (tidy.type !== "layout") throw new Error("not a layout");
+  expect(tidy.slots["titlebar.right"]).toEqual(["titlebar.presence", "titlebar.pending"]);
+  expect(tidy.slots["statusbar.left"]).toEqual(["statusbar.version", "statusbar.connection"]);
+  expect(tidy.slots["statusbar.right"]).not.toContain("statusbar.version");
+  expect(tidy.changes.map((c) => c.by)).toEqual(["tidy-bar", "tidy-bar"]);
+  // With plugins of its own too: theirs, then "Tidy bar".
+  const others = [pluginInfo("docker", "DOCKER", [])];
+  const both = createMockTransport(null, null, { tidy: true, plugins: others });
+  const sent: ServiceMessage[] = [];
+  await both.connect((m) => sent.push(m));
+  await tick();
+  expect(sent).toContainEqual({ type: "plugins", plugins: [...others, MOCK_TIDY] });
 });
 
 test("its plugins' commands are bound and answered as the service's are (31.2d)", async () => {
@@ -477,6 +508,7 @@ test("a scenario fails the connection instead", async () => {
         "themes",
         "theme",
         "plugin_grammars",
+        "layout",
         "spaces",
         "projects",
         "session_usage",
@@ -490,6 +522,7 @@ test("a scenario fails the connection instead", async () => {
         "themes",
         "theme",
         "plugin_grammars",
+        "layout",
         "spaces",
         "projects",
         ...MOCK_STATES.flatMap(() => ["agent_detected", "agent_state", "agent_usage"]),
@@ -509,7 +542,7 @@ test("states: shop also lists the worktree a subagent owns", async () => {
   const messages: ServiceMessage[] = [];
   await createMockTransport("states").connect((m) => messages.push(m));
   await tick();
-  const [, , , , , , listed] = messages;
+  const [, , , , , , , listed] = messages;
   const shop = listed?.type === "projects" ? listed.projects[0] : undefined;
   expect(shop?.worktrees.map((w) => w.id).at(-1)).toBe(MOCK_OWN_WORKTREE);
   const owners = MOCK_STATES.flatMap(([, , subs]) => subs).filter((s) => s.worktree);
@@ -539,7 +572,7 @@ test("projects are added from the fake repositories only", async () => {
     spaces: [space("default", "Default", [SHOP])],
     current: "default",
   };
-  expect(messages.slice(8)).toEqual([
+  expect(messages.slice(9)).toEqual([
     spaces,
     { type: "project_added", project: shop },
     spaces,

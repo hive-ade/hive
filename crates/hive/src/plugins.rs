@@ -16,6 +16,7 @@
 pub mod calls;
 pub mod grammar;
 pub mod host;
+pub mod layout;
 pub mod manifest;
 pub mod secrets;
 pub mod store;
@@ -27,7 +28,8 @@ use std::path::{Path, PathBuf};
 
 use hive_protocol::Control;
 use hive_protocol::plugin::{
-    Permissions, PluginCommand, PluginGrammar, PluginInfo, PluginProblem, PluginSource,
+    LayoutSettings, Permissions, PluginCommand, PluginGrammar, PluginInfo, PluginProblem,
+    PluginSource,
 };
 use serde_json::Value as Json;
 
@@ -505,6 +507,9 @@ impl Catalog {
                 catalog.problems.push(problem(id, why));
             }
         }
+        // A layout change naming another plugin's element that no plugin in use has (31.2e).
+        let refused = layout::problems(&catalog);
+        catalog.problems.extend(refused);
         catalog
     }
 
@@ -747,49 +752,59 @@ fn empty(id: &str) -> Manifest {
     }
 }
 
-/// The catalog in use and the last `plugins`, `plugin_problems` and `plugin_grammars` the apps
-/// were sent.
+/// The catalog in use and the last `plugins`, `plugin_problems`, `plugin_grammars` and `layout`
+/// the apps were sent.
 #[derive(Debug)]
 pub struct Sent {
     catalog: Catalog,
     list: Control,
     problems: Control,
     grammars: Control,
+    layout: Control,
 }
 
-/// No plugin.
+/// No plugin, and no layout change of the user's.
 impl Default for Sent {
     fn default() -> Self {
+        Self::new(&LayoutSettings::default().0)
+    }
+}
+
+impl Sent {
+    /// No plugin yet, with the user's own `layout` (the settings' value as written).
+    pub fn new(user: &Json) -> Self {
         let catalog = Catalog::default();
         Self {
             list: catalog.list(),
             problems: catalog.problems(),
             grammars: catalog.grammars(),
+            layout: layout::resolve(&catalog, user),
             catalog,
         }
     }
-}
 
-impl Sent {
     pub fn catalog(&self) -> &Catalog {
         &self.catalog
     }
 
-    /// What a new app is sent: the list, the problems, then the grammars.
-    pub fn messages(&self) -> [&Control; 3] {
-        [&self.list, &self.problems, &self.grammars]
+    /// What a new app is sent: the list, the problems, the grammars, then the layout.
+    pub fn messages(&self) -> [&Control; 4] {
+        [&self.list, &self.problems, &self.grammars, &self.layout]
     }
 
-    /// Takes `catalog` (read again); the messages that differ from the ones last sent.
-    pub fn update(&mut self, catalog: Catalog) -> Vec<Control> {
+    /// Takes `catalog` (read again) with the user's `layout`; the messages that differ from the
+    /// ones last sent.
+    pub fn update(&mut self, catalog: Catalog, user: &Json) -> Vec<Control> {
         let (list, problems) = (catalog.list(), catalog.problems());
         let grammars = catalog.grammars();
+        let layout = layout::resolve(&catalog, user);
         self.catalog = catalog;
         let mut changed = Vec::new();
         let messages = [
             (&mut self.list, list),
             (&mut self.problems, problems),
             (&mut self.grammars, grammars),
+            (&mut self.layout, layout),
         ];
         for (sent, now) in messages {
             if *sent != now {
@@ -798,6 +813,15 @@ impl Sent {
             }
         }
         changed
+    }
+
+    /// The `layout` with the user's `layout` changed, when it differs from the one last sent.
+    pub fn relayout(&mut self, user: &Json) -> Option<Control> {
+        let now = layout::resolve(&self.catalog, user);
+        (self.layout != now).then(|| {
+            self.layout = now.clone();
+            now
+        })
     }
 }
 

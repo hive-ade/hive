@@ -7,7 +7,7 @@ import {
   GitMergeIcon,
   GitPullRequestIcon,
 } from "@phosphor-icons/react";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useShortcut } from "../keymap";
 import { goToMention, mentionText, spaceName } from "../notify";
@@ -42,6 +42,7 @@ import {
   TerminalIcon,
   WindowCloseIcon,
 } from "./icons";
+import { LayoutSlot } from "./LayoutSlot";
 import { TitlePresence } from "./Presence";
 import { useElapsed } from "./Sidebar";
 import { ContextMenu } from "./WorktreeMenu";
@@ -74,13 +75,20 @@ export function TitleBar() {
         <HiveIcon />
         <span>Hive</span>
       </div>
-      <TitlePresence />
-      <UpdateButton />
-      <PendingBell />
+      <LayoutSlot slot="titlebar.left" items={TITLE_ITEMS} />
+      <div className="titlebar-space" data-tauri-drag-region />
+      <LayoutSlot slot="titlebar.right" items={TITLE_ITEMS} />
       {!mac && <WindowControls />}
     </header>
   );
 }
+
+/** The title bar's elements a layout may hide or move (31.2e), by id. */
+const TITLE_ITEMS: Record<string, () => ReactNode> = {
+  "titlebar.presence": TitlePresence,
+  "titlebar.update": UpdateButton,
+  "titlebar.pending": PendingBell,
+};
 
 /**
  * macOS: a double click on the empty bar follows the system's setting (`titleBarDoubleClick`)

@@ -358,7 +358,7 @@ label:has(> input[type="checkbox"]:disabled) {
 }
 
 .titlebar-brand {
-  flex: 1;
+  flex: none;
   height: 100%;
   display: flex;
   align-items: center;
@@ -367,6 +367,12 @@ label:has(> input[type="checkbox"]:disabled) {
   font-size: var(--fs-small);
   font-weight: 500;
   color: var(--text-2);
+}
+
+/* The empty part between the two slots (31.2e): it drags the window, as the bar does. */
+.titlebar-space {
+  flex: 1;
+  align-self: stretch;
 }
 
 .window-controls {
@@ -1864,13 +1870,27 @@ div.media-view {
   color: var(--state-permission);
 }
 
-/* Right-aligned, before the version: the current space's Claude account (22.5) and its session
-   usage (12.1). */
-.statusbar-account {
+/* The status bar's two slots (31.2e): by default the connection on the left; on the right the
+   current space's Claude account (22.5), its session usage (12.1) and the version. */
+.statusbar-slot {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  margin: 0 var(--space-7) 0 auto;
+  min-width: 0;
+}
+
+.statusbar-slot[data-slot="statusbar.right"] {
+  margin-left: auto;
+}
+
+/* The version keeps its distance from what comes before it. */
+.statusbar-slot > .layout-item:not(:first-child) > .app-version {
+  margin-left: var(--space-4);
+}
+
+/* A layout element's box (31.2e): it only names the element, and takes no room of its own. */
+.layout-item {
+  display: contents;
 }
 
 /* The session usage ring (15.3): a thin track and an arc filled to the 5-hour percentage, in
@@ -6490,6 +6510,36 @@ button.link:hover {
 }
 
 .code-project-state {
+  color: var(--text-2);
+}
+
+/* Settings → Appearance → Layout (31.2e): each change in effect, what it does and who made it. */
+.layout-changes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.layout-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--space-6);
+  align-items: center;
+}
+
+.layout-element {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.layout-change,
+.layout-by {
   color: var(--text-2);
 }
 
