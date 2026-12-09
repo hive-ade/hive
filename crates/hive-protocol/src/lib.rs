@@ -1620,6 +1620,49 @@ pub enum Control {
         markdown: String,
         range: Option<CodeRange>,
     },
+    /// App → service (31.5): the file's server's completions at `at` (a UTF-16 offset) of the
+    /// open file `path`, in its text at `seq`; `explicit` when the keymap's "complete" asked
+    /// (Ctrl+Space), else asked while typing. Answered by `Completions` with `id`, nothing when
+    /// the text moved past `seq` or it was cancelled.
+    Complete {
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        at: u32,
+        explicit: bool,
+    },
+    /// The answer to `complete` `id` (31.5): at most [`COMPLETION_ITEMS`] items in the server's
+    /// order, those the word typed before `at` matches; `from` is where that word starts.
+    /// `incomplete` when typing more is to ask again (the server said so, or the list was
+    /// cut). No items when there is nothing to offer (no server, one that cannot complete, no
+    /// word or trigger character before `at`, a failure).
+    Completions {
+        id: u64,
+        from: u32,
+        items: Vec<CompletionItem>,
+        incomplete: bool,
+    },
+    /// App → service (31.5): the docs of item `index` of the completion `completion` (its
+    /// `complete`'s id) of the open file `path`, in its text at `seq`: the item the popup
+    /// selected. Answered by `CompletionDoc` with `id`, nothing when the text moved past `seq`
+    /// or it was cancelled.
+    ResolveCompletion {
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        completion: u64,
+        index: u32,
+    },
+    /// The answer to `resolve_completion` `id` (31.5): the item's detail and docs as Markdown,
+    /// at most [`COMPLETION_DOC_LIMIT`] bytes (empty when there are none), and its further
+    /// edits of the file (an import) as offsets of the text at `seq`.
+    CompletionDoc {
+        id: u64,
+        markdown: String,
+        edits: Vec<CodeChange>,
+    },
     /// App → service (30.2b): the occurrences in the open file `path` of the symbol at the
     /// UTF-16 offset `at` of its text at the session's edit `seq` (`documentHighlight`).
     /// Answered by `Occurrences` with the same `id`, nothing when the text moved past `seq` or
@@ -3207,6 +3250,32 @@ pub enum CodeSeverity {
 }
 /// The most bytes of a `hover_info`'s Markdown (30.4a, spike §6.3).
 pub const HOVER_LIMIT: usize = 32_768;
+
+/// The most items in one `completions` (31.5).
+pub const COMPLETION_ITEMS: usize = 200;
+/// The most characters of a completion item's label (31.5), clipped.
+pub const COMPLETION_LABEL: usize = 100;
+/// The most characters of a completion item's detail (31.5), clipped.
+pub const COMPLETION_DETAIL: usize = 200;
+/// The most bytes of the text a completion item inserts, and of each of its further edits'
+/// (31.5): an item past it is left out (a text cut short would be wrong code), and further
+/// edits past it are all left out.
+pub const COMPLETION_TEXT: usize = 4096;
+/// The most further edits (an import) of one completion item (31.5): more, and none is kept.
+pub const COMPLETION_EDITS: usize = 8;
+/// The most bytes of a `completion_doc`'s Markdown (31.5), as a hover's.
+pub const COMPLETION_DOC_LIMIT: usize = 32_768;
+
+/// One item of a `completions` (31.5): what the popup shows (`label`, then `detail` dimmer),
+/// what accepting it does to the text (`edit`, offsets of the text asked about, a snippet made
+/// plain text), and its further edits of the file asked about (`edits`, an import).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompletionItem {
+    pub label: String,
+    pub detail: Option<String>,
+    pub edit: CodeChange,
+    pub edits: Vec<CodeChange>,
+}
 
 /// One edit of an open file's buffer (30.2a): the text from `from` to `to` (UTF-16 offsets in
 /// the text before it) replaced by `text`.

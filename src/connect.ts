@@ -18,6 +18,7 @@ import {
   showOpenFailure,
 } from "./terminals";
 import { transport } from "./transport";
+import { completionAnswered } from "./viewer/completion";
 import { openTarget } from "./viewer/external";
 import { hoverAnswered } from "./viewer/hover";
 import { definitionAnswered, referencesAnswered } from "./viewer/references";
@@ -40,6 +41,8 @@ export function onMessage(received: HostMessage): void {
   if (message.type === "restore_sessions") void restore(message.sessions);
   if (message.type === "editor_target") void openTarget(message);
   if (message.type === "hover_info") hoverAnswered(message);
+  if (message.type === "completions" || message.type === "completion_doc")
+    completionAnswered(message);
   if (message.type === "references") referencesAnswered(message);
   if (message.type === "definition") definitionAnswered(message);
   // An OS notification's click (13.5) or a pending agent chosen in the menu bar icon (17.22).

@@ -330,6 +330,8 @@ export async function createHostsTransport(
         | "codeEdit"
         | "codeClose"
         | "hover"
+        | "complete"
+        | "resolveCompletion"
         | "findOccurrences"
         | "cancelQuery"
         | "outline"
@@ -353,6 +355,8 @@ export async function createHostsTransport(
     findOccurrences: codeOn("findOccurrences"),
     cancelQuery: codeOn("cancelQuery"),
     hover: codeOn("hover"),
+    complete: codeOn("complete"),
+    resolveCompletion: codeOn("resolveCompletion"),
     outline: codeOn("outline"),
     findReferences: codeOn("findReferences"),
     findDefinition: codeOn("findDefinition"),

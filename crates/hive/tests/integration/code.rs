@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hive_protocol::{
-    CodeChange, CodeRange, CodeServerSetting, CodeSource, CodeState, Control, DefinitionLocation,
-    DiffBase, ProjectSettings, ReferenceFile, ReferenceMatch, Settings,
+    CodeChange, CodeRange, CodeServerSetting, CodeSource, CodeState, CompletionItem, Control,
+    DefinitionLocation, DiffBase, ProjectSettings, ReferenceFile, ReferenceMatch, Settings,
 };
 use serde_json::{Value, json};
 
@@ -517,6 +517,151 @@ async fn a_hover_is_answered_with_the_servers_markdown_or_nothing() {
         range: Some(CodeRange { from: 4, to: 6 }),
     };
     assert_eq!(hover_info(&mut app).await, answer);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// The next `completions` or `completion_doc`, skipping other messages.
+async fn completed(app: &mut Conn) -> Control {
+    loop {
+        let message = app.control().await.1;
+        if matches!(
+            message,
+            Control::Completions { .. } | Control::CompletionDoc { .. }
+        ) {
+            return message;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn completions_and_an_items_docs_are_answered_from_the_server() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let fake = fake_server(&repo.env);
+    let log = repo.env.path("lsp.log");
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.app().await;
+    follow(&mut app, &root).await;
+    let mut settings = Settings::default();
+    settings.code.servers = vec![CodeServerSetting {
+        language: "fake".into(),
+        files: vec!["*.fk".into()],
+        program: fake.to_string_lossy().into_owned(),
+        args: vec!["complete".into(), format!("log={}", log.display())],
+    }];
+    let allowed = ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    settings.projects.insert(root.clone(), allowed);
+    app.send(0, Control::SetSettings { settings }).await;
+    let complete = |id, at| Control::Complete {
+        id,
+        worktree: root.clone(),
+        path: "a.fk".into(),
+        seq: 0,
+        at,
+        explicit: false,
+    };
+    // A file not open: nothing to offer.
+    app.send(0, complete(1, 0)).await;
+    let nothing = Control::Completions {
+        id: 1,
+        from: 0,
+        items: Vec::new(),
+        incomplete: false,
+    };
+    assert_eq!(completed(&mut app).await, nothing);
+    app.send(0, open(&root, "a.fk", "x cons\nab.\n")).await;
+    reaches(&mut app, CodeState::Ready).await;
+    wait_logged(&log, "textDocument/didOpen", 1);
+    app.send(0, complete(2, 10)).await;
+    let len = Control::Completions {
+        id: 2,
+        from: 10,
+        items: vec![CompletionItem {
+            label: "len".into(),
+            detail: Some("usize".into()),
+            edit: CodeChange {
+                from: 10,
+                to: 10,
+                text: "len".into(),
+            },
+            edits: Vec::new(),
+        }],
+        incomplete: false,
+    };
+    assert_eq!(completed(&mut app).await, len);
+    let resolve = Control::ResolveCompletion {
+        id: 3,
+        worktree: root.clone(),
+        path: "a.fk".into(),
+        seq: 0,
+        completion: 2,
+        index: 0,
+    };
+    app.send(0, resolve).await;
+    let doc = Control::CompletionDoc {
+        id: 3,
+        markdown: "```fake\nresolved len\n```\n\nDocs of *len*".into(),
+        edits: Vec::new(),
+    };
+    assert_eq!(completed(&mut app).await, doc);
+    // The text moved on: a completion asked about the older one is not answered; the next is.
+    let edit = Control::CodeEdit {
+        worktree: root.clone(),
+        path: "a.fk".into(),
+        seq: 1,
+        changes: vec![CodeChange {
+            from: 11,
+            to: 11,
+            text: "c".into(),
+        }],
+    };
+    app.send(0, edit).await;
+    app.send(0, complete(4, 10)).await;
+    let stale = Control::ResolveCompletion {
+        id: 5,
+        worktree: root.clone(),
+        path: "a.fk".into(),
+        seq: 0,
+        completion: 2,
+        index: 0,
+    };
+    app.send(0, stale).await;
+    // Docs are no text's: answered all the same, without the imports of a text gone.
+    let docs_only = Control::CompletionDoc {
+        id: 5,
+        markdown: "```fake\nresolved len\n```\n\nDocs of *len*".into(),
+        edits: Vec::new(),
+    };
+    assert_eq!(completed(&mut app).await, docs_only);
+    // Cancelled before it started: not answered.
+    app.send(0, Control::CancelQuery { id: 7 }).await;
+    let cancelled = Control::ResolveCompletion {
+        id: 7,
+        worktree: root.clone(),
+        path: "a.fk".into(),
+        seq: 1,
+        completion: 2,
+        index: 0,
+    };
+    app.send(0, cancelled).await;
+    let now = Control::Complete {
+        id: 6,
+        worktree: root.clone(),
+        path: "a.fk".into(),
+        seq: 1,
+        at: 12,
+        explicit: false,
+    };
+    app.send(0, now).await;
+    let answered = completed(&mut app).await;
+    assert!(
+        matches!(answered, Control::Completions { id: 6, .. }),
+        "{answered:?}"
+    );
     drop(app);
     assert!(daemon.wait_exit().success());
 }

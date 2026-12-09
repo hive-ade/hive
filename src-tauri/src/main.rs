@@ -261,6 +261,8 @@ fn main() {
             commands::find_occurrences,
             commands::cancel_query,
             commands::hover,
+            commands::complete,
+            commands::resolve_completion,
             commands::find_references,
             commands::find_definition,
             commands::outline,
