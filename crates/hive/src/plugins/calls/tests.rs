@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use hive_protocol::plugin::host::PluginAgent;
+use hive_protocol::plugin::host::{PluginAgent, ToPlugin};
 
 use super::*;
 
@@ -12,7 +12,7 @@ use super::*;
 struct Fake {
     /// The only worktree it follows.
     worktree: PathBuf,
-    data: PathBuf,
+    data: Option<PathBuf>,
     path: Option<OsString>,
     settings: BTreeMap<String, Json>,
     secrets: Option<Arc<dyn Secrets>>,
@@ -50,7 +50,7 @@ impl Service for Fake {
         }
     }
 
-    fn data(&self) -> PathBuf {
+    fn data(&self) -> Option<PathBuf> {
         self.data.clone()
     }
 
@@ -61,19 +61,26 @@ impl Service for Fake {
     fn path(&self) -> Option<OsString> {
         self.path.clone()
     }
+
+    /// No plugin's events here.
+    fn code(&self, _: &str, _: &PluginEvent) -> Pending<'_, Option<Code>> {
+        Box::pin(async { None })
+    }
 }
 
-/// A Keychain in memory; `broken` fails every read.
+/// A Keychain in memory; `broken` fails every read so, and `time` is what the last read had.
 #[derive(Default)]
 struct Kept {
     items: Mutex<BTreeMap<(String, String), String>>,
-    broken: bool,
+    broken: Option<io::ErrorKind>,
+    time: Mutex<Option<Duration>>,
 }
 
 impl Secrets for Kept {
-    fn get(&self, plugin: &str, key: &str) -> io::Result<Option<String>> {
-        if self.broken {
-            return Err(io::Error::other("locked"));
+    fn get(&self, plugin: &str, key: &str, time: Duration) -> io::Result<Option<String>> {
+        *lock(&self.time) = Some(time);
+        if let Some(kind) = self.broken {
+            return Err(io::Error::new(kind, "locked"));
         }
         let items = lock(&self.items);
         Ok(items.get(&(plugin.to_owned(), key.to_owned())).cloned())
@@ -109,7 +116,7 @@ impl Env {
         }
         let mut fake = Fake {
             worktree: root.join("worktree"),
-            data: root.join("data"),
+            data: Some(root.join("data")),
             // The test's programs first, then the system's own.
             path: Some(format!("{}:/usr/bin:/bin", root.join("bin").display()).into()),
             settings: BTreeMap::new(),
@@ -267,19 +274,23 @@ async fn files_are_listed_and_read_inside_a_followed_worktree_only() {
     env.write("a/c.txt", b"c");
     env.write(".git/config", b"[core]");
     env.write("sub/.git", b"gitdir: x");
+    env.write("caps/.GIT/config", b"[credential]");
     std::os::unix::fs::symlink(env.worktree().join("a"), env.worktree().join("link")).unwrap();
     let list = |path: &str| json!({"worktree": env.at(), "path": path});
     let listed = env.ask(current(files()), "list-dir", list("")).await;
     let expected = json!([
         {"name": "a", "folder": true},
         {"name": "b.rs", "folder": false},
+        {"name": "caps", "folder": true},
         {"name": "link", "folder": false},
         {"name": "sub", "folder": true},
     ]);
     assert_eq!(listed, value(expected));
-    // A folder's own `.git` (a submodule's file) is listed: only the worktree's is not.
-    let sub = env.ask(current(files()), "list-dir", list("sub")).await;
-    assert_eq!(sub, value(json!([{"name": ".git", "folder": false}])));
+    // A `.git` at any depth, of any case, is never listed (a nested clone's holds credentials).
+    for folder in ["sub", "caps"] {
+        let listed = env.ask(current(files()), "list-dir", list(folder)).await;
+        assert_eq!(listed, value(json!([])), "{folder}");
+    }
     // Through a link that stays inside: its folder.
     let linked = env.ask(current(files()), "list-dir", list("link")).await;
     assert_eq!(linked, value(json!([{"name": "c.txt", "folder": false}])));
@@ -329,6 +340,9 @@ async fn a_path_never_leads_out_of_the_worktree_or_into_git() {
     let env = Env::new();
     env.write(".git/config", b"[core]");
     env.write("ok.txt", b"ok");
+    // A nested clone's, and one of another case (as on a file system that keeps it).
+    env.write("nested/.git/config", b"[credential]");
+    env.write("odd/.Git/config", b"[credential]");
     std::fs::write(env.dir.path().join("secret"), b"secret").unwrap();
     let wt = env.worktree();
     std::os::unix::fs::symlink(env.dir.path().join("secret"), wt.join("out")).unwrap();
@@ -348,10 +362,13 @@ async fn a_path_never_leads_out_of_the_worktree_or_into_git() {
         ".git/config",
         "git/config",
         ".git",
+        "nested/.git/config",
+        "odd/.Git/config",
+        "",
     ] {
         assert_eq!(ask("read-file", path).await, denied(), "{path}");
     }
-    for path in ["..", "up", ".git", "git", "/"] {
+    for path in ["..", "up", ".git", "git", "/", "nested/.git", "odd/.Git"] {
         assert_eq!(ask("list-dir", path).await, denied(), "{path}");
     }
     let gone = ask("read-file", "gone.txt").await;
@@ -490,7 +507,7 @@ async fn only_a_granted_program_runs_by_name_in_a_followed_worktree() {
         run("echoer", json!([]), &env.at()),
     );
     assert_eq!(away.await, error(UNSUPPORTED));
-    let data = env.fake.data.display().to_string();
+    let data = env.fake.data.as_ref().unwrap().display().to_string();
     assert_eq!(
         env.ask(granted.clone(), "run", run("echoer", json!([]), &data))
             .await,
@@ -571,7 +588,15 @@ async fn a_program_past_its_time_or_output_is_ended_with_its_group() {
     let most =
         format!("head -c {half} /dev/zero | tr '\\0' a; head -c {half} /dev/zero | tr '\\0' b >&2");
     env.program("most", &most);
-    let mut granted = current(process(&["slow", "loud", "killed", "most", "closes"]));
+    // Done at once, but it left a child behind, out of its outputs.
+    let left = env.dir.path().join("left-behind");
+    let leaves = format!(
+        "(sleep 1; touch '{}') >/dev/null 2>&1 & exit 0",
+        left.display()
+    );
+    env.program("leaves", &leaves);
+    let programs = ["slow", "loud", "killed", "most", "closes", "leaves"];
+    let mut granted = current(process(&programs));
     granted.until = Instant::now() + Duration::from_millis(300);
     let run = |program: &str| json!({"program": program, "args": [], "cwd": env.at()});
     let started = std::time::Instant::now();
@@ -600,6 +625,70 @@ async fn a_program_past_its_time_or_output_is_ended_with_its_group() {
         killed,
         value(json!({"status": null, "stdout": "", "stderr": ""}))
     );
+    // Its group ends with it, whatever it left behind.
+    let leaves = env.ask(granted.clone(), "run", run("leaves")).await;
+    assert_eq!(
+        leaves,
+        value(json!({"status": 0, "stdout": "", "stderr": ""}))
+    );
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!left.exists(), "its child outlived it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_too_large_for_a_frame_fails_instead_of_its_plugin() {
+    // Text that doubles or more when escaped: control characters (six times), quotes and new
+    // lines (twice), bytes that are not UTF-8 (three times, as replacement characters).
+    let env = Env::new();
+    let limit = crate::file::TEXT_LIMIT as usize;
+    env.write("controls.txt", &vec![1; limit]);
+    env.write(&format!("names/{}", "\u{1}".repeat(250)), b"");
+    let half = OUTPUT_LIMIT / 2;
+    let binary = format!("head -c {half} /dev/zero | tr '\\0' '\\377'");
+    env.program("binary", &binary);
+    let mut granted = current(process(&["binary"]));
+    granted.granted.files = true;
+    let ask = |call: &'static str, args: Json| env.ask(granted.clone(), call, args);
+    let read = ask(
+        "read-file",
+        json!({"worktree": env.at(), "path": "controls.txt"}),
+    )
+    .await;
+    let ran = ask(
+        "run",
+        json!({"program": "binary", "args": [], "cwd": env.at()}),
+    )
+    .await;
+    // A folder of its most entries, each named so: as its one entry here, many times over
+    // (thousands of new files would flood the other tests' file watches).
+    let one = ask("list-dir", json!({"worktree": env.at(), "path": "names"})).await;
+    let Answer::Value(Json::Array(one)) = one else {
+        panic!("not listed");
+    };
+    let listed = Answer::Value(Json::Array(vec![one[0].clone(); ENTRY_LIMIT]));
+    let too_large = error("its answer is larger than 4194304 bytes");
+    for (n, answer) in [read, listed, ran].into_iter().enumerate() {
+        assert!(matches!(answer, Answer::Value(_)), "{n}");
+        let sent = super::super::host::fitted(7, answer);
+        let expected = ToPlugin::Result {
+            id: 7,
+            answer: too_large.clone(),
+        };
+        assert_eq!(sent, expected, "{n}");
+    }
+}
+
+#[tokio::test]
+async fn with_no_place_for_data_the_store_is_not_here() {
+    let env = Env::with(|fake| fake.data = None);
+    let stored = env.ask(
+        current(Permissions::default()),
+        "storage-get",
+        json!({"key": "a"}),
+    );
+    assert_eq!(stored.await, error(UNSUPPORTED));
+    // Its events are none of the test's.
+    assert!(env.fake.code("dusk", &PluginEvent::Timer).await.is_none());
 }
 
 #[tokio::test]
@@ -724,7 +813,7 @@ async fn a_setting_is_the_users_value_when_it_fits_else_its_default() {
     // No Keychain here: a secret is unsupported; one that fails says why.
     assert_eq!(get("token").await, error(UNSUPPORTED));
     let broken: Arc<dyn Secrets> = Arc::new(Kept {
-        broken: true,
+        broken: Some(io::ErrorKind::Other),
         ..Kept::default()
     });
     let env = Env::with(|fake| fake.secrets = Some(broken));
@@ -734,6 +823,24 @@ async fn a_setting_is_the_users_value_when_it_fits_else_its_default() {
         json!({"key": "token"}),
     );
     assert_eq!(failed.await, error("locked"));
+    // A read past the call's time (a locked keychain's prompt): a timeout. It had the call's.
+    let kept = Arc::new(Kept {
+        broken: Some(io::ErrorKind::TimedOut),
+        ..Kept::default()
+    });
+    let secrets: Arc<dyn Secrets> = kept.clone();
+    let env = Env::with(|fake| fake.secrets = Some(secrets));
+    let late = env.ask(
+        current(Permissions::default()),
+        "get-setting",
+        json!({"key": "token"}),
+    );
+    assert_eq!(late.await, error(TIMEOUT));
+    let had = lock(&kept.time).unwrap();
+    assert!(
+        had > Duration::from_secs(15) && had <= Duration::from_secs(20),
+        "{had:?}"
+    );
     let low = json!({"size": 0.5});
     let env = Env::with(|fake| fake.settings = serde_json::from_value(low).unwrap());
     let size = env.ask(
@@ -765,7 +872,7 @@ async fn the_store_is_the_plugins_own_file_within_its_limits() {
         ask("storage-get", json!({"key": "a"})).await,
         value(json!("1"))
     );
-    let folder = env.fake.data.join("dusk");
+    let folder = env.fake.data.as_ref().unwrap().join("dusk");
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&folder), 0o700);
     assert_eq!(mode(&folder.join(STORAGE_FILE)), 0o600);
@@ -791,7 +898,7 @@ async fn the_store_is_the_plugins_own_file_within_its_limits() {
     // A key is never a path: one that looks like one is a key like any other.
     let pathlike = ask("storage-set", json!({"key": "../../x", "value": "v"})).await;
     assert_eq!(pathlike, value(Json::Null));
-    assert!(!env.fake.data.join("x").exists());
+    assert!(!env.fake.data.as_ref().unwrap().join("x").exists());
     // 1 MiB in all.
     let past = error("its store would hold more than 1048576 bytes or 1024 keys");
     let big = "v".repeat(STORAGE_LIMIT);
@@ -852,7 +959,13 @@ async fn the_store_holds_exactly_its_most() {
     assert_eq!(set(STORAGE_LIMIT - 10).await, value(Json::Null));
     let past = error("its store would hold more than 1048576 bytes or 1024 keys");
     assert_eq!(set(STORAGE_LIMIT - 9).await, past);
-    let file = env.fake.data.join("dusk").join(STORAGE_FILE);
+    let file = env
+        .fake
+        .data
+        .as_ref()
+        .unwrap()
+        .join("dusk")
+        .join(STORAGE_FILE);
     assert_eq!(std::fs::metadata(file).unwrap().len(), STORAGE_LIMIT as u64);
 }
 

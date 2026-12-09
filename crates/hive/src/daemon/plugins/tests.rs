@@ -365,6 +365,7 @@ async fn events_go_to_the_plugins_in_use_that_asked_and_were_granted() {
     // `$2` is the plugin's id (`host <id> <wasm>`).
     let state = state(dir.path(), &format!("ID=\"$2\"\n{RECORDING}"));
     state.reload_plugins().await;
+    state.serve_plugins();
     let worktree = followed(&state, dir.path(), "repo");
     let here = |worktree: Option<&str>| PluginContext {
         host: None,
@@ -388,6 +389,9 @@ async fn events_go_to_the_plugins_in_use_that_asked_and_were_granted() {
     state.plugin_shown(true, None).await;
     state.plugin_shown(true, Some(worktree.clone())).await;
     until(tide(3)).await;
+    // A teammate's view after it changes nothing: the owner's next, the same, is no news.
+    state.plugin_shown(false, None).await;
+    state.plugin_shown(true, Some(worktree.clone())).await;
     // An agent changed: its state, title and activity.
     let mut agent = crate::states::Agent::new(1, std::time::Instant::now(), 0);
     agent.worktree = Some(worktree.clone());
@@ -446,6 +450,16 @@ async fn events_go_to_the_plugins_in_use_that_asked_and_were_granted() {
             PluginEvent::WorktreeShown,
             PluginEvent::Timer
         ]
+    );
+    // Looked up again as each is delivered: in use, asked for and granted, or nothing.
+    let saved = PluginEvent::FileSaved { path: "a".into() };
+    assert!(state.plugin_code("tide", &saved).await.is_some());
+    assert!(state.plugin_code("mist", &saved).await.is_none());
+    assert!(
+        state
+            .plugin_code("gone", &PluginEvent::Timer)
+            .await
+            .is_none()
     );
     state.plugin_hosts.shutdown();
 }
@@ -517,7 +531,7 @@ async fn the_host_calls_reach_the_state_while_it_lives() {
     let settings = host.settings("tide");
     assert_eq!(settings.get("size"), Some(&json!(3)));
     assert!(host.settings("mist").is_empty());
-    assert_eq!(host.data(), dir.path().join("plugins-data"));
+    assert_eq!(host.data(), Some(dir.path().join("plugins-data")));
     assert!(Arc::ptr_eq(&host.secrets().unwrap(), &kept));
     // The login `PATH` once known, the service's own before.
     let expected = crate::login_path::known().or_else(|| std::env::var_os("PATH"));
@@ -533,7 +547,8 @@ async fn the_host_calls_reach_the_state_while_it_lives() {
     assert!(weak.agents().await.is_empty());
     weak.notify("lost".into()).await;
     assert!(weak.settings("tide").is_empty());
-    assert_eq!(weak.data(), PathBuf::from("plugins-data"));
+    assert_eq!(weak.data(), None);
+    assert!(weak.code("tide", &PluginEvent::Timer).await.is_none());
 }
 
 #[test]

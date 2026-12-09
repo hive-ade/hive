@@ -18,7 +18,7 @@ use tokio::time::Instant;
 
 use super::State;
 use crate::plugins::calls::{Pending, Service};
-use crate::plugins::host::TurnedOff;
+use crate::plugins::host::{Code, TurnedOff};
 use crate::plugins::manifest::Events;
 use crate::plugins::secrets::{Keychain, SECURITY, Secrets};
 use crate::states::Agent;
@@ -81,10 +81,9 @@ impl Service for Host {
         mine.map(|mine| mine.settings).unwrap_or_default()
     }
 
-    fn data(&self) -> PathBuf {
-        let state = self.state.upgrade();
-        let dir = state.and_then(|state| state.plugins_dir.clone());
-        dir.unwrap_or_default().with_file_name("plugins-data")
+    fn data(&self) -> Option<PathBuf> {
+        let dir = self.state.upgrade()?.plugins_dir.clone()?;
+        Some(dir.with_file_name("plugins-data"))
     }
 
     fn secrets(&self) -> Option<Arc<dyn Secrets>> {
@@ -93,6 +92,11 @@ impl Service for Host {
 
     fn path(&self) -> Option<OsString> {
         crate::login_path::known().or_else(|| std::env::var_os("PATH"))
+    }
+
+    fn code(&self, id: &str, event: &PluginEvent) -> Pending<'_, Option<Code>> {
+        let (id, event) = (id.to_owned(), event.clone());
+        Box::pin(async move { self.state.upgrade()?.plugin_code(&id, &event).await })
     }
 }
 
@@ -179,19 +183,33 @@ impl State {
         for plugin in sent.catalog().enabled() {
             let wanted = (plugin.manifest.as_ref())
                 .is_some_and(|m| subscribed(&m.events, plugin.granted(), &event));
-            if let Some(code) = plugin.code().filter(|_| wanted) {
-                self.plugin_hosts
-                    .event(code, event.clone(), context.clone());
+            if wanted {
+                let (event, context) = (event.clone(), context.clone());
+                self.plugin_hosts.event(&plugin.info.id, event, context);
             }
         }
+    }
+
+    /// Plugin `id`'s code now, when it is in use, asked for `event` and was granted what it
+    /// needs; none otherwise (an event waiting for it is then dropped).
+    async fn plugin_code(&self, id: &str, event: &PluginEvent) -> Option<Code> {
+        let sent = self.plugins.lock().await;
+        let plugin = sent.catalog().find(id)?;
+        let manifest = plugin.enabled()?;
+        let wanted = subscribed(&manifest.events, plugin.granted(), event);
+        plugin.code().filter(|_| wanted)
     }
 
     /// The worktree shown is now `worktree` (an app's `view`, the `owner`'s or not):
     /// `worktree-shown` when the owner's changed to one this service follows. A teammate's view
     /// is not where the user is.
     pub(super) async fn plugin_shown(&self, owner: bool, worktree: Option<String>) {
-        let followed = (worktree.filter(|_| owner))
-            .filter(|w| tokio::task::block_in_place(|| self.projects.tree(w)).is_ok());
+        // Nor does it change what the owner's shows.
+        if !owner {
+            return;
+        }
+        let followed =
+            worktree.filter(|w| tokio::task::block_in_place(|| self.projects.tree(w)).is_ok());
         let changed = {
             let mut shown =
                 (self.plugin_shown.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -247,13 +265,14 @@ impl State {
             let mut due = Vec::new();
             for plugin in sent.catalog().enabled() {
                 let timer = plugin.manifest.as_ref().and_then(|m| m.events.timer);
-                let (Some(secs), Some(code)) = (timer, plugin.code()) else {
+                let Some(secs) = timer else {
                     continue;
                 };
-                let since = *last.entry(code.id.clone()).or_insert(now);
+                let id = &plugin.info.id;
+                let since = *last.entry(id.clone()).or_insert(now);
                 if now.duration_since(since) >= Duration::from_secs(secs) {
-                    last.insert(code.id.clone(), now);
-                    due.push(code);
+                    last.insert(id.clone(), now);
+                    due.push(id.clone());
                 }
             }
             due
@@ -261,12 +280,12 @@ impl State {
         let worktree = (self.plugin_shown.lock())
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        for code in due {
+        for id in due {
             let context = PluginContext {
                 host: None,
                 worktree: worktree.clone(),
             };
-            self.plugin_hosts.event(code, PluginEvent::Timer, context);
+            self.plugin_hosts.event(&id, PluginEvent::Timer, context);
         }
     }
 }

@@ -2,7 +2,7 @@
 //! (`HEAD`, or the merge-base the Changes panel compares with).
 //! Git runs as the executable with separate arguments.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -437,6 +437,43 @@ impl PlainFiles {
     }
 }
 
+/// The entries of the canonical folder `folder`, at most `most` of them, each with whether it is
+/// a folder (a link never is). The folder is opened as [`PlainFiles`] opens a file's: no part of
+/// its path is followed through a link, even one swapped in after it was checked.
+#[cfg(unix)]
+pub(crate) fn list_plain(folder: &Path, most: usize) -> io::Result<Vec<(OsString, bool)>> {
+    use nix::dir::Dir;
+    use nix::fcntl::{AtFlags, OFlag};
+    use nix::sys::stat::{Mode, SFlag, fstatat};
+    use std::os::unix::ffi::OsStrExt;
+    let opened = PlainFiles::new(folder)?;
+    let flags = READ.union(OFlag::O_DIRECTORY);
+    let mut dir = Dir::openat(&opened.root, ".", flags, Mode::empty())?;
+    let mut entries = Vec::new();
+    // `.` and `..` are among them, wherever they come.
+    for entry in dir.iter().take(most + 2) {
+        let entry = entry?;
+        let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        if name == "." || name == ".." {
+            continue;
+        }
+        let stat = fstatat(&opened.root, name, AtFlags::AT_SYMLINK_NOFOLLOW);
+        let kind = |stat: nix::sys::stat::FileStat| SFlag::from_bits_truncate(stat.st_mode);
+        let is_folder = stat.is_ok_and(|stat| kind(stat) & SFlag::S_IFMT == SFlag::S_IFDIR);
+        entries.push((name.to_owned(), is_folder));
+    }
+    entries.truncate(most);
+    Ok(entries)
+}
+
+/// [`list_plain`] where Windows is frozen (D17.0): the folder read as it resolves.
+#[cfg(windows)]
+pub(crate) fn list_plain(folder: &Path, most: usize) -> io::Result<Vec<(OsString, bool)>> {
+    let read = fs::read_dir(folder)?.flatten().take(most);
+    let entry = |e: fs::DirEntry| (e.file_name(), e.file_type().is_ok_and(|t| t.is_dir()));
+    Ok(read.map(entry).collect())
+}
+
 /// The parts of `path`, `None` unless each is a name (no root, `.` or `..`).
 fn plain_names(path: &Path) -> Option<Vec<&OsStr>> {
     path.components()
@@ -599,7 +636,7 @@ fn folder_in(dir: &Path, root: &Path, folder: &str) -> io::Result<PathBuf> {
 /// `folder` (resolved, inside `root`), unless it is in the repository's `.git`: a file moved
 /// there could become a hook, one moved out breaks the repository. In any case, as git: on a
 /// case-insensitive file system (macOS, `/mnt/c`) `.GIT` is `.git`.
-fn not_git(root: &Path, folder: PathBuf) -> io::Result<PathBuf> {
+pub(crate) fn not_git(root: &Path, folder: PathBuf) -> io::Result<PathBuf> {
     let rel = folder.strip_prefix(root).unwrap_or(&folder);
     let git = |c: Component| {
         c.as_os_str()

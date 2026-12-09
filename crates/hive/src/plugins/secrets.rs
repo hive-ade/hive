@@ -8,7 +8,8 @@
 
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use super::is_id;
 
@@ -16,13 +17,17 @@ use super::is_id;
 pub const SECRET_LIMIT: usize = 4096;
 /// The Keychain's command line tool.
 pub const SECURITY: &str = "/usr/bin/security";
+/// The longest a change of a secret may take (a read takes at most what is left of its call).
+pub const CHANGE_TIME: Duration = Duration::from_secs(30);
 /// `security`'s exit status for an item it did not find.
 const NOT_FOUND: i32 = 44;
+/// How often a running `security` is looked at.
+const POLL: Duration = Duration::from_millis(10);
 
 /// Where a plugin's secrets are kept.
 pub trait Secrets: Send + Sync {
-    /// Plugin `plugin`'s secret `key`, if it has one.
-    fn get(&self, plugin: &str, key: &str) -> io::Result<Option<String>>;
+    /// Plugin `plugin`'s secret `key`, if it has one, within `time` (past it: `TimedOut`).
+    fn get(&self, plugin: &str, key: &str, time: Duration) -> io::Result<Option<String>>;
     /// Keeps `value` as plugin `plugin`'s secret `key`; none removes it.
     fn set(&self, plugin: &str, key: &str, value: Option<&str>) -> io::Result<()>;
 }
@@ -52,13 +57,29 @@ impl Keychain {
         program.is_file().then_some(Self { program })
     }
 
-    fn command(&self) -> Command {
-        let mut command = Command::new(&self.program);
-        command
-            .stdin(Stdio::null())
+    /// `security` with `args`, given `input`, its output within `time`: past it, it is killed
+    /// (a locked keychain's prompt would wait for ever) and the answer is `TimedOut`.
+    fn security(&self, args: &[&str], input: &[u8], time: Duration) -> io::Result<Output> {
+        let mut child = Command::new(&self.program)
+            .args(args)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        command
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let deadline = Instant::now() + time;
+        // A pipe it never reads (it waits on a prompt) still takes a line.
+        let written = (child.stdin.take()).map(|mut stdin| stdin.write_all(input));
+        // Bounded by `time`.
+        while child.try_wait()?.is_none() {
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(POLL);
+        }
+        written.unwrap_or(Ok(()))?;
+        child.wait_with_output()
     }
 }
 
@@ -69,18 +90,17 @@ fn failed(stderr: &[u8]) -> io::Error {
 }
 
 impl Secrets for Keychain {
-    fn get(&self, plugin: &str, key: &str) -> io::Result<Option<String>> {
+    fn get(&self, plugin: &str, key: &str, time: Duration) -> io::Result<Option<String>> {
         let (service, account) = item(plugin, key)?;
-        let output = (self.command())
-            .args([
-                "find-generic-password",
-                "-s",
-                &service,
-                "-a",
-                &account,
-                "-w",
-            ])
-            .output()?;
+        let args = [
+            "find-generic-password",
+            "-s",
+            &service,
+            "-a",
+            &account,
+            "-w",
+        ];
+        let output = self.security(&args, b"", time)?;
         match output.status.code() {
             Some(0) => {
                 let text = String::from_utf8_lossy(&output.stdout);
@@ -95,9 +115,8 @@ impl Secrets for Keychain {
     fn set(&self, plugin: &str, key: &str, value: Option<&str>) -> io::Result<()> {
         let (service, account) = item(plugin, key)?;
         let Some(value) = value else {
-            let output = (self.command())
-                .args(["delete-generic-password", "-s", &service, "-a", &account])
-                .output()?;
+            let args = ["delete-generic-password", "-s", &service, "-a", &account];
+            let output = self.security(&args, b"", CHANGE_TIME)?;
             return match output.status.code() {
                 Some(0 | NOT_FOUND) => Ok(()),
                 _ => Err(failed(&output.stderr)),
@@ -112,11 +131,7 @@ impl Secrets for Keychain {
         // value as hexadecimal, so nothing in it is read as `security`'s own syntax.
         let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
         let line = format!("add-generic-password -U -s {service} -a {account} -X {hex}\n");
-        let mut child = (self.command()).arg("-i").stdin(Stdio::piped()).spawn()?;
-        let mut input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
-        input.write_all(line.as_bytes())?;
-        drop(input);
-        let output = child.wait_with_output()?;
+        let output = self.security(&["-i"], line.as_bytes(), CHANGE_TIME)?;
         // `security -i` says so on its error output, whatever its status.
         match output.status.success() && output.stderr.is_empty() {
             true => Ok(()),

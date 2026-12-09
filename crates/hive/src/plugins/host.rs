@@ -203,7 +203,7 @@ struct Inner {
 /// A plugin's event of one kind: the latest one not delivered yet, and whether one is being.
 #[derive(Default)]
 struct Waiting {
-    next: Option<(Code, PluginEvent, PluginContext)>,
+    next: Option<(PluginEvent, PluginContext)>,
     running: bool,
 }
 
@@ -542,8 +542,10 @@ impl Hosts {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
-            // Nothing of the service's environment: the plugin's code sees none anyway.
-            .env_clear();
+            // Nothing of the service's environment: the plugin's code sees none anyway. Nor its
+            // folder: it needs none (and a coverage build's process writes its data there).
+            .env_clear()
+            .current_dir(std::env::temp_dir());
         #[cfg(unix)]
         command.process_group(0);
         let mut child = command.spawn()?;
@@ -570,7 +572,7 @@ impl Hosts {
             limits,
         });
         let rate = Arc::new(Mutex::new(Rate::new()));
-        tokio::spawn(write(stdin, to_write));
+        tokio::spawn(write(Box::new(stdin), to_write, process.clone()));
         let errors = tokio::spawn(keep_log(
             stderr,
             log.clone(),
@@ -649,13 +651,15 @@ impl Hosts {
         });
     }
 
-    /// Calls `code` for `event` (spike §5.6) in the background, starting its process if need
-    /// be. Coalesced: while one of its kind is delivered, only the latest one after it waits.
-    pub fn event(&self, code: Code, event: PluginEvent, context: PluginContext) {
-        let key = (code.id.clone(), kind(&event));
+    /// Calls plugin `id` for `event` (spike §5.6) in the background, starting its process if
+    /// need be. Coalesced: while one of its kind is delivered, only the latest one after it
+    /// waits. Its code is looked up when it is delivered ([`Service::code`]): one turned off,
+    /// removed or no longer granted what the event needs by then gets nothing.
+    pub fn event(&self, id: &str, event: PluginEvent, context: PluginContext) {
+        let key = (id.to_owned(), kind(&event));
         let mut events = lock(&self.inner.events);
         let waiting = events.entry(key.clone()).or_default();
-        waiting.next = Some((code, event, context));
+        waiting.next = Some((event, context));
         if waiting.running {
             return;
         }
@@ -675,8 +679,15 @@ impl Hosts {
                 }
                 next
             };
-            let Some((code, event, context)) = next else {
+            let Some((event, context)) = next else {
                 return;
+            };
+            // Before the service serves, no plugin is in use.
+            let Some(service) = self.inner.service.get().cloned() else {
+                continue;
+            };
+            let Some(code) = service.code(&key.0, &event).await else {
+                continue;
             };
             // How it went is the plugin's: its crashes are counted where they are seen.
             let _ = self
@@ -828,13 +839,35 @@ fn may_signal(group: i32) -> bool {
     group > 1 && nix::unistd::Pid::from_raw(group) != nix::unistd::getpgrp()
 }
 
-/// Writes each message to the process's input.
-async fn write(stdin: tokio::process::ChildStdin, mut messages: mpsc::UnboundedReceiver<ToPlugin>) {
+/// Writes each message to `process`'s input (each one fits a frame: a call is measured before it
+/// is sent, an answer by [`fitted`]); an input that breaks ends it, saying so.
+async fn write(
+    stdin: Box<dyn tokio::io::AsyncWrite + Send + Unpin>,
+    mut messages: mpsc::UnboundedReceiver<ToPlugin>,
+    process: Arc<Process>,
+) {
     let mut out = FramedWrite::new(stdin, FrameCodec);
     // Until it is gone, or its input is.
-    while let Some(message) = messages.recv().await
-        && out.send(frame(&message)).await.is_ok()
-    {}
+    while let Some(message) = messages.recv().await {
+        if let Err(e) = out.send(frame(&message)).await {
+            process.end(Some(format!("its input broke: {e}")));
+            return;
+        }
+    }
+}
+
+/// The answer `answer` to the host call `id`, as sent: one too large for a frame says so
+/// instead (a program's output, a file's text or a folder's names grow when escaped).
+pub(crate) fn fitted(id: u64, answer: Answer) -> ToPlugin {
+    let message = ToPlugin::Result { id, answer };
+    match frame(&message).payload.len() <= MAX_PAYLOAD {
+        true => message,
+        false => {
+            let why = format!("its answer is larger than {MAX_PAYLOAD} bytes");
+            let answer = Answer::Error(why);
+            ToPlugin::Result { id, answer }
+        }
+    }
 }
 
 /// The pipes of `child`, started with all three piped; a child without them (never) is
@@ -922,7 +955,7 @@ async fn read(
                         calls::answer(service.clone(), current, &process.limits, asked).await
                     }
                 };
-                let _ = process.out.send(ToPlugin::Result { id, answer });
+                let _ = process.out.send(fitted(id, answer));
             }
         }
     }

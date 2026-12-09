@@ -779,7 +779,7 @@ fn received(fake: &Fake) -> Vec<ToPlugin> {
         .collect()
 }
 
-/// The service of a test: one agent.
+/// The service of a test: one agent; `dusk` the only plugin in use for its events.
 struct Agents;
 
 impl Service for Agents {
@@ -804,8 +804,8 @@ impl Service for Agents {
         Default::default()
     }
 
-    fn data(&self) -> PathBuf {
-        PathBuf::new()
+    fn data(&self) -> Option<PathBuf> {
+        None
     }
 
     fn secrets(&self) -> Option<Arc<dyn super::super::secrets::Secrets>> {
@@ -814,6 +814,11 @@ impl Service for Agents {
 
     fn path(&self) -> Option<std::ffi::OsString> {
         None
+    }
+
+    fn code(&self, id: &str, _: &PluginEvent) -> calls::Pending<'_, Option<Code>> {
+        let found = (id == "dusk").then(|| code(id));
+        Box::pin(async move { found })
     }
 }
 
@@ -890,13 +895,19 @@ async fn events_of_a_kind_wait_one_at_a_time_the_latest_kept() {
     let (hosts, _) = fake.hosts();
     let saved = |path: &str| PluginEvent::FileSaved { path: path.into() };
     let at = PluginContext::default;
-    hosts.event(code("dusk"), saved("a"), at());
+    // Before the service serves, no plugin is in use: nothing is delivered.
+    hosts.event("dusk", saved("early"), at());
+    until(|| lock(&hosts.inner.events).is_empty()).await;
+    hosts.serve(Arc::new(Agents));
+    hosts.event("dusk", saved("a"), at());
     until(|| received(&fake).len() == 1).await;
     // While it runs, two more: only the latest is delivered after it.
-    hosts.event(code("dusk"), saved("b"), at());
-    hosts.event(code("dusk"), saved("c"), at());
+    hosts.event("dusk", saved("b"), at());
+    hosts.event("dusk", saved("c"), at());
     // Another kind waits on its own.
-    hosts.event(code("dusk"), PluginEvent::Timer, at());
+    hosts.event("dusk", PluginEvent::Timer, at());
+    // A plugin not in use (turned off, removed, its grant revoked) is never started for one.
+    hosts.event("off", PluginEvent::Timer, at());
     until(|| received(&fake).len() == 3).await;
     // Nothing left waiting.
     until(|| lock(&hosts.inner.events).is_empty()).await;
@@ -914,6 +925,8 @@ async fn events_of_a_kind_wait_one_at_a_time_the_latest_kept() {
     assert!(events.contains(&saved("c")));
     assert!(events.contains(&PluginEvent::Timer));
     assert!(!events.contains(&saved("b")));
+    assert!(!events.contains(&saved("early")));
+    assert!(!hosts.running("off"));
     // Every kind has its name.
     let kinds = [
         PluginEvent::WorktreeShown,
@@ -971,5 +984,73 @@ async fn a_host_call_has_until_the_calls_own_deadline() {
     // Answered or not, no call is running afterwards.
     let _ = asked.await;
     assert!(lock(&process.current).is_none());
+    hosts.shutdown();
+}
+
+#[test]
+fn an_answer_is_sent_whole_or_says_it_is_too_large() {
+    // `{"type":"result","id":7,"answer":{"value":"…"}}`: the text and 46 bytes more.
+    let at = |len: usize| Answer::Value(Json::String("a".repeat(len)));
+    let most = MAX_PAYLOAD - 46;
+    let sent = fitted(7, at(most));
+    assert_eq!(frame(&sent).payload.len(), MAX_PAYLOAD);
+    assert_eq!(
+        sent,
+        ToPlugin::Result {
+            id: 7,
+            answer: at(most)
+        }
+    );
+    let why = "its answer is larger than 4194304 bytes".to_owned();
+    let refused = ToPlugin::Result {
+        id: 7,
+        answer: Answer::Error(why),
+    };
+    assert_eq!(fitted(7, at(most + 1)), refused);
+}
+
+/// An input that is gone.
+struct Broken;
+
+impl tokio::io::AsyncWrite for Broken {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+#[tokio::test]
+async fn a_process_whose_input_breaks_is_ended_saying_so() {
+    let fake = Fake::new("exec cat > /dev/null");
+    let (hosts, _) = fake.hosts();
+    let process = hosts.process(&code("dusk")).unwrap();
+    let (out, messages) = mpsc::unbounded_channel();
+    out.send(ToPlugin::Call {
+        id: 1,
+        call: command(),
+        network: Vec::new(),
+    })
+    .unwrap();
+    write(Box::new(Broken), messages, process.clone()).await;
+    assert!(process.ending());
+    let why = lock(&process.why).clone().unwrap();
+    assert!(why.starts_with("its input broke: "), "{why}");
     hosts.shutdown();
 }

@@ -24,13 +24,14 @@ use std::time::Duration;
 
 use hive_protocol::plugin::Permissions;
 use hive_protocol::plugin::host::{
-    Answer, DENIED, HOST_CALLS, PluginAgent, PluginContext, TIMEOUT, UNSUPPORTED,
+    Answer, DENIED, HOST_CALLS, PluginAgent, PluginContext, PluginEvent, TIMEOUT, UNSUPPORTED,
 };
 use serde_json::{Value as Json, json};
 use tokio::io::AsyncReadExt;
 use tokio::process::{ChildStderr, ChildStdout};
 use tokio::time::Instant;
 
+use super::host::Code;
 use super::manifest::{Setting, SettingKind};
 use super::secrets::Secrets;
 use crate::paths::canonical;
@@ -74,12 +75,15 @@ pub trait Service: Send + Sync {
     fn notify(&self, message: String) -> Pending<'_, ()>;
     /// What the settings keep of plugin `id`'s own (`plugins.<id>.settings`).
     fn settings(&self, id: &str) -> BTreeMap<String, Json>;
-    /// The plugins' data, `~/.hive/plugins-data`.
-    fn data(&self) -> PathBuf;
+    /// The plugins' data, `~/.hive/plugins-data`; none once the service is gone.
+    fn data(&self) -> Option<PathBuf>;
     /// The Keychain, where there is one.
     fn secrets(&self) -> Option<Arc<dyn Secrets>>;
     /// The login `PATH` programs are found on.
     fn path(&self) -> Option<OsString>;
+    /// Plugin `id`'s code as the catalog has it now, when it is in use, asked for `event` and
+    /// was granted what it needs: an event is delivered only then.
+    fn code(&self, id: &str, event: &PluginEvent) -> Pending<'_, Option<Code>>;
 }
 
 /// The call of a plugin's code that is running: whose, granted what, where, and until when.
@@ -167,7 +171,7 @@ pub async fn answer(
     let done = match call {
         "list-dir" => files(service, &current, args, list_dir).await,
         "read-file" => files(service, &current, args, read_file).await,
-        "run" => run(&*service, &current, args).await,
+        "run" => run(service, &current, args).await,
         "list-agents" => agents(&*service, &current).await,
         "notify" => notify(&*service, &current, args, limits).await,
         "get-setting" => setting(service, &current, args).await,
@@ -216,7 +220,8 @@ async fn files(
 }
 
 /// The folder or file `path` (relative, `""` the root) of the worktree at `root` (canonical),
-/// resolved: never outside it after following links, never `.git` or inside it.
+/// resolved: never outside it after following links, never a `.git` (any case, at any depth:
+/// `open_file`'s rule, [`crate::file::not_git`]) or inside one.
 fn inside(root: &Path, path: &str) -> Result<PathBuf, Refusal> {
     if path.is_empty() {
         return Ok(root.to_path_buf());
@@ -226,33 +231,29 @@ fn inside(root: &Path, path: &str) -> Result<PathBuf, Refusal> {
         io::ErrorKind::NotFound => Refusal::Failed(format!("{path}: not found")),
         _ => Refusal::failed(format_args!("{path}: {e}")),
     })?;
-    let git = root.join(".git");
-    match real.starts_with(root) && !real.starts_with(git) {
-        true => Ok(real),
+    match real.starts_with(root) {
+        true => crate::file::not_git(root, real).map_err(|_| Refusal::Denied),
         false => Err(Refusal::Denied),
     }
 }
 
 /// `list-dir`: the entries of the folder `path` of the worktree at `dir`, by name, at most
-/// [`ENTRY_LIMIT`]; names that are not UTF-8, and `.git`, left out.
+/// [`ENTRY_LIMIT`]; names that are not UTF-8, and a `.git`, left out.
 fn list_dir(dir: &Path, path: &str) -> Done {
     listed(dir, path, ENTRY_LIMIT)
 }
 
-/// [`list_dir`] of at most `most` entries.
+/// [`list_dir`] of at most `most` entries. The folder listed is the one checked: opened without
+/// following a link anywhere on its path ([`crate::file::list_plain`]).
 fn listed(dir: &Path, path: &str, most: usize) -> Done {
     let root = canonical(dir).map_err(Refusal::failed)?;
     let folder = inside(&root, path)?;
-    let read =
-        std::fs::read_dir(&folder).map_err(|e| Refusal::failed(format_args!("{path}: {e}")))?;
-    let at_root = folder == root;
-    // A link is never a folder (not followed).
-    let entry = |entry: std::fs::DirEntry| {
-        let name = entry.file_name().into_string().ok()?;
-        let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        Some((name, is_folder)).filter(|(name, _)| !(at_root && name == ".git"))
-    };
-    let mut entries: Vec<(String, bool)> = (read.flatten().take(most)).filter_map(entry).collect();
+    let read = crate::file::list_plain(&folder, most);
+    let read = read.map_err(|e| Refusal::failed(format_args!("{path}: {e}")))?;
+    let entry = |(name, is_folder): (OsString, bool)| Some((name.into_string().ok()?, is_folder));
+    let mut entries: Vec<(String, bool)> = (read.into_iter().filter_map(entry))
+        .filter(|(name, _)| !name.eq_ignore_ascii_case(".git"))
+        .collect();
     entries.sort();
     let listed = entries
         .into_iter()
@@ -262,11 +263,15 @@ fn listed(dir: &Path, path: &str, most: usize) -> Done {
 
 /// `read-file`: the text of the file `path` of the worktree at `dir`.
 fn read_file(dir: &Path, path: &str) -> Done {
+    // A file, never the worktree itself.
+    if path.is_empty() {
+        return Err(Refusal::Denied);
+    }
     let root = canonical(dir).map_err(Refusal::failed)?;
-    inside(&root, path)?;
-    // One gone since: not found.
-    let opened = crate::file::open_inside(&root, path)
-        .and_then(|file| file.ok_or(io::ErrorKind::NotFound.into()));
+    let real = inside(&root, path)?;
+    // The file checked, opened without following a link: one swapped in since leads nowhere.
+    let rel = real.strip_prefix(&root).unwrap_or(&real);
+    let opened = crate::file::open_plain(&root, rel);
     let mut file = opened.map_err(|e| Refusal::failed(format_args!("{path}: {e}")))?;
     let read = crate::file::limited(&mut file).map_err(Refusal::failed)?;
     let crate::file::Side::Bytes(bytes) = read else {
@@ -328,7 +333,7 @@ fn arguments(args: &Json) -> Result<Vec<String>, Refusal> {
 }
 
 /// `process`: the granted program of `args`, by name, in the followed worktree `cwd`.
-async fn run(service: &dyn Service, current: &Current, args: &Json) -> Done {
+async fn run(service: Arc<dyn Service>, current: &Current, args: &Json) -> Done {
     let program = text(args, "program")?;
     // A name the grant holds (the manifest's names have no `/`); never a path.
     let named =
@@ -340,11 +345,16 @@ async fn run(service: &dyn Service, current: &Current, args: &Json) -> Done {
         return Err(Refusal::Unsupported);
     }
     let argv = arguments(args)?;
-    let cwd = service
-        .worktree(text(args, "cwd")?)
-        .map_err(|_| Refusal::Denied)?;
-    let path = service.path();
-    let Some(found) = find(program, path.as_ref()) else {
+    let (cwd, name) = (text(args, "cwd")?.to_owned(), program.to_owned());
+    // Off the runtime's threads: the worktree resolved, the program looked for on the path.
+    let looked = tokio::task::spawn_blocking(move || {
+        let path = service.path();
+        let found = find(&name, path.as_ref());
+        (service.worktree(&cwd), found, path)
+    });
+    let (cwd, found, path) = looked.await.map_err(Refusal::failed)?;
+    let cwd = cwd.map_err(|_| Refusal::Denied)?;
+    let Some(found) = found else {
         return Err(Refusal::Failed(format!(
             "{program} is not on the login PATH"
         )));
@@ -369,7 +379,8 @@ async fn run(service: &dyn Service, current: &Current, args: &Json) -> Done {
 }
 
 /// Runs `command` for at most `time`, its outputs together at most [`OUTPUT_LIMIT`]; past
-/// either it is killed, with its group.
+/// either it is killed. Its group is killed in any case once it is done: nothing it started
+/// outlives it.
 async fn ran(mut command: tokio::process::Command, time: Duration) -> Done {
     let mut child = command
         .kill_on_drop(true)
@@ -411,13 +422,11 @@ async fn ran(mut command: tokio::process::Command, time: Duration) -> Done {
         Ok(done) => done,
         Err(_) => Err(Refusal::Timeout),
     };
-    if done.is_err() {
-        // What it started too, while its group is its own.
-        #[cfg(unix)]
-        super::host::end_group(pid);
-        #[cfg(windows)]
-        let _ = pid;
-    }
+    // What it started too, its group its own.
+    #[cfg(unix)]
+    super::host::end_group(pid);
+    #[cfg(windows)]
+    let _ = pid;
     done
 }
 
@@ -486,8 +495,13 @@ async fn setting(service: Arc<dyn Service>, current: &Current, args: &Json) -> D
             return Err(Refusal::Unsupported);
         };
         let (id, key) = (current.id.clone(), key.to_owned());
+        // Within the call: a locked keychain's prompt would wait for ever.
+        let left = current.until.saturating_duration_since(Instant::now());
         return blocking(move || {
-            let secret = secrets.get(&id, &key).map_err(Refusal::failed)?;
+            let secret = secrets.get(&id, &key, left).map_err(|e| match e.kind() {
+                io::ErrorKind::TimedOut => Refusal::Timeout,
+                _ => Refusal::failed(e),
+            })?;
             Ok(secret.map_or(Json::Null, Json::String))
         })
         .await;
@@ -536,8 +550,9 @@ async fn storage(service: Arc<dyn Service>, current: &Current, args: &Json, set:
         (true, Some(Json::String(value))) => Some(Some(value.clone())),
         (true, Some(_)) => return Err(Refusal::Failed("a value is text".into())),
     };
-    // The catalog's id, never a path of the plugin's.
-    let folder = service.data().join(&current.id);
+    // The catalog's id, never a path of the plugin's; no folder once the service is gone.
+    let data = service.data().ok_or(Refusal::Unsupported)?;
+    let folder = data.join(&current.id);
     blocking(move || {
         let mut store = read_store(&folder)?;
         let Some(value) = value else {

@@ -400,8 +400,8 @@ impl Service for Follows {
         BTreeMap::new()
     }
 
-    fn data(&self) -> PathBuf {
-        self.0.clone()
+    fn data(&self) -> Option<PathBuf> {
+        Some(self.0.clone())
     }
 
     fn secrets(&self) -> Option<Arc<dyn Secrets>> {
@@ -410,6 +410,10 @@ impl Service for Follows {
 
     fn path(&self) -> Option<std::ffi::OsString> {
         None
+    }
+
+    fn code(&self, _: &str, _: &PluginEvent) -> Pending<'_, Option<Code>> {
+        Box::pin(async { None })
     }
 }
 

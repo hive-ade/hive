@@ -7,6 +7,8 @@ use std::path::Path;
 
 use super::*;
 
+const LONG: Duration = Duration::from_secs(20);
+
 /// A `security` that keeps its arguments in `args` and its input in `input`, prints `out` and
 /// `err`, and exits with `status`.
 fn security(dir: &Path, status: i32, out: &str, err: &str) -> Keychain {
@@ -53,24 +55,30 @@ fn a_secret_is_printable_ascii_within_its_limit() {
 fn a_secret_is_read_from_its_item() {
     let dir = tempfile::tempdir().unwrap();
     let found = security(dir.path(), 0, "t0k3n\\n", "");
-    assert_eq!(found.get("dusk", "token").unwrap(), Some("t0k3n".into()));
+    assert_eq!(
+        found.get("dusk", "token", LONG).unwrap(),
+        Some("t0k3n".into())
+    );
     let args = read(dir.path(), "args");
     let expected = "find-generic-password\n-s\nhive-plugin.dusk\n-a\ntoken\n-w\n";
     assert_eq!(args, expected);
     // Nothing on its input.
     assert_eq!(read(dir.path(), "input"), "");
     let bare = security(dir.path(), 0, "bare", "");
-    assert_eq!(bare.get("dusk", "token").unwrap(), Some("bare".into()));
+    assert_eq!(
+        bare.get("dusk", "token", LONG).unwrap(),
+        Some("bare".into())
+    );
     let none = security(dir.path(), 44, "", "not found");
-    assert_eq!(none.get("dusk", "token").unwrap(), None);
+    assert_eq!(none.get("dusk", "token", LONG).unwrap(), None);
     let locked = security(dir.path(), 51, "", "  User interaction is not allowed.\\n");
-    let why = locked.get("dusk", "token").unwrap_err().to_string();
+    let why = locked.get("dusk", "token", LONG).unwrap_err().to_string();
     assert_eq!(why, "the Keychain: User interaction is not allowed.");
-    assert!(locked.get("Dusk", "token").is_err());
+    assert!(locked.get("Dusk", "token", LONG).is_err());
     let gone = Keychain {
         program: dir.path().join("gone"),
     };
-    assert!(gone.get("dusk", "token").is_err());
+    assert!(gone.get("dusk", "token", LONG).is_err());
 }
 
 #[test]
@@ -142,4 +150,24 @@ fn the_systems_keychain_is_macos_own() {
     assert_eq!(Keychain::found(there.clone()).unwrap().program, there);
     assert!(Keychain::found(dir.path().join("gone")).is_none());
     assert_eq!(SECURITY, "/usr/bin/security");
+}
+
+#[test]
+fn a_keychain_that_does_not_answer_in_time_is_left() {
+    // A locked keychain waits on its prompt for ever: `security` is killed at the time given.
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("security");
+    let marker = dir.path().join("answered");
+    let script = format!("#!/bin/sh\nsleep 3\ntouch '{}'\n", marker.display());
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let slow = Keychain { program };
+    let started = Instant::now();
+    let late = slow
+        .get("dusk", "token", Duration::from_millis(200))
+        .unwrap_err();
+    assert_eq!(late.kind(), io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!marker.exists(), "it went on");
 }
