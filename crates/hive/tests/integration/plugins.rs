@@ -721,6 +721,14 @@ async fn a_folder_is_installed_switched_granted_and_removed_through_the_app() {
         problems: vec![],
     };
     assert_eq!(answer(&mut app).await, none);
+    // Its code never ran: an empty log.
+    app.send(0, Control::GetPluginLog { id: "dusk".into() })
+        .await;
+    let log = Control::PluginLog {
+        id: "dusk".into(),
+        text: String::new(),
+    };
+    assert_eq!(answer(&mut app).await, log);
     app.send(0, Control::PluginRemove { id: "dusk".into() })
         .await;
     plugins_without(&mut app, "dusk").await;
