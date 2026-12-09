@@ -498,7 +498,10 @@ async fn the_host_calls_reach_the_state_while_it_lives() {
     assert!(host.settings("mist").is_empty());
     assert_eq!(host.data(), dir.path().join("plugins-data"));
     assert!(Arc::ptr_eq(&host.secrets().unwrap(), &kept));
-    assert!(host.path().is_some());
+    // The login `PATH` once known, the service's own before.
+    let expected = crate::login_path::known().or_else(|| std::env::var_os("PATH"));
+    assert_eq!(host.path(), expected);
+    assert!(!host.path().unwrap().is_empty());
     // Once the state is gone: nothing.
     drop(_app);
     let weak = Host {
