@@ -1201,11 +1201,26 @@ fn check_command_says_what_it_found() {
         "dusk",
         json!({"name": "Dusk \u{202e}pack", "permissions": {"files": "read", "process": ["docker"]}}),
     );
+    // A name that turns the text around is refused (31.2c's review), and a value quoted in a
+    // problem prints its invisible characters as spaces.
+    assert_eq!(
+        run(dir),
+        (
+            false,
+            "dusk 1.0.0: \nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker\nproblem: hive-plugin.json: name must be 1 to 64 characters, without control or invisible characters (got \"Dusk  pack\")\n1 problem\n"
+                .to_owned()
+        )
+    );
+    plugin(
+        dir,
+        "dusk",
+        json!({"name": "Dusk pack", "permissions": {"files": "read", "process": ["docker"]}}),
+    );
     assert_eq!(
         run(dir),
         (
             true,
-            "dusk 1.0.0: Dusk  pack\nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker\nok\n"
+            "dusk 1.0.0: Dusk pack\nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker\nok\n"
                 .to_owned()
         )
     );
@@ -1242,6 +1257,117 @@ fn check_command_says_what_it_found() {
         out.starts_with("problem: can't read the plugin's folder: "),
         "{out}"
     );
+}
+
+#[test]
+fn a_themes_id_fits_a_themes_and_names_it_by_the_plugin() {
+    assert_eq!(
+        theme_of("dusk", "themes/dawn.json").as_deref(),
+        Some("dusk.dawn")
+    );
+    assert_eq!(theme_of("dusk", "grammars/dawn.json"), None);
+    assert_eq!(theme_of("dusk", "themes/dawn.toml"), None);
+    let home = temp();
+    let dir = home.path();
+    // 48 + "." + 15 = 64: the longest id a setting names; one more is a problem.
+    let id = "a".repeat(48);
+    let fits = format!("themes/{}.json", "b".repeat(15));
+    let over = format!("themes/{}.json", "b".repeat(16));
+    plugin(dir, &id, json!({ "themes": [fits, over] }));
+    write(dir, &[(fits.as_str(), DUSK), (over.as_str(), DUSK)]);
+    assert_eq!(
+        check(dir).problems,
+        [format!(
+            "{over}: its theme's id {id}.{} is longer than 64 characters: name the file shorter",
+            "b".repeat(16)
+        )]
+    );
+}
+
+#[test]
+fn a_theme_extends_a_built_in_one_of_yours_or_one_of_its_own() {
+    let home = temp();
+    let dir = home.path();
+    let files = ["a", "b", "c", "d", "e"].map(|n| format!("themes/{n}.json"));
+    plugin(dir, "dusk", json!({ "themes": files }));
+    let extending = |parent: &str| format!(r#"{{"extends": "{parent}"}}"#);
+    let (a, b, c, d) = (
+        extending("dusk.b"),
+        extending("yours"),
+        extending("other.x"),
+        extending("dusk.gone"),
+    );
+    write(
+        dir,
+        &[
+            ("themes/a.json", &a),
+            ("themes/b.json", &b),
+            ("themes/c.json", &c),
+            ("themes/d.json", &d),
+            ("themes/e.json", DUSK),
+        ],
+    );
+    assert_eq!(
+        check(dir).problems,
+        [
+            "themes/c.json: extends other.x, another plugin's theme: a plugin's theme extends a built-in, a theme of yours or one of its own",
+            "themes/d.json: extends dusk.gone, which is not one of the hive-plugin.json file's themes",
+        ]
+    );
+}
+
+#[test]
+fn only_the_plugins_in_use_give_their_themes_and_granted_servers() {
+    let hive = Hive::new();
+    let server = |program: &str| json!({"language": "prisma", "files": ["*.prisma"], "program": program, "args": ["--stdio"]});
+    let asks = json!({
+        "themes": ["themes/dawn.json"],
+        "servers": [server("prisma-ls"), server("other-ls")],
+        "permissions": {"process": ["prisma-ls", "other-ls"]},
+    });
+    for id in ["on", "off", "bare"] {
+        let extra = if id == "bare" {
+            json!({})
+        } else {
+            asks.clone()
+        };
+        plugin(&hive.dir.join(id), id, extra);
+        write(&hive.dir.join(id), &[("themes/dawn.json", DUSK)]);
+    }
+    plugin(
+        &hive.dir.join("broken"),
+        "broken",
+        json!({"themes": ["themes/gone.json"]}),
+    );
+    hive.install(json!({
+        "on": {"enabled": true, "source": {"kind": "folder", "path": abs("on")},
+               "granted": {"process": ["prisma-ls"]}},
+        "off": {"enabled": false, "source": {"kind": "folder", "path": abs("off")},
+                "granted": {"process": ["prisma-ls"]}},
+        "bare": {"enabled": true, "source": {"kind": "folder", "path": abs("bare")}},
+        "broken": {"enabled": true, "source": {"kind": "folder", "path": abs("broken")}},
+    }));
+    let catalog = hive.read();
+    // Only an enabled, usable plugin with themes; every plugin read is known.
+    let themes = catalog.themes();
+    assert_eq!(
+        themes.themes,
+        [crate::theme::PluginThemes {
+            id: "on".into(),
+            name: "Dusk".into(),
+            dir: hive.dir.join("on"),
+            files: vec!["themes/dawn.json".into()],
+        }]
+    );
+    assert_eq!(themes.known, ["bare", "broken", "off", "on"]);
+    // Only the program the user granted runs.
+    let granted = serde_json::from_value(server("prisma-ls")).unwrap();
+    let theirs = PluginServer {
+        plugin: "on".into(),
+        name: "Dusk".into(),
+        server: granted,
+    };
+    assert_eq!(catalog.servers(), [theirs]);
 }
 
 /// A stand-in for `hive-plugins` in `dir`: a `sh` script that runs `body` with `check

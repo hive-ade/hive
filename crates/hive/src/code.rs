@@ -401,11 +401,22 @@ impl Manager {
         }
     }
 
-    /// The settings and the login `PATH` in use from now on.
+    /// The settings and the login `PATH` in use from now on. A server found from an entry of
+    /// `code.servers` that is no longer there (a plugin turned off or its program no longer
+    /// granted, 31.2c; the user's own changed) is stopped and forgotten: it is never started
+    /// again, by a crash, a file opened or "Restart", before it is found again.
     fn take(&self, state: &mut State, settings: &Settings, path: OsString) {
         state.settings = settings.clone();
         if !path.is_empty() {
             state.path = path;
+        }
+        let code = &state.settings.code;
+        let stale: Vec<Key> = (state.servers.iter())
+            .filter(|(key, s)| s.found.own.as_ref() != discover::own(code, &key.1))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in &stale {
+            self.remove(state, key);
         }
     }
 
@@ -422,7 +433,7 @@ impl Manager {
     ) -> Result<Opening, Box<Control>> {
         let now = self.now();
         let mut state = self.state();
-        state.settings = settings.clone();
+        self.take(&mut state, settings, OsString::new());
         let id = (worktree.to_owned(), path.to_owned());
         let Some(language) = discover::language(&state.settings.code, path) else {
             self.leave(&mut state, session, &id);
@@ -519,6 +530,10 @@ impl Manager {
         let found = discover::find(&code, &key.1, &root, &path);
         let now = self.now();
         let mut state = self.state();
+        // Taken meanwhile, or its entry gone meanwhile (a plugin revoked while it was looked
+        // for): never started.
+        let current = discover::own(&state.settings.code, &key.1);
+        let found = found.filter(|found| found.own.as_ref() == current);
         if state.servers.contains_key(key) {
             return;
         }
@@ -873,6 +888,16 @@ impl Manager {
         let starts: Vec<(Key, String)> = {
             let mut state = self.state();
             let quiet = state.settings.code.diagnostics_off.clone();
+            // A file no server may see keeps none running.
+            let open: BTreeMap<Key, String> = (state.docs.iter())
+                .filter(|(_, d)| d.text.is_some())
+                .map(|((w, _), d)| ((w.clone(), d.language.clone()), d.project.clone()))
+                .collect();
+            // Every app hears only of what these settings change: a status that stays as it
+            // was is not sent again (it would come before a `code_open`'s own answer).
+            let before: HashMap<Key, Status> = (open.iter())
+                .map(|(key, project)| (key.clone(), self.current(&mut state, key, project)))
+                .collect();
             self.take(&mut state, settings, login);
             let gone: Vec<Key> = (state.servers.iter())
                 .filter(|(key, s)| gate(&state.settings, &s.project, &key.1).is_some())
@@ -881,13 +906,11 @@ impl Manager {
             for key in &gone {
                 self.remove(&mut state, key);
             }
-            // A file no server may see keeps none running.
-            let open: BTreeMap<Key, String> = (state.docs.iter())
-                .filter(|(_, d)| d.text.is_some())
-                .map(|((w, _), d)| ((w.clone(), d.language.clone()), d.project.clone()))
-                .collect();
             for (key, project) in &open {
-                self.publish(&mut state, key, project);
+                let now = self.current(&mut state, key, project);
+                if before.get(key) != Some(&now) {
+                    self.publish(&mut state, key, project);
+                }
                 self.clear_diagnostics(&mut state, key, true);
                 // Turned on again: its files are sent anew, so its server says them again.
                 let on = !state.settings.code.diagnostics_off.contains(&key.1);
@@ -1270,6 +1293,10 @@ impl Manager {
         let name = discover::name(&key.1);
         let Some(server) = state.servers.get(key) else {
             let program = discover::program(&state.settings.code, &key.1);
+            // No server known for it at all (its entry gone): as a file of no language.
+            if program.is_empty() {
+                return (CodeState::Unsupported, None, None);
+            }
             let message = format!("No {name} server: {program} not found on PATH");
             return (CodeState::Missing, Some(message), None);
         };

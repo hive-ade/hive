@@ -226,6 +226,7 @@ test("its themes folder answers as the service's does (30.5c)", async () => {
     name: "Dawn",
     appearance: "light",
     builtin: false,
+    plugin: null,
     problems: 0,
   });
   expect(created[1]).toEqual(target("themes/dawn.json", "/home/mock/.hive/themes/dawn.json", null));

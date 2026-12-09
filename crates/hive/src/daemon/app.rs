@@ -597,6 +597,8 @@ pub(super) async fn app_frame(
             state.resynced(session);
         }
         Ok(Control::SetSettings { settings }) => {
+            // A plugin's theme is a theme once the plugins are read (31.2c).
+            state.plugins_settled().await;
             // Held until the theme is sent, so a reload never comes between.
             let mut themes = state.themes.lock().await;
             let appearance = state.settings.get().0.appearance;
@@ -719,11 +721,15 @@ pub(super) async fn app_frame(
             state.reply(session, 0, &target);
         }
         Ok(Control::OpenTheme { id }) => {
+            let themes = state.themes.lock().await;
             let target = tokio::task::block_in_place(|| {
                 let dir = state.themes_dir();
-                let found = dir.and_then(|dir| theme::folder::file(&dir, &id).map(|_| dir));
+                let catalog = themes.catalog();
+                let found =
+                    dir.and_then(|dir| theme::folder::file(&dir, catalog, &id).map(|_| dir));
                 theme_target(&format!("{id}.json"), found)
             });
+            drop(themes);
             state.reply(session, 0, &target);
         }
         Ok(Control::OpenThemesFolder) => {
@@ -1222,7 +1228,7 @@ pub(super) async fn app_frame(
             worktree,
             path,
             text,
-        }) => state.code_open(session, (worktree, path), text),
+        }) => state.code_open(session, (worktree, path), text).await,
         Ok(Control::CodeEdit {
             worktree,
             path,

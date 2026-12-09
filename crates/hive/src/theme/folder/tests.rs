@@ -16,6 +16,26 @@ fn folder(files: &[(&str, serde_json::Value)]) -> (tempfile::TempDir, Catalog) {
     (dir, catalog)
 }
 
+/// The catalog of `dir` with the plugin `dusk-pack` in use, holding the themes `dawn` and
+/// `noon` (in `pack`, kept by the caller).
+fn with_pack(dir: &std::path::Path, pack: &std::path::Path) -> Catalog {
+    std::fs::create_dir_all(pack.join("themes")).unwrap();
+    for name in ["dawn", "noon"] {
+        let theme = json!({"appearance": "dark"}).to_string();
+        std::fs::write(pack.join(format!("themes/{name}.json")), theme).unwrap();
+    }
+    let plugins = crate::theme::Plugins {
+        themes: vec![crate::theme::PluginThemes {
+            id: "dusk-pack".into(),
+            name: "Dusk Pack".into(),
+            dir: pack.to_owned(),
+            files: vec!["themes/dawn.json".into(), "themes/noon.json".into()],
+        }],
+        known: vec!["dusk-pack".into()],
+    };
+    Catalog::read_with(dir, &plugins)
+}
+
 fn showing(theme: &str) -> AppearanceSettings {
     AppearanceSettings {
         theme: theme.into(),
@@ -87,9 +107,23 @@ fn a_changed_theme_setting_must_name_a_theme_and_an_unchanged_one_never_blocks_a
             Some("No theme dawn in ~/.hive/themes"),
             "{key}"
         );
+        // A dotted id no plugin has: a file of yours that is not there (31.2c).
+        assert_eq!(
+            missing(&catalog, &old, &with(key, "my.dawn")).as_deref(),
+            Some("No theme my.dawn in ~/.hive/themes"),
+            "{key}"
+        );
         // Not an id: `settings::check` says so.
         assert_eq!(missing(&catalog, &old, &with(key, "Dawn")), None, "{key}");
     }
+    // A plugin's theme is a theme; one of a plugin read that has no such theme is told so.
+    let (dir, pack) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let packed = with_pack(dir.path(), pack.path());
+    assert_eq!(missing(&packed, &old, &with(0, "dusk-pack.dawn")), None);
+    assert_eq!(
+        missing(&packed, &old, &with(0, "dusk-pack.gone")).as_deref(),
+        Some("No theme dusk-pack.gone: no plugin in use has it")
+    );
     // `system` is a choice of `theme` only.
     assert_eq!(missing(&catalog, &old, &with(0, SYSTEM)), None);
     for key in [1, 2] {
@@ -126,30 +160,46 @@ fn only_a_user_themes_own_regular_file_is_opened() {
     let dir = &outer.path().join("themes");
     std::fs::create_dir(dir).unwrap();
     std::fs::write(dir.join("dusk.json"), "{}").unwrap();
-    assert_eq!(file(dir, "dusk"), Ok(dir.join("dusk.json")));
+    // Yours wins over the plugin's theme of the same id (31.2c).
+    std::fs::write(dir.join("dusk-pack.dawn.json"), "{}").unwrap();
+    let pack = tempfile::tempdir().unwrap();
+    let catalog = &with_pack(dir, pack.path());
+    assert_eq!(file(dir, catalog, "dusk"), Ok(dir.join("dusk.json")));
     assert_eq!(
-        file(dir, ONE_DARK),
+        file(dir, catalog, ONE_DARK),
         Err("one-dark is a built-in theme: make a new theme that extends it".into())
     );
     assert_eq!(
-        file(dir, "dawn"),
+        file(dir, catalog, "dawn"),
         Err("No theme dawn in ~/.hive/themes".into())
+    );
+    assert_eq!(
+        file(dir, catalog, "dusk-pack.dawn"),
+        Ok(dir.join("dusk-pack.dawn.json"))
+    );
+    // A plugin's theme is the plugin's file, never opened as one of yours.
+    assert_eq!(
+        file(dir, catalog, "dusk-pack.noon"),
+        Err(
+            "dusk-pack.noon is the plugin dusk-pack's theme: make a new theme that extends it"
+                .into()
+        )
     );
     // A folder named as a theme, or a name that is not an id (out of the folder here).
     std::fs::create_dir(dir.join("dir.json")).unwrap();
     std::fs::write(dir.join("Upper.json"), "{}").unwrap();
     for bad in ["dir", "Upper", "../dusk-out"] {
-        assert!(file(dir, bad).is_err(), "{bad}");
+        assert!(file(dir, catalog, bad).is_err(), "{bad}");
     }
     assert!(dir.join("../dusk-out.json").is_file());
     assert_eq!(
-        file(dir, "../dusk-out"),
+        file(dir, catalog, "../dusk-out"),
         Err("No theme ../dusk-out in ~/.hive/themes".into())
     );
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(dir.join("dusk.json"), dir.join("link.json")).unwrap();
-        assert!(file(dir, "link").is_err());
+        assert!(file(dir, catalog, "link").is_err());
     }
 }
 
@@ -206,6 +256,12 @@ fn a_new_theme_is_refused_with_nothing_written_when_its_id_name_or_parent_is_wro
         ("Dawn", "Dawn", ONE_DARK, id.to_owned()),
         ("../dawn", "Dawn", ONE_DARK, id.to_owned()),
         ("", "Dawn", ONE_DARK, id.to_owned()),
+        (
+            "dawn",
+            "Dawn",
+            "dusk-pack.gone",
+            "No theme dusk-pack.gone in ~/.hive/themes".into(),
+        ),
         (
             ONE_DARK,
             "Dawn",

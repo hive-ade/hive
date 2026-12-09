@@ -674,7 +674,7 @@ pub fn check(settings: &Settings) -> Result<(), String> {
     ] {
         if !theme::is_id(id) {
             return Err(format!(
-                "{name} must be a theme's id: lower case letters, digits, '.', '_' and '-', at most {} characters",
+                "{name} must be a theme's id: lower case letters, digits, '.' (a plugin's theme), '_' and '-', at most {} characters",
                 theme::NAME_LIMIT
             ));
         }

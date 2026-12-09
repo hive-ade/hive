@@ -11,6 +11,7 @@ import { useShallow } from "zustand/react/shallow";
 import { follow } from "../following";
 import { shortcutText } from "../keymap";
 import { people, placeText, shownName } from "../presence";
+import { pluginLabel } from "../protocol";
 import { whoWrote } from "../provenance";
 import { runScript, worktreeScripts } from "../scripts";
 import { commandHolds, commandsOf, currentProject, goToAgent } from "../shortcuts";
@@ -171,7 +172,7 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
   // Themes (30.5, §8): the list, and the files only where this Mac's paths open.
   extra.push({ label: "Theme: Select…", run: () => openModal("themes") });
   const theme = shownTheme(s);
-  const user = s.themes.themes.some((t) => t.id === theme?.id && !t.builtin);
+  const user = s.themes.themes.some((t) => t.id === theme?.id && !t.builtin && t.plugin === null);
   if (theme && user && !onRemote(s)) {
     extra.push({
       label: "Theme: Edit current",
@@ -247,7 +248,11 @@ export function themeItems(s: HiveState): PaletteItem[] {
   const system = { label: "System", detail: "The system's appearance's theme" };
   const themes = s.themes.themes.map((t) => ({
     label: t.name,
-    detail: t.builtin ? "Built-in" : t.appearance,
+    detail: t.builtin
+      ? "Built-in"
+      : t.plugin === null
+        ? t.appearance
+        : `${pluginLabel(t.plugin)}, ${t.appearance}`,
     id: t.id,
   }));
   return [{ ...system, id: "system" }, ...themes].map(({ id, ...item }) => ({

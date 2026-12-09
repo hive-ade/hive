@@ -32,6 +32,7 @@ use hive_protocol::plugin::{
 use serde_json::Value as Json;
 
 use crate::changes::open_nonblocking;
+use crate::code::discover::PluginServer;
 use crate::git::read_limited;
 pub use manifest::Manifest;
 pub use store::{Entry, Installed};
@@ -170,11 +171,19 @@ pub fn check(folder: &Path) -> Checked {
         }
         problems.extend(grammar::clashes(&grammars));
         // A theme is checked as the themes folder's are (28.16 §5): a file that can't be used
-        // or a value ignored.
+        // or a value ignored; its id must fit a theme's, and what it extends be one it may
+        // (31.2c).
         for file in &manifest.themes {
+            problems.extend(theme_id(&manifest.id, file));
             if files.get(file).is_some_and(|len| *len <= theme_limit) {
                 match read(&folder.join(file), theme_limit) {
-                    Ok(bytes) => problems.extend(crate::theme::errors(file, &bytes)),
+                    Ok(bytes) => {
+                        let (errors, parent) = crate::theme::errors(file, &bytes);
+                        problems.extend(errors);
+                        let parent = parent.as_deref();
+                        let (id, themes) = (&manifest.id, &manifest.themes);
+                        problems.extend(parent.and_then(|p| extends(id, themes, file, p)));
+                    }
                     Err(e) => problems.push(format!("{file}: {e}")),
                 }
             }
@@ -189,6 +198,47 @@ pub fn check(folder: &Path) -> Checked {
         code,
         problems: capped(problems),
         grammars,
+    }
+}
+
+/// The id of the plugin `plugin`'s theme file `file` (`themes/<name>.json`):
+/// `<plugin>.<name>`.
+pub fn theme_of(plugin: &str, file: &str) -> Option<String> {
+    let name = file.strip_prefix("themes/")?.strip_suffix(".json")?;
+    Some(format!("{plugin}.{name}"))
+}
+
+/// The problem of the plugin `plugin`'s theme `file` whose id is longer than a theme's
+/// (31.2c): the settings name a theme by an id of at most [`crate::theme::NAME_LIMIT`].
+fn theme_id(plugin: &str, file: &str) -> Option<String> {
+    let id = theme_of(plugin, file)?;
+    let most = crate::theme::NAME_LIMIT;
+    (id.len() > most).then(|| {
+        format!(
+            "{file}: its theme's id {id} is longer than {most} characters: name the file shorter"
+        )
+    })
+}
+
+/// The problem of the theme `file` of the plugin `id`, whose theme files are `themes`,
+/// extending `parent` (spike §5.2): a built-in, a user's theme (which only the user's Mac has)
+/// or one of the plugin's own, never another plugin's. `<plugin>.<name>` is read as a plugin's.
+pub fn extends(id: &str, themes: &[String], file: &str, parent: &str) -> Option<String> {
+    let (plugin, _) = parent.split_once('.')?;
+    let own = themes
+        .iter()
+        .any(|f| theme_of(id, f).as_deref() == Some(parent));
+    if plugin != id {
+        Some(format!(
+            "{file}: extends {parent}, another plugin's theme: a plugin's theme extends a built-in, a theme of yours or one of its own"
+        ))
+    } else if !own {
+        Some(format!(
+            "{file}: extends {parent}, which is not one of the {} file's themes",
+            manifest::FILE
+        ))
+    } else {
+        None
     }
 }
 
@@ -587,6 +637,40 @@ impl Catalog {
         self.plugins
             .iter()
             .filter(|plugin| plugin.enabled().is_some())
+    }
+
+    /// The themes of the plugins in use, to read, and every plugin's id (31.2c, spike §5.2).
+    pub fn themes(&self) -> crate::theme::Plugins {
+        let themes = self.enabled().filter_map(|plugin| {
+            let manifest = plugin.enabled()?;
+            Some(crate::theme::PluginThemes {
+                id: plugin.info.id.clone(),
+                name: plugin.info.name.clone(),
+                dir: plugin.dir.clone(),
+                files: manifest.themes.clone(),
+            })
+        });
+        crate::theme::Plugins {
+            themes: themes.filter(|plugin| !plugin.files.is_empty()).collect(),
+            known: self.plugins.iter().map(|p| p.info.id.clone()).collect(),
+        }
+    }
+
+    /// The language servers of the plugins in use (31.2c, spike §5.3): only those whose program
+    /// the user granted (`process`).
+    pub fn servers(&self) -> Vec<PluginServer> {
+        let mut servers = Vec::new();
+        for plugin in self.enabled() {
+            let manifest = plugin.enabled().map(|m| m.servers.iter()).into_iter();
+            let granted = &plugin.granted().process;
+            let ran = manifest.flatten().filter(|s| granted.contains(&s.program));
+            servers.extend(ran.map(|server| PluginServer {
+                plugin: plugin.info.id.clone(),
+                name: plugin.info.name.clone(),
+                server: server.clone(),
+            }));
+        }
+        servers
     }
 
     /// The commands of the plugins in use as the keymap names them, `<plugin>.<id>` (31.2d),

@@ -98,7 +98,17 @@ pub fn missing(
     let (_, new, _) = keys
         .into_iter()
         .find(|(old, new, system)| old != new && unknown(new, *system))?;
-    Some(format!("No theme {} in ~/.hive/themes", clip(new)))
+    Some(missing_text(catalog, new))
+}
+
+/// "No theme dusk in ~/.hive/themes", or for a plugin's (`<plugin>.<name>` of a plugin read)
+/// that no plugin in use has.
+fn missing_text(catalog: &Catalog, id: &str) -> String {
+    if catalog.plugins_name(id) {
+        format!("No theme {}: no plugin in use has it", clip(id))
+    } else {
+        format!("No theme {} in ~/.hive/themes", clip(id))
+    }
 }
 
 /// The folder at start (§3), private (0700); one there already keeps its mode.
@@ -107,8 +117,8 @@ pub fn make(dir: &Path) -> io::Result<()> {
 }
 
 /// The file of the user theme `id`, to open in an editor: a regular file of `dir` (a link is
-/// never handed to the editor), never a built-in.
-pub fn file(dir: &Path, id: &str) -> Result<PathBuf, String> {
+/// never handed to the editor), never a built-in or a plugin's (`catalog` says whose it is).
+pub fn file(dir: &Path, catalog: &Catalog, id: &str) -> Result<PathBuf, String> {
     if builtin(id).is_some() {
         return Err(format!(
             "{id} is a built-in theme: make a new theme that extends it"
@@ -117,8 +127,12 @@ pub fn file(dir: &Path, id: &str) -> Result<PathBuf, String> {
     let path = dir.join(format!("{id}.json"));
     // An id first: nothing out of the folder is even looked at.
     let meta = is_id(id).then(|| std::fs::symlink_metadata(&path).ok());
-    match meta.flatten() {
-        Some(meta) if meta.file_type().is_file() => Ok(path),
+    match (meta.flatten(), catalog.plugin(id)) {
+        (Some(meta), _) if meta.file_type().is_file() => Ok(path),
+        (_, Some(plugin)) => Err(format!(
+            "{id} is the plugin {}'s theme: make a new theme that extends it",
+            plugin.id
+        )),
         _ => Err(format!("No theme {} in ~/.hive/themes", clip(id))),
     }
 }
@@ -148,7 +162,7 @@ pub fn create(
         ));
     };
     if !catalog.has(extends) {
-        return Err(format!("No theme {} in ~/.hive/themes", clip(extends)));
+        return Err(missing_text(catalog, extends));
     }
     let exists = || format!("{id}.json already exists");
     if catalog.has(id) {

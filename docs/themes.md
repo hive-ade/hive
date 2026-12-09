@@ -18,11 +18,15 @@ A theme's **id** is its file name without `.json`: lower case letters, digits, `
 - hidden files and files not ending in `.json` are ignored;
 - only the first 64 themes, by id, are read; the rest are named in a problem.
 
+### Themes from plugins
+
+A plugin in use (enabled, with every check passed) may bring themes: its `themes/<name>.json` files are theme files exactly as these, and each is the theme `<plugin>.<name>` (the plugin `dusk-pack`'s `themes/dawn.json` is `dusk-pack.dawn`), which fits the 64 characters of an id. A file of yours with the same id (`dusk-pack.dawn.json`) wins: the plugin's theme is left out, with a problem naming both. A plugin's theme may extend a built-in, one of yours, or another theme of the same plugin by its whole id, never another plugin's; one of yours may extend a plugin's. At most 64 plugins' themes are read. When the plugin is removed or turned off, a setting naming one of its themes shows the fallback with "no plugin in use has the theme dusk-pack.dawn", as a deleted file does. While the plugins are read at start (at most a second), the app waits for them, so a plugin's theme in the settings never shows its fallback for that moment.
+
 ### From the app
 
 Settings → Appearance:
 
-- **Theme**: System, the built-ins, then your themes, each with its appearance and its problems ("Dusk (dark)", "Broken (dark, 1 problem)"). With **System**, two more selects pick the **Dark theme** and the **Light theme** (see [Dark, light and System](#dark-light-and-system)).
+- **Theme**: System, the built-ins, your themes, then each plugin's themes under the plugin's name and id ("Dusk Pack (dusk-pack)"), each with its appearance and its problems ("Dusk (dark)", "Broken (dark, 1 problem)"). With **System**, two more selects pick the **Dark theme** and the **Light theme** (see [Dark, light and System](#dark-light-and-system)).
 - **New theme…** asks for a name and writes a new file that extends the theme shown (its built-in when the theme shown can't be used), then opens it in your default app for JSON files. The id is the name's letters and digits in lower case, joined by `-` ("My Dusk" is `my-dusk.json`). The file starts as:
 
   ```json
@@ -34,7 +38,7 @@ Settings → Appearance:
   ```
 
   Hive never writes over a file that exists, and does not switch to the new theme: pick it in Theme once you have changed something.
-- **Edit theme** (one of your themes is shown) opens its file in your default app for JSON files.
+- **Edit theme** (one of your themes is shown, not a built-in or a plugin's) opens its file in your default app for JSON files.
 - **Open themes folder** opens the folder in the Finder (the Explorer on Windows).
 
 Under the selects, Settings shows the theme's problems (red), its hints and its contrast warnings. In a remote space the buttons are hidden, and so are the palette's Edit current and Open folder: the themes are this computer's.
