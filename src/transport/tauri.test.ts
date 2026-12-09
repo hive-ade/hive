@@ -186,6 +186,7 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.createTheme("dawn", "Dawn", "one-light");
   await tauriTransport.openTheme("dusk");
   await tauriTransport.openThemesFolder();
+  await tauriTransport.runPluginCommand("docker", "restart", "gpu-box", "/r");
   await tauriTransport.listUninstall(true, false);
   await tauriTransport.uninstall(false, true);
   await tauriTransport.checkUpdate();
@@ -299,6 +300,10 @@ test("terminal and project actions call their commands", async () => {
     ["create_theme", { id: "dawn", name: "Dawn", extends: "one-light" }],
     ["open_theme", { id: "dusk" }],
     ["open_themes_folder", {}],
+    [
+      "run_plugin_command",
+      { plugin: "docker", command: "restart", shownHost: "gpu-box", worktree: "/r" },
+    ],
     ["list_uninstall", { keepData: true, accounts: false }],
     ["uninstall", { keepData: false, accounts: true }],
     ["check_update", { manual: false }],

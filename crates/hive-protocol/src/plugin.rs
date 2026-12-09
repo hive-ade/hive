@@ -78,6 +78,14 @@ pub struct Contributions {
     pub code: bool,
 }
 
+/// A command a plugin adds to the palette (31.2d, spike §5.4): shown as "<name>: <label>",
+/// bound in the keymap as `<plugin>.<id>`, never with a default chord (Q5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginCommand {
+    pub id: String,
+    pub label: String,
+}
+
 /// One plugin of the list: one of `~/.hive/plugins/<id>/`, or one loaded in place (`dev`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginInfo {
@@ -101,6 +109,10 @@ pub struct PluginInfo {
     /// What the user granted of it.
     pub granted: Permissions,
     pub contributes: Contributions,
+    /// Its commands, in the manifest's order (31.2d): what its manifest says when it could be
+    /// read; the palette and the keymap take them only of a plugin in use (`enabled` and
+    /// `usable`).
+    pub commands: Vec<PluginCommand>,
 }
 
 /// A problem of the plugins: of one plugin (`plugin` its id), or of the folder or
@@ -267,12 +279,16 @@ mod tests {
                     code: true,
                     ..Contributions::default()
                 },
+                commands: vec![PluginCommand {
+                    id: "restart".into(),
+                    label: "Restart".into(),
+                }],
             }],
         };
         let text = serde_json::to_string(&plugins).unwrap();
         assert_eq!(
             text,
-            r#"{"type":"plugins","plugins":[{"id":"dusk-pack","name":"Dusk","version":"1.0.0","description":"d","source":{"kind":"git","url":"https://example.com/dusk","ref":"v1.0.0","commit":"abc"},"enabled":true,"usable":true,"permissions":{"files":false,"network":[],"process":["docker"],"agents":false,"notify":false},"granted":{"files":false,"network":[],"process":[],"agents":false,"notify":false},"contributes":{"grammars":0,"themes":2,"servers":0,"commands":0,"views":0,"status":0,"layout":0,"settings":0,"code":true}}]}"#
+            r#"{"type":"plugins","plugins":[{"id":"dusk-pack","name":"Dusk","version":"1.0.0","description":"d","source":{"kind":"git","url":"https://example.com/dusk","ref":"v1.0.0","commit":"abc"},"enabled":true,"usable":true,"permissions":{"files":false,"network":[],"process":["docker"],"agents":false,"notify":false},"granted":{"files":false,"network":[],"process":[],"agents":false,"notify":false},"contributes":{"grammars":0,"themes":2,"servers":0,"commands":0,"views":0,"status":0,"layout":0,"settings":0,"code":true},"commands":[{"id":"restart","label":"Restart"}]}]}"#
         );
         assert_eq!(serde_json::from_str::<Control>(&text).unwrap(), plugins);
         let problems = Control::PluginProblems {

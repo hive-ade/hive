@@ -568,6 +568,53 @@ fn pair(plugin: &str, message: &str) -> (String, String) {
 }
 
 #[test]
+fn the_commands_of_the_plugins_in_use_are_the_keymaps() {
+    let hive = Hive::new();
+    let commands = json!({"commands": [
+        {"id": "restart", "label": "Restart container"},
+        {"id": "logs", "label": "Show logs"},
+    ]});
+    for id in ["docker", "off", "second"] {
+        plugin(&hive.dir.join(id), id, commands.clone());
+        write(&hive.dir.join(id), &[(WASM, "\0asm")]);
+    }
+    // Its manifest read but not usable: its commands listed, never in use.
+    plugin(&hive.dir.join("broken"), "broken", commands.clone());
+    let source = json!({"kind": "folder", "path": abs("p")});
+    hive.install(json!({
+        "docker": {"enabled": true, "source": source},
+        "off": {"enabled": false, "source": source},
+        "second": {"enabled": true, "source": source},
+        "broken": {"enabled": true, "source": source},
+    }));
+    let catalog = hive.read();
+    assert_eq!(
+        catalog.commands(),
+        [
+            "docker.restart",
+            "docker.logs",
+            "second.restart",
+            "second.logs"
+        ]
+    );
+    assert_eq!(
+        catalog.command("docker", "logs"),
+        Some(("Dusk", "Show logs"))
+    );
+    assert_eq!(catalog.command("docker", "gone"), None);
+    assert_eq!(catalog.command("off", "logs"), None);
+    assert_eq!(catalog.command("broken", "logs"), None);
+    assert_eq!(catalog.command("nowhere", "logs"), None);
+    // Every plugin's list says its commands, in the manifest's order.
+    let broken = &catalog.plugins()[0].info;
+    assert!(!broken.usable);
+    let ids: Vec<&str> = broken.commands.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["restart", "logs"]);
+    assert_eq!(broken.commands[0].label, "Restart container");
+    assert_eq!(Catalog::default().commands(), Vec::<String>::new());
+}
+
+#[test]
 fn the_catalog_lists_every_plugin_with_its_state() {
     let hive = Hive::new();
     let asks = json!({"permissions": {"process": ["docker"], "notify": true}});

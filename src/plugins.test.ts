@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { PluginGrammar, PluginInfo, PluginProblem } from "./protocol";
 import { apply } from "./reduce";
-import { initialState, stopGrammar, stopKey, useHive } from "./store";
+import { hostKey, initialState, stopGrammar, stopKey, useHive } from "./store";
 
 // 31.2a: the store keeps the service's `plugins` and `plugin_problems` for Settings → Plugins;
 // 31.2b its `plugin_grammars` for the editor, and the grammars the app stopped.
@@ -31,6 +31,7 @@ const dusk: PluginInfo = {
     settings: 0,
     code: false,
   },
+  commands: [],
 };
 
 const problem: PluginProblem = { plugin: "dusk", message: "hive-plugin.json: id is missing" };
@@ -90,4 +91,25 @@ test("a stopped grammar stays off until it changes (31.2b)", () => {
   const changed = { ...grammar, files: ["*.dusk", "*.dk"] };
   apply({ type: "plugin_grammars", grammars: [changed] });
   expect(useHive.getState().grammarStops).toEqual([]);
+});
+
+test("this Mac's plugins are the app's: taken while a remote host is shown (31.2d)", () => {
+  useHive.setState({ host: "gpu-box" });
+  apply({ type: "plugins", plugins: [dusk] });
+  apply({ type: "plugin_problems", problems: [problem] });
+  expect(useHive.getState().plugins).toEqual({
+    plugins: [dusk],
+    problems: [problem],
+    grammars: [],
+  });
+  // 31.2b: the grammars too, and a stop of a grammar that changed goes.
+  stopGrammar(grammar, "stopped");
+  apply({ type: "plugin_grammars", grammars: [{ ...grammar, name: "Dusk 2" }] });
+  expect(useHive.getState().plugins.grammars).toEqual([{ ...grammar, name: "Dusk 2" }]);
+  expect(useHive.getState().grammarStops).toEqual([]);
+  // Nothing of them is kept as this Mac's host data.
+  const local = useHive.getState().stash[hostKey(undefined)];
+  expect(local).toBeDefined();
+  expect(local).not.toHaveProperty("plugins");
+  expect(local).not.toHaveProperty("grammarStops");
 });

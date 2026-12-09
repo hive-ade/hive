@@ -16,6 +16,7 @@ import type {
   LineOrigin,
   LineSide,
   PluginGrammar,
+  PluginInfo,
   ProgressState,
   Project,
   ReviewComment,
@@ -48,14 +49,13 @@ import { createMockPulls } from "./mockPulls";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
+import { loadReplay, type ReplayEvent } from "./replay";
 
 /**
  * The plugin grammars of the mock service (31.2b): `dusk-lang`'s Dusk for `*.dusk`, as the
  * service checks and sends it (`mockGrammars.json`, written by `hive::plugins`' tests).
  */
 export const MOCK_GRAMMARS = grammarsFixture.grammars as PluginGrammar[];
-
-import { loadReplay, type ReplayEvent } from "./replay";
 
 /** The mock shell's prompt, marked as fish 4 marks it (OSC 133 `A`, 17.25). */
 const PROMPT = "\x1b]133;A\x07mock$ ";
@@ -1111,6 +1111,11 @@ export type MockOptions = {
   claude?: boolean;
   /** Whether it may be shared (29.12): a remote Linux host's; false when left out. */
   shareable?: boolean;
+  /**
+   * Its plugins (31.2a), sent after the themes as the service sends them; when left out, it sends
+   * no `plugins` (as a remote service).
+   */
+  plugins?: PluginInfo[];
 };
 
 /** Why the fake service cannot be shared (29.12): the service's own words. */
@@ -1405,11 +1410,15 @@ export function createMockTransport(
   let copied = "";
   // Kept in memory; the real service checks the ranges and saves them.
   let settings: Settings = options.settings ?? DEFAULT_SETTINGS;
+  /** The plugins in use (31.2d): enabled and usable, as the service's `Catalog::enabled`. */
+  const pluginsInUse = (options.plugins ?? []).filter((p) => p.enabled && p.usable);
+  /** Their commands as the keymap names them, `<plugin>.<id>`. */
+  const pluginCommands = pluginsInUse.flatMap((p) => p.commands.map((c) => `${p.id}.${c.id}`));
   /** The settings with the keymap's problems, as the service sends them (28.7). */
   const settingsMessage = (): ServiceMessage => ({
     type: "settings",
     settings,
-    problems: keymapProblems(settings.keymap, platform()),
+    problems: keymapProblems(settings.keymap, platform(), pluginCommands),
   });
   /** Its themes folder (30.5): the built-ins, a fine theme and a broken one. */
   const themes = mockThemes();
@@ -1421,6 +1430,7 @@ export function createMockTransport(
     later(settingsMessage());
     later(themes.themes());
     later(themes.theme(settings.appearance));
+    if (options.plugins) later({ type: "plugins", plugins: options.plugins });
     later({ type: "plugin_grammars", grammars: MOCK_GRAMMARS });
   };
   // The language servers (30.2a): `trust_project` is kept in the settings, as the service does.
@@ -1933,6 +1943,16 @@ export function createMockTransport(
           : `No theme ${id} in ~/.hive/themes`;
       const windows_path = error ? null : `/home/mock/.hive/${path}`;
       later({ type: "editor_target", worktree: "", path, reveal: false, windows_path, error });
+    },
+    async runPluginCommand(plugin, command) {
+      // As the service before 31.2f runs plugins' code: never run, and why.
+      const owner = pluginsInUse.find((p) => p.id === plugin);
+      const found = owner?.commands.find((c) => c.id === command);
+      const message =
+        owner && found
+          ? `${owner.name}: ${found.label}: the plugin is not running`
+          : `No plugin in use has the command ${JSON.stringify(`${plugin}.${command}`)}`;
+      later({ type: "plugin_command_failed", plugin, command, message });
     },
     async openThemesFolder() {
       const windows_path = "/home/mock/.hive/themes";

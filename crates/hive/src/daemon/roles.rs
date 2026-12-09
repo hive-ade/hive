@@ -244,6 +244,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::CreateTheme { .. }
         | Control::OpenTheme { .. }
         | Control::OpenThemesFolder
+        // Plugins are the owner's (31.2a): a teammate is sent none, so runs none (31.2d).
+        | Control::RunPluginCommand { .. }
         | Control::ListUninstall { .. }
         | Control::Uninstall { .. }
         // Code intelligence (30.2a): its servers run the project's build tools, on the owner's
@@ -382,6 +384,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::Plugins { .. }
         | Control::PluginProblems { .. }
         | Control::PluginGrammars { .. }
+        | Control::PluginCommandFailed { .. }
         | Control::Sharing { .. }
         | Control::SharingFailed { .. }
         | Control::Busy { .. }
@@ -505,7 +508,7 @@ tables! {
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing
             | SetSharing | OpenSettingsFile | GetDiagnostics | GetShared | OpenShared
-            | ListThemes | CreateTheme | OpenTheme | OpenThemesFolder
+            | ListThemes | CreateTheme | OpenTheme | OpenThemesFolder | RunPluginCommand
             | ListUninstall | Uninstall | ListAgents | AgentListed | AgentsListed | TerminalsKept
             | WatchTerminal | UnwatchTerminal
             | SubagentWorktrees | SessionUsage | UsageAlert | AddProjectFailed | DirCreated
@@ -514,7 +517,7 @@ tables! {
             | WorkflowStarted | WorkflowFailed | PushTarget | RestoreSessions | SessionLocated
             | SessionDeleted | DeleteSessionFailed | SessionMoved | MoveSessionFailed
             | Dirs | EditorTarget | Settings | SettingsFailed | Themes | Theme | Plugins
-            | PluginProblems | PluginGrammars | Sharing
+            | PluginProblems | PluginGrammars | PluginCommandFailed | Sharing
             | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled
             | CodeOpen | CodeEdit | CodeClose | CodeStatus | RestartCodeServer | TrustProject
             | GetCodeLog | CodeLog | ListCodeServers | CodeServers | Hover | HoverInfo

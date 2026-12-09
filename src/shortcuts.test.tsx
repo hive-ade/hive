@@ -9,6 +9,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { asMac } from "../test/mac";
+import { notice } from "../test/notice";
+import { pluginInfo } from "../test/plugins";
 import { detachAfterAll } from "../test/transport";
 import { App } from "./App";
 import type { AgentState, Project } from "./protocol";
@@ -651,6 +653,34 @@ test("a rebound command runs on its new chord, its old one goes back to the term
   rebind({ palette: [] });
   expect(press({ key: "k", code: "KeyK", ctrlKey: true, altKey: true })).toBe(false);
   write.mockRestore();
+});
+
+test("a plugin's command runs on the chord the user gave it, never on a default (31.2d)", async () => {
+  const run = spyOn(transport, "runPluginCommand");
+  app();
+  const restart = [{ id: "restart", label: "Restart container" }];
+  const plugins = (enabled: boolean) => [pluginInfo("docker", "Docker", restart, { enabled })];
+  act(() => apply({ type: "plugins", plugins: plugins(true) }));
+  const ctrlAltR = { key: "r", code: "KeyR", ctrlKey: true, altKey: true };
+  // No default chord: the key is the terminal's.
+  expect(press(ctrlAltR)).toBe(false);
+  rebind({ "docker.restart": "Ctrl+Alt+R" });
+  act(() => select(shop.worktrees[1].id));
+  expect(press(ctrlAltR)).toBe(true);
+  // The service runs it, with where the user is; why it did not run is a toast.
+  expect(run).toHaveBeenLastCalledWith("docker", "restart", null, shop.worktrees[1].path);
+  await waitFor(() => expect(notice()).toBe('No plugin in use has the command "docker.restart"'));
+  // The user's chord beats a default (the palette's).
+  rebind({ "docker.restart": "Ctrl+Shift+P" });
+  expect(press(ctrlShift("P"))).toBe(true);
+  expect(useHive.getState().modal).toBeNull();
+  expect(run).toHaveBeenCalledTimes(2);
+  // Switched off: its entry binds nothing, the default is back.
+  act(() => apply({ type: "plugins", plugins: plugins(false) }));
+  expect(press(ctrlShift("P"))).toBe(true);
+  expect(useHive.getState().modal).toBe("palette");
+  expect(run).toHaveBeenCalledTimes(2);
+  run.mockRestore();
 });
 
 test("of two commands on one chord the user's runs, a bad entry keeps the default", () => {
