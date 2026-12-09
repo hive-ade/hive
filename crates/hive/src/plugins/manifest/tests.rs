@@ -277,7 +277,7 @@ fn the_identity_is_required_and_checked() {
     let name = |name: Json| problems(json!({ "name": name }));
     let bad_name = |got: &str| {
         vec![format!(
-            "name must be 1 to 64 characters, without control characters (got {got})"
+            "name must be 1 to 64 characters, without control or invisible characters (got {got})"
         )]
     };
     assert_eq!(name(json!("é".repeat(64))), none());
@@ -292,6 +292,9 @@ fn the_identity_is_required_and_checked() {
     );
     assert_eq!(name(json!("   ")), bad_name("\"   \""));
     assert_eq!(name(json!("a\u{7}b")), bad_name("\"a\\u0007b\""));
+    // A format character (Cf) that turns the text around, or one that shows nothing.
+    assert_eq!(name(json!("a\u{202E}b")), bad_name("\"a\u{202E}b\""));
+    assert_eq!(name(json!("a\u{200B}b")), bad_name("\"a\u{200B}b\""));
     assert_eq!(name(json!(5)), bad_name("5"));
 }
 

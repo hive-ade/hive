@@ -220,7 +220,7 @@ test("the terminal's font is the theme's until set; emptied, the theme's again (
   expect(settings().terminal.font_size).toBeNull();
 });
 
-test("the Theme select: System, the built-ins, then your themes with their appearance (§8)", () => {
+test("the Theme select: System, the built-ins, your themes, then each plugin's (§8, 31.2c)", () => {
   expect(themeOptions(mockThemes().themes().type === "themes" ? listed() : [])).toEqual([
     { value: "system", label: "System" },
     {
@@ -237,9 +237,13 @@ test("the Theme select: System, the built-ins, then your themes with their appea
         { value: "dusk", label: "Dusk (dark)" },
       ],
     },
+    {
+      group: "Dusk Pack (dusk-pack)",
+      options: [{ value: "dusk-pack.dawn", label: "Dawn (light)" }],
+    },
   ]);
   const two = listed().map((t) => (t.id === "broken" ? { ...t, problems: 2 } : t));
-  expect(themeOptions(two).at(-1)).toMatchObject({
+  expect(themeOptions(two).at(-2)).toMatchObject({
     options: [{ label: "Broken (dark, 2 problems)" }, { label: "Dusk (dark)" }],
   });
   // No file: no group for them.
@@ -251,6 +255,7 @@ test("the Theme select: System, the built-ins, then your themes with their appea
   expect(groups).toEqual([
     "Built-inOne DarkOne Light",
     "Your themesBroken (dark, 1 problem)Dusk (dark)",
+    "Dusk Pack (dusk-pack)Dawn (light)",
   ]);
   expect(screen.getByRole("option", { name: "System" })).toBeTruthy();
 });
@@ -308,7 +313,7 @@ test("System shows a Dark theme and a Light theme select, each of its appearance
     return shown;
   };
   expect(options("Dark theme")).toEqual(["One Dark", "Broken (dark, 1 problem)", "Dusk (dark)"]);
-  expect(options("Light theme")).toEqual(["One Light"]);
+  expect(options("Light theme")).toEqual(["One Light", "Dawn (light)"]);
   fireEvent.mouseDown(screen.getByRole("combobox", { name: "Dark theme" }));
   fireEvent.click(screen.getByRole("option", { name: "Dusk (dark)" }));
   await waitFor(() => expect(settings().appearance.dark_theme).toBe("dusk"));
@@ -386,6 +391,10 @@ test("New theme… writes one extending the theme shown; Edit theme opens a file
   expect(create).toHaveBeenLastCalledWith("fixed", "Fixed", "one-dark");
   fireEvent.click(screen.getByRole("button", { name: "Edit theme" }));
   expect(openTheme).toHaveBeenLastCalledWith("broken");
+  // A plugin's theme has no file of yours to edit (31.2c), only to extend.
+  const plugin = { ...DEFAULT_SETTINGS.appearance, theme: "dusk-pack.dawn" };
+  act(() => apply(mockThemes().theme(plugin)));
+  expect(screen.queryByRole("button", { name: "Edit theme" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Open themes folder" }));
   expect(folder).toHaveBeenCalledTimes(1);
   for (const spy of [create, openTheme, folder]) spy.mockRestore();

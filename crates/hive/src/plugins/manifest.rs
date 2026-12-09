@@ -451,7 +451,7 @@ impl Reader {
             Some(text) => text,
             None => {
                 self.problem(format!(
-                    "{at} must be 1 to {limit} characters, without control characters (got {})",
+                    "{at} must be 1 to {limit} characters, without control or invisible characters (got {})",
                     quote(value)
                 ));
                 String::new()
@@ -1052,7 +1052,9 @@ impl Reader {
 fn line(text: &str, limit: usize) -> Option<String> {
     let text = text.trim();
     let count = text.chars().count();
-    ((1..=limit).contains(&count) && !text.chars().any(char::is_control)).then(|| text.to_owned())
+    // No control character, nor an invisible or format one (U+202E turns the text around).
+    let shown = !text.chars().any(crate::adapter::invisible);
+    ((1..=limit).contains(&count) && shown).then(|| text.to_owned())
 }
 
 /// `<major>.<minor>`, each a number without a leading zero.

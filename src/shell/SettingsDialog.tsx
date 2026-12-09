@@ -30,14 +30,15 @@ import {
   withChords,
 } from "../keymap";
 import { changeText, elementName } from "../layout";
-import type {
-  Account,
-  AppMode,
-  ClaudeLogin,
-  ProjectScripts,
-  ResolvedTheme,
-  Settings,
-  ThemeInfo,
+import {
+  type Account,
+  type AppMode,
+  type ClaudeLogin,
+  type ProjectScripts,
+  pluginLabel,
+  type ResolvedTheme,
+  type Settings,
+  type ThemeInfo,
 } from "../protocol";
 import { type Command, commandsOf } from "../shortcuts";
 import {
@@ -769,15 +770,25 @@ function themeOption(t: ThemeInfo): SelectOption {
 }
 
 /**
- * The Theme select's options (§8): System, then the built-ins, then the user's themes (28.18's
- * groups). A file with problems stays selectable: it then shows its fallback and the problems.
+ * The Theme select's options (§8): System, then the built-ins, then the user's themes, then each
+ * plugin's under its name and id (31.2c; 28.18's groups). A file with problems stays selectable: it then
+ * shows its fallback and the problems.
  */
 export function themeOptions(themes: ThemeInfo[]): (SelectOption | SelectGroup)[] {
-  const yours = themes.filter((t) => !t.builtin).map(themeOption);
+  const yours = themes.filter((t) => !t.builtin && t.plugin === null).map(themeOption);
+  const plugins = [
+    ...new Map(
+      themes.flatMap((t) => (t.plugin === null ? [] : [[t.plugin.id, t.plugin]])),
+    ).values(),
+  ];
   return [
     { value: "system", label: "System" },
     { group: "Built-in", options: themes.filter((t) => t.builtin).map(themeOption) },
     ...(yours.length > 0 ? [{ group: "Your themes", options: yours }] : []),
+    ...plugins.map((plugin) => ({
+      group: pluginLabel(plugin),
+      options: themes.filter((t) => t.plugin?.id === plugin.id).map(themeOption),
+    })),
   ];
 }
 
@@ -819,7 +830,9 @@ function Theme({ id }: { id: string }) {
   const shown = useHive(shownTheme);
   const remote = useHive(onRemote);
   const [naming, setNaming] = useState<string | null>(null);
-  const builtin = themes.find((t) => t.id === shown?.id)?.builtin ?? true;
+  // Only a theme of yours has a file to edit: not a built-in, nor a plugin's (31.2c).
+  const listed = themes.find((t) => t.id === shown?.id);
+  const yours = listed !== undefined && !listed.builtin && listed.plugin === null;
   const pick = (key: "theme" | "dark_theme" | "light_theme") => (v: string) =>
     saveSettings((s) => {
       s.appearance[key] = v;
@@ -869,7 +882,7 @@ function Theme({ id }: { id: string }) {
           <button type="button" className="secondary" onClick={() => setNaming("")}>
             New theme…
           </button>
-          {shown && !builtin && (
+          {shown && yours && (
             <button type="button" className="secondary" onClick={() => openTheme(shown.id)}>
               Edit theme
             </button>
@@ -2242,8 +2255,8 @@ function LayoutPart() {
   // A plugin always shows with its id, so none can pass for the settings file by its name.
   const by = (id: string) => {
     if (id === "") return "Settings file";
-    const name = plugins.find((p) => p.id === id)?.name;
-    return name ? `${name} (${id})` : id;
+    const plugin = plugins.find((p) => p.id === id);
+    return plugin ? pluginLabel(plugin) : id;
   };
   const { changes, problems } = layout;
   return (

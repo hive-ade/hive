@@ -11,17 +11,23 @@
 //! AA gives warnings, never a refusal ([`crate::contrast`]).
 //!
 //! Making the folder, watching it and writing a new theme: [`folder`] (30.5c).
+//!
+//! Plugins' themes (31.2c, `docs/spike/plugins.md` §5.2): an enabled, usable plugin's
+//! `themes/<name>.json` is the theme `<plugin>.<name>`, read and resolved as a user's file is.
+//! A file of the user's with the same id wins (as the user's own servers and layout do): the
+//! plugin's is left out with a problem. A plugin theme's id fits [`NAME_LIMIT`] (the plugin's
+//! check).
 
 pub mod folder;
 mod keys;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use hive_protocol::theme::{
     Appearance, ContrastWarning, ONE_DARK, ONE_LIGHT, ResolvedTheme, SYSTEM, Shown, ThemeInfo,
-    ThemeTerminal,
+    ThemePlugin, ThemeTerminal,
 };
 use hive_protocol::{AppearanceSettings, Control};
 use serde_json::Value as Json;
@@ -33,7 +39,7 @@ use keys::{Key, Kind, Out};
 
 /// The most bytes a theme file may have.
 pub const FILE_LIMIT: u64 = 64 * 1024;
-/// The most theme files read from the folder, the first by id.
+/// The most theme files read from the folder, the first by id; and the most plugins' themes.
 pub const THEME_LIMIT: usize = 64;
 /// The most themes in an `extends` chain, the built-in at its root not counted.
 pub const DEPTH_LIMIT: usize = 8;
@@ -94,20 +100,48 @@ struct Unusable {
     reason: String,
 }
 
-/// Every theme: the built-ins and the folder's files, each parsed once.
+/// Every theme: the built-ins, the folder's files and the plugins', each parsed once.
 #[derive(Debug, Clone)]
 pub struct Catalog {
     builtins: [Layer; 2],
     files: BTreeMap<String, Result<Layer, Unusable>>,
+    /// The plugins' themes, by id, with their plugin.
+    owners: BTreeMap<String, ThemePlugin>,
+    /// The id of every plugin read, in use or not: `<plugin>.<name>` names a plugin's theme.
+    known: BTreeSet<String>,
     problems: Vec<String>,
+}
+
+/// What the plugins bring to the themes (31.2c): the themes of those in use, and the id of
+/// every plugin read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Plugins {
+    pub themes: Vec<PluginThemes>,
+    pub known: Vec<String>,
+}
+
+/// The themes of a plugin in use (31.2c): read from its folder `dir` as `<id>.<name>`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginThemes {
+    /// The plugin's id.
+    pub id: String,
+    /// The plugin's name, which Settings lists its themes under.
+    pub name: String,
+    pub dir: PathBuf,
+    /// Its manifest's `themes`: `themes/<name>.json`.
+    pub files: Vec<String>,
 }
 
 /// The built-ins alone; the disk is not touched.
 impl Default for Catalog {
     fn default() -> Self {
         Self {
-            builtins: BUILTINS.map(|(id, text)| parse(id, text.as_bytes()).unwrap_or_default()),
+            builtins: BUILTINS.map(|(id, text)| {
+                parse(id, &format!("{id}.json"), text.as_bytes()).unwrap_or_default()
+            }),
             files: BTreeMap::new(),
+            owners: BTreeMap::new(),
+            known: BTreeSet::new(),
             problems: Vec::new(),
         }
     }
@@ -117,6 +151,12 @@ impl Catalog {
     /// The built-ins and the themes of `dir` (`~/.hive/themes`); a missing folder has none.
     /// Only `*.json` files are themes; hidden files are skipped.
     pub fn read(dir: &Path) -> Self {
+        Self::read_with(dir, &Plugins::default())
+    }
+
+    /// [`Catalog::read`], and the themes of the plugins in use, `plugins`: the first
+    /// [`THEME_LIMIT`] of them in order, each but one whose id a file of the user's has.
+    pub fn read_with(dir: &Path, plugins: &Plugins) -> Self {
         let mut problems = Vec::new();
         let entries = match fs::read_dir(dir) {
             Ok(entries) => Some(entries),
@@ -166,16 +206,72 @@ impl Catalog {
                 clip(&ignored)
             ));
         }
-        let files = ids
+        let mut files: BTreeMap<_, _> = ids
             .into_iter()
             .map(|id| {
-                let read = read_file(&dir.join(format!("{id}.json")));
-                let theme = read.and_then(|bytes| parse(&id, &bytes));
+                let file = format!("{id}.json");
+                let read = read_file(&dir.join(&file), &file);
+                let theme = read.and_then(|bytes| parse(&id, &file, &bytes));
                 (id, theme)
             })
             .collect();
+        let yours: BTreeSet<String> = files.keys().cloned().collect();
+        let mut owners = BTreeMap::new();
+        let mut ignored = Vec::new();
+        for plugin in &plugins.themes {
+            for file in &plugin.files {
+                let Some(id) = crate::plugins::theme_of(&plugin.id, file) else {
+                    continue;
+                };
+                // Yours wins (spike §5.2 left it open; the user's own servers and layout win).
+                if yours.contains(&id) {
+                    problems.push(format!(
+                        "{id}: your {id}.json is shown, not {}'s {file}",
+                        plugin.id
+                    ));
+                    continue;
+                }
+                if owners.len() == THEME_LIMIT {
+                    ignored.push(id);
+                    continue;
+                }
+                let shown = format!("{}/{file}", plugin.id);
+                let read = read_file(&plugin.dir.join(file), &shown);
+                let theme = read.and_then(|bytes| parse(&id, &shown, &bytes));
+                // As the plugin's check: never on top of another plugin's theme (a file of
+                // yours, whatever its id, may be extended).
+                let theme = theme.and_then(|layer| {
+                    let parent = layer.extends.as_deref().filter(|p| !yours.contains(*p));
+                    let bad = parent.and_then(|parent| {
+                        crate::plugins::extends(&plugin.id, &plugin.files, &shown, parent)
+                    });
+                    match bad {
+                        None => Ok(layer),
+                        Some(reason) => Err(Unusable {
+                            name: layer.name,
+                            appearance: layer.appearance,
+                            reason,
+                        }),
+                    }
+                });
+                files.insert(id.clone(), theme);
+                let owner = ThemePlugin {
+                    id: plugin.id.clone(),
+                    name: plugin.name.clone(),
+                };
+                owners.insert(id, owner);
+            }
+        }
+        if !ignored.is_empty() {
+            problems.push(format!(
+                "Only {THEME_LIMIT} plugins' themes are read: {} ignored",
+                clip(&ignored.join(", "))
+            ));
+        }
         Self {
             files,
+            owners,
+            known: plugins.known.iter().cloned().collect(),
             problems,
             ..Self::default()
         }
@@ -186,11 +282,37 @@ impl Catalog {
         builtin(id).is_some() || self.files.contains_key(id)
     }
 
-    /// The `themes` message: the built-ins, then the files by id, and the folder's problems.
+    /// The plugin whose theme `id` is, when it is a plugin's.
+    pub fn plugin(&self, id: &str) -> Option<&ThemePlugin> {
+        self.owners.get(id)
+    }
+
+    /// Whether `id`, which is no theme, names a plugin's (`<plugin>.<name>` of a plugin read).
+    pub fn plugins_name(&self, id: &str) -> bool {
+        let plugin = id.split_once('.').map(|(plugin, _)| plugin);
+        plugin.is_some_and(|plugin| self.known.contains(plugin))
+    }
+
+    /// Why there is no theme `id`: no plugin in use has it (a plugin's id), or no file of the
+    /// folder.
+    pub fn nowhere(&self, id: &str) -> String {
+        if self.plugins_name(id) {
+            format!("no plugin in use has the theme {}", clip(id))
+        } else {
+            format!("there is no {}.json in ~/.hive/themes", clip(id))
+        }
+    }
+
+    /// The `themes` message: the built-ins, then the files by id, then the plugins' themes by
+    /// id, and the folder's problems.
     pub fn list(&self) -> Control {
         let ids = BUILTINS.iter().map(|(id, _)| *id);
+        let files = self.files.keys().map(String::as_str);
+        let (theirs, yours): (Vec<&str>, Vec<&str>) =
+            files.partition(|id| self.owners.contains_key(*id));
         let themes = ids
-            .chain(self.files.keys().map(String::as_str))
+            .chain(yours)
+            .chain(theirs)
             .map(|id| {
                 let theme = self.resolve(id, Appearance::Dark);
                 ThemeInfo {
@@ -199,6 +321,7 @@ impl Catalog {
                     appearance: theme.appearance,
                     builtin: builtin(id).is_some(),
                     problems: theme.problems.len() as u32,
+                    plugin: self.plugin(id).cloned(),
                 }
             })
             .collect();
@@ -274,12 +397,7 @@ impl Catalog {
                 reason,
             };
             let layer = match (self.files.get(&at), child) {
-                (None, None) => {
-                    return Err(fail(format!(
-                        "there is no {}.json in ~/.hive/themes",
-                        clip(&at)
-                    )));
-                }
+                (None, None) => return Err(fail(self.nowhere(&at))),
                 (None, Some(child)) => {
                     return Err(fail(format!("{child}: extends {at}, which is not a theme")));
                 }
@@ -410,7 +528,8 @@ fn builtin(id: &str) -> Option<usize> {
     BUILTINS.iter().position(|(builtin, _)| *builtin == id)
 }
 
-/// A theme's id: the file name without `.json`, `^[a-z0-9][a-z0-9._-]{0,63}$`.
+/// A theme's id, the file name without `.json`, and as the settings and `extends` name it:
+/// `^[a-z0-9][a-z0-9._-]{0,63}$` (a plugin's is `<plugin>.<name>`).
 pub fn is_id(id: &str) -> bool {
     let first = id.bytes().next();
     first.is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
@@ -434,12 +553,9 @@ fn clip(text: &str) -> String {
     }
 }
 
-/// A theme file's bytes: a regular file (a link is never followed) of at most [`FILE_LIMIT`].
-fn read_file(path: &Path) -> Result<Vec<u8>, Unusable> {
-    let file = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+/// A theme file's bytes, the file named `file` in a reason: a regular file (a link is never
+/// followed) of at most [`FILE_LIMIT`].
+fn read_file(path: &Path, file: &str) -> Result<Vec<u8>, Unusable> {
     let fail = |why: String| Unusable {
         name: None,
         appearance: None,
@@ -464,9 +580,9 @@ fn open(path: &Path) -> io::Result<fs::File> {
     }
 }
 
-/// The theme `id` from its file's `bytes`.
-fn parse(id: &str, bytes: &[u8]) -> Result<Layer, Unusable> {
-    let file = format!("{id}.json");
+/// The theme `id` from the `bytes` of its file, named `file` in each line.
+fn parse(id: &str, file: &str, bytes: &[u8]) -> Result<Layer, Unusable> {
+    let file = file.to_owned();
     let unusable = |name: Option<String>, appearance, reason: String| Unusable {
         name,
         appearance,
@@ -532,13 +648,13 @@ fn parse(id: &str, bytes: &[u8]) -> Result<Layer, Unusable> {
 
 /// The errors of the theme file `file` (named so in each line, e.g. a plugin's
 /// `themes/dusk.json`, 31.2a) read alone from its `bytes`: why it cannot be used, or each value
-/// ignored. Hints and contrast warnings are not errors; whether its parent exists is known only
-/// with the other themes.
-pub fn errors(file: &str, bytes: &[u8]) -> Vec<String> {
+/// ignored; and the theme it extends, when it says. Hints and contrast warnings are not errors;
+/// whether its parent exists is known only with the other themes.
+pub fn errors(file: &str, bytes: &[u8]) -> (Vec<String>, Option<String>) {
     let id = file.strip_suffix(".json").unwrap_or(file);
-    match parse(id, bytes) {
-        Ok(layer) => layer.problems,
-        Err(unusable) => vec![unusable.reason],
+    match parse(id, file, bytes) {
+        Ok(layer) => (layer.problems, layer.extends),
+        Err(unusable) => (vec![unusable.reason], None),
     }
 }
 
