@@ -963,6 +963,46 @@ fn the_bridge_script_takes_a_posix_bundle_as_is_and_unquarantines_the_copy() {
     );
 }
 
+// The inode check (`MetadataExt::ino`) exists only on Unix, where the bridge script runs.
+#[cfg(unix)]
+#[test]
+fn the_bridge_script_installs_hive_plugins_beside_hive_when_the_bundle_has_it() {
+    use std::os::unix::fs::MetadataExt;
+    let home = ScriptHome::new("plugins");
+    home.write(
+        "fakebin/xattr",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HOME/xattr.log\"\n",
+    );
+    let bundled = home.0.join("bundle/hive").display().to_string();
+    let plugins = home.0.join(".hive/bin/hive-plugins");
+    // None in the bundle (Windows, WSL): none installed.
+    home.run("", &bundled);
+    assert!(!plugins.exists());
+    home.write("bundle/hive-plugins", "#!/bin/sh\necho p1\n");
+    home.run("", &bundled);
+    assert_eq!(
+        std::fs::read_to_string(&plugins).unwrap(),
+        "#!/bin/sh\necho p1\n"
+    );
+    let mode = std::fs::metadata(&plugins).unwrap().mode();
+    assert_eq!(mode & 0o777, 0o755);
+    let xattr = std::fs::read_to_string(home.0.join("xattr.log")).unwrap();
+    let unquarantined = format!("-d\ncom.apple.quarantine\n{}.new\n", plugins.display());
+    assert!(xattr.ends_with(&unquarantined), "{xattr}");
+    // The same again: no copy.
+    let inode = std::fs::metadata(&plugins).unwrap().ino();
+    home.run("", &bundled);
+    assert_eq!(std::fs::metadata(&plugins).unwrap().ino(), inode);
+    // A new version: copied over, through a temporary file.
+    home.write("bundle/hive-plugins", "#!/bin/sh\necho p2\n");
+    home.run("", &bundled);
+    assert_eq!(
+        std::fs::read_to_string(&plugins).unwrap(),
+        "#!/bin/sh\necho p2\n"
+    );
+    assert!(!home.0.join(".hive/bin/hive-plugins.new").exists());
+}
+
 #[test]
 fn the_bridge_script_installs_into_an_absolute_hive_home_only() {
     let home = ScriptHome::new("hive-home");

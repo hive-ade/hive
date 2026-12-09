@@ -1,0 +1,740 @@
+//! Each test runs a stand-in for `hive-plugins`: a `sh` script (the system's own, no new
+//! executable) that reads the service's frames one at a time with `dd` and answers call `n`
+//! with the frames of `answer<n>.bin`, prepared here. So, Unix only.
+#![cfg(unix)]
+
+use std::path::Path;
+
+use bytes::BytesMut;
+use hive_protocol::plugin::host::{PluginContext, PluginEvent};
+use serde_json::json;
+use tokio_util::codec::{Decoder, Encoder};
+
+use super::*;
+
+/// Reads frames one at a time (a header, then its payload, byte by byte so nothing past it is
+/// taken) and answers the `n`th with `answer<n>.bin`, when there is one.
+const ANSWERING: &str = r#"
+n=1
+while hdr=$(dd bs=1 count=9 2>/dev/null | od -An -tu1); [ -n "$hdr" ]; do
+  set -- $hdr
+  len=$(( $6 * 16777216 + $7 * 65536 + $8 * 256 + $9 ))
+  dd bs=1 count=$len 2>/dev/null > /dev/null
+  [ -f "$DIR/answer$n.bin" ] && cat "$DIR/answer$n.bin"
+  n=$((n + 1))
+done
+"#;
+
+struct Fake {
+    dir: tempfile::TempDir,
+    config: Config,
+}
+
+impl Fake {
+    /// A process running `script` (`$1 $2 $3` are `host <id> <wasm>`, `$DIR` its folder).
+    fn new(script: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let script = format!("DIR='{}'\n{script}", dir.path().display());
+        let mut config = Config::new(PathBuf::from("/bin/sh"));
+        config.args = vec!["-c".into(), script, "sh".into()];
+        config.nice = None;
+        config.start = Duration::ZERO;
+        config.grace = Duration::from_millis(200);
+        config.tick = Duration::from_millis(20);
+        config.memory = |_| 0;
+        Self { dir, config }
+    }
+
+    /// The answering process, call `n` answered by `answers[n - 1]`.
+    fn answering(answers: &[Vec<FromPlugin>]) -> Self {
+        let fake = Fake::new(ANSWERING);
+        for (n, messages) in answers.iter().enumerate() {
+            let path = fake.dir.path().join(format!("answer{}.bin", n + 1));
+            std::fs::write(path, frames(messages)).unwrap();
+        }
+        fake
+    }
+
+    fn hosts(&self) -> (Hosts, mpsc::UnboundedReceiver<TurnedOff>) {
+        Hosts::new(self.config.clone())
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+}
+
+fn frames(messages: &[FromPlugin]) -> Vec<u8> {
+    let mut out = BytesMut::new();
+    for message in messages {
+        FrameCodec.encode(frame(message), &mut out).unwrap();
+    }
+    out.to_vec()
+}
+
+fn result(id: u64, answer: Answer) -> FromPlugin {
+    FromPlugin::Result { id, answer }
+}
+
+fn value(id: u64, value: Json) -> Vec<FromPlugin> {
+    vec![result(id, Answer::Value(value))]
+}
+
+fn trap(id: u64) -> Vec<FromPlugin> {
+    vec![result(id, Answer::Trap("unreachable\n executed".into()))]
+}
+
+fn log(id: u64) -> FromPlugin {
+    FromPlugin::Host {
+        id,
+        call: "log".into(),
+        args: json!({"level": "info", "message": "x"}),
+    }
+}
+
+fn code(id: &str) -> Code {
+    Code {
+        id: id.into(),
+        name: id.to_uppercase(),
+        wasm: PathBuf::from("/p/plugin.wasm"),
+    }
+}
+
+fn command() -> PluginCall {
+    PluginCall::RunCommand {
+        command: "go".into(),
+        context: PluginContext::default(),
+    }
+}
+
+fn render() -> PluginCall {
+    PluginCall::RenderView {
+        view: "v".into(),
+        context: PluginContext::default(),
+    }
+}
+
+/// `hosts.call`, failing the test past 20 s instead of hanging it.
+async fn call(hosts: &Hosts, code: &Code, call: PluginCall) -> Result<Json, Failure> {
+    let answer = tokio::time::timeout(Duration::from_secs(20), hosts.call(code, call)).await;
+    answer.unwrap()
+}
+
+/// Waits until `done`, at most 20 s.
+async fn until(mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < deadline, "never");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_call_starts_the_process_and_gets_its_answer() {
+    let fake = Fake::answering(&[value(1, json!("hi")), value(2, json!(2))]);
+    let (hosts, _) = fake.hosts();
+    let dusk = code("dusk");
+    assert!(!hosts.running("dusk"));
+    assert_eq!(call(&hosts, &dusk, command()).await, Ok(json!("hi")));
+    assert!(hosts.running("dusk"));
+    // The same process, its second call.
+    assert_eq!(call(&hosts, &dusk, command()).await, Ok(json!(2)));
+    hosts.shutdown();
+    until(|| !hosts.running("dusk")).await;
+    assert!(hosts.turned_off().is_empty());
+}
+
+#[tokio::test]
+async fn it_runs_in_a_group_of_its_own_with_separate_arguments() {
+    // Nothing of the service's environment (the tests' own `HOME` among it).
+    let check = r#"[ "$1|$2|$3" = "host|dusk|/p/plugin.wasm" ] || exit 7
+[ "$(ps -o pgid= -p $$ | tr -d ' ')" = "$$" ] || exit 8
+[ -z "$HOME" ] || exit 6
+"#;
+    let fake = Fake::new(&format!("{check}{ANSWERING}"));
+    std::fs::write(fake.path("answer1.bin"), frames(&value(1, json!(1)))).unwrap();
+    let (hosts, _) = fake.hosts();
+    assert_eq!(call(&hosts, &code("dusk"), command()).await, Ok(json!(1)));
+    // Through `nice`: lower than the service (10 lower, but a runner may run the tests niced).
+    let mut niced = Fake::new(&format!(
+        "[ \"$(ps -o nice= -p $$)\" -gt \"$(ps -o nice= -p $PPID)\" ] || exit 9\n{ANSWERING}"
+    ));
+    niced.config.nice = Some(PathBuf::from("/usr/bin/nice"));
+    std::fs::write(niced.path("answer1.bin"), frames(&value(1, json!(1)))).unwrap();
+    let (hosts, _) = niced.hosts();
+    assert_eq!(call(&hosts, &code("dusk"), command()).await, Ok(json!(1)));
+    // A `nice` that is not there: run as it is.
+    niced.config.nice = Some(niced.path("no-nice"));
+    let mut plain = Fake::new(&format!("{check}{ANSWERING}"));
+    plain.config.nice = niced.config.nice.clone();
+    std::fs::write(plain.path("answer1.bin"), frames(&value(1, json!(3)))).unwrap();
+    let (hosts, _) = plain.hosts();
+    assert_eq!(call(&hosts, &code("dusk"), command()).await, Ok(json!(3)));
+}
+
+#[tokio::test]
+async fn what_the_plugin_says_comes_back_as_such() {
+    let said = vec![result(1, Answer::Error("boom\nat line 2".into()))];
+    let late = |id| vec![result(id, Answer::Timeout("2s".into()))];
+    let fake = Fake::answering(&[said, late(2), late(3), late(4)]);
+    let (hosts, _) = fake.hosts();
+    let dusk = code("dusk");
+    let failure = call(&hosts, &dusk, command()).await;
+    assert_eq!(failure, Err(Failure::Said("DUSK: boom at line 2".into())));
+    // Running out of time inside the plugin is no crash: it is never turned off for it.
+    for _ in 0..3 {
+        let failure = call(&hosts, &dusk, command()).await.unwrap_err();
+        let expected = "DUSK did not answer within 2s";
+        assert_eq!(failure, Failure::NoAnswer(expected.into()));
+        assert_eq!(failure.to_string(), expected);
+    }
+    assert!(hosts.turned_off().is_empty());
+    assert!(hosts.running("dusk"));
+}
+
+#[tokio::test]
+async fn host_calls_are_answered_and_logs_kept() {
+    let fake = Fake::new(
+        "dd bs=1 count=1 2>/dev/null > \"$DIR/in\"; cat \"$DIR/answer1.bin\"; echo oops >&2; exec cat >> \"$DIR/in\"",
+    );
+    let mut messages = vec![
+        FromPlugin::Host {
+            id: 1,
+            call: "log".into(),
+            args: json!({"level": "warn", "message": "a\u{1b}[31mb"}),
+        },
+        FromPlugin::Host {
+            id: 2,
+            call: "log".into(),
+            args: json!({"message": "no level"}),
+        },
+        FromPlugin::Host {
+            id: 3,
+            call: "files".into(),
+            args: json!({}),
+        },
+    ];
+    messages.extend(value(1, json!(null)));
+    std::fs::write(fake.path("answer1.bin"), frames(&messages)).unwrap();
+    let (hosts, _) = fake.hosts();
+    assert_eq!(
+        call(&hosts, &code("dusk"), command()).await,
+        Ok(json!(null))
+    );
+    until(|| String::from_utf8_lossy(&hosts.log("dusk")).contains("oops")).await;
+    let log = String::from_utf8(hosts.log("dusk")).unwrap();
+    // Its log calls (a level, else info) and its error output.
+    for line in ["[warn] a [31mb\n", "[info] no level\n", "oops\n"] {
+        assert!(log.contains(line), "{log}");
+    }
+    assert_eq!(hosts.log("other"), b"");
+    // What the service sent: the call, then the three answers.
+    let sent = |path: &Path| {
+        let mut buf = BytesMut::from(&std::fs::read(path).unwrap()[..]);
+        let mut messages = Vec::new();
+        while let Some(frame) = FrameCodec.decode(&mut buf).unwrap() {
+            messages.push(message::<ToPlugin>(&frame).unwrap());
+        }
+        messages
+    };
+    let path = fake.path("in");
+    until(|| sent(&path).len() == 4).await;
+    let answers = sent(&path).split_off(1);
+    let null = || Answer::Value(Json::Null);
+    let unsupported = Answer::Error("unsupported".into());
+    let expected = [(1, null()), (2, null()), (3, unsupported)]
+        .map(|(id, answer)| ToPlugin::Result { id, answer });
+    assert_eq!(answers, expected);
+}
+
+#[tokio::test]
+async fn three_crashes_in_ten_minutes_turn_it_off() {
+    let fake = Fake::answering(&[trap(1), trap(2), trap(3)]);
+    let (hosts, mut turned_off) = fake.hosts();
+    let dusk = code("dusk");
+    for _ in 0..2 {
+        let failure = call(&hosts, &dusk, command()).await;
+        let crashed = "DUSK crashed: unreachable  executed";
+        assert_eq!(failure, Err(Failure::Crashed(crashed.into())));
+        // A trap leaves the process running.
+        assert!(hosts.running("dusk"));
+    }
+    assert!(turned_off.try_recv().is_err());
+    let _ = call(&hosts, &dusk, command()).await;
+    let why = "it crashed 3 times in 10 minutes, last: unreachable  executed";
+    let off = TurnedOff {
+        id: "dusk".into(),
+        why: why.into(),
+    };
+    assert_eq!(turned_off.recv().await, Some(off));
+    assert_eq!(
+        hosts.turned_off(),
+        [("dusk".to_owned(), why.to_owned())].into()
+    );
+    // Its process ended; asked, so no fourth crash to tell.
+    until(|| !hosts.running("dusk")).await;
+    let failure = call(&hosts, &dusk, command()).await;
+    let expected = format!("DUSK is turned off: {why}");
+    assert_eq!(failure, Err(Failure::Off(expected)));
+    assert!(turned_off.try_recv().is_err());
+    // Turned on again by the user: it runs, with its crashes forgotten.
+    hosts.reset("dusk");
+    hosts.reset("never-ran");
+    assert!(hosts.turned_off().is_empty());
+    let failure = call(&hosts, &dusk, command()).await;
+    assert!(matches!(failure, Err(Failure::Crashed(_))), "{failure:?}");
+    assert!(hosts.turned_off().is_empty());
+}
+
+#[tokio::test]
+async fn a_process_that_ends_is_a_crash_and_starts_again_on_the_next_call() {
+    let fake = Fake::new("dd bs=1 count=1 2>/dev/null >/dev/null; exit 3");
+    let (hosts, mut turned_off) = fake.hosts();
+    let dusk = code("dusk");
+    for _ in 0..2 {
+        let failure = call(&hosts, &dusk, command()).await.unwrap_err();
+        let Failure::Crashed(why) = failure else {
+            panic!("{failure:?}");
+        };
+        assert!(why.starts_with("DUSK crashed: it ended ("), "{why}");
+        assert!(why.contains('3'), "{why}");
+        until(|| !hosts.running("dusk")).await;
+    }
+    let _ = call(&hosts, &dusk, command()).await;
+    let off = turned_off.recv().await.unwrap();
+    assert!(
+        off.why
+            .starts_with("it crashed 3 times in 10 minutes, last: it ended (")
+    );
+    // What it said last before it ended says why.
+    let fake = Fake::new(
+        "dd bs=1 count=1 2>/dev/null >/dev/null; printf '\\n \\n' >&2; sleep 0.5; printf 'compiling\\nhive-plugins: dusk: no export\\n\\n' >&2; exit 1",
+    );
+    let (hosts, _) = fake.hosts();
+    let failure = call(&hosts, &dusk, command()).await.unwrap_err();
+    let Failure::Crashed(why) = failure else {
+        panic!("{failure:?}");
+    };
+    assert!(why.starts_with("DUSK crashed: it ended ("), "{why}");
+    assert!(why.ends_with("): hive-plugins: dusk: no export"), "{why}");
+}
+
+#[tokio::test]
+async fn a_process_that_does_not_answer_in_time_is_ended() {
+    let mut fake = Fake::new("exec cat > /dev/null");
+    fake.config.start = Duration::from_millis(300);
+    let (hosts, _) = fake.hosts();
+    let started = Instant::now();
+    let failure = call(&hosts, &code("dusk"), render()).await;
+    // The render's 2 s, the grace and, a first call, the start.
+    let why = "DUSK crashed: it did not answer within 2.5s";
+    assert_eq!(failure, Err(Failure::Crashed(why.into())));
+    assert!(started.elapsed() >= Duration::from_millis(2500));
+    until(|| !hosts.running("dusk")).await;
+}
+
+#[tokio::test]
+async fn frames_past_the_rates_end_it() {
+    // One host call more than a second allows.
+    let flood: Vec<FromPlugin> = (1..=101).map(log).collect();
+    let fake = Fake::answering(&[flood]);
+    let (hosts, _) = fake.hosts();
+    let failure = call(&hosts, &code("dusk"), render()).await;
+    let why = "DUSK crashed: it made more than 100 host calls in a second";
+    assert_eq!(failure, Err(Failure::Crashed(why.into())));
+    // As many as a second allows.
+    let mut most: Vec<FromPlugin> = (1..=100).map(log).collect();
+    most.extend(value(1, json!("ok")));
+    let fake = Fake::answering(&[most]);
+    let (hosts, _) = fake.hosts();
+    assert_eq!(
+        call(&hosts, &code("dusk"), command()).await,
+        Ok(json!("ok"))
+    );
+    // Bytes: frames, then error output.
+    let mut fake = Fake::answering(&[value(1, json!("x".repeat(1000)))]);
+    let size = frames(&value(1, json!("x".repeat(1000)))).len() as u64;
+    fake.config.byte_rate = size - 1;
+    let (hosts, _) = fake.hosts();
+    let failure = call(&hosts, &code("dusk"), render()).await;
+    let why = format!(
+        "DUSK crashed: it sent more than {} bytes in a second",
+        size - 1
+    );
+    assert_eq!(failure, Err(Failure::Crashed(why)));
+    fake.config.byte_rate = size;
+    let (hosts, _) = fake.hosts();
+    let answer = call(&hosts, &code("dusk"), command()).await;
+    assert_eq!(answer, Ok(json!("x".repeat(1000))));
+    let mut fake = Fake::new("head -c 2000 /dev/zero >&2; exec cat > /dev/null");
+    fake.config.byte_rate = 1000;
+    let (hosts, _) = fake.hosts();
+    let failure = call(&hosts, &code("dusk"), render()).await;
+    let why = "DUSK crashed: it sent more than 1000 bytes in a second";
+    assert_eq!(failure, Err(Failure::Crashed(why.into())));
+}
+
+#[tokio::test]
+async fn the_rates_count_each_second_on_its_own() {
+    let half: Vec<FromPlugin> = (1..=60).map(log).collect();
+    let fake = Fake::new(
+        "dd bs=1 count=1 2>/dev/null >/dev/null; cat \"$DIR/a\"; sleep 1.2; cat \"$DIR/a\" \"$DIR/b\"; exec cat > /dev/null",
+    );
+    std::fs::write(fake.path("a"), frames(&half)).unwrap();
+    std::fs::write(fake.path("b"), frames(&value(1, json!("ok")))).unwrap();
+    let (hosts, _) = fake.hosts();
+    assert_eq!(
+        call(&hosts, &code("dusk"), command()).await,
+        Ok(json!("ok"))
+    );
+}
+
+#[tokio::test]
+async fn frames_that_are_not_the_protocol_end_it() {
+    let fake = Fake::new(
+        "dd bs=1 count=1 2>/dev/null >/dev/null; printf 'junkjunkjunk'; exec cat > /dev/null",
+    );
+    let (hosts, _) = fake.hosts();
+    let failure = call(&hosts, &code("dusk"), command()).await;
+    let why = "DUSK crashed: it broke the frames: unknown frame type 106";
+    assert_eq!(failure, Err(Failure::Crashed(why.into())));
+    let fake = Fake::new(
+        "dd bs=1 count=1 2>/dev/null >/dev/null; printf '\\000\\000\\000\\000\\000\\000\\000\\000\\001{'; exec cat > /dev/null",
+    );
+    let (hosts, _) = fake.hosts();
+    let failure = call(&hosts, &code("dusk"), command()).await.unwrap_err();
+    let prefix = "DUSK crashed: it broke the frames: invalid control message";
+    assert!(failure.to_string().starts_with(prefix), "{failure}");
+    // An answer to no call is ignored.
+    let fake = Fake::answering(&[vec![
+        result(9, Answer::Value(json!(9))),
+        value(1, json!(1)).remove(0),
+    ]]);
+    let (hosts, _) = fake.hosts();
+    assert_eq!(call(&hosts, &code("dusk"), command()).await, Ok(json!(1)));
+}
+
+#[tokio::test]
+async fn memory_past_the_limit_ends_it() {
+    let mut fake = Fake::new("exec cat > /dev/null");
+    fake.config.memory = |_| MEMORY_LIMIT + 1;
+    let (hosts, _) = fake.hosts();
+    let watch = tokio::spawn(hosts.clone().watch());
+    let failure = call(&hosts, &code("dusk"), command()).await;
+    let why = "DUSK crashed: it used more than 256 MiB of memory";
+    assert_eq!(failure, Err(Failure::Crashed(why.into())));
+    watch.abort();
+    // At the limit is within it.
+    let mut fake = Fake::answering(&[value(1, json!(1))]);
+    fake.config.memory = |_| MEMORY_LIMIT;
+    let (hosts, _) = fake.hosts();
+    let watch = tokio::spawn(hosts.clone().watch());
+    assert_eq!(call(&hosts, &code("dusk"), command()).await, Ok(json!(1)));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(hosts.running("dusk"));
+    watch.abort();
+}
+
+#[tokio::test]
+async fn an_idle_process_stops_unless_held() {
+    let answers: Vec<Vec<FromPlugin>> = (1..=4).map(|n| value(n, json!(n))).collect();
+    let mut fake = Fake::answering(&answers);
+    fake.config.idle = Duration::from_millis(600);
+    let (hosts, _) = fake.hosts();
+    let watch = tokio::spawn(hosts.clone().watch());
+    let dusk = code("dusk");
+    hosts.hold("dusk", true);
+    assert_eq!(call(&hosts, &dusk, command()).await, Ok(json!(1)));
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert!(hosts.running("dusk"));
+    hosts.hold("dusk", false);
+    until(|| !hosts.running("dusk")).await;
+    // Stopped, not crashed: three times over, it is never turned off. Not idle long enough yet,
+    // it runs.
+    for _ in 0..3 {
+        assert_eq!(call(&hosts, &dusk, command()).await, Ok(json!(1)));
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(hosts.running("dusk"));
+        until(|| !hosts.running("dusk")).await;
+    }
+    assert!(hosts.turned_off().is_empty());
+    // Busy is not idle: a call that takes longer than `idle` keeps it.
+    let late = Fake::new(
+        "dd bs=1 count=1 2>/dev/null >/dev/null; sleep 0.5; cat \"$DIR/a\"; exec cat > /dev/null",
+    );
+    std::fs::write(late.path("a"), frames(&value(1, json!("late")))).unwrap();
+    let mut config = late.config.clone();
+    config.idle = Duration::from_millis(100);
+    let (hosts, _) = Hosts::new(config);
+    let watch_late = tokio::spawn(hosts.clone().watch());
+    assert_eq!(call(&hosts, &dusk, command()).await, Ok(json!("late")));
+    watch.abort();
+    watch_late.abort();
+}
+
+#[tokio::test]
+async fn at_most_so_many_run_and_the_idlest_makes_room() {
+    let mut fake = Fake::new(&format!(
+        "[ \"$2\" = busy ] && exec cat > /dev/null\n{ANSWERING}"
+    ));
+    std::fs::write(fake.path("answer1.bin"), frames(&value(1, json!(1)))).unwrap();
+    fake.config.most = 2;
+    let (hosts, _) = fake.hosts();
+    let (a, b, c) = (code("a"), code("b"), code("c"));
+    assert_eq!(call(&hosts, &a, command()).await, Ok(json!(1)));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(call(&hosts, &b, command()).await, Ok(json!(1)));
+    // A third: the one idle longest (a) makes room, and that is no crash.
+    assert_eq!(call(&hosts, &c, command()).await, Ok(json!(1)));
+    until(|| !hosts.running("a")).await;
+    assert!(hosts.running("b") && hosts.running("c"));
+    assert!(hosts.turned_off().is_empty());
+    // Two busy or held: no room.
+    hosts.hold("c", true);
+    let busy = code("busy");
+    let calling = {
+        let hosts = hosts.clone();
+        let busy = busy.clone();
+        tokio::spawn(async move { hosts.call(&busy, command()).await })
+    };
+    until(|| hosts.running("busy")).await;
+    let failure = call(&hosts, &a, command()).await;
+    let why = "A cannot start: 2 plugins are running and busy";
+    assert_eq!(failure, Err(Failure::Unavailable(why.into())));
+    calling.abort();
+    hosts.shutdown();
+}
+
+#[tokio::test]
+async fn retain_ends_the_processes_it_does_not_keep() {
+    let mut fake = Fake::answering(&[value(1, json!(1))]);
+    fake.config.most = 8;
+    let (hosts, _) = fake.hosts();
+    for id in ["a", "b"] {
+        assert_eq!(call(&hosts, &code(id), command()).await, Ok(json!(1)));
+    }
+    hosts.retain(|id| id == "b");
+    until(|| !hosts.running("a")).await;
+    assert!(hosts.running("b"));
+    hosts.shutdown();
+    until(|| !hosts.running("b")).await;
+    assert!(hosts.turned_off().is_empty());
+}
+
+#[tokio::test]
+async fn a_program_that_cannot_start_is_unavailable() {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = Fake::new("");
+    // Not there, through the real `nice`: no process, and no crash of the plugin's, however
+    // often it is called.
+    let missing = fake.path("missing");
+    let (hosts, mut turned_off) = Hosts::new(Config::new(missing.clone()));
+    let not_installed = format!(
+        "DUSK cannot start: hive-plugins is not installed at {}",
+        missing.display()
+    );
+    for _ in 0..4 {
+        let failure = call(&hosts, &code("dusk"), command()).await;
+        assert_eq!(failure, Err(Failure::Unavailable(not_installed.clone())));
+    }
+    assert!(!hosts.running("dusk"));
+    assert!(turned_off.try_recv().is_err());
+    // There, but not a program.
+    let plain = fake.path("plain");
+    std::fs::write(&plain, "#!/bin/sh\n").unwrap();
+    let (hosts, _) = Hosts::new(Config::new(plain.clone()));
+    let failure = call(&hosts, &code("dusk"), command()).await;
+    let why = format!(
+        "DUSK cannot start: hive-plugins is not installed at {}",
+        plain.display()
+    );
+    assert_eq!(failure, Err(Failure::Unavailable(why)));
+    // A program, but one the system cannot start as asked (an argument it cannot pass).
+    std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut config = Config::new(plain);
+    config.args = vec!["a\0b".into()];
+    let (hosts, _) = Hosts::new(config);
+    let failure = call(&hosts, &code("dusk"), command()).await.unwrap_err();
+    let Failure::Unavailable(why) = failure else {
+        panic!("{failure:?}");
+    };
+    assert!(
+        why.starts_with("DUSK cannot start: hive-plugins: "),
+        "{why}"
+    );
+    assert!(!hosts.running("dusk"));
+}
+
+#[tokio::test]
+async fn a_call_too_large_for_a_frame_is_never_sent() {
+    let fake = Fake::new(
+        "dd bs=1 count=1 2>/dev/null >/dev/null; cat \"$DIR/answer\"; exec cat > /dev/null",
+    );
+    std::fs::write(fake.path("answer"), frames(&value(1, json!("sent")))).unwrap();
+    let (hosts, _) = fake.hosts();
+    // A command whose call is exactly a frame's most: sent.
+    let sized = |len: usize| PluginCall::RunCommand {
+        command: "x".repeat(len),
+        context: PluginContext::default(),
+    };
+    let empty = frame(&ToPlugin::Call {
+        id: 0,
+        call: sized(0),
+    });
+    let most = MAX_PAYLOAD - empty.payload.len();
+    let failure = call(&hosts, &code("dusk"), sized(most + 1)).await;
+    let why = "DUSK cannot be called: the call is larger than 4194304 bytes";
+    assert_eq!(failure, Err(Failure::Unavailable(why.into())));
+    assert!(!hosts.running("dusk"));
+    assert_eq!(
+        call(&hosts, &code("dusk"), sized(most)).await,
+        Ok(json!("sent"))
+    );
+    hosts.shutdown();
+}
+
+#[tokio::test]
+async fn at_most_so_many_calls_wait_for_one_plugin() {
+    let fake = Fake::new("exec cat > /dev/null");
+    let (hosts, _) = fake.hosts();
+    let waiting: Vec<_> = (0..WAITING)
+        .map(|_| {
+            let hosts = hosts.clone();
+            tokio::spawn(async move { hosts.call(&code("dusk"), command()).await })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let failure = call(&hosts, &code("dusk"), command()).await;
+    let why = format!("DUSK is busy: {WAITING} calls wait for it");
+    assert_eq!(failure, Err(Failure::Unavailable(why)));
+    for task in waiting {
+        task.abort();
+    }
+    hosts.shutdown();
+}
+
+#[tokio::test]
+async fn a_call_after_a_trap_has_time_for_a_new_instance() {
+    // The second call is answered 2.5 s on: past its 2 s and the grace, within a new
+    // instance's start on top.
+    let slow = ANSWERING.replace("  [ -f", "  [ \"$n\" = 2 ] && sleep 2.5\n  [ -f");
+    let fake = Fake::new(&slow);
+    std::fs::write(fake.path("answer1.bin"), frames(&trap(1))).unwrap();
+    std::fs::write(fake.path("answer2.bin"), frames(&value(2, json!("late")))).unwrap();
+    let (hosts, _) = fake.hosts();
+    let dusk = code("dusk");
+    assert!(matches!(
+        call(&hosts, &dusk, command()).await,
+        Err(Failure::Crashed(_))
+    ));
+    assert_eq!(call(&hosts, &dusk, render()).await, Ok(json!("late")));
+    hosts.shutdown();
+}
+
+#[tokio::test]
+async fn an_event_is_a_render_by_its_deadline() {
+    let fake = Fake::answering(&[value(1, json!(null))]);
+    let (hosts, _) = fake.hosts();
+    let event = PluginCall::OnEvent {
+        event: PluginEvent::Timer,
+        context: PluginContext::default(),
+    };
+    assert_eq!(call(&hosts, &code("dusk"), event).await, Ok(json!(null)));
+}
+
+#[test]
+fn the_program_is_beside_the_services_own() {
+    let program = program().unwrap();
+    let exe = std::env::current_exe().unwrap();
+    assert_eq!(program.parent(), exe.parent());
+    let name = format!("hive-plugins{}", std::env::consts::EXE_SUFFIX);
+    assert_eq!(program.file_name().unwrap().to_str(), Some(name.as_str()));
+    let config = Config::new(program.clone());
+    assert_eq!(config.program, program);
+    assert_eq!(config.nice, cfg!(unix).then(|| PathBuf::from(NICE)));
+    assert_eq!((config.idle, config.most), (IDLE, MOST_RUNNING));
+    assert_eq!((config.call_rate, config.byte_rate), (CALL_RATE, BYTE_RATE));
+    assert_eq!(config.memory_limit, MEMORY_LIMIT);
+    // No such group: nothing to stop it for. This test's own group takes more than a MiB.
+    assert_eq!((config.memory)(999_999_999), 0);
+    let own = u32::try_from(nix::unistd::getpgrp().as_raw()).unwrap();
+    assert!((config.memory)(own) > 1 << 20);
+}
+
+#[test]
+fn a_line_is_clipped_without_control_characters() {
+    let long = "é".repeat(LINE_CHARS + 5);
+    assert_eq!(clipped(&long).chars().count(), LINE_CHARS);
+    assert_eq!(clipped("a\nb\u{7}c\u{202e}d"), "a b c d");
+    for failure in [
+        Failure::Said("s".into()),
+        Failure::NoAnswer("n".into()),
+        Failure::Crashed("c".into()),
+        Failure::Off("o".into()),
+        Failure::Unavailable("u".into()),
+    ] {
+        assert_eq!(failure.to_string().len(), 1);
+    }
+}
+
+#[test]
+fn crashes_count_for_ten_minutes() {
+    let (hosts, mut turned_off) = Hosts::new(Config::new(PathBuf::from("/nonexistent")));
+    let start = Instant::now();
+    hosts.crashed_at("dusk", "one", start);
+    hosts.crashed_at("dusk", "two", start);
+    // Ten minutes on, the first two still count.
+    hosts.crashed_at("dusk", "three", start + CRASH_WINDOW);
+    let off = turned_off.try_recv().unwrap();
+    assert_eq!(off.why, "it crashed 3 times in 10 minutes, last: three");
+    // A moment past ten minutes, they do not.
+    hosts.crashed_at("late", "one", start);
+    hosts.crashed_at("late", "two", start);
+    let late = start + CRASH_WINDOW + Duration::from_millis(1);
+    hosts.crashed_at("late", "three", late);
+    assert!(turned_off.try_recv().is_err());
+    assert_eq!(hosts.turned_off().len(), 1);
+    // One more crash of a plugin already off is not told again.
+    hosts.crashed("dusk", "four");
+    assert!(turned_off.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_child_without_its_pipes_is_ended() {
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "exec sleep 30"])
+        .spawn()
+        .unwrap();
+    let err = piped(&mut child).err().unwrap();
+    assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+    let status = tokio::time::timeout(Duration::from_secs(20), child.wait()).await;
+    assert!(!status.unwrap().unwrap().success());
+}
+
+#[test]
+fn no_group_but_a_plugins_own_is_ever_signalled() {
+    // 0 is the caller's own group, 1 `kill(-1)`: every process.
+    for group in [i32::MIN, -1, 0, 1, nix::unistd::getpgrp().as_raw()] {
+        assert!(!may_signal(group), "{group}");
+    }
+    let other = if nix::unistd::getpgrp().as_raw() == 2 {
+        3
+    } else {
+        2
+    };
+    assert!(may_signal(other));
+}
+
+#[tokio::test]
+async fn a_process_that_ends_late_never_takes_its_successors_place() {
+    let fake = Fake::answering(&[value(1, json!(1))]);
+    let (hosts, _) = fake.hosts();
+    let dusk = code("dusk");
+    assert_eq!(call(&hosts, &dusk, command()).await, Ok(json!(1)));
+    // Ended, and a new one started before the first is seen ending.
+    hosts.retain(|_| false);
+    assert_eq!(call(&hosts, &dusk, command()).await, Ok(json!(1)));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(hosts.running("dusk"));
+    hosts.shutdown();
+}

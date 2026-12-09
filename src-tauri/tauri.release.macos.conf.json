@@ -4,6 +4,7 @@
     "targets": ["app", "dmg"],
     "resources": {
       "resources/hive": "hive",
+      "resources/hive-plugins": "hive-plugins",
       "resources/hive-linux-x86_64": "hive-linux-x86_64",
       "resources/hive-linux-aarch64": "hive-linux-aarch64"
     },

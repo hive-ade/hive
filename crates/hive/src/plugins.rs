@@ -14,6 +14,7 @@
 //! the themes, and again when they change ([`Sent`]); a remote service has no plugins.
 
 pub mod grammar;
+pub mod host;
 pub mod manifest;
 pub mod store;
 
@@ -375,10 +376,11 @@ pub struct Plugin {
 }
 
 impl Plugin {
-    /// The manifest of a plugin in use: switched on and usable (`manifest` is there only for
-    /// a usable one).
+    /// The manifest of a plugin in use: switched on, usable (`manifest` is there only for a
+    /// usable one) and not turned off for its crashes (31.2f).
     pub fn enabled(&self) -> Option<&Manifest> {
-        self.manifest.as_ref().filter(|_| self.info.enabled)
+        let on = self.info.enabled && self.info.stopped.is_none();
+        self.manifest.as_ref().filter(|_| on)
     }
 
     /// What it was granted, within what it asks.
@@ -585,6 +587,7 @@ impl Catalog {
                     label: command.label.clone(),
                 })
                 .collect(),
+            stopped: None,
         };
         let problems = problems.into_iter().map(|line| problem(id, line));
         self.problems.extend(problems);
@@ -599,6 +602,19 @@ impl Catalog {
     /// Every plugin, by id.
     pub fn plugins(&self) -> &[Plugin] {
         &self.plugins
+    }
+
+    /// The plugin `id`.
+    pub fn find(&self, id: &str) -> Option<&Plugin> {
+        self.plugins.iter().find(|plugin| plugin.info.id == id)
+    }
+
+    /// Why each plugin of `stopped` (by id) was turned off for its crashes (31.2f); every other
+    /// one is not.
+    pub fn set_stopped(&mut self, stopped: &BTreeMap<String, String>) {
+        for plugin in &mut self.plugins {
+            plugin.info.stopped = stopped.get(&plugin.info.id).cloned();
+        }
     }
 
     /// The plugins in use: switched on and usable.
@@ -770,6 +786,75 @@ impl Sent {
     }
 }
 
+/// Longest `hive-plugins check` may take: it compiles the component, nothing more.
+pub const CODE_CHECK_TIME: std::time::Duration = std::time::Duration::from_secs(60);
+/// The most bytes of what `hive-plugins check` says that are read.
+const CODE_CHECK_OUTPUT: u64 = 4096;
+
+/// The WebAssembly part of the check (spike §7.1): `checker check <wasm>` (`hive-plugins`, which
+/// compiles the component and runs nothing of it) says whether its imports are all of the
+/// `hive:plugin` world (or WASI's) and its exports all there. `Err` is the problem, on one
+/// line, `plugin.wasm: <why>`; a checker that cannot run, or runs longer than
+/// [`CODE_CHECK_TIME`], is one too.
+pub fn check_code(checker: &Path, wasm: &Path) -> Result<(), String> {
+    check_code_within(checker, wasm, CODE_CHECK_TIME)
+}
+
+/// [`check_code`] within `time`.
+fn check_code_within(checker: &Path, wasm: &Path, time: std::time::Duration) -> Result<(), String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let problem = |why: &str| format!("{WASM}: {}", clip_line(why));
+    let mut child = Command::new(checker)
+        .arg("check")
+        .arg(wasm)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| problem(&format!("can't be checked: {}: {e}", checker.display())))?;
+    let stderr = child.stderr.take();
+    let reader = std::thread::spawn(move || {
+        let mut said = Vec::new();
+        let read = stderr.map(|pipe| pipe.take(CODE_CHECK_OUTPUT).read_to_end(&mut said));
+        read.map(|_| said)
+    });
+    let poll = std::time::Duration::from_millis(20);
+    let polls = time.as_millis() / poll.as_millis();
+    let mut status = None;
+    for _ in 0..=polls {
+        status = child.try_wait().ok().flatten();
+        if status.is_some() {
+            break;
+        }
+        std::thread::sleep(poll);
+    }
+    let Some(status) = status else {
+        // Already gone if it ended meanwhile; reaped either way.
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(problem(&format!("checking it took longer than {time:?}")));
+    };
+    let said = reader.join().ok().flatten().unwrap_or_default();
+    let said = String::from_utf8_lossy(&said);
+    match status.success() {
+        true => Ok(()),
+        false => Err(problem(said.trim())),
+    }
+}
+
+/// The most characters kept of what the checker says.
+const CODE_CHECK_CHARS: usize = 300;
+
+/// `text` on one line, at most [`CODE_CHECK_CHARS`] characters.
+fn clip_line(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(CODE_CHECK_CHARS) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line,
+    }
+}
+
 /// What the install dialog says a permission does (spike §6), one line each.
 pub fn describe(permissions: &Permissions) -> Vec<String> {
     let mut lines = Vec::new();
@@ -830,9 +915,28 @@ fn adds(manifest: &Manifest, code: bool) -> String {
 /// `hive plugin check <folder>` (spike §7.1, §8): checks `folder` as installing it would,
 /// `installed` (`plugins.json`) saying whether its id is taken by another source, and writes
 /// what it found to `out`. `Ok(false)` when it has a problem.
-pub fn check_command(folder: &Path, installed: &Path, out: &mut dyn Write) -> io::Result<bool> {
+///
+/// The component itself is checked by `checker` (`hive-plugins`, [`check_code`]) once the
+/// folder has no other problem; without a `checker` there, a note says it was not.
+pub fn check_command(
+    folder: &Path,
+    installed: &Path,
+    checker: &Path,
+    out: &mut dyn Write,
+) -> io::Result<bool> {
     let checked = check(folder);
     let mut problems = checked.problems.clone();
+    // Where `hive-plugins` is not installed (an author's CI without Hive's app), the code is
+    // not checked, and that is said, not counted as a problem.
+    let mut notes = Vec::new();
+    if checked.code && checked.usable() {
+        match checker.is_file() {
+            true => problems.extend(check_code(checker, &folder.join(WASM)).err()),
+            false => notes.push(format!(
+                "note: {WASM} not checked: hive-plugins is not installed here"
+            )),
+        }
+    }
     let place = crate::paths::canonical(folder).unwrap_or_else(|_| folder.to_owned());
     let source = PluginSource::Folder {
         path: place.to_string_lossy().into_owned(),
@@ -847,6 +951,7 @@ pub fn check_command(folder: &Path, installed: &Path, out: &mut dyn Write) -> io
         let asks = describe(&manifest.permissions).into_iter();
         lines.extend(asks.map(|line| format!("asks: {line}")));
     }
+    lines.append(&mut notes);
     lines.extend(problems.iter().map(|line| format!("problem: {line}")));
     lines.push(match problems.len() {
         0 => "ok".to_owned(),

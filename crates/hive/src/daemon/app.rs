@@ -738,10 +738,20 @@ pub(super) async fn app_frame(
             });
             state.reply(session, 0, &target);
         }
-        // Its context (`host`, `worktree`) is 31.2f's, which runs the plugin's code.
+        // Run in the background: a command may take its plugin 30 s (31.2f).
         Ok(Control::RunPluginCommand {
-            plugin, command, ..
-        }) => state.run_plugin_command(session, plugin, command).await,
+            plugin,
+            command,
+            host,
+            worktree,
+        }) => {
+            let (state, session) = (state.clone(), session.clone());
+            let context = hive_protocol::plugin::host::PluginContext { host, worktree };
+            tokio::spawn(async move {
+                let named = (plugin, command);
+                state.run_plugin_command(&session, named, context).await;
+            });
+        }
         Ok(Control::GetShared) => {
             let shared = tokio::task::block_in_place(|| crate::shared::list(&state.shared_dir()));
             state.reply(session, 0, &shared);

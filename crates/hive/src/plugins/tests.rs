@@ -1187,7 +1187,13 @@ fn check_command_says_what_it_found() {
     let dir = src.path();
     let run = |dir: &Path| {
         let mut out = Vec::new();
-        let ok = check_command(dir, &hive.file, &mut out).unwrap();
+        let ok = check_command(
+            dir,
+            &hive.file,
+            Path::new("/nonexistent/hive-plugins"),
+            &mut out,
+        )
+        .unwrap();
         (ok, String::from_utf8(out).unwrap())
     };
     plugin(
@@ -1362,6 +1368,98 @@ fn only_the_plugins_in_use_give_their_themes_and_granted_servers() {
         server: granted,
     };
     assert_eq!(catalog.servers(), [theirs]);
+}
+
+/// A stand-in for `hive-plugins` in `dir`: a `sh` script that runs `body` with `check
+/// <wasm>` as `$1 $2`.
+#[cfg(unix)]
+fn checker(dir: &Path, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("hive-plugins");
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn the_code_is_checked_by_hive_plugins() {
+    let dir = temp();
+    let wasm = dir.path().join(WASM);
+    let fits = checker(
+        dir.path(),
+        r#"[ "$1" = check ] && [ "$2" = "$(dirname "$0")/plugin.wasm" ] && echo ok >&2"#,
+    );
+    assert_eq!(check_code(&fits, &wasm), Ok(()));
+    let missing = checker(
+        dir.path(),
+        "printf 'an export of the plugin world is missing:\\n  on-event\\n' >&2; exit 1",
+    );
+    let why = "plugin.wasm: an export of the plugin world is missing: on-event";
+    assert_eq!(check_code(&missing, &wasm), Err(why.into()));
+    // What it says is cut, and so is what is read of it.
+    let long = checker(
+        dir.path(),
+        "head -c 100000 /dev/zero | tr '\\0' x >&2; exit 1",
+    );
+    let why = check_code(&long, &wasm).unwrap_err();
+    assert_eq!(why, format!("plugin.wasm: {}…", "x".repeat(300)));
+    let none = dir.path().join("none");
+    let why = check_code(&none, &wasm).unwrap_err();
+    let start = format!("plugin.wasm: can't be checked: {}: ", none.display());
+    assert!(why.starts_with(&start), "{why}");
+    let slow = checker(dir.path(), "exec sleep 30");
+    let started = std::time::Instant::now();
+    let why = check_code_within(&slow, &wasm, std::time::Duration::from_millis(100));
+    assert_eq!(
+        why,
+        Err("plugin.wasm: checking it took longer than 100ms".into())
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(CODE_CHECK_TIME, std::time::Duration::from_secs(60));
+}
+
+#[cfg(unix)]
+#[test]
+fn check_command_has_the_code_checked_once_nothing_else_is_wrong() {
+    let hive = Hive::new();
+    let src = temp();
+    let dir = src.path();
+    let tools = temp();
+    let refusing = checker(
+        tools.path(),
+        "echo 'an import Hive does not give: evil' >&2; exit 1",
+    );
+    let run = |checker: &Path| {
+        let mut out = Vec::new();
+        let ok = check_command(dir, &hive.file, checker, &mut out).unwrap();
+        (ok, String::from_utf8(out).unwrap())
+    };
+    plugin(
+        dir,
+        "dusk",
+        json!({"commands": [{"id": "go", "label": "Go"}]}),
+    );
+    write(dir, &[(WASM, "\0asm")]);
+    let (ok, out) = run(&refusing);
+    assert!(!ok);
+    let problem = "problem: plugin.wasm: an import Hive does not give: evil\n1 problem\n";
+    assert!(out.ends_with(problem), "{out}");
+    let fits = checker(tools.path(), "exit 0");
+    let (ok, out) = run(&fits);
+    assert!(ok, "{out}");
+    assert!(out.ends_with("adds: 1 command, code\nok\n"), "{out}");
+    // No `hive-plugins` here: not checked, said so, and no problem.
+    let (ok, out) = run(&tools.path().join("none"));
+    assert!(ok, "{out}");
+    let note = "adds: 1 command, code\nnote: plugin.wasm not checked: hive-plugins is not installed here\nok\n";
+    assert!(out.ends_with(note), "{out}");
+    // Another problem first: the code is not looked at.
+    write(dir, &[("link-target", "x")]);
+    std::os::unix::fs::symlink(dir.join("link-target"), dir.join("link")).unwrap();
+    let (ok, out) = run(&refusing);
+    assert!(!ok);
+    assert!(!out.contains("an import"), "{out}");
 }
 
 /// The mock transport's plugin grammars (31.2b, `src/transport/mockGrammars.json`), written by

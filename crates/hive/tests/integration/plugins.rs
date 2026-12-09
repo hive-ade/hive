@@ -268,7 +268,9 @@ async fn a_plugin_in_use_has_its_commands_bound_and_answered_until_its_code_runs
     let normalised = json!({"docker.restart": "Ctrl+Alt+R", "off.restart": "ctrl+alt+o"});
     assert_eq!((read, problems), (normalised, vec![off]));
 
-    // Running a command: until `hive-plugins` (31.2f), why it did not run.
+    // Running a command: its code runs in `hive-plugins` beside `hive` (31.2f). Built there
+    // (a test of the whole workspace builds it), it crashes on this `plugin.wasm` (no
+    // component), saying why; not built (a test of `hive` alone), it is not installed.
     let run = |plugin: &str| Control::RunPluginCommand {
         plugin: plugin.into(),
         command: "restart".into(),
@@ -276,12 +278,33 @@ async fn a_plugin_in_use_has_its_commands_bound_and_answered_until_its_code_runs
         worktree: Some("/r".into()),
     };
     app.send(0, run("docker")).await;
-    let failed = Control::PluginCommandFailed {
-        plugin: "docker".into(),
-        command: "restart".into(),
-        message: "Docker: Restart container: the plugin is not running".into(),
+    let (channel, reply) = app.control().await;
+    let Control::PluginCommandFailed {
+        plugin,
+        command,
+        message,
+    } = reply
+    else {
+        panic!("expected plugin_command_failed, got {reply:?}");
     };
-    assert_eq!(app.control().await, (0, failed));
+    assert_eq!(
+        (channel, plugin.as_str(), command.as_str()),
+        (0, "docker", "restart")
+    );
+    let beside = Path::new(env!("CARGO_BIN_EXE_hive")).with_file_name("hive-plugins");
+    match beside.is_file() {
+        true => {
+            let crashed = "Docker crashed: it ended (exit status: 1): hive-plugins: docker: it is not a WebAssembly component: ";
+            assert!(message.starts_with(crashed), "{message}");
+        }
+        false => {
+            let missing = format!(
+                "Docker cannot start: hive-plugins is not installed at {}",
+                beside.display()
+            );
+            assert_eq!(message, missing);
+        }
+    }
     app.send(0, run("off")).await;
     let failed = Control::PluginCommandFailed {
         plugin: "off".into(),
@@ -422,4 +445,88 @@ fn hive_plugin_check_says_what_it_found() {
         text.ends_with("problem: dusk is already installed from https://x.com/dusk: remove it first\n1 problem\n"),
         "{text}"
     );
+}
+
+/// The installed layout (31.2f): the app's bridge copies `hive` and `hive-plugins` into Hive's
+/// `bin` folder, and the service runs from that copy; it finds `hive-plugins` beside it there.
+#[tokio::test]
+async fn a_service_run_from_its_installed_copy_runs_hive_plugins_beside_it() {
+    use bytes::BytesMut;
+    use hive_protocol::FrameCodec;
+    use hive_protocol::plugin::host::{Answer, FromPlugin, frame};
+    use tokio_util::codec::Encoder;
+
+    let env = Env::new();
+    let bin = env.path("installed/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let hive = bin.join("hive");
+    std::fs::copy(env!("CARGO_BIN_EXE_hive"), &hive).unwrap();
+    // A stand-in for `hive-plugins`: it answers the first call with its own error.
+    let mut answer = BytesMut::new();
+    let said = FromPlugin::Result {
+        id: 1,
+        answer: Answer::Error("answered from beside hive".into()),
+    };
+    FrameCodec.encode(frame(&said), &mut answer).unwrap();
+    std::fs::write(bin.join("answer"), &answer).unwrap();
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = host ] || exit 3\ndd bs=1 count=1 2>/dev/null >/dev/null\ncat '{}'\nexec cat > /dev/null\n",
+        bin.join("answer").display()
+    );
+    std::fs::write(bin.join("hive-plugins"), script).unwrap();
+    std::fs::set_permissions(
+        bin.join("hive-plugins"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let dir = env.path("data/hive/plugins");
+    let mut manifest = valid("docker");
+    manifest["name"] = json!("Docker");
+    manifest["commands"] = json!([{"id": "restart", "label": "Restart container"}]);
+    plugin(&dir.join("docker"), manifest);
+    std::fs::write(dir.join("docker/plugin.wasm"), b"\0asm").unwrap();
+    let entry = json!({"enabled": true, "source": {"kind": "folder", "path": "/p"}});
+    let installed = json!({"plugins": {"docker": entry}});
+    std::fs::write(env.path("data/hive/plugins.json"), installed.to_string()).unwrap();
+    // The tests' environment, the copy as the program.
+    let mut copied = std::process::Command::new(&hive);
+    for (key, value) in env.hive().get_envs() {
+        match value {
+            Some(value) => copied.env(key, value),
+            None => copied.env_remove(key),
+        };
+    }
+    let mut daemon = env.daemon_with(&mut copied);
+    let mut app = env.handshake(Role::App).await;
+    let run = Control::RunPluginCommand {
+        plugin: "docker".into(),
+        command: "restart".into(),
+        host: None,
+        worktree: None,
+    };
+    // Read at start in the background: until then, no plugin is in use.
+    let failed = Control::PluginCommandFailed {
+        plugin: "docker".into(),
+        command: "restart".into(),
+        message: "Docker: answered from beside hive".into(),
+    };
+    loop {
+        app.send(0, run.clone()).await;
+        let reply = loop {
+            if let (0, reply @ Control::PluginCommandFailed { .. }) = app.control().await {
+                break reply;
+            }
+        };
+        if reply == failed {
+            break;
+        }
+        let not_yet = Control::PluginCommandFailed {
+            plugin: "docker".into(),
+            command: "restart".into(),
+            message: r#"No plugin in use has the command "docker.restart""#.into(),
+        };
+        assert_eq!(reply, not_yet);
+    }
+    drop(app);
+    assert!(daemon.wait_exit().success());
 }

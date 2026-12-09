@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod host;
+
 /// What a plugin may reach beyond its own data (spike §6): what its manifest asks for, or what
 /// the user granted of it. Nothing is granted by default.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -113,6 +115,10 @@ pub struct PluginInfo {
     /// read; the palette and the keymap take them only of a plugin in use (`enabled` and
     /// `usable`).
     pub commands: Vec<PluginCommand>,
+    /// Why Hive turned it off while it runs (31.2f): its code crashed 3 times in 10 minutes. Not
+    /// in use while set, whatever `enabled` says; `None` for a plugin that may run.
+    #[serde(default)]
+    pub stopped: Option<String>,
 }
 
 /// A problem of the plugins: of one plugin (`plugin` its id), or of the folder or
@@ -283,12 +289,13 @@ mod tests {
                     id: "restart".into(),
                     label: "Restart".into(),
                 }],
+                stopped: Some("it crashed".into()),
             }],
         };
         let text = serde_json::to_string(&plugins).unwrap();
         assert_eq!(
             text,
-            r#"{"type":"plugins","plugins":[{"id":"dusk-pack","name":"Dusk","version":"1.0.0","description":"d","source":{"kind":"git","url":"https://example.com/dusk","ref":"v1.0.0","commit":"abc"},"enabled":true,"usable":true,"permissions":{"files":false,"network":[],"process":["docker"],"agents":false,"notify":false},"granted":{"files":false,"network":[],"process":[],"agents":false,"notify":false},"contributes":{"grammars":0,"themes":2,"servers":0,"commands":0,"views":0,"status":0,"layout":0,"settings":0,"code":true},"commands":[{"id":"restart","label":"Restart"}]}]}"#
+            r#"{"type":"plugins","plugins":[{"id":"dusk-pack","name":"Dusk","version":"1.0.0","description":"d","source":{"kind":"git","url":"https://example.com/dusk","ref":"v1.0.0","commit":"abc"},"enabled":true,"usable":true,"permissions":{"files":false,"network":[],"process":["docker"],"agents":false,"notify":false},"granted":{"files":false,"network":[],"process":[],"agents":false,"notify":false},"contributes":{"grammars":0,"themes":2,"servers":0,"commands":0,"views":0,"status":0,"layout":0,"settings":0,"code":true},"commands":[{"id":"restart","label":"Restart"}],"stopped":"it crashed"}]}"#
         );
         assert_eq!(serde_json::from_str::<Control>(&text).unwrap(), plugins);
         let problems = Control::PluginProblems {
