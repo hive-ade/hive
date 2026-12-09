@@ -13,10 +13,11 @@ export type GrammarRequest =
   | { type: "lines"; id: number; lines: string[]; stack: Stack };
 
 /**
- * What it answers: each line of a range as soon as it is read (`index` in the range), so the
- * line it was on when stopped is known; or why the grammar can't run.
+ * What it answers: the grammar compiled (`ready`), or why it can't run; then each line of a range
+ * as soon as it is read (`index` in the range), so the line it was on when stopped is known.
  */
 export type GrammarReply =
+  | { type: "ready" }
   | { type: "line"; id: number; index: number; tokens: Token[]; stack: Stack }
   | { type: "error"; message: string };
 
@@ -27,6 +28,7 @@ export function serve(post: (reply: GrammarReply) => void): (request: GrammarReq
     if (request.type === "grammar") {
       try {
         states = compile(request.grammar);
+        post({ type: "ready" });
       } catch (error) {
         post({ type: "error", message: error instanceof Error ? error.message : String(error) });
       }

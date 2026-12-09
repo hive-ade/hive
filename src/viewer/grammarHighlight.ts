@@ -1,5 +1,11 @@
 import { LanguageDescription, LanguageSupport, StreamLanguage } from "@codemirror/language";
-import { type Extension, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import {
+  type Extension,
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+  type Text,
+} from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -19,8 +25,10 @@ import type { GrammarReply, GrammarRequest } from "./grammarWorker";
  * read in a Web Worker (`grammarWorker.ts`), a range of lines at a time from the top to a little
  * past what is shown, and a `ViewPlugin` paints the tokens it answers as the theme's `tok-*`
  * classes. A range that takes more than 250 ms terminates the worker: the grammar is stopped
- * (`stopGrammar`), its files show plain text with a note saying why, until it changes. Built-in
- * languages keep CodeMirror's own parsing.
+ * (`stopGrammar`), its files show plain text with a note saying why, until it changes. The time
+ * counts only once the worker has compiled the grammar, and only while the window is free to
+ * read its answers. A view keeps its worker (and, for the same text, its tokens) from one state
+ * to the next. Built-in languages keep CodeMirror's own parsing.
  */
 
 /** How long a range of lines may take before the worker is terminated. */
@@ -88,11 +96,42 @@ type Reading = {
   got: number;
   /** The text's edits when asked: an answer about an older text is dropped. */
   edits: number;
-  /** The watchdog. */
+  /** How long the worker has had it while the window was free to read its answers. */
+  waited: number;
+  /** When the watchdog last looked (`performance.now()`), and its next look. */
+  last: number;
   timer?: ReturnType<typeof setTimeout>;
 };
 
+/**
+ * `lines` with `[first, oldLast]` replaced by `[first, newLast]` of nothing read yet: rebuilt,
+ * never spliced with a spread, which a paste of many lines would make too many arguments.
+ */
+export function replaced<T>(lines: T[], first: number, oldLast: number, newLast: number) {
+  const fresh = new Array<T | undefined>(newLast - first + 1);
+  return (lines.slice(0, first) as (T | undefined)[]).concat(fresh, lines.slice(oldLast + 1));
+}
+
+/** How often the watchdog looks. */
+export const TICK_MS = 50;
+
 let lastId = 0;
+
+/**
+ * What a view's highlighter leaves when it ends: its worker, and what it read of `doc`. A new
+ * state of the same view (each `show` of the viewer) takes it within the same turn, for the same
+ * grammar; otherwise the worker ends.
+ */
+type Parked = {
+  key: string;
+  worker: Worker;
+  ready: boolean;
+  doc: Text;
+  tokens: (Token[] | undefined)[];
+  ends: (Stack | undefined)[];
+  frontier: number;
+};
+const parked = new Map<EditorView, Parked>();
 
 /** Paints a view's text with `grammar`'s tokens, read by a worker of its own. */
 class Highlighter implements PluginValue {
@@ -105,30 +144,53 @@ class Highlighter implements PluginValue {
   private edits = 0;
   private reading: Reading | null = null;
   private worker: Worker | null = null;
+  /** Whether the worker compiled the grammar: no range is timed before. */
+  private ready = false;
   private stopped = false;
+  private doc: Text;
   private readonly unsubscribe: () => void;
 
   constructor(
     private readonly view: EditorView,
     private readonly grammar: PluginGrammar,
-    key: string,
+    private readonly key: string,
   ) {
+    this.doc = view.state.doc;
     // Stopped by any view: off in every one.
     this.unsubscribe = useHive.subscribe((s) => {
       const stop = s.grammarStops.find((stop) => stop.key === key);
       if (stop) this.stop(stop.message);
     });
+    const kept = parked.get(view);
+    parked.delete(view);
+    const usable = kept?.key === key && !stopOf(key) ? kept : undefined;
+    if (kept !== usable) kept?.worker.terminate();
     if (stopOf(key)) {
       this.stopped = true;
       return;
     }
-    const worker = workers.start();
-    this.worker = worker;
+    if (usable) {
+      this.adopt(usable);
+    } else {
+      this.worker = workers.start();
+      this.post({ type: "grammar", grammar });
+    }
+    const worker = this.worker as Worker;
     worker.onmessage = (event: MessageEvent<GrammarReply>) => this.answer(event.data);
     worker.onerror = () =>
       stopGrammar(grammar, `${grammar.name} highlighting stopped: its reader could not start`);
-    this.post({ type: "grammar", grammar });
     this.read();
+  }
+
+  /** Takes the worker of the view's last state, and what it read when the text is the same. */
+  private adopt(kept: Parked) {
+    this.worker = kept.worker;
+    this.ready = kept.ready;
+    if (!kept.doc.eq(this.doc)) return;
+    this.tokens = kept.tokens;
+    this.ends = kept.ends;
+    this.frontier = kept.frontier;
+    this.decorations = this.build();
   }
 
   private post(request: GrammarRequest) {
@@ -136,6 +198,7 @@ class Highlighter implements PluginValue {
   }
 
   update(u: ViewUpdate) {
+    this.doc = u.state.doc;
     if (u.docChanged) this.edited(u);
     const refreshed = u.transactions.some((tr) => tr.effects.some((e) => e.is(refresh)));
     if (u.docChanged || u.viewportChanged || refreshed) this.decorations = this.build();
@@ -152,9 +215,8 @@ class Highlighter implements PluginValue {
       oldLast = u.startState.doc.lineAt(toA).number - 1;
       newLast = u.state.doc.lineAt(toB).number - 1;
     });
-    const fresh = Array<undefined>(newLast - first + 1).fill(undefined);
-    this.tokens.splice(first, oldLast - first + 1, ...fresh);
-    this.ends.splice(first, oldLast - first + 1, ...fresh);
+    this.tokens = replaced(this.tokens, first, oldLast, newLast);
+    this.ends = replaced(this.ends, first, oldLast, newLast);
     this.frontier = Math.min(this.frontier, first);
     this.edits++;
   }
@@ -174,10 +236,10 @@ class Highlighter implements PluginValue {
     return builder.finish();
   }
 
-  /** Asks for the next range to read, when none is being read and lines up to a little past
-   * the view are not read yet. */
+  /** Asks for the next range to read, when the worker is ready, none is being read and lines up
+   * to a little past the view are not read yet. */
   private read() {
-    if (this.stopped || this.reading) return;
+    if (this.stopped || !this.ready || this.reading) return;
     const doc = this.view.state.doc;
     const target = Math.min(doc.lines, doc.lineAt(this.view.viewport.to).number + AHEAD);
     if (this.frontier >= target) return;
@@ -192,10 +254,31 @@ class Highlighter implements PluginValue {
     const id = ++lastId;
     const stack = this.ends[this.frontier - 1] ?? ["start"];
     const count = lines.length;
-    const reading: Reading = { id, from: this.frontier, count, got: 0, edits: this.edits };
-    reading.timer = setTimeout(() => this.tooSlow(reading), WATCHDOG_MS);
+    const last = performance.now();
+    const reading: Reading = {
+      id,
+      from: this.frontier,
+      count,
+      got: 0,
+      edits: this.edits,
+      waited: 0,
+      last,
+    };
     this.reading = reading;
     this.post({ type: "lines", id, lines, stack });
+    reading.timer = setTimeout(() => this.tick(reading), TICK_MS);
+  }
+
+  /**
+   * The watchdog's look: the time since the last one counts, at most one tick of it, so a window
+   * busy elsewhere (which reads none of the worker's answers meanwhile) never adds up to a stop.
+   */
+  private tick(reading: Reading) {
+    const now = performance.now();
+    reading.waited += Math.min(now - reading.last, TICK_MS);
+    reading.last = now;
+    if (reading.waited >= WATCHDOG_MS) this.tooSlow(reading);
+    else reading.timer = setTimeout(() => this.tick(reading), TICK_MS);
   }
 
   private answer(reply: GrammarReply) {
@@ -203,6 +286,11 @@ class Highlighter implements PluginValue {
     if (!this.worker) return;
     if (reply.type === "error") {
       stopGrammar(this.grammar, `${this.grammar.name} highlighting stopped: ${reply.message}`);
+      return;
+    }
+    if (reply.type === "ready") {
+      this.ready = true;
+      this.read();
       return;
     }
     const reading = this.reading;
@@ -234,22 +322,43 @@ class Highlighter implements PluginValue {
     if (this.stopped) return;
     this.stopped = true;
     this.end();
+    this.worker?.terminate();
+    this.worker = null;
     this.tokens = [];
     this.ends = [];
     this.decorations = Decoration.none;
     this.view.dispatch({ effects: setNote.of(message) });
   }
 
+  /** No range read any more. */
   private end() {
     if (this.reading) clearTimeout(this.reading.timer);
     this.reading = null;
-    this.worker?.terminate();
-    this.worker = null;
   }
 
   destroy() {
     this.unsubscribe();
     this.end();
+    const worker = this.worker;
+    this.worker = null;
+    if (!worker) return;
+    // Left for the view's next state (a range still read is dropped: its answers name it);
+    // nobody takes it this turn, it ends.
+    const kept: Parked = {
+      key: this.key,
+      worker,
+      ready: this.ready,
+      doc: this.doc,
+      tokens: this.tokens,
+      ends: this.ends,
+      frontier: this.frontier,
+    };
+    parked.set(this.view, kept);
+    setTimeout(() => {
+      if (parked.get(this.view) !== kept) return;
+      parked.delete(this.view);
+      worker.terminate();
+    });
   }
 }
 
@@ -280,6 +389,16 @@ export function grammarLanguage(grammar: PluginGrammar): LanguageSupport {
 
 /** Each grammar's description, by the grammar as sent: one unchanged keeps its language. */
 const descriptions = new Map<string, LanguageDescription>();
+
+// Only the grammars sent last keep a description: a changed or removed one's goes.
+useHive.subscribe((s, prev) => {
+  if (s.plugins.grammars === prev.plugins.grammars) return;
+  const keys = new Set(s.plugins.grammars.map(stopKey));
+  for (const key of descriptions.keys()) if (!keys.has(key)) descriptions.delete(key);
+});
+
+/** How many grammar descriptions are kept (for the tests). */
+export const describedCount = () => descriptions.size;
 
 /** `grammar`'s language description, loaded as `grammarLanguage`. */
 function descriptionOf(grammar: PluginGrammar): LanguageDescription {

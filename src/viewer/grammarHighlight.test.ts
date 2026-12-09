@@ -9,12 +9,15 @@ import { apply } from "../reduce";
 import { initialState, stopGrammar, useHive } from "../store";
 import { MOCK_GRAMMARS } from "../transport/mock";
 import {
+  describedCount,
   grammarHighlight,
   grammarLanguage,
   matches,
   pluginLanguage,
   RANGE_CHARS,
   RANGE_LINES,
+  replaced,
+  TICK_MS,
   WATCHDOG_MS,
   workers,
 } from "./grammarHighlight";
@@ -73,8 +76,9 @@ const of = (name: string, rules: GrammarRule[]): PluginGrammar => ({
 });
 
 /**
- * A worker run in this thread: each request answered a moment later, unless `held`, then kept
- * until `release`.
+ * A worker run in this thread: each request answered a moment later, unless held (`hold` for the
+ * ranges, `holdGrammar` for the grammar too, as a worker still loading), then kept until
+ * `release`.
  */
 class FakeWorker {
   onmessage: ((event: MessageEvent<GrammarReply>) => void) | null = null;
@@ -82,6 +86,7 @@ class FakeWorker {
   requests: GrammarRequest[] = [];
   held: GrammarRequest[] = [];
   hold = false;
+  holdGrammar = false;
   terminated = false;
   private handle = serve((reply) => this.deliver(reply));
 
@@ -90,11 +95,13 @@ class FakeWorker {
   }
   postMessage(request: GrammarRequest) {
     this.requests.push(request);
-    if (this.hold && request.type === "lines") this.held.push(request);
+    const holding = request.type === "lines" ? this.hold : this.holdGrammar;
+    if (holding) this.held.push(request);
     else this.handle(request);
   }
   release() {
     this.hold = false;
+    this.holdGrammar = false;
     for (const request of this.held.splice(0)) this.handle(request);
   }
   terminate() {
@@ -280,8 +287,10 @@ test("an answer for no range, or after the end, changes nothing", async () => {
   worker.deliver(reply);
   await settle();
   expect(painted(view)).toHaveLength(1);
-  // Closed: the worker ends, and what it still sends is dropped.
+  // Closed: the worker ends (once no new state of the view took it), and what it still sends
+  // is dropped.
   view.destroy();
+  await settle();
   expect(worker.terminated).toBe(true);
   worker.deliver({ type: "error", message: "late" });
   await settle();
@@ -308,4 +317,101 @@ test("a file name's plugin language comes after every built-in", () => {
   expect(languageFor("src/a.ts", [other])?.name).toBe("TypeScript");
   expect(languageFor("src/a.dusk", [dusk])?.name).toBe("Dusk");
   expect(languageFor("src/a.dusk")).toBeNull();
+});
+
+test("a slow alternation the service's simplified form would hide is stopped too", async () => {
+  // `(a|a)+$`: `regex-syntax` reads it as `a+$`; JavaScript tries both branches at each a.
+  const slow = of("Twice", [{ match: "(a|a)+$", token: "string" }]);
+  const view = open(`${"a".repeat(40)}c`, grammarHighlight(slow));
+  await until(() => note(view) !== null, 5000);
+  expect(note(view)).toBe("Twice highlighting stopped: too slow on line 1");
+});
+
+test("the watchdog waits for the grammar to compile, and never counts a busy window", async () => {
+  const started = fakeWorkers();
+  const grammar = of("Word", [{ match: "w", token: "keyword" }]);
+  // A worker still loading or compiling for longer than the watchdog's time: no range is timed.
+  workers.start = () => {
+    const worker = new FakeWorker();
+    worker.holdGrammar = true;
+    started.push(worker);
+    return worker as unknown as Worker;
+  };
+  const view = open("w", grammarHighlight(grammar));
+  await new Promise((r) => setTimeout(r, WATCHDOG_MS + 150));
+  const worker = started[0] as FakeWorker;
+  expect(worker.ranges()).toEqual([]);
+  worker.release();
+  await until(() => painted(view).length === 1);
+  expect(note(view)).toBeNull();
+  // A range out, then the window busy for longer than the watchdog's time: the worker's
+  // answers (released only after the late look) still count.
+  worker.hold = true;
+  view.dispatch({ changes: { from: 0, insert: "w" } });
+  await until(() => worker.held.length === 1);
+  const busy = performance.now() + WATCHDOG_MS + 150;
+  while (performance.now() < busy) {}
+  await new Promise((r) => setTimeout(r, TICK_MS * 2));
+  expect(note(view)).toBeNull();
+  worker.release();
+  await until(() => painted(view).length === 1 && painted(view)[0]?.[0] === "ww");
+  expect(useHive.getState().grammarStops).toEqual([]);
+});
+
+test("a view keeps its worker, and its tokens for the same text, from one state to the next", async () => {
+  const started = fakeWorkers();
+  const grammar = of("Word", [{ match: "w+", token: "keyword" }]);
+  const view = open("w\nw", grammarHighlight(grammar));
+  await until(() => painted(view).length === 2);
+  const state = (doc: string, g = grammar) =>
+    EditorState.create({ doc, extensions: grammarHighlight(g) });
+  // The same text (the viewer's `show` of an unchanged file): painted at once, no new worker.
+  view.setState(state("w\nw"));
+  expect(painted(view)).toHaveLength(2);
+  // Another text: the same worker reads it.
+  view.setState(state("ww"));
+  await until(() => painted(view).length === 1);
+  expect(started).toHaveLength(1);
+  expect((started[0] as FakeWorker).terminated).toBe(false);
+  // Another grammar: the old worker ends, a new one starts.
+  const other = of("Other", [{ match: "w", token: "string" }]);
+  view.setState(state("w", other));
+  expect((started[0] as FakeWorker).terminated).toBe(true);
+  await until(() => painted(view).length === 1 && painted(view)[0]?.[1] === "string");
+  expect(started).toHaveLength(2);
+  // A stopped grammar takes none: the parked worker ends.
+  view.setState(state("w", other));
+  stopGrammar(other, "stopped");
+  view.setState(state("w", other));
+  expect((started[1] as FakeWorker).terminated).toBe(true);
+});
+
+test("an edit's lines are replaced without spreading them, however many", () => {
+  expect(replaced(["a", "b", "c", "d"], 1, 2, 3)).toEqual([
+    "a",
+    undefined,
+    undefined,
+    undefined,
+    "d",
+  ]);
+  expect(replaced(["a", "b", "c"], 0, 1, 0)).toEqual([undefined, "c"]);
+  // A paste of a million lines: more than a call can take arguments.
+  const pasted = replaced(["a", "b"], 1, 1, 1_000_000);
+  expect(pasted).toHaveLength(1_000_001);
+  expect(pasted[0]).toBe("a");
+  expect(pasted[1_000_000]).toBeUndefined();
+});
+
+test("only the grammars sent last keep a language description", () => {
+  const first = of("First", [{ match: "f", token: "keyword" }]);
+  const second = of("Second", [{ match: "s", token: "keyword" }]);
+  apply({ type: "plugin_grammars", grammars: [first, second] });
+  pluginLanguage([first, second], "a.first");
+  pluginLanguage([first, second], "a.second");
+  expect(describedCount()).toBeGreaterThanOrEqual(2);
+  apply({ type: "plugin_grammars", grammars: [second] });
+  const kept = describedCount();
+  apply({ type: "plugin_grammars", grammars: [] });
+  expect(describedCount()).toBe(0);
+  expect(kept).toBe(1);
 });
