@@ -358,11 +358,9 @@ async fn run(service: &dyn Service, current: &Current, args: &Json) -> Done {
         .stderr(Stdio::piped());
     // The path it was found on.
     command.envs(path.map(|path| ("PATH", path)));
-    for name in PROGRAM_ENV {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
+    // Those of them the service has.
+    let kept = PROGRAM_ENV.map(|name| Some((name, std::env::var_os(name)?)));
+    command.envs(kept.into_iter().flatten());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let left = current.until.saturating_duration_since(Instant::now());
