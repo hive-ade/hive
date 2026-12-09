@@ -386,7 +386,10 @@ async fn events_go_to_the_plugins_in_use_that_asked_and_were_granted() {
     agent.worktree = Some(worktree.clone());
     agent.title = Some("Fix".into());
     let before = plugin_agent("s1", &agent);
+    // Unchanged: nothing.
     state.plugin_agent_changed("s1", &agent, Some(before));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(events_of(dir.path(), "tide").len(), 3);
     state.plugin_agent_changed("s1", &agent, None);
     until(tide(4)).await;
     // Its timer: once a period after it is first seen.
