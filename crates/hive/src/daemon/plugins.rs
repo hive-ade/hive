@@ -20,7 +20,7 @@ use super::State;
 use crate::plugins::calls::{Pending, Service};
 use crate::plugins::host::TurnedOff;
 use crate::plugins::manifest::Events;
-use crate::plugins::secrets::{Keychain, Secrets};
+use crate::plugins::secrets::{Keychain, SECURITY, Secrets};
 use crate::states::Agent;
 
 /// How often the plugins' timers are looked at.
@@ -135,7 +135,11 @@ impl State {
     /// The plugins' host calls reach this state from now on (31.2g), the Keychain where there
     /// is one.
     pub(super) fn serve_plugins(self: &Arc<Self>) {
-        let secrets = Keychain::system().map(|keychain| Arc::new(keychain) as Arc<dyn Secrets>);
+        // The Keychain is macOS's (Windows is frozen, D17.0, and gets none).
+        let keychain = cfg!(target_os = "macos").then(|| Keychain::found(SECURITY.into()));
+        let secrets = keychain
+            .flatten()
+            .map(|keychain| Arc::new(keychain) as Arc<dyn Secrets>);
         self.serve_plugins_with(secrets);
     }
 

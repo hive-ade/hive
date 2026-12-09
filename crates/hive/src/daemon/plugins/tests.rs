@@ -472,9 +472,13 @@ async fn the_host_calls_reach_the_state_while_it_lives() {
     let second = crate::states::Agent::new(2, std::time::Instant::now(), 0);
     state.agents.lock().await.insert("s2".into(), second);
     state.agents.lock().await.insert("s1".into(), agent);
+    let kept: Arc<dyn crate::plugins::secrets::Secrets> =
+        Arc::new(crate::plugins::secrets::Keychain {
+            program: dir.path().join("security"),
+        });
     let host = Host {
         state: Arc::downgrade(&state),
-        secrets: None,
+        secrets: Some(kept.clone()),
     };
     assert_eq!(host.worktree(&worktree).unwrap(), PathBuf::from(&worktree));
     assert!(host.worktree("/w").is_err());
@@ -493,7 +497,7 @@ async fn the_host_calls_reach_the_state_while_it_lives() {
     assert_eq!(settings.get("size"), Some(&json!(3)));
     assert!(host.settings("mist").is_empty());
     assert_eq!(host.data(), dir.path().join("plugins-data"));
-    assert!(host.secrets().is_none());
+    assert!(Arc::ptr_eq(&host.secrets().unwrap(), &kept));
     assert!(host.path().is_some());
     // Once the state is gone: nothing.
     drop(_app);

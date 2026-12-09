@@ -564,12 +564,14 @@ async fn a_program_past_its_time_or_output_is_ended_with_its_group() {
     );
     env.program("loud", "yes hello");
     env.program("killed", "kill -9 $$");
+    // Its output closed early, its error output still read to its end.
+    env.program("closes", "exec 1>&-; sleep 0.2; echo late >&2");
     // Exactly the most, both outputs together.
     let half = OUTPUT_LIMIT / 2;
     let most =
         format!("head -c {half} /dev/zero | tr '\\0' a; head -c {half} /dev/zero | tr '\\0' b >&2");
     env.program("most", &most);
-    let mut granted = current(process(&["slow", "loud", "killed", "most"]));
+    let mut granted = current(process(&["slow", "loud", "killed", "most", "closes"]));
     granted.until = Instant::now() + Duration::from_millis(300);
     let run = |program: &str| json!({"program": program, "args": [], "cwd": env.at()});
     let started = std::time::Instant::now();
@@ -581,6 +583,11 @@ async fn a_program_past_its_time_or_output_is_ended_with_its_group() {
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(!marker.exists(), "its child outlived it");
     granted.until = Instant::now() + Duration::from_secs(20);
+    let closes = env.ask(granted.clone(), "run", run("closes")).await;
+    assert_eq!(
+        closes,
+        value(json!({"status": 0, "stdout": "", "stderr": "late\n"}))
+    );
     let Answer::Value(most) = env.ask(granted.clone(), "run", run("most")).await else {
         panic!("not run");
     };

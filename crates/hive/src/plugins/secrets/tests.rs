@@ -137,9 +137,9 @@ fn a_secret_removed_is_deleted_found_or_not() {
 #[test]
 fn the_systems_keychain_is_macos_own() {
     // Looked for only: nothing is read or written.
-    let system = Keychain::system();
-    assert_eq!(system.is_some(), cfg!(target_os = "macos"));
-    if let Some(keychain) = system {
-        assert_eq!(keychain.program, PathBuf::from(SECURITY));
-    }
+    let dir = tempfile::tempdir().unwrap();
+    let there = security(dir.path(), 0, "", "").program;
+    assert_eq!(Keychain::found(there.clone()).unwrap().program, there);
+    assert!(Keychain::found(dir.path().join("gone")).is_none());
+    assert_eq!(SECURITY, "/usr/bin/security");
 }

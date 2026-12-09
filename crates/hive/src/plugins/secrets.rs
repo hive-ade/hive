@@ -47,10 +47,9 @@ pub struct Keychain {
 }
 
 impl Keychain {
-    /// The system's, where there is one (macOS).
-    pub fn system() -> Option<Self> {
-        let program = PathBuf::from(SECURITY);
-        (cfg!(target_os = "macos") && program.is_file()).then_some(Self { program })
+    /// The Keychain through `program` ([`SECURITY`] on macOS), when it is there.
+    pub fn found(program: PathBuf) -> Option<Self> {
+        program.is_file().then_some(Self { program })
     }
 
     fn command(&self) -> Command {
