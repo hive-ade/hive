@@ -1274,17 +1274,8 @@ impl State {
         let read = tokio::task::spawn_blocking(move || crate::plugins::Catalog::read(&dir, &file));
         // A read that panicked keeps the catalog as it was.
         let Ok(catalog) = read.await else { return };
-        // Its dev plugins' folders are watched, so their edits are read again (31.2i); one
-        // whose walk reached a limit (files, bytes, depth) is not: its folder could be anything.
-        let dev = catalog.plugins().iter().filter(|plugin| {
-            let dev = matches!(
-                plugin.info.source,
-                Some(hive_protocol::plugin::PluginSource::Dev { .. })
-            );
-            dev && plugin.bounded
-        });
-        let folders = dev.map(|plugin| plugin.dir.clone()).collect();
-        self.watch_dev_plugins(folders).await;
+        // Its dev plugins' folders are watched, so their edits are read again (31.2i).
+        self.watch_dev_plugins(catalog.watched()).await;
         let mut sent = self.plugins.lock().await;
         for message in sent.update(catalog) {
             self.to_app(0, &message).await;

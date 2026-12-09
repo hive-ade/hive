@@ -491,6 +491,16 @@ impl Catalog {
         &self.plugins
     }
 
+    /// The folders of the dev plugins to watch (31.2i), so their edits are read again: those
+    /// whose walk saw all of their folder; one that reached a limit (files, bytes, depth) could
+    /// hold anything.
+    pub fn watched(&self) -> Vec<PathBuf> {
+        let dev = self.plugins.iter().filter(|plugin| {
+            matches!(plugin.info.source, Some(PluginSource::Dev { .. })) && plugin.bounded
+        });
+        dev.map(|plugin| plugin.dir.clone()).collect()
+    }
+
     /// The plugins in use: switched on and usable.
     pub fn enabled(&self) -> impl Iterator<Item = &Plugin> {
         self.plugins

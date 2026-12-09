@@ -1100,3 +1100,39 @@ fn a_walk_that_reached_a_limit_is_not_bounded() {
     // Not a folder: nothing to walk, nothing past a limit.
     assert!(check(&dir.join("gone")).bounded);
 }
+
+#[test]
+fn only_dev_plugins_whose_folder_was_walked_whole_are_watched() {
+    let home = temp();
+    let dir = home.path().join("plugins");
+    plugin(&dir.join("copied"), "copied", json!({}));
+    let (small, large) = (home.path().join("small"), home.path().join("large"));
+    plugin(&small, "small", json!({}));
+    plugin(&large, "large", json!({}));
+    for n in 0..FILE_COUNT {
+        std::fs::write(large.join(format!("f{n}")), "").unwrap();
+    }
+    let dev = |path: &Path| Entry {
+        enabled: true,
+        source: PluginSource::Dev {
+            path: path.to_string_lossy().into_owned(),
+        },
+        granted: Permissions::default(),
+    };
+    let folder = Entry {
+        enabled: true,
+        source: PluginSource::Folder {
+            path: abs("copied"),
+        },
+        granted: Permissions::default(),
+    };
+    let mut installed = Installed::default();
+    installed.plugins.insert("small".into(), dev(&small));
+    installed.plugins.insert("large".into(), dev(&large));
+    installed.plugins.insert("copied".into(), folder);
+    let file = home.path().join("plugins.json");
+    installed.save(&file).unwrap();
+    let catalog = Catalog::read(&dir, &file);
+    assert_eq!(catalog.plugins().len(), 3);
+    assert_eq!(catalog.watched(), vec![small]);
+}
