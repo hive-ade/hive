@@ -1418,6 +1418,22 @@ fn an_update_keeps_off_a_kind_the_user_turned_off() {
         ..Permissions::default()
     };
     assert_eq!(turned_off(&before, &had, &now), off);
+    // A flag granted is never off; one asked before and not granted is.
+    let flags = Permissions {
+        agents: true,
+        notify: true,
+        ..Permissions::default()
+    };
+    let notify = Permissions {
+        notify: true,
+        ..Permissions::default()
+    };
+    let agents = Permissions {
+        agents: true,
+        ..Permissions::default()
+    };
+    assert_eq!(turned_off(&flags, &notify, &flags), agents);
+    assert_eq!(turned_off(&flags, &agents, &flags), notify);
     assert_eq!(
         except(&now, &off),
         Permissions {
