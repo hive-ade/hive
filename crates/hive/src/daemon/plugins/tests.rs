@@ -20,7 +20,9 @@ fn install(dir: &Path, on: bool) {
     let folder = dir.join("plugins").join("dusk");
     std::fs::create_dir_all(&folder).unwrap();
     let manifest = json!({"schema": 1, "api": "1.0", "id": "dusk", "name": "Dusk",
-        "version": "1.0.0", "commands": [{"id": "go", "label": "Go"}]});
+        "version": "1.0.0", "commands": [{"id": "go", "label": "Go"},
+        {"id": "open", "label": "Open", "view": "list"}],
+        "views": [{"id": "list", "label": "List", "icon": "list", "place": "panel"}]});
     std::fs::write(folder.join("hive-plugin.json"), manifest.to_string()).unwrap();
     std::fs::write(folder.join("plugin.wasm"), b"\0asm").unwrap();
     let entry = json!({"enabled": on, "source": {"kind": "folder", "path": "/src/dusk"}});
@@ -77,6 +79,8 @@ async fn a_plugin_that_keeps_crashing_is_turned_off_and_the_apps_told() {
     };
     let why = plugins[0].stopped.clone().unwrap();
     assert!(why.starts_with("it crashed 3 times in 10 minutes, last: it ended ("));
+    // Its commands left the keymap's: the settings come again.
+    assert!(matches!(next(&mut control).await, Control::Settings { .. }));
     let notice = Control::Notice {
         message: format!("Dusk was turned off: {why}"),
     };
@@ -132,4 +136,86 @@ async fn a_plugin_runs_only_while_it_is_on_and_unchanged() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(hosts.turned_off().is_empty());
+}
+
+/// The frames of `messages`, in `dir/name`.
+fn answers(dir: &Path, name: &str, messages: &[FromPlugin]) {
+    let mut out = BytesMut::new();
+    for message in messages {
+        FrameCodec.encode(frame(message), &mut out).unwrap();
+    }
+    std::fs::write(dir.join(name), &out).unwrap();
+}
+
+#[tokio::test]
+async fn a_plugin_command_runs_in_its_code_where_the_user_is() {
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path(), true);
+    let value = FromPlugin::Result {
+        id: 1,
+        answer: Answer::Value(json!(null)),
+    };
+    let said = FromPlugin::Result {
+        id: 2,
+        answer: Answer::Error("no containers".into()),
+    };
+    answers(dir.path(), "a1", &[value]);
+    answers(dir.path(), "a2", &[said]);
+    // Its first call answered, what it was sent kept; then the second answered.
+    let script = "dd bs=1 count=1 2>/dev/null > \"$DIR/in\"; cat \"$DIR/a1\"; sleep 0.5; cat \"$DIR/a2\"; exec cat >> \"$DIR/in\"";
+    let state = state(dir.path(), script);
+    state.reload_plugins().await;
+    let (session, mut control, _) = test_app(&state, None);
+    let run = |command: &str| ("dusk".to_owned(), command.to_owned());
+    let context = PluginContext {
+        host: None,
+        worktree: Some("/w".into()),
+    };
+    state
+        .run_plugin_command(&session, run("go"), context.clone())
+        .await;
+    // It ran: nothing to say.
+    assert!(control.try_recv().is_err());
+    let failed = |command: &str, message: &str| Control::PluginCommandFailed {
+        plugin: "dusk".into(),
+        command: command.into(),
+        message: message.into(),
+    };
+    state
+        .run_plugin_command(&session, run("go"), context.clone())
+        .await;
+    assert_eq!(
+        next(&mut control).await,
+        failed("go", "Dusk: no containers")
+    );
+    // Each call carried where the user is.
+    let sent =
+        || String::from_utf8_lossy(&std::fs::read(dir.path().join("in")).unwrap()).into_owned();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !sent().contains(r#""context":{"host":null,"worktree":"/w"}"#) {
+        assert!(tokio::time::Instant::now() < deadline, "{}", sent());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // A command that opens a view runs no code; one no plugin in use has, none at all.
+    state
+        .run_plugin_command(&session, run("open"), context.clone())
+        .await;
+    let opens = "Dusk: Open: a plugin's views are not shown yet";
+    assert_eq!(next(&mut control).await, failed("open", opens));
+    state
+        .run_plugin_command(&session, run("gone"), context.clone())
+        .await;
+    let none = r#"No plugin in use has the command "dusk.gone""#;
+    assert_eq!(next(&mut control).await, failed("gone", none));
+    state.plugin_hosts.shutdown();
+    // A remote service has no plugins.
+    let mut remote = Arc::try_unwrap(test_state(dir.path())).ok().unwrap();
+    remote.plugins_dir = None;
+    let remote = Arc::new(remote);
+    let (session, mut control, _) = test_app(&remote, None);
+    remote
+        .run_plugin_command(&session, run("go"), context)
+        .await;
+    let elsewhere = "Plugins are this Mac's: a remote host has none";
+    assert_eq!(next(&mut control).await, failed("go", elsewhere));
 }

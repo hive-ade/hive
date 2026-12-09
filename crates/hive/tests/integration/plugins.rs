@@ -141,7 +141,9 @@ async fn a_plugin_in_use_has_its_commands_bound_and_answered_until_its_code_runs
     let normalised = json!({"docker.restart": "Ctrl+Alt+R", "off.restart": "ctrl+alt+o"});
     assert_eq!((read, problems), (normalised, vec![off]));
 
-    // Running a command: until `hive-plugins` (31.2f), why it did not run.
+    // Running a command: its code runs in `hive-plugins` beside `hive` (31.2f), which this
+    // plugin's `plugin.wasm` (no component) crashes, or which a build may not have made yet;
+    // either way the plugin's own failure, by its name.
     let run = |plugin: &str| Control::RunPluginCommand {
         plugin: plugin.into(),
         command: "restart".into(),
@@ -149,12 +151,14 @@ async fn a_plugin_in_use_has_its_commands_bound_and_answered_until_its_code_runs
         worktree: Some("/r".into()),
     };
     app.send(0, run("docker")).await;
-    let failed = Control::PluginCommandFailed {
-        plugin: "docker".into(),
-        command: "restart".into(),
-        message: "Docker: Restart container: the plugin is not running".into(),
+    let Control::PluginCommandFailed { message, .. } = app.control().await.1 else {
+        panic!("expected plugin_command_failed");
     };
-    assert_eq!(app.control().await, (0, failed));
+    let crashed = message.starts_with("Docker crashed: it ended (");
+    assert!(
+        crashed || message.starts_with("Docker cannot start: "),
+        "{message}"
+    );
     app.send(0, run("off")).await;
     let failed = Control::PluginCommandFailed {
         plugin: "off".into(),

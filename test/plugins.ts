@@ -3,14 +3,14 @@ import type { PluginCommand, PluginInfo } from "../src/protocol";
 const none = { files: false, network: [], process: [], agents: false, notify: false };
 
 /**
- * A plugin of the service's list (31.2a) with `commands` (31.2d): in use (enabled and usable)
- * unless `state` says otherwise.
+ * A plugin of the service's list (31.2a) with `commands` (31.2d): in use (enabled, usable and
+ * not stopped, 31.2f) unless `state` says otherwise.
  */
 export function pluginInfo(
   id: string,
   name: string,
   commands: PluginCommand[],
-  state: { enabled?: boolean; usable?: boolean } = {},
+  state: { enabled?: boolean; usable?: boolean; stopped?: string } = {},
 ): PluginInfo {
   return {
     id,
@@ -34,5 +34,6 @@ export function pluginInfo(
       code: true,
     },
     commands,
+    stopped: state.stopped ?? null,
   };
 }

@@ -305,6 +305,8 @@ test("the plugins in use add their commands after the app's, with no default (31
     pluginInfo("docker", "Docker", [restart, { id: "logs", label: "Show logs" }]),
     pluginInfo("off", "Off", [restart], { enabled: false }),
     pluginInfo("broken", "Broken", [restart], { usable: false }),
+    // Turned off by the service for its crashes (31.2f).
+    pluginInfo("crashy", "Crashy", [restart], { stopped: "it crashed 3 times in 10 minutes" }),
   ];
   expect(pluginBindables(plugins)).toEqual([
     {

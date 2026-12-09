@@ -674,7 +674,7 @@ export const COMMAND_IDS: readonly string[] = COMMAND_TABLE.map((c) => c.id);
  */
 export function pluginBindables(plugins: readonly PluginInfo[]): Bindable[] {
   return plugins
-    .filter((p) => p.enabled && p.usable)
+    .filter((p) => p.enabled && p.usable && p.stopped === null)
     .flatMap((p) =>
       p.commands.map((c) => ({
         id: `${p.id}.${c.id}`,

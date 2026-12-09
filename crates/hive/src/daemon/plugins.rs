@@ -25,7 +25,8 @@ pub(super) async fn drive(state: Arc<State>) {
 }
 
 impl State {
-    /// `off` turned a plugin off: its entry in `plugins` says why, and each app shows it once.
+    /// `off` turned a plugin off: its entry in `plugins` says why (its commands leave the keymap),
+    /// and each app shows it once.
     async fn plugin_turned_off(&self, off: TurnedOff) {
         let mut sent = self.plugins.lock().await;
         let mut catalog = sent.catalog().clone();
@@ -33,9 +34,7 @@ impl State {
         let name = (catalog.plugins().iter())
             .find(|plugin| plugin.info.id == off.id)
             .map_or(off.id.clone(), |plugin| plugin.info.name.clone());
-        for message in sent.update(catalog) {
-            self.to_app(0, &message).await;
-        }
+        self.send_plugins_catalog(&mut sent, catalog).await;
         let message = format!("{name} was turned off: {}", off.why);
         self.to_app(0, &Control::Notice { message }).await;
     }
