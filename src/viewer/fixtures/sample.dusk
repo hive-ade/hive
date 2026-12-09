@@ -1,0 +1,7 @@
+# A sample in Dusk, the mock plugin's language
+/* a block comment
+   over two lines */ let Total = 42
+fn greet(name) {
+  return "hi, \"" + name
+}
+let ok = true != nil

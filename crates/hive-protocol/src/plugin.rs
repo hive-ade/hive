@@ -129,6 +129,89 @@ pub struct PluginProblem {
     pub message: String,
 }
 
+/// A language's highlighting from a plugin (31.2b, spike §5.1): a declarative stream grammar,
+/// checked by the service and run by the app's own worker (`src/viewer/grammarWorker.ts`), never
+/// as plugin code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginGrammar {
+    /// The plugin's id.
+    pub plugin: String,
+    /// Its file in the plugin, `grammars/<name>.json`.
+    pub file: String,
+    /// The language's name ("Prisma").
+    pub name: String,
+    /// The file names it highlights: `*.<ending>` or a whole name, as `code.servers`' `files`.
+    pub files: Vec<String>,
+    /// The markers of the editor's comment toggle.
+    pub comment: GrammarComment,
+    /// The states by name, `start` among them: each an ordered list of rules, the first that
+    /// matches at the reader's place winning.
+    pub states: std::collections::BTreeMap<String, Vec<GrammarRule>>,
+}
+
+/// A grammar's comment markers; none: the toggle does nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GrammarComment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<BlockComment>,
+}
+
+/// A block comment's markers (`/*`, `*/`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockComment {
+    pub open: String,
+    pub close: String,
+}
+
+/// One rule of a state: `pattern` (the JSON's `match`), run at the reader's place as a sticky
+/// JavaScript regex, colours what it matched as `token`, then the state may change: `next`
+/// replaces the current one, `push` enters another over it, `pop` goes back to the one below.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrammarRule {
+    #[serde(rename = "match")]
+    pub pattern: String,
+    pub token: GrammarToken,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pop: bool,
+}
+
+/// What a grammar may colour a match as: the theme's syntax groups (28.16 §9), so a plugin's
+/// language follows every theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GrammarToken {
+    Keyword,
+    Name,
+    Function,
+    Constant,
+    Type,
+    Operator,
+    Comment,
+    String,
+    Plain,
+}
+
+impl GrammarToken {
+    /// Every token, as a grammar names it.
+    pub const ALL: [(&'static str, Self); 9] = [
+        ("keyword", Self::Keyword),
+        ("name", Self::Name),
+        ("function", Self::Function),
+        ("constant", Self::Constant),
+        ("type", Self::Type),
+        ("operator", Self::Operator),
+        ("comment", Self::Comment),
+        ("string", Self::String),
+        ("plain", Self::Plain),
+    ];
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +310,62 @@ mod tests {
             r#"{"type":"plugin_problems","problems":[{"plugin":"","message":"m"}]}"#
         );
         assert_eq!(serde_json::from_str::<Control>(&text).unwrap(), problems);
+        let rule = |pattern: &str, token| GrammarRule {
+            pattern: pattern.into(),
+            token,
+            next: None,
+            push: None,
+            pop: false,
+        };
+        let grammars = Control::PluginGrammars {
+            grammars: vec![PluginGrammar {
+                plugin: "prisma".into(),
+                file: "grammars/prisma.json".into(),
+                name: "Prisma".into(),
+                files: texts(&["*.prisma"]),
+                comment: GrammarComment {
+                    line: Some("//".into()),
+                    block: Some(BlockComment {
+                        open: "/*".into(),
+                        close: "*/".into(),
+                    }),
+                },
+                states: [
+                    (
+                        "start".to_owned(),
+                        vec![
+                            GrammarRule {
+                                push: Some("block".into()),
+                                ..rule("\\{", GrammarToken::Operator)
+                            },
+                            GrammarRule {
+                                next: Some("start".into()),
+                                ..rule("model", GrammarToken::Keyword)
+                            },
+                        ],
+                    ),
+                    (
+                        "block".to_owned(),
+                        vec![GrammarRule {
+                            pop: true,
+                            ..rule("\\}", GrammarToken::Plain)
+                        }],
+                    ),
+                ]
+                .into(),
+            }],
+        };
+        let text = serde_json::to_string(&grammars).unwrap();
+        assert_eq!(
+            text,
+            r#"{"type":"plugin_grammars","grammars":[{"plugin":"prisma","file":"grammars/prisma.json","name":"Prisma","files":["*.prisma"],"comment":{"line":"//","block":{"open":"/*","close":"*/"}},"states":{"block":[{"match":"\\}","token":"plain","pop":true}],"start":[{"match":"\\{","token":"operator","push":"block"},{"match":"model","token":"keyword","next":"start"}]}}]}"#
+        );
+        assert_eq!(serde_json::from_str::<Control>(&text).unwrap(), grammars);
+        let names = GrammarToken::ALL.map(|(name, token)| {
+            assert_eq!(serde_json::to_value(token).unwrap(), name);
+            name
+        });
+        assert_eq!(names.len(), 9);
         for (source, json) in [
             (
                 PluginSource::Folder { path: "/p".into() },

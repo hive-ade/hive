@@ -334,12 +334,12 @@ test("the plugins in use add their commands after the app's, with no default (31
   // Bound by the user only; the effective chords follow the plugin list.
   const keymap = { "docker.restart": "ctrl+alt+r", "off.restart": "Ctrl+Alt+O" };
   const settings = { ...DEFAULT_SETTINGS, keymap };
-  useHive.setState({ settings, plugins: { plugins, problems: [] } });
+  useHive.setState({ settings, plugins: { plugins, problems: [], grammars: [] } });
   try {
     expect(effective().get("docker.restart")).toEqual({ chords: ["Ctrl+Alt+R"], user: true });
     expect(effective().get("docker.logs")).toEqual({ chords: [], user: false });
     expect(effective().has("off.restart")).toBe(false);
-    useHive.setState({ plugins: { plugins: [], problems: [] } });
+    useHive.setState({ plugins: { plugins: [], problems: [], grammars: [] } });
     expect(effective().has("docker.restart")).toBe(false);
   } finally {
     useHive.setState(initialState, true);

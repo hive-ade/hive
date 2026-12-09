@@ -1837,6 +1837,12 @@ pub enum Control {
     PluginProblems {
         problems: Vec<plugin::PluginProblem>,
     },
+    /// Service → app (31.2b): the grammars of the plugins in use (switched on and usable), by
+    /// plugin id then file, for the editor's languages. Sent after `plugin_problems`, and again
+    /// when they change; never by a remote service.
+    PluginGrammars {
+        grammars: Vec<plugin::PluginGrammar>,
+    },
     /// App → service (31.2d, spike §5.4): run the command `command` of the plugin `plugin` (its
     /// palette row or its keymap chord). `host` and `worktree` are where the user is, the
     /// plugin's context: the shown host's alias (`None`: this Mac) and the selected worktree's

@@ -46,6 +46,8 @@ export type ServiceMessage =
   // empty: the folder's or `plugins.json`'s). Kept for 31.2i's Settings → Plugins.
   | { type: "plugins"; plugins: PluginInfo[] }
   | { type: "plugin_problems"; problems: PluginProblem[] }
+  // 31.2b: the grammars of the plugins in use, for the editor's languages.
+  | { type: "plugin_grammars"; grammars: PluginGrammar[] }
   // 31.2d: a plugin command (its palette row or its chord) that did not run, and why: until
   // 31.2f runs plugins' code, every one. Shown as an error toast.
   | { type: "plugin_command_failed"; plugin: string; command: string; message: string }
@@ -1503,6 +1505,47 @@ export type PluginCommand = { id: string; label: string };
 
 /** A problem of the plugins (31.2a): a plugin's, or the folder's (`plugin` empty). */
 export type PluginProblem = { plugin: string; message: string };
+
+/** What a plugin's grammar may colour a match as: the theme's syntax groups (31.2b). */
+export type GrammarToken =
+  | "keyword"
+  | "name"
+  | "function"
+  | "constant"
+  | "type"
+  | "operator"
+  | "comment"
+  | "string"
+  | "plain";
+
+/**
+ * A rule of a grammar's state (31.2b): `match` run at the reader's place as a sticky regex, what
+ * it matched coloured as `token`, then `next` replaces the state, `push` enters one over it, or
+ * `pop` goes back to the one below.
+ */
+export type GrammarRule = {
+  match: string;
+  token: GrammarToken;
+  next?: string;
+  push?: string;
+  pop?: boolean;
+};
+
+/**
+ * A language's highlighting from a plugin (31.2b, spike §5.1), checked by the service: run by
+ * Hive's own worker (`src/viewer/grammarWorker.ts`), never as plugin code.
+ */
+export type PluginGrammar = {
+  plugin: string;
+  /** Its file in the plugin, `grammars/<name>.json`. */
+  file: string;
+  name: string;
+  /** `*.<ending>` or a whole file name, as `code.servers`' `files`. */
+  files: string[];
+  comment: { line?: string; block?: { open: string; close: string } };
+  /** By name, `start` among them. */
+  states: Record<string, GrammarRule[]>;
+};
 
 /** A theme ready to apply (30.5): every value checked and written by the service. */
 export type ResolvedTheme = {
