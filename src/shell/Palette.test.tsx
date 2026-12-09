@@ -670,6 +670,10 @@ test("Plugins: Check for updates asks the service and shows Settings → Plugins
   expect(useHive.getState().modal).toBe("settings");
   expect(useHive.getState().plugins.waiting).toBe("updates");
   check.mockRestore();
+  // Not in a remote space: plugins are this Mac's.
+  act(() => useHive.setState({ host: "gpu-box" }));
+  const labels = paletteCommands(useHive.getState()).map((c) => c.label);
+  expect(labels).not.toContain("Plugins: Check for updates");
 });
 
 /** The editor has `a.ts` of fix-login open: its sync records the outlines asked (30.4c). */
