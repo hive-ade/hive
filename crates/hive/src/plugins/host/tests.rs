@@ -948,3 +948,28 @@ async fn a_process_being_ended_is_never_given_a_call() {
     assert_eq!(again.generation, second.generation);
     hosts.shutdown();
 }
+
+#[tokio::test]
+async fn a_host_call_has_until_the_calls_own_deadline() {
+    let fake = Fake::new("exec cat > /dev/null");
+    let (hosts, _) = fake.hosts();
+    let process = hosts.process(&code("dusk")).unwrap();
+    let asked = {
+        let (hosts, process) = (hosts.clone(), process.clone());
+        tokio::spawn(async move { hosts.ask(&process, &code("dusk"), render()).await })
+    };
+    until(|| lock(&process.current).is_some()).await;
+    let current = lock(&process.current).clone().unwrap();
+    // A render's 2 s from when it was sent (the start's time is none here), never past it.
+    let left = current.until.saturating_duration_since(Instant::now());
+    assert!(left > Duration::from_millis(1500), "{left:?}");
+    assert!(left <= RENDER_DEADLINE, "{left:?}");
+    assert_eq!(
+        (current.id.as_str(), current.name.as_str()),
+        ("dusk", "DUSK")
+    );
+    // Answered or not, no call is running afterwards.
+    let _ = asked.await;
+    assert!(lock(&process.current).is_none());
+    hosts.shutdown();
+}

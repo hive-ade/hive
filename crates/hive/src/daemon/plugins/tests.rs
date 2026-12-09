@@ -552,3 +552,47 @@ async fn a_plugin_without_a_timer_is_never_called_for_one() {
     state.timer_tick(&mut last, Instant::now()).await;
     assert!(last.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn once_served_a_host_call_reaches_the_state() {
+    let dir = tempfile::tempdir().unwrap();
+    install_listeners(dir.path());
+    let host = FromPlugin::Host {
+        id: 1,
+        call: "list-agents".into(),
+        args: json!({}),
+    };
+    let result = FromPlugin::Result {
+        id: 1,
+        answer: Answer::Value(json!(null)),
+    };
+    answers(dir.path(), "answer1", &[host, result]);
+    let state = state(dir.path(), &format!("ID=\"$2\"\n{RECORDING}"));
+    state.reload_plugins().await;
+    state.serve_plugins_with(None);
+    let code = {
+        let sent = state.plugins.lock().await;
+        sent.catalog()
+            .find("tide")
+            .and_then(|plugin| plugin.code())
+            .unwrap()
+    };
+    assert_eq!(state.plugin_hosts.call(&code, go()).await, Ok(json!(null)));
+    let path = dir.path().join("in-tide");
+    // The second whole line: the answer to its host call.
+    let answered = |text: &str| {
+        let whole = text
+            .split_inclusive('\n')
+            .filter(|line| line.ends_with('\n'));
+        whole.map(str::trim_end).nth(1).map(str::to_owned)
+    };
+    until(|| answered(&std::fs::read_to_string(&path).unwrap_or_default()).is_some()).await;
+    let line = answered(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let answer: ToPlugin = serde_json::from_str(&line).unwrap();
+    let agents = ToPlugin::Result {
+        id: 1,
+        answer: Answer::Value(json!([])),
+    };
+    assert_eq!(answer, agents);
+    state.plugin_hosts.shutdown();
+}
