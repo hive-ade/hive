@@ -29,6 +29,9 @@ test("each plugin with its switch, permissions and problems; Remove asks first",
   await expect(notify).not.toBeChecked();
   await notify.click();
   await expect(notify).toBeChecked();
+  // Its code's log, asked when it opens (31.2f).
+  await docker.getByText("Log", { exact: true }).click();
+  await expect(docker.getByText("[warn] docker compose ps took 2.1 s")).toBeVisible();
   const on = docker.getByRole("checkbox", { name: "On", exact: true });
   await on.click();
   await expect(on).not.toBeChecked();

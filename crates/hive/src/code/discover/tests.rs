@@ -175,6 +175,7 @@ fn servers_are_found_in_the_project_first_then_on_the_path_and_checked_when_aske
         Server {
             program: tsc,
             args: vec!["--lsp".into(), "--stdio".into()],
+            own: None,
         }
     );
     // A rustup proxy without the component fails `--version`.
@@ -201,6 +202,85 @@ fn servers_are_found_in_the_project_first_then_on_the_path_and_checked_when_aske
     );
 }
 
+fn plugin(id: &str, name: &str, server: CodeServerSetting) -> PluginServer {
+    PluginServer {
+        plugin: id.into(),
+        name: name.into(),
+        server,
+    }
+}
+
+#[test]
+fn the_users_servers_win_over_a_plugins_and_a_plugin_never_turns_on_a_language_turned_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let mine = script(&bin, "mine-ls", "1", 0);
+    script(&bin, "theirs-ls", "1", 0);
+    let path = bin.as_os_str();
+    // The same language and pattern: the user's program is the one started.
+    let settings = CodeSettings {
+        servers: vec![own("fake", &["*.fk"], "mine-ls")],
+        ..CodeSettings::default()
+    };
+    let theirs = [plugin("p", "P", own("fake", &["*.fk"], "theirs-ls"))];
+    let both = view(&settings, &theirs);
+    assert_eq!(both.servers.len(), 2);
+    assert_eq!(language_of(&both, "a.fk").as_deref(), Some("fake"));
+    let found = find(&both, "fake", dir.path(), path).unwrap();
+    assert_eq!(
+        (found.program, found.own),
+        (mine, Some(settings.servers[0].clone()))
+    );
+    // Another language on the same pattern: the user's still decides the file's language.
+    let other = [plugin("p", "P", own("fake-x", &["*.fk"], "theirs-ls"))];
+    assert_eq!(
+        language_of(&view(&settings, &other), "a.fk").as_deref(),
+        Some("fake")
+    );
+    // A plugin's server on Rust's files while Rust is off is left out, by its pattern…
+    let rust = [plugin("p", "P", own("rust-x", &["*.rs"], "theirs-ls"))];
+    let mut off = CodeSettings {
+        off: vec!["rust".into()],
+        ..CodeSettings::default()
+    };
+    assert_eq!(view(&off, &rust).servers, vec![]);
+    assert_eq!(
+        language_of(&view(&off, &rust), "a.rs").as_deref(),
+        Some("rust")
+    );
+    // …or a whole file name of Rust's extension; on again, it is taken.
+    let named = [plugin(
+        "p",
+        "P",
+        own("rust-x", &["build.rs", "*.fk"], "theirs-ls"),
+    )];
+    assert_eq!(view(&off, &named).servers, vec![]);
+    off.off.clear();
+    assert_eq!(view(&off, &rust).servers, [rust[0].server.clone()]);
+    assert_eq!(
+        language_of(&view(&off, &rust), "a.rs").as_deref(),
+        Some("rust-x")
+    );
+    // Another language off leaves it in.
+    off.off = vec!["go".into()];
+    assert_eq!(view(&off, &rust).servers.len(), 1);
+    // An ending without its dot takes them too: `*rs` Rust's, `*x` TypeScript's `.tsx`.
+    let bare = [plugin("p", "P", own("rust-x", &["*rs"], "theirs-ls"))];
+    off.off = vec!["rust".into()];
+    assert_eq!(view(&off, &bare).servers, vec![]);
+    let x = [plugin("p", "P", own("tsx-x", &["*x"], "theirs-ls"))];
+    off.off = vec!["typescript".into()];
+    assert_eq!(view(&off, &x).servers, vec![]);
+    assert_eq!(
+        language_of(&view(&off, &x), "a.tsx").as_deref(),
+        Some("typescript")
+    );
+    // Neither takes the other's: Rust off leaves `*x` in, TypeScript off `*rs`.
+    assert_eq!(view(&off, &bare).servers.len(), 1);
+    off.off = vec!["rust".into()];
+    assert_eq!(view(&off, &x).servers.len(), 1);
+}
+
 #[test]
 fn the_settings_own_servers_are_found_by_name_or_absolute_path() {
     let dir = tempfile::tempdir().unwrap();
@@ -213,6 +293,8 @@ fn the_settings_own_servers_are_found_by_name_or_absolute_path() {
     let found = find(&settings, "zig", dir.path(), bin.as_os_str()).unwrap();
     assert_eq!(found.program, zls);
     assert_eq!(found.args, ["--stdio", "a b"]);
+    // The entry it was found from, so a server whose entry goes is never started again.
+    assert_eq!(found.own.as_ref(), Some(&settings.servers[0]));
     assert_eq!(find(&settings, "zig", dir.path(), OsStr::new("")), None);
     settings.servers[0].program = zls.to_string_lossy().into_owned();
     assert!(find(&settings, "zig", dir.path(), OsStr::new("")).is_some());
@@ -230,8 +312,22 @@ fn settings_list_every_server_found_or_not_with_its_version() {
         servers: vec![own("zig", &["*.zig"], "zls")],
         ..CodeSettings::default()
     };
-    let list = list(&settings, bin.as_os_str());
-    assert_eq!(list.len(), 1 + 3 + 1 + 2 + 1);
+    script(&bin, "prisma-ls", "prisma 6", 0);
+    let plugins = [
+        plugin("dusk", "Dusk", own("prisma", &["*.prisma"], "prisma-ls")),
+        plugin("gone", "Gone", own("nix", &["*.nix"], "nil")),
+    ];
+    let list = list(&settings, &plugins, bin.as_os_str());
+    assert_eq!(list.len(), 1 + 2 + 3 + 1 + 2 + 1);
+    // The settings' own first, then the plugins', each saying whose.
+    let programs: Vec<&str> = list.iter().take(4).map(|s| s.program.as_str()).collect();
+    assert_eq!(programs, ["zls", "prisma-ls", "nil", "tsc"]);
+    assert_eq!(list[1].note.as_deref(), Some("From the plugin Dusk (dusk)"));
+    assert_eq!(list[1].version.as_deref(), Some("prisma 6"));
+    assert_eq!(
+        list[2].note.as_deref(),
+        Some("From the plugin Gone (gone). Not found on PATH")
+    );
     let row = |program: &str| list.iter().find(|s| s.program == program).unwrap().clone();
     assert_eq!(row("zls").note.as_deref(), Some("Not found on PATH"));
     assert_eq!(

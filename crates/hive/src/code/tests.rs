@@ -2644,3 +2644,73 @@ async fn a_resolve_cancelled_while_it_waits_is_not_answered() {
     assert_eq!(resolving.await.unwrap(), Some(docs));
     assert!(fixture.manager.state().queries.idle());
 }
+
+/// The fixture's server's entry gone from the settings (a plugin turned off or its program
+/// no longer granted, 31.2c), told to the manager.
+fn revoke(fixture: &mut Fixture) {
+    fixture.settings.code.servers.clear();
+    fixture.settings_changed();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_whose_entry_is_gone_stops_and_a_file_opened_or_restart_never_starts_it() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.settings.code.max_servers = 1;
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    // `w`'s stops for `v`'s, to start again once used.
+    fixture.open_in("v", "b.fk", Some("y"));
+    fixture.status(CodeState::Stopped).await;
+    fixture.status(CodeState::Ready).await;
+    revoke(&mut fixture);
+    // Its open file is of no language now, as it answers when opened again.
+    assert_eq!(fixture.status(CodeState::Unsupported).await, None);
+    assert_eq!(fixture.manager.pids(), Vec::<u32>::new());
+    assert!(fixture.manager.state().servers.is_empty());
+    // Neither the evicted one used again (its files are of no language now) nor "Restart"
+    // starts it.
+    assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Unsupported);
+    let restarted = fixture.manager.restart(&fixture.worktree("v"), "fake");
+    assert_eq!(
+        restarted.as_ref().map(state_of),
+        Some(CodeState::Unsupported)
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(fixture.logged("initialize", 2).await.len(), 2);
+    assert!(fixture.manager.state().servers.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crashed_server_whose_entry_is_gone_is_not_started_again_when_its_wait_ends() {
+    let mut fixture = Fixture::new(&["crash"]);
+    fixture.open("a.fk", "x");
+    fixture.logged("initialize", 2).await;
+    fixture.status(CodeState::Crashed).await;
+    revoke(&mut fixture);
+    fixture.status(CodeState::Unsupported).await;
+    fixture.clock.advance(Duration::from_secs(60));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(fixture.logged("initialize", 2).await.len(), 2);
+    assert!(fixture.manager.state().servers.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_that_change_no_status_send_none() {
+    let mut fixture = Fixture::new(&[]);
+    // Not asked yet: the file's answer says so, and the same settings again say nothing (a
+    // status sent then would come before another file's own answer).
+    let w = fixture.worktree("w");
+    fixture.settings.projects.remove(&w);
+    assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Ask);
+    fixture.settings_changed();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(fixture.out.try_recv().is_err());
+    // Allowed: what changed is told.
+    let allowed = ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    fixture.settings.projects.insert(w, allowed);
+    fixture.settings_changed();
+    fixture.status(CodeState::Ready).await;
+}

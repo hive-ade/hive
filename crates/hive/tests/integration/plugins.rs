@@ -1,6 +1,7 @@
 //! Plugins in the service (31.2a): the folder made at start, the catalog, its problems and (31.2b)
-//! its grammars sent after the themes, nothing on a remote service, and `hive plugin check`;
-//! installing, updating and removing them through the app, and `hive plugin dev` (31.2i).
+//! its grammars sent after the themes, nothing on a remote service, and `hive plugin check`; a
+//! plugin's theme and language server in use (31.2c); installing, updating and removing them
+//! through the app, and `hive plugin dev` (31.2i).
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -9,10 +10,136 @@ use hive_protocol::plugin::{
     PluginFrom, PluginGrammar, PluginInfo, PluginPermission, PluginProblem, PluginReview,
     PluginSource,
 };
-use hive_protocol::{Control, Role};
+use hive_protocol::theme::{Appearance, Shown};
+use hive_protocol::{CodeState, Control, Role, Settings};
 use serde_json::json;
 
+use crate::code::{fake_server, follow, open, reaches, wait_logged};
 use crate::common::{Conn, Env};
+use crate::worktree::Repo;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugins_theme_is_listed_and_shown_and_its_server_runs_in_an_allowed_project() {
+    let repo = Repo::new();
+    let env = &repo.env;
+    let root = repo.root.to_string_lossy().into_owned();
+    // The server is a program's name, found on the login `PATH`.
+    let bin = env.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::rename(fake_server(env), bin.join("fake-lsp")).unwrap();
+    let dir = env.path("data/hive/plugins/dusk-pack");
+    let log = env.path("lsp.log");
+    let server = json!({"language": "fake", "files": ["*.fk"], "program": "fake-lsp",
+                        "args": [format!("log={}", log.display())]});
+    plugin(
+        &dir,
+        json!({"schema": 1, "api": "1.0", "id": "dusk-pack", "name": "Dusk Pack",
+               "version": "1.0.0", "themes": ["themes/dawn.json"], "servers": [server],
+               "permissions": {"process": ["fake-lsp"]}}),
+    );
+    std::fs::create_dir(dir.join("themes")).unwrap();
+    let dawn = json!({"name": "Dawn", "extends": "one-light", "colors": {"accent": "#a626a4"}});
+    std::fs::write(dir.join("themes/dawn.json"), dawn.to_string()).unwrap();
+    let installed = json!({"plugins": {"dusk-pack": {
+        "enabled": true,
+        "source": {"kind": "folder", "path": "/src/dusk-pack"},
+        "granted": {"process": ["fake-lsp"]},
+    }}});
+    std::fs::write(env.path("data/hive/plugins.json"), installed.to_string()).unwrap();
+    // The theme set already: an app that connects while the plugins are read at start gets it,
+    // never its fallback (an error toast, One Dark kept as the launch look).
+    let set = json!({"appearance": {"theme": "dusk-pack.dawn"}});
+    std::fs::write(env.path("data/hive/settings.json"), set.to_string()).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let mut daemon = env.daemon_with(env.hive().env("PATH", path));
+    // Its settings are not the defaults: passed over with the frames before the themes.
+    let mut app = env.handshake(Role::App).await;
+    let Control::Themes { themes, .. } = app.theme_control().await else {
+        panic!("no themes first");
+    };
+    let dawn = themes.iter().find(|t| t.id == "dusk-pack.dawn").unwrap();
+    let plugin = dawn.plugin.as_ref().unwrap();
+    assert_eq!(
+        (plugin.id.as_str(), plugin.name.as_str()),
+        ("dusk-pack", "Dusk Pack")
+    );
+    assert_eq!(
+        (dawn.name.as_str(), dawn.appearance),
+        ("Dawn", Appearance::Light)
+    );
+    let Control::Theme {
+        shown: Shown::Light,
+        light: Some(shown),
+        ..
+    } = app.theme_control().await
+    else {
+        panic!("not the light theme");
+    };
+    assert_eq!(
+        (shown.id.as_str(), shown.fallback),
+        ("dusk-pack.dawn", false)
+    );
+    assert_eq!(shown.vars["--accent"], "#a626a4");
+    // Set again, it is a theme too (back to One Dark first).
+    let mut settings = Settings::default();
+    app.send(
+        0,
+        Control::SetSettings {
+            settings: settings.clone(),
+        },
+    )
+    .await;
+    assert!(matches!(app.control().await.1, Control::Settings { .. }));
+    settings.appearance.theme = "dusk-pack.dawn".into();
+    app.send(0, Control::SetSettings { settings }).await;
+    assert!(matches!(app.control().await.1, Control::Settings { .. }));
+    // Settings lists its server, saying whose it is.
+    app.send(0, Control::ListCodeServers).await;
+    let Control::CodeServers { servers } = app.control().await.1 else {
+        panic!("no servers");
+    };
+    let theirs = servers.iter().find(|s| s.program == "fake-lsp").unwrap();
+    assert_eq!(
+        theirs.note.as_deref(),
+        Some("From the plugin Dusk Pack (dusk-pack)")
+    );
+    // Started only once the project is allowed (Q4), as any server.
+    follow(&mut app, &root).await;
+    app.send(0, open(&root, "a.fk", "hello\n")).await;
+    reaches(&mut app, CodeState::Ask).await;
+    let trust = Control::TrustProject {
+        project: root.clone(),
+        allowed: true,
+    };
+    app.send(0, trust).await;
+    reaches(&mut app, CodeState::Ready).await;
+    let opened = wait_logged(&log, "textDocument/didOpen", 1);
+    assert_eq!(opened[0]["textDocument"]["text"], json!("hello\n"));
+    // Its program no longer granted (31.2i): the plugins are read again and the server stops,
+    // its file of no language.
+    let grant = |granted| Control::PluginGrant {
+        id: "dusk-pack".into(),
+        permission: PluginPermission::Process,
+        granted,
+    };
+    app.send(0, grant(false)).await;
+    reaches(&mut app, CodeState::Unsupported).await;
+    wait_logged(&log, "exit", 1);
+    // Granted again, the file opened again starts it; the plugin turned off stops it again.
+    app.send(0, grant(true)).await;
+    app.send(0, open(&root, "a.fk", "hello\n")).await;
+    reaches(&mut app, CodeState::Ready).await;
+    wait_logged(&log, "initialize", 2);
+    let off = Control::PluginEnable {
+        id: "dusk-pack".into(),
+        enabled: false,
+    };
+    app.send(0, off).await;
+    reaches(&mut app, CodeState::Unsupported).await;
+    wait_logged(&log, "exit", 2);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
 
 /// Writes a plugin folder `dir` whose manifest is `manifest`.
 fn plugin(dir: &Path, manifest: serde_json::Value) {
@@ -167,7 +294,9 @@ async fn a_plugin_in_use_has_its_commands_bound_and_answered_until_its_code_runs
     let normalised = json!({"docker.restart": "Ctrl+Alt+R", "off.restart": "ctrl+alt+o"});
     assert_eq!((read, problems), (normalised, vec![off]));
 
-    // Running a command: until `hive-plugins` (31.2f), why it did not run.
+    // Running a command: its code runs in `hive-plugins` beside `hive` (31.2f). Built there
+    // (a test of the whole workspace builds it), it crashes on this `plugin.wasm` (no
+    // component), saying why; not built (a test of `hive` alone), it is not installed.
     let run = |plugin: &str| Control::RunPluginCommand {
         plugin: plugin.into(),
         command: "restart".into(),
@@ -175,12 +304,33 @@ async fn a_plugin_in_use_has_its_commands_bound_and_answered_until_its_code_runs
         worktree: Some("/r".into()),
     };
     app.send(0, run("docker")).await;
-    let failed = Control::PluginCommandFailed {
-        plugin: "docker".into(),
-        command: "restart".into(),
-        message: "Docker: Restart container: the plugin is not running".into(),
+    let (channel, reply) = app.control().await;
+    let Control::PluginCommandFailed {
+        plugin,
+        command,
+        message,
+    } = reply
+    else {
+        panic!("expected plugin_command_failed, got {reply:?}");
     };
-    assert_eq!(app.control().await, (0, failed));
+    assert_eq!(
+        (channel, plugin.as_str(), command.as_str()),
+        (0, "docker", "restart")
+    );
+    let beside = Path::new(env!("CARGO_BIN_EXE_hive")).with_file_name("hive-plugins");
+    match beside.is_file() {
+        true => {
+            let crashed = "Docker crashed: it ended (exit status: 1): hive-plugins: docker: it is not a WebAssembly component: ";
+            assert!(message.starts_with(crashed), "{message}");
+        }
+        false => {
+            let missing = format!(
+                "Docker cannot start: hive-plugins is not installed at {}",
+                beside.display()
+            );
+            assert_eq!(message, missing);
+        }
+    }
     app.send(0, run("off")).await;
     let failed = Control::PluginCommandFailed {
         plugin: "off".into(),
@@ -669,6 +819,90 @@ async fn a_remote_service_installs_no_plugin() {
         text,
         "hive: Plugins are this Mac's: a remote host has none\n"
     );
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// The installed layout (31.2f): the app's bridge copies `hive` and `hive-plugins` into Hive's
+/// `bin` folder, and the service runs from that copy; it finds `hive-plugins` beside it there.
+#[tokio::test]
+async fn a_service_run_from_its_installed_copy_runs_hive_plugins_beside_it() {
+    use bytes::BytesMut;
+    use hive_protocol::FrameCodec;
+    use hive_protocol::plugin::host::{Answer, FromPlugin, frame};
+    use tokio_util::codec::Encoder;
+
+    let env = Env::new();
+    let bin = env.path("installed/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let hive = bin.join("hive");
+    std::fs::copy(env!("CARGO_BIN_EXE_hive"), &hive).unwrap();
+    // A stand-in for `hive-plugins`: it answers the first call with its own error.
+    let mut answer = BytesMut::new();
+    let said = FromPlugin::Result {
+        id: 1,
+        answer: Answer::Error("answered from beside hive".into()),
+    };
+    FrameCodec.encode(frame(&said), &mut answer).unwrap();
+    std::fs::write(bin.join("answer"), &answer).unwrap();
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = host ] || exit 3\ndd bs=1 count=1 2>/dev/null >/dev/null\ncat '{}'\nexec cat > /dev/null\n",
+        bin.join("answer").display()
+    );
+    std::fs::write(bin.join("hive-plugins"), script).unwrap();
+    std::fs::set_permissions(
+        bin.join("hive-plugins"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let dir = env.path("data/hive/plugins");
+    let mut manifest = valid("docker");
+    manifest["name"] = json!("Docker");
+    manifest["commands"] = json!([{"id": "restart", "label": "Restart container"}]);
+    plugin(&dir.join("docker"), manifest);
+    std::fs::write(dir.join("docker/plugin.wasm"), b"\0asm").unwrap();
+    let entry = json!({"enabled": true, "source": {"kind": "folder", "path": "/p"}});
+    let installed = json!({"plugins": {"docker": entry}});
+    std::fs::write(env.path("data/hive/plugins.json"), installed.to_string()).unwrap();
+    // The tests' environment, the copy as the program.
+    let mut copied = std::process::Command::new(&hive);
+    for (key, value) in env.hive().get_envs() {
+        match value {
+            Some(value) => copied.env(key, value),
+            None => copied.env_remove(key),
+        };
+    }
+    let mut daemon = env.daemon_with(&mut copied);
+    let mut app = env.handshake(Role::App).await;
+    let run = Control::RunPluginCommand {
+        plugin: "docker".into(),
+        command: "restart".into(),
+        host: None,
+        worktree: None,
+    };
+    // Read at start in the background: until then, no plugin is in use.
+    let failed = Control::PluginCommandFailed {
+        plugin: "docker".into(),
+        command: "restart".into(),
+        message: "Docker: answered from beside hive".into(),
+    };
+    loop {
+        app.send(0, run.clone()).await;
+        let reply = loop {
+            if let (0, reply @ Control::PluginCommandFailed { .. }) = app.control().await {
+                break reply;
+            }
+        };
+        if reply == failed {
+            break;
+        }
+        let not_yet = Control::PluginCommandFailed {
+            plugin: "docker".into(),
+            command: "restart".into(),
+            message: r#"No plugin in use has the command "docker.restart""#.into(),
+        };
+        assert_eq!(reply, not_yet);
+    }
     drop(app);
     assert!(daemon.wait_exit().success());
 }

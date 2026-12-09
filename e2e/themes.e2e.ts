@@ -133,3 +133,24 @@ test("Theme: Select… previews each theme the arrows reach, and Esc goes back",
   await page.keyboard.press("Enter");
   await expect.poll(() => cssVar(page, "--bg")).toBe("#1e2127");
 });
+
+test("a plugin's theme is listed under the plugin's name and applies whole (31.2c)", async ({
+  page,
+}) => {
+  const { dialog, pick } = await appearance(page);
+  await dialog.getByRole("combobox", { name: "Theme" }).click();
+  const group = page.getByRole("group", { name: "Dusk Pack (dusk-pack)" });
+  await expect(group).toContainText("Dawn (light)");
+  await page.keyboard.press("Escape");
+  await pick("Dawn (light)");
+  await expect.poll(() => cssVar(page, "--accent")).toBe("#a626a4");
+  // A light theme: One Light under its accent, the page and the terminal too.
+  expect(await cssVar(page, "--bg")).toBe("#f0f0ee");
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(
+    "light",
+  );
+  await expect.poll(async () => (await terminal(page)).background).toBe("#f0f0ee");
+  // Not a file of yours: no Edit theme, only New theme… to extend it.
+  await expect(dialog.getByRole("button", { name: "Edit theme" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "New theme…" })).toBeVisible();
+});

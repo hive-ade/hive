@@ -1,0 +1,369 @@
+//! The binary itself, started by the service's side (`hive::plugins::host`) or by hand.
+
+use std::io::{Read, Write};
+
+use crate::components;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use bytes::BytesMut;
+use hive::plugins::host::{Code, Config, Failure, Hosts};
+use hive_protocol::FrameCodec;
+use hive_protocol::plugin::host::{
+    Answer, FromPlugin, PluginCall, PluginContext, PluginEvent, ToPlugin, frame, message,
+};
+use serde_json::{Value as Json, json};
+use tokio_util::codec::{Decoder, Encoder};
+
+const BIN: &str = env!("CARGO_BIN_EXE_hive-plugins");
+
+/// A plugin folder holding `wasm` as its code.
+struct Plugin {
+    dir: tempfile::TempDir,
+}
+
+impl Plugin {
+    fn new(wasm: &[u8]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("plugin.wasm"), wasm).unwrap();
+        Self { dir }
+    }
+
+    fn wasm(&self) -> PathBuf {
+        self.dir.path().join("plugin.wasm")
+    }
+
+    fn code(&self) -> Code {
+        Code {
+            id: "dusk".into(),
+            name: "Dusk".into(),
+            wasm: self.wasm(),
+        }
+    }
+}
+
+/// The service's side, running the real binary at its limits; idle processes and memory
+/// looked at every 50 ms.
+fn hosts() -> (Hosts, tokio::task::JoinHandle<()>) {
+    let mut config = Config::new(PathBuf::from(BIN));
+    config.tick = Duration::from_millis(50);
+    let (hosts, _) = Hosts::new(config);
+    let watch = tokio::spawn(hosts.clone().watch());
+    (hosts, watch)
+}
+
+fn context() -> PluginContext {
+    PluginContext {
+        host: None,
+        worktree: Some("/w".into()),
+    }
+}
+
+fn command() -> PluginCall {
+    PluginCall::RunCommand {
+        command: "go".into(),
+        context: context(),
+    }
+}
+
+fn render() -> PluginCall {
+    PluginCall::RenderView {
+        view: "list".into(),
+        context: context(),
+    }
+}
+
+/// `hosts.call`, failing past 60 s instead of hanging the test.
+async fn call(hosts: &Hosts, code: &Code, call: PluginCall) -> Result<Json, Failure> {
+    let answer = tokio::time::timeout(Duration::from_secs(60), hosts.call(code, call)).await;
+    answer.unwrap()
+}
+
+async fn until(mut done: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "never");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_answers_through_the_service() {
+    let plugin = Plugin::new(&components::plugin(components::VIEW));
+    let (hosts, watch) = hosts();
+    let code = plugin.code();
+    assert_eq!(call(&hosts, &code, render()).await, Ok(json!("{\"x\":1}")));
+    let event = PluginCall::OnEvent {
+        event: PluginEvent::Timer,
+        context: context(),
+    };
+    assert_eq!(call(&hosts, &code, event).await, Ok(json!(null)));
+    let said = Plugin::new(&components::plugin(components::ERR));
+    let code = Code {
+        id: "said".into(),
+        ..said.code()
+    };
+    let failure = call(&hosts, &code, command()).await;
+    assert_eq!(failure, Err(Failure::Said("Dusk: boom".into())));
+    // Its WASI context, in the process too: a clock, no environment.
+    let wasi = Plugin::new(&components::plugin(components::WASI));
+    let code = Code {
+        id: "wasi".into(),
+        ..wasi.code()
+    };
+    assert_eq!(call(&hosts, &code, command()).await, Ok(json!(null)));
+    let logs = Plugin::new(&components::plugin(components::LOG));
+    let code = Code {
+        id: "logs".into(),
+        ..logs.code()
+    };
+    assert_eq!(call(&hosts, &code, command()).await, Ok(json!(null)));
+    assert_eq!(hosts.log("logs"), b"[info] hello\n");
+    hosts.shutdown();
+    watch.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_that_hangs_is_stopped_and_its_process_stays() {
+    let plugin = Plugin::new(&components::plugin(components::HANG));
+    let (hosts, watch) = hosts();
+    let code = plugin.code();
+    for _ in 0..3 {
+        let failure = call(&hosts, &code, render()).await;
+        let why = "Dusk did not answer within 2s";
+        assert_eq!(failure, Err(Failure::NoAnswer(why.into())));
+        assert!(hosts.running("dusk"));
+    }
+    // Not a crash: never turned off for it.
+    assert!(hosts.turned_off().is_empty());
+    hosts.shutdown();
+    watch.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_that_traps_is_turned_off_after_three() {
+    let plugin = Plugin::new(&components::plugin(components::TRAP));
+    let (hosts, watch) = hosts();
+    let code = plugin.code();
+    for _ in 0..3 {
+        let failure = call(&hosts, &code, command()).await.unwrap_err();
+        assert!(matches!(failure, Failure::Crashed(_)), "{failure:?}");
+        assert!(failure.to_string().contains("unreachable"), "{failure}");
+    }
+    let why = &hosts.turned_off()["dusk"];
+    assert!(why.starts_with("it crashed 3 times in 10 minutes"), "{why}");
+    until(|| !hosts.running("dusk")).await;
+    watch.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_that_grows_is_refused_memory() {
+    // Within the instance: refused at 128 MiB, which the plugin sees.
+    let plugin = Plugin::new(&components::plugin(components::GROW));
+    let (hosts, watch) = hosts();
+    assert_eq!(
+        call(&hosts, &plugin.code(), command()).await,
+        Ok(json!(null))
+    );
+    // Its memories together: a second one cannot take another 100 MiB past 100 MiB.
+    let two = Plugin::new(&components::plugin(components::TWO_MEMORIES));
+    let code = Code {
+        id: "two".into(),
+        ..two.code()
+    };
+    assert_eq!(call(&hosts, &code, command()).await, Ok(json!(null)));
+    hosts.shutdown();
+    watch.abort();
+    // The whole process, past the service's limit: ended.
+    let hog = "(drop (memory.grow (i32.const 1600))) (memory.fill (i32.const 0) (i32.const 1) (i32.const 104857600)) (loop $l (br $l)) unreachable";
+    let plugin = Plugin::new(&components::plugin(hog));
+    let mut config = Config::new(PathBuf::from(BIN));
+    config.tick = Duration::from_millis(50);
+    config.memory_limit = 64 << 20;
+    let (hosts, _) = Hosts::new(config);
+    let watch = tokio::spawn(hosts.clone().watch());
+    let failure = call(&hosts, &plugin.code(), command()).await;
+    let why = "Dusk crashed: it used more than 64 MiB of memory";
+    assert_eq!(failure, Err(Failure::Crashed(why.into())));
+    watch.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_that_floods_is_ended() {
+    let plugin = Plugin::new(&components::plugin(components::FLOOD));
+    let (hosts, watch) = hosts();
+    let failure = call(&hosts, &plugin.code(), command()).await;
+    let why = "Dusk crashed: it made more than 100 host calls in a second";
+    assert_eq!(failure, Err(Failure::Crashed(why.into())));
+    until(|| !hosts.running("dusk")).await;
+    watch.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_that_does_not_fit_crashes_saying_why() {
+    let exports = ["run-command", "render-view", "on-action"];
+    let plugin = Plugin::new(&components::build(components::OK, &exports, None, ""));
+    let (hosts, watch) = hosts();
+    let failure = call(&hosts, &plugin.code(), command()).await.unwrap_err();
+    let failure = failure.to_string();
+    assert!(failure.starts_with("Dusk crashed: it ended ("), "{failure}");
+    assert!(
+        failure.contains("an export of the plugin world is missing"),
+        "{failure}"
+    );
+    watch.abort();
+    // And `hive plugin check` says so first.
+    let why = hive::plugins::check_code(Path::new(BIN), &plugin.wasm()).unwrap_err();
+    assert!(
+        why.starts_with("plugin.wasm: an export of the plugin world is missing: "),
+        "{why}"
+    );
+    let fits = Plugin::new(&components::plugin(components::OK));
+    assert_eq!(
+        hive::plugins::check_code(Path::new(BIN), &fits.wasm()),
+        Ok(())
+    );
+}
+
+/// The frames of `messages`.
+fn frames(messages: &[ToPlugin]) -> Vec<u8> {
+    let mut out = BytesMut::new();
+    for message in messages {
+        FrameCodec.encode(frame(message), &mut out).unwrap();
+    }
+    out.to_vec()
+}
+
+/// `child`'s end and all it wrote, failing past 20 s (and ending it) instead of hanging.
+fn exited(mut child: std::process::Child) -> (std::process::ExitStatus, Vec<u8>) {
+    let mut stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = stdout.read_to_end(&mut out);
+        tx.send(out)
+    });
+    match rx.recv_timeout(Duration::from_secs(20)) {
+        Ok(out) => (child.wait().unwrap(), out),
+        Err(e) => {
+            let _ = child.kill();
+            panic!("it did not end within 20 s: {e}");
+        }
+    }
+}
+
+/// On Linux the process caps its own address space and makes no core dump.
+#[cfg(target_os = "linux")]
+#[test]
+fn its_address_space_is_capped_on_linux() {
+    let plugin = Plugin::new(&components::plugin(components::OK));
+    let mut child = Command::new(BIN)
+        .arg("host")
+        .arg("dusk")
+        .arg(plugin.wasm())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let limits = format!("/proc/{}/limits", child.id());
+    let line = |name: &str| {
+        let text = std::fs::read_to_string(&limits).unwrap_or_default();
+        let found = text.lines().find(|line| line.starts_with(name));
+        found
+            .unwrap_or_default()
+            .split_whitespace()
+            .skip(name.split_whitespace().count())
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while line("Max address space") != "1073741824 1073741824" {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{}",
+            line("Max address space")
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(line("Max core file size"), "0 0");
+    drop(child.stdin.take());
+    assert!(exited(child).0.success());
+}
+
+#[test]
+fn the_binary_serves_frames_until_its_input_ends() {
+    let plugin = Plugin::new(&components::plugin(components::OK));
+    let mut child = Command::new(BIN)
+        .arg("host")
+        .arg("dusk")
+        .arg(plugin.wasm())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let calls = [1, 2].map(|id| ToPlugin::Call {
+        id,
+        call: command(),
+    });
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&frames(&calls))
+        .unwrap();
+    let (status, out) = exited(child);
+    assert!(status.success());
+    let mut buf = BytesMut::from(&out[..]);
+    let mut answers = Vec::new();
+    while let Some(frame) = FrameCodec.decode(&mut buf).unwrap() {
+        answers.push(message::<FromPlugin>(&frame).unwrap());
+    }
+    let null = || Answer::Value(Json::Null);
+    let expected = [1, 2].map(|id| FromPlugin::Result { id, answer: null() });
+    assert_eq!(answers, expected);
+    // Its code missing: it says why and ends.
+    let out = Command::new(BIN)
+        .args(["host", "dusk", "/nonexistent/plugin.wasm"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        said.starts_with("hive-plugins: dusk: /nonexistent/plugin.wasm: "),
+        "{said}"
+    );
+    // Frames it cannot read: it says so and ends.
+    let mut child = Command::new(BIN)
+        .arg("host")
+        .arg("dusk")
+        .arg(plugin.wasm())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"junkjunkjunk")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(
+        said,
+        "hive-plugins: dusk: the frames broke: unknown frame type 106\n"
+    );
+    let out = Command::new(BIN).arg("--version").output().unwrap();
+    let version = format!("{}\n", env!("CARGO_PKG_VERSION"));
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), version);
+    // Anything else: its usage.
+    let out = Command::new(BIN).arg("serve").output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let said = String::from_utf8(out.stderr).unwrap();
+    assert!(said.starts_with("usage: hive-plugins host "), "{said}");
+}

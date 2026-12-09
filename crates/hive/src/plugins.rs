@@ -14,6 +14,7 @@
 //! the themes, and again when they change ([`Sent`]); a remote service has no plugins.
 
 pub mod grammar;
+pub mod host;
 pub mod install;
 pub mod manifest;
 pub mod store;
@@ -31,6 +32,7 @@ use hive_protocol::plugin::{
 use serde_json::Value as Json;
 
 use crate::changes::open_nonblocking;
+use crate::code::discover::PluginServer;
 use crate::git::read_limited;
 pub use manifest::Manifest;
 pub use store::{Entry, Installed};
@@ -173,11 +175,19 @@ pub fn check(folder: &Path) -> Checked {
         }
         problems.extend(grammar::clashes(&grammars));
         // A theme is checked as the themes folder's are (28.16 §5): a file that can't be used
-        // or a value ignored.
+        // or a value ignored; its id must fit a theme's, and what it extends be one it may
+        // (31.2c).
         for file in &manifest.themes {
+            problems.extend(theme_id(&manifest.id, file));
             if files.get(file).is_some_and(|len| *len <= theme_limit) {
                 match read(&folder.join(file), theme_limit) {
-                    Ok(bytes) => problems.extend(crate::theme::errors(file, &bytes)),
+                    Ok(bytes) => {
+                        let (errors, parent) = crate::theme::errors(file, &bytes);
+                        problems.extend(errors);
+                        let parent = parent.as_deref();
+                        let (id, themes) = (&manifest.id, &manifest.themes);
+                        problems.extend(parent.and_then(|p| extends(id, themes, file, p)));
+                    }
                     Err(e) => problems.push(format!("{file}: {e}")),
                 }
             }
@@ -193,6 +203,47 @@ pub fn check(folder: &Path) -> Checked {
         problems: capped(problems),
         bounded: whole && !deep,
         grammars,
+    }
+}
+
+/// The id of the plugin `plugin`'s theme file `file` (`themes/<name>.json`):
+/// `<plugin>.<name>`.
+pub fn theme_of(plugin: &str, file: &str) -> Option<String> {
+    let name = file.strip_prefix("themes/")?.strip_suffix(".json")?;
+    Some(format!("{plugin}.{name}"))
+}
+
+/// The problem of the plugin `plugin`'s theme `file` whose id is longer than a theme's
+/// (31.2c): the settings name a theme by an id of at most [`crate::theme::NAME_LIMIT`].
+fn theme_id(plugin: &str, file: &str) -> Option<String> {
+    let id = theme_of(plugin, file)?;
+    let most = crate::theme::NAME_LIMIT;
+    (id.len() > most).then(|| {
+        format!(
+            "{file}: its theme's id {id} is longer than {most} characters: name the file shorter"
+        )
+    })
+}
+
+/// The problem of the theme `file` of the plugin `id`, whose theme files are `themes`,
+/// extending `parent` (spike §5.2): a built-in, a user's theme (which only the user's Mac has)
+/// or one of the plugin's own, never another plugin's. `<plugin>.<name>` is read as a plugin's.
+pub fn extends(id: &str, themes: &[String], file: &str, parent: &str) -> Option<String> {
+    let (plugin, _) = parent.split_once('.')?;
+    let own = themes
+        .iter()
+        .any(|f| theme_of(id, f).as_deref() == Some(parent));
+    if plugin != id {
+        Some(format!(
+            "{file}: extends {parent}, another plugin's theme: a plugin's theme extends a built-in, a theme of yours or one of its own"
+        ))
+    } else if !own {
+        Some(format!(
+            "{file}: extends {parent}, which is not one of the {} file's themes",
+            manifest::FILE
+        ))
+    } else {
+        None
     }
 }
 
@@ -339,10 +390,11 @@ pub struct Plugin {
 }
 
 impl Plugin {
-    /// The manifest of a plugin in use: switched on and usable (`manifest` is there only for
-    /// a usable one).
+    /// The manifest of a plugin in use: switched on, usable (`manifest` is there only for a
+    /// usable one) and not turned off for its crashes (31.2f).
     pub fn enabled(&self) -> Option<&Manifest> {
-        self.manifest.as_ref().filter(|_| self.info.enabled)
+        let on = self.info.enabled && self.info.stopped.is_none();
+        self.manifest.as_ref().filter(|_| on)
     }
 
     /// What it was granted, within what it asks.
@@ -550,6 +602,7 @@ impl Catalog {
                     label: command.label.clone(),
                 })
                 .collect(),
+            stopped: None,
         };
         let problems = problems.into_iter().map(|line| problem(id, line));
         self.problems.extend(problems);
@@ -577,11 +630,58 @@ impl Catalog {
         dev.map(|plugin| plugin.dir.clone()).collect()
     }
 
+    /// The plugin `id`.
+    pub fn find(&self, id: &str) -> Option<&Plugin> {
+        self.plugins.iter().find(|plugin| plugin.info.id == id)
+    }
+
+    /// Why each plugin of `stopped` (by id) was turned off for its crashes (31.2f); every other
+    /// one is not.
+    pub fn set_stopped(&mut self, stopped: &BTreeMap<String, String>) {
+        for plugin in &mut self.plugins {
+            plugin.info.stopped = stopped.get(&plugin.info.id).cloned();
+        }
+    }
+
     /// The plugins in use: switched on and usable.
     pub fn enabled(&self) -> impl Iterator<Item = &Plugin> {
         self.plugins
             .iter()
             .filter(|plugin| plugin.enabled().is_some())
+    }
+
+    /// The themes of the plugins in use, to read, and every plugin's id (31.2c, spike §5.2).
+    pub fn themes(&self) -> crate::theme::Plugins {
+        let themes = self.enabled().filter_map(|plugin| {
+            let manifest = plugin.enabled()?;
+            Some(crate::theme::PluginThemes {
+                id: plugin.info.id.clone(),
+                name: plugin.info.name.clone(),
+                dir: plugin.dir.clone(),
+                files: manifest.themes.clone(),
+            })
+        });
+        crate::theme::Plugins {
+            themes: themes.filter(|plugin| !plugin.files.is_empty()).collect(),
+            known: self.plugins.iter().map(|p| p.info.id.clone()).collect(),
+        }
+    }
+
+    /// The language servers of the plugins in use (31.2c, spike §5.3): only those whose program
+    /// the user granted (`process`).
+    pub fn servers(&self) -> Vec<PluginServer> {
+        let mut servers = Vec::new();
+        for plugin in self.enabled() {
+            let manifest = plugin.enabled().map(|m| m.servers.iter()).into_iter();
+            let granted = &plugin.granted().process;
+            let ran = manifest.flatten().filter(|s| granted.contains(&s.program));
+            servers.extend(ran.map(|server| PluginServer {
+                plugin: plugin.info.id.clone(),
+                name: plugin.info.name.clone(),
+                server: server.clone(),
+            }));
+        }
+        servers
     }
 
     /// The commands of the plugins in use as the keymap names them, `<plugin>.<id>` (31.2d),
@@ -712,6 +812,75 @@ impl Sent {
     }
 }
 
+/// Longest `hive-plugins check` may take: it compiles the component, nothing more.
+pub const CODE_CHECK_TIME: std::time::Duration = std::time::Duration::from_secs(60);
+/// The most bytes of what `hive-plugins check` says that are read.
+const CODE_CHECK_OUTPUT: u64 = 4096;
+
+/// The WebAssembly part of the check (spike §7.1): `checker check <wasm>` (`hive-plugins`, which
+/// compiles the component and runs nothing of it) says whether its imports are all of the
+/// `hive:plugin` world (or WASI's) and its exports all there. `Err` is the problem, on one
+/// line, `plugin.wasm: <why>`; a checker that cannot run, or runs longer than
+/// [`CODE_CHECK_TIME`], is one too.
+pub fn check_code(checker: &Path, wasm: &Path) -> Result<(), String> {
+    check_code_within(checker, wasm, CODE_CHECK_TIME)
+}
+
+/// [`check_code`] within `time`.
+fn check_code_within(checker: &Path, wasm: &Path, time: std::time::Duration) -> Result<(), String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let problem = |why: &str| format!("{WASM}: {}", clip_line(why));
+    let mut child = Command::new(checker)
+        .arg("check")
+        .arg(wasm)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| problem(&format!("can't be checked: {}: {e}", checker.display())))?;
+    let stderr = child.stderr.take();
+    let reader = std::thread::spawn(move || {
+        let mut said = Vec::new();
+        let read = stderr.map(|pipe| pipe.take(CODE_CHECK_OUTPUT).read_to_end(&mut said));
+        read.map(|_| said)
+    });
+    let poll = std::time::Duration::from_millis(20);
+    let polls = time.as_millis() / poll.as_millis();
+    let mut status = None;
+    for _ in 0..=polls {
+        status = child.try_wait().ok().flatten();
+        if status.is_some() {
+            break;
+        }
+        std::thread::sleep(poll);
+    }
+    let Some(status) = status else {
+        // Already gone if it ended meanwhile; reaped either way.
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(problem(&format!("checking it took longer than {time:?}")));
+    };
+    let said = reader.join().ok().flatten().unwrap_or_default();
+    let said = String::from_utf8_lossy(&said);
+    match status.success() {
+        true => Ok(()),
+        false => Err(problem(said.trim())),
+    }
+}
+
+/// The most characters kept of what the checker says.
+const CODE_CHECK_CHARS: usize = 300;
+
+/// `text` on one line, at most [`CODE_CHECK_CHARS`] characters.
+fn clip_line(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(CODE_CHECK_CHARS) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line,
+    }
+}
+
 /// What the install dialog says a permission does (spike §6), one line each.
 pub fn describe(permissions: &Permissions) -> Vec<String> {
     kinds(permissions)
@@ -811,9 +980,28 @@ pub fn adds(manifest: &Manifest, code: bool) -> String {
 /// `hive plugin check <folder>` (spike §7.1, §8): checks `folder` as installing it would,
 /// `installed` (`plugins.json`) saying whether its id is taken by another source, and writes
 /// what it found to `out`. `Ok(false)` when it has a problem.
-pub fn check_command(folder: &Path, installed: &Path, out: &mut dyn Write) -> io::Result<bool> {
+///
+/// The component itself is checked by `checker` (`hive-plugins`, [`check_code`]) once the
+/// folder has no other problem; without a `checker` there, a note says it was not.
+pub fn check_command(
+    folder: &Path,
+    installed: &Path,
+    checker: &Path,
+    out: &mut dyn Write,
+) -> io::Result<bool> {
     let checked = check(folder);
     let mut problems = checked.problems.clone();
+    // Where `hive-plugins` is not installed (an author's CI without Hive's app), the code is
+    // not checked, and that is said, not counted as a problem.
+    let mut notes = Vec::new();
+    if checked.code && checked.usable() {
+        match checker.is_file() {
+            true => problems.extend(check_code(checker, &folder.join(WASM)).err()),
+            false => notes.push(format!(
+                "note: {WASM} not checked: hive-plugins is not installed here"
+            )),
+        }
+    }
     let place = crate::paths::canonical(folder).unwrap_or_else(|_| folder.to_owned());
     let source = PluginSource::Folder {
         path: place.to_string_lossy().into_owned(),
@@ -828,6 +1016,7 @@ pub fn check_command(folder: &Path, installed: &Path, out: &mut dyn Write) -> io
         let asks = describe(&manifest.permissions).into_iter();
         lines.extend(asks.map(|line| format!("asks: {line}")));
     }
+    lines.append(&mut notes);
     lines.extend(problems.iter().map(|line| format!("problem: {line}")));
     lines.push(match problems.len() {
         0 => "ok".to_owned(),

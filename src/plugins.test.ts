@@ -34,6 +34,7 @@ const dusk: PluginInfo = {
   adds: "1 theme",
   asks: [{ permission: "process", text: "Run docker", granted: "nothing" }],
   commands: [],
+  stopped: null,
 };
 
 const problem: PluginProblem = { plugin: "dusk", message: "hive-plugin.json: id is missing" };
@@ -161,6 +162,14 @@ test("updates, failures and a new list end the wait", () => {
   expect(useHive.getState().plugins).toEqual({ ...NO_PLUGINS, error: "dusk: no" });
   apply({ type: "plugins", plugins: [dusk] });
   expect(useHive.getState().plugins).toEqual({ ...NO_PLUGINS, plugins: [dusk] });
+});
+
+test("each plugin's last log is kept by its id (31.2f)", () => {
+  useHive.setState({ plugins: NO_PLUGINS });
+  apply({ type: "plugin_log", id: "docker", text: "one\n" });
+  apply({ type: "plugin_log", id: "dusk", text: "" });
+  apply({ type: "plugin_log", id: "docker", text: "two\n" });
+  expect(useHive.getState().plugins.logs).toEqual({ docker: "two\n", dusk: "" });
 });
 
 test("this Mac's plugins are the app's: taken while a remote host is shown (31.2d)", () => {

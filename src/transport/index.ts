@@ -576,6 +576,8 @@ export interface Transport {
   grantPlugin(id: string, permission: PluginPermission, granted: boolean): Promise<void>;
   /** Asks each plugin installed from Git for a newer tag; answered by `plugin_updates`. */
   checkPluginUpdates(): Promise<void>;
+  /** The last of plugin `id`'s log (its code's output); answered by `plugin_log`. */
+  getPluginLog(id: string): Promise<void>;
   /**
    * Runs the command `command` of the plugin `plugin` (31.2d), the local service's (plugins are
    * this Mac's), with where the user is as its context: `host` the shown host (null: this Mac)

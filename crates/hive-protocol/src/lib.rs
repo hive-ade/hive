@@ -1891,6 +1891,17 @@ pub enum Control {
     PluginFailed {
         message: String,
     },
+    /// App → service (31.2i): the last of plugin `id`'s log (Settings → Plugins' "Log").
+    /// Answered by `PluginLog`.
+    GetPluginLog {
+        id: String,
+    },
+    /// The last 64 KiB of plugin `id`'s log (31.2f: its code's error output and `log` calls),
+    /// control and invisible characters as spaces; empty when its code has not run.
+    PluginLog {
+        id: String,
+        text: String,
+    },
     /// Service → app (31.2b): the grammars of the plugins in use (switched on and usable), by
     /// plugin id then file, for the editor's languages. Sent after `plugin_problems`, and again
     /// when they change; never by a remote service.

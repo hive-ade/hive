@@ -565,6 +565,7 @@ fn a_remote_host_s_link_asks_for_nothing_the_app_would_open() {
     let files = hive_protocol::plugin::PluginPermission::Files;
     assert_eq!(host.plugin_grant("d".into(), files, true), refused);
     assert_eq!(host.plugin_check_updates(), refused);
+    assert_eq!(host.get_plugin_log("d".into()), refused);
     // So are plugins (31.2d).
     let run = host.run_plugin_command("d".into(), "r".into(), None, None);
     assert_eq!(run, refused);

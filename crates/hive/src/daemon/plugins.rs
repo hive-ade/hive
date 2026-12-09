@@ -3,6 +3,10 @@
 //! for updates, and `hive plugin dev`. Each change of `plugins.json` is made under
 //! [`State::plugin_changes`], then the plugins are read again and every app sent what changed.
 //! A dev plugin's folder is watched, so its edits are read again too.
+//!
+//! The plugins' code (31.2f): their processes ([`crate::plugins::host`],
+//! `State::plugin_hosts`, which a call of a plugin goes through) and a plugin turned off after
+//! its crashes.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -10,9 +14,11 @@ use std::sync::Arc;
 
 use hive_protocol::Control;
 use hive_protocol::plugin::{PluginFrom, PluginPermission, PluginSource};
+use tokio::sync::mpsc;
 
 use super::State;
 use super::session::Session;
+use crate::plugins::host::TurnedOff;
 use crate::plugins::install::{self, Before};
 
 /// The system's git, with nothing added to its environment.
@@ -120,7 +126,12 @@ impl State {
             }
             Change::Enable(id, enabled) => {
                 let _changing = self.plugin_changes.lock().await;
-                tokio::task::block_in_place(|| install::enable(&file, &id, enabled))
+                let done = tokio::task::block_in_place(|| install::enable(&file, &id, enabled));
+                // Turned on again, one turned off for its crashes may run again (31.2f).
+                if enabled && done.is_ok() {
+                    self.plugin_hosts.reset(&id);
+                }
+                done
             }
             Change::Grant(id, permission, granted) => {
                 let asked = self.plugin_info(&id).await.map(|info| info.permissions);
@@ -146,10 +157,16 @@ impl State {
     async fn plugin_review(&self, dir: &Path, file: &Path, asked: Asked) -> Control {
         let befores = self.plugin_befores().await;
         let before = |id: &str| befores.get(id).cloned();
+        // Its code checked by `hive-plugins` beside this program (31.2f), as it will run it.
+        let checker = crate::plugins::host::program().unwrap_or_default();
         let number = install::number();
         let made = tokio::task::block_in_place(|| match &asked {
-            Asked::Install(from) => install::review(dir, file, from, &before, number, &SYSTEM),
-            Asked::Dev(folder) => install::review_dev(dir, file, folder, &before, number),
+            Asked::Install(from) => {
+                install::review(dir, file, from, &before, (number, &checker), &SYSTEM)
+            }
+            Asked::Dev(folder) => {
+                install::review_dev(dir, file, folder, &before, (number, &checker))
+            }
         });
         match made {
             Ok((review, pending)) => {
@@ -176,6 +193,14 @@ impl State {
             self.to_app(0, &review).await;
         }
         review
+    }
+
+    /// `get_plugin_log`: the last of plugin `id`'s log (31.2f), each control or invisible
+    /// character but a line's end and a tab shown as a space: it is the plugin's own output.
+    pub(super) fn plugin_log(&self, id: String) -> Control {
+        let log = self.plugin_hosts.log(&id);
+        let text = String::from_utf8_lossy(&log).chars().map(shown).collect();
+        Control::PluginLog { id, text }
     }
 
     /// The plugin `id` as last read.
@@ -240,6 +265,15 @@ impl State {
     }
 }
 
+/// `c` of a plugin's log as the app shows it.
+fn shown(c: char) -> char {
+    match c {
+        '\n' | '\t' => c,
+        c if crate::adapter::invisible(c) => ' ',
+        c => c,
+    }
+}
+
 /// Pokes the plugins' reload each time the dev plugin's `folder` changes, while the service
 /// lives; a folder that can't be watched is only read again when asked. The watch is made off
 /// the runtime's threads: it walks the folder.
@@ -260,3 +294,36 @@ async fn watch_dev(state: std::sync::Weak<State>, folder: PathBuf) {
         state.plugins_poke.notify_one();
     }
 }
+
+/// Tells the apps of each plugin turned off, until the service ends.
+pub(super) async fn drive(state: Arc<State>) {
+    let taken = state
+        .plugins_off
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    // Taken already: nothing to tell, at once.
+    let mut turned_off = taken.unwrap_or_else(|| mpsc::unbounded_channel().1);
+    while let Some(off) = turned_off.recv().await {
+        state.plugin_turned_off(off).await;
+    }
+}
+
+impl State {
+    /// `off` turned a plugin off: its entry in `plugins` says why (its commands leave the keymap),
+    /// and each app shows it once.
+    async fn plugin_turned_off(&self, off: TurnedOff) {
+        let mut sent = self.plugins.lock().await;
+        let mut catalog = sent.catalog().clone();
+        catalog.set_stopped(&self.plugin_hosts.turned_off());
+        let name = (catalog.plugins().iter())
+            .find(|plugin| plugin.info.id == off.id)
+            .map_or(off.id.clone(), |plugin| plugin.info.name.clone());
+        self.send_plugins_catalog(&mut sent, catalog).await;
+        let message = format!("{name} was turned off: {}", off.why);
+        self.to_app(0, &Control::Notice { message }).await;
+    }
+}
+
+#[cfg(test)]
+mod tests;

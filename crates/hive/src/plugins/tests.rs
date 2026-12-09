@@ -1187,7 +1187,13 @@ fn check_command_says_what_it_found() {
     let dir = src.path();
     let run = |dir: &Path| {
         let mut out = Vec::new();
-        let ok = check_command(dir, &hive.file, &mut out).unwrap();
+        let ok = check_command(
+            dir,
+            &hive.file,
+            Path::new("/nonexistent/hive-plugins"),
+            &mut out,
+        )
+        .unwrap();
         (ok, String::from_utf8(out).unwrap())
     };
     plugin(
@@ -1195,11 +1201,26 @@ fn check_command_says_what_it_found() {
         "dusk",
         json!({"name": "Dusk \u{202e}pack", "permissions": {"files": "read", "process": ["docker"]}}),
     );
+    // A name that turns the text around is refused (31.2c's review), and a value quoted in a
+    // problem prints its invisible characters as spaces.
+    assert_eq!(
+        run(dir),
+        (
+            false,
+            "dusk 1.0.0: \nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker\nproblem: hive-plugin.json: name must be 1 to 64 characters, without control or invisible characters (got \"Dusk  pack\")\n1 problem\n"
+                .to_owned()
+        )
+    );
+    plugin(
+        dir,
+        "dusk",
+        json!({"name": "Dusk pack", "permissions": {"files": "read", "process": ["docker"]}}),
+    );
     assert_eq!(
         run(dir),
         (
             true,
-            "dusk 1.0.0: Dusk  pack\nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker\nok\n"
+            "dusk 1.0.0: Dusk pack\nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker\nok\n"
                 .to_owned()
         )
     );
@@ -1392,6 +1413,209 @@ fn only_dev_plugins_whose_folder_was_walked_whole_are_watched() {
     let catalog = Catalog::read(&dir, &file);
     assert_eq!(catalog.plugins().len(), 3);
     assert_eq!(catalog.watched(), vec![small]);
+}
+
+#[test]
+fn a_themes_id_fits_a_themes_and_names_it_by_the_plugin() {
+    assert_eq!(
+        theme_of("dusk", "themes/dawn.json").as_deref(),
+        Some("dusk.dawn")
+    );
+    assert_eq!(theme_of("dusk", "grammars/dawn.json"), None);
+    assert_eq!(theme_of("dusk", "themes/dawn.toml"), None);
+    let home = temp();
+    let dir = home.path();
+    // 48 + "." + 15 = 64: the longest id a setting names; one more is a problem.
+    let id = "a".repeat(48);
+    let fits = format!("themes/{}.json", "b".repeat(15));
+    let over = format!("themes/{}.json", "b".repeat(16));
+    plugin(dir, &id, json!({ "themes": [fits, over] }));
+    write(dir, &[(fits.as_str(), DUSK), (over.as_str(), DUSK)]);
+    assert_eq!(
+        check(dir).problems,
+        [format!(
+            "{over}: its theme's id {id}.{} is longer than 64 characters: name the file shorter",
+            "b".repeat(16)
+        )]
+    );
+}
+
+#[test]
+fn a_theme_extends_a_built_in_one_of_yours_or_one_of_its_own() {
+    let home = temp();
+    let dir = home.path();
+    let files = ["a", "b", "c", "d", "e"].map(|n| format!("themes/{n}.json"));
+    plugin(dir, "dusk", json!({ "themes": files }));
+    let extending = |parent: &str| format!(r#"{{"extends": "{parent}"}}"#);
+    let (a, b, c, d) = (
+        extending("dusk.b"),
+        extending("yours"),
+        extending("other.x"),
+        extending("dusk.gone"),
+    );
+    write(
+        dir,
+        &[
+            ("themes/a.json", &a),
+            ("themes/b.json", &b),
+            ("themes/c.json", &c),
+            ("themes/d.json", &d),
+            ("themes/e.json", DUSK),
+        ],
+    );
+    assert_eq!(
+        check(dir).problems,
+        [
+            "themes/c.json: extends other.x, another plugin's theme: a plugin's theme extends a built-in, a theme of yours or one of its own",
+            "themes/d.json: extends dusk.gone, which is not one of the hive-plugin.json file's themes",
+        ]
+    );
+}
+
+#[test]
+fn only_the_plugins_in_use_give_their_themes_and_granted_servers() {
+    let hive = Hive::new();
+    let server = |program: &str| json!({"language": "prisma", "files": ["*.prisma"], "program": program, "args": ["--stdio"]});
+    let asks = json!({
+        "themes": ["themes/dawn.json"],
+        "servers": [server("prisma-ls"), server("other-ls")],
+        "permissions": {"process": ["prisma-ls", "other-ls"]},
+    });
+    for id in ["on", "off", "bare"] {
+        let extra = if id == "bare" {
+            json!({})
+        } else {
+            asks.clone()
+        };
+        plugin(&hive.dir.join(id), id, extra);
+        write(&hive.dir.join(id), &[("themes/dawn.json", DUSK)]);
+    }
+    plugin(
+        &hive.dir.join("broken"),
+        "broken",
+        json!({"themes": ["themes/gone.json"]}),
+    );
+    hive.install(json!({
+        "on": {"enabled": true, "source": {"kind": "folder", "path": abs("on")},
+               "granted": {"process": ["prisma-ls"]}},
+        "off": {"enabled": false, "source": {"kind": "folder", "path": abs("off")},
+                "granted": {"process": ["prisma-ls"]}},
+        "bare": {"enabled": true, "source": {"kind": "folder", "path": abs("bare")}},
+        "broken": {"enabled": true, "source": {"kind": "folder", "path": abs("broken")}},
+    }));
+    let catalog = hive.read();
+    // Only an enabled, usable plugin with themes; every plugin read is known.
+    let themes = catalog.themes();
+    assert_eq!(
+        themes.themes,
+        [crate::theme::PluginThemes {
+            id: "on".into(),
+            name: "Dusk".into(),
+            dir: hive.dir.join("on"),
+            files: vec!["themes/dawn.json".into()],
+        }]
+    );
+    assert_eq!(themes.known, ["bare", "broken", "off", "on"]);
+    // Only the program the user granted runs.
+    let granted = serde_json::from_value(server("prisma-ls")).unwrap();
+    let theirs = PluginServer {
+        plugin: "on".into(),
+        name: "Dusk".into(),
+        server: granted,
+    };
+    assert_eq!(catalog.servers(), [theirs]);
+}
+
+/// A stand-in for `hive-plugins` in `dir`: a `sh` script that runs `body` with `check
+/// <wasm>` as `$1 $2`.
+#[cfg(unix)]
+fn checker(dir: &Path, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("hive-plugins");
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn the_code_is_checked_by_hive_plugins() {
+    let dir = temp();
+    let wasm = dir.path().join(WASM);
+    let fits = checker(
+        dir.path(),
+        r#"[ "$1" = check ] && [ "$2" = "$(dirname "$0")/plugin.wasm" ] && echo ok >&2"#,
+    );
+    assert_eq!(check_code(&fits, &wasm), Ok(()));
+    let missing = checker(
+        dir.path(),
+        "printf 'an export of the plugin world is missing:\\n  on-event\\n' >&2; exit 1",
+    );
+    let why = "plugin.wasm: an export of the plugin world is missing: on-event";
+    assert_eq!(check_code(&missing, &wasm), Err(why.into()));
+    // What it says is cut, and so is what is read of it.
+    let long = checker(
+        dir.path(),
+        "head -c 100000 /dev/zero | tr '\\0' x >&2; exit 1",
+    );
+    let why = check_code(&long, &wasm).unwrap_err();
+    assert_eq!(why, format!("plugin.wasm: {}…", "x".repeat(300)));
+    let none = dir.path().join("none");
+    let why = check_code(&none, &wasm).unwrap_err();
+    let start = format!("plugin.wasm: can't be checked: {}: ", none.display());
+    assert!(why.starts_with(&start), "{why}");
+    let slow = checker(dir.path(), "exec sleep 30");
+    let started = std::time::Instant::now();
+    let why = check_code_within(&slow, &wasm, std::time::Duration::from_millis(100));
+    assert_eq!(
+        why,
+        Err("plugin.wasm: checking it took longer than 100ms".into())
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(CODE_CHECK_TIME, std::time::Duration::from_secs(60));
+}
+
+#[cfg(unix)]
+#[test]
+fn check_command_has_the_code_checked_once_nothing_else_is_wrong() {
+    let hive = Hive::new();
+    let src = temp();
+    let dir = src.path();
+    let tools = temp();
+    let refusing = checker(
+        tools.path(),
+        "echo 'an import Hive does not give: evil' >&2; exit 1",
+    );
+    let run = |checker: &Path| {
+        let mut out = Vec::new();
+        let ok = check_command(dir, &hive.file, checker, &mut out).unwrap();
+        (ok, String::from_utf8(out).unwrap())
+    };
+    plugin(
+        dir,
+        "dusk",
+        json!({"commands": [{"id": "go", "label": "Go"}]}),
+    );
+    write(dir, &[(WASM, "\0asm")]);
+    let (ok, out) = run(&refusing);
+    assert!(!ok);
+    let problem = "problem: plugin.wasm: an import Hive does not give: evil\n1 problem\n";
+    assert!(out.ends_with(problem), "{out}");
+    let fits = checker(tools.path(), "exit 0");
+    let (ok, out) = run(&fits);
+    assert!(ok, "{out}");
+    assert!(out.ends_with("adds: 1 command, code\nok\n"), "{out}");
+    // No `hive-plugins` here: not checked, said so, and no problem.
+    let (ok, out) = run(&tools.path().join("none"));
+    assert!(ok, "{out}");
+    let note = "adds: 1 command, code\nnote: plugin.wasm not checked: hive-plugins is not installed here\nok\n";
+    assert!(out.ends_with(note), "{out}");
+    // Another problem first: the code is not looked at.
+    write(dir, &[("link-target", "x")]);
+    std::os::unix::fs::symlink(dir.join("link-target"), dir.join("link")).unwrap();
+    let (ok, out) = run(&refusing);
+    assert!(!ok);
+    assert!(!out.contains("an import"), "{out}");
 }
 
 /// The mock transport's plugin grammars (31.2b, `src/transport/mockGrammars.json`), written by

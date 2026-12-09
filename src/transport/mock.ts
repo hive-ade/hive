@@ -1411,8 +1411,11 @@ export function createMockTransport(
   let copied = "";
   // Kept in memory; the real service checks the ranges and saves them.
   let settings: Settings = options.settings ?? DEFAULT_SETTINGS;
-  /** The plugins in use (31.2d): enabled and usable, as the service's `Catalog::enabled`. */
-  const pluginsInUse = (options.plugins ?? []).filter((p) => p.enabled && p.usable);
+  /** The plugins in use (31.2d): enabled, usable and not stopped (31.2f), as the service's
+   * `Catalog::enabled`. */
+  const pluginsInUse = (options.plugins ?? []).filter(
+    (p) => p.enabled && p.usable && p.stopped === null,
+  );
   /** Their commands as the keymap names them, `<plugin>.<id>`. */
   const pluginCommands = pluginsInUse.flatMap((p) => p.commands.map((c) => `${p.id}.${c.id}`));
   /** The settings with the keymap's problems, as the service sends them (28.7). */
@@ -1993,6 +1996,9 @@ export function createMockTransport(
     },
     async checkPluginUpdates() {
       answer(plugins.updates());
+    },
+    async getPluginLog(id) {
+      answer(plugins.log(id));
     },
     async getDiagnostics() {
       later({ type: "diagnostics", ...MOCK_DIAGNOSTICS });

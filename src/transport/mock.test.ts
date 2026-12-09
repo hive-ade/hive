@@ -229,6 +229,7 @@ test("its themes folder answers as the service's does (30.5c)", async () => {
     name: "Dawn",
     appearance: "light",
     builtin: false,
+    plugin: null,
     problems: 0,
   });
   expect(created[1]).toEqual(target("themes/dawn.json", "/home/mock/.hive/themes/dawn.json", null));
@@ -2533,6 +2534,9 @@ test("the plugin requests are answered by its plugins (31.2i)", async () => {
   ]);
   expect(await after(() => transport.checkPluginUpdates())).toMatchObject([
     { type: "plugin_updates", updates: [{ id: "docker" }] },
+  ]);
+  expect(await after(() => transport.getPluginLog("docker"))).toMatchObject([
+    { type: "plugin_log", id: "docker" },
   ]);
   expect(await after(() => transport.removePlugin("dusk"))).toMatchObject([
     { type: "plugins" },

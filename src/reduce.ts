@@ -839,6 +839,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       };
     case "plugin_failed":
       return { plugins: { ...s.plugins, error: m.message, waiting: null } };
+    case "plugin_log":
+      return { plugins: { ...s.plugins, logs: { ...s.plugins.logs, [m.id]: m.text } } };
     // The editor's plugin languages (31.2b); a stop is kept while its grammar is unchanged.
     case "plugin_grammars": {
       const keys = new Set(m.grammars.map(stopKey));

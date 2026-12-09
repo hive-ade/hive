@@ -244,6 +244,7 @@ function PluginRow(props: {
         {plugin.version && <span className="plugin-version">{plugin.version}</span>}
         {plugin.source?.kind === "dev" && <span className="badge">dev</span>}
         {!plugin.usable && <span className="badge badge-error">can't be used</span>}
+        {plugin.stopped !== null && <span className="badge badge-error">turned off</span>}
         <label className="checkbox plugin-switch">
           <input
             type="checkbox"
@@ -281,8 +282,9 @@ function PluginRow(props: {
           ))}
         </fieldset>
       )}
-      {problems.length + stops.length > 0 && (
+      {problems.length + stops.length > 0 || plugin.stopped !== null ? (
         <ul className="plugin-problems" aria-label={`Problems of ${plugin.name}`}>
+          {plugin.stopped !== null && <li>Hive turned its code off: {plugin.stopped}</li>}
           {problems.map((p) => (
             <li key={p.message}>{p.message}</li>
           ))}
@@ -290,9 +292,18 @@ function PluginRow(props: {
             <li key={stop.key}>{stop.message}</li>
           ))}
         </ul>
-      )}
-      {plugin.contributes.code && <PluginLog />}
+      ) : null}
+      {plugin.contributes.code && <PluginLog id={plugin.id} />}
       <div className="plugin-buttons">
+        {plugin.stopped !== null && installed && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => void transport.enablePlugin(plugin.id, true)}
+          >
+            Turn on again
+          </button>
+        )}
         {update && (
           <button
             type="button"
@@ -311,14 +322,24 @@ function PluginRow(props: {
 }
 
 /**
- * The plugin's log (its code's output, spike §4.2). The plugin process and its log ring are
- * 31.2f's: until it sends them, this says there is none.
+ * The plugin's log (its code's output, spike §4.2, kept by the service: 31.2f), asked for each
+ * time it opens; the service already made its control characters spaces.
  */
-function PluginLog() {
+function PluginLog({ id }: { id: string }) {
+  const text = useHive((s) => s.plugins.logs[id] ?? "");
   return (
-    <details className="plugin-log">
+    <details
+      className="plugin-log"
+      onToggle={(e) => {
+        if (e.currentTarget.open) void transport.getPluginLog(id);
+      }}
+    >
       <summary>Log</summary>
-      <p className="field-help">No log yet: the plugin's code has not run.</p>
+      {text === "" ? (
+        <p className="field-help">No log yet: the plugin's code has not run.</p>
+      ) : (
+        <pre className="code-log-text">{text}</pre>
+      )}
     </details>
   );
 }

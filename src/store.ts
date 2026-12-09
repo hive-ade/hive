@@ -366,6 +366,8 @@ export type PluginsState = {
   updateProblems: string[];
   /** The last `plugin_grammars` (31.2b), for the editor's languages. */
   grammars: PluginGrammar[];
+  /** The last `plugin_log` of each plugin, by id (31.2f's log, asked when its Log opens). */
+  logs: Record<string, string>;
   /** The last `plugin_failed`, until the next change. */
   error: string | null;
   /** A request sent whose answer has not come: the dialog's fetch, or the check for updates. */
@@ -379,6 +381,7 @@ export const NO_PLUGINS: PluginsState = {
   reviews: [],
   updates: null,
   updateProblems: [],
+  logs: {},
   error: null,
   waiting: null,
 };

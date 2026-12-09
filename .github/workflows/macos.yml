@@ -42,7 +42,7 @@ jobs:
             grep -qvE '\.md$|^docs/|^\.claude/(skills|agents)/' <<< "$files" ||
               grep -qx 'docs/architecture\.md' <<< "$files" ||
               code=false
-            grep -qE '^(src-tauri/|([^/]*/)?tauri[^/]*\.json$|Cargo\.(toml|lock)$|package\.json$|bun\.lock$|scripts/macos-bundle\.sh$|scripts/linux-smoke\.sh$|\.github/workflows/(macos|linux-remote)\.yml$)' <<< "$files" ||
+            grep -qE '^(src-tauri/|crates/hive-plugins/|([^/]*/)?tauri[^/]*\.json$|Cargo\.(toml|lock)$|package\.json$|bun\.lock$|scripts/macos-bundle\.sh$|scripts/linux-smoke\.sh$|\.github/workflows/(macos|linux-remote)\.yml$)' <<< "$files" ||
               bundle=false
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
@@ -156,11 +156,14 @@ jobs:
           bun-version-file: .bun-version
       # Joined before anything signs it: `lipo` would keep each slice's own signature as it is.
       - run: |
-          cargo build --release --locked -p hive --target aarch64-apple-darwin
-          cargo build --release --locked -p hive --target x86_64-apple-darwin
+          cargo build --release --locked -p hive -p hive-plugins --target aarch64-apple-darwin
+          cargo build --release --locked -p hive -p hive-plugins --target x86_64-apple-darwin
           mkdir -p src-tauri/resources
           lipo -create -output src-tauri/resources/hive \
             target/aarch64-apple-darwin/release/hive target/x86_64-apple-darwin/release/hive
+          # The plugins' process (TODO 31.2f), beside `hive` and only in the macOS app (Q15).
+          lipo -create -output src-tauri/resources/hive-plugins \
+            target/aarch64-apple-darwin/release/hive-plugins target/x86_64-apple-darwin/release/hive-plugins
       - uses: actions/download-artifact@v7
         with:
           pattern: hive-linux-*
@@ -176,6 +179,7 @@ jobs:
       # Ad-hoc, as the app (D17.1); release.yml signs both with a Developer ID when it has one.
       - run: |
           scripts/macos-bundle.sh sign-hive src-tauri/resources/hive
+          scripts/macos-bundle.sh sign-plugins src-tauri/resources/hive-plugins
           bun tauri bundle --target universal-apple-darwin --config src-tauri/tauri.release.macos.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'
       # Both architectures are there, the bundle validates (`codesign --verify --deep --strict`), the
       # nested `hive` has the app's signer in each, the JIT entitlement and the folder prompts' texts

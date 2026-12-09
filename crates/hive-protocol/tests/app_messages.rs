@@ -152,6 +152,7 @@ sort! {
         | PluginEnable
         | PluginGrant
         | PluginCheckUpdates
+        | GetPluginLog
         | RunPluginCommand
         | ListUninstall
         | Uninstall
@@ -275,6 +276,7 @@ sort! {
         | PluginReview
         | PluginUpdates
         | PluginFailed
+        | PluginLog
         | PluginGrammars
         | PluginCommandFailed
         | Sharing
@@ -1123,6 +1125,10 @@ fn samples() -> Vec<Control> {
                 appearance: theme::Appearance::Dark,
                 builtin: false,
                 problems: 1,
+                plugin: Some(theme::ThemePlugin {
+                    id: s("dusk-pack"),
+                    name: s("Dusk Pack"),
+                }),
             }],
             problems: vec![m()],
         },
@@ -1196,6 +1202,7 @@ fn samples() -> Vec<Control> {
                     id: s("restart"),
                     label: s("Restart"),
                 }],
+                stopped: Some(m()),
             }],
         },
         PluginProblems {
@@ -1236,6 +1243,10 @@ fn samples() -> Vec<Control> {
             problems: vec![m()],
         },
         PluginFailed { message: m() },
+        PluginLog {
+            id: s("dusk-pack"),
+            text: m(),
+        },
         PluginGrammars {
             grammars: vec![plugin::PluginGrammar {
                 plugin: s("prisma"),

@@ -51,6 +51,8 @@ export type ServiceMessage =
   | { type: "plugin_review"; review: PluginReview }
   | { type: "plugin_updates"; updates: PluginUpdate[]; problems: string[] }
   | { type: "plugin_failed"; message: string }
+  // 31.2i: the last 64 KiB of a plugin's log (31.2f), answering `get_plugin_log`.
+  | { type: "plugin_log"; id: string; text: string }
   // 31.2b: the grammars of the plugins in use, for the editor's languages.
   | { type: "plugin_grammars"; grammars: PluginGrammar[] }
   // 31.2d: a plugin command (its palette row or its chord) that did not run, and why: until
@@ -1449,7 +1451,10 @@ export type Shared = {
   error: string | null;
 };
 
-/** A theme of the list (30.5): built-ins first, then `~/.hive/themes/<id>.json` by id. */
+/**
+ * A theme of the list (30.5): built-ins first, then `~/.hive/themes/<id>.json` by id, then the
+ * plugins' themes (`<plugin>.<name>`, 31.2c) by id.
+ */
 export type ThemeInfo = {
   id: string;
   name: string;
@@ -1457,7 +1462,15 @@ export type ThemeInfo = {
   builtin: boolean;
   /** Its count of errors. */
   problems: number;
+  /** The plugin whose theme it is, grouped by its id (names may repeat); null for a built-in or one of yours. */
+  plugin: ThemePlugin | null;
 };
+
+/** Mirrors `hive_protocol::theme::ThemePlugin`: the plugin a theme comes from (31.2c). */
+export type ThemePlugin = { id: string; name: string };
+
+/** How a plugin is shown where its name alone could be another's (31.2c): "Dusk Pack (dusk-pack)". */
+export const pluginLabel = (plugin: ThemePlugin) => `${plugin.name} (${plugin.id})`;
 
 /** What a plugin may reach (31.2a): what its manifest asks for, or what the user granted. */
 export type PluginPermissions = {
@@ -1505,6 +1518,8 @@ export type PluginInfo = {
   };
   /** Its commands (31.2d), in the manifest's order: the palette and the keymap take a plugin in use's. */
   commands: PluginCommand[];
+  /** Why Hive turned it off for its crashes (31.2f); `null` while it may run. */
+  stopped: string | null;
 };
 
 /** A command a plugin adds (31.2d): "<name>: <label>" in the palette, `<plugin>.<id>` in the keymap. */

@@ -7,6 +7,9 @@ use serde_json::{Value as Json, json};
 
 use super::*;
 
+/// No `hive-plugins` there: the code is not checked, as `hive plugin check` without it.
+const NO_CHECKER: &str = "/nonexistent/hive-plugins";
+
 /// A grammar the service accepts (31.2b).
 const GRAMMAR: &str = r#"{"name": "Hivetest", "files": ["*.hivetest"], "states": {"start": [{"match": "model", "token": "keyword"}]}}"#;
 
@@ -111,7 +114,7 @@ fn review_folder(
         &home.file,
         &from,
         before,
-        n,
+        (n, Path::new(NO_CHECKER)),
         &System { env: &[] },
     )
     .unwrap()
@@ -519,13 +522,28 @@ fn a_plugin_with_problems_is_shown_but_never_copied() {
     let from = PluginFrom::Folder {
         path: empty.to_string_lossy().into_owned(),
     };
-    let refused = review(&home.dir, &home.file, &from, &none, 3, &System { env: &[] }).unwrap_err();
+    let refused = review(
+        &home.dir,
+        &home.file,
+        &from,
+        &none,
+        (3, Path::new(NO_CHECKER)),
+        &System { env: &[] },
+    )
+    .unwrap_err();
     assert_eq!(refused, "Not a plugin: hive-plugin.json: there is none");
     // A relative or missing folder.
     for path in ["dusk", "/no/such/folder"] {
         let from = PluginFrom::Folder { path: path.into() };
-        let refused =
-            review(&home.dir, &home.file, &from, &none, 4, &System { env: &[] }).unwrap_err();
+        let refused = review(
+            &home.dir,
+            &home.file,
+            &from,
+            &none,
+            (4, Path::new(NO_CHECKER)),
+            &System { env: &[] },
+        )
+        .unwrap_err();
         assert!(refused.starts_with(path), "{refused}");
     }
 }
@@ -559,7 +577,14 @@ fn a_dev_plugin_is_loaded_in_place_and_never_deleted() {
     let source = home.root.join("src").join("dusk");
     plugin(&source, "dusk", "1.0.0", json!({"notify": true}));
     let folder = source.to_string_lossy().into_owned();
-    let (shown, pending) = review_dev(&home.dir, &home.file, &folder, &none, 1).unwrap();
+    let (shown, pending) = review_dev(
+        &home.dir,
+        &home.file,
+        &folder,
+        &none,
+        (1, Path::new(NO_CHECKER)),
+    )
+    .unwrap();
     let pending = pending.unwrap();
     assert_eq!(
         shown.source,
@@ -584,7 +609,14 @@ fn a_dev_plugin_is_loaded_in_place_and_never_deleted() {
     assert!(source.join(manifest::FILE).exists());
     assert!(home.dir.join("dusk").join(manifest::FILE).exists());
     assert!(Installed::load(&home.file).0.plugins.is_empty());
-    let refused = review_dev(&home.dir, &home.file, "relative", &none, 2).unwrap_err();
+    let refused = review_dev(
+        &home.dir,
+        &home.file,
+        "relative",
+        &none,
+        (2, Path::new(NO_CHECKER)),
+    )
+    .unwrap_err();
     assert!(refused.contains("not an absolute folder"));
 }
 
@@ -871,7 +903,7 @@ fn a_git_url_is_cloned_at_its_highest_tag_without_its_git_folder() {
         &home.file,
         &from,
         &none,
-        1,
+        (1, Path::new(NO_CHECKER)),
         &System { env: &remote.env() },
     )
     .unwrap();
@@ -915,7 +947,7 @@ fn a_git_url_is_cloned_at_its_highest_tag_without_its_git_folder() {
         &home.file,
         &from,
         &none,
-        2,
+        (2, Path::new(NO_CHECKER)),
         &System { env: &remote.env() },
     )
     .unwrap();
@@ -953,7 +985,7 @@ fn a_git_url_is_cloned_at_its_highest_tag_without_its_git_folder() {
         &home.file,
         &missing,
         &none,
-        3,
+        (3, Path::new(NO_CHECKER)),
         &System { env: &remote.env() },
     )
     .unwrap_err();
@@ -967,7 +999,7 @@ fn a_git_url_is_cloned_at_its_highest_tag_without_its_git_folder() {
         &home.file,
         &bad,
         &none,
-        4,
+        (4, Path::new(NO_CHECKER)),
         &System { env: &remote.env() },
     )
     .unwrap_err();
@@ -981,7 +1013,7 @@ fn a_git_url_is_cloned_at_its_highest_tag_without_its_git_folder() {
         &home.file,
         &http,
         &none,
-        5,
+        (5, Path::new(NO_CHECKER)),
         &System { env: &remote.env() },
     )
     .unwrap_err();
@@ -1026,7 +1058,7 @@ fn a_repository_with_no_version_tag_or_out_of_reach_is_a_problem() {
         &home.file,
         &from,
         &none,
-        1,
+        (1, Path::new(NO_CHECKER)),
         &System { env: &remote.env() },
     )
     .unwrap_err();
@@ -1154,7 +1186,14 @@ fn a_plugins_json_that_cannot_be_written_says_why() {
     let source = home.root.join("src").join("dusk");
     plugin(&source, "dusk", "1.0.0", json!({}));
     let folder = source.to_string_lossy().into_owned();
-    let (_, pending) = review_dev(&home.dir, &home.file, &folder, &none, 1).unwrap();
+    let (_, pending) = review_dev(
+        &home.dir,
+        &home.file,
+        &folder,
+        &none,
+        (1, Path::new(NO_CHECKER)),
+    )
+    .unwrap();
     // Its folder is a file.
     let blocked = home.root.join("a-file");
     fs::write(&blocked, "").unwrap();
@@ -1252,7 +1291,15 @@ fn each_step_of_a_clone_says_why_it_failed_and_leaves_nothing() {
             fail,
             calls: Default::default(),
         };
-        let refused = review(&home.dir, &home.file, &from, &none, 1, &git).unwrap_err();
+        let refused = review(
+            &home.dir,
+            &home.file,
+            &from,
+            &none,
+            (1, Path::new(NO_CHECKER)),
+            &git,
+        )
+        .unwrap_err();
         assert!(refused.starts_with(said), "{fail}: {refused}");
         assert!(refused.ends_with(" failed"), "{fail}: {refused}");
         assert_eq!(listed(&home.dir), Vec::<String>::new(), "{fail}");
@@ -1379,7 +1426,15 @@ fn a_tree_past_the_limits_is_refused_before_a_file_is_written() {
             url: URL.into(),
             reference: Some("v1.1.0".into()),
         };
-        let refused = review(&home.dir, &home.file, &from, &none, 1, &git).unwrap_err();
+        let refused = review(
+            &home.dir,
+            &home.file,
+            &from,
+            &none,
+            (1, Path::new(NO_CHECKER)),
+            &git,
+        )
+        .unwrap_err();
         assert_eq!(
             refused,
             "https://plugins.test/dusk at v1.1.0 is not installed: link: a link (a plugin holds no links)"
@@ -1505,7 +1560,14 @@ fn a_folder_copied_by_hand_is_never_installed_over() {
     assert!(home.dir.join("dusk").join("mine.txt").exists());
     // A dev plugin is loaded from its own folder: the one there is not replaced.
     let folder = source.to_string_lossy().into_owned();
-    let (shown, _) = review_dev(&home.dir, &home.file, &folder, &none, 3).unwrap();
+    let (shown, _) = review_dev(
+        &home.dir,
+        &home.file,
+        &folder,
+        &none,
+        (3, Path::new(NO_CHECKER)),
+    )
+    .unwrap();
     assert_eq!(shown.problems, Vec::<String>::new());
 }
 
@@ -1551,7 +1613,7 @@ fn an_update_is_offered_only_past_a_known_installed_version() {
         &home.file,
         &from,
         &none,
-        1,
+        (1, Path::new(NO_CHECKER)),
         &System { env: &env },
     )
     .unwrap();
@@ -1568,4 +1630,93 @@ fn an_update_is_offered_only_past_a_known_installed_version() {
     assert_eq!(offered(Some("1.5.0")), Vec::<String>::new());
     // An installed version not known: nothing offered.
     assert_eq!(offered(None), Vec::<String>::new());
+}
+
+/// A `hive-plugins` `name` in `dir` that writes the `plugin.wasm` it checks into
+/// `dir/checked`, then runs `body`.
+#[cfg(unix)]
+fn checker(dir: &Path, name: &str, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    let script = format!(
+        "#!/bin/sh\nprintf '%s' \"$2\" > '{}'\n{body}\n",
+        dir.join("checked").display()
+    );
+    fs::write(&path, script).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn a_plugins_code_is_checked_last_in_the_folder_installed() {
+    let home = home();
+    let source = home.root.join("src").join("dusk");
+    let code = json!({"commands": [{"id": "go", "label": "Go"}]});
+    write(
+        &source,
+        &[
+            (manifest::FILE, &manifest_text("dusk", "1.0.0", &code)),
+            ("plugin.wasm", "\0asm"),
+        ],
+    );
+    let from = PluginFrom::Folder {
+        path: source.to_string_lossy().into_owned(),
+    };
+    let tools = home.root.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let checked = || fs::read_to_string(tools.join("checked")).unwrap();
+    // A component that does not fit: a problem, nothing kept.
+    let refusing = checker(
+        &tools,
+        "refusing",
+        "echo 'an import outside the plugin world' >&2; exit 1",
+    );
+    let git = System { env: &[] };
+    let (shown, pending) =
+        review(&home.dir, &home.file, &from, &none, (1, &refusing), &git).unwrap();
+    let why = "plugin.wasm: an import outside the plugin world";
+    assert_eq!(shown.problems, texts(&[why]));
+    assert!(pending.is_none());
+    // The copy's code, never the source's.
+    assert!(checked().starts_with(&home.dir.join(".").to_string_lossy().into_owned()));
+    assert!(checked().ends_with("plugin.wasm"), "{}", checked());
+    assert_eq!(listed(&home.dir), Vec::<String>::new());
+    // One that fits installs.
+    let fitting = checker(&tools, "fitting", "exit 0");
+    let (shown, pending) =
+        review(&home.dir, &home.file, &from, &none, (2, &fitting), &git).unwrap();
+    assert_eq!(shown.problems, Vec::<String>::new());
+    let staged = pending.as_ref().unwrap().staged.clone().unwrap();
+    assert_eq!(checked(), staged.join("plugin.wasm").to_string_lossy());
+    // Another problem first: the code is not looked at.
+    fs::remove_file(tools.join("checked")).unwrap();
+    let other = home.root.join("src").join("other");
+    write(
+        &other,
+        &[
+            (manifest::FILE, &manifest_text("dusk", "1.0.0", &code)),
+            ("plugin.wasm", "\0asm"),
+            ("link-target", "x"),
+        ],
+    );
+    std::os::unix::fs::symlink(other.join("link-target"), other.join("link")).unwrap();
+    let from = PluginFrom::Folder {
+        path: other.to_string_lossy().into_owned(),
+    };
+    let (shown, _) = review(&home.dir, &home.file, &from, &none, (3, &fitting), &git).unwrap();
+    assert!(!shown.problems.is_empty());
+    assert!(!tools.join("checked").exists());
+    // A dev plugin's own folder is checked, and with no code nothing runs.
+    let folder = source.to_string_lossy().into_owned();
+    let (shown, _) = review_dev(&home.dir, &home.file, &folder, &none, (4, &refusing)).unwrap();
+    assert_eq!(shown.problems, texts(&[why]));
+    assert_eq!(checked(), source.join("plugin.wasm").to_string_lossy());
+    fs::remove_file(tools.join("checked")).unwrap();
+    let data = home.root.join("src").join("data");
+    plugin(&data, "data", "1.0.0", json!({}));
+    let folder = data.to_string_lossy().into_owned();
+    let (shown, _) = review_dev(&home.dir, &home.file, &folder, &none, (5, &refusing)).unwrap();
+    assert_eq!(shown.problems, Vec::<String>::new());
+    assert!(!tools.join("checked").exists());
 }

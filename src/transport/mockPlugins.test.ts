@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PluginInfo, PluginReview, ServiceMessage } from "../protocol";
-import { addsOf, asksOf, asksOfGranted, mockPlugins } from "./mockPlugins";
+import { addsOf, asksOf, asksOfGranted, MOCK_PLUGIN_LOG, mockPlugins } from "./mockPlugins";
 
 // 31.2i: the mock service's plugins answer as `hive::plugins` would.
 
@@ -124,6 +124,21 @@ test("switches, grants and removal", () => {
   expect(plugins.remove("broken")).toEqual([
     { type: "plugin_failed", message: "No plugin broken" },
   ]);
+});
+
+test("docker's code has a log; turned on again, a plugin stopped for its crashes runs", () => {
+  const plugins = mockPlugins();
+  expect(plugins.log("docker")).toEqual([
+    { type: "plugin_log", id: "docker", text: MOCK_PLUGIN_LOG },
+  ]);
+  expect(plugins.log("dusk")).toEqual([{ type: "plugin_log", id: "dusk", text: "" }]);
+  const why = "it crashed 3 times in 10 minutes, last: it ended";
+  const [docker] = listed(plugins.messages()).filter((p) => p.id === "docker");
+  const stopped = mockPlugins([{ ...(docker as PluginInfo), stopped: why }]);
+  const off = listed(stopped.enable("docker", false))[0];
+  expect([off?.enabled, off?.stopped]).toEqual([false, why]);
+  const on = listed(stopped.enable("docker", true))[0];
+  expect([on?.enabled, on?.stopped]).toEqual([true, null]);
 });
 
 test("each kind is worded with how much of it is granted, and what a plugin adds", () => {

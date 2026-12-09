@@ -38,6 +38,7 @@ const docker: PluginInfo = {
     { permission: "notify", text: "Show notifications", granted: "nothing" },
   ],
   commands: [],
+  stopped: null,
 };
 
 const handmade: PluginInfo = {
@@ -114,6 +115,19 @@ test("each plugin with its switch, permissions, problems and log", () => {
   fireEvent.click(notify);
   expect(grant).toHaveBeenCalledWith("docker", "notify", true);
   expect(within(row).getByText("No log yet: the plugin's code has not run.")).toBeDefined();
+  // Its log is asked for each time it opens, and shown as the service sent it.
+  const getLog = spy("getPluginLog");
+  const log = within(row).getByText("Log").closest("details") as HTMLDetailsElement;
+  log.open = true;
+  fireEvent(log, new Event("toggle"));
+  expect(getLog).toHaveBeenCalledWith("docker");
+  act(() => apply({ type: "plugin_log", id: "docker", text: "[info] one\n" }));
+  expect(within(row).getByText("[info] one")).toBeDefined();
+  // Closed, it asks nothing.
+  const asked = getLog.mock.calls.length;
+  log.open = false;
+  fireEvent(log, new Event("toggle"));
+  expect(getLog.mock.calls.length).toBe(asked);
   // One copied by hand: its problem, no switch to turn on.
   const hand = screen.getByRole("listitem", { name: "handmade" });
   expect(within(hand).getByText("can't be used")).toBeDefined();
@@ -137,6 +151,27 @@ test("each plugin with its switch, permissions, problems and log", () => {
   act(() => useHive.setState({ grammarStops: [stop] }));
   const listed = screen.getByRole("list", { name: "Problems of Docker" });
   expect(within(listed).getByText(stop.message)).toBeDefined();
+});
+
+test("a plugin Hive turned off for its crashes says why, and may be turned on again", () => {
+  const enable = spy("enablePlugin");
+  render(<PluginsSettings />);
+  const why = "it crashed 3 times in 10 minutes, last: it ended (exit status: 3)";
+  show([{ ...docker, stopped: why }]);
+  const row = screen.getByRole("listitem", { name: "Docker" });
+  expect(within(row).getByText("turned off")).toBeDefined();
+  const problems = within(row).getByRole("list", { name: "Problems of Docker" });
+  expect(within(problems).getByText(`Hive turned its code off: ${why}`)).toBeDefined();
+  fireEvent.click(within(row).getByRole("button", { name: "Turn on again" }));
+  expect(enable).toHaveBeenCalledWith("docker", true);
+  // One Hive did not install has no button: it can't be turned on.
+  show([{ ...handmade, stopped: why }]);
+  const hand = screen.getByRole("listitem", { name: "handmade" });
+  expect(within(hand).queryByRole("button", { name: "Turn on again" })).toBeNull();
+  // Running again: neither.
+  show([docker]);
+  expect(screen.queryByText("turned off")).toBeNull();
+  expect(screen.queryByRole("list", { name: "Problems of Docker" })).toBeNull();
 });
 
 test("a kind partly granted is neither on nor off; a click grants all of it", () => {

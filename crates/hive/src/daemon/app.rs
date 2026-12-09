@@ -600,6 +600,8 @@ pub(super) async fn app_frame(
             state.resynced(session);
         }
         Ok(Control::SetSettings { settings }) => {
+            // A plugin's theme is a theme once the plugins are read (31.2c).
+            state.plugins_settled().await;
             // Held until the theme is sent, so a reload never comes between.
             let mut themes = state.themes.lock().await;
             let appearance = state.settings.get().0.appearance;
@@ -722,11 +724,15 @@ pub(super) async fn app_frame(
             state.reply(session, 0, &target);
         }
         Ok(Control::OpenTheme { id }) => {
+            let themes = state.themes.lock().await;
             let target = tokio::task::block_in_place(|| {
                 let dir = state.themes_dir();
-                let found = dir.and_then(|dir| theme::folder::file(&dir, &id).map(|_| dir));
+                let catalog = themes.catalog();
+                let found =
+                    dir.and_then(|dir| theme::folder::file(&dir, catalog, &id).map(|_| dir));
                 theme_target(&format!("{id}.json"), found)
             });
+            drop(themes);
             state.reply(session, 0, &target);
         }
         Ok(Control::OpenThemesFolder) => {
@@ -741,6 +747,7 @@ pub(super) async fn app_frame(
         }
         Ok(Control::PluginInstall { from }) => state.plugin_fetch(session, Fetch::Install(from)),
         Ok(Control::PluginCheckUpdates) => state.plugin_fetch(session, Fetch::Updates),
+        Ok(Control::GetPluginLog { id }) => state.reply(session, 0, &state.plugin_log(id)),
         Ok(Control::PluginConfirm { review }) => {
             state.plugin_change(session, Change::Confirm(review)).await;
         }
@@ -763,10 +770,20 @@ pub(super) async fn app_frame(
             let grant = Change::Grant(id, permission, granted);
             state.plugin_change(session, grant).await;
         }
-        // Its context (`host`, `worktree`) is 31.2f's, which runs the plugin's code.
+        // Run in the background: a command may take its plugin 30 s (31.2f).
         Ok(Control::RunPluginCommand {
-            plugin, command, ..
-        }) => state.run_plugin_command(session, plugin, command).await,
+            plugin,
+            command,
+            host,
+            worktree,
+        }) => {
+            let (state, session) = (state.clone(), session.clone());
+            let context = hive_protocol::plugin::host::PluginContext { host, worktree };
+            tokio::spawn(async move {
+                let named = (plugin, command);
+                state.run_plugin_command(&session, named, context).await;
+            });
+        }
         Ok(Control::GetShared) => {
             let shared = tokio::task::block_in_place(|| crate::shared::list(&state.shared_dir()));
             state.reply(session, 0, &shared);
@@ -1239,7 +1256,7 @@ pub(super) async fn app_frame(
             worktree,
             path,
             text,
-        }) => state.code_open(session, (worktree, path), text),
+        }) => state.code_open(session, (worktree, path), text).await,
         Ok(Control::CodeEdit {
             worktree,
             path,

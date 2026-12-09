@@ -533,17 +533,18 @@ pub fn union(a: &Permissions, b: &Permissions) -> Permissions {
 /// Fetches and checks `from` for the install dialog, nothing installed. `dir` is
 /// `~/.hive/plugins`, `file` `plugins.json`; `before` says what the installed plugin of an id
 /// was (from the catalog). A plugin with no problem is copied into a hidden folder of `dir`
-/// and checked there again, and comes back with its [`Pending`] to keep as review `review`.
+/// and checked there again, its code by `checker` (`hive-plugins`, when it is there, as `hive
+/// plugin check` does), and comes back with its [`Pending`] to keep as review `review`.
 pub fn review(
     dir: &Path,
     file: &Path,
     from: &PluginFrom,
     before: &dyn Fn(&str) -> Option<Before>,
-    review: u64,
+    (review, checker): (u64, &Path),
     git: &dyn Runner,
 ) -> Result<(PluginReview, Option<Pending>), String> {
     let fetched = fetch(dir, from, git)?;
-    let made = examine(dir, file, &fetched, before, review);
+    let made = examine(dir, file, &fetched, before, (review, checker));
     if let Some(temporary) = &fetched.temporary {
         let _ = git.remove(temporary);
     }
@@ -556,7 +557,7 @@ pub fn review_dev(
     file: &Path,
     folder: &str,
     before: &dyn Fn(&str) -> Option<Before>,
-    review: u64,
+    (review, checker): (u64, &Path),
 ) -> Result<(PluginReview, Option<Pending>), String> {
     let folder = located(folder)?;
     let fetched = Fetched {
@@ -566,7 +567,7 @@ pub fn review_dev(
         folder,
         temporary: None,
     };
-    examine(dir, file, &fetched, before, review)
+    examine(dir, file, &fetched, before, (review, checker))
 }
 
 /// [`review`] of what was fetched.
@@ -575,7 +576,7 @@ fn examine(
     file: &Path,
     fetched: &Fetched,
     before: &dyn Fn(&str) -> Option<Before>,
-    number: u64,
+    (number, checker): (u64, &Path),
 ) -> Result<(PluginReview, Option<Pending>), String> {
     let checked = check(&fetched.folder);
     let Some(manifest) = checked.manifest.clone() else {
@@ -620,6 +621,11 @@ fn examine(
         let into = hidden(dir, STAGING);
         problems.extend(stage(&fetched.folder, &manifest, checked.code, &into));
         staged = Some(into);
+    }
+    // The code last, in the folder installed (31.2f): it compiles the component.
+    let code = staged.as_deref().unwrap_or(&fetched.folder).join(WASM);
+    if problems.is_empty() && checked.code && checker.is_file() {
+        problems.extend(super::check_code(checker, &code).err());
     }
     let shown = dialog(&manifest, checked.code, fetched, problems, change, number);
     let pending = Pending {

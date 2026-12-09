@@ -585,6 +585,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Owner,
         ),
         (Control::PluginCheckUpdates, Owner),
+        (Control::GetPluginLog { id: "dusk".into() }, Owner),
         (
             Control::ListUninstall {
                 keep_data: true,
@@ -845,6 +846,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "PluginReview",
     "PluginUpdates",
     "PluginFailed",
+    "PluginLog",
     "PluginGrammars",
     "PluginCommandFailed",
     "Sharing",

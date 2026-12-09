@@ -55,6 +55,7 @@ const INSTALLED: Kept[] = [
     granted: NONE,
     contributes: COUNTS,
     commands: [],
+    stopped: null,
   },
   {
     id: "docker",
@@ -68,6 +69,7 @@ const INSTALLED: Kept[] = [
     granted: { ...NONE, process: ["docker"] },
     contributes: { ...COUNTS, commands: 1, views: 1, status: 1, code: true },
     commands: [],
+    stopped: null,
   },
   {
     id: "dusk",
@@ -81,8 +83,13 @@ const INSTALLED: Kept[] = [
     granted: NONE,
     contributes: { ...COUNTS, themes: 1 },
     commands: [],
+    stopped: null,
   },
 ];
+
+/** What `docker`'s code wrote to its log, as `get_plugin_log` answers it. */
+export const MOCK_PLUGIN_LOG =
+  "[info] listing the Compose containers of /home/mock/shop\n[warn] docker compose ps took 2.1 s\n";
 
 const PROBLEMS: PluginProblem[] = [
   { plugin: "broken", message: "hive-plugin.json: there is none" },
@@ -247,13 +254,18 @@ export function mockPlugins(given?: Kept[]) {
       problems = problems.filter((p) => p.plugin !== id);
       return [list(), { type: "plugin_problems", problems }];
     },
-    enable: (id: string, enabled: boolean) => changed(id, (p) => ({ ...p, enabled })),
+    // Turned on again, one Hive turned off for its crashes may run (`Hosts::reset`).
+    enable: (id: string, enabled: boolean) =>
+      changed(id, (p) => ({ ...p, enabled, stopped: enabled ? null : p.stopped })),
     grant: (id: string, permission: PluginPermission, granted: boolean) =>
       changed(id, (p) => {
         const asked = p.permissions[permission];
         const empty = Array.isArray(asked) ? [] : false;
         return { ...p, granted: { ...p.granted, [permission]: granted ? asked : empty } };
       }),
+    log: (id: string): ServiceMessage[] => [
+      { type: "plugin_log", id, text: id === "docker" ? MOCK_PLUGIN_LOG : "" },
+    ],
     updates(): ServiceMessage[] {
       const docker = plugins.find((p) => p.id === "docker" && p.version === "1.0.0");
       const updates = docker ? [{ id: "docker", url: DOCKER_URL, ref: "v1.1.0" }] : [];
@@ -276,5 +288,6 @@ function newPlugin(name: string, source: PluginInfo["source"]): Kept {
     granted: NONE,
     contributes: { ...COUNTS, grammars: 1, themes: 1 },
     commands: [],
+    stopped: null,
   };
 }

@@ -252,6 +252,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::PluginEnable { .. }
         | Control::PluginGrant { .. }
         | Control::PluginCheckUpdates
+        | Control::GetPluginLog { .. }
         | Control::PluginDev { .. }
         // Plugins are the owner's (31.2a): a teammate is sent none, so runs none (31.2d).
         | Control::RunPluginCommand { .. }
@@ -395,6 +396,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::PluginReview { .. }
         | Control::PluginUpdates { .. }
         | Control::PluginFailed { .. }
+        | Control::PluginLog { .. }
         | Control::PluginGrammars { .. }
         | Control::PluginCommandFailed { .. }
         | Control::Sharing { .. }
@@ -523,7 +525,7 @@ tables! {
             | ListThemes | CreateTheme | OpenTheme | OpenThemesFolder | RunPluginCommand
             | PluginInstall | PluginDev | PluginReview | PluginConfirm | PluginCancel
             | PluginRemove | PluginEnable | PluginGrant | PluginCheckUpdates | PluginUpdates
-            | PluginFailed
+            | PluginFailed | GetPluginLog | PluginLog
             | ListUninstall | Uninstall | ListAgents | AgentListed | AgentsListed | TerminalsKept
             | WatchTerminal | UnwatchTerminal
             | SubagentWorktrees | SessionUsage | UsageAlert | AddProjectFailed | DirCreated

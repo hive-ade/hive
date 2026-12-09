@@ -331,6 +331,7 @@ fn main() {
             commands::plugin_enable,
             commands::plugin_grant,
             commands::plugin_check_updates,
+            commands::get_plugin_log,
             commands::run_plugin_command,
             commands::title_bar_action,
             commands::show_notification,
