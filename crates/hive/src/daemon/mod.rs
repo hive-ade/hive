@@ -551,9 +551,12 @@ struct State {
     /// `~/.hive/plugins` (31.2a), beside the settings file; `None` on a remote service, which
     /// has no plugins (spike §4.7).
     plugins_dir: Option<PathBuf>,
-    /// The language servers of the plugins in use, each with its plugin's name (31.2c), after
-    /// the settings' own `code.servers`.
-    plugin_servers: std::sync::Mutex<Vec<(String, hive_protocol::CodeServerSetting)>>,
+    /// The language servers of the plugins in use (31.2c), after the settings' own
+    /// `code.servers` ([`State::code_view`]).
+    plugin_servers: std::sync::Mutex<Vec<crate::code::discover::PluginServer>>,
+    /// Whether the plugins were read once (31.2c): until then a new app's themes, a theme
+    /// setting and a file's language server wait for them, at most [`PLUGINS_WAIT`].
+    plugins_read: tokio::sync::watch::Sender<bool>,
     ports: Ports,
     /// The pull requests already offered for removing their worktree (17.27).
     offers: crate::offers::Offers,
@@ -649,6 +652,10 @@ struct Restore {
 /// How often the line provenance store writes what changed (27.5).
 const PROVENANCE_FLUSH: Duration = Duration::from_secs(2);
 
+/// How long a new app's themes, a theme setting and a file's language server wait for the
+/// plugins' first read (31.2c).
+const PLUGINS_WAIT: Duration = Duration::from_secs(1);
+
 impl State {
     fn new(
         bin_dir: PathBuf,
@@ -694,6 +701,7 @@ impl State {
             plugins_reload: Default::default(),
             plugins_dir: Some(settings_plugins),
             plugin_servers: Default::default(),
+            plugins_read: tokio::sync::watch::Sender::new(false),
             ports,
             offers,
             // In Hive's folder, with the open sessions: `<data>/seen.json`.
@@ -1199,6 +1207,8 @@ impl State {
     /// The themes, then the theme to show, to `session` (after the settings); nothing from a
     /// remote service.
     async fn send_themes(&self, session: &Session) {
+        // A plugin's theme set in the settings is not shown as missing while they are read.
+        self.plugins_settled().await;
         let sent = self.themes.lock().await;
         let local = self.themes_dir.is_some();
         for message in sent.messages().into_iter().filter(|_| local) {
@@ -1250,7 +1260,7 @@ impl State {
     /// plugins in use changed, the settings follow, their keymap's problems checked again
     /// (31.2d). Their servers are kept for the files opened next, and their themes are read
     /// again when those changed (31.2c).
-    async fn reload_plugins(&self) {
+    async fn reload_plugins(self: &Arc<Self>) {
         let Some(dir) = self.plugins_dir.clone() else {
             return;
         };
@@ -1258,7 +1268,16 @@ impl State {
         let file = dir.with_extension("json");
         let read = tokio::task::spawn_blocking(move || crate::plugins::Catalog::read(&dir, &file));
         // A read that panicked keeps the catalog as it was.
-        let Ok(catalog) = read.await else { return };
+        if let Ok(catalog) = read.await {
+            self.plugins_changed(catalog).await;
+        }
+        // Read once (or failed): nothing waits for them any longer.
+        self.plugins_read.send_replace(true);
+    }
+
+    /// Takes the plugins read again: what changed is sent, the settings, servers and themes
+    /// follow.
+    async fn plugins_changed(self: &Arc<Self>, catalog: crate::plugins::Catalog) {
         let (themes, servers) = (catalog.themes(), catalog.servers());
         let mut sent = self.plugins.lock().await;
         let themed = sent.catalog().themes() != themes;
@@ -1270,9 +1289,10 @@ impl State {
             self.to_app(0, &settings).await;
         }
         drop(sent);
-        // Taken by each file opened from now on (`code_view`); a server already running keeps
-        // going until it is idle.
+        // The servers follow at once: one whose plugin or grant is gone stops, and is never
+        // started again (`code::Manager::settings_changed`).
         *self.plugin_servers_held() = servers;
+        self.code_settings();
         if themed {
             self.reload_themes().await;
         }
@@ -1302,24 +1322,34 @@ impl State {
         self.reply(session, 0, &failed);
     }
 
+    /// Waits until the plugins were read once, at most [`PLUGINS_WAIT`] (a dev plugin's folder
+    /// on a mount that no longer answers never holds anything longer); at once on a remote
+    /// service, which has none.
+    async fn plugins_settled(&self) {
+        if self.plugins_dir.is_none() {
+            return;
+        }
+        let mut read = self.plugins_read.subscribe();
+        let _ = tokio::time::timeout(PLUGINS_WAIT, read.wait_for(|read| *read)).await;
+    }
+
     /// The settings as code intelligence uses them: `code.servers` with the plugins' servers
-    /// after the user's own (31.2c).
+    /// after the user's own (31.2c, `discover::view`).
     fn code_view(&self) -> hive_protocol::Settings {
         let (mut settings, _) = self.settings.get();
         let plugins = self.plugin_servers_held();
-        let theirs = plugins.iter().map(|(_, server)| server.clone());
-        settings.code.servers.extend(theirs);
+        settings.code = crate::code::discover::view(&settings.code, &plugins);
         settings
     }
 
-    /// The plugins' language servers, each with its plugin's name.
-    fn plugin_servers(&self) -> Vec<(String, hive_protocol::CodeServerSetting)> {
+    /// The plugins' language servers.
+    fn plugin_servers(&self) -> Vec<crate::code::discover::PluginServer> {
         self.plugin_servers_held().clone()
     }
 
     fn plugin_servers_held(
         &self,
-    ) -> std::sync::MutexGuard<'_, Vec<(String, hive_protocol::CodeServerSetting)>> {
+    ) -> std::sync::MutexGuard<'_, Vec<crate::code::discover::PluginServer>> {
         let held = self.plugin_servers.lock();
         held.unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -2525,6 +2555,41 @@ fn test_app(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The plugins' first read (31.2c): waited for at most [`PLUGINS_WAIT`], not at all once
+    /// done, nor on a remote service.
+    #[tokio::test]
+    async fn the_plugins_first_read_is_waited_for_at_most_a_second() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        let waited = || async {
+            let start = std::time::Instant::now();
+            state.plugins_settled().await;
+            start.elapsed()
+        };
+        let held = waited().await;
+        assert!(held >= PLUGINS_WAIT, "{held:?}");
+        // Read meanwhile: let go then, well before the deadline.
+        let read = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            read.plugins_read.send_replace(true);
+        });
+        let held = waited().await;
+        assert!(
+            held >= Duration::from_millis(100) && held < PLUGINS_WAIT,
+            "{held:?}"
+        );
+        // Read: at once.
+        assert!(waited().await < Duration::from_millis(100));
+        // A remote service has none to wait for.
+        let other = tempfile::tempdir().unwrap();
+        let mut remote = test_state(other.path());
+        Arc::get_mut(&mut remote).unwrap().plugins_dir = None;
+        let start = std::time::Instant::now();
+        remote.plugins_settled().await;
+        assert!(start.elapsed() < Duration::from_millis(100));
+    }
 
     #[test]
     fn comments_that_cannot_be_dropped_are_only_a_warning() {

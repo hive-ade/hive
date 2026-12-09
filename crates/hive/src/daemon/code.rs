@@ -67,12 +67,14 @@ impl State {
     /// `code_open`: opened now, on the frame loop, so the session's edits that follow find it;
     /// answered with the file's server's status off it (a server is found, which may run its
     /// `--version`).
-    pub(super) fn code_open(
+    pub(super) async fn code_open(
         self: &Arc<Self>,
         session: &Arc<Session>,
         (worktree, path): (String, String),
         text: String,
     ) {
+        // A plugin's language and server are known once the plugins are read (31.2c).
+        self.plugins_settled().await;
         let opened = tokio::task::block_in_place(|| {
             let error = |err: io::Error| {
                 let message = err.to_string();

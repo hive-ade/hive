@@ -128,6 +128,35 @@ const VERSION_LINE: usize = 200;
 pub struct Server {
     pub program: PathBuf,
     pub args: Vec<String>,
+    /// The settings' entry it was found from (the user's own or a plugin's, 31.2c); `None` for
+    /// Hive's table. A server whose entry is gone from the settings is never started again.
+    pub own: Option<CodeServerSetting>,
+}
+
+/// A plugin's language server (31.2c, spike §5.3): its plugin's id and name, and its entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginServer {
+    pub plugin: String,
+    pub name: String,
+    pub server: CodeServerSetting,
+}
+
+/// The settings code intelligence uses (31.2c): the user's own `code.servers`, which win, then
+/// the plugins' — but for one whose files are of a language of Hive's that is off (`code.off`):
+/// a plugin never turns on a language the user turned off.
+pub fn view(settings: &CodeSettings, plugins: &[PluginServer]) -> CodeSettings {
+    let mut view = settings.clone();
+    let off = |server: &CodeServerSetting| {
+        server.files.iter().any(|pattern| {
+            let extension = pattern.rsplit_once('.').map_or("", |(_, ext)| ext);
+            LANGUAGES.iter().any(|l| {
+                settings.off.iter().any(|off| off == l.id) && l.extensions.contains(&extension)
+            })
+        })
+    };
+    let theirs = plugins.iter().map(|p| &p.server).filter(|s| !off(s));
+    view.servers.extend(theirs.cloned());
+    view
 }
 
 /// The language of the file `path` (its name decides): the settings' first server whose
@@ -180,7 +209,8 @@ pub fn program(settings: &CodeSettings, language: &str) -> String {
     own.or(first).unwrap_or_default()
 }
 
-fn own<'s>(settings: &'s CodeSettings, language: &str) -> Option<&'s CodeServerSetting> {
+/// The settings' entry serving `language`, the first (the user's own before the plugins').
+pub fn own<'s>(settings: &'s CodeSettings, language: &str) -> Option<&'s CodeServerSetting> {
     settings.servers.iter().find(|s| s.language == language)
 }
 
@@ -190,7 +220,8 @@ pub fn find(settings: &CodeSettings, language: &str, root: &Path, path: &OsStr) 
     if let Some(own) = own(settings, language) {
         let program = absolute(&own.program, path)?;
         let args = own.args.clone();
-        return Some(Server { program, args });
+        let own = Some(own.clone());
+        return Some(Server { program, args, own });
     }
     let known = LANGUAGES.iter().find(|l| l.id == language)?;
     known.servers.iter().find_map(|candidate| {
@@ -203,7 +234,11 @@ pub fn find(settings: &CodeSettings, language: &str, root: &Path, path: &OsStr) 
             return None;
         }
         let args = candidate.args.iter().map(|&a| a.to_owned()).collect();
-        Some(Server { program, args })
+        Some(Server {
+            program,
+            args,
+            own: None,
+        })
     })
 }
 
@@ -299,21 +334,23 @@ pub fn version(program: &Path) -> Option<String> {
     status.success().then_some(line)
 }
 
-/// Every server Settings shows: the settings' own, then the plugins' (`plugins`, each with its
-/// plugin's name, 31.2c), then Hive's, each found on `path` or not.
+/// Every server Settings shows: the settings' own, then the plugins' (31.2c), then Hive's, each
+/// found on `path` or not.
 pub fn list(
     settings: &CodeSettings,
-    plugins: &[(String, CodeServerSetting)],
+    plugins: &[PluginServer],
     path: &OsStr,
 ) -> Vec<CodeServerInfo> {
     let own = settings.servers.iter().map(|own| {
         let found = absolute(&own.program, path);
         info(&own.language, &own.program, found, None)
     });
-    let theirs = plugins.iter().map(|(plugin, server)| {
+    let theirs = plugins.iter().map(|plugin| {
+        let server = &plugin.server;
         let found = absolute(&server.program, path);
         let mut shown = info(&server.language, &server.program, found, None);
-        let from = format!("From the plugin {plugin}");
+        // By its id too: two plugins may have one name.
+        let from = format!("From the plugin {} ({})", plugin.name, plugin.plugin);
         shown.note = Some(match shown.note {
             Some(note) => format!("{from}. {note}"),
             None => from,

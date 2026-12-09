@@ -42,65 +42,63 @@ async fn a_plugins_theme_is_listed_and_shown_and_its_server_runs_in_an_allowed_p
         "granted": {"process": ["fake-lsp"]},
     }}});
     std::fs::write(env.path("data/hive/plugins.json"), installed.to_string()).unwrap();
+    // The theme set already: an app that connects while the plugins are read at start gets it,
+    // never its fallback (an error toast, One Dark kept as the launch look).
+    let set = json!({"appearance": {"theme": "dusk-pack.dawn"}});
+    std::fs::write(env.path("data/hive/settings.json"), set.to_string()).unwrap();
     let path = format!("{}:/usr/bin:/bin", bin.display());
     let mut daemon = env.daemon_with(env.hive().env("PATH", path));
-    let mut app = env.connect(Role::App).await;
-    // Read in the background: the plugin first, usable and in use…
-    let plugins = loop {
-        if let Control::Plugins { plugins } = app.plugin_control().await
-            && !plugins.is_empty()
-        {
-            break plugins;
-        }
+    // Its settings are not the defaults: passed over with the frames before the themes.
+    let mut app = env.handshake(Role::App).await;
+    let Control::Themes { themes, .. } = app.theme_control().await else {
+        panic!("no themes first");
     };
-    assert!(plugins[0].enabled && plugins[0].usable, "{plugins:?}");
-    // …then the themes list gains its theme (asked again until the themes are read again; at
-    // most for TIMEOUT, so a service that never reads them again fails, not hangs).
-    let deadline = std::time::Instant::now() + crate::common::TIMEOUT;
-    loop {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the plugin's theme was never listed"
-        );
-        app.send(0, Control::ListThemes).await;
-        if let Control::Themes { themes, .. } = app.theme_control().await
-            && let Some(dawn) = themes.iter().find(|t| t.id == "dusk-pack.dawn")
-        {
-            assert_eq!(dawn.plugin.as_deref(), Some("Dusk Pack"));
-            assert_eq!(
-                (dawn.name.as_str(), dawn.appearance),
-                ("Dawn", Appearance::Light)
-            );
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    let mut settings = Settings::default();
-    settings.appearance.theme = "dusk-pack.dawn".into();
-    app.send(0, Control::SetSettings { settings }).await;
-    assert!(matches!(app.control().await.1, Control::Settings { .. }));
-    let shown = loop {
-        if let Control::Theme {
-            shown: Shown::Light,
-            light: Some(light),
-            ..
-        } = app.theme_control().await
-        {
-            break light;
-        }
+    let dawn = themes.iter().find(|t| t.id == "dusk-pack.dawn").unwrap();
+    let plugin = dawn.plugin.as_ref().unwrap();
+    assert_eq!(
+        (plugin.id.as_str(), plugin.name.as_str()),
+        ("dusk-pack", "Dusk Pack")
+    );
+    assert_eq!(
+        (dawn.name.as_str(), dawn.appearance),
+        ("Dawn", Appearance::Light)
+    );
+    let Control::Theme {
+        shown: Shown::Light,
+        light: Some(shown),
+        ..
+    } = app.theme_control().await
+    else {
+        panic!("not the light theme");
     };
     assert_eq!(
         (shown.id.as_str(), shown.fallback),
         ("dusk-pack.dawn", false)
     );
     assert_eq!(shown.vars["--accent"], "#a626a4");
+    // Set again, it is a theme too (back to One Dark first).
+    let mut settings = Settings::default();
+    app.send(
+        0,
+        Control::SetSettings {
+            settings: settings.clone(),
+        },
+    )
+    .await;
+    assert!(matches!(app.control().await.1, Control::Settings { .. }));
+    settings.appearance.theme = "dusk-pack.dawn".into();
+    app.send(0, Control::SetSettings { settings }).await;
+    assert!(matches!(app.control().await.1, Control::Settings { .. }));
     // Settings lists its server, saying whose it is.
     app.send(0, Control::ListCodeServers).await;
     let Control::CodeServers { servers } = app.control().await.1 else {
         panic!("no servers");
     };
     let theirs = servers.iter().find(|s| s.program == "fake-lsp").unwrap();
-    assert_eq!(theirs.note.as_deref(), Some("From the plugin Dusk Pack"));
+    assert_eq!(
+        theirs.note.as_deref(),
+        Some("From the plugin Dusk Pack (dusk-pack)")
+    );
     // Started only once the project is allowed (Q4), as any server.
     follow(&mut app, &root).await;
     app.send(0, open(&root, "a.fk", "hello\n")).await;

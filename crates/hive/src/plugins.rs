@@ -21,11 +21,12 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use hive_protocol::Control;
 use hive_protocol::plugin::{Permissions, PluginCommand, PluginInfo, PluginProblem, PluginSource};
-use hive_protocol::{CodeServerSetting, Control};
 use serde_json::Value as Json;
 
 use crate::changes::open_nonblocking;
+use crate::code::discover::PluginServer;
 use crate::git::read_limited;
 pub use manifest::Manifest;
 pub use store::{Entry, Installed};
@@ -152,7 +153,8 @@ pub fn check(folder: &Path) -> Checked {
                         let (errors, parent) = crate::theme::errors(file, &bytes);
                         problems.extend(errors);
                         let parent = parent.as_deref();
-                        problems.extend(parent.and_then(|p| extends(manifest, file, p)));
+                        let (id, themes) = (&manifest.id, &manifest.themes);
+                        problems.extend(parent.and_then(|p| extends(id, themes, file, p)));
                     }
                     Err(e) => problems.push(format!("{file}: {e}")),
                 }
@@ -189,16 +191,15 @@ fn theme_id(plugin: &str, file: &str) -> Option<String> {
     })
 }
 
-/// The problem of the theme `file` of `manifest` extending `parent` (spike §5.2): a built-in,
-/// a user's theme (which only the user's Mac has) or one of the plugin's own, never another
-/// plugin's.
-fn extends(manifest: &Manifest, file: &str, parent: &str) -> Option<String> {
+/// The problem of the theme `file` of the plugin `id`, whose theme files are `themes`,
+/// extending `parent` (spike §5.2): a built-in, a user's theme (which only the user's Mac has)
+/// or one of the plugin's own, never another plugin's. `<plugin>.<name>` is read as a plugin's.
+pub fn extends(id: &str, themes: &[String], file: &str, parent: &str) -> Option<String> {
     let (plugin, _) = parent.split_once('.')?;
-    let own = manifest
-        .themes
+    let own = themes
         .iter()
-        .any(|f| theme_of(&manifest.id, f).as_deref() == Some(parent));
-    if plugin != manifest.id {
+        .any(|f| theme_of(id, f).as_deref() == Some(parent));
+    if plugin != id {
         Some(format!(
             "{file}: extends {parent}, another plugin's theme: a plugin's theme extends a built-in, a theme of yours or one of its own"
         ))
@@ -529,8 +530,8 @@ impl Catalog {
             .filter(|plugin| plugin.enabled().is_some())
     }
 
-    /// The themes of the plugins in use, to read (31.2c, spike §5.2).
-    pub fn themes(&self) -> Vec<crate::theme::PluginThemes> {
+    /// The themes of the plugins in use, to read, and every plugin's id (31.2c, spike §5.2).
+    pub fn themes(&self) -> crate::theme::Plugins {
         let themes = self.enabled().filter_map(|plugin| {
             let manifest = plugin.enabled()?;
             Some(crate::theme::PluginThemes {
@@ -540,18 +541,25 @@ impl Catalog {
                 files: manifest.themes.clone(),
             })
         });
-        themes.filter(|plugin| !plugin.files.is_empty()).collect()
+        crate::theme::Plugins {
+            themes: themes.filter(|plugin| !plugin.files.is_empty()).collect(),
+            known: self.plugins.iter().map(|p| p.info.id.clone()).collect(),
+        }
     }
 
-    /// The language servers of the plugins in use, each with its plugin's name (31.2c, spike
-    /// §5.3): only those whose program the user granted (`process`).
-    pub fn servers(&self) -> Vec<(String, CodeServerSetting)> {
+    /// The language servers of the plugins in use (31.2c, spike §5.3): only those whose program
+    /// the user granted (`process`).
+    pub fn servers(&self) -> Vec<PluginServer> {
         let mut servers = Vec::new();
         for plugin in self.enabled() {
             let manifest = plugin.enabled().map(|m| m.servers.iter()).into_iter();
             let granted = &plugin.granted().process;
             let ran = manifest.flatten().filter(|s| granted.contains(&s.program));
-            servers.extend(ran.map(|server| (plugin.info.name.clone(), server.clone())));
+            servers.extend(ran.map(|server| PluginServer {
+                plugin: plugin.info.id.clone(),
+                name: plugin.info.name.clone(),
+                server: server.clone(),
+            }));
         }
         servers
     }

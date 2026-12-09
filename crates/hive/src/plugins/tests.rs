@@ -938,11 +938,26 @@ fn check_command_says_what_it_found() {
         "dusk",
         json!({"name": "Dusk \u{202e}pack", "permissions": {"files": "read", "process": ["docker"]}}),
     );
+    // A name that turns the text around is refused (31.2c's review), and a value quoted in a
+    // problem prints its invisible characters as spaces.
+    assert_eq!(
+        run(dir),
+        (
+            false,
+            "dusk 1.0.0: \nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker\nproblem: hive-plugin.json: name must be 1 to 64 characters, without control or invisible characters (got \"Dusk  pack\")\n1 problem\n"
+                .to_owned()
+        )
+    );
+    plugin(
+        dir,
+        "dusk",
+        json!({"name": "Dusk pack", "permissions": {"files": "read", "process": ["docker"]}}),
+    );
     assert_eq!(
         run(dir),
         (
             true,
-            "dusk 1.0.0: Dusk  pack\nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker\nok\n"
+            "dusk 1.0.0: Dusk pack\nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker\nok\n"
                 .to_owned()
         )
     );
@@ -1070,9 +1085,10 @@ fn only_the_plugins_in_use_give_their_themes_and_granted_servers() {
         "broken": {"enabled": true, "source": {"kind": "folder", "path": abs("broken")}},
     }));
     let catalog = hive.read();
-    // Only an enabled, usable plugin with themes.
+    // Only an enabled, usable plugin with themes; every plugin read is known.
+    let themes = catalog.themes();
     assert_eq!(
-        catalog.themes(),
+        themes.themes,
         [crate::theme::PluginThemes {
             id: "on".into(),
             name: "Dusk".into(),
@@ -1080,7 +1096,13 @@ fn only_the_plugins_in_use_give_their_themes_and_granted_servers() {
             files: vec!["themes/dawn.json".into()],
         }]
     );
+    assert_eq!(themes.known, ["bare", "broken", "off", "on"]);
     // Only the program the user granted runs.
     let granted = serde_json::from_value(server("prisma-ls")).unwrap();
-    assert_eq!(catalog.servers(), [("Dusk".to_owned(), granted)]);
+    let theirs = PluginServer {
+        plugin: "on".into(),
+        name: "Dusk".into(),
+        server: granted,
+    };
+    assert_eq!(catalog.servers(), [theirs]);
 }
