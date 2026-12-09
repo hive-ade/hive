@@ -86,6 +86,94 @@ async fn the_plugins_are_sent_after_the_themes() {
     assert!(daemon.wait_exit().success());
 }
 
+/// The next `settings`' keymap and problems, skipping every other message.
+async fn keymap_problems(app: &mut crate::common::Conn) -> (serde_json::Value, Vec<String>) {
+    loop {
+        if let (_, Control::Settings { settings, problems }) = app.control().await {
+            return (settings.keymap.0, problems);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_plugin_in_use_has_its_commands_bound_and_answered_until_its_code_runs() {
+    let env = Env::new();
+    let dir = env.path("data/hive/plugins");
+    let commands = |id: &str| {
+        let mut manifest = valid(id);
+        manifest["name"] = json!(if id == "docker" { "Docker" } else { "Off" });
+        manifest["commands"] = json!([{"id": "restart", "label": "Restart container"}]);
+        manifest
+    };
+    for id in ["docker", "off"] {
+        plugin(&dir.join(id), commands(id));
+        // A command that is not a view's is the plugin's code.
+        std::fs::write(dir.join(id).join("plugin.wasm"), b"\0asm").unwrap();
+    }
+    let entry = |enabled| json!({"enabled": enabled, "source": {"kind": "folder", "path": "/p"}});
+    let installed = json!({"plugins": {"docker": entry(true), "off": entry(false)}});
+    std::fs::write(env.path("data/hive/plugins.json"), installed.to_string()).unwrap();
+    let keymap = json!({"docker.restart": "ctrl+alt+r", "off.restart": "ctrl+alt+o"});
+    let settings = json!({"keymap": keymap});
+    std::fs::write(env.path("data/hive/settings.json"), settings.to_string()).unwrap();
+    let mut daemon = env.daemon();
+    let mut app = env.handshake(Role::App).await;
+    // Read at start in the background: once read, the settings come again, a command of the
+    // plugin in use no longer a problem; the disabled plugin's still is. The file's entries
+    // stay as written until a save.
+    let off = r#"keymap: Hive has no command "off.restart""#.to_owned();
+    loop {
+        let (read, problems) = keymap_problems(&mut app).await;
+        assert_eq!(read, keymap);
+        if problems == [off.clone()] {
+            break;
+        }
+        // Before the plugins are read, every plugin's command is unknown.
+        assert_eq!(problems.len(), 2, "{problems:?}");
+    }
+    // A save normalises the plugin in use's entry only.
+    let saved = hive_protocol::Settings {
+        keymap: hive_protocol::keymap::Keymap(keymap.clone()),
+        ..Default::default()
+    };
+    app.send(0, Control::SetSettings { settings: saved }).await;
+    let (read, problems) = keymap_problems(&mut app).await;
+    let normalised = json!({"docker.restart": "Ctrl+Alt+R", "off.restart": "ctrl+alt+o"});
+    assert_eq!((read, problems), (normalised, vec![off]));
+
+    // Running a command: until `hive-plugins` (31.2f), why it did not run.
+    let run = |plugin: &str| Control::RunPluginCommand {
+        plugin: plugin.into(),
+        command: "restart".into(),
+        host: None,
+        worktree: Some("/r".into()),
+    };
+    app.send(0, run("docker")).await;
+    let failed = Control::PluginCommandFailed {
+        plugin: "docker".into(),
+        command: "restart".into(),
+        message: "Docker: Restart container: the plugin is not running".into(),
+    };
+    assert_eq!(app.control().await, (0, failed));
+    app.send(0, run("off")).await;
+    let failed = Control::PluginCommandFailed {
+        plugin: "off".into(),
+        command: "restart".into(),
+        message: r#"No plugin in use has the command "off.restart""#.into(),
+    };
+    assert_eq!(app.control().await, (0, failed));
+    // An unknown one, quoted clipped and escaped.
+    let long = format!("x\n{}", "y".repeat(100));
+    app.send(0, run(&long)).await;
+    let Control::PluginCommandFailed { message, .. } = app.control().await.1 else {
+        panic!("expected plugin_command_failed");
+    };
+    assert!(message.starts_with(r#"No plugin in use has the command "x\nyyy"#));
+    assert!(message.ends_with("y…\""), "{message}");
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
 #[tokio::test]
 async fn the_plugins_folder_is_made_private_at_start() {
     let env = Env::new();
@@ -135,6 +223,20 @@ async fn a_remote_service_has_no_plugins() {
         }
     }
     assert!(!env.path("data/hive/plugins").exists());
+    // Nor runs a plugin's command (31.2d).
+    let run = Control::RunPluginCommand {
+        plugin: "docker".into(),
+        command: "restart".into(),
+        host: None,
+        worktree: None,
+    };
+    app.send(0, run).await;
+    let failed = Control::PluginCommandFailed {
+        plugin: "docker".into(),
+        command: "restart".into(),
+        message: "Plugins are this Mac's: a remote host has none".into(),
+    };
+    assert_eq!(app.control().await, (0, failed));
     drop(app);
     assert!(daemon.wait_exit().success());
 }

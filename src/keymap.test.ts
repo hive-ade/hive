@@ -1,25 +1,31 @@
 import { expect, test } from "bun:test";
 import samples from "../crates/hive-protocol/tests/chords.json";
 import { asMac } from "../test/mac";
+import { pluginInfo } from "../test/plugins";
 import {
   altGr,
   type Bindable,
+  bindablesOf,
   bindings,
   COMMAND_IDS,
+  COMMAND_TABLE,
   chordOf,
   chordString,
   chordText,
   conflicts,
+  effective,
   entries,
   FIXED,
   keymapProblems,
   overlap,
   parseChord,
   platform,
+  pluginBindables,
   presses,
   withChords,
 } from "./keymap";
 import { COMMANDS } from "./shortcuts";
+import { DEFAULT_SETTINGS, initialState, useHive } from "./store";
 
 const RUST = `${import.meta.dir}/../crates/hive-protocol/src/keymap.rs`;
 
@@ -291,4 +297,54 @@ test("the mock's problems: valid entries say nothing", () => {
     'keymap.palette: "Cmd+K": Cmd exists only on macOS',
   ]);
   expect(keymapProblems([1], "mac")).toEqual([]);
+});
+
+test("the plugins in use add their commands after the app's, with no default (31.2d)", () => {
+  const restart = { id: "restart", label: "Restart container" };
+  const plugins = [
+    pluginInfo("docker", "Docker", [restart, { id: "logs", label: "Show logs" }]),
+    pluginInfo("off", "Off", [restart], { enabled: false }),
+    pluginInfo("broken", "Broken", [restart], { usable: false }),
+  ];
+  expect(pluginBindables(plugins)).toEqual([
+    {
+      id: "docker.restart",
+      label: "Docker: Restart container",
+      context: "any",
+      defaults: { windows: [], mac: [] },
+      plugin: { id: "docker", command: "restart" },
+    },
+    {
+      id: "docker.logs",
+      label: "Docker: Show logs",
+      context: "any",
+      defaults: { windows: [], mac: [] },
+      plugin: { id: "docker", command: "logs" },
+    },
+  ]);
+  // After the app's own, worked out again only for another list.
+  const all = bindablesOf(plugins);
+  expect(all.slice(0, COMMAND_TABLE.length)).toEqual([...COMMAND_TABLE]);
+  const added = all.slice(COMMAND_TABLE.length).map((c) => c.id);
+  expect(added).toEqual(["docker.restart", "docker.logs"]);
+  expect(bindablesOf(plugins)).toBe(all);
+  expect(bindablesOf([])).toEqual([...COMMAND_TABLE]);
+  // Bound by the user only; the effective chords follow the plugin list.
+  const keymap = { "docker.restart": "ctrl+alt+r", "off.restart": "Ctrl+Alt+O" };
+  const settings = { ...DEFAULT_SETTINGS, keymap };
+  useHive.setState({ settings, plugins: { plugins, problems: [] } });
+  try {
+    expect(effective().get("docker.restart")).toEqual({ chords: ["Ctrl+Alt+R"], user: true });
+    expect(effective().get("docker.logs")).toEqual({ chords: [], user: false });
+    expect(effective().has("off.restart")).toBe(false);
+    useHive.setState({ plugins: { plugins: [], problems: [] } });
+    expect(effective().has("docker.restart")).toBe(false);
+  } finally {
+    useHive.setState(initialState, true);
+  }
+  // The mock's problems: only an in-use plugin's command is known.
+  expect(keymapProblems(keymap, "windows", ["docker.restart"])).toEqual([
+    'keymap: Hive has no command "off.restart"',
+  ]);
+  expect(keymapProblems(keymap, "windows")).toHaveLength(2);
 });
