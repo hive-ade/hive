@@ -23,6 +23,7 @@ import { paneState } from "../tabs";
 import { transport } from "../transport";
 import { type EditBuffer, isFor, resolve } from "./buffer";
 import { type CodeSync, keepCodeSync, startCodeSync } from "./codeSync";
+import { completion } from "./completion";
 import { createEditor, type Editor, restoreView, revealAt, revealLine, snapshot } from "./editor";
 import { hoverInfo } from "./hover";
 import { lineMenu, trackView } from "./lineAuthor";
@@ -126,7 +127,18 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     // a folder project, whose rail has no References view (23.1).
     const folder = useHive.getState().projects?.[worktree]?.folder;
     const nav = folder ? [] : navigation({ worktree, path, on, seq: code.seq });
-    const extra = [menu, hover, found.extension, nav];
+    // Completion (31.5), asked of the same host about the buffer as it is (its edits waiting
+    // sent first); never asked of a teammate's Hive, which refuses (as occurrences).
+    const complete = completion({
+      on,
+      allowed: () => shownRole({ host: on, links: useHive.getState().links }) === "owner",
+      complete: (id, offset, explicit) =>
+        transport.complete(id, worktree, path, code.seq(), offset, explicit, on),
+      resolve: (id, of, index) =>
+        transport.resolveCompletion(id, worktree, path, code.seq(), of, index, on),
+      cancel: (id) => void transport.cancelQuery(id, on),
+    });
+    const extra = [menu, hover, found.extension, nav, complete];
     const created = createEditor(at, path, file.doc, { ...events, select: selectIn(file) }, extra);
     editor.current = created;
     const untrack = trackView(file, created.view);

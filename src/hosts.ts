@@ -80,6 +80,8 @@ export const REMOTE_TYPES = [
   "occurrences",
   "code_diagnostics",
   "hover_info",
+  "completions",
+  "completion_doc",
   "references",
   "definition",
   "symbols",

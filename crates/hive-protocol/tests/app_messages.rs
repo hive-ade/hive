@@ -124,6 +124,8 @@ sort! {
         | FindOccurrences
         | CancelQuery
         | Hover
+        | Complete
+        | ResolveCompletion
         | FindReferences
         | FindDefinition
         | Outline
@@ -249,6 +251,8 @@ sort! {
         | Occurrences
         | CodeDiagnostics
         | HoverInfo
+        | Completions
+        | CompletionDoc
         | References
         | Definition
         | Symbols
@@ -1020,6 +1024,30 @@ fn samples() -> Vec<Control> {
             id: 7,
             markdown: s("```rust\nfn main()\n```"),
             range: Some(CodeRange { from: 3, to: 7 }),
+        },
+        Completions {
+            id: 10,
+            from: 4,
+            items: vec![CompletionItem {
+                label: s("console"),
+                detail: Some(s("var console: Console")),
+                edit: CodeChange {
+                    from: 4,
+                    to: 6,
+                    text: s("console"),
+                },
+                edits: vec![CodeChange {
+                    from: 0,
+                    to: 0,
+                    text: s("import { console } from \"./log\";\n"),
+                }],
+            }],
+            incomplete: false,
+        },
+        CompletionDoc {
+            id: 11,
+            markdown: s("```typescript\nvar console: Console\n```"),
+            edits: vec![],
         },
         Occurrences {
             id: 8,

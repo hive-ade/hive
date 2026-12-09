@@ -66,6 +66,7 @@ pub const COMMAND_IDS: &[&str] = &[
     "find-references",
     "next-diagnostic",
     "previous-diagnostic",
+    "complete",
 ];
 
 /// The longest shortcut, and the longest piece of user text quoted in a problem, in bytes.

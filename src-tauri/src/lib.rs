@@ -2471,6 +2471,46 @@ impl Host {
         self.link().send(0, &hover)
     }
 
+    /// The completions at the offset `at` of the open file's text at `seq`, `explicit` when the
+    /// keymap asked (31.5); the answer arrives as `completions` with `id`.
+    pub fn complete(
+        &self,
+        id: u64,
+        (worktree, path): (String, String),
+        seq: u64,
+        (at, explicit): (u32, bool),
+    ) -> Result<(), String> {
+        let complete = Control::Complete {
+            id,
+            worktree,
+            path,
+            seq,
+            at,
+            explicit,
+        };
+        self.link().send(0, &complete)
+    }
+
+    /// The docs of item `index` of the completion `completion` (31.5); the answer arrives as
+    /// `completion_doc` with `id`.
+    pub fn resolve_completion(
+        &self,
+        id: u64,
+        (worktree, path): (String, String),
+        seq: u64,
+        (completion, index): (u64, u32),
+    ) -> Result<(), String> {
+        let resolve = Control::ResolveCompletion {
+            id,
+            worktree,
+            path,
+            seq,
+            completion,
+            index,
+        };
+        self.link().send(0, &resolve)
+    }
+
     /// The occurrences of the symbol at the offset `at` of the open file's text at `seq`
     /// (30.2b); the answer arrives as `occurrences` with `id`.
     pub fn find_occurrences(
@@ -3427,6 +3467,8 @@ const REMOTE_TO_UI: &[&str] = &[
     "occurrences",
     "code_diagnostics",
     "hover_info",
+    "completions",
+    "completion_doc",
     "references",
     "definition",
     "symbols",
@@ -4056,6 +4098,36 @@ pub mod commands {
         at: u32,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.hover(id, worktree, path, seq, at)
+    }
+
+    /// `cursor`: the offset asked about and whether the keymap asked (31.5).
+    #[tauri::command]
+    pub fn complete(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        cursor: (u32, bool),
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .complete(id, (worktree, path), seq, cursor)
+    }
+
+    /// `item`: the completion's id and the item's place in it (31.5).
+    #[tauri::command]
+    pub fn resolve_completion(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        worktree: String,
+        path: String,
+        seq: u64,
+        item: (u64, u32),
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .resolve_completion(id, (worktree, path), seq, item)
     }
 
     #[tauri::command]
