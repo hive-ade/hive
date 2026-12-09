@@ -277,6 +277,7 @@ sort! {
         | PluginUpdates
         | PluginFailed
         | PluginLog
+        | Layout
         | PluginGrammars
         | PluginCommandFailed
         | Sharing
@@ -1246,6 +1247,24 @@ fn samples() -> Vec<Control> {
         PluginLog {
             id: s("dusk-pack"),
             text: m(),
+        },
+        Layout {
+            slots: [(s("statusbar.left"), vec![s("statusbar.version")])].into(),
+            changes: vec![
+                plugin::LayoutChange {
+                    id: s("statusbar.version"),
+                    by: s("tidy"),
+                    to: Some(s("statusbar.left")),
+                    order: 0,
+                },
+                plugin::LayoutChange {
+                    id: s("titlebar.update"),
+                    by: String::new(),
+                    to: None,
+                    order: 0,
+                },
+            ],
+            problems: vec![m()],
         },
         PluginGrammars {
             grammars: vec![plugin::PluginGrammar {

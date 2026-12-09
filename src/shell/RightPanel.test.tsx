@@ -21,6 +21,7 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { asMac } from "../../test/mac";
 import { expectClearButton } from "../../test/searchClear";
+import { DEFAULT_LAYOUT } from "../layout";
 import type { ChangedFile, Changes, FileText, SearchResults } from "../protocol";
 import { apply } from "../reduce";
 import { initialState, select, setOpenFile, setPanelView, setRightPanel, useHive } from "../store";
@@ -1871,4 +1872,116 @@ test("the diff's header shows a chip for each other person's count of seen files
   ]);
   const label = document.querySelector(".seen-label") as HTMLElement;
   expect(label.firstElementChild?.className).toBe("seen-by");
+});
+
+// 31.2e: the layout orders the rail's icons and hides some; the app only applies it.
+const PANEL_IDS = [
+  ["panel.files", "Files"],
+  ["panel.changes", "Diff"],
+  ["panel.comments", "Comments"],
+  ["panel.scripts", "Scripts"],
+  ["panel.references", "References"],
+  ["panel.pulls", "PRs"],
+  ["panel.actions", "Actions"],
+  ["panel.sessions", "Sessions"],
+] as const;
+const RAIL = DEFAULT_LAYOUT.slots["panel.rail"] as string[];
+const railed = (rail: string[]) =>
+  apply({
+    type: "layout",
+    ...DEFAULT_LAYOUT,
+    slots: { ...DEFAULT_LAYOUT.slots, "panel.rail": rail },
+  });
+const railLabels = () =>
+  [...screen.getByRole("tablist", { name: "Panel" }).querySelectorAll('[role="tab"]')].map((t) =>
+    t.getAttribute("aria-label"),
+  );
+
+test("the layout hides each rail icon and moves each one (31.2e)", () => {
+  render(<RightPanel />);
+  for (const [id, label] of PANEL_IDS) {
+    act(() => railed(RAIL.filter((x) => x !== id)));
+    expect(railLabels()).toHaveLength(7);
+    expect(railLabels()).not.toContain(label);
+    act(() => railed([...RAIL.filter((x) => x !== id), id]));
+    expect(railLabels().at(-1)).toBe(label);
+    act(() => railed([id, ...RAIL.filter((x) => x !== id)]));
+    expect(railLabels()[0]).toBe(label);
+  }
+  // An id the rail does not know (a plugin's view, 31.2h) shows no icon here.
+  act(() => railed(["dock.list", ...RAIL]));
+  expect(railLabels()).toHaveLength(8);
+});
+
+test("a view whose icon is hidden still shows when opened; the arrows start from the ends", () => {
+  render(<RightPanel />);
+  act(() => {
+    railed(RAIL.filter((x) => x !== "panel.comments"));
+    setPanelView("comments");
+    setRightPanel("files");
+  });
+  expect(document.querySelector(".panel-title")?.textContent).toBe("Comments");
+  expect(selectedIcons()).toEqual([]);
+  // The rail's first icon keeps the Tab stop.
+  const stops = () => screen.getAllByRole("tab").filter((t) => t.getAttribute("tabindex") === "0");
+  expect(stops().map((t) => t.getAttribute("aria-label"))).toEqual(["Files"]);
+  const press = (key: string) => {
+    act(() => setPanelView("comments"));
+    fireEvent.keyDown(stops()[0] as HTMLElement, { key });
+  };
+  press("ArrowUp");
+  expect(selectedIcons()).toEqual(["Sessions"]);
+  press("End");
+  expect(selectedIcons()).toEqual(["Sessions"]);
+  press("ArrowDown");
+  expect(selectedIcons()).toEqual(["Files"]);
+  press("Home");
+  expect(selectedIcons()).toEqual(["Files"]);
+  // Every icon hidden: an empty rail, whose keys do nothing; the view still shows.
+  act(() => {
+    railed([]);
+    setPanelView("comments");
+  });
+  expect(railLabels()).toEqual([]);
+  fireEvent.keyDown(screen.getByRole("tablist", { name: "Panel" }), { key: "ArrowDown" });
+  expect(useHive.getState().panelView).toBe("comments");
+  expect(document.querySelector(".panel-title")?.textContent).toBe("Comments");
+});
+
+test("a hidden view no command opened gives way to the rail's first (31.2e)", () => {
+  render(<RightPanel />);
+  // The default view, Files, with its icon hidden: the panel opens on the rail's first.
+  act(() => {
+    railed(RAIL.filter((x) => x !== "panel.files"));
+    setRightPanel("files");
+  });
+  expect(useHive.getState().panelViewOpened).toBeNull();
+  expect(document.querySelector(".panel-title")?.textContent).toBe("Diff");
+  expect(selectedIcons()).toEqual(["Diff"]);
+  // A view a worktree remembered, hidden too: the same.
+  act(() => useHive.setState({ panelView: "pulls", panelViewOpened: "comments" }));
+  act(() => railed(RAIL.filter((x) => x !== "panel.pulls")));
+  expect(document.querySelector(".panel-title")?.textContent).toBe("Files");
+  // Opened by a command: shown, with no icon selected.
+  act(() => setPanelView("pulls"));
+  expect(useHive.getState().panelViewOpened).toBe("pulls");
+  expect(document.querySelector(".panel-title")?.textContent).toBe("PRs");
+  expect(selectedIcons()).toEqual([]);
+});
+
+test("a view the place lacks shows the rail's first (31.2e)", () => {
+  panel();
+  act(() => {
+    apply({ type: "projects", projects: [MOCK_FOLDER] });
+    useHive.setState({ selection: MOCK_FOLDER.id });
+    setRightPanel("files");
+    railed(["panel.sessions", ...RAIL.filter((x) => x !== "panel.sessions")]);
+  });
+  // `changes` is not a folder project's: its rail's first, Sessions, shows.
+  expect(railLabels()).toEqual(["Sessions", "Files"]);
+  expect(shownView()).toBe("Sessions");
+  // Neither of its views in the rail: its files.
+  act(() => railed(RAIL.filter((x) => x !== "panel.sessions" && x !== "panel.files")));
+  expect(railLabels()).toEqual([]);
+  expect(document.querySelector(".panel-title")?.textContent).toBe("Files");
 });

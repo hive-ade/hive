@@ -1,6 +1,7 @@
 import type { Text } from "@codemirror/state";
 import { create } from "zustand";
 import type { GitState, PushTarget, Workflows } from "./git";
+import { DEFAULT_LAYOUT, type Layout } from "./layout";
 import {
   clampWidth,
   type HostPlaces,
@@ -327,6 +328,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gh: { config_dirs: [] },
   remote: { hosts: [], keep_minutes: 1440, joined: [] },
   keymap: {},
+  layout: [],
   code: {
     max_servers: 4,
     memory_mib: 3072,
@@ -515,6 +517,12 @@ export type HiveState = {
   sidebarShown: boolean;
   /** What the right panel shows, for the shown worktree. */
   panelView: PanelView;
+  /**
+   * The view a command, a link or the rail last opened this run (31.2e): shown even while the
+   * layout hides its rail icon. Any other view whose icon is hidden (the default, one a worktree
+   * remembered) gives way to the rail's first.
+   */
+  panelViewOpened: PanelView | null;
   /** The left sidebar's and the right panel's widths, in pixels (see `shell/resize.tsx`). */
   sidebarWidth: number;
   panelWidth: number;
@@ -642,6 +650,8 @@ export type HiveState = {
    * file's note and Settings → Plugins (31.2i).
    */
   grammarStops: GrammarStop[];
+  /** The last `layout` of the local service (31.2e): each slot's elements, and its changes. */
+  layout: Layout;
   /**
    * Whether the app window is visible at all (`watchVisible` in `src/window.ts`): timed
    * refreshes pause while it is hidden (D18.11).
@@ -873,6 +883,7 @@ export const initialState: HiveState = {
   rightPanel: "files",
   sidebarShown: true,
   panelView: "files",
+  panelViewOpened: null,
   sidebarWidth: 264,
   panelWidth: 380,
   splitPercent: 50,
@@ -911,6 +922,7 @@ export const initialState: HiveState = {
   theme: null,
   plugins: NO_PLUGINS,
   grammarStops: [],
+  layout: DEFAULT_LAYOUT,
   visible: true,
   host: null,
   stash: {},
@@ -1719,10 +1731,11 @@ export const showFailure = <T>(action: Promise<T>, what = ""): Promise<T> => {
 export const clearAddProjectError = () => useHive.setState({ addProjectError: null });
 export const setRightPanel = (rightPanel: RightPanel) => useHive.setState({ rightPanel });
 export const toggleSidebar = () => useHive.setState((s) => ({ sidebarShown: !s.sidebarShown }));
-export const setPanelView = (panelView: PanelView) => useHive.setState({ panelView });
+export const setPanelView = (panelView: PanelView) =>
+  useHive.setState({ panelView, panelViewOpened: panelView });
 /** A rail's icon (26.12): shows `panelView`, opening the panel's view when it is closed. */
 export const showPanelView = (panelView: PanelView) =>
-  useHive.setState({ panelView, rightPanel: "files" });
+  useHive.setState({ panelView, panelViewOpened: panelView, rightPanel: "files" });
 /**
  * Opens a file in its own tab (8.21), the preview tab (11.1), and shows it, as editable text
  * when `editing`; a file already open shows its tab as it was left. The file shown before keeps

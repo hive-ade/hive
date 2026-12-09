@@ -55,6 +55,15 @@ export type ServiceMessage =
   | { type: "plugin_log"; id: string; text: string }
   // 31.2b: the grammars of the plugins in use, for the editor's languages.
   | { type: "plugin_grammars"; grammars: PluginGrammar[] }
+  // 31.2e: the layout to show, the plugins' changes and the user's own `layout` merged by the
+  // service: each slot's elements in order (a hidden one in none), the changes in effect, and
+  // the problems of the user's `layout`. Only the local service sends it.
+  | {
+      type: "layout";
+      slots: Record<string, string[]>;
+      changes: LayoutChange[];
+      problems: string[];
+    }
   // 31.2d: a plugin command (its palette row or its chord) that did not run, and why: until
   // 31.2f runs plugins' code, every one. Shown as an error toast.
   | { type: "plugin_command_failed"; plugin: string; command: string; message: string }
@@ -1187,6 +1196,11 @@ export type Settings = {
   keymap: Keymap;
   /** Code intelligence's language servers (30.2a), checked by the service. */
   code: CodeSettings;
+  /**
+   * The user's own layout changes (31.2e), as the file holds them: checked and merged by the
+   * service (the `layout` message), passed back untouched.
+   */
+  layout: unknown;
 };
 
 /**
@@ -1608,6 +1622,12 @@ export type PluginGrammar = {
   /** By name, `start` among them. */
   states: Record<string, GrammarRule[]>;
 };
+
+/**
+ * A layout change in effect (31.2e): the element, the plugin that made it (empty: the user's
+ * settings), the slot it moved to (null: hidden) and its place there (0 the first).
+ */
+export type LayoutChange = { id: string; by: string; to: string | null; order: number };
 
 /** A theme ready to apply (30.5): every value checked and written by the service. */
 export type ResolvedTheme = {

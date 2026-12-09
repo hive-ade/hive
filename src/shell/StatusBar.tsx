@@ -1,5 +1,5 @@
 import { WarningCircleIcon } from "@phosphor-icons/react";
-import { useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
 import { version } from "../../package.json";
 import type { ShareRole } from "../protocol";
 import {
@@ -15,6 +15,7 @@ import { transport } from "../transport";
 import { usageLines } from "../usage";
 import { isMac } from "../window";
 import { HostsItem, LOCAL_LABEL } from "./Hosts";
+import { LayoutSlot } from "./LayoutSlot";
 import { loggedIn, useClaudeLogins, useLogIn } from "./SettingsDialog";
 
 /**
@@ -132,48 +133,71 @@ function useHostClaude() {
 }
 
 // The place and connection state (#141), the space's Claude account (22.5) with its session usage
-// (12.1), and the app version; never a message (10.3: `Toasts`).
+// (12.1), and the app version, each where the layout puts it (31.2e); never a message (10.3:
+// `Toasts`). The folder warning stays after the left slot: a warning is never moved.
 export function StatusBar() {
   useClaudeLogins();
   useHostClaude();
+  const connection = useHive((s) => s.connection);
+  // The service's files could not move into `~/.hive` (22.1): it said why.
+  const warning = connection.status === "connected" ? connection.warning : null;
+  return (
+    <footer className="statusbar">
+      <StatusSlot slot="statusbar.left" />
+      {warning ? (
+        <span className="folder-warning" title={warning}>
+          Old folders in use
+        </span>
+      ) : null}
+      <StatusSlot slot="statusbar.right" />
+    </footer>
+  );
+}
+
+/** The status bar's elements a layout may hide or move (31.2e), by id. */
+const STATUS_ITEMS: Record<string, () => ReactNode> = {
+  "statusbar.connection": Connection,
+  "statusbar.joined": JoinedAs,
+  "statusbar.account": SpaceAccount,
+  "statusbar.usage": SessionUsage,
+  "statusbar.version": Version,
+};
+
+/** A slot of the status bar: its elements in the layout's order (31.2e). */
+function StatusSlot({ slot }: { slot: "statusbar.left" | "statusbar.right" }) {
+  return (
+    <div className="statusbar-slot" data-slot={slot}>
+      <LayoutSlot slot={slot} items={STATUS_ITEMS} />
+    </div>
+  );
+}
+
+/** Where the service runs and its connection's state, or every link's with remote hosts. */
+function Connection() {
   const connection = useHive((s) => s.connection);
   // The service reports its distribution in `welcome`; until then only "WSL" is known. On
   // macOS, and on Windows in native mode (12.5.4), the service runs natively and reports none.
   const windows = useHive((s) => s.appMode?.mode === "native");
   const distro = connection.status === "connected" ? connection.distro : null;
   const place = windows ? "Windows" : distro ? `WSL: ${distro}` : isMac() ? "This Mac" : "WSL";
-  // The service's files could not move into `~/.hive` (22.1): it said why.
-  const warning = connection.status === "connected" ? connection.warning : null;
   // With remote hosts (27.8), one item sums up every link, this Mac's too.
   const hosts = useHive((s) => Object.keys(s.links).length > 0);
+  if (hosts) return <HostsItem />;
   return (
-    <footer className="statusbar">
-      {hosts ? (
-        <HostsItem />
-      ) : (
-        <div
-          className="connection"
-          data-status={connection.status}
-          title={isMac() || windows ? "Service connection" : "WSL connection"}
-        >
-          <span className="connection-dot" />
-          <span>{place}</span>
-          <span className="connection-state">{LOCAL_LABEL[connection.status]}</span>
-        </div>
-      )}
-      {warning ? (
-        <span className="folder-warning" title={warning}>
-          Old folders in use
-        </span>
-      ) : null}
-      <div className="statusbar-account">
-        <JoinedAs />
-        <SpaceAccount />
-        <SessionUsage />
-      </div>
-      <span className="app-version">v{version}</span>
-    </footer>
+    <div
+      className="connection"
+      data-status={connection.status}
+      title={isMac() || windows ? "Service connection" : "WSL connection"}
+    >
+      <span className="connection-dot" />
+      <span>{place}</span>
+      <span className="connection-state">{LOCAL_LABEL[connection.status]}</span>
+    </div>
   );
+}
+
+function Version() {
+  return <span className="app-version">v{version}</span>;
 }
 
 /** What each role may do on a joined Hive, as its tooltip says it (spike §3's role table). */

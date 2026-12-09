@@ -79,6 +79,11 @@ async fn a_plugin_that_keeps_crashing_is_turned_off_and_the_apps_told() {
     };
     let why = plugins[0].stopped.clone().unwrap();
     assert!(why.starts_with("it crashed 3 times in 10 minutes, last: it ended ("));
+    // Its panel view left the rail (31.2e).
+    let Control::Layout { slots, .. } = next(&mut control).await else {
+        panic!("not the layout");
+    };
+    assert!(!slots["panel.rail"].contains(&"dusk.list".to_owned()));
     // Its commands left the keymap's: the settings come again.
     assert!(matches!(next(&mut control).await, Control::Settings { .. }));
     let notice = Control::Notice {

@@ -631,6 +631,10 @@ pub(super) async fn app_frame(
             // Nothing when the theme shown is the same (a refusal changes nothing).
             state.themes_changed(&mut themes, None).await;
             drop(themes);
+            // The user's own layout changes (31.2e): nothing when the layout is the same.
+            if saved {
+                state.relayout().await;
+            }
             // An account switch shows another account's windows, also while the tick sleeps.
             state.send_usage().await;
             // A project's run scripts come first in its worktrees' scripts (23.4).
@@ -2358,7 +2362,7 @@ mod tests {
         let (mine, theirs) = tokio::io::split(client);
         let mut frames = FramedRead::new(mine, FrameCodec);
         let mut to_service = FramedWrite::new(theirs, FrameCodec);
-        let got = controls(&mut frames, 13).await;
+        let got = controls(&mut frames, 14).await;
         let idle = |id: &str| Control::AgentState {
             id: id.into(),
             state: hive_protocol::AgentState::Idle,
@@ -2418,12 +2422,21 @@ mod tests {
         // Then the themes and the theme shown (30.5c).
         let built_ins = crate::theme::folder::Sent::default();
         let [list, theme] = built_ins.messages().map(|m| (0, m.clone()));
-        // Then the plugins, their problems (31.2a) and their grammars (31.2b).
+        // Then the plugins, their problems (31.2a), their grammars (31.2b) and the layout
+        // (31.2e).
         let none = crate::plugins::Sent::default();
-        let [plugins, problems, grammars] = none.messages().map(|m| (0, m.clone()));
-        let after_settings = [(0, settings), list, theme, plugins, problems, grammars];
-        assert_eq!(got[1..6], after_settings[1..]);
-        check(&got[6..]);
+        let [plugins, problems, grammars, layout] = none.messages().map(|m| (0, m.clone()));
+        let after_settings = [
+            (0, settings),
+            list,
+            theme,
+            plugins,
+            problems,
+            grammars,
+            layout,
+        ];
+        assert_eq!(got[1..7], after_settings[1..]);
+        check(&got[7..]);
         // A reloaded UI (18.21) gets all of it again, without the settings.
         let resync = Frame::control(0, &Control::Resync);
         to_service.send(resync).await.unwrap();
@@ -2431,7 +2444,7 @@ mod tests {
         // It asks for the settings again (`replay`): the themes and plugins come with them.
         let get = Frame::control(0, &Control::GetSettings);
         to_service.send(get).await.unwrap();
-        assert_eq!(controls(&mut frames, 6).await, after_settings);
+        assert_eq!(controls(&mut frames, 7).await, after_settings);
         drop((frames, to_service));
         assert_eq!(serving.await.unwrap(), Some(Gone::End));
     }

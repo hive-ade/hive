@@ -18,6 +18,8 @@ import {
   MOCK_GROUP,
   MOCK_REPOS,
   MOCK_SHARED,
+  MOCK_TIDY,
+  mockLayout,
 } from "../transport/mock";
 import { mockThemes } from "../transport/mockThemes";
 import { isMac } from "../window";
@@ -1693,4 +1695,53 @@ test("Code intelligence (30.2a): the servers found, a language off, a project re
   await waitFor(() => expect(settings().code.memory_mib).toBe(2048));
   fireEvent.change(input("Idle minutes"), { target: { value: "5" } });
   await waitFor(() => expect(settings().code.idle_minutes).toBe(5));
+});
+
+// 31.2e: Settings → Appearance lists the layout changes in effect and who made each.
+test("Appearance lists the layout changes, who made each, and the file's problems", () => {
+  open();
+  section("Appearance");
+  const part = () => screen.getByRole("region", { name: "Layout" });
+  expect(part().textContent).toContain("No changes: every part is in its place.");
+  expect(within(part()).queryByRole("list")).toBeNull();
+  const tidy = mockLayout(true);
+  if (tidy.type !== "layout") throw new Error("not a layout");
+  const problem = "layout[0].hide: titlebar.brand is not an element that can be hidden or moved";
+  // A plugin named as the user's own label still shows as a plugin, with its id.
+  const posing = { ...MOCK_TIDY, id: "poser", name: "Settings file" };
+  act(() => {
+    apply({ type: "plugins", plugins: [MOCK_TIDY, posing] });
+    apply({
+      ...tidy,
+      changes: [
+        ...tidy.changes,
+        { id: "panel.files", by: "", to: null, order: 0 },
+        { id: "panel.pulls", by: "poser", to: null, order: 0 },
+        { id: "dock.n", by: "dock", to: "statusbar.right", order: 0 },
+      ],
+      problems: [problem, problem],
+    });
+  });
+  const rows = within(part())
+    .getAllByRole("listitem")
+    .map((row) => [...row.children].map((c) => c.textContent));
+  expect(rows).toEqual([
+    ["Update button (titlebar.update)", "Hidden", "Tidy bar (tidy-bar)"],
+    ["Version (statusbar.version)", "Moved to the status bar, left: 1 of 2", "Tidy bar (tidy-bar)"],
+    ["Files view (panel.files)", "Hidden", "Settings file"],
+    ["PRs view (panel.pulls)", "Hidden", "Settings file (poser)"],
+    // A plugin the list does not have goes by its id; so does its element.
+    ["dock.n", "Moved to the status bar, right: 0 of 3", "dock"],
+  ]);
+  // A hand edit applies only once the service restarts (#47).
+  expect(part().textContent).toContain("A hand edit of the file applies when the service restarts");
+  // The same line twice (two hand-typed copies): both shown.
+  expect(part().querySelectorAll(".field-warning")).toHaveLength(2);
+  const opened = spyOn(transport, "openSettingsFile");
+  fireEvent.click(within(part()).getByRole("button", { name: "Open settings file" }));
+  expect(opened).toHaveBeenCalled();
+  opened.mockRestore();
+  // In a remote space the file is not opened from here.
+  act(() => useHive.setState({ host: "gpu" }));
+  expect(within(part()).queryByRole("button", { name: "Open settings file" })).toBeNull();
 });

@@ -1274,7 +1274,8 @@
         "off": [],
         "diagnostics_off": [],
         "servers": []
-      }
+      },
+      "layout": []
     },
     "problems": [
       "m"
@@ -1488,6 +1489,31 @@
     "type": "plugin_log",
     "id": "dusk-pack",
     "text": "m"
+  },
+  {
+    "type": "layout",
+    "slots": {
+      "statusbar.left": [
+        "statusbar.version"
+      ]
+    },
+    "changes": [
+      {
+        "id": "statusbar.version",
+        "by": "tidy",
+        "to": "statusbar.left",
+        "order": 0
+      },
+      {
+        "id": "titlebar.update",
+        "by": "",
+        "to": null,
+        "order": 0
+      }
+    ],
+    "problems": [
+      "m"
+    ]
   },
   {
     "type": "plugin_grammars",

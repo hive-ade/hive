@@ -71,6 +71,7 @@ export function showEdit(s: HiveState, edit: LineEdit, path: string): Partial<Hi
     provenance: null,
     rightPanel: "files",
     panelView: "sessions",
+    panelViewOpened: "sessions",
     sessionFocus: { edit, path, opened },
     openSessionFiles: opened ? [...open, edit.session] : open,
   };

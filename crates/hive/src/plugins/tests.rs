@@ -919,25 +919,56 @@ fn a_dev_plugin_is_never_pushed_out_by_folders() {
 }
 
 #[test]
+fn a_layout_change_naming_a_plugin_not_in_use_is_its_problem() {
+    let hive = Hive::new();
+    let moves = json!({"layout": [{"move": "dock.n", "to": "statusbar.right"}]});
+    plugin(&hive.dir.join("mover"), "mover", moves);
+    let dock = json!({"status": [{"id": "n", "side": "left"}]});
+    plugin(&hive.dir.join("dock"), "dock", dock);
+    write(&hive.dir.join("dock"), &[(WASM, "\0asm")]);
+    let on = |dock: bool| {
+        json!({
+            "mover": {"enabled": true, "source": {"kind": "folder", "path": abs("m")}},
+            "dock": {"enabled": dock, "source": {"kind": "folder", "path": abs("d")}},
+        })
+    };
+    hive.install(on(false));
+    let catalog = hive.read();
+    assert_eq!(
+        problems(&catalog),
+        [pair(
+            "mover",
+            "hive-plugin.json: layout[0].move: no plugin in use has dock.n"
+        )]
+    );
+    // Still in use: only that change is left out.
+    assert_eq!(catalog.enabled().count(), 1);
+    hive.install(on(true));
+    assert_eq!(problems(&hive.read()), Vec::<(String, String)>::new());
+}
+
+#[test]
 fn sent_tells_only_what_changed() {
     let hive = Hive::new();
     let mut sent = Sent::default();
-    let [list, problems, grammars] = sent.messages();
+    let none = json!([]);
+    let [list, problems, grammars, layout] = sent.messages();
     assert_eq!(*list, Control::Plugins { plugins: vec![] });
     assert_eq!(*problems, Control::PluginProblems { problems: vec![] });
     assert_eq!(*grammars, Control::PluginGrammars { grammars: vec![] });
-    assert_eq!(sent.update(hive.read()), Vec::<Control>::new());
+    assert!(matches!(layout, Control::Layout { changes, .. } if changes.is_empty()));
+    assert_eq!(sent.update(hive.read(), &none), Vec::<Control>::new());
     plugin(&hive.dir.join("ok"), "ok", json!({}));
-    let changed = sent.update(hive.read());
+    let changed = sent.update(hive.read(), &none);
     assert_eq!(changed.len(), 1);
     assert!(matches!(&changed[0], Control::Plugins { plugins } if plugins.len() == 1));
     assert_eq!(sent.catalog().plugins().len(), 1);
     write(&hive.dir.join("ok"), &[(manifest::FILE, "{")]);
-    let changed = sent.update(hive.read());
+    let changed = sent.update(hive.read(), &none);
     assert_eq!(changed.len(), 2);
     assert!(matches!(&changed[1], Control::PluginProblems { problems } if problems.len() == 1));
     assert_eq!(*sent.messages()[1], changed[1]);
-    assert_eq!(sent.update(hive.read()), Vec::<Control>::new());
+    assert_eq!(sent.update(hive.read(), &none), Vec::<Control>::new());
     // A grammar of a plugin switched on: the list and the grammars change.
     plugin(
         &hive.dir.join("ok"),
@@ -949,11 +980,16 @@ fn sent_tells_only_what_changed() {
         &[("grammars/a.json", &grammar("Dusk", "*.dusk"))],
     );
     hive.install(json!({"ok": {"enabled": true, "source": {"kind": "folder", "path": abs("ok")}}}));
-    let changed = sent.update(hive.read());
+    let changed = sent.update(hive.read(), &none);
     assert_eq!(changed.len(), 3, "{changed:?}");
     assert!(matches!(&changed[2], Control::PluginGrammars { grammars } if grammars.len() == 1));
     assert_eq!(*sent.messages()[2], changed[2]);
-    assert_eq!(sent.update(hive.read()), Vec::<Control>::new());
+    assert_eq!(sent.update(hive.read(), &none), Vec::<Control>::new());
+    // The user's own layout changed: only the layout.
+    let hidden = json!([{"hide": "titlebar.update"}]);
+    let changed = sent.update(hive.read(), &hidden);
+    assert!(matches!(&changed[..], [Control::Layout { changes, .. }] if changes.len() == 1));
+    assert_eq!(*sent.messages()[3], changed[0]);
 }
 
 /// The names of the grammars `catalog` sends, each `<plugin>/<name>`.

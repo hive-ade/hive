@@ -3,6 +3,7 @@
 //! every plugin folder; the app only lists what it is sent.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub mod host;
 
@@ -223,6 +224,33 @@ pub struct PluginUpdate {
     pub reference: String,
 }
 
+/// The user's own layout changes (31.2e, spike §5.5 and Q4): `layout` in the settings, a list of
+/// `{"hide": <id>}` and `{"move": <id>, "to": <slot>, "order": <0–99>}`, applied after every
+/// plugin's. Kept as any JSON value, so a wrong entry never makes the settings file invalid: the
+/// service names it in `layout`'s `problems`, and it stays in the file as written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LayoutSettings(pub Value);
+
+impl Default for LayoutSettings {
+    fn default() -> Self {
+        Self(Value::Array(Vec::new()))
+    }
+}
+
+/// A layout change in effect (31.2e): the last one made to an element, by a plugin or the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayoutChange {
+    /// The element: `statusbar.version`, or a plugin's view or status item `<plugin>.<id>`.
+    pub id: String,
+    /// The plugin that made it; empty: the user's settings.
+    pub by: String,
+    /// The slot it moved to; `None`: hidden.
+    pub to: Option<String>,
+    /// Its place in the slot, 0 the first (0 when hidden).
+    pub order: u64,
+}
+
 /// A language's highlighting from a plugin (31.2b, spike §5.1): a declarative stream grammar,
 /// checked by the service and run by the app's own worker (`src/viewer/grammarWorker.ts`), never
 /// as plugin code.
@@ -410,6 +438,37 @@ mod tests {
             r#"{"type":"plugin_problems","problems":[{"plugin":"","message":"m"}]}"#
         );
         assert_eq!(serde_json::from_str::<Control>(&text).unwrap(), problems);
+        let layout = Control::Layout {
+            slots: [("statusbar.left".to_owned(), texts(&["statusbar.version"]))].into(),
+            changes: vec![
+                LayoutChange {
+                    id: "statusbar.version".into(),
+                    by: String::new(),
+                    to: Some("statusbar.left".into()),
+                    order: 0,
+                },
+                LayoutChange {
+                    id: "titlebar.update".into(),
+                    by: "tidy".into(),
+                    to: None,
+                    order: 0,
+                },
+            ],
+            problems: texts(&["layout[2]: p"]),
+        };
+        let text = serde_json::to_string(&layout).unwrap();
+        assert_eq!(
+            text,
+            r#"{"type":"layout","slots":{"statusbar.left":["statusbar.version"]},"changes":[{"id":"statusbar.version","by":"","to":"statusbar.left","order":0},{"id":"titlebar.update","by":"tidy","to":null,"order":0}],"problems":["layout[2]: p"]}"#
+        );
+        assert_eq!(serde_json::from_str::<Control>(&text).unwrap(), layout);
+        // The user's layout is any JSON, kept as written; none is an empty list.
+        assert_eq!(
+            serde_json::to_string(&LayoutSettings::default()).unwrap(),
+            "[]"
+        );
+        let written: LayoutSettings = serde_json::from_str(r#"{"hide":1}"#).unwrap();
+        assert_eq!(written.0, serde_json::json!({"hide": 1}));
         let rule = |pattern: &str, token| GrammarRule {
             pattern: pattern.into(),
             token,

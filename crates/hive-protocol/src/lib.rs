@@ -1902,6 +1902,17 @@ pub enum Control {
         id: String,
         text: String,
     },
+    /// Service → app (31.2e, spike §5.5): the layout to show, every enabled plugin's changes in
+    /// plugin id order and then the user's own `layout` merged. `slots`: each slot's elements in
+    /// order (a hidden one is in none); `changes`: the last change of each element, by whom;
+    /// `problems`: the user's `layout`'s (a plugin's are in `plugin_problems`). The app applies
+    /// it as order and visibility, nothing else. Sent after `plugin_problems`, and again when it
+    /// changes; never by a remote service.
+    Layout {
+        slots: BTreeMap<String, Vec<String>>,
+        changes: Vec<plugin::LayoutChange>,
+        problems: Vec<String>,
+    },
     /// Service → app (31.2b): the grammars of the plugins in use (switched on and usable), by
     /// plugin id then file, for the editor's languages. Sent after `plugin_problems`, and again
     /// when they change; never by a remote service.
@@ -2130,6 +2141,8 @@ pub struct Settings {
     pub keymap: keymap::Keymap,
     /// Code intelligence's language servers (30.2a).
     pub code: CodeSettings,
+    /// The user's own layout changes (31.2e), applied after the plugins'.
+    pub layout: plugin::LayoutSettings,
 }
 
 /// The remote hosts the app connects to over ssh (26.17), kept in the local service's settings.
@@ -5973,7 +5986,7 @@ mod tests {
         };
         assert_eq!(
             &Frame::control(0, &settings).payload[..],
-            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]}},"problems":["p"]}"#
+            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
         );
         let partial: Control = serde_json::from_str(
             r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"dusk","light_theme":"paper","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,
