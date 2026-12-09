@@ -2,6 +2,7 @@ import { afterEach, beforeAll, expect, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { version } from "../../package.json";
 import { asMac } from "../../test/mac";
+import { pluginInfo } from "../../test/plugins";
 import { expectClearButton } from "../../test/searchClear";
 import { detachAfterAll } from "../../test/transport";
 import { App } from "../App";
@@ -1243,6 +1244,49 @@ test("a recorded chord is added, saved as a change, and its terminal key named",
   fireEvent.click(screen.getByRole("button", { name: "Reset Command palette" }));
   await waitFor(() => expect(keymap()).toEqual({}));
   expect(chips("Command palette")).toEqual(["Ctrl+Shift+P"]);
+});
+
+test("a plugin in use's commands are listed with no shortcut, and bound as <plugin>.<id> (31.2d)", async () => {
+  const restart = { id: "restart", label: "Restart container" };
+  const plugins = [
+    pluginInfo("docker", "Docker", [restart]),
+    pluginInfo("off", "Off", [restart], { enabled: false }),
+  ];
+  open();
+  act(() => apply({ type: "plugins", plugins }));
+  section("Keyboard");
+  // After the app's commands, none of the plugin switched off.
+  const rows = [...document.querySelectorAll(".keymap-label")].map((l) => l.textContent);
+  expect(rows).toHaveLength(COMMANDS.length + 1);
+  expect(rows.at(-1)).toBe("Docker: Restart container");
+  expect(chips("Docker: Restart container")).toEqual([]);
+  expect(keyRow("Docker: Restart container").textContent).toContain("No shortcut");
+  record("Docker: Restart container", { key: "r", code: "KeyR", ctrlKey: true, altKey: true });
+  await waitFor(() => expect(keymap()).toEqual({ "docker.restart": "Ctrl+Alt+R" }));
+  expect(chips("Docker: Restart container")).toEqual(["Ctrl+Alt+R"]);
+  // Found by its id too; Reset gives back no shortcut.
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search shortcuts" }), {
+    target: { value: "docker.restart" },
+  });
+  expect([...document.querySelectorAll(".keymap-label")].map((l) => l.textContent)).toEqual([
+    "Docker: Restart container",
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Reset Docker: Restart container" }));
+  await waitFor(() => expect(keymap()).toEqual({}));
+});
+
+test("the settings' search finds a plugin's command (31.2d)", () => {
+  open();
+  act(() =>
+    apply({
+      type: "plugins",
+      plugins: [pluginInfo("docker", "Docker", [{ id: "ps", label: "List containers" }])],
+    }),
+  );
+  search("list containers");
+  expect([...document.querySelectorAll(".keymap-label")].map((l) => l.textContent)).toEqual([
+    "Docker: List containers",
+  ]);
 });
 
 test("a function key needs no modifier and says nothing of the terminal", async () => {
