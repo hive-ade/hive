@@ -76,8 +76,9 @@ pub const ELEMENTS: [(&str, Kind, &str); 16] = [
 /// The elements that may move but never be hidden: the connection (spike §5.5).
 const KEPT: [&str; 1] = ["statusbar.connection"];
 
-/// What Hive's own element ids start with: never a plugin's, even one of that id.
-const HIVE: [&str; 3] = ["titlebar", "statusbar", "panel"];
+/// What Hive's own element ids start with: reserved, never a plugin's id (the manifest check
+/// refuses them), so no plugin element shadows one of Hive's.
+pub const RESERVED: [&str; 3] = ["titlebar", "statusbar", "panel"];
 
 /// An element in use: its id, what it is and its own slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,7 +174,7 @@ impl Known {
 /// The plugin `id` names when it is a plugin's element, `<plugin>.<id>`; never Hive's.
 fn plugin_of(id: &str) -> Option<&str> {
     let (plugin, item) = id.split_once('.')?;
-    let theirs = is_id(plugin) && is_id(item) && !HIVE.contains(&plugin);
+    let theirs = is_id(plugin) && is_id(item) && !RESERVED.contains(&plugin);
     theirs.then_some(plugin)
 }
 
@@ -186,8 +187,9 @@ fn or(items: &[&str]) -> String {
 }
 
 /// Hive's elements, then each plugin's (`(id, views, status)`, in that order) panel views and
-/// status items after them, with the plugins' tab views. One of the same id as one before it
-/// (a plugin named like Hive's own) is left out.
+/// status items after them, with the plugins' tab views. Their ids never meet Hive's (a plugin
+/// id is never one of [`RESERVED`]) nor each other's (a manifest's views and status items are
+/// unique, and so are plugin ids).
 fn elements<'a>(
     plugins: impl IntoIterator<Item = (&'a str, &'a [View], &'a [Status])>,
 ) -> (Vec<Element>, BTreeSet<String>) {
@@ -199,7 +201,6 @@ fn elements<'a>(
             home,
         })
         .collect();
-    let mut seen: BTreeSet<String> = list.iter().map(|e| e.id.clone()).collect();
     let mut tabs = BTreeSet::new();
     for (plugin, views, status) in plugins {
         for view in views {
@@ -208,12 +209,11 @@ fn elements<'a>(
                 Place::Tab => {
                     tabs.insert(id);
                 }
-                Place::Panel if seen.insert(id.clone()) => list.push(Element {
+                Place::Panel => list.push(Element {
                     id,
                     kind: Kind::Panel,
                     home: "panel.rail",
                 }),
-                Place::Panel => {}
             }
         }
         for item in status {
@@ -222,13 +222,11 @@ fn elements<'a>(
                 Side::Left => "statusbar.left",
                 Side::Right => "statusbar.right",
             };
-            if seen.insert(id.clone()) {
-                list.push(Element {
-                    id,
-                    kind: Kind::Status,
-                    home,
-                });
-            }
+            list.push(Element {
+                id,
+                kind: Kind::Status,
+                home,
+            });
         }
     }
     (list, tabs)
@@ -244,19 +242,19 @@ fn in_use(catalog: &Catalog) -> (Vec<Element>, Known) {
 }
 
 /// Every enabled plugin's changes in plugin id order, each with the plugin that made it, and a
-/// problem for each one refused.
+/// problem for each one refused, capped per plugin as its other problems are ([`capped`]).
 fn plugin_changes(catalog: &Catalog, known: &Known) -> (Vec<(String, Layout)>, Vec<PluginProblem>) {
     let (mut made, mut problems) = (Vec::new(), Vec::new());
     for manifest in catalog.plugins().iter().filter_map(Plugin::enabled) {
+        let mut lines = Vec::new();
         for (i, change) in manifest.layout.iter().enumerate() {
             match known.refused(change) {
-                Some(why) => {
-                    let line = format!("{}: layout[{i}].{why}", manifest::FILE);
-                    problems.push(problem(&manifest.id, line));
-                }
+                Some(why) => lines.push(format!("{}: layout[{i}].{why}", manifest::FILE)),
                 None => made.push((manifest.id.clone(), change.clone())),
             }
         }
+        let refused = capped(lines).into_iter();
+        problems.extend(refused.map(|line| problem(&manifest.id, line)));
     }
     (made, problems)
 }

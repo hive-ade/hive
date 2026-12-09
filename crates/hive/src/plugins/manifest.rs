@@ -13,7 +13,7 @@ use hive_protocol::CodeServerSetting;
 use hive_protocol::plugin::{Contributions, Permissions};
 use serde_json::{Map, Value as Json};
 
-use super::layout::Known;
+use super::layout::{Known, RESERVED};
 use super::{ID_LIMIT, NAME_LIMIT, clip, is_id, quote};
 
 /// The manifest's file name, at the plugin folder's root.
@@ -242,6 +242,14 @@ pub fn parse(bytes: &[u8]) -> (Option<Manifest>, Vec<String>) {
     }
     let api = read.api(top.get("api"));
     let id = match top.get("id") {
+        // Hive's own element ids start with these (31.2e): a plugin's never does.
+        Some(Json::String(id)) if RESERVED.contains(&id.as_str()) => {
+            read.problem(format!(
+                "id {id} is Hive's own: {} are reserved",
+                RESERVED.join(", ")
+            ));
+            String::new()
+        }
         Some(Json::String(id)) if is_id(id) => id.clone(),
         Some(value) => {
             read.problem(format!(

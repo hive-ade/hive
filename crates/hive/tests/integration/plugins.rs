@@ -339,6 +339,35 @@ async fn the_layout_merges_the_plugins_then_the_settings() {
     assert!(daemon.wait_exit().success());
 }
 
+#[tokio::test]
+async fn saved_settings_that_leave_the_layout_as_it_was_send_no_layout() {
+    let env = Env::new();
+    let mut daemon = env.daemon();
+    let mut app = env.connect(Role::App).await;
+    assert_eq!(layout(app.layout_control().await), (vec![], vec![]));
+    // Another setting saved: its answer, and no layout before the answer to a later request.
+    let mut settings = hive_protocol::Settings::default();
+    settings.agents.silence_secs = 9;
+    app.send(0, Control::SetSettings { settings }).await;
+    app.send(0, Control::ListThemes).await;
+    loop {
+        let frame = app.next().await.expect("connection closed");
+        match frame.to_control() {
+            Ok(Control::Themes { .. }) => break,
+            Ok(message @ Control::Layout { .. }) => panic!("the layout was sent: {message:?}"),
+            _ => {}
+        }
+    }
+    // The layout changed: it is sent.
+    let mut settings = hive_protocol::Settings::default();
+    settings.layout.0 = json!([{"hide": "titlebar.update"}]);
+    app.send(0, Control::SetSettings { settings }).await;
+    let (changes, _) = layout(app.layout_control().await);
+    assert_eq!(changes, [change("titlebar.update", "", None)]);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
 #[test]
 fn hive_plugin_check_says_what_it_found() {
     let env = Env::new();

@@ -281,27 +281,15 @@ fn plugin_views_and_status_items_are_elements() {
     ]);
     let status = json!([{"id": "running", "side": "left"}, {"id": "count", "side": "right"}]);
     let docker = plugin("docker", json!({"views": views, "status": status}), true);
-    // One named like Hive's own: its `panel.files` is Hive's, never twice.
-    let panel = plugin(
-        "panel",
-        json!({"views": [{"id": "files", "label": "F", "icon": "box", "place": "panel"}]}),
-        true,
-    );
-    let statusbar = plugin(
-        "statusbar",
-        json!({"status": [{"id": "version", "side": "left"}]}),
-        true,
-    );
     let off = plugin(
         "off",
         json!({"status": [{"id": "s", "side": "left"}]}),
         false,
     );
-    let all = catalog(vec![docker, off, panel, statusbar]);
+    let all = catalog(vec![docker, off]);
     let (slots, ..) = resolved(&all, json!([]));
     let rail = &slots["panel.rail"];
     assert_eq!(rail.last().unwrap(), "docker.containers");
-    assert_eq!(rail.iter().filter(|id| *id == "panel.files").count(), 1);
     assert_eq!(rail.len(), 9);
     assert_eq!(
         slots["statusbar.left"],
@@ -512,4 +500,41 @@ fn sent_tells_the_layout_only_when_it_changed() {
         Sent::default().messages()[2],
         Sent::new(&json!([])).messages()[2]
     );
+}
+
+#[test]
+fn hives_element_prefixes_are_never_a_plugins_id() {
+    for id in RESERVED {
+        let json = json!({"schema": 1, "api": "1.0", "id": id, "name": "P", "version": "1.0.0"});
+        let (manifest, problems) = manifest::parse(json.to_string().as_bytes());
+        assert_eq!(
+            problems,
+            [format!(
+                "hive-plugin.json: id {id} is Hive's own: titlebar, statusbar, panel are reserved"
+            )]
+        );
+        assert_eq!(manifest.unwrap().id, "");
+    }
+    // An element named as a plugin of one of them is not a plugin's: Hive has no such element.
+    let none = catalog(Vec::new());
+    assert_eq!(
+        resolved(&none, json!([{"hide": "panel.extra"}])).2,
+        ["layout[0].hide: panel.extra is not an element that can be hidden or moved"]
+    );
+}
+
+#[test]
+fn a_plugins_refused_changes_are_capped_as_its_other_problems() {
+    let many: Vec<Json> = (0..40)
+        .map(|i| json!({"hide": format!("gone.v{i}")}))
+        .collect();
+    let mover = plugin("mover", json!({ "layout": many }), true);
+    let refused = problems(&catalog(vec![mover]));
+    assert_eq!(refused.len(), 33);
+    assert!(refused.iter().all(|p| p.plugin == "mover"));
+    assert_eq!(
+        refused[0].message,
+        "hive-plugin.json: layout[0].hide: no plugin in use has gone.v0"
+    );
+    assert_eq!(refused[32].message, "… and 8 more");
 }
