@@ -1,0 +1,93 @@
+{
+  "name": "Prisma",
+  "files": ["*.prisma"],
+  "comment": { "line": "//" },
+  "states": {
+    "start": [
+      { "match": "//.*", "token": "comment" },
+      { "match": "(?:model|type|view)\\b", "token": "keyword", "next": "model-name" },
+      { "match": "enum\\b", "token": "keyword", "next": "enum-name" },
+      { "match": "(?:generator|datasource)\\b", "token": "keyword", "next": "config-name" },
+      { "match": "@@?[\\w.]+", "token": "type" },
+      { "match": "\"(?:[^\"\\\\]|\\\\.)*\"?", "token": "string" },
+      { "match": "-?\\d+(?:\\.\\d+)?", "token": "type" },
+      { "match": "(?:true|false)\\b", "token": "constant" },
+      { "match": "\\w+\\(", "token": "function", "push": "args" },
+      { "match": "\\w+", "token": "name" },
+      { "match": "\\(", "token": "plain", "push": "args" },
+      { "match": "[?\\[\\]=]", "token": "operator" }
+    ],
+    "model-name": [
+      { "match": "//.*", "token": "comment" },
+      { "match": "\\w+", "token": "type", "next": "model" },
+      { "match": "\\{", "token": "plain", "next": "model" },
+      { "match": "\\}", "token": "plain", "next": "start" }
+    ],
+    "model": [
+      { "match": "//.*", "token": "comment" },
+      { "match": "@@?[\\w.]+", "token": "type" },
+      { "match": "\"(?:[^\"\\\\]|\\\\.)*\"?", "token": "string" },
+      { "match": "-?\\d+(?:\\.\\d+)?", "token": "type" },
+      { "match": "(?:true|false)\\b", "token": "constant" },
+      { "match": "^[ \\t]*(?:true|false)\\b", "token": "constant" },
+      { "match": "\\w+\\(", "token": "function", "push": "args" },
+      { "match": "^[ \\t]*[A-Za-z_]\\w*\\(", "token": "function", "push": "args" },
+      { "match": "^[ \\t]*[A-Za-z_]\\w*", "token": "name" },
+      { "match": "\\w+", "token": "type" },
+      { "match": "\\(", "token": "plain", "push": "args" },
+      { "match": "\\}", "token": "plain", "next": "start" },
+      { "match": "[?\\[\\]=]", "token": "operator" }
+    ],
+    "enum-name": [
+      { "match": "//.*", "token": "comment" },
+      { "match": "\\w+", "token": "type", "next": "enum" },
+      { "match": "\\{", "token": "plain", "next": "enum" },
+      { "match": "\\}", "token": "plain", "next": "start" }
+    ],
+    "enum": [
+      { "match": "//.*", "token": "comment" },
+      { "match": "@@?[\\w.]+", "token": "type" },
+      { "match": "\"(?:[^\"\\\\]|\\\\.)*\"?", "token": "string" },
+      { "match": "-?\\d+(?:\\.\\d+)?", "token": "type" },
+      { "match": "(?:true|false)\\b", "token": "constant" },
+      { "match": "^[ \\t]*(?:true|false)\\b", "token": "constant" },
+      { "match": "\\w+\\(", "token": "function", "push": "args" },
+      { "match": "^[ \\t]*[A-Za-z_]\\w*\\(", "token": "function", "push": "args" },
+      { "match": "^[ \\t]*[A-Za-z_]\\w*", "token": "constant" },
+      { "match": "\\w+", "token": "name" },
+      { "match": "\\(", "token": "plain", "push": "args" },
+      { "match": "\\}", "token": "plain", "next": "start" },
+      { "match": "[?\\[\\]=]", "token": "operator" }
+    ],
+    "config-name": [
+      { "match": "//.*", "token": "comment" },
+      { "match": "\\w+", "token": "type", "next": "config" },
+      { "match": "\\{", "token": "plain", "next": "config" },
+      { "match": "\\}", "token": "plain", "next": "start" }
+    ],
+    "config": [
+      { "match": "//.*", "token": "comment" },
+      { "match": "@@?[\\w.]+", "token": "type" },
+      { "match": "\"(?:[^\"\\\\]|\\\\.)*\"?", "token": "string" },
+      { "match": "-?\\d+(?:\\.\\d+)?", "token": "type" },
+      { "match": "(?:true|false)\\b", "token": "constant" },
+      { "match": "\\w+\\(", "token": "function", "push": "args" },
+      { "match": "\\w+", "token": "name" },
+      { "match": "\\(", "token": "plain", "push": "args" },
+      { "match": "\\}", "token": "plain", "next": "start" },
+      { "match": "[?\\[\\]=]", "token": "operator" }
+    ],
+    "args": [
+      { "match": "//.*", "token": "comment" },
+      { "match": "@@?[\\w.]+", "token": "type" },
+      { "match": "\"(?:[^\"\\\\]|\\\\.)*\"?", "token": "string" },
+      { "match": "-?\\d+(?:\\.\\d+)?", "token": "type" },
+      { "match": "(?:true|false)\\b", "token": "constant" },
+      { "match": "\\w+\\(", "token": "function", "push": "args" },
+      { "match": "\\w+", "token": "name" },
+      { "match": "\\(", "token": "plain", "push": "args" },
+      { "match": "\\)", "token": "plain", "pop": true },
+      { "match": "[?\\[\\]=]", "token": "operator" }
+    ]
+  }
+}

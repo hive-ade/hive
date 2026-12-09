@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "api": "1.0",
+  "id": "prisma-dusk",
+  "name": "Prisma Dusk",
+  "version": "1.0.0",
+  "description": "The Prisma schema language, the Dusk theme, and the Scripts view next to Files.",
+  "grammars": ["grammars/prisma.json"],
+  "themes": ["themes/dusk.json"],
+  "layout": [{ "move": "panel.scripts", "to": "panel.rail", "order": 1 }]
+}
