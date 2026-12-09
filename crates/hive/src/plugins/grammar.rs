@@ -6,11 +6,16 @@
 //!
 //! The service checks every grammar here, as `hive plugin check` does: its shape and limits, and
 //! each pattern parsed by `regex-syntax` and refused when JavaScript (which runs it, as a sticky
-//! `uy` regex, in the app's worker) would read it differently, or when it backtracks badly:
-//! backreferences, look-around, nested quantifiers (`(a+)+`), a repeated part that can match
-//! nothing (`(a*)*`), a pattern that can match nothing at all. The checks cannot rule out every
-//! slow pattern: the worker's 250 ms watchdog is the guarantee (spike §9.3). A plugin's grammar
-//! never replaces a built-in language: a name or a file ending of one is a problem.
+//! `uy` regex, in the app's worker) would read it differently, or when it has a shape known to
+//! backtrack badly: backreferences, look-around, nested quantifiers (`(a+)+`), a repeated part
+//! that can match nothing (`(a*)*`), a repeated alternation whose branches can start alike
+//! (`(a|ab)+`, [`ambiguity`]), repetitions of the same characters one after the other (`a*a*`),
+//! a pattern that can match nothing at all. Those are the shapes refused, not a promise that the
+//! rest is fast: the checks cannot rule out every slow pattern, and the worker's 250 ms watchdog
+//! is the guarantee (spike §9.3). A plugin's grammar never replaces a built-in language: a name
+//! or a file ending of one is a problem.
+
+mod ambiguity;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -426,6 +431,8 @@ pub fn check_pattern(pattern: &str) -> Result<(), String> {
             kind => format!("is not a regular expression: {kind}"),
         })?;
     ast::visit(&parsed, Portable { pattern })?;
+    // On the pattern as written: the HIR below folds `a|a` into `a`.
+    ambiguity::check(pattern, &parsed)?;
     // What the visitor lets through always translates (no flags, no `\p{…}`); were one not to,
     // it would be refused as a pattern that takes nothing.
     let translated = hir::translate::Translator::new().translate(pattern, &parsed);
@@ -482,8 +489,11 @@ impl Portable<'_> {
     fn literal(&self, literal: &Literal, in_class: bool) -> Result<(), String> {
         let escaped = |c: char| ESCAPABLE.contains(c) || (in_class && c == '-');
         let fine = match &literal.kind {
-            // A lone `]`, `{` or `}` is an error in JavaScript.
-            LiteralKind::Verbatim => in_class || !matches!(literal.c, ']' | '{' | '}'),
+            // A lone `]`, `{` or `}` is an error in JavaScript; so is a `]` first in a class
+            // (`[]a]`: JavaScript reads `[]`, then a lone `]`).
+            LiteralKind::Verbatim => {
+                literal.c != ']' && (in_class || !matches!(literal.c, '{' | '}'))
+            }
             LiteralKind::Meta | LiteralKind::Superfluous => escaped(literal.c),
             LiteralKind::HexFixed(kind) => *kind != HexLiteralKind::UnicodeLong,
             LiteralKind::HexBrace(kind) => *kind == HexLiteralKind::UnicodeShort,
@@ -582,7 +592,7 @@ impl ast::Visitor for Portable<'_> {
 /// The problems of a plugin's grammars together: two of one name, or two for one file name.
 pub fn clashes(grammars: &[PluginGrammar]) -> Vec<String> {
     let mut problems = Vec::new();
-    let (mut names, mut files) = (BTreeSet::new(), BTreeMap::new());
+    let (mut names, mut files) = (BTreeSet::new(), Vec::new());
     for grammar in grammars {
         if !names.insert(grammar.name.to_lowercase()) {
             problems.push(format!(
@@ -592,19 +602,42 @@ pub fn clashes(grammars: &[PluginGrammar]) -> Vec<String> {
             ));
         }
         for pattern in &grammar.files {
-            match files.get(pattern.as_str()) {
-                Some(first) => problems.push(format!(
-                    "{}: {} is {first}'s already",
-                    grammar.file,
-                    clip(pattern)
-                )),
-                None => {
-                    files.insert(pattern.as_str(), grammar.file.as_str());
-                }
+            match hidden(pattern, files.iter().copied()) {
+                Some(why) => problems.push(format!("{}: {why}", grammar.file)),
+                None => files.push((pattern.as_str(), grammar.file.as_str())),
             }
         }
     }
     problems
+}
+
+/// Whether every file name `later` matches is matched by `earlier` too, which the editor tries
+/// first: the same pattern, a name ending as `*.<ending>` says, or a longer ending.
+pub fn hides(earlier: &str, later: &str) -> bool {
+    match (earlier.strip_prefix('*'), later.strip_prefix('*')) {
+        (Some(ending), Some(longer)) => longer.ends_with(ending),
+        (Some(ending), None) => later.len() > ending.len() && later.ends_with(ending),
+        (None, None) => earlier == later,
+        (None, Some(_)) => false,
+    }
+}
+
+/// Why the file name pattern `pattern` would never be used: one of `earlier` (each a pattern and
+/// whose it is) takes those files first.
+pub fn hidden<'a>(
+    pattern: &str,
+    mut earlier: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Option<String> {
+    let (first, owner) = earlier.find(|(first, _)| hides(first, pattern))?;
+    Some(if first == pattern {
+        format!("{} is {owner}'s already", clip(pattern))
+    } else {
+        format!(
+            "{} is never used: {owner}'s {} takes those files first",
+            clip(pattern),
+            clip(first)
+        )
+    })
 }
 
 #[cfg(test)]

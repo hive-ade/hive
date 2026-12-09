@@ -445,21 +445,28 @@ impl Catalog {
         self.problems.push(problem("", line));
     }
 
-    /// The grammars of the plugins in use, by plugin id: one whose name or a file name an
-    /// earlier one has already, or past [`GRAMMARS_SENT_LIMIT`] bytes in all, is not used, with
-    /// a problem.
+    /// The grammars of the plugins in use, by plugin id: one whose name an earlier one has
+    /// already, or one of whose file names an earlier one takes first (see [`grammar::hides`]),
+    /// or past [`GRAMMARS_SENT_LIMIT`] bytes in all, is not used, with a problem.
     fn use_grammars(&mut self) {
         let mut room = GRAMMARS_SENT_LIMIT;
         let mut used: Vec<PluginGrammar> = Vec::new();
         for plugin in self.plugins.iter().filter(|p| p.enabled().is_some()) {
             for grammar in &plugin.grammars {
                 let name = grammar.name.to_lowercase();
-                let taken = used.iter().find_map(|other| {
-                    let file = other.files.iter().find(|f| grammar.files.contains(f));
-                    let what = (other.name.to_lowercase() == name)
-                        .then(|| clip(&grammar.name))
-                        .or_else(|| file.map(|f| clip(f)))?;
-                    Some(format!("{what} is {}'s ({})", other.plugin, other.name))
+                let named = used.iter().find(|other| other.name.to_lowercase() == name);
+                let named = named.map(|other| {
+                    let what = clip(&grammar.name);
+                    format!("{what} is {}'s ({})", other.plugin, other.name)
+                });
+                // A file name an earlier plugin's grammar takes first (the same, or one its
+                // `*.<ending>` covers): the editor would never use this one for it.
+                let earlier = used.iter().flat_map(|other| {
+                    (other.files.iter()).map(move |f| (f.as_str(), other.plugin.as_str()))
+                });
+                let taken = named.or_else(|| {
+                    let mut files = grammar.files.iter();
+                    files.find_map(|pattern| grammar::hidden(pattern, earlier.clone()))
                 });
                 let size = serde_json::to_vec(grammar).map_or(usize::MAX, |json| json.len());
                 let why = match (taken, room.checked_sub(size)) {

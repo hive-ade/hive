@@ -491,6 +491,9 @@ fn what_javascript_reads_differently_is_refused() {
     let escape = "JavaScript reads differently: escape it with \\, or write it as \\x.. or \\u{..}";
     for (pattern, part) in [
         ("a]", "]"),
+        // A `]` first in a class: JavaScript reads `[]`, then a lone `]`.
+        ("[]a]", "]"),
+        ("[^]a]", "]"),
         ("a}", "}"),
         ("\\a", "\\a"),
         ("\\x{41}", "\\x{41}"),
@@ -573,4 +576,97 @@ fn two_grammars_of_a_plugin_never_share_a_name_or_a_file() {
         ]
     );
     assert!(clashes(&grammars[..1]).is_empty());
+}
+
+#[test]
+fn ambiguity_is_checked_as_written_not_as_simplified() {
+    // `regex-syntax`'s HIR folds `a|a` into `a`; each of these is polynomial or exponential in
+    // JavaScript on a short line of a's (measured 1.3 s on 27 characters).
+    let alternation = Some("repeats an alternation whose branches can start with the same character, as (a|ab)+ does, which can take very long".to_owned());
+    for pattern in [
+        "(a|a)+$",
+        "(a|aa)+$",
+        "(?:ab|a)+$",
+        "(?:x|y|xz)*q",
+        "(?:[a-c]|b)+",
+        "(?:x(?:a|ab))+",
+        // Any most above one repeats it.
+        "(?:a|ab){2,5}c",
+    ] {
+        assert_eq!(refused(pattern), alternation, "{pattern}");
+    }
+    let adjacent = Some("puts repetitions of the same characters one after the other, as a*a* does, which can take very long".to_owned());
+    for pattern in [
+        "a*a*a*a*b",
+        "\\w+\\w+\\w+\\w+\\w+!",
+        ".*.*.*.*.*.*.*!",
+        // Parts that can match nothing between them, through groups and alternations.
+        "\\w+\\d*\\w+",
+        "a+(?:b?)a+",
+        "a+(?:b|)a+",
+        "(?:x\\w+)\\w+",
+        "\\w+(?:\\w+y)",
+        "(?:a+|b)a+",
+        "x(?:a+|b)a+",
+        "[a]+[a]+",
+        "a{2,}a{3,}",
+    ] {
+        assert_eq!(refused(pattern), adjacent, "{pattern}");
+    }
+    // Disjoint branches or characters, bounded repetitions, or something in between: fine.
+    for pattern in [
+        "\\w+\\s+\\w+",
+        "[a-z]+\\d+",
+        "(?:a|b)+",
+        "\\w+\\.\\w+",
+        "a+b+a+",
+        "(?:ab|cd)+",
+        "(?:a|ab)?c",
+        "a{2}a{3}",
+        "a{1,3}a+",
+        "[ab]+[cd]+",
+        "(?:x\\w+)y\\w+",
+        "\"(?:[^\"\\\\]|\\\\.)*\"",
+    ] {
+        assert_eq!(refused(pattern), None, "{pattern}");
+    }
+}
+
+#[test]
+fn a_file_name_another_takes_first_is_hidden() {
+    for (earlier, later) in [
+        ("*.dusk", "*.dusk"),
+        ("*.dusk", "x.dusk"),
+        ("*.dusk", "*.d.dusk"),
+        ("Duskfile", "Duskfile"),
+    ] {
+        assert!(hides(earlier, later), "{earlier} {later}");
+    }
+    for (earlier, later) in [
+        ("*.dusk", ".dusk"),
+        ("*.dusk", "*.dawn"),
+        ("x.dusk", "*.dusk"),
+        ("*.d.dusk", "*.dusk"),
+        ("Duskfile", "duskfile"),
+    ] {
+        assert!(!hides(earlier, later), "{earlier} {later}");
+    }
+    let earlier = [("*.dusk", "a.json"), ("Duskfile", "b.json")];
+    assert_eq!(hidden("*.dawn", earlier.into_iter()), None);
+    assert_eq!(
+        hidden("Duskfile", earlier.into_iter()).as_deref(),
+        Some("Duskfile is b.json's already")
+    );
+    assert_eq!(
+        hidden("x.dusk", earlier.into_iter()).as_deref(),
+        Some("x.dusk is never used: a.json's *.dusk takes those files first")
+    );
+}
+
+#[test]
+fn the_built_in_languages_are_read() {
+    // `languages.json` read at all: a file that is not would leave no built-in to clash with.
+    assert!(BUILTIN.len() > 100, "{}", BUILTIN.len());
+    assert_eq!(builtin_named("typescript"), Some("TypeScript"));
+    assert_eq!(builtin_ending("rs"), Some("Rust"));
 }

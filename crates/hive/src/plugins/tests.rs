@@ -997,12 +997,13 @@ fn only_the_plugins_in_use_bring_grammars() {
             ("grammars/two.json", "{"),
         ],
     );
-    // Another plugin's name (in any case), another plugin's file name, and one of its own.
+    // Another plugin's name (in any case), and a file name another plugin's `*.dawn` takes
+    // first (the editor would never use this one for it).
     write(
         &dir("d-clash"),
         &[
             ("grammars/one.json", &grammar("DUSK", "*.eve")),
-            ("grammars/two.json", &grammar("Eve", "*.dawn")),
+            ("grammars/two.json", &grammar("Eve", "x.dawn")),
         ],
     );
     write(
@@ -1046,7 +1047,7 @@ fn only_the_plugins_in_use_bring_grammars() {
             ),
             pair(
                 "d-clash",
-                "grammars/two.json: not used: *.dawn is a-on's (Dawn)"
+                "grammars/two.json: not used: x.dawn is never used: a-on's *.dawn takes those files first"
             ),
         ]
     );
@@ -1058,6 +1059,10 @@ fn only_the_plugins_in_use_bring_grammars() {
         .unwrap();
     assert!(broken.grammars.is_empty());
 }
+
+/// How many of `the_grammars_in_use_are_capped_in_all`'s 48 grammars of about 60 KiB fit in
+/// [`GRAMMARS_SENT_LIMIT`].
+const KEPT_GRAMMARS: usize = 39;
 
 #[test]
 fn the_grammars_in_use_are_capped_in_all() {
@@ -1099,11 +1104,15 @@ fn the_grammars_in_use_are_capped_in_all() {
     };
     let sent = serde_json::to_vec(&grammars).unwrap().len();
     assert!(sent <= GRAMMARS_SENT_LIMIT, "{sent}");
-    assert!(
-        grammars.len() > 16 && grammars.len() < 48,
-        "{}",
-        grammars.len()
-    );
+    // As many as fit, in order: the next one would not have.
+    let all: Vec<&PluginGrammar> = (catalog.plugins().iter())
+        .flat_map(|p| &p.grammars)
+        .collect();
+    let size = |g: &PluginGrammar| serde_json::to_vec(g).unwrap().len();
+    let kept: usize = all[..grammars.len()].iter().map(|g| size(g)).sum();
+    assert!(kept <= GRAMMARS_SENT_LIMIT);
+    assert!(kept + size(all[grammars.len()]) > GRAMMARS_SENT_LIMIT);
+    assert_eq!(grammars.len(), KEPT_GRAMMARS);
     let over: Vec<_> = problems(&catalog);
     assert_eq!(over.len(), 48 - grammars.len());
     let cap =
