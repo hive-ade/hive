@@ -567,16 +567,30 @@ async fn a_program_that_cannot_start_is_unavailable() {
 
 #[tokio::test]
 async fn a_call_too_large_for_a_frame_is_never_sent() {
-    let fake = Fake::answering(&[]);
+    let fake = Fake::new(
+        "dd bs=1 count=1 2>/dev/null >/dev/null; cat \"$DIR/answer\"; exec cat > /dev/null",
+    );
+    std::fs::write(fake.path("answer"), frames(&value(1, json!("sent")))).unwrap();
     let (hosts, _) = fake.hosts();
-    let huge = PluginCall::RunCommand {
-        command: "x".repeat(MAX_PAYLOAD),
+    // A command whose call is exactly a frame's most: sent.
+    let sized = |len: usize| PluginCall::RunCommand {
+        command: "x".repeat(len),
         context: PluginContext::default(),
     };
-    let failure = call(&hosts, &code("dusk"), huge).await;
+    let empty = frame(&ToPlugin::Call {
+        id: 0,
+        call: sized(0),
+    });
+    let most = MAX_PAYLOAD - empty.payload.len();
+    let failure = call(&hosts, &code("dusk"), sized(most + 1)).await;
     let why = "DUSK cannot be called: the call is larger than 4194304 bytes";
     assert_eq!(failure, Err(Failure::Unavailable(why.into())));
     assert!(!hosts.running("dusk"));
+    assert_eq!(
+        call(&hosts, &code("dusk"), sized(most)).await,
+        Ok(json!("sent"))
+    );
+    hosts.shutdown();
 }
 
 #[tokio::test]
