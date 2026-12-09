@@ -354,4 +354,9 @@ fn the_binary_serves_frames_until_its_input_ends() {
     let out = Command::new(BIN).arg("--version").output().unwrap();
     let version = format!("{}\n", env!("CARGO_PKG_VERSION"));
     assert_eq!(String::from_utf8(out.stderr).unwrap(), version);
+    // Anything else: its usage.
+    let out = Command::new(BIN).arg("serve").output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let said = String::from_utf8(out.stderr).unwrap();
+    assert!(said.starts_with("usage: hive-plugins host "), "{said}");
 }
