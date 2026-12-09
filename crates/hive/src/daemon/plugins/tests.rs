@@ -284,3 +284,21 @@ async fn a_plugins_log_is_shown_as_text_and_turning_it_on_again_forgets_its_cras
         Some(Control::PluginFailed { .. })
     ));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dev_plugins_watch_ends_at_its_first_change_once_the_service_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("dusk");
+    std::fs::create_dir_all(&folder).unwrap();
+    let watch = tokio::spawn(watch_dev(std::sync::Weak::new(), folder.clone()));
+    // Changed until it ends: its watch is made off the runtime's threads first.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let mut n = 0;
+    while !watch.is_finished() {
+        assert!(tokio::time::Instant::now() < deadline, "still watching");
+        n += 1;
+        std::fs::write(folder.join("hive-plugin.json"), n.to_string()).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    watch.await.unwrap();
+}
