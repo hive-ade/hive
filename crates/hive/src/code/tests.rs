@@ -2663,17 +2663,18 @@ async fn a_server_whose_entry_is_gone_stops_and_a_file_opened_or_restart_never_s
     fixture.status(CodeState::Stopped).await;
     fixture.status(CodeState::Ready).await;
     revoke(&mut fixture);
-    assert_eq!(
-        fixture.status(CodeState::Missing).await.as_deref(),
-        Some("No fake server:  not found on PATH")
-    );
+    // Its open file is of no language now, as it answers when opened again.
+    assert_eq!(fixture.status(CodeState::Unsupported).await, None);
     assert_eq!(fixture.manager.pids(), Vec::<u32>::new());
     assert!(fixture.manager.state().servers.is_empty());
     // Neither the evicted one used again (its files are of no language now) nor "Restart"
     // starts it.
     assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Unsupported);
     let restarted = fixture.manager.restart(&fixture.worktree("v"), "fake");
-    assert_eq!(restarted.as_ref().map(state_of), Some(CodeState::Missing));
+    assert_eq!(
+        restarted.as_ref().map(state_of),
+        Some(CodeState::Unsupported)
+    );
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(fixture.logged("initialize", 2).await.len(), 2);
     assert!(fixture.manager.state().servers.is_empty());
@@ -2686,7 +2687,7 @@ async fn a_crashed_server_whose_entry_is_gone_is_not_started_again_when_its_wait
     fixture.logged("initialize", 2).await;
     fixture.status(CodeState::Crashed).await;
     revoke(&mut fixture);
-    fixture.status(CodeState::Missing).await;
+    fixture.status(CodeState::Unsupported).await;
     fixture.clock.advance(Duration::from_secs(60));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(fixture.logged("initialize", 2).await.len(), 2);

@@ -530,6 +530,10 @@ impl Manager {
         let found = discover::find(&code, &key.1, &root, &path);
         let now = self.now();
         let mut state = self.state();
+        // Taken meanwhile, or its entry gone meanwhile (a plugin revoked while it was looked
+        // for): never started.
+        let current = discover::own(&state.settings.code, &key.1);
+        let found = found.filter(|found| found.own.as_ref() == current);
         if state.servers.contains_key(key) {
             return;
         }
@@ -1289,6 +1293,10 @@ impl Manager {
         let name = discover::name(&key.1);
         let Some(server) = state.servers.get(key) else {
             let program = discover::program(&state.settings.code, &key.1);
+            // No server known for it at all (its entry gone): as a file of no language.
+            if program.is_empty() {
+                return (CodeState::Unsupported, None, None);
+            }
             let message = format!("No {name} server: {program} not found on PATH");
             return (CodeState::Missing, Some(message), None);
         };

@@ -1321,14 +1321,18 @@ impl State {
     }
 
     /// Waits until the plugins were read once, at most [`PLUGINS_WAIT`] (a dev plugin's folder
-    /// on a mount that no longer answers never holds anything longer); at once on a remote
+    /// on a mount that no longer answers never holds anything longer), and only the first time:
+    /// a wait that ran out marks them settled, so nothing waits again; at once on a remote
     /// service, which has none.
     async fn plugins_settled(&self) {
         if self.plugins_dir.is_none() {
             return;
         }
         let mut read = self.plugins_read.subscribe();
-        let _ = tokio::time::timeout(PLUGINS_WAIT, read.wait_for(|read| *read)).await;
+        let waited = tokio::time::timeout(PLUGINS_WAIT, read.wait_for(|read| *read)).await;
+        if waited.is_err() {
+            self.plugins_read.send_replace(true);
+        }
     }
 
     /// The settings as code intelligence uses them: `code.servers` with the plugins' servers
@@ -2554,35 +2558,39 @@ fn test_app(
 mod tests {
     use super::*;
 
-    /// The plugins' first read (31.2c): waited for at most [`PLUGINS_WAIT`], not at all once
-    /// done, nor on a remote service.
+    /// The plugins' first read (31.2c): waited for at most [`PLUGINS_WAIT`] and only once (a
+    /// read that hangs never holds every later connect), not at all once done, nor on a remote
+    /// service.
     #[tokio::test]
-    async fn the_plugins_first_read_is_waited_for_at_most_a_second() {
+    async fn the_plugins_first_read_is_waited_for_at_most_a_second_and_once() {
         let tmp = tempfile::tempdir().unwrap();
-        let state = test_state(tmp.path());
-        let waited = || async {
+        let waited = |state: Arc<State>| async move {
             let start = std::time::Instant::now();
             state.plugins_settled().await;
             start.elapsed()
         };
-        let held = waited().await;
+        // Never read (a dev plugin's folder that no longer answers): one wait, then none.
+        let hung = test_state(tmp.path());
+        let held = waited(hung.clone()).await;
         assert!(held >= PLUGINS_WAIT, "{held:?}");
-        // Read meanwhile: let go then, well before the deadline.
+        assert!(waited(hung.clone()).await < Duration::from_millis(100));
+        // Read meanwhile: let go then, well before the deadline; then at once.
+        let other = tempfile::tempdir().unwrap();
+        let state = test_state(other.path());
         let read = state.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(100)).await;
             read.plugins_read.send_replace(true);
         });
-        let held = waited().await;
+        let held = waited(state.clone()).await;
         assert!(
             held >= Duration::from_millis(100) && held < PLUGINS_WAIT,
             "{held:?}"
         );
-        // Read: at once.
-        assert!(waited().await < Duration::from_millis(100));
+        assert!(waited(state).await < Duration::from_millis(100));
         // A remote service has none to wait for.
-        let other = tempfile::tempdir().unwrap();
-        let mut remote = test_state(other.path());
+        let third = tempfile::tempdir().unwrap();
+        let mut remote = test_state(third.path());
         Arc::get_mut(&mut remote).unwrap().plugins_dir = None;
         let start = std::time::Instant::now();
         remote.plugins_settled().await;

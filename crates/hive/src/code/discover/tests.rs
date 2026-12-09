@@ -264,6 +264,21 @@ fn the_users_servers_win_over_a_plugins_and_a_plugin_never_turns_on_a_language_t
     // Another language off leaves it in.
     off.off = vec!["go".into()];
     assert_eq!(view(&off, &rust).servers.len(), 1);
+    // An ending without its dot takes them too: `*rs` Rust's, `*x` TypeScript's `.tsx`.
+    let bare = [plugin("p", "P", own("rust-x", &["*rs"], "theirs-ls"))];
+    off.off = vec!["rust".into()];
+    assert_eq!(view(&off, &bare).servers, vec![]);
+    let x = [plugin("p", "P", own("tsx-x", &["*x"], "theirs-ls"))];
+    off.off = vec!["typescript".into()];
+    assert_eq!(view(&off, &x).servers, vec![]);
+    assert_eq!(
+        language_of(&view(&off, &x), "a.tsx").as_deref(),
+        Some("typescript")
+    );
+    // Neither takes the other's: Rust off leaves `*x` in, TypeScript off `*rs`.
+    assert_eq!(view(&off, &bare).servers.len(), 1);
+    off.off = vec!["rust".into()];
+    assert_eq!(view(&off, &x).servers.len(), 1);
 }
 
 #[test]

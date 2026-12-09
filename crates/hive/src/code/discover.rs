@@ -142,17 +142,26 @@ pub struct PluginServer {
 }
 
 /// The settings code intelligence uses (31.2c): the user's own `code.servers`, which win, then
-/// the plugins' — but for one whose files are of a language of Hive's that is off (`code.off`):
-/// a plugin never turns on a language the user turned off.
+/// the plugins' — but for one with a pattern that takes files of a language of Hive's that is
+/// off (`code.off`): a plugin never turns on a language the user turned off. A pattern takes
+/// them when it matches as an ending (`*.rs`, `*rs`, `*x` for `.tsx`) or names a whole file
+/// of that extension (`build.rs`).
 pub fn view(settings: &CodeSettings, plugins: &[PluginServer]) -> CodeSettings {
     let mut view = settings.clone();
+    let takes = |pattern: &str, extension: &str| {
+        let named = pattern
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext == extension);
+        named || matches(pattern, &format!("a.{extension}"))
+    };
     let off = |server: &CodeServerSetting| {
-        server.files.iter().any(|pattern| {
-            let extension = pattern.rsplit_once('.').map_or("", |(_, ext)| ext);
-            LANGUAGES.iter().any(|l| {
-                settings.off.iter().any(|off| off == l.id) && l.extensions.contains(&extension)
-            })
-        })
+        let languages = LANGUAGES
+            .iter()
+            .filter(|l| settings.off.iter().any(|o| o == l.id));
+        let extensions: Vec<&str> = languages
+            .flat_map(|l| l.extensions.iter().copied())
+            .collect();
+        (server.files.iter()).any(|p| extensions.iter().any(|ext| takes(p, ext)))
     };
     let theirs = plugins.iter().map(|p| &p.server).filter(|s| !off(s));
     view.servers.extend(theirs.cloned());
