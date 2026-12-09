@@ -144,6 +144,15 @@ sort! {
         | CreateTheme
         | OpenTheme
         | OpenThemesFolder
+        | PluginInstall
+        | PluginDev
+        | PluginConfirm
+        | PluginCancel
+        | PluginRemove
+        | PluginEnable
+        | PluginGrant
+        | PluginCheckUpdates
+        | GetPluginLog
         | RunPluginCommand
         | ListUninstall
         | Uninstall
@@ -264,6 +273,10 @@ sort! {
         | Theme
         | Plugins
         | PluginProblems
+        | PluginReview
+        | PluginUpdates
+        | PluginFailed
+        | PluginLog
         | Layout
         | PluginGrammars
         | PluginCommandFailed
@@ -1180,6 +1193,12 @@ fn samples() -> Vec<Control> {
                     themes: 1,
                     ..Default::default()
                 },
+                adds: s("1 theme"),
+                asks: vec![plugin::PluginAsk {
+                    permission: plugin::PluginPermission::Network,
+                    text: s("Connect to api.github.com"),
+                    granted: plugin::Granted::Nothing,
+                }],
                 commands: vec![plugin::PluginCommand {
                     id: s("restart"),
                     label: s("Restart"),
@@ -1192,6 +1211,42 @@ fn samples() -> Vec<Control> {
                 plugin: s("dusk-pack"),
                 message: m(),
             }],
+        },
+        PluginReview {
+            review: plugin::PluginReview {
+                review: 1,
+                id: s("dusk-pack"),
+                name: s("Dusk"),
+                version: s("1.1.0"),
+                description: m(),
+                source: plugin::PluginSource::Git {
+                    url: s("https://example.com/dusk"),
+                    reference: s("v1.1.0"),
+                    commit: s("abc"),
+                },
+                adds: s("1 theme"),
+                asks: vec![s("Run docker")],
+                problems: vec![m()],
+                update: Some(plugin::PluginChange {
+                    version: s("1.0.0"),
+                    asks: vec![s("Run docker")],
+                    drops: vec![m()],
+                    off: vec![m()],
+                }),
+            },
+        },
+        PluginUpdates {
+            updates: vec![plugin::PluginUpdate {
+                id: s("dusk-pack"),
+                url: s("https://example.com/dusk"),
+                reference: s("v1.1.0"),
+            }],
+            problems: vec![m()],
+        },
+        PluginFailed { message: m() },
+        PluginLog {
+            id: s("dusk-pack"),
+            text: m(),
         },
         Layout {
             slots: [(s("statusbar.left"), vec![s("statusbar.version")])].into(),

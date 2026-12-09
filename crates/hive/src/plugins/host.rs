@@ -359,6 +359,12 @@ impl Hosts {
         let _ = self.inner.service.set(service);
     }
 
+    /// Where the plugins' secrets are kept, once the service serves (a removed plugin's go
+    /// with it).
+    pub fn secrets(&self) -> Option<Arc<dyn super::secrets::Secrets>> {
+        self.inner.service.get()?.secrets()
+    }
+
     /// Calls `code` with `call`, starting its process when none runs.
     pub async fn call(&self, code: &Code, call: PluginCall) -> Result<Json, Failure> {
         let name = &code.name;

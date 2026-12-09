@@ -18,6 +18,7 @@ fn plugin(id: &str, extra: Json, enabled: bool) -> Plugin {
         dir: PathBuf::new(),
         manifest,
         grammars: Vec::new(),
+        bounded: true,
         info: PluginInfo {
             id: id.into(),
             name: id.into(),
@@ -29,6 +30,8 @@ fn plugin(id: &str, extra: Json, enabled: bool) -> Plugin {
             permissions: Permissions::default(),
             granted: Permissions::default(),
             contributes: Contributions::default(),
+            adds: String::new(),
+            asks: Vec::new(),
             commands: Vec::new(),
             stopped: None,
         },

@@ -110,6 +110,10 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     if let Some(Err(err)) = plugins_dir.as_deref().map(crate::plugins::make) {
         eprintln!("hive: warning: cannot make the plugins folder: {err}");
     }
+    // What an install or a removal of the last service left half done (31.2i).
+    if let Some(dir) = &plugins_dir {
+        crate::plugins::install::sweep(dir);
+    }
     wrapper::install(paths, &std::env::current_exe()?)?;
     // Handle SIGTERM before anyone can connect, so an early one still cleans up.
     #[cfg(unix)]
@@ -361,7 +365,13 @@ async fn serve(
     // keep the service from serving, nor from ending.
     let plugins = tokio::spawn({
         let state = state.clone();
-        async move { state.reload_plugins().await }
+        // Then again each time a dev plugin's folder changes (31.2i).
+        async move {
+            loop {
+                state.reload_plugins().await;
+                state.plugins_poke.notified().await;
+            }
+        }
     });
     let mut check = tokio::time::interval(CLAIM_CHECK);
     // Its shared socket, when sharing is on (29.12); group lookups may block.
@@ -419,10 +429,12 @@ async fn serve(
     // Every plugin's process too (31.2f).
     state.plugin_hosts.shutdown();
     let files = watches_left(&state).await;
+    let dev_plugins = std::mem::take(&mut *state.plugin_watches.lock().await).into_values();
     for task in [watcher, health, registry, logs, provenance, code, plugins]
         .into_iter()
         .chain(themes)
         .chain(files)
+        .chain(dev_plugins)
         .chain(plugin_tasks.into_iter().flatten())
     {
         stop(task).await;
@@ -562,6 +574,13 @@ struct State {
     /// `~/.hive/plugins` (31.2a), beside the settings file; `None` on a remote service, which
     /// has no plugins (spike §4.7).
     plugins_dir: Option<PathBuf>,
+    /// The installs waiting for the user's answer (31.2i); held while `plugins.json` is
+    /// changed, so two changes never write over each other.
+    plugin_changes: Mutex<crate::plugins::install::Reviews>,
+    /// The dev plugins' folders watched (31.2i), each by its task.
+    plugin_watches: Mutex<std::collections::BTreeMap<PathBuf, tokio::task::JoinHandle<()>>>,
+    /// Poked when a dev plugin's folder changed: the plugins are read again.
+    plugins_poke: tokio::sync::Notify,
     /// The language servers of the plugins in use (31.2c), after the settings' own
     /// `code.servers` ([`State::code_view`]).
     plugin_servers: std::sync::Mutex<Vec<crate::code::discover::PluginServer>>,
@@ -724,6 +743,9 @@ impl State {
             plugins: Mutex::new(plugins),
             plugins_reload: Default::default(),
             plugins_dir: Some(settings_plugins),
+            plugin_changes: Default::default(),
+            plugin_watches: Default::default(),
+            plugins_poke: Default::default(),
             plugin_servers: Default::default(),
             plugins_read: tokio::sync::watch::Sender::new(false),
             ports,
@@ -1314,6 +1336,8 @@ impl State {
     /// next call, as it is now (31.2f).
     async fn plugins_changed(self: &Arc<Self>, catalog: Option<crate::plugins::Catalog>) {
         let Some(mut catalog) = catalog else { return };
+        // Its dev plugins' folders are watched, so their edits are read again (31.2i).
+        self.watch_dev_plugins(catalog.watched()).await;
         catalog.set_stopped(&self.plugin_hosts.turned_off());
         let (themes, servers) = (catalog.themes(), catalog.servers());
         let mut sent = self.plugins.lock().await;

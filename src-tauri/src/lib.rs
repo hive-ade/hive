@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use futures_util::{FutureExt, SinkExt, Stream, StreamExt};
 use hive_protocol::keymap::Keymap;
 use hive_protocol::multiplayer::ViewAt;
+use hive_protocol::plugin::{PluginFrom, PluginPermission};
 use hive_protocol::{
     AccountDir, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec, FrameError,
     FrameType, GhAccount, LineSide, PullAction, PullForm, PushAt, Role, RunAction, SessionTarget,
@@ -2970,6 +2971,58 @@ impl Host {
     pub fn open_themes_folder(&self) -> Result<(), String> {
         self.opens()?.send(0, &Control::OpenThemesFolder)
     }
+
+    /// The install dialog (31.2i): the answer arrives as `plugin_review` or `plugin_failed`.
+    /// Plugins are this Mac's: a remote host's is refused, as for themes.
+    pub fn plugin_install(&self, from: PluginFrom) -> Result<(), String> {
+        self.opens()?.send(0, &Control::PluginInstall { from })
+    }
+
+    /// The answer arrives as `plugins`, or `plugin_failed`.
+    pub fn plugin_confirm(&self, review: u64) -> Result<(), String> {
+        self.opens()?.send(0, &Control::PluginConfirm { review })
+    }
+
+    /// Nothing answers it.
+    pub fn plugin_cancel(&self, review: u64) -> Result<(), String> {
+        self.opens()?.send(0, &Control::PluginCancel { review })
+    }
+
+    /// The answer arrives as `plugins`, or `plugin_failed`.
+    pub fn plugin_remove(&self, id: String) -> Result<(), String> {
+        self.opens()?.send(0, &Control::PluginRemove { id })
+    }
+
+    /// The answer arrives as `plugins`, or `plugin_failed`.
+    pub fn plugin_enable(&self, id: String, enabled: bool) -> Result<(), String> {
+        self.opens()?
+            .send(0, &Control::PluginEnable { id, enabled })
+    }
+
+    /// The answer arrives as `plugins`, or `plugin_failed`.
+    pub fn plugin_grant(
+        &self,
+        id: String,
+        permission: PluginPermission,
+        granted: bool,
+    ) -> Result<(), String> {
+        let grant = Control::PluginGrant {
+            id,
+            permission,
+            granted,
+        };
+        self.opens()?.send(0, &grant)
+    }
+
+    /// The answer arrives as `plugin_updates`.
+    pub fn plugin_check_updates(&self) -> Result<(), String> {
+        self.opens()?.send(0, &Control::PluginCheckUpdates)
+    }
+
+    /// The answer arrives as `plugin_log`.
+    pub fn get_plugin_log(&self, id: String) -> Result<(), String> {
+        self.opens()?.send(0, &Control::GetPluginLog { id })
+    }
 }
 
 impl Hive {
@@ -4830,6 +4883,78 @@ pub mod commands {
     #[tauri::command]
     pub fn open_themes_folder(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
         hive.on(host.as_deref())?.open_themes_folder()
+    }
+
+    #[tauri::command]
+    pub fn plugin_install(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        from: PluginFrom,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.plugin_install(from)
+    }
+
+    #[tauri::command]
+    pub fn plugin_confirm(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        review: u64,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.plugin_confirm(review)
+    }
+
+    #[tauri::command]
+    pub fn plugin_cancel(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        review: u64,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.plugin_cancel(review)
+    }
+
+    #[tauri::command]
+    pub fn plugin_remove(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.plugin_remove(id)
+    }
+
+    #[tauri::command]
+    pub fn plugin_enable(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+        enabled: bool,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.plugin_enable(id, enabled)
+    }
+
+    #[tauri::command]
+    pub fn plugin_grant(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+        permission: PluginPermission,
+        granted: bool,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .plugin_grant(id, permission, granted)
+    }
+
+    #[tauri::command]
+    pub fn plugin_check_updates(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.plugin_check_updates()
+    }
+
+    #[tauri::command]
+    pub fn get_plugin_log(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.get_plugin_log(id)
     }
 
     /// To the local service always (plugins are this Mac's, 31.2d); `shown_host` is the

@@ -121,6 +121,11 @@ pub struct PluginInfo {
     /// What the user granted of it.
     pub granted: Permissions,
     pub contributes: Contributions,
+    /// What it adds, in words (31.2i): `1 grammar, 2 themes, code`, or `nothing`.
+    pub adds: String,
+    /// Each permission kind its manifest asks (31.2i), in the install dialog's words, with how
+    /// much of it the user granted: Settings → Plugins' switches.
+    pub asks: Vec<PluginAsk>,
     /// Its commands, in the manifest's order (31.2d): what its manifest says when it could be
     /// read; the palette and the keymap take them only of a plugin in use (`enabled` and
     /// `usable`).
@@ -131,12 +136,101 @@ pub struct PluginInfo {
     pub stopped: Option<String>,
 }
 
+/// One permission kind a plugin asks for (31.2i), as Settings → Plugins switches it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginAsk {
+    pub permission: PluginPermission,
+    /// In the install dialog's words: "Connect to api.github.com and *.sentry.io".
+    pub text: String,
+    /// How much of what it asks of this kind the user granted.
+    pub granted: Granted,
+}
+
+/// How much of a permission kind is granted: every host or program it asks (or the flag), some
+/// of them, or none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Granted {
+    Whole,
+    Part,
+    Nothing,
+}
+
 /// A problem of the plugins: of one plugin (`plugin` its id), or of the folder or
 /// `plugins.json` (`plugin` empty). One line, shown as is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginProblem {
     pub plugin: String,
     pub message: String,
+}
+
+/// Where the user asks a plugin to be installed from (31.2i, spike §7.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PluginFrom {
+    /// A folder, whose declared files are copied.
+    Folder { path: String },
+    /// An `https://` Git URL at the tag `ref` (`None`: its highest `vX.Y.Z` tag).
+    Git {
+        url: String,
+        #[serde(rename = "ref")]
+        reference: Option<String>,
+    },
+}
+
+/// One permission kind, as Settings → Plugins switches it (spike §6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginPermission {
+    Files,
+    Network,
+    Process,
+    Agents,
+    Notify,
+}
+
+/// What the install dialog shows before anything is installed (31.2i, spike §6, §7): the
+/// plugin as checked, in words. Installed only once the user confirms `review`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginReview {
+    /// What `plugin_confirm` and `plugin_cancel` name.
+    pub review: u64,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub source: PluginSource,
+    /// What it adds, in words: `1 grammar, 2 themes, code`.
+    pub adds: String,
+    /// What it asks for, one line each in the words of spike §6.
+    pub asks: Vec<String>,
+    /// Why it cannot be installed; empty when it can.
+    pub problems: Vec<String>,
+    /// When it replaces an installed plugin: what changes.
+    pub update: Option<PluginChange>,
+}
+
+/// What an update changes (spike §7.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginChange {
+    /// The installed version.
+    pub version: String,
+    /// What it asks for that the installed one did not, one line each.
+    pub asks: Vec<String>,
+    /// What the installed one asked for that it no longer does.
+    pub drops: Vec<String>,
+    /// What it asks of a kind the user had turned off: it stays off, one line each.
+    pub off: Vec<String>,
+}
+
+/// A newer version of a plugin installed from Git (spike §7.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginUpdate {
+    pub id: String,
+    pub url: String,
+    /// The tag found, `v1.2.0`.
+    #[serde(rename = "ref")]
+    pub reference: String,
 }
 
 /// The user's own layout changes (31.2e, spike §5.5 and Q4): `layout` in the settings, a list of
@@ -322,6 +416,12 @@ mod tests {
                     code: true,
                     ..Contributions::default()
                 },
+                adds: "2 themes, code".into(),
+                asks: vec![PluginAsk {
+                    permission: PluginPermission::Process,
+                    text: "Run docker".into(),
+                    granted: Granted::Part,
+                }],
                 commands: vec![PluginCommand {
                     id: "restart".into(),
                     label: "Restart".into(),
@@ -332,7 +432,7 @@ mod tests {
         let text = serde_json::to_string(&plugins).unwrap();
         assert_eq!(
             text,
-            r#"{"type":"plugins","plugins":[{"id":"dusk-pack","name":"Dusk","version":"1.0.0","description":"d","source":{"kind":"git","url":"https://example.com/dusk","ref":"v1.0.0","commit":"abc"},"enabled":true,"usable":true,"permissions":{"files":false,"network":[],"process":["docker"],"agents":false,"notify":false},"granted":{"files":false,"network":[],"process":[],"agents":false,"notify":false},"contributes":{"grammars":0,"themes":2,"servers":0,"commands":0,"views":0,"status":0,"layout":0,"settings":0,"code":true},"commands":[{"id":"restart","label":"Restart"}],"stopped":"it crashed"}]}"#
+            r#"{"type":"plugins","plugins":[{"id":"dusk-pack","name":"Dusk","version":"1.0.0","description":"d","source":{"kind":"git","url":"https://example.com/dusk","ref":"v1.0.0","commit":"abc"},"enabled":true,"usable":true,"permissions":{"files":false,"network":[],"process":["docker"],"agents":false,"notify":false},"granted":{"files":false,"network":[],"process":[],"agents":false,"notify":false},"contributes":{"grammars":0,"themes":2,"servers":0,"commands":0,"views":0,"status":0,"layout":0,"settings":0,"code":true},"adds":"2 themes, code","asks":[{"permission":"process","text":"Run docker","granted":"part"}],"commands":[{"id":"restart","label":"Restart"}],"stopped":"it crashed"}]}"#
         );
         assert_eq!(serde_json::from_str::<Control>(&text).unwrap(), plugins);
         let problems = Control::PluginProblems {
@@ -445,6 +545,80 @@ mod tests {
             ),
         ] {
             assert_eq!(serde_json::to_string(&source).unwrap(), json);
+        }
+    }
+
+    #[test]
+    fn the_install_requests_are_tagged_json() {
+        let cases = [
+            (
+                Control::PluginInstall {
+                    from: PluginFrom::Git {
+                        url: "https://example.com/dusk".into(),
+                        reference: None,
+                    },
+                },
+                r#"{"type":"plugin_install","from":{"kind":"git","url":"https://example.com/dusk","ref":null}}"#,
+            ),
+            (
+                Control::PluginInstall {
+                    from: PluginFrom::Folder { path: "/p".into() },
+                },
+                r#"{"type":"plugin_install","from":{"kind":"folder","path":"/p"}}"#,
+            ),
+            (
+                Control::PluginGrant {
+                    id: "dusk".into(),
+                    permission: PluginPermission::Network,
+                    granted: true,
+                },
+                r#"{"type":"plugin_grant","id":"dusk","permission":"network","granted":true}"#,
+            ),
+            (
+                Control::PluginDev {
+                    folder: "/d".into(),
+                },
+                r#"{"type":"plugin_dev","folder":"/d"}"#,
+            ),
+            (
+                Control::PluginCheckUpdates,
+                r#"{"type":"plugin_check_updates"}"#,
+            ),
+            (
+                Control::PluginUpdates {
+                    updates: vec![PluginUpdate {
+                        id: "dusk".into(),
+                        url: "https://example.com/dusk".into(),
+                        reference: "v1.1.0".into(),
+                    }],
+                    problems: vec![],
+                },
+                r#"{"type":"plugin_updates","updates":[{"id":"dusk","url":"https://example.com/dusk","ref":"v1.1.0"}],"problems":[]}"#,
+            ),
+        ];
+        for (message, json) in cases {
+            assert_eq!(serde_json::to_string(&message).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Control>(json).unwrap(), message);
+        }
+        for (granted, name) in [
+            (Granted::Whole, "whole"),
+            (Granted::Part, "part"),
+            (Granted::Nothing, "nothing"),
+        ] {
+            assert_eq!(
+                serde_json::to_string(&granted).unwrap(),
+                format!("\"{name}\"")
+            );
+        }
+        let all = [
+            (PluginPermission::Files, "files"),
+            (PluginPermission::Process, "process"),
+            (PluginPermission::Agents, "agents"),
+            (PluginPermission::Notify, "notify"),
+        ];
+        for (permission, name) in all {
+            let text = serde_json::to_string(&permission).unwrap();
+            assert_eq!(text, format!("\"{name}\""));
         }
     }
 }

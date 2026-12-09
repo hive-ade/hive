@@ -1899,6 +1899,44 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     assert_eq!(service.control().await, (0, open));
     hive.open_themes_folder().unwrap();
     assert_eq!(service.control().await, (0, Control::OpenThemesFolder));
+    let from = hive_protocol::plugin::PluginFrom::Folder { path: "/p".into() };
+    hive.plugin_install(from.clone()).unwrap();
+    assert_eq!(
+        service.control().await,
+        (0, Control::PluginInstall { from })
+    );
+    hive.plugin_confirm(3).unwrap();
+    assert_eq!(
+        service.control().await,
+        (0, Control::PluginConfirm { review: 3 })
+    );
+    hive.plugin_cancel(4).unwrap();
+    assert_eq!(
+        service.control().await,
+        (0, Control::PluginCancel { review: 4 })
+    );
+    hive.plugin_remove("dusk".into()).unwrap();
+    let remove = Control::PluginRemove { id: "dusk".into() };
+    assert_eq!(service.control().await, (0, remove));
+    hive.plugin_enable("dusk".into(), false).unwrap();
+    let enable = Control::PluginEnable {
+        id: "dusk".into(),
+        enabled: false,
+    };
+    assert_eq!(service.control().await, (0, enable));
+    let network = hive_protocol::plugin::PluginPermission::Network;
+    hive.plugin_grant("dusk".into(), network, true).unwrap();
+    let grant = Control::PluginGrant {
+        id: "dusk".into(),
+        permission: network,
+        granted: true,
+    };
+    assert_eq!(service.control().await, (0, grant));
+    hive.plugin_check_updates().unwrap();
+    assert_eq!(service.control().await, (0, Control::PluginCheckUpdates));
+    hive.get_plugin_log("dusk".into()).unwrap();
+    let log = Control::GetPluginLog { id: "dusk".into() };
+    assert_eq!(service.control().await, (0, log));
     // A plugin's command (31.2d) goes with its context.
     let (host, worktree) = (Some("gpu".to_owned()), Some("/r".to_owned()));
     hive.run_plugin_command("docker".into(), "restart".into(), host, worktree)
@@ -2516,6 +2554,16 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(create, not_connected);
     assert_eq!(hive.open_theme("d".into()), not_connected);
     assert_eq!(hive.open_themes_folder(), not_connected);
+    let from = hive_protocol::plugin::PluginFrom::Folder { path: "/p".into() };
+    assert_eq!(hive.plugin_install(from), not_connected);
+    assert_eq!(hive.plugin_confirm(1), not_connected);
+    assert_eq!(hive.plugin_cancel(1), not_connected);
+    assert_eq!(hive.plugin_remove("d".into()), not_connected);
+    assert_eq!(hive.plugin_enable("d".into(), true), not_connected);
+    let files = hive_protocol::plugin::PluginPermission::Files;
+    assert_eq!(hive.plugin_grant("d".into(), files, true), not_connected);
+    assert_eq!(hive.plugin_check_updates(), not_connected);
+    assert_eq!(hive.get_plugin_log("d".into()), not_connected);
     let run = hive.run_plugin_command("d".into(), "r".into(), None, None);
     assert_eq!(run, not_connected);
     assert_eq!(hive.get_diagnostics(), not_connected);
@@ -2939,6 +2987,14 @@ fn commands_reach_the_managed_hive() {
             create_theme,
             open_theme,
             open_themes_folder,
+            plugin_install,
+            plugin_confirm,
+            plugin_cancel,
+            plugin_remove,
+            plugin_enable,
+            plugin_grant,
+            plugin_check_updates,
+            get_plugin_log,
             run_plugin_command
         ])
         .build(mock_context(noop_assets()))
@@ -3193,6 +3249,20 @@ fn commands_reach_the_managed_hive() {
         ),
         ("open_theme", &json!({"id": "dusk"})),
         ("open_themes_folder", &json!({})),
+        (
+            "plugin_install",
+            &json!({"from": {"kind": "git", "url": "https://x.com/d", "ref": null}}),
+        ),
+        ("plugin_confirm", &json!({"review": 1})),
+        ("plugin_cancel", &json!({"review": 1})),
+        ("plugin_remove", &json!({"id": "dusk"})),
+        ("plugin_enable", &json!({"id": "dusk", "enabled": true})),
+        (
+            "plugin_grant",
+            &json!({"id": "dusk", "permission": "notify", "granted": false}),
+        ),
+        ("plugin_check_updates", &json!({})),
+        ("get_plugin_log", &json!({"id": "dusk"})),
         (
             "run_plugin_command",
             &json!({"plugin": "docker", "command": "restart", "shownHost": null, "worktree": "/r"}),

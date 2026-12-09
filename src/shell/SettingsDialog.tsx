@@ -8,6 +8,7 @@ import {
   InfoIcon,
   KeyboardIcon,
   PaletteIcon,
+  PuzzlePieceIcon,
   RobotIcon,
   TerminalWindowIcon,
   UserCircleIcon,
@@ -66,6 +67,7 @@ import { homeText, isMac, keyText } from "../window";
 import { FolderField, useFolderListing } from "./FolderField";
 import { HostsSettings } from "./Hosts";
 import { CloseIcon, ICON } from "./icons";
+import { PluginsSettings } from "./PluginsSettings";
 import { useKept } from "./panelPlace";
 import { SearchField } from "./SearchField";
 import { SharingSettings } from "./Sharing";
@@ -89,6 +91,7 @@ export const SECTIONS = [
   "Worktrees",
   "Projects",
   "Code intelligence",
+  "Plugins",
   "Keyboard",
   "About",
 ] as const;
@@ -111,6 +114,7 @@ const SECTION_ICON: Record<Section, Icon> = {
   Worktrees: GitBranchIcon,
   Projects: FolderSimpleIcon,
   "Code intelligence": CodeIcon,
+  Plugins: PuzzlePieceIcon,
   Keyboard: KeyboardIcon,
   About: InfoIcon,
 };
@@ -2326,6 +2330,7 @@ function Content({ section, query }: { section: Section; query: string }) {
   if (section === "About") return <About />;
   if (section === "Projects") return <ProjectScriptsSection />;
   if (section === "Sharing") return <SharingSettings />;
+  if (section === "Plugins") return <PluginsSettings />;
   if (section === "Code intelligence") {
     return (
       <>

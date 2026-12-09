@@ -25,7 +25,7 @@ import {
   withChords,
 } from "./keymap";
 import { COMMANDS } from "./shortcuts";
-import { DEFAULT_SETTINGS, initialState, useHive } from "./store";
+import { DEFAULT_SETTINGS, initialState, NO_PLUGINS, useHive } from "./store";
 
 const RUST = `${import.meta.dir}/../crates/hive-protocol/src/keymap.rs`;
 
@@ -334,12 +334,12 @@ test("the plugins in use add their commands after the app's, with no default (31
   // Bound by the user only; the effective chords follow the plugin list.
   const keymap = { "docker.restart": "ctrl+alt+r", "off.restart": "Ctrl+Alt+O" };
   const settings = { ...DEFAULT_SETTINGS, keymap };
-  useHive.setState({ settings, plugins: { plugins, problems: [], grammars: [] } });
+  useHive.setState({ settings, plugins: { ...NO_PLUGINS, plugins } });
   try {
     expect(effective().get("docker.restart")).toEqual({ chords: ["Ctrl+Alt+R"], user: true });
     expect(effective().get("docker.logs")).toEqual({ chords: [], user: false });
     expect(effective().has("off.restart")).toBe(false);
-    useHive.setState({ plugins: { plugins: [], problems: [], grammars: [] } });
+    useHive.setState({ plugins: NO_PLUGINS });
     expect(effective().has("docker.restart")).toBe(false);
   } finally {
     useHive.setState(initialState, true);

@@ -63,6 +63,8 @@ import type {
   PluginGrammar,
   PluginInfo,
   PluginProblem,
+  PluginReview,
+  PluginUpdate,
   PresencePerson,
   ProgressState,
   Project,
@@ -352,7 +354,42 @@ export type PaneId = number | string;
 /** Two tabs side by side (6.11, a pair: 20.5, any kind: 25.1), left and right, of one worktree. */
 export type Split = { left: PaneId; right: PaneId };
 
+/** What Settings → Plugins shows (31.2a, 31.2i), from the service's messages. */
+export type PluginsState = {
+  /** The last `plugins`. */
+  plugins: PluginInfo[];
+  /** The last `plugin_problems`. */
+  problems: PluginProblem[];
+  /** The install dialogs (`plugin_review`) waiting for an answer, the one shown first. */
+  reviews: PluginReview[];
+  /** The last `plugin_updates`: null until checked. */
+  updates: PluginUpdate[] | null;
+  /** Why the last check could not ask a plugin. */
+  updateProblems: string[];
+  /** The last `plugin_grammars` (31.2b), for the editor's languages. */
+  grammars: PluginGrammar[];
+  /** The last `plugin_log` of each plugin, by id (31.2f's log, asked when its Log opens). */
+  logs: Record<string, string>;
+  /** The last `plugin_failed`, until the next change. */
+  error: string | null;
+  /** A request sent whose answer has not come: the dialog's fetch, or the check for updates. */
+  waiting: "install" | "updates" | null;
+};
+
+export const NO_PLUGINS: PluginsState = {
+  plugins: [],
+  problems: [],
+  grammars: [],
+  reviews: [],
+  updates: null,
+  updateProblems: [],
+  logs: {},
+  error: null,
+  waiting: null,
+};
+
 export type Modal =
+  | "plugin-install"
   | "new-worktree"
   | "add-project"
   | "worktree-picker"
@@ -605,11 +642,8 @@ export type HiveState = {
   themes: { themes: ThemeInfo[]; problems: string[] };
   /** The last `theme`: the theme shown, resolved by the service (`shownTheme` in `theme.ts`). */
   theme: Omit<Extract<ServiceMessage, { type: "theme" }>, "type"> | null;
-  /**
-   * The last `plugins` and `plugin_problems` (31.2a), for Settings → Plugins (31.2i), and
-   * `plugin_grammars` (31.2b), for the editor's languages.
-   */
-  plugins: { plugins: PluginInfo[]; problems: PluginProblem[]; grammars: PluginGrammar[] };
+  /** Settings → Plugins (31.2a, 31.2i). */
+  plugins: PluginsState;
   /**
    * The plugin grammars the app stopped (31.2b): too slow on a line, or a pattern the worker
    * could not use. Each is off, its files plain, until the grammar changes (`stopKey`); for the
@@ -886,7 +920,7 @@ export const initialState: HiveState = {
   systemAppearance: "dark",
   themes: { themes: [], problems: [] },
   theme: null,
-  plugins: { plugins: [], problems: [], grammars: [] },
+  plugins: NO_PLUGINS,
   grammarStops: [],
   layout: DEFAULT_LAYOUT,
   visible: true,

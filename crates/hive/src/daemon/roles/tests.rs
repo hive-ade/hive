@@ -551,6 +551,23 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         (Control::OpenTheme { id: "dusk".into() }, Owner),
         (Control::OpenThemesFolder, Owner),
         (
+            Control::PluginInstall {
+                from: hive_protocol::plugin::PluginFrom::Folder { path: w() },
+            },
+            Owner,
+        ),
+        (Control::PluginDev { folder: w() }, Owner),
+        (Control::PluginConfirm { review: 1 }, Owner),
+        (Control::PluginCancel { review: 1 }, Owner),
+        (Control::PluginRemove { id: "dusk".into() }, Owner),
+        (
+            Control::PluginEnable {
+                id: "dusk".into(),
+                enabled: false,
+            },
+            Owner,
+        ),
+        (
             Control::RunPluginCommand {
                 plugin: "docker".into(),
                 command: "restart".into(),
@@ -559,6 +576,16 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             },
             Owner,
         ),
+        (
+            Control::PluginGrant {
+                id: "dusk".into(),
+                permission: hive_protocol::plugin::PluginPermission::Files,
+                granted: true,
+            },
+            Owner,
+        ),
+        (Control::PluginCheckUpdates, Owner),
+        (Control::GetPluginLog { id: "dusk".into() }, Owner),
         (
             Control::ListUninstall {
                 keep_data: true,
@@ -816,6 +843,10 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Theme",
     "Plugins",
     "PluginProblems",
+    "PluginReview",
+    "PluginUpdates",
+    "PluginFailed",
+    "PluginLog",
     "Layout",
     "PluginGrammars",
     "PluginCommandFailed",

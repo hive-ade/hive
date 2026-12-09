@@ -101,6 +101,7 @@ test("lists every command with its keys but itself, then agents and worktrees", 
       // Themes (30.5): no theme of yours shown, nothing to edit.
       "Theme: Select…",
       "Theme: Open folder",
+      "Plugins: Check for updates",
     ],
   ]);
   expect(places).toEqual([
@@ -674,6 +675,22 @@ test("Theme: Edit current opens the theme shown when it is yours; Open folder th
   expect(labels().filter((l) => l.startsWith("Theme:"))).toEqual(["Theme: Select…"]);
   openTheme.mockRestore();
   folder.mockRestore();
+});
+
+test("Plugins: Check for updates asks the service and shows Settings → Plugins (31.2i)", () => {
+  const check = spyOn(transport, "checkPluginUpdates").mockResolvedValue();
+  render(<App />);
+  act(() => openModal("palette"));
+  type("Plugins: Check for updates");
+  key("Enter");
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(useHive.getState().modal).toBe("settings");
+  expect(useHive.getState().plugins.waiting).toBe("updates");
+  check.mockRestore();
+  // Not in a remote space: plugins are this Mac's.
+  act(() => useHive.setState({ host: "gpu-box" }));
+  const labels = paletteCommands(useHive.getState()).map((c) => c.label);
+  expect(labels).not.toContain("Plugins: Check for updates");
 });
 
 /** The editor has `a.ts` of fix-login open: its sync records the outlines asked (30.4c). */

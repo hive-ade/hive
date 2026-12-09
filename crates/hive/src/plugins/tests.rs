@@ -1296,6 +1296,162 @@ fn check_command_says_what_it_found() {
 }
 
 #[test]
+fn hive_plugin_dev_says_what_the_service_answered() {
+    let review = hive_protocol::plugin::PluginReview {
+        review: 1,
+        id: "dusk".into(),
+        name: "Dusk\u{1b}[2J".into(),
+        version: "1.0.0".into(),
+        description: String::new(),
+        source: PluginSource::Dev { path: "/d".into() },
+        adds: "1 grammar".into(),
+        asks: vec!["Run docker".into()],
+        problems: Vec::new(),
+        update: None,
+    };
+    let report = |answer: &Control| {
+        let mut out = Vec::new();
+        let waiting = dev_report(answer, &mut out).unwrap();
+        (waiting, String::from_utf8(out).unwrap())
+    };
+    let shown = Control::PluginReview {
+        review: review.clone(),
+    };
+    let (waiting, text) = report(&shown);
+    assert!(waiting);
+    assert_eq!(
+        text,
+        "dusk 1.0.0: Dusk [2J\nadds: 1 grammar\nasks: Run docker\nConfirm it in Hive: it is loaded from this folder and read again when its files change.\n"
+    );
+    for (problems, last) in [(1, "1 problem"), (2, "2 problems")] {
+        let review = hive_protocol::plugin::PluginReview {
+            problems: vec!["x: no".into(); problems],
+            ..review.clone()
+        };
+        let (waiting, text) = report(&Control::PluginReview { review });
+        assert!(!waiting);
+        assert!(text.contains("problem: x: no\n"), "{text}");
+        assert!(text.ends_with(&format!("{last}\n")), "{text}");
+    }
+    let failed = Control::PluginFailed {
+        message: "no".into(),
+    };
+    assert_eq!(report(&failed), (false, "hive: no\n".to_owned()));
+    let odd = report(&Control::Resync);
+    assert_eq!(
+        odd,
+        (
+            false,
+            "hive: unexpected answer from the Hive service\n".to_owned()
+        )
+    );
+}
+
+#[test]
+fn each_kind_asked_says_how_much_of_it_is_granted() {
+    use hive_protocol::plugin::{Granted, PluginAsk, PluginPermission};
+    let asked = Permissions {
+        files: true,
+        network: vec!["a.com".into(), "b.com".into()],
+        process: vec!["docker".into()],
+        agents: true,
+        notify: true,
+    };
+    let granted = Permissions {
+        files: true,
+        network: vec!["a.com".into()],
+        process: Vec::new(),
+        agents: false,
+        notify: true,
+    };
+    let ask = |permission, text: &str, granted| PluginAsk {
+        permission,
+        text: text.into(),
+        granted,
+    };
+    let files = "Read files in your projects' worktrees";
+    let agents = "See your agents' states, titles and activity";
+    assert_eq!(
+        asks(&asked, &granted),
+        vec![
+            ask(PluginPermission::Files, files, Granted::Whole),
+            ask(
+                PluginPermission::Network,
+                "Connect to a.com and b.com",
+                Granted::Part
+            ),
+            ask(PluginPermission::Process, "Run docker", Granted::Nothing),
+            ask(PluginPermission::Agents, agents, Granted::Nothing),
+            ask(
+                PluginPermission::Notify,
+                "Show notifications",
+                Granted::Whole
+            ),
+        ]
+    );
+    let all = asks(&asked, &asked);
+    assert!(all.iter().all(|ask| ask.granted == Granted::Whole));
+    assert_eq!(asks(&Permissions::default(), &asked), vec![]);
+}
+
+#[test]
+fn a_walk_that_reached_a_limit_is_not_bounded() {
+    let home = temp();
+    let dir = home.path();
+    plugin(dir, "dusk", json!({}));
+    assert!(check(dir).bounded);
+    // Deeper than the walk goes.
+    let deep: String = (0..=DEPTH_LIMIT).map(|n| format!("d{n}/")).collect();
+    std::fs::create_dir_all(dir.join(&deep)).unwrap();
+    assert!(!check(dir).bounded);
+    // More files than it reads.
+    let other = temp();
+    plugin(other.path(), "dusk", json!({}));
+    for n in 0..FILE_COUNT {
+        std::fs::write(other.path().join(format!("f{n}")), "").unwrap();
+    }
+    assert!(!check(other.path()).bounded);
+    // Not a folder: nothing to walk, nothing past a limit.
+    assert!(check(&dir.join("gone")).bounded);
+}
+
+#[test]
+fn only_dev_plugins_whose_folder_was_walked_whole_are_watched() {
+    let home = temp();
+    let dir = home.path().join("plugins");
+    plugin(&dir.join("copied"), "copied", json!({}));
+    let (small, large) = (home.path().join("small"), home.path().join("large"));
+    plugin(&small, "small", json!({}));
+    plugin(&large, "large", json!({}));
+    for n in 0..FILE_COUNT {
+        std::fs::write(large.join(format!("f{n}")), "").unwrap();
+    }
+    let dev = |path: &Path| Entry {
+        enabled: true,
+        source: PluginSource::Dev {
+            path: path.to_string_lossy().into_owned(),
+        },
+        granted: Permissions::default(),
+    };
+    let folder = Entry {
+        enabled: true,
+        source: PluginSource::Folder {
+            path: abs("copied"),
+        },
+        granted: Permissions::default(),
+    };
+    let mut installed = Installed::default();
+    installed.plugins.insert("small".into(), dev(&small));
+    installed.plugins.insert("large".into(), dev(&large));
+    installed.plugins.insert("copied".into(), folder);
+    let file = home.path().join("plugins.json");
+    installed.save(&file).unwrap();
+    let catalog = Catalog::read(&dir, &file);
+    assert_eq!(catalog.plugins().len(), 3);
+    assert_eq!(catalog.watched(), vec![small]);
+}
+
+#[test]
 fn a_themes_id_fits_a_themes_and_names_it_by_the_plugin() {
     assert_eq!(
         theme_of("dusk", "themes/dawn.json").as_deref(),

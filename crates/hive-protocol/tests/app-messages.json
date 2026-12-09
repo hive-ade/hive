@@ -1406,6 +1406,14 @@
           "settings": 0,
           "code": false
         },
+        "adds": "1 theme",
+        "asks": [
+          {
+            "permission": "network",
+            "text": "Connect to api.github.com",
+            "granted": "nothing"
+          }
+        ],
         "commands": [
           {
             "id": "restart",
@@ -1424,6 +1432,63 @@
         "message": "m"
       }
     ]
+  },
+  {
+    "type": "plugin_review",
+    "review": {
+      "review": 1,
+      "id": "dusk-pack",
+      "name": "Dusk",
+      "version": "1.1.0",
+      "description": "m",
+      "source": {
+        "kind": "git",
+        "url": "https://example.com/dusk",
+        "ref": "v1.1.0",
+        "commit": "abc"
+      },
+      "adds": "1 theme",
+      "asks": [
+        "Run docker"
+      ],
+      "problems": [
+        "m"
+      ],
+      "update": {
+        "version": "1.0.0",
+        "asks": [
+          "Run docker"
+        ],
+        "drops": [
+          "m"
+        ],
+        "off": [
+          "m"
+        ]
+      }
+    }
+  },
+  {
+    "type": "plugin_updates",
+    "updates": [
+      {
+        "id": "dusk-pack",
+        "url": "https://example.com/dusk",
+        "ref": "v1.1.0"
+      }
+    ],
+    "problems": [
+      "m"
+    ]
+  },
+  {
+    "type": "plugin_failed",
+    "message": "m"
+  },
+  {
+    "type": "plugin_log",
+    "id": "dusk-pack",
+    "text": "m"
   },
   {
     "type": "layout",

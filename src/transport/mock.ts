@@ -46,6 +46,7 @@ import type { Transport } from ".";
 import { createMockCode, MOCK_LIBRARY, MOCK_LIBRARY_TEXT, wholeWords } from "./mockCode";
 import { createMockGit } from "./mockGit";
 import grammarsFixture from "./mockGrammars.json";
+import { mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
@@ -1146,6 +1147,8 @@ export const MOCK_TIDY: PluginInfo = {
     settings: 0,
     code: false,
   },
+  adds: "2 layout changes",
+  asks: [],
   commands: [],
   stopped: null,
 };
@@ -1487,6 +1490,8 @@ export function createMockTransport(
    * bar" last when in use), the plugins' grammars (31.2b) and the layout (31.2e), as the
    * service sends them.
    */
+  /** Its plugins (31.2i): sent after the themes, as the service does (31.2a). */
+  const plugins = mockPlugins(options.plugins);
   const settingsAndThemes = () => {
     later(settingsMessage());
     later(themes.themes());
@@ -1495,6 +1500,9 @@ export function createMockTransport(
     if (plugins) later({ type: "plugins", plugins });
     later({ type: "plugin_grammars", grammars: MOCK_GRAMMARS });
     later(mockLayout(options.tidy === true));
+  };
+  const answer = (messages: ServiceMessage[]) => {
+    for (const message of messages) later(message);
   };
   // The language servers (30.2a): `trust_project` is kept in the settings, as the service does.
   const code = createMockCode(
@@ -1747,6 +1755,9 @@ export function createMockTransport(
     later(failure ?? (mode === "native" ? { ...WELCOME, distro: null } : WELCOME));
     if (failure) return;
     settingsAndThemes();
+    // The plugins after the themes (31.2a); a reloaded UI keeps the ones it has, and "Tidy bar"
+    // (31.2e) is sent with them by `settingsAndThemes`.
+    if (!options.plugins && !options.tidy) answer(plugins.messages());
     sendSpaces();
     later({ type: "projects", projects });
     if (scenario === "states") {
@@ -2027,6 +2038,30 @@ export function createMockTransport(
         windows_path,
         error: null,
       });
+    },
+    async installPlugin(from) {
+      answer(plugins.install(from));
+    },
+    async confirmPlugin(review) {
+      answer(plugins.confirm(review));
+    },
+    async cancelPlugin(review) {
+      plugins.cancel(review);
+    },
+    async removePlugin(id) {
+      answer(plugins.remove(id));
+    },
+    async enablePlugin(id, enabled) {
+      answer(plugins.enable(id, enabled));
+    },
+    async grantPlugin(id, permission, granted) {
+      answer(plugins.grant(id, permission, granted));
+    },
+    async checkPluginUpdates() {
+      answer(plugins.updates());
+    },
+    async getPluginLog(id) {
+      answer(plugins.log(id));
     },
     async getDiagnostics() {
       later({ type: "diagnostics", ...MOCK_DIAGNOSTICS });

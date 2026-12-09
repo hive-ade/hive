@@ -244,6 +244,16 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::CreateTheme { .. }
         | Control::OpenTheme { .. }
         | Control::OpenThemesFolder
+        // Plugins are the owner's, as the themes (31.2i).
+        | Control::PluginInstall { .. }
+        | Control::PluginConfirm { .. }
+        | Control::PluginCancel { .. }
+        | Control::PluginRemove { .. }
+        | Control::PluginEnable { .. }
+        | Control::PluginGrant { .. }
+        | Control::PluginCheckUpdates
+        | Control::GetPluginLog { .. }
+        | Control::PluginDev { .. }
         // Plugins are the owner's (31.2a): a teammate is sent none, so runs none (31.2d).
         | Control::RunPluginCommand { .. }
         | Control::ListUninstall { .. }
@@ -383,6 +393,10 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::Theme { .. }
         | Control::Plugins { .. }
         | Control::PluginProblems { .. }
+        | Control::PluginReview { .. }
+        | Control::PluginUpdates { .. }
+        | Control::PluginFailed { .. }
+        | Control::PluginLog { .. }
         | Control::Layout { .. }
         | Control::PluginGrammars { .. }
         | Control::PluginCommandFailed { .. }
@@ -510,6 +524,9 @@ tables! {
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing
             | SetSharing | OpenSettingsFile | GetDiagnostics | GetShared | OpenShared
             | ListThemes | CreateTheme | OpenTheme | OpenThemesFolder | RunPluginCommand
+            | PluginInstall | PluginDev | PluginReview | PluginConfirm | PluginCancel
+            | PluginRemove | PluginEnable | PluginGrant | PluginCheckUpdates | PluginUpdates
+            | PluginFailed | GetPluginLog | PluginLog
             | ListUninstall | Uninstall | ListAgents | AgentListed | AgentsListed | TerminalsKept
             | WatchTerminal | UnwatchTerminal
             | SubagentWorktrees | SessionUsage | UsageAlert | AddProjectFailed | DirCreated

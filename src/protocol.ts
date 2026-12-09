@@ -43,9 +43,16 @@ export type ServiceMessage =
       light?: ResolvedTheme;
     }
   // 31.2a: the plugins Settings → Plugins lists, by id, and every problem of them (`plugin`
-  // empty: the folder's or `plugins.json`'s). Kept for 31.2i's Settings → Plugins.
+  // empty: the folder's or `plugins.json`'s).
   | { type: "plugins"; plugins: PluginInfo[] }
   | { type: "plugin_problems"; problems: PluginProblem[] }
+  // 31.2i: the install dialog of a plugin fetched and checked (also from `hive plugin dev`), the
+  // newer tags of the plugins installed from Git, and why a plugin request did nothing.
+  | { type: "plugin_review"; review: PluginReview }
+  | { type: "plugin_updates"; updates: PluginUpdate[]; problems: string[] }
+  | { type: "plugin_failed"; message: string }
+  // 31.2i: the last 64 KiB of a plugin's log (31.2f), answering `get_plugin_log`.
+  | { type: "plugin_log"; id: string; text: string }
   // 31.2b: the grammars of the plugins in use, for the editor's languages.
   | { type: "plugin_grammars"; grammars: PluginGrammar[] }
   // 31.2e: the layout to show, the plugins' changes and the user's own `layout` merged by the
@@ -1512,6 +1519,10 @@ export type PluginInfo = {
   usable: boolean;
   permissions: PluginPermissions;
   granted: PluginPermissions;
+  /** What it adds, in the service's words: `1 grammar, 2 themes, code`, or `nothing`. */
+  adds: string;
+  /** Each permission kind it asks (31.2i), in the install dialog's words, and how much of it is granted. */
+  asks: PluginAsk[];
   /** How many of each contribution; `code`: it has `plugin.wasm`. */
   contributes: {
     grammars: number;
@@ -1535,6 +1546,46 @@ export type PluginCommand = { id: string; label: string };
 
 /** A problem of the plugins (31.2a): a plugin's, or the folder's (`plugin` empty). */
 export type PluginProblem = { plugin: string; message: string };
+
+/** One permission kind a plugin asks (31.2i): Settings → Plugins' switch for it. */
+export type PluginAsk = {
+  permission: PluginPermission;
+  text: string;
+  /** Every host or program it asks of this kind (or the flag), some of them, or none. */
+  granted: "whole" | "part" | "nothing";
+};
+
+/** Where a plugin is installed from (31.2i): a folder, or an `https://` Git URL at a tag. */
+export type PluginFrom =
+  | { kind: "folder"; path: string }
+  | { kind: "git"; url: string; ref: string | null };
+
+/** One permission kind, as Settings → Plugins switches it (31.2i). */
+export type PluginPermission = "files" | "network" | "process" | "agents" | "notify";
+
+/** The install dialog (31.2i), in the service's words; installed only once confirmed. */
+export type PluginReview = {
+  review: number;
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  source: PluginSource;
+  /** What it adds: `1 grammar, 2 themes, code`. */
+  adds: string;
+  /** What it asks for, one line each. */
+  asks: string[];
+  /** Why it cannot be installed; empty when it can. */
+  problems: string[];
+  /**
+   * When it replaces an installed version: that version, what it newly asks, what it no longer
+   * asks, and what it asks of a kind the user had turned off (which stays off).
+   */
+  update: { version: string; asks: string[]; drops: string[]; off: string[] } | null;
+};
+
+/** A newer version tag of a plugin installed from Git (31.2i). */
+export type PluginUpdate = { id: string; url: string; ref: string };
 
 /** What a plugin's grammar may colour a match as: the theme's syntax groups (31.2b). */
 export type GrammarToken =

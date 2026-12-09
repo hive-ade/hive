@@ -555,6 +555,17 @@ fn a_remote_host_s_link_asks_for_nothing_the_app_would_open() {
     assert_eq!(create, refused);
     assert_eq!(host.open_theme("d".into()), refused);
     assert_eq!(host.open_themes_folder(), refused);
+    // Plugins too (31.2i).
+    let from = hive_protocol::plugin::PluginFrom::Folder { path: "/p".into() };
+    assert_eq!(host.plugin_install(from), refused);
+    assert_eq!(host.plugin_confirm(1), refused);
+    assert_eq!(host.plugin_cancel(1), refused);
+    assert_eq!(host.plugin_remove("d".into()), refused);
+    assert_eq!(host.plugin_enable("d".into(), true), refused);
+    let files = hive_protocol::plugin::PluginPermission::Files;
+    assert_eq!(host.plugin_grant("d".into(), files, true), refused);
+    assert_eq!(host.plugin_check_updates(), refused);
+    assert_eq!(host.get_plugin_log("d".into()), refused);
     // So are plugins (31.2d).
     let run = host.run_plugin_command("d".into(), "r".into(), None, None);
     assert_eq!(run, refused);

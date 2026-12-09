@@ -640,3 +640,154 @@ async fn once_served_a_host_call_reaches_the_state() {
     assert_eq!(answer, agents);
     state.plugin_hosts.shutdown();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugins_log_is_shown_as_text_and_turning_it_on_again_forgets_its_crashes() {
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path(), true);
+    let script = "printf 'one\\033[2J\\ttwo\\r\\n' >&2; exit 3";
+    let state = state(dir.path(), script);
+    state.reload_plugins().await;
+    let log = |text: &str| Control::PluginLog {
+        id: "dusk".into(),
+        text: text.into(),
+    };
+    // Its code never ran: nothing.
+    assert_eq!(state.plugin_log("dusk".into()), log(""));
+    for _ in 0..3 {
+        let failure = state.plugin_hosts.call(&dusk(dir.path()), go()).await;
+        assert!(matches!(failure, Err(Failure::Crashed(_))), "{failure:?}");
+    }
+    // Its output, an escape and a carriage return as spaces, a tab and a line's end kept.
+    let line = "one [2J\ttwo \n";
+    assert_eq!(state.plugin_log("dusk".into()), log(&line.repeat(3)));
+    let stopped = |state: &State| {
+        let sent = state.plugins.try_lock().unwrap();
+        let plugin = sent.catalog().find("dusk").unwrap();
+        plugin.info.stopped.clone()
+    };
+    state.reload_plugins().await;
+    assert!(stopped(&state).is_some());
+    // Turned off by the user, it stays turned off for its crashes.
+    let off = Change::Enable("dusk".into(), false);
+    assert_eq!(state.plugin_changed(off).await, None);
+    assert!(stopped(&state).is_some());
+    assert_eq!(state.plugin_hosts.turned_off().len(), 1);
+    // Turned on again, it may run: its crashes forgotten.
+    let on = Change::Enable("dusk".into(), true);
+    assert_eq!(state.plugin_changed(on).await, None);
+    assert_eq!(stopped(&state), None);
+    assert!(state.plugin_hosts.turned_off().is_empty());
+    // One Hive does not have fails, and changes nothing.
+    let unknown = Change::Enable("gone".into(), true);
+    assert!(matches!(
+        state.plugin_changed(unknown).await,
+        Some(Control::PluginFailed { .. })
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dev_plugins_watch_ends_at_its_first_change_once_the_service_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("dusk");
+    std::fs::create_dir_all(&folder).unwrap();
+    let watch = tokio::spawn(watch_dev(std::sync::Weak::new(), folder.clone()));
+    // Changed until it ends: its watch is made off the runtime's threads first.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let mut n = 0;
+    while !watch.is_finished() {
+        assert!(tokio::time::Instant::now() < deadline, "still watching");
+        n += 1;
+        std::fs::write(folder.join("hive-plugin.json"), n.to_string()).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    watch.await.unwrap();
+}
+
+/// Plugins `ids`, each declaring the secrets `token` and `broken` and the setting `size`, in
+/// `dir`'s plugins folder.
+fn install_with_secrets(dir: &Path, ids: &[&str]) {
+    let mut installed = serde_json::Map::new();
+    for id in ids {
+        let folder = dir.join("plugins").join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = json!({"schema": 1, "api": "1.0", "id": id, "name": "Fog",
+            "version": "1.0.0", "settings": [
+                {"key": "token", "type": "secret", "label": "Token"},
+                {"key": "size", "type": "number", "label": "Size", "min": 1, "max": 9,
+                    "default": 3},
+                {"key": "broken", "type": "secret", "label": "Broken"}]});
+        std::fs::write(folder.join("hive-plugin.json"), manifest.to_string()).unwrap();
+        let entry = json!({"enabled": true, "source": {"kind": "folder", "path": "/src/fog"}});
+        installed.insert(id.to_string(), entry);
+    }
+    let installed = json!({ "plugins": installed });
+    std::fs::write(dir.join("plugins.json"), installed.to_string()).unwrap();
+}
+
+/// The message of a `plugin_failed`.
+fn failed_message(control: Option<Control>) -> String {
+    match control {
+        Some(Control::PluginFailed { message }) => message,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_plugins_declared_secrets_leave_the_keychain_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    install_with_secrets(dir.path(), &["early", "fog", "mire"]);
+    // A stand-in `security`: each call's arguments noted; `broken` of `mire` will not go.
+    let program = dir.path().join("security");
+    let calls = dir.path().join("calls");
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> '{}'\n[ \"$3$5\" = hive-plugin.mirebroken ] || exit 0\n\
+         echo 'locked' >&2\nexit 1\n",
+        calls.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&program, mode).unwrap();
+    let state = state(dir.path(), "exit 0");
+    state.reload_plugins().await;
+    let there = |state: &State, id: &str| {
+        let sent = state.plugins.try_lock().unwrap();
+        sent.catalog().find(id).is_some()
+    };
+    let noted = || std::fs::read_to_string(&calls).unwrap_or_default();
+    assert!(there(&state, "early"));
+    // Before the service serves, no secrets are kept anywhere: the plugin goes alone.
+    let early = Change::Remove("early".into());
+    assert_eq!(state.plugin_changed(early).await, None);
+    assert!(!there(&state, "early"));
+    assert_eq!(noted(), "");
+    let host = state.plugin_service(&program);
+    state.plugin_hosts.serve(Arc::new(host));
+    // One not there fails, and deletes nothing.
+    let gone = Change::Remove("gone".into());
+    assert_eq!(
+        failed_message(state.plugin_changed(gone).await),
+        "No plugin gone"
+    );
+    assert_eq!(noted(), "");
+    // Each of its secrets is deleted, and nothing else.
+    let fog = Change::Remove("fog".into());
+    assert_eq!(state.plugin_changed(fog).await, None);
+    assert!(!there(&state, "fog"));
+    assert_eq!(
+        noted(),
+        "delete-generic-password -s hive-plugin.fog -a token\n\
+         delete-generic-password -s hive-plugin.fog -a broken\n"
+    );
+    // One that will not go is said; the plugin is removed all the same.
+    let mire = Change::Remove("mire".into());
+    let told = failed_message(state.plugin_changed(mire).await);
+    let why = "mire is removed, but not its secrets in the Keychain: broken (the Keychain: locked)";
+    assert_eq!(told, why);
+    assert!(!there(&state, "mire"));
+    assert!(!dir.path().join("plugins/mire").exists());
+    assert!(noted().ends_with(
+        "delete-generic-password -s hive-plugin.mire -a token\n\
+         delete-generic-password -s hive-plugin.mire -a broken\n"
+    ));
+}

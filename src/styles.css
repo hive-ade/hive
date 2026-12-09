@@ -6513,6 +6513,38 @@ button.link:hover {
   color: var(--text-2);
 }
 
+/* Settings -> Plugins (31.2i): the install buttons, each plugin's card (switch, permissions,
+   problems, log, actions) and the install dialog's lists. */
+.plugin-actions,
+.plugin-buttons,
+.plugin-form-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.plugin-form-buttons,
+.plugin-buttons {
+  justify-content: flex-end;
+}
+
+.plugin-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: var(--border-w) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.plugin-list,
+.plugin-problems,
+.plugin-asks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* Settings → Appearance → Layout (31.2e): each change in effect, what it does and who made it. */
 .layout-changes {
   display: flex;
@@ -6521,6 +6553,109 @@ button.link:hover {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.plugin {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: var(--border-w) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+
+.plugin-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.plugin-name {
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.plugin-version,
+.plugin-id {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+}
+
+.plugin-switch {
+  margin-left: auto;
+}
+
+.plugin .badge {
+  color: var(--text-2);
+}
+
+.plugin .badge-error {
+  color: var(--state-error);
+}
+
+.plugin-description {
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.plugin-permissions {
+  display: flex;
+  flex-direction: column;
+  /* Each switch keeps 24px of its own (WCAG 2.5.8). */
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.plugin-permissions legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  color: var(--text-2);
+}
+
+.plugin-problems li {
+  color: var(--state-error);
+  overflow-wrap: anywhere;
+}
+
+.plugin-asks li {
+  padding-left: var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.plugin-asks li::before {
+  content: "• ";
+}
+
+.plugin-log summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+
+/* On the dialog's background `--text-3` (3.6:1) and `--state-error` (3.8:1) miss WCAG AA's
+   4.5:1: the plugins' section and dialog use `--text-2` and `--danger-hover` instead. */
+.plugins h3,
+.plugins .field-help,
+.plugin-install .field-help {
+  color: var(--text-2);
+}
+
+.plugins .field-error,
+.plugin-problems li,
+.plugin .badge-error,
+.plugin-install .field-error {
+  color: var(--danger-hover);
 }
 
 .layout-row {

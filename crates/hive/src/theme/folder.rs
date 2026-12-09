@@ -203,6 +203,15 @@ impl Watch {
     // shortcut: a folder deleted and made again while the service runs is not watched again
     // until the next start; watch its parent if that ever matters.
     pub fn new(dir: &Path) -> io::Result<Self> {
+        Self::watching(dir, RecursiveMode::NonRecursive)
+    }
+
+    /// Watches `dir` and every folder in it (a dev plugin's folder, 31.2i).
+    pub fn recursive(dir: &Path) -> io::Result<Self> {
+        Self::watching(dir, RecursiveMode::Recursive)
+    }
+
+    fn watching(dir: &Path, mode: RecursiveMode) -> io::Result<Self> {
         let (tx, events) = mpsc::channel(EVENT_QUEUE);
         let handler = move |event: notify::Result<Event>| {
             // Reading the files is an access (inotify only): never a reason to read them again.
@@ -214,9 +223,7 @@ impl Watch {
             RecommendedWatcher::new(handler, files::watch_config()).map_err(io::Error::other)?;
         // FSEvents names the real path: a watch on another spelling of it would see nothing.
         let dir = crate::paths::canonical(dir)?;
-        watcher
-            .watch(&dir, RecursiveMode::NonRecursive)
-            .map_err(io::Error::other)?;
+        watcher.watch(&dir, mode).map_err(io::Error::other)?;
         Ok(Self {
             _watcher: watcher,
             events,

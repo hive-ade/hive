@@ -186,6 +186,14 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.createTheme("dawn", "Dawn", "one-light");
   await tauriTransport.openTheme("dusk");
   await tauriTransport.openThemesFolder();
+  await tauriTransport.installPlugin({ kind: "git", url: "https://x.com/d", ref: null });
+  await tauriTransport.confirmPlugin(2);
+  await tauriTransport.cancelPlugin(3);
+  await tauriTransport.removePlugin("dusk");
+  await tauriTransport.enablePlugin("dusk", false);
+  await tauriTransport.grantPlugin("dusk", "notify", true);
+  await tauriTransport.checkPluginUpdates();
+  await tauriTransport.getPluginLog("docker");
   await tauriTransport.runPluginCommand("docker", "restart", "gpu-box", "/r");
   await tauriTransport.listUninstall(true, false);
   await tauriTransport.uninstall(false, true);
@@ -300,6 +308,14 @@ test("terminal and project actions call their commands", async () => {
     ["create_theme", { id: "dawn", name: "Dawn", extends: "one-light" }],
     ["open_theme", { id: "dusk" }],
     ["open_themes_folder", {}],
+    ["plugin_install", { from: { kind: "git", url: "https://x.com/d", ref: null } }],
+    ["plugin_confirm", { review: 2 }],
+    ["plugin_cancel", { review: 3 }],
+    ["plugin_remove", { id: "dusk" }],
+    ["plugin_enable", { id: "dusk", enabled: false }],
+    ["plugin_grant", { id: "dusk", permission: "notify", granted: true }],
+    ["plugin_check_updates", {}],
+    ["get_plugin_log", { id: "docker" }],
     [
       "run_plugin_command",
       { plugin: "docker", command: "restart", shownHost: "gpu-box", worktree: "/r" },

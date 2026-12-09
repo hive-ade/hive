@@ -1837,6 +1837,71 @@ pub enum Control {
     PluginProblems {
         problems: Vec<plugin::PluginProblem>,
     },
+    /// App → service (31.2i): fetch and check a plugin, nothing installed yet. Answered by
+    /// `PluginReview` (the install dialog) or `PluginFailed`.
+    PluginInstall {
+        from: plugin::PluginFrom,
+    },
+    /// `hive plugin dev <folder>` → service (31.2i, a hook-role connection): load the plugin in
+    /// place from `folder`. Answered to the CLI by `PluginReview` or `PluginFailed`; the review
+    /// also goes to the apps, where the user confirms it.
+    PluginDev {
+        folder: String,
+    },
+    /// Service → app (31.2i): the install dialog of a plugin fetched and checked.
+    PluginReview {
+        review: plugin::PluginReview,
+    },
+    /// App → service (31.2i): install the plugin of `review` and grant what it asks. Answered by
+    /// `Plugins` (to every app) or `PluginFailed`.
+    PluginConfirm {
+        review: u64,
+    },
+    /// App → service (31.2i): drop the plugin of `review`, nothing installed. No answer.
+    PluginCancel {
+        review: u64,
+    },
+    /// App → service (31.2i): remove plugin `id`, its folder (never a dev plugin's own), data
+    /// and grants. Answered by `Plugins` or `PluginFailed`.
+    PluginRemove {
+        id: String,
+    },
+    /// App → service (31.2i): switch plugin `id` on or off. Answered by `Plugins` or
+    /// `PluginFailed`.
+    PluginEnable {
+        id: String,
+        enabled: bool,
+    },
+    /// App → service (31.2i): grant or revoke one permission of plugin `id`, as its manifest
+    /// asks it. Answered by `Plugins` or `PluginFailed`.
+    PluginGrant {
+        id: String,
+        permission: plugin::PluginPermission,
+        granted: bool,
+    },
+    /// App → service (31.2i): ask each plugin installed from Git for a newer tag. Answered by
+    /// `PluginUpdates`.
+    PluginCheckUpdates,
+    /// Service → app (31.2i): the newer tags found, and why a plugin could not be asked.
+    PluginUpdates {
+        updates: Vec<plugin::PluginUpdate>,
+        problems: Vec<String>,
+    },
+    /// Service → app or CLI (31.2i): why a plugin request did nothing. Shown as is.
+    PluginFailed {
+        message: String,
+    },
+    /// App → service (31.2i): the last of plugin `id`'s log (Settings → Plugins' "Log").
+    /// Answered by `PluginLog`.
+    GetPluginLog {
+        id: String,
+    },
+    /// The last 64 KiB of plugin `id`'s log (31.2f: its code's error output and `log` calls),
+    /// control and invisible characters as spaces; empty when its code has not run.
+    PluginLog {
+        id: String,
+        text: String,
+    },
     /// Service → app (31.2e, spike §5.5): the layout to show, every enabled plugin's changes in
     /// plugin id order and then the user's own `layout` merged. `slots`: each slot's elements in
     /// order (a hidden one is in none); `changes`: the last change of each element, by whom;
