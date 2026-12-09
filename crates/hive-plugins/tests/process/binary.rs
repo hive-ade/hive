@@ -8,10 +8,16 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use bytes::BytesMut;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use hive::plugins::calls::{Pending, Service};
 use hive::plugins::host::{Code, Config, Failure, Hosts};
+use hive::plugins::secrets::Secrets;
 use hive_protocol::FrameCodec;
 use hive_protocol::plugin::host::{
-    Answer, FromPlugin, PluginCall, PluginContext, PluginEvent, ToPlugin, frame, message,
+    Answer, FromPlugin, PluginAgent, PluginCall, PluginContext, PluginEvent, ToPlugin, frame,
+    message,
 };
 use serde_json::{Value as Json, json};
 use tokio_util::codec::{Decoder, Encoder};
@@ -369,4 +375,102 @@ fn the_binary_serves_frames_until_its_input_ends() {
     assert_eq!(out.status.code(), Some(2));
     let said = String::from_utf8(out.stderr).unwrap();
     assert!(said.starts_with("usage: hive-plugins host "), "{said}");
+}
+
+/// A service that follows one worktree, and nothing more.
+struct Follows(PathBuf);
+
+impl Service for Follows {
+    fn worktree(&self, worktree: &str) -> std::io::Result<PathBuf> {
+        match Path::new(worktree) == self.0 {
+            true => Ok(self.0.clone()),
+            false => Err(std::io::ErrorKind::NotFound.into()),
+        }
+    }
+
+    fn agents(&self) -> Pending<'_, Vec<PluginAgent>> {
+        Box::pin(async { Vec::new() })
+    }
+
+    fn notify(&self, _: String) -> Pending<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn settings(&self, _: &str) -> BTreeMap<String, Json> {
+        BTreeMap::new()
+    }
+
+    fn data(&self) -> PathBuf {
+        self.0.clone()
+    }
+
+    fn secrets(&self) -> Option<Arc<dyn Secrets>> {
+        None
+    }
+
+    fn path(&self) -> Option<std::ffi::OsString> {
+        None
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_call_goes_through_the_service_and_its_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let worktree = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(worktree.join("hello"), "hi there").unwrap();
+    let plugin = Plugin::new(&components::plugin(components::READ));
+    let (hosts, watch) = hosts();
+    hosts.serve(Arc::new(Follows(worktree.clone())));
+    let at = |host: Option<&str>| PluginCall::RenderView {
+        view: "list".into(),
+        context: PluginContext {
+            host: host.map(str::to_owned),
+            worktree: Some(worktree.display().to_string()),
+        },
+    };
+    let mut code = plugin.code();
+    code.granted.files = true;
+    // The guest read `hello` of its worktree through the service.
+    assert_eq!(call(&hosts, &code, at(None)).await, Ok(json!("hi there")));
+    // Revoked, or in a remote space: refused, and the plugin says so.
+    let boom = Err(Failure::Said("Dusk: boom".into()));
+    assert_eq!(call(&hosts, &code, at(Some("box"))).await, boom);
+    code.granted.files = false;
+    assert_eq!(call(&hosts, &code, at(None)).await, boom);
+    assert!(hosts.turned_off().is_empty());
+    hosts.shutdown();
+    watch.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_asleep_in_wasi_ends_its_call_in_time_never_a_crash() {
+    let plugin = Plugin::new(&components::plugin(components::SLEEPS));
+    let (hosts, watch) = hosts();
+    let code = plugin.code();
+    let started = std::time::Instant::now();
+    for _ in 0..3 {
+        let failure = call(&hosts, &code, render()).await;
+        let late = Failure::NoAnswer("Dusk did not answer within 2s".into());
+        assert_eq!(failure, Err(late));
+    }
+    // Woken at each deadline: well before 10 s each, and never turned off.
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(hosts.turned_off().is_empty());
+    assert!(hosts.running("dusk"));
+    // One sleep past the deadline ends its call there; a nap is a nap.
+    for (id, body) in [
+        ("sleep", components::SLEEP),
+        ("until", components::SLEEP_UNTIL),
+        ("nap", components::NAP),
+    ] {
+        let plugin = Plugin::new(&components::plugin(body));
+        let code = Code {
+            id: id.into(),
+            ..plugin.code()
+        };
+        assert_eq!(call(&hosts, &code, render()).await, Ok(json!("")));
+    }
+    assert!(started.elapsed() < Duration::from_secs(30));
+    hosts.shutdown();
+    watch.abort();
 }

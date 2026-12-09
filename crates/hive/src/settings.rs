@@ -727,8 +727,8 @@ fn plugins(
         }
         for (key, value) in &entry.settings {
             let fits = match value {
-                Json::Bool(_) => true,
-                Json::Number(n) => n.as_f64().is_some_and(f64::is_finite),
+                // JSON has no number that is not finite.
+                Json::Bool(_) | Json::Number(_) => true,
                 Json::String(text) => manifest::is_text_setting(text),
                 _ => false,
             };
@@ -1157,6 +1157,75 @@ mod tests {
         assert_eq!(settings.projects["/other"].code, Some(false));
         let file = tmp.path().join("hive/settings.json");
         assert_eq!(Store::load(file).get().0, settings);
+    }
+
+    #[test]
+    fn a_plugins_own_settings_are_checked_and_kept() {
+        use hive_protocol::plugin::PluginSettings;
+        use serde_json::json;
+        let with = |entries: &[(&str, &[(&str, serde_json::Value)])]| {
+            let mut settings = Settings::default();
+            for (id, values) in entries {
+                let values = values.iter().map(|(k, v)| ((*k).to_owned(), v.clone()));
+                let entry = PluginSettings {
+                    settings: values.collect(),
+                };
+                settings.plugins.insert((*id).to_owned(), entry);
+            }
+            check(&settings)
+        };
+        let text = "t".repeat(crate::plugins::manifest::TEXT_SETTING_LIMIT);
+        let fits = [
+            ("on", json!(true)),
+            ("size", json!(2.5)),
+            ("label", json!(text)),
+        ];
+        assert_eq!(with(&[("dusk", &fits)]), Ok(()));
+        let value = |key: &str| {
+            format!(
+                "plugins.dusk.settings.{key} must be a setting's id with true, false, a number or a text of at most 256 bytes"
+            )
+        };
+        for (key, bad) in [
+            ("label", json!(format!("{text}t"))),
+            ("label", json!("a\nb")),
+            ("list", json!([1])),
+            ("none", serde_json::Value::Null),
+            ("map", json!({})),
+        ] {
+            assert_eq!(with(&[("dusk", &[(key, bad)])]), Err(value(key)));
+        }
+        assert_eq!(with(&[("dusk", &[("Key", json!(1))])]), Err(value("Key")));
+        let id = "plugins.Dusk is not a plugin's id";
+        assert_eq!(with(&[("Dusk", &[])]), Err(id.into()));
+        let most = crate::plugins::manifest::SETTING_LIMIT;
+        let keys: Vec<(String, serde_json::Value)> =
+            (0..=most).map(|n| (format!("k{n}"), json!(n))).collect();
+        let keys: Vec<(&str, serde_json::Value)> =
+            keys.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        assert_eq!(with(&[("dusk", &keys[..most])]), Ok(()));
+        let many = format!("plugins.dusk.settings must hold at most {most} settings");
+        assert_eq!(with(&[("dusk", &keys)]), Err(many));
+        let ids: Vec<String> = (0..=crate::plugins::PLUGIN_LIMIT)
+            .map(|n| format!("p{n}"))
+            .collect();
+        let entries: Vec<(&str, &[(&str, serde_json::Value)])> =
+            ids.iter().map(|id| (id.as_str(), &[][..])).collect();
+        assert_eq!(with(&entries[..crate::plugins::PLUGIN_LIMIT]), Ok(()));
+        let past = "plugins must hold at most 64 plugins";
+        assert_eq!(with(&entries), Err(past.into()));
+        // Kept in the file under `plugins.<id>.settings`; none at all, no key.
+        let mut settings = Settings::default();
+        let empty = serde_json::to_value(&settings).unwrap();
+        assert!(empty.get("plugins").is_none());
+        let entry = PluginSettings {
+            settings: [("on".to_owned(), json!(true))].into(),
+        };
+        settings.plugins.insert("dusk".into(), entry);
+        let kept = serde_json::to_value(&settings).unwrap();
+        assert_eq!(kept["plugins"], json!({"dusk": {"settings": {"on": true}}}));
+        let back: Settings = serde_json::from_value(kept).unwrap();
+        assert_eq!(back, settings);
     }
 
     #[test]

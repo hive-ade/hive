@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bytes::BytesMut;
-use hive_protocol::plugin::host::{Answer, FromPlugin, PluginCall, PluginContext, frame};
+use hive_protocol::plugin::host::{Answer, FromPlugin, PluginCall, PluginContext, ToPlugin, frame};
 use hive_protocol::{Frame, FrameCodec};
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -149,7 +149,25 @@ fn answers(dir: &Path, name: &str, messages: &[FromPlugin]) {
     std::fs::write(dir.join(name), &out).unwrap();
 }
 
-#[tokio::test]
+/// A git repository `name` in `dir`, followed by `state`: its path.
+fn followed(state: &State, dir: &Path, name: &str) -> String {
+    let root = crate::paths::canonical(dir).unwrap().join(name);
+    std::fs::create_dir(&root).unwrap();
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["init", "-q", "-b", "main"])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let path = root.display().to_string();
+    state.projects.add(&path).unwrap();
+    path
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_command_runs_in_its_code_where_the_user_is() {
     let dir = tempfile::tempdir().unwrap();
     install(dir.path(), true);
@@ -169,9 +187,10 @@ async fn a_plugin_command_runs_in_its_code_where_the_user_is() {
     state.reload_plugins().await;
     let (session, mut control, _) = test_app(&state, None);
     let run = |command: &str| ("dusk".to_owned(), command.to_owned());
+    let worktree = followed(&state, dir.path(), "repo");
     let context = PluginContext {
         host: None,
-        worktree: Some("/w".into()),
+        worktree: Some(worktree.clone()),
     };
     state
         .run_plugin_command(&session, run("go"), context.clone())
@@ -194,7 +213,8 @@ async fn a_plugin_command_runs_in_its_code_where_the_user_is() {
     let sent =
         || String::from_utf8_lossy(&std::fs::read(dir.path().join("in")).unwrap()).into_owned();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    while !sent().contains(r#""context":{"host":null,"worktree":"/w"}"#) {
+    let place = format!(r#""context":{{"host":null,"worktree":"{worktree}"}}"#);
+    while !sent().contains(&place) {
         assert!(tokio::time::Instant::now() < deadline, "{}", sent());
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -204,20 +224,44 @@ async fn a_plugin_command_runs_in_its_code_where_the_user_is() {
         .await;
     let opens = "Dusk: Open: a plugin's views are not shown yet";
     assert_eq!(next(&mut control).await, failed("open", opens));
-    // Where the user is, at its limits, is taken; a byte more is refused.
-    let at = |host: usize, worktree: usize| PluginContext {
-        host: Some("h".repeat(host)),
-        worktree: Some("/".repeat(worktree)),
+    // Where the user is is this service's to know: a worktree it follows, or a space of a host
+    // it knows of (by alias, or a teammate's it joined), its worktree path at most so long.
+    let place = |host: Option<&str>, worktree: Option<String>| PluginContext {
+        host: host.map(str::to_owned),
+        worktree,
     };
-    let limits = (hive_protocol::HOST_ALIAS_LIMIT, crate::dirs::PATH_LIMIT);
-    state
-        .run_plugin_command(&session, run("open"), at(limits.0, limits.1))
-        .await;
-    assert_eq!(next(&mut control).await, failed("open", opens));
-    let long = "Where the command runs is too long: a host alias of at most 255 bytes, a worktree path of at most 4096 bytes";
-    for context in [at(limits.0 + 1, 1), at(1, limits.1 + 1)] {
-        state.run_plugin_command(&session, run("go"), context).await;
-        assert_eq!(next(&mut control).await, failed("go", long));
+    let mut settings = state.settings.get().0;
+    settings.remote.hosts = vec!["box".into()];
+    settings.remote.joined = vec![hive_protocol::JoinedHost {
+        alias: "team".into(),
+        owner: "bob".into(),
+    }];
+    state.settings.set(settings).unwrap();
+    let longest = Some("/".repeat(crate::dirs::PATH_LIMIT));
+    for taken in [
+        place(None, None),
+        place(Some("box"), Some("/on/box".into())),
+        place(Some("team"), None),
+        place(Some("box"), longest.clone()),
+    ] {
+        state.run_plugin_command(&session, run("open"), taken).await;
+        assert_eq!(next(&mut control).await, failed("open", opens));
+    }
+    let unfollowed = "Where the command runs is not a worktree Hive follows";
+    let unknown = "Where the command runs is not a space Hive knows";
+    let too_long = Some("/".repeat(crate::dirs::PATH_LIMIT + 1));
+    for (refused, why) in [
+        (place(None, Some("/w".into())), unfollowed),
+        (
+            place(None, Some(dir.path().display().to_string())),
+            unfollowed,
+        ),
+        (place(Some("elsewhere"), None), unknown),
+        (place(Some("bob"), None), unknown),
+        (place(Some("box"), too_long), unknown),
+    ] {
+        state.run_plugin_command(&session, run("go"), refused).await;
+        assert_eq!(next(&mut control).await, failed("go", why));
     }
     state
         .run_plugin_command(&session, run("gone"), context.clone())
@@ -235,4 +279,226 @@ async fn a_plugin_command_runs_in_its_code_where_the_user_is() {
         .await;
     let elsewhere = "Plugins are this Mac's: a remote host has none";
     assert_eq!(next(&mut control).await, failed("go", elsewhere));
+}
+
+/// Plugins `tide` (subscribed to every event, granted what they need) and `mist` (subscribed
+/// to the same, granted nothing), both on, in `dir`'s plugins folder.
+fn install_listeners(dir: &Path) {
+    let events = json!({"worktree-shown": true, "file-saved": true, "agent-state": true,
+        "timer": 10});
+    let asks = json!({"files": "read", "agents": "read"});
+    let mut entries = serde_json::Map::new();
+    let all = json!({"files": true, "agents": true});
+    for (id, granted) in [("tide", all), ("mist", json!({}))] {
+        let folder = dir.join("plugins").join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = json!({"schema": 1, "api": "1.0", "id": id, "name": id,
+            "version": "1.0.0", "permissions": asks, "events": events,
+            "settings": [{"key": "size", "type": "number", "label": "Size", "min": 1, "max": 9}]});
+        std::fs::write(folder.join("hive-plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(folder.join("plugin.wasm"), b"\0asm").unwrap();
+        let entry = json!({"enabled": true, "source": {"kind": "folder", "path": "/src"},
+            "granted": granted});
+        entries.insert(id.to_owned(), entry);
+    }
+    let installed = json!({"plugins": entries});
+    std::fs::write(dir.join("plugins.json"), installed.to_string()).unwrap();
+}
+
+/// Keeps each frame a plugin's process gets in `in-<id>`, a line each, and answers its `n`th
+/// with `answer<n>`.
+const RECORDING: &str = r#"
+n=1
+while hdr=$(dd bs=1 count=9 2>/dev/null | od -An -tu1); [ -n "$hdr" ]; do
+  set -- $hdr
+  len=$(( $6 * 16777216 + $7 * 65536 + $8 * 256 + $9 ))
+  dd bs=1 count=$len 2>/dev/null >> "$DIR/in-$ID"
+  echo >> "$DIR/in-$ID"
+  [ -f "$DIR/answer$n" ] && cat "$DIR/answer$n"
+  n=$((n + 1))
+done
+"#;
+
+/// The events plugin `id`'s process was called with, and where.
+fn events_of(dir: &Path, id: &str) -> Vec<(PluginEvent, PluginContext)> {
+    let text = std::fs::read_to_string(dir.join(format!("in-{id}"))).unwrap_or_default();
+    let messages = text.lines().filter(|line| !line.is_empty());
+    let messages = messages.map(|line| serde_json::from_str::<ToPlugin>(line).unwrap());
+    messages
+        .filter_map(|message| match message {
+            ToPlugin::Call {
+                call: PluginCall::OnEvent { event, context },
+                ..
+            } => Some((event, context)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Waits until `done`, at most 20 s.
+async fn until(mut done: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "never");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn events_go_to_the_plugins_in_use_that_asked_and_were_granted() {
+    let dir = tempfile::tempdir().unwrap();
+    install_listeners(dir.path());
+    for n in 1..=8 {
+        let result = FromPlugin::Result {
+            id: n,
+            answer: Answer::Value(json!(null)),
+        };
+        answers(dir.path(), &format!("answer{n}"), &[result]);
+    }
+    // `$2` is the plugin's id (`host <id> <wasm>`).
+    let state = state(dir.path(), &format!("ID=\"$2\"\n{RECORDING}"));
+    state.reload_plugins().await;
+    let worktree = followed(&state, dir.path(), "repo");
+    let here = |worktree: Option<&str>| PluginContext {
+        host: None,
+        worktree: worktree.map(str::to_owned),
+    };
+    let tide = |count: usize| {
+        let dir = dir.path().to_owned();
+        move || events_of(&dir, "tide").len() == count
+    };
+    state
+        .plugin_saved(worktree.clone(), "src/a.rs".into())
+        .await;
+    until(tide(1)).await;
+    // The worktree shown: told when it changes to one followed.
+    state.plugin_shown(Some(worktree.clone())).await;
+    until(tide(2)).await;
+    state.plugin_shown(Some(worktree.clone())).await;
+    state.plugin_shown(Some("/elsewhere".into())).await;
+    state.plugin_shown(None).await;
+    state.plugin_shown(Some(worktree.clone())).await;
+    until(tide(3)).await;
+    // An agent changed: its state, title and activity.
+    let mut agent = crate::states::Agent::new(1, std::time::Instant::now(), 0);
+    agent.worktree = Some(worktree.clone());
+    agent.title = Some("Fix".into());
+    let before = plugin_agent("s1", &agent);
+    state.plugin_agent_changed("s1", &agent, Some(before));
+    state.plugin_agent_changed("s1", &agent, None);
+    until(tide(4)).await;
+    // Its timer: once a period after it is first seen.
+    let mut last = HashMap::new();
+    let start = Instant::now();
+    state.timer_tick(&mut last, start).await;
+    state
+        .timer_tick(&mut last, start + Duration::from_secs(9))
+        .await;
+    state
+        .timer_tick(&mut last, start + Duration::from_secs(10))
+        .await;
+    until(tide(5)).await;
+    state
+        .timer_tick(&mut last, start + Duration::from_secs(19))
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let events = events_of(dir.path(), "tide");
+    let agent = PluginAgent {
+        id: "s1".into(),
+        state: "idle".into(),
+        title: "Fix".into(),
+        activity: String::new(),
+    };
+    let expected = [
+        (
+            PluginEvent::FileSaved {
+                path: "src/a.rs".into(),
+            },
+            here(Some(&worktree)),
+        ),
+        (PluginEvent::WorktreeShown, here(Some(&worktree))),
+        (PluginEvent::WorktreeShown, here(Some(&worktree))),
+        (PluginEvent::AgentState { agent }, here(Some(&worktree))),
+        (PluginEvent::Timer, here(Some(&worktree))),
+    ];
+    assert_eq!(events, expected);
+    // `mist` asked for the same but was granted nothing: its file and agent events never
+    // came; the others, which need no permission, did.
+    let kinds: Vec<_> = (events_of(dir.path(), "mist").into_iter())
+        .map(|(event, _)| event)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            PluginEvent::WorktreeShown,
+            PluginEvent::WorktreeShown,
+            PluginEvent::Timer
+        ]
+    );
+    state.plugin_hosts.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_timers_tick_until_the_service_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path(), "exit 0");
+    let timers = tokio::spawn(timers(state.clone()));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!timers.is_finished());
+    timers.abort();
+    // Served: the host calls reach it (the system's Keychain looked for, never asked).
+    state.serve_plugins();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_host_calls_reach_the_state_while_it_lives() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path(), "exit 0");
+    let worktree = followed(&state, dir.path(), "repo");
+    let (_app, mut control, _) = test_app(&state, None);
+    let mut settings = state.settings.get().0;
+    let mine = hive_protocol::plugin::PluginSettings {
+        settings: [("size".to_owned(), json!(3))].into(),
+    };
+    settings.plugins.insert("tide".into(), mine);
+    state.settings.set(settings).unwrap();
+    let mut agent = crate::states::Agent::new(1, std::time::Instant::now(), 0);
+    agent.title = Some("Fix".into());
+    let second = crate::states::Agent::new(2, std::time::Instant::now(), 0);
+    state.agents.lock().await.insert("s2".into(), second);
+    state.agents.lock().await.insert("s1".into(), agent);
+    let host = Host {
+        state: Arc::downgrade(&state),
+        secrets: None,
+    };
+    assert_eq!(host.worktree(&worktree).unwrap(), PathBuf::from(&worktree));
+    assert!(host.worktree("/w").is_err());
+    let agents = host.agents().await;
+    let ids: Vec<_> = agents
+        .iter()
+        .map(|a| (a.id.as_str(), a.title.as_str()))
+        .collect();
+    assert_eq!(ids, [("s1", "Fix"), ("s2", "")]);
+    host.notify("Tide: done".into()).await;
+    let told = Control::Notice {
+        message: "Tide: done".into(),
+    };
+    assert_eq!(next(&mut control).await, told);
+    let settings = host.settings("tide");
+    assert_eq!(settings.get("size"), Some(&json!(3)));
+    assert!(host.settings("mist").is_empty());
+    assert_eq!(host.data(), dir.path().join("plugins-data"));
+    assert!(host.secrets().is_none());
+    assert!(host.path().is_some());
+    // Once the state is gone: nothing.
+    drop(_app);
+    let weak = Host {
+        state: std::sync::Weak::new(),
+        secrets: None,
+    };
+    assert!(weak.worktree(&worktree).is_err());
+    assert!(weak.agents().await.is_empty());
+    weak.notify("lost".into()).await;
+    assert!(weak.settings("tide").is_empty());
+    assert_eq!(weak.data(), PathBuf::from("plugins-data"));
 }

@@ -742,3 +742,207 @@ async fn a_process_that_ends_late_never_takes_its_successors_place() {
     assert!(hosts.running("dusk"));
     hosts.shutdown();
 }
+
+/// Like [`ANSWERING`], keeping each frame's payload received, one a line, in `in`; it waits
+/// `delay<n>` seconds, when there is one, before answering the `n`th.
+const RECORDING: &str = r#"
+n=1
+while hdr=$(dd bs=1 count=9 2>/dev/null | od -An -tu1); [ -n "$hdr" ]; do
+  set -- $hdr
+  len=$(( $6 * 16777216 + $7 * 65536 + $8 * 256 + $9 ))
+  dd bs=1 count=$len 2>/dev/null >> "$DIR/in"
+  echo >> "$DIR/in"
+  [ -f "$DIR/delay$n" ] && sleep "$(cat "$DIR/delay$n")"
+  [ -f "$DIR/answer$n.bin" ] && cat "$DIR/answer$n.bin"
+  n=$((n + 1))
+done
+"#;
+
+/// A recording process, the `n`th frame it receives answered by its messages.
+fn recording(answers: &[(usize, Vec<FromPlugin>)]) -> Fake {
+    let fake = Fake::new(RECORDING);
+    for (n, messages) in answers {
+        let path = fake.dir.path().join(format!("answer{n}.bin"));
+        std::fs::write(path, frames(messages)).unwrap();
+    }
+    fake
+}
+
+/// Every message the process received so far.
+fn received(fake: &Fake) -> Vec<ToPlugin> {
+    let text = std::fs::read_to_string(fake.path("in")).unwrap_or_default();
+    let lines = text.lines().filter(|line| !line.is_empty());
+    lines
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The service of a test: one agent.
+struct Agents;
+
+impl Service for Agents {
+    fn worktree(&self, _: &str) -> std::io::Result<PathBuf> {
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+
+    fn agents(&self) -> calls::Pending<'_, Vec<hive_protocol::plugin::host::PluginAgent>> {
+        Box::pin(async {
+            vec![hive_protocol::plugin::host::PluginAgent {
+                id: "s1".into(),
+                ..Default::default()
+            }]
+        })
+    }
+
+    fn notify(&self, _: String) -> calls::Pending<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn settings(&self, _: &str) -> std::collections::BTreeMap<String, Json> {
+        Default::default()
+    }
+
+    fn data(&self) -> PathBuf {
+        PathBuf::new()
+    }
+
+    fn secrets(&self) -> Option<Arc<dyn super::super::secrets::Secrets>> {
+        None
+    }
+
+    fn path(&self) -> Option<std::ffi::OsString> {
+        None
+    }
+}
+
+/// The host call `list-agents` (id `id`), then the answer to call `id`.
+fn asks_agents(id: u64) -> Vec<FromPlugin> {
+    let host = FromPlugin::Host {
+        id,
+        call: "list-agents".into(),
+        args: json!({}),
+    };
+    let mut messages = vec![host];
+    messages.extend(value(id, json!(null)));
+    messages
+}
+
+fn answered(id: u64, answer: Answer) -> ToPlugin {
+    ToPlugin::Result { id, answer }
+}
+
+#[tokio::test]
+async fn a_host_call_is_judged_by_the_grants_of_the_call_running() {
+    let fake = recording(&[(1, asks_agents(1)), (3, asks_agents(2))]);
+    let (hosts, _) = fake.hosts();
+    hosts.serve(Arc::new(Agents));
+    let mut granted = code("dusk");
+    granted.granted = Permissions {
+        agents: true,
+        network: vec!["api.example.com".into()],
+        ..Permissions::default()
+    };
+    assert_eq!(call(&hosts, &granted, command()).await, Ok(json!(null)));
+    // Revoked: the next call is denied, the process the same.
+    assert_eq!(
+        call(&hosts, &code("dusk"), command()).await,
+        Ok(json!(null))
+    );
+    until(|| received(&fake).len() == 4).await;
+    let got = received(&fake);
+    let networks: Vec<_> = [&got[0], &got[2]]
+        .map(|message| match message {
+            ToPlugin::Call { network, .. } => network.clone(),
+            other => panic!("not a call: {other:?}"),
+        })
+        .into();
+    assert_eq!(networks, [vec!["api.example.com".to_owned()], Vec::new()]);
+    let agents = json!([{"id": "s1", "state": "", "title": "", "activity": ""}]);
+    assert_eq!(got[1], answered(1, Answer::Value(agents)));
+    assert_eq!(got[3], answered(2, Answer::Error("denied".into())));
+    hosts.shutdown();
+}
+
+#[tokio::test]
+async fn with_no_service_nothing_is_granted() {
+    let fake = recording(&[(1, asks_agents(1))]);
+    let (hosts, _) = fake.hosts();
+    let mut granted = code("dusk");
+    granted.granted.agents = true;
+    assert_eq!(call(&hosts, &granted, command()).await, Ok(json!(null)));
+    until(|| received(&fake).len() == 2).await;
+    let denied = answered(1, Answer::Error("denied".into()));
+    assert_eq!(received(&fake)[1], denied);
+    hosts.shutdown();
+}
+
+#[tokio::test]
+async fn events_of_a_kind_wait_one_at_a_time_the_latest_kept() {
+    let fake = recording(&[
+        (1, value(1, json!(null))),
+        (2, value(2, json!(null))),
+        (3, value(3, json!(null))),
+    ]);
+    // The first event takes a while to answer.
+    std::fs::write(fake.path("delay1"), "0.5").unwrap();
+    let (hosts, _) = fake.hosts();
+    let saved = |path: &str| PluginEvent::FileSaved { path: path.into() };
+    let at = PluginContext::default;
+    hosts.event(code("dusk"), saved("a"), at());
+    until(|| received(&fake).len() == 1).await;
+    // While it runs, two more: only the latest is delivered after it.
+    hosts.event(code("dusk"), saved("b"), at());
+    hosts.event(code("dusk"), saved("c"), at());
+    // Another kind waits on its own.
+    hosts.event(code("dusk"), PluginEvent::Timer, at());
+    until(|| received(&fake).len() == 3).await;
+    // Nothing left waiting.
+    until(|| lock(&hosts.inner.events).is_empty()).await;
+    let events: Vec<PluginEvent> = (received(&fake).into_iter())
+        .filter_map(|message| match message {
+            ToPlugin::Call {
+                call: PluginCall::OnEvent { event, .. },
+                ..
+            } => Some(event),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert_eq!(events[0], saved("a"));
+    assert!(events.contains(&saved("c")));
+    assert!(events.contains(&PluginEvent::Timer));
+    assert!(!events.contains(&saved("b")));
+    // Every kind has its name.
+    let kinds = [
+        PluginEvent::WorktreeShown,
+        saved("x"),
+        PluginEvent::AgentState {
+            agent: Default::default(),
+        },
+        PluginEvent::Timer,
+    ]
+    .map(|event| kind(&event));
+    assert_eq!(
+        kinds,
+        ["worktree-shown", "file-saved", "agent-state", "timer"]
+    );
+    hosts.shutdown();
+}
+
+#[tokio::test]
+async fn a_process_being_ended_is_never_given_a_call() {
+    let fake = Fake::new("exec cat > /dev/null");
+    let (hosts, _) = fake.hosts();
+    let first = hosts.process(&code("dusk")).unwrap();
+    first.busy.fetch_sub(1, Ordering::SeqCst);
+    assert!(!first.ending());
+    // Ended (idle, or over its memory) but not seen ending yet: a new one starts.
+    first.end(None);
+    assert!(first.ending());
+    let second = hosts.process(&code("dusk")).unwrap();
+    assert_ne!(second.generation, first.generation);
+    // Still running: the same one.
+    let again = hosts.process(&code("dusk")).unwrap();
+    assert_eq!(again.generation, second.generation);
+    hosts.shutdown();
+}

@@ -484,7 +484,7 @@ fn what_cannot_be_reached_or_trusted_fails() {
 #[test]
 fn an_error_is_said_with_its_causes() {
     let inner = std::io::Error::other("the cause");
-    let outer = std::io::Error::new(std::io::ErrorKind::Other, inner);
+    let outer = std::io::Error::other(inner);
     assert_eq!(said(&outer), "the cause");
     #[derive(Debug)]
     struct Chain(std::io::Error);

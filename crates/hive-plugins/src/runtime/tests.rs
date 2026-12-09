@@ -153,6 +153,23 @@ fn a_guest_asleep_in_wasi_is_stopped_at_its_deadline() {
 }
 
 #[test]
+fn a_host_call_of_the_guest_reaches_the_host_and_comes_back() {
+    let host = recorder(Ok(Answer::Value(json!("hi there"))));
+    let runtime = Runtime::new(&components::plugin(components::READ)).unwrap();
+    let mut reader = runtime.instance(host.clone()).unwrap();
+    assert_eq!(reader.call(&render()), Answer::Value(json!("hi there")));
+    let calls = host.lock().unwrap().calls.clone();
+    let args = json!({"worktree": "/w", "path": "hello"});
+    assert_eq!(calls, [("read-file".to_owned(), args)]);
+    // Refused: the guest's own `err`.
+    host.lock().unwrap().answer = Ok(Answer::Error("denied".into()));
+    assert_eq!(reader.call(&render()), Answer::Error("boom".into()));
+    // What it may reach is the call's grant.
+    reader.grant(vec!["api.example.com".into()]);
+    assert_eq!(reader.store.data().network, ["api.example.com"]);
+}
+
+#[test]
 fn a_trap_is_answered_with_why() {
     let (mut trap, _) = instance(TRAP);
     let Answer::Trap(why) = trap.call(&command("go")) else {
