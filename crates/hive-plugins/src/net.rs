@@ -165,11 +165,11 @@ fn global_v6(ip: Ipv6Addr) -> bool {
     let s = ip.segments();
     // NAT64's well-known prefix carries an IPv4 address: as good as that one.
     if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
-        return global_v4(Ipv4Addr::from(embedded(&s[6..8])));
+        return global_v4(embedded(&s[6..8]));
     }
     // 6to4 carries one too, in the next 32 bits.
     if s[0] == 0x2002 {
-        return global_v4(Ipv4Addr::from(embedded(&s[1..3])));
+        return global_v4(embedded(&s[1..3]));
     }
     // Global unicast is 2000::/3; within it, the IETF's protocol assignments (Teredo among
     // them), documentation (2001:db8::/32, 3fff::/20) are not.
@@ -180,8 +180,10 @@ fn global_v6(ip: Ipv6Addr) -> bool {
 }
 
 /// The IPv4 address in two segments.
-fn embedded(two: &[u16]) -> u32 {
-    two.iter().fold(0, |ip, part| (ip << 16) | u32::from(*part))
+fn embedded(two: &[u16]) -> Ipv4Addr {
+    let [a, b] = two[0].to_be_bytes();
+    let [c, d] = two[1].to_be_bytes();
+    Ipv4Addr::new(a, b, c, d)
 }
 
 impl Net {

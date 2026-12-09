@@ -174,10 +174,22 @@ fn the_clamped_clock_is_wasis_own_but_for_its_waits() {
     use wasmtime_wasi::p2::bindings::clocks::monotonic_clock::Host as _;
     let net = Arc::new(Mutex::new(crate::net::Net::default()));
     let mut guest = Guest::new(recorder(Ok(Answer::Value(Json::Null))), net);
+    // A clock of the test's: its reading and resolution are what the guest sees.
+    struct Fixed;
+    impl wasmtime_wasi::HostMonotonicClock for Fixed {
+        fn resolution(&self) -> u64 {
+            1000
+        }
+        fn now(&self) -> u64 {
+            42_000
+        }
+    }
+    let mut wasi = WasiCtx::builder();
+    wasi.monotonic_clock(Fixed);
+    guest.wasi = wasi.build();
     let mut clock = clamped(&mut guest);
-    assert!(clock.resolution().unwrap() > 0);
-    let before = clock.now().unwrap();
-    assert!(clock.now().unwrap() >= before);
+    assert_eq!(clock.resolution().unwrap(), 1000);
+    assert_eq!(clock.now().unwrap(), 42_000);
 }
 
 #[test]
