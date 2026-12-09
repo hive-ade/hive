@@ -830,3 +830,19 @@ async fn the_store_is_the_plugins_own_file_within_its_limits() {
     };
     assert!(why.starts_with("its store: "), "{why}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_store_holds_exactly_its_most() {
+    let env = Env::new();
+    let none = current(Permissions::default());
+    // `{"big":"…"}`: the value and 10 bytes more.
+    let set = |len: usize| {
+        let args = json!({"key": "big", "value": "v".repeat(len)});
+        env.ask(none.clone(), "storage-set", args)
+    };
+    assert_eq!(set(STORAGE_LIMIT - 10).await, value(Json::Null));
+    let past = error("its store would hold more than 1048576 bytes or 1024 keys");
+    assert_eq!(set(STORAGE_LIMIT - 9).await, past);
+    let file = env.fake.data.join("dusk").join(STORAGE_FILE);
+    assert_eq!(std::fs::metadata(file).unwrap().len(), STORAGE_LIMIT as u64);
+}
