@@ -551,6 +551,15 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         (Control::OpenTheme { id: "dusk".into() }, Owner),
         (Control::OpenThemesFolder, Owner),
         (
+            Control::RunPluginCommand {
+                plugin: "docker".into(),
+                command: "restart".into(),
+                host: None,
+                worktree: Some("/r".into()),
+            },
+            Owner,
+        ),
+        (
             Control::ListUninstall {
                 keep_data: true,
                 accounts: false,
@@ -808,6 +817,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Plugins",
     "PluginProblems",
     "Layout",
+    "PluginCommandFailed",
     "Sharing",
     "SharingFailed",
     "Busy",

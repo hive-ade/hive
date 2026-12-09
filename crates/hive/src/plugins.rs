@@ -23,7 +23,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use hive_protocol::Control;
-use hive_protocol::plugin::{LayoutSettings, Permissions, PluginInfo, PluginProblem, PluginSource};
+use hive_protocol::plugin::{
+    LayoutSettings, Permissions, PluginCommand, PluginInfo, PluginProblem, PluginSource,
+};
 use serde_json::Value as Json;
 
 use crate::changes::open_nonblocking;
@@ -456,6 +458,12 @@ impl Catalog {
                 .map(|entry| entry.granted.within(asked))
                 .unwrap_or_default(),
             contributes: read.contributions(checked.code),
+            commands: (read.commands.iter())
+                .map(|command| PluginCommand {
+                    id: command.id.clone(),
+                    label: command.label.clone(),
+                })
+                .collect(),
         };
         let problems = problems.into_iter().map(|line| problem(id, line));
         self.problems.extend(problems);
@@ -476,6 +484,26 @@ impl Catalog {
         self.plugins
             .iter()
             .filter(|plugin| plugin.enabled().is_some())
+    }
+
+    /// The commands of the plugins in use as the keymap names them, `<plugin>.<id>` (31.2d),
+    /// by plugin, each in its manifest's order.
+    pub fn commands(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        for plugin in &self.plugins {
+            for command in plugin.enabled().into_iter().flat_map(|m| &m.commands) {
+                ids.push(format!("{}.{}", plugin.info.id, command.id));
+            }
+        }
+        ids
+    }
+
+    /// The plugin in use `plugin`'s command `command` (31.2d): its plugin's name and the
+    /// command's label; `None` when no plugin in use has it.
+    pub fn command(&self, plugin: &str, command: &str) -> Option<(&str, &str)> {
+        let found = self.plugins.iter().find(|p| p.info.id == plugin)?;
+        let command = found.enabled()?.commands.iter().find(|c| c.id == command)?;
+        Some((&found.info.name, &command.label))
     }
 
     /// The `plugins` message.

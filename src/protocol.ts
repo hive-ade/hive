@@ -55,6 +55,9 @@ export type ServiceMessage =
       changes: LayoutChange[];
       problems: string[];
     }
+  // 31.2d: a plugin command (its palette row or its chord) that did not run, and why: until
+  // 31.2f runs plugins' code, every one. Shown as an error toast.
+  | { type: "plugin_command_failed"; plugin: string; command: string; message: string }
   | ({ type: "diagnostics" } & Diagnostics)
   | ({ type: "shared" } & Shared)
   // 23.5: what uninstalling with these choices removes, and the account folders Hive made.
@@ -1503,7 +1506,12 @@ export type PluginInfo = {
     settings: number;
     code: boolean;
   };
+  /** Its commands (31.2d), in the manifest's order: the palette and the keymap take a plugin in use's. */
+  commands: PluginCommand[];
 };
+
+/** A command a plugin adds (31.2d): "<name>: <label>" in the palette, `<plugin>.<id>` in the keymap. */
+export type PluginCommand = { id: string; label: string };
 
 /** A problem of the plugins (31.2a): a plugin's, or the folder's (`plugin` empty). */
 export type PluginProblem = { plugin: string; message: string };

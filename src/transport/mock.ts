@@ -1105,8 +1105,13 @@ export type MockOptions = {
   /** Whether it may be shared (29.12): a remote Linux host's; false when left out. */
   shareable?: boolean;
   /**
-   * Whether the plugin "Tidy bar" (`MOCK_TIDY`) is in use (31.2e, `?layout=tidy`): it hides the
-   * update button and moves the version first in the status bar's left.
+   * Its plugins (31.2a), sent after the themes as the service sends them; when left out, it sends
+   * no `plugins` (as a remote service).
+   */
+  plugins?: PluginInfo[];
+  /**
+   * Whether the plugin "Tidy bar" (`MOCK_TIDY`) is in use too (31.2e, `?layout=tidy`): it hides
+   * the update button and moves the version first in the status bar's left.
    */
   tidy?: boolean;
 };
@@ -1133,6 +1138,7 @@ export const MOCK_TIDY: PluginInfo = {
     settings: 0,
     code: false,
   },
+  commands: [],
 };
 
 /**
@@ -1452,23 +1458,28 @@ export function createMockTransport(
   let copied = "";
   // Kept in memory; the real service checks the ranges and saves them.
   let settings: Settings = options.settings ?? DEFAULT_SETTINGS;
+  /** The plugins in use (31.2d): enabled and usable, as the service's `Catalog::enabled`. */
+  const pluginsInUse = (options.plugins ?? []).filter((p) => p.enabled && p.usable);
+  /** Their commands as the keymap names them, `<plugin>.<id>`. */
+  const pluginCommands = pluginsInUse.flatMap((p) => p.commands.map((c) => `${p.id}.${c.id}`));
   /** The settings with the keymap's problems, as the service sends them (28.7). */
   const settingsMessage = (): ServiceMessage => ({
     type: "settings",
     settings,
-    problems: keymapProblems(settings.keymap, platform()),
+    problems: keymapProblems(settings.keymap, platform(), pluginCommands),
   });
   /** Its themes folder (30.5): the built-ins, a fine theme and a broken one. */
   const themes = mockThemes();
   /**
-   * The settings, then the themes and the theme shown (30.5c), then the plugins with "Tidy bar"
-   * (none without) and the layout (31.2e), as the service sends them.
+   * The settings, then the themes and the theme shown (30.5c), then its plugins (31.2a, "Tidy
+   * bar" last when in use) and the layout (31.2e), as the service sends them.
    */
   const settingsAndThemes = () => {
     later(settingsMessage());
     later(themes.themes());
     later(themes.theme(settings.appearance));
-    if (options.tidy) later({ type: "plugins", plugins: [MOCK_TIDY] });
+    const plugins = options.tidy ? [...(options.plugins ?? []), MOCK_TIDY] : options.plugins;
+    if (plugins) later({ type: "plugins", plugins });
     later(mockLayout(options.tidy === true));
   };
   // The language servers (30.2a): `trust_project` is kept in the settings, as the service does.
@@ -1981,6 +1992,16 @@ export function createMockTransport(
           : `No theme ${id} in ~/.hive/themes`;
       const windows_path = error ? null : `/home/mock/.hive/${path}`;
       later({ type: "editor_target", worktree: "", path, reveal: false, windows_path, error });
+    },
+    async runPluginCommand(plugin, command) {
+      // As the service before 31.2f runs plugins' code: never run, and why.
+      const owner = pluginsInUse.find((p) => p.id === plugin);
+      const found = owner?.commands.find((c) => c.id === command);
+      const message =
+        owner && found
+          ? `${owner.name}: ${found.label}: the plugin is not running`
+          : `No plugin in use has the command ${JSON.stringify(`${plugin}.${command}`)}`;
+      later({ type: "plugin_command_failed", plugin, command, message });
     },
     async openThemesFolder() {
       const windows_path = "/home/mock/.hive/themes";

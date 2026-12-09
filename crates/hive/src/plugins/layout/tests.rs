@@ -28,6 +28,7 @@ fn plugin(id: &str, extra: Json, enabled: bool) -> Plugin {
             permissions: Permissions::default(),
             granted: Permissions::default(),
             contributes: Contributions::default(),
+            commands: Vec::new(),
         },
     }
 }

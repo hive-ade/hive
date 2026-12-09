@@ -830,6 +830,9 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const { type: _, host: __, ...layout } = m;
       return { layout };
     }
+    // 31.2d: why a plugin's command did not run, the service's words.
+    case "plugin_command_failed":
+      return withNotice(s, "error", m.message);
     default:
       // Every known type has its case: a new one fails the typecheck here, and a type the app
       // does not know (a newer service) changes nothing.
@@ -974,7 +977,8 @@ function fileDialogDone(s: HiveState, worktree: string): Partial<HiveState> {
  * The app's own fields a message of a host not shown may change (26.18): its terminals, the
  * toasts, the bell's seen agents (keyed apart by host, `agentKey`), and this Mac's account
  * logins (27.11: only this Mac's `claude_logins` sets them), and every host's Settings → Sharing
- * (29.12, keyed by host) with whether its link's service is shared now (29.13c). The rest of what
+ * (29.12, keyed by host) with whether its link's service is shared now (29.13c), and this Mac's
+ * plugins (31.2d: a local message while a remote is shown). The rest of what
  * it changes is that host's data, kept in `stash`.
  */
 const SHARED_FIELDS = [
@@ -989,6 +993,9 @@ const SHARED_FIELDS = [
   "occurrences",
   // The app's layout (31.2e): this Mac's, also while a remote host is shown.
   "layout",
+  // This Mac's plugins (31.2a, 31.2d): only the local service sends them (a remote's are never
+  // passed on, `REMOTE_TO_UI`), and their commands are the palette's and keymap's in any space.
+  "plugins",
 ] as const;
 
 /**

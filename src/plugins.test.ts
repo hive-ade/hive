@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { PluginInfo, PluginProblem } from "./protocol";
 import { apply } from "./reduce";
-import { initialState, useHive } from "./store";
+import { hostKey, initialState, useHive } from "./store";
 
 // 31.2a: the store keeps the service's `plugins` and `plugin_problems` for Settings → Plugins.
 
@@ -30,6 +30,7 @@ const dusk: PluginInfo = {
     settings: 0,
     code: false,
   },
+  commands: [],
 };
 
 const problem: PluginProblem = { plugin: "dusk", message: "hive-plugin.json: id is missing" };
@@ -46,4 +47,15 @@ test("each message keeps its half of the plugins, never the other's", () => {
   apply({ type: "plugins", plugins: [dusk] });
   apply({ type: "plugin_problems", problems: [] });
   expect(useHive.getState().plugins).toEqual({ plugins: [dusk], problems: [] });
+});
+
+test("this Mac's plugins are the app's: taken while a remote host is shown (31.2d)", () => {
+  useHive.setState({ host: "gpu-box" });
+  apply({ type: "plugins", plugins: [dusk] });
+  apply({ type: "plugin_problems", problems: [problem] });
+  expect(useHive.getState().plugins).toEqual({ plugins: [dusk], problems: [problem] });
+  // Nothing of them is kept as this Mac's host data.
+  const local = useHive.getState().stash[hostKey(undefined)];
+  expect(local).toBeDefined();
+  expect(local).not.toHaveProperty("plugins");
 });

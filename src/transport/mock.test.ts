@@ -1,4 +1,5 @@
 import { expect, jest, test } from "bun:test";
+import { pluginInfo } from "../../test/plugins";
 import type {
   AgentState,
   Dirs,
@@ -154,6 +155,59 @@ test("?layout=tidy has a plugin hide the update button and move the version (31.
   expect(tidy.slots["statusbar.left"]).toEqual(["statusbar.version", "statusbar.connection"]);
   expect(tidy.slots["statusbar.right"]).not.toContain("statusbar.version");
   expect(tidy.changes.map((c) => c.by)).toEqual(["tidy-bar", "tidy-bar"]);
+  // With plugins of its own too: theirs, then "Tidy bar".
+  const others = [pluginInfo("docker", "DOCKER", [])];
+  const both = createMockTransport(null, null, { tidy: true, plugins: others });
+  const sent: ServiceMessage[] = [];
+  await both.connect((m) => sent.push(m));
+  await tick();
+  expect(sent).toContainEqual({ type: "plugins", plugins: [...others, MOCK_TIDY] });
+});
+
+test("its plugins' commands are bound and answered as the service's are (31.2d)", async () => {
+  const restart = [{ id: "restart", label: "Restart" }];
+  const plugins = [
+    pluginInfo("docker", "DOCKER", restart),
+    pluginInfo("off", "OFF", restart, { enabled: false }),
+  ];
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  settings.keymap = { "docker.restart": "Ctrl+Alt+R", "off.restart": "Ctrl+Alt+O" };
+  const transport = createMockTransport(null, null, { plugins, settings });
+  const messages: ServiceMessage[] = [];
+  await transport.connect((m) => messages.push(m));
+  await tick();
+  // Sent after the themes; the disabled plugin's command is unknown.
+  expect(messages).toContainEqual({ type: "plugins", plugins });
+  expect(messages).toContainEqual({
+    type: "settings",
+    settings,
+    problems: ['keymap: Hive has no command "off.restart"'],
+  });
+  messages.length = 0;
+  await transport.runPluginCommand("docker", "restart", null, "/r");
+  await transport.runPluginCommand("off", "restart", null, null);
+  await transport.runPluginCommand("docker", "gone", "gpu", null);
+  await tick();
+  expect(messages).toEqual([
+    {
+      type: "plugin_command_failed",
+      plugin: "docker",
+      command: "restart",
+      message: "DOCKER: Restart: the plugin is not running",
+    },
+    {
+      type: "plugin_command_failed",
+      plugin: "off",
+      command: "restart",
+      message: 'No plugin in use has the command "off.restart"',
+    },
+    {
+      type: "plugin_command_failed",
+      plugin: "docker",
+      command: "gone",
+      message: 'No plugin in use has the command "docker.gone"',
+    },
+  ]);
 });
 
 test("its themes folder answers as the service's does (30.5c)", async () => {
