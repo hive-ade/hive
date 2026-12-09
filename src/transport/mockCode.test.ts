@@ -5,6 +5,7 @@ import { createMockTransport, MOCK_REPOS } from "./mock";
 import {
   MOCK_CODE_LOG,
   MOCK_CODE_SERVERS,
+  MOCK_COMPLETIONS,
   MOCK_HOVER,
   MOCK_LIBRARY,
   MOCK_LIBRARY_TEXT,
@@ -272,6 +273,78 @@ test("a definition: the fake library first, read-only once named, then the workt
     error: "not a definition a language server named in this app",
   });
   expect(read).toMatchObject({ content: MOCK_LIBRARY_TEXT, external: true, error: null });
+});
+
+test("a ready server completes after a word or a dot, or when asked, over the typed word (31.5)", async () => {
+  const { transport, messages } = await connected();
+  const answers = () => messages.flatMap((m) => (m.type === "completions" ? [m] : []));
+  const labels = (n: number) => answers()[n]?.items.map((i) => i.label);
+  // Not allowed yet: nothing.
+  await transport.codeOpen(shop.id, "src/a.ts", "x co", null);
+  await transport.complete(1, shop.id, "src/a.ts", 0, 4, false, null);
+  await transport.trustProject(shop.id, true);
+  // Its edits are kept: the word typed is the one the editor has.
+  await transport.codeEdit(shop.id, "src/a.ts", 1, [{ from: 4, to: 4, text: "ns" }], null);
+  await transport.complete(2, shop.id, "src/a.ts", 1, 6, false, null);
+  await transport.codeEdit(shop.id, "src/a.ts", 2, [{ from: 6, to: 6, text: " a." }], null);
+  await transport.complete(3, shop.id, "src/a.ts", 2, 9, false, null);
+  await transport.codeEdit(shop.id, "src/a.ts", 3, [{ from: 9, to: 9, text: " " }], null);
+  await transport.complete(4, shop.id, "src/a.ts", 3, 10, false, null);
+  await transport.complete(5, shop.id, "src/a.ts", 3, 10, true, null);
+  // A file not open, or one never edited: nothing typed there.
+  await transport.codeEdit(shop.id, "src/none.ts", 1, [{ from: 0, to: 0, text: "x" }], null);
+  await transport.complete(6, shop.id, "src/none.ts", 1, 1, true, null);
+  await tick();
+  expect(answers().map((a) => [a.id, a.from, a.items.length])).toEqual([
+    [1, 2, 0],
+    [2, 2, MOCK_COMPLETIONS.length],
+    [3, 9, MOCK_COMPLETIONS.length],
+    [4, 10, 0],
+    [5, 10, MOCK_COMPLETIONS.length],
+    [6, 0, 0],
+  ]);
+  expect(labels(1)?.slice(0, 3)).toEqual(["const", "console", "ConstantSourceNode"]);
+  expect(answers()[1]?.items[3]).toEqual({
+    label: "consoleLog",
+    detail: "function consoleLog(message: string): void",
+    edit: { from: 2, to: 6, text: "consoleLog(message)" },
+    edits: [],
+  });
+});
+
+test("an item's docs and import are the last completion's (31.5)", async () => {
+  const { transport, messages } = await connected();
+  await transport.trustProject(shop.id, true);
+  await transport.codeOpen(shop.id, "src/a.ts", "fo", null);
+  await transport.complete(1, shop.id, "src/a.ts", 0, 2, false, null);
+  const price = MOCK_COMPLETIONS.findIndex((i) => i.label === "formatPrice");
+  const console = MOCK_COMPLETIONS.findIndex((i) => i.label === "console");
+  await transport.resolveCompletion(2, shop.id, "src/a.ts", 0, 1, price, null);
+  await transport.resolveCompletion(3, shop.id, "src/a.ts", 0, 1, console, null);
+  await transport.resolveCompletion(4, shop.id, "src/a.ts", 0, 1, 0, null);
+  // Another completion's, or past its items: nothing.
+  await transport.resolveCompletion(5, shop.id, "src/a.ts", 0, 9, console, null);
+  await transport.resolveCompletion(6, shop.id, "src/a.ts", 0, 1, 999, null);
+  // Asked about a text since edited: its docs, no import; about the text now: its import.
+  await transport.codeEdit(shop.id, "src/a.ts", 1, [{ from: 2, to: 2, text: "r" }], null);
+  await transport.resolveCompletion(7, shop.id, "src/a.ts", 0, 1, price, null);
+  await transport.resolveCompletion(8, shop.id, "src/a.ts", 1, 1, price, null);
+  await tick();
+  const docs = messages.flatMap((m) => (m.type === "completion_doc" ? [m] : []));
+  expect(docs.map((d) => [d.id, d.markdown.length > 0, d.edits.length])).toEqual([
+    [2, true, 1],
+    [3, true, 0],
+    [4, false, 0],
+    [5, false, 0],
+    [6, false, 0],
+    [7, true, 0],
+    [8, true, 1],
+  ]);
+  expect(docs[0]?.edits[0]).toEqual({
+    from: 0,
+    to: 0,
+    text: 'import { formatPrice } from "./price";\n',
+  });
 });
 
 test("an open file whose server is ready has the fixed symbols; another, why not (30.4c)", async () => {

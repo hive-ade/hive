@@ -750,6 +750,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "restore_sessions":
     case "editor_target":
     case "hover_info":
+    case "completions":
+    case "completion_doc":
     // The answers to the editor's own queries (30.3): `src/viewer/references.ts` takes them.
     case "references":
     case "definition":

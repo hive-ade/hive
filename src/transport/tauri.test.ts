@@ -169,6 +169,8 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.cancelQuery(4, "gpu-box");
   await tauriTransport.hover(3, "/r", "a.ts", 2, 5, null);
   await tauriTransport.hover(4, "/r", "a.ts", 0, 1, "gpu-box");
+  await tauriTransport.complete(5, "/r", "a.ts", 2, 5, true, null);
+  await tauriTransport.resolveCompletion(6, "/r", "a.ts", 2, 5, 1, "gpu-box");
   await tauriTransport.findReferences(5, "/r", "a.ts", 2, 7, "show", null);
   await tauriTransport.findDefinition(6, "/r", "a.ts", 2, 7, "gpu-box");
   await tauriTransport.outline(5, "/r", "a.ts", 3, "gpu-box");
@@ -277,6 +279,11 @@ test("terminal and project actions call their commands", async () => {
     ["cancel_query", { id: 4, host: "gpu-box" }],
     ["hover", { id: 3, worktree: "/r", path: "a.ts", seq: 2, at: 5 }],
     ["hover", { id: 4, worktree: "/r", path: "a.ts", seq: 0, at: 1, host: "gpu-box" }],
+    ["complete", { id: 5, worktree: "/r", path: "a.ts", seq: 2, cursor: [5, true] }],
+    [
+      "resolve_completion",
+      { id: 6, worktree: "/r", path: "a.ts", seq: 2, item: [5, 1], host: "gpu-box" },
+    ],
     ["find_references", { id: 5, worktree: "/r", path: "a.ts", seq: 2, word: [7, "show"] }],
     ["find_definition", { id: 6, worktree: "/r", path: "a.ts", seq: 2, at: 7, host: "gpu-box" }],
     ["outline", { id: 5, worktree: "/r", path: "a.ts", seq: 3, host: "gpu-box" }],
@@ -358,6 +365,8 @@ test("a command that fails shows why as an error toast, and rejects already hand
     "findOccurrences",
     "cancelQuery",
     "hover",
+    "complete",
+    "resolveCompletion",
     "findReferences",
     "findDefinition",
     "outline",
@@ -396,6 +405,8 @@ test("a command that fails shows why as an error toast, and rejects already hand
   await expect(tauriTransport.findOccurrences(1, "/w", "a", 0, 0, null)).rejects.toBe(down);
   await expect(tauriTransport.cancelQuery(1, null)).rejects.toBe(down);
   await expect(tauriTransport.hover(1, "/w", "a", 0, 0, null)).rejects.toBe(down);
+  await expect(tauriTransport.complete(1, "/w", "a", 0, 0, false, null)).rejects.toBe(down);
+  await expect(tauriTransport.resolveCompletion(1, "/w", "a", 0, 1, 0, null)).rejects.toBe(down);
   await expect(tauriTransport.findReferences(1, "/w", "a", 0, 0, "a", null)).rejects.toBe(down);
   await expect(tauriTransport.findDefinition(1, "/w", "a", 0, 0, null)).rejects.toBe(down);
   await expect(tauriTransport.outline(1, "/w", "a", 0, null)).rejects.toBe(down);

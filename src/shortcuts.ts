@@ -38,6 +38,7 @@ import {
   zoomTerminals,
 } from "./terminals";
 import { transport } from "./transport";
+import { completeHere } from "./viewer/completion";
 import { goToDiagnostic } from "./viewer/diagnostics";
 import { goToOccurrence } from "./viewer/occurrences";
 import { sendReference } from "./viewer/reference";
@@ -224,6 +225,7 @@ const RUNS: Record<string, () => void> = {
   "find-references": () => atCursor("references"),
   "next-diagnostic": () => goToDiagnostic(1),
   "previous-diagnostic": () => goToDiagnostic(-1),
+  complete: completeHere,
 };
 
 /**

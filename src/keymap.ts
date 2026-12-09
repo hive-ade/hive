@@ -643,6 +643,14 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     context: "editor",
     defaults: { windows: ["Alt+Shift+F8"], mac: ["Alt+Shift+F8"] },
   },
+  {
+    // 31.5: the language server's completions at the cursor, as VS Code's Ctrl+Space (the
+    // human asked for it on both platforms).
+    id: "complete",
+    label: "Show completions",
+    context: "editor",
+    defaults: { windows: ["Ctrl+Space"], mac: ["Ctrl+Space"] },
+  },
 ];
 
 /** Every command id, as the service checks the keymap's. */
