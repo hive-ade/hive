@@ -38,7 +38,7 @@ import type {
   Settings,
   ThemeInfo,
 } from "../protocol";
-import { COMMANDS, type Command } from "../shortcuts";
+import { type Command, commandsOf } from "../shortcuts";
 import {
   ask,
   type HiveState,
@@ -1002,7 +1002,8 @@ function searchText(c: Command, chords: string[]): string {
 /** The commands `query` finds by label, id or chord, with their effective chords. */
 function foundCommands(query: string): Command[] {
   const of = effective();
-  return COMMANDS.filter((c) => searchText(c, of.get(c.id)?.chords ?? []).includes(squeeze(query)));
+  const commands = commandsOf(useHive.getState().plugins.plugins);
+  return commands.filter((c) => searchText(c, of.get(c.id)?.chords ?? []).includes(squeeze(query)));
 }
 
 /** The local keys of #35 and the terminal's own: never in the keymap. */
@@ -1034,12 +1035,15 @@ function Keyboard({ search }: { search?: string }) {
   const [filter, setFilter] = useState("");
   const [recording, setRecording] = useState<string | null>(null);
   const [note, setNote] = useState<Note | null>(null);
+  // The plugins' commands in use too (31.2d), after the app's, none with a default.
+  const plugins = useHive((s) => s.plugins.plugins);
+  const commands = commandsOf(plugins);
   const on = platform();
-  const of = bindings(keymap, COMMANDS, on);
-  const found = conflicts(COMMANDS, of);
+  const of = bindings(keymap, commands, on);
+  const found = conflicts(commands, of);
   const chordsOf = (c: Command) => of.get(c.id)?.chords ?? [];
   const wanted = squeeze(search ?? filter);
-  const rows = COMMANDS.filter((c) => searchText(c, chordsOf(c)).includes(wanted));
+  const rows = commands.filter((c) => searchText(c, chordsOf(c)).includes(wanted));
   const save = (changes: [Command, string[]][]) =>
     saveSettings((s) => {
       for (const [c, chords] of changes) s.keymap = withChords(s.keymap, c, chords, on);
@@ -1066,12 +1070,12 @@ function Keyboard({ search }: { search?: string }) {
       return;
     }
     if (chordsOf(c).includes(chord)) return;
-    const other = COMMANDS.find(
+    const other = commands.find(
       (o) => o !== c && overlap(o.context, c.context) && chordsOf(o).includes(chord),
     );
     if (other) {
       // With both, the user's chord beats a default; of two of the user's, table order (D1).
-      const first = COMMANDS.indexOf(c) < COMMANDS.indexOf(other);
+      const first = commands.indexOf(c) < commands.indexOf(other);
       const runs = of.get(other.id)?.user && !first ? other : c;
       const text = `${chordText(chord)} is also the shortcut of ${other.label}; with both, ${runs.label} runs`;
       setNote({ id: c.id, text, conflict: { chord, other } });

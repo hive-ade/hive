@@ -2,6 +2,7 @@ import { afterEach, beforeAll, expect, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Profiler } from "react";
 import { asMac } from "../../test/mac";
+import { pluginInfo } from "../../test/plugins";
 import { detachAfterAll } from "../../test/transport";
 import { App } from "../App";
 import type { CodeSymbol, Project } from "../protocol";
@@ -186,6 +187,33 @@ test("a view's palette command opens the panel on it, with no shortcut (25.3)", 
   act(() => diff?.run());
   expect(useHive.getState().rightPanel).toBe("files");
   expect(useHive.getState().panelView).toBe("changes");
+});
+
+test("a plugin in use lists its commands after the app's, with the chord the user gave (31.2d)", () => {
+  const run = spyOn(transport, "runPluginCommand");
+  const restart = { id: "restart", label: "Restart container" };
+  const plugins = [
+    pluginInfo("docker", "Docker", [restart, { id: "logs", label: "Show logs" }]),
+    pluginInfo("off", "Off", [restart], { enabled: false }),
+  ];
+  open();
+  act(() => apply({ type: "plugins", plugins }));
+  act(() =>
+    useHive.setState((s) => ({ settings: { ...s.settings, keymap: { "docker.logs": "F9" } } })),
+  );
+  type("docker");
+  expect(groups()).toEqual([["Commands", ["Docker: Restart container", "Docker: Show logs"]]]);
+  const logs = paletteCommands(useHive.getState()).find((c) => c.label === "Docker: Show logs");
+  expect(logs?.keys).toBe("F9");
+  // A plugin switched off adds none.
+  const labels = paletteCommands(useHive.getState()).map((c) => c.label);
+  expect(labels.filter((l) => l.endsWith("Restart container"))).toEqual([
+    "Docker: Restart container",
+  ]);
+  // The service runs it (31.2f), with no worktree selected here.
+  key("Enter");
+  expect(run).toHaveBeenCalledWith("docker", "restart", null, null);
+  run.mockRestore();
 });
 
 test("the toggle's palette command says it shows or hides the view (26.12)", () => {

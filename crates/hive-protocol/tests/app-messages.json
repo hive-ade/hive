@@ -1400,7 +1400,13 @@
           "layout": 0,
           "settings": 0,
           "code": false
-        }
+        },
+        "commands": [
+          {
+            "id": "restart",
+            "label": "Restart"
+          }
+        ]
       }
     ]
   },
@@ -1412,6 +1418,12 @@
         "message": "m"
       }
     ]
+  },
+  {
+    "type": "plugin_command_failed",
+    "plugin": "dusk-pack",
+    "command": "restart",
+    "message": "m"
   },
   {
     "type": "sharing",

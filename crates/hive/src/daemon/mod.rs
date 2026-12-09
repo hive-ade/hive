@@ -1180,7 +1180,7 @@ impl State {
     /// The settings, then why the settings file was ignored, if it was, to `session`.
     async fn send_settings(&self, session: &Session) {
         let (settings, warning) = self.settings.get();
-        self.reply(session, 0, &crate::settings::message(settings));
+        self.reply(session, 0, &self.settings.message(settings));
         if let Some(message) = warning {
             self.reply(session, 0, &Control::SettingsFailed { message });
         }
@@ -1239,7 +1239,9 @@ impl State {
     }
 
     /// Reads the plugins again (the folder and `plugins.json`), off the runtime's threads, and
-    /// sends every app what changed; a remote service has none.
+    /// sends every app what changed; a remote service has none. When the commands of the
+    /// plugins in use changed, the settings follow, their keymap's problems checked again
+    /// (31.2d).
     async fn reload_plugins(&self) {
         let Some(dir) = self.plugins_dir.clone() else {
             return;
@@ -1253,6 +1255,34 @@ impl State {
         for message in sent.update(catalog) {
             self.to_app(0, &message).await;
         }
+        if self.settings.set_plugin_commands(sent.catalog().commands()) {
+            let settings = self.settings.message(self.settings.get().0);
+            self.to_app(0, &settings).await;
+        }
+    }
+
+    /// Answers `run_plugin_command` (31.2d): `plugin_command_failed`, saying why it did not run.
+    /// A plugin's code does not run before `hive-plugins` (31.2f), so a command of a plugin in
+    /// use is answered that its plugin is not running.
+    async fn run_plugin_command(&self, session: &Session, plugin: String, command: String) {
+        let message = if self.plugins_dir.is_none() {
+            "Plugins are this Mac's: a remote host has none".to_owned()
+        } else {
+            let sent = self.plugins.lock().await;
+            match sent.catalog().command(&plugin, &command) {
+                Some((name, label)) => format!("{name}: {label}: the plugin is not running"),
+                None => format!(
+                    "No plugin in use has the command {:?}",
+                    crate::plugins::clip(&format!("{plugin}.{command}"))
+                ),
+            }
+        };
+        let failed = Control::PluginCommandFailed {
+            plugin,
+            command,
+            message,
+        };
+        self.reply(session, 0, &failed);
     }
 
     /// The `HIVE_*` environment (6.8) of a process in the `place` (`projects::place`) of its
@@ -1889,7 +1919,7 @@ impl State {
         tokio::task::block_in_place(|| self.forget_comments(&worktrees));
         for id in inside.into_iter().chain([id]) {
             let reply = match tokio::task::block_in_place(|| self.settings.forget(&id)) {
-                Ok(settings) => settings.map(crate::settings::message),
+                Ok(settings) => settings.map(|settings| self.settings.message(settings)),
                 Err(message) => Some(Control::SettingsFailed { message }),
             };
             if let Some(reply) = reply {
@@ -2848,7 +2878,7 @@ mod tests {
             path: "/r".into(),
             comments: vec![],
         };
-        let settings = crate::settings::message(Default::default());
+        let settings = state.settings.message(Default::default());
         let spaces = state.projects.spaces_message();
         for message in [&sharing, &comments, &settings, &spaces] {
             state.changed(&one, message).await;

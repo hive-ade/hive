@@ -1,4 +1,4 @@
-import type { Keymap } from "./protocol";
+import type { Keymap, PluginInfo } from "./protocol";
 import { useHive } from "./store";
 import { isMac } from "./window";
 
@@ -7,7 +7,8 @@ import { isMac } from "./window";
 // names the problems); this side keeps what is presentation (#37): each command's defaults
 // (#35), the resolver that matches a key to a command, the conflicts and the recorder. The one
 // duplicated piece, the grammar, is checked against the samples the Rust tests run
-// (`crates/hive-protocol/tests/chords.json`).
+// (`crates/hive-protocol/tests/chords.json`). A plugin's commands (31.2d) are bound as
+// `<plugin>.<id>`, never with a default (Q5), after the app's own.
 
 /** Whose keys a chord is written for: `Cmd` exists only on macOS. */
 export type Platform = "mac" | "windows";
@@ -28,6 +29,8 @@ export type Bindable = {
   context: Context;
   /** #35's chords on each platform, in the keymap's form; the first is the one shown. */
   defaults: { windows: string[]; mac: string[] };
+  /** A plugin's command (31.2d): the plugin's id and the command's, as the service runs it. */
+  plugin?: { id: string; command: string };
 };
 
 /** One chord: its modifiers and one key, as `hive_protocol::keymap::Chord`. */
@@ -440,10 +443,17 @@ export function withChords(
 /**
  * The keymap's problems as the service words them (`hive_protocol::keymap::check`), kept to what
  * the mock service needs: unknown commands, values of the wrong type and refused chords.
+ * `plugins`: the `<plugin>.<id>` commands of the plugins in use (31.2d), which it may bind.
  */
-export function keymapProblems(keymap: Keymap, on: Platform): string[] {
+export function keymapProblems(
+  keymap: Keymap,
+  on: Platform,
+  plugins: readonly string[] = [],
+): string[] {
   return Object.entries(entries(keymap)).flatMap(([id, value]) => {
-    if (!COMMAND_IDS.includes(id)) return [`keymap: Hive has no command ${quote(id)}`];
+    if (!COMMAND_IDS.includes(id) && !plugins.includes(id)) {
+      return [`keymap: Hive has no command ${quote(id)}`];
+    }
     const texts = written(value);
     if (texts === null) {
       return [`keymap.${id}: a shortcut is a text like "Ctrl+Alt+M" or a list of them`];
@@ -656,15 +666,61 @@ export const COMMAND_TABLE: readonly Bindable[] = [
 /** Every command id, as the service checks the keymap's. */
 export const COMMAND_IDS: readonly string[] = COMMAND_TABLE.map((c) => c.id);
 
-/** The last bindings worked out, for the keymap and platform they came from. */
-let cached: { keymap: Keymap; on: Platform; of: Map<string, Binding> } | null = null;
+/**
+ * The commands of the plugins in use (31.2d, `docs/spike/plugins.md` §5.4): each `<plugin>.<id>`,
+ * labelled "<plugin's name>: <label>", runnable anywhere, with no default chord on either
+ * platform (Q5: the user binds one in Settings → Keyboard). In the plugins' order, each's in its
+ * manifest's.
+ */
+export function pluginBindables(plugins: readonly PluginInfo[]): Bindable[] {
+  return plugins
+    .filter((p) => p.enabled && p.usable)
+    .flatMap((p) =>
+      p.commands.map((c) => ({
+        id: `${p.id}.${c.id}`,
+        label: `${p.name}: ${c.label}`,
+        context: "any" as const,
+        defaults: { windows: none, mac: none },
+        plugin: { id: p.id, command: c.id },
+      })),
+    );
+}
+
+/** The last command list worked out, for the plugin list it came from. */
+let listed: { plugins: readonly PluginInfo[]; of: readonly Bindable[] } | null = null;
+
+/**
+ * Every command the keymap binds now: the app's (`COMMAND_TABLE`), then the plugins' in use
+ * (`pluginBindables`), worked out again only when the plugin list changes.
+ */
+export function bindablesOf(plugins: readonly PluginInfo[]): readonly Bindable[] {
+  if (listed === null || listed.plugins !== plugins) {
+    listed = { plugins, of: [...COMMAND_TABLE, ...pluginBindables(plugins)] };
+  }
+  return listed.of;
+}
+
+/** The last bindings worked out, for the keymap, platform and commands they came from. */
+let cached: {
+  keymap: Keymap;
+  on: Platform;
+  commands: readonly Bindable[];
+  of: Map<string, Binding>;
+} | null = null;
 
 /** Each command's effective chords now (`bindings`), worked out again only when they change. */
 export function effective(): Map<string, Binding> {
-  const keymap = useHive.getState().settings.keymap;
+  const s = useHive.getState();
+  const keymap = s.settings.keymap;
   const on = platform();
-  if (cached === null || cached.keymap !== keymap || cached.on !== on) {
-    cached = { keymap, on, of: bindings(keymap, COMMAND_TABLE, on) };
+  const commands = bindablesOf(s.plugins.plugins);
+  if (
+    cached === null ||
+    cached.keymap !== keymap ||
+    cached.on !== on ||
+    cached.commands !== commands
+  ) {
+    cached = { keymap, on, commands, of: bindings(keymap, commands, on) };
   }
   return cached.of;
 }
