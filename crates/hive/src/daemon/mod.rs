@@ -1259,6 +1259,10 @@ impl State {
         for message in sent.update(catalog, &user.0) {
             self.to_app(0, &message).await;
         }
+        if self.settings.set_plugin_commands(sent.catalog().commands()) {
+            let settings = self.settings.message(self.settings.get().0);
+            self.to_app(0, &settings).await;
+        }
     }
 
     /// Sends every app the layout when the settings' own `layout` changed it (31.2e); a remote
@@ -1271,10 +1275,6 @@ impl State {
         let user = self.settings.get().0.layout;
         if let Some(message) = sent.relayout(&user.0) {
             self.to_app(0, &message).await;
-        }
-        if self.settings.set_plugin_commands(sent.catalog().commands()) {
-            let settings = self.settings.message(self.settings.get().0);
-            self.to_app(0, &settings).await;
         }
     }
 
