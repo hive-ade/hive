@@ -56,7 +56,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// makes private, as the service's) when it differs from the copy there, through a temporary file and a rename, so a
 /// running `hive` keeps its file, and hooks keep a stable path even when macOS runs the app
 /// from a translocated one. `xattr` (macOS) drops the copy's quarantine; where it is missing the
-/// failure is ignored. Without either, `cargo install`'s (development).
+/// failure is ignored. A `hive-plugins` beside the bundled `hive` (the macOS app's, 31.2f) is
+/// copied beside the installed one the same way, since the service runs plugins with the one
+/// beside its own program. Without either, `cargo install`'s (development).
 const BRIDGE_SCRIPT: &str = r#"[ -n "$1" ] && exec "$1" bridge
 hive=$HOME/.cargo/bin/hive
 if [ -n "$2" ]; then
@@ -72,6 +74,12 @@ if [ -n "$2" ]; then
     (umask 077 && mkdir -p "${hive%/*}") && cp "$src" "$hive.new" && chmod 755 "$hive.new" || exit 1
     xattr -d com.apple.quarantine "$hive.new" 2>/dev/null
     mv -f "$hive.new" "$hive" || exit 1
+  fi
+  plugins=${src%/*}/hive-plugins
+  if [ -f "$plugins" ] && ! cmp -s "$plugins" "$hive-plugins"; then
+    cp "$plugins" "$hive-plugins.new" && chmod 755 "$hive-plugins.new" || exit 1
+    xattr -d com.apple.quarantine "$hive-plugins.new" 2>/dev/null
+    mv -f "$hive-plugins.new" "$hive-plugins" || exit 1
   fi
 fi
 exec "$hive" bridge"#;
