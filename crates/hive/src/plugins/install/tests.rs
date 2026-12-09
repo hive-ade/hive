@@ -1316,9 +1316,9 @@ fn a_tree_past_the_limits_is_refused_before_a_file_is_written() {
     assert!(refused("garbage".into()).ends_with("not a file git lists"));
     assert!(refused(entry("100644", "tree", "-", "d")).ends_with("not a file git lists"));
     // From a repository: its tree is listed, never checked out.
-    let remote = remote(&["v1.0.0"]);
     #[cfg(unix)]
     {
+        let remote = remote(&["v1.0.0"]);
         std::os::unix::fs::symlink("hive-plugin.json", remote.work.join("link")).unwrap();
         git(&remote.work, &["add", "-A"]);
         git(&remote.work, &["commit", "-q", "-m", "link"]);
