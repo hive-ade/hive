@@ -597,8 +597,8 @@ async fn once_served_a_host_call_reaches_the_state() {
     answers(dir.path(), "answer1", &[host, result]);
     let state = state(dir.path(), &format!("ID=\"$2\"\n{RECORDING}"));
     state.reload_plugins().await;
-    let served = state.plugin_service(&dir.path().join("no-security"));
-    state.plugin_hosts.serve(Arc::new(served));
+    // As the service serves: the Keychain looked for, never asked here.
+    state.serve_plugins();
     let code = {
         let sent = state.plugins.lock().await;
         sent.catalog()
