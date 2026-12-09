@@ -172,9 +172,16 @@ impl Runtime {
         };
         let mut store = Store::new(&self.engine, guest);
         store.limiter(|guest| &mut guest.limits);
-        store.epoch_deadline_callback(|state| match Instant::now() < state.data().deadline {
-            true => Ok(UpdateDeadline::Continue(1)),
-            false => Ok(UpdateDeadline::Interrupt),
+        // Nothing left of the deadline: stopped; else looked at again at the next tick.
+        store.epoch_deadline_callback(|state| {
+            let left = state
+                .data()
+                .deadline
+                .saturating_duration_since(Instant::now());
+            match left.is_zero() {
+                true => Ok(UpdateDeadline::Interrupt),
+                false => Ok(UpdateDeadline::Continue(1)),
+            }
         });
         store.set_epoch_deadline(1);
         let plugin = self
