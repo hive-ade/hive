@@ -1180,6 +1180,11 @@ export type Settings = {
   keymap: Keymap;
   /** Code intelligence's language servers (30.2a), checked by the service. */
   code: CodeSettings;
+  /**
+   * Each plugin's own settings by its id (31.2g, Q10), checked by the service against what the
+   * plugin declares; absent while empty, and passed back untouched. Never a secret.
+   */
+  plugins?: Record<string, { settings: Record<string, boolean | number | string> }>;
 };
 
 /**

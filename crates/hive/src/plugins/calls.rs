@@ -235,6 +235,11 @@ fn inside(root: &Path, path: &str) -> Result<PathBuf, Refusal> {
 /// `list-dir`: the entries of the folder `path` of the worktree at `dir`, by name, at most
 /// [`ENTRY_LIMIT`]; names that are not UTF-8, and `.git`, left out.
 fn list_dir(dir: &Path, path: &str) -> Done {
+    listed(dir, path, ENTRY_LIMIT)
+}
+
+/// [`list_dir`] of at most `most` entries.
+fn listed(dir: &Path, path: &str, most: usize) -> Done {
     let root = canonical(dir).map_err(Refusal::failed)?;
     let folder = inside(&root, path)?;
     let read =
@@ -246,9 +251,7 @@ fn list_dir(dir: &Path, path: &str) -> Done {
         let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
         Some((name, is_folder)).filter(|(name, _)| !(at_root && name == ".git"))
     };
-    let mut entries: Vec<(String, bool)> = (read.flatten().take(ENTRY_LIMIT))
-        .filter_map(entry)
-        .collect();
+    let mut entries: Vec<(String, bool)> = (read.flatten().take(most)).filter_map(entry).collect();
     entries.sort();
     let listed = entries
         .into_iter()

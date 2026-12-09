@@ -415,18 +415,22 @@ async fn a_file_is_text_of_at_most_a_mib() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_folder_lists_at_most_so_many_entries() {
+    // A few, not thousands: a flood of new files starves other tests' file watches.
     let env = Env::new();
-    for n in 0..=ENTRY_LIMIT {
-        env.write(&format!("f{n:05}"), b"");
+    for n in 0..4 {
+        env.write(&format!("f{n}"), b"");
     }
-    let args = json!({"worktree": env.at(), "path": ""});
-    let Answer::Value(Json::Array(listed)) = env.ask(current(files()), "list-dir", args).await
-    else {
+    let Json::Array(three) = listed(env.worktree(), "", 3).unwrap() else {
         panic!("not listed");
     };
-    assert_eq!(listed.len(), ENTRY_LIMIT);
-    let names: Vec<_> = listed.iter().map(|e| e["name"].as_str().unwrap()).collect();
+    assert_eq!(three.len(), 3);
+    let names: Vec<_> = three.iter().map(|e| e["name"].as_str().unwrap()).collect();
     assert!(names.is_sorted());
+    let Json::Array(all) = listed(env.worktree(), "", 4).unwrap() else {
+        panic!("not listed");
+    };
+    assert_eq!(all.len(), 4);
+    assert_eq!(ENTRY_LIMIT, 4096);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -778,10 +782,15 @@ async fn the_store_is_the_plugins_own_file_within_its_limits() {
         ask("storage-set", json!({"key": "big", "value": big})).await,
         past
     );
-    for n in 0..KEY_COUNT - 2 {
-        let set = ask("storage-set", json!({"key": format!("k{n}"), "value": ""}));
-        assert_eq!(set.await, value(Json::Null));
-    }
+    // As many keys as it may hold (written at once, not one save each).
+    let file = folder.join(STORAGE_FILE);
+    let mut store: BTreeMap<String, String> =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let held = store.len();
+    store.extend((0..KEY_COUNT - held).map(|n| (format!("k{n}"), String::new())));
+    std::fs::write(&file, serde_json::to_vec(&store).unwrap()).unwrap();
+    let again = ask("storage-set", json!({"key": "k0", "value": "x"})).await;
+    assert_eq!(again, value(Json::Null));
     let more = ask("storage-set", json!({"key": "one-more", "value": ""})).await;
     assert_eq!(more, past);
     // A store that is not one, or too large, fails; nothing is written over it.
