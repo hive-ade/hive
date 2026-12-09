@@ -176,8 +176,15 @@ fn a_component_that_does_not_fit_the_world_is_refused() {
     let why = err(&components::build(OK, &[], None, foreign));
     assert!(why.starts_with("an import Hive does not give: "), "{why}");
     assert!(why.contains("evil:net/socket"), "{why}");
-    // A component that fits but cannot start says so when it is started.
+    // One whose start never ends is stopped at a render's deadline, not sooner.
     let exports = components::EXPORTS.map(|(name, _)| name);
+    let endless = components::build(OK, &exports, Some("(loop $l (br $l))"), "");
+    let runtime = Runtime::new(&endless).unwrap();
+    let started = Instant::now();
+    let why = crate::bounded(move || runtime.instance(recorder(Err(String::new()))).err());
+    assert!(why.unwrap().starts_with("it did not start: "));
+    assert!(started.elapsed() >= Duration::from_secs(2));
+    // A component that fits but cannot start says so when it is started.
     let trapping = components::build(OK, &exports, Some("unreachable"), "");
     let runtime = Runtime::new(&trapping).unwrap();
     let why = runtime
