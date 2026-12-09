@@ -11,6 +11,7 @@ import { useShallow } from "zustand/react/shallow";
 import { follow } from "../following";
 import { shortcutText } from "../keymap";
 import { people, placeText, shownName } from "../presence";
+import { pluginLabel } from "../protocol";
 import { whoWrote } from "../provenance";
 import { runScript, worktreeScripts } from "../scripts";
 import { commandHolds, commandsOf, currentProject, goToAgent } from "../shortcuts";
@@ -251,7 +252,7 @@ export function themeItems(s: HiveState): PaletteItem[] {
       ? "Built-in"
       : t.plugin === null
         ? t.appearance
-        : `${t.plugin}, ${t.appearance}`,
+        : `${pluginLabel(t.plugin)}, ${t.appearance}`,
     id: t.id,
   }));
   return [{ ...system, id: "system" }, ...themes].map(({ id, ...item }) => ({

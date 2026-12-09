@@ -139,7 +139,8 @@ test("a plugin's theme is listed under the plugin's name and applies whole (31.2
 }) => {
   const { dialog, pick } = await appearance(page);
   await dialog.getByRole("combobox", { name: "Theme" }).click();
-  await expect(page.getByRole("group", { name: "Dusk Pack" })).toContainText("Dawn (light)");
+  const group = page.getByRole("group", { name: "Dusk Pack (dusk-pack)" });
+  await expect(group).toContainText("Dawn (light)");
   await page.keyboard.press("Escape");
   await pick("Dawn (light)");
   await expect.poll(() => cssVar(page, "--accent")).toBe("#a626a4");

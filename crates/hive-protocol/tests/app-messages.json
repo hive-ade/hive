@@ -1293,7 +1293,10 @@
         "appearance": "dark",
         "builtin": false,
         "problems": 1,
-        "plugin": "Dusk Pack"
+        "plugin": {
+          "id": "dusk-pack",
+          "name": "Dusk Pack"
+        }
       }
     ],
     "problems": [

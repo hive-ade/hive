@@ -607,7 +607,7 @@ test("Theme: Select… previews each theme the arrows reach; Esc puts the one be
   ]);
   // A plugin's theme says whose it is (31.2c).
   const dawn = themeItems(useHive.getState()).find((t) => t.label === "Dawn");
-  expect(dawn?.detail).toBe("Dusk Pack, light");
+  expect(dawn?.detail).toBe("Dusk Pack (dusk-pack), light");
   const themes = () => screen.getByRole("textbox", { name: "Search themes" });
   const arrow = (key: string) => fireEvent.keyDown(themes(), { key });
   const theme = () => useHive.getState().settings.appearance.theme;

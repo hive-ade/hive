@@ -14,8 +14,9 @@
 //!
 //! Plugins' themes (31.2c, `docs/spike/plugins.md` §5.2): an enabled, usable plugin's
 //! `themes/<name>.json` is the theme `<plugin>.<name>`, read and resolved as a user's file is.
-//! A user's file name has no `.` ([`is_user_id`]) and a plugin theme's id always has one, so the
-//! two never name the same theme; a plugin theme's id fits [`NAME_LIMIT`] (the plugin's check).
+//! A file of the user's with the same id wins (as the user's own servers and layout do): the
+//! plugin's is left out with a problem. A plugin theme's id fits [`NAME_LIMIT`] (the plugin's
+//! check).
 
 pub mod folder;
 mod keys;
@@ -26,7 +27,7 @@ use std::{fs, io};
 
 use hive_protocol::theme::{
     Appearance, ContrastWarning, ONE_DARK, ONE_LIGHT, ResolvedTheme, SYSTEM, Shown, ThemeInfo,
-    ThemeTerminal,
+    ThemePlugin, ThemeTerminal,
 };
 use hive_protocol::{AppearanceSettings, Control};
 use serde_json::Value as Json;
@@ -104,9 +105,19 @@ struct Unusable {
 pub struct Catalog {
     builtins: [Layer; 2],
     files: BTreeMap<String, Result<Layer, Unusable>>,
-    /// The plugins' themes, by id, with their plugin's name.
-    owners: BTreeMap<String, String>,
+    /// The plugins' themes, by id, with their plugin.
+    owners: BTreeMap<String, ThemePlugin>,
+    /// The id of every plugin read, in use or not: `<plugin>.<name>` names a plugin's theme.
+    known: BTreeSet<String>,
     problems: Vec<String>,
+}
+
+/// What the plugins bring to the themes (31.2c): the themes of those in use, and the id of
+/// every plugin read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Plugins {
+    pub themes: Vec<PluginThemes>,
+    pub known: Vec<String>,
 }
 
 /// The themes of a plugin in use (31.2c): read from its folder `dir` as `<id>.<name>`.
@@ -130,6 +141,7 @@ impl Default for Catalog {
             }),
             files: BTreeMap::new(),
             owners: BTreeMap::new(),
+            known: BTreeSet::new(),
             problems: Vec::new(),
         }
     }
@@ -139,12 +151,12 @@ impl Catalog {
     /// The built-ins and the themes of `dir` (`~/.hive/themes`); a missing folder has none.
     /// Only `*.json` files are themes; hidden files are skipped.
     pub fn read(dir: &Path) -> Self {
-        Self::read_with(dir, &[])
+        Self::read_with(dir, &Plugins::default())
     }
 
     /// [`Catalog::read`], and the themes of the plugins in use, `plugins`: the first
-    /// [`THEME_LIMIT`] of them in order.
-    pub fn read_with(dir: &Path, plugins: &[PluginThemes]) -> Self {
+    /// [`THEME_LIMIT`] of them in order, each but one whose id a file of the user's has.
+    pub fn read_with(dir: &Path, plugins: &Plugins) -> Self {
         let mut problems = Vec::new();
         let entries = match fs::read_dir(dir) {
             Ok(entries) => Some(entries),
@@ -164,7 +176,7 @@ impl Catalog {
             else {
                 continue;
             };
-            if !is_user_id(id) {
+            if !is_id(id) {
                 more_bad += keep(&mut bad, name, NOTE_LIMIT);
             } else if let Some(index) = builtin(id) {
                 shadowed[index] = true;
@@ -174,7 +186,7 @@ impl Catalog {
         }
         for name in &bad {
             problems.push(format!(
-                "{}: a theme's file name is lower case letters, digits, '_' and '-' (a '.' is a plugin's theme)",
+                "{}: a theme's file name is lower case letters, digits, '.', '_' and '-'",
                 clip(name)
             ));
         }
@@ -203,13 +215,22 @@ impl Catalog {
                 (id, theme)
             })
             .collect();
+        let yours: BTreeSet<String> = files.keys().cloned().collect();
         let mut owners = BTreeMap::new();
         let mut ignored = Vec::new();
-        for plugin in plugins {
+        for plugin in &plugins.themes {
             for file in &plugin.files {
                 let Some(id) = crate::plugins::theme_of(&plugin.id, file) else {
                     continue;
                 };
+                // Yours wins (spike §5.2 left it open; the user's own servers and layout win).
+                if yours.contains(&id) {
+                    problems.push(format!(
+                        "{id}: your {id}.json is shown, not {}'s {file}",
+                        plugin.id
+                    ));
+                    continue;
+                }
                 if owners.len() == THEME_LIMIT {
                     ignored.push(id);
                     continue;
@@ -217,8 +238,28 @@ impl Catalog {
                 let shown = format!("{}/{file}", plugin.id);
                 let read = read_file(&plugin.dir.join(file), &shown);
                 let theme = read.and_then(|bytes| parse(&id, &shown, &bytes));
+                // As the plugin's check: never on top of another plugin's theme (a file of
+                // yours, whatever its id, may be extended).
+                let theme = theme.and_then(|layer| {
+                    let parent = layer.extends.as_deref().filter(|p| !yours.contains(*p));
+                    let bad = parent.and_then(|parent| {
+                        crate::plugins::extends(&plugin.id, &plugin.files, &shown, parent)
+                    });
+                    match bad {
+                        None => Ok(layer),
+                        Some(reason) => Err(Unusable {
+                            name: layer.name,
+                            appearance: layer.appearance,
+                            reason,
+                        }),
+                    }
+                });
                 files.insert(id.clone(), theme);
-                owners.insert(id, plugin.name.clone());
+                let owner = ThemePlugin {
+                    id: plugin.id.clone(),
+                    name: plugin.name.clone(),
+                };
+                owners.insert(id, owner);
             }
         }
         if !ignored.is_empty() {
@@ -230,6 +271,7 @@ impl Catalog {
         Self {
             files,
             owners,
+            known: plugins.known.iter().cloned().collect(),
             problems,
             ..Self::default()
         }
@@ -238,6 +280,27 @@ impl Catalog {
     /// Whether `id` names a theme: a built-in or a file, usable or not.
     pub fn has(&self, id: &str) -> bool {
         builtin(id).is_some() || self.files.contains_key(id)
+    }
+
+    /// The plugin whose theme `id` is, when it is a plugin's.
+    pub fn plugin(&self, id: &str) -> Option<&ThemePlugin> {
+        self.owners.get(id)
+    }
+
+    /// Whether `id`, which is no theme, names a plugin's (`<plugin>.<name>` of a plugin read).
+    pub fn plugins_name(&self, id: &str) -> bool {
+        let plugin = id.split_once('.').map(|(plugin, _)| plugin);
+        plugin.is_some_and(|plugin| self.known.contains(plugin))
+    }
+
+    /// Why there is no theme `id`: no plugin in use has it (a plugin's id), or no file of the
+    /// folder.
+    pub fn nowhere(&self, id: &str) -> String {
+        if self.plugins_name(id) {
+            format!("no plugin in use has the theme {}", clip(id))
+        } else {
+            format!("there is no {}.json in ~/.hive/themes", clip(id))
+        }
     }
 
     /// The `themes` message: the built-ins, then the files by id, then the plugins' themes by
@@ -258,7 +321,7 @@ impl Catalog {
                     appearance: theme.appearance,
                     builtin: builtin(id).is_some(),
                     problems: theme.problems.len() as u32,
-                    plugin: self.owners.get(id).cloned(),
+                    plugin: self.plugin(id).cloned(),
                 }
             })
             .collect();
@@ -334,7 +397,7 @@ impl Catalog {
                 reason,
             };
             let layer = match (self.files.get(&at), child) {
-                (None, None) => return Err(fail(nowhere(&at))),
+                (None, None) => return Err(fail(self.nowhere(&at))),
                 (None, Some(child)) => {
                     return Err(fail(format!("{child}: extends {at}, which is not a theme")));
                 }
@@ -465,23 +528,8 @@ fn builtin(id: &str) -> Option<usize> {
     BUILTINS.iter().position(|(builtin, _)| *builtin == id)
 }
 
-/// Why there is no theme `id`: no file of the folder, or no plugin in use has it.
-pub fn nowhere(id: &str) -> String {
-    if id.contains('.') {
-        format!("no plugin in use has the theme {}", clip(id))
-    } else {
-        format!("there is no {}.json in ~/.hive/themes", clip(id))
-    }
-}
-
-/// A user theme's id: the file name without `.json`, [`is_id`] without a `.`, which only a
-/// plugin's theme has (31.2c).
-pub fn is_user_id(id: &str) -> bool {
-    is_id(id) && !id.contains('.')
-}
-
-/// A theme's id, as the settings and `extends` name it: `^[a-z0-9][a-z0-9._-]{0,63}$`, a
-/// built-in's, a user's ([`is_user_id`]) or a plugin's (`<plugin>.<name>`).
+/// A theme's id, the file name without `.json`, and as the settings and `extends` name it:
+/// `^[a-z0-9][a-z0-9._-]{0,63}$` (a plugin's is `<plugin>.<name>`).
 pub fn is_id(id: &str) -> bool {
     let first = id.bytes().next();
     first.is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())

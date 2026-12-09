@@ -235,7 +235,10 @@ test("the Theme select: System, the built-ins, your themes, then each plugin's (
         { value: "dusk", label: "Dusk (dark)" },
       ],
     },
-    { group: "Dusk Pack", options: [{ value: "dusk-pack.dawn", label: "Dawn (light)" }] },
+    {
+      group: "Dusk Pack (dusk-pack)",
+      options: [{ value: "dusk-pack.dawn", label: "Dawn (light)" }],
+    },
   ]);
   const two = listed().map((t) => (t.id === "broken" ? { ...t, problems: 2 } : t));
   expect(themeOptions(two).at(-2)).toMatchObject({
@@ -250,7 +253,7 @@ test("the Theme select: System, the built-ins, your themes, then each plugin's (
   expect(groups).toEqual([
     "Built-inOne DarkOne Light",
     "Your themesBroken (dark, 1 problem)Dusk (dark)",
-    "Dusk PackDawn (light)",
+    "Dusk Pack (dusk-pack)Dawn (light)",
   ]);
   expect(screen.getByRole("option", { name: "System" })).toBeTruthy();
 });

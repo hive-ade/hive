@@ -29,14 +29,15 @@ import {
   platform,
   withChords,
 } from "../keymap";
-import type {
-  Account,
-  AppMode,
-  ClaudeLogin,
-  ProjectScripts,
-  ResolvedTheme,
-  Settings,
-  ThemeInfo,
+import {
+  type Account,
+  type AppMode,
+  type ClaudeLogin,
+  type ProjectScripts,
+  pluginLabel,
+  type ResolvedTheme,
+  type Settings,
+  type ThemeInfo,
 } from "../protocol";
 import { type Command, commandsOf } from "../shortcuts";
 import {
@@ -769,19 +770,23 @@ function themeOption(t: ThemeInfo): SelectOption {
 
 /**
  * The Theme select's options (§8): System, then the built-ins, then the user's themes, then each
- * plugin's under its name (31.2c; 28.18's groups). A file with problems stays selectable: it then
+ * plugin's under its name and id (31.2c; 28.18's groups). A file with problems stays selectable: it then
  * shows its fallback and the problems.
  */
 export function themeOptions(themes: ThemeInfo[]): (SelectOption | SelectGroup)[] {
   const yours = themes.filter((t) => !t.builtin && t.plugin === null).map(themeOption);
-  const plugins = [...new Set(themes.flatMap((t) => (t.plugin === null ? [] : [t.plugin])))];
+  const plugins = [
+    ...new Map(
+      themes.flatMap((t) => (t.plugin === null ? [] : [[t.plugin.id, t.plugin]])),
+    ).values(),
+  ];
   return [
     { value: "system", label: "System" },
     { group: "Built-in", options: themes.filter((t) => t.builtin).map(themeOption) },
     ...(yours.length > 0 ? [{ group: "Your themes", options: yours }] : []),
     ...plugins.map((plugin) => ({
-      group: plugin,
-      options: themes.filter((t) => t.plugin === plugin).map(themeOption),
+      group: pluginLabel(plugin),
+      options: themes.filter((t) => t.plugin?.id === plugin.id).map(themeOption),
     })),
   ];
 }

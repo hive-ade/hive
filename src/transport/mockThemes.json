@@ -2174,7 +2174,10 @@
         "builtin": false,
         "id": "dusk-pack.dawn",
         "name": "Dawn",
-        "plugin": "Dusk Pack",
+        "plugin": {
+          "id": "dusk-pack",
+          "name": "Dusk Pack"
+        },
         "problems": 0
       }
     ],

@@ -1453,9 +1453,15 @@ export type ThemeInfo = {
   builtin: boolean;
   /** Its count of errors. */
   problems: number;
-  /** The name of the plugin whose theme it is; null for a built-in or one of yours. */
-  plugin: string | null;
+  /** The plugin whose theme it is, grouped by its id (names may repeat); null for a built-in or one of yours. */
+  plugin: ThemePlugin | null;
 };
+
+/** Mirrors `hive_protocol::theme::ThemePlugin`: the plugin a theme comes from (31.2c). */
+export type ThemePlugin = { id: string; name: string };
+
+/** How a plugin is shown where its name alone could be another's (31.2c): "Dusk Pack (dusk-pack)". */
+export const pluginLabel = (plugin: ThemePlugin) => `${plugin.name} (${plugin.id})`;
 
 /** What a plugin may reach (31.2a): what its manifest asks for, or what the user granted. */
 export type PluginPermissions = {
