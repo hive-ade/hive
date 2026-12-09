@@ -13,6 +13,7 @@
 //! The service sends the app the list (`plugins`) and every problem (`plugin_problems`) after
 //! the themes, and again when they change ([`Sent`]); a remote service has no plugins.
 
+pub mod grammar;
 pub mod install;
 pub mod manifest;
 pub mod store;
@@ -24,8 +25,8 @@ use std::path::{Path, PathBuf};
 
 use hive_protocol::Control;
 use hive_protocol::plugin::{
-    Granted, Permissions, PluginAsk, PluginCommand, PluginInfo, PluginPermission, PluginProblem,
-    PluginSource,
+    Granted, Permissions, PluginAsk, PluginCommand, PluginGrammar, PluginInfo, PluginPermission,
+    PluginProblem, PluginSource,
 };
 use serde_json::Value as Json;
 
@@ -45,6 +46,10 @@ pub const WASM_LIMIT: u64 = 32 * 1024 * 1024;
 /// The most bytes of a grammar file (spike §5.1); a theme file's is the theme folder's
 /// ([`crate::theme::FILE_LIMIT`]).
 pub const GRAMMAR_FILE_LIMIT: u64 = 64 * 1024;
+/// The most bytes of the grammars in use sent to the app, all plugins' together (31.2b), well
+/// within a frame ([`hive_protocol::MAX_PAYLOAD`]): 2 MiB, written out (a mutated product would
+/// still cap the grammars, only lower).
+pub const GRAMMARS_SENT_LIMIT: usize = 2_097_152;
 /// The most bytes of a whole plugin folder.
 pub const FOLDER_LIMIT: u64 = 64 * 1024 * 1024;
 /// The most files and folders in a plugin folder, itself not counted.
@@ -115,6 +120,8 @@ pub struct Checked {
     /// Whether the walk saw all of it: no limit of files, bytes or depth reached (a dev
     /// plugin's folder is watched only then, 31.2i).
     pub bounded: bool,
+    /// The grammars that passed their checks (31.2b), in the manifest's order.
+    pub grammars: Vec<PluginGrammar>,
 }
 
 impl Checked {
@@ -126,7 +133,7 @@ impl Checked {
 
 /// Checks the plugin folder `folder`, reading nothing outside it and following no link.
 pub fn check(folder: &Path) -> Checked {
-    let mut problems = Vec::new();
+    let (mut problems, mut grammars) = (Vec::new(), Vec::new());
     let mut deep = false;
     let (files, whole) = walk(folder, &mut problems, &mut deep);
     // A walk stopped at a limit has not seen every file: the manifest is still read (the
@@ -149,8 +156,24 @@ pub fn check(folder: &Path) -> Checked {
             let missing = format!("{file}: there is none, and {} names it", manifest::FILE);
             problems.extend(size(&files, file, limit, Some(missing)));
         }
+        // A grammar is read and checked whole (31.2b): its shape, limits and patterns.
+        for file in &manifest.grammars {
+            if files
+                .get(file)
+                .is_some_and(|len| *len <= GRAMMAR_FILE_LIMIT)
+            {
+                let parsed = read(&folder.join(file), GRAMMAR_FILE_LIMIT)
+                    .map_err(|e| vec![format!("{file}: {e}")])
+                    .and_then(|bytes| grammar::parse(&manifest.id, file, &bytes));
+                match parsed {
+                    Ok(grammar) => grammars.push(grammar),
+                    Err(mut lines) => problems.append(&mut lines),
+                }
+            }
+        }
+        problems.extend(grammar::clashes(&grammars));
         // A theme is checked as the themes folder's are (28.16 §5): a file that can't be used
-        // or a value ignored. Grammars' content is 31.2b's.
+        // or a value ignored.
         for file in &manifest.themes {
             if files.get(file).is_some_and(|len| *len <= theme_limit) {
                 match read(&folder.join(file), theme_limit) {
@@ -169,6 +192,7 @@ pub fn check(folder: &Path) -> Checked {
         code,
         problems: capped(problems),
         bounded: whole && !deep,
+        grammars,
     }
 }
 
@@ -310,6 +334,8 @@ pub struct Plugin {
     pub info: PluginInfo,
     /// Whether its folder's walk saw all of it ([`Checked::bounded`]).
     pub bounded: bool,
+    /// Its grammars, when it is usable (31.2b).
+    pub grammars: Vec<PluginGrammar>,
 }
 
 impl Plugin {
@@ -330,6 +356,8 @@ impl Plugin {
 pub struct Catalog {
     plugins: Vec<Plugin>,
     problems: Vec<PluginProblem>,
+    /// The grammars of the plugins in use, as the app is sent them (31.2b).
+    grammars: Vec<PluginGrammar>,
 }
 
 impl Catalog {
@@ -340,6 +368,7 @@ impl Catalog {
         let mut catalog = Self {
             plugins: Vec::new(),
             problems: problems.into_iter().map(|line| problem("", line)).collect(),
+            grammars: Vec::new(),
         };
         // Loaded in place: always read (`plugins.json` holds at most PLUGIN_LIMIT), never
         // pushed out by folders copied by hand.
@@ -411,6 +440,7 @@ impl Catalog {
             let plugin = catalog.plugin(&id, plugin_dir, installed.plugins.get(&id));
             catalog.plugins.push(plugin);
         }
+        catalog.use_grammars();
         for id in installed.plugins.keys() {
             if !catalog.plugins.iter().any(|plugin| plugin.info.id == *id) {
                 // Its folder may be there, past the plugins read.
@@ -427,6 +457,50 @@ impl Catalog {
 
     fn folder_problem(&mut self, line: String) {
         self.problems.push(problem("", line));
+    }
+
+    /// The grammars of the plugins in use, by plugin id: one whose name an earlier one has
+    /// already, or one of whose file names an earlier one takes first (see [`grammar::hides`]),
+    /// or past [`GRAMMARS_SENT_LIMIT`] bytes in all, is not used, with a problem.
+    fn use_grammars(&mut self) {
+        let mut room = GRAMMARS_SENT_LIMIT;
+        let mut used: Vec<PluginGrammar> = Vec::new();
+        for plugin in self.plugins.iter().filter(|p| p.enabled().is_some()) {
+            for grammar in &plugin.grammars {
+                let name = grammar.name.to_lowercase();
+                let named = used.iter().find(|other| other.name.to_lowercase() == name);
+                let named = named.map(|other| {
+                    let what = clip(&grammar.name);
+                    format!("{what} is {}'s ({})", other.plugin, other.name)
+                });
+                // A file name an earlier plugin's grammar takes first (the same, or one its
+                // `*.<ending>` covers): the editor would never use this one for it.
+                let earlier = used.iter().flat_map(|other| {
+                    (other.files.iter()).map(move |f| (f.as_str(), other.plugin.as_str()))
+                });
+                let taken = named.or_else(|| {
+                    let mut files = grammar.files.iter();
+                    files.find_map(|pattern| grammar::hidden(pattern, earlier.clone()))
+                });
+                let size = serde_json::to_vec(grammar).map_or(usize::MAX, |json| json.len());
+                let why = match (taken, room.checked_sub(size)) {
+                    (Some(why), _) => why,
+                    (None, None) => {
+                        format!(
+                            "the grammars in use are at most {GRAMMARS_SENT_LIMIT} bytes in all"
+                        )
+                    }
+                    (None, Some(left)) => {
+                        room = left;
+                        used.push(grammar.clone());
+                        continue;
+                    }
+                };
+                let line = format!("{}: not used: {why}", grammar.file);
+                self.problems.push(problem(&plugin.info.id, line));
+            }
+        }
+        self.grammars = used;
     }
 
     /// The plugin `id` of `dir`, checked, as `entry` installed it (none: copied by hand).
@@ -449,6 +523,7 @@ impl Catalog {
         // could not be read at all leaves nothing but the id.
         let read = checked.manifest.clone().unwrap_or_else(|| empty(id));
         let manifest = checked.manifest.filter(|_| usable);
+        let grammars = if usable { checked.grammars } else { Vec::new() };
         let asked = &read.permissions;
         let granted = (entry.map(|entry| entry.granted.within(asked))).unwrap_or_default();
         let info = PluginInfo {
@@ -483,6 +558,7 @@ impl Catalog {
             manifest,
             info,
             bounded: checked.bounded,
+            grammars,
         }
     }
 
@@ -542,6 +618,13 @@ impl Catalog {
             problems: self.problems.clone(),
         }
     }
+
+    /// The `plugin_grammars` message (31.2b).
+    pub fn grammars(&self) -> Control {
+        Control::PluginGrammars {
+            grammars: self.grammars.clone(),
+        }
+    }
 }
 
 /// A plugin's problem.
@@ -575,12 +658,14 @@ fn empty(id: &str) -> Manifest {
     }
 }
 
-/// The catalog in use and the last `plugins` and `plugin_problems` the apps were sent.
+/// The catalog in use and the last `plugins`, `plugin_problems` and `plugin_grammars` the apps
+/// were sent.
 #[derive(Debug)]
 pub struct Sent {
     catalog: Catalog,
     list: Control,
     problems: Control,
+    grammars: Control,
 }
 
 /// No plugin.
@@ -590,6 +675,7 @@ impl Default for Sent {
         Self {
             list: catalog.list(),
             problems: catalog.problems(),
+            grammars: catalog.grammars(),
             catalog,
         }
     }
@@ -600,17 +686,23 @@ impl Sent {
         &self.catalog
     }
 
-    /// What a new app is sent: the list, then the problems.
-    pub fn messages(&self) -> [&Control; 2] {
-        [&self.list, &self.problems]
+    /// What a new app is sent: the list, the problems, then the grammars.
+    pub fn messages(&self) -> [&Control; 3] {
+        [&self.list, &self.problems, &self.grammars]
     }
 
     /// Takes `catalog` (read again); the messages that differ from the ones last sent.
     pub fn update(&mut self, catalog: Catalog) -> Vec<Control> {
         let (list, problems) = (catalog.list(), catalog.problems());
+        let grammars = catalog.grammars();
         self.catalog = catalog;
         let mut changed = Vec::new();
-        for (sent, now) in [(&mut self.list, list), (&mut self.problems, problems)] {
+        let messages = [
+            (&mut self.list, list),
+            (&mut self.problems, problems),
+            (&mut self.grammars, grammars),
+        ];
+        for (sent, now) in messages {
             if *sent != now {
                 *sent = now.clone();
                 changed.push(now);

@@ -275,6 +275,7 @@ sort! {
         | PluginReview
         | PluginUpdates
         | PluginFailed
+        | PluginGrammars
         | PluginCommandFailed
         | Sharing
         | SharingFailed
@@ -1235,6 +1236,29 @@ fn samples() -> Vec<Control> {
             problems: vec![m()],
         },
         PluginFailed { message: m() },
+        PluginGrammars {
+            grammars: vec![plugin::PluginGrammar {
+                plugin: s("prisma"),
+                file: s("grammars/prisma.json"),
+                name: s("Prisma"),
+                files: vec![s("*.prisma")],
+                comment: plugin::GrammarComment {
+                    line: Some(s("//")),
+                    block: None,
+                },
+                states: [(
+                    s("start"),
+                    vec![plugin::GrammarRule {
+                        pattern: s("model"),
+                        token: plugin::GrammarToken::Keyword,
+                        next: None,
+                        push: None,
+                        pop: false,
+                    }],
+                )]
+                .into(),
+            }],
+        },
         PluginCommandFailed {
             plugin: s("dusk-pack"),
             command: s("restart"),

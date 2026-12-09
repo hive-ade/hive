@@ -15,6 +15,7 @@ import type {
   GhLogin,
   LineOrigin,
   LineSide,
+  PluginGrammar,
   PluginInfo,
   ProgressState,
   Project,
@@ -43,12 +44,19 @@ import type { Tray } from "../tray";
 import type { Transport } from ".";
 import { createMockCode, MOCK_LIBRARY, MOCK_LIBRARY_TEXT, wholeWords } from "./mockCode";
 import { createMockGit } from "./mockGit";
+import grammarsFixture from "./mockGrammars.json";
 import { mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
 import { loadReplay, type ReplayEvent } from "./replay";
+
+/**
+ * The plugin grammars of the mock service (31.2b): `dusk-lang`'s Dusk for `*.dusk`, as the
+ * service checks and sends it (`mockGrammars.json`, written by `hive::plugins`' tests).
+ */
+export const MOCK_GRAMMARS = grammarsFixture.grammars as PluginGrammar[];
 
 /** The mock shell's prompt, marked as fish 4 marks it (OSC 133 `A`, 17.25). */
 const PROMPT = "\x1b]133;A\x07mock$ ";
@@ -1415,7 +1423,10 @@ export function createMockTransport(
   });
   /** Its themes folder (30.5): the built-ins, a fine theme and a broken one. */
   const themes = mockThemes();
-  /** The settings, then the themes and the theme shown, as the service sends them (30.5c). */
+  /**
+   * The settings, then the themes and the theme shown (30.5c), then the plugins' grammars
+   * (31.2b), as the service sends them.
+   */
   /** Its plugins (31.2i): sent after the themes, as the service does (31.2a). */
   const plugins = mockPlugins(options.plugins);
   const settingsAndThemes = () => {
@@ -1423,6 +1434,7 @@ export function createMockTransport(
     later(themes.themes());
     later(themes.theme(settings.appearance));
     if (options.plugins) later({ type: "plugins", plugins: options.plugins });
+    later({ type: "plugin_grammars", grammars: MOCK_GRAMMARS });
   };
   const answer = (messages: ServiceMessage[]) => {
     for (const message of messages) later(message);

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import type { PluginFrom, PluginInfo, PluginProblem, PluginUpdate } from "../protocol";
 import { ask, openModal, useHive } from "../store";
 import { transport } from "../transport";
@@ -229,6 +230,8 @@ function PluginRow(props: {
 }) {
   const { plugin, update } = props;
   const problems = props.problems.filter((p) => p.plugin === plugin.id);
+  // Its grammars the app stopped (31.2b): too slow, or a pattern the worker could not use.
+  const stops = useHive(useShallow((s) => s.grammarStops.filter((x) => x.plugin === plugin.id)));
   const installed = plugin.source !== null;
 
   const titleId = `plugin-${plugin.id}`;
@@ -278,10 +281,13 @@ function PluginRow(props: {
           ))}
         </fieldset>
       )}
-      {problems.length > 0 && (
+      {problems.length + stops.length > 0 && (
         <ul className="plugin-problems" aria-label={`Problems of ${plugin.name}`}>
           {problems.map((p) => (
             <li key={p.message}>{p.message}</li>
+          ))}
+          {stops.map((stop) => (
+            <li key={stop.key}>{stop.message}</li>
           ))}
         </ul>
       )}

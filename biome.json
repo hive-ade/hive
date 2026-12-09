@@ -11,6 +11,7 @@
       "!src-tauri",
       "!src/assets/fonts/*.md",
       "!src/transport/mockThemes.json",
+      "!src/transport/mockGrammars.json",
       "!src/viewer/fixtures/*.graphql",
       "!src/viewer/fixtures/*.md",
       "!src/viewer/fixtures/*.yml"

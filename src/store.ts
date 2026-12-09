@@ -59,6 +59,7 @@ import type {
   NameCheck,
   NotificationPermission,
   Occurrences,
+  PluginGrammar,
   PluginInfo,
   PluginProblem,
   PluginReview,
@@ -363,6 +364,8 @@ export type PluginsState = {
   updates: PluginUpdate[] | null;
   /** Why the last check could not ask a plugin. */
   updateProblems: string[];
+  /** The last `plugin_grammars` (31.2b), for the editor's languages. */
+  grammars: PluginGrammar[];
   /** The last `plugin_failed`, until the next change. */
   error: string | null;
   /** A request sent whose answer has not come: the dialog's fetch, or the check for updates. */
@@ -372,6 +375,7 @@ export type PluginsState = {
 export const NO_PLUGINS: PluginsState = {
   plugins: [],
   problems: [],
+  grammars: [],
   reviews: [],
   updates: null,
   updateProblems: [],
@@ -629,6 +633,12 @@ export type HiveState = {
   theme: Omit<Extract<ServiceMessage, { type: "theme" }>, "type"> | null;
   /** Settings → Plugins (31.2a, 31.2i). */
   plugins: PluginsState;
+  /**
+   * The plugin grammars the app stopped (31.2b): too slow on a line, or a pattern the worker
+   * could not use. Each is off, its files plain, until the grammar changes (`stopKey`); for the
+   * file's note and Settings → Plugins (31.2i).
+   */
+  grammarStops: GrammarStop[];
   /**
    * Whether the app window is visible at all (`watchVisible` in `src/window.ts`): timed
    * refreshes pause while it is hidden (D18.11).
@@ -897,6 +907,7 @@ export const initialState: HiveState = {
   themes: { themes: [], problems: [] },
   theme: null,
   plugins: NO_PLUGINS,
+  grammarStops: [],
   visible: true,
   host: null,
   stash: {},
@@ -1680,6 +1691,18 @@ export const withNotice = (s: Pick<HiveState, "notices">, kind: Notice["kind"], 
 /** Shows `text` as a toast: an error stays until dismissed, a confirmation ("info") fades. */
 export const showNotice = (kind: Notice["kind"], text: string) =>
   useHive.setState((s) => withNotice(s, kind, text));
+/** A plugin grammar the app stopped (31.2b): which one (`stopKey`), and why, in words. */
+export type GrammarStop = { key: string; plugin: string; file: string; message: string };
+/** What a stop names: the grammar as it was sent, so a changed one is on again. */
+export const stopKey = (grammar: PluginGrammar) => JSON.stringify(grammar);
+/** Stops `grammar` (31.2b) with `message`: its files show plain text until it changes. */
+export const stopGrammar = (grammar: PluginGrammar, message: string) =>
+  useHive.setState((s) => {
+    const key = stopKey(grammar);
+    if (s.grammarStops.some((stop) => stop.key === key)) return {};
+    const stop = { key, plugin: grammar.plugin, file: grammar.file, message };
+    return { grammarStops: [...s.grammarStops, stop] };
+  });
 export const dismissNotice = (id: number) =>
   useHive.setState((s) => ({ notices: s.notices.filter((n) => n.id !== id) }));
 /**

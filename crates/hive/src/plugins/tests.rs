@@ -83,7 +83,7 @@ fn a_valid_folder_passes() {
     write(
         dir,
         &[
-            ("grammars/a.json", "{}"),
+            ("grammars/a.json", &grammar("Dusk", "*.dusk")),
             ("themes/dusk.json", DUSK),
             ("README.md", "r"),
         ],
@@ -93,6 +93,73 @@ fn a_valid_folder_passes() {
     assert!(checked.usable());
     assert!(!checked.code);
     assert_eq!(checked.manifest.unwrap().grammars, ["grammars/a.json"]);
+    let read: Vec<(&str, &str, &str)> = (checked.grammars.iter())
+        .map(|g| (g.plugin.as_str(), g.file.as_str(), g.name.as_str()))
+        .collect();
+    assert_eq!(read, [("dusk", "grammars/a.json", "Dusk")]);
+}
+
+/// A valid grammar named `name` for the files `files`.
+fn grammar(name: &str, files: &str) -> String {
+    let start = json!([{"match": "#.*", "token": "comment"}]);
+    json!({"name": name, "files": [files], "states": {"start": start}}).to_string()
+}
+
+#[test]
+fn a_grammar_is_checked_whole() {
+    let home = temp();
+    let dir = home.path();
+    let grammars = [
+        "grammars/a.json",
+        "grammars/b.json",
+        "grammars/c.json",
+        "grammars/d.json",
+    ];
+    plugin(dir, "dusk", json!({"grammars": grammars}));
+    let slow = json!({"name": "Slow", "files": ["*.slow"],
+                      "states": {"start": [{"match": "(a+)+b", "token": "plain"}]}});
+    write(
+        dir,
+        &[
+            ("grammars/a.json", &grammar("Dusk", "*.dusk")),
+            ("grammars/b.json", &slow.to_string()),
+            ("grammars/c.json", &grammar("dusk", "*.dawn")),
+            ("grammars/d.json", &grammar("Dawn", "*.dawn")),
+        ],
+    );
+    let checked = check(dir);
+    assert_eq!(
+        checked.problems,
+        [
+            "grammars/b.json: states.start[0].match nests quantifiers, as (a+)+ does, which can take very long",
+            "grammars/c.json: another grammar of this plugin is named dusk",
+            "grammars/d.json: *.dawn is grammars/c.json's already",
+        ]
+    );
+    assert!(!checked.usable());
+    // What passed is kept, for the problems' sake only: an unusable plugin's grammars are
+    // never used.
+    assert_eq!(checked.grammars.len(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_grammar_that_cannot_be_opened_is_said() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = temp();
+    let dir = home.path();
+    plugin(dir, "dusk", json!({"grammars": ["grammars/a.json"]}));
+    write(dir, &[("grammars/a.json", &grammar("Dusk", "*.dusk"))]);
+    let file = dir.join("grammars/a.json");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let checked = check(dir);
+    if nix::unistd::geteuid().is_root() {
+        assert_eq!(checked.problems, Vec::<String>::new());
+    } else {
+        assert_eq!(checked.problems.len(), 1, "{:?}", checked.problems);
+        assert!(checked.problems[0].starts_with("grammars/a.json: "));
+        assert!(checked.grammars.is_empty());
+    }
 }
 
 /// A valid theme file.
@@ -160,13 +227,15 @@ fn a_declared_file_must_be_there_and_within_its_limit() {
             "commands": [{"id": "c", "label": "C"}],
         }),
     );
-    let at_limit = "x".repeat(GRAMMAR_FILE_LIMIT as usize);
+    // A grammar padded to the limit is read; one byte more is not.
+    let valid = grammar("Dusk", "*.dusk");
+    let at_limit = valid.clone() + &" ".repeat(GRAMMAR_FILE_LIMIT as usize - valid.len());
     let over = "x".repeat(crate::theme::FILE_LIMIT as usize + 1);
     write(
         dir,
         &[
             ("grammars/a.json", &at_limit),
-            ("grammars/b.json", &format!("{at_limit}x")),
+            ("grammars/b.json", &format!("{at_limit} ")),
             ("themes/big.json", &over),
         ],
     );
@@ -182,6 +251,7 @@ fn a_declared_file_must_be_there_and_within_its_limit() {
     );
     assert!(!checked.usable());
     assert!(checked.manifest.is_some());
+    assert_eq!(checked.grammars.len(), 1);
 }
 
 #[test]
@@ -852,9 +922,10 @@ fn a_dev_plugin_is_never_pushed_out_by_folders() {
 fn sent_tells_only_what_changed() {
     let hive = Hive::new();
     let mut sent = Sent::default();
-    let [list, problems] = sent.messages();
+    let [list, problems, grammars] = sent.messages();
     assert_eq!(*list, Control::Plugins { plugins: vec![] });
     assert_eq!(*problems, Control::PluginProblems { problems: vec![] });
+    assert_eq!(*grammars, Control::PluginGrammars { grammars: vec![] });
     assert_eq!(sent.update(hive.read()), Vec::<Control>::new());
     plugin(&hive.dir.join("ok"), "ok", json!({}));
     let changed = sent.update(hive.read());
@@ -867,6 +938,192 @@ fn sent_tells_only_what_changed() {
     assert!(matches!(&changed[1], Control::PluginProblems { problems } if problems.len() == 1));
     assert_eq!(*sent.messages()[1], changed[1]);
     assert_eq!(sent.update(hive.read()), Vec::<Control>::new());
+    // A grammar of a plugin switched on: the list and the grammars change.
+    plugin(
+        &hive.dir.join("ok"),
+        "ok",
+        json!({"grammars": ["grammars/a.json"]}),
+    );
+    write(
+        &hive.dir.join("ok"),
+        &[("grammars/a.json", &grammar("Dusk", "*.dusk"))],
+    );
+    hive.install(json!({"ok": {"enabled": true, "source": {"kind": "folder", "path": abs("ok")}}}));
+    let changed = sent.update(hive.read());
+    assert_eq!(changed.len(), 3, "{changed:?}");
+    assert!(matches!(&changed[2], Control::PluginGrammars { grammars } if grammars.len() == 1));
+    assert_eq!(*sent.messages()[2], changed[2]);
+    assert_eq!(sent.update(hive.read()), Vec::<Control>::new());
+}
+
+/// The names of the grammars `catalog` sends, each `<plugin>/<name>`.
+fn used(catalog: &Catalog) -> Vec<String> {
+    let Control::PluginGrammars { grammars } = catalog.grammars() else {
+        unreachable!()
+    };
+    grammars
+        .iter()
+        .map(|g| format!("{}/{}", g.plugin, g.name))
+        .collect()
+}
+
+#[test]
+fn only_the_plugins_in_use_bring_grammars() {
+    let hive = Hive::new();
+    let with = |files: &[&str]| json!({"grammars": files});
+    for id in ["a-on", "b-off", "c-broken", "d-clash", "e-on"] {
+        let files = ["grammars/one.json", "grammars/two.json"];
+        plugin(&hive.dir.join(id), id, with(&files));
+    }
+    let dir = |id: &str| hive.dir.join(id);
+    write(
+        &dir("a-on"),
+        &[
+            ("grammars/one.json", &grammar("Dusk", "*.dusk")),
+            ("grammars/two.json", &grammar("Dawn", "*.dawn")),
+        ],
+    );
+    write(
+        &dir("b-off"),
+        &[
+            ("grammars/one.json", &grammar("Noon", "*.noon")),
+            ("grammars/two.json", &grammar("Night", "*.night")),
+        ],
+    );
+    write(
+        &dir("c-broken"),
+        &[
+            ("grammars/one.json", &grammar("Moon", "*.moon")),
+            ("grammars/two.json", "{"),
+        ],
+    );
+    // Another plugin's name (in any case), and a file name another plugin's `*.dawn` takes
+    // first (the editor would never use this one for it).
+    write(
+        &dir("d-clash"),
+        &[
+            ("grammars/one.json", &grammar("DUSK", "*.eve")),
+            ("grammars/two.json", &grammar("Eve", "x.dawn")),
+        ],
+    );
+    write(
+        &dir("e-on"),
+        &[
+            ("grammars/one.json", &grammar("Sun", "*.sun")),
+            ("grammars/two.json", &grammar("Star", "*.star")),
+        ],
+    );
+    let on = |id: &str, enabled: bool| {
+        (
+            id.to_owned(),
+            json!({"enabled": enabled, "source": {"kind": "folder", "path": abs(id)}}),
+        )
+    };
+    let entries: serde_json::Map<String, Json> = [
+        on("a-on", true),
+        on("b-off", false),
+        on("c-broken", true),
+        on("d-clash", true),
+        on("e-on", true),
+    ]
+    .into_iter()
+    .collect();
+    hive.install(Json::Object(entries));
+    let catalog = hive.read();
+    assert_eq!(
+        used(&catalog),
+        ["a-on/Dusk", "a-on/Dawn", "e-on/Sun", "e-on/Star"]
+    );
+    let clash: Vec<_> = problems(&catalog)
+        .into_iter()
+        .filter(|(p, _)| p == "d-clash")
+        .collect();
+    assert_eq!(
+        clash,
+        [
+            pair(
+                "d-clash",
+                "grammars/one.json: not used: DUSK is a-on's (Dusk)"
+            ),
+            pair(
+                "d-clash",
+                "grammars/two.json: not used: x.dawn is never used: a-on's *.dawn takes those files first"
+            ),
+        ]
+    );
+    // An unusable plugin keeps no grammar.
+    let broken = catalog
+        .plugins()
+        .iter()
+        .find(|p| p.info.id == "c-broken")
+        .unwrap();
+    assert!(broken.grammars.is_empty());
+}
+
+/// How many of `the_grammars_in_use_are_capped_in_all`'s 48 grammars of about 60 KiB fit in
+/// [`GRAMMARS_SENT_LIMIT`].
+const KEPT_GRAMMARS: usize = 39;
+
+#[test]
+fn the_grammars_in_use_are_capped_in_all() {
+    let hive = Hive::new();
+    // About 60 KiB each: 64 rules of a 250-byte pattern in each of 3 states.
+    let rules: Vec<Json> = (0..64)
+        .map(|i| json!({"match": format!("{i:03}{}", "a".repeat(247)), "token": "plain"}))
+        .collect();
+    let big = |name: &str| {
+        let states = json!({"start": rules, "s1": rules, "s2": rules});
+        json!({"name": name, "files": [format!("*.{}", name.to_lowercase())], "states": states})
+            .to_string()
+    };
+    let mut entries = serde_json::Map::new();
+    let mut sizes = 0;
+    for p in 0..3 {
+        let id = format!("big-{p}");
+        let files: Vec<String> = (0..16).map(|g| format!("grammars/g{g}.json")).collect();
+        plugin(&hive.dir.join(&id), &id, json!({"grammars": files}));
+        for g in 0..16 {
+            let text = big(&format!("L{p}x{g}"));
+            assert!(text.len() <= GRAMMAR_FILE_LIMIT as usize);
+            sizes += text.len();
+            write(
+                &hive.dir.join(&id),
+                &[(format!("grammars/g{g}.json").as_str(), text.as_str())],
+            );
+        }
+        entries.insert(
+            id.clone(),
+            json!({"enabled": true, "source": {"kind": "folder", "path": abs(&id)}}),
+        );
+    }
+    assert!(sizes > GRAMMARS_SENT_LIMIT);
+    hive.install(Json::Object(entries));
+    let catalog = hive.read();
+    let Control::PluginGrammars { grammars } = catalog.grammars() else {
+        unreachable!()
+    };
+    let sent = serde_json::to_vec(&grammars).unwrap().len();
+    assert!(sent <= GRAMMARS_SENT_LIMIT, "{sent}");
+    // As many as fit, in order: the next one would not have.
+    let all: Vec<&PluginGrammar> = (catalog.plugins().iter())
+        .flat_map(|p| &p.grammars)
+        .collect();
+    let size = |g: &PluginGrammar| serde_json::to_vec(g).unwrap().len();
+    let kept: usize = all[..grammars.len()].iter().map(|g| size(g)).sum();
+    assert!(kept <= GRAMMARS_SENT_LIMIT);
+    assert!(kept + size(all[grammars.len()]) > GRAMMARS_SENT_LIMIT);
+    assert_eq!(grammars.len(), KEPT_GRAMMARS);
+    let over: Vec<_> = problems(&catalog);
+    assert_eq!(over.len(), 48 - grammars.len());
+    let cap =
+        format!("not used: the grammars in use are at most {GRAMMARS_SENT_LIMIT} bytes in all");
+    assert!(
+        over.iter()
+            .all(|(p, m)| p.starts_with("big-") && m.ends_with(&cap)),
+        "{over:?}"
+    );
+    // The first ones by plugin id and file are kept: the last plugin's last grammar is not.
+    assert_eq!(over.last().unwrap().1, format!("grammars/g15.json: {cap}"));
 }
 
 #[test]
@@ -1135,4 +1392,64 @@ fn only_dev_plugins_whose_folder_was_walked_whole_are_watched() {
     let catalog = Catalog::read(&dir, &file);
     assert_eq!(catalog.plugins().len(), 3);
     assert_eq!(catalog.watched(), vec![small]);
+}
+
+/// The mock transport's plugin grammars (31.2b, `src/transport/mockGrammars.json`), written by
+/// the service's own check so the app's tests and the e2e run a grammar the service accepts:
+/// `dusk-lang`'s Dusk, for `*.dusk`, with a token of every kind and a state of each change (a
+/// block comment pushed and popped, a function's name after `fn`).
+#[test]
+fn the_mock_transports_grammars_are_written_by_the_service() {
+    let hive = Hive::new();
+    let dusk = json!({
+        "name": "Dusk",
+        "files": ["*.dusk"],
+        "comment": {"line": "#", "block": {"open": "/*", "close": "*/"}},
+        "states": {
+            "start": [
+                {"match": "#.*", "token": "comment"},
+                {"match": "/\\*", "token": "comment", "push": "comment"},
+                {"match": "\"(?:[^\"\\\\]|\\\\.)*\"", "token": "string"},
+                {"match": "\\bfn\\b", "token": "keyword", "push": "fname"},
+                {"match": "\\b(?:let|if|else|return)\\b", "token": "keyword"},
+                {"match": "\\b(?:true|false|nil)\\b", "token": "constant"},
+                {"match": "\\b\\d+(?:\\.\\d+)?\\b", "token": "constant"},
+                {"match": "\\b[A-Z]\\w*", "token": "type"},
+                {"match": "[a-z_]\\w*", "token": "name"},
+                {"match": "[-+*/=<>!:]+", "token": "operator"},
+            ],
+            "comment": [
+                {"match": "\\*/", "token": "comment", "pop": true},
+                {"match": "[^*]+", "token": "comment"},
+                {"match": "\\*", "token": "comment"},
+            ],
+            "fname": [
+                {"match": "\\s+", "token": "plain"},
+                {"match": "[A-Za-z_]\\w*", "token": "function", "pop": true},
+                {"match": "[^\\sA-Za-z_]", "token": "plain", "pop": true},
+            ],
+        },
+    });
+    let id = "dusk-lang";
+    let dir = hive.dir.join(id);
+    plugin(&dir, id, json!({"grammars": ["grammars/dusk.json"]}));
+    write(&dir, &[("grammars/dusk.json", &dusk.to_string())]);
+    hive.install(json!({id: {"enabled": true, "source": {"kind": "folder", "path": abs(id)}}}));
+    let catalog = hive.read();
+    assert_eq!(problems(&catalog), Vec::<(String, String)>::new());
+    let Control::PluginGrammars { grammars } = catalog.grammars() else {
+        unreachable!()
+    };
+    assert_eq!(grammars.len(), 1);
+    let fixture = json!({ "grammars": grammars });
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../src/transport/mockGrammars.json"
+    );
+    let before = std::fs::read_to_string(path).unwrap_or_default();
+    let now = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
+    // Written only when it changed, as the mock's themes are.
+    let stale = before != now;
+    stale.then(|| std::fs::write(path, &now).unwrap());
+    assert!(!stale, "{path} was stale and has been rewritten: commit it");
 }

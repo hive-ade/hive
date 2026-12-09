@@ -12,6 +12,7 @@ csv = "1.4.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
 hive-protocol = { version = "0.1.0", path = "../hive-protocol" }
 notify = "9.0.0-rc.6"
+regex-syntax = "0.8.11"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 serde_norway = "0.9.42"

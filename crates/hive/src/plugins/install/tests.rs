@@ -7,6 +7,9 @@ use serde_json::{Value as Json, json};
 
 use super::*;
 
+/// A grammar the service accepts (31.2b).
+const GRAMMAR: &str = r#"{"name": "Hivetest", "files": ["*.hivetest"], "states": {"start": [{"match": "model", "token": "keyword"}]}}"#;
+
 /// A valid manifest of `id` at `version` with `extra`'s keys on top.
 fn manifest_text(id: &str, version: &str, extra: &Json) -> String {
     let mut base = json!({"schema": 1, "api": "1.0", "id": id, "name": "Dusk", "version": version});
@@ -33,7 +36,7 @@ fn plugin(dir: &Path, id: &str, version: &str, permissions: Json) {
         dir,
         &[
             (manifest::FILE, &manifest_text(id, version, &extra)),
-            ("grammars/prisma.json", "{}"),
+            ("grammars/prisma.json", GRAMMAR),
             ("README.md", "# Dusk"),
             ("notes.txt", "not declared"),
         ],

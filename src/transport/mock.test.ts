@@ -28,6 +28,7 @@ import {
   MOCK_FILES,
   MOCK_FOLDER,
   MOCK_FOLDER_FILES,
+  MOCK_GRAMMARS,
   MOCK_GROUP,
   MOCK_IGNORED,
   MOCK_INPUT,
@@ -86,6 +87,8 @@ test("welcomes the UI asynchronously", async () => {
     // The service's themes after the settings (30.5c): the mock's folder, One Dark shown.
     mockThemes().themes(),
     mockThemes().theme(DEFAULT_SETTINGS.appearance),
+    // Then the plugins' grammars (31.2b).
+    { type: "plugin_grammars", grammars: MOCK_GRAMMARS },
     // Its plugins after the themes (31.2i).
     ...mockPlugins().messages(),
     { type: "spaces", spaces: [space("default", "Default", [SHOP, API])], current: "default" },
@@ -129,12 +132,13 @@ test("keeps the settings it is given in memory", async () => {
   await transport.setSettings(settings);
   await transport.getSettings();
   await tick();
-  // `get_settings` is answered with the themes too, for a reloaded UI.
-  expect(messages.slice(-4)).toEqual([
+  // `get_settings` is answered with the themes and the grammars too, for a reloaded UI.
+  expect(messages.slice(-5)).toEqual([
     { type: "settings", settings, problems: [] },
     { type: "settings", settings, problems: [] },
     mockThemes().themes(),
     mockThemes().theme(settings.appearance),
+    { type: "plugin_grammars", grammars: MOCK_GRAMMARS },
   ]);
 });
 
@@ -474,6 +478,7 @@ test("a scenario fails the connection instead", async () => {
         "settings",
         "themes",
         "theme",
+        "plugin_grammars",
         "plugins",
         "plugin_problems",
         "spaces",
@@ -488,6 +493,7 @@ test("a scenario fails the connection instead", async () => {
         "settings",
         "themes",
         "theme",
+        "plugin_grammars",
         "plugins",
         "plugin_problems",
         "spaces",

@@ -1,12 +1,13 @@
-//! Plugins in the service (31.2a): the folder made at start, the catalog and its problems sent
-//! after the themes, nothing on a remote service, and `hive plugin check`; installing, updating
-//! and removing them through the app, and `hive plugin dev` (31.2i).
+//! Plugins in the service (31.2a): the folder made at start, the catalog, its problems and (31.2b)
+//! its grammars sent after the themes, nothing on a remote service, and `hive plugin check`;
+//! installing, updating and removing them through the app, and `hive plugin dev` (31.2i).
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use hive_protocol::plugin::{
-    PluginFrom, PluginInfo, PluginPermission, PluginProblem, PluginReview, PluginSource,
+    PluginFrom, PluginGrammar, PluginInfo, PluginPermission, PluginProblem, PluginReview,
+    PluginSource,
 };
 use hive_protocol::{Control, Role};
 use serde_json::json;
@@ -38,11 +39,24 @@ fn problems(message: Control) -> Vec<PluginProblem> {
     }
 }
 
+fn grammars(message: Control) -> Vec<PluginGrammar> {
+    match message {
+        Control::PluginGrammars { grammars } => grammars,
+        other => panic!("expected plugin_grammars, got {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn the_plugins_are_sent_after_the_themes() {
     let env = Env::new();
     let dir = env.path("data/hive/plugins");
-    plugin(&dir.join("dusk"), valid("dusk"));
+    let mut dusk = valid("dusk");
+    dusk["grammars"] = json!(["grammars/dusk.json"]);
+    plugin(&dir.join("dusk"), dusk);
+    let grammar = json!({"name": "Dusk", "files": ["*.dusk"],
+                         "states": {"start": [{"match": "#.*", "token": "comment"}]}});
+    std::fs::create_dir_all(dir.join("dusk/grammars")).unwrap();
+    std::fs::write(dir.join("dusk/grammars/dusk.json"), grammar.to_string()).unwrap();
     plugin(&dir.join("broken"), json!({}));
     let installed = json!({"plugins": {"dusk": {
         "enabled": true,
@@ -52,7 +66,7 @@ async fn the_plugins_are_sent_after_the_themes() {
     std::fs::write(env.path("data/hive/plugins.json"), installed.to_string()).unwrap();
     let mut daemon = env.daemon();
     let mut app = env.connect(Role::App).await;
-    // In order: the themes, then the plugins and their problems.
+    // In order: the themes, then the plugins, their problems and their grammars.
     assert!(matches!(app.theme_control().await, Control::Themes { .. }));
     assert!(matches!(app.theme_control().await, Control::Theme { .. }));
     // The first read runs in the background: an app that connects before it ends gets none,
@@ -61,6 +75,7 @@ async fn the_plugins_are_sent_after_the_themes() {
         let plugins = listed(app.plugin_control().await);
         if plugins.is_empty() {
             assert_eq!(problems(app.plugin_control().await), vec![]);
+            assert_eq!(grammars(app.plugin_control().await), vec![]);
         } else {
             break plugins;
         }
@@ -81,10 +96,18 @@ async fn the_plugins_are_sent_after_the_themes() {
     // Its schema, api, id, name and version.
     assert_eq!(found.len(), 5, "{found:?}");
     assert!(found.iter().all(|p| p.plugin == "broken"), "{found:?}");
+    // The grammar of the plugin in use.
+    let used = grammars(app.plugin_control().await);
+    let names: Vec<(&str, &str)> = used
+        .iter()
+        .map(|g| (g.plugin.as_str(), g.name.as_str()))
+        .collect();
+    assert_eq!(names, [("dusk", "Dusk")]);
     // A reloaded UI asks for the settings again: the plugins come with them.
     app.send(0, Control::GetSettings).await;
     assert_eq!(listed(app.plugin_control().await), plugins);
     assert_eq!(problems(app.plugin_control().await), found);
+    assert_eq!(grammars(app.plugin_control().await), used);
     drop(app);
     assert!(daemon.wait_exit().success());
 }
@@ -219,7 +242,11 @@ async fn a_remote_service_has_no_plugins() {
         let frame = app.next().await.expect("connection closed");
         match frame.to_control() {
             Ok(Control::Themes { .. }) => break,
-            Ok(message @ (Control::Plugins { .. } | Control::PluginProblems { .. })) => {
+            Ok(
+                message @ (Control::Plugins { .. }
+                | Control::PluginProblems { .. }
+                | Control::PluginGrammars { .. }),
+            ) => {
                 panic!("a remote service sent {message:?}")
             }
             _ => {}
@@ -302,7 +329,8 @@ fn full(dir: &Path, id: &str, version: &str, permissions: serde_json::Value) {
         "version": version, "grammars": ["grammars/prisma.json"], "permissions": permissions});
     plugin(dir, manifest);
     std::fs::create_dir_all(dir.join("grammars")).unwrap();
-    std::fs::write(dir.join("grammars/prisma.json"), "{}").unwrap();
+    let grammar = r#"{"name": "Hivetest", "files": ["*.hivetest"], "states": {"start": [{"match": "model", "token": "keyword"}]}}"#;
+    std::fs::write(dir.join("grammars/prisma.json"), grammar).unwrap();
 }
 
 /// The next control that is not about the themes or the plugins' list.
@@ -314,6 +342,15 @@ fn reviewed(message: Control) -> PluginReview {
     match message {
         Control::PluginReview { review } => review,
         other => panic!("expected plugin_review, got {other:?}"),
+    }
+}
+
+/// The next `plugins`, past the problems and grammars sent with it.
+async fn next_list(app: &mut Conn) -> Vec<PluginInfo> {
+    loop {
+        if let Control::Plugins { plugins } = app.plugin_control().await {
+            return plugins;
+        }
     }
 }
 
@@ -386,7 +423,7 @@ async fn a_folder_is_installed_switched_granted_and_removed_through_the_app() {
         granted: false,
     };
     app.send(0, revoke).await;
-    let plugins = listed(app.plugin_control().await);
+    let plugins = next_list(&mut app).await;
     assert_eq!(plugins[0].granted.process, Vec::<String>::new());
     // Granted again: what its manifest asks.
     let grant = Control::PluginGrant {
@@ -395,14 +432,14 @@ async fn a_folder_is_installed_switched_granted_and_removed_through_the_app() {
         granted: true,
     };
     app.send(0, grant).await;
-    let plugins = listed(app.plugin_control().await);
+    let plugins = next_list(&mut app).await;
     assert_eq!(plugins[0].granted.process, ["docker"]);
     let off = Control::PluginEnable {
         id: "dusk".into(),
         enabled: false,
     };
     app.send(0, off).await;
-    assert!(!listed(app.plugin_control().await)[0].enabled);
+    assert!(!next_list(&mut app).await[0].enabled);
     // No plugin from Git: nothing to update.
     app.send(0, Control::PluginCheckUpdates).await;
     let none = Control::PluginUpdates {
@@ -511,7 +548,7 @@ async fn a_git_url_is_installed_at_a_tag_and_offers_the_next() {
     let number = review.review;
     app.send(0, Control::PluginConfirm { review: number }).await;
     loop {
-        let plugins = listed(app.plugin_control().await);
+        let plugins = next_list(&mut app).await;
         if plugins.first().is_some_and(|p| p.version == "1.1.0") {
             break;
         }
@@ -574,7 +611,7 @@ async fn hive_plugin_dev_is_confirmed_in_the_app_and_read_again_on_each_edit() {
     for version in ["1.1.0", "1.2.0"] {
         full(&source, "dusk", version, json!({"notify": true}));
         loop {
-            let plugins = listed(app.plugin_control().await);
+            let plugins = next_list(&mut app).await;
             if plugins.first().is_some_and(|p| p.version == version) {
                 break;
             }

@@ -127,6 +127,16 @@ test("each plugin with its switch, permissions, problems and log", () => {
   // A dev plugin says so.
   show([{ ...docker, source: { kind: "dev", path: "/d" } }]);
   expect(screen.getByText("dev")).toBeDefined();
+  // A grammar of it the app stopped (31.2b) is among its problems.
+  const stop = {
+    key: "k",
+    plugin: "docker",
+    file: "grammars/a.json",
+    message: "A highlighting stopped: too slow on line 3",
+  };
+  act(() => useHive.setState({ grammarStops: [stop] }));
+  const listed = screen.getByRole("list", { name: "Problems of Docker" });
+  expect(within(listed).getByText(stop.message)).toBeDefined();
 });
 
 test("a kind partly granted is neither on nor off; a click grants all of it", () => {

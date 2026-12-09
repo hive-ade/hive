@@ -8,6 +8,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { apply } from "../reduce";
 import { DEFAULT_SETTINGS, initialState, useHive } from "../store";
+import { MOCK_GRAMMARS } from "../transport/mock";
 import { mockThemes, ONE_DARK, ONE_LIGHT } from "../transport/mockThemes";
 import { toText } from "./buffer";
 import {
@@ -109,6 +110,39 @@ test("a viewer closed before its language loads is left alone", async () => {
   const { view } = viewer;
   await until(() => syntaxTree(view.state).length > 0);
   expect(syntaxTree(closed.view.state).length).toBe(0);
+});
+
+test("a plugin's language follows the plugins' grammars: one that comes, changes or goes (31.2b)", async () => {
+  const [dusk] = MOCK_GRAMMARS;
+  if (!dusk) throw new Error("no mock grammar");
+  const language = (view: EditorView) => view.state.languageDataAt("commentTokens", 0);
+  viewer = createViewer(document.body, "schema.dusk");
+  const { view } = viewer;
+  viewer.show({ content: "let a = 1\n", original: null });
+  expect(language(view)).toEqual([]);
+  // Sent after the file opened: its language then.
+  apply({ type: "plugin_grammars", grammars: [dusk] });
+  await until(() => view.contentDOM.querySelector(".tok-keyword") !== null);
+  expect(language(view)).toEqual([dusk.comment]);
+  // Sent again unchanged: the same language, nothing loaded again.
+  const sent = spyOn(view, "dispatch");
+  apply({ type: "plugin_grammars", grammars: [{ ...dusk }] });
+  expect(sent).not.toHaveBeenCalled();
+  sent.mockRestore();
+  // Changed twice before the first loads: the last one wins.
+  const first = { ...dusk, comment: { line: "--" } };
+  const last = { ...dusk, comment: { line: ";" } };
+  apply({ type: "plugin_grammars", grammars: [first] });
+  apply({ type: "plugin_grammars", grammars: [last] });
+  await until(() => JSON.stringify(language(view)) === JSON.stringify([last.comment]));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(language(view)).toEqual([last.comment]);
+  // Gone (the plugin switched off): plain text.
+  apply({ type: "plugin_grammars", grammars: [] });
+  expect(language(view)).toEqual([]);
+  // Another state, after: the language as it is now.
+  viewer.show({ content: "let b\n", original: null });
+  expect(language(view)).toEqual([]);
 });
 
 test("the selected lines: none when empty, a line ending the range only when entered", () => {
