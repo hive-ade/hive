@@ -1267,17 +1267,15 @@ impl State {
         let _reloading = self.plugins_reload.lock().await;
         let file = dir.with_extension("json");
         let read = tokio::task::spawn_blocking(move || crate::plugins::Catalog::read(&dir, &file));
-        // A read that panicked keeps the catalog as it was.
-        if let Ok(catalog) = read.await {
-            self.plugins_changed(catalog).await;
-        }
+        self.plugins_changed(read.await.ok()).await;
         // Read once (or failed): nothing waits for them any longer.
         self.plugins_read.send_replace(true);
     }
 
     /// Takes the plugins read again: what changed is sent, the settings, servers and themes
-    /// follow.
-    async fn plugins_changed(self: &Arc<Self>, catalog: crate::plugins::Catalog) {
+    /// follow. A read that panicked (`None`) keeps the catalog as it was.
+    async fn plugins_changed(self: &Arc<Self>, catalog: Option<crate::plugins::Catalog>) {
+        let Some(catalog) = catalog else { return };
         let (themes, servers) = (catalog.themes(), catalog.servers());
         let mut sent = self.plugins.lock().await;
         let themed = sent.catalog().themes() != themes;
