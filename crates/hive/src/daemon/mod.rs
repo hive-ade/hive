@@ -341,9 +341,11 @@ async fn serve(
     let logs = tokio::spawn(watch_sessions(state.clone(), session_watch::Watch::new()));
     let provenance = tokio::spawn(keep_provenance(state.clone()));
     let code = tokio::spawn(code::drive(state.clone()));
-    // The plugins' processes, none at start (31.2f).
-    let plugin_hosts = tokio::spawn(state.plugin_hosts.clone().watch());
-    let plugins_off = tokio::spawn(plugins::drive(state.clone()));
+    // The plugins' processes, none at start (31.2f); a remote service has no plugins.
+    let plugin_tasks = (state.plugins_dir.is_some()).then(|| {
+        let watch = tokio::spawn(state.plugin_hosts.clone().watch());
+        [watch, tokio::spawn(plugins::drive(state.clone()))]
+    });
     let themes = match state.themes_dir() {
         Ok(dir) => {
             let watch = crate::theme::folder::Watch::new(&dir);
@@ -415,12 +417,11 @@ async fn serve(
     // Every plugin's process too (31.2f).
     state.plugin_hosts.shutdown();
     let files = watches_left(&state).await;
-    let plugin_tasks = [plugin_hosts, plugins_off];
     for task in [watcher, health, registry, logs, provenance, code, plugins]
         .into_iter()
         .chain(themes)
         .chain(files)
-        .chain(plugin_tasks)
+        .chain(plugin_tasks.into_iter().flatten())
     {
         stop(task).await;
     }
@@ -1316,7 +1317,19 @@ impl State {
         (plugin, command): (String, String),
         context: hive_protocol::plugin::host::PluginContext,
     ) {
-        let message = match self.plugin_command(&plugin, &command).await {
+        let host = context.host.as_deref().unwrap_or_default();
+        let worktree = context.worktree.as_deref().unwrap_or_default();
+        let place = host.len() <= hive_protocol::HOST_ALIAS_LIMIT
+            && worktree.len() <= crate::dirs::PATH_LIMIT;
+        let found = match place {
+            true => self.plugin_command(&plugin, &command).await,
+            false => Err(format!(
+                "Where the command runs is too long: a host alias of at most {} bytes, a worktree path of at most {} bytes",
+                hive_protocol::HOST_ALIAS_LIMIT,
+                crate::dirs::PATH_LIMIT
+            )),
+        };
+        let message = match found {
             Err(message) => message,
             Ok(code) => {
                 let call = hive_protocol::plugin::host::PluginCall::RunCommand {

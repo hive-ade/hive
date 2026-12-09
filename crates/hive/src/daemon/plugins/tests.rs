@@ -202,6 +202,21 @@ async fn a_plugin_command_runs_in_its_code_where_the_user_is() {
         .await;
     let opens = "Dusk: Open: a plugin's views are not shown yet";
     assert_eq!(next(&mut control).await, failed("open", opens));
+    // Where the user is, at its limits, is taken; a byte more is refused.
+    let at = |host: usize, worktree: usize| PluginContext {
+        host: Some("h".repeat(host)),
+        worktree: Some("/".repeat(worktree)),
+    };
+    let limits = (hive_protocol::HOST_ALIAS_LIMIT, crate::dirs::PATH_LIMIT);
+    state
+        .run_plugin_command(&session, run("open"), at(limits.0, limits.1))
+        .await;
+    assert_eq!(next(&mut control).await, failed("open", opens));
+    let long = "Where the command runs is too long: a host alias of at most 255 bytes, a worktree path of at most 4096 bytes";
+    for context in [at(limits.0 + 1, 1), at(1, limits.1 + 1)] {
+        state.run_plugin_command(&session, run("go"), context).await;
+        assert_eq!(next(&mut control).await, failed("go", long));
+    }
     state
         .run_plugin_command(&session, run("gone"), context.clone())
         .await;

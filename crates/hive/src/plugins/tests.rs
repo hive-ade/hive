@@ -1066,6 +1066,11 @@ fn check_command_has_the_code_checked_once_nothing_else_is_wrong() {
     let (ok, out) = run(&fits);
     assert!(ok, "{out}");
     assert!(out.ends_with("adds: 1 command, code\nok\n"), "{out}");
+    // No `hive-plugins` here: not checked, said so, and no problem.
+    let (ok, out) = run(&tools.path().join("none"));
+    assert!(ok, "{out}");
+    let note = "adds: 1 command, code\nnote: plugin.wasm not checked: hive-plugins is not installed here\nok\n";
+    assert!(out.ends_with(note), "{out}");
     // Another problem first: the code is not looked at.
     write(dir, &[("link-target", "x")]);
     std::os::unix::fs::symlink(dir.join("link-target"), dir.join("link")).unwrap();

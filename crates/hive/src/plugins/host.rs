@@ -21,8 +21,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use hive_protocol::FrameCodec;
-use hive_protocol::plugin::host::{Answer, FromPlugin, PluginCall, ToPlugin, frame, message};
+use hive_protocol::plugin::host::{
+    Answer, FromPlugin, PluginCall, RENDER_DEADLINE, ToPlugin, frame, message,
+};
+use hive_protocol::{FrameCodec, MAX_PAYLOAD};
 use serde_json::Value as Json;
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
@@ -52,6 +54,11 @@ pub const LOG_SIZE: usize = 64 << 10;
 pub const GRACE: Duration = Duration::from_secs(1);
 /// What a new process's first call has on top, to compile the plugin.
 pub const START: Duration = Duration::from_secs(10);
+/// What a call after a trap or a timeout has on top: the process starts a new instance first,
+/// which may take a render's deadline.
+pub const RESTART: Duration = RENDER_DEADLINE;
+/// The most calls of one plugin waiting or running at once: past them, a call is refused.
+pub const WAITING: usize = 16;
 /// The most characters of a log line, or of what a process said, kept.
 const LINE_CHARS: usize = 1024;
 /// Where the program that lowers a process's priority is (nice 10, spike §4.2).
@@ -96,6 +103,19 @@ impl Config {
             tick: Duration::from_secs(1),
         }
     }
+}
+
+/// Whether `program` is a file this service may run (on Unix, one with an execute bit).
+fn runnable(program: &std::path::Path) -> bool {
+    let meta = std::fs::metadata(program);
+    #[cfg(unix)]
+    let ok = {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    #[cfg(windows)]
+    let ok = meta.is_ok_and(|meta| meta.is_file());
+    ok
 }
 
 /// The memory of the process group `pgid` on this machine.
@@ -207,6 +227,8 @@ struct Process {
     last: Mutex<Instant>,
     /// Whether it answered a call yet (the first one also compiles the plugin).
     answered: AtomicBool,
+    /// Whether its last answer left it to start a new instance (a trap, a timeout).
+    restart: AtomicBool,
     /// Why it is being ended: a crash's reason, or `None` when asked (idle, turned off).
     why: Mutex<Option<String>>,
     /// Set when the service ends it on purpose (not a crash).
@@ -220,11 +242,11 @@ fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `text` on one line without control characters, at most [`LINE_CHARS`] characters.
+/// `text` on one line without control or invisible characters, at most [`LINE_CHARS`]
+/// characters.
 fn clipped(text: &str) -> String {
-    let text: String = (text.chars().map(|c| if c.is_control() { ' ' } else { c }))
-        .take(LINE_CHARS)
-        .collect();
+    let shown = |c: char| if crate::adapter::invisible(c) { ' ' } else { c };
+    let text: String = (text.chars().map(shown)).take(LINE_CHARS).collect();
     text
 }
 
@@ -298,18 +320,29 @@ impl Hosts {
 
     /// Calls `code` with `call`, starting its process when none runs.
     pub async fn call(&self, code: &Code, call: PluginCall) -> Result<Json, Failure> {
+        let name = &code.name;
+        // Too large for a frame: never sent, and no fault of the plugin's.
+        let size = frame(&ToPlugin::Call {
+            id: 0,
+            call: call.clone(),
+        })
+        .payload
+        .len();
+        if size > MAX_PAYLOAD {
+            let why =
+                format!("{name} cannot be called: the call is larger than {MAX_PAYLOAD} bytes");
+            return Err(Failure::Unavailable(why));
+        }
         let process = self.process(code)?;
-        process.busy.fetch_add(1, Ordering::SeqCst);
         let answer = self.ask(&process, call).await;
         *lock(&process.last) = Instant::now();
         process.busy.fetch_sub(1, Ordering::SeqCst);
-        let name = &code.name;
         match answer {
             Ok(Answer::Value(value)) => Ok(value),
             Ok(Answer::Error(why)) => Err(Failure::Said(format!("{name}: {}", clipped(&why)))),
-            Ok(Answer::Timeout(why)) => Err(Failure::NoAnswer(format!(
-                "{name} did not answer: {}",
-                clipped(&why)
+            Ok(Answer::Timeout(within)) => Err(Failure::NoAnswer(format!(
+                "{name} did not answer within {}",
+                clipped(&within)
             ))),
             Ok(Answer::Trap(why)) => {
                 let why = clipped(&why);
@@ -330,6 +363,9 @@ impl Hosts {
         if !process.answered.load(Ordering::SeqCst) {
             deadline += self.inner.config.start;
         }
+        if process.restart.load(Ordering::SeqCst) {
+            deadline += RESTART;
+        }
         let (tx, rx) = oneshot::channel();
         // Ended since it was found: the call is dropped at once, and its end says why.
         lock(&process.pending)
@@ -339,6 +375,8 @@ impl Hosts {
         match tokio::time::timeout(deadline, rx).await {
             Ok(Ok(answer)) => {
                 process.answered.store(true, Ordering::SeqCst);
+                let restarts = matches!(answer, Answer::Trap(_) | Answer::Timeout(_));
+                process.restart.store(restarts, Ordering::SeqCst);
                 Ok(answer)
             }
             // Its end dropped the call, once it said why.
@@ -354,15 +392,32 @@ impl Hosts {
         }
     }
 
-    /// `code`'s running process, or a new one; an error when it is turned off or cannot run.
+    /// `code`'s running process, or a new one, counted busy with one more call (under the
+    /// lock, so no idle look stops it meanwhile); an error when it is turned off, has
+    /// [`WAITING`] calls already, or cannot run.
     fn process(&self, code: &Code) -> Result<Arc<Process>, Failure> {
+        let name = &code.name;
         let mut state = self.state();
         let slot = state.slots.entry(code.id.clone()).or_default();
         if let Some(why) = &slot.off {
-            return Err(Failure::Off(format!("{} is turned off: {why}", code.name)));
+            return Err(Failure::Off(format!("{name} is turned off: {why}")));
         }
         if let Some(process) = &slot.process {
+            if process.busy.load(Ordering::SeqCst) >= WAITING {
+                let why = format!("{name} is busy: {WAITING} calls wait for it");
+                return Err(Failure::Unavailable(why));
+            }
+            process.busy.fetch_add(1, Ordering::SeqCst);
             return Ok(process.clone());
+        }
+        // Not there (not installed beside `hive`): no process, and no crash of the plugin's.
+        let program = &self.inner.config.program;
+        if !runnable(program) {
+            let why = format!(
+                "{name} cannot start: hive-plugins is not installed at {}",
+                program.display()
+            );
+            return Err(Failure::Unavailable(why));
         }
         let running: Vec<(String, Arc<Process>, bool)> = (state.slots.iter())
             .filter_map(|(id, slot)| Some((id.clone(), slot.process.clone()?, slot.held)))
@@ -387,6 +442,7 @@ impl Hosts {
         let process = self.spawn(code, generation, log).map_err(|e| {
             Failure::Unavailable(format!("{} cannot start: hive-plugins: {e}", code.name))
         })?;
+        process.busy.fetch_add(1, Ordering::SeqCst);
         state.slots.entry(code.id.clone()).or_default().process = Some(process.clone());
         Ok(process)
     }
@@ -415,7 +471,9 @@ impl Hosts {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .kill_on_drop(true)
+            // Nothing of the service's environment: the plugin's code sees none anyway.
+            .env_clear();
         #[cfg(unix)]
         command.process_group(0);
         let mut child = command.spawn()?;
@@ -433,6 +491,7 @@ impl Hosts {
             busy: AtomicUsize::new(0),
             last: Mutex::new(Instant::now()),
             answered: AtomicBool::new(false),
+            restart: AtomicBool::new(false),
             why: Mutex::default(),
             asked: AtomicBool::new(false),
             said: Mutex::default(),
@@ -606,15 +665,16 @@ async fn wait(mut child: Child, kill: oneshot::Receiver<()>) -> String {
     let status = tokio::select! {
         status = child.wait() => status,
         _ = kill => {
+            // Its group too (what its children left holds its output open), while it is not
+            // reaped yet: its id is still its own.
+            #[cfg(unix)]
+            end_group(pid);
+            #[cfg(windows)]
+            let _ = pid;
             let _ = child.start_kill();
             child.wait().await
         }
     };
-    // What its children left, holding its output open: ended with it.
-    #[cfg(unix)]
-    end_group(pid);
-    #[cfg(windows)]
-    let _ = pid;
     // A wait that fails (never, for a child of ours) says nothing more.
     let status = status.map(|status| status.to_string()).unwrap_or_default();
     format!("it ended ({status})")

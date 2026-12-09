@@ -739,7 +739,7 @@ fn adds(manifest: &Manifest, code: bool) -> String {
 /// what it found to `out`. `Ok(false)` when it has a problem.
 ///
 /// The component itself is checked by `checker` (`hive-plugins`, [`check_code`]) once the
-/// folder has no other problem.
+/// folder has no other problem; without a `checker` there, a note says it was not.
 pub fn check_command(
     folder: &Path,
     installed: &Path,
@@ -748,8 +748,16 @@ pub fn check_command(
 ) -> io::Result<bool> {
     let checked = check(folder);
     let mut problems = checked.problems.clone();
+    // Where `hive-plugins` is not installed (an author's CI without Hive's app), the code is
+    // not checked, and that is said, not counted as a problem.
+    let mut notes = Vec::new();
     if checked.code && checked.usable() {
-        problems.extend(check_code(checker, &folder.join(WASM)).err());
+        match checker.is_file() {
+            true => problems.extend(check_code(checker, &folder.join(WASM)).err()),
+            false => notes.push(format!(
+                "note: {WASM} not checked: hive-plugins is not installed here"
+            )),
+        }
     }
     let place = crate::paths::canonical(folder).unwrap_or_else(|_| folder.to_owned());
     let source = PluginSource::Folder {
@@ -765,6 +773,7 @@ pub fn check_command(
         let asks = describe(&manifest.permissions).into_iter();
         lines.extend(asks.map(|line| format!("asks: {line}")));
     }
+    lines.append(&mut notes);
     lines.extend(problems.iter().map(|line| format!("problem: {line}")));
     lines.push(match problems.len() {
         0 => "ok".to_owned(),

@@ -146,8 +146,10 @@ async fn a_call_starts_the_process_and_gets_its_answer() {
 
 #[tokio::test]
 async fn it_runs_in_a_group_of_its_own_with_separate_arguments() {
+    // Nothing of the service's environment (the tests' own `HOME` among it).
     let check = r#"[ "$1|$2|$3" = "host|dusk|/p/plugin.wasm" ] || exit 7
 [ "$(ps -o pgid= -p $$ | tr -d ' ')" = "$$" ] || exit 8
+[ -z "$HOME" ] || exit 6
 "#;
     let fake = Fake::new(&format!("{check}{ANSWERING}"));
     std::fs::write(fake.path("answer1.bin"), frames(&value(1, json!(1)))).unwrap();
@@ -173,12 +175,7 @@ async fn it_runs_in_a_group_of_its_own_with_separate_arguments() {
 #[tokio::test]
 async fn what_the_plugin_says_comes_back_as_such() {
     let said = vec![result(1, Answer::Error("boom\nat line 2".into()))];
-    let late = |id| {
-        vec![result(
-            id,
-            Answer::Timeout("it did not answer within 2s".into()),
-        )]
-    };
+    let late = |id| vec![result(id, Answer::Timeout("2s".into()))];
     let fake = Fake::answering(&[said, late(2), late(3), late(4)]);
     let (hosts, _) = fake.hosts();
     let dusk = code("dusk");
@@ -187,7 +184,7 @@ async fn what_the_plugin_says_comes_back_as_such() {
     // Running out of time inside the plugin is no crash: it is never turned off for it.
     for _ in 0..3 {
         let failure = call(&hosts, &dusk, command()).await.unwrap_err();
-        let expected = "DUSK did not answer: it did not answer within 2s";
+        let expected = "DUSK did not answer within 2s";
         assert_eq!(failure, Failure::NoAnswer(expected.into()));
         assert_eq!(failure.to_string(), expected);
     }
@@ -526,10 +523,37 @@ async fn retain_ends_the_processes_it_does_not_keep() {
 
 #[tokio::test]
 async fn a_program_that_cannot_start_is_unavailable() {
-    let mut fake = Fake::new("");
-    fake.config.program = fake.path("missing");
-    fake.config.args.clear();
-    let (hosts, _) = fake.hosts();
+    use std::os::unix::fs::PermissionsExt;
+    let fake = Fake::new("");
+    // Not there, through the real `nice`: no process, and no crash of the plugin's, however
+    // often it is called.
+    let missing = fake.path("missing");
+    let (hosts, mut turned_off) = Hosts::new(Config::new(missing.clone()));
+    let not_installed = format!(
+        "DUSK cannot start: hive-plugins is not installed at {}",
+        missing.display()
+    );
+    for _ in 0..4 {
+        let failure = call(&hosts, &code("dusk"), command()).await;
+        assert_eq!(failure, Err(Failure::Unavailable(not_installed.clone())));
+    }
+    assert!(!hosts.running("dusk"));
+    assert!(turned_off.try_recv().is_err());
+    // There, but not a program.
+    let plain = fake.path("plain");
+    std::fs::write(&plain, "#!/bin/sh\n").unwrap();
+    let (hosts, _) = Hosts::new(Config::new(plain.clone()));
+    let failure = call(&hosts, &code("dusk"), command()).await;
+    let why = format!(
+        "DUSK cannot start: hive-plugins is not installed at {}",
+        plain.display()
+    );
+    assert_eq!(failure, Err(Failure::Unavailable(why)));
+    // A program, but one the system cannot start as asked (an argument it cannot pass).
+    std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut config = Config::new(plain);
+    config.args = vec!["a\0b".into()];
+    let (hosts, _) = Hosts::new(config);
     let failure = call(&hosts, &code("dusk"), command()).await.unwrap_err();
     let Failure::Unavailable(why) = failure else {
         panic!("{failure:?}");
@@ -539,6 +563,58 @@ async fn a_program_that_cannot_start_is_unavailable() {
         "{why}"
     );
     assert!(!hosts.running("dusk"));
+}
+
+#[tokio::test]
+async fn a_call_too_large_for_a_frame_is_never_sent() {
+    let fake = Fake::answering(&[]);
+    let (hosts, _) = fake.hosts();
+    let huge = PluginCall::RunCommand {
+        command: "x".repeat(MAX_PAYLOAD),
+        context: PluginContext::default(),
+    };
+    let failure = call(&hosts, &code("dusk"), huge).await;
+    let why = "DUSK cannot be called: the call is larger than 4194304 bytes";
+    assert_eq!(failure, Err(Failure::Unavailable(why.into())));
+    assert!(!hosts.running("dusk"));
+}
+
+#[tokio::test]
+async fn at_most_so_many_calls_wait_for_one_plugin() {
+    let fake = Fake::new("exec cat > /dev/null");
+    let (hosts, _) = fake.hosts();
+    let waiting: Vec<_> = (0..WAITING)
+        .map(|_| {
+            let hosts = hosts.clone();
+            tokio::spawn(async move { hosts.call(&code("dusk"), command()).await })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let failure = call(&hosts, &code("dusk"), command()).await;
+    let why = format!("DUSK is busy: {WAITING} calls wait for it");
+    assert_eq!(failure, Err(Failure::Unavailable(why)));
+    for task in waiting {
+        task.abort();
+    }
+    hosts.shutdown();
+}
+
+#[tokio::test]
+async fn a_call_after_a_trap_has_time_for_a_new_instance() {
+    // The second call is answered 2.5 s on: past its 2 s and the grace, within a new
+    // instance's start on top.
+    let slow = ANSWERING.replace("  [ -f", "  [ \"$n\" = 2 ] && sleep 2.5\n  [ -f");
+    let fake = Fake::new(&slow);
+    std::fs::write(fake.path("answer1.bin"), frames(&trap(1))).unwrap();
+    std::fs::write(fake.path("answer2.bin"), frames(&value(2, json!("late")))).unwrap();
+    let (hosts, _) = fake.hosts();
+    let dusk = code("dusk");
+    assert!(matches!(
+        call(&hosts, &dusk, command()).await,
+        Err(Failure::Crashed(_))
+    ));
+    assert_eq!(call(&hosts, &dusk, render()).await, Ok(json!("late")));
+    hosts.shutdown();
 }
 
 #[tokio::test]
@@ -575,7 +651,7 @@ fn the_program_is_beside_the_services_own() {
 fn a_line_is_clipped_without_control_characters() {
     let long = "é".repeat(LINE_CHARS + 5);
     assert_eq!(clipped(&long).chars().count(), LINE_CHARS);
-    assert_eq!(clipped("a\nb\u{7}c"), "a b c");
+    assert_eq!(clipped("a\nb\u{7}c\u{202e}d"), "a b c d");
     for failure in [
         Failure::Said("s".into()),
         Failure::NoAnswer("n".into()),
