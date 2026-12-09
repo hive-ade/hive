@@ -739,8 +739,12 @@ fn place(dir: &Path, id: &str, staged: &Path) -> io::Result<()> {
             fs::rename(&target, &old)?;
             Some(old)
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
+        // Not there: nothing to move aside. Any other error is said as it is, never taken for
+        // "not there".
+        Err(e) => match e.kind() {
+            io::ErrorKind::NotFound => None,
+            _ => return Err(e),
+        },
     };
     if let Err(e) = fs::rename(staged, &target) {
         if let Some(old) = &old {
