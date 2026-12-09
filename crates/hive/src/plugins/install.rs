@@ -8,7 +8,9 @@
 //! Git always runs with separate arguments ([`clone_args`], [`list_args`]): `https://` only,
 //! every other protocol refused by git itself, no hooks, no submodules, no LFS, no prompt. A
 //! clone is made without its files; they are written only once the tree git lists passed the
-//! folder's limits ([`tree`]), so a repository never fills the disk before it is checked.
+//! folder's limits ([`tree`]), so no more than those limits is ever checked out. What the clone
+//! itself receives (the commit's pack) is bounded by its time only ([`CLONE_TIME`]): a server
+//! can send a large pack in that time, removed with the clone's folder.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -24,8 +26,8 @@ use hive_protocol::plugin::{
 };
 
 use super::{
-    FILE_COUNT, FOLDER_LIMIT, Installed, WASM, WASM_LIMIT, adds, check, clip, describe, is_id,
-    manifest,
+    DEPTH_LIMIT, FILE_COUNT, FOLDER_LIMIT, Installed, WASM, WASM_LIMIT, adds, check, clip,
+    describe, is_id, manifest,
 };
 use crate::git::{self, Stdout};
 
@@ -130,10 +132,14 @@ pub fn local_args(args: &[&str]) -> Vec<OsString> {
     all
 }
 
+/// The most bytes of a path in a clone's tree.
+pub const PATH_LIMIT: usize = 1024;
+
 /// Why the tree of a clone, as `git ls-tree -r -l -z HEAD` listed it, is refused before any of
-/// it is written: a link or a submodule, more than [`FILE_COUNT`] files and folders, a file
-/// larger than [`WASM_LIMIT`] (the largest a plugin's file may be) or more than
-/// [`FOLDER_LIMIT`] bytes in all.
+/// it is written: a link or a submodule, a path more than [`DEPTH_LIMIT`] folders deep or longer
+/// than [`PATH_LIMIT`] bytes, more than [`FILE_COUNT`] files and folders, a file larger than
+/// [`WASM_LIMIT`] (the largest a plugin's file may be) or more than [`FOLDER_LIMIT`] bytes in
+/// all. Each entry costs at most its depth in folders recorded, never more.
 pub fn tree(listed: &[u8]) -> Result<(), String> {
     let (mut files, mut bytes) = (0usize, 0u64);
     let mut folders = BTreeSet::new();
@@ -153,14 +159,29 @@ pub fn tree(listed: &[u8]) -> Result<(), String> {
             (_, Some("blob"), Some(size)) => bytes = bytes.saturating_add(size),
             _ => return Err(format!("{}: not a file git lists", clip(&text))),
         }
+        // Bounded before its folders are counted: no deeper than the walk reads, no longer
+        // than a plugin's path needs.
+        if path.matches('/').count() > DEPTH_LIMIT {
+            return Err(format!("{shown}: more than {DEPTH_LIMIT} folders deep"));
+        }
+        if path.len() > PATH_LIMIT {
+            return Err(format!("{shown}: a path longer than {PATH_LIMIT} bytes"));
+        }
         files += 1;
+        let many = || Err(format!("more than {FILE_COUNT} files and folders"));
+        // Up to the first folder already counted: those above it are too.
         let mut at = path;
         while let Some((folder, _)) = at.rsplit_once('/') {
-            folders.insert(folder.to_owned());
+            if !folders.insert(folder.to_owned()) {
+                break;
+            }
+            if files + folders.len() > FILE_COUNT {
+                return many();
+            }
             at = folder;
         }
         if files + folders.len() > FILE_COUNT {
-            return Err(format!("more than {FILE_COUNT} files and folders"));
+            return many();
         }
         if bytes > FOLDER_LIMIT {
             return Err(format!("larger than {FOLDER_LIMIT} bytes"));

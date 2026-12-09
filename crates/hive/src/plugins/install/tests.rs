@@ -1318,6 +1318,43 @@ fn a_tree_past_the_limits_is_refused_before_a_file_is_written() {
     assert_eq!(tree(at.as_bytes()), Ok(()));
     assert!(refused("garbage".into()).ends_with("not a file git lists"));
     assert!(refused(entry("100644", "tree", "-", "d")).ends_with("not a file git lists"));
+    // As deep as the walk reads, and no deeper: refused before its folders are counted.
+    let deep = |levels: usize| {
+        let folders: String = (0..levels).map(|n| format!("d{n}/")).collect();
+        entry("100644", "blob", "1", &format!("{folders}f"))
+    };
+    assert_eq!(tree(deep(DEPTH_LIMIT).as_bytes()), Ok(()));
+    let too_deep = refused(deep(DEPTH_LIMIT + 1));
+    let said = format!(": more than {DEPTH_LIMIT} folders deep");
+    assert!(too_deep.ends_with(&said), "{too_deep}");
+    // As long as a path may be, and no longer.
+    let long = |len: usize| entry("100644", "blob", "1", &"a".repeat(len));
+    assert_eq!(tree(long(PATH_LIMIT).as_bytes()), Ok(()));
+    let too_long = refused(long(PATH_LIMIT + 1));
+    let said = format!(": a path longer than {PATH_LIMIT} bytes");
+    assert!(too_long.ends_with(&said), "{too_long}");
+    // Folders count as they are found, each once: one file in each of 255 nested-folder chains
+    // fills the count at its last folder, before the files after it are read.
+    let chain = |n: usize| entry("100644", "blob", "1", &format!("x{n}/y/f"));
+    let filled: String = (0..FILE_COUNT / 3).map(chain).collect();
+    assert_eq!(tree(filled.as_bytes()), Ok(()));
+    let over: String = (0..=FILE_COUNT / 3).map(chain).collect();
+    assert_eq!(
+        refused(over),
+        format!("more than {FILE_COUNT} files and folders")
+    );
+    // Shared folders are counted once: 255 files under one folder fill it to the limit.
+    let shared: String = (0..FILE_COUNT - 1)
+        .map(|n| entry("100644", "blob", "1", &format!("p/q/{n}")))
+        .collect();
+    assert_eq!(
+        refused(shared),
+        format!("more than {FILE_COUNT} files and folders")
+    );
+    let shared: String = (0..FILE_COUNT - 2)
+        .map(|n| entry("100644", "blob", "1", &format!("p/q/{n}")))
+        .collect();
+    assert_eq!(tree(shared.as_bytes()), Ok(()));
     // From a repository: its tree is listed, never checked out.
     #[cfg(unix)]
     {
