@@ -1180,6 +1180,7 @@ fn samples() -> Vec<Control> {
                     id: s("restart"),
                     label: s("Restart"),
                 }],
+                stopped: Some(m()),
             }],
         },
         PluginProblems {

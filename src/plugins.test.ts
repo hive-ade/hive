@@ -32,6 +32,7 @@ const dusk: PluginInfo = {
     code: false,
   },
   commands: [],
+  stopped: null,
 };
 
 const problem: PluginProblem = { plugin: "dusk", message: "hive-plugin.json: id is missing" };

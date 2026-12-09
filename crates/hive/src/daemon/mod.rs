@@ -14,6 +14,7 @@ mod app;
 mod claim;
 mod code;
 mod drive;
+mod plugins;
 mod presence;
 mod roles;
 mod session;
@@ -340,6 +341,11 @@ async fn serve(
     let logs = tokio::spawn(watch_sessions(state.clone(), session_watch::Watch::new()));
     let provenance = tokio::spawn(keep_provenance(state.clone()));
     let code = tokio::spawn(code::drive(state.clone()));
+    // The plugins' processes, none at start (31.2f); a remote service has no plugins.
+    let plugin_tasks = (state.plugins_dir.is_some()).then(|| {
+        let watch = tokio::spawn(state.plugin_hosts.clone().watch());
+        [watch, tokio::spawn(plugins::drive(state.clone()))]
+    });
     let themes = match state.themes_dir() {
         Ok(dir) => {
             let watch = crate::theme::folder::Watch::new(&dir);
@@ -408,11 +414,14 @@ async fn serve(
     state.end_sharing();
     // Every language server ended, its children with it (30.2a); their driver ends with them.
     state.code.shutdown().await;
+    // Every plugin's process too (31.2f).
+    state.plugin_hosts.shutdown();
     let files = watches_left(&state).await;
     for task in [watcher, health, registry, logs, provenance, code, plugins]
         .into_iter()
         .chain(themes)
         .chain(files)
+        .chain(plugin_tasks.into_iter().flatten())
     {
         stop(task).await;
     }
@@ -623,6 +632,10 @@ struct State {
             mpsc::UnboundedReceiver<crate::code::Out>,
         )>,
     >,
+    /// The plugins' processes (31.2f): every call of a plugin's code goes through them.
+    plugin_hosts: crate::plugins::host::Hosts,
+    /// The plugins turned off for their crashes, until [`serve`] takes them.
+    plugins_off: std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::plugins::host::TurnedOff>>>,
 }
 
 /// An app connection's link (26.15): what its `hello` asked for.
@@ -662,6 +675,11 @@ impl State {
         let restore_file = restore.file.clone();
         let (statuses, code_statuses) = mpsc::unbounded_channel();
         let (code, code_driver) = crate::code::Manager::system(statuses);
+        // `hive-plugins` beside this program (31.2f), in the app bundle as in a build.
+        let program = crate::plugins::host::program();
+        let program = program.unwrap_or_default();
+        let (plugin_hosts, plugins_off) =
+            crate::plugins::host::Hosts::new(crate::plugins::host::Config::new(program));
         let settings_themes = settings.file().with_file_name("themes");
         let settings_plugins = crate::plugins::dir(settings.file());
         // The user's own layout from the start, before the plugins are read (31.2e).
@@ -731,6 +749,8 @@ impl State {
             presence: Default::default(),
             code,
             code_driver: std::sync::Mutex::new(Some((code_driver, code_statuses))),
+            plugin_hosts,
+            plugins_off: std::sync::Mutex::new(Some(plugins_off)),
         }
     }
 
@@ -757,6 +777,15 @@ impl State {
     /// Keeps the turn snapshots in `snapshots` (27.2).
     fn with_snapshots(mut self, snapshots: crate::snapshot::Snapshots) -> Self {
         self.snapshots = Arc::new(snapshots);
+        self
+    }
+
+    /// The plugins' processes run by `config` (tests).
+    #[cfg(all(test, unix))]
+    fn with_plugin_hosts(mut self, config: crate::plugins::host::Config) -> Self {
+        let (hosts, off) = crate::plugins::host::Hosts::new(config);
+        self.plugin_hosts = hosts;
+        self.plugins_off = std::sync::Mutex::new(Some(off));
         self
     }
 
@@ -1252,9 +1281,29 @@ impl State {
         let file = dir.with_extension("json");
         let read = tokio::task::spawn_blocking(move || crate::plugins::Catalog::read(&dir, &file));
         // A read that panicked keeps the catalog as it was.
-        let Ok(catalog) = read.await else { return };
+        let Ok(mut catalog) = read.await else { return };
+        catalog.set_stopped(&self.plugin_hosts.turned_off());
         let mut sent = self.plugins.lock().await;
-        // Read under the lock, as `relayout` does: the last one sent has the latest layout.
+        let before = sent.catalog().clone();
+        self.send_plugins_catalog(&mut sent, catalog).await;
+        // A plugin turned off, removed or changed (a new version, new grants) runs again only
+        // on its next call, as it is now (31.2f).
+        let now = sent.catalog();
+        self.plugin_hosts.retain(|id| {
+            let plugin = now.find(id).filter(|plugin| plugin.enabled().is_some());
+            plugin.is_some_and(|plugin| before.find(id) == Some(plugin))
+        });
+    }
+
+    /// Takes `catalog` as the plugins: every app gets what changed, and the settings too when
+    /// the commands of the plugins in use changed (31.2d).
+    async fn send_plugins_catalog(
+        &self,
+        sent: &mut crate::plugins::Sent,
+        catalog: crate::plugins::Catalog,
+    ) {
+        // Read under the lock, as `relayout` does: the last one sent has the latest layout
+        // (31.2e).
         let user = self.settings.get().0.layout;
         for message in sent.update(catalog, &user.0) {
             self.to_app(0, &message).await;
@@ -1278,20 +1327,37 @@ impl State {
         }
     }
 
-    /// Answers `run_plugin_command` (31.2d): `plugin_command_failed`, saying why it did not run.
-    /// A plugin's code does not run before `hive-plugins` (31.2f), so a command of a plugin in
-    /// use is answered that its plugin is not running.
-    async fn run_plugin_command(&self, session: &Session, plugin: String, command: String) {
-        let message = if self.plugins_dir.is_none() {
-            "Plugins are this Mac's: a remote host has none".to_owned()
-        } else {
-            let sent = self.plugins.lock().await;
-            match sent.catalog().command(&plugin, &command) {
-                Some((name, label)) => format!("{name}: {label}: the plugin is not running"),
-                None => format!(
-                    "No plugin in use has the command {:?}",
-                    crate::plugins::clip(&format!("{plugin}.{command}"))
-                ),
+    /// Answers `run_plugin_command` (31.2d): the command of a plugin in use runs in its code
+    /// (31.2f, `context` where the user is); `plugin_command_failed` says why it did not run.
+    async fn run_plugin_command(
+        &self,
+        session: &Session,
+        (plugin, command): (String, String),
+        context: hive_protocol::plugin::host::PluginContext,
+    ) {
+        let host = context.host.as_deref().unwrap_or_default();
+        let worktree = context.worktree.as_deref().unwrap_or_default();
+        let place = host.len() <= hive_protocol::HOST_ALIAS_LIMIT
+            && worktree.len() <= crate::dirs::PATH_LIMIT;
+        let found = match place {
+            true => self.plugin_command(&plugin, &command).await,
+            false => Err(format!(
+                "Where the command runs is too long: a host alias of at most {} bytes, a worktree path of at most {} bytes",
+                hive_protocol::HOST_ALIAS_LIMIT,
+                crate::dirs::PATH_LIMIT
+            )),
+        };
+        let message = match found {
+            Err(message) => message,
+            Ok(code) => {
+                let call = hive_protocol::plugin::host::PluginCall::RunCommand {
+                    command: command.clone(),
+                    context,
+                };
+                match self.plugin_hosts.call(&code, call).await {
+                    Ok(_) => return,
+                    Err(failure) => failure.to_string(),
+                }
             }
         };
         let failed = Control::PluginCommandFailed {
@@ -1300,6 +1366,40 @@ impl State {
             message,
         };
         self.reply(session, 0, &failed);
+    }
+
+    /// The code that runs the command `command` of the plugin in use `plugin`, or why there is
+    /// none: a remote service has no plugins, and a command that opens a view runs no code.
+    async fn plugin_command(
+        &self,
+        plugin: &str,
+        command: &str,
+    ) -> Result<crate::plugins::host::Code, String> {
+        if self.plugins_dir.is_none() {
+            return Err("Plugins are this Mac's: a remote host has none".to_owned());
+        }
+        let sent = self.plugins.lock().await;
+        let found = sent.catalog().find(plugin);
+        let manifest = found.and_then(|found| Some((found, found.enabled()?)));
+        let entry = manifest.and_then(|(found, manifest)| {
+            Some((found, manifest.commands.iter().find(|c| c.id == command)?))
+        });
+        let Some((found, entry)) = entry else {
+            let named = crate::plugins::clip(&format!("{plugin}.{command}"));
+            return Err(format!("No plugin in use has the command {named:?}"));
+        };
+        let name = &found.info.name;
+        if entry.view.is_some() {
+            let label = &entry.label;
+            return Err(format!(
+                "{name}: {label}: a plugin's views are not shown yet"
+            ));
+        }
+        Ok(crate::plugins::host::Code {
+            id: plugin.to_owned(),
+            name: name.clone(),
+            wasm: found.dir.join(crate::plugins::WASM),
+        })
     }
 
     /// The `HIVE_*` environment (6.8) of a process in the `place` (`projects::place`) of its

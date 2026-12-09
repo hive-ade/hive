@@ -1510,6 +1510,8 @@ export type PluginInfo = {
   };
   /** Its commands (31.2d), in the manifest's order: the palette and the keymap take a plugin in use's. */
   commands: PluginCommand[];
+  /** Why Hive turned it off for its crashes (31.2f); `null` while it may run. */
+  stopped: string | null;
 };
 
 /** A command a plugin adds (31.2d): "<name>: <label>" in the palette, `<plugin>.<id>` in the keymap. */
