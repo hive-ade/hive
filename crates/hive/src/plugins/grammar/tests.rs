@@ -139,7 +139,7 @@ fn the_name_is_a_line_never_a_built_in_languages() {
         );
     }
     // A built-in's name or alias, in any case.
-    for builtin in ["Prisma", "prisma", "TypeScript", "yml"] {
+    for builtin in ["GraphQL", "graphql", "gql", "TypeScript", "yml"] {
         let lines = problems(&grammar(json!({"name": builtin})));
         assert_eq!(lines.len(), 1, "{builtin}");
         assert!(
@@ -149,11 +149,17 @@ fn the_name_is_a_line_never_a_built_in_languages() {
         );
     }
     assert_eq!(
-        problems(&grammar(json!({"name": "prisma"}))),
-        ["Prisma is built in: a plugin's grammar never replaces a built-in language"]
+        problems(&grammar(json!({"name": "graphql"}))),
+        ["GraphQL is built in: a plugin's grammar never replaces a built-in language"]
     );
     assert_eq!(builtin_named("YML"), Some("YAML"));
     assert_eq!(builtin_named("Dusk"), None);
+    // Prisma comes only from a plugin since 31.2k (the human, 2026-12-08).
+    assert_eq!(builtin_named("Prisma"), None);
+    assert_eq!(
+        read(&grammar(json!({"name": "Prisma"}))).unwrap().name,
+        "Prisma"
+    );
 }
 
 #[test]
@@ -201,16 +207,18 @@ fn file_names_are_endings_or_whole_names_never_a_built_ins() {
     // An ending the editor already gives a built-in language, case and all.
     assert_eq!(
         problems(&grammar(
-            json!({"files": ["*.prisma", "schema.ts", "*.d.ts", "*.TS", "Makefile"]})
+            json!({"files": ["*.graphql", "schema.ts", "*.d.ts", "*.TS", "Makefile", "*.prisma"]})
         )),
         [
-            "files: *.prisma is Prisma's, built in: a plugin's grammar never replaces a built-in language",
+            "files: *.graphql is GraphQL's, built in: a plugin's grammar never replaces a built-in language",
             "files: schema.ts is TypeScript's, built in: a plugin's grammar never replaces a built-in language",
             "files: *.d.ts is TypeScript's, built in: a plugin's grammar never replaces a built-in language",
         ]
     );
-    assert_eq!(builtin_ending("prisma"), Some("Prisma"));
+    assert_eq!(builtin_ending("graphql"), Some("GraphQL"));
     assert_eq!(builtin_ending("dusk"), None);
+    // Prisma's `*.prisma` is a plugin's to take since 31.2k.
+    assert_eq!(builtin_ending("prisma"), None);
 }
 
 #[test]

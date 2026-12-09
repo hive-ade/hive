@@ -10,8 +10,8 @@ const answer = 42;
 mode: fast
 ```
 
-```prisma
-model User {
-  id Int @id
+```graphql
+type User @key {
+  id: ID
 }
 ```

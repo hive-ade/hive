@@ -80,7 +80,8 @@ test("each file name gets its language, Hive's before language-data's (30.1)", (
     ["package.json", "JSON"],
     ["vscode/settings.json", "JSON"],
     [".vscode/notes/a.json", "JSON"],
-    ["prisma/schema.prisma", "Prisma"],
+    // Not built in since 31.2k: the example plugin `prisma-dusk` adds it.
+    ["prisma/schema.prisma", null],
     ["schema.graphql", "GraphQL"],
     ["queries/user.gql", "GraphQL"],
     [".gitignore", "Ignore"],
@@ -162,9 +163,10 @@ test("Markdown: fenced code in the fence's language, prose plain (30.1)", async 
     ["42", "number"],
     ["mode", "definition(propertyName)"],
     ["fast", "content"],
-    ["model", "keyword"],
+    ["type", "keyword"],
     ["User", "typeName"],
-    ["@id", "annotation"],
+    ["@key", "annotation"],
+    ["id", "propertyName"],
   ]);
 });
 
@@ -190,39 +192,6 @@ test("JSONC: comments, keys, values and trailing commas, as JSON is coloured (30
   expectInOrder(await tokens("bun.lock", '{\n  "lockfileVersion": 1,\n}\n'), [
     ['"lockfileVersion"', "propertyName"],
     ["1", "number"],
-  ]);
-});
-
-test("Prisma: blocks, fields, types, attributes, functions, enum values (30.1)", async () => {
-  const found = await tokens("schema.prisma", fixture("schema.prisma"));
-  expectInOrder(found, [
-    ["// The database.", "comment"],
-    ["datasource", "keyword"],
-    ["db", "typeName"],
-    ["provider", "propertyName"],
-    ["=", "operator"],
-    ['"postgresql"', "string"],
-    ["env", "function(variableName)"],
-    ["/// A person who signs in.", "comment"],
-    ["model", "keyword"],
-    ["User", "typeName"],
-    ["id", "propertyName"],
-    ["Int", "typeName"],
-    ["@id", "annotation"],
-    ["autoincrement", "function(variableName)"],
-    ["@db.VarChar", "annotation"],
-    ["255", "number"],
-    ["false", "bool"],
-    ["Post", "typeName"],
-    ["[]", "operator"],
-    ["?", "operator"],
-    ["fields", "propertyName"],
-    ["managerId", "variableName"],
-    ["-1.5", "number"],
-    ["@@index", "annotation"],
-    ["enum", "keyword"],
-    ["Role", "typeName"],
-    ["USER", "constant(variableName)"],
   ]);
 });
 
@@ -325,7 +294,6 @@ test("the file names that reuse a language get its tokens (30.1)", async () => {
 
 test("a stray character is plain in Hive's modes; an open comment runs to the end (30.1)", async () => {
   expect(await tokens("a.jsonc", "nope ~")).toEqual([]);
-  expect(await tokens("a.prisma", "~ <")).toEqual([]);
   expect(await tokens("a.graphql", "~ <")).toEqual([]);
   expect(await tokens("a.just", "    ~ x")).toEqual([]);
   expect(await tokens("a.mk", "\t~ x")).toEqual([]);
@@ -347,7 +315,7 @@ test("an ignore file's unclosed `[` and trailing `\\` are plain, never a stuck p
   expect(await tokens(".gitignore", "[a[b]")).toEqual([["[b]", "operator"]]);
 });
 
-test("GraphQL's keywords are fields inside a selection, but `on`; Prisma's `model {` names nothing", async () => {
+test("GraphQL's keywords are fields inside a selection, but `on`", async () => {
   expectInOrder(await tokens("a.graphql", "{ node { type input ... on User } }"), [
     ["type", "propertyName"],
     ["input", "propertyName"],
@@ -357,11 +325,6 @@ test("GraphQL's keywords are fields inside a selection, but `on`; Prisma's `mode
   expectInOrder(await tokens("a.graphql", "{ a }\ntype T { b: Int }"), [
     ["type", "keyword"],
     ["b", "propertyName"],
-  ]);
-  expectInOrder(await tokens("a.prisma", "model {\n  id Int\n}"), [
-    ["model", "keyword"],
-    ["id", "propertyName"],
-    ["Int", "typeName"],
   ]);
 });
 
@@ -383,7 +346,7 @@ function random(seed: number) {
 }
 
 /** A file for each of Hive's own modes. */
-const MODES = ["a.jsonc", ".gitignore", "Makefile", "justfile", "a.prisma", "a.graphql"];
+const MODES = ["a.jsonc", ".gitignore", "Makefile", "justfile", "a.graphql"];
 /** Characters every mode reads specially, then printable ASCII. */
 const SPECIAL = `"'\`[]{}()\\/*?!#@$:=|&.-+\t `;
 const PRINTABLE = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join("");
@@ -587,6 +550,13 @@ test("the service's list of built-in languages is this one (31.2b)", async () =>
   // Written only when it changed (as the service's fixtures are): commit it then.
   if (before !== now) writeFileSync(path, now);
   expect(before === now, `${path} was stale and has been rewritten: commit it`).toBe(true);
-  expect(builtinLanguages().find((l) => l.name === "Prisma")?.extensions).toEqual(["prisma"]);
+  expect(builtinLanguages().find((l) => l.name === "GraphQL")?.extensions).toEqual([
+    "graphql",
+    "gql",
+  ]);
   expect(builtinLanguages().find((l) => l.name === "TypeScript")?.extensions).toContain("ts");
+  // Prisma comes only from a plugin (31.2k, the human 2026-12-08): no name, alias or ending.
+  const prisma = (l: { name: string; alias: readonly string[]; extensions: readonly string[] }) =>
+    [l.name, ...l.alias, ...l.extensions].some((word) => word.toLowerCase() === "prisma");
+  expect(builtinLanguages().filter(prisma)).toEqual([]);
 });

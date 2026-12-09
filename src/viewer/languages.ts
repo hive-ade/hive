@@ -197,69 +197,6 @@ const justfile: StreamParser<unknown> = {
   languageData: { commentTokens: { line: "#" } },
 };
 
-/** Where a Prisma schema's reader is: its block, a block's name next, how deep in `( … )`. */
-type PrismaState = { block: "model" | "enum" | "config" | null; named: boolean; depth: number };
-
-const PRISMA_BLOCKS = /^(?:model|type|view|enum|generator|datasource)\b/;
-
-/**
- * A word in a Prisma block: an argument's name or value inside `( … )`; else a line's first word
- * is a field (an enum's value, a setting's key) and a model's next one its type.
- */
-function prismaWord(stream: StringStream, state: PrismaState): string {
-  if (state.depth > 0) return stream.match(/^\s*:/, false) ? "propertyName" : "variableName";
-  if (stream.string.slice(0, stream.start).trim() === "") {
-    return state.block === "enum" ? "variableName.constant" : "propertyName";
-  }
-  return state.block === "model" ? "typeName" : "variableName";
-}
-
-/** Prisma schemas: blocks and their names, fields and types, `@` attributes, functions. */
-const prisma: StreamParser<PrismaState> = {
-  name: "prisma",
-  startState: () => ({ block: null, named: false, depth: 0 }),
-  token(stream, state) {
-    if (stream.eatSpace()) return null;
-    if (stream.match("//")) {
-      stream.skipToEnd();
-      return "lineComment";
-    }
-    if (state.block === null && stream.match(PRISMA_BLOCKS)) {
-      const kind = stream.current();
-      state.block =
-        kind === "enum"
-          ? "enum"
-          : kind === "generator" || kind === "datasource"
-            ? "config"
-            : "model";
-      state.named = true;
-      return "keyword";
-    }
-    // Only the word right after a block's keyword is its name (`model {` has none).
-    const named = state.named;
-    state.named = false;
-    if (named && stream.match(/^\w+/)) return "typeName";
-    if (stream.match(/^@@?[\w.]+/)) return "annotation";
-    if (quoted(stream)) return "string";
-    if (stream.match(/^-?\d+(?:\.\d+)?/)) return "number";
-    if (stream.match(/^(?:true|false)\b/)) return "bool";
-    if (stream.match(/^\w+(?=\()/)) return "variableName.function";
-    if (stream.match(/^\w+/)) return prismaWord(stream, state);
-    const ch = stream.next();
-    if (ch === "(") state.depth++;
-    if (ch === ")") state.depth = Math.max(0, state.depth - 1);
-    if (ch === "}") state.block = null;
-    return ch === "{" || ch === "}"
-      ? "brace"
-      : ch === "(" || ch === ")"
-        ? "paren"
-        : ch === "?" || ch === "[" || ch === "]" || ch === "="
-          ? "operator"
-          : null;
-  },
-  languageData: { commentTokens: { line: "//" } },
-};
-
 const GRAPHQL_KEYWORDS =
   /^(?:query|mutation|subscription|fragment|on|type|interface|union|enum|input|scalar|schema|extend|directive|implements|repeatable)\b/;
 
@@ -388,7 +325,6 @@ export const extraLanguages: LanguageDescription[] = [
   markdown,
   ...yaml,
   jsoncDescription,
-  own("Prisma", prisma, { extensions: ["prisma"] }),
   own("GraphQL", graphql, {
     alias: ["gql"],
     extensions: ["graphql", "gql"],
