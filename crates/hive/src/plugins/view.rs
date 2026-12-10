@@ -186,15 +186,11 @@ fn safe(link: &str) -> bool {
     if head.contains(['&', '\\']) {
         return false;
     }
-    match head.find(':') {
-        None => true,
-        Some(_) => {
-            let https = link
-                .get(..8)
-                .is_some_and(|start| start.eq_ignore_ascii_case("https://"));
-            https && head.len() == 6
-        }
-    }
+    // A scheme ends the head (before any `/`): only `https://` may.
+    !head.contains(':')
+        || link
+            .get(..8)
+            .is_some_and(|start| start.eq_ignore_ascii_case("https://"))
 }
 
 /// `icon`, when it is one of [`ICONS`].
