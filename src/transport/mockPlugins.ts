@@ -13,6 +13,7 @@ import type {
   ThemeInfo,
 } from "../protocol";
 import exampleFixture from "./mockExample.json";
+import { DOCKER_COMMANDS, DOCKER_STATUS, DOCKER_VIEWS } from "./mockViews";
 
 // The mock service's plugins (31.2i): what `hive::plugins` would list and answer, so Settings →
 // Plugins and the install dialog can be driven without a service. Three installed (`dusk` a
@@ -77,6 +78,8 @@ const INSTALLED: Kept[] = [
     contributes: COUNTS,
     commands: [],
     stopped: null,
+    views: [],
+    status: [],
   },
   {
     id: "docker",
@@ -88,9 +91,11 @@ const INSTALLED: Kept[] = [
     usable: true,
     permissions: { ...NONE, process: ["docker"], notify: true },
     granted: { ...NONE, process: ["docker"] },
-    contributes: { ...COUNTS, commands: 1, views: 1, status: 1, code: true },
-    commands: [],
+    contributes: { ...COUNTS, commands: 2, views: 2, status: 1, code: true },
+    commands: DOCKER_COMMANDS,
     stopped: null,
+    views: DOCKER_VIEWS,
+    status: DOCKER_STATUS,
   },
   {
     id: "dusk",
@@ -105,6 +110,8 @@ const INSTALLED: Kept[] = [
     contributes: { ...COUNTS, themes: 1 },
     commands: [],
     stopped: null,
+    views: [],
+    status: [],
   },
 ];
 
@@ -317,5 +324,7 @@ function newPlugin(name: string, source: PluginInfo["source"]): Kept {
     contributes: { ...COUNTS, grammars: 1, themes: 1 },
     commands: [],
     stopped: null,
+    views: [],
+    status: [],
   };
 }

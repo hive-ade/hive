@@ -6745,3 +6745,206 @@ button.link:hover {
 .cm-editor .completion-popup .cm-tooltip.cm-completionInfo.above {
   margin-bottom: var(--space-2);
 }
+
+/* A plugin's view (31.2h): its tree drawn with Hive's own elements and tokens, in the right
+   panel or in a tab. Nothing of the plugin's styles: a state is a theme colour, an icon Hive's. */
+.plugin-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5) var(--space-6);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  overflow-wrap: anywhere;
+}
+
+.plugin-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.plugin-section > h3 {
+  margin: 0;
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.plugin-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+/* A list may have thousands of rows (5,000 nodes): those out of sight are not laid out. */
+.plugin-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--button-h);
+}
+
+.plugin-row {
+  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  min-height: var(--button-h);
+  padding: var(--space-1) 0;
+}
+
+.plugin-state {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.plugin-row-label {
+  min-width: 0;
+  color: var(--text);
+}
+
+.plugin-row-detail {
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+.plugin-badge {
+  flex: none;
+  padding: 0 5px;
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.plugin-row-actions {
+  margin-left: auto;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.plugin-row-actions > .secondary {
+  height: 24px;
+  padding: 0 var(--space-4);
+  font-size: var(--fs-button-small);
+}
+
+.plugin-text {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.plugin-empty {
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--text-2);
+}
+
+.plugin-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.plugin-table table {
+  border-collapse: collapse;
+  font-size: var(--fs-small);
+}
+
+.plugin-table th,
+.plugin-table td {
+  font-variant-numeric: tabular-nums;
+  padding: var(--space-2) var(--space-4);
+  border: var(--border-w) solid var(--border-subtle);
+  text-align: left;
+}
+
+.plugin-table th {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.plugin-button {
+  align-self: flex-start;
+}
+
+.plugin-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--fs-small);
+  color: var(--text-2);
+}
+
+.plugin-progress progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
+.plugin-view-loading {
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--text-2);
+}
+
+.plugin-view-error {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-w) solid var(--warning-border);
+  border-radius: var(--radius);
+  background: var(--warning-surface);
+  color: var(--text);
+  font-size: var(--fs-small);
+}
+
+.plugin-view-error-icon {
+  flex: none;
+  display: inline-flex;
+  margin-top: 2px;
+  color: var(--state-permission);
+}
+
+/* A plugin's tab view: its pane over the terminal area's body. */
+.plugin-tab-pane {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+/* A plugin's status item: its icon and text, in its state's colour when it names one. */
+.plugin-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: var(--space-6);
+  max-width: 240px;
+  height: var(--status-h);
+  padding: 0 var(--space-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plugin-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.plugin-status:hover {
+  background: var(--hover);
+}

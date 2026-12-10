@@ -30,12 +30,14 @@ import { useShallow } from "zustand/react/shallow";
 import { stageFiles } from "../git";
 import { useKeymap, withKeys } from "../keymap";
 import { inSlot } from "../layout";
+import { inUse, isPluginView, viewId } from "../pluginViews";
 import type {
   ChangedFile,
   Changes,
   DiffBase,
   FileStatus,
   FileText,
+  PluginInfo,
   Project,
   SearchMatch,
   SeenBy,
@@ -104,8 +106,10 @@ import {
   TerminalIcon,
 } from "./icons";
 import { Markdown } from "./Markdown";
+import { PluginView } from "./PluginView";
 import { PullsView } from "./PullsView";
 import { keepViewPlace, useKept, useKeptScroll, viewKey, viewPlace } from "./panelPlace";
+import { PluginIcon } from "./pluginIcons";
 import { ReferencesView } from "./ReferencesView";
 import { RunsView } from "./RunsView";
 import { ResizeHandle } from "./resize";
@@ -358,8 +362,8 @@ type PanelViewEntry = {
   view: PanelView;
   label: string;
   icon: ReactNode;
-  /** The rail draws a separator between groups (25.3). */
-  group: "worktree" | "repository" | "history";
+  /** The rail draws a separator between groups (25.3); the plugins' views are a group (31.2h). */
+  group: "worktree" | "repository" | "history" | "plugin";
 };
 
 const VIEWS: PanelViewEntry[] = [
@@ -420,12 +424,28 @@ const VIEWS: PanelViewEntry[] = [
 export const panelViews = (project: Project | undefined) =>
   project?.folder ? VIEWS.filter((v) => v.view === "files" || v.view === "sessions") : VIEWS;
 
+/** The panel views of the plugins in use (31.2h), `<plugin>.<id>`, after Hive's. */
+export const pluginPanelViews = (plugins: readonly PluginInfo[]): PanelViewEntry[] =>
+  plugins.filter(inUse).flatMap((plugin) =>
+    plugin.views
+      .filter((v) => v.place === "panel")
+      .map((v) => ({
+        view: viewId(plugin.id, v.id) as PanelView,
+        label: v.label,
+        group: "plugin" as const,
+        icon: <PluginIcon name={v.icon} />,
+      })),
+  );
+
 /**
  * The rail's views (31.2e): those of `views` in the layout's `order` (`panel.<view>`); one the
  * layout hides, or the place lacks, has no icon.
  */
 const railViews = (views: PanelViewEntry[], order: string[]): PanelViewEntry[] =>
-  order.flatMap((id) => views.filter((v) => `panel.${v.view}` === id));
+  order.flatMap((id) => views.filter((v) => railId(v.view) === id));
+
+/** A view's id in the layout: `panel.<view>`, a plugin's as it is (31.2h). */
+const railId = (view: PanelView) => (isPluginView(view) ? view : `panel.${view}`);
 
 /**
  * The panel's view switcher (25.3): a vertical tablist of icons on the panel's outer edge, the
@@ -525,12 +545,21 @@ function OpenView({ shown }: { shown: PanelViewEntry }) {
               worktree={target.worktree}
             />
           )}
+          {isPluginView(view) && <PanelPluginView view={view} worktree={target.worktree.path} />}
         </section>
       ) : (
         <div className="right-panel-empty">{NOTHING_SHOWN}</div>
       )}
     </>
   );
+}
+
+/** A plugin's panel view (31.2h) for `worktree` of the host shown. */
+function PanelPluginView({ view, worktree }: { view: string; worktree: string }) {
+  const host = useHive((s) => s.host);
+  const plugin = view.split(".")[0] as string;
+  const place = { plugin, view: view.slice(plugin.length + 1), host, worktree };
+  return <PluginView place={place} />;
 }
 
 /**
@@ -543,7 +572,8 @@ export function RightPanel() {
   const project = useHive((s) => panelWorktree(s)?.project);
   const selected = useHive((s) => s.panelView);
   const open = useHive((s) => s.rightPanel === "files");
-  const views = panelViews(project);
+  const plugins = useHive((s) => s.plugins.plugins);
+  const views = [...panelViews(project), ...pluginPanelViews(plugins)];
   const order = useHive((s) => inSlot(s.layout, "panel.rail"));
   const rail = railViews(views, order);
   const opened = useHive((s) => s.panelViewOpened);

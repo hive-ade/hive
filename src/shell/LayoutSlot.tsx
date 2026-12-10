@@ -11,16 +11,20 @@ import { useHive } from "../store";
 export function LayoutSlot({
   slot,
   items,
+  plugin,
 }: {
   slot: Slot;
   items: Record<string, () => ReactNode>;
+  /** What shows a plugin's element `<plugin>.<id>` here (31.2h). */
+  plugin?: (id: string) => ReactNode;
 }) {
   const ids = useHive((s) => inSlot(s.layout, slot));
   return ids.map((id) => {
     const Item = items[id];
-    return Item ? (
+    const theirs = !Item && plugin && id.includes(".") ? plugin : null;
+    return Item || theirs ? (
       <span key={id} className="layout-item" data-layout-id={id}>
-        <Item />
+        {Item ? <Item /> : theirs?.(id)}
       </span>
     ) : null;
   });

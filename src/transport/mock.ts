@@ -51,6 +51,7 @@ import { createMockPulls } from "./mockPulls";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
+import { mockViews } from "./mockViews";
 import { loadReplay, type ReplayEvent } from "./replay";
 
 /**
@@ -1123,6 +1124,11 @@ export type MockOptions = {
    * the update button and moves the version first in the status bar's left.
    */
   tidy?: boolean;
+  /**
+   * Whether the layout holds the plugin `docker`'s panel view and status item (31.2h, `?views=on`),
+   * as the service puts a plugin in use's elements after Hive's.
+   */
+  views?: boolean;
 };
 
 /** The fake plugin of `?layout=tidy` (31.2e). */
@@ -1151,6 +1157,8 @@ export const MOCK_TIDY: PluginInfo = {
   asks: [],
   commands: [],
   stopped: null,
+  views: [],
+  status: [],
 };
 
 /**
@@ -1158,7 +1166,17 @@ export const MOCK_TIDY: PluginInfo = {
  * own slot, or with "Tidy bar" in use, the update button hidden and the version moved first in
  * the status bar's left.
  */
-export function mockLayout(tidy: boolean): ServiceMessage {
+export function mockLayout(tidy: boolean, views = false): ServiceMessage {
+  if (views) {
+    // Docker's panel view and status item (31.2h) after Hive's in their slots.
+    const { slots } = DEFAULT_LAYOUT;
+    const after = (slot: string, id: string) => [...(slots[slot] ?? []), id];
+    const added = {
+      "panel.rail": after("panel.rail", "docker.containers"),
+      "statusbar.right": after("statusbar.right", "docker.running"),
+    };
+    return { type: "layout", ...DEFAULT_LAYOUT, slots: { ...slots, ...added } };
+  }
   const { slots } = DEFAULT_LAYOUT;
   if (!tidy) return { type: "layout", ...DEFAULT_LAYOUT };
   const without = (slot: string, id: string) => (slots[slot] ?? []).filter((x) => x !== id);
@@ -1492,6 +1510,12 @@ export function createMockTransport(
    */
   /** Its plugins (31.2i): sent after the themes, as the service does (31.2a). */
   const plugins = mockPlugins(options.plugins);
+  /**
+   * The plugin `docker`'s views (31.2h), rendered while it is in use: the mock's own `docker`,
+   * not one a test gave (`options.plugins`).
+   */
+  const dockerViews = () => !options.plugins && plugins.inUse("docker");
+  const views = mockViews(later, dockerViews);
   /** Whether the example plugin (31.2k) is in use, as last sent. */
   let example = false;
   /** The plugins' grammars: Dusk's, then the example's while it is in use. */
@@ -1501,7 +1525,9 @@ export function createMockTransport(
   });
   /** The layout: the example's while it is in use, else the default or "Tidy bar"'s. */
   const layout = (): ServiceMessage =>
-    example ? { type: "layout", ...MOCK_EXAMPLE.layout } : mockLayout(options.tidy === true);
+    example
+      ? { type: "layout", ...MOCK_EXAMPLE.layout }
+      : mockLayout(options.tidy === true, options.views === true);
   const settingsAndThemes = () => {
     later(settingsMessage());
     later(themes.themes());
@@ -2044,8 +2070,16 @@ export function createMockTransport(
       const windows_path = error ? null : `/home/mock/.hive/${path}`;
       later({ type: "editor_target", worktree: "", path, reveal: false, windows_path, error });
     },
+    async showPluginViews(shown) {
+      views.show(shown);
+    },
+    async pluginAction(plugin, view, action) {
+      views.act(plugin, view, action);
+    },
     async runPluginCommand(plugin, command) {
-      // As the service before 31.2f runs plugins' code: never run, and why.
+      // Docker's `restart` runs (31.2h: its status item's click); any other, as the service
+      // before 31.2f ran plugins' code: never run, and why.
+      if (plugin === "docker" && command === "restart" && dockerViews()) return views.restart();
       const owner = pluginsInUse.find((p) => p.id === plugin);
       const found = owner?.commands.find((c) => c.id === command);
       const message =

@@ -207,6 +207,9 @@ export const tauriTransport: Transport = {
   getPluginLog: (id) => send("get_plugin_log", { id }),
   runPluginCommand: (plugin, command, host, worktree) =>
     send("run_plugin_command", { plugin, command, shownHost: host, worktree }),
+  showPluginViews: (shown) => send("show_plugin_views", { shown }),
+  pluginAction: (plugin, view, action, host, worktree) =>
+    send("plugin_action", { plugin, view, action, shownHost: host, worktree }),
   checkUpdate: (manual = false) => send("check_update", { manual }),
   installUpdate: () => send("install_update"),
   showNotification: (title, body, agent) => send("show_notification", { title, body, agent }),

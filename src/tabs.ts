@@ -54,6 +54,7 @@ export function opened(s: HiveState, file: OpenFile, editing: boolean, line?: nu
   const beside = [pair?.left, pair?.right].find((p) => typeof p === "number");
   const shown = {
     fileShown: true,
+    openView: null,
     gotoLine: line ? { worktree, path, line } : null,
     ...(beside === undefined ? {} : { activeTab: beside }),
   };
@@ -171,8 +172,32 @@ export function shownInstead(s: HiveState, next: BarItem | undefined): Partial<H
 export const splitOf = (s: HiveState, id: PaneId | null): Split | null =>
   s.splits.find((p) => p.left === id || p.right === id) ?? null;
 
-/** The tab shown, the focused pane in a pair: the open file while it shows, else the active terminal. */
+/**
+ * A plugin's tab view (31.2h): the view `view` of `plugin` in worktree `worktree` of `host` (null:
+ * this Mac). It follows its worktree's own tabs in the bar, opened by a command.
+ */
+export type ViewTab = { host: string | null; worktree: string; plugin: string; view: string };
+
+/** A plugin tab's key, as a pane: `view:<worktree>\n<plugin>.<view>`. */
+export const viewTabKey = (t: ViewTab) => `view:${t.worktree}\n${t.plugin}.${t.view}`;
+
+/** Whether `t` is a tab of the place the tab bar shows (the shown host's, its worktree's). */
+export function inPlace(s: HiveState, t: ViewTab): boolean {
+  const place = tabsPlace(s);
+  return t.host === s.host && (place === null || t.worktree === place);
+}
+
+/** The plugin tab shown over the bar's own tab, when it is of the place shown. */
+export const shownViewTab = (s: HiveState): ViewTab | null =>
+  s.openView && inPlace(s, s.openView) ? s.openView : null;
+
+/**
+ * The tab shown, the focused pane in a pair: a plugin's tab while it shows (31.2h), else the open
+ * file while it shows, else the active terminal.
+ */
 export function shownPane(s: HiveState): PaneId | null {
+  const view = shownViewTab(s);
+  if (view) return viewTabKey(view);
   return s.fileShown && s.openFile && fileVisible(s) ? fileKey(s.openFile) : s.activeTab;
 }
 

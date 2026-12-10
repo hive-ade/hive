@@ -13,6 +13,7 @@ import type {
   SessionTarget,
   Settings,
   Sharing,
+  ShownView,
   SpaceEnv,
   TableEdit,
   ViewAt,
@@ -591,6 +592,22 @@ export interface Transport {
     worktree: string | null,
   ): Promise<void>;
   /**
+   * The plugin views and status items shown now (31.2h), each where the user is: to the local
+   * service (plugins are this Mac's), which renders each one newly shown (`plugin_view`).
+   */
+  showPluginViews(shown: ShownView[]): Promise<void>;
+  /**
+   * The user acted on `action` of the view `view` of `plugin` (31.2h), with where the user is;
+   * the view comes again (`plugin_view`), or `plugin_action_failed` says why it failed.
+   */
+  pluginAction(
+    plugin: string,
+    view: string,
+    action: string,
+    host: string | null,
+    worktree: string | null,
+  ): Promise<void>;
+  /**
    * Asks GitHub for a newer release and downloads it; answered by `update_ready` only once one is
    * downloaded. `manual` (the menu's "Check for Updates…") also answers "up to date" and a failed
    * check (`update_checked`), and offers again an update already downloaded.
@@ -646,7 +663,8 @@ export interface Transport {
  * `?mock=load[&cast=<url>]` replays a recording into
  * every terminal (the load test, 1.11). `&layout=tidy` (with any of these but `remote` and
  * `guest`) has the plugin "Tidy bar" in use, which hides the update button and moves the
- * version (31.2e). The fake service is a chunk of its own, loaded only then (9.24): the app's
+ * version (31.2e); `&views=on` puts the plugin `docker`'s panel view and status item in the layout
+ * (31.2h). The fake service is a chunk of its own, loaded only then (9.24): the app's
  * startup bundle does not carry it.
  */
 export async function pickTransport(
@@ -663,7 +681,11 @@ export async function pickTransport(
     return createHostsTransport(params.get("cast"), hosts, role, mock === "guest");
   }
   const { createMockTransport } = await import("./mock");
-  return createMockTransport(mock, params.get("cast"), { tidy: params.get("layout") === "tidy" });
+  const tidy = params.get("layout") === "tidy";
+  return createMockTransport(mock, params.get("cast"), {
+    tidy,
+    views: params.get("views") === "on",
+  });
 }
 
 export const transport = await pickTransport();

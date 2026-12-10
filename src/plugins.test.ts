@@ -35,6 +35,8 @@ const dusk: PluginInfo = {
   asks: [{ permission: "process", text: "Run docker", granted: "nothing" }],
   commands: [],
   stopped: null,
+  views: [],
+  status: [],
 };
 
 const problem: PluginProblem = { plugin: "dusk", message: "hive-plugin.json: id is missing" };

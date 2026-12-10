@@ -24,6 +24,15 @@ export function safeUrl(url: string): string {
 }
 
 /**
+ * A plugin's links (31.2h): only an `https` one opens (the service refused every other scheme
+ * already); anything else is its text.
+ */
+export function pluginUrl(url: string): string {
+  const trimmed = url.trim();
+  return /^https:\/\//i.test(trimmed) ? trimmed : "";
+}
+
+/**
  * A link opens outside the app, in the default browser or mail app; the webview never navigates.
  * The app opens only an `https://` URL (26.19), or also an `http://` or `mailto:` one when it is
  * a link in Markdown or a terminal (`markdown`, 8.6). Outside Tauri (browser, mock transport)
@@ -222,28 +231,35 @@ const DOC_COMPONENTS: Components = {
     );
   },
 };
-const COMPONENTS: Components = {
-  // A refused link (`safeUrl` gave "") is its text only.
-  a: ({ href, children }) =>
+/**
+ * A link that opens outside the app (`openLink`): `markdown`, also an `http` or `mailto` one; a
+ * plugin's (31.2h), `https` only, as any link the app opens. A refused link ("") is its text.
+ */
+const link =
+  (markdown: boolean): Components["a"] =>
+  ({ href, children }) =>
     href ? (
       <a
         href={href}
         title={href}
         onClick={(event) => {
           event.preventDefault();
-          void openLink(href, { markdown: true });
+          void openLink(href, { markdown });
         }}
         // A middle-click (auxclick, not click) would open a popup webview on Windows.
         onAuxClick={(event) => {
           event.preventDefault();
-          if (event.button === 1) void openLink(href, { markdown: true });
+          if (event.button === 1) void openLink(href, { markdown });
         }}
       >
         {children}
       </a>
     ) : (
       <span>{children}</span>
-    ),
+    );
+
+const COMPONENTS: Components = {
+  a: link(true),
   // Never load an image (untrusted text, no network): its alt text stands in.
   img: ({ alt }) => (alt ? <span className="md-img">{alt}</span> : null),
   // A table is never wider than the message (13.1): its cells wrap long words, and one that
@@ -270,11 +286,31 @@ function oneWord(node: Element | undefined): string | undefined {
 export const Markdown = memo(function Markdown({
   text,
   document = false,
+  plugin = false,
 }: {
   text: string;
   /** A whole file in its tab (14.6): the document style, with coloured code blocks. */
   document?: boolean;
+  /**
+   * A plugin's (31.2h): no raw HTML at all, and only `https` links, opened as the app opens any
+   * (`open_url`, `https` only in the app).
+   */
+  plugin?: boolean;
 }) {
+  if (plugin)
+    return (
+      <div className="markdown">
+        <ReactMarkdown
+          remarkPlugins={PLUGINS}
+          rehypePlugins={PLUGIN_REHYPE}
+          urlTransform={pluginUrl}
+          skipHtml
+          components={PLUGIN_COMPONENTS}
+        >
+          {text}
+        </ReactMarkdown>
+      </div>
+    );
   return (
     <div className={document ? "markdown markdown-doc" : "markdown"}>
       <ReactMarkdown
@@ -288,3 +324,7 @@ export const Markdown = memo(function Markdown({
     </div>
   );
 });
+
+/** A plugin's Markdown (31.2h): sanitised as any, but with no raw HTML to read at all. */
+const PLUGIN_REHYPE: Options["rehypePlugins"] = [[rehypeSanitize, SCHEMA], () => pruneEmptyLinks];
+const PLUGIN_COMPONENTS: Components = { ...COMPONENTS, a: link(false) };

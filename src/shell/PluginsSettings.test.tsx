@@ -39,6 +39,8 @@ const docker: PluginInfo = {
   ],
   commands: [],
   stopped: null,
+  views: [],
+  status: [],
 };
 
 const handmade: PluginInfo = {

@@ -195,6 +195,9 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.checkPluginUpdates();
   await tauriTransport.getPluginLog("docker");
   await tauriTransport.runPluginCommand("docker", "restart", "gpu-box", "/r");
+  const shown = { plugin: "docker", view: "list", host: null, worktree: "/r" };
+  await tauriTransport.showPluginViews([shown]);
+  await tauriTransport.pluginAction("docker", "list", "stop", "gpu-box", "/r");
   await tauriTransport.listUninstall(true, false);
   await tauriTransport.uninstall(false, true);
   await tauriTransport.checkUpdate();
@@ -319,6 +322,14 @@ test("terminal and project actions call their commands", async () => {
     [
       "run_plugin_command",
       { plugin: "docker", command: "restart", shownHost: "gpu-box", worktree: "/r" },
+    ],
+    [
+      "show_plugin_views",
+      { shown: [{ plugin: "docker", view: "list", host: null, worktree: "/r" }] },
+    ],
+    [
+      "plugin_action",
+      { plugin: "docker", view: "list", action: "stop", shownHost: "gpu-box", worktree: "/r" },
     ],
     ["list_uninstall", { keepData: true, accounts: false }],
     ["uninstall", { keepData: false, accounts: true }],

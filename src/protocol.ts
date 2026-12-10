@@ -55,6 +55,11 @@ export type ServiceMessage =
   | { type: "plugin_log"; id: string; text: string }
   // 31.2b: the grammars of the plugins in use, for the editor's languages.
   | { type: "plugin_grammars"; grammars: PluginGrammar[] }
+  // 31.2h: what a plugin's view or status item shows at a place (its tree, its status, or why
+  // neither), and why an action on a view failed (shown in the view until its next render).
+  // The place is nested: its `host` (null: this Mac) is never the message's sender's.
+  | { type: "plugin_view"; place: ShownView; content: ViewContent }
+  | { type: "plugin_action_failed"; plugin: string; view: string; message: string }
   // 31.2e: the layout to show, the plugins' changes and the user's own `layout` merged by the
   // service: each slot's elements in order (a hidden one in none), the changes in effect, and
   // the problems of the user's `layout`. Only the local service sends it.
@@ -1539,10 +1544,74 @@ export type PluginInfo = {
   commands: PluginCommand[];
   /** Why Hive turned it off for its crashes (31.2f); `null` while it may run. */
   stopped: string | null;
+  /** Its views (31.2h), in the manifest's order: the rail's and the tabs'. */
+  views: PluginViewInfo[];
+  /** Its status items (31.2h), in the manifest's order. */
+  status: PluginStatusInfo[];
 };
 
-/** A command a plugin adds (31.2d): "<name>: <label>" in the palette, `<plugin>.<id>` in the keymap. */
-export type PluginCommand = { id: string; label: string };
+/**
+ * A command a plugin adds (31.2d): "<name>: <label>" in the palette, `<plugin>.<id>` in the
+ * keymap; `view` (31.2h): the view it opens, which the app opens itself (no code runs).
+ */
+export type PluginCommand = { id: string; label: string; view: string | null };
+
+/** A view of a plugin (31.2h): a panel view of the rail, or a tab opened by a command. */
+export type PluginViewInfo = { id: string; label: string; icon: string; place: "panel" | "tab" };
+
+/** A status item of a plugin (31.2h), on one side of the status bar. */
+export type PluginStatusInfo = { id: string; side: "left" | "right" };
+
+/** A row's button (31.2h): a click calls the plugin's `on-action` with `id`. */
+export type RowAction = { id: string; label: string };
+
+/** A row of a plugin's view (31.2h); `icon` from Hive's set, `state` a theme colour's name. */
+export type ViewRow = {
+  label: string;
+  detail: string | null;
+  icon: string | null;
+  badge: string | null;
+  state: string | null;
+  actions: RowAction[];
+};
+
+/** One node of a plugin's view, without its children (31.2h, `hive_protocol::plugin::view`). */
+export type ViewNode =
+  | { kind: "section"; title: string }
+  | { kind: "list" }
+  | ({ kind: "row" } & ViewRow)
+  | { kind: "table"; columns: string[]; rows: string[][] }
+  | { kind: "text"; text: string }
+  | { kind: "markdown"; text: string }
+  | { kind: "button"; label: string; action: string; style: "normal" | "primary" | "danger" }
+  | { kind: "empty"; message: string }
+  | { kind: "progress"; label: string; value: number | null };
+
+/** A node of a plugin's view as the service checked and nested it: its children in order. */
+export type TreeNode = ViewNode & { children: TreeNode[] };
+
+/** A status item's content (31.2h): its text, icon, tooltip, state colour and command. */
+export type StatusItem = {
+  text: string;
+  icon: string | null;
+  tooltip: string | null;
+  state: string | null;
+  command: string | null;
+};
+
+/** What a view or status item shows (31.2h): its tree, its status, or why it has neither. */
+export type ViewContent =
+  | { kind: "tree"; nodes: TreeNode[] }
+  | { kind: "status"; item: StatusItem }
+  | { kind: "error"; message: string };
+
+/** A view or status item the app shows now, where the user is (31.2h, `show_plugin_views`). */
+export type ShownView = {
+  plugin: string;
+  view: string;
+  host: string | null;
+  worktree: string | null;
+};
 
 /** A problem of the plugins (31.2a): a plugin's, or the folder's (`plugin` empty). */
 export type PluginProblem = { plugin: string; message: string };

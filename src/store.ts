@@ -88,6 +88,7 @@ import type {
   ThemeInfo,
   UninstallFailure,
   UninstallList,
+  ViewContent,
   Worktree,
   WorktreeFiles,
   WorktreeScripts,
@@ -120,9 +121,11 @@ import {
   shownInstead,
   shownPane,
   shownSplit,
+  shownViewTab,
   splitOf,
   tabsPlace,
   tabWorktree,
+  type ViewTab,
   visibleTabs,
   withKey,
   withPin,
@@ -466,7 +469,9 @@ export type PanelView =
   | "sessions"
   | "pulls"
   | "actions"
-  | "scripts";
+  | "scripts"
+  // A plugin's panel view (31.2h): `<plugin>.<id>`, as the layout names it.
+  | `${string}.${string}`;
 /** The key of a project's Actions runs on `branch` (all branches: null) in `HiveState.runs`. */
 export const runsKey = (project: string, branch: string | null) => `${project}\n${branch ?? ""}`;
 
@@ -575,6 +580,16 @@ export type HiveState = {
   openFile: OpenFile | null;
   /** The open file's tab is the one shown, in place of the active terminal. */
   fileShown: boolean;
+  /**
+   * The plugins' tab views open (31.2h), each a tab of its worktree's bar after the bar's own; and
+   * the one shown over the bar's tab, null when none (showing a terminal or a file hides it).
+   */
+  viewTabs: ViewTab[];
+  openView: ViewTab | null;
+  /** What each plugin view and status item shows (31.2h), by `viewKey` of its place. */
+  pluginViews: Record<string, ViewContent>;
+  /** Why the last action of a plugin's view failed (31.2h), by `<plugin>.<view>`, until it renders again. */
+  pluginActionErrors: Record<string, string>;
   /** The lines selected in the open file's viewer (new-file numbers, 1-based), or null. */
   selectedLines: Lines | null;
   /** Review comments by worktree path, as the service last sent them (6.7, 27.3). */
@@ -900,6 +915,10 @@ export const initialState: HiveState = {
   openFiles: [],
   openFile: null,
   fileShown: false,
+  viewTabs: [],
+  openView: null,
+  pluginViews: {},
+  pluginActionErrors: {},
   selectedLines: null,
   comments: {},
   commenting: null,
@@ -1520,7 +1539,7 @@ export function followQuietTabs(s: HiveState, prev: HiveState): void {
   if (place === null) return;
   const now = lastShown(s, place, barItems(s), s.lastRunHistory);
   if (!now || !("id" in now) || !s.quietTabs.includes(now.id) || now.id === shownPane(s)) return;
-  autoSet({ activeTab: now.id, fileShown: false });
+  autoSet({ activeTab: now.id, fileShown: false, openView: null });
 }
 
 /** Whether a change the launch restore makes itself (`autoSet`) is being set. */
@@ -1942,7 +1961,7 @@ export function selected(s: HiveState, selection: string | null): Partial<HiveSt
   const pane = shownPane(s);
   const back =
     place && !items.some((t) => paneIdOf(t) === pane) ? lastShown(next, place, items) : undefined;
-  if (back) return { selection, fileShown: false, ...shownInstead(next, back) };
+  if (back) return { selection, fileShown: false, openView: null, ...shownInstead(next, back) };
   const keep = tabs.some((t) => t.id === s.activeTab);
   const shown = {
     selection,
@@ -1991,13 +2010,24 @@ export const addTab = (id: number, cwd: string, host?: string, focus = true) =>
     const quiet = !focus && s.restoring ? { quietTabs: [...s.quietTabs, id] } : {};
     // Another host's (a remote's kept terminal, 26.18) waits under its worktree there.
     if ((host ?? null) !== s.host) return { ...added, ...quiet };
-    if (focus) return { ...added, activeTab: id, fileShown: false, selection: tabWorktree(s, tab) };
+    if (focus)
+      return {
+        ...added,
+        activeTab: id,
+        fileShown: false,
+        openView: null,
+        selection: tabWorktree(s, tab),
+      };
     const next = { ...s, ...added };
     const items = barItems(next);
     const pane = shownPane(next);
     const blank = !items.some((t) => paneIdOf(t) === pane);
     const shown = blank && items.some((t) => "id" in t && t.id === id);
-    return { ...added, ...quiet, ...(shown ? { activeTab: id, fileShown: false } : {}) };
+    return {
+      ...added,
+      ...quiet,
+      ...(shown ? { activeTab: id, fileShown: false, openView: null } : {}),
+    };
   });
 /** Shows `tab`, and its host's spaces when it runs on another host (26.18). */
 export const activateTab = (tab: Tab) => {
@@ -2006,7 +2036,7 @@ export const activateTab = (tab: Tab) => {
   useHive.setState((s) => {
     const shown = switchedHost(s, tab.host ?? null);
     const selection = tabWorktree({ ...s, ...shown }, tab);
-    return { ...shown, activeTab: tab.id, fileShown: false, selection };
+    return { ...shown, activeTab: tab.id, fileShown: false, openView: null, selection };
   });
 };
 
@@ -2133,7 +2163,9 @@ export const setSplit = (split: Split, focus = split.right) =>
     const pair = { splits, tabOrder, openFiles };
     const file = paneFile({ ...s, ...pair }, focus);
     if (file) return { ...pair, ...opened({ ...s, ...pair }, file, false) };
-    return typeof focus === "number" ? { ...pair, activeTab: focus, fileShown: false } : pair;
+    return typeof focus === "number"
+      ? { ...pair, activeTab: focus, fileShown: false, openView: null }
+      : pair;
   });
 
 /** Ends the pair tab `id` is in; the other tab stays, alone. */
@@ -2187,14 +2219,15 @@ export const openTerminalSearch = () =>
 export const closeTerminalSearch = () => useHive.setState({ terminalSearch: null });
 
 /** Whether a terminal is shown: an active tab, and no file's tab over it. */
-export const terminalShown = (s: HiveState) => s.activeTab !== null && !s.fileShown;
+export const terminalShown = (s: HiveState) =>
+  s.activeTab !== null && !s.fileShown && !shownViewTab(s);
 
 /** A click in a shown pane focuses it: it becomes the active tab, the one "in view". */
 export const focusPane = (id: number) =>
   useHive.setState((s) => {
     const split = shownSplit(s);
     return split && (split.left === id || split.right === id)
-      ? { activeTab: id, fileShown: false }
+      ? { activeTab: id, fileShown: false, openView: null }
       : {};
   });
 

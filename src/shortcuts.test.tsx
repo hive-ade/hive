@@ -658,20 +658,21 @@ test("a rebound command runs on its new chord, its old one goes back to the term
 test("a plugin's command runs on the chord the user gave it, never on a default (31.2d)", async () => {
   const run = spyOn(transport, "runPluginCommand");
   app();
-  const restart = [{ id: "restart", label: "Restart container" }];
+  // Not a command of the mock service's own `docker` (31.2h), which would run.
+  const restart = [{ id: "prune", label: "Prune containers" }];
   const plugins = (enabled: boolean) => [pluginInfo("docker", "Docker", restart, { enabled })];
   act(() => apply({ type: "plugins", plugins: plugins(true) }));
   const ctrlAltR = { key: "r", code: "KeyR", ctrlKey: true, altKey: true };
   // No default chord: the key is the terminal's.
   expect(press(ctrlAltR)).toBe(false);
-  rebind({ "docker.restart": "Ctrl+Alt+R" });
+  rebind({ "docker.prune": "Ctrl+Alt+R" });
   act(() => select(shop.worktrees[1].id));
   expect(press(ctrlAltR)).toBe(true);
   // The service runs it, with where the user is; why it did not run is a toast.
-  expect(run).toHaveBeenLastCalledWith("docker", "restart", null, shop.worktrees[1].path);
-  await waitFor(() => expect(notice()).toBe('No plugin in use has the command "docker.restart"'));
+  expect(run).toHaveBeenLastCalledWith("docker", "prune", null, shop.worktrees[1].path);
+  await waitFor(() => expect(notice()).toBe('No plugin in use has the command "docker.prune"'));
   // The user's chord beats a default (the palette's).
-  rebind({ "docker.restart": "Ctrl+Shift+P" });
+  rebind({ "docker.prune": "Ctrl+Shift+P" });
   expect(press(ctrlShift("P"))).toBe(true);
   expect(useHive.getState().modal).toBeNull();
   expect(run).toHaveBeenCalledTimes(2);

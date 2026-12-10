@@ -8,6 +8,7 @@ import {
   effective,
   presses,
 } from "./keymap";
+import { closeViewTab, runPluginCommand } from "./pluginViews";
 import type { Agent, PluginInfo } from "./protocol";
 import { closeFile } from "./shell/RightPanel";
 import { findInTerminal } from "./shell/TerminalSearch";
@@ -22,7 +23,6 @@ import {
   mayOwn,
   openModal,
   owner,
-  panelWorktree,
   pendingAgents,
   renderedShown,
   selectedPlace,
@@ -37,7 +37,7 @@ import {
   useHive,
   withCollapsed,
 } from "./store";
-import { barItems, fileVisible, shownPane, shownTab } from "./tabs";
+import { barItems, fileVisible, shownPane, shownTab, shownViewTab } from "./tabs";
 import {
   closeTerminal,
   interceptKeys,
@@ -107,6 +107,7 @@ export function goToAgent(agent: Agent): void {
     selection: agent.id,
     activeTab: tab?.id ?? s.activeTab,
     fileShown: tab ? false : s.fileShown,
+    openView: tab ? null : s.openView,
   });
 }
 
@@ -140,6 +141,12 @@ export function cycleTab(step: 1 | -1): void {
  */
 export function closeActiveTab(): void {
   const s = useHive.getState();
+  // A plugin's tab shown (31.2h) closes first.
+  const view = shownViewTab(s);
+  if (view) {
+    closeViewTab(view);
+    return;
+  }
   const file = s.fileShown && s.openFile && fileVisible(s) ? s.openFile : null;
   const terminal = s.fileShown ? null : s.activeTab;
   // Nothing would close: no toast either.
@@ -246,15 +253,8 @@ export const COMMANDS: readonly Command[] = COMMAND_TABLE.map((c) => ({
   run: RUNS[c.id] as () => void,
 }));
 
-/**
- * Runs a plugin's command (31.2d): the service runs it, with where the user is as its context
- * (the shown host, the selected worktree); why it did not run comes back as a toast.
- */
-export function runPluginCommand(plugin: string, command: string): void {
-  const s = useHive.getState();
-  const worktree = panelWorktree(s)?.worktree.path ?? null;
-  void transport.runPluginCommand(plugin, command, s.host, worktree);
-}
+// Runs a plugin's command (31.2d), or opens the view it opens (31.2h).
+export { runPluginCommand };
 
 /** The last command list worked out, for the keymap's list it came from. */
 let listed: { of: readonly Bindable[]; commands: readonly Command[] } | null = null;

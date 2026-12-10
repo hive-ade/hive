@@ -16,6 +16,7 @@ import { usageLines } from "../usage";
 import { isMac } from "../window";
 import { HostsItem, LOCAL_LABEL } from "./Hosts";
 import { LayoutSlot } from "./LayoutSlot";
+import { PluginStatusItem } from "./PluginView";
 import { loggedIn, useClaudeLogins, useLogIn } from "./SettingsDialog";
 
 /**
@@ -163,11 +164,14 @@ const STATUS_ITEMS: Record<string, () => ReactNode> = {
   "statusbar.version": Version,
 };
 
+/** A plugin's status item (31.2h), by its id `<plugin>.<id>`. */
+const pluginStatus = (id: string) => <PluginStatusItem id={id} />;
+
 /** A slot of the status bar: its elements in the layout's order (31.2e). */
 function StatusSlot({ slot }: { slot: "statusbar.left" | "statusbar.right" }) {
   return (
     <div className="statusbar-slot" data-slot={slot}>
-      <LayoutSlot slot={slot} items={STATUS_ITEMS} />
+      <LayoutSlot slot={slot} items={STATUS_ITEMS} plugin={pluginStatus} />
     </div>
   );
 }

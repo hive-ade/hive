@@ -1,3 +1,4 @@
+import { actionFailed, viewRendered } from "./pluginViews";
 import type {
   ChangedFile,
   Changes,
@@ -857,6 +858,12 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     // 31.2d: why a plugin's command did not run, the service's words.
     case "plugin_command_failed":
       return withNotice(s, "error", m.message);
+    // 31.2h: a plugin view's or status item's content where it is shown, as the service checked
+    // it.
+    case "plugin_view":
+      return viewRendered(s, m.place, m.content);
+    case "plugin_action_failed":
+      return actionFailed(s, m.plugin, m.view, m.message);
     default:
       // Every known type has its case: a new one fails the typecheck here, and a type the app
       // does not know (a newer service) changes nothing.
@@ -1022,6 +1029,9 @@ const SHARED_FIELDS = [
   "plugins",
   // The plugin grammars this app stopped (31.2b): their languages colour any host's files.
   "grammarStops",
+  // This Mac's plugins' views (31.2h): only the local service sends them, for any place.
+  "pluginViews",
+  "pluginActionErrors",
 ] as const;
 
 /**

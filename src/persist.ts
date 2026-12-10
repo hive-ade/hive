@@ -202,6 +202,9 @@ const VIEWS: readonly PanelView[] = [
   "actions",
   "scripts",
 ];
+/** A plugin's panel view (31.2h), `<plugin>.<id>`: shown again once its plugin is in use. */
+const pluginView = (view: unknown) =>
+  typeof view === "string" && /^[a-z0-9][a-z0-9-]{0,47}\.[a-z0-9][a-z0-9-]{0,47}$/.test(view);
 /** How many shown tabs each worktree remembers; the oldest are forgotten first. */
 export const HISTORY_LIMIT = 20;
 /** How many worktrees' places are remembered; the least recently changed are forgotten first. */
@@ -235,8 +238,8 @@ export function savedPlaces(storage: Pick<Storage, "getItem"> | null = safeStora
       const kept = Array.isArray(keys) ? keys.filter(lasting).slice(-HISTORY_LIMIT) : [];
       return kept.length > 0 ? [[place, kept]] : [];
     });
-    const views = entries(saved.panelViews).filter((e): e is [string, PanelView] =>
-      VIEWS.includes(e[1] as PanelView),
+    const views = entries(saved.panelViews).filter(
+      (e): e is [string, PanelView] => VIEWS.includes(e[1] as PanelView) || pluginView(e[1]),
     );
     return { tabHistory: Object.fromEntries(tabs), panelViews: Object.fromEntries(views) };
   } catch {

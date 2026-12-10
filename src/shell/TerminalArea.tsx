@@ -23,6 +23,7 @@ import {
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useShortcut } from "../keymap";
+import { closeViewTab, findView, placeViewTabs, showViewTab, viewId } from "../pluginViews";
 import type { ProgressState } from "../protocol";
 import { draggedFrom, useReorder } from "../reorder";
 import {
@@ -67,7 +68,10 @@ import {
   shownPanes,
   shownSplit,
   shownTerminals,
+  shownViewTab,
   splitOf,
+  type ViewTab,
+  viewTabKey,
   visibleTabs,
   worktreeAt,
 } from "../tabs";
@@ -93,7 +97,9 @@ import {
   StateIcon,
   TerminalIcon,
 } from "./icons";
+import { PluginView } from "./PluginView";
 import { FilePresence, TerminalPresence } from "./Presence";
+import { PluginIcon } from "./pluginIcons";
 import { closeFile, FileView } from "./RightPanel";
 import { ResizeHandle } from "./resize";
 import { TerminalSearch } from "./TerminalSearch";
@@ -313,7 +319,9 @@ function ProgressHint({ state, value }: { state: ProgressState; value: number })
 function FileTab(props: { file: FileTabData; onMenu: (menu: TabMenu) => void; drag: Drag }) {
   const { file, onMenu, drag } = props;
   const pair = usePair(fileKey(file));
-  const active = useHive((s) => s.fileShown && !!s.openFile && isFor(file, s.openFile));
+  const active = useHive(
+    (s) => s.fileShown && !!s.openFile && isFor(file, s.openFile) && !shownViewTab(s),
+  );
   const dirty = useHive((s) => {
     const { edit } = fileTabState(s, file);
     return !!edit && isDirty(edit);
@@ -349,6 +357,52 @@ function FileTab(props: { file: FileTabData; onMenu: (menu: TabMenu) => void; dr
       </span>
       <FilePresence file={file} />
     </TabItem>
+  );
+}
+
+/**
+ * A plugin's tab view (31.2h): its icon and label; shown over the bar's own tab when picked, its ×
+ * closes it. Never dragged, pinned or split.
+ */
+function PluginTab({ tab }: { tab: ViewTab }) {
+  const active = useHive((s) => {
+    const shown = shownViewTab(s);
+    return !!shown && viewTabKey(shown) === viewTabKey(tab);
+  });
+  const [label, name, icon] = useHive(
+    useShallow((s) => {
+      const found = findView(s.plugins.plugins, viewId(tab.plugin, tab.view), "tab");
+      const label = found?.view.label ?? tab.view;
+      return [label, found ? `${found.plugin.name}: ${label}` : label, found?.view.icon ?? null];
+    }),
+  );
+  return (
+    <TabItem
+      drag={NO_DRAG}
+      active={active}
+      title={`${name}\n${tab.worktree}`}
+      onShow={() => showViewTab(tab)}
+      close={`Close ${name}`}
+      onClose={() => closeViewTab(tab)}
+    >
+      <PluginIcon name={icon} />
+      <span className="tab-name">{label}</span>
+    </TabItem>
+  );
+}
+
+/** What a tab that is not dragged takes of a drag: nothing. */
+const NO_DRAG = {} as Drag;
+
+/** A plugin's tab view's pane (31.2h). */
+function PluginTabPane({ id }: { id: string }) {
+  const tab = useHive((s) => s.viewTabs.find((t) => viewTabKey(t) === id));
+  if (!tab) return null;
+  const place = { plugin: tab.plugin, view: tab.view, host: tab.host, worktree: tab.worktree };
+  return (
+    <section className="plugin-tab-pane" aria-label={tab.view}>
+      <PluginView place={place} />
+    </section>
   );
 }
 
@@ -822,6 +876,7 @@ export function TerminalArea() {
   const items = bar.filter((x): x is BarItem => typeof x !== "string");
   const keys = bar.filter((x): x is string => typeof x === "string");
   const drag = useReorder("tabs", moveTab, true);
+  const viewTabs = useHive(useShallow(placeViewTabs));
   // What shows, left to right: the terminals in their host, each file in its view.
   const panes = useHive(useShallow(shownPanes));
   const file = panes.some((pane) => typeof pane === "string");
@@ -853,6 +908,9 @@ export function TerminalArea() {
               <TerminalTab key={item.id} tab={item} onMenu={setMenu} drag={drag(key)} />
             );
           })}
+          {viewTabs.map((tab) => (
+            <PluginTab key={viewTabKey(tab)} tab={tab} />
+          ))}
           <NewTabButton worktree={selected} />
         </div>
       </div>
@@ -875,6 +933,7 @@ export function TerminalArea() {
         />
         {panes.map((pane) => {
           if (typeof pane !== "string") return null;
+          if (pane.startsWith("view:")) return <PluginTabPane key={pane} id={pane} />;
           const side = panes.length > 1 ? (pane === panes[0] ? "left" : "right") : undefined;
           return <FilePane key={pane} id={pane} side={side} onMenu={setMenu} />;
         })}

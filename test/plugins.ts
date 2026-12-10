@@ -9,8 +9,14 @@ const none = { files: false, network: [], process: [], agents: false, notify: fa
 export function pluginInfo(
   id: string,
   name: string,
-  commands: PluginCommand[],
-  state: { enabled?: boolean; usable?: boolean; stopped?: string } = {},
+  commands: (Omit<PluginCommand, "view"> & { view?: string | null })[],
+  state: {
+    enabled?: boolean;
+    usable?: boolean;
+    stopped?: string;
+    views?: PluginInfo["views"];
+    status?: PluginInfo["status"];
+  } = {},
 ): PluginInfo {
   return {
     id,
@@ -35,7 +41,9 @@ export function pluginInfo(
     },
     adds: commands.length === 1 ? "1 command, code" : `${commands.length} commands, code`,
     asks: [],
-    commands,
+    commands: commands.map((c) => ({ ...c, view: c.view ?? null })),
     stopped: state.stopped ?? null,
+    views: state.views ?? [],
+    status: state.status ?? [],
   };
 }

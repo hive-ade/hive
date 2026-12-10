@@ -173,6 +173,35 @@ test("?layout=tidy has a plugin hide the update button and move the version (31.
   expect(sent).toContainEqual({ type: "plugins", plugins: [...others, MOCK_TIDY] });
 });
 
+test("?views=on lays out docker's views, which it renders and acts on (31.2h)", async () => {
+  const transport = createMockTransport(null, null, { views: true });
+  const messages: ServiceMessage[] = [];
+  await transport.connect((m) => messages.push(m));
+  await tick();
+  const layout = messages.find((m) => m.type === "layout") as ServiceMessage;
+  expect(layout).toEqual(mockLayout(false, true));
+  if (layout?.type !== "layout") throw new Error("not a layout");
+  expect(layout.slots["panel.rail"]?.at(-1)).toBe("docker.containers");
+  expect(layout.slots["statusbar.right"]?.at(-1)).toBe("docker.running");
+  messages.length = 0;
+  const running = { plugin: "docker", view: "running", host: null, worktree: "/w" };
+  await transport.showPluginViews([running]);
+  await tick();
+  expect(messages).toMatchObject([{ type: "plugin_view", content: { item: { text: "2 up" } } }]);
+  await transport.pluginAction("docker", "containers", "start:worker", null, "/w");
+  await tick();
+  expect(messages.at(-1)).toMatchObject({ content: { item: { text: "3 up" } } });
+  await transport.pluginAction("docker", "containers", "stop:web", null, "/w");
+  await transport.runPluginCommand("docker", "restart", null, "/w");
+  await tick();
+  expect(messages.at(-1)).toMatchObject({ content: { item: { text: "3 up" } } });
+  // Switched off, its views say so.
+  await transport.enablePlugin("docker", false);
+  await transport.showPluginViews([{ ...running, view: "containers" }]);
+  await tick();
+  expect(messages.at(-1)).toMatchObject({ content: { kind: "error" } });
+});
+
 test("its plugins' commands are bound and answered as the service's are (31.2d)", async () => {
   const restart = [{ id: "restart", label: "Restart" }];
   const plugins = [

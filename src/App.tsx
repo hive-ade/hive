@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useShownViews } from "./pluginViews";
 import { AddProjectDialog } from "./shell/AddProjectDialog";
 import { CloseAppDialog, confirmClose } from "./shell/CloseAppDialog";
 import { ConfirmDialog } from "./shell/ConfirmDialog";
@@ -46,6 +47,8 @@ export function App() {
   // Nothing works without the service: the workspace is inert under the block (#29).
   // The title bar stays usable, so the window can still be closed.
   useEffect(installShortcuts, []);
+  // The plugin views and status items shown, told to the service (31.2h).
+  useShownViews();
   useEffect(() => guardClose(confirmClose), []);
   // The endless animations rest while Hive is not focused (D19.8, src/styles.css).
   useEffect(() => {
