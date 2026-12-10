@@ -206,7 +206,10 @@ export function PluginView({ place }: { place: ShownView }) {
  */
 export function PluginStatusItem({ id }: { id: string }) {
   const place = useHive(useShallow((s) => statusPlace(s, id)));
-  const content = useHive((s) => (place ? s.pluginViews[viewKey(place)] : undefined));
+  // Its last content anywhere while its place renders (a new worktree): no blink.
+  const content = useHive((s) =>
+    place ? (s.pluginViews[viewKey(place)] ?? s.pluginStatusLast[id]) : undefined,
+  );
   if (!place || !content || content.kind === "tree") return null;
   if (content.kind === "error")
     return (
