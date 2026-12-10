@@ -157,3 +157,13 @@ fn the_turns_kept_stay_bounded() {
     shown.start(&a, now + Duration::from_secs(5));
     assert_eq!(shown.turns(), 1);
 }
+
+#[test]
+fn a_render_made_stale_runs_once_more() {
+    let mut shown: Shown<u32> = Shown::default();
+    let a = at("docker", "list", "/a");
+    shown.show(1, 1, vec![a.clone()]);
+    shown.again(&a);
+    assert!(shown.done(&a, true));
+    assert!(!shown.done(&a, true));
+}

@@ -129,9 +129,7 @@ impl<T: Clone> Shown<T> {
 
     /// The render of `place` running is to be made once more (what it rendered is stale).
     pub fn again(&mut self, place: &ShownView) {
-        if let Some(again) = self.rendering.get_mut(place) {
-            *again = true;
-        }
+        self.rendering.insert(place.clone(), true);
     }
 
     /// When the next render of `place` may start, from `now`: [`RENDERS`] a second per view.

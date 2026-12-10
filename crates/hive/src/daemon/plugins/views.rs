@@ -171,10 +171,8 @@ impl State {
                 view::status(&value, &commands).map(|item| ViewContent::Status { item })
             }
         });
-        let checked = checked
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|done| done);
+        // A check that panicked (never) is why the view shows nothing.
+        let checked = (checked.await).unwrap_or_else(|e| Err(e.to_string()));
         Some(checked.unwrap_or_else(|why| ViewContent::Error {
             message: format!("{name}: {why}"),
         }))
