@@ -1955,14 +1955,12 @@ pub enum Control {
         host: Option<String>,
         worktree: Option<String>,
     },
-    /// Service → app (31.2h): what the view or status item `view` of `plugin` shows at `host`
-    /// and `worktree`: its tree, its status, or why it has neither, as the service checked and
-    /// capped it. Sent when it is shown, after an action, and when the plugin asks.
+    /// Service → app (31.2h): what the view or status item shows at `place` (its plugin, its
+    /// id, and where: nested, so its `host` is never read as the message's sender): its tree,
+    /// its status, or why it has neither, as the service checked and capped it. Sent when it is
+    /// shown, after an action, and when the plugin asks.
     PluginView {
-        plugin: String,
-        view: String,
-        host: Option<String>,
-        worktree: Option<String>,
+        place: plugin::view::ShownView,
         content: plugin::view::ViewContent,
     },
     /// Service → app (31.2h): an action of the view `view` of `plugin` failed; `message` says

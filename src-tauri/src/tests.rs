@@ -1956,9 +1956,7 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         worktree: Some("/r".into()),
     };
     hive.show_plugin_views(vec![shown.clone()]).unwrap();
-    let views = Control::ShowPluginViews {
-        shown: vec![shown],
-    };
+    let views = Control::ShowPluginViews { shown: vec![shown] };
     assert_eq!(service.control().await, (0, views));
     let acted = ("docker".to_owned(), "list".to_owned(), "stop".to_owned());
     hive.plugin_action(acted, Some("gpu".into()), Some("/r".into()))

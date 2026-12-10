@@ -1325,10 +1325,12 @@ fn samples() -> Vec<Control> {
             message: m(),
         },
         PluginView {
-            plugin: s("docker"),
-            view: s("containers"),
-            host: None,
-            worktree: Some(s("/w")),
+            place: plugin::view::ShownView {
+                plugin: s("docker"),
+                view: s("containers"),
+                host: None,
+                worktree: Some(s("/w")),
+            },
             content: plugin::view::ViewContent::Tree {
                 nodes: vec![
                     tree(

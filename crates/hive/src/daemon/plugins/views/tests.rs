@@ -104,10 +104,7 @@ fn at(view: &str, worktree: &str) -> ShownView {
 /// What the app is sent for `place`.
 fn sent(place: &ShownView, content: ViewContent) -> Control {
     Control::PluginView {
-        plugin: place.plugin.clone(),
-        view: place.view.clone(),
-        host: place.host.clone(),
-        worktree: place.worktree.clone(),
+        place: place.clone(),
         content,
     }
 }

@@ -104,10 +104,7 @@ impl State {
             tokio::time::sleep_until(start).await;
             let content = self.rendered(&place).await;
             let message = Control::PluginView {
-                plugin: place.plugin.clone(),
-                view: place.view.clone(),
-                host: place.host.clone(),
-                worktree: place.worktree.clone(),
+                place: place.clone(),
                 content,
             };
             let showing = self.views().showing(&place);

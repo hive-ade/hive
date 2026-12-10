@@ -1567,10 +1567,12 @@
   },
   {
     "type": "plugin_view",
-    "plugin": "docker",
-    "view": "containers",
-    "host": null,
-    "worktree": "/w",
+    "place": {
+      "plugin": "docker",
+      "view": "containers",
+      "host": null,
+      "worktree": "/w"
+    },
     "content": {
       "kind": "tree",
       "nodes": [
