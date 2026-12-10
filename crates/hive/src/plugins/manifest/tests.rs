@@ -1101,21 +1101,37 @@ const DOCS: &str = include_str!("../../../../../docs/plugins.md");
 /// The plugin API's WIT.
 const WIT: &str = include_str!("../../../../hive-plugins/wit/plugin.wit");
 
-/// Whether the docs name `what` as code.
-fn named(what: &str) -> bool {
-    DOCS.contains(&format!("`{what}`"))
+/// The first cell of each row of the tables of `docs`.
+fn first_cells(docs: &str) -> Vec<&str> {
+    let rows = docs.lines().filter_map(|line| line.strip_prefix("| "));
+    rows.filter_map(|row| row.split_once(" |").map(|(cell, _)| cell))
+        .collect()
 }
 
-#[test]
-fn the_docs_name_every_manifest_key() {
+/// Every manifest key (`views[].icon`) no table row of `docs` starts with: a row of its own
+/// (`` | `views[].icon` | ``), or of a group (`` | `layout[].move`, `layout[].to` | ``).
+fn keys_without_a_row(docs: &str) -> Vec<String> {
+    let cells = first_cells(docs);
     let keys = KEYS
         .iter()
         .flat_map(|(at, keys)| keys.iter().map(move |key| format!("{at}{key}")));
-    let missing: Vec<String> = keys.filter(|key| !named(key)).collect();
-    assert!(
-        missing.is_empty(),
-        "docs/plugins.md names none of {missing:?}"
-    );
+    let has_row = |key: &String| {
+        let named = format!("`{key}`");
+        cells
+            .iter()
+            .any(|cell| cell.split(", ").any(|it| it == named))
+    };
+    keys.filter(|key| !has_row(key)).collect()
+}
+
+#[test]
+fn the_docs_have_a_row_for_every_manifest_key() {
+    assert_eq!(keys_without_a_row(DOCS), Vec::<String>::new());
+    // One row gone, or one key gone from a group, is missed.
+    let gone = DOCS.replace("| `permissions.agents` | `\"read\"` |\n", "");
+    assert_eq!(keys_without_a_row(&gone), ["permissions.agents"]);
+    let gone = DOCS.replace("`layout[].to`, ", "");
+    assert_eq!(keys_without_a_row(&gone), ["layout[].to"]);
 }
 
 /// The functions of the WIT's `interface host`, and the world's exports.
@@ -1133,16 +1149,30 @@ fn wit_functions() -> (Vec<&'static str>, Vec<&'static str>) {
     (host, exports)
 }
 
+/// Every host call and export of the WIT no table row of `docs` starts with, by its signature
+/// (`` | `list-dir(worktree, path)` | ``).
+fn functions_without_a_row(docs: &str) -> Vec<&'static str> {
+    let cells = first_cells(docs);
+    let (host, exports) = wit_functions();
+    let has_row = |f: &&str| cells.iter().any(|cell| cell.starts_with(&format!("`{f}(")));
+    host.into_iter()
+        .chain(exports)
+        .filter(|f| !has_row(f))
+        .collect()
+}
+
 #[test]
-fn the_docs_name_every_host_call_and_export() {
+fn the_docs_have_a_row_for_every_host_call_and_export() {
     let (host, exports) = wit_functions();
     assert_eq!(host.len(), 11, "{host:?}");
     assert_eq!(exports.len(), 5, "{exports:?}");
-    let missing: Vec<&&str> = host.iter().chain(&exports).filter(|f| !named(f)).collect();
-    assert!(
-        missing.is_empty(),
-        "docs/plugins.md names none of {missing:?}"
-    );
+    assert_eq!(functions_without_a_row(DOCS), Vec::<&str>::new());
+    // A row gone is missed, though the docs name the call elsewhere.
+    let gone = DOCS.replace("| `list-dir(worktree, path)` |", "| list-dir |");
+    assert!(gone.contains("`list-dir`"));
+    assert_eq!(functions_without_a_row(&gone), ["list-dir"]);
+    let gone = DOCS.replace("| `on-event(event, context)` |", "|");
+    assert_eq!(functions_without_a_row(&gone), ["on-event"]);
 }
 
 #[test]
