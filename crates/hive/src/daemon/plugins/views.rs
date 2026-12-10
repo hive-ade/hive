@@ -7,6 +7,7 @@
 //! plugin's code as the catalog has it ([`crate::plugins::Plugin::code`]) and made only while
 //! the plugins have not changed since ([`crate::plugins::host::Hosts::call_at`]).
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError, Weak};
 
 use hive_protocol::Control;
@@ -18,6 +19,10 @@ use super::super::session::Session;
 use crate::plugins::host::Code;
 use crate::plugins::shown::{Change, Shown};
 use crate::plugins::view;
+
+/// The most renders of one place in a row ([`State::render_place`]): asked again past them, it
+/// starts anew.
+const PASSES: usize = 16;
 
 /// What a view or status item is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +48,7 @@ impl State {
     }
 
     /// `show_plugin_views`: `session` shows `shown` now. A remote service has no plugins.
-    pub(in super::super) fn show_plugin_views(
+    pub(in super::super) async fn show_plugin_views(
         self: &Arc<Self>,
         session: &Arc<Session>,
         shown: Vec<ShownView>,
@@ -51,28 +56,35 @@ impl State {
         if self.plugins_dir.is_none() {
             return;
         }
-        let change = self
-            .views()
-            .show(session.id, Arc::downgrade(session), shown);
-        self.views_changed(change);
+        let known = self.plugin_ids().await;
+        let render = {
+            let mut views = self.views();
+            let change = views.show(session.id, Arc::downgrade(session), shown);
+            // Under the views' lock (then the processes'), so two changes are held in order.
+            self.hold_plugins(&change, &known);
+            change.render
+        };
+        self.render_places(render);
+    }
+
+    /// Every plugin's id, as the catalog has it.
+    async fn plugin_ids(&self) -> BTreeSet<String> {
+        let sent = self.plugins.lock().await;
+        let plugins = sent.catalog().plugins().iter();
+        plugins.map(|plugin| plugin.info.id.clone()).collect()
     }
 
     /// `session` is gone: what it showed is forgotten (nothing to render).
     pub(in super::super) fn plugin_views_gone(&self, session: &Session) {
-        let change = self.views().forget(session.id);
-        self.hold_plugins(&change);
-    }
-
-    /// Holds or lets go of the plugins `change` names, and starts its renders.
-    fn views_changed(self: &Arc<Self>, change: Change) {
-        self.hold_plugins(&change);
-        self.render_places(change.render);
+        let views = &mut *self.views();
+        let change = views.forget(session.id);
+        self.hold_plugins(&change, &BTreeSet::new());
     }
 
     /// Holds or lets go of the plugins `change` names: a plugin with a view or status item
-    /// shown keeps its process while idle.
-    fn hold_plugins(&self, change: &Change) {
-        for id in &change.hold {
+    /// shown keeps its process while idle; one not in `known` (the catalog's) is never held.
+    fn hold_plugins(&self, change: &Change, known: &BTreeSet<String>) {
+        for id in change.hold.iter().filter(|id| known.contains(*id)) {
             self.plugin_hosts.hold(id, true);
         }
         for id in &change.release {
@@ -96,59 +108,76 @@ impl State {
     }
 
     /// Renders `place` and sends it to every app showing it, then again while one more render
-    /// was asked meanwhile; each render starts at its turn ([`Shown::start`]).
+    /// was asked meanwhile, at most [`PASSES`] times in a row; a render the plugins changed
+    /// under is made again instead of sent.
     async fn render_place(self: Arc<Self>, place: ShownView) {
-        let mut again = true;
-        while again {
-            let start = self.views().start(&place, tokio::time::Instant::now());
-            tokio::time::sleep_until(start).await;
-            let content = self.rendered(&place).await;
-            let message = Control::PluginView {
-                place: place.clone(),
-                content,
-            };
-            let showing = self.views().showing(&place);
-            for session in showing.iter().filter_map(Weak::upgrade) {
-                self.reply(&session, 0, &message);
+        for pass in 1..=PASSES {
+            match self.rendered(&place).await {
+                Some(content) => {
+                    let message = Control::PluginView {
+                        place: place.clone(),
+                        content,
+                    };
+                    let showing = self.views().showing(&place);
+                    for session in showing.iter().filter_map(Weak::upgrade) {
+                        self.reply(&session, 0, &message);
+                    }
+                }
+                None => self.views().again(&place),
             }
-            again = self.views().done(&place);
+            if !self.views().done(&place, pass < PASSES) {
+                return;
+            }
         }
     }
 
-    /// What `place` shows: its plugin's render, checked; why not, in the view.
-    async fn rendered(&self, place: &ShownView) -> ViewContent {
-        let error = |message: String| ViewContent::Error { message };
+    /// What `place` shows: its plugin's render, checked (off the runtime's threads); why not,
+    /// in the view. Each render starts at its turn ([`Shown::start`]), once the view is known
+    /// to be there. `None` when the plugins changed while it rendered: it is to be made again.
+    async fn rendered(&self, place: &ShownView) -> Option<ViewContent> {
+        let error = |message: String| Some(ViewContent::Error { message });
         let context = PluginContext {
             host: place.host.clone(),
             worktree: place.worktree.clone(),
         };
-        if let Err(why) = self.plugin_place(&context) {
+        if let Err(why) = self.plugin_place(&context, "the view is shown") {
             return error(why);
         }
         let Some(found) = self.plugin_view(&place.plugin, &place.view).await else {
             let named = crate::plugins::clip(&format!("{}.{}", place.plugin, place.view));
             return error(format!("No plugin in use has the view {named:?}"));
         };
+        let start = self.views().start(place, tokio::time::Instant::now());
+        tokio::time::sleep_until(start).await;
         let view = place.view.clone();
         let call = match found.kind {
             Kind::View => PluginCall::RenderView { view, context },
             Kind::Status => PluginCall::RenderStatus { view, context },
         };
-        let name = &found.code.name;
-        let done = self
-            .plugin_hosts
-            .call_at(&found.code, call, Some(found.seen));
-        match (done.await, found.kind) {
-            (Err(failure), _) => error(failure.to_string()),
-            (Ok(value), Kind::View) => match view::tree(&value) {
-                Ok(nodes) => ViewContent::Tree { nodes },
-                Err(why) => error(format!("{name}: {why}")),
-            },
-            (Ok(value), Kind::Status) => match view::status(&value, &found.commands) {
-                Ok(item) => ViewContent::Status { item },
-                Err(why) => error(format!("{name}: {why}")),
-            },
+        let hosts = &self.plugin_hosts;
+        let done = hosts.call_at(&found.code, call, Some(found.seen)).await;
+        if hosts.changes() != found.seen {
+            return None;
         }
+        let name = found.code.name.clone();
+        let value = match done {
+            Ok(value) => value,
+            Err(failure) => return error(failure.to_string()),
+        };
+        let (kind, commands) = (found.kind, found.commands);
+        let checked = tokio::task::spawn_blocking(move || match kind {
+            Kind::View => view::tree(&value).map(|nodes| ViewContent::Tree { nodes }),
+            Kind::Status => {
+                view::status(&value, &commands).map(|item| ViewContent::Status { item })
+            }
+        });
+        let checked = checked
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|done| done);
+        Some(checked.unwrap_or_else(|why| ViewContent::Error {
+            message: format!("{name}: {why}"),
+        }))
     }
 
     /// The view or status item `view` of the plugin in use `plugin`, as the catalog has it.
@@ -223,7 +252,7 @@ impl State {
             return Err("Plugins are this Mac's: a remote host has none".to_owned());
         }
         let action = view::action_id(action)?;
-        self.plugin_place(&context)?;
+        self.plugin_place(&context, "the action runs")?;
         let found = self.plugin_view(plugin, view).await;
         let Some(found) = found.filter(|found| found.kind == Kind::View) else {
             let named = crate::plugins::clip(&format!("{plugin}.{view}"));

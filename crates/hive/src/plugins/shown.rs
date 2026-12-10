@@ -57,9 +57,9 @@ impl<T: Clone> Shown<T> {
     /// Session `id` (its handle `handle`) shows `now` (at most [`SHOWN_LIMIT`], each once): the
     /// places it did not show before are rendered.
     pub fn show(&mut self, id: u64, handle: T, mut now: Vec<ShownView>) -> Change {
-        now.truncate(SHOWN_LIMIT);
         let mut seen = BTreeSet::new();
         now.retain(|place| seen.insert(place.clone()));
+        now.truncate(SHOWN_LIMIT);
         let before = self.sessions.remove(&id).map(|(_, shown)| shown);
         let before = before.unwrap_or_default();
         let new: Vec<ShownView> = (now.iter())
@@ -127,23 +127,46 @@ impl<T: Clone> Shown<T> {
         }
     }
 
+    /// The render of `place` running is to be made once more (what it rendered is stale).
+    pub fn again(&mut self, place: &ShownView) {
+        if let Some(again) = self.rendering.get_mut(place) {
+            *again = true;
+        }
+    }
+
     /// When the next render of `place` may start, from `now`: [`RENDERS`] a second per view.
+    /// What it keeps is bounded: a view's turn already past is no turn, and a view no app
+    /// shows any more has none.
     pub fn start(&mut self, place: &ShownView, now: Instant) -> Instant {
+        let shown: BTreeSet<(&str, &str)> = (self.sessions.values())
+            .flat_map(|(_, shown)| shown.iter())
+            .map(|p| (p.plugin.as_str(), p.view.as_str()))
+            .collect();
+        self.next.retain(|(plugin, view), next| {
+            *next > now && shown.contains(&(plugin.as_str(), view.as_str()))
+        });
         let key = (place.plugin.clone(), place.view.clone());
         let at = self.next.get(&key).map_or(now, |next| (*next).max(now));
         self.next.insert(key, at + gap());
         at
     }
 
-    /// A render of `place` ended: whether another is to run (one was asked meanwhile, and it is
-    /// still shown).
-    pub fn done(&mut self, place: &ShownView) -> bool {
+    /// A render of `place` ended: whether another is to run (one was asked meanwhile, it is
+    /// still shown, and `more` may run: the caller's passes are not spent).
+    pub fn done(&mut self, place: &ShownView, more: bool) -> bool {
         let again = self.rendering.remove(place).unwrap_or_default();
         let shown = !self.showing(place).is_empty();
-        if again && shown {
+        let next = again && shown && more;
+        if next {
             self.rendering.insert(place.clone(), false);
         }
-        again && shown
+        next
+    }
+
+    /// How many views have a turn kept ([`Shown::start`]).
+    #[cfg(test)]
+    fn turns(&self) -> usize {
+        self.next.len()
     }
 }
 

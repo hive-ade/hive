@@ -792,7 +792,7 @@ pub(super) async fn app_frame(
                 state.run_plugin_command(&session, named, context).await;
             });
         }
-        Ok(Control::ShowPluginViews { shown }) => state.show_plugin_views(session, shown),
+        Ok(Control::ShowPluginViews { shown }) => state.show_plugin_views(session, shown).await,
         // Run in the background: an action may take its plugin 30 s.
         Ok(Control::PluginAction {
             plugin,

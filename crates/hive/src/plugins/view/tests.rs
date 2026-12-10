@@ -304,17 +304,22 @@ fn markdown_links_only_to_https() {
         let why = format!("node 0: its Markdown links to {link:?}: only https links open");
         assert_eq!(md(bad), Err(why), "{bad}");
     }
-    // Clipped at 32 KiB, at a character; its line ends and tabs kept.
+    // Clipped at 32 KiB, at a character, ending in `…`; its line ends and tabs kept.
     let long = "é".repeat(MARKDOWN_BYTES);
     let ViewNode::Markdown { text } = shown(json!({"kind": "markdown", "text": long})) else {
         panic!("not Markdown");
     };
-    assert_eq!(text.len(), MARKDOWN_BYTES);
+    assert_eq!(text, format!("{}…", "é".repeat(MARKDOWN_BYTES / 2 - 2)));
     let exact = "a".repeat(MARKDOWN_BYTES);
     let ViewNode::Markdown { text } = shown(json!({"kind": "markdown", "text": exact})) else {
         panic!("not Markdown");
     };
-    assert_eq!(text.len(), MARKDOWN_BYTES);
+    assert_eq!(text, "a".repeat(MARKDOWN_BYTES));
+    let over = "a".repeat(MARKDOWN_BYTES + 1);
+    let ViewNode::Markdown { text } = shown(json!({"kind": "markdown", "text": over})) else {
+        panic!("not Markdown");
+    };
+    assert_eq!(text, format!("{}…", "a".repeat(MARKDOWN_BYTES - 3)));
     let kept = shown(json!({"kind": "markdown", "text": "a\n\tb\u{7}c"}));
     assert_eq!(
         kept,
@@ -474,4 +479,62 @@ fn the_apps_names_are_these() {
         before == now,
         "{path} was stale and has been rewritten: commit it"
     );
+}
+
+#[test]
+fn markdown_links_are_read_in_one_pass_within_their_limits() {
+    let md = |text: String| one(json!({"kind": "markdown", "text": text}));
+    // A node of nothing but `](` (the security review's): refused at once, by its first link's
+    // length or by its count.
+    for text in [
+        "](".repeat(16_384),
+        "]:".repeat(16_384),
+        "<a".repeat(16_384),
+    ] {
+        let started = std::time::Instant::now();
+        let why = md(text).unwrap_err();
+        assert!(why.starts_with("node 0: its Markdown has "), "{why}");
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
+    }
+    // Seven of them in one render (32 KiB each, within the render's 256 KiB): still at once.
+    let node = json!({"kind": "markdown", "text": "](".repeat(16_384)});
+    let items: Vec<(Option<u32>, Json)> = vec![(None, node); 7];
+    let started = std::time::Instant::now();
+    assert!(tree(&render(&items)).is_err());
+    assert!(started.elapsed() < std::time::Duration::from_millis(500));
+    // 1,024 links, and no more.
+    let link = "[a](https://e.com) ";
+    assert!(md(link.repeat(LINK_LIMIT)).is_ok());
+    assert!(md(link.repeat(LINK_LIMIT + 1)).is_err());
+    // A link is read 2,048 bytes far, and no farther: past it, refused, however it ends.
+    let far = |bytes: usize| format!("[a](https://e.com/{})", "x".repeat(bytes - 14));
+    assert!(md(far(LINK_BYTES)).is_ok());
+    assert_eq!(
+        md(far(LINK_BYTES + 1)),
+        Err("node 0: its Markdown has a link longer than 2048 bytes".into())
+    );
+    // Blanks before it count too: many of them never make a scan longer.
+    let blanks = format!("[a]({}https://e.com)", " ".repeat(LINK_BYTES));
+    assert!(md(blanks).is_err());
+    let blanks = format!("[a]({}https://e.com)", " ".repeat(10));
+    assert!(md(blanks).is_ok());
+    // A `<` before something other than a letter is no autolink.
+    assert!(md("a <1 and < b and <".to_owned()).is_ok());
+    assert!(md(format!("<{}", "a".repeat(LINK_BYTES + 5))).is_err());
+}
+
+#[test]
+fn buttons_and_status_items_need_a_label() {
+    let button =
+        |label: &str| json!({"kind": "button", "label": label, "action": "go", "style": "normal"});
+    assert_eq!(
+        one(button(" \u{200B} ")),
+        Err("node 0: a button has no label".into())
+    );
+    assert!(one(button("Go")).is_ok());
+    let row = json!({"kind": "row", "label": "web", "detail": null, "icon": null, "badge": null,
+        "state": null, "actions": [{"id": "a", "label": ""}]});
+    assert_eq!(one(row), Err("node 0: a row's button has no label".into()));
+    let item = json!({"text": " ", "icon": null, "tooltip": null, "state": null, "command": null});
+    assert_eq!(status(&item, &[]), Err("its status has no text".into()));
 }

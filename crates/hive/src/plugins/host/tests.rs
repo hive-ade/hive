@@ -473,7 +473,11 @@ async fn an_idle_process_stops_unless_held() {
     tokio::time::sleep(Duration::from_millis(900)).await;
     assert!(hosts.running("dusk"));
     hosts.hold("dusk", false);
+    assert!(!hosts.held("dusk"));
     until(|| !hosts.running("dusk")).await;
+    // Letting go of one never held keeps nothing of it.
+    hosts.hold("never", false);
+    assert!(!hosts.state().slots.contains_key("never"));
     // Stopped, not crashed: three times over, it is never turned off. Not idle long enough yet,
     // it runs.
     for _ in 0..3 {
@@ -524,7 +528,7 @@ async fn at_most_so_many_run_and_the_idlest_makes_room() {
     };
     until(|| hosts.running("busy")).await;
     let failure = call(&hosts, &a, command()).await;
-    let why = "A cannot start: 2 plugins are running and busy";
+    let why = "A cannot start: 2 plugins are running, each busy or showing a view";
     assert_eq!(failure, Err(Failure::Unavailable(why.into())));
     calling.abort();
     hosts.shutdown();

@@ -28,6 +28,9 @@ pub const TEXT_CHARS: usize = 1024;
 pub const BADGE_CHARS: usize = 32;
 /// The most bytes of a Markdown node's text (32 KiB).
 pub const MARKDOWN_BYTES: usize = 32 << 10;
+/// The most links of a Markdown node, and how far one is read.
+pub const LINK_LIMIT: usize = 1024;
+pub const LINK_BYTES: usize = 2048;
 /// The most rows and columns of a table.
 pub const TABLE_ROWS: usize = 2000;
 pub const TABLE_COLUMNS: usize = 32;
@@ -131,13 +134,23 @@ fn markdown(text: &str) -> Result<String, String> {
         c => c,
     };
     let mut kept = String::new();
+    let mut cut = false;
     for c in text.chars().map(shown) {
         if kept.len() + c.len_utf8() > MARKDOWN_BYTES {
+            cut = true;
             break;
         }
         kept.push(c);
     }
-    match destinations(&kept).into_iter().find(|link| !safe(link)) {
+    // A cut text ends in `…`, within the limit.
+    if cut {
+        while kept.len() + '…'.len_utf8() > MARKDOWN_BYTES {
+            kept.pop();
+        }
+        kept.push('…');
+    }
+    let links = destinations(&kept)?;
+    match links.into_iter().find(|link| !safe(link)) {
         Some(link) => {
             let link = super::clip(link);
             Err(format!(
@@ -149,33 +162,58 @@ fn markdown(text: &str) -> Result<String, String> {
 }
 
 /// Where the links of `text` (Markdown) lead: an inline link's or an image's destination
-/// (`](…)`), a reference's (`]: …`) and an autolink's (`<scheme:…>`). A destination inside code
-/// is found too, which only refuses more.
-fn destinations(text: &str) -> Vec<&str> {
+/// (`](…)`), a reference's (`]: …`) and an autolink's (`<scheme:…>`, a letter after the `<`).
+/// A destination inside code is found too, which only refuses more. Read in one pass: at most
+/// [`LINK_LIMIT`] links, each read at most [`LINK_BYTES`] far, else refused (so a text of
+/// nothing but `](` costs little more than a plain one).
+fn destinations(text: &str) -> Result<Vec<&str>, String> {
+    let bytes = text.as_bytes();
     let mut found = Vec::new();
-    for (at, _) in text.match_indices("](") {
-        found.push(destination(&text[at + 2..]));
+    for at in 0..bytes.len() {
+        let after = bytes.get(at + 1).copied();
+        let inline = bytes[at] == b']' && matches!(after, Some(b'(' | b':'));
+        let auto = bytes[at] == b'<' && after.is_some_and(|b| b.is_ascii_alphabetic());
+        if !(inline || auto) {
+            continue;
+        }
+        if found.len() == LINK_LIMIT {
+            return Err(format!("its Markdown has more than {LINK_LIMIT} links"));
+        }
+        let rest = match inline {
+            true => &text[at + 2..],
+            false => &text[at + 1..],
+        };
+        found.push(destination(rest, inline)?);
     }
-    for (at, _) in text.match_indices("]:") {
-        found.push(destination(&text[at + 2..]));
-    }
-    for (at, _) in text.match_indices('<') {
-        let rest = &text[at + 1..];
-        let end = rest.find(['>', ' ', '\n', '<']).unwrap_or(rest.len());
-        found.push(&rest[..end]);
-    }
-    found
+    Ok(found)
 }
 
-/// The destination at the start of `rest`, what follows `](` or `]:`: past blanks, without its
-/// `<`, up to a blank, `)` or `>`.
-fn destination(rest: &str) -> &str {
-    let rest = rest.trim_start_matches([' ', '\t', '\n']);
-    let rest = rest.strip_prefix('<').unwrap_or(rest);
-    let end = rest
-        .find(|c: char| c.is_whitespace() || c == ')' || c == '>')
-        .unwrap_or(rest.len());
-    &rest[..end]
+/// The destination at the start of `rest`: what follows `](` or `]:` (`inline`), past blanks
+/// and without its `<`, up to a blank, `)` or `>`; what follows an autolink's `<`, up to a
+/// blank, `<` or `>`. Read at most [`LINK_BYTES`] into `rest`: a longer one is refused.
+fn destination(rest: &str, inline: bool) -> Result<&str, String> {
+    let bytes = rest.as_bytes();
+    let mut start = 0;
+    if inline {
+        while start < LINK_BYTES && bytes.get(start).is_some_and(|b| b" \t\n".contains(b)) {
+            start += 1;
+        }
+        start += usize::from(bytes.get(start) == Some(&b'<'));
+    }
+    let ends = |b: u8| match inline {
+        true => b.is_ascii_whitespace() || b == b')' || b == b'>',
+        false => b.is_ascii_whitespace() || b == b'<' || b == b'>',
+    };
+    let mut end = start;
+    while end < bytes.len() && !ends(bytes[end]) {
+        if end >= LINK_BYTES {
+            return Err(format!(
+                "its Markdown has a link longer than {LINK_BYTES} bytes"
+            ));
+        }
+        end += 1;
+    }
+    Ok(&rest[start..end])
 }
 
 /// Whether the link `link` may stay: one that names no scheme (relative: the app shows it as
@@ -191,6 +229,15 @@ fn safe(link: &str) -> bool {
         || link
             .get(..8)
             .is_some_and(|start| start.eq_ignore_ascii_case("https://"))
+}
+
+/// `label` as one line, refused when nothing of it shows: `what`'s.
+fn labelled(label: &str, what: &str) -> Result<String, String> {
+    let label = line(label, TEXT_CHARS);
+    match label.trim().is_empty() {
+        true => Err(format!("{what} has no label")),
+        false => Ok(label),
+    }
 }
 
 /// `icon`, when it is one of [`ICONS`].
@@ -238,7 +285,7 @@ fn row(row: ViewRow) -> Result<ViewRow, String> {
     let actions = (row.actions.into_iter())
         .map(|mut button| {
             button.id = action(button.id)?;
-            button.label = line(&button.label, TEXT_CHARS);
+            button.label = labelled(&button.label, "a row's button")?;
             Ok(button)
         })
         .collect::<Result<_, String>>()?;
@@ -288,7 +335,7 @@ fn node(node: ViewNode) -> Result<ViewNode, String> {
             action: id,
             style,
         } => ViewNode::Button {
-            label: line(&label, TEXT_CHARS),
+            label: labelled(&label, "a button")?,
             action: action(id)?,
             style,
         },
@@ -377,8 +424,12 @@ pub fn status(value: &Json, commands: &[String]) -> Result<StatusItem, String> {
         let command = super::clip(command);
         return Err(format!("its status runs {command:?}, none of its commands"));
     }
+    let text = line(&item.text, STATUS_CHARS);
+    if text.trim().is_empty() {
+        return Err("its status has no text".to_owned());
+    }
     Ok(StatusItem {
-        text: line(&item.text, STATUS_CHARS),
+        text,
         icon: icon(item.icon)?,
         tooltip: item.tooltip.map(|tip| lines(&tip, TOOLTIP_CHARS)),
         state: state(item.state)?,

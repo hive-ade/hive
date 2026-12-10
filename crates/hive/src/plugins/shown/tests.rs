@@ -41,8 +41,8 @@ fn a_place_newly_shown_renders_and_holds_its_plugin() {
     // A second app showing the place being rendered: one more after it.
     let change = shown.show(2, 20, vec![other.clone()]);
     assert_eq!(change.render, Vec::<ShownView>::new());
-    assert!(shown.done(&other));
-    assert!(!shown.done(&other));
+    assert!(shown.done(&other, true));
+    assert!(!shown.done(&other, true));
     let mut both = shown.showing(&other);
     both.sort_unstable();
     assert_eq!(both, [10, 20]);
@@ -79,7 +79,7 @@ fn a_refresh_renders_each_place_of_the_view_once_coalesced() {
     shown.show(2, 2, vec![a.clone(), b.clone()]);
     // `a` was asked twice (both apps): it renders once more.
     for place in [&a, &a, &b, &count, &other] {
-        shown.done(place);
+        shown.done(place, true);
     }
     // Every place of the view, each once.
     assert_eq!(
@@ -91,18 +91,18 @@ fn a_refresh_renders_each_place_of_the_view_once_coalesced() {
         shown.refresh("docker", Some("list")),
         Vec::<ShownView>::new()
     );
-    assert!(shown.done(&a));
-    assert!(!shown.done(&a));
+    assert!(shown.done(&a, true));
+    assert!(!shown.done(&a, true));
     // Every view of a plugin.
-    assert!(shown.done(&b));
-    assert!(!shown.done(&b));
+    assert!(shown.done(&b, true));
+    assert!(!shown.done(&b, true));
     let all = shown.refresh("docker", None);
     assert_eq!(all, [count.clone(), a.clone(), b.clone()]);
     assert_eq!(shown.refresh("none", None), Vec::<ShownView>::new());
     // A render asked again whose place is no longer shown does not run again.
     shown.refresh("docker", Some("count"));
     shown.show(1, 1, vec![other]);
-    assert!(!shown.done(&count));
+    assert!(!shown.done(&count, true));
 }
 
 #[test]
@@ -112,6 +112,7 @@ fn renders_of_one_view_start_ten_a_second() {
     let a = at("docker", "list", "/a");
     let b = at("docker", "list", "/b");
     let other = at("docker", "count", "/a");
+    shown.show(1, 1, vec![a.clone(), b.clone(), other.clone()]);
     assert_eq!(shown.start(&a, now), now);
     // The next one, of any place of the view, a tenth of a second later; another view at once.
     let tenth = Duration::from_millis(100);
@@ -122,4 +123,37 @@ fn renders_of_one_view_start_ten_a_second() {
     let later = now + Duration::from_secs(5);
     assert_eq!(shown.start(&a, later), later);
     assert_eq!(gap(), tenth);
+}
+
+#[test]
+fn a_render_ends_when_its_passes_are_spent() {
+    let mut shown: Shown<u32> = Shown::default();
+    let a = at("docker", "list", "/a");
+    shown.show(1, 1, vec![a.clone()]);
+    // Asked again while rendering, but no pass left: it ends, and the next ask starts one.
+    assert_eq!(shown.refresh("docker", None), Vec::<ShownView>::new());
+    assert!(!shown.done(&a, false));
+    assert_eq!(shown.refresh("docker", None), std::slice::from_ref(&a));
+}
+
+#[test]
+fn the_turns_kept_stay_bounded() {
+    let mut shown: Shown<u32> = Shown::default();
+    let now = Instant::now();
+    // Views shown one after the other: only those shown and still waiting keep a turn.
+    for i in 0..1000 {
+        let place = at("p", &format!("v{i}"), "/w");
+        shown.show(1, 1, vec![place.clone()]);
+        shown.start(&place, now + Duration::from_millis(i));
+        assert!(shown.turns() <= 1, "{}", shown.turns());
+    }
+    let a = at("p", "a", "/w");
+    let b = at("p", "b", "/w");
+    shown.show(1, 1, vec![a.clone(), b.clone()]);
+    shown.start(&a, now);
+    shown.start(&b, now);
+    assert_eq!(shown.turns(), 2);
+    // Past their turns: dropped at the next start.
+    shown.start(&a, now + Duration::from_secs(5));
+    assert_eq!(shown.turns(), 1);
 }
