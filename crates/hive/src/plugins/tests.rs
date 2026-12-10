@@ -1713,3 +1713,118 @@ fn the_mock_transports_grammars_are_written_by_the_service() {
     stale.then(|| std::fs::write(path, &now).unwrap());
     assert!(!stale, "{path} was stale and has been rewritten: commit it");
 }
+
+/// Hive's example plugin (31.2k, spike §12): `plugins/example-prisma-dusk`, data only.
+const EXAMPLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../plugins/example-prisma-dusk"
+);
+
+/// The example plugin's files, copied into `hive`'s plugins as an install copies them, and
+/// read as installed from `/home/mock/plugins/example-prisma-dusk` and switched on.
+fn example_installed(hive: &Hive) -> Catalog {
+    let id = "prisma-dusk";
+    let files = [manifest::FILE, "grammars/prisma.json", "themes/dusk.json"];
+    for file in files {
+        let text = std::fs::read_to_string(Path::new(EXAMPLE).join(file)).unwrap();
+        write(&hive.dir.join(id), &[(file, &text)]);
+    }
+    let path = abs("home/mock/plugins/example-prisma-dusk");
+    hive.install(json!({id: {"enabled": true, "source": {"kind": "folder", "path": path}}}));
+    hive.read()
+}
+
+/// The example plugin passes the check whole, adds what its manifest says and asks nothing:
+/// a data plugin (no code, no permission).
+#[test]
+fn the_example_plugin_is_data_only_and_passes_its_check() {
+    let checked = check(Path::new(EXAMPLE));
+    assert_eq!(checked.problems, Vec::<String>::new());
+    assert!(checked.usable());
+    assert!(!checked.code);
+    let manifest = checked.manifest.unwrap();
+    assert!(manifest.permissions.is_empty());
+    assert!(!manifest.has_logic());
+    assert_eq!(
+        adds(&manifest, false),
+        "1 grammar, 1 theme, 1 layout change"
+    );
+    let names: Vec<&str> = checked.grammars.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["Prisma"]);
+}
+
+/// The mock transport's example plugin (31.2k, `src/transport/mockExample.json`), written by
+/// the service's own code from `plugins/example-prisma-dusk`, so the app's tests and the e2e
+/// run what the service would send once it is installed: the plugin as listed (its source left
+/// to the mock), its grammar as checked, its theme listed and resolved, and the layout with its
+/// one change.
+#[test]
+fn the_mock_transports_example_plugin_is_written_by_the_service() {
+    let hive = Hive::new();
+    let catalog = example_installed(&hive);
+    assert_eq!(problems(&catalog), Vec::<(String, String)>::new());
+    let Control::Plugins { plugins } = catalog.list() else {
+        unreachable!()
+    };
+    let Control::PluginGrammars { grammars } = catalog.grammars() else {
+        unreachable!()
+    };
+    let empty = temp();
+    let themes = crate::theme::Catalog::read_with(empty.path(), &catalog.themes());
+    let Control::Themes { themes: listed, .. } = themes.list() else {
+        unreachable!()
+    };
+    let id = "prisma-dusk.dusk";
+    let info = listed.into_iter().find(|t| t.id == id).unwrap();
+    let resolved = themes.resolve(id, hive_protocol::theme::Appearance::Dark);
+    // A theme of its own, readable: every colour it sets passes the contrast checks.
+    assert_eq!(info.problems, 0);
+    assert!(!resolved.fallback);
+    assert_eq!(resolved.problems, Vec::<String>::new());
+    assert_eq!(resolved.warnings, []);
+    assert_eq!(
+        resolved.vars.get("--bg").map(String::as_str),
+        Some("#24212e")
+    );
+    // The settings' own `layout` as a new settings file has it (`LayoutSettings::default()`).
+    let user = hive_protocol::plugin::LayoutSettings::default().0;
+    let layout = layout::resolve(&catalog, &user);
+    let Control::Layout {
+        ref changes,
+        ref problems,
+        ..
+    } = layout
+    else {
+        unreachable!()
+    };
+    assert_eq!(problems, &Vec::<String>::new());
+    let made: Vec<(&str, &str, Option<&str>, u64)> = (changes.iter())
+        .map(|c| (c.id.as_str(), c.by.as_str(), c.to.as_deref(), c.order))
+        .collect();
+    assert_eq!(
+        made,
+        [("panel.scripts", "prisma-dusk", Some("panel.rail"), 1)]
+    );
+
+    let mut plugin = serde_json::to_value(&plugins[0]).unwrap();
+    // Where it was installed from is the mock's, which installs it from any folder so named.
+    plugin["source"] = Json::Null;
+    let mut layout = serde_json::to_value(&layout).unwrap();
+    layout.as_object_mut().unwrap().remove("type");
+    let fixture = json!({
+        "plugin": plugin,
+        "grammars": grammars,
+        "theme": {"info": info, "resolved": resolved},
+        "layout": layout,
+    });
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../src/transport/mockExample.json"
+    );
+    let before = std::fs::read_to_string(path).unwrap_or_default();
+    let now = serde_json::to_string_pretty(&fixture).unwrap() + "\n";
+    // Written only when it changed, as the mock's themes are.
+    let stale = before != now;
+    stale.then(|| std::fs::write(path, &now).unwrap());
+    assert!(!stale, "{path} was stale and has been rewritten: commit it");
+}

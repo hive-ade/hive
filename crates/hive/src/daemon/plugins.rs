@@ -315,10 +315,8 @@ impl State {
             if watches.contains_key(&folder) {
                 continue;
             }
-            // Made before the plugins are sent: an edit made once they arrive is seen.
-            let watch = dev_watch(&folder).await;
             let state = Arc::downgrade(self);
-            let task = tokio::spawn(watch_dev(state, watch));
+            let task = tokio::spawn(watch_dev(state, folder.clone()));
             watches.insert(folder, task);
         }
     }
@@ -333,30 +331,26 @@ fn shown(c: char) -> char {
     }
 }
 
-/// A watch of the dev plugin's `folder`, made off the runtime's threads (it walks the folder);
-/// `None` when it can't be watched: its edits are then read again only when asked.
-async fn dev_watch(folder: &Path) -> Option<crate::theme::folder::Watch> {
-    let at = folder.to_path_buf();
+/// Pokes the plugins' reload each time the dev plugin's `folder` changes, while the service
+/// lives; a folder that can't be watched is only read again when asked. The watch is made off
+/// the runtime's threads: it walks the folder. Once it is in place the folder is read again
+/// once: the read that found it came first, so an edit made before the watch had no event.
+async fn watch_dev(state: std::sync::Weak<State>, folder: PathBuf) {
+    let at = folder.clone();
     let made = tokio::task::spawn_blocking(move || crate::theme::folder::Watch::recursive(&at));
     let watch = made.await.map_err(std::io::Error::other);
-    match watch.and_then(std::convert::identity) {
-        Ok(watch) => Some(watch),
+    let mut watch = match watch.and_then(std::convert::identity) {
+        Ok(watch) => watch,
         Err(err) => {
             let shown = folder.display();
-            eprintln!("hive: warning: cannot watch the dev plugin {shown}: {err}");
-            None
+            return eprintln!("hive: warning: cannot watch the dev plugin {shown}: {err}");
         }
-    }
-}
-
-/// Pokes the plugins' reload each time `watch` sees its dev plugin's folder change, while the
-/// service lives.
-async fn watch_dev(state: std::sync::Weak<State>, watch: Option<crate::theme::folder::Watch>) {
-    let Some(mut watch) = watch else { return };
+    };
     loop {
+        let Some(live) = state.upgrade() else { return };
+        live.plugins_poke.notify_one();
+        drop(live);
         watch.changed().await;
-        let Some(state) = state.upgrade() else { return };
-        state.plugins_poke.notify_one();
     }
 }
 

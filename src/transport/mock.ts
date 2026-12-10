@@ -46,7 +46,7 @@ import type { Transport } from ".";
 import { createMockCode, MOCK_LIBRARY, MOCK_LIBRARY_TEXT, wholeWords } from "./mockCode";
 import { createMockGit } from "./mockGit";
 import grammarsFixture from "./mockGrammars.json";
-import { mockPlugins } from "./mockPlugins";
+import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
@@ -1492,17 +1492,43 @@ export function createMockTransport(
    */
   /** Its plugins (31.2i): sent after the themes, as the service does (31.2a). */
   const plugins = mockPlugins(options.plugins);
+  /** Whether the example plugin (31.2k) is in use, as last sent. */
+  let example = false;
+  /** The plugins' grammars: Dusk's, then the example's while it is in use. */
+  const grammars = (): ServiceMessage => ({
+    type: "plugin_grammars",
+    grammars: example ? [...MOCK_GRAMMARS, ...MOCK_EXAMPLE.grammars] : MOCK_GRAMMARS,
+  });
+  /** The layout: the example's while it is in use, else the default or "Tidy bar"'s. */
+  const layout = (): ServiceMessage =>
+    example ? { type: "layout", ...MOCK_EXAMPLE.layout } : mockLayout(options.tidy === true);
   const settingsAndThemes = () => {
     later(settingsMessage());
     later(themes.themes());
     later(themes.theme(settings.appearance));
     const plugins = options.tidy ? [...(options.plugins ?? []), MOCK_TIDY] : options.plugins;
     if (plugins) later({ type: "plugins", plugins });
-    later({ type: "plugin_grammars", grammars: MOCK_GRAMMARS });
-    later(mockLayout(options.tidy === true));
+    later(grammars());
+    later(layout());
   };
   const answer = (messages: ServiceMessage[]) => {
     for (const message of messages) later(message);
+  };
+  /**
+   * A plugin request's answer; then, when it put the example plugin in use or out of it (31.2k),
+   * what the service's read of the plugins sends again: the themes and the theme shown, the
+   * grammars and the layout.
+   */
+  const pluginsChanged = (messages: ServiceMessage[]) => {
+    answer(messages);
+    const now = plugins.inUse(MOCK_EXAMPLE.plugin.id);
+    if (now === example) return;
+    example = now;
+    themes.plugin(MOCK_EXAMPLE.theme, now);
+    later(themes.themes());
+    later(themes.theme(settings.appearance));
+    later(grammars());
+    later(layout());
   };
   // The language servers (30.2a): `trust_project` is kept in the settings, as the service does.
   const code = createMockCode(
@@ -2043,16 +2069,16 @@ export function createMockTransport(
       answer(plugins.install(from));
     },
     async confirmPlugin(review) {
-      answer(plugins.confirm(review));
+      pluginsChanged(plugins.confirm(review));
     },
     async cancelPlugin(review) {
       plugins.cancel(review);
     },
     async removePlugin(id) {
-      answer(plugins.remove(id));
+      pluginsChanged(plugins.remove(id));
     },
     async enablePlugin(id, enabled) {
-      answer(plugins.enable(id, enabled));
+      pluginsChanged(plugins.enable(id, enabled));
     },
     async grantPlugin(id, permission, granted) {
       answer(plugins.grant(id, permission, granted));

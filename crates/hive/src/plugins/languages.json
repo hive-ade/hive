@@ -32,15 +32,6 @@
     ]
   },
   {
-    "name": "Prisma",
-    "alias": [
-      "prisma"
-    ],
-    "extensions": [
-      "prisma"
-    ]
-  },
-  {
     "name": "GraphQL",
     "alias": [
       "gql",

@@ -611,6 +611,27 @@ fn hive_plugin_check_says_what_it_found() {
     );
 }
 
+/// Hive's example plugin (31.2k) passes `hive plugin check` as it is in the repository: CI runs
+/// this through the built `hive`, so an example that stops passing fails the gates.
+#[test]
+fn hive_plugin_check_passes_the_example_plugin() {
+    let env = Env::new();
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../plugins/example-prisma-dusk"
+    );
+    let out = env
+        .hive()
+        .args(["plugin", "check", folder])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "prisma-dusk 1.0.0: Prisma Dusk\nadds: 1 grammar, 1 theme, 1 layout change\nok\n"
+    );
+    assert_eq!(out.status.code(), Some(0));
+}
+
 /// A plugin folder of `id` at `version` with one grammar, asking `permissions`.
 fn full(dir: &Path, id: &str, version: &str, permissions: serde_json::Value) {
     let manifest = json!({"schema": 1, "api": "1.0", "id": id, "name": "Dusk",

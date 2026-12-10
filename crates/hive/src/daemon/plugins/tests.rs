@@ -690,19 +690,30 @@ async fn a_plugins_log_is_shown_as_text_and_turning_it_on_again_forgets_its_cras
     ));
 }
 
+/// The plugins were read (and sent) before the watch was in place: an edit made meanwhile has no
+/// event, so once watching the folder is read again, unchanged or not.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_dev_plugins_watch_ends_at_its_first_change_once_the_service_is_gone() {
+async fn a_dev_plugins_folder_is_read_again_once_watched() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("dusk");
     std::fs::create_dir_all(&folder).unwrap();
-    // A folder that is not there is not watched: nothing to wait for.
-    let missing = dev_watch(&dir.path().join("gone")).await;
-    assert!(missing.is_none());
-    watch_dev(std::sync::Weak::new(), missing).await;
-    let made = dev_watch(&folder).await;
-    assert!(made.is_some());
-    let watch = tokio::spawn(watch_dev(std::sync::Weak::new(), made));
-    // Changed until it ends.
+    let state = test_state(dir.path());
+    // Past the folder's own making, which FSEvents may still report to a watch made at once.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let watch = tokio::spawn(watch_dev(Arc::downgrade(&state), folder));
+    let read = tokio::time::timeout(Duration::from_secs(20), state.plugins_poke.notified()).await;
+    watch.abort();
+    assert!(read.is_ok(), "not read again once watched");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dev_plugins_watch_ends_once_the_service_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("dusk");
+    std::fs::create_dir_all(&folder).unwrap();
+    let watch = tokio::spawn(watch_dev(std::sync::Weak::new(), folder.clone()));
+    // Changed until it ends (its watch is made off the runtime's threads first): with no service
+    // to read the folder again, it ends once watching, changed or not.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     let mut n = 0;
     while !watch.is_finished() {

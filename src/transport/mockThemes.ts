@@ -57,6 +57,21 @@ export function mockThemes() {
       };
       list.push(info);
     },
+    /**
+     * A plugin's theme listed and resolved while the plugin is in use, else gone (31.2k): a
+     * setting that still names it then shows the built-in, as the service's fallback.
+     */
+    plugin(theme: { info: ThemeInfo; resolved: ResolvedTheme }, inUse: boolean) {
+      const { id } = theme.info;
+      const at = list.findIndex((t) => t.id === id);
+      if (at >= 0) list.splice(at, 1);
+      delete slots.dark[id];
+      delete slots.light[id];
+      if (!inUse) return;
+      list.push(theme.info);
+      slots.dark[id] = theme.resolved;
+      slots.light[id] = theme.resolved;
+    },
     /** `dusk.json` edited on disk: what the watch then resolves. */
     edit() {
       slots.dark.dusk = THEMES.edited;

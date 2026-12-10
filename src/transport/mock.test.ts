@@ -51,7 +51,7 @@ import {
   mockVersion,
   sharedHere,
 } from "./mock";
-import { mockPlugins } from "./mockPlugins";
+import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
 
@@ -2575,4 +2575,70 @@ test("the plugin requests are answered by its plugins (31.2i)", async () => {
     { type: "plugins" },
     { type: "plugin_problems" },
   ]);
+});
+
+test("the example plugin installed adds its grammar, theme and layout, gone once off (31.2k)", async () => {
+  const { transport, messages } = await connected();
+  const after = async (act: () => Promise<void>) => {
+    messages.length = 0;
+    await act();
+    await tick();
+    return [...messages];
+  };
+  const [review] = await after(() =>
+    transport.installPlugin({ kind: "folder", path: "/src/example-prisma-dusk" }),
+  );
+  const number = review?.type === "plugin_review" ? review.review.review : 0;
+  const installed = await after(() => transport.confirmPlugin(number));
+  expect(installed.map((m) => m.type)).toEqual([
+    "plugins",
+    "themes",
+    "theme",
+    "plugin_grammars",
+    "layout",
+  ]);
+  const themes = installed.find((m) => m.type === "themes");
+  expect(themes?.type === "themes" && themes.themes.at(-1)).toEqual(MOCK_EXAMPLE.theme.info);
+  expect(installed.find((m) => m.type === "plugin_grammars")).toEqual({
+    type: "plugin_grammars",
+    grammars: [...MOCK_GRAMMARS, ...MOCK_EXAMPLE.grammars],
+  });
+  expect(installed.find((m) => m.type === "layout")).toEqual({
+    type: "layout",
+    ...MOCK_EXAMPLE.layout,
+  });
+  // Its theme can be chosen, and is shown.
+  await transport.setSettings({
+    ...DEFAULT_SETTINGS,
+    appearance: { ...DEFAULT_SETTINGS.appearance, theme: "prisma-dusk.dusk" },
+  });
+  await tick();
+  expect([...messages].reverse().find((m) => m.type === "theme")).toMatchObject({
+    type: "theme",
+    dark: { id: "prisma-dusk.dusk", fallback: false },
+  });
+  // A reloaded UI gets what it adds again.
+  messages.length = 0;
+  await transport.getSettings();
+  await tick();
+  expect(messages.find((m) => m.type === "plugin_grammars")).toEqual({
+    type: "plugin_grammars",
+    grammars: [...MOCK_GRAMMARS, ...MOCK_EXAMPLE.grammars],
+  });
+  // Another plugin's switch sends nothing more.
+  expect((await after(() => transport.enablePlugin("dusk", false))).map((m) => m.type)).toEqual([
+    "plugins",
+  ]);
+  // Switched off: no grammar, theme or layout of its own; its theme falls back to the built-in.
+  const off = await after(() => transport.enablePlugin("prisma-dusk", false));
+  const listed = off.find((m) => m.type === "themes");
+  expect(listed?.type === "themes" && listed.themes.map((t) => t.id)).not.toContain(
+    "prisma-dusk.dusk",
+  );
+  expect(off.find((m) => m.type === "theme")).toMatchObject({ dark: { id: "one-dark" } });
+  expect(off.find((m) => m.type === "plugin_grammars")).toEqual({
+    type: "plugin_grammars",
+    grammars: MOCK_GRAMMARS,
+  });
+  expect(off.find((m) => m.type === "layout") as ServiceMessage).toEqual(mockLayout(false));
 });

@@ -1,0 +1,616 @@
+{
+  "grammars": [
+    {
+      "comment": {
+        "line": "//"
+      },
+      "file": "grammars/prisma.json",
+      "files": [
+        "*.prisma"
+      ],
+      "name": "Prisma",
+      "plugin": "prisma-dusk",
+      "states": {
+        "args": [
+          {
+            "match": "//.*",
+            "token": "comment"
+          },
+          {
+            "match": "@@?[\\w.]+",
+            "token": "type"
+          },
+          {
+            "match": "\"(?:[^\"\\\\]|\\\\.)*\"?",
+            "token": "string"
+          },
+          {
+            "match": "-?\\d+(?:\\.\\d+)?",
+            "token": "type"
+          },
+          {
+            "match": "(?:true|false)\\b",
+            "token": "constant"
+          },
+          {
+            "match": "\\w+\\(",
+            "push": "args",
+            "token": "function"
+          },
+          {
+            "match": "\\w+",
+            "token": "name"
+          },
+          {
+            "match": "\\(",
+            "push": "args",
+            "token": "plain"
+          },
+          {
+            "match": "\\)",
+            "pop": true,
+            "token": "plain"
+          },
+          {
+            "match": "[?\\[\\]=]",
+            "token": "operator"
+          }
+        ],
+        "config": [
+          {
+            "match": "//.*",
+            "token": "comment"
+          },
+          {
+            "match": "@@?[\\w.]+",
+            "token": "type"
+          },
+          {
+            "match": "\"(?:[^\"\\\\]|\\\\.)*\"?",
+            "token": "string"
+          },
+          {
+            "match": "-?\\d+(?:\\.\\d+)?",
+            "token": "type"
+          },
+          {
+            "match": "(?:true|false)\\b",
+            "token": "constant"
+          },
+          {
+            "match": "\\w+\\(",
+            "push": "args",
+            "token": "function"
+          },
+          {
+            "match": "\\w+",
+            "token": "name"
+          },
+          {
+            "match": "\\(",
+            "push": "args",
+            "token": "plain"
+          },
+          {
+            "match": "\\}",
+            "next": "start",
+            "token": "plain"
+          },
+          {
+            "match": "[?\\[\\]=]",
+            "token": "operator"
+          }
+        ],
+        "config-name": [
+          {
+            "match": "//.*",
+            "token": "comment"
+          },
+          {
+            "match": "\\w+",
+            "next": "config",
+            "token": "type"
+          },
+          {
+            "match": "\\{",
+            "next": "config",
+            "token": "plain"
+          },
+          {
+            "match": "\\}",
+            "next": "start",
+            "token": "plain"
+          }
+        ],
+        "enum": [
+          {
+            "match": "//.*",
+            "token": "comment"
+          },
+          {
+            "match": "@@?[\\w.]+",
+            "token": "type"
+          },
+          {
+            "match": "\"(?:[^\"\\\\]|\\\\.)*\"?",
+            "token": "string"
+          },
+          {
+            "match": "-?\\d+(?:\\.\\d+)?",
+            "token": "type"
+          },
+          {
+            "match": "(?:true|false)\\b",
+            "token": "constant"
+          },
+          {
+            "match": "^[ \\t]*(?:true|false)\\b",
+            "token": "constant"
+          },
+          {
+            "match": "\\w+\\(",
+            "push": "args",
+            "token": "function"
+          },
+          {
+            "match": "^[ \\t]*[A-Za-z_]\\w*\\(",
+            "push": "args",
+            "token": "function"
+          },
+          {
+            "match": "^[ \\t]*[A-Za-z_]\\w*",
+            "token": "constant"
+          },
+          {
+            "match": "\\w+",
+            "token": "name"
+          },
+          {
+            "match": "\\(",
+            "push": "args",
+            "token": "plain"
+          },
+          {
+            "match": "\\}",
+            "next": "start",
+            "token": "plain"
+          },
+          {
+            "match": "[?\\[\\]=]",
+            "token": "operator"
+          }
+        ],
+        "enum-name": [
+          {
+            "match": "//.*",
+            "token": "comment"
+          },
+          {
+            "match": "\\w+",
+            "next": "enum",
+            "token": "type"
+          },
+          {
+            "match": "\\{",
+            "next": "enum",
+            "token": "plain"
+          },
+          {
+            "match": "\\}",
+            "next": "start",
+            "token": "plain"
+          }
+        ],
+        "model": [
+          {
+            "match": "//.*",
+            "token": "comment"
+          },
+          {
+            "match": "@@?[\\w.]+",
+            "token": "type"
+          },
+          {
+            "match": "\"(?:[^\"\\\\]|\\\\.)*\"?",
+            "token": "string"
+          },
+          {
+            "match": "-?\\d+(?:\\.\\d+)?",
+            "token": "type"
+          },
+          {
+            "match": "(?:true|false)\\b",
+            "token": "constant"
+          },
+          {
+            "match": "^[ \\t]*(?:true|false)\\b",
+            "token": "constant"
+          },
+          {
+            "match": "\\w+\\(",
+            "push": "args",
+            "token": "function"
+          },
+          {
+            "match": "^[ \\t]*[A-Za-z_]\\w*\\(",
+            "push": "args",
+            "token": "function"
+          },
+          {
+            "match": "^[ \\t]*[A-Za-z_]\\w*",
+            "token": "name"
+          },
+          {
+            "match": "\\w+",
+            "token": "type"
+          },
+          {
+            "match": "\\(",
+            "push": "args",
+            "token": "plain"
+          },
+          {
+            "match": "\\}",
+            "next": "start",
+            "token": "plain"
+          },
+          {
+            "match": "[?\\[\\]=]",
+            "token": "operator"
+          }
+        ],
+        "model-name": [
+          {
+            "match": "//.*",
+            "token": "comment"
+          },
+          {
+            "match": "\\w+",
+            "next": "model",
+            "token": "type"
+          },
+          {
+            "match": "\\{",
+            "next": "model",
+            "token": "plain"
+          },
+          {
+            "match": "\\}",
+            "next": "start",
+            "token": "plain"
+          }
+        ],
+        "start": [
+          {
+            "match": "//.*",
+            "token": "comment"
+          },
+          {
+            "match": "(?:model|type|view)\\b",
+            "next": "model-name",
+            "token": "keyword"
+          },
+          {
+            "match": "enum\\b",
+            "next": "enum-name",
+            "token": "keyword"
+          },
+          {
+            "match": "(?:generator|datasource)\\b",
+            "next": "config-name",
+            "token": "keyword"
+          },
+          {
+            "match": "@@?[\\w.]+",
+            "token": "type"
+          },
+          {
+            "match": "\"(?:[^\"\\\\]|\\\\.)*\"?",
+            "token": "string"
+          },
+          {
+            "match": "-?\\d+(?:\\.\\d+)?",
+            "token": "type"
+          },
+          {
+            "match": "(?:true|false)\\b",
+            "token": "constant"
+          },
+          {
+            "match": "\\w+\\(",
+            "push": "args",
+            "token": "function"
+          },
+          {
+            "match": "\\w+",
+            "token": "name"
+          },
+          {
+            "match": "\\(",
+            "push": "args",
+            "token": "plain"
+          },
+          {
+            "match": "[?\\[\\]=]",
+            "token": "operator"
+          }
+        ]
+      }
+    }
+  ],
+  "layout": {
+    "changes": [
+      {
+        "by": "prisma-dusk",
+        "id": "panel.scripts",
+        "order": 1,
+        "to": "panel.rail"
+      }
+    ],
+    "problems": [],
+    "slots": {
+      "panel.rail": [
+        "panel.files",
+        "panel.scripts",
+        "panel.changes",
+        "panel.comments",
+        "panel.references",
+        "panel.pulls",
+        "panel.actions",
+        "panel.sessions"
+      ],
+      "statusbar.left": [
+        "statusbar.connection"
+      ],
+      "statusbar.right": [
+        "statusbar.joined",
+        "statusbar.account",
+        "statusbar.usage",
+        "statusbar.version"
+      ],
+      "titlebar.left": [],
+      "titlebar.right": [
+        "titlebar.presence",
+        "titlebar.update",
+        "titlebar.pending"
+      ]
+    }
+  },
+  "plugin": {
+    "adds": "1 grammar, 1 theme, 1 layout change",
+    "asks": [],
+    "commands": [],
+    "contributes": {
+      "code": false,
+      "commands": 0,
+      "grammars": 1,
+      "layout": 1,
+      "servers": 0,
+      "settings": 0,
+      "status": 0,
+      "themes": 1,
+      "views": 0
+    },
+    "description": "The Prisma schema language, the Dusk theme, and the Scripts view next to Files.",
+    "enabled": true,
+    "granted": {
+      "agents": false,
+      "files": false,
+      "network": [],
+      "notify": false,
+      "process": []
+    },
+    "id": "prisma-dusk",
+    "name": "Prisma Dusk",
+    "permissions": {
+      "agents": false,
+      "files": false,
+      "network": [],
+      "notify": false,
+      "process": []
+    },
+    "source": null,
+    "stopped": null,
+    "usable": true,
+    "version": "1.0.0"
+  },
+  "theme": {
+    "info": {
+      "appearance": "dark",
+      "builtin": false,
+      "id": "prisma-dusk.dusk",
+      "name": "Dusk",
+      "plugin": {
+        "id": "prisma-dusk",
+        "name": "Prisma Dusk"
+      },
+      "problems": 0
+    },
+    "resolved": {
+      "appearance": "dark",
+      "colorblind_vars": {
+        "--diff-added": "#85beff",
+        "--diff-added-line": "#85beff1f",
+        "--diff-added-text": "#85beff40",
+        "--diff-modified": "#e5c890",
+        "--diff-removed": "#f7ad6e",
+        "--diff-removed-line": "#f7ad6e1f",
+        "--diff-removed-text": "#f7ad6e40",
+        "--diff-renamed": "#b4bac6"
+      },
+      "fallback": false,
+      "hints": [],
+      "id": "prisma-dusk.dusk",
+      "name": "Dusk",
+      "problems": [],
+      "terminal": {
+        "colors": {
+          "activeMatchBackground": "#958564",
+          "activeMatchBorder": "#dec184",
+          "activeMatchColorOverviewRuler": "#e08a5a",
+          "background": "#24212e",
+          "black": "#3b414d",
+          "blue": "#74ade8",
+          "brightBlack": "#5d636f",
+          "brightBlue": "#74ade8",
+          "brightCyan": "#6eb4bf",
+          "brightGreen": "#a1c181",
+          "brightMagenta": "#b477cf",
+          "brightRed": "#d07277",
+          "brightWhite": "#dce0e5",
+          "brightYellow": "#dec184",
+          "cursor": "#dce0e5",
+          "cursorAccent": "#24212e",
+          "cyan": "#6eb4bf",
+          "foreground": "#e6e1ef",
+          "green": "#a1c181",
+          "magenta": "#b477cf",
+          "matchBackground": "#5f594b",
+          "matchOverviewRuler": "#dec184",
+          "red": "#d07277",
+          "scrollbarSliderActiveBackground": "#4f5563",
+          "scrollbarSliderBackground": "#454a56",
+          "scrollbarSliderHoverBackground": "#4f5563",
+          "selectionBackground": "#454a56",
+          "white": "#a9afbc",
+          "yellow": "#dec184"
+        },
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_size": 13.0,
+        "line_height": 1.2
+      },
+      "vars": {
+        "--accent": "#e8a87c",
+        "--accent-disabled": "#3e4a5c",
+        "--accent-hover": "#f0b994",
+        "--active-line": "#ffffff08",
+        "--backdrop": "#1214188c",
+        "--bar": "#1b1924",
+        "--bar-h": "34px",
+        "--bg": "#24212e",
+        "--border": "#3a3448",
+        "--border-subtle": "#2d2939",
+        "--border-w": "1px",
+        "--button-ghost-h": "24px",
+        "--button-h": "28px",
+        "--close-hover": "#c42b1c",
+        "--danger-hover": "#db8a8e",
+        "--diff-added": "#a4c384",
+        "--diff-added-line": "#a1c1811f",
+        "--diff-added-text": "#a1c18140",
+        "--diff-hunk": "#74ade814",
+        "--diff-hunk-text": "#74ade8",
+        "--diff-modified": "#dec184",
+        "--diff-removed": "#f5a3a7",
+        "--diff-removed-line": "#d072771f",
+        "--diff-removed-text": "#d0727740",
+        "--diff-renamed": "#8fbded",
+        "--editor-selection": "#4a4260",
+        "--field-h": "30px",
+        "--focus": "#e8a87c",
+        "--focus-w": "1px",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-mono": "\"IBM Plex Mono\", monospace",
+        "--font-sans": "\"IBM Plex Sans\", system-ui, sans-serif",
+        "--fs-body": "13px",
+        "--fs-button-small": "11.5px",
+        "--fs-code": "12px",
+        "--fs-kbd": "10.5px",
+        "--fs-meta": "11px",
+        "--fs-mono": "12.5px",
+        "--fs-small": "12px",
+        "--fs-title": "15px",
+        "--git-added": "#a1c181",
+        "--git-deleted": "#d07277",
+        "--git-modified": "#dec184",
+        "--git-renamed": "#74ade8",
+        "--hover": "#2e2a3a",
+        "--lh-body": "18px",
+        "--lh-code": "18px",
+        "--match": "#dec1844d",
+        "--on-accent": "#24212e",
+        "--on-accent-border": "#1f232959",
+        "--on-close-hover": "#ffffff",
+        "--panel": "#1f1c28",
+        "--presence-0": "#e06c75",
+        "--presence-1": "#d19a66",
+        "--presence-2": "#e5c07b",
+        "--presence-3": "#98c379",
+        "--presence-4": "#56b6c2",
+        "--presence-5": "#61afef",
+        "--presence-6": "#c678dd",
+        "--presence-7": "#f0a6ca",
+        "--presence-ink": "#1f2329",
+        "--radius": "4px",
+        "--radius-lg": "8px",
+        "--radius-md": "6px",
+        "--radius-sm": "3px",
+        "--row-branch-h": "24px",
+        "--row-file-h": "22px",
+        "--row-picker-h": "30px",
+        "--row-project-h": "26px",
+        "--row-subagent-h": "18px",
+        "--row-worktree-h": "24px",
+        "--selected": "#3a3449",
+        "--selected-hover": "#433c54",
+        "--shadow": "#00000073",
+        "--shadow-picker": "#00000066",
+        "--shadow-toast": "#0000004d",
+        "--space-1": "2px",
+        "--space-2": "4px",
+        "--space-3": "6px",
+        "--space-4": "8px",
+        "--space-5": "10px",
+        "--space-6": "12px",
+        "--space-7": "16px",
+        "--space-8": "24px",
+        "--state-ended": "#878a98",
+        "--state-error": "#d07277",
+        "--state-idle": "#a1c181",
+        "--state-permission": "#dec184",
+        "--state-subagents": "#b477cf",
+        "--state-working": "#74ade8",
+        "--state-you": "#e08a5a",
+        "--status-h": "24px",
+        "--syn-comment": "#9a92b0",
+        "--syn-comment-style": "italic",
+        "--syn-comment-weight": "normal",
+        "--syn-constant": "#f0b37e",
+        "--syn-constant-style": "normal",
+        "--syn-constant-weight": "normal",
+        "--syn-function": "#8fb8f5",
+        "--syn-function-style": "normal",
+        "--syn-function-weight": "normal",
+        "--syn-invalid": "#ffffff",
+        "--syn-invalid-style": "normal",
+        "--syn-invalid-weight": "normal",
+        "--syn-keyword": "#d4a5f5",
+        "--syn-keyword-style": "normal",
+        "--syn-keyword-weight": "normal",
+        "--syn-name": "#f2a0a8",
+        "--syn-name-style": "normal",
+        "--syn-name-weight": "normal",
+        "--syn-operator": "#8fd3d0",
+        "--syn-operator-style": "normal",
+        "--syn-operator-weight": "normal",
+        "--syn-plain": "#d8d2e3",
+        "--syn-plain-style": "normal",
+        "--syn-plain-weight": "normal",
+        "--syn-string": "#b5d99c",
+        "--syn-string-style": "normal",
+        "--syn-string-weight": "normal",
+        "--syn-type": "#f2d38c",
+        "--syn-type-style": "normal",
+        "--syn-type-weight": "normal",
+        "--text": "#e6e1ef",
+        "--text-2": "#c4bcd3",
+        "--text-3": "#8f86a3",
+        "--text-4": "#5d636f",
+        "--tree-line": "#4a505c",
+        "--warning-border": "#dec18447",
+        "--warning-surface": "#dec1841a"
+      },
+      "warnings": []
+    }
+  }
+}

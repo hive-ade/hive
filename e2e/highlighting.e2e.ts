@@ -37,12 +37,6 @@ const TEXT = [
   "}",
   "```",
   "",
-  "```prisma",
-  "model User {",
-  "  id Int @id",
-  "}",
-  "```",
-  "",
   "```graphql",
   "query Viewer($id: ID!) {",
   "  user(id: $id) { name }",
@@ -86,9 +80,7 @@ test("fenced code of the new languages takes each theme's colours in the editor 
     // JSON with comments: the comment, and the key as JSON colours it.
     await expect(token("// the compiler")).toHaveCSS("color", colors.comment);
     await expect(token('"strict"')).toHaveCSS("color", colors.name);
-    // Prisma and GraphQL, Hive's own modes.
-    await expect(token("model")).toHaveCSS("color", colors.keyword);
-    await expect(token("@id")).toHaveCSS("color", colors.type);
+    // GraphQL, Hive's own mode (Prisma is a plugin's since 31.2k).
     await expect(token("query")).toHaveCSS("color", colors.keyword);
     await expect(token("ID")).toHaveCSS("color", colors.type);
     // A Makefile's target.
