@@ -98,7 +98,8 @@ impl State {
     /// Renders `place` and sends it to every app showing it, then again while one more render
     /// was asked meanwhile; each render starts at its turn ([`Shown::start`]).
     async fn render_place(self: Arc<Self>, place: ShownView) {
-        loop {
+        let mut again = true;
+        while again {
             let start = self.views().start(&place, tokio::time::Instant::now());
             tokio::time::sleep_until(start).await;
             let content = self.rendered(&place).await;
@@ -113,9 +114,7 @@ impl State {
             for session in showing.iter().filter_map(Weak::upgrade) {
                 self.reply(&session, 0, &message);
             }
-            if !self.views().done(&place) {
-                return;
-            }
+            again = self.views().done(&place);
         }
     }
 
