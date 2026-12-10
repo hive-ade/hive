@@ -24,9 +24,9 @@ import {
 } from "./pluginViews";
 import type { PluginInfo, ViewContent } from "./protocol";
 import { apply } from "./reduce";
+import { PluginStatusItem, PluginView } from "./shell/PluginView";
 import { type HiveState, initialState, terminalShown, useHive } from "./store";
 import { shownPane, shownViewTab, type ViewTab, viewTabKey } from "./tabs";
-import { PluginStatusItem, PluginView } from "./shell/PluginView";
 import { transport } from "./transport";
 import { MOCK_REPOS } from "./transport/mock";
 
