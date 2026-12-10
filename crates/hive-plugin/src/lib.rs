@@ -12,10 +12,13 @@
 //!   runs natively, without Hive.
 //!
 //! The manifest, every contribution, permission and limit, and a worked example (also
-//! `examples/todos.rs`) are in `docs/plugins.md`. Plugins depend on this crate by a Git tag of
+//! `plugins/example-todos`) are in `docs/plugins.md`. Plugins depend on this crate by a Git tag of
 //! Hive's repository (Q13), not through crates.io.
 
 pub mod host;
+#[cfg(not(target_family = "wasm"))]
+#[doc(hidden)]
+pub mod native_bindings;
 #[cfg(not(target_family = "wasm"))]
 pub mod testing;
 pub mod view;
@@ -163,15 +166,23 @@ pub mod __private {
     use crate::view::ViewItem;
     use crate::{Context, Event, Plugin, Status};
 
-    /// The bindings of the `hive:plugin` world. Natively, of its types and imports only: nothing
-    /// native calls the exports' glue, whose functions of many arguments only a component has.
-    /// On one line: coverage counts each generated function's lines, and none runs them all.
+    /// The bindings of the `hive:plugin` world, in a component.
+    #[cfg(target_family = "wasm")]
     pub mod bindings {
-        #[cfg(target_family = "wasm")]
-        wit_bindgen::generate!({ path: "../hive-plugins/wit", world: "plugin", pub_export_macro: true, export_macro_name: "export_bindings", default_bindings_module: "hive_plugin::__private::bindings", additional_derives: [PartialEq] });
-        #[cfg(not(target_family = "wasm"))]
-        wit_bindgen::generate!({ path: "../hive-plugins/wit", inline: "package hive:native; world native { import hive:plugin/host@1.0.0; }", world: "hive:native/native", generate_all, additional_derives: [PartialEq] });
+        wit_bindgen::generate!({
+            path: "../hive-plugins/wit",
+            world: "plugin",
+            pub_export_macro: true,
+            export_macro_name: "export_bindings",
+            default_bindings_module: "hive_plugin::__private::bindings",
+            additional_derives: [PartialEq],
+        });
     }
+
+    /// The bindings natively: of the world's types and imports only, which the fake host stands
+    /// in for (excluded from coverage, `COVERAGE_EXCLUSIONS.md`).
+    #[cfg(not(target_family = "wasm"))]
+    pub use crate::native_bindings as bindings;
 
     #[cfg(target_family = "wasm")]
     pub use bindings::Guest;

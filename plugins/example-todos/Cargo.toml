@@ -1,0 +1,17 @@
+# The worked example of docs/plugins.md (TODO 31.2j): a plugin's code, a component when built for
+# wasm32-wasip2 (`cargo build -p todos --target wasm32-wasip2`), its tests run natively with the
+# workspace's. A plugin of its own would depend on hive-plugin by a Git tag (docs/plugins.md).
+[package]
+name = "todos"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hive-plugin = { version = "0.1.0", path = "../../crates/hive-plugin" }
+
+[lints]
+workspace = true

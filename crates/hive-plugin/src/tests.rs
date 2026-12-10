@@ -102,17 +102,20 @@ fn a_host_calls_error_reads_as_words() {
         String::from(Error::Failed("no such file".into())),
         "no such file"
     );
-    // Its own `Display` (the bindings') names the variant instead.
-    assert_eq!(Error::Denied.to_string(), "Error::Denied");
 }
 
-/// `docs/plugins.md` shows the worked example as it is, its tests too.
+/// `docs/plugins.md` shows the worked example (`plugins/example-todos`) as it is: its manifest,
+/// and its code with its tests.
 #[test]
 fn the_docs_show_the_example_as_it_is() {
     let docs = include_str!("../../../docs/plugins.md");
-    let example = include_str!("../examples/todos.rs");
-    assert!(
-        docs.contains(example),
-        "docs/plugins.md: copy examples/todos.rs into it"
-    );
+    let manifest = include_str!("../../../plugins/example-todos/hive-plugin.json");
+    let code = include_str!("../../../plugins/example-todos/src/lib.rs");
+    for (file, text) in [("hive-plugin.json", manifest), ("src/lib.rs", code)] {
+        let shown = format!("\n{text}```");
+        assert!(
+            docs.contains(&shown),
+            "docs/plugins.md: copy plugins/example-todos/{file} into it"
+        );
+    }
 }
