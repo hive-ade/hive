@@ -98,6 +98,7 @@ The most urgent state wins: a subagent waiting for permission puts its agent in 
 - **Add project with a folder browser.** With the service in WSL you can pick a WSL folder or a Windows one (under `/mnt/c`; slower, and without live file updates); with it on Windows, any Windows folder (`C:\...`).
 - **Auto-update.** On start Hive checks GitHub for a newer release and shows **Update to vX** in the title bar.
 - **Themes.** One Dark and One Light, following the system or chosen in the settings, with a color-blind diff palette; or your own, a small JSON file applied as you save it. See [Themes](docs/themes.md).
+- **Plugins.** Add languages, themes, language servers, commands, views, status bar items and layout changes; a plugin's code is a WebAssembly component that gets only the permissions you grant it. See [Plugins](docs/plugins.md) to write one.
 
 ## Platforms and requirements
 
@@ -313,6 +314,7 @@ Details: [`docs/architecture.md`](docs/architecture.md). Decisions: [`docs/hive.
 |---|---|
 | `crates/hive` | The `hive` binary: daemon, bridge, hooks, terminals, worktrees, git, files, sessions |
 | `crates/hive-protocol` | Frame codec, control messages, handshake, event model; shared with the app |
+| `crates/hive-plugin` | The guest crate plugins' code is written with (see [Plugins](docs/plugins.md)) |
 | `src-tauri` | The Tauri app (`hive-app`): spawns the bridge, relays frames to the UI, updater |
 | `src` | React + TypeScript UI; `src/transport/mock.ts` is an in-browser fake service |
 | `e2e` | Playwright specs against the mock transport |
