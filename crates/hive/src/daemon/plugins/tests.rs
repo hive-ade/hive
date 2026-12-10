@@ -691,8 +691,14 @@ async fn a_dev_plugins_watch_ends_at_its_first_change_once_the_service_is_gone()
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("dusk");
     std::fs::create_dir_all(&folder).unwrap();
-    let watch = tokio::spawn(watch_dev(std::sync::Weak::new(), folder.clone()));
-    // Changed until it ends: its watch is made off the runtime's threads first.
+    // A folder that is not there is not watched: nothing to wait for.
+    let missing = dev_watch(&dir.path().join("gone")).await;
+    assert!(missing.is_none());
+    watch_dev(std::sync::Weak::new(), missing).await;
+    let made = dev_watch(&folder).await;
+    assert!(made.is_some());
+    let watch = tokio::spawn(watch_dev(std::sync::Weak::new(), made));
+    // Changed until it ends.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     let mut n = 0;
     while !watch.is_finished() {
