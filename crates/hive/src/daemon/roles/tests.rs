@@ -576,6 +576,17 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             },
             Owner,
         ),
+        (Control::ShowPluginViews { shown: Vec::new() }, Owner),
+        (
+            Control::PluginAction {
+                plugin: "docker".into(),
+                view: "list".into(),
+                action: "stop".into(),
+                host: None,
+                worktree: Some("/r".into()),
+            },
+            Owner,
+        ),
         (
             Control::PluginGrant {
                 id: "dusk".into(),
@@ -850,6 +861,8 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Layout",
     "PluginGrammars",
     "PluginCommandFailed",
+    "PluginView",
+    "PluginActionFailed",
     "Sharing",
     "SharingFailed",
     "Busy",

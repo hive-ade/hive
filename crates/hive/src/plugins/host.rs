@@ -742,6 +742,12 @@ impl Hosts {
         self.state().slots.entry(id.to_owned()).or_default().held = held;
     }
 
+    /// Whether `id`'s process is held ([`Hosts::hold`]).
+    pub fn held(&self, id: &str) -> bool {
+        let state = self.state();
+        (state.slots.get(id)).is_some_and(|slot| slot.held)
+    }
+
     /// Whether `id` has a process running.
     pub fn running(&self, id: &str) -> bool {
         let state = self.state();

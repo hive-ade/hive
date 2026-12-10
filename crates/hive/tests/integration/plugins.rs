@@ -436,6 +436,30 @@ async fn a_remote_service_has_no_plugins() {
         message: "Plugins are this Mac's: a remote host has none".into(),
     };
     assert_eq!(app.control().await, (0, failed));
+    // Nor shows a plugin's view, nor acts on one (31.2h): the views shown are taken, nothing
+    // rendered; the action answered first.
+    let shown = hive_protocol::plugin::view::ShownView {
+        plugin: "docker".into(),
+        view: "list".into(),
+        host: None,
+        worktree: None,
+    };
+    let shown = vec![shown];
+    app.send(0, Control::ShowPluginViews { shown }).await;
+    let act = Control::PluginAction {
+        plugin: "docker".into(),
+        view: "list".into(),
+        action: "stop".into(),
+        host: None,
+        worktree: None,
+    };
+    app.send(0, act).await;
+    let failed = Control::PluginActionFailed {
+        plugin: "docker".into(),
+        view: "list".into(),
+        message: "Plugins are this Mac's: a remote host has none".into(),
+    };
+    assert_eq!(app.control().await, (0, failed));
     drop(app);
     assert!(daemon.wait_exit().success());
 }

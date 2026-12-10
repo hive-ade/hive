@@ -244,3 +244,6 @@ impl State {
         done.await.map(drop).map_err(|failure| failure.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests;
