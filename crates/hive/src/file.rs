@@ -1699,6 +1699,22 @@ mod tests {
         assert!(refused, "{code:?}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_is_listed_to_its_most_entries_never_counting_dot_and_dot_dot() {
+        let (_dir, root) = plain_tree();
+        let mut all = list_plain(&root, 10).unwrap();
+        all.sort();
+        let named = |name: &str, folder: bool| (std::ffi::OsString::from(name), folder);
+        let expected = vec![named("a", true), named("c", true), named("top", false)];
+        assert_eq!(all, expected);
+        // One asked: one given, whichever comes first (`.` and `..` read past, not counted).
+        let one = list_plain(&root, 1).unwrap();
+        assert_eq!(one.len(), 1);
+        assert!(expected.contains(&one[0]), "{one:?}");
+        assert_eq!(list_plain(&root, 0).unwrap(), Vec::new());
+    }
+
     /// A folder `PlainFiles` tests run in, with `a/x`, `a/y`, `a/b/y`, `c/z` and `top`, each
     /// holding its own path.
     #[cfg(unix)]
