@@ -13,7 +13,13 @@ use tokio_util::codec::{Decoder, Encoder};
 use super::*;
 
 /// Reads frames one at a time (a header, then its payload, byte by byte so nothing past it is
-/// taken) and answers the `n`th with `answer<n>.bin`, when there is one.
+/// taken) and answers the `n`th with `answer<n>.bin`, when there is one (they are numbered
+/// from 1 with no gap).
+///
+/// Its last answer sent, it reads the rest with one `exec`, forking nothing more: an answer that
+/// ends it (past a rate, or its crashes) has the group killed at once, and on macOS a child
+/// being forked as `killpg` runs escapes the SIGKILL. That child (the next frame's `$(dd | od)`)
+/// would hold the error output open, so the end would never be taken.
 const ANSWERING: &str = r#"
 n=1
 while hdr=$(dd bs=1 count=9 2>/dev/null | od -An -tu1); [ -n "$hdr" ]; do
@@ -22,6 +28,7 @@ while hdr=$(dd bs=1 count=9 2>/dev/null | od -An -tu1); [ -n "$hdr" ]; do
   dd bs=1 count=$len 2>/dev/null > /dev/null
   [ -f "$DIR/answer$n.bin" ] && cat "$DIR/answer$n.bin"
   n=$((n + 1))
+  test -f "$DIR/answer$n.bin" || exec cat > /dev/null
 done
 "#;
 
