@@ -6,7 +6,7 @@ A plugin is someone else's code. It gets nothing it did not ask for in its manif
 
 Plugins belong to this Mac, like the settings and themes: they are installed in `~/.hive/plugins` (`$HIVE_HOME/plugins` when `HIVE_HOME` is set), run by the local service, and never uploaded to a remote host. Their data contributions apply everywhere (a grammar colours a remote file too); their code runs here, and in a remote space its `files` and `process` calls are not supported.
 
-This page is for plugin authors: [the folder](#a-plugins-folder), [installing and trying one](#installing-and-trying-a-plugin), [the manifest](#the-manifest), [each contribution](#contributions), [permissions](#permissions), [the code's API](#the-api-hivepluginv100) and [its limits](#limits), [the Rust crate](#writing-the-code-in-rust-hive-plugin), and [a worked example](#a-worked-example-todos).
+This page is for plugin authors: [the folder](#a-plugins-folder), [installing and trying one](#installing-and-trying-a-plugin), [the manifest](#the-manifest), [each contribution](#contributions), [permissions](#permissions), [the code's API](#the-api-hiveplugin100) and [its limits](#limits), [the Rust crate](#writing-the-code-in-rust-hive-plugin), and [a worked example](#a-worked-example-todos).
 
 ## A plugin's folder
 
@@ -18,7 +18,7 @@ This page is for plugin authors: [the folder](#a-plugins-folder), [installing an
 | `themes/<name>.json` | Themes the manifest's `themes` names, each at most 64 KiB |
 | `README.md`, `LICENSE` | Copied with the plugin when there |
 
-Hive reads the whole folder: at most 256 files and folders (folders count too), 8 folders deep and 64 MiB in all, and no symbolic link anywhere. A folder past a limit is refused, so keep the plugin's folder to the plugin's files: a `.git` or a build's `target` folder inside it counts.
+Hive reads the whole folder: at most 256 files and folders (folders count too), 8 folders deep and 64 MiB in all, and no symbolic link anywhere. A folder past a limit is refused, so keep the plugin's folder to the plugin's files: a `.git` or a build's `target` folder inside it counts. Hive reads at most 64 plugins (those loaded with `hive plugin dev` first, then the installed ones by id); one past them is listed with a problem and not loaded.
 
 ## Installing and trying a plugin
 
@@ -217,7 +217,7 @@ Events are coalesced: while one of a kind is delivered, only the latest after it
 | Permission | The install dialog says | Host calls | Limits |
 |---|---|---|---|
 | `files: "read"` | Read files in your projects' worktrees | `list-dir`, `read-file` | Worktrees Hive follows, on this Mac; inside the worktree after links, never a `.git`; UTF-8 text of at most 1 MiB; at most 4,096 entries a folder |
-| `network: ["api.github.com", "*.sentry.io"]` | Connect to api.github.com and *.sentry.io | `https-request` | `https` only, to a host the list names (exactly, or one label before a `*.` name's rest), never an address, `localhost` or a private network; no redirect followed; request body 1 MiB, response 8 MiB, 30 s, 10 requests a second; no cookies kept |
+| `network: ["api.github.com", "*.sentry.io"]` | Connect to api.github.com and *.sentry.io | `https-request` | `https` only, to a host the list names (exactly, or one label before a `*.` name's rest), never an address, `localhost` or a private network (a name with any address that is not public is `denied`), never with a user name or password in the URL (`denied`); a URL of at most 8 KiB; at most 64 headers, a name of 256 bytes and a value of 8 KiB, never `host`, `content-length`, `transfer-encoding`, `connection`, `keep-alive`, `upgrade`, `te`, `trailer` or a `proxy-*` header, which are the client's (past any of these the call fails); no redirect followed; request body 1 MiB, response 8 MiB, 30 s, 10 requests a second; no cookies kept |
 | `process: ["docker", "kubectl"]` | Run docker and kubectl | `run` | The program by name, found on the login `PATH`, never a path or a shell; separate arguments (at most 256 of 4,096 bytes, 128 KiB in all); in a followed worktree; no input; output 4 MiB, 60 s |
 | `agents: "read"` | See your agents' states, titles and activity | `list-agents` | States, titles and activity only: never transcripts, prompts or the chat |
 | `notify: true` | Show notifications | `notify` | A toast; title 256 characters, body 1,024; 3 a minute |
@@ -247,13 +247,13 @@ Each returns `result<_, string>`: an `err` is shown to the user with the plugin'
 | `log(level, message)` | | A line of the plugin's log (Settings → Plugins → Log; never Hive's own log), at `debug`, `info`, `warn` or `error` |
 | `list-dir(worktree, path)` | `files` | The entries of a folder (`path` relative to the worktree, `""` its root): `{name, folder}`, sorted by name |
 | `read-file(worktree, path)` | `files` | A file's text |
-| `https-request(request)` | `network` | `{method, url, headers, body}`, `method` one of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, at most 64 headers; answered `{status, headers, body}` |
+| `https-request(request)` | `network` | `{method, url, headers, body}`, `method` one of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, within the limits of [`network`](#permissions); answered `{status, headers, body}` (at most 64 of its headers passed on) |
 | `run(program, args, cwd)` | `process` | Runs a program in the worktree `cwd`; answered `{status, stdout, stderr}` (no status when a signal ended it) |
 | `list-agents()` | `agents` | Every live agent: `{id, state, title, activity}` |
-| `notify(title, body)` | `notify` | A notification toast |
+| `notify(title, body)` | `notify` | A notification toast; `title` must not be empty (control and invisible characters show as spaces) |
 | `get-setting(key)` | | A setting of `settings`: a boolean, a number or a text; none for a `secret` not set |
 | `storage-get(key)` | | The value kept under `key` in the plugin's own store, if any |
-| `storage-set(key, value)` | | Keeps `value` under `key` (none removes it): keys of 1–256 bytes, at most 1,024 keys and 1 MiB in all, in `~/.hive/plugins-data/<id>/` |
+| `storage-set(key, value)` | | Keeps `value` under `key` (none removes it): keys of 1–256 bytes without control characters, at most 1,024 keys and 1 MiB in all, in `~/.hive/plugins-data/<id>/` |
 | `refresh-view(id)` | | Renders a view or status item of the plugin again, wherever it is shown (after an event or a timer) |
 
 A host call fails with `denied` (not granted, or past the grant), `unsupported` (`files` and `process` in a remote space, a `secret` without a Keychain), `timeout` (past its own limit or the call's time), or `failed` with why. No host call outlasts the call it is made in.
@@ -272,6 +272,8 @@ A host call fails with `denied` (not granted, or past the grant), `unsupported` 
 | Processes | 8 plugins at once | The one idle longest is stopped |
 | Idle | 5 minutes without a call or a view shown | The process is stopped; the next call starts it again |
 | Calls of one plugin waiting | 16 | One more is refused ("busy") |
+
+A new process's first call has 10 s more than its own time (the plugin is compiled first), and a call after a crash or a timeout 2 s more (a new instance starts first).
 
 The process starts at the plugin's first call (never when Hive starts), at a lower priority, and is ended with the service. Inside, the component gets an empty WASI context: no files, sockets, environment variables, arguments or input; clocks and random numbers work, and a sleep never lasts past the call's time. What it prints goes to its log. Every effect is a host call.
 
@@ -295,7 +297,7 @@ hive-plugin = { git = "https://github.com/hive-ade/hive", tag = "vX.Y.Z" }
 - **`Plugin`**: `run_command`, `render_view`, `render_status`, `on_action`, `on_event`, each with the call's `Context`, each returning `Err(why)` when it could not; what a plugin does not write answers that it has no such thing. `hive_plugin::export!(MyPlugin)` once in `lib.rs` makes a type that implements `Plugin` and `Default` the component's exports: one value of it answers every call, so it may keep what it learnt between calls.
 - **`hive_plugin::view`**: `View::new().with(node)`, nodes from `section(title, children)`, `list(rows)`, `text`, `markdown`, `empty`, `Row::new(label)` (`.detail`, `.icon`, `.badge`, `.state`, `.action(id, label)`), `Table::new(columns).row(cells)`, `Button::new(label, action)` (`.primary()`, `.danger()`), `Progress::percent(label, n)` / `Progress::busy(label)`; `Status::new(text)` (`.icon`, `.tooltip`, `.state`, `.command`). The tree is flattened into the world's list for you.
 - **`hive_plugin::host`**: `log`, `list_dir`, `read_file`, `https_request`, `run`, `list_agents`, `notify`, `get_setting`, `storage_get`, `storage_set`, `refresh_view`. A host call's `Error` (`Denied`, `Unsupported`, `Timeout`, `Failed(why)`) turns into words with `?` in a function returning `Result<_, String>`.
-- **`hive_plugin::testing::FakeHost`** (on every target but WebAssembly): `FakeHost::install()` makes a fake host for the test's thread, answering from fixtures (`.dir`, `.file`, `.response`, `.program`, `.agents`, `.setting`, `.stored`), refusing what `.deny(Permission::Files)` takes away, and recording every call (`.calls()`, `.storage()`). A call it has no fixture for fails naming the call. So `cargo test` runs natively, without Hive.
+- **`hive_plugin::testing::FakeHost`** (on every target but WebAssembly): `FakeHost::install()` makes a fake host for the test's thread, answering from fixtures (`.dir`, `.file`, `.response`, `.program`, `.agents`, `.setting`, `.stored`), refusing what `.deny(Permission::Files)` takes away, and recording every call (`.calls()`, `.storage()`). A call it has no fixture for fails naming the call. So `cargo test` runs natively, without Hive. The fake host checks no grant, limit or manifest: it does not read `hive-plugin.json`, so a call the manifest does not ask for, a path out of the worktree, a host or a program not listed, or a value past a limit succeeds when a fixture answers it. Test how the plugin takes a refusal with fixtures that give one, `Err(Error::Denied)`, `Err(Error::Timeout)` or `Err(Error::Failed(..))`, or with `.deny`.
 
 Build with the `wasm32-wasip2` target, which makes a component:
 
@@ -308,7 +310,7 @@ cp target/wasm32-wasip2/release/todos.wasm plugin.wasm
 
 ## A worked example: TODOs
 
-A panel listing the files at the root of the worktree in view that mention TODO, a status item with how many lines do, a "Refresh" command and button, and both shown again when a file is saved. It is `crates/hive-plugin/examples/todos.rs` in Hive's repository, built for `wasm32-wasip2` and tested by Hive's CI.
+A panel listing the files at the root of the worktree in view that mention TODO, a status item with how many lines do, a "Refresh" command and button, and both shown again when a file is saved. It is `plugins/example-todos` in Hive's repository, built for `wasm32-wasip2` and tested by Hive's CI.
 
 `hive-plugin.json`:
 
