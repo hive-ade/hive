@@ -1095,3 +1095,70 @@ fn a_line_is_trimmed_and_code_is_counted() {
     assert_eq!(line("  x  ", 1).as_deref(), Some("x"));
     assert_eq!(line("xy", 1), None);
 }
+
+/// `docs/plugins.md`, the plugin authors' documentation (31.2j).
+const DOCS: &str = include_str!("../../../../../docs/plugins.md");
+/// The plugin API's WIT.
+const WIT: &str = include_str!("../../../../hive-plugins/wit/plugin.wit");
+
+/// Whether the docs name `what` as code.
+fn named(what: &str) -> bool {
+    DOCS.contains(&format!("`{what}`"))
+}
+
+#[test]
+fn the_docs_name_every_manifest_key() {
+    let keys = KEYS
+        .iter()
+        .flat_map(|(at, keys)| keys.iter().map(move |key| format!("{at}{key}")));
+    let missing: Vec<String> = keys.filter(|key| !named(key)).collect();
+    assert!(
+        missing.is_empty(),
+        "docs/plugins.md names none of {missing:?}"
+    );
+}
+
+/// The functions of the WIT's `interface host`, and the world's exports.
+fn wit_functions() -> (Vec<&'static str>, Vec<&'static str>) {
+    let (mut host, mut exports, mut inside) = (Vec::new(), Vec::new(), false);
+    let name = |line: &'static str| line.split_once(": func").map(|(name, _)| name);
+    for line in WIT.lines() {
+        inside = (inside || line.starts_with("interface host ")) && line != "}";
+        match line.strip_prefix("    ") {
+            Some(line) if inside => host.extend(name(line)),
+            Some(line) => exports.extend(line.strip_prefix("export ").and_then(name)),
+            None => {}
+        }
+    }
+    (host, exports)
+}
+
+#[test]
+fn the_docs_name_every_host_call_and_export() {
+    let (host, exports) = wit_functions();
+    assert_eq!(host.len(), 11, "{host:?}");
+    assert_eq!(exports.len(), 5, "{exports:?}");
+    let missing: Vec<&&str> = host.iter().chain(&exports).filter(|f| !named(f)).collect();
+    assert!(
+        missing.is_empty(),
+        "docs/plugins.md names none of {missing:?}"
+    );
+}
+
+#[test]
+fn every_manifest_the_docs_show_is_valid() {
+    let blocks: Vec<&str> = (DOCS.split("```json\n").skip(1))
+        .filter_map(|block| block.split_once("```").map(|(json, _)| json))
+        .filter(|json| json.contains("\"schema\": 1"))
+        .collect();
+    assert_eq!(
+        blocks.len(),
+        2,
+        "the reference's manifest and the worked example's"
+    );
+    for json in blocks {
+        let (manifest, problems) = parse(json.as_bytes());
+        assert!(manifest.is_some(), "{json}");
+        assert!(problems.is_empty(), "{problems:?} in\n{json}");
+    }
+}

@@ -355,6 +355,38 @@ const TOP_KEYS: &[&str] = &[
     "events",
     "settings",
 ];
+const PERMISSION_KEYS: &[&str] = &["files", "network", "process", "agents", "notify"];
+const SERVER_KEYS: &[&str] = &["language", "files", "program", "args"];
+const COMMAND_KEYS: &[&str] = &["id", "label", "view"];
+const VIEW_KEYS: &[&str] = &["id", "label", "icon", "place"];
+const STATUS_KEYS: &[&str] = &["id", "side"];
+const HIDE_KEYS: &[&str] = &["hide"];
+const MOVE_KEYS: &[&str] = &["move", "to", "order"];
+const EVENT_KEYS: &[&str] = &["worktree-shown", "file-saved", "agent-state", "timer"];
+const BOOLEAN_KEYS: &[&str] = &["key", "type", "label", "default"];
+const NUMBER_KEYS: &[&str] = &["key", "type", "label", "default", "min", "max"];
+const TEXT_KEYS: &[&str] = &["key", "type", "label", "default"];
+const CHOICE_KEYS: &[&str] = &["key", "type", "label", "default", "choices"];
+const SECRET_KEYS: &[&str] = &["key", "type", "label"];
+
+/// Every key a manifest may hold, by where (`permissions.network`, `views[].icon`): what
+/// `docs/plugins.md` must name.
+pub const KEYS: [(&str, &[&str]); 14] = [
+    ("", TOP_KEYS),
+    ("permissions.", PERMISSION_KEYS),
+    ("servers[].", SERVER_KEYS),
+    ("commands[].", COMMAND_KEYS),
+    ("views[].", VIEW_KEYS),
+    ("status[].", STATUS_KEYS),
+    ("layout[].", HIDE_KEYS),
+    ("layout[].", MOVE_KEYS),
+    ("events.", EVENT_KEYS),
+    ("settings[].", BOOLEAN_KEYS),
+    ("settings[].", NUMBER_KEYS),
+    ("settings[].", TEXT_KEYS),
+    ("settings[].", CHOICE_KEYS),
+    ("settings[].", SECRET_KEYS),
+];
 
 /// The user's own `layout` in the settings (31.2e, Q4): each change read as a manifest's is,
 /// with its index, and a problem for each one that is not right (`layout[2].to must be …`),
@@ -619,11 +651,7 @@ impl Reader {
         permissions: &Permissions,
     ) -> Option<CodeServerSetting> {
         let map = self.object(at, value)?;
-        self.unknown(
-            &format!("{at}."),
-            map,
-            &["language", "files", "program", "args"],
-        );
+        self.unknown(&format!("{at}."), map, SERVER_KEYS);
         let server: CodeServerSetting = match serde_json::from_value(value.clone()) {
             Ok(server) => server,
             Err(e) => {
@@ -655,7 +683,7 @@ impl Reader {
     /// A command: `{id, label, view?}`, `view` one of the plugin's views.
     fn command(&mut self, at: &str, value: &Json, views: &[View]) -> Option<Command> {
         let map = self.object(at, value)?;
-        self.unknown(&format!("{at}."), map, &["id", "label", "view"]);
+        self.unknown(&format!("{at}."), map, COMMAND_KEYS);
         let id = self.id(at, map.get("id"));
         let label = self.required_line(&format!("{at}.label"), map.get("label"), NAME_LIMIT);
         let view = match map.get("view") {
@@ -680,7 +708,7 @@ impl Reader {
     /// A view: `{id, label, icon, place}`.
     fn view(&mut self, at: &str, value: &Json) -> Option<View> {
         let map = self.object(at, value)?;
-        self.unknown(&format!("{at}."), map, &["id", "label", "icon", "place"]);
+        self.unknown(&format!("{at}."), map, VIEW_KEYS);
         let id = self.id(at, map.get("id"));
         let label = self.required_line(&format!("{at}.label"), map.get("label"), NAME_LIMIT);
         let icon = match map.get("icon") {
@@ -712,7 +740,7 @@ impl Reader {
     /// A status item: `{id, side}`.
     fn status(&mut self, at: &str, value: &Json) -> Option<Status> {
         let map = self.object(at, value)?;
-        self.unknown(&format!("{at}."), map, &["id", "side"]);
+        self.unknown(&format!("{at}."), map, STATUS_KEYS);
         let id = self.id(at, map.get("id"));
         let side = match self.word(&format!("{at}.side"), map.get("side"), &["left", "right"]) {
             Some("left") => Some(Side::Left),
@@ -740,13 +768,13 @@ impl Reader {
         };
         if let Some(hide) = map.get("hide") {
             let id = name("hide", Some(hide));
-            self.unknown(&format!("{at}."), map, &["hide"]);
+            self.unknown(&format!("{at}."), map, HIDE_KEYS);
             return Some(Layout::Hide { id: id? });
         }
         if map.contains_key("move") {
             let id = name("move", map.get("move"));
             let to = name("to", map.get("to"));
-            self.unknown(&format!("{at}."), map, &["move", "to", "order"]);
+            self.unknown(&format!("{at}."), map, MOVE_KEYS);
             let order = match map.get("order") {
                 None => Some(0),
                 Some(value) => {
@@ -780,11 +808,7 @@ impl Reader {
         let Some(map) = value.and_then(|value| self.object("events", value)) else {
             return events;
         };
-        self.unknown(
-            "events.",
-            map,
-            &["worktree-shown", "file-saved", "agent-state", "timer"],
-        );
+        self.unknown("events.", map, EVENT_KEYS);
         let flags = [
             ("worktree-shown", &mut events.worktree_shown, true),
             ("file-saved", &mut events.file_saved, permissions.files),
@@ -831,11 +855,7 @@ impl Reader {
         let Some(map) = value.and_then(|value| self.object("permissions", value)) else {
             return permissions;
         };
-        self.unknown(
-            "permissions.",
-            map,
-            &["files", "network", "process", "agents", "notify"],
-        );
+        self.unknown("permissions.", map, PERMISSION_KEYS);
         for (key, flag) in [
             ("files", &mut permissions.files),
             ("agents", &mut permissions.agents),
@@ -930,7 +950,7 @@ impl Reader {
         };
         let kind = match kind {
             "boolean" => {
-                self.unknown(&format!("{at}."), map, &["key", "type", "label", "default"]);
+                self.unknown(&format!("{at}."), map, BOOLEAN_KEYS);
                 match default.map(Json::as_bool) {
                     None => Some(SettingKind::Boolean { default: false }),
                     Some(Some(default)) => Some(SettingKind::Boolean { default }),
@@ -938,15 +958,11 @@ impl Reader {
                 }
             }
             "number" => {
-                self.unknown(
-                    &format!("{at}."),
-                    map,
-                    &["key", "type", "label", "default", "min", "max"],
-                );
+                self.unknown(&format!("{at}."), map, NUMBER_KEYS);
                 self.number(at, map)
             }
             "text" => {
-                self.unknown(&format!("{at}."), map, &["key", "type", "label", "default"]);
+                self.unknown(&format!("{at}."), map, TEXT_KEYS);
                 let text = default.map(|value| value.as_str().filter(|t| is_text_setting(t)));
                 match text {
                     None => Some(SettingKind::Text {
@@ -964,15 +980,11 @@ impl Reader {
                 }
             }
             "choice" => {
-                self.unknown(
-                    &format!("{at}."),
-                    map,
-                    &["key", "type", "label", "default", "choices"],
-                );
+                self.unknown(&format!("{at}."), map, CHOICE_KEYS);
                 self.choice(at, map)
             }
             _ => {
-                self.unknown(&format!("{at}."), map, &["key", "type", "label"]);
+                self.unknown(&format!("{at}."), map, SECRET_KEYS);
                 Some(SettingKind::Secret)
             }
         };
