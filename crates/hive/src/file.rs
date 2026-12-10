@@ -453,10 +453,13 @@ pub(crate) fn list_plain(
     let flags = READ.union(OFlag::O_DIRECTORY);
     let mut dir = Dir::openat(&opened.root, ".", flags, Mode::empty())?;
     let mut entries = Vec::new();
-    // `.` and `..` are among them, wherever they come.
-    for entry in dir.iter().take(most + 2) {
+    for entry in dir.iter() {
+        if entries.len() == most {
+            break;
+        }
         let entry = entry?;
         let name = OsStr::from_bytes(entry.file_name().to_bytes());
+        // `.` and `..` are among them, wherever they come.
         if name == "." || name == ".." {
             continue;
         }
@@ -465,7 +468,6 @@ pub(crate) fn list_plain(
         let is_folder = stat.is_ok_and(|stat| kind(stat) & SFlag::S_IFMT == SFlag::S_IFDIR);
         entries.push((name.to_owned(), is_folder));
     }
-    entries.truncate(most);
     Ok(entries)
 }
 
