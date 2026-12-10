@@ -180,14 +180,15 @@ mod tests {
         Todos
             .on_event(&Event::FileSaved("notes.md".into()), &at("/w"))
             .unwrap();
+        Todos.on_event(&Event::WorktreeShown, &at("/w")).unwrap();
         Todos.on_action("todos", "refresh", &at("/w")).unwrap();
         let refresh = |id: &str| Call::RefreshView { id: id.into() };
         let log = Call::Log {
             level: Level::Debug,
             message: "notes.md saved".into(),
         };
-        let calls = [refresh("todos"), refresh("count"), log];
-        let calls = [&calls[..], &calls[..2], &[refresh("count")]].concat();
+        let both = [refresh("todos"), refresh("count")];
+        let calls = [&both[..], &[log], &both, &both, &[refresh("count")]].concat();
         assert_eq!(host.calls(), calls);
         assert!(Todos.run_command("other", &at("/w")).is_err());
         assert!(Todos.on_action("todos", "other", &at("/w")).is_err());
