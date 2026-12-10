@@ -86,6 +86,12 @@ pub trait Service: Send + Sync {
     /// changes ([`super::host::Hosts::changes`]) read with the catalog: one after it means the
     /// code may be gone, and the event is dropped.
     fn code(&self, id: &str, event: &PluginEvent) -> Pending<'_, Option<(Code, u64)>>;
+    /// Renders plugin `id`'s view or status item `view` again wherever it is shown (31.2h);
+    /// false when it has no such view or status item in use. None here by default.
+    fn refresh(&self, id: &str, view: &str) -> Pending<'_, bool> {
+        let _ = (id, view);
+        Box::pin(async { false })
+    }
 }
 
 /// The call of a plugin's code that is running: whose, granted what, where, and until when.
@@ -178,8 +184,9 @@ pub async fn answer(
         "notify" => notify(&*service, &current, args, limits).await,
         "get-setting" => setting(service, &current, args).await,
         "storage-get" => storage(service, &current, args, false).await,
-        // `storage-set`, the last of them.
-        _ => storage(service, &current, args, true).await,
+        "storage-set" => storage(service, &current, args, true).await,
+        // `refresh-view`, the last of them.
+        _ => refresh(&*service, &current, args).await,
     };
     match done {
         Ok(value) => Answer::Value(value),
@@ -539,6 +546,21 @@ fn value(kind: &SettingKind, stored: &Json) -> Json {
 }
 
 /// `storage-get` (`set` false) or `storage-set` of `args`' key, in the plugin's own store.
+/// `refresh-view {id}` (31.2h): its view or status item `id` rendered again wherever it is
+/// shown, in the background (the render waits for this call to end).
+async fn refresh(service: &dyn Service, current: &Current, args: &Json) -> Done {
+    let id = text(args, "id")?;
+    match service.refresh(&current.id, id).await {
+        true => Ok(Json::Null),
+        false => {
+            let id = super::clip(id);
+            Err(Refusal::Failed(format!(
+                "{id:?} is none of its views or status items in use"
+            )))
+        }
+    }
+}
+
 async fn storage(service: Arc<dyn Service>, current: &Current, args: &Json, set: bool) -> Done {
     let key = text(args, "key")?.to_owned();
     if key.is_empty() || key.len() > KEY_LIMIT || key.chars().any(char::is_control) {

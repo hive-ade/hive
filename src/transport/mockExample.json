@@ -410,9 +410,11 @@
       "process": []
     },
     "source": null,
+    "status": [],
     "stopped": null,
     "usable": true,
-    "version": "1.0.0"
+    "version": "1.0.0",
+    "views": []
   },
   "theme": {
     "info": {

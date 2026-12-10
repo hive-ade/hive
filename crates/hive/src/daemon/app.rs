@@ -332,6 +332,8 @@ impl State {
         self.unwatch_all(session);
         // The files it had open are its no more (closed at their servers once nobody has them).
         self.code.forget_session(session.id);
+        // Nor the plugin views it showed (31.2h).
+        self.plugin_views_gone(session);
         // The terminals it drove go back to their openers, but a dropped teammate's (29.14b), or
         // one taken over by the same app (a silent drop come back).
         let dropped = matches!(ended, Ended::Dropped | Ended::Replaced);
@@ -788,6 +790,22 @@ pub(super) async fn app_frame(
             tokio::spawn(async move {
                 let named = (plugin, command);
                 state.run_plugin_command(&session, named, context).await;
+            });
+        }
+        Ok(Control::ShowPluginViews { shown }) => state.show_plugin_views(session, shown),
+        // Run in the background: an action may take its plugin 30 s.
+        Ok(Control::PluginAction {
+            plugin,
+            view,
+            action,
+            host,
+            worktree,
+        }) => {
+            let (state, session) = (state.clone(), session.clone());
+            let context = hive_protocol::plugin::host::PluginContext { host, worktree };
+            tokio::spawn(async move {
+                let acted = (plugin, view, action);
+                state.plugin_action(&session, acted, context).await;
             });
         }
         Ok(Control::GetShared) => {

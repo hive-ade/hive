@@ -1417,10 +1417,30 @@
         "commands": [
           {
             "id": "restart",
-            "label": "Restart"
+            "label": "Restart",
+            "view": null
+          },
+          {
+            "id": "show",
+            "label": "Show containers",
+            "view": "containers"
           }
         ],
-        "stopped": "m"
+        "stopped": "m",
+        "views": [
+          {
+            "id": "containers",
+            "label": "Containers",
+            "icon": "box",
+            "place": "panel"
+          }
+        ],
+        "status": [
+          {
+            "id": "running",
+            "side": "right"
+          }
+        ]
       }
     ]
   },
@@ -1543,6 +1563,92 @@
     "type": "plugin_command_failed",
     "plugin": "dusk-pack",
     "command": "restart",
+    "message": "m"
+  },
+  {
+    "type": "plugin_view",
+    "plugin": "docker",
+    "view": "containers",
+    "host": null,
+    "worktree": "/w",
+    "content": {
+      "kind": "tree",
+      "nodes": [
+        {
+          "kind": "section",
+          "title": "Compose",
+          "children": [
+            {
+              "kind": "list",
+              "children": [
+                {
+                  "kind": "row",
+                  "label": "web",
+                  "detail": "Up 2 hours",
+                  "icon": "box",
+                  "badge": "8080",
+                  "state": "state.idle",
+                  "actions": [
+                    {
+                      "id": "restart:web",
+                      "label": "Restart"
+                    }
+                  ],
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "table",
+          "columns": [
+            "Name",
+            "State"
+          ],
+          "rows": [
+            [
+              "db",
+              "exited"
+            ]
+          ],
+          "children": []
+        },
+        {
+          "kind": "text",
+          "text": "m",
+          "children": []
+        },
+        {
+          "kind": "markdown",
+          "text": "m",
+          "children": []
+        },
+        {
+          "kind": "button",
+          "label": "Pull",
+          "action": "pull",
+          "style": "primary",
+          "children": []
+        },
+        {
+          "kind": "empty",
+          "message": "m",
+          "children": []
+        },
+        {
+          "kind": "progress",
+          "label": "Pulling",
+          "value": 40,
+          "children": []
+        }
+      ]
+    }
+  },
+  {
+    "type": "plugin_action_failed",
+    "plugin": "docker",
+    "view": "containers",
     "message": "m"
   },
   {

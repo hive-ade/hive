@@ -374,7 +374,7 @@ impl Hosts {
 
     /// [`Hosts::call`], but only while the plugins have not changed since `seen`, when given:
     /// `code` was read then, and may be gone (turned off, removed, a grant revoked).
-    async fn call_at(
+    pub async fn call_at(
         &self,
         code: &Code,
         call: PluginCall,

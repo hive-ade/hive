@@ -333,6 +333,8 @@ fn main() {
             commands::plugin_check_updates,
             commands::get_plugin_log,
             commands::run_plugin_command,
+            commands::show_plugin_views,
+            commands::plugin_action,
             commands::title_bar_action,
             commands::show_notification,
             commands::check_notifications,

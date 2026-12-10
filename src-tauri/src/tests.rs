@@ -1948,6 +1948,29 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         worktree: Some("/r".into()),
     };
     assert_eq!(service.control().await, (0, run));
+    // The plugin views shown, and an action on one (31.2h), with their context.
+    let shown = hive_protocol::plugin::view::ShownView {
+        plugin: "docker".into(),
+        view: "list".into(),
+        host: None,
+        worktree: Some("/r".into()),
+    };
+    hive.show_plugin_views(vec![shown.clone()]).unwrap();
+    let views = Control::ShowPluginViews {
+        shown: vec![shown],
+    };
+    assert_eq!(service.control().await, (0, views));
+    let acted = ("docker".to_owned(), "list".to_owned(), "stop".to_owned());
+    hive.plugin_action(acted, Some("gpu".into()), Some("/r".into()))
+        .unwrap();
+    let act = Control::PluginAction {
+        plugin: "docker".into(),
+        view: "list".into(),
+        action: "stop".into(),
+        host: Some("gpu".into()),
+        worktree: Some("/r".into()),
+    };
+    assert_eq!(service.control().await, (0, act));
     service
         .send(0, Control::Projects { projects: vec![] })
         .await;
@@ -2566,6 +2589,9 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(hive.get_plugin_log("d".into()), not_connected);
     let run = hive.run_plugin_command("d".into(), "r".into(), None, None);
     assert_eq!(run, not_connected);
+    assert_eq!(hive.show_plugin_views(Vec::new()), not_connected);
+    let acted = ("d".to_owned(), "v".to_owned(), "a".to_owned());
+    assert_eq!(hive.plugin_action(acted, None, None), not_connected);
     assert_eq!(hive.get_diagnostics(), not_connected);
     assert_eq!(hive.search_files("/r".into(), "q".into()), not_connected);
     assert_eq!(
@@ -2995,7 +3021,9 @@ fn commands_reach_the_managed_hive() {
             plugin_grant,
             plugin_check_updates,
             get_plugin_log,
-            run_plugin_command
+            run_plugin_command,
+            show_plugin_views,
+            plugin_action
         ])
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -3266,6 +3294,14 @@ fn commands_reach_the_managed_hive() {
         (
             "run_plugin_command",
             &json!({"plugin": "docker", "command": "restart", "shownHost": null, "worktree": "/r"}),
+        ),
+        (
+            "show_plugin_views",
+            &json!({"shown": [{"plugin": "docker", "view": "list", "host": null, "worktree": "/r"}]}),
+        ),
+        (
+            "plugin_action",
+            &json!({"plugin": "docker", "view": "list", "action": "stop", "shownHost": null, "worktree": "/r"}),
         ),
     ] {
         assert_eq!(invoke(&webview, cmd, args.clone()), not_connected, "{cmd}");

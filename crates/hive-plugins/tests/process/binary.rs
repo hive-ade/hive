@@ -98,10 +98,10 @@ async fn until(mut done: impl FnMut() -> bool) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_answers_through_the_service() {
-    let plugin = Plugin::new(&components::plugin(components::VIEW));
+    let plugin = Plugin::new(&components::plugin(components::OK));
     let (hosts, watch) = hosts();
     let code = plugin.code();
-    assert_eq!(call(&hosts, &code, render()).await, Ok(json!("{\"x\":1}")));
+    assert_eq!(call(&hosts, &code, render()).await, Ok(json!([])));
     let event = PluginCall::OnEvent {
         event: PluginEvent::Timer,
         context: context(),
@@ -415,6 +415,103 @@ impl Service for Follows {
     fn code(&self, _: &str, _: &PluginEvent) -> Pending<'_, Option<(Code, u64)>> {
         Box::pin(async { None })
     }
+
+    /// Dusk's view `hello` only.
+    fn refresh(&self, id: &str, view: &str) -> Pending<'_, bool> {
+        let found = id == "dusk" && view == "hello";
+        Box::pin(async move { found })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_is_rendered_acted_on_and_rendered_again_through_the_service() {
+    use hive_protocol::plugin::view::{StatusItem, TreeNode, ViewItem, ViewNode};
+    let dir = tempfile::tempdir().unwrap();
+    let text = |text: &str| ViewNode::Text { text: text.into() };
+    let item = |parent, node| ViewItem { parent, node };
+    let before = [
+        item(
+            None,
+            ViewNode::Section {
+                title: "Box".into(),
+            },
+        ),
+        item(Some(0), text("before")),
+    ];
+    let after = [item(None, text("after"))];
+    let deep: Vec<ViewItem> = (0..17)
+        .map(|i: u32| item(i.checked_sub(1), ViewNode::Section { title: "s".into() }))
+        .collect();
+    let shown = StatusItem {
+        text: "3 up".into(),
+        ..StatusItem::default()
+    };
+    let mut data = components::Data::default();
+    let (before_at, after_at) = (data.items(&before), data.items(&after));
+    let (deep_at, status_at) = (data.items(&deep), data.status(&shown));
+    // Its render follows its action; the action asks for its view `hello` again; a render of
+    // the view `deeper` (its id 6 bytes long) is 17 deep.
+    let render = format!(
+        "(if (i32.eq (local.get 1) (i32.const 6)) (then (return (i32.const {deep_at})))) (if (global.get $acted) (then (return (i32.const {after_at})))) i32.const {before_at}"
+    );
+    let act = format!("(global.set $acted (i32.const 1)) {}", components::REFRESH);
+    let bodies = [
+        ("render-view", render),
+        ("render-status", format!("i32.const {status_at}")),
+        ("on-action", act),
+    ];
+    let plugin = Plugin::new(&components::with(&bodies, &data));
+    let (hosts, watch) = hosts();
+    hosts.serve(Arc::new(Follows(dir.path().to_path_buf())));
+    let code = plugin.code();
+    let view = |view: &str| PluginCall::RenderView {
+        view: view.into(),
+        context: context(),
+    };
+    let tree = |value: Json| hive::plugins::view::tree(&value);
+    let leaf = |node| TreeNode {
+        node,
+        children: Vec::new(),
+    };
+    let rendered = call(&hosts, &code, view("list")).await.unwrap();
+    let expected = vec![TreeNode {
+        node: ViewNode::Section {
+            title: "Box".into(),
+        },
+        children: vec![leaf(text("before"))],
+    }];
+    assert_eq!(tree(rendered), Ok(expected));
+    let status = PluginCall::RenderStatus {
+        view: "count".into(),
+        context: context(),
+    };
+    let value = call(&hosts, &code, status).await.unwrap();
+    assert_eq!(hive::plugins::view::status(&value, &[]), Ok(shown));
+    // A cap passed through the real process: the view says why, and nothing crashed.
+    let deep = call(&hosts, &code, view("deeper")).await.unwrap();
+    assert_eq!(
+        tree(deep),
+        Err("its view is more than 16 nodes deep".into())
+    );
+    // The action: its `on-action`, which asked for its view again.
+    let action = |view: &str| PluginCall::OnAction {
+        view: view.into(),
+        action: "restart:web".into(),
+        context: context(),
+    };
+    assert_eq!(call(&hosts, &code, action("list")).await, Ok(json!(null)));
+    let rendered = call(&hosts, &code, view("list")).await.unwrap();
+    assert_eq!(tree(rendered), Ok(vec![leaf(text("after"))]));
+    // Another plugin's view `hello` is none of Dusk's: refused, so its action fails.
+    let other = Code {
+        id: "other".into(),
+        ..plugin.code()
+    };
+    let failed = call(&hosts, &other, action("list")).await;
+    assert_eq!(failed, Err(Failure::Said("Dusk: boom".into())));
+    assert!(hosts.turned_off().is_empty());
+    hosts.shutdown();
+    watch.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -435,7 +532,8 @@ async fn a_host_call_goes_through_the_service_and_its_checks() {
     let mut code = plugin.code();
     code.granted.files = true;
     // The guest read `hello` of its worktree through the service.
-    assert_eq!(call(&hosts, &code, at(None)).await, Ok(json!("hi there")));
+    let text = json!([{"parent": null, "node": {"kind": "text", "text": "hi there"}}]);
+    assert_eq!(call(&hosts, &code, at(None)).await, Ok(text));
     // Revoked, or in a remote space: refused, and the plugin says so.
     let boom = Err(Failure::Said("Dusk: boom".into()));
     assert_eq!(call(&hosts, &code, at(Some("box"))).await, boom);
@@ -472,7 +570,7 @@ async fn a_guest_asleep_in_wasi_ends_its_call_in_time_never_a_crash() {
             id: id.into(),
             ..plugin.code()
         };
-        assert_eq!(call(&hosts, &code, render()).await, Ok(json!("")));
+        assert_eq!(call(&hosts, &code, render()).await, Ok(json!([])));
     }
     assert!(started.elapsed() < Duration::from_secs(30));
     hosts.shutdown();

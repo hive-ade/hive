@@ -1,0 +1,151 @@
+//! What each app shows of the plugins' views and status items (31.2h, `docs/spike/plugins.md`
+//! §4.3, §5.4), and their renders: a view newly shown is rendered, and so is one shown after an
+//! action, when its plugin asks (`refresh-view`) or when the plugins change. Renders of a place
+//! (a view where the user is) are coalesced, one running and at most one more waiting, and the
+//! renders of one view start at most [`RENDERS`] a second, so a plugin can never flood the
+//! apps. A plugin with anything shown is held (its process kept while idle, `Hosts::hold`).
+
+use std::collections::{BTreeSet, HashMap};
+use std::time::Duration;
+
+use hive_protocol::plugin::view::ShownView;
+use tokio::time::Instant;
+
+/// The most renders of one view a second.
+pub const RENDERS: u32 = 10;
+/// The most places one app may show at once: a panel view, a tab, the status items (8 per
+/// plugin), with room to spare.
+pub const SHOWN_LIMIT: usize = 64;
+
+/// The time between two renders of one view.
+fn gap() -> Duration {
+    Duration::from_secs(1) / RENDERS
+}
+
+/// What the apps show, by session, each session's handle `T` kept with it.
+pub struct Shown<T> {
+    sessions: HashMap<u64, (T, Vec<ShownView>)>,
+    /// The places rendering, with whether another render was asked meanwhile.
+    rendering: HashMap<ShownView, bool>,
+    /// When the next render of each view (plugin, view) may start.
+    next: HashMap<(String, String), Instant>,
+    /// The plugins held, as last told.
+    held: BTreeSet<String>,
+}
+
+impl<T> Default for Shown<T> {
+    fn default() -> Self {
+        Self {
+            sessions: HashMap::new(),
+            rendering: HashMap::new(),
+            next: HashMap::new(),
+            held: BTreeSet::new(),
+        }
+    }
+}
+
+/// What a change of what is shown means: the places to render, and the plugins to hold or let
+/// go.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Change {
+    pub render: Vec<ShownView>,
+    pub hold: Vec<String>,
+    pub release: Vec<String>,
+}
+
+impl<T: Clone> Shown<T> {
+    /// Session `id` (its handle `handle`) shows `now` (at most [`SHOWN_LIMIT`], each once): the
+    /// places it did not show before are rendered.
+    pub fn show(&mut self, id: u64, handle: T, mut now: Vec<ShownView>) -> Change {
+        now.truncate(SHOWN_LIMIT);
+        let mut seen = BTreeSet::new();
+        now.retain(|place| seen.insert(place.clone()));
+        let before = self.sessions.remove(&id).map(|(_, shown)| shown);
+        let before = before.unwrap_or_default();
+        let new: Vec<ShownView> = (now.iter())
+            .filter(|place| !before.contains(place))
+            .cloned()
+            .collect();
+        self.sessions.insert(id, (handle, now));
+        let mut change = self.held();
+        change.render = new.into_iter().filter(|p| self.want(p)).collect();
+        change
+    }
+
+    /// Session `id` is gone: what it showed is forgotten.
+    pub fn forget(&mut self, id: u64) -> Change {
+        self.sessions.remove(&id);
+        self.held()
+    }
+
+    /// The plugins held now against those held before.
+    fn held(&mut self) -> Change {
+        let now: BTreeSet<String> = (self.sessions.values())
+            .flat_map(|(_, shown)| shown.iter().map(|place| place.plugin.clone()))
+            .collect();
+        let hold = now.difference(&self.held).cloned().collect();
+        let release = self.held.difference(&now).cloned().collect();
+        self.held = now;
+        Change {
+            hold,
+            release,
+            ..Change::default()
+        }
+    }
+
+    /// The handles of the sessions showing `place`.
+    pub fn showing(&self, place: &ShownView) -> Vec<T> {
+        let showing = self
+            .sessions
+            .values()
+            .filter(|(_, shown)| shown.contains(place));
+        showing.map(|(handle, _)| handle.clone()).collect()
+    }
+
+    /// Where the view `view` of `plugin` is shown (any of them when `view` is `None`), each
+    /// place once, those to render now: a place already rendering renders once more after.
+    pub fn refresh(&mut self, plugin: &str, view: Option<&str>) -> Vec<ShownView> {
+        let places: BTreeSet<ShownView> = (self.sessions.values())
+            .flat_map(|(_, shown)| shown.iter())
+            .filter(|place| place.plugin == plugin && view.is_none_or(|view| place.view == view))
+            .cloned()
+            .collect();
+        places.into_iter().filter(|p| self.want(p)).collect()
+    }
+
+    /// A render of `place` is wanted: whether one is to start (none is running).
+    fn want(&mut self, place: &ShownView) -> bool {
+        match self.rendering.get_mut(place) {
+            Some(again) => {
+                *again = true;
+                false
+            }
+            None => {
+                self.rendering.insert(place.clone(), false);
+                true
+            }
+        }
+    }
+
+    /// When the next render of `place` may start, from `now`: [`RENDERS`] a second per view.
+    pub fn start(&mut self, place: &ShownView, now: Instant) -> Instant {
+        let key = (place.plugin.clone(), place.view.clone());
+        let at = self.next.get(&key).map_or(now, |next| (*next).max(now));
+        self.next.insert(key, at + gap());
+        at
+    }
+
+    /// A render of `place` ended: whether another is to run (one was asked meanwhile, and it is
+    /// still shown).
+    pub fn done(&mut self, place: &ShownView) -> bool {
+        let again = self.rendering.remove(place).unwrap_or_default();
+        let shown = !self.showing(place).is_empty();
+        if again && shown {
+            self.rendering.insert(place.clone(), false);
+        }
+        again && shown
+    }
+}
+
+#[cfg(test)]
+mod tests;

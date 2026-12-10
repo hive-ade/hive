@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use futures_util::{FutureExt, SinkExt, Stream, StreamExt};
 use hive_protocol::keymap::Keymap;
 use hive_protocol::multiplayer::ViewAt;
+use hive_protocol::plugin::view::ShownView;
 use hive_protocol::plugin::{PluginFrom, PluginPermission};
 use hive_protocol::{
     AccountDir, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec, FrameError,
@@ -2967,6 +2968,30 @@ impl Host {
         self.opens()?.send(0, &run)
     }
 
+    /// The plugin views and status items the UI shows now (31.2h), each with its context; the
+    /// answers arrive as `plugin_view`. Plugins are this Mac's: a remote host's is refused.
+    pub fn show_plugin_views(&self, shown: Vec<ShownView>) -> Result<(), String> {
+        self.opens()?.send(0, &Control::ShowPluginViews { shown })
+    }
+
+    /// An action of a plugin's view (31.2h) with its context, `host` (the shown host's alias)
+    /// and `worktree`; the view arrives again as `plugin_view`, or `plugin_action_failed`.
+    pub fn plugin_action(
+        &self,
+        (plugin, view, action): (String, String, String),
+        host: Option<String>,
+        worktree: Option<String>,
+    ) -> Result<(), String> {
+        let act = Control::PluginAction {
+            plugin,
+            view,
+            action,
+            host,
+            worktree,
+        };
+        self.opens()?.send(0, &act)
+    }
+
     /// The answer arrives as `editor_target` with an empty `worktree` and the `path` `themes`.
     pub fn open_themes_folder(&self) -> Result<(), String> {
         self.opens()?.send(0, &Control::OpenThemesFolder)
@@ -4969,6 +4994,26 @@ pub mod commands {
     ) -> Result<(), String> {
         hive.on(None)?
             .run_plugin_command(plugin, command, shown_host, worktree)
+    }
+
+    /// To the local service always (plugins are this Mac's, 31.2h).
+    #[tauri::command]
+    pub fn show_plugin_views(hive: State<'_, Hive>, shown: Vec<ShownView>) -> Result<(), String> {
+        hive.on(None)?.show_plugin_views(shown)
+    }
+
+    /// To the local service always (31.2h); `shown_host` is the action's context.
+    #[tauri::command]
+    pub fn plugin_action(
+        hive: State<'_, Hive>,
+        plugin: String,
+        view: String,
+        action: String,
+        shown_host: Option<String>,
+        worktree: Option<String>,
+    ) -> Result<(), String> {
+        hive.on(None)?
+            .plugin_action((plugin, view, action), shown_host, worktree)
     }
 
     /// What the UI does on a double click on the empty title bar (macOS): `zoom`, `minimize`

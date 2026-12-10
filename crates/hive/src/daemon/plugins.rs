@@ -31,6 +31,8 @@ use crate::plugins::manifest::{Events, Setting, SettingKind};
 use crate::plugins::secrets::{Keychain, SECURITY, Secrets};
 use crate::states::Agent;
 
+mod views;
+
 /// How often the plugins' timers are looked at.
 const TIMER_TICK: Duration = Duration::from_secs(1);
 
@@ -426,6 +428,16 @@ impl Service for Host {
         let (id, event) = (id.to_owned(), event.clone());
         Box::pin(async move { self.state.upgrade()?.plugin_code(&id, &event).await })
     }
+
+    fn refresh(&self, id: &str, view: &str) -> Pending<'_, bool> {
+        let (id, view) = (id.to_owned(), view.to_owned());
+        Box::pin(async move {
+            let Some(state) = self.state.upgrade() else {
+                return false;
+            };
+            state.plugin_refresh(&id, &view).await
+        })
+    }
 }
 
 /// `agent` (session `id`) as a plugin sees it: its state, title and activity only (Q12).
@@ -625,7 +637,7 @@ impl State {
 impl State {
     /// `off` turned a plugin off: its entry in `plugins` says why (its commands leave the keymap),
     /// and each app shows it once.
-    async fn plugin_turned_off(&self, off: TurnedOff) {
+    async fn plugin_turned_off(self: &Arc<Self>, off: TurnedOff) {
         let mut sent = self.plugins.lock().await;
         let mut catalog = sent.catalog().clone();
         catalog.set_stopped(&self.plugin_hosts.turned_off());
@@ -633,8 +645,11 @@ impl State {
             .find(|plugin| plugin.info.id == off.id)
             .map_or(off.id.clone(), |plugin| plugin.info.name.clone());
         self.send_plugins_catalog(&mut sent, catalog).await;
+        drop(sent);
         let message = format!("{name} was turned off: {}", off.why);
         self.to_app(0, &Control::Notice { message }).await;
+        // Its views say so (31.2h).
+        self.refresh_views(&off.id, None);
     }
 }
 

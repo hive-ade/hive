@@ -1937,6 +1937,41 @@ pub enum Control {
         command: String,
         message: String,
     },
+    /// App → service (31.2h, spike §5.4): the plugin views and status items the app shows now,
+    /// each with where the user is (its context): the open panel view, the tab shown, the status
+    /// bar's items. Each one newly shown, or shown somewhere else, is rendered and answered by
+    /// `PluginView`; one no longer shown is forgotten, and its plugin may stop once none of its
+    /// own is shown. The whole list each time, to the local service only.
+    ShowPluginViews {
+        shown: Vec<plugin::view::ShownView>,
+    },
+    /// App → service (31.2h): the user clicked `action` (a button's, or a row's) of the view
+    /// `view` of `plugin`, with where the user is. Its plugin's `on-action` runs; the view is
+    /// then rendered again. Answered by `PluginActionFailed` when it fails.
+    PluginAction {
+        plugin: String,
+        view: String,
+        action: String,
+        host: Option<String>,
+        worktree: Option<String>,
+    },
+    /// Service → app (31.2h): what the view or status item `view` of `plugin` shows at `host`
+    /// and `worktree`: its tree, its status, or why it has neither, as the service checked and
+    /// capped it. Sent when it is shown, after an action, and when the plugin asks.
+    PluginView {
+        plugin: String,
+        view: String,
+        host: Option<String>,
+        worktree: Option<String>,
+        content: plugin::view::ViewContent,
+    },
+    /// Service → app (31.2h): an action of the view `view` of `plugin` failed; `message` says
+    /// why, shown in the view until it is rendered again.
+    PluginActionFailed {
+        plugin: String,
+        view: String,
+        message: String,
+    },
     /// App → service (30.5c): the themes; answered by `Themes` (the built-ins only on a remote
     /// service, which reads no themes).
     ListThemes,

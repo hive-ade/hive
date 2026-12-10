@@ -34,6 +34,8 @@ fn plugin(id: &str, extra: Json, enabled: bool) -> Plugin {
             asks: Vec::new(),
             commands: Vec::new(),
             stopped: None,
+            views: Vec::new(),
+            status: Vec::new(),
         },
     }
 }

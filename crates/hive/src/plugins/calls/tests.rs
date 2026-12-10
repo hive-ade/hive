@@ -992,3 +992,18 @@ async fn a_program_that_cannot_start_or_be_read_fails() {
     assert_eq!(refused, Some(why));
     child.wait().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_view_is_rendered_again_only_when_it_is_one_of_the_plugins() {
+    // A service with no views (the trait's own answer): none is.
+    let env = Env::new();
+    let asked = env.ask(
+        current(Permissions::default()),
+        "refresh-view",
+        json!({"id": "list"}),
+    );
+    let none = error("\"list\" is none of its views or status items in use");
+    assert_eq!(asked.await, none);
+    let unnamed = env.ask(current(Permissions::default()), "refresh-view", json!({}));
+    assert_eq!(unnamed.await, error("it needs \"id\" as text"));
+}

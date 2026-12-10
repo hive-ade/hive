@@ -20,7 +20,9 @@ pub mod install;
 pub mod layout;
 pub mod manifest;
 pub mod secrets;
+pub mod shown;
 pub mod store;
+pub mod view;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -28,6 +30,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use hive_protocol::Control;
+use hive_protocol::plugin::view::{PluginStatusInfo, PluginViewInfo, StatusSide, ViewPlace};
 use hive_protocol::plugin::{
     Granted, LayoutSettings, Permissions, PluginAsk, PluginCommand, PluginGrammar, PluginInfo,
     PluginPermission, PluginProblem, PluginSource,
@@ -619,9 +622,12 @@ impl Catalog {
                 .map(|command| PluginCommand {
                     id: command.id.clone(),
                     label: command.label.clone(),
+                    view: command.view.clone(),
                 })
                 .collect(),
             stopped: None,
+            views: (read.views.iter()).map(view_info).collect(),
+            status: (read.status.iter()).map(status_info).collect(),
         };
         let problems = problems.into_iter().map(|line| problem(id, line));
         self.problems.extend(problems);
@@ -774,6 +780,30 @@ fn empty(id: &str) -> Manifest {
         layout: Vec::new(),
         events: manifest::Events::default(),
         settings: Vec::new(),
+    }
+}
+
+/// A view of a manifest as the app is sent it (31.2h).
+fn view_info(view: &manifest::View) -> PluginViewInfo {
+    PluginViewInfo {
+        id: view.id.clone(),
+        label: view.label.clone(),
+        icon: view.icon.clone(),
+        place: match view.place {
+            manifest::Place::Panel => ViewPlace::Panel,
+            manifest::Place::Tab => ViewPlace::Tab,
+        },
+    }
+}
+
+/// A status item of a manifest as the app is sent it (31.2h).
+fn status_info(status: &manifest::Status) -> PluginStatusInfo {
+    PluginStatusInfo {
+        id: status.id.clone(),
+        side: match status.side {
+            manifest::Side::Left => StatusSide::Left,
+            manifest::Side::Right => StatusSide::Right,
+        },
     }
 }
 

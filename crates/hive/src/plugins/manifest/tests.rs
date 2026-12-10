@@ -698,21 +698,17 @@ fn commands_views_and_status_items_are_checked() {
         problems(json!({"views": [{"id": "v", "label": "V", "place": "side", "x": 1}]})),
         [
             "views[0].x is not a manifest key",
-            "views[0].icon must name an icon of Hive's set: lower case letters, digits and '-', at most 32 characters (got nothing)",
+            "views[0].icon must name an icon of Hive's set, such as \"box\" (got nothing)",
             "views[0].place must be one of panel, tab (got \"side\")",
         ]
     );
-    for bad in ["", "Box", "a b", &"a".repeat(33)] {
+    // Only Hive's icons (31.2h), each of them.
+    for bad in ["", "Box", "a b", "rocketship", "git-branch-2"] {
         let found =
             problems(json!({"views": [{"id": "v", "label": "V", "icon": bad, "place": "tab"}]}));
         assert_eq!(found.len(), 1, "{bad}");
     }
-    for icon in [
-        "a".repeat(32),
-        "git-branch-2".into(),
-        "9".into(),
-        "-".into(),
-    ] {
+    for icon in crate::plugins::view::ICONS {
         let view = json!({"id": "v", "label": "V", "icon": icon, "place": "tab"});
         assert_eq!(problems(json!({ "views": [view] })), none(), "{icon}");
     }

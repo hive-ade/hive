@@ -5,7 +5,10 @@ use hive_protocol::plugin::host::PluginAgent;
 use serde_json::json;
 
 use super::*;
-use crate::components::{self, ERR, GROW, HANG, OK, TRAP, VIEW};
+use crate::components::{self, ERR, GROW, HANG, OK, TRAP};
+use hive_protocol::plugin::view::{
+    ButtonStyle, RowAction, StatusItem, ViewItem, ViewNode, ViewRow,
+};
 
 /// `tests/fixtures/plugin.wasm`: the component `macos-bundle.sh smoke` has the bundled
 /// `hive-plugins` check, so a signed build really compiles code. Rewritten when stale.
@@ -84,6 +87,10 @@ fn every_call() -> Vec<PluginCall> {
     vec![
         command("restart"),
         render(),
+        PluginCall::RenderStatus {
+            view: "count".into(),
+            context: context(),
+        },
         PluginCall::OnAction {
             view: "list".into(),
             action: "stop".into(),
@@ -103,7 +110,10 @@ fn each_export_answers_what_the_plugin_returned() {
     let (mut ok, _) = instance(OK);
     for call in every_call() {
         let empty = match call {
-            PluginCall::RenderView { .. } => Json::String(String::new()),
+            PluginCall::RenderView { .. } => json!([]),
+            PluginCall::RenderStatus { .. } => {
+                json!({"text": "", "icon": null, "tooltip": null, "state": null, "command": null})
+            }
             _ => Json::Null,
         };
         assert_eq!(ok.call(&call), Answer::Value(empty), "{call:?}");
@@ -112,8 +122,110 @@ fn each_export_answers_what_the_plugin_returned() {
     for call in every_call() {
         assert_eq!(err.call(&call), Answer::Error("boom".into()), "{call:?}");
     }
-    let (mut view, _) = instance(VIEW);
-    assert_eq!(view.call(&render()), Answer::Value(json!("{\"x\":1}")));
+}
+
+/// A render of every node, each button style among them.
+pub(crate) fn every_node() -> Vec<ViewItem> {
+    let item = |parent: Option<u32>, node| ViewItem { parent, node };
+    let button = |style| ViewNode::Button {
+        label: "Go".into(),
+        action: "go".into(),
+        style,
+    };
+    let row = ViewRow {
+        label: "web".into(),
+        detail: Some("Up".into()),
+        icon: Some("box".into()),
+        badge: Some("1".into()),
+        state: Some("state.idle".into()),
+        actions: vec![RowAction {
+            id: "restart".into(),
+            label: "Restart".into(),
+        }],
+    };
+    vec![
+        item(
+            None,
+            ViewNode::Section {
+                title: "Box".into(),
+            },
+        ),
+        item(Some(0), ViewNode::List),
+        item(Some(1), ViewNode::Row(row)),
+        item(Some(1), ViewNode::Row(ViewRow::default())),
+        item(
+            Some(0),
+            ViewNode::Table {
+                columns: vec!["a".into(), "b".into()],
+                rows: vec![vec!["1".into(), "2".into()], vec![]],
+            },
+        ),
+        item(None, ViewNode::Text { text: "hi".into() }),
+        item(
+            None,
+            ViewNode::Markdown {
+                text: "*hi*".into(),
+            },
+        ),
+        item(None, button(ButtonStyle::Normal)),
+        item(None, button(ButtonStyle::Primary)),
+        item(None, button(ButtonStyle::Danger)),
+        item(
+            None,
+            ViewNode::Empty {
+                message: "none".into(),
+            },
+        ),
+        item(
+            None,
+            ViewNode::Progress {
+                label: "a".into(),
+                value: Some(40),
+            },
+        ),
+        item(
+            None,
+            ViewNode::Progress {
+                label: "b".into(),
+                value: None,
+            },
+        ),
+    ]
+}
+
+#[test]
+fn a_render_and_a_status_reach_the_service_as_its_types() {
+    let items = every_node();
+    let shown = StatusItem {
+        text: "3 up".into(),
+        icon: Some("box".into()),
+        tooltip: Some("Containers".into()),
+        state: Some("state.working".into()),
+        command: Some("show".into()),
+    };
+    let mut data = components::Data::default();
+    let view = data.items(&items);
+    let status = data.status(&shown);
+    let bodies = [
+        ("render-view", format!("i32.const {view}")),
+        ("render-status", format!("i32.const {status}")),
+    ];
+    let runtime = Runtime::new(&components::with(&bodies, &data)).unwrap();
+    let host = recorder(Ok(Answer::Value(Json::Null)));
+    let mut instance = runtime.instance(host).unwrap();
+    let Answer::Value(rendered) = instance.call(&render()) else {
+        panic!("no render");
+    };
+    let read: Vec<ViewItem> = serde_json::from_value(rendered).unwrap();
+    assert_eq!(read, items);
+    let call = PluginCall::RenderStatus {
+        view: "count".into(),
+        context: context(),
+    };
+    let Answer::Value(status) = instance.call(&call) else {
+        panic!("no status");
+    };
+    assert_eq!(serde_json::from_value::<StatusItem>(status).unwrap(), shown);
 }
 
 #[test]
@@ -132,8 +244,8 @@ fn a_guest_asleep_in_wasi_is_stopped_at_its_deadline() {
     // deadline (so the call ends in time, never a crash of the process); one that sleeps again
     // is stopped there.
     let sleepers = [
-        (components::SLEEP, Answer::Value(json!(""))),
-        (components::SLEEP_UNTIL, Answer::Value(json!(""))),
+        (components::SLEEP, Answer::Value(json!([]))),
+        (components::SLEEP_UNTIL, Answer::Value(json!([]))),
         (components::SLEEPS, Answer::Timeout("2s".into())),
     ];
     for (body, expected) in sleepers {
@@ -148,8 +260,21 @@ fn a_guest_asleep_in_wasi_is_stopped_at_its_deadline() {
     // A nap within the deadline is a nap.
     let (mut napper, _) = instance(components::NAP);
     let started = Instant::now();
-    assert_eq!(napper.call(&render()), Answer::Value(json!("")));
+    assert_eq!(napper.call(&render()), Answer::Value(json!([])));
     assert!(started.elapsed() >= Duration::from_millis(10));
+}
+
+#[test]
+fn a_guest_asks_for_its_view_to_be_rendered_again() {
+    let host = recorder(Ok(Answer::Value(Json::Null)));
+    let runtime = Runtime::new(&components::plugin(components::REFRESH)).unwrap();
+    let mut guest = runtime.instance(host.clone()).unwrap();
+    assert_eq!(guest.call(&command("go")), Answer::Value(Json::Null));
+    let calls = host.lock().unwrap().calls.clone();
+    assert_eq!(calls, [("refresh-view".to_owned(), json!({"id": "hello"}))]);
+    // Refused: the guest's own `err`.
+    host.lock().unwrap().answer = Ok(Answer::Error("no such view".into()));
+    assert_eq!(guest.call(&command("go")), Answer::Error("boom".into()));
 }
 
 #[test]
@@ -157,7 +282,8 @@ fn a_host_call_of_the_guest_reaches_the_host_and_comes_back() {
     let host = recorder(Ok(Answer::Value(json!("hi there"))));
     let runtime = Runtime::new(&components::plugin(components::READ)).unwrap();
     let mut reader = runtime.instance(host.clone()).unwrap();
-    assert_eq!(reader.call(&render()), Answer::Value(json!("hi there")));
+    let text = json!([{"parent": null, "node": {"kind": "text", "text": "hi there"}}]);
+    assert_eq!(reader.call(&render()), Answer::Value(text));
     let calls = host.lock().unwrap().calls.clone();
     let args = json!({"worktree": "/w", "path": "hello"});
     assert_eq!(calls, [("read-file".to_owned(), args)]);
@@ -278,7 +404,7 @@ fn a_growth_past_a_parts_own_maximum_is_refused_and_a_failure_gives_nothing_back
 fn logs_go_to_the_host_at_their_level() {
     for (level, name) in [(0, "debug"), (1, "info"), (2, "warn"), (3, "error")] {
         let body =
-            format!("(call $log (i32.const {level}) (i32.const 80) (i32.const 5)) i32.const 0");
+            format!("(call $log (i32.const {level}) (i32.const 128) (i32.const 5)) i32.const 0");
         let (mut logs, host) = instance(&body);
         assert_eq!(logs.call(&command("go")), Answer::Value(Json::Null));
         let calls = host.lock().unwrap().calls.clone();

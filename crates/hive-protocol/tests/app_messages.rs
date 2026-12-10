@@ -154,6 +154,8 @@ sort! {
         | PluginCheckUpdates
         | GetPluginLog
         | RunPluginCommand
+        | ShowPluginViews
+        | PluginAction
         | ListUninstall
         | Uninstall
         // Not the app's either way: `hive agents` asks and reads the answer (28.10).
@@ -280,6 +282,8 @@ sort! {
         | Layout
         | PluginGrammars
         | PluginCommandFailed
+        | PluginView
+        | PluginActionFailed
         | Sharing
         | SharingFailed
         | Busy
@@ -291,6 +295,14 @@ sort! {
         | UninstallList
         | Uninstalled
         | Error;
+}
+
+/// `node` with `children`, as a view's tree holds it.
+fn tree(
+    node: plugin::view::ViewNode,
+    children: Vec<plugin::view::TreeNode>,
+) -> plugin::view::TreeNode {
+    plugin::view::TreeNode { node, children }
 }
 
 fn s(text: &str) -> String {
@@ -1199,11 +1211,29 @@ fn samples() -> Vec<Control> {
                     text: s("Connect to api.github.com"),
                     granted: plugin::Granted::Nothing,
                 }],
-                commands: vec![plugin::PluginCommand {
-                    id: s("restart"),
-                    label: s("Restart"),
-                }],
+                commands: vec![
+                    plugin::PluginCommand {
+                        id: s("restart"),
+                        label: s("Restart"),
+                        view: None,
+                    },
+                    plugin::PluginCommand {
+                        id: s("show"),
+                        label: s("Show containers"),
+                        view: Some(s("containers")),
+                    },
+                ],
                 stopped: Some(m()),
+                views: vec![plugin::view::PluginViewInfo {
+                    id: s("containers"),
+                    label: s("Containers"),
+                    icon: s("box"),
+                    place: plugin::view::ViewPlace::Panel,
+                }],
+                status: vec![plugin::view::PluginStatusInfo {
+                    id: s("running"),
+                    side: plugin::view::StatusSide::Right,
+                }],
             }],
         },
         PluginProblems {
@@ -1292,6 +1322,68 @@ fn samples() -> Vec<Control> {
         PluginCommandFailed {
             plugin: s("dusk-pack"),
             command: s("restart"),
+            message: m(),
+        },
+        PluginView {
+            plugin: s("docker"),
+            view: s("containers"),
+            host: None,
+            worktree: Some(s("/w")),
+            content: plugin::view::ViewContent::Tree {
+                nodes: vec![
+                    tree(
+                        plugin::view::ViewNode::Section {
+                            title: s("Compose"),
+                        },
+                        vec![tree(
+                            plugin::view::ViewNode::List,
+                            vec![tree(
+                                plugin::view::ViewNode::Row(plugin::view::ViewRow {
+                                    label: s("web"),
+                                    detail: Some(s("Up 2 hours")),
+                                    icon: Some(s("box")),
+                                    badge: Some(s("8080")),
+                                    state: Some(s("state.idle")),
+                                    actions: vec![plugin::view::RowAction {
+                                        id: s("restart:web"),
+                                        label: s("Restart"),
+                                    }],
+                                }),
+                                Vec::new(),
+                            )],
+                        )],
+                    ),
+                    tree(
+                        plugin::view::ViewNode::Table {
+                            columns: vec![s("Name"), s("State")],
+                            rows: vec![vec![s("db"), s("exited")]],
+                        },
+                        Vec::new(),
+                    ),
+                    tree(plugin::view::ViewNode::Text { text: m() }, Vec::new()),
+                    tree(plugin::view::ViewNode::Markdown { text: m() }, Vec::new()),
+                    tree(
+                        plugin::view::ViewNode::Button {
+                            label: s("Pull"),
+                            action: s("pull"),
+                            style: plugin::view::ButtonStyle::Primary,
+                        },
+                        Vec::new(),
+                    ),
+                    tree(plugin::view::ViewNode::Empty { message: m() }, Vec::new()),
+                    tree(
+                        plugin::view::ViewNode::Progress {
+                            label: s("Pulling"),
+                            value: Some(40),
+                        },
+                        Vec::new(),
+                    ),
+                ],
+            },
+        },
+        PluginActionFailed {
+            plugin: s("docker"),
+            view: s("containers"),
             message: m(),
         },
         Sharing {

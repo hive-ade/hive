@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod host;
+pub mod view;
 
 /// What a plugin may reach beyond its own data (spike §6): what its manifest asks for, or what
 /// the user granted of it. Nothing is granted by default.
@@ -96,6 +97,9 @@ pub struct Contributions {
 pub struct PluginCommand {
     pub id: String,
     pub label: String,
+    /// The view it opens (31.2h), when it only opens one: the app opens it, no code runs.
+    #[serde(default)]
+    pub view: Option<String>,
 }
 
 /// One plugin of the list: one of `~/.hive/plugins/<id>/`, or one loaded in place (`dev`).
@@ -134,6 +138,12 @@ pub struct PluginInfo {
     /// in use while set, whatever `enabled` says; `None` for a plugin that may run.
     #[serde(default)]
     pub stopped: Option<String>,
+    /// Its views (31.2h), in the manifest's order: the rail's and the tabs' of a plugin in use.
+    #[serde(default)]
+    pub views: Vec<view::PluginViewInfo>,
+    /// Its status items (31.2h), in the manifest's order.
+    #[serde(default)]
+    pub status: Vec<view::PluginStatusInfo>,
 }
 
 /// One permission kind a plugin asks for (31.2i), as Settings → Plugins switches it.
@@ -425,14 +435,17 @@ mod tests {
                 commands: vec![PluginCommand {
                     id: "restart".into(),
                     label: "Restart".into(),
+                    view: None,
                 }],
                 stopped: Some("it crashed".into()),
+                views: Vec::new(),
+                status: Vec::new(),
             }],
         };
         let text = serde_json::to_string(&plugins).unwrap();
         assert_eq!(
             text,
-            r#"{"type":"plugins","plugins":[{"id":"dusk-pack","name":"Dusk","version":"1.0.0","description":"d","source":{"kind":"git","url":"https://example.com/dusk","ref":"v1.0.0","commit":"abc"},"enabled":true,"usable":true,"permissions":{"files":false,"network":[],"process":["docker"],"agents":false,"notify":false},"granted":{"files":false,"network":[],"process":[],"agents":false,"notify":false},"contributes":{"grammars":0,"themes":2,"servers":0,"commands":0,"views":0,"status":0,"layout":0,"settings":0,"code":true},"adds":"2 themes, code","asks":[{"permission":"process","text":"Run docker","granted":"part"}],"commands":[{"id":"restart","label":"Restart"}],"stopped":"it crashed"}]}"#
+            r#"{"type":"plugins","plugins":[{"id":"dusk-pack","name":"Dusk","version":"1.0.0","description":"d","source":{"kind":"git","url":"https://example.com/dusk","ref":"v1.0.0","commit":"abc"},"enabled":true,"usable":true,"permissions":{"files":false,"network":[],"process":["docker"],"agents":false,"notify":false},"granted":{"files":false,"network":[],"process":[],"agents":false,"notify":false},"contributes":{"grammars":0,"themes":2,"servers":0,"commands":0,"views":0,"status":0,"layout":0,"settings":0,"code":true},"adds":"2 themes, code","asks":[{"permission":"process","text":"Run docker","granted":"part"}],"commands":[{"id":"restart","label":"Restart","view":null}],"stopped":"it crashed","views":[],"status":[]}]}"#
         );
         assert_eq!(serde_json::from_str::<Control>(&text).unwrap(), plugins);
         let problems = Control::PluginProblems {

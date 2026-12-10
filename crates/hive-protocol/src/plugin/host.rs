@@ -58,6 +58,11 @@ pub enum PluginCall {
         view: String,
         context: PluginContext,
     },
+    /// A status item's text (31.2h).
+    RenderStatus {
+        view: String,
+        context: PluginContext,
+    },
     OnAction {
         view: String,
         action: String,
@@ -75,7 +80,9 @@ impl PluginCall {
     pub fn deadline(&self) -> Duration {
         match self {
             PluginCall::RunCommand { .. } | PluginCall::OnAction { .. } => COMMAND_DEADLINE,
-            PluginCall::RenderView { .. } | PluginCall::OnEvent { .. } => RENDER_DEADLINE,
+            PluginCall::RenderView { .. }
+            | PluginCall::RenderStatus { .. }
+            | PluginCall::OnEvent { .. } => RENDER_DEADLINE,
         }
     }
 
@@ -84,6 +91,7 @@ impl PluginCall {
         match self {
             PluginCall::RunCommand { context, .. }
             | PluginCall::RenderView { context, .. }
+            | PluginCall::RenderStatus { context, .. }
             | PluginCall::OnAction { context, .. }
             | PluginCall::OnEvent { context, .. } => context,
         }
@@ -93,10 +101,11 @@ impl PluginCall {
 /// The host calls a plugin's process asks the service (31.2g, the WIT's `host` interface),
 /// each with its JSON `args`: `log {level, message}`, `list-dir {worktree, path}`,
 /// `read-file {worktree, path}`, `run {program, args, cwd}`, `list-agents {}`,
-/// `notify {title, body}`, `get-setting {key}`, `storage-get {key}`, `storage-set {key, value}`.
+/// `notify {title, body}`, `get-setting {key}`, `storage-get {key}`, `storage-set {key, value}`,
+/// `refresh-view {id}` (31.2h).
 /// A refusal is an [`Answer::Error`] of [`DENIED`], [`UNSUPPORTED`] or [`TIMEOUT`]; any other
 /// text of one says why it failed.
-pub const HOST_CALLS: [&str; 9] = [
+pub const HOST_CALLS: [&str; 10] = [
     "log",
     "list-dir",
     "read-file",
@@ -106,6 +115,7 @@ pub const HOST_CALLS: [&str; 9] = [
     "get-setting",
     "storage-get",
     "storage-set",
+    "refresh-view",
 ];
 /// A host call's refusals, as [`Answer::Error`]'s text: not granted (or past the grant), not
 /// here, longer than its limit.
@@ -117,7 +127,7 @@ pub const TIMEOUT: &str = "timeout";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
-    /// What it returned (`null` for nothing; a render's view tree as the plugin's text).
+    /// What it returned (`null` for nothing; a render's view items, a status item).
     Value(Json),
     /// It said why it could not (the plugin's own `err`, or a host call refused: `denied`,
     /// `unsupported`).
@@ -317,6 +327,10 @@ mod tests {
                 view: "v".into(),
                 context: context(),
             },
+            PluginCall::RenderStatus {
+                view: "s".into(),
+                context: context(),
+            },
             PluginCall::OnEvent {
                 event: PluginEvent::Timer,
                 context: context(),
@@ -351,8 +365,12 @@ mod tests {
                 event: PluginEvent::Timer,
                 context: at("/d"),
             },
+            PluginCall::RenderStatus {
+                view: "s".into(),
+                context: at("/e"),
+            },
         ];
         let places = calls.each_ref().map(|call| call.context().clone());
-        assert_eq!(places, [at("/a"), at("/b"), at("/c"), at("/d")]);
+        assert_eq!(places, [at("/a"), at("/b"), at("/c"), at("/d"), at("/e")]);
     }
 }

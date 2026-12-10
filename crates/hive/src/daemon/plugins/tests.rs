@@ -227,7 +227,7 @@ async fn a_plugin_command_runs_in_its_code_where_the_user_is() {
     state
         .run_plugin_command(&session, run("open"), context.clone())
         .await;
-    let opens = "Dusk: Open: a plugin's views are not shown yet";
+    let opens = "Dusk: Open opens a view, which the app shows";
     assert_eq!(next(&mut control).await, failed("open", opens));
     // Where the user is is this service's to know: a worktree it follows, or a space of a host
     // it knows of (by alias, or a teammate's it joined), its worktree path at most so long.

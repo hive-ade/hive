@@ -52,10 +52,8 @@ pub const TIMER_MIN: u64 = 10;
 pub const TIMER_MAX: u64 = 86_400;
 /// The highest `order` of a layout change.
 pub const ORDER_MAX: u64 = 99;
-/// The most characters of a layout id or slot (`statusbar.version`, `<plugin>.<id>`), and of an
-/// icon's name.
+/// The most characters of a layout id or slot (`statusbar.version`, `<plugin>.<id>`).
 pub const LAYOUT_ID_LIMIT: usize = 97;
-pub const ICON_LIMIT: usize = 32;
 /// The longest host name.
 const HOST_TEXT_LIMIT: usize = 253;
 /// The longest program name.
@@ -686,11 +684,13 @@ impl Reader {
         let id = self.id(at, map.get("id"));
         let label = self.required_line(&format!("{at}.label"), map.get("label"), NAME_LIMIT);
         let icon = match map.get("icon") {
-            Some(Json::String(icon)) if is_icon(icon) => Some(icon.clone()),
+            Some(Json::String(icon)) if super::view::ICONS.contains(&icon.as_str()) => {
+                Some(icon.clone())
+            }
             other => {
                 let got = other.map_or_else(|| "nothing".to_owned(), quote);
                 self.problem(format!(
-                    "{at}.icon must name an icon of Hive's set: lower case letters, digits and '-', at most {ICON_LIMIT} characters (got {got})"
+                    "{at}.icon must name an icon of Hive's set, such as \"box\" (got {got})"
                 ));
                 None
             }
@@ -1147,14 +1147,6 @@ pub fn is_program(text: &str) -> bool {
         && text
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
-}
-
-/// An icon's name: 1 to [`ICON_LIMIT`] lower case letters, digits and `-`.
-fn is_icon(text: &str) -> bool {
-    (1..=ICON_LIMIT).contains(&text.len())
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// A layout id or slot: lower case letters, digits, `.` and `-`, starting with a letter or a

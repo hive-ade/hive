@@ -1,7 +1,7 @@
 /// Hive's plugin API (31.2f, `docs/spike/plugins.md` §8): what a plugin's WebAssembly component
 /// imports from Hive and must export. A plugin built against 1.x runs on any Hive whose API is
 /// 1.y with y >= x: a later minor version only adds functions (31.2g, 31.2h), never changes one.
-/// Until Hive 1.0 ships, 1.0.0 itself still grows (31.2h's view tree).
+/// Until Hive 1.0 ships, 1.0.0 itself still grows.
 package hive:plugin@1.0.0;
 
 /// The types the host calls and the exports share.
@@ -32,6 +32,91 @@ interface types {
         agent-state(agent),
         /// The manifest's `timer` came round.
         timer,
+    }
+
+    /// A view's node (31.2h, spike §5.4): Hive draws it with its own components, never the
+    /// plugin's HTML or code. Texts are plain (never Markdown or HTML) and clipped at 1,024
+    /// characters; an icon is a name from Hive's set, a state a colour's name of the theme
+    /// (`state.working`, `git.added`). A view whose nodes pass a limit (5,000 nodes, 16 deep,
+    /// 256 KiB, a table of 2,000 rows) shows why instead.
+    variant node {
+        /// A titled group: its children, any nodes, follow it.
+        section(string),
+        /// A list: its children, rows only, follow it.
+        %list,
+        row(row),
+        table(table),
+        /// Plain text.
+        text(string),
+        /// Markdown: no raw HTML, no image loaded, at most 32 KiB; a link opens only when it is
+        /// `https`, and any other kind of link (`javascript:`, `data:`, `file:`, relative) is
+        /// refused.
+        markdown(string),
+        button(button),
+        /// What a view with nothing to show says.
+        empty(string),
+        progress(progress),
+    }
+
+    /// A row: its label, what follows it, an icon, a short badge, a state colour, and its
+    /// buttons (at most 8).
+    record row {
+        label: string,
+        detail: option<string>,
+        icon: option<string>,
+        badge: option<string>,
+        state: option<string>,
+        actions: list<row-action>,
+    }
+
+    /// A row's button: a click calls `on-action` with `id`.
+    record row-action {
+        id: string,
+        label: string,
+    }
+
+    /// A table: its column headings (at most 32), and its rows of cells (at most 2,000, each at
+    /// most as many cells as there are columns).
+    record table {
+        columns: list<string>,
+        rows: list<list<string>>,
+    }
+
+    /// How a button looks.
+    enum button-style {
+        normal,
+        primary,
+        danger,
+    }
+
+    /// A button: a click calls `on-action` with `action`.
+    record button {
+        label: string,
+        action: string,
+        style: button-style,
+    }
+
+    /// Progress: `value` a percentage (0–100), none while it cannot say how far.
+    record progress {
+        label: string,
+        value: option<u8>,
+    }
+
+    /// A node of a view, in a flat list (WIT has no recursive types): `parent` is the place in
+    /// the list of an earlier section or list holding it; none for a node of the view itself.
+    record view-item {
+        parent: option<u32>,
+        node: node,
+    }
+
+    /// A status item: its text (at most 48 characters), an icon, a tooltip (256), a state
+    /// colour, and the id of the plugin's command a click runs.
+    record status {
+        text: string,
+        icon: option<string>,
+        tooltip: option<string>,
+        state: option<string>,
+        command: option<string>,
     }
 
     /// Why a host call did not do what it was asked (31.2g).
@@ -132,17 +217,23 @@ interface host {
     storage-get: func(key: string) -> result<option<string>, error>;
     /// Keeps `value` under `key` in the plugin's own store; none removes it.
     storage-set: func(key: string, value: option<string>) -> result<_, error>;
+
+    /// Asks Hive to render the view or status item `id` of the manifest again (31.2h), for
+    /// wherever it is shown: after a change the plugin saw (an event, a timer). Renders of one
+    /// view are at most 10 a second; asks made meanwhile make one more.
+    refresh-view: func(id: string) -> result<_, error>;
 }
 
 world plugin {
-    use types.{context, event};
+    use types.{context, event, view-item, status};
     import host;
 
     /// The user ran the command `id` of the manifest's `commands`.
     export run-command: func(id: string, context: context) -> result<_, string>;
-    /// The view or status item `id` of the manifest as a view tree, in JSON for now: 31.2h
-    /// types it (spike §8).
-    export render-view: func(id: string, context: context) -> result<string, string>;
+    /// The view `id` of the manifest: its nodes, each after its parent (31.2h).
+    export render-view: func(id: string, context: context) -> result<list<view-item>, string>;
+    /// The status item `id` of the manifest (31.2h).
+    export render-status: func(id: string, context: context) -> result<status, string>;
     /// The user acted on `action` of the view `view`.
     export on-action: func(view: string, action: string, context: context) -> result<_, string>;
     /// Something the plugin subscribed to happened.

@@ -256,6 +256,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::PluginDev { .. }
         // Plugins are the owner's (31.2a): a teammate is sent none, so runs none (31.2d).
         | Control::RunPluginCommand { .. }
+        // Plugin views are the owner's, as its commands (31.2h).
+        | Control::ShowPluginViews { .. }
+        | Control::PluginAction { .. }
         | Control::ListUninstall { .. }
         | Control::Uninstall { .. }
         // Code intelligence (30.2a): its servers run the project's build tools, on the owner's
@@ -400,6 +403,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::Layout { .. }
         | Control::PluginGrammars { .. }
         | Control::PluginCommandFailed { .. }
+        | Control::PluginView { .. }
+        | Control::PluginActionFailed { .. }
         | Control::Sharing { .. }
         | Control::SharingFailed { .. }
         | Control::Busy { .. }
@@ -524,6 +529,7 @@ tables! {
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing
             | SetSharing | OpenSettingsFile | GetDiagnostics | GetShared | OpenShared
             | ListThemes | CreateTheme | OpenTheme | OpenThemesFolder | RunPluginCommand
+            | ShowPluginViews | PluginAction | PluginView | PluginActionFailed
             | PluginInstall | PluginDev | PluginReview | PluginConfirm | PluginCancel
             | PluginRemove | PluginEnable | PluginGrant | PluginCheckUpdates | PluginUpdates
             | PluginFailed | GetPluginLog | PluginLog

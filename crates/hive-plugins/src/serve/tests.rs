@@ -88,7 +88,7 @@ fn served(wasm: &[u8], link: Link) -> Result<(), String> {
 
 /// Traps when the command's id is 4 bytes long; else answers `ok` the first time, and
 /// `err("boom")` each time after: a call that finds the same instance can tell.
-const ONCE: &str = "(if (i32.eq (local.get 1) (i32.const 4)) (then unreachable)) (if (i32.load8_u (i32.const 4000)) (then (return (i32.const 16)))) (i32.store8 (i32.const 4000) (i32.const 1)) i32.const 0";
+const ONCE: &str = "(if (i32.eq (local.get 1) (i32.const 4)) (then unreachable)) (if (i32.load8_u (i32.const 4000)) (then (return (i32.const 96)))) (i32.store8 (i32.const 4000) (i32.const 1)) i32.const 0";
 
 #[test]
 fn each_call_is_answered_in_turn_until_the_input_ends() {
@@ -217,8 +217,8 @@ fn a_host_call_the_service_does_not_answer_ends_it() {
 
 #[test]
 fn an_answer_too_large_for_a_frame_is_an_error() {
-    // A view of 5,000,000 NUL characters: 30 MB of JSON.
-    let body = "(drop (memory.grow (i32.const 100))) (i32.store (i32.const 100) (i32.const 0)) (i32.store (i32.const 104) (i32.const 0)) (i32.store (i32.const 108) (i32.const 5000000)) i32.const 100";
+    // A view of one text node of 5,000,000 NUL characters: 30 MB of JSON.
+    let body = "(drop (memory.grow (i32.const 100))) (i32.store (i32.const 100) (i32.const 0)) (i32.store (i32.const 104) (i32.const 200)) (i32.store (i32.const 108) (i32.const 1)) (i32.store (i32.const 200) (i32.const 0)) (i32.store8 (i32.const 208) (i32.const 4)) (i32.store (i32.const 212) (i32.const 1048576)) (i32.store (i32.const 216) (i32.const 5000000)) i32.const 100";
     let render = ToPlugin::Call {
         id: 1,
         call: PluginCall::RenderView {

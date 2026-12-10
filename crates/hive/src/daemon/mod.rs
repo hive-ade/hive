@@ -665,6 +665,8 @@ struct State {
     plugins_off: std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::plugins::host::TurnedOff>>>,
     /// The followed worktree the owner's app shows, for the plugins' events (31.2g).
     plugin_shown: std::sync::Mutex<Option<String>>,
+    /// The plugin views and status items each app shows, and their renders (31.2h).
+    plugin_views: std::sync::Mutex<crate::plugins::shown::Shown<std::sync::Weak<Session>>>,
 }
 
 /// An app connection's link (26.15): what its `hello` asked for.
@@ -790,6 +792,7 @@ impl State {
             plugin_hosts,
             plugins_off: std::sync::Mutex::new(Some(plugins_off)),
             plugin_shown: Default::default(),
+            plugin_views: Default::default(),
         }
     }
 
@@ -1349,7 +1352,15 @@ impl State {
             let plugin = now.find(id).filter(|plugin| plugin.enabled().is_some());
             plugin.is_some_and(|plugin| before.find(id) == Some(plugin))
         });
+        // The views of a plugin that changed (on, off, removed, a new version or grants) are
+        // rendered again as it is now (31.2h).
+        let ids = (before.plugins().iter().chain(now.plugins())).map(|p| p.info.id.clone());
+        let changed: std::collections::BTreeSet<String> =
+            ids.filter(|id| before.find(id) != now.find(id)).collect();
         drop(sent);
+        for id in changed {
+            self.refresh_views(&id, None);
+        }
         // The servers follow at once: one whose plugin or grant is gone stops, and is never
         // started again (`code::Manager::settings_changed`).
         *self.plugin_servers_held() = servers;
@@ -1484,11 +1495,10 @@ impl State {
             return Err(format!("No plugin in use has the command {named:?}"));
         };
         let name = &found.info.name;
+        // The app opens such a view itself (31.2h): its command runs no code.
         if entry.view.is_some() {
             let label = &entry.label;
-            return Err(format!(
-                "{name}: {label}: a plugin's views are not shown yet"
-            ));
+            return Err(format!("{name}: {label} opens a view, which the app shows"));
         }
         Ok(code)
     }

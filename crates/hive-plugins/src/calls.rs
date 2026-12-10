@@ -249,6 +249,10 @@ impl Host for Guest {
     ) -> wasmtime::Result<Result<(), Error>> {
         self.ask("storage-set", json!({"key": key, "value": value}), nothing)
     }
+
+    fn refresh_view(&mut self, id: String) -> wasmtime::Result<Result<(), Error>> {
+        self.ask("refresh-view", json!({"id": id}), nothing)
+    }
 }
 
 #[cfg(test)]

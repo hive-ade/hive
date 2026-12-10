@@ -59,6 +59,7 @@ fn each_call_asks_the_service_and_reads_its_answer() {
         value(json!(null)),
         value(json!(null)),
         value(json!(null)),
+        value(json!(null)),
     ]);
     let entries = guest.list_dir("/w".into(), "src".into()).unwrap().unwrap();
     let named: Vec<_> = entries
@@ -105,6 +106,7 @@ fn each_call_asks_the_service_and_reads_its_answer() {
         Ok(())
     );
     assert_eq!(guest.storage_set("k".into(), None).unwrap(), Ok(()));
+    assert_eq!(guest.refresh_view("count".into()).unwrap(), Ok(()));
     let asked = service.lock().unwrap().asked.clone();
     let expected = [
         ("list-dir", json!({"worktree": "/w", "path": "src"})),
@@ -124,6 +126,7 @@ fn each_call_asks_the_service_and_reads_its_answer() {
         ("storage-get", json!({"key": "k"})),
         ("storage-set", json!({"key": "k", "value": "v"})),
         ("storage-set", json!({"key": "k", "value": null})),
+        ("refresh-view", json!({"id": "count"})),
     ]
     .map(|(call, args)| (call.to_owned(), args));
     assert_eq!(asked, expected);

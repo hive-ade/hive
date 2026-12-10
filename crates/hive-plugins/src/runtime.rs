@@ -19,7 +19,9 @@ use wasmtime_wasi::p2::DynPollable;
 use wasmtime_wasi::p2::bindings::clocks::monotonic_clock;
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
-use crate::bindings::hive::plugin::types::{Agent, Context, Event};
+use crate::bindings::hive::plugin::types::{
+    Agent, ButtonStyle, Context, Event, Node, Status, ViewItem,
+};
 use crate::bindings::{Plugin, PluginPre};
 use crate::net::Net;
 
@@ -332,7 +334,10 @@ impl Instance {
                 .map(|done| done.map(|()| Json::Null)),
             PluginCall::RenderView { view, context } => plugin
                 .call_render_view(store, view, &wit_context(context))
-                .map(|done| done.map(Json::String)),
+                .map(|done| done.map(view_items)),
+            PluginCall::RenderStatus { view, context } => plugin
+                .call_render_status(store, view, &wit_context(context))
+                .map(|done| done.map(status)),
             PluginCall::OnAction {
                 view,
                 action,
@@ -353,6 +358,70 @@ impl Instance {
             Err(error) => Answer::Trap(text(error)),
         }
     }
+}
+
+/// A render's items as the service reads them (`hive_protocol::plugin::view::ViewItem`).
+fn view_items(items: Vec<ViewItem>) -> Json {
+    use hive_protocol::plugin::view;
+    let item = |item: ViewItem| {
+        let node = match item.node {
+            Node::Section(title) => view::ViewNode::Section { title },
+            Node::List => view::ViewNode::List,
+            Node::Row(row) => view::ViewNode::Row(view::ViewRow {
+                label: row.label,
+                detail: row.detail,
+                icon: row.icon,
+                badge: row.badge,
+                state: row.state,
+                actions: (row.actions.into_iter())
+                    .map(|action| view::RowAction {
+                        id: action.id,
+                        label: action.label,
+                    })
+                    .collect(),
+            }),
+            Node::Table(table) => view::ViewNode::Table {
+                columns: table.columns,
+                rows: table.rows,
+            },
+            Node::Text(text) => view::ViewNode::Text { text },
+            Node::Markdown(text) => view::ViewNode::Markdown { text },
+            Node::Button(button) => view::ViewNode::Button {
+                label: button.label,
+                action: button.action,
+                style: match button.style {
+                    ButtonStyle::Normal => view::ButtonStyle::Normal,
+                    ButtonStyle::Primary => view::ButtonStyle::Primary,
+                    ButtonStyle::Danger => view::ButtonStyle::Danger,
+                },
+            },
+            Node::Empty(message) => view::ViewNode::Empty { message },
+            Node::Progress(progress) => view::ViewNode::Progress {
+                label: progress.label,
+                value: progress.value,
+            },
+        };
+        view::ViewItem {
+            parent: item.parent,
+            node,
+        }
+    };
+    let items: Vec<view::ViewItem> = items.into_iter().map(item).collect();
+    // Cannot fail: strings, numbers and lists only.
+    serde_json::to_value(items).unwrap_or_default()
+}
+
+/// A status item as the service reads it (`hive_protocol::plugin::view::StatusItem`).
+fn status(status: Status) -> Json {
+    let item = hive_protocol::plugin::view::StatusItem {
+        text: status.text,
+        icon: status.icon,
+        tooltip: status.tooltip,
+        state: status.state,
+        command: status.command,
+    };
+    // Cannot fail: strings only.
+    serde_json::to_value(item).unwrap_or_default()
 }
 
 fn wit_context(context: &PluginContext) -> Context {
