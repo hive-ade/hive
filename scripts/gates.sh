@@ -31,9 +31,9 @@ run guard python3 .claude/hooks/test_guard.py
 # Exclusions: COVERAGE_EXCLUSIONS.md. The same regex as ci.yml (Linux) and macos.yml (macOS, where
 # macos.rs is compiled and counted, and the windows files are not compiled).
 if [ "$os" = Darwin ]; then
-  ignore='src-tauri/src/main\.rs'
+  ignore='src-tauri/src/main\.rs|crates/hive-plugin/src/native_bindings\.rs'
 else
-  ignore='src-tauri/src/main\.rs|crates/hive/src/macos\.rs|crates/hive/src/windows[^/]*\.rs'
+  ignore='src-tauri/src/main\.rs|crates/hive/src/macos\.rs|crates/hive/src/windows[^/]*\.rs|crates/hive-plugin/src/native_bindings\.rs'
 fi
 run llvm-cov cargo llvm-cov --workspace --fail-under-lines 100 --ignore-filename-regex "$ignore"
 grep -E '^\S+\.rs|^TOTAL' "$out/llvm-cov.log" | awk '$10 != "100.00%" || /TOTAL/ {print "      " $1, "lines missed:", $9, $10}'

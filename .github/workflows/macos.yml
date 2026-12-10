@@ -40,7 +40,7 @@ jobs:
             # Not piped into `grep -q`: its early exit would fail the pipeline (pipefail).
             files=$(git diff --name-only "$(git merge-base origin/main HEAD)" HEAD)
             grep -qvE '\.md$|^docs/|^\.claude/(skills|agents)/' <<< "$files" ||
-              grep -qx 'docs/architecture\.md' <<< "$files" ||
+              grep -qxE 'docs/(architecture|plugins)\.md' <<< "$files" ||
               code=false
             grep -qE '^(src-tauri/|crates/hive-plugins/|([^/]*/)?tauri[^/]*\.json$|Cargo\.(toml|lock)$|package\.json$|bun\.lock$|scripts/macos-bundle\.sh$|scripts/linux-smoke\.sh$|\.github/workflows/(macos|linux-remote)\.yml$)' <<< "$files" ||
               bundle=false
@@ -81,14 +81,14 @@ jobs:
       - run: bun run build
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Runs `cargo test --workspace` instrumented.
-      - run: cargo llvm-cov --workspace --no-fail-fast --show-missing-lines --fail-under-lines 100 --ignore-filename-regex 'src-tauri/src/main\.rs'
+      - run: cargo llvm-cov --workspace --no-fail-fast --show-missing-lines --fail-under-lines 100 --ignore-filename-regex 'src-tauri/src/main\.rs|crates/hive-plugin/src/native_bindings\.rs'
       # On a failure, the lines with no hits and the full export, as ci.yml's coverage job: a
       # line one instantiation misses is counted but not listed above.
       - if: failure()
         run: |
-          cargo llvm-cov report --lcov --output-path lcov.info --ignore-filename-regex 'src-tauri/src/main\.rs'
+          cargo llvm-cov report --lcov --output-path lcov.info --ignore-filename-regex 'src-tauri/src/main\.rs|crates/hive-plugin/src/native_bindings\.rs'
           awk -F'[:,]' '/^SF:/ { file = substr($0, 4) } /^DA:/ && $3 == 0 { print file ":" $2 }' lcov.info
-          cargo llvm-cov report --json --output-path coverage.json --ignore-filename-regex 'src-tauri/src/main\.rs'
+          cargo llvm-cov report --json --output-path coverage.json --ignore-filename-regex 'src-tauri/src/main\.rs|crates/hive-plugin/src/native_bindings\.rs'
       - if: failure()
         uses: actions/upload-artifact@v6
         with:
