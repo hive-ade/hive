@@ -286,6 +286,29 @@ async fn three_crashes_in_ten_minutes_turn_it_off() {
     assert!(hosts.turned_off().is_empty());
 }
 
+/// A call answered by its process's end finds that process gone and its crash counted: the next
+/// call starts a new one, never answered at once by the old one's end without running. On
+/// several threads, so the caller can run while the end is being taken.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_is_taken_before_its_call_is_answered() {
+    let fake = Fake::new("dd bs=1 count=1 2>/dev/null >/dev/null; echo ran >&2; exit 3");
+    let (hosts, _) = fake.hosts();
+    let dusk = code("dusk");
+    for n in 1..=40 {
+        let failure = call(&hosts, &dusk, command()).await.unwrap_err();
+        assert!(matches!(failure, Failure::Crashed(_)), "{failure:?}");
+        assert!(
+            !hosts.running("dusk"),
+            "call {n}: its process was still there"
+        );
+        // Its crashes forgotten, so it is never turned off here.
+        hosts.reset("dusk");
+    }
+    // Every call ran a process of its own.
+    let log = String::from_utf8(hosts.log("dusk")).unwrap();
+    assert_eq!(log.matches("ran\n").count(), 40);
+}
+
 #[tokio::test]
 async fn a_process_that_ends_is_a_crash_and_starts_again_on_the_next_call() {
     let fake = Fake::new("dd bs=1 count=1 2>/dev/null >/dev/null; exit 3");

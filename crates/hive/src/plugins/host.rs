@@ -521,9 +521,11 @@ impl Hosts {
             };
             let why = lock(&watched.why).clone().unwrap_or(status);
             *lock(&watched.why) = Some(why.clone());
+            // Its end taken first (its slot emptied, its crash counted), so a call answered by it
+            // that calls again starts a new process instead of reading this one's end at once.
+            hosts.ended(&id, &watched, (!asked).then_some(why));
             // Every call still waiting ends, and reads why; none waits on it from now on.
             *lock(&watched.pending) = None;
-            hosts.ended(&id, &watched, (!asked).then_some(why));
         });
         Ok(process)
     }
