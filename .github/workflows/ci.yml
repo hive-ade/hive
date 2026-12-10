@@ -40,6 +40,11 @@ jobs:
       - run: cargo fmt --all --check
       # `--locked` here: clippy builds every target, so it stands for `cargo check --locked`.
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The guest crate as a plugin's code (TODO 31.2j, Q14): its worked example built for
+      # `wasm32-wasip2`, a component that `hive-plugins check` finds fits the `hive:plugin` world.
+      - run: rustup target add wasm32-wasip2
+      - run: cargo build -p hive-plugin --target wasm32-wasip2 --example todos --locked
+      - run: cargo run -q -p hive-plugins --locked -- check target/wasm32-wasip2/debug/examples/todos.wasm
       # `cargo test --workspace` runs instrumented in `coverage`, all but the doctests (llvm-cov
       # needs nightly for them), which run here.
       - run: cargo test --workspace --doc --locked
