@@ -2,7 +2,7 @@
 //! (`HEAD`, or the merge-base the Changes panel compares with).
 //! Git runs as the executable with separate arguments.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -441,7 +441,10 @@ impl PlainFiles {
 /// a folder (a link never is). The folder is opened as [`PlainFiles`] opens a file's: no part of
 /// its path is followed through a link, even one swapped in after it was checked.
 #[cfg(unix)]
-pub(crate) fn list_plain(folder: &Path, most: usize) -> io::Result<Vec<(OsString, bool)>> {
+pub(crate) fn list_plain(
+    folder: &Path,
+    most: usize,
+) -> io::Result<Vec<(std::ffi::OsString, bool)>> {
     use nix::dir::Dir;
     use nix::fcntl::{AtFlags, OFlag};
     use nix::sys::stat::{Mode, SFlag, fstatat};
@@ -466,13 +469,8 @@ pub(crate) fn list_plain(folder: &Path, most: usize) -> io::Result<Vec<(OsString
     Ok(entries)
 }
 
-/// [`list_plain`] where Windows is frozen (D17.0): the folder read as it resolves.
 #[cfg(windows)]
-pub(crate) fn list_plain(folder: &Path, most: usize) -> io::Result<Vec<(OsString, bool)>> {
-    let read = fs::read_dir(folder)?.flatten().take(most);
-    let entry = |e: fs::DirEntry| (e.file_name(), e.file_type().is_ok_and(|t| t.is_dir()));
-    Ok(read.map(entry).collect())
-}
+pub(crate) use crate::windows::list_plain;
 
 /// The parts of `path`, `None` unless each is a name (no root, `.` or `..`).
 fn plain_names(path: &Path) -> Option<Vec<&OsStr>> {

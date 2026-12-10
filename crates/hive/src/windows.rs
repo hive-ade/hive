@@ -1496,6 +1496,13 @@ pub fn on_path(name: &OsStr, path: &OsStr) -> Option<PathBuf> {
     found.find(|file| file.is_file())
 }
 
+/// `file::list_plain` where Windows is frozen (D17.0): the folder read as it resolves.
+pub(crate) fn list_plain(folder: &Path, most: usize) -> io::Result<Vec<(OsString, bool)>> {
+    let read = std::fs::read_dir(folder)?.flatten().take(most);
+    let entry = |e: std::fs::DirEntry| (e.file_name(), e.file_type().is_ok_and(|t| t.is_dir()));
+    Ok(read.map(entry).collect())
+}
+
 /// For `file::PlainFiles` on Windows: paths from `root`, each file opened by [`open_parts`].
 pub struct PlainFiles {
     root: PathBuf,
