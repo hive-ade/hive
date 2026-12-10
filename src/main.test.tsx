@@ -1,9 +1,14 @@
 import { expect, spyOn, test } from "bun:test";
 import { act } from "@testing-library/react";
 import { version } from "../package.json";
+import { detachAfterAll } from "../test/transport";
 import { initialState, useHive } from "./store";
 import { LOOK_STORAGE, lookOf } from "./theme";
 import { ONE_LIGHT } from "./transport/mockThemes";
+
+// The app connects the shared mock transport to the store: its last answers (the pull requests
+// its sidebar asks for once connected) would land in the next file's tests, after the reset.
+detachAfterAll();
 
 test("mounts the app into #root", async () => {
   document.body.innerHTML = '<div id="root"></div>';
