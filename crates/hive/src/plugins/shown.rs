@@ -13,6 +13,8 @@ use tokio::time::Instant;
 
 /// The most renders of one view a second.
 pub const RENDERS: u32 = 10;
+/// The most renders of one place in a row: asked again past them, it starts anew.
+pub const PASSES: usize = 16;
 /// The most places one app may show at once: a panel view, a tab, the status items (8 per
 /// plugin), with room to spare.
 pub const SHOWN_LIMIT: usize = 64;
@@ -149,12 +151,12 @@ impl<T: Clone> Shown<T> {
         at
     }
 
-    /// A render of `place` ended: whether another is to run (one was asked meanwhile, it is
-    /// still shown, and `more` may run: the caller's passes are not spent).
-    pub fn done(&mut self, place: &ShownView, more: bool) -> bool {
+    /// The render `pass` (from 1) of `place` ended: whether another is to run (one was asked
+    /// meanwhile, it is still shown, and fewer than [`PASSES`] ran in a row).
+    pub fn done(&mut self, place: &ShownView, pass: usize) -> bool {
         let again = self.rendering.remove(place).unwrap_or_default();
         let shown = !self.showing(place).is_empty();
-        let next = again && shown && more;
+        let next = again && shown && pass < PASSES;
         if next {
             self.rendering.insert(place.clone(), false);
         }

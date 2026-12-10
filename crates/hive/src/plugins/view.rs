@@ -193,25 +193,24 @@ fn destinations(text: &str) -> Result<Vec<&str>, String> {
 /// blank, `<` or `>`. Read at most [`LINK_BYTES`] into `rest`: a longer one is refused.
 fn destination(rest: &str, inline: bool) -> Result<&str, String> {
     let bytes = rest.as_bytes();
-    let mut start = 0;
-    if inline {
-        while start < LINK_BYTES && bytes.get(start).is_some_and(|b| b" \t\n".contains(b)) {
-            start += 1;
-        }
-        start += usize::from(bytes.get(start) == Some(&b'<'));
-    }
-    let ends = |b: u8| match inline {
-        true => b.is_ascii_whitespace() || b == b')' || b == b'>',
-        false => b.is_ascii_whitespace() || b == b'<' || b == b'>',
+    // Every scan is of a slice, bounded by it: never past [`LINK_BYTES`] + 1.
+    let blank = |b: &&u8| b" \t\n".contains(*b);
+    let blanks = match inline {
+        true => bytes.iter().take(LINK_BYTES).take_while(blank).count(),
+        false => 0,
     };
-    let mut end = start;
-    while end < bytes.len() && !ends(bytes[end]) {
-        if end >= LINK_BYTES {
-            return Err(format!(
-                "its Markdown has a link longer than {LINK_BYTES} bytes"
-            ));
-        }
-        end += 1;
+    let start = blanks + usize::from(inline && bytes.get(blanks) == Some(&b'<'));
+    let ends = |b: &u8| match inline {
+        true => b.is_ascii_whitespace() || *b == b')' || *b == b'>',
+        false => b.is_ascii_whitespace() || *b == b'<' || *b == b'>',
+    };
+    let limit = bytes.len().min(LINK_BYTES + 1);
+    let read = &bytes[start.min(limit)..limit];
+    let end = read.iter().position(ends).map_or(limit, |at| start + at);
+    if end > LINK_BYTES {
+        return Err(format!(
+            "its Markdown has a link longer than {LINK_BYTES} bytes"
+        ));
     }
     Ok(&rest[start..end])
 }

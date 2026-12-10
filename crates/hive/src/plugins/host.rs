@@ -752,7 +752,7 @@ impl Hosts {
     }
 
     /// Whether `id`'s process is held ([`Hosts::hold`]).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn held(&self, id: &str) -> bool {
         let state = self.state();
         (state.slots.get(id)).is_some_and(|slot| slot.held)

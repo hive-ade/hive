@@ -518,6 +518,18 @@ fn markdown_links_are_read_in_one_pass_within_their_limits() {
     assert!(md(blanks).is_err());
     let blanks = format!("[a]({}https://e.com)", " ".repeat(10));
     assert!(md(blanks).is_ok());
+    // An autolink ends at a blank, a `<` or a `>`.
+    let why = |link: &str| {
+        Err(format!(
+            "node 0: its Markdown links to {link:?}: only https links open"
+        ))
+    };
+    assert_eq!(
+        md("see <javascript:x and more".to_owned()),
+        why("javascript:x")
+    );
+    assert_eq!(md("<abc<javascript:x>".to_owned()), why("javascript:x"));
+    assert_eq!(md("[a](javascript:x\tb)".to_owned()), why("javascript:x"));
     // A `<` before something other than a letter is no autolink.
     assert!(md("a <1 and < b and <".to_owned()).is_ok());
     assert!(md(format!("<{}", "a".repeat(LINK_BYTES + 5))).is_err());

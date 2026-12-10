@@ -17,12 +17,8 @@ use hive_protocol::plugin::view::{ShownView, ViewContent};
 use super::super::State;
 use super::super::session::Session;
 use crate::plugins::host::Code;
-use crate::plugins::shown::{Change, Shown};
+use crate::plugins::shown::{Change, PASSES, Shown};
 use crate::plugins::view;
-
-/// The most renders of one place in a row ([`State::render_place`]): asked again past them, it
-/// starts anew.
-const PASSES: usize = 16;
 
 /// What a view or status item is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,13 +121,13 @@ impl State {
                 }
                 None => self.views().again(&place),
             }
-            if !self.views().done(&place, pass < PASSES) {
+            if !self.views().done(&place, pass) {
                 return;
             }
         }
     }
 
-    /// What `place` shows: its plugin's render, checked (off the runtime's threads); why not,
+    /// What `place` shows: its plugin's render, checked (in place of the runtime's thread); why not,
     /// in the view. Each render starts at its turn ([`Shown::start`]), once the view is known
     /// to be there. `None` when the plugins changed while it rendered: it is to be made again.
     async fn rendered(&self, place: &ShownView) -> Option<ViewContent> {
@@ -159,20 +155,16 @@ impl State {
         if hosts.changes() != found.seen {
             return None;
         }
-        let name = found.code.name.clone();
         let value = match done {
             Ok(value) => value,
             Err(failure) => return error(failure.to_string()),
         };
-        let (kind, commands) = (found.kind, found.commands);
-        let checked = tokio::task::spawn_blocking(move || match kind {
+        let (kind, commands) = (found.kind, &found.commands);
+        let checked = tokio::task::block_in_place(|| match kind {
             Kind::View => view::tree(&value).map(|nodes| ViewContent::Tree { nodes }),
-            Kind::Status => {
-                view::status(&value, &commands).map(|item| ViewContent::Status { item })
-            }
+            Kind::Status => view::status(&value, commands).map(|item| ViewContent::Status { item }),
         });
-        // A check that panicked (never) is why the view shows nothing.
-        let checked = (checked.await).unwrap_or_else(|e| Err(e.to_string()));
+        let name = &found.code.name;
         Some(checked.unwrap_or_else(|why| ViewContent::Error {
             message: format!("{name}: {why}"),
         }))

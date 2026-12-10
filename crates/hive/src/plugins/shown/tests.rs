@@ -41,8 +41,8 @@ fn a_place_newly_shown_renders_and_holds_its_plugin() {
     // A second app showing the place being rendered: one more after it.
     let change = shown.show(2, 20, vec![other.clone()]);
     assert_eq!(change.render, Vec::<ShownView>::new());
-    assert!(shown.done(&other, true));
-    assert!(!shown.done(&other, true));
+    assert!(shown.done(&other, 1));
+    assert!(!shown.done(&other, 1));
     let mut both = shown.showing(&other);
     both.sort_unstable();
     assert_eq!(both, [10, 20]);
@@ -79,7 +79,7 @@ fn a_refresh_renders_each_place_of_the_view_once_coalesced() {
     shown.show(2, 2, vec![a.clone(), b.clone()]);
     // `a` was asked twice (both apps): it renders once more.
     for place in [&a, &a, &b, &count, &other] {
-        shown.done(place, true);
+        shown.done(place, 1);
     }
     // Every place of the view, each once.
     assert_eq!(
@@ -91,18 +91,18 @@ fn a_refresh_renders_each_place_of_the_view_once_coalesced() {
         shown.refresh("docker", Some("list")),
         Vec::<ShownView>::new()
     );
-    assert!(shown.done(&a, true));
-    assert!(!shown.done(&a, true));
+    assert!(shown.done(&a, 1));
+    assert!(!shown.done(&a, 1));
     // Every view of a plugin.
-    assert!(shown.done(&b, true));
-    assert!(!shown.done(&b, true));
+    assert!(shown.done(&b, 1));
+    assert!(!shown.done(&b, 1));
     let all = shown.refresh("docker", None);
     assert_eq!(all, [count.clone(), a.clone(), b.clone()]);
     assert_eq!(shown.refresh("none", None), Vec::<ShownView>::new());
     // A render asked again whose place is no longer shown does not run again.
     shown.refresh("docker", Some("count"));
     shown.show(1, 1, vec![other]);
-    assert!(!shown.done(&count, true));
+    assert!(!shown.done(&count, 1));
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn a_render_ends_when_its_passes_are_spent() {
     shown.show(1, 1, vec![a.clone()]);
     // Asked again while rendering, but no pass left: it ends, and the next ask starts one.
     assert_eq!(shown.refresh("docker", None), Vec::<ShownView>::new());
-    assert!(!shown.done(&a, false));
+    assert!(!shown.done(&a, PASSES));
     assert_eq!(shown.refresh("docker", None), std::slice::from_ref(&a));
 }
 
@@ -164,6 +164,32 @@ fn a_render_made_stale_runs_once_more() {
     let a = at("docker", "list", "/a");
     shown.show(1, 1, vec![a.clone()]);
     shown.again(&a);
-    assert!(shown.done(&a, true));
-    assert!(!shown.done(&a, true));
+    assert!(shown.done(&a, 1));
+    assert!(!shown.done(&a, 1));
+}
+
+#[test]
+fn the_last_pass_ends_a_run_of_renders() {
+    let mut shown: Shown<u32> = Shown::default();
+    let a = at("docker", "list", "/a");
+    shown.show(1, 1, vec![a.clone()]);
+    shown.again(&a);
+    assert!(shown.done(&a, PASSES - 1));
+    shown.again(&a);
+    assert!(!shown.done(&a, PASSES));
+    // Ended: the next ask starts a new run.
+    assert_eq!(shown.refresh("docker", None), std::slice::from_ref(&a));
+}
+
+#[test]
+fn a_turn_due_now_is_no_turn() {
+    let mut shown: Shown<u32> = Shown::default();
+    let now = Instant::now();
+    let a = at("p", "a", "/w");
+    let b = at("p", "b", "/w");
+    shown.show(1, 1, vec![a.clone(), b.clone()]);
+    shown.start(&a, now);
+    // `a`'s next turn is due at this start: it is kept no longer.
+    shown.start(&b, now + gap());
+    assert_eq!(shown.turns(), 1);
 }
