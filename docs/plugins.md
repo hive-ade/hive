@@ -1,0 +1,547 @@
+# Plugins
+
+A plugin adds to Hive what Hive does not have: a language's highlighting, themes, language servers, commands, views in the right panel or as tabs, status bar items, and changes to where Hive's own buttons and views are. A plugin is a folder with a manifest, `hive-plugin.json`. What it adds as **data** (grammars, themes, servers, layout changes, a command that opens a view) needs no code. What it adds as **logic** (a command that does something, a view's or a status item's content, reacting to events) is a WebAssembly component, `plugin.wasm`, that Hive runs in a process of its own, `hive-plugins`, never in the service or the window.
+
+A plugin is someone else's code. It gets nothing it did not ask for in its manifest and you did not grant when installing it: every file, request, program and notification goes through Hive, which checks it against the grant. A plugin never draws its own HTML: its views are trees of Hive's own components, in your theme.
+
+Plugins belong to this Mac, like the settings and themes: they are installed in `~/.hive/plugins` (`$HIVE_HOME/plugins` when `HIVE_HOME` is set), run by the local service, and never uploaded to a remote host. Their data contributions apply everywhere (a grammar colours a remote file too); their code runs here, and in a remote space its `files` and `process` calls are not supported.
+
+This page is for plugin authors: [the folder](#a-plugins-folder), [installing and trying one](#installing-and-trying-a-plugin), [the manifest](#the-manifest), [each contribution](#contributions), [permissions](#permissions), [the code's API](#the-api-hivepluginv100) and [its limits](#limits), [the Rust crate](#writing-the-code-in-rust-hive-plugin), and [a worked example](#a-worked-example-todos).
+
+## A plugin's folder
+
+| File | What |
+|---|---|
+| `hive-plugin.json` | The manifest, at most 64 KiB. Required |
+| `plugin.wasm` | The code, a WebAssembly component of the `hive:plugin@1.0.0` world, at most 32 MiB. Required when the manifest has logic: a command without `view`, a view, a status item or an event |
+| `grammars/<name>.json` | Grammars the manifest's `grammars` names, each at most 64 KiB |
+| `themes/<name>.json` | Themes the manifest's `themes` names, each at most 64 KiB |
+| `README.md`, `LICENSE` | Copied with the plugin when there |
+
+Hive reads the whole folder: at most 256 files and folders (folders count too), 8 folders deep and 64 MiB in all, and no symbolic link anywhere. A folder past a limit is refused, so keep the plugin's folder to the plugin's files: a `.git` or a build's `target` folder inside it counts.
+
+## Installing and trying a plugin
+
+- **`hive plugin check <folder>`** checks a folder as installing it would and prints what it adds, each permission it asks, and every problem (one per line), then `ok` or how many problems; exit code 0 when `ok`. Where `hive-plugins` is installed (the macOS app), it also checks that `plugin.wasm` fits the `hive:plugin` world, running nothing of it. Run it in your plugin's CI.
+- **`hive plugin dev <folder>`** asks the running Hive to load the folder in place, marked "dev" in Settings → Plugins: the install dialog asks for its permissions, and Hive reads it again whenever a file in it changes (rebuild, copy, and it reloads).
+- **Settings → Plugins → Install from folder…** checks a folder and copies the files the manifest declares (and `README.md`, `LICENSE`) into `~/.hive/plugins/<id>/`.
+- **Settings → Plugins → Install from Git…** clones an `https://` repository at a tag (by default its highest stable `vX.Y.Z` tag), without submodules, LFS or hooks, and installs its root as a folder. The tag must hold the built `plugin.wasm`: Hive never compiles a plugin. **Check for updates** offers a newer tag, with what changes in its permissions.
+
+Every install shows what the plugin adds and asks for each permission by name; nothing is granted by default. Settings → Plugins lists each plugin with its switch, a switch per permission kind it asks (turning one off takes effect at the plugin's next call), its problems, its **Log** (what the plugin wrote, its last 64 KiB), and Remove. Removing deletes the plugin's folder, its store and its secrets.
+
+## The manifest
+
+`hive-plugin.json` is a JSON object. Every key is checked: a key Hive does not know, or a value out of its shape or limits, is a problem, and a plugin with any problem is never loaded. Texts are on one line, without control or invisible characters.
+
+```json
+{
+  "schema": 1,
+  "api": "1.0",
+  "id": "docker",
+  "name": "Docker",
+  "version": "1.2.0",
+  "description": "The worktree's Compose containers.",
+  "authors": ["Ada <ada@example.com>"],
+  "repository": "https://github.com/example/hive-docker",
+  "permissions": { "process": ["docker"], "notify": true },
+  "commands": [
+    { "id": "restart", "label": "Restart container…" },
+    { "id": "open", "label": "Show containers", "view": "logs" }
+  ],
+  "views": [
+    { "id": "containers", "label": "Containers", "icon": "box", "place": "panel" },
+    { "id": "logs", "label": "Logs", "icon": "terminal", "place": "tab" }
+  ],
+  "status": [{ "id": "running", "side": "right" }],
+  "layout": [{ "move": "docker.running", "to": "statusbar.left", "order": 0 }],
+  "events": { "worktree-shown": true, "timer": 30 },
+  "settings": [
+    { "key": "all", "type": "boolean", "label": "Show stopped containers" },
+    { "key": "lines", "type": "number", "label": "Log lines", "min": 10, "max": 1000, "default": 200 }
+  ]
+}
+```
+
+| Key | Value |
+|---|---|
+| `$schema` | Anything: ignored, for editors that read it |
+| `schema` | `1`, the only manifest schema. Required |
+| `api` | The plugin API it was built for, `"<major>.<minor>"`: `"1.0"`. Required. See [Versions](#versions) |
+| `id` | Lower case letters, digits and `-`, starting with a letter or a digit, at most 48 characters; never `titlebar`, `statusbar` or `panel`. Installed, it is the plugin's folder name. Required |
+| `name` | 1–64 characters. Required |
+| `version` | `MAJOR.MINOR.PATCH`, optionally `-pre.1`, at most 64 characters. Required |
+| `description` | At most 256 characters |
+| `authors` | At most 16, each at most 128 characters |
+| `repository` | An `https://` URL, at most 512 characters |
+| `permissions` | What the code may do: [Permissions](#permissions) |
+| `permissions.files` | `"read"` |
+| `permissions.network` | At most 32 host names |
+| `permissions.process` | At most 16 program names |
+| `permissions.agents` | `"read"` |
+| `permissions.notify` | `true` or `false` |
+| `grammars` | At most 16 files, `"grammars/<name>.json"`: [Grammars](#grammars) |
+| `themes` | At most 16 files, `"themes/<name>.json"`: [Themes](#themes) |
+| `servers` | At most 8 language servers: [Language servers](#language-servers) |
+| `servers[].language`, `servers[].files`, `servers[].program`, `servers[].args` | As a `code.servers` entry of the settings |
+| `commands` | At most 64: [Commands](#commands) |
+| `commands[].id` | An id (as `id`), unique among the commands |
+| `commands[].label` | 1–64 characters |
+| `commands[].view` | One of the plugin's views: the command only opens it (no code runs) |
+| `views` | At most 16: [Views](#views) |
+| `views[].id` | An id, unique among the views and status items |
+| `views[].label` | 1–64 characters |
+| `views[].icon` | One of [Hive's icons](#icons-and-states) |
+| `views[].place` | `"panel"` or `"tab"` |
+| `status` | At most 8: [Status items](#status-items) |
+| `status[].id` | An id, unique among the views and status items |
+| `status[].side` | `"left"` or `"right"` of the status bar |
+| `layout` | At most 64 changes: [Layout](#layout) |
+| `layout[].hide` | An element's id: `{"hide": "titlebar.update"}` |
+| `layout[].move`, `layout[].to`, `layout[].order` | An element's id, a slot, and its place there (0–99, default 0) |
+| `events` | What the code is called for: [Events](#events) |
+| `events.worktree-shown` | `true` or `false` |
+| `events.file-saved` | `true` or `false`; needs `permissions.files` |
+| `events.agent-state` | `true` or `false`; needs `permissions.agents` |
+| `events.timer` | Every this many seconds, 10–86400 |
+| `settings` | At most 32 of the plugin's own settings: [Settings](#settings) |
+| `settings[].key` | An id, unique among the settings |
+| `settings[].type` | `"boolean"`, `"number"`, `"text"`, `"choice"` or `"secret"` |
+| `settings[].label` | 1–64 characters |
+| `settings[].default` | Of its type (none for a `secret`) |
+| `settings[].min`, `settings[].max` | A `number`'s range. Required for a `number` |
+| `settings[].choices` | A `choice`'s 1–32 choices of 1–64 characters. Required for a `choice` |
+
+## Contributions
+
+### Grammars
+
+`grammars/<name>.json` gives a language's highlighting as a **stream grammar**: named states, each an ordered list of rules; at each position the first rule whose pattern matches there colours the match with its token, and may change the state.
+
+```json
+{
+  "name": "Prisma",
+  "files": ["*.prisma"],
+  "comment": { "line": "//", "block": { "open": "/*", "close": "*/" } },
+  "states": {
+    "start": [
+      { "match": "//.*", "token": "comment" },
+      { "match": "\"(?:[^\"\\\\]|\\\\.)*\"", "token": "string" },
+      { "match": "(?:model|enum)\\b", "token": "keyword" },
+      { "match": "\\{", "token": "plain", "push": "block" }
+    ],
+    "block": [
+      { "match": "\\}", "token": "plain", "pop": true },
+      { "match": "\\w+", "token": "name" }
+    ]
+  }
+}
+```
+
+- `name`: the language's name (1–64 characters); `files`: the file names it highlights, `*.ext` or a whole name, at most 32 of 64 characters; `comment`: the markers the editor's comment toggle uses, `line` and `block` (`open`, `close`), each at most 8 characters.
+- `states`: at most 32, named with at most 32 characters, one of them `start`; each at most 64 rules. A rule is `{match, token}` with at most one of `next` (go to that state), `push` (go to it, remembering this one) and `pop` (`true`: back to the remembered one).
+- `token`: one of the theme's syntax groups, `keyword`, `name`, `function`, `constant`, `type`, `operator`, `comment`, `string` or `plain`, so the language follows every theme.
+- `match`: a regular expression of at most 256 bytes, run by the app as a sticky JavaScript (`uy`) regex. Refused: backreferences, look-around, nested quantifiers (`(a+)+`), a repeated part that can match nothing (`(a*)*`), a repeated alternation whose branches can start alike (`(a|ab)+`), repetitions of the same characters one after the other (`a*a*`), a pattern that can match nothing at all, and anything JavaScript and Rust read differently.
+- A grammar never replaces one of Hive's languages: a name or a file ending of one is a problem. Hive tokenises plugin grammars in a worker: a line range that takes more than 250 ms stops the grammar ("highlighting stopped: too slow on line …") until it changes.
+
+### Themes
+
+`themes/<name>.json` files are [theme files](themes.md) exactly as yours, with the same keys and checks. Each is the theme `<plugin>.<name>` (the plugin `dusk-pack`'s `themes/dawn.json` is `dusk-pack.dawn`), listed in Settings → Appearance under the plugin's name. One may extend a built-in, one of your themes, or another theme of the same plugin. A plugin cannot ship fonts.
+
+### Language servers
+
+A `servers` entry is a `code.servers` entry of the settings: `language`, `files`, `program` (a name, never a path) and `args`. The program must be one `permissions.process` names, so the install dialog says it runs it. Every rule of code intelligence applies: found on the login `PATH` or in the project, never downloaded, started only in a project you allowed. A server of your own settings for the same language or files wins.
+
+### Commands
+
+A command is shown in the palette as "<plugin name>: <label>" and can be bound in Settings → Keyboard as `<plugin>.<id>`; a plugin never gets a default shortcut. A command with `view` opens that view (a `tab` view is opened only by such a command); any other runs the code's `run-command`, with 30 s to finish.
+
+### Views
+
+A view is shown in the right panel's rail (`place` `panel`, with its `icon` and `label`) or as a tab of the worktree's tab bar (`place` `tab`, opened by a command). Its content is what the code's `render-view` returns: a tree of Hive's components.
+
+| Node | What |
+|---|---|
+| section | A titled group of any nodes |
+| list | A list of rows |
+| row | A label, what follows it (`detail`), an icon, a short badge (32 characters), a state colour, and up to 8 buttons, each calling `on-action` with its `id` |
+| table | Column headings (at most 32) and rows of cells (at most 2,000 rows, each no more cells than columns) |
+| text | Plain text, never read as Markdown or HTML; line ends kept |
+| markdown | Markdown, at most 32 KiB: no raw HTML, no image loaded, a link only when `https://` (opened in your browser) |
+| button | A label and an action id for `on-action`; `normal`, `primary` or `danger` (which asks "<label>?" first) |
+| empty | What a view with nothing to show says |
+| progress | A label and a percentage (0–100), or none while it cannot say how far |
+
+Hive checks every render before showing it, and shows why instead of any of it when one passes a limit: 5,000 nodes, 16 deep, 256 KiB as JSON, a table or row past its size, a progress past 100, an icon or a state not in the lists below, an action id that is not 1–256 bytes, a Markdown link to anything but `https://` (`javascript:`, `data:`, `file:`, `http:`, `mailto:`). Texts are clipped at 1,024 characters, ending in `…`. A view is rendered when it is shown, after each of its actions, when the code calls `refresh-view`, and when the plugin changes; at most 10 times a second.
+
+### Status items
+
+A status item is shown on its `side` of the status bar. Its content is what the code's `render-status` returns: a text (48 characters), an icon, a tooltip (256), a state colour (a dot), and one of the plugin's commands, run on a click.
+
+### Icons and states
+
+Icons are names of Hive's own set, never images: `bell`, `box`, `branch`, `bug`, `chart`, `check`, `circle`, `clock`, `cloud`, `code`, `cpu`, `cube`, `database`, `eye`, `file`, `folder`, `gear`, `globe`, `heart`, `info`, `lightning`, `list`, `lock`, `play`, `pulse`, `refresh`, `rocket`, `server`, `stack`, `star`, `stop`, `tag`, `terminal`, `user`, `warning`, `x-circle`.
+
+States are the theme's colours, never values: `state.working`, `state.permission`, `state.error`, `state.idle`, `state.ended`, `state.subagents`, `git.added`, `git.modified`, `git.deleted`, `git.renamed`.
+
+### Layout
+
+A layout change hides one of Hive's elements or moves it to a slot; the app only orders and shows them (no CSS from a plugin). Every plugin's changes apply in plugin id order, then yours (`layout` in `settings.json`, the same shape), so you can undo a plugin's change without removing it. Settings → Plugins lists the changes in effect.
+
+- Elements: `titlebar.presence`, `titlebar.update`, `titlebar.pending`; `statusbar.connection` (moved, never hidden), `statusbar.joined`, `statusbar.account`, `statusbar.usage`, `statusbar.version`; the right panel's views `panel.files`, `panel.changes`, `panel.comments`, `panel.scripts`, `panel.references`, `panel.pulls`, `panel.actions`, `panel.sessions`; and each plugin's panel views and status items, `<plugin>.<id>` (a tab view has no place in the layout).
+- Slots: `titlebar.left` and `titlebar.right` for the title bar's elements, `statusbar.left` and `statusbar.right` for the status bar's and status items, `panel.rail` for panel views.
+- The window's buttons, the connection block, warnings, dialogs and toasts are never hidden or moved.
+
+### Events
+
+With `events`, the code's `on-event` is called (2 s) when:
+
+- `worktree-shown`: the worktree in view changes (the call's context names it);
+- `file-saved`: a file of a followed worktree is saved (its path within the worktree); needs `files`;
+- `agent-state`: an agent starts, or its state, title or activity changes; needs `agents`;
+- `timer`: every `timer` seconds, the first one a period after the plugin is in use.
+
+Events are coalesced: while one of a kind is delivered, only the latest after it waits. A plugin that is off, or no longer granted what an event needs, gets none. There is no event for terminal output, keystrokes or the chat.
+
+### Settings
+
+`settings` declares the plugin's own settings, read by the code with `get-setting`. Their values are in `settings.json` under `plugins.<id>.settings` (`{"plugins": {"docker": {"settings": {"all": true}}}}`); a value that does not fit the declared type or range reads as the default.
+
+- `boolean`: `default` `true` or `false` (`false` when left out).
+- `number`: `min` and `max`, `default` within them (`min` when left out).
+- `text`: `default` at most 256 bytes, without control characters (empty when left out).
+- `choice`: `choices`, `default` one of them (the first when left out).
+- `secret`: kept in the macOS Keychain, never in a file, never shown back: the generic password of the service `hive-plugin.<id>` and the account `<key>` (`security add-generic-password -s hive-plugin.docker -a token -w`). `get-setting` reads none until it is set. Windows has no Keychain: a `secret` is not supported there.
+
+## Permissions
+
+| Permission | The install dialog says | Host calls | Limits |
+|---|---|---|---|
+| `files: "read"` | Read files in your projects' worktrees | `list-dir`, `read-file` | Worktrees Hive follows, on this Mac; inside the worktree after links, never a `.git`; UTF-8 text of at most 1 MiB; at most 4,096 entries a folder |
+| `network: ["api.github.com", "*.sentry.io"]` | Connect to api.github.com and *.sentry.io | `https-request` | `https` only, to a host the list names (exactly, or one label before a `*.` name's rest), never an address, `localhost` or a private network; no redirect followed; request body 1 MiB, response 8 MiB, 30 s, 10 requests a second; no cookies kept |
+| `process: ["docker", "kubectl"]` | Run docker and kubectl | `run` | The program by name, found on the login `PATH`, never a path or a shell; separate arguments (at most 256 of 4,096 bytes, 128 KiB in all); in a followed worktree; no input; output 4 MiB, 60 s |
+| `agents: "read"` | See your agents' states, titles and activity | `list-agents` | States, titles and activity only: never transcripts, prompts or the chat |
+| `notify: true` | Show notifications | `notify` | A toast; title 256 characters, body 1,024; 3 a minute |
+
+`log`, `get-setting`, `storage-get`, `storage-set` and `refresh-view` need no permission. Data contributions need none either, but are listed when installing. A call the plugin was not granted, or one past its grant (a path out of the worktree, a host or a program not listed), answers `denied`; turning a permission off in Settings takes effect at the next call. An update that asks for more waits for you to grant it.
+
+## The API (`hive:plugin@1.0.0`)
+
+A plugin's code is a WebAssembly component of the world `hive:plugin@1.0.0`, whose WIT is `crates/hive-plugins/wit/plugin.wit` in Hive's repository. Each call has a `context`: `host`, the remote space's host alias (none on this Mac), and `worktree`, the path of the worktree in view (none when there is none).
+
+### What the code exports
+
+| Export | Called | Time |
+|---|---|---|
+| `run-command(id, context)` | The user ran a command of `commands` that has no `view` | 30 s |
+| `render-view(id, context) -> list<view-item>` | A view of `views` is shown or rendered again: its nodes as a flat list, each after its parent | 2 s |
+| `render-status(id, context) -> status` | A status item of `status` is shown or rendered again | 2 s |
+| `on-action(view, action, context)` | The user clicked a button of the view; the view is rendered again after it | 30 s |
+| `on-event(event, context)` | An event of `events` happened | 2 s |
+
+Each returns `result<_, string>`: an `err` is shown to the user with the plugin's name ("Docker: no container web").
+
+### Host calls
+
+| Host call | Needs | What |
+|---|---|---|
+| `log(level, message)` | | A line of the plugin's log (Settings → Plugins → Log; never Hive's own log), at `debug`, `info`, `warn` or `error` |
+| `list-dir(worktree, path)` | `files` | The entries of a folder (`path` relative to the worktree, `""` its root): `{name, folder}`, sorted by name |
+| `read-file(worktree, path)` | `files` | A file's text |
+| `https-request(request)` | `network` | `{method, url, headers, body}`, `method` one of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, at most 64 headers; answered `{status, headers, body}` |
+| `run(program, args, cwd)` | `process` | Runs a program in the worktree `cwd`; answered `{status, stdout, stderr}` (no status when a signal ended it) |
+| `list-agents()` | `agents` | Every live agent: `{id, state, title, activity}` |
+| `notify(title, body)` | `notify` | A notification toast |
+| `get-setting(key)` | | A setting of `settings`: a boolean, a number or a text; none for a `secret` not set |
+| `storage-get(key)` | | The value kept under `key` in the plugin's own store, if any |
+| `storage-set(key, value)` | | Keeps `value` under `key` (none removes it): keys of 1–256 bytes, at most 1,024 keys and 1 MiB in all, in `~/.hive/plugins-data/<id>/` |
+| `refresh-view(id)` | | Renders a view or status item of the plugin again, wherever it is shown (after an event or a timer) |
+
+A host call fails with `denied` (not granted, or past the grant), `unsupported` (`files` and `process` in a remote space, a `secret` without a Keychain), `timeout` (past its own limit or the call's time), or `failed` with why. No host call outlasts the call it is made in.
+
+### Limits
+
+| What | Limit | When passed |
+|---|---|---|
+| A render or an event; a command or an action | 2 s; 30 s | The call is stopped (`timeout`); the view says the plugin did not answer |
+| The code's memory | 128 MiB of linear memory | Growing fails (usually a crash of the code) |
+| The process's memory | 256 MiB | The process is ended: a crash |
+| Host calls | 100 a second | The process is ended: a crash |
+| A host call's arguments | 2 MiB | The host call fails, never sent |
+| What the process sends | 16 MiB a second | The process is ended: a crash |
+| Crashes | 3 within 10 minutes | The plugin's code is turned off ("turned off" in Settings → Plugins, with why and **Turn on again**) |
+| Processes | 8 plugins at once | The one idle longest is stopped |
+| Idle | 5 minutes without a call or a view shown | The process is stopped; the next call starts it again |
+| Calls of one plugin waiting | 16 | One more is refused ("busy") |
+
+The process starts at the plugin's first call (never when Hive starts), at a lower priority, and is ended with the service. Inside, the component gets an empty WASI context: no files, sockets, environment variables, arguments or input; clocks and random numbers work, and a sleep never lasts past the call's time. What it prints goes to its log. Every effect is a host call.
+
+## Writing the code in Rust: `hive-plugin`
+
+`hive-plugin` (`crates/hive-plugin` in Hive's repository) is the guest side of the API: the bindings of the WIT, a `Plugin` trait, builders for views and status items, the host calls as Rust functions, and a fake host for tests. Depend on it by a tag of Hive's repository (a Hive release whose plugin API is the manifest's `api`); it is not on crates.io.
+
+```toml
+[package]
+name = "todos"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+hive-plugin = { git = "https://github.com/hive-ade/hive", tag = "vX.Y.Z" }
+```
+
+- **`Plugin`**: `run_command`, `render_view`, `render_status`, `on_action`, `on_event`, each with the call's `Context`, each returning `Err(why)` when it could not; what a plugin does not write answers that it has no such thing. `hive_plugin::export!(MyPlugin)` once in `lib.rs` makes a type that implements `Plugin` and `Default` the component's exports: one value of it answers every call, so it may keep what it learnt between calls.
+- **`hive_plugin::view`**: `View::new().with(node)`, nodes from `section(title, children)`, `list(rows)`, `text`, `markdown`, `empty`, `Row::new(label)` (`.detail`, `.icon`, `.badge`, `.state`, `.action(id, label)`), `Table::new(columns).row(cells)`, `Button::new(label, action)` (`.primary()`, `.danger()`), `Progress::percent(label, n)` / `Progress::busy(label)`; `Status::new(text)` (`.icon`, `.tooltip`, `.state`, `.command`). The tree is flattened into the world's list for you.
+- **`hive_plugin::host`**: `log`, `list_dir`, `read_file`, `https_request`, `run`, `list_agents`, `notify`, `get_setting`, `storage_get`, `storage_set`, `refresh_view`. A host call's `Error` (`Denied`, `Unsupported`, `Timeout`, `Failed(why)`) turns into words with `?` in a function returning `Result<_, String>`.
+- **`hive_plugin::testing::FakeHost`** (on every target but WebAssembly): `FakeHost::install()` makes a fake host for the test's thread, answering from fixtures (`.dir`, `.file`, `.response`, `.program`, `.agents`, `.setting`, `.stored`), refusing what `.deny(Permission::Files)` takes away, and recording every call (`.calls()`, `.storage()`). A call it has no fixture for fails naming the call. So `cargo test` runs natively, without Hive.
+
+Build with the `wasm32-wasip2` target, which makes a component:
+
+```sh
+rustup target add wasm32-wasip2
+cargo test
+cargo build --release --target wasm32-wasip2
+cp target/wasm32-wasip2/release/todos.wasm plugin.wasm
+```
+
+## A worked example: TODOs
+
+A panel listing the files at the root of the worktree in view that mention TODO, a status item with how many lines do, a "Refresh" command and button, and both shown again when a file is saved. It is `crates/hive-plugin/examples/todos.rs` in Hive's repository, built for `wasm32-wasip2` and tested by Hive's CI.
+
+`hive-plugin.json`:
+
+```json
+{
+  "schema": 1,
+  "api": "1.0",
+  "id": "todos",
+  "name": "TODOs",
+  "version": "0.1.0",
+  "description": "The files at the root of the worktree that mention TODO.",
+  "permissions": { "files": "read" },
+  "commands": [{ "id": "refresh", "label": "Refresh" }],
+  "views": [{ "id": "todos", "label": "TODOs", "icon": "list", "place": "panel" }],
+  "status": [{ "id": "count", "side": "right" }],
+  "events": { "file-saved": true }
+}
+```
+
+`Cargo.toml` is the one above; `src/lib.rs`, with its tests:
+
+```rust
+//! TODOs: a panel listing the files at the root of the worktree in view that mention TODO, a
+//! status item with how many, a "Refresh" command and button, and both shown again when a file
+//! is saved. The worked example of `docs/plugins.md`.
+
+use hive_plugin::host::{self, Level};
+use hive_plugin::view::{self, Button, Row, View};
+use hive_plugin::{Context, Event, Plugin, Status};
+
+#[derive(Default)]
+struct Todos;
+
+/// Each file at the root of `worktree` that mentions TODO, with how many lines do.
+fn todos(worktree: &str) -> Result<Vec<(String, usize)>, String> {
+    let entries = host::list_dir(worktree, "")?;
+    let mut found = Vec::new();
+    for entry in entries.iter().filter(|entry| !entry.folder) {
+        // A file that is not text, or larger than 1 MiB, is not read.
+        let Ok(text) = host::read_file(worktree, &entry.name) else {
+            continue;
+        };
+        let lines = text.lines().filter(|line| line.contains("TODO")).count();
+        if lines > 0 {
+            found.push((entry.name.clone(), lines));
+        }
+    }
+    Ok(found)
+}
+
+/// The view and the status item rendered again, wherever they are shown.
+fn refresh() -> Result<(), String> {
+    host::refresh_view("todos")?;
+    Ok(host::refresh_view("count")?)
+}
+
+impl Plugin for Todos {
+    fn run_command(&mut self, id: &str, _context: &Context) -> Result<(), String> {
+        match id {
+            "refresh" => refresh(),
+            _ => Err(format!("no command {id}")),
+        }
+    }
+
+    fn render_view(&mut self, _id: &str, context: &Context) -> Result<View, String> {
+        let Some(worktree) = &context.worktree else {
+            return Ok(View::new().with(view::empty("No worktree in view")));
+        };
+        let files = todos(worktree)?;
+        if files.is_empty() {
+            return Ok(View::new().with(view::empty("No TODOs")));
+        }
+        let rows = (files.into_iter())
+            .map(|(file, lines)| Row::new(file).icon("file").badge(lines.to_string()));
+        Ok(View::new()
+            .with(view::list(rows))
+            .with(Button::new("Refresh", "refresh")))
+    }
+
+    fn render_status(&mut self, _id: &str, context: &Context) -> Result<Status, String> {
+        let lines: usize = match &context.worktree {
+            Some(worktree) => todos(worktree)?.iter().map(|(_, lines)| lines).sum(),
+            None => 0,
+        };
+        Ok(Status::new(format!("{lines} TODOs"))
+            .icon("list")
+            .tooltip("Lines that mention TODO in the worktree's root files")
+            .command("refresh"))
+    }
+
+    fn on_action(&mut self, _view: &str, action: &str, _context: &Context) -> Result<(), String> {
+        match action {
+            // Hive renders the view again after any action: the status item is asked for.
+            "refresh" => Ok(host::refresh_view("count")?),
+            _ => Err(format!("no action {action}")),
+        }
+    }
+
+    fn on_event(&mut self, event: &Event, _context: &Context) -> Result<(), String> {
+        if let Event::FileSaved(path) = event {
+            host::log(Level::Debug, &format!("{path} saved"));
+        }
+        refresh()
+    }
+}
+
+hive_plugin::export!(Todos);
+
+#[cfg(test)]
+mod tests {
+    use hive_plugin::Error;
+    use hive_plugin::host::DirEntry;
+    use hive_plugin::testing::{Call, FakeHost, Permission};
+    use hive_plugin::view::Node;
+
+    use super::*;
+
+    fn at(worktree: &str) -> Context {
+        Context {
+            host: None,
+            worktree: Some(worktree.to_owned()),
+        }
+    }
+
+    fn entry(name: &str, folder: bool) -> DirEntry {
+        let name = name.to_owned();
+        DirEntry { name, folder }
+    }
+
+    /// A worktree `/w` holding `notes.md` (two TODOs), `main.rs` (none), a large file and a
+    /// folder.
+    fn worktree() -> FakeHost {
+        let host = FakeHost::install();
+        let entries = vec![
+            entry("big.bin", false),
+            entry("main.rs", false),
+            entry("notes.md", false),
+            entry("src", true),
+        ];
+        host.dir("/w", "", Ok(entries))
+            .file(
+                "/w",
+                "big.bin",
+                Err(Error::Failed("larger than 1 MiB".into())),
+            )
+            .file("/w", "main.rs", Ok("fn main() {}\n".into()))
+            .file("/w", "notes.md", Ok("TODO: one\ndone\nTODO: two\n".into()));
+        host
+    }
+
+    #[test]
+    fn the_panel_lists_the_files_that_mention_todo() {
+        let _host = worktree();
+        let view = Todos.render_view("todos", &at("/w")).unwrap();
+        let row = Row::new("notes.md").icon("file").badge("2");
+        let expected = View::new()
+            .with(view::list([row]))
+            .with(Button::new("Refresh", "refresh"));
+        assert_eq!(view, expected);
+    }
+
+    #[test]
+    fn the_panel_says_when_there_is_nothing() {
+        let host = FakeHost::install();
+        host.dir("/w", "", Ok(vec![entry("main.rs", false)])).file(
+            "/w",
+            "main.rs",
+            Ok("fn main() {}\n".into()),
+        );
+        let view = Todos.render_view("todos", &at("/w")).unwrap();
+        assert_eq!(view.nodes, [Node::Empty("No TODOs".into())]);
+        let none = Context {
+            host: None,
+            worktree: None,
+        };
+        let view = Todos.render_view("todos", &none).unwrap();
+        assert_eq!(view.nodes, [Node::Empty("No worktree in view".into())]);
+        assert_eq!(Todos.render_status("count", &none).unwrap().text, "0 TODOs");
+    }
+
+    #[test]
+    fn the_status_item_counts_the_lines() {
+        let _host = worktree();
+        let status = Todos.render_status("count", &at("/w")).unwrap();
+        assert_eq!(status.text, "2 TODOs");
+        assert_eq!(status.command.as_deref(), Some("refresh"));
+    }
+
+    #[test]
+    fn without_files_granted_it_says_why() {
+        let host = worktree();
+        host.deny(Permission::Files);
+        let denied = Todos.render_view("todos", &at("/w")).unwrap_err();
+        assert_eq!(denied, "not granted");
+        assert!(Todos.render_status("count", &at("/w")).is_err());
+    }
+
+    #[test]
+    fn refresh_and_a_saved_file_render_both_again() {
+        let host = FakeHost::install();
+        Todos.run_command("refresh", &at("/w")).unwrap();
+        Todos
+            .on_event(&Event::FileSaved("notes.md".into()), &at("/w"))
+            .unwrap();
+        Todos.on_action("todos", "refresh", &at("/w")).unwrap();
+        let refresh = |id: &str| Call::RefreshView { id: id.into() };
+        let log = Call::Log {
+            level: Level::Debug,
+            message: "notes.md saved".into(),
+        };
+        let calls = [refresh("todos"), refresh("count"), log];
+        let calls = [&calls[..], &calls[..2], &[refresh("count")]].concat();
+        assert_eq!(host.calls(), calls);
+        assert!(Todos.run_command("other", &at("/w")).is_err());
+        assert!(Todos.on_action("todos", "other", &at("/w")).is_err());
+    }
+}
+```
+
+Build it, then try it from a folder that holds only the plugin's files (Hive reads the whole folder, and the crate's `target` would pass its limits):
+
+```sh
+cargo test
+cargo build --release --target wasm32-wasip2
+mkdir -p ~/plugins-dev/todos
+cp hive-plugin.json ~/plugins-dev/todos/
+cp target/wasm32-wasip2/release/todos.wasm ~/plugins-dev/todos/plugin.wasm
+hive plugin check ~/plugins-dev/todos
+hive plugin dev ~/plugins-dev/todos
+```
+
+Hive shows the install dialog ("Read files in your projects' worktrees"); once installed, **TODOs** is in the right panel's rail and "0 TODOs" in the status bar. Copy a new build into the folder and Hive loads it again. To publish it, commit `hive-plugin.json` and the built `plugin.wasm` at the root of a repository, tag it `v0.1.0`, and install it with **Install from Git…** (a repository's `.git` is not counted; its other files are).
+
+## Versions
+
+The manifest's `api` is the plugin API it was built for. Hive with plugin API 1.y runs every plugin of `1.x` with x ≤ y: a new host call or contribution is a new minor version, which an older plugin never sees. A plugin asking for a newer minor than the running Hive is refused at install ("needs Hive with plugin API 1.3"). Within 1.x nothing a plugin uses changes: a host call's signature, a type's fields, a view node's meaning, a layout id (an element that goes away keeps its id, doing nothing), a theme key or a permission. Limits may be raised within 1.x, never lowered.

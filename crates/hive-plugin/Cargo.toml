@@ -1,0 +1,19 @@
+[package]
+name = "hive-plugin"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+wit-bindgen = "0.64.0"
+
+[lints]
+workspace = true
+
+# The worked example of docs/plugins.md: a plugin's component when built for wasm32-wasip2
+# (`cargo build -p hive-plugin --target wasm32-wasip2 --example todos`); its tests run natively
+# with the rest.
+[[example]]
+name = "todos"
+crate-type = ["cdylib"]
+test = true

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["src-tauri", "crates/hive-protocol", "crates/hive", "crates/hive-plugins"]
+members = ["src-tauri", "crates/hive-protocol", "crates/hive", "crates/hive-plugins", "crates/hive-plugin"]
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
