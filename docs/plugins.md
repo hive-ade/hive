@@ -222,7 +222,7 @@ Events are coalesced: while one of a kind is delivered, only the latest after it
 | `agents: "read"` | See your agents' states, titles and activity | `list-agents` | States, titles and activity only: never transcripts, prompts or the chat |
 | `notify: true` | Show notifications | `notify` | A toast; title 256 characters, body 1,024; 3 a minute |
 
-`log`, `get-setting`, `storage-get`, `storage-set` and `refresh-view` need no permission. Data contributions need none either, but are listed when installing. A call the plugin was not granted, or one past its grant (a path out of the worktree, a host or a program not listed), answers `denied`; turning a permission off in Settings takes effect at the next call. An update that asks for more waits for you to grant it.
+`log`, `get-setting`, `storage-get`, `storage-set` and `refresh-view` need no permission. Data contributions need none either, but are listed when installing. A call the plugin was not granted, or one past its grant (a path out of the worktree, a host or a program not listed), answers `denied`; turning a permission off in Settings takes effect at the next call. An update's dialog shows what it asks that the installed version did not; nothing changes until you confirm it, and a kind you turned off stays off.
 
 ## The API (`hive:plugin@1.0.0`)
 
