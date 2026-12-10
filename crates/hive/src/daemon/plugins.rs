@@ -133,21 +133,7 @@ impl State {
                     None => Err("This install is no longer waiting: start it again".to_owned()),
                 }
             }
-            Change::Remove(id) => {
-                let keys = self.plugin_secret_keys(&id).await;
-                let removed = {
-                    let _changing = self.plugin_changes.lock().await;
-                    tokio::task::block_in_place(|| install::remove(&dir, &file, &data, &id))
-                };
-                // Its secrets go with it (31.2g): those it declared, from the Keychain.
-                if removed.is_ok()
-                    && let Err(message) = self.forget_secrets(&id, &keys)
-                {
-                    self.reload_plugins().await;
-                    return Some(failed(message));
-                }
-                removed
-            }
+            Change::Remove(id) => return self.plugin_removed([&dir, &file, &data], &id).await,
             Change::Enable(id, enabled) => {
                 let _changing = self.plugin_changes.lock().await;
                 let done = tokio::task::block_in_place(|| install::enable(&file, &id, enabled));
@@ -225,6 +211,23 @@ impl State {
         let log = self.plugin_hosts.log(&id);
         let text = String::from_utf8_lossy(&log).chars().map(shown).collect();
         Control::PluginLog { id, text }
+    }
+
+    /// Removes plugin `id` (its folder, entry and data, from `places`), and the secrets it
+    /// declared (31.2g): the plugins read again then; why not, or why a secret is left.
+    async fn plugin_removed(self: &Arc<Self>, places: [&Path; 3], id: &str) -> Option<Control> {
+        let [dir, file, data] = places;
+        let keys = self.plugin_secret_keys(id).await;
+        let removed = {
+            let _changing = self.plugin_changes.lock().await;
+            tokio::task::block_in_place(|| install::remove(dir, file, data, id))
+        };
+        if let Err(message) = removed {
+            return Some(failed(message));
+        }
+        let forgotten = self.forget_secrets(id, &keys);
+        self.reload_plugins().await;
+        forgotten.err().map(failed)
     }
 
     /// The keys of the `secret` settings plugin `id` declares, as last read.
