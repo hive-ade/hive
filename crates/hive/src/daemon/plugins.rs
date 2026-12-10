@@ -276,7 +276,8 @@ fn shown(c: char) -> char {
 
 /// Pokes the plugins' reload each time the dev plugin's `folder` changes, while the service
 /// lives; a folder that can't be watched is only read again when asked. The watch is made off
-/// the runtime's threads: it walks the folder.
+/// the runtime's threads: it walks the folder. Once it is in place the folder is read again
+/// once: the read that found it came first, so an edit made before the watch had no event.
 async fn watch_dev(state: std::sync::Weak<State>, folder: PathBuf) {
     let at = folder.clone();
     let made = tokio::task::spawn_blocking(move || crate::theme::folder::Watch::recursive(&at));
@@ -289,9 +290,10 @@ async fn watch_dev(state: std::sync::Weak<State>, folder: PathBuf) {
         }
     };
     loop {
+        let Some(live) = state.upgrade() else { return };
+        live.plugins_poke.notify_one();
+        drop(live);
         watch.changed().await;
-        let Some(state) = state.upgrade() else { return };
-        state.plugins_poke.notify_one();
     }
 }
 
