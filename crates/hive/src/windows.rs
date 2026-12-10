@@ -2296,6 +2296,19 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_is_listed_as_it_resolves_to_its_most_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("a")).unwrap();
+        std::fs::write(dir.path().join("b"), "b").unwrap();
+        let mut all = list_plain(dir.path(), 10).unwrap();
+        all.sort();
+        let expected = vec![(OsString::from("a"), true), (OsString::from("b"), false)];
+        assert_eq!(all, expected);
+        assert_eq!(list_plain(dir.path(), 1).unwrap().len(), 1);
+        assert!(list_plain(&dir.path().join("gone"), 1).is_err());
+    }
+
+    #[test]
     fn a_tree_killed_ends_at_once() {
         // `cmd` waits for the `ping` it starts (about 30 s): both end.
         let mut cmd = std::process::Command::new("cmd")
