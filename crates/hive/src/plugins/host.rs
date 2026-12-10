@@ -212,6 +212,8 @@ struct State {
     slots: HashMap<String, Slot>,
     /// The number of the last process started.
     generation: u64,
+    /// How many times the plugins changed ([`Hosts::retain`]).
+    changes: u64,
 }
 
 /// One plugin's process, crashes and log.
@@ -367,6 +369,17 @@ impl Hosts {
 
     /// Calls `code` with `call`, starting its process when none runs.
     pub async fn call(&self, code: &Code, call: PluginCall) -> Result<Json, Failure> {
+        self.call_at(code, call, None).await
+    }
+
+    /// [`Hosts::call`], but only while the plugins have not changed since `seen`, when given:
+    /// `code` was read then, and may be gone (turned off, removed, a grant revoked).
+    async fn call_at(
+        &self,
+        code: &Code,
+        call: PluginCall,
+        seen: Option<u64>,
+    ) -> Result<Json, Failure> {
         let name = &code.name;
         // Too large for a frame: never sent, and no fault of the plugin's. Measured with the
         // largest id it may have.
@@ -382,7 +395,7 @@ impl Hosts {
                 format!("{name} cannot be called: the call is larger than {MAX_PAYLOAD} bytes");
             return Err(Failure::Unavailable(why));
         }
-        let process = self.process(code)?;
+        let process = self.process(code, seen)?;
         let answer = self.ask(&process, code, call).await;
         *lock(&process.last) = Instant::now();
         process.busy.fetch_sub(1, Ordering::SeqCst);
@@ -460,10 +473,14 @@ impl Hosts {
 
     /// `code`'s running process, or a new one, counted busy with one more call (under the
     /// lock, so no idle look stops it meanwhile); an error when it is turned off, has
-    /// [`WAITING`] calls already, or cannot run.
-    fn process(&self, code: &Code) -> Result<Arc<Process>, Failure> {
+    /// [`WAITING`] calls already, cannot run, or the plugins changed since `seen`.
+    fn process(&self, code: &Code, seen: Option<u64>) -> Result<Arc<Process>, Failure> {
         let name = &code.name;
         let mut state = self.state();
+        if seen.is_some_and(|seen| seen != state.changes) {
+            let why = format!("{name} changed since it was looked up");
+            return Err(Failure::Unavailable(why));
+        }
         let slot = state.slots.entry(code.id.clone()).or_default();
         if let Some(why) = &slot.off {
             return Err(Failure::Off(format!("{name} is turned off: {why}")));
@@ -692,13 +709,13 @@ impl Hosts {
             let Some(service) = self.inner.service.get().cloned() else {
                 continue;
             };
-            let Some(code) = service.code(&key.0, &event).await else {
+            let Some((code, seen)) = service.code(&key.0, &event).await else {
                 continue;
             };
-            // How it went is the plugin's: its crashes are counted where they are seen.
-            let _ = self
-                .call(&code, PluginCall::OnEvent { event, context })
-                .await;
+            // How it went is the plugin's: its crashes are counted where they are seen. A
+            // change of the plugins since its code was read drops it.
+            let call = PluginCall::OnEvent { event, context };
+            let _ = self.call_at(&code, call, Some(seen)).await;
         }
     }
 
@@ -739,10 +756,18 @@ impl Hosts {
         log.read(log.start(), LOG_SIZE).unwrap_or_default()
     }
 
+    /// How many times the plugins changed: read with the catalog, a later change means what
+    /// was read may be gone.
+    pub fn changes(&self) -> u64 {
+        self.state().changes
+    }
+
     /// Ends the processes of the plugins `keep` does not keep (turned off, removed, or a new
-    /// version: each starts again on its next call).
+    /// version: each starts again on its next call). The plugins changed: a call of code read
+    /// before is no longer made ([`Hosts::changes`]).
     pub fn retain(&self, mut keep: impl FnMut(&str) -> bool) {
         let mut state = self.state();
+        state.changes += 1;
         for (id, slot) in state.slots.iter_mut() {
             if !keep(id)
                 && let Some(process) = slot.process.take()

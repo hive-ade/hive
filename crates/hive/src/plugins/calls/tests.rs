@@ -63,7 +63,7 @@ impl Service for Fake {
     }
 
     /// No plugin's events here.
-    fn code(&self, _: &str, _: &PluginEvent) -> Pending<'_, Option<Code>> {
+    fn code(&self, _: &str, _: &PluginEvent) -> Pending<'_, Option<(Code, u64)>> {
         Box::pin(async { None })
     }
 }

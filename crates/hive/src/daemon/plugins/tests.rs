@@ -453,7 +453,11 @@ async fn events_go_to_the_plugins_in_use_that_asked_and_were_granted() {
     );
     // Looked up again as each is delivered: in use, asked for and granted, or nothing.
     let saved = PluginEvent::FileSaved { path: "a".into() };
-    assert!(state.plugin_code("tide", &saved).await.is_some());
+    let (found, seen) = state.plugin_code("tide", &saved).await.unwrap();
+    assert_eq!(
+        (found.id.as_str(), seen),
+        ("tide", state.plugin_hosts.changes())
+    );
     assert!(state.plugin_code("mist", &saved).await.is_none());
     assert!(
         state

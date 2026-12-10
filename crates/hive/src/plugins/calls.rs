@@ -82,8 +82,10 @@ pub trait Service: Send + Sync {
     /// The login `PATH` programs are found on.
     fn path(&self) -> Option<OsString>;
     /// Plugin `id`'s code as the catalog has it now, when it is in use, asked for `event` and
-    /// was granted what it needs: an event is delivered only then.
-    fn code(&self, id: &str, event: &PluginEvent) -> Pending<'_, Option<Code>>;
+    /// was granted what it needs: an event is delivered only then. With it, the plugins'
+    /// changes ([`super::host::Hosts::changes`]) read with the catalog: one after it means the
+    /// code may be gone, and the event is dropped.
+    fn code(&self, id: &str, event: &PluginEvent) -> Pending<'_, Option<(Code, u64)>>;
 }
 
 /// The call of a plugin's code that is running: whose, granted what, where, and until when.

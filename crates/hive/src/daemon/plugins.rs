@@ -428,7 +428,7 @@ impl Service for Host {
         crate::login_path::known().or_else(|| std::env::var_os("PATH"))
     }
 
-    fn code(&self, id: &str, event: &PluginEvent) -> Pending<'_, Option<Code>> {
+    fn code(&self, id: &str, event: &PluginEvent) -> Pending<'_, Option<(Code, u64)>> {
         let (id, event) = (id.to_owned(), event.clone());
         Box::pin(async move { self.state.upgrade()?.plugin_code(&id, &event).await })
     }
@@ -526,12 +526,16 @@ impl State {
 
     /// Plugin `id`'s code now, when it is in use, asked for `event` and was granted what it
     /// needs; none otherwise (an event waiting for it is then dropped).
-    async fn plugin_code(&self, id: &str, event: &PluginEvent) -> Option<Code> {
+    async fn plugin_code(&self, id: &str, event: &PluginEvent) -> Option<(Code, u64)> {
         let sent = self.plugins.lock().await;
+        // Read with the catalog: each change of it ends the processes it changed under this
+        // lock (`plugins_changed`), counted there (`Hosts::retain`).
+        let changes = self.plugin_hosts.changes();
         let plugin = sent.catalog().find(id)?;
         let manifest = plugin.enabled()?;
         let wanted = subscribed(&manifest.events, plugin.granted(), event);
-        plugin.code().filter(|_| wanted)
+        let code = plugin.code().filter(|_| wanted)?;
+        Some((code, changes))
     }
 
     /// The worktree shown is now `worktree` (an app's `view`, the `owner`'s or not):

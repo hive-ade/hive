@@ -816,9 +816,49 @@ impl Service for Agents {
         None
     }
 
-    fn code(&self, id: &str, _: &PluginEvent) -> calls::Pending<'_, Option<Code>> {
-        let found = (id == "dusk").then(|| code(id));
+    fn code(&self, id: &str, _: &PluginEvent) -> calls::Pending<'_, Option<(Code, u64)>> {
+        let found = (id == "dusk").then(|| (code(id), 0));
         Box::pin(async move { found })
+    }
+}
+
+/// [`Agents`], but the plugins change as each is looked up (as the catalog may between a
+/// lookup and its call).
+struct Changing(Hosts);
+
+impl Service for Changing {
+    fn worktree(&self, path: &str) -> std::io::Result<PathBuf> {
+        Agents.worktree(path)
+    }
+
+    fn agents(&self) -> calls::Pending<'_, Vec<hive_protocol::plugin::host::PluginAgent>> {
+        Box::pin(async { Agents.agents().await })
+    }
+
+    fn notify(&self, text: String) -> calls::Pending<'_, ()> {
+        Box::pin(async { Agents.notify(text).await })
+    }
+
+    fn settings(&self, id: &str) -> std::collections::BTreeMap<String, Json> {
+        Agents.settings(id)
+    }
+
+    fn data(&self) -> Option<PathBuf> {
+        Agents.data()
+    }
+
+    fn secrets(&self) -> Option<Arc<dyn super::super::secrets::Secrets>> {
+        Agents.secrets()
+    }
+
+    fn path(&self) -> Option<std::ffi::OsString> {
+        Agents.path()
+    }
+
+    fn code(&self, id: &str, _: &PluginEvent) -> calls::Pending<'_, Option<(Code, u64)>> {
+        let found = (code(id), self.0.changes());
+        self.0.retain(|_| true);
+        Box::pin(async move { Some(found) })
     }
 }
 
@@ -948,16 +988,16 @@ async fn events_of_a_kind_wait_one_at_a_time_the_latest_kept() {
 async fn a_process_being_ended_is_never_given_a_call() {
     let fake = Fake::new("exec cat > /dev/null");
     let (hosts, _) = fake.hosts();
-    let first = hosts.process(&code("dusk")).unwrap();
+    let first = hosts.process(&code("dusk"), None).unwrap();
     first.busy.fetch_sub(1, Ordering::SeqCst);
     assert!(!first.ending());
     // Ended (idle, or over its memory) but not seen ending yet: a new one starts.
     first.end(None);
     assert!(first.ending());
-    let second = hosts.process(&code("dusk")).unwrap();
+    let second = hosts.process(&code("dusk"), None).unwrap();
     assert_ne!(second.generation, first.generation);
     // Still running: the same one.
-    let again = hosts.process(&code("dusk")).unwrap();
+    let again = hosts.process(&code("dusk"), None).unwrap();
     assert_eq!(again.generation, second.generation);
     hosts.shutdown();
 }
@@ -966,7 +1006,7 @@ async fn a_process_being_ended_is_never_given_a_call() {
 async fn a_host_call_has_until_the_calls_own_deadline() {
     let fake = Fake::new("exec cat > /dev/null");
     let (hosts, _) = fake.hosts();
-    let process = hosts.process(&code("dusk")).unwrap();
+    let process = hosts.process(&code("dusk"), None).unwrap();
     let asked = {
         let (hosts, process) = (hosts.clone(), process.clone());
         tokio::spawn(async move { hosts.ask(&process, &code("dusk"), render()).await })
@@ -1040,7 +1080,7 @@ impl tokio::io::AsyncWrite for Broken {
 async fn a_process_whose_input_breaks_is_ended_saying_so() {
     let fake = Fake::new("exec cat > /dev/null");
     let (hosts, _) = fake.hosts();
-    let process = hosts.process(&code("dusk")).unwrap();
+    let process = hosts.process(&code("dusk"), None).unwrap();
     let (out, messages) = mpsc::unbounded_channel();
     out.send(ToPlugin::Call {
         id: 1,
@@ -1053,4 +1093,36 @@ async fn a_process_whose_input_breaks_is_ended_saying_so() {
     let why = lock(&process.why).clone().unwrap();
     assert!(why.starts_with("its input broke: "), "{why}");
     hosts.shutdown();
+}
+
+#[tokio::test]
+async fn an_event_whose_plugin_changed_since_it_was_looked_up_is_dropped() {
+    let fake = recording(&[(1, value(1, json!(null)))]);
+    let (hosts, _) = fake.hosts();
+    assert_eq!(hosts.changes(), 0);
+    hosts.serve(Arc::new(Changing(hosts.clone())));
+    hosts.event("dusk", PluginEvent::Timer, PluginContext::default());
+    until(|| lock(&hosts.inner.events).is_empty()).await;
+    // Looked up, then changed: never called, nor started.
+    assert_eq!(hosts.changes(), 1);
+    assert!(received(&fake).is_empty());
+    assert!(!hosts.running("dusk"));
+    // Looked up after the change: called.
+    let seen = hosts.changes();
+    let call = PluginCall::OnEvent {
+        event: PluginEvent::Timer,
+        context: PluginContext::default(),
+    };
+    let stale = hosts
+        .call_at(&code("dusk"), call.clone(), Some(seen - 1))
+        .await;
+    let why = "DUSK changed since it was looked up".to_owned();
+    assert_eq!(stale, Err(Failure::Unavailable(why)));
+    assert_eq!(
+        hosts.call_at(&code("dusk"), call, Some(seen)).await,
+        Ok(json!(null))
+    );
+    // Every change counts, the service's end too.
+    hosts.shutdown();
+    assert_eq!(hosts.changes(), seen + 1);
 }

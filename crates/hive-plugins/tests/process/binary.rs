@@ -412,7 +412,7 @@ impl Service for Follows {
         None
     }
 
-    fn code(&self, _: &str, _: &PluginEvent) -> Pending<'_, Option<Code>> {
+    fn code(&self, _: &str, _: &PluginEvent) -> Pending<'_, Option<(Code, u64)>> {
         Box::pin(async { None })
     }
 }
