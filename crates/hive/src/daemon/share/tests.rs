@@ -3511,17 +3511,17 @@ async fn nothing_more(client: &mut Client) {
 async fn mentions_that_cannot_be_saved_change_nothing_and_a_read_of_none_says_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, shared_repo) = alice_and_bob(tmp.path());
+    // Kept before he connects, so his welcome lists it: set after, it would race the welcome's
+    // read of his mentions (sent after the shared space), and a late one would be sent him.
+    state
+        .mentions
+        .set(&named_by(&shared_repo, 1), &["bob".to_owned()])
+        .unwrap();
     let (mut bob, _) = hello(&state, app()).await;
     nothing_but_the_shared_space(&mut bob).await;
-    let named = crate::mentions::Commented {
-        worktree: &shared_repo,
-        id: 1,
-        file: "a.txt",
-        line: 1,
-        by: "alice",
-        ms: 1,
-    };
-    state.mentions.set(&named, &["bob".to_owned()]).unwrap();
+    // The last of his welcome: nothing more of it can come after.
+    let unread = (1, "alice".to_owned(), "a.txt".to_owned(), 1, false);
+    assert_eq!(mentions_of(&mut bob).await, [unread]);
     let id = state.mentions.list("bob")[0].id.clone();
     let read = |id: &str| Frame::control(0, &Control::ReadMention { id: id.into() });
     // Not one of his: nothing.
@@ -3709,9 +3709,8 @@ fn named_by(worktree: &str, id: u64) -> crate::mentions::Commented<'_> {
 async fn a_reloaded_ui_gets_its_mentions_again_on_resync() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, shared_repo) = alice_and_bob(tmp.path());
-    let mut alice = owner(&state).await;
-    let (mut bob, _) = hello(&state, app()).await;
-    nothing_but_the_shared_space(&mut bob).await;
+    // Kept before they connect, so each welcome lists them and is read whole first: set after,
+    // a late welcome could send them, and its frame be taken for the resync's answer.
     for login in ["alice", "bob"] {
         let id = if login == "alice" { 1 } else { 2 };
         state
@@ -3719,17 +3718,19 @@ async fn a_reloaded_ui_gets_its_mentions_again_on_resync() {
             .set(&named_by(&shared_repo, id), &[login.to_owned()])
             .unwrap();
     }
+    let hers = [(1, "alice".to_owned(), "a.txt".to_owned(), 1, false)];
+    let his = [(2, "alice".to_owned(), "a.txt".to_owned(), 1, false)];
+    let mut alice = owner(&state).await;
+    assert_eq!(mentions_of(&mut alice).await, hers);
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    assert_eq!(mentions_of(&mut bob).await, his);
     // A reload replays the welcome (the app clears its list) then asks again: each is sent its own.
     let resync = Frame::control(0, &Control::Resync);
     alice.1.send(resync.clone()).await.unwrap();
-    let hers = mentions_of(&mut alice).await;
-    assert_eq!(
-        hers,
-        [(1, "alice".to_owned(), "a.txt".to_owned(), 1, false)]
-    );
+    assert_eq!(mentions_of(&mut alice).await, hers);
     bob.1.send(resync).await.unwrap();
-    let his = mentions_of(&mut bob).await;
-    assert_eq!(his, [(2, "alice".to_owned(), "a.txt".to_owned(), 1, false)]);
+    assert_eq!(mentions_of(&mut bob).await, his);
     state.end_sharing();
 }
 
