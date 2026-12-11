@@ -114,6 +114,190 @@ async fn a_plugin_that_keeps_crashing_is_turned_off_and_the_apps_told() {
     assert!(again.is_ok());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_of_the_plugins_that_hangs_never_holds_back_a_turn_off_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path(), true);
+    let state = state(dir.path(), "dd bs=1 count=1 2>/dev/null >/dev/null; exit 3");
+    state.reload_plugins().await;
+    let (_app, mut control, _) = test_app(&state, None);
+    let drive = tokio::spawn(drive(state.clone()));
+    // A read of the plugins that does not end (a dev plugin's folder on a mount that no
+    // longer answers).
+    let reading = state.plugins_reload.lock().await;
+    for _ in 0..3 {
+        let failure = state.plugin_hosts.call(&dusk(dir.path()), go()).await;
+        assert!(matches!(failure, Err(Failure::Crashed(_))), "{failure:?}");
+    }
+    // Told while it still reads; the list follows once it is done.
+    let notice = next(&mut control).await;
+    assert!(
+        matches!(&notice, Control::Notice { message } if message.starts_with("Dusk was turned off: ")),
+        "{notice:?}"
+    );
+    drop(reading);
+    let Control::Plugins { plugins } = next(&mut control).await else {
+        panic!("not the plugins");
+    };
+    assert!(plugins[0].stopped.is_some());
+    drive.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_turned_off_for_its_crashes_gives_no_theme_server_grammar_or_element_any_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("plugins").join("dusk");
+    std::fs::create_dir_all(folder.join("themes")).unwrap();
+    std::fs::create_dir_all(folder.join("grammars")).unwrap();
+    let server = json!({"language": "prisma", "files": ["*.prisma"], "program": "prisma-ls"});
+    let manifest = json!({"schema": 1, "api": "1.0", "id": "dusk", "name": "Dusk",
+        "version": "1.0.0", "commands": [{"id": "go", "label": "Go"}],
+        "themes": ["themes/dawn.json"], "servers": [server], "grammars": ["grammars/d.json"],
+        "status": [{"id": "n", "side": "left"}], "permissions": {"process": ["prisma-ls"]}});
+    std::fs::write(folder.join("hive-plugin.json"), manifest.to_string()).unwrap();
+    let theme = r##"{"name": "Dawn", "extends": "one-dark", "colors": {"bg": "#101010"}}"##;
+    std::fs::write(folder.join("themes/dawn.json"), theme).unwrap();
+    let start = json!([{"match": "#.*", "token": "comment"}]);
+    let grammar = json!({"name": "Dusk", "files": ["*.dusk"], "states": {"start": start}});
+    std::fs::write(folder.join("grammars/d.json"), grammar.to_string()).unwrap();
+    std::fs::write(folder.join("plugin.wasm"), b"\0asm").unwrap();
+    // Another plugin moves its status item.
+    let mover = dir.path().join("plugins").join("mover");
+    std::fs::create_dir_all(&mover).unwrap();
+    let manifest = json!({"schema": 1, "api": "1.0", "id": "mover", "name": "Mover",
+        "version": "1.0.0", "layout": [{"move": "dusk.n", "to": "statusbar.right"}]});
+    std::fs::write(mover.join("hive-plugin.json"), manifest.to_string()).unwrap();
+    let entry = json!({"enabled": true, "source": {"kind": "folder", "path": "/src/dusk"},
+        "granted": {"process": ["prisma-ls"]}});
+    let moves = json!({"enabled": true, "source": {"kind": "folder", "path": "/src/mover"}});
+    let installed = json!({"plugins": {"dusk": entry, "mover": moves}});
+    std::fs::write(dir.path().join("plugins.json"), installed.to_string()).unwrap();
+    let state = state(dir.path(), "dd bs=1 count=1 2>/dev/null >/dev/null; exit 3");
+    state.reload_plugins().await;
+    let theme_listed = async |state: &State| state.themes.lock().await.catalog().has("dusk.dawn");
+    assert!(theme_listed(&state).await);
+    assert_eq!(state.plugin_servers().len(), 1);
+    let grammars = async |state: &State| state.plugins.lock().await.messages()[2].clone();
+    let problems = async |state: &State| state.plugins.lock().await.messages()[1].clone();
+    let none = Control::PluginProblems { problems: vec![] };
+    assert!(
+        matches!(grammars(&state).await, Control::PluginGrammars { grammars } if grammars.len() == 1)
+    );
+    assert_eq!(problems(&state).await, none);
+    let (_app, mut control, _) = test_app(&state, None);
+    let drive = tokio::spawn(drive(state.clone()));
+    for _ in 0..3 {
+        let failure = state.plugin_hosts.call(&dusk(dir.path()), go()).await;
+        assert!(matches!(failure, Err(Failure::Crashed(_))), "{failure:?}");
+    }
+    // Told once it is all done: its theme, its server and its grammar are gone with it, and its
+    // status item is no plugin's in use: the apps were sent each.
+    let no_grammar = Control::PluginGrammars { grammars: vec![] };
+    let moved = Control::PluginProblems {
+        problems: vec![hive_protocol::plugin::PluginProblem {
+            plugin: "mover".into(),
+            message: "hive-plugin.json: layout[0].move: no plugin in use has dusk.n".into(),
+        }],
+    };
+    let mut sent = Vec::new();
+    loop {
+        match next(&mut control).await {
+            Control::Notice { .. } => break,
+            message => sent.push(message),
+        }
+    }
+    assert!(sent.contains(&no_grammar), "{sent:?}");
+    assert!(sent.contains(&moved), "{sent:?}");
+    assert!(!theme_listed(&state).await);
+    assert!(state.plugin_servers().is_empty());
+    // Read again, it stays so.
+    state.reload_plugins().await;
+    assert_eq!(grammars(&state).await, no_grammar);
+    assert_eq!(problems(&state).await, moved);
+    drive.abort();
+}
+
+/// `dusk` and `dawn`, each with code and a command `go`, in `dir`'s plugins folder; `dawn` on or
+/// not.
+fn install_two(dir: &Path, dawn: bool) {
+    install(dir, true);
+    let folder = dir.join("plugins").join("dawn");
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = json!({"schema": 1, "api": "1.0", "id": "dawn", "name": "Dawn",
+        "version": "1.0.0", "commands": [{"id": "go", "label": "Go"}]});
+    std::fs::write(folder.join("hive-plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(folder.join("plugin.wasm"), b"\0asm").unwrap();
+    let entry = |on| json!({"enabled": on, "source": {"kind": "folder", "path": "/src/p"}});
+    let installed = json!({"plugins": {"dusk": entry(true), "dawn": entry(dawn)}});
+    std::fs::write(dir.join("plugins.json"), installed.to_string()).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_turned_off_for_its_crashes_drops_no_call_of_another() {
+    let dir = tempfile::tempdir().unwrap();
+    install_two(dir.path(), true);
+    answers(
+        dir.path(),
+        "answer",
+        &[FromPlugin::Result {
+            id: 1,
+            answer: Answer::Value(json!(1)),
+        }],
+    );
+    // `dusk` ends at its first call; `dawn` answers it.
+    let script = "dd bs=1 count=1 2>/dev/null >/dev/null; [ \"$2\" = dusk ] && exit 3; cat \"$DIR/answer\"; exec cat > /dev/null";
+    let state = state(dir.path(), script);
+    state.reload_plugins().await;
+    let (_app, mut control, _) = test_app(&state, None);
+    let drive = tokio::spawn(drive(state.clone()));
+    let (dawn, seen) = state.plugin_command("dawn", "go").await.unwrap();
+    for _ in 0..3 {
+        let failure = state.plugin_hosts.call(&dusk(dir.path()), go()).await;
+        assert!(matches!(failure, Err(Failure::Crashed(_))), "{failure:?}");
+    }
+    while !matches!(next(&mut control).await, Control::Notice { .. }) {}
+    // `dawn` did not change: what was looked up before still runs.
+    let hosts = &state.plugin_hosts;
+    assert_eq!(hosts.call_at(&dawn, go(), Some(seen)).await, Ok(json!(1)));
+    // Turned off by the user, it did: what was looked up before is dropped.
+    let (dawn, seen) = state.plugin_command("dawn", "go").await.unwrap();
+    install_two(dir.path(), false);
+    state.reload_plugins().await;
+    let why = "Dawn changed since it was looked up".to_owned();
+    let stale = hosts.call_at(&dawn, go(), Some(seen)).await;
+    assert_eq!(stale, Err(Failure::Unavailable(why)));
+    drive.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_whose_plugin_changed_since_it_was_found_is_not_run() {
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path(), true);
+    let state = state(
+        dir.path(),
+        "dd bs=1 count=1 2>/dev/null > \"$DIR/in\"; exec cat > /dev/null",
+    );
+    state.reload_plugins().await;
+    let found = state.plugin_command("dusk", "go").await;
+    // The plugins changed between finding the command and running it.
+    install(dir.path(), false);
+    state.reload_plugins().await;
+    let (session, mut control, _) = test_app(&state, None);
+    let go = ("dusk".to_owned(), "go".to_owned());
+    state
+        .run_plugin_code(&session, go, PluginContext::default(), found)
+        .await;
+    let failed = Control::PluginCommandFailed {
+        plugin: "dusk".into(),
+        command: "go".into(),
+        message: "Dusk changed since it was looked up".into(),
+    };
+    assert_eq!(next(&mut control).await, failed);
+    // Never started, nor sent anything.
+    assert!(!state.plugin_hosts.running("dusk"));
+    assert!(!dir.path().join("in").exists());
+}
+
 #[tokio::test]
 async fn a_plugin_runs_only_while_it_is_on_and_unchanged() {
     let dir = tempfile::tempdir().unwrap();

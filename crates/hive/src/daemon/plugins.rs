@@ -635,21 +635,24 @@ impl State {
 }
 
 impl State {
-    /// `off` turned a plugin off: its entry in `plugins` says why (its commands leave the keymap),
-    /// and each app shows it once.
+    /// `off` turned a plugin off: as any change of the plugins, its entry in `plugins` says why
+    /// (its commands leave the keymap), its themes, grammars and servers leave the lists
+    /// (31.2m), its views say so (31.2h); and each app shows it once, after all that, or at
+    /// most [`super::PLUGINS_WAIT`] later while a read of the plugins holds it back (a dev
+    /// plugin's folder on a mount that no longer answers): the rest follows when it is done.
     async fn plugin_turned_off(self: &Arc<Self>, off: TurnedOff) {
-        let mut sent = self.plugins.lock().await;
-        let mut catalog = sent.catalog().clone();
-        catalog.set_stopped(&self.plugin_hosts.turned_off());
-        let name = (catalog.plugins().iter())
-            .find(|plugin| plugin.info.id == off.id)
+        let state = self.clone();
+        let change = tokio::spawn(async move {
+            // In turn with the reads of the plugins: the catalog as last read, with this one off.
+            let _reloading = state.plugins_reload.lock().await;
+            let catalog = state.plugins.lock().await.catalog().clone();
+            state.plugins_changed(Some(catalog)).await;
+        });
+        let _ = tokio::time::timeout(super::PLUGINS_WAIT, change).await;
+        let name = (self.plugins.lock().await.catalog().find(&off.id))
             .map_or(off.id.clone(), |plugin| plugin.info.name.clone());
-        self.send_plugins_catalog(&mut sent, catalog).await;
-        drop(sent);
         let message = format!("{name} was turned off: {}", off.why);
         self.to_app(0, &Control::Notice { message }).await;
-        // Its views say so (31.2h).
-        self.refresh_views(&off.id, None);
     }
 }
 

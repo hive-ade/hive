@@ -84,7 +84,8 @@ export const PLUGIN_ICONS: Record<string, PhosphorIcon> = {
 
 /** The icon `name` of Hive's set, hidden from screen readers; nothing for a name it lacks. */
 export function PluginIcon({ name }: { name: string | null }) {
-  const Shape = name ? PLUGIN_ICONS[name] : undefined;
+  // Its own names only: never `constructor` or `__proto__` of the object.
+  const Shape = name && Object.hasOwn(PLUGIN_ICONS, name) ? PLUGIN_ICONS[name] : undefined;
   return Shape ? <Shape {...ICON} /> : null;
 }
 

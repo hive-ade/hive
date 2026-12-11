@@ -128,7 +128,7 @@ fn runnable(program: &std::path::Path) -> bool {
 }
 
 /// The memory of the process group `pgid` on this machine.
-fn system_memory(pgid: u32) -> u64 {
+pub(crate) fn system_memory(pgid: u32) -> u64 {
     let pgrp = i32::try_from(pgid).unwrap_or_default();
     crate::procs::group_memory(crate::procs::Source::System, pgrp)
 }
@@ -301,26 +301,30 @@ impl Process {
     }
 }
 
-/// What a process sent within the current second.
+/// What a process sent within the current second: the first begins with the first thing it
+/// sends, not at its start (compiling the plugin may take most of a second, spike §4.6's rate
+/// is about what the plugin sends).
+#[derive(Default)]
 struct Rate {
-    since: Instant,
+    since: Option<Instant>,
     calls: u64,
     bytes: u64,
 }
 
 impl Rate {
     fn new() -> Self {
-        Self {
-            since: Instant::now(),
-            calls: 0,
-            bytes: 0,
-        }
+        Self::default()
     }
 
-    /// Counts `calls` and `bytes` more; why that is past `config`'s rates, if it is.
-    fn add(&mut self, calls: u64, bytes: u64, config: &Config) -> Option<String> {
-        if self.since.elapsed() >= Duration::from_secs(1) {
-            *self = Rate::new();
+    /// Counts `calls` and `bytes` more, sent at `now`; why that is past `config`'s rates, if
+    /// it is.
+    fn add(&mut self, (calls, bytes): (u64, u64), config: &Config, now: Instant) -> Option<String> {
+        let since = *self.since.get_or_insert(now);
+        if now.duration_since(since) >= Duration::from_secs(1) {
+            *self = Rate {
+                since: Some(now),
+                ..Rate::default()
+            };
         }
         self.calls += calls;
         self.bytes += bytes;
@@ -446,6 +450,7 @@ impl Hosts {
             settings: code.settings.clone(),
             context: call.context().clone(),
             until: Instant::now() + within,
+            deadline: call.deadline(),
         });
         let network = code.granted.network.clone();
         let _ = process.out.send(ToPlugin::Call { id, call, network });
@@ -781,11 +786,12 @@ impl Hosts {
     }
 
     /// Ends the processes of the plugins `keep` does not keep (turned off, removed, or a new
-    /// version: each starts again on its next call). The plugins changed: a call of code read
-    /// before is no longer made ([`Hosts::changes`]).
-    pub fn retain(&self, mut keep: impl FnMut(&str) -> bool) {
+    /// version: each starts again on its next call). When the plugins `changed`, a call of code
+    /// read before is no longer made ([`Hosts::changes`]); one only turned off for its crashes
+    /// changes nothing: its calls are refused anyway.
+    pub fn retain(&self, mut keep: impl FnMut(&str) -> bool, changed: bool) {
         let mut state = self.state();
-        state.changes += 1;
+        state.changes += u64::from(changed);
         for (id, slot) in state.slots.iter_mut() {
             if !keep(id)
                 && let Some(process) = slot.process.take()
@@ -797,7 +803,7 @@ impl Hosts {
 
     /// Ends every process (the service is ending).
     pub fn shutdown(&self) {
-        self.retain(|_| false);
+        self.retain(|_| false, true);
     }
 
     /// Stops the processes idle for longer than [`Config::idle`] and those past
@@ -953,7 +959,7 @@ async fn keep_log(
         if let Some(line) = text.lines().rfind(|line| !line.trim().is_empty()) {
             *lock(&process.said) = clipped(line.trim());
         }
-        if let Some(why) = lock(&rate).add(0, n as u64, &config) {
+        if let Some(why) = lock(&rate).add((0, n as u64), &config, Instant::now()) {
             process.end(Some(why));
             break;
         }
@@ -984,7 +990,7 @@ async fn read(
             }
         };
         let calls = u64::from(matches!(message, FromPlugin::Host { .. }));
-        if let Some(why) = lock(&rate).add(calls, size, &config) {
+        if let Some(why) = lock(&rate).add((calls, size), &config, Instant::now()) {
             process.end(Some(why));
             return;
         }
@@ -999,7 +1005,10 @@ async fn read(
                 let answer = match call.as_str() {
                     "log" => log_line(&args, &log),
                     _ => {
-                        let current = lock(&process.current).clone();
+                        let current = lock(&process.current).as_mut().map(|current| {
+                            current.asked(Instant::now());
+                            current.clone()
+                        });
                         let asked = (call.as_str(), &args);
                         calls::answer(service.clone(), current, &process.limits, asked).await
                     }

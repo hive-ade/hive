@@ -8,8 +8,11 @@
 //! [`ROW_ACTIONS`] buttons. Texts are plain, their invisible characters shown as spaces and
 //! clipped at [`TEXT_CHARS`] characters (Markdown at [`MARKDOWN_BYTES`]); an icon must be one of
 //! [`ICONS`], a state one of [`STATES`], an action's id at most [`ACTION_BYTES`]. A link of a
-//! Markdown node that names a scheme must be `https`: `javascript:`, `data:`, `file:` and every
-//! other one is refused. Past any of these the view shows why, never part of it. A status item
+//! Markdown node written as one (inline, reference or `<…>`) that names a scheme must be
+//! `https`: `javascript:`, `data:`, `file:` and every other one is refused. GFM's autolink
+//! literals (`www.x`, a bare `http://…`, `a@b`) are not seen here: the app links none of a
+//! plugin's but `https` ones (`pluginUrl`, no HTML) and opens only those (`open_url`). Past any
+//! of these the view shows why, never part of it. A status item
 //! ([`status`]) has at most [`STATUS_CHARS`] characters (none only with an icon and a tooltip,
 //! which names it), a tooltip [`TOOLTIP_CHARS`], and runs only a command of its own plugin.
 
@@ -215,8 +218,10 @@ fn ahead(bytes: &[u8]) -> Vec<Ahead> {
 }
 
 /// Checks the links of `text` (Markdown): an inline link's or an image's destination (`](…)`),
-/// a reference's (`]: …`) and an autolink's (`<scheme:…>`, a letter after the `<`). A
-/// destination inside code is read too, which only refuses more. At most [`LINK_LIMIT`] links,
+/// a reference's (`]: …`) and an autolink's (`<scheme:…>`, a letter after the `<`); not GFM's
+/// autolink literals (`www.x`, a bare `http://…`, `a@b`), which the app's `pluginUrl` leaves
+/// unlinked unless `https`. A destination inside code is read too, which only refuses more.
+/// At most [`LINK_LIMIT`] links,
 /// each ending at most [`LINK_BYTES`] past its `(`, `:` or `<` (blanks before it count), and
 /// each naming no scheme or `https`; why not.
 fn links(text: &str) -> Result<(), String> {

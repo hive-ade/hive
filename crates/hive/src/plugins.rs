@@ -422,6 +422,18 @@ impl Plugin {
     }
 }
 
+/// Whether plugin `now` is `before` turned off for its crashes, nothing else of it changed
+/// (31.2m): its calls are refused while it is off, so what was read before of the other plugins
+/// still holds ([`host::Hosts::retain`]).
+pub fn only_stopped(before: Option<&Plugin>, now: Option<&Plugin>) -> bool {
+    let (Some(before), Some(now)) = (before, now) else {
+        return false;
+    };
+    let mut was = before.clone();
+    was.info.stopped.clone_from(&now.info.stopped);
+    now.info.stopped.is_some() && was == *now
+}
+
 /// Every plugin as read, and the problems.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Catalog {
@@ -429,6 +441,9 @@ pub struct Catalog {
     problems: Vec<PluginProblem>,
     /// The grammars of the plugins in use, as the app is sent them (31.2b).
     grammars: Vec<PluginGrammar>,
+    /// How many of `problems` are the plugins' own, as read: the others follow from which
+    /// plugins are in use ([`Catalog::in_use`]).
+    read: usize,
 }
 
 impl Catalog {
@@ -440,6 +455,7 @@ impl Catalog {
             plugins: Vec::new(),
             problems: problems.into_iter().map(|line| problem("", line)).collect(),
             grammars: Vec::new(),
+            read: 0,
         };
         // Loaded in place: always read (`plugins.json` holds at most PLUGIN_LIMIT), never
         // pushed out by folders copied by hand.
@@ -511,7 +527,6 @@ impl Catalog {
             let plugin = catalog.plugin(&id, plugin_dir, installed.plugins.get(&id));
             catalog.plugins.push(plugin);
         }
-        catalog.use_grammars();
         for id in installed.plugins.keys() {
             if !catalog.plugins.iter().any(|plugin| plugin.info.id == *id) {
                 // Its folder may be there, past the plugins read.
@@ -523,10 +538,19 @@ impl Catalog {
                 catalog.problems.push(problem(id, why));
             }
         }
-        // A layout change naming another plugin's element that no plugin in use has (31.2e).
-        let refused = layout::problems(&catalog);
-        catalog.problems.extend(refused);
+        catalog.read = catalog.problems.len();
+        catalog.in_use();
         catalog
+    }
+
+    /// What follows from which plugins are in use, worked out again: the grammars used, and
+    /// the problems of those not used and of a layout change naming another plugin's element
+    /// that no plugin in use has (31.2e).
+    fn in_use(&mut self) {
+        self.problems.truncate(self.read);
+        self.use_grammars();
+        let refused = layout::problems(self);
+        self.problems.extend(refused);
     }
 
     fn folder_problem(&mut self, line: String) {
@@ -661,11 +685,12 @@ impl Catalog {
     }
 
     /// Why each plugin of `stopped` (by id) was turned off for its crashes (31.2f); every other
-    /// one is not.
+    /// one is not. One turned off gives up its grammars and its elements (31.2m).
     pub fn set_stopped(&mut self, stopped: &BTreeMap<String, String>) {
         for plugin in &mut self.plugins {
             plugin.info.stopped = stopped.get(&plugin.info.id).cloned();
         }
+        self.in_use();
     }
 
     /// The plugins in use: switched on and usable.
@@ -888,24 +913,52 @@ const CODE_CHECK_OUTPUT: u64 = 4096;
 /// The WebAssembly part of the check (spike §7.1): `checker check <wasm>` (`hive-plugins`, which
 /// compiles the component and runs nothing of it) says whether its imports are all of the
 /// `hive:plugin` world (or WASI's) and its exports all there. `Err` is the problem, on one
-/// line, `plugin.wasm: <why>`; a checker that cannot run, or runs longer than
-/// [`CODE_CHECK_TIME`], is one too.
+/// line, `plugin.wasm: <why>`; a checker that cannot run, runs longer than [`CODE_CHECK_TIME`]
+/// or grows past [`host::MEMORY_LIMIT`] (a plugin that large could never run) is one too.
 pub fn check_code(checker: &Path, wasm: &Path) -> Result<(), String> {
-    check_code_within(checker, wasm, CODE_CHECK_TIME)
+    check_code_within(checker, wasm, &Watch::default())
 }
 
-/// [`check_code`] within `time`.
-fn check_code_within(checker: &Path, wasm: &Path, time: std::time::Duration) -> Result<(), String> {
+/// How `hive-plugins check` is watched: the longest it may take, and the most memory of its
+/// process group (its own), as `memory` reads it by the group's id.
+struct Watch {
+    time: std::time::Duration,
+    memory: fn(u32) -> u64,
+    most: u64,
+}
+
+/// [`CODE_CHECK_TIME`] and [`host::MEMORY_LIMIT`], the memory read of this machine.
+impl Default for Watch {
+    fn default() -> Self {
+        Self {
+            time: CODE_CHECK_TIME,
+            memory: host::system_memory,
+            most: host::MEMORY_LIMIT,
+        }
+    }
+}
+
+/// [`check_code`], watched by `watch`.
+fn check_code_within(checker: &Path, wasm: &Path, watch: &Watch) -> Result<(), String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     let problem = |why: &str| format!("{WASM}: {}", clip_line(why));
-    let mut child = Command::new(checker)
+    // Nothing of the service's environment, nor its folder: the code is not trusted yet (31.2m;
+    // and a coverage build's checker writes its data in its folder). So the path is absolute.
+    let wasm = std::path::absolute(wasm).unwrap_or(wasm.to_path_buf());
+    let mut command = Command::new(checker);
+    command
         .arg("check")
-        .arg(wasm)
+        .arg(&wasm)
+        .env_clear()
+        .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    // A group of its own, so its memory is watched and it is ended whole.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = (command.spawn())
         .map_err(|e| problem(&format!("can't be checked: {}: {e}", checker.display())))?;
     let stderr = child.stderr.take();
     let reader = std::thread::spawn(move || {
@@ -914,20 +967,31 @@ fn check_code_within(checker: &Path, wasm: &Path, time: std::time::Duration) -> 
         read.map(|_| said)
     });
     let poll = std::time::Duration::from_millis(20);
-    let polls = time.as_millis() / poll.as_millis();
+    let polls = watch.time.as_millis() / poll.as_millis();
     let mut status = None;
+    let mut why = format!("checking it took longer than {:?}", watch.time);
     for _ in 0..=polls {
         status = child.try_wait().ok().flatten();
         if status.is_some() {
             break;
         }
+        if (watch.memory)(child.id()) > watch.most {
+            let most = watch.most >> 20;
+            why = format!(
+                "compiling it takes more than {most} MiB of memory, more than a plugin may use"
+            );
+            break;
+        }
         std::thread::sleep(poll);
     }
     let Some(status) = status else {
-        // Already gone if it ended meanwhile; reaped either way.
+        // Its group too, while it is not reaped yet: its id is still its own. Already gone if
+        // it ended meanwhile; reaped either way.
+        #[cfg(unix)]
+        host::end_group(child.id());
         let _ = child.kill();
         let _ = child.wait();
-        return Err(problem(&format!("checking it took longer than {time:?}")));
+        return Err(problem(&why));
     };
     let said = reader.join().ok().flatten().unwrap_or_default();
     let said = String::from_utf8_lossy(&said);

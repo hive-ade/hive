@@ -1348,15 +1348,18 @@ impl State {
         let themed = before.themes() != themes;
         self.send_plugins_catalog(&mut sent, catalog).await;
         let now = sent.catalog();
-        self.plugin_hosts.retain(|id| {
-            let plugin = now.find(id).filter(|plugin| plugin.enabled().is_some());
-            plugin.is_some_and(|plugin| before.find(id) == Some(plugin))
-        });
-        // The views of a plugin that changed (on, off, removed, a new version or grants) are
-        // rendered again as it is now (31.2h).
+        // The plugins that changed (on, off, removed, a new version or grants).
         let ids = (before.plugins().iter().chain(now.plugins())).map(|p| p.info.id.clone());
         let changed: std::collections::BTreeSet<String> =
             ids.filter(|id| before.find(id) != now.find(id)).collect();
+        let moved =
+            (changed.iter()).any(|id| !crate::plugins::only_stopped(before.find(id), now.find(id)));
+        let keep = |id: &str| {
+            let plugin = now.find(id).filter(|plugin| plugin.enabled().is_some());
+            plugin.is_some_and(|plugin| before.find(id) == Some(plugin))
+        };
+        self.plugin_hosts.retain(keep, moved);
+        // Their views are rendered again as each is now (31.2h).
         drop(sent);
         for id in changed {
             self.refresh_views(&id, None);
@@ -1415,14 +1418,27 @@ impl State {
             Ok(()) => self.plugin_command(&plugin, &command).await,
             Err(why) => Err(why),
         };
+        self.run_plugin_code(session, (plugin, command), context, found)
+            .await;
+    }
+
+    /// Runs the command `found` (its code, and the plugins' changes when it was found), unless
+    /// the plugins changed since (31.2m); `plugin_command_failed` says why it did not run.
+    async fn run_plugin_code(
+        &self,
+        session: &Session,
+        (plugin, command): (String, String),
+        context: hive_protocol::plugin::host::PluginContext,
+        found: Result<(crate::plugins::host::Code, u64), String>,
+    ) {
         let message = match found {
             Err(message) => message,
-            Ok(code) => {
+            Ok((code, seen)) => {
                 let call = hive_protocol::plugin::host::PluginCall::RunCommand {
                     command: command.clone(),
                     context,
                 };
-                match self.plugin_hosts.call(&code, call).await {
+                match self.plugin_hosts.call_at(&code, call, Some(seen)).await {
                     Ok(_) => return,
                     Err(failure) => failure.to_string(),
                 }
@@ -1472,17 +1488,20 @@ impl State {
         held.unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The code that runs the command `command` of the plugin in use `plugin`, or why there is
-    /// none: a remote service has no plugins, and a command that opens a view runs no code.
+    /// The code that runs the command `command` of the plugin in use `plugin`, with the plugins'
+    /// changes read with it (31.2m: a change since, a grant revoked, drops the call), or why
+    /// there is none: a remote service has no plugins, and a command that opens a view runs no
+    /// code.
     async fn plugin_command(
         &self,
         plugin: &str,
         command: &str,
-    ) -> Result<crate::plugins::host::Code, String> {
+    ) -> Result<(crate::plugins::host::Code, u64), String> {
         if self.plugins_dir.is_none() {
             return Err("Plugins are this Mac's: a remote host has none".to_owned());
         }
         let sent = self.plugins.lock().await;
+        let changes = self.plugin_hosts.changes();
         let found = sent.catalog().find(plugin);
         let manifest = found.and_then(|found| Some((found, found.enabled()?)));
         // In use: it has its code.
@@ -1500,7 +1519,7 @@ impl State {
             let label = &entry.label;
             return Err(format!("{name}: {label} opens a view, which the app shows"));
         }
-        Ok(code)
+        Ok((code, changes))
     }
 
     /// The `HIVE_*` environment (6.8) of a process in the `place` (`projects::place`) of its

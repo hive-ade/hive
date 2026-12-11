@@ -421,6 +421,34 @@ async fn the_rates_count_each_second_on_its_own() {
     );
 }
 
+#[test]
+fn the_first_second_starts_with_what_the_process_first_sends() {
+    let config = Fake::new("").config;
+    let start = Instant::now();
+    let ms = |ms| start + Duration::from_millis(ms);
+    let mut rate = Rate::new();
+    // Its compile took most of a second: the storm still has a whole second of its own.
+    assert_eq!(rate.add((100, 0), &config, ms(900)), None);
+    let why = "it made more than 100 host calls in a second";
+    assert_eq!(rate.add((1, 0), &config, ms(1100)), Some(why.into()));
+    // A second after it began, the next one begins.
+    let mut rate = Rate::new();
+    assert_eq!(rate.add((100, 0), &config, ms(900)), None);
+    assert_eq!(rate.add((100, 0), &config, ms(1900)), None);
+    assert_eq!(rate.add((1, 0), &config, ms(1900)), Some(why.into()));
+    // And that one began when it was reset: a second later, another.
+    let mut rate = Rate::new();
+    assert_eq!(rate.add((100, 0), &config, ms(900)), None);
+    assert_eq!(rate.add((100, 0), &config, ms(1900)), None);
+    assert_eq!(rate.add((100, 0), &config, ms(2900)), None);
+    // Bytes the same.
+    let mut rate = Rate::new();
+    let most = config.byte_rate;
+    assert_eq!(rate.add((0, most), &config, ms(900)), None);
+    let why = format!("it sent more than {most} bytes in a second");
+    assert_eq!(rate.add((0, 1), &config, ms(1100)), Some(why));
+}
+
 #[tokio::test]
 async fn frames_that_are_not_the_protocol_end_it() {
     let fake = Fake::new(
@@ -549,7 +577,7 @@ async fn retain_ends_the_processes_it_does_not_keep() {
     for id in ["a", "b"] {
         assert_eq!(call(&hosts, &code(id), command()).await, Ok(json!(1)));
     }
-    hosts.retain(|id| id == "b");
+    hosts.retain(|id| id == "b", true);
     until(|| !hosts.running("a")).await;
     assert!(hosts.running("b"));
     hosts.shutdown();
@@ -770,7 +798,7 @@ async fn a_process_that_ends_late_never_takes_its_successors_place() {
     let dusk = code("dusk");
     assert_eq!(call(&hosts, &dusk, command()).await, Ok(json!(1)));
     // Ended, and a new one started before the first is seen ending.
-    hosts.retain(|_| false);
+    hosts.retain(|_| false, true);
     assert_eq!(call(&hosts, &dusk, command()).await, Ok(json!(1)));
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(hosts.running("dusk"));
@@ -891,7 +919,7 @@ impl Service for Changing {
 
     fn code(&self, id: &str, _: &PluginEvent) -> calls::Pending<'_, Option<(Code, u64)>> {
         let found = (code(id), self.0.changes());
-        self.0.retain(|_| true);
+        self.0.retain(|_| true, true);
         Box::pin(async move { Some(found) })
     }
 }
