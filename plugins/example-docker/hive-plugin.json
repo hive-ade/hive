@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "api": "1.0",
+  "id": "docker",
+  "name": "Docker",
+  "version": "0.1.0",
+  "description": "The worktree's Compose containers, and a button to restart each.",
+  "permissions": { "process": ["docker"] },
+  "commands": [{ "id": "restart", "label": "Restart container…", "view": "containers" }],
+  "views": [{ "id": "containers", "label": "Containers", "icon": "box", "place": "panel" }],
+  "status": [{ "id": "running", "side": "right" }],
+  "events": { "timer": 30 }
+}
