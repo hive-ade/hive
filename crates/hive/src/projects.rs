@@ -1505,6 +1505,7 @@ mod tests {
 
     /// The New worktree dialog and a rename never make or move a worktree through a
     /// `.claude/worktrees` that leads out of the repository (32.12).
+    #[cfg(unix)]
     #[test]
     fn no_worktree_is_made_or_moved_through_a_linked_worktrees_folder() {
         use crate::health::tests::{commit, run};
@@ -1524,7 +1525,7 @@ mod tests {
         std::fs::rename(&wts, &outside).unwrap();
         std::os::unix::fs::symlink(&outside, &wts).unwrap();
         let refused = format!(
-            "{} is a link or not a folder: worktrees stay inside the repository",
+            "{} is a link or not a folder: worktrees stay inside the repository; remove it or make it a folder",
             wts.display()
         );
         let err = projects.validate_worktree_name(&id, "b").unwrap_err();

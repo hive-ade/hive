@@ -640,7 +640,7 @@ fn nothing_is_checked_out_through_a_linked_worktrees_folder() {
     let wts = setup.root().join(".claude/worktrees");
     std::os::unix::fs::symlink(&outside, &wts).unwrap();
     let refused = format!(
-        "{} is a link or not a folder: worktrees stay inside the repository",
+        "{} is a link or not a folder: worktrees stay inside the repository; remove it or make it a folder",
         wts.display()
     );
     setup.pull(12, "feature", &"0".repeat(40), false);

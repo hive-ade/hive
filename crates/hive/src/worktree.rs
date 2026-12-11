@@ -101,12 +101,17 @@ pub fn check_worktrees_dir(root: &Path) -> io::Result<()> {
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => {
                 return Err(io::Error::other(format!(
-                    "{} is a link or not a folder: worktrees stay inside the repository",
+                    "{} is a link or not a folder: worktrees stay inside the repository; remove it or make it a folder",
                     dir.display()
                 )));
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => return Err(err),
+            Err(err) => {
+                return Err(io::Error::new(
+                    err.kind(),
+                    format!("{}: {err}", dir.display()),
+                ));
+            }
         }
     }
     Ok(())
@@ -413,13 +418,34 @@ fn copied_note(copied: usize) -> String {
     format!("copied {copied} {files} listed in {INCLUDE_FILE}")
 }
 
-/// Removes the worktree `name` with `git worktree remove` (refused if it has changes, or when
-/// [`check_worktrees_dir`] refuses the folder: git would follow the link). Its branch is kept.
+/// Removes the worktree `name` with `git worktree remove` (refused if it has changes, when
+/// [`check_worktrees_dir`] refuses the folder, or unless git lists a worktree at exactly
+/// `.claude/worktrees/<name>`, not a link: git would follow one). Its branch is kept.
 pub fn remove(dir: &Path, name: &str) -> io::Result<()> {
     validate_name(name)?;
     let root = main_root(dir)?;
     check_worktrees_dir(&root)?;
-    remove_path(&root, &worktrees_dir(&root).join(name), false)
+    let path = worktrees_dir(&root).join(name);
+    no_link(&path)?;
+    if !list(&root)?.iter().any(|wt| wt.path == path) {
+        return Err(io::Error::other(format!(
+            "{} is not a worktree of this repository",
+            path.display()
+        )));
+    }
+    remove_path(&root, &path, false)
+}
+
+/// Refuses a worktree named by `path` when `path` itself is a link: git, or a canonical path,
+/// would follow it to another worktree (32.12).
+fn no_link(path: &Path) -> io::Result<()> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() => Err(io::Error::other(format!(
+            "{} is a link, not a worktree: remove it by its own name",
+            path.display()
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Renames the Claude worktree at `path` to `name`: its folder moves to
@@ -475,9 +501,12 @@ fn existing(dir: &Path, name: &str) -> io::Result<Option<PathBuf>> {
 }
 
 /// `WorktreeRemove` hook: removes `worktree_path`, which must be a worktree directly under
-/// its repository's `.claude/worktrees/`, a real folder ([`check_worktrees_dir`]).
+/// its repository's `.claude/worktrees/`, a real folder ([`check_worktrees_dir`]), and not
+/// itself a link.
 pub fn hook_remove(payload: &Map<String, Value>) -> io::Result<()> {
-    let path = canonical(Path::new(field(payload, "worktree_path")?))?;
+    let named = Path::new(field(payload, "worktree_path")?);
+    no_link(named)?;
+    let path = canonical(named)?;
     let root = main_root(&path)?;
     check_worktrees_dir(&root)?;
     if path.parent() != Some(canonical(&worktrees_dir(&root))?.as_path()) {
@@ -997,7 +1026,7 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
     #[cfg(unix)]
     fn refusal(root: &Path, part: &str) -> String {
         format!(
-            "{} is a link or not a folder: worktrees stay inside the repository",
+            "{} is a link or not a folder: worktrees stay inside the repository; remove it or make it a folder",
             root.join(part).display()
         )
     }
@@ -1063,7 +1092,7 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
         assert!(check_worktrees_dir(&above).is_ok());
     }
 
-    /// A folder that cannot be looked at is an error, never taken as missing.
+    /// A folder that cannot be looked at is an error naming it, never taken as missing.
     #[cfg(unix)]
     #[test]
     fn an_unreadable_root_is_an_error() {
@@ -1073,9 +1102,11 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
         std::fs::create_dir(&root).unwrap();
         let mode = |mode| std::fs::Permissions::from_mode(mode);
         std::fs::set_permissions(&root, mode(0o000)).unwrap();
-        let err = check_worktrees_dir(&root).map_err(|e| e.kind());
+        let err = check_worktrees_dir(&root).map_err(|e| (e.kind(), e.to_string()));
         std::fs::set_permissions(&root, mode(0o755)).unwrap();
-        assert_eq!(err, Err(io::ErrorKind::PermissionDenied));
+        let denied = io::Error::from_raw_os_error(nix::libc::EACCES);
+        let said = format!("{}: {denied}", root.join(".claude").display());
+        assert_eq!(err, Err((io::ErrorKind::PermissionDenied, said)));
     }
 
     /// A worktree is never moved into a worktrees folder that leads elsewhere (32.12).

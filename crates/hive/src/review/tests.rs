@@ -694,7 +694,7 @@ fn no_review_is_made_through_a_linked_worktrees_folder() {
     std::os::unix::fs::symlink(&outside, &wts).unwrap();
     let err = create(&repo.projects, &repo.id).unwrap_err();
     let refused = format!(
-        "{} is a link or not a folder: worktrees stay inside the repository",
+        "{} is a link or not a folder: worktrees stay inside the repository; remove it or make it a folder",
         wts.display()
     );
     assert_eq!(err.to_string(), refused);
