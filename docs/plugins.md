@@ -253,7 +253,7 @@ Each returns `result<_, string>`: an `err` is shown to the user with the plugin'
 | `notify(title, body)` | `notify` | A notification toast; `title` must not be empty (control and invisible characters show as spaces) |
 | `get-setting(key)` | | A setting of `settings`: a boolean, a number or a text; none for a `secret` not set |
 | `storage-get(key)` | | The value kept under `key` in the plugin's own store, if any |
-| `storage-set(key, value)` | | Keeps `value` under `key` (none removes it): keys of 1–256 bytes without control characters, at most 1,024 keys and 1 MiB in all, in `~/.hive/plugins-data/<id>/` |
+| `storage-set(key, value)` | | Keeps `value` under `key` (none removes it): keys of 1–256 bytes without control characters, at most 1,024 keys and 1 MiB in all, in `~/.hive/plugins-data/<id>/`; at most 10 writes a second |
 | `refresh-view(id)` | | Renders a view or status item of the plugin again, wherever it is shown (after an event or a timer) |
 
 A host call fails with `denied` (not granted, or past the grant), `unsupported` (`files` and `process` in a remote space, a `secret` without a Keychain), `timeout` (past its own limit or the call's time), or `failed` with why. No host call outlasts the call it is made in.
