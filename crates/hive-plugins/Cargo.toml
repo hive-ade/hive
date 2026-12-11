@@ -25,3 +25,12 @@ hive = { path = "../hive" }
 tempfile = "3.27.0"
 tokio = { version = "1.53.1", features = ["rt", "macros", "time"] }
 wat = "1.264.0"
+
+# The example plugins as Hive runs them (TODO 31.2l, `tests/examples.rs`): only after an example's
+# build for wasm32-wasip2, so a test target of its own, run in CI's `rust` job (Q14).
+[features]
+examples = []
+
+[[test]]
+name = "examples"
+required-features = ["examples"]
