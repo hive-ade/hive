@@ -10,10 +10,15 @@
 //! 128 MiB (each memory, and all of them together), grows the process past its memory, floods
 //! `log`, sleeps in WASI, or does not fit the world (`binary.rs`); frames that are not the
 //! protocol's, error output past the rate, a host call with no call running, a process that
-//! does not answer, the ninth process, the sixteen calls waiting (`hive::plugins::host`'s
-//! tests); every check of a host call (`hive::plugins::calls`' and this crate's `net` tests);
-//! every cap of a view and a status item (`hive::plugins::view`'s tests); renders and their
-//! rate per view in the service (`hive::daemon::plugins::views`' tests).
+//! does not answer, the ninth process, the sixteen calls waiting, a process's first second
+//! (`hive::plugins::host`'s tests); every check of a host call (`hive::plugins::calls`' and
+//! this crate's `net` tests), among them `list-agents` without the `agents` grant and
+//! `get-setting` of a setting or a secret another plugin declares too; a call's worktree or
+//! `run`'s `cwd` that is a crafted path: only one `Projects::tree` (`projects.tree`) finds is
+//! followed (`hive::projects`' tests; `plugin_place` refuses a command, view or action made
+//! anywhere else, `hive::daemon::plugins`' tests); every cap of a view and a status item
+//! (`hive::plugins::view`'s tests); renders and their rate per view in the service
+//! (`hive::daemon::plugins::views`' tests).
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
