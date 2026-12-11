@@ -681,6 +681,28 @@ fn a_review_of_a_worktree_that_went_is_a_worktree_like_any_other() {
     assert!(repo.projects.reviews().links().is_empty());
 }
 
+/// A review is never made through a `.claude/worktrees` that leads out of the repository, and
+/// says why rather than that every name is taken (32.12).
+#[cfg(unix)]
+#[test]
+fn no_review_is_made_through_a_linked_worktrees_folder() {
+    let repo = Repo::new();
+    let outside = repo.tmp.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::create_dir(repo.root().join(".claude")).unwrap();
+    let wts = worktree::worktrees_dir(repo.root());
+    std::os::unix::fs::symlink(&outside, &wts).unwrap();
+    let err = create(&repo.projects, &repo.id).unwrap_err();
+    let refused = format!(
+        "{} is a link or not a folder: worktrees stay inside the repository",
+        wts.display()
+    );
+    assert_eq!(err.to_string(), refused);
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    assert!(!worktree::has_branch(repo.root(), "review-main"));
+    assert!(repo.projects.reviews().links().is_empty());
+}
+
 #[test]
 fn a_renamed_worktree_keeps_its_review() {
     let repo = Repo::new();

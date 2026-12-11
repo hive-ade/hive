@@ -627,3 +627,32 @@ fn a_refused_issue_is_answered_with_its_number() {
     assert_eq!(project, "/nowhere");
     assert_eq!(setup.branches(), "main\n");
 }
+
+/// Neither a pull request nor an issue is checked out through a `.claude/worktrees` that leads
+/// out of the repository, on a new branch or an existing one (32.12).
+#[cfg(unix)]
+#[test]
+fn nothing_is_checked_out_through_a_linked_worktrees_folder() {
+    let setup = setup();
+    let outside = setup.tmp.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::create_dir(setup.root().join(".claude")).unwrap();
+    let wts = setup.root().join(".claude/worktrees");
+    std::os::unix::fs::symlink(&outside, &wts).unwrap();
+    let refused = format!(
+        "{} is a link or not a folder: worktrees stay inside the repository",
+        wts.display()
+    );
+    setup.pull(12, "feature", &"0".repeat(40), false);
+    assert_eq!(failed(&setup.checkout(12)), refused);
+    git(setup.root(), &["branch", "pr-15-fix", "main"]);
+    setup.pull(15, "fix", &setup.remote_commit, true);
+    assert_eq!(failed(&setup.checkout(15)), refused);
+    setup.issue(42, "Fix it");
+    let Control::CreateWorktreeFailed { message, .. } = setup.for_issue(42, None) else {
+        panic!("expected a refusal")
+    };
+    assert_eq!(message, refused);
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    assert_eq!(setup.branches(), "main\npr-15-fix\n");
+}
