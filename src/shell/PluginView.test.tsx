@@ -212,6 +212,12 @@ test("a status item shows its text, colour and tooltip, and runs its command", (
   const shown = container.querySelector("span.plugin-status") as HTMLElement;
   expect(shown.textContent).toBe("2 up");
   expect(shown.querySelector(".plugin-state")).toBeNull();
+  // Icon only: its tooltip names it, as a button or an image.
+  shows({ kind: "status", item: { ...item, text: "" } }, running);
+  const iconOnly = screen.getByRole("button", { name: "2 of 3 running" });
+  expect(iconOnly.querySelector(".plugin-status-text")).toBeNull();
+  shows({ kind: "status", item: { ...item, text: "", command: null } }, running);
+  expect(screen.getByRole("img", { name: "2 of 3 running" }).title).toBe("2 of 3 running");
   // Why it shows nothing: a mark, its tooltip saying it.
   shows({ kind: "error", message: "Docker crashed" }, running);
   expect(screen.getByRole("img", { name: "Docker crashed" }).title).toBe("Docker crashed");

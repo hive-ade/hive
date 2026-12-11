@@ -453,3 +453,35 @@ async fn only_a_plugin_the_catalog_has_is_held() {
     assert!(matches!(content, ViewContent::Error { .. }));
     state.plugin_hosts.shutdown();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_place_asked_again_past_its_passes_is_rendered_in_a_new_run() {
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path(), true);
+    // Each render asked again while it runs: the last pass's ask is rendered by a new run.
+    let renders = PASSES + 1;
+    let answers: Vec<Answer> = (1..=renders).map(|n| text(&format!("r{n}"))).collect();
+    let state = state(dir.path(), &answers);
+    state.reload_plugins().await;
+    let worktree = followed(&state, dir.path(), "repo");
+    let (session, mut control, _) = test_app(&state, None);
+    for n in 1..=PASSES {
+        std::fs::write(dir.path().join(format!("hold{n}")), b"").unwrap();
+    }
+    let list = at("list", &worktree);
+    state.show_plugin_views(&session, vec![list.clone()]).await;
+    let sent_in = || std::fs::read(dir.path().join("in")).unwrap_or_default();
+    for n in 1..=PASSES {
+        let call = format!("\"id\":{n},");
+        until(|| String::from_utf8_lossy(&sent_in()).contains(&call)).await;
+        state.refresh_views("dusk", Some("list"));
+        std::fs::remove_file(dir.path().join(format!("hold{n}"))).unwrap();
+        assert_eq!(
+            next(&mut control).await,
+            sent(&list, texts(&format!("r{n}")))
+        );
+    }
+    let last = format!("r{renders}");
+    assert_eq!(next(&mut control).await, sent(&list, texts(&last)));
+    state.plugin_hosts.shutdown();
+}

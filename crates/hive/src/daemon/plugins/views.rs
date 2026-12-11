@@ -17,7 +17,7 @@ use hive_protocol::plugin::view::{ShownView, ViewContent};
 use super::super::State;
 use super::super::session::Session;
 use crate::plugins::host::Code;
-use crate::plugins::shown::{Change, PASSES, Shown};
+use crate::plugins::shown::{After, Change, PASSES, Shown};
 use crate::plugins::view;
 
 /// What a view or status item is.
@@ -55,9 +55,9 @@ impl State {
         let known = self.plugin_ids().await;
         let render = {
             let mut views = self.views();
-            let change = views.show(session.id, Arc::downgrade(session), shown);
+            let change = views.show(session.id, Arc::downgrade(session), shown, &known);
             // Under the views' lock (then the processes'), so two changes are held in order.
-            self.hold_plugins(&change, &known);
+            self.hold_plugins(&change);
             change.render
         };
         self.render_places(render);
@@ -74,13 +74,13 @@ impl State {
     pub(in super::super) fn plugin_views_gone(&self, session: &Session) {
         let views = &mut *self.views();
         let change = views.forget(session.id);
-        self.hold_plugins(&change, &BTreeSet::new());
+        self.hold_plugins(&change);
     }
 
-    /// Holds or lets go of the plugins `change` names: a plugin with a view or status item
-    /// shown keeps its process while idle; one not in `known` (the catalog's) is never held.
-    fn hold_plugins(&self, change: &Change, known: &BTreeSet<String>) {
-        for id in change.hold.iter().filter(|id| known.contains(*id)) {
+    /// Holds or lets go of the plugins `change` names (only ids the catalog has are held,
+    /// [`Shown::show`]): a plugin with a view or status item shown keeps its process while idle.
+    fn hold_plugins(&self, change: &Change) {
+        for id in &change.hold {
             self.plugin_hosts.hold(id, true);
         }
         for id in &change.release {
@@ -104,7 +104,8 @@ impl State {
     }
 
     /// Renders `place` and sends it to every app showing it, then again while one more render
-    /// was asked meanwhile, at most [`PASSES`] times in a row; a render the plugins changed
+    /// was asked meanwhile: at most [`PASSES`] times in this task, then in a new one (each
+    /// render starts at its turn, so the work stays bounded); a render the plugins changed
     /// under is made again instead of sent.
     async fn render_place(self: Arc<Self>, place: ShownView) {
         for pass in 1..=PASSES {
@@ -121,14 +122,20 @@ impl State {
                 }
                 None => self.views().again(&place),
             }
-            if !self.views().done(&place, pass) {
-                return;
+            let after = self.views().done(&place, pass);
+            match after {
+                After::Again => {}
+                After::Ends => return,
+                After::Anew => {
+                    self.render_places(vec![place]);
+                    return;
+                }
             }
         }
     }
 
-    /// What `place` shows: its plugin's render, checked (in place of the runtime's thread); why not,
-    /// in the view. Each render starts at its turn ([`Shown::start`]), once the view is known
+    /// What `place` shows: its plugin's render, checked (in `block_in_place`, so the runtime's
+    /// other tasks move on); why not, in the view. Each render starts at its turn ([`Shown::start`]), once the view is known
     /// to be there. `None` when the plugins changed while it rendered: it is to be made again.
     async fn rendered(&self, place: &ShownView) -> Option<ViewContent> {
         let error = |message: String| Some(ViewContent::Error { message });

@@ -484,6 +484,11 @@ fn the_apps_names_are_these() {
 #[test]
 fn markdown_links_are_read_in_one_pass_within_their_limits() {
     let md = |text: String| one(json!({"kind": "markdown", "text": text}));
+    let why = |link: &str| {
+        Err(format!(
+            "node 0: its Markdown links to {link:?}: only https links open"
+        ))
+    };
     // A node of nothing but `](` (the security review's): refused at once, by its first link's
     // length or by its count.
     for text in [
@@ -496,12 +501,26 @@ fn markdown_links_are_read_in_one_pass_within_their_limits() {
         assert!(why.starts_with("node 0: its Markdown has "), "{why}");
         assert!(started.elapsed() < std::time::Duration::from_millis(500));
     }
-    // Seven of them in one render (32 KiB each, within the render's 256 KiB): still at once.
-    let node = json!({"kind": "markdown", "text": "](".repeat(16_384)});
-    let items: Vec<(Option<u32>, Json)> = vec![(None, node); 7];
-    let started = std::time::Instant::now();
-    assert!(tree(&render(&items)).is_err());
-    assert!(started.elapsed() < std::time::Duration::from_millis(500));
+    // The costliest node that passes: 1,023 links, all ending at its last `)`. A scan per link
+    // reads half a million bytes there; checked in one pass, it costs about what a node of no
+    // link does.
+    let costly = "](".repeat(LINK_LIMIT - 1) + ")";
+    let plain = "a".repeat(costly.len());
+    let checked = |text: &str| {
+        let started = std::time::Instant::now();
+        for _ in 0..100 {
+            assert_eq!(links(text), Ok(()));
+        }
+        started.elapsed()
+    };
+    let (costly_took, plain_took) = (checked(&costly), checked(&plain));
+    let bound = plain_took * 4 + std::time::Duration::from_millis(20);
+    assert!(costly_took < bound, "{costly_took:?} for {plain_took:?}");
+    // As many as 256 KiB holds, in one render: all passed.
+    let node = json!({"kind": "markdown", "text": costly});
+    let fits = VIEW_BYTES / (render(&[(None, node.clone())]).to_string().len()) - 1;
+    let items: Vec<(Option<u32>, Json)> = vec![(None, node); fits];
+    assert_eq!(tree(&render(&items)).map(|nodes| nodes.len()), Ok(fits));
     // 1,024 links, and no more.
     let link = "[a](https://e.com) ";
     assert!(md(link.repeat(LINK_LIMIT)).is_ok());
@@ -513,23 +532,70 @@ fn markdown_links_are_read_in_one_pass_within_their_limits() {
         md(far(LINK_BYTES + 1)),
         Err("node 0: its Markdown has a link longer than 2048 bytes".into())
     );
-    // Blanks before it count too: many of them never make a scan longer.
+    // Blanks before it count too: past 2,048 bytes of them, any link is refused (none is ever
+    // read as empty), whether inline, an image's, a reference's or in `<…>`.
     let blanks = format!("[a]({}https://e.com)", " ".repeat(LINK_BYTES));
     assert!(md(blanks).is_err());
     let blanks = format!("[a]({}https://e.com)", " ".repeat(10));
     assert!(md(blanks).is_ok());
+    let long = Err(format!(
+        "node 0: its Markdown has a link longer than {LINK_BYTES} bytes"
+    ));
+    for blanks in [
+        " ".repeat(LINK_BYTES + 1),
+        " ".repeat(4000),
+        "\t".repeat(LINK_BYTES + 1),
+        format!("{}\n{}", " ".repeat(LINK_BYTES), " ".repeat(10)),
+    ] {
+        for shape in [
+            "[a]({}javascript:x)",
+            "![i]({}javascript:x)",
+            "[r]:{}javascript:x",
+        ] {
+            let text = shape.replace("{}", &blanks);
+            assert_eq!(md(text), long, "{shape}");
+        }
+        assert_eq!(md(format!("[a]({blanks}<javascript:x>)")), long);
+        // Blanks and nothing after them: refused as well.
+        assert_eq!(md(format!("[a]({blanks}")), long);
+    }
+    // Up to the limit, blanks then a link: read, and checked.
+    let near = format!("[a]({}javascript:x)", " ".repeat(LINK_BYTES - 12));
+    assert_eq!(md(near), why("javascript:x"));
+    let near = format!("[a]({}<javascript:x>)", " ".repeat(LINK_BYTES - 13));
+    assert_eq!(md(near), why("javascript:x"));
     // An autolink ends at a blank, a `<` or a `>`.
-    let why = |link: &str| {
-        Err(format!(
-            "node 0: its Markdown links to {link:?}: only https links open"
-        ))
-    };
     assert_eq!(
         md("see <javascript:x and more".to_owned()),
         why("javascript:x")
     );
     assert_eq!(md("<abc<javascript:x>".to_owned()), why("javascript:x"));
     assert_eq!(md("[a](javascript:x\tb)".to_owned()), why("javascript:x"));
+    // An inline destination ends at a blank, a `)` or a `>`; one in `<…>` at its `>` only.
+    assert_eq!(md("[a](javascript:x y)".to_owned()), why("javascript:x"));
+    assert_eq!(md("[a](javascript:x\ny)".to_owned()), why("javascript:x"));
+    assert_eq!(md("[a](javascript:x>y)".to_owned()), why("javascript:x"));
+    assert_eq!(md("[a](javascript:x)y)".to_owned()), why("javascript:x"));
+    assert_eq!(
+        md("[a](<java\tscript:x>)".to_owned()),
+        why("java\tscript:x")
+    );
+    assert_eq!(md("[a](<x y:z> b)".to_owned()), why("x y:z"));
+    assert_eq!(md("[a](<x)y:z>)".to_owned()), why("x)y:z"));
+    assert!(md("[a](<https://e.com/a b>)".to_owned()).is_ok());
+    // A scheme is what comes before a `:` ahead of any `/`; a `&` or `\\` there may spell one.
+    assert!(md("[a](a/b:c)".to_owned()).is_ok());
+    assert!(md("see [docs]: docs".to_owned()).is_ok());
+    assert!(md("[a](a/b&c\\d)".to_owned()).is_ok());
+    assert_eq!(md("[a](a&b/c)".to_owned()), why("a&b/c"));
+    assert_eq!(md("[a](a\\b/c)".to_owned()), why("a\\b/c"));
+    assert_eq!(md("[a](https:/x)".to_owned()), why("https:/x"));
+    assert_eq!(md("[a](HTTPS:x)".to_owned()), why("HTTPS:x"));
+    // The first link refused is the one said.
+    assert_eq!(
+        md("[a](https://e.com) [b](data:x) [c](file:y)".to_owned()),
+        why("data:x")
+    );
     // A `<` before something other than a letter is no autolink.
     assert!(md("a <1 and < b and <".to_owned()).is_ok());
     assert!(md(format!("<{}", "a".repeat(LINK_BYTES + 5))).is_err());
@@ -547,6 +613,22 @@ fn buttons_and_status_items_need_a_label() {
     let row = json!({"kind": "row", "label": "web", "detail": null, "icon": null, "badge": null,
         "state": null, "actions": [{"id": "a", "label": ""}]});
     assert_eq!(one(row), Err("node 0: a row's button has no label".into()));
-    let item = json!({"text": " ", "icon": null, "tooltip": null, "state": null, "command": null});
-    assert_eq!(status(&item, &[]), Err("its status has no text".into()));
+    // A status item with no text: shown by its icon alone, named by its tooltip; else refused.
+    let item = |icon: Json, tooltip: Json| {
+        status(
+            &json!({"text": " \u{200B}", "icon": icon, "tooltip": tooltip, "state": null,
+                "command": null}),
+            &[],
+        )
+    };
+    let refused = Err("its status has no text, nor an icon with a tooltip".into());
+    assert_eq!(item(Json::Null, Json::Null), refused);
+    assert_eq!(item(json!("box"), Json::Null), refused);
+    assert_eq!(item(json!("box"), json!(" \u{200B}\n")), refused);
+    assert_eq!(item(Json::Null, json!("3 running")), refused);
+    let shown = item(json!("box"), json!("3 running")).unwrap();
+    assert_eq!(
+        (shown.text, shown.icon, shown.tooltip),
+        (String::new(), Some("box".into()), Some("3 running".into()))
+    );
 }
