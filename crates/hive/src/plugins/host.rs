@@ -446,6 +446,7 @@ impl Hosts {
             settings: code.settings.clone(),
             context: call.context().clone(),
             until: Instant::now() + within,
+            deadline: call.deadline(),
         });
         let network = code.granted.network.clone();
         let _ = process.out.send(ToPlugin::Call { id, call, network });
@@ -999,7 +1000,10 @@ async fn read(
                 let answer = match call.as_str() {
                     "log" => log_line(&args, &log),
                     _ => {
-                        let current = lock(&process.current).clone();
+                        let current = lock(&process.current).as_mut().map(|current| {
+                            current.asked(Instant::now());
+                            current.clone()
+                        });
                         let asked = (call.as_str(), &args);
                         calls::answer(service.clone(), current, &process.limits, asked).await
                     }

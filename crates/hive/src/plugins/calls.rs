@@ -106,6 +106,17 @@ pub struct Current {
     pub context: PluginContext,
     /// When the call's own deadline is past: no host call outlasts it.
     pub until: Instant,
+    /// The call's own deadline: a host call made at `t` comes from the running call, so its
+    /// `until` is at most `t` + this ([`Current::asked`]).
+    pub deadline: Duration,
+}
+
+impl Current {
+    /// A host call came at `now`: the call is running by then, so what its deadline gave a new
+    /// process to compile the plugin or start an instance is spent.
+    pub fn asked(&mut self, now: Instant) {
+        self.until = self.until.min(now + self.deadline);
+    }
 }
 
 /// What a plugin may still do within its rates, kept across its processes.

@@ -899,9 +899,14 @@ fn check_code_within(checker: &Path, wasm: &Path, time: std::time::Duration) -> 
     use std::io::Read;
     use std::process::{Command, Stdio};
     let problem = |why: &str| format!("{WASM}: {}", clip_line(why));
+    // Nothing of the service's environment, nor its folder: the code is not trusted yet (31.2m;
+    // and a coverage build's checker writes its data in its folder). So the path is absolute.
+    let wasm = std::path::absolute(wasm).unwrap_or_else(|_| wasm.to_path_buf());
     let mut child = Command::new(checker)
         .arg("check")
-        .arg(wasm)
+        .arg(&wasm)
+        .env_clear()
+        .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

@@ -373,12 +373,10 @@ async fn a_plugin_that_hangs_anywhere_is_stopped_at_its_deadline_and_holds_only_
     let wasm = components::hostile(&[("render-view", waits)], "", &data);
     let (_sleeper, mut sleeper) = lab.plugin("sleeper", &wasm);
     sleeper.granted.process = vec!["sleepy".into()];
-    // Started first: its first call has time to compile on top of its own.
     let go = PluginCall::RunCommand {
         command: "go".into(),
         context: context.clone(),
     };
-    assert_eq!(lab.call(&sleeper, go.clone()).await, Ok(Json::Null));
 
     let action = PluginCall::OnAction {
         view: "list".into(),
@@ -421,10 +419,11 @@ async fn a_plugin_that_hangs_anywhere_is_stopped_at_its_deadline_and_holds_only_
     };
     assert_eq!(shown, late("Shows", "2s"));
     assert_eq!(heard, late("Hears", "2s"));
-    // The program's wait is cut at the render's deadline: never its own 100 s.
+    // The program's wait is cut at the render's deadline, from its first host call: never its
+    // own 100 s, nor the 10 s more a new process has to compile the plugin.
     assert_eq!(waited, late("Sleeper", "2s"));
     assert!(
-        started.elapsed() < Duration::from_secs(10),
+        started.elapsed() < Duration::from_secs(8),
         "{:?}",
         started.elapsed()
     );

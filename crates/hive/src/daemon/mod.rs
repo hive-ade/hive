@@ -1417,12 +1417,12 @@ impl State {
         };
         let message = match found {
             Err(message) => message,
-            Ok(code) => {
+            Ok((code, seen)) => {
                 let call = hive_protocol::plugin::host::PluginCall::RunCommand {
                     command: command.clone(),
                     context,
                 };
-                match self.plugin_hosts.call(&code, call).await {
+                match self.plugin_hosts.call_at(&code, call, Some(seen)).await {
                     Ok(_) => return,
                     Err(failure) => failure.to_string(),
                 }
@@ -1472,17 +1472,20 @@ impl State {
         held.unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The code that runs the command `command` of the plugin in use `plugin`, or why there is
-    /// none: a remote service has no plugins, and a command that opens a view runs no code.
+    /// The code that runs the command `command` of the plugin in use `plugin`, with the plugins'
+    /// changes read with it (31.2m: a change since, a grant revoked, drops the call), or why
+    /// there is none: a remote service has no plugins, and a command that opens a view runs no
+    /// code.
     async fn plugin_command(
         &self,
         plugin: &str,
         command: &str,
-    ) -> Result<crate::plugins::host::Code, String> {
+    ) -> Result<(crate::plugins::host::Code, u64), String> {
         if self.plugins_dir.is_none() {
             return Err("Plugins are this Mac's: a remote host has none".to_owned());
         }
         let sent = self.plugins.lock().await;
+        let changes = self.plugin_hosts.changes();
         let found = sent.catalog().find(plugin);
         let manifest = found.and_then(|found| Some((found, found.enabled()?)));
         // In use: it has its code.
@@ -1500,7 +1503,7 @@ impl State {
             let label = &entry.label;
             return Err(format!("{name}: {label} opens a view, which the app shows"));
         }
-        Ok(code)
+        Ok((code, changes))
     }
 
     /// The `HIVE_*` environment (6.8) of a process in the `place` (`projects::place`) of its

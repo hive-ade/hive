@@ -213,7 +213,23 @@ fn current(granted: Permissions) -> Current {
         ],
         context: PluginContext::default(),
         until: Instant::now() + Duration::from_secs(20),
+        deadline: Duration::from_secs(20),
     }
+}
+
+#[test]
+fn a_host_call_has_at_most_its_calls_own_deadline_from_when_it_came() {
+    let now = Instant::now();
+    let mut current = current(Permissions::default());
+    // A process's first call: 2 s, with 10 s more to compile the plugin.
+    current.until = now + Duration::from_secs(12);
+    current.deadline = Duration::from_secs(2);
+    // Compiled in 1 s: its host calls have what is left of the 2 s from then.
+    current.asked(now + Duration::from_secs(1));
+    assert_eq!(current.until, now + Duration::from_secs(3));
+    // A later one never gets more.
+    current.asked(now + Duration::from_secs(2));
+    assert_eq!(current.until, now + Duration::from_secs(3));
 }
 
 /// [`current`] in the remote space `box`.
