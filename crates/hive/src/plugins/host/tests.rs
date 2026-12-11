@@ -436,6 +436,11 @@ fn the_first_second_starts_with_what_the_process_first_sends() {
     assert_eq!(rate.add((100, 0), &config, ms(900)), None);
     assert_eq!(rate.add((100, 0), &config, ms(1900)), None);
     assert_eq!(rate.add((1, 0), &config, ms(1900)), Some(why.into()));
+    // And that one began when it was reset: a second later, another.
+    let mut rate = Rate::new();
+    assert_eq!(rate.add((100, 0), &config, ms(900)), None);
+    assert_eq!(rate.add((100, 0), &config, ms(1900)), None);
+    assert_eq!(rate.add((100, 0), &config, ms(2900)), None);
     // Bytes the same.
     let mut rate = Rate::new();
     let most = config.byte_rate;
