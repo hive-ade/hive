@@ -19,6 +19,8 @@ test("the app draws every icon the service lets a plugin name, and no other", ()
   }
   expect(render(<PluginIcon name={null} />).container.innerHTML).toBe("");
   expect(render(<PluginIcon name="rocketship" />).container.innerHTML).toBe("");
+  for (const inherited of ["constructor", "__proto__", "toString", "hasOwnProperty"])
+    expect(render(<PluginIcon name={inherited} />).container.innerHTML).toBe("");
 });
 
 test("every state colour is a token of the theme", () => {
