@@ -324,6 +324,9 @@ async fn a_flood_of_events_is_coalesced_to_one_waiting_per_kind() {
     let slow = "(call $sleep (i64.const 300000000)) i32.const 0";
     let wasm = components::hostile(&[("on-event", slow.to_owned())], "", &Data::default());
     let (_ears, code) = lab.plugin("ears", &wasm);
+    // Started first: the events never wait for it to compile, however loaded the machine.
+    let go = crate::binary::command();
+    assert_eq!(lab.call(&code, go).await, Ok(Json::Null));
     *lab.seen.listener.lock().unwrap() = Some(code);
     let context = lab.at(&lab.work.clone());
     for _ in 0..1000 {
@@ -333,7 +336,7 @@ async fn a_flood_of_events_is_coalesced_to_one_waiting_per_kind() {
     }
     lab.unharmed().await;
     // Of each kind, the one delivered first and the last one, which waited for it.
-    until(|| lab.seen.events.load(Ordering::SeqCst) == 4).await;
+    until(|| lab.seen.events.load(Ordering::SeqCst) >= 4).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(lab.seen.events.load(Ordering::SeqCst), 4);
     lab.done();
