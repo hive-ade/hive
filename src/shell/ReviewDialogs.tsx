@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { findWorktree, openModal, select, useHive } from "../store";
 import { transport } from "../transport";
 import { CloseIcon } from "./icons";
-import { showModal } from "./WorktreeMenu";
+import { showModal, useCancelFocus } from "./WorktreeMenu";
 
 const close = () => openModal(null);
 
@@ -186,15 +186,11 @@ export function BringBackDialog() {
 export function DiscardReviewDialog() {
   const w = useHive((s) => findWorktree(s.projects, s.modalWorktree));
   const failure = useHive((s) => s.worktreeDialog.failure);
+  const failed = w && failure?.path === w.path && failure.name === null ? failure.message : null;
+  const ref = useCancelFocus(failed);
   if (!w) return null;
-  const failed = failure?.path === w.path && failure.name === null ? failure.message : null;
   return (
-    <dialog
-      className="dialog"
-      aria-labelledby="discard-review-title"
-      ref={showModal("button[type=submit]")}
-      onClose={close}
-    >
+    <dialog className="dialog" aria-labelledby="discard-review-title" ref={ref} onClose={close}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
