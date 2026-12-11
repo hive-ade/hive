@@ -4,11 +4,12 @@
 //! umask's mode, so another local account could bind it first and stop Hive from starting.
 //!
 //! - The socket is [`SOCKET`] in `<the user's temporary folder>/<identifier>`: the folder made
-//!   0700 (one that is not a folder of ours others cannot open is refused), the socket 0600.
+//!   0700 (a link, a file, another user's folder or one others can open is refused), the
+//!   socket 0600.
 //! - Each end checks the other's uid ([`Credentials`]): a launch gives way only to a running app
 //!   of its own user, and the running app reads only its own user's launches.
 //! - A launch's message is at most [`LIMIT`] bytes, read for at most [`WAIT`].
-//! - A socket nobody listens on (left by an app that crashed) is replaced.
+//! - Anything else at the socket's path (a socket an app that crashed left) is replaced.
 //!
 //! Unix, so Linux tests it too; only macOS uses it (Linux keeps the plugin's D-Bus name and
 //! Windows its mutex). The OS's answers, `getpeereid` and the user's temporary folder, are in
@@ -47,6 +48,7 @@ pub struct Launch {
     pub cwd: String,
     pub args: Vec<String>,
 }
+
 /// A launch's message, as the plugin sent it: the working folder, two NULs, then the arguments
 /// separated by one.
 pub fn message(cwd: &str, args: &[String]) -> Vec<u8> {
@@ -100,8 +102,10 @@ pub enum Claim {
 /// of this user runs `launched`, on a thread of its own. Fails when `folder` is not a private
 /// folder of ours or the socket cannot be bound: the app then runs without a single instance.
 ///
-/// A socket nobody listens on, or one whose owner is not this user (only root could make one
-/// in a private folder) or cannot be told, is replaced: this launch never writes to it.
+/// Whatever is at the socket's path and is not a running app of this user's is replaced, and
+/// this launch never writes to it: nothing (a socket an app that crashed left, nobody
+/// listening), a socket of another user's or whose owner cannot be told (only root can make one
+/// in a private folder), or any other file. Only this user can write in the folder.
 pub fn claim<C: Credentials>(
     folder: &Path,
     credentials: C,
@@ -110,29 +114,17 @@ pub fn claim<C: Credentials>(
 ) -> io::Result<Claim> {
     private_folder(folder, credentials.me())?;
     let path = folder.join(SOCKET);
-    match UnixStream::connect(&path) {
-        Ok(stream) => {
-            if ours(&credentials, &stream) {
-                hand_over(&stream, message)?;
-                return Ok(Claim::Forwarded);
-            }
+    if let Ok(stream) = UnixStream::connect(&path) {
+        if ours(&credentials, &stream) {
+            hand_over(&stream, message)?;
+            return Ok(Claim::Forwarded);
         }
-        Err(err) if is_free(&err) => {}
-        Err(err) => return Err(err),
     }
     let (listener, lock) = bind(&path)?;
     std::thread::Builder::new()
         .name("single-instance".to_owned())
         .spawn(move || serve(&listener, &credentials, launched))?;
     Ok(Claim::Running(lock))
-}
-
-/// Whether connecting failed because nobody listens there: no socket, or one left behind.
-fn is_free(err: &io::Error) -> bool {
-    matches!(
-        err.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-    )
 }
 
 /// Whether the process at the other end of `stream` is this user's.
@@ -495,6 +487,16 @@ mod tests {
         assert_eq!(mode(&path), 0o600);
         send_raw(&path, &message("/fresh", &[]));
         assert_eq!(rx.recv_timeout(PATIENCE).unwrap().cwd, "/fresh");
+        // Any other file there too (macOS refuses to connect to one as no socket, Linux as
+        // nobody listening).
+        let folder = self::folder("stale-file");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, PermissionsExt::from_mode(0o700)).unwrap();
+        let path = folder.join(SOCKET);
+        std::fs::write(&path, "junk").unwrap();
+        let (_lock, rx) = first(&folder, real(&folder, []));
+        send_raw(&path, &message("/over-a-file", &[]));
+        assert_eq!(rx.recv_timeout(PATIENCE).unwrap().cwd, "/over-a-file");
     }
 
     #[test]
