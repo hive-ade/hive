@@ -227,6 +227,7 @@ async function layout(page: Page) {
       widest,
       clipped: rows.some((li) => li.scrollWidth > li.clientWidth),
       frame: getComputedStyle(info.querySelector("pre") as HTMLElement).borderTopWidth,
+      copy: getComputedStyle(info.querySelector(".md-code-copy") as HTMLElement).display,
       docsBackground: getComputedStyle(info).backgroundColor,
       bg,
     };
@@ -287,15 +288,79 @@ for (const side of ["below", "above"] as const) {
         await expect(docs.locator("code")).toHaveText("function quickSort(xs: number[]): number[]");
         expect(at.frame).toBe("0px");
         expect(at.docsBackground).toBe(at.bg);
+        expect(at.copy).toBe("none");
         await expectNoAxeViolations(page, [".cm-tooltip-autocomplete"]);
       } else {
         // At its widest (560 px inside its border), the long row clipped.
         expect(at.widest).toBeGreaterThan(560);
         expect(at.clipped).toBe(true);
         expect(Math.round(at.list.width)).toBe(562);
-        // A code block among other docs keeps its frame.
+        // A code block among other docs keeps its frame and its copy button.
         expect(at.frame).not.toBe("0px");
+        expect(at.copy).not.toBe("none");
       }
     });
   }
+}
+
+// The screenshot's own case (32.11): `cons` typed on the last line in view, the list above it,
+// `const` selected, its docs only its label as a code block. So narrow a box fits whole beside
+// the list even at its widest: on its right, their bottoms even, clear of the line, one box on
+// the editor's background with no frame or copy button inside it, in both themes.
+for (const theme of ["one-dark", "one-light"]) {
+  test(`the screenshot's case: \`const\`'s docs beside the list, one frame, in ${theme} (32.11)`, async ({
+    page,
+  }) => {
+    const view = await openServer(page);
+    await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+    await expect(view.locator(".code-status")).toHaveAttribute("data-state", "ready");
+    await pickTheme(page, theme);
+    await newLine(page, view, "end");
+    await page.keyboard.type("cons");
+    const popup = page.locator(".cm-tooltip-autocomplete.completion-popup");
+    await expect(popup.getByRole("option").first()).toHaveText("const");
+    await expect(popup.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+    const docs = popup.locator(".cm-completionInfo");
+    await expect(docs.locator("code")).toHaveText("const");
+    await expect(docs).toHaveClass(/(^| )right( |$)/);
+    const at = await layout(page);
+    await page.screenshot({ path: `target/e2e/completion-screenshot-case-${theme}.png` });
+    expect(at.above).toBe(true);
+    expect(Math.round(at.list.width)).toBe(562);
+    expect(at.docs.left).toBeGreaterThanOrEqual(at.list.right);
+    expect(Math.abs(at.docs.bottom - at.list.bottom)).toBeLessThan(1);
+    expect(at.docs.bottom).toBeLessThanOrEqual(at.line.top + 0.5);
+    expect(at.frame).toBe("0px");
+    expect(at.docsBackground).toBe(at.bg);
+    expect(at.copy).toBe("none");
+    await expectNoAxeViolations(page, [".cm-tooltip-autocomplete"]);
+  });
+}
+
+// A short window (32.11): below the list there is less than one line of code for the docs. A
+// short label's go on its right, where the editor still has room; a long label's have no place
+// and show nowhere, never as an empty frame.
+for (const label of ["short", "long"] as const) {
+  test(`a short window, a ${label} label: the docs ${label === "short" ? "on the right" : "hidden"} (32.11)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 250 });
+    const view = await openServer(page);
+    await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+    await expect(view.locator(".code-status")).toHaveAttribute("data-state", "ready");
+    await newLine(page, view, "start");
+    await page.keyboard.type(label === "short" ? "quickS" : "drawEvery");
+    const popup = page.locator(".cm-tooltip-autocomplete.completion-popup");
+    await expect(popup.getByRole("option")).toHaveCount(2);
+    await expect(popup).toHaveClass(/(^| )cm-tooltip-below( |$)/);
+    const docs = popup.locator(".cm-completionInfo");
+    await expect(docs).toHaveClass(
+      new RegExp(`(^| )${label === "short" ? "right" : "hidden"}( |$)`),
+    );
+    await page.screenshot({ path: `target/e2e/completion-short-window-${label}.png` });
+    const box = await docs.boundingBox();
+    const list = await popup.boundingBox();
+    if (label === "short") expect(box && list && box.x >= list.x + list.width).toBe(true);
+    else expect(box && box.y + box.height < 0).toBe(true);
+  });
 }

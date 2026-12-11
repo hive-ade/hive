@@ -320,6 +320,9 @@ test("an item's docs and import are the last completion's (31.5)", async () => {
   const price = MOCK_COMPLETIONS.findIndex((i) => i.label === "formatPrice");
   const console = MOCK_COMPLETIONS.findIndex((i) => i.label === "console");
   const keyword = MOCK_COMPLETIONS.findIndex((i) => i.label === "continue");
+  // An item of the list without docs, not an index past the items.
+  expect(keyword).toBeGreaterThanOrEqual(0);
+  expect(MOCK_COMPLETIONS[keyword]?.docs).toBeUndefined();
   await transport.resolveCompletion(2, shop.id, "src/a.ts", 0, 1, price, null);
   await transport.resolveCompletion(3, shop.id, "src/a.ts", 0, 1, console, null);
   await transport.resolveCompletion(4, shop.id, "src/a.ts", 0, 1, keyword, null);

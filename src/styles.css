@@ -6757,6 +6757,11 @@ button.link:hover {
   border-radius: 0;
 }
 
+/* With no padding of its own, the copy button would cover the code's end: none there. */
+.completion-doc .markdown-doc > .md-code:only-child .md-code-copy {
+  display: none;
+}
+
 /* A plugin's view (31.2h): its tree drawn with Hive's own elements and tokens, in the right
    panel or in a tab. Nothing of the plugin's styles: a state is a theme colour, an icon Hive's. */
 .plugin-view {

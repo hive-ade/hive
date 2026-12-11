@@ -370,74 +370,109 @@ const rect = (left: number, right: number, top: number, bottom: number): Rect =>
   bottom,
 });
 
+/** The CSS's sizes: a 4 px gap, a 240 px list at least, one 18 px line, 6 px padding, 1 px border. */
+const sizes = { gap: 4, narrowest: 240, least: 32 };
+
 test("the docs beside the list on the line's side: to its right when there is room", () => {
   const space = rect(0, 1000, 0, 800);
   // The list below the line, room on its right: its top edge with the list's, as tall as the
   // window below the list's top allows, as wide as the room on the right.
-  expect(placeDocs(false, rect(100, 400, 300, 500), rect(0, 300, 0, 80), space)).toEqual({
+  expect(placeDocs(false, rect(100, 400, 300, 500), rect(0, 300, 0, 80), space, sizes)).toEqual({
     style:
-      "top: calc(-1 * var(--border-w)); left: calc(100% + var(--border-w) + 4px); --docs-width: 596px; --docs-height: 500px",
+      "top: calc(-1 * var(--border-w)); left: calc(100% + var(--border-w) + var(--space-2)); --docs-width: 596px; --docs-height: 500px",
     class: "right",
   });
   // The list above it: its bottom edge with the list's, as tall as the window above allows.
-  expect(placeDocs(true, rect(100, 400, 100, 300), rect(0, 300, 0, 80), space)).toEqual({
+  expect(placeDocs(true, rect(100, 400, 100, 300), rect(0, 300, 0, 80), space, sizes)).toEqual({
     style:
-      "bottom: calc(-1 * var(--border-w)); left: calc(100% + var(--border-w) + 4px); --docs-width: 596px; --docs-height: 300px",
+      "bottom: calc(-1 * var(--border-w)); left: calc(100% + var(--border-w) + var(--space-2)); --docs-width: 596px; --docs-height: 300px",
     class: "right",
   });
   // Wider than the room, the room still the list's least width (240px): beside it, narrower.
-  expect(placeDocs(false, rect(100, 756, 300, 500), rect(0, 560, 0, 80), space).class).toBe(
-    "right",
-  );
+  const wide = placeDocs(false, rect(100, 756, 300, 500), rect(0, 560, 0, 80), space, sizes);
+  expect(wide.class).toBe("right");
   // Narrower than that, the docs fitting whole: beside it.
-  expect(placeDocs(false, rect(100, 836, 300, 500), rect(0, 160, 0, 80), space).class).toBe(
-    "right",
-  );
+  const whole = placeDocs(false, rect(100, 836, 300, 500), rect(0, 160, 0, 80), space, sizes);
+  expect(whole.class).toBe("right");
 });
 
 test("no room on the list's right: the docs on its far edge, away from the line", () => {
   const space = rect(0, 1000, 0, 800);
   // The list below the line: below the list, from its left edge to the window's right, as
   // tall as the window below it allows, at least as wide as the list.
-  expect(placeDocs(false, rect(400, 800, 300, 500), rect(0, 300, 0, 80), space)).toEqual({
+  expect(placeDocs(false, rect(400, 800, 300, 500), rect(0, 300, 0, 80), space, sizes)).toEqual({
     style:
-      "top: calc(100% + var(--border-w) + 4px); left: calc(-1 * var(--border-w)); min-width: 400px; --docs-width: 600px; --docs-height: 296px",
+      "top: calc(100% + var(--border-w) + var(--space-2)); left: calc(-1 * var(--border-w)); min-width: 400px; --docs-width: 600px; --docs-height: 296px",
     class: "below",
   });
   // The list above the line: above the list.
-  expect(placeDocs(true, rect(400, 800, 200, 400), rect(0, 300, 0, 80), space)).toEqual({
+  expect(placeDocs(true, rect(400, 800, 200, 400), rect(0, 300, 0, 80), space, sizes)).toEqual({
     style:
-      "bottom: calc(100% + var(--border-w) + 4px); left: calc(-1 * var(--border-w)); min-width: 400px; --docs-width: 600px; --docs-height: 196px",
+      "bottom: calc(100% + var(--border-w) + var(--space-2)); left: calc(-1 * var(--border-w)); min-width: 400px; --docs-width: 600px; --docs-height: 196px",
     class: "above",
   });
   // One pixel short of the room the docs need, and of the least width: on the far edge.
-  expect(placeDocs(false, rect(100, 757, 300, 500), rect(0, 240, 0, 80), space).class).toBe(
-    "below",
-  );
-  // No room at all past the list: never a negative height.
-  const full = placeDocs(false, rect(400, 800, 300, 800), rect(0, 300, 0, 80), space);
-  expect(full.style).toEndWith("--docs-height: 0px");
+  const short = placeDocs(false, rect(100, 757, 300, 500), rect(0, 240, 0, 80), space, sizes);
+  expect(short.class).toBe("below");
 });
 
-test("the docs' placement: the side of the line CodeMirror put the list on, in the editor", () => {
+test("a place lower than one line of code: the other one, else no docs box at all", () => {
+  const space = rect(0, 1000, 0, 800);
+  const info = rect(0, 300, 0, 80);
+  const hidden = { style: "top: -1e6px", class: "hidden" };
+  const place = (above: boolean, list: Rect) => placeDocs(above, list, info, space, sizes);
+  // No room beside the list: the far edge at exactly one line, never below it.
+  expect(place(false, rect(400, 800, 300, 764)).class).toBe("below");
+  expect(place(false, rect(400, 800, 300, 765))).toEqual(hidden);
+  expect(place(true, rect(400, 800, 36, 300)).class).toBe("above");
+  expect(place(true, rect(400, 800, 35, 300))).toEqual(hidden);
+  // Room beside the list but one line lower than its own line: the far edge, lower still, is no
+  // better; at exactly one line, beside it.
+  expect(place(false, rect(100, 400, 768, 790)).class).toBe("right");
+  expect(place(false, rect(100, 400, 769, 790))).toEqual(hidden);
+  expect(place(true, rect(100, 400, 10, 32)).class).toBe("right");
+  expect(place(true, rect(100, 400, 10, 31))).toEqual(hidden);
+});
+
+test("the docs' placement: the popup's side of the line, in the editor, the CSS's sizes", () => {
   const view = editor("", 0, recorder().ask);
   const list = rect(100, 400, 300, 500);
   const info = rect(0, 300, 0, 80);
   const space = rect(0, 1000, 0, 800);
   const popup = document.createElement("div");
   popup.className = "cm-tooltip completion-popup cm-tooltip-below";
+  popup.style.setProperty("--space-2", "4px");
+  popup.style.setProperty("--lh-code", "18px");
+  const ul = document.createElement("ul");
+  ul.style.minWidth = "240px";
+  const box = document.createElement("div");
+  box.className = "cm-tooltip cm-completionInfo";
+  box.style.padding = "6px 8px";
+  box.style.borderTop = "1px solid red";
+  box.style.borderBottom = "1px solid red";
+  popup.append(ul, box);
   view.dom.appendChild(popup);
   // The editor's box within the window: the room is the part of it in the window.
   view.dom.getBoundingClientRect = () =>
     DOMRect.fromRect({ x: 50, y: 100, width: 1200, height: 600 });
-  expect(docsPlace(view, list, list, info, space)).toEqual(
-    placeDocs(false, list, info, rect(50, 1000, 100, 700)),
+  expect(docsPlace(view, list, list, info, space, popup)).toEqual(
+    placeDocs(false, list, info, rect(50, 1000, 100, 700), sizes),
   );
   // An editor narrower than the room the docs need beside the list: on its far edge.
   view.dom.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 600, height: 800 });
-  expect(docsPlace(view, list, list, info, space).class).toBe("below");
+  expect(docsPlace(view, list, list, info, space, popup).class).toBe("below");
   popup.classList.replace("cm-tooltip-below", "cm-tooltip-above");
-  expect(docsPlace(view, list, list, info, space).class).toBe("above");
+  expect(docsPlace(view, list, list, info, space, popup).class).toBe("above");
+  // One line of code is the least: 5 px above the list are too few for it.
+  const low = rect(400, 500, 5, 300);
+  expect(docsPlace(view, low, list, info, space, popup).class).toBe("hidden");
+  // A line height the CSS does not give counts for nothing: with no padding or border, 1 px is
+  // enough.
+  popup.style.removeProperty("--lh-code");
+  box.style.padding = "0";
+  box.style.borderTopWidth = "0";
+  box.style.borderBottomWidth = "0";
+  expect(docsPlace(view, low, list, info, space, popup).class).toBe("above");
 });
 
 test("typing a word opens the popup; Ctrl+Space's command, the keys, accept and Esc", async () => {
