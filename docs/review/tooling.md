@@ -181,7 +181,7 @@ In the last week of November `ci` took 14 min p50 and `macos` 19 min. Both grew 
 
 ### R31.1.2 Caches: only `main` should save them (P1)
 
-- **Where:** `.github/actions/setup-rust/action.yml:33–36` (`save-if: inputs.cache-save`, "true" by default), the `Swatinem/rust-cache` steps of `macos.yml:71,152`, `ci.yml:382,404`, `windows.yml:67` and `linux-remote.yml:45`.
+- **Where:** `.github/actions/setup-rust/action.yml:33–36` (`save-if: inputs.cache-save`, "true" by default), the `Swatinem/rust-cache` steps of `macos.yml:71,152`, `ci.yml:387,409`, `windows.yml:67` and `linux-remote.yml:45`.
 - **What:** every task branch saves every job's cache (up to 1.3 GB each), and no other branch can read it. The total is over the 10 GB limit, and GitHub evicts the least recently used entries, `main`'s among them. On `main` the mutants profile is built only by the weekly `mutants-full` run (`ci.yml`'s `mutants.yml` stops at `plan` on `main`), and that entry is evicted long before the next week. So a branch's first baseline builds the mutants profile from nothing.
 - **Evidence:** §5 cache listing (10.46 GB, 5.7 GB on two task branches, no `bundle`/`windows`/`mutants` entry on `main`).
 - **Proposed change:** `save-if: ${{ github.ref == 'refs/heads/main' }}` on every rust-cache, so branches restore `main`'s and save nothing. A step on `main` builds the mutants profile (`cargo nextest run --workspace --cargo-profile mutants --no-run`) and saves its cache, with no test run, so nothing about the mutants gate changes.
@@ -247,7 +247,7 @@ In the last week of November `ci` took 14 min p50 and `macos` 19 min. Both grew 
 
 ### R31.1.10 E2E in one job on 2 workers (P2)
 
-- **Where:** `.github/workflows/ci.yml:100–130`, `e2e/playwright.config.ts`.
+- **Where:** `.github/workflows/ci.yml:105–135`, `e2e/playwright.config.ts`.
 - **What:** 558 tests run on Playwright's default of half the runner's 4 vCPU (2 workers). That takes 13–17 min, the second longest job. The same suite on 5 workers takes 5 min locally (§2), with no flake in 3 runs.
 - **Proposed change:** a matrix over Playwright's `--shard=k/3`. The `load` and `tree-perf` projects stay together in one shard of their own (they time things and run alone). Cache `~/.cache/ms-playwright` by the Playwright version.
 - **Risk:** the timing projects must not share a runner with other specs. **Effort:** S. **Behaviour:** same.
