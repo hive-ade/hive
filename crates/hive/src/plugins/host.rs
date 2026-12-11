@@ -786,11 +786,12 @@ impl Hosts {
     }
 
     /// Ends the processes of the plugins `keep` does not keep (turned off, removed, or a new
-    /// version: each starts again on its next call). The plugins changed: a call of code read
-    /// before is no longer made ([`Hosts::changes`]).
-    pub fn retain(&self, mut keep: impl FnMut(&str) -> bool) {
+    /// version: each starts again on its next call). When the plugins `changed`, a call of code
+    /// read before is no longer made ([`Hosts::changes`]); one only turned off for its crashes
+    /// changes nothing: its calls are refused anyway.
+    pub fn retain(&self, mut keep: impl FnMut(&str) -> bool, changed: bool) {
         let mut state = self.state();
-        state.changes += 1;
+        state.changes += u64::from(changed);
         for (id, slot) in state.slots.iter_mut() {
             if !keep(id)
                 && let Some(process) = slot.process.take()
@@ -802,7 +803,7 @@ impl Hosts {
 
     /// Ends every process (the service is ending).
     pub fn shutdown(&self) {
-        self.retain(|_| false);
+        self.retain(|_| false, true);
     }
 
     /// Stops the processes idle for longer than [`Config::idle`] and those past

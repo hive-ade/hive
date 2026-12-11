@@ -1348,15 +1348,18 @@ impl State {
         let themed = before.themes() != themes;
         self.send_plugins_catalog(&mut sent, catalog).await;
         let now = sent.catalog();
-        self.plugin_hosts.retain(|id| {
-            let plugin = now.find(id).filter(|plugin| plugin.enabled().is_some());
-            plugin.is_some_and(|plugin| before.find(id) == Some(plugin))
-        });
-        // The views of a plugin that changed (on, off, removed, a new version or grants) are
-        // rendered again as it is now (31.2h).
+        // The plugins that changed (on, off, removed, a new version or grants).
         let ids = (before.plugins().iter().chain(now.plugins())).map(|p| p.info.id.clone());
         let changed: std::collections::BTreeSet<String> =
             ids.filter(|id| before.find(id) != now.find(id)).collect();
+        let moved =
+            (changed.iter()).any(|id| !crate::plugins::only_stopped(before.find(id), now.find(id)));
+        let keep = |id: &str| {
+            let plugin = now.find(id).filter(|plugin| plugin.enabled().is_some());
+            plugin.is_some_and(|plugin| before.find(id) == Some(plugin))
+        };
+        self.plugin_hosts.retain(keep, moved);
+        // Their views are rendered again as each is now (31.2h).
         drop(sent);
         for id in changed {
             self.refresh_views(&id, None);

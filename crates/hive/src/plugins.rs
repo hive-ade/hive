@@ -422,6 +422,18 @@ impl Plugin {
     }
 }
 
+/// Whether plugin `now` is `before` turned off for its crashes, nothing else of it changed
+/// (31.2m): its calls are refused while it is off, so what was read before of the other plugins
+/// still holds ([`host::Hosts::retain`]).
+pub fn only_stopped(before: Option<&Plugin>, now: Option<&Plugin>) -> bool {
+    let (Some(before), Some(now)) = (before, now) else {
+        return false;
+    };
+    let mut was = before.clone();
+    was.info.stopped.clone_from(&now.info.stopped);
+    now.info.stopped.is_some() && was == *now
+}
+
 /// Every plugin as read, and the problems.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Catalog {

@@ -427,7 +427,7 @@ async fn a_render_the_plugins_changed_under_is_made_again_not_sent() {
     state.show_plugin_views(&session, vec![list.clone()]).await;
     let sent_in = || std::fs::read(dir.path().join("in")).unwrap_or_default();
     until(|| String::from_utf8_lossy(&sent_in()).contains("\"id\":1,")).await;
-    state.plugin_hosts.retain(|_| true);
+    state.plugin_hosts.retain(|_| true, true);
     std::fs::remove_file(&hold).unwrap();
     // Only the render made after the change is sent.
     assert_eq!(next(&mut control).await, sent(&list, texts("fresh")));

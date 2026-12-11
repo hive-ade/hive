@@ -188,6 +188,58 @@ async fn a_plugin_turned_off_for_its_crashes_gives_no_theme_server_grammar_or_el
     drive.abort();
 }
 
+/// `dusk` and `dawn`, each with code and a command `go`, in `dir`'s plugins folder; `dawn` on or
+/// not.
+fn install_two(dir: &Path, dawn: bool) {
+    install(dir, true);
+    let folder = dir.join("plugins").join("dawn");
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = json!({"schema": 1, "api": "1.0", "id": "dawn", "name": "Dawn",
+        "version": "1.0.0", "commands": [{"id": "go", "label": "Go"}]});
+    std::fs::write(folder.join("hive-plugin.json"), manifest.to_string()).unwrap();
+    std::fs::write(folder.join("plugin.wasm"), b"\0asm").unwrap();
+    let entry = |on| json!({"enabled": on, "source": {"kind": "folder", "path": "/src/p"}});
+    let installed = json!({"plugins": {"dusk": entry(true), "dawn": entry(dawn)}});
+    std::fs::write(dir.join("plugins.json"), installed.to_string()).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_turned_off_for_its_crashes_drops_no_call_of_another() {
+    let dir = tempfile::tempdir().unwrap();
+    install_two(dir.path(), true);
+    answers(
+        dir.path(),
+        "answer",
+        &[FromPlugin::Result {
+            id: 1,
+            answer: Answer::Value(json!(1)),
+        }],
+    );
+    // `dusk` ends at its first call; `dawn` answers it.
+    let script = "dd bs=1 count=1 2>/dev/null >/dev/null; [ \"$2\" = dusk ] && exit 3; cat \"$DIR/answer\"; exec cat > /dev/null";
+    let state = state(dir.path(), script);
+    state.reload_plugins().await;
+    let (_app, mut control, _) = test_app(&state, None);
+    let drive = tokio::spawn(drive(state.clone()));
+    let (dawn, seen) = state.plugin_command("dawn", "go").await.unwrap();
+    for _ in 0..3 {
+        let failure = state.plugin_hosts.call(&dusk(dir.path()), go()).await;
+        assert!(matches!(failure, Err(Failure::Crashed(_))), "{failure:?}");
+    }
+    while !matches!(next(&mut control).await, Control::Notice { .. }) {}
+    // `dawn` did not change: what was looked up before still runs.
+    let hosts = &state.plugin_hosts;
+    assert_eq!(hosts.call_at(&dawn, go(), Some(seen)).await, Ok(json!(1)));
+    // Turned off by the user, it did: what was looked up before is dropped.
+    let (dawn, seen) = state.plugin_command("dawn", "go").await.unwrap();
+    install_two(dir.path(), false);
+    state.reload_plugins().await;
+    let why = "Dawn changed since it was looked up".to_owned();
+    let stale = hosts.call_at(&dawn, go(), Some(seen)).await;
+    assert_eq!(stale, Err(Failure::Unavailable(why)));
+    drive.abort();
+}
+
 #[tokio::test]
 async fn a_plugin_runs_only_while_it_is_on_and_unchanged() {
     let dir = tempfile::tempdir().unwrap();

@@ -572,7 +572,7 @@ async fn retain_ends_the_processes_it_does_not_keep() {
     for id in ["a", "b"] {
         assert_eq!(call(&hosts, &code(id), command()).await, Ok(json!(1)));
     }
-    hosts.retain(|id| id == "b");
+    hosts.retain(|id| id == "b", true);
     until(|| !hosts.running("a")).await;
     assert!(hosts.running("b"));
     hosts.shutdown();
@@ -793,7 +793,7 @@ async fn a_process_that_ends_late_never_takes_its_successors_place() {
     let dusk = code("dusk");
     assert_eq!(call(&hosts, &dusk, command()).await, Ok(json!(1)));
     // Ended, and a new one started before the first is seen ending.
-    hosts.retain(|_| false);
+    hosts.retain(|_| false, true);
     assert_eq!(call(&hosts, &dusk, command()).await, Ok(json!(1)));
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(hosts.running("dusk"));
@@ -914,7 +914,7 @@ impl Service for Changing {
 
     fn code(&self, id: &str, _: &PluginEvent) -> calls::Pending<'_, Option<(Code, u64)>> {
         let found = (code(id), self.0.changes());
-        self.0.retain(|_| true);
+        self.0.retain(|_| true, true);
         Box::pin(async move { Some(found) })
     }
 }

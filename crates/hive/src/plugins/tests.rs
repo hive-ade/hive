@@ -978,6 +978,26 @@ fn a_plugin_turned_off_for_its_crashes_gives_up_its_grammars_and_elements() {
 }
 
 #[test]
+fn only_a_plugin_turned_off_for_its_crashes_changes_nothing_read_of_the_others() {
+    let hive = Hive::new();
+    plugin(&hive.dir.join("dock"), "dock", json!({}));
+    let on = json!({"enabled": true, "source": {"kind": "folder", "path": abs("p")}});
+    hive.install(json!({ "dock": on }));
+    let running = hive.read().find("dock").cloned().unwrap();
+    let mut stopped = running.clone();
+    stopped.info.stopped = Some("it crashed".into());
+    assert!(only_stopped(Some(&running), Some(&stopped)));
+    // Turned on again, or anything else changed with it: a change.
+    assert!(!only_stopped(Some(&stopped), Some(&running)));
+    let mut granted = stopped.clone();
+    granted.info.granted.notify = true;
+    assert!(!only_stopped(Some(&running), Some(&granted)));
+    // Nor one that came or went.
+    assert!(!only_stopped(None, Some(&stopped)));
+    assert!(!only_stopped(Some(&running), None));
+}
+
+#[test]
 fn sent_tells_only_what_changed() {
     let hive = Hive::new();
     let mut sent = Sent::default();
