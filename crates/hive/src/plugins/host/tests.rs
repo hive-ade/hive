@@ -421,6 +421,29 @@ async fn the_rates_count_each_second_on_its_own() {
     );
 }
 
+#[test]
+fn the_first_second_starts_with_what_the_process_first_sends() {
+    let config = Fake::new("").config;
+    let start = Instant::now();
+    let ms = |ms| start + Duration::from_millis(ms);
+    let mut rate = Rate::new();
+    // Its compile took most of a second: the storm still has a whole second of its own.
+    assert_eq!(rate.add((100, 0), &config, ms(900)), None);
+    let why = "it made more than 100 host calls in a second";
+    assert_eq!(rate.add((1, 0), &config, ms(1100)), Some(why.into()));
+    // A second after it began, the next one begins.
+    let mut rate = Rate::new();
+    assert_eq!(rate.add((100, 0), &config, ms(900)), None);
+    assert_eq!(rate.add((100, 0), &config, ms(1900)), None);
+    assert_eq!(rate.add((1, 0), &config, ms(1900)), Some(why.into()));
+    // Bytes the same.
+    let mut rate = Rate::new();
+    let most = config.byte_rate;
+    assert_eq!(rate.add((0, most), &config, ms(900)), None);
+    let why = format!("it sent more than {most} bytes in a second");
+    assert_eq!(rate.add((0, 1), &config, ms(1100)), Some(why));
+}
+
 #[tokio::test]
 async fn frames_that_are_not_the_protocol_end_it() {
     let fake = Fake::new(

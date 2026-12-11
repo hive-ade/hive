@@ -257,12 +257,14 @@ fn said(name: &str, outcome: &str) -> Result<Json, Failure> {
 async fn floods_of_host_calls_and_notices_are_ended_or_capped() {
     let lab = Lab::new().await;
     // A storm of `refresh-view`: past 100 host calls in a second, ended; never more asked.
+    // Each process's second begins with its first call, not its start (its compile can take
+    // most of a second): each answers exactly 100.
     let storm = "(loop $l (call $refresh (i32.const 128) (i32.const 5) (i32.const 200)) (br $l)) unreachable";
     let (_storm, code) = lab.plugin("storm", &components::plugin(storm));
     let why = "it made more than 100 host calls in a second";
     lab.crashes_until_off(&code, render("list"), why).await;
     let asked = lab.seen.refreshes.load(Ordering::SeqCst);
-    assert!((3..=300).contains(&asked), "{asked}");
+    assert_eq!(asked, 300);
     lab.unharmed().await;
     // Five notifications in a row: the first three shown, the rest refused.
     let mut data = Data::default();

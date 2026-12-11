@@ -301,26 +301,30 @@ impl Process {
     }
 }
 
-/// What a process sent within the current second.
+/// What a process sent within the current second: the first begins with the first thing it
+/// sends, not at its start (compiling the plugin may take most of a second, spike §4.6's rate
+/// is about what the plugin sends).
+#[derive(Default)]
 struct Rate {
-    since: Instant,
+    since: Option<Instant>,
     calls: u64,
     bytes: u64,
 }
 
 impl Rate {
     fn new() -> Self {
-        Self {
-            since: Instant::now(),
-            calls: 0,
-            bytes: 0,
-        }
+        Self::default()
     }
 
-    /// Counts `calls` and `bytes` more; why that is past `config`'s rates, if it is.
-    fn add(&mut self, calls: u64, bytes: u64, config: &Config) -> Option<String> {
-        if self.since.elapsed() >= Duration::from_secs(1) {
-            *self = Rate::new();
+    /// Counts `calls` and `bytes` more, sent at `now`; why that is past `config`'s rates, if
+    /// it is.
+    fn add(&mut self, (calls, bytes): (u64, u64), config: &Config, now: Instant) -> Option<String> {
+        let since = *self.since.get_or_insert(now);
+        if now.duration_since(since) >= Duration::from_secs(1) {
+            *self = Rate {
+                since: Some(now),
+                ..Rate::default()
+            };
         }
         self.calls += calls;
         self.bytes += bytes;
@@ -954,7 +958,7 @@ async fn keep_log(
         if let Some(line) = text.lines().rfind(|line| !line.trim().is_empty()) {
             *lock(&process.said) = clipped(line.trim());
         }
-        if let Some(why) = lock(&rate).add(0, n as u64, &config) {
+        if let Some(why) = lock(&rate).add((0, n as u64), &config, Instant::now()) {
             process.end(Some(why));
             break;
         }
@@ -985,7 +989,7 @@ async fn read(
             }
         };
         let calls = u64::from(matches!(message, FromPlugin::Host { .. }));
-        if let Some(why) = lock(&rate).add(calls, size, &config) {
+        if let Some(why) = lock(&rate).add((calls, size), &config, Instant::now()) {
             process.end(Some(why));
             return;
         }
