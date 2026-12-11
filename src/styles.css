@@ -6680,9 +6680,12 @@ button.link:hover {
 
 /* Completion (31.5, after Zed): the server's items in the hover's box, in the editor's font,
    about a dozen rows then a scroll; each label's typed characters in bold, its detail after it
-   dimmer, one line clipped. The selected item's docs in a box of their own below the list (above
-   it when there is no room). The base theme's colours (its blue selection) never win. */
+   dimmer, one line clipped. The list as wide as its widest row within its limits, never squeezed
+   by the window's edge (CodeMirror moves it left instead, 32.11). The selected item's docs in a
+   box of their own beside the list, on the line's side (`placeDocs`). The base theme's colours
+   (its blue selection) never win. */
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete.completion-popup {
+  width: max-content;
   background: var(--panel);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
@@ -6725,9 +6728,10 @@ button.link:hover {
   color: var(--text);
 }
 
+/* The docs' box: within the room `placeDocs` found for it beside the list. */
 .cm-editor .completion-popup .cm-tooltip.cm-completionInfo {
-  max-width: min(560px, 90vw);
-  max-height: 240px;
+  max-width: min(560px, 90vw, var(--docs-width, 560px));
+  max-height: min(240px, var(--docs-height, 240px));
   overflow: auto;
   padding: var(--space-3) var(--space-4);
   white-space: normal;
@@ -6738,12 +6742,19 @@ button.link:hover {
   box-shadow: 0 8px 24px var(--shadow);
 }
 
-.cm-editor .completion-popup .cm-tooltip.cm-completionInfo.below {
-  margin-top: var(--space-2);
+/* Docs that are one code block (a keyword's, its detail alone): the code on the box's own
+   background, the editor's, with no frame of its own: one box, never a box in a box (32.11). */
+.cm-editor
+  .completion-popup
+  .cm-tooltip.cm-completionInfo:has(> .completion-doc > .markdown-doc > .md-code:only-child) {
+  background: var(--bg);
 }
 
-.cm-editor .completion-popup .cm-tooltip.cm-completionInfo.above {
-  margin-bottom: var(--space-2);
+.completion-doc .markdown-doc > .md-code:only-child pre {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
 }
 
 /* A plugin's view (31.2h): its tree drawn with Hive's own elements and tokens, in the right

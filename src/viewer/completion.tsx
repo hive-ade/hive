@@ -23,8 +23,8 @@ import { shownEditor } from "./occurrences";
 // language server's items in a popup as a word or a trigger character is typed, or when the
 // keymap's "complete" (Ctrl+Space) asks. Which items, in which order, with what text, is the
 // service's (`completions`): the popup only matches the typed word against the labels (bold),
-// shows each detail after its label, and the selected item's docs below the list
-// (`completion_doc`). No server: no popup, never text guesses (the languages' own completions
+// shows each detail after its label, and the selected item's docs beside the list
+// (`completion_doc`, 32.11). No server: no popup, never text guesses (the languages' own completions
 // are overridden). Accepting applies the item's edit, its imports with it when they are
 // before it.
 
@@ -280,17 +280,53 @@ export function completionSource(ask: CompletionAsk) {
   };
 }
 
+/** The gap between the list and its docs (`--space-2`). */
+const DOCS_GAP = 4;
+/** The narrowest docs box beside the list: the list's own least width. */
+const DOCS_NARROWEST = 240;
+
 /**
- * Where the selected item's docs show: below the list, or above it when there is less room
- * below than above (the list itself above the cursor).
+ * Where the selected item's docs show (32.11, the human's screenshot: never over the typed line
+ * or the text the list leaves in view): next to the list on its side of the line (`above`: the
+ * list above it). To the list's right when the box fits there, or at least the list's least
+ * width does (the box then narrower); else on the list's far edge, away from the line. Its
+ * edge on the line's side never passes the list's; `--docs-width` and `--docs-height` are the
+ * room it has, the CSS caps it with them.
  */
-export function belowList(_view: EditorView, list: Rect, _option: Rect, info: Rect, space: Rect) {
-  const height = info.bottom - info.top;
-  const below = space.bottom - list.bottom;
-  const width = `min-width: ${list.right - list.left}px`;
-  if (below >= height || below >= list.top - space.top)
-    return { style: `top: ${list.bottom - list.top}px; left: 0; ${width}`, class: "below" };
-  return { style: `bottom: ${list.bottom - list.top}px; left: 0; ${width}`, class: "above" };
+export function placeDocs(above: boolean, list: Rect, info: Rect, space: Rect) {
+  const beside = space.right - list.right - DOCS_GAP;
+  const offset = `calc(100% + var(--border-w) + ${DOCS_GAP}px)`;
+  const flush = "calc(-1 * var(--border-w))";
+  const edge = above ? "bottom" : "top";
+  if (beside >= Math.min(info.right - info.left, DOCS_NARROWEST)) {
+    const room = above ? list.bottom - space.top : space.bottom - list.top;
+    return {
+      style: `${edge}: ${flush}; left: ${offset}; --docs-width: ${beside}px; --docs-height: ${room}px`,
+      class: "right",
+    };
+  }
+  const room = Math.max((above ? list.top - space.top : space.bottom - list.bottom) - DOCS_GAP, 0);
+  return {
+    style: `${edge}: ${offset}; left: ${flush}; min-width: ${list.right - list.left}px; --docs-width: ${space.right - list.left}px; --docs-height: ${room}px`,
+    class: above ? "above" : "below",
+  };
+}
+
+/**
+ * CodeMirror's `positionInfo`: the docs placed on the side of the line it put the list on,
+ * within the editor's own box: its tooltips rise over its own text only (23.11), so the panels
+ * around it hide whatever passes its edges.
+ */
+export function docsPlace(view: EditorView, list: Rect, _option: Rect, info: Rect, space: Rect) {
+  const above = view.dom.querySelector(".completion-popup.cm-tooltip-above") !== null;
+  const editor = view.dom.getBoundingClientRect();
+  const room = {
+    left: Math.max(space.left, editor.left),
+    right: Math.min(space.right, editor.right),
+    top: Math.max(space.top, editor.top),
+    bottom: Math.min(space.bottom, editor.bottom),
+  };
+  return placeDocs(above, list, info, room);
 }
 
 /**
@@ -304,7 +340,7 @@ export function completion(ask: CompletionAsk) {
       override: [completionSource(ask)],
       defaultKeymap: false,
       icons: false,
-      positionInfo: belowList,
+      positionInfo: docsPlace,
       tooltipClass: () => "completion-popup",
     }),
     // The popup closed: the docs its items asked for and nobody waits for are forgotten.

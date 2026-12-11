@@ -319,9 +319,10 @@ test("an item's docs and import are the last completion's (31.5)", async () => {
   await transport.complete(1, shop.id, "src/a.ts", 0, 2, false, null);
   const price = MOCK_COMPLETIONS.findIndex((i) => i.label === "formatPrice");
   const console = MOCK_COMPLETIONS.findIndex((i) => i.label === "console");
+  const keyword = MOCK_COMPLETIONS.findIndex((i) => i.label === "continue");
   await transport.resolveCompletion(2, shop.id, "src/a.ts", 0, 1, price, null);
   await transport.resolveCompletion(3, shop.id, "src/a.ts", 0, 1, console, null);
-  await transport.resolveCompletion(4, shop.id, "src/a.ts", 0, 1, 0, null);
+  await transport.resolveCompletion(4, shop.id, "src/a.ts", 0, 1, keyword, null);
   // Another completion's, or past its items: nothing.
   await transport.resolveCompletion(5, shop.id, "src/a.ts", 0, 9, console, null);
   await transport.resolveCompletion(6, shop.id, "src/a.ts", 0, 1, 999, null);

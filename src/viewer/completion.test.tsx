@@ -16,12 +16,13 @@ import { act } from "@testing-library/react";
 import { onMessage } from "../connect";
 import type { CompletionItem } from "../protocol";
 import {
-  belowList,
   type CompletionAsk,
   completeHere,
   completion,
   completionAnswered,
   completionSource,
+  docsPlace,
+  placeDocs,
 } from "./completion";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -362,20 +363,81 @@ test("an import known only once resolved is added after, if nothing changed mean
   expect([own.view.state.doc.toString(), own.resolved.length]).toEqual(["o;\nx const", 0]);
 });
 
-test("the docs show below the list, or above it when there is more room there", () => {
-  const rect = (top: number, bottom: number): Rect => ({ top, bottom, left: 10, right: 210 });
-  const view = editor("", 0, recorder().ask);
-  const space = rect(0, 600);
-  expect(belowList(view, rect(100, 300), rect(100, 120), rect(0, 200), space)).toEqual({
-    style: "top: 200px; left: 0; min-width: 200px",
+const rect = (left: number, right: number, top: number, bottom: number): Rect => ({
+  left,
+  right,
+  top,
+  bottom,
+});
+
+test("the docs beside the list on the line's side: to its right when there is room", () => {
+  const space = rect(0, 1000, 0, 800);
+  // The list below the line, room on its right: its top edge with the list's, as tall as the
+  // window below the list's top allows, as wide as the room on the right.
+  expect(placeDocs(false, rect(100, 400, 300, 500), rect(0, 300, 0, 80), space)).toEqual({
+    style:
+      "top: calc(-1 * var(--border-w)); left: calc(100% + var(--border-w) + 4px); --docs-width: 596px; --docs-height: 500px",
+    class: "right",
+  });
+  // The list above it: its bottom edge with the list's, as tall as the window above allows.
+  expect(placeDocs(true, rect(100, 400, 100, 300), rect(0, 300, 0, 80), space)).toEqual({
+    style:
+      "bottom: calc(-1 * var(--border-w)); left: calc(100% + var(--border-w) + 4px); --docs-width: 596px; --docs-height: 300px",
+    class: "right",
+  });
+  // Wider than the room, the room still the list's least width (240px): beside it, narrower.
+  expect(placeDocs(false, rect(100, 756, 300, 500), rect(0, 560, 0, 80), space).class).toBe(
+    "right",
+  );
+  // Narrower than that, the docs fitting whole: beside it.
+  expect(placeDocs(false, rect(100, 836, 300, 500), rect(0, 160, 0, 80), space).class).toBe(
+    "right",
+  );
+});
+
+test("no room on the list's right: the docs on its far edge, away from the line", () => {
+  const space = rect(0, 1000, 0, 800);
+  // The list below the line: below the list, from its left edge to the window's right, as
+  // tall as the window below it allows, at least as wide as the list.
+  expect(placeDocs(false, rect(400, 800, 300, 500), rect(0, 300, 0, 80), space)).toEqual({
+    style:
+      "top: calc(100% + var(--border-w) + 4px); left: calc(-1 * var(--border-w)); min-width: 400px; --docs-width: 600px; --docs-height: 296px",
     class: "below",
   });
-  expect(belowList(view, rect(300, 500), rect(300, 320), rect(0, 200), space)).toEqual({
-    style: "bottom: 200px; left: 0; min-width: 200px",
+  // The list above the line: above the list.
+  expect(placeDocs(true, rect(400, 800, 200, 400), rect(0, 300, 0, 80), space)).toEqual({
+    style:
+      "bottom: calc(100% + var(--border-w) + 4px); left: calc(-1 * var(--border-w)); min-width: 400px; --docs-width: 600px; --docs-height: 196px",
     class: "above",
   });
-  // Too tall either way: the side with more room.
-  expect(belowList(view, rect(100, 200), rect(100, 120), rect(0, 900), space).class).toBe("below");
+  // One pixel short of the room the docs need, and of the least width: on the far edge.
+  expect(placeDocs(false, rect(100, 757, 300, 500), rect(0, 240, 0, 80), space).class).toBe(
+    "below",
+  );
+  // No room at all past the list: never a negative height.
+  const full = placeDocs(false, rect(400, 800, 300, 800), rect(0, 300, 0, 80), space);
+  expect(full.style).toEndWith("--docs-height: 0px");
+});
+
+test("the docs' placement: the side of the line CodeMirror put the list on, in the editor", () => {
+  const view = editor("", 0, recorder().ask);
+  const list = rect(100, 400, 300, 500);
+  const info = rect(0, 300, 0, 80);
+  const space = rect(0, 1000, 0, 800);
+  const popup = document.createElement("div");
+  popup.className = "cm-tooltip completion-popup cm-tooltip-below";
+  view.dom.appendChild(popup);
+  // The editor's box within the window: the room is the part of it in the window.
+  view.dom.getBoundingClientRect = () =>
+    DOMRect.fromRect({ x: 50, y: 100, width: 1200, height: 600 });
+  expect(docsPlace(view, list, list, info, space)).toEqual(
+    placeDocs(false, list, info, rect(50, 1000, 100, 700)),
+  );
+  // An editor narrower than the room the docs need beside the list: on its far edge.
+  view.dom.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 600, height: 800 });
+  expect(docsPlace(view, list, list, info, space).class).toBe("below");
+  popup.classList.replace("cm-tooltip-below", "cm-tooltip-above");
+  expect(docsPlace(view, list, list, info, space).class).toBe("above");
 });
 
 test("typing a word opens the popup; Ctrl+Space's command, the keys, accept and Esc", async () => {
