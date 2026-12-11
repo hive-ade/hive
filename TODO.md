@@ -923,7 +923,7 @@ Today: a read-only diff against HEAD or the branch's fork point (9.11), live cha
 | 30 | IDE features in the editor, themes from a file, the plugin design | 96 (34 reserved) |
 | 31 | Plugins, and the tooling audit | 97 (89 reserved) |
 | 32 | The full review of Hive's code (audits and approved refactors) | 103 (55 reserved) |
-| 33 | The design pass and a visual identity: every detail of UI and UX, on weekends with Fable, a whole-system `/code-review` and `/simplify`, then Hive 1.0.0 | 175 (133 reserved) |
+| 33 | The design pass and a visual identity: every detail of UI and UX, on weekends with Fable, a whole-system `/code-review` and `/simplify`, then Hive 1.0.0 | 183 (133 reserved) |
 | 34 | After 1.0.0: Windows and Linux at the Mac's level | 98 (84 reserved) |
 
 Why this order: the usage ring is broken for the user today (first); the skills (28.3–28.4) help every later task, and the performance baselines (28.5) must exist before language servers and plugins add their cost; the keymap (28.7) gives go to definition (30.3) and plugin commands their bindings; the colour-blind diff colours (28.6) feed the theme format (28.16); the multiplayer design (28.14) settles where pins are kept (29.1) and the protocol before new messages pile up; the code-intelligence and theme designs (28.15, 28.16) come before the plugin design (30.7), since plugins contribute grammars and themes; the audits run last (Stage 32) so they review the code 1.0 ships, and the release closes it.
@@ -1303,6 +1303,10 @@ The last stage, and the largest; it also gives Hive a visual identity of its own
 - [ ] **33.9 Pass: words, accessibility and feel.** · 13 pts reserved `task/33.9-design-words` — Every UI text read in one place for tone, consistency and length; WCAG AA contrast, labels and focus order everywhere; reduced motion; the felt speed (interaction latency and jank measured with traces, compared with 28.5's baselines) with the slow spots fixed.
 - [ ] **33.10 Design hand check.** · 3 pts `main` — The human uses Hive for a weekend day on real work and lists what still bothers them; those items are fixed in 33.11. ⏸ Checkpoint.
 - [ ] **33.11 The hand check's fixes.** · 13 pts reserved — Written after 33.10.
+
+### Added by the human
+
+- [ ] **33.17 Updating without quitting Hive by hand.** · 8 pts `task/33.17-smooth-update` — Added 2026-12-11 at the human's request: "elaborar uma forma melhor para o sistema atualizar, atualmente eu preciso fechar e abrir o aplicativo para ele reiniciar atualizado, isso quebra muito a UX". #29 already says that clicking "Update to vX" asks about running agents, installs and restarts (`Hive::install_update` → `request_restart`, `src-tauri/src/lib.rs`, `main.rs`), yet in use the human still quits and opens Hive by hand to get the new version. (1) **Find why**, on the published app (`systematic-debugging`): the restart does not happen, it opens the old bundle again, or the app comes back to the old local service (the `hive` that keeps the terminals is still running, and the handshake blocks on another version, #29)? Each cause gets a test that fails first. (2) **Propose a flow** to the human, from the click to the new version running with no manual step: what happens to the running service and its terminals (kept where possible, or else said before the click, as the close dialog does, #9), whether the window's place, tabs and selection come back as they were, and what the title bar shows while it works. Anything that moves #29 or #9 is marked "changes #N" (D33.4). ⏸ Checkpoint: the human picks. (3) **Implement** the chosen flow, with an e2e on the mock transport, and add its N → N+1 steps to 33.15's hand check. Done before 33.16, so the final review sees it.
 
 Hive 1.0.0 (old Stage 36), D34.4. Needs Stages 28–32 finished, 33.11 and 33.16.
 
