@@ -494,10 +494,10 @@ pub fn notifier<'a>(dev: bool, identifier: &'a str, stand_in: &'a str) -> &'a st
 }
 
 /// The identifier the app runs under (17.18): the installed app's `identifier`, or, for a
-/// development build, that with `.dev` after it. The single-instance plugin keys the running
-/// instance on it (a socket in `/tmp` on macOS, a D-Bus name on Linux, a mutex on Windows) and
-/// the window-state plugin keeps its file in the app config folder named after it, so a
-/// development run neither focuses the installed app (nor is focused by it) nor moves its window.
+/// development build, that with `.dev` after it. The single instance keys the running instance
+/// on it (on macOS `single_instance`'s folder in the user's temporary folder, on Linux the
+/// plugin's D-Bus name, on Windows its mutex) and the window-state plugin keeps its file in the
+/// app config folder named after it, so a development run neither focuses the installed app (nor is focused by it) nor moves its window.
 pub fn instance_identifier(dev: bool, identifier: &str) -> String {
     if dev {
         format!("{identifier}.dev")
@@ -5101,6 +5101,9 @@ pub mod menu;
 pub mod quote;
 pub mod remote;
 pub mod scheme;
+/// The app's single instance on macOS (17.18, R32.5.6).
+#[cfg(unix)]
+pub mod single_instance;
 pub mod tray;
 
 #[cfg(test)]

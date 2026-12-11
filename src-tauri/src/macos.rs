@@ -1318,9 +1318,139 @@ pub fn observe_wake(wake: impl Fn() + Send + Sync + 'static) -> bool {
     true
 }
 
+// libSystem's: who this process is, who is at a socket's other end, and the user's temporary
+// folder (the single instance, R32.5.6).
+unsafe extern "C" {
+    fn geteuid() -> u32;
+    fn getpeereid(socket: c_int, euid: *mut u32, egid: *mut u32) -> c_int;
+    fn confstr(name: c_int, buf: *mut c_char, len: usize) -> usize;
+}
+
+/// `_CS_DARWIN_USER_TEMP_DIR` (`<unistd.h>`).
+const CS_DARWIN_USER_TEMP_DIR: c_int = 65537;
+/// `PATH_MAX` (`<sys/syslimits.h>`).
+const PATH_MAX: usize = 1024;
+
+/// The uids the single instance checks (R32.5.6): this process's effective one, and the one
+/// `getpeereid` tells for the other end of a socket.
+pub struct Ids;
+
+impl crate::single_instance::Credentials for Ids {
+    fn me(&self) -> u32 {
+        // SAFETY: no arguments; it cannot fail.
+        unsafe { geteuid() }
+    }
+
+    fn peer(&self, stream: &std::os::unix::net::UnixStream) -> std::io::Result<u32> {
+        peer_uid(std::os::fd::AsRawFd::as_raw_fd(stream))
+    }
+}
+
+/// The effective uid of the process at the other end of the socket `fd`: an error for a
+/// descriptor that is no connected socket, or once that process has closed its end.
+fn peer_uid(fd: c_int) -> std::io::Result<u32> {
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: two `uid_t`/`gid_t` (32 bits) the call fills; the call itself checks `fd`.
+    if unsafe { getpeereid(fd, &mut uid, &mut gid) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(uid)
+}
+
+/// The per-user temporary folder launchd gives every process of the user as `TMPDIR`
+/// (`confstr(_CS_DARWIN_USER_TEMP_DIR)`, private to the user), asked of the system as the
+/// service does (`hive::macos::user_temp_dir`): the single instance's socket goes there.
+pub fn user_temp_dir() -> Option<std::path::PathBuf> {
+    let mut buf: [c_char; PATH_MAX] = [0; PATH_MAX];
+    // SAFETY: `confstr` writes at most `buf.len()` bytes, NUL-terminated.
+    let len = unsafe { confstr(CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr(), buf.len()) };
+    confstr_path(len, &buf)
+}
+
+/// The path `confstr` answered in `buf`, `len` bytes with its NUL: none when it failed (0),
+/// when the answer did not fit (more than `buf`: truncated), or when it is empty.
+fn confstr_path(len: usize, buf: &[c_char]) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    if len == 0 || len > buf.len() {
+        return None;
+    }
+    let bytes: Vec<u8> = buf[..len].iter().map(|&c| c as u8).collect();
+    let text = CStr::from_bytes_until_nul(&bytes).ok()?;
+    let path = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(text.to_bytes()));
+    (!path.as_os_str().is_empty()).then_some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_uids_are_this_users_at_both_ends_of_a_socket() {
+        use crate::single_instance::Credentials;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::MetadataExt;
+        let made = crate::tests::scratch("ids");
+        let me = Ids.me();
+        assert_eq!(me, std::fs::metadata(&made).unwrap().uid());
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        assert_eq!(Ids.peer(&a).unwrap(), me);
+        assert_eq!(Ids.peer(&b).unwrap(), me);
+        // No socket: an error, not a uid.
+        let file = std::fs::File::open(&made).unwrap();
+        let err = peer_uid(file.as_raw_fd()).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(38), "{err}"); // ENOTSOCK
+    }
+
+    #[test]
+    fn a_second_launch_hands_over_to_the_first_with_the_real_uids() {
+        use crate::single_instance::{claim, launches, message, Claim, SOCKET};
+        let folder = crate::tests::scratch("si-real").join("app");
+        let (launched, rx) = launches();
+        let claimed = claim(&folder, Ids, b"/a\0\0first", launched);
+        let first = claimed.unwrap();
+        assert!(matches!(first, Claim::Running(_)));
+        // The second ends at once after writing: the first still knows its uid (it waits).
+        let args = ["hive-app".to_owned(), "--z".to_owned()];
+        let second = claim(&folder, Ids, &message("/b", &args), launches().0).unwrap();
+        assert!(matches!(second, Claim::Forwarded));
+        let got = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!((got.cwd.as_str(), got.args), ("/b", args.to_vec()));
+        assert!(folder.join(SOCKET).exists());
+    }
+
+    #[test]
+    fn the_users_temporary_folder_is_private_and_short_enough_for_the_socket() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = user_temp_dir().unwrap();
+        let meta = std::fs::metadata(&dir).unwrap();
+        assert!(dir.is_absolute() && meta.is_dir(), "{dir:?}");
+        // SAFETY: as in `Ids::me`.
+        assert_eq!(meta.uid(), unsafe { geteuid() }, "{dir:?}");
+        assert_eq!(meta.mode() & 0o077, 0, "{dir:?}");
+        // A development build's socket, the longer one, fits a socket address (104 bytes
+        // with its NUL).
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let identifier = crate::instance_identifier(true, config["identifier"].as_str().unwrap());
+        let socket = dir.join(identifier).join(crate::single_instance::SOCKET);
+        assert!(socket.as_os_str().len() < 104, "{socket:?}");
+    }
+
+    #[test]
+    fn a_failed_or_truncated_confstr_answer_is_no_path() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::path::PathBuf;
+        let c = |text: &[u8]| text.iter().map(|&b| b as c_char).collect::<Vec<_>>();
+        let buf = c(b"/T/\0");
+        assert_eq!(confstr_path(4, &buf), Some(PathBuf::from("/T/")));
+        assert_eq!(confstr_path(0, &buf), None);
+        assert_eq!(confstr_path(5, &buf), None);
+        assert_eq!(confstr_path(1, &c(b"\0")), None);
+        assert_eq!(confstr_path(3, &c(b"/T/")), None);
+        // Not UTF-8: kept byte for byte.
+        let odd = confstr_path(3, &c(b"/\xff\0")).unwrap();
+        assert_eq!(odd.as_os_str().as_bytes(), b"/\xff");
+    }
     use std::sync::atomic::{AtomicIsize, AtomicU8, AtomicUsize, Ordering::SeqCst};
     use std::sync::Once;
 
