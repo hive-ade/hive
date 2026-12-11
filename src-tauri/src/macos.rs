@@ -1403,18 +1403,15 @@ mod tests {
 
     #[test]
     fn a_second_launch_hands_over_to_the_first_with_the_real_uids() {
-        use crate::single_instance::{claim, message, Claim, SOCKET};
+        use crate::single_instance::{claim, launches, message, Claim, SOCKET};
         let folder = crate::tests::scratch("si-real").join("app");
-        let (tx, rx) = std::sync::mpsc::channel();
-        let claimed = claim(&folder, Ids, b"/a\0\0first", move |launch| {
-            let _ = tx.send(launch);
-        });
-        let Claim::Running(_lock) = claimed.unwrap() else {
-            panic!("the first launch handed over");
-        };
+        let (launched, rx) = launches();
+        let claimed = claim(&folder, Ids, b"/a\0\0first", launched);
+        let first = claimed.unwrap();
+        assert!(matches!(first, Claim::Running(_)));
         // The second ends at once after writing: the first still knows its uid (it waits).
         let args = ["hive-app".to_owned(), "--z".to_owned()];
-        let second = claim(&folder, Ids, &message("/b", &args), |_| {}).unwrap();
+        let second = claim(&folder, Ids, &message("/b", &args), launches().0).unwrap();
         assert!(matches!(second, Claim::Forwarded));
         let got = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!((got.cwd.as_str(), got.args), ("/b", args.to_vec()));

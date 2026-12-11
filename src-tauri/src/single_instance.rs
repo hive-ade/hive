@@ -250,6 +250,20 @@ pub fn init<R: Runtime, C: Credentials>(
         .build()
 }
 
+/// Tests' `launched`: each launch sent to the receiver. One closure for every test (a closure
+/// written in each, some never called, would count as lines no test runs).
+#[cfg(test)]
+pub(crate) fn launches() -> (
+    impl FnMut(Launch) + Send + 'static,
+    std::sync::mpsc::Receiver<Launch>,
+) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let send = move |launch| {
+        let _ = tx.send(launch);
+    };
+    (send, rx)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,13 +328,16 @@ mod tests {
 
     /// A first instance in `folder` whose launches arrive on the receiver.
     fn first(folder: &Path, ids: Ids) -> (Lock, Receiver<Launch>) {
-        let (tx, rx) = channel();
-        let claimed = claim(folder, ids, b"first", move |launch| {
-            let _ = tx.send(launch);
-        });
-        match claimed.unwrap() {
-            Claim::Running(lock) => (lock, rx),
-            Claim::Forwarded => panic!("the first launch handed over"),
+        let (launched, rx) = launches();
+        let claimed = claim(folder, ids, b"first", launched);
+        (running(claimed.unwrap()).unwrap(), rx)
+    }
+
+    /// The lock of a launch that became the instance; none for one that handed over.
+    fn running(claim: Claim) -> Option<Lock> {
+        match claim {
+            Claim::Running(lock) => Some(lock),
+            Claim::Forwarded => None,
         }
     }
 
@@ -390,10 +407,13 @@ mod tests {
         let folder = folder("second");
         let (_lock, rx) = first(&folder, real(&folder, []));
         let args = ["hive-app".to_owned(), "--y".to_owned()];
-        let second = claim(&folder, real(&folder, []), &message("/b", &args), |_| {
-            panic!("the second launch serves nothing")
-        });
-        assert!(matches!(second.unwrap(), Claim::Forwarded));
+        let second = claim(
+            &folder,
+            real(&folder, []),
+            &message("/b", &args),
+            launches().0,
+        );
+        assert!(running(second.unwrap()).is_none());
         let got = rx.recv_timeout(PATIENCE).unwrap();
         assert_eq!(got.cwd, "/b");
         assert_eq!(got.args, args);
@@ -415,8 +435,13 @@ mod tests {
         drop(stream);
         // A launch with more than the limit to say still hands over, cut.
         let long = vec!["b".repeat(64 * 1024)];
-        let second = claim(&folder, real(&folder, []), &message("/d", &long), |_| {});
-        assert!(matches!(second.unwrap(), Claim::Forwarded));
+        let second = claim(
+            &folder,
+            real(&folder, []),
+            &message("/d", &long),
+            launches().0,
+        );
+        assert!(running(second.unwrap()).is_none());
         let got = rx.recv_timeout(PATIENCE).unwrap();
         assert_eq!(got.cwd, "/d");
         assert_eq!(got.args[0].len(), LIMIT - "/d\0\0".len());
@@ -517,7 +542,7 @@ mod tests {
     #[test]
     fn a_folder_that_is_not_private_and_ours_is_refused() {
         let refused = |folder: &Path, me: u32| {
-            let err = claim(folder, Ids::with(me, []), b"x", |_| {})
+            let err = claim(folder, Ids::with(me, []), b"x", launches().0)
                 .err()
                 .unwrap();
             assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
@@ -552,18 +577,20 @@ mod tests {
     fn a_socket_that_cannot_be_reached_or_bound_is_an_error() {
         // No parent folder.
         let missing = folder("missing").join("no").join("app");
-        let err = claim(&missing, Ids::ours(), b"x", |_| {}).err().unwrap();
+        let err = claim(&missing, Ids::ours(), b"x", launches().0)
+            .err()
+            .unwrap();
         assert_eq!(err.kind(), io::ErrorKind::NotFound, "{err}");
         // A path longer than a socket's address holds.
         let long = folder("long").parent().unwrap().join("l".repeat(120));
         let me = real_uid(long.parent().unwrap());
-        assert!(claim(&long, Ids::with(me, []), b"x", |_| {}).is_err());
+        assert!(claim(&long, Ids::with(me, []), b"x", launches().0).is_err());
         // A folder at the socket's path.
         let folder = folder("taken");
         std::fs::create_dir(&folder).unwrap();
         std::fs::set_permissions(&folder, PermissionsExt::from_mode(0o700)).unwrap();
         std::fs::create_dir(folder.join(SOCKET)).unwrap();
-        assert!(claim(&folder, Ids::with(me, []), b"x", |_| {}).is_err());
+        assert!(claim(&folder, Ids::with(me, []), b"x", launches().0).is_err());
         assert!(folder.join(SOCKET).is_dir());
     }
 
