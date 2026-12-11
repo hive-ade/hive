@@ -284,13 +284,18 @@ test("discarding a review asks first; a refusal offers to force it", () => {
   expect(dialog.textContent).toContain(
     "Its branch review-fix-login is deleted too if every commit",
   );
+  // Destructive: Cancel has the focus, so Enter cancels (R32.4.1).
+  const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
   const submit = within(dialog).getByRole("button", { name: "Discard" });
-  expect(document.activeElement).toBe(submit);
+  submit.focus();
   fireEvent.click(submit);
   expect(discard).toHaveBeenLastCalledWith(reviewPath, false);
   const message = "in use by fish (1): close its terminals first";
   act(() => apply({ type: "remove_worktree_failed", path: reviewPath, message }));
   expect(within(dialog).getByRole("alert").textContent).toBe(message);
+  // The button now forces: the focus goes back to Cancel, so a second Enter discards nothing.
+  expect(document.activeElement).toBe(cancel);
   fireEvent.click(within(dialog).getByRole("button", { name: "Discard anyway" }));
   expect(discard).toHaveBeenLastCalledWith(reviewPath, true);
   const updated = { ...project, worktrees: [main, login, detached] };
