@@ -20,11 +20,23 @@ fn main() {
     let mut context = tauri::generate_context!();
     let identifier = hive_lib::instance_identifier(tauri::is_dev(), &context.config().identifier);
     context.config_mut().identifier = identifier;
-    let builder = tauri::Builder::default()
-        // First, so a second launch exits before anything else starts (17.18).
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+    // The single instance first, so a second launch exits before anything else starts (17.18):
+    // on macOS Hive's own, a private socket in the user's temporary folder (R32.5.6).
+    #[cfg(target_os = "macos")]
+    let single_instance = hive_lib::single_instance::init(
+        hive_lib::macos::user_temp_dir(),
+        hive_lib::macos::Ids,
+        || std::process::exit(0),
+        |app, _, _| {
             hive_lib::bring_up(app);
-        }))
+        },
+    );
+    #[cfg(not(target_os = "macos"))]
+    let single_instance = tauri_plugin_single_instance::init(|app, _, _| {
+        hive_lib::bring_up(app);
+    });
+    let builder = tauri::Builder::default()
+        .plugin(single_instance)
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(hive_lib::WINDOW_STATE)
