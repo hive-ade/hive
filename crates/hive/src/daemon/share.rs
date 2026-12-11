@@ -702,8 +702,11 @@ impl State {
     }
 
     /// Whether the shared socket is open, or being opened for a new group (`welcome.shared`).
+    /// Both read under `open`, which [`State::reopen`] holds as it changes either: never a moment
+    /// between the old socket's close and the flag set.
     pub(super) fn shared(&self) -> bool {
-        self.share.regrouping.load(Ordering::SeqCst) || lock(&self.share.open).is_some()
+        let open = lock(&self.share.open);
+        open.is_some() || self.share.regrouping.load(Ordering::SeqCst)
     }
 
     /// The service ends: the shared socket and folder go, and every teammate's connection.

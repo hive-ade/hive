@@ -4208,6 +4208,43 @@ async fn an_apply_and_the_end_of_sharing_wait_for_a_group_change_under_way() {
     assert!(!socket(&state).exists());
 }
 
+/// 32.14: a service changing between two groups it can share with is shared to anyone who asks
+/// meanwhile, however the asking falls between the old socket's close and the new one's
+/// opening (one apply after another while another thread asks again and again).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_moving_between_two_groups_is_never_seen_unshared() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = shared(tmp.path(), &[(me(), "bob")]);
+    state.share.store.set(on(vec![])).unwrap();
+    tokio::task::block_in_place(|| state.apply_sharing());
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (asking, stop) = (state.clone(), done.clone());
+    // Bounded by its asks too, should the applies never end.
+    let unshared = on_a_thread(move || {
+        let mut unshared = 0_u32;
+        for _ in 0..50_000_000_u32 {
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            unshared += u32::from(!asking.shared());
+        }
+        unshared
+    });
+    for group in ["crew", "team"].iter().cycle().take(400) {
+        let sharing = Sharing {
+            group: (*group).into(),
+            ..on(vec![])
+        };
+        state.share.store.set(sharing).unwrap();
+        tokio::task::block_in_place(|| state.apply_sharing());
+    }
+    done.store(true, Ordering::SeqCst);
+    let unshared = tokio::task::block_in_place(|| unshared.recv_timeout(Duration::from_secs(30)));
+    assert_eq!(unshared, Ok(0));
+    assert_eq!(open_group(&state).as_deref(), Some("team"));
+    state.end_sharing();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_teammate_driver_that_drops_drives_again_from_the_same_app_and_one_that_leaves_gives_it_back()
  {
