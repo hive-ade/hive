@@ -26,9 +26,9 @@ pub fn run(args: Vec<OsString>, link: Link, errors: &mut dyn Write) -> u8 {
         .collect();
     let (code, said) = match args.as_slice() {
         ["--version"] => (0, env!("CARGO_PKG_VERSION").to_owned()),
-        ["check", wasm] => match check(Path::new(wasm)) {
-            Ok(()) => (0, "ok".to_owned()),
-            Err(why) => (1, why.to_string()),
+        ["check", wasm] => match load(Path::new(wasm)) {
+            Ok(_) => (0, "ok".to_owned()),
+            Err(why) => (1, why),
         },
         ["host", id, wasm] => match host(Path::new(wasm), link) {
             Ok(()) => return 0,
@@ -46,15 +46,6 @@ fn host(wasm: &Path, link: Link) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     limit_memory()?;
     serve(&load(wasm)?, link)?;
-    Ok(())
-}
-
-/// The plugin at `wasm` compiled and checked, within the process's memory limit: its code is
-/// not trusted yet (the install dialog asks before the user confirms it).
-fn check(wasm: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "linux")]
-    limit_memory()?;
-    load(wasm)?;
     Ok(())
 }
 
