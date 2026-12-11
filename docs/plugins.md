@@ -6,7 +6,7 @@ A plugin is someone else's code. It gets nothing it did not ask for in its manif
 
 Plugins belong to this Mac, like the settings and themes: they are installed in `~/.hive/plugins` (`$HIVE_HOME/plugins` when `HIVE_HOME` is set), run by the local service, and never uploaded to a remote host. Their data contributions apply everywhere (a grammar colours a remote file too); their code runs here, and in a remote space its `files` and `process` calls are not supported.
 
-This page is for plugin authors: [the folder](#a-plugins-folder), [installing and trying one](#installing-and-trying-a-plugin), [the manifest](#the-manifest), [each contribution](#contributions), [permissions](#permissions), [the code's API](#the-api-hiveplugin100) and [its limits](#limits), [the Rust crate](#writing-the-code-in-rust-hive-plugin), and [a worked example](#a-worked-example-todos).
+This page is for plugin authors: [the folder](#a-plugins-folder), [installing and trying one](#installing-and-trying-a-plugin), [the manifest](#the-manifest), [each contribution](#contributions), [permissions](#permissions), [the code's API](#the-api-hiveplugin100) and [its limits](#limits), [the Rust crate](#writing-the-code-in-rust-hive-plugin), [a worked example](#a-worked-example-todos), and [a second one that runs a program](#a-second-example-docker).
 
 ## A plugin's folder
 
@@ -545,6 +545,15 @@ hive plugin dev ~/plugins-dev/todos
 ```
 
 Hive shows the install dialog ("Read files in your projects' worktrees"); once installed, **TODOs** is in the right panel's rail and "0 TODOs" in the status bar. Copy a new build into the folder and Hive loads it again. To publish it, commit `hive-plugin.json` and the built `plugin.wasm` at the root of a repository, tag it `v0.1.0`, and install it with **Install from Git…** (a repository's `.git` is not counted; its other files are).
+
+## A second example: Docker
+
+`plugins/example-docker` in Hive's repository is a plugin that runs a program: a **Containers** panel listing the Compose containers of the worktree in view, each with a **Restart** button, a status item with how many are running ("2 running"), and both rendered again every 30 seconds (`"events": { "timer": 30 }`). Its manifest asks `"process": ["docker"]`; the command "Docker: Restart container…" has `"view": "containers"`, so it only opens the panel, and a click on the status item runs it.
+
+- It lists with `run("docker", ["compose", "ps", "--all", "--format", "json"], worktree)`. Compose prints a JSON array (before 2.21) or an object a line (since): the plugin reads both, and takes what docker prints as untrusted: fields it does not know are ignored, and output it cannot read, a missing Compose file, a failed or missing `docker` are shown in the panel (and the status item's tooltip) as a message, never a crash. Of a failure it shows docker's first error line, past Compose's warnings (`WARN[…]`, `level=warning`).
+- Compose looks for its file in the folders above the worktree too, so a worktree without one of its own would list the main checkout's project: the plugin shows only the containers whose `com.docker.compose.project.working_dir` label is the worktree, and without any, the worktree has no Compose project.
+- A row's Restart is the action `restart:<service>` (a service of several containers shows each by its container's name). The plugin lists the containers again and restarts only a service of the worktree's project listed now, by a name Compose could have given (letters, digits, `_`, `.`, `-`, never starting with `-`, at most 128 bytes), after `--`: `docker compose restart -- <service>`.
+- Its tests use the fake host's `.program` fixtures for docker's answers; Hive's CI also builds it and loads it into `hive-plugins` with a fake `docker` on the `PATH`.
 
 ## Versions
 

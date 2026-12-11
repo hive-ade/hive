@@ -46,9 +46,14 @@ jobs:
       # `too_many_arguments` is left out of this run only: `wit-bindgen`'s generated exports glue
       # takes up to 15 arguments, the ABI's; the native run above holds every crate to it.
       - run: rustup target add wasm32-wasip2
-      - run: cargo clippy -p hive-plugin -p todos --target wasm32-wasip2 --locked -- -D warnings -A clippy::too_many_arguments
-      - run: cargo build -p todos --target wasm32-wasip2 --locked
+      - run: cargo clippy -p hive-plugin -p todos -p docker --target wasm32-wasip2 --locked -- -D warnings -A clippy::too_many_arguments
+      - run: cargo build -p todos -p docker --target wasm32-wasip2 --locked
       - run: cargo run -q -p hive-plugins --locked -- check target/wasm32-wasip2/debug/todos.wasm
+      # The example with a program (TODO 31.2l): its folder checked and its component loaded by
+      # `hive-plugins` with a fake `docker` on the `PATH`. A test target of its own
+      # (`required-features`), since it needs the component just built.
+      - run: cargo clippy -p hive-plugins --features examples --test examples --locked -- -D warnings
+      - run: cargo test -p hive-plugins --features examples --test examples --locked
       # `cargo test --workspace` runs instrumented in `coverage`, all but the doctests (llvm-cov
       # needs nightly for them), which run here.
       - run: cargo test --workspace --doc --locked
