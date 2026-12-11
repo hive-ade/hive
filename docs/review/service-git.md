@@ -146,6 +146,7 @@ Most processes of a refresh cost little more than their own start. A refresh of 
   - Make `git::output` and `git::run` run within `TIME_LIMIT` by default.
   - Writes that may legitimately take long (`worktree add` / `remove`, `branch -m`, `merge --abort`, `reset --merge`) get the same kind of generous limit `commit` and `merge` already have (`COMMIT_TIME`, `MERGE_TIME`). A killed `worktree add` is undone as a failed one already is (`worktree remove --force` + `branch -D`).
   - `files.rs`' runner goes through `git::limited` with a "cut, don't fail" mode (R32.2.17), so its errors carry git's stderr too.
+- **Also in 32.5:** R32.5.25 lists the read-only part of these calls from the security side, and R32.5.24 shows the limit itself does not hold when a hook or filter leaves a process holding git's output. 32.7 merges the three; this one adds the measured hot paths, the writes under `changing` and `files.rs`' runner.
 - **Risk:** medium for the writes, since a killed checkout must be cleaned up. Low for the reads: a read that really takes 10 s now fails instead of waiting, which is what the sidebar already does. **Effort:** M. **Behaviour:** same, except a hung git becomes an error message instead of a frozen panel or lock.
 
 ### R32.2.3 Adding or removing a project, or renaming a space, runs the whole space's health a second time (P2)
@@ -397,7 +398,7 @@ Most processes of a refresh cost little more than their own start. A refresh of 
   - Merging them is security-sensitive: **for 32.5**.
 - **`daemon/mod.rs` (2 617 non-test lines):** the git, GitHub, comments, seen and scripts handlers (`git`, `github`, `mark_seen`, `scripts`, `worktree_changed`) could go to a `daemon/repo.rs`, as `terminals.rs` and `share.rs` already did for their parts.
 - **`pulls.rs` is the GitHub module in all but name:** `actions`, `checkout`, `workflows`, `commit` and `share` import `run`, `located`, `remote`, `parse_url`, the JSON helpers, `Cache` and `ERROR_LIMIT` from it. Proposal: a `github` module (with R32.2.18).
-- **The invisible-character filter:** `src-tauri/src/remote.rs:726–744` is a verbatim copy of `crates/hive/src/adapter.rs:124–142`; `src-tauri/src/limits.rs:533–541` (`bidi`) is a narrower set; `remote.rs:300` and `:315` are the same `printable` closure. Proposal: one function in `hive_protocol`, which both crates use. The sets differ: **for 32.5**.
+- **The invisible-character filter:** `src-tauri/src/remote.rs:726–744` is a verbatim copy of `crates/hive/src/adapter.rs:124–142`; `src-tauri/src/limits.rs:533–541` (`bidi`) is a narrower set; `remote.rs:300` and `:315` are the same `printable` closure. Proposal: one function in `hive_protocol`, which both crates use. The sets differ, which 32.5 reports as R32.5.30.
 - **Risk:** low (moves). **Effort:** M. **Behaviour:** same.
 
 ### R32.2.23 Dead code (P3)
@@ -442,7 +443,7 @@ Most processes of a refresh cost little more than their own start. A refresh of 
 ## 5. For other areas
 
 - **32.1 (core):**
-  - `fanout.rs:147–152`: `ring.read(r.offset, room)` (`ring.rs:54–58`) allocates and copies up to `room` bytes, which are thrown away when shorter than `least` and the watcher's queue is not empty. Compare `min(ring.end() - offset, room)` first.
+  - `fanout.rs:147–152`: `ring.read(r.offset, room)` (`ring.rs:54–58`) allocates and copies up to `room` bytes, which are thrown away when shorter than `least` and the watcher's queue is not empty. Compare `min(ring.end() - offset, room)` first. This goes with R32.1.8 (the same read copied byte by byte).
   - `bridge.rs:63–65`: tokio's `stdin()` / `stdout()` move every 64 KiB chunk through the blocking pool with an extra copy each way. `tokio::io::split` adds a lock per poll. Measure before changing: ssh's encryption likely dominates.
   - Already reported there: R32.1.2.
 - **32.3 (app):**
@@ -451,7 +452,7 @@ Most processes of a refresh cost little more than their own start. A refresh of 
   - The bin folder and its ".new then rename" install are written twice (`lib.rs:64–87` `BRIDGE_SCRIPT`, `remote.rs:73–93`) and must stay in step.
 - **32.5 (security):**
   - the two folder-opening implementations of R32.2.22, which differ in how much of the root path they check against links;
-  - the three invisible-character filters, which differ;
+  - the three invisible-character filters, which differ (R32.5.30);
   - the token cache R32.2.6 decided against.
 - **The host:** the registry re-lists of §2 belong with R31.1.20. Count them again once `fseventsd` is healthy.
 
