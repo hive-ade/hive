@@ -77,6 +77,9 @@ pub(super) struct Share {
     unavailable: Option<&'static str>,
     /// The shared folders' parent ([`sharing::root`]).
     root: PathBuf,
+    /// Held while the socket is closed or opened again (and while it ends), so applies run one
+    /// at a time though `open` is let go while the terminals ring and rescope (R32.5.5).
+    applying: Mutex<()>,
     open: Mutex<Option<Open>>,
     /// Why sharing is on but its socket is not open; none while sharing is off.
     error: Mutex<Option<String>>,
@@ -247,6 +250,7 @@ impl Share {
             owner,
             unavailable: (!can).then_some(UNAVAILABLE),
             root,
+            applying: Mutex::default(),
             open: Mutex::default(),
             error: Mutex::default(),
             guests: Mutex::default(),
@@ -575,33 +579,7 @@ impl State {
         let share = &self.share;
         let sharing = self.pruned();
         let wanted = (share.unavailable.is_none() && sharing.on).then_some(&sharing.group);
-        let current = {
-            let mut open = lock(&share.open);
-            if wanted.is_none() {
-                *lock(&share.error) = None;
-            }
-            if open.as_ref().map(|open| &open.group) != wanted {
-                if let Some(old) = open.take() {
-                    old.task.abort();
-                    sharing::close(&old.dir, old.id);
-                }
-                *lock(&share.error) = None;
-                if let Some(group) = wanted {
-                    // Its terminals can be watched once it accepts anyone, never what they
-                    // printed before (29.14a).
-                    self.ring_all();
-                    self.rescope(true);
-                    match self.open_shared(group) {
-                        Ok(opened) => *open = Some(opened),
-                        Err(err) => {
-                            eprintln!("hive: cannot share this Hive: {err}");
-                            *lock(&share.error) = Some(err);
-                        }
-                    }
-                }
-            }
-            open.as_ref().map(|open| open.generation)
-        };
+        let current = self.reopen(wanted);
         // As seated: the same opening, the same role and the same shared spaces (as a set: a
         // reorder changes nothing anyone sees).
         let spaces = |list: &[String]| {
@@ -645,6 +623,45 @@ impl State {
         self.reshow_presence();
     }
 
+    /// [`State::apply_sharing`]'s socket: closed, or opened again for another group (`wanted`,
+    /// none while sharing is off); its opening now. One apply at a time.
+    fn reopen(self: &Arc<Self>, wanted: Option<&String>) -> Option<u64> {
+        let share = &self.share;
+        let _applying = lock(&share.applying);
+        let regroup = {
+            let mut open = lock(&share.open);
+            if wanted.is_none() {
+                *lock(&share.error) = None;
+            }
+            let changed = open.as_ref().map(|open| &open.group) != wanted;
+            if changed {
+                if let Some(old) = open.take() {
+                    old.task.abort();
+                    sharing::close(&old.dir, old.id);
+                }
+                *lock(&share.error) = None;
+            }
+            changed.then_some(wanted).flatten()
+        };
+        if let Some(group) = regroup {
+            // Its terminals can be watched once it accepts anyone, never what they printed
+            // before (29.14a). Not with `open` held: a terminal leaving the scope goes back to
+            // its opener, who is told so only while the service is shared, which locks `open`
+            // (R32.5.5). Meanwhile the service is not shared, as with `open` held.
+            self.ring_all();
+            self.rescope(true);
+            let mut open = lock(&share.open);
+            match self.open_shared(group) {
+                Ok(opened) => *open = Some(opened),
+                Err(err) => {
+                    eprintln!("hive: cannot share this Hive: {err}");
+                    *lock(&share.error) = Some(err);
+                }
+            }
+        }
+        lock(&share.open).as_ref().map(|open| open.generation)
+    }
+
     /// The shared socket for `group`, accepting teammates, as a new opening.
     fn open_shared(self: &Arc<Self>, group: &str) -> Result<Open, String> {
         let share = &self.share;
@@ -680,6 +697,8 @@ impl State {
 
     /// The service ends: the shared socket and folder go, and every teammate's connection.
     pub(super) fn end_sharing(&self) {
+        // After an apply under way, which would open it again.
+        let _applying = lock(&self.share.applying);
         if let Some(open) = lock(&self.share.open).take() {
             open.task.abort();
             sharing::close(&open.dir, open.id);

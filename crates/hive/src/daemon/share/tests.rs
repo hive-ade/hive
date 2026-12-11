@@ -4007,6 +4007,55 @@ async fn the_driver_hands_a_terminal_over_and_its_driver_opener_or_owner_takes_i
     state.end_sharing();
 }
 
+/// R32.5.5 (32.14): a new group with the space a teammate drives a handed-over terminal in
+/// unshared, in one save, gives it back to its opener and opens the socket for the new group,
+/// in time: it never locks the shared socket's state again on the thread that holds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_group_unsharing_the_space_a_teammate_drives_in_gives_the_terminal_back_in_time() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = shared_by(tmp.path(), "alice", "bob");
+    let shared_repo = repo(tmp.path(), "shared");
+    state.projects.add(&shared_repo).unwrap();
+    let collaborator = ShareRole::Collaborator;
+    let sharing = Sharing {
+        spaces: vec![crate::spaces::DEFAULT_ID.into()],
+        ..on(vec![person("bob", collaborator)])
+    };
+    state.share.store.set(sharing).unwrap();
+    tokio::task::block_in_place(|| state.apply_sharing());
+    let (alice, mut to_alice, _alice_out) = super::super::test_app(&state, None);
+    let (_typed, _output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let (bob, _to_bob, _bob_out) = super::super::test_guest(&state, collaborator, None);
+    bob.sent_worktree(&shared_repo);
+    state.watch(&bob, 3, (5, 0)).await;
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    assert!(state.drives(&bob, 5));
+    drained_frames(&mut to_alice);
+    // The group `crew` and no space, in one save, on a thread of its own: a hang fails the test
+    // (its thread is left behind) instead of hanging the suite.
+    let regroup = Sharing {
+        group: "crew".into(),
+        ..on(vec![person("bob", collaborator)])
+    };
+    let (answer, answered) = std::sync::mpsc::channel();
+    let (runtime, applying) = (tokio::runtime::Handle::current(), state.clone());
+    std::thread::spawn(move || {
+        let _entered = runtime.enter();
+        let _ = answer.send(applying.set_sharing(regroup));
+    });
+    let reply = tokio::task::block_in_place(|| answered.recv_timeout(Duration::from_secs(5)));
+    assert!(matches!(reply, Ok(Control::Sharing { .. })), "{reply:?}");
+    // Back to alice, its opener; the socket is open for `crew`.
+    assert!(state.drives(&alice, 5));
+    assert!(!state.drives(&bob, 5));
+    let open = lock(&state.share.open)
+        .as_ref()
+        .map(|open| open.group.clone());
+    assert_eq!(open.as_deref(), Some("crew"));
+    state.end_sharing();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_teammate_driver_that_drops_drives_again_from_the_same_app_and_one_that_leaves_gives_it_back()
  {
