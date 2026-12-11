@@ -520,7 +520,7 @@ impl Hosts {
             let Some((id, oldest, _)) = idle else {
                 let most = self.inner.config.most;
                 return Err(Failure::Unavailable(format!(
-                    "{} cannot start: {most} plugins are running and busy",
+                    "{} cannot start: {most} plugins are running, each busy or showing a view",
                     code.name
                 )));
             };
@@ -739,11 +739,21 @@ impl Hosts {
 
     /// Whether `id`'s process is kept running while idle (a view or status item in sight, 31.2h).
     pub fn hold(&self, id: &str, held: bool) {
-        self.state().slots.entry(id.to_owned()).or_default().held = held;
+        let mut state = self.state();
+        match held {
+            true => state.slots.entry(id.to_owned()).or_default().held = true,
+            // Letting go of one never held makes no slot for it.
+            false => {
+                if let Some(slot) = state.slots.get_mut(id) {
+                    slot.held = false;
+                }
+            }
+        }
     }
 
     /// Whether `id`'s process is held ([`Hosts::hold`]).
-    pub fn held(&self, id: &str) -> bool {
+    #[cfg(all(test, unix))]
+    pub(crate) fn held(&self, id: &str) -> bool {
         let state = self.state();
         (state.slots.get(id)).is_some_and(|slot| slot.held)
     }

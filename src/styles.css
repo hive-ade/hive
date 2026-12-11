@@ -6872,6 +6872,12 @@ button.link:hover {
   color: var(--text-2);
 }
 
+/* A table may have 2,000 rows: those out of sight are not laid out. */
+.plugin-table tbody tr {
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--button-h);
+}
+
 .plugin-button {
   align-self: flex-start;
 }

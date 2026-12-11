@@ -24,6 +24,7 @@ import {
 } from "./pluginViews";
 import type { PluginInfo, ViewContent } from "./protocol";
 import { apply } from "./reduce";
+import { PluginStatusItem, PluginView } from "./shell/PluginView";
 import { type HiveState, initialState, terminalShown, useHive } from "./store";
 import { shownPane, shownViewTab, type ViewTab, viewTabKey } from "./tabs";
 import { transport } from "./transport";
@@ -138,14 +139,14 @@ test("every view and status item shown is told, once each time it changes", () =
     }),
   );
   expect(shownViews(s())).toEqual([place("containers"), place("logs"), place("running")]);
-  // A tab of a view no longer in use is not.
+  // A tab of a view no longer in use still is: the service says why it shows nothing.
   act(() => useHive.setState({ openView: { ...tab, view: "gone" } }));
-  expect(shownViews(s())).toEqual([place("containers"), place("running")]);
+  expect(shownViews(s())).toEqual([place("containers"), place("gone"), place("running")]);
   // Told once connected, again only once it changes; the contents of places not shown go.
   const old: ViewContent = { kind: "error", message: "old" };
   act(() => useHive.setState({ pluginViews: { gone: old, [viewKey(place("running"))]: old } }));
   followShownViews(s());
-  expect(show).toHaveBeenLastCalledWith([place("containers"), place("running")]);
+  expect(show).toHaveBeenLastCalledWith([place("containers"), place("gone"), place("running")]);
   expect(Object.keys(s().pluginViews)).toEqual([viewKey(place("running"))]);
   followShownViews(s());
   expect(show).toHaveBeenCalledTimes(1);
@@ -187,15 +188,64 @@ test("the app's root keeps the service told while it is mounted", () => {
 
 test("a render replaces the place's content and ends its view's failed action", () => {
   const tree: ViewContent = { kind: "tree", nodes: [] };
+  // The places shown: the logs tab, in a remote space, and the status item.
+  const remote = { plugin: "docker", view: "logs", host: "gpu", worktree: "/r" };
+  const tab: ViewTab = { ...remote, worktree: "/r" };
+  setUp({ host: "gpu", viewTabs: [tab], openView: tab, selection: null });
+  followShownViews(s());
   act(() => apply({ type: "plugin_action_failed", plugin: "docker", view: "logs", message: "no" }));
   expect(s().pluginActionErrors).toEqual({ "docker.logs": "no" });
-  act(() => apply({ type: "plugin_view", place: place("logs"), content: tree }));
-  expect(s().pluginViews).toEqual({ [viewKey(place("logs"))]: tree });
-  expect(s().pluginActionErrors).toEqual({});
   // A place in a remote space keeps its host.
-  const remote = { plugin: "docker", view: "logs", host: "gpu", worktree: "/r" };
   act(() => apply({ type: "plugin_view", place: remote, content: tree }));
-  expect(s().pluginViews[viewKey(remote)]).toEqual(tree);
+  expect(s().pluginViews).toEqual({ [viewKey(remote)]: tree });
+  expect(s().pluginActionErrors).toEqual({});
+  // A render of a place not shown (any longer) is dropped.
+  act(() => apply({ type: "plugin_view", place: place("logs"), content: tree }));
+  expect(s().pluginViews).toEqual({ [viewKey(remote)]: tree });
+  // A status item's is kept as its last too; a tree never is.
+  const item: ViewContent = {
+    kind: "status",
+    item: { text: "2 up", icon: null, tooltip: null, state: null, command: null },
+  };
+  const running = { ...place("running", null), host: "gpu" };
+  act(() => apply({ type: "plugin_view", place: running, content: item }));
+  expect(s().pluginStatusLast).toEqual({ "docker.running": item });
+});
+
+test("a status item keeps its last content while its new place renders", () => {
+  setUp();
+  followShownViews(s());
+  const item: ViewContent = {
+    kind: "status",
+    item: { text: "2 up", icon: null, tooltip: null, state: null, command: null },
+  };
+  act(() => apply({ type: "plugin_view", place: place("running"), content: item }));
+  const { getByText } = render(<PluginStatusItem id="docker.running" />);
+  expect(getByText("2 up")).toBeTruthy();
+  // Another worktree selected: its place has no content yet, the last one shows meanwhile.
+  const other = shop.worktrees[0]?.path as string;
+  act(() => useHive.setState({ selection: other }));
+  followShownViews(s());
+  expect(s().pluginViews[viewKey(place("running", other))]).toBeUndefined();
+  expect(getByText("2 up")).toBeTruthy();
+});
+
+test("a tab stays open when its plugin leaves use, and says why", () => {
+  setUp();
+  const tab: ViewTab = { host: null, worktree: W, plugin: "docker", view: "logs" };
+  act(() => useHive.setState({ viewTabs: [tab], openView: tab }));
+  // Turned off: the tab is still shown and told, so the service answers why.
+  const disabled = { ...docker, enabled: false };
+  act(() => useHive.setState({ plugins: { ...s().plugins, plugins: [disabled, off] } }));
+  expect(shownViews(s())).toEqual([place("logs")]);
+  followShownViews(s());
+  const why: ViewContent = {
+    kind: "error",
+    message: 'No plugin in use has the view "docker.logs"',
+  };
+  act(() => apply({ type: "plugin_view", place: place("logs"), content: why }));
+  const { getByRole } = render(<PluginView place={place("logs")} />);
+  expect(getByRole("alert").textContent).toContain("No plugin in use has the view");
 });
 
 test("an action goes to the service with its place", () => {

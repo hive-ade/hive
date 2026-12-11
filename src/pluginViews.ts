@@ -84,17 +84,14 @@ export const statusPlace = (s: HiveState, id: string): ShownView | null =>
 export function shownViews(s: HiveState): ShownView[] {
   const panel = panelShown(s);
   const tab = shownViewTab(s);
-  return [
-    ...(panel ? [panel] : []),
-    ...(tab && findView(s.plugins.plugins, viewId(tab.plugin, tab.view), "tab")
-      ? [tabPlace(tab)]
-      : []),
-    ...statusShown(s),
-  ];
+  // A tab stays shown when its plugin leaves use: the service then says why it shows nothing.
+  return [...(panel ? [panel] : []), ...(tab ? [tabPlace(tab)] : []), ...statusShown(s)];
 }
 
 /** The last list sent, so a change only is sent. */
 let sent: string | null = null;
+/** The places of the last list sent: a render of any other is no longer wanted. */
+let sentPlaces = new Set<string>();
 
 /**
  * Tells the service what the app shows when that changed (`show_plugin_views`), once connected,
@@ -103,29 +100,40 @@ let sent: string | null = null;
 export function followShownViews(s: HiveState): void {
   if (s.connection.status !== "connected") {
     sent = null;
+    sentPlaces = new Set();
     return;
   }
   const shown = shownViews(s);
   const now = JSON.stringify(shown);
   if (now === sent) return;
   sent = now;
-  void transport.showPluginViews(shown);
   const keys = new Set(shown.map(viewKey));
+  sentPlaces = keys;
+  void transport.showPluginViews(shown);
   const kept = Object.entries(s.pluginViews).filter(([key]) => keys.has(key));
   if (kept.length !== Object.keys(s.pluginViews).length)
     useHive.setState({ pluginViews: Object.fromEntries(kept) });
 }
 
-/** `plugin_view`: what a place shows now; the view's failed action is no longer shown. */
+/**
+ * `plugin_view`: what a place shows now; the view's failed action is no longer shown. A render
+ * of a place not in the last list sent (one shown no longer) is dropped. A status item's (any
+ * content but a tree) is kept as its last too.
+ */
 export function viewRendered(
   s: HiveState,
   place: ShownView,
   content: ViewContent,
 ): Partial<HiveState> {
-  const { [viewId(place.plugin, place.view)]: _, ...errors } = s.pluginActionErrors;
+  if (!sentPlaces.has(viewKey(place))) return {};
+  const id = viewId(place.plugin, place.view);
+  const { [id]: _, ...errors } = s.pluginActionErrors;
   return {
     pluginViews: { ...s.pluginViews, [viewKey(place)]: content },
     pluginActionErrors: errors,
+    ...(content.kind === "tree"
+      ? {}
+      : { pluginStatusLast: { ...s.pluginStatusLast, [id]: content } }),
   };
 }
 

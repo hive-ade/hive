@@ -496,14 +496,14 @@ impl State {
     /// Whether `context` is where this service may say a plugin's call is made (31.2g): here,
     /// in a worktree it follows (or none); or in a remote space it knows of, by its host alias,
     /// its worktree a path no longer than one may be. Why not, said to the user.
-    pub(super) fn plugin_place(&self, context: &PluginContext) -> Result<(), String> {
+    pub(super) fn plugin_place(&self, context: &PluginContext, what: &str) -> Result<(), String> {
         let worktree = context.worktree.as_deref();
         let Some(host) = context.host.as_deref() else {
             let followed = worktree
                 .is_none_or(|w| tokio::task::block_in_place(|| self.projects.tree(w)).is_ok());
             return match followed {
                 true => Ok(()),
-                false => Err("Where the command runs is not a worktree Hive follows".into()),
+                false => Err(format!("Where {what} is not a worktree Hive follows")),
             };
         };
         let remote = self.settings.get().0.remote;
@@ -512,7 +512,7 @@ impl State {
         let short = worktree.is_none_or(|w| w.len() <= crate::dirs::PATH_LIMIT);
         match known && short {
             true => Ok(()),
-            false => Err("Where the command runs is not a space Hive knows".into()),
+            false => Err(format!("Where {what} is not a space Hive knows")),
         }
     }
 

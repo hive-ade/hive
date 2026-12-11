@@ -590,6 +590,11 @@ export type HiveState = {
   pluginViews: Record<string, ViewContent>;
   /** Why the last action of a plugin's view failed (31.2h), by `<plugin>.<view>`, until it renders again. */
   pluginActionErrors: Record<string, string>;
+  /**
+   * What each status item (`<plugin>.<id>`) last showed, anywhere (31.2h): kept while its new
+   * place renders, so it does not blink when the worktree changes.
+   */
+  pluginStatusLast: Record<string, ViewContent>;
   /** The lines selected in the open file's viewer (new-file numbers, 1-based), or null. */
   selectedLines: Lines | null;
   /** Review comments by worktree path, as the service last sent them (6.7, 27.3). */
@@ -919,6 +924,7 @@ export const initialState: HiveState = {
   openView: null,
   pluginViews: {},
   pluginActionErrors: {},
+  pluginStatusLast: {},
   selectedLines: null,
   comments: {},
   commenting: null,

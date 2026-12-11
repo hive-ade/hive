@@ -36,7 +36,7 @@ fn install(dir: &Path, on: bool) {
 }
 
 /// A state whose plugin answers its calls with `answers`, the first to its first call, and so
-/// on, each once that call reached it.
+/// on, each once that call reached it (and its `hold<n>` file, if any, is gone).
 fn state(dir: &Path, answers: &[Answer]) -> Arc<State> {
     for (i, answer) in answers.iter().enumerate() {
         let id = i as u64 + 1;
@@ -54,6 +54,7 @@ cat <&3 > "$DIR/in" &
 i=1
 while [ -e "$DIR/a$i" ]; do
   until grep -aq "\"id\":$i," "$DIR/in"; do sleep 0.02; done
+  while [ -e "$DIR/hold$i" ]; do sleep 0.02; done
   cat "$DIR/a$i"
   i=$((i+1))
 done
@@ -162,7 +163,7 @@ async fn a_view_shown_is_rendered_checked_and_sent_to_the_apps_showing_it() {
     let worktree = followed(&state, dir.path(), "repo");
     let (session, mut control, _) = test_app(&state, None);
     let list = at("list", &worktree);
-    state.show_plugin_views(&session, vec![list.clone()]);
+    state.show_plugin_views(&session, vec![list.clone()]).await;
     let tree = ViewContent::Tree {
         nodes: vec![TreeNode {
             node: ViewNode::Section {
@@ -179,7 +180,9 @@ async fn a_view_shown_is_rendered_checked_and_sent_to_the_apps_showing_it() {
     assert!(state.plugin_hosts.held("dusk"));
     // The status item too, once newly shown; the list, shown already, is not rendered again.
     let count = at("count", &worktree);
-    state.show_plugin_views(&session, vec![list.clone(), count.clone()]);
+    state
+        .show_plugin_views(&session, vec![list.clone(), count.clone()])
+        .await;
     let item = StatusItem {
         text: "3 up".into(),
         icon: Some("box".into()),
@@ -191,7 +194,7 @@ async fn a_view_shown_is_rendered_checked_and_sent_to_the_apps_showing_it() {
     assert_eq!(next(&mut control).await, sent(&count, shown));
     // A second app showing it gets its own render; both apps get it.
     let (other, mut theirs, _) = test_app(&state, None);
-    state.show_plugin_views(&other, vec![list.clone()]);
+    state.show_plugin_views(&other, vec![list.clone()]).await;
     assert_eq!(next(&mut theirs).await, sent(&list, texts("again")));
     assert_eq!(next(&mut control).await, sent(&list, texts("again")));
     // Gone, both: let go.
@@ -222,27 +225,29 @@ async fn a_render_that_cannot_be_shown_says_why_in_the_view() {
     let worktree = followed(&state, dir.path(), "repo");
     let (session, mut control, _) = test_app(&state, None);
     let list = at("list", &worktree);
-    state.show_plugin_views(&session, vec![list.clone()]);
+    state.show_plugin_views(&session, vec![list.clone()]).await;
     let why = "Dusk: node 0: the icon \"rocketship\" is not one of Hive's";
     assert_eq!(next(&mut control).await, sent(&list, error(why)));
     let count = at("count", &worktree);
-    state.show_plugin_views(&session, vec![count.clone()]);
+    state.show_plugin_views(&session, vec![count.clone()]).await;
     let why = "Dusk: its status runs \"rm\", none of its commands";
     assert_eq!(next(&mut control).await, sent(&count, error(why)));
     let logs = at("logs", &worktree);
-    state.show_plugin_views(&session, vec![logs.clone()]);
+    state.show_plugin_views(&session, vec![logs.clone()]).await;
     assert_eq!(
         next(&mut control).await,
         sent(&logs, error("Dusk: no containers"))
     );
     // A view no plugin in use has; a place this service does not follow: no call made.
     let nope = at("nope", &worktree);
-    state.show_plugin_views(&session, vec![nope.clone()]);
+    state.show_plugin_views(&session, vec![nope.clone()]).await;
     let none = "No plugin in use has the view \"dusk.nope\"";
     assert_eq!(next(&mut control).await, sent(&nope, error(none)));
     let elsewhere = at("list", "/not/followed");
-    state.show_plugin_views(&session, vec![elsewhere.clone()]);
-    let unfollowed = "Where the command runs is not a worktree Hive follows";
+    state
+        .show_plugin_views(&session, vec![elsewhere.clone()])
+        .await;
+    let unfollowed = "Where the view is shown is not a worktree Hive follows";
     assert_eq!(
         next(&mut control).await,
         sent(&elsewhere, error(unfollowed))
@@ -267,7 +272,7 @@ async fn an_action_runs_then_the_view_is_rendered_again_or_says_why_it_failed() 
     let worktree = followed(&state, dir.path(), "repo");
     let (session, mut control, _) = test_app(&state, None);
     let list = at("list", &worktree);
-    state.show_plugin_views(&session, vec![list.clone()]);
+    state.show_plugin_views(&session, vec![list.clone()]).await;
     assert_eq!(next(&mut control).await, sent(&list, texts("before")));
     let context = PluginContext {
         host: None,
@@ -306,7 +311,7 @@ async fn an_action_runs_then_the_view_is_rendered_again_or_says_why_it_failed() 
     state
         .plugin_action(&session, act("go", "list"), unfollowed)
         .await;
-    let why = "Where the command runs is not a worktree Hive follows";
+    let why = "Where the action runs is not a worktree Hive follows";
     assert_eq!(next(&mut control).await, failed("list", why));
     state.plugin_hosts.shutdown();
     // A remote service has no plugins: nothing shown, no action.
@@ -314,7 +319,7 @@ async fn an_action_runs_then_the_view_is_rendered_again_or_says_why_it_failed() 
     remote.plugins_dir = None;
     let remote = Arc::new(remote);
     let (session, mut control, _) = test_app(&remote, None);
-    remote.show_plugin_views(&session, vec![list]);
+    remote.show_plugin_views(&session, vec![list]).await;
     assert!(!remote.plugin_hosts.held("dusk"));
     remote
         .plugin_action(&session, act("go", "list"), context)
@@ -333,7 +338,7 @@ async fn a_plugin_asks_for_its_view_again_and_a_change_of_the_plugins_renders_it
     let worktree = followed(&state, dir.path(), "repo");
     let (session, mut control, _) = test_app(&state, None);
     let list = at("list", &worktree);
-    state.show_plugin_views(&session, vec![list.clone()]);
+    state.show_plugin_views(&session, vec![list.clone()]).await;
     assert_eq!(next(&mut control).await, sent(&list, texts("first")));
     // `refresh-view` through the service the host calls reach.
     let host = Host {
@@ -392,7 +397,7 @@ async fn a_plugin_turned_off_for_its_crashes_shows_it_in_its_views() {
     let (session, mut control, _) = test_app(&state, None);
     let drive = tokio::spawn(super::super::drive(state.clone()));
     let list = at("list", &worktree);
-    state.show_plugin_views(&session, vec![list.clone()]);
+    state.show_plugin_views(&session, vec![list.clone()]).await;
     let crashed = sent(&list, error("Dusk crashed: unreachable"));
     assert_eq!(next_view(&mut control).await, crashed);
     state.refresh_views("dusk", Some("list"));
@@ -404,5 +409,79 @@ async fn a_plugin_turned_off_for_its_crashes_shows_it_in_its_views() {
     assert_eq!(next_view(&mut control).await, none);
     assert!(!state.plugin_hosts.turned_off().is_empty());
     drive.abort();
+    state.plugin_hosts.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_render_the_plugins_changed_under_is_made_again_not_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path(), true);
+    let state = state(dir.path(), &[text("stale"), text("fresh")]);
+    state.reload_plugins().await;
+    let worktree = followed(&state, dir.path(), "repo");
+    let (session, mut control, _) = test_app(&state, None);
+    // Its first answer waits until the plugins changed meanwhile.
+    let hold = dir.path().join("hold1");
+    std::fs::write(&hold, b"").unwrap();
+    let list = at("list", &worktree);
+    state.show_plugin_views(&session, vec![list.clone()]).await;
+    let sent_in = || std::fs::read(dir.path().join("in")).unwrap_or_default();
+    until(|| String::from_utf8_lossy(&sent_in()).contains("\"id\":1,")).await;
+    state.plugin_hosts.retain(|_| true);
+    std::fs::remove_file(&hold).unwrap();
+    // Only the render made after the change is sent.
+    assert_eq!(next(&mut control).await, sent(&list, texts("fresh")));
+    state.plugin_hosts.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_plugin_the_catalog_has_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path(), true);
+    let state = state(dir.path(), &[]);
+    state.reload_plugins().await;
+    let (session, mut control, _) = test_app(&state, None);
+    let ghost = ShownView {
+        plugin: "ghost".into(),
+        ..at("list", "/w")
+    };
+    state.show_plugin_views(&session, vec![ghost.clone()]).await;
+    assert!(!state.plugin_hosts.held("ghost"));
+    let Control::PluginView { content, .. } = next(&mut control).await else {
+        panic!("not a view");
+    };
+    assert!(matches!(content, ViewContent::Error { .. }));
+    state.plugin_hosts.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_place_asked_again_past_its_passes_is_rendered_in_a_new_run() {
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path(), true);
+    // Each render asked again while it runs: the last pass's ask is rendered by a new run.
+    let renders = PASSES + 1;
+    let answers: Vec<Answer> = (1..=renders).map(|n| text(&format!("r{n}"))).collect();
+    let state = state(dir.path(), &answers);
+    state.reload_plugins().await;
+    let worktree = followed(&state, dir.path(), "repo");
+    let (session, mut control, _) = test_app(&state, None);
+    for n in 1..=PASSES {
+        std::fs::write(dir.path().join(format!("hold{n}")), b"").unwrap();
+    }
+    let list = at("list", &worktree);
+    state.show_plugin_views(&session, vec![list.clone()]).await;
+    let sent_in = || std::fs::read(dir.path().join("in")).unwrap_or_default();
+    for n in 1..=PASSES {
+        let call = format!("\"id\":{n},");
+        until(|| String::from_utf8_lossy(&sent_in()).contains(&call)).await;
+        state.refresh_views("dusk", Some("list"));
+        std::fs::remove_file(dir.path().join(format!("hold{n}"))).unwrap();
+        assert_eq!(
+            next(&mut control).await,
+            sent(&list, texts(&format!("r{n}")))
+        );
+    }
+    let last = format!("r{renders}");
+    assert_eq!(next(&mut control).await, sent(&list, texts(&last)));
     state.plugin_hosts.shutdown();
 }

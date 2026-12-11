@@ -1411,7 +1411,7 @@ impl State {
         context: hive_protocol::plugin::host::PluginContext,
     ) {
         // Where the user is, as this service knows it (31.2g): never taken on the app's word.
-        let found = match self.plugin_place(&context) {
+        let found = match self.plugin_place(&context, "the command runs") {
             Ok(()) => self.plugin_command(&plugin, &command).await,
             Err(why) => Err(why),
         };

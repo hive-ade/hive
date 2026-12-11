@@ -1032,6 +1032,7 @@ const SHARED_FIELDS = [
   // This Mac's plugins' views (31.2h): only the local service sends them, for any place.
   "pluginViews",
   "pluginActionErrors",
+  "pluginStatusLast",
 ] as const;
 
 /**
