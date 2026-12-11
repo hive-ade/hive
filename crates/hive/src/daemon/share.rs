@@ -1161,9 +1161,13 @@ fn may(role: ShareRole, need: ShareRole) -> bool {
     need == ShareRole::Viewer || role == ShareRole::Collaborator
 }
 
-/// Whether a relative `path` from an app stays in its folder: only names, no `..`, no root.
+/// Whether a relative `path` from an app stays in its folder: only names, no `..`, no root,
+/// and none of them `.git` in any case (R32.5.3: a teammate reads nothing of it, as nothing in
+/// it is written, #56).
 fn relative(path: &str) -> bool {
-    (Path::new(path).components()).all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    let path = Path::new(path);
+    (path.components()).all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+        && !crate::file::in_git(path)
 }
 
 /// The followed worktrees, each resolved once for a request, with whether a shared space
@@ -1187,27 +1191,30 @@ impl Resolved {
     /// worktree of a project that is not (another space's project inside a shared one's
     /// folder: its files would show through the shared one's listings, its search, its changes).
     fn held(&self, folder: &Path) -> bool {
-        let Ok(folder) = crate::paths::canonical(folder) else {
-            return false;
-        };
-        let holders = self.0.iter().filter(|(real, _)| folder.starts_with(real));
-        let holder = holders.max_by_key(|(real, _)| real.as_os_str().len());
-        let unshared_in = |real: &PathBuf| {
-            (self.0.iter()).any(|(inner, shared)| !shared && inner.starts_with(real))
-        };
-        holder.is_some_and(|(real, shared)| *shared && !unshared_in(real))
+        self.holder(folder).is_some()
     }
 
-    /// Whether `path` in `worktree` is in a shared worktree: relative with no `..`, and the
-    /// deepest of its folders that is there (a link as itself, so a dangling one is refused when
-    /// resolved) [`Resolved::held`].
+    /// `folder` resolved and the shared worktree holding it, when [`Resolved::held`].
+    fn holder(&self, folder: &Path) -> Option<(PathBuf, &PathBuf)> {
+        let folder = crate::paths::canonical(folder).ok()?;
+        let holders = self.0.iter().filter(|(real, _)| folder.starts_with(real));
+        let (real, shared) = holders.max_by_key(|(real, _)| real.as_os_str().len())?;
+        let unshared_in = (self.0.iter()).any(|(inner, shared)| !shared && inner.starts_with(real));
+        (*shared && !unshared_in).then_some((folder, real))
+    }
+
+    /// Whether `path` in `worktree` is in a shared worktree: [`relative`], and the deepest of its
+    /// folders that is there (a link as itself, so a dangling one is refused when resolved)
+    /// [`Resolved::held`], and, resolved, not in its worktree's `.git` either (a link into it,
+    /// R32.5.3).
     fn inside(&self, worktree: &str, path: &str) -> bool {
         if !relative(path) {
             return false;
         }
         let full = Path::new(worktree).join(path);
         let there = full.ancestors().find(|a| a.symlink_metadata().is_ok());
-        there.is_some_and(|there| self.held(there))
+        let held = there.and_then(|there| self.holder(there));
+        held.is_some_and(|(there, real)| crate::file::not_git(real, there).is_ok())
     }
 }
 

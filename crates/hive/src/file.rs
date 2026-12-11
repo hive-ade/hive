@@ -331,6 +331,12 @@ pub fn open_inside(dir: &Path, path: &str) -> io::Result<Option<File>> {
     opened(dir, relative(path)?)
 }
 
+/// [`open_inside`], refusing a file that resolves into the repository's `.git` (a link there,
+/// R32.5.3): a review comment's lines are read through it, and every teammate gets them.
+pub fn open_outside_git(dir: &Path, path: &str) -> io::Result<Option<File>> {
+    opened_checked(dir, relative(path)?, not_git, || {})
+}
+
 fn opened(dir: &Path, rel: &Path) -> io::Result<Option<File>> {
     opened_with(dir, rel, || {})
 }
@@ -339,10 +345,22 @@ fn opened(dir: &Path, rel: &Path) -> io::Result<Option<File>> {
 /// file is opened, so a file or worktree swapped in there can be tested: the open itself
 /// refuses a link or a special file.
 fn opened_with(dir: &Path, rel: &Path, between: impl FnOnce()) -> io::Result<Option<File>> {
+    opened_checked(dir, rel, |_, real| Ok(real), between)
+}
+
+/// [`opened_with`], the file resolved also given to `check` (with the worktree's root) before
+/// it is opened: the file opened is the one checked, since the open follows no link.
+fn opened_checked(
+    dir: &Path,
+    rel: &Path,
+    check: impl FnOnce(&Path, PathBuf) -> io::Result<PathBuf>,
+    between: impl FnOnce(),
+) -> io::Result<Option<File>> {
     let Some(real) = resolve(dir, rel)? else {
         return Ok(None);
     };
     let root = canonical(dir)?;
+    let real = check(&root, real)?;
     between();
     // Outside the root (moved meanwhile), `real` stays absolute, which [`open_plain`] refuses.
     open_plain(&root, real.strip_prefix(&root).unwrap_or(&real)).map(Some)
@@ -637,16 +655,20 @@ fn folder_in(dir: &Path, root: &Path, folder: &str) -> io::Result<PathBuf> {
 /// there could become a hook, one moved out breaks the repository. In any case, as git: on a
 /// case-insensitive file system (macOS, `/mnt/c`) `.GIT` is `.git`.
 pub(crate) fn not_git(root: &Path, folder: PathBuf) -> io::Result<PathBuf> {
-    let rel = folder.strip_prefix(root).unwrap_or(&folder);
+    if in_git(folder.strip_prefix(root).unwrap_or(&folder)) {
+        return Err(io::Error::other("Hive does not change what is inside .git"));
+    }
+    Ok(folder)
+}
+
+/// Whether one of the names in `path` is `.git`, in any case (as [`not_git`] tells).
+pub(crate) fn in_git(path: &Path) -> bool {
     let git = |c: Component| {
         c.as_os_str()
             .as_encoded_bytes()
             .eq_ignore_ascii_case(b".git")
     };
-    if rel.components().any(git) {
-        return Err(io::Error::other("Hive does not change what is inside .git"));
-    }
-    Ok(folder)
+    path.components().any(git)
 }
 
 /// Creates the empty file `name` in `folder` of the worktree at `dir` (empty: its root), never
@@ -2693,6 +2715,28 @@ mod tests {
         let err = delete(dir.path(), "out/secret").unwrap_err().to_string();
         assert_eq!(err, "the file resolves outside the worktree");
         assert_eq!(names(outside.path()), ["secret"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_in_git_is_never_opened_outside_git_but_inside_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |p: &str| dir.path().join(p);
+        std::fs::create_dir(at(".git")).unwrap();
+        std::fs::write(at(".git/config"), "[core]\n").unwrap();
+        std::fs::write(at("notes.txt"), "notes\n").unwrap();
+        std::os::unix::fs::symlink(".git/config", at("config")).unwrap();
+        std::os::unix::fs::symlink(".git", at("git")).unwrap();
+        let text = |file: Option<File>| io::read_to_string(file.unwrap()).unwrap();
+        let refused = "Hive does not change what is inside .git";
+        for path in [".git/config", "config", "git/config"] {
+            let err = open_outside_git(dir.path(), path).unwrap_err();
+            assert_eq!(err.to_string(), refused, "{path:?}");
+            assert_eq!(text(open_inside(dir.path(), path).unwrap()), "[core]\n");
+        }
+        let notes = open_outside_git(dir.path(), "notes.txt").unwrap();
+        assert_eq!(text(notes), "notes\n");
+        assert!(open_outside_git(dir.path(), "gone.txt").unwrap().is_none());
     }
 
     #[cfg(unix)]
