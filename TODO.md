@@ -1246,7 +1246,7 @@ Today: two built-in themes, One Dark and One Light (#23), chosen in Settings (6.
 
 ## Stage 32 — A full review of Hive's code
 
-≈ 103 points, 55 of them reserved for the refactors 32.7 approves. Hive 1.0.0 moved to the end of Stage 33.
+≈ 106 points (32.11 added by the human 2026-12-11), 55 of them reserved for the refactors 32.7 approves. Hive 1.0.0 moved to the end of Stage 33.
 
 Created 2026-11-25 at the human's request: a complete review of Hive, mainly of its code — what can be improved or refactored while every rule keeps working the same way, possible optimizations, UX/UI adjustments — and a search for skills that improve development (frontend, security, etc.). Placed last at the human's request; its skills (28.3–28.4), performance baselines (28.5) and tooling audit (31.1) run earlier (rebalanced 2026-11-27).
 
@@ -1267,6 +1267,10 @@ Created 2026-11-25 at the human's request: a complete review of Hive, mainly of 
 - [ ] **32.7 Consolidate the findings.** · 3 pts *(Was 31.11.)* `main` — Needs 28.5, 31.1 and 32.1–32.5. `docs/review/README.md`: every finding in one table, sorted by priority, duplicates merged, and the refactor tasks proposed from them (each with the findings it closes, the expected gain, its risk and its dependencies), grouped in waves that can run in parallel, with "changes #N" proposals listed apart for the human's decision. ⏸ Checkpoint: the human approves which findings become tasks; the approved ones are written here as 32.8 (D31.1).
 - [ ] **32.8 The refactor tasks approved at 32.7.** · 55 pts reserved *(Was "31.12…".)* — Written here after 32.7's checkpoint, in waves that can run in parallel (D31.1, D31.2).
 - [ ] **32.9 Review hand check.** · 2 pts *(Was 31.12.)* `main` — After the approved refactor tasks: the human uses Hive for a day on real work; 28.5's measurements are taken again and compared in `docs/review/performance.md`. ⏸ Checkpoint.
+
+### Added by the human
+
+- [ ] **32.11 The completion popup's layout.** · 3 pts `main` — Added 2026-12-11 from the human's screenshot ("layout quebrado"): a TypeScript file, `const` typed on line 43, the last line in view. The list opened above the line and its docs box below it, so the docs box covers the line being typed and the list and its docs sit apart, split by that line; the list is about 560 px wide (its `max-width`) for labels of 20 characters, most of it empty; the docs, only `const` (the detail as a fenced block, 31.5's ledger), show a code box inside the docs box, a box in a box. Fix 31.5's popup (`src/styles.css` `.completion-popup`, the info box's placement) so the docs box never covers the typed line or the text the list leaves in view, stays next to the list on the same side of the line (to its right when there is room, else on the list's far edge, away from the line), the list is as wide as its widest row within its limits, and a docs box holding one code block shows it without a second frame. A Playwright e2e case against the mock transport for each case: the list below and above the line, the docs on the right and on the list's side, a short and a long label. Whether to hide a docs box that only repeats the item's label goes to the human.
 
 
 ## Stage 33 — The design pass, then Hive 1.0.0
