@@ -1418,6 +1418,19 @@ impl State {
             Ok(()) => self.plugin_command(&plugin, &command).await,
             Err(why) => Err(why),
         };
+        self.run_plugin_code(session, (plugin, command), context, found)
+            .await;
+    }
+
+    /// Runs the command `found` (its code, and the plugins' changes when it was found), unless
+    /// the plugins changed since (31.2m); `plugin_command_failed` says why it did not run.
+    async fn run_plugin_code(
+        &self,
+        session: &Session,
+        (plugin, command): (String, String),
+        context: hive_protocol::plugin::host::PluginContext,
+        found: Result<(crate::plugins::host::Code, u64), String>,
+    ) {
         let message = match found {
             Err(message) => message,
             Ok((code, seen)) => {

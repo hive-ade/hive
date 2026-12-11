@@ -269,6 +269,35 @@ async fn a_plugin_turned_off_for_its_crashes_drops_no_call_of_another() {
     drive.abort();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_whose_plugin_changed_since_it_was_found_is_not_run() {
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path(), true);
+    let state = state(
+        dir.path(),
+        "dd bs=1 count=1 2>/dev/null > \"$DIR/in\"; exec cat > /dev/null",
+    );
+    state.reload_plugins().await;
+    let found = state.plugin_command("dusk", "go").await;
+    // The plugins changed between finding the command and running it.
+    install(dir.path(), false);
+    state.reload_plugins().await;
+    let (session, mut control, _) = test_app(&state, None);
+    let go = ("dusk".to_owned(), "go".to_owned());
+    state
+        .run_plugin_code(&session, go, PluginContext::default(), found)
+        .await;
+    let failed = Control::PluginCommandFailed {
+        plugin: "dusk".into(),
+        command: "go".into(),
+        message: "Dusk changed since it was looked up".into(),
+    };
+    assert_eq!(next(&mut control).await, failed);
+    // Never started, nor sent anything.
+    assert!(!state.plugin_hosts.running("dusk"));
+    assert!(!dir.path().join("in").exists());
+}
+
 #[tokio::test]
 async fn a_plugin_runs_only_while_it_is_on_and_unchanged() {
     let dir = tempfile::tempdir().unwrap();
