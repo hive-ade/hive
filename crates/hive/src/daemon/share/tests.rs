@@ -1616,6 +1616,162 @@ async fn a_viewer_is_served_what_it_may_see_and_refused_the_rest_before_any_work
     state.end_sharing();
 }
 
+/// The shared repository's `.git` reached by name, in any case, past a `..`, and through links
+/// in the repository (`git` to `.git`, `config` to `.git/config`, `sub/head` to `.git/HEAD`,
+/// made by [`git_links`]), whether or not the file is there.
+const IN_GIT: [&str; 12] = [
+    ".git",
+    ".git/config",
+    ".GIT/config",
+    ".Git/HEAD",
+    "./.git/config",
+    "sub/../.git/HEAD",
+    "sub/.git",
+    "git",
+    "git/config",
+    "git/new",
+    "config",
+    "sub/head",
+];
+
+/// Links in `repo` into its `.git` (R32.5.3), and `sub/a.txt`; its `.git/config` holds a
+/// token in a remote's URL.
+fn git_links(repo: &str) {
+    let repo = std::path::Path::new(repo);
+    std::fs::create_dir(repo.join("sub")).unwrap();
+    std::fs::write(repo.join("sub/a.txt"), "a\n").unwrap();
+    std::os::unix::fs::symlink(".git", repo.join("git")).unwrap();
+    std::os::unix::fs::symlink(".git/config", repo.join("config")).unwrap();
+    std::os::unix::fs::symlink("../.git/HEAD", repo.join("sub/head")).unwrap();
+    let mut config = std::fs::OpenOptions::new()
+        .append(true)
+        .open(repo.join(".git/config"))
+        .unwrap();
+    let remote = "[remote \"origin\"]\n\turl = https://alice:s3cret@example.com/r.git\n";
+    std::io::Write::write_all(&mut config, remote.as_bytes()).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_in_git_is_in_a_shared_space_by_its_name_or_where_a_link_leads() {
+    use super::roles::Place::{In, Token};
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    git_links(&shared_repo);
+    let ok = |place| state.in_shared(&[place]);
+    let token = state.projects.token(&shared_repo);
+    for path in IN_GIT {
+        assert!(!ok(In(shared_repo.clone(), path.into())), "{path:?}");
+        assert!(!ok(Token(token.clone(), path.into())), "{path:?}");
+    }
+    // Names that only start like it, and the files around it.
+    for path in [
+        "",
+        "sub/a.txt",
+        ".gitignore",
+        ".github/ci.yml",
+        "git.txt",
+        "sub/.gitkeep",
+    ] {
+        assert!(ok(In(shared_repo.clone(), path.into())), "{path:?}");
+        assert!(ok(Token(token.clone(), path.into())), "{path:?}");
+    }
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_reads_nothing_in_git_and_the_owner_reads_it_as_before() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    git_links(&shared_repo);
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let token = state.projects.token(&shared_repo);
+    let open = |path: &str| Control::OpenFile {
+        worktree: shared_repo.clone(),
+        path: path.into(),
+        base: DiffBase::Head,
+    };
+    let table = |path: &str| Control::OpenTable {
+        worktree: shared_repo.clone(),
+        path: path.into(),
+    };
+    let who = |path: &str| Control::WhoWrote {
+        worktree: shared_repo.clone(),
+        path: path.into(),
+        line: 1,
+        side: hive_protocol::LineSide::Worktree,
+        base: DiffBase::Head,
+    };
+    // Every request of a Viewer's that names a file or folder in the worktree.
+    let requests = |path: &str| {
+        [
+            open(path),
+            table(path),
+            who(path),
+            Control::AddComment {
+                path: shared_repo.clone(),
+                file: path.into(),
+                from: 1,
+                to: 1,
+                body: "x".into(),
+            },
+            Control::ReadFile {
+                id: 1,
+                token: token.clone(),
+                path: path.into(),
+                offset: 0,
+                len: 64,
+            },
+            Control::ExpandIgnored {
+                path: shared_repo.clone(),
+                folders: vec![path.into()],
+            },
+        ]
+    };
+    for path in IN_GIT {
+        for request in requests(path) {
+            bob.1.send(Frame::control(0, &request)).await.unwrap();
+            let name = super::roles::name(&request);
+            assert_eq!(
+                next(&mut bob).await,
+                Control::NotAllowed { request: name },
+                "{request:?}"
+            );
+        }
+    }
+    // A file of the worktree is still read for him.
+    bob.1
+        .send(Frame::control(0, &open("sub/a.txt")))
+        .await
+        .unwrap();
+    let Control::File { content, .. } = next(&mut bob).await else {
+        panic!()
+    };
+    assert_eq!(content.as_deref(), Some("a\n"));
+    bob.1
+        .send(Frame::control(0, &table("sub/a.txt")))
+        .await
+        .unwrap();
+    assert!(matches!(next(&mut bob).await, Control::Table { .. }));
+    bob.1
+        .send(Frame::control(0, &who("sub/a.txt")))
+        .await
+        .unwrap();
+    assert!(matches!(next(&mut bob).await, Control::LineAuthor { .. }));
+    // The owner's own reads are as they were: `.git/config` is read for her.
+    alice
+        .1
+        .send(Frame::control(0, &open(".git/config")))
+        .await
+        .unwrap();
+    let Control::File { content, .. } = next(&mut alice).await else {
+        panic!()
+    };
+    assert!(content.unwrap().contains("s3cret"));
+    state.end_sharing();
+}
+
 /// Runs git in `dir` (the test's own identity, no user config).
 fn git(dir: &str, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
