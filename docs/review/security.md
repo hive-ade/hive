@@ -4,7 +4,7 @@ Task 32.5 (`TODO.md`). An audit (D31.1): nothing here changed product code, a te
 
 - **Commit audited:** `508f8696` (`main`, 2026-12-11).
 - **Machine:** Apple M5 (10 cores), 24 GB, macOS 27.2.1. cargo-deny 0.20.2, bun 1.4.5.
-- **Scope:** the whole repository, not a diff: every trust boundary of `crates/hive`, `crates/hive-protocol`, `crates/hive-plugins`, `crates/hive-plugin`, `src-tauri` and the frontend's sinks for untrusted text. About 108 000 lines of non-test Rust, in seven partitions (§6). Each partition was read whole by a `security-reviewer` agent against its checklist (`.claude/agents/security-reviewer.md`). Every suspicion went through `fp-check` before it became a finding, and the settings, flags and limits were read with `sharp-edges`. §5 lists what was dropped as a false positive and why.
+- **Scope:** the whole repository, not a diff: every trust boundary of `crates/hive`, `crates/hive-protocol`, `crates/hive-plugins`, `crates/hive-plugin`, `src-tauri` and the frontend's sinks for untrusted text. About 108 000 lines of non-test Rust, in seven partitions (§7). Each partition was read whole by a `security-reviewer` agent against its checklist (`.claude/agents/security-reviewer.md`). Every suspicion went through `fp-check` before it became a finding, and the settings, flags and limits were read with `sharp-edges`. §7 lists what was dropped as a false positive and why.
 - **Verification:** findings marked **run** were reproduced. The experiments used throwaway folders under `/var/tmp`, never the real environment, never the real `claude`, opened no window and sent nothing out. Each folder was deleted afterwards. The other findings were traced in the code from the input to where it is used (**traced**), with the lines quoted below. Where only an experiment can settle a finding, its steps are given.
 - **Semgrep was not run.** It is not installed on the host (`which semgrep` is empty), and agents never install it (`.claude/skills/semgrep/SKILL.md`). This pass is the reviewers' reading plus `cargo deny` and `bun audit`. A Semgrep section can be added if the human installs it.
 - **Not repeated here:** 31.1's findings (`docs/review/tooling.md`). None of them is a security finding.
@@ -44,7 +44,7 @@ Task 32.5 (`TODO.md`). An audit (D31.1): nothing here changed product code, a te
 | R32.5.29 | GitHub's own actions are pinned by tag, not by commit, also in `release.yml`, which holds the signing secrets | P3 | S |
 | R32.5.30 | The app cleans people's names from a remote or shared service with a narrower set of invisible characters than the service and `remote.rs` use | P3 | S |
 
-**In short.** One real vulnerability: a cloned repository can choose where Hive puts its worktrees, and Hive copies the user's local secrets there (R32.5.1). The fix is small, and the human made it task 32.12. The P2s are an injection through a copied command in fish (R32.5.2), two multiplayer gaps a Viewer can use (R32.5.3, R32.5.4), a deadlock the owner can trigger (R32.5.5), a third-party single-instance socket in the shared `/tmp` (R32.5.6), and two consent questions for the human (R32.5.7, R32.5.8). The main boundaries hold, as §5 shows:
+**In short.** One real vulnerability: a cloned repository can choose where Hive puts its worktrees, and Hive copies the user's local secrets there (R32.5.1). The fix is small, and the human made it task 32.12. The P2s are an injection through a copied command in fish (R32.5.2), two multiplayer gaps a Viewer can use (R32.5.3, R32.5.4), a deadlock the owner can trigger (R32.5.5), a third-party single-instance socket in the shared `/tmp` (R32.5.6), and two consent questions for the human (R32.5.7, R32.5.8). The main boundaries hold, as §7 shows:
 - the socket and lock modes and the peer check;
 - frame and hook-payload limits;
 - path confinement with `O_NOFOLLOW`;
@@ -149,6 +149,7 @@ Being fixed in 32.12 (`task/32.12-worktree-symlink`), at the human's decision on
   - The only test, `sessions.rs:1573`, covers `'` alone.
 - **Proposed change:** in the `None | GitBash` branch, return `None` when `cwd` or `config_dir` holds `\` or a control character, as the Command Prompt branch already does for the characters it cannot quote. The menu item then shows its existing disabled state. Without a backslash, single quotes mean the same in POSIX shells and fish. Refusing control characters also stops paste escapes (an ESC `[201~` ending bracketed paste). Add a test with `\'` that runs the line in fish, or at least checks the refusal.
 - **Risk:** low. **Effort:** S. **Behaviour:** same, except that sessions in such folders lose the copy item.
+- **Order:** R32.4.3 (`docs/review/frontend.md`) proposes that the UI's typed `claude --resume` also go through this `resume_command`. That would carry the injection into a line Hive types into the user's terminal by itself, so this fix must land first.
 
 ### R32.5.3 A Viewer teammate can read `.git/` (P2, traced)
 
@@ -284,6 +285,8 @@ Being fixed in 32.12 (`task/32.12-worktree-symlink`), at the human's decision on
 - **Risk:** low. **Effort:** M. **Behaviour:** same.
 
 ### R32.5.10 Terminal input and the driver's output pacing have no byte cap (P3, traced)
+
+The input half is R32.1.3 (`docs/review/service-core.md`), filed there as robustness at P2. This entry gives the security verdict, P3: no attacker gains anything new. It also adds the driver's output pacing; one task should fix both.
 
 - **Where:**
   - `crates/hive/src/terminal.rs:471`: `mpsc::unbounded_channel()` for typing, fed by `daemon/app.rs:510` → `daemon/terminals.rs:233-244`. It drains through `pty.write_all` (`terminal.rs:1362-1367`), which blocks while the program does not read its input.
@@ -470,6 +473,8 @@ Being fixed in 32.12 (`task/32.12-worktree-symlink`), at the human's decision on
 
 ### R32.5.30 Three different sets of invisible characters for people's names (P3, traced)
 
+This is R32.3.5 (`docs/review/app.md`), filed there as structure at P2. This entry gives the security verdict, P3; 32.7 merges the two.
+
 - **Where:**
   - `src-tauri/src/limits.rs:156-165` (`NAMES`: `driver_name`, `by_name`, `opener_name` and their logins in `driving`, `drive_asked` and `terminals` messages from a remote or shared service) are cleaned at `:507-508` with `bidi` (`:533-542`).
   - `src-tauri/src/remote.rs:726-740` (`invisible`, for the display name a shared service sends) and `crates/hive/src/adapter.rs:124-138` (`invisible`, the service's own) use a wider set.
@@ -478,7 +483,17 @@ Being fixed in 32.12 (`task/32.12-worktree-symlink`), at the human's decision on
 - **Proposed change:** one function for both crates. `hive-protocol` is shared by the service and the app and could hold `invisible`. `limits.rs` would then use it in place of `bidi`, and `crates/hive/src/macos.rs:105` would keep its own narrower one, since there it means process arguments. Add a test that the three agree.
 - **Risk:** none. **Effort:** S. **Behaviour:** same.
 
-## 6. Boundaries reviewed with no other finding
+## 6. The other audits' notes for 32.5
+
+- **R32.3.3's stamp in place of `cmp`** (`docs/review/app.md`): no security objection. A file at `~/.hive/bin/hive` changed in place would no longer be replaced at the next launch. Only the user's own processes can change it there: the folder is 0700. Those processes could equally change the app bundle, the stamp or the user's shell config, so the `cmp` protects against accidents, not attackers. Cheap insurance: the stamp names the copy's own size and modification time as well as the source's, so an in-place edit still triggers a copy.
+- **R32.3.9's second option** (drop the `ipc` script-message handler, and with it Tauri's `postMessage` fallback): no security objection. It removes a path; the `ipc://` handler and its `Origin` check (`src-tauri/src/macos.rs:953-968`) stay the only way in, and their tests must stay. The cost is functional: an IPC call that the custom scheme refuses then fails instead of falling back.
+- **R32.3.4(c), no generic request command:** agreed. Today there is none (§3), and the webview's reach equals the typed command list. A command that forwards any `Control` would let one script in the webview send the service every request the service accepts, including owner-only ones.
+- **The local link's unbounded write queue** (`docs/review/app.md` §5): not a security finding. Only the app's own webview feeds it, through typed commands, and a script in the webview is not reachable (§3).
+- **`serde` 1.0.229 yanked, `deny.toml` without a `yanked` policy:** confirmed by `cargo deny check advisories` (§2), folded into R32.5.28.
+- **The service socket's `bind` then `chmod` window** (`docs/review/service-core.md`, for 32.5): closed. The socket is created inside the runtime folder, which must be 0700, owned by the user and not a symlink. That is checked with lstat before use and every 2 s (`crates/hive/src/paths.rs:223-233`, `daemon/claim.rs:69`). No other account can reach the socket during the window.
+- **The UI's two typed command lines** (`docs/review/frontend.md`): `claude --resume <id>` sends only an id checked by `isSessionId` (`src/sessions.ts:32`: `^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`, no leading `-`), and the setup script is the user's own setting, typed by design. Neither is a finding, but see R32.5.2's order note for R32.4.3.
+
+## 7. Boundaries reviewed with no other finding
 
 What each partition covered and the checks that stopped each suspicion. A suspicion dropped by `fp-check` is listed with the check that stops it.
 
