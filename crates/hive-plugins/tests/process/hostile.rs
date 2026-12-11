@@ -669,12 +669,21 @@ async fn paths_outside_a_worktree_are_refused() {
         "out",
         "peer",
         ".git/config",
-        ".GIT/config",
         ".git",
     ] {
         let refused = lab.call(&code, render_at(path, here.clone())).await;
         assert_eq!(refused, said("Paths", "denied"), "{path}");
     }
+    // `.git` in another case: the same folder where names ignore case (macOS); elsewhere no
+    // such file.
+    let refused = lab
+        .call(&code, render_at(".GIT/config", here.clone()))
+        .await;
+    let outcome = match cfg!(target_os = "macos") {
+        true => "denied",
+        false => ".GIT/config: not found",
+    };
+    assert_eq!(refused, said("Paths", outcome));
     let status = |path: &str, context: PluginContext| PluginCall::RenderStatus {
         view: path.into(),
         context,
