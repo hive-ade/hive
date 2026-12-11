@@ -321,7 +321,8 @@ async fn a_flood_of_bytes_ends_the_process() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_flood_of_events_is_coalesced_to_one_waiting_per_kind() {
     let lab = Lab::new().await;
-    let slow = "(call $sleep (i64.const 300000000)) i32.const 0";
+    // Each event takes 1.5 s (within a render's 2 s): the flood comes while the first runs.
+    let slow = "(call $sleep (i64.const 1500000000)) i32.const 0";
     let wasm = components::hostile(&[("on-event", slow.to_owned())], "", &Data::default());
     let (_ears, code) = lab.plugin("ears", &wasm);
     // Started first: the events never wait for it to compile, however loaded the machine.
@@ -329,16 +330,22 @@ async fn a_flood_of_events_is_coalesced_to_one_waiting_per_kind() {
     assert_eq!(lab.call(&code, go).await, Ok(Json::Null));
     *lab.seen.listener.lock().unwrap() = Some(code);
     let context = lab.at(&lab.work.clone());
+    let delivered = || lab.seen.events.load(Ordering::SeqCst);
+    // One of each kind, each being delivered (the second waits for the first's turn)...
+    lab.hosts.event("ears", PluginEvent::Timer, context.clone());
+    lab.hosts
+        .event("ears", PluginEvent::WorktreeShown, context.clone());
+    until(|| delivered() == 2).await;
+    // ...then a thousand more of each meanwhile: only the last of each waits.
     for _ in 0..1000 {
         lab.hosts.event("ears", PluginEvent::Timer, context.clone());
         let shown = PluginEvent::WorktreeShown;
         lab.hosts.event("ears", shown, context.clone());
     }
     lab.unharmed().await;
-    // Of each kind, the one delivered first and the last one, which waited for it.
-    until(|| lab.seen.events.load(Ordering::SeqCst) >= 4).await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(lab.seen.events.load(Ordering::SeqCst), 4);
+    until(|| delivered() >= 4).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(delivered(), 4);
     lab.done();
 }
 
