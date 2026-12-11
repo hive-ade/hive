@@ -1503,6 +1503,48 @@ mod tests {
         assert!(err.to_string().starts_with("invalid worktree name"));
     }
 
+    /// The New worktree dialog and a rename never make or move a worktree through a
+    /// `.claude/worktrees` that leads out of the repository (32.12).
+    #[cfg(unix)]
+    #[test]
+    fn no_worktree_is_made_or_moved_through_a_linked_worktrees_folder() {
+        use crate::health::tests::{commit, run};
+        let tmp = tempfile::tempdir().unwrap();
+        let top = canonical(tmp.path()).unwrap();
+        let (root, outside, proc) = (top.join("r"), top.join("outside"), top.join("proc"));
+        for dir in [&root, &proc] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        let id = root.display().to_string();
+        let projects = load(&top);
+        projects.add(&id).unwrap();
+        let (_, made) = projects.create_worktree(&id, "a", None).unwrap();
+        let wts = worktree::worktrees_dir(&root);
+        std::fs::rename(&wts, &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &wts).unwrap();
+        let refused = format!(
+            "{} is a link or not a folder: worktrees stay inside the repository; remove it or make it a folder",
+            wts.display()
+        );
+        let err = projects.validate_worktree_name(&id, "b").unwrap_err();
+        assert_eq!(err.to_string(), refused);
+        let err = projects.create_worktree(&id, "b", None).unwrap_err();
+        assert_eq!(err.to_string(), refused);
+        let a = made.path.display().to_string();
+        let err = projects.rename_worktree(&a, "c", procs::Source::Dir(&proc));
+        assert_eq!(err.unwrap_err().to_string(), refused);
+        let names: Vec<_> = std::fs::read_dir(&outside)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["a"]);
+        assert!(worktree::has_branch(&root, "worktree-a"));
+        assert!(!worktree::has_branch(&root, "worktree-b"));
+        assert!(!worktree::has_branch(&root, "worktree-c"));
+    }
+
     #[test]
     fn worktrees_are_listed_again_only_once_forgotten() {
         use crate::health::tests::{commit, run};

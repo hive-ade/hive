@@ -181,8 +181,10 @@ pub fn review_name(name: &str) -> String {
 }
 
 /// The first of `review-<name>`, `review-<name>-2`, … whose folder and branch are free in the
-/// repository at `root`.
+/// repository at `root`; none when its worktrees folder is refused (said rather than every
+/// name being taken).
 fn free_name(root: &Path, name: &str) -> io::Result<String> {
+    worktree::check_worktrees_dir(root)?;
     let name = review_name(name);
     (1..=TRIES)
         .map(|i| match i {

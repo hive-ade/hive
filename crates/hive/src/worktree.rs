@@ -88,10 +88,41 @@ pub fn planned(name: &str) -> (String, String) {
     )
 }
 
-/// Refuses an invalid name, or one whose folder already exists under `root` (the main
-/// worktree). Returns the worktree's path. Git refuses an existing branch later.
+/// Refuses `root`'s worktrees folder when `.claude` or `.claude/worktrees` is there but is not
+/// a real folder (a symlink, a junction, a file): git follows a link, so a cloned repository
+/// that tracks one would put its worktrees, and the `.worktreeinclude` copies, wherever it
+/// leads (32.12). Each part is looked at without following it; a missing one is fine (git makes
+/// it). A link above `root` is the root's own path, not the repository's.
+pub fn check_worktrees_dir(root: &Path) -> io::Result<()> {
+    let mut dir = root.to_path_buf();
+    for part in [".claude", "worktrees"] {
+        dir.push(part);
+        match dir.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => {
+                return Err(io::Error::other(format!(
+                    "{} is a link or not a folder: worktrees stay inside the repository; remove it or make it a folder",
+                    dir.display()
+                )));
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => {
+                return Err(io::Error::new(
+                    err.kind(),
+                    format!("{}: {err}", dir.display()),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuses an invalid name, a worktrees folder [`check_worktrees_dir`] refuses, or a name whose
+/// folder already exists under `root` (the main worktree). Returns the worktree's path. Git
+/// refuses an existing branch later.
 pub fn check_name(root: &Path, name: &str) -> io::Result<PathBuf> {
     validate_name(name)?;
+    check_worktrees_dir(root)?;
     let path = worktrees_dir(root).join(name);
     if path.symlink_metadata().is_ok() {
         return Err(io::Error::other(format!(
@@ -387,12 +418,34 @@ fn copied_note(copied: usize) -> String {
     format!("copied {copied} {files} listed in {INCLUDE_FILE}")
 }
 
-/// Removes the worktree `name` with `git worktree remove` (refused if it has changes).
-/// Its branch is kept.
+/// Removes the worktree `name` with `git worktree remove` (refused if it has changes, when
+/// [`check_worktrees_dir`] refuses the folder, or unless git lists a worktree at exactly
+/// `.claude/worktrees/<name>`, not a link: git would follow one). Its branch is kept.
 pub fn remove(dir: &Path, name: &str) -> io::Result<()> {
     validate_name(name)?;
     let root = main_root(dir)?;
-    remove_path(&root, &worktrees_dir(&root).join(name), false)
+    check_worktrees_dir(&root)?;
+    let path = worktrees_dir(&root).join(name);
+    no_link(&path)?;
+    if !list(&root)?.iter().any(|wt| wt.path == path) {
+        return Err(io::Error::other(format!(
+            "{} is not a worktree of this repository",
+            path.display()
+        )));
+    }
+    remove_path(&root, &path, false)
+}
+
+/// Refuses a worktree named by `path` when `path` itself is a link: git, or a canonical path,
+/// would follow it to another worktree (32.12).
+fn no_link(path: &Path) -> io::Result<()> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() => Err(io::Error::other(format!(
+            "{} is a link, not a worktree: remove it by its own name",
+            path.display()
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Renames the Claude worktree at `path` to `name`: its folder moves to
@@ -435,20 +488,27 @@ pub fn hook_create(payload: &Map<String, Value>) -> io::Result<Created> {
     }
 }
 
-/// The worktree `name` if it exists at `.claude/worktrees/<name>` on branch `worktree-<name>`.
+/// The worktree `name` if it exists at `.claude/worktrees/<name>` on branch `worktree-<name>`,
+/// never through a worktrees folder [`check_worktrees_dir`] refuses.
 fn existing(dir: &Path, name: &str) -> io::Result<Option<PathBuf>> {
     validate_name(name)?;
-    let path = worktrees_dir(&main_root(dir)?).join(name);
+    let root = main_root(dir)?;
+    check_worktrees_dir(&root)?;
+    let path = worktrees_dir(&root).join(name);
     let branch = format!("worktree-{name}");
     let ours = |wt: &Worktree| wt.path == path && wt.branch.as_deref() == Some(branch.as_str());
     Ok(list(dir)?.into_iter().find(ours).map(|wt| wt.path))
 }
 
 /// `WorktreeRemove` hook: removes `worktree_path`, which must be a worktree directly under
-/// its repository's `.claude/worktrees/`.
+/// its repository's `.claude/worktrees/`, a real folder ([`check_worktrees_dir`]), and not
+/// itself a link.
 pub fn hook_remove(payload: &Map<String, Value>) -> io::Result<()> {
-    let path = canonical(Path::new(field(payload, "worktree_path")?))?;
+    let named = Path::new(field(payload, "worktree_path")?);
+    no_link(named)?;
+    let path = canonical(named)?;
     let root = main_root(&path)?;
+    check_worktrees_dir(&root)?;
     if path.parent() != Some(canonical(&worktrees_dir(&root))?.as_path()) {
         return Err(io::Error::other(format!(
             "refusing to remove {}: not under {}",
@@ -543,6 +603,14 @@ fn copy_included(
     included: &[u8],
 ) -> io::Result<usize> {
     let root = canonical(root)?;
+    let real = canonical(worktree)?;
+    if !real.starts_with(&root) {
+        return Err(io::Error::other(format!(
+            "refusing to copy the files listed in {INCLUDE_FILE} to {}: not inside {}",
+            real.display(),
+            root.display()
+        )));
+    }
     let mut sources = crate::file::PlainFiles::new(&root)?;
     let mut copied = 0;
     for rel in included
@@ -872,13 +940,14 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
         let included = b".env\0node_modules/a/index.js\0node_modules/a/package.json\0\
             node_modules/link\0node_modules\0tracked\0missing";
         let mut trees = Vec::new();
-        for copier in [&cow::System as &dyn cow::Copier, &NoClones] {
-            let worktree = tempfile::tempdir().unwrap();
-            std::fs::write(worktree.path().join("tracked"), "the branch's").unwrap();
-            let copied = copy_included(copier, root.path(), worktree.path(), included).unwrap();
+        for (name, copier) in [("w1", &cow::System as &dyn cow::Copier), ("w2", &NoClones)] {
+            let worktree = worktrees_dir(root.path()).join(name);
+            std::fs::create_dir_all(&worktree).unwrap();
+            std::fs::write(worktree.join("tracked"), "the branch's").unwrap();
+            let copied = copy_included(copier, root.path(), &worktree, included).unwrap();
             assert_eq!(copied, 3);
             let mut files = Vec::new();
-            tree(worktree.path(), Path::new(""), &mut files);
+            tree(&worktree, Path::new(""), &mut files);
             trees.push(files);
         }
         let some = |text: &str| Some(text.as_bytes().to_vec());
@@ -903,13 +972,162 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
         let outside = tempfile::tempdir().unwrap();
         std::fs::write(outside.path().join("secret"), "outside").unwrap();
         std::os::unix::fs::symlink(outside.path(), root.path().join("cache")).unwrap();
-        let worktree = tempfile::tempdir().unwrap();
-        let err =
-            copy_included(&cow::System, root.path(), worktree.path(), b"cache/secret").unwrap_err();
+        let worktree = worktrees_dir(root.path()).join("w");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let err = copy_included(&cow::System, root.path(), &worktree, b"cache/secret").unwrap_err();
         // `O_NOFOLLOW | O_DIRECTORY` on a link: ENOTDIR on macOS, ELOOP on Linux.
         let refused = [nix::libc::ENOTDIR, nix::libc::ELOOP].map(Some);
         assert!(refused.contains(&err.raw_os_error()), "{err}");
-        assert!(!worktree.path().join("cache").exists());
+        assert!(!worktree.join("cache").exists());
+    }
+
+    /// Every entry of `dir`, which must exist.
+    #[cfg(unix)]
+    fn entries(dir: &Path) -> Vec<std::ffi::OsString> {
+        let list = std::fs::read_dir(dir).unwrap();
+        list.map(|e| e.unwrap().file_name()).collect()
+    }
+
+    /// A worktree that is not inside the repository, directly or through a link on the way,
+    /// gets none of its `.worktreeinclude` files (32.12).
+    #[cfg(unix)]
+    #[test]
+    fn files_are_copied_only_into_a_worktree_inside_the_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, outside) = (tmp.path().join("repo"), tmp.path().join("outside"));
+        std::fs::create_dir_all(root.join(".claude")).unwrap();
+        std::fs::write(root.join(".env"), "SECRET=1").unwrap();
+        std::fs::create_dir_all(outside.join("w")).unwrap();
+        std::os::unix::fs::symlink(&outside, worktrees_dir(&root)).unwrap();
+        for worktree in [outside.join("w"), worktrees_dir(&root).join("w")] {
+            let err = copy_included(&cow::System, &root, &worktree, b".env").unwrap_err();
+            let real = canonical(&outside.join("w")).unwrap();
+            let said = format!(
+                "refusing to copy the files listed in .worktreeinclude to {}: not inside {}",
+                real.display(),
+                canonical(&root).unwrap().display()
+            );
+            assert_eq!(err.to_string(), said);
+            assert!(entries(&outside.join("w")).is_empty());
+        }
+    }
+
+    /// Makes `link` (relative to `root`) a symlink to `target` (relative to the link's folder,
+    /// or absolute), its folders created.
+    #[cfg(unix)]
+    fn link(root: &Path, link: &str, target: &Path) {
+        let link = root.join(link);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    /// The refusal of a worktrees folder that is not a real folder of `root`, `part` being the
+    /// first part that is not (`.claude` or `.claude/worktrees`).
+    #[cfg(unix)]
+    fn refusal(root: &Path, part: &str) -> String {
+        format!(
+            "{} is a link or not a folder: worktrees stay inside the repository; remove it or make it a folder",
+            root.join(part).display()
+        )
+    }
+
+    /// `.claude` or `.claude/worktrees` as a link (absolute or relative, even dangling) or a
+    /// file: git would put the worktree wherever it leads (32.12).
+    #[cfg(unix)]
+    #[test]
+    fn a_worktrees_folder_that_is_not_a_real_folder_is_refused() {
+        let wts = ".claude/worktrees";
+        // `None`: the outside folder's absolute path.
+        let cases = [
+            (wts, None),
+            (wts, Some("../../outside")),
+            (".claude", None),
+            (".claude", Some("../outside")),
+            (wts, Some("../../missing")),
+        ];
+        for (part, target) in cases {
+            let tmp = tempfile::tempdir().unwrap();
+            let (root, outside) = (tmp.path().join("repo"), tmp.path().join("outside"));
+            std::fs::create_dir(&outside).unwrap();
+            link(&root, part, &target.map_or(outside.clone(), PathBuf::from));
+            let said = refusal(&root, part);
+            let err = check_worktrees_dir(&root).unwrap_err();
+            assert_eq!(err.to_string(), said, "{part}");
+            assert_eq!(check_name(&root, "x").unwrap_err().to_string(), said);
+            // The name's own rule is checked first.
+            assert!(
+                check_name(&root, "X")
+                    .unwrap_err()
+                    .to_string()
+                    .starts_with("invalid")
+            );
+            assert!(entries(&outside).is_empty());
+        }
+        // A file is not a folder either.
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join(".claude"), "").unwrap();
+        let err = check_worktrees_dir(tmp.path()).unwrap_err();
+        assert_eq!(err.to_string(), refusal(tmp.path(), ".claude"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_or_missing_worktrees_folders_are_accepted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        // Nothing yet: git makes the folders.
+        assert!(check_worktrees_dir(&root).is_ok());
+        std::fs::create_dir(root.join(".claude")).unwrap();
+        assert!(check_worktrees_dir(&root).is_ok());
+        std::fs::create_dir(worktrees_dir(&root)).unwrap();
+        assert!(check_worktrees_dir(&root).is_ok());
+        assert_eq!(
+            check_name(&root, "x").unwrap(),
+            worktrees_dir(&root).join("x")
+        );
+        // A link above the root (macOS's `/var`) is the root's own path, not the repository's.
+        let above = tmp.path().join("above");
+        std::os::unix::fs::symlink(&root, &above).unwrap();
+        assert!(check_worktrees_dir(&above).is_ok());
+    }
+
+    /// A folder that cannot be looked at is an error naming it, never taken as missing.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_root_is_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        let mode = |mode| std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&root, mode(0o000)).unwrap();
+        let err = check_worktrees_dir(&root).map_err(|e| (e.kind(), e.to_string()));
+        std::fs::set_permissions(&root, mode(0o755)).unwrap();
+        let denied = io::Error::from_raw_os_error(nix::libc::EACCES);
+        let said = format!("{}: {denied}", root.join(".claude").display());
+        assert_eq!(err, Err((io::ErrorKind::PermissionDenied, said)));
+    }
+
+    /// A worktree is never moved into a worktrees folder that leads elsewhere (32.12).
+    #[cfg(unix)]
+    #[test]
+    fn a_rename_into_a_linked_worktrees_folder_is_refused() {
+        use crate::health::tests::{commit, run};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path()).unwrap().join("repo");
+        let outside = root.with_file_name("outside");
+        std::fs::create_dir(&root).unwrap();
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        let made = create(&root, "a", None).unwrap();
+        // The folder moved out and linked back: the worktree is still listed in it.
+        std::fs::rename(worktrees_dir(&root), &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, worktrees_dir(&root)).unwrap();
+        let err = rename(&root, &made.path, "b").unwrap_err();
+        assert_eq!(err.to_string(), refusal(&root, WORKTREES_DIR));
+        assert_eq!(entries(&outside), ["a"]);
+        assert!(has_branch(&root, "worktree-a"));
     }
 
     #[test]

@@ -214,7 +214,10 @@ fn remove_refuses_a_worktree_with_changes() {
     std::fs::write(path.join("README"), "changed").unwrap();
     assert_fails(&repo.hive(&["remove", "dirty"]), "git worktree remove");
     assert!(path.join("README").exists());
-    assert_fails(&repo.hive(&["remove", "missing"]), "is not a working tree");
+    assert_fails(
+        &repo.hive(&["remove", "missing"]),
+        "is not a worktree of this repository",
+    );
     assert_fails(&repo.hive(&["remove", "Bad"]), "invalid worktree name");
 }
 
@@ -555,6 +558,140 @@ fn hook_remove_removes_only_claude_worktrees() {
         "No such file",
     );
     assert!(kept.exists());
+}
+
+/// A clone of a repository that tracks `part` (`.claude` or `.claude/worktrees`) as a link to
+/// `target` (`None`: the outside folder's absolute path), and that outside folder, empty.
+fn cloned_with_link(part: &str, target: Option<&str>) -> (Repo, PathBuf) {
+    let repo = Repo::new();
+    let outside = repo.env.path("home/outside");
+    std::fs::create_dir(&outside).unwrap();
+    let link = repo.root.join(part);
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    let target = target.map_or(outside.clone(), PathBuf::from);
+    std::os::unix::fs::symlink(target, &link).unwrap();
+    repo.git(&["add", part]);
+    repo.git(&["commit", "-q", "-m", "link"]);
+    let clone = repo.env.path("home/clone");
+    repo.git(&[
+        "clone",
+        "-q",
+        repo.root.to_str().unwrap(),
+        clone.to_str().unwrap(),
+    ]);
+    let Repo { env, .. } = repo;
+    let root = clone.canonicalize().unwrap();
+    assert!(root.join(part).symlink_metadata().unwrap().is_symlink());
+    (Repo { env, root }, outside)
+}
+
+/// What a worktrees folder through the link `part` of `repo` is refused with.
+fn link_refusal(repo: &Repo, part: &str) -> String {
+    format!(
+        "{} is a link or not a folder: worktrees stay inside the repository; remove it or make it a folder",
+        repo.root.join(part).display()
+    )
+}
+
+fn entries(dir: &Path) -> Vec<std::ffi::OsString> {
+    let list = std::fs::read_dir(dir).unwrap();
+    list.map(|e| e.unwrap().file_name()).collect()
+}
+
+/// A cloned repository's link never takes a worktree, nor the `.worktreeinclude` files,
+/// outside it (32.12).
+#[test]
+fn a_tracked_link_on_the_worktrees_folder_is_refused() {
+    let wts = ".claude/worktrees";
+    let cases = [
+        (wts, None),
+        (wts, Some("../../outside")),
+        (".claude", None),
+        (".claude", Some("../outside")),
+    ];
+    for (part, target) in cases {
+        let (repo, outside) = cloned_with_link(part, target);
+        repo.commit(".gitignore", ".env\n");
+        repo.commit(".worktreeinclude", ".env\n");
+        repo.write(".env", "SECRET=1");
+        let said = link_refusal(&repo, part);
+        assert_fails(&repo.hive(&["create", "x"]), &said);
+        let input = json!({"name": "y", "cwd": repo.root}).to_string();
+        assert_fails(&repo.hook("hook-create", input.as_bytes()), &said);
+        assert!(entries(&outside).is_empty(), "{part} -> {target:?}");
+        assert_eq!(repo.git(&["branch", "--list", "worktree-*"]), "");
+        assert_eq!(repo.git(&["worktree", "list"]).lines().count(), 1);
+    }
+}
+
+/// A worktree made through such a link behind Hive's back is neither reused nor removed.
+#[test]
+fn a_worktree_through_a_tracked_link_is_never_reused_or_removed() {
+    let wts = ".claude/worktrees";
+    let (repo, outside) = cloned_with_link(wts, None);
+    let w = repo.path("w");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "worktree-w",
+        w.to_str().unwrap(),
+    ]);
+    assert!(outside.join("w/.git").is_file());
+    let said = link_refusal(&repo, wts);
+    assert_fails(&repo.hive(&["remove", "w"]), &said);
+    let input = json!({"worktree_path": w}).to_string();
+    assert_fails(&repo.hook("hook-remove", input.as_bytes()), &said);
+    let input = json!({"name": "w", "cwd": repo.root}).to_string();
+    assert_fails(&repo.hook("hook-create", input.as_bytes()), &said);
+    assert!(outside.join("w/.git").is_file());
+    assert_eq!(repo.git(&["worktree", "list"]).lines().count(), 2);
+}
+
+/// A name-based remove acts only on the worktree git lists at exactly
+/// `.claude/worktrees/<name>`: a tracked link `x -> y` there never removes `y` (32.12).
+#[test]
+fn a_remove_by_name_never_follows_a_link_to_another_worktree() {
+    let repo = Repo::new();
+    std::fs::create_dir_all(repo.path("")).unwrap();
+    std::os::unix::fs::symlink("y", repo.path("x")).unwrap();
+    repo.git(&["add", ".claude/worktrees/x"]);
+    repo.git(&["commit", "-q", "-m", "link"]);
+    let clone = repo.env.path("home/clone");
+    repo.git(&[
+        "clone",
+        "-q",
+        repo.root.to_str().unwrap(),
+        clone.to_str().unwrap(),
+    ]);
+    let Repo { env, .. } = repo;
+    let repo = Repo {
+        root: clone.canonicalize().unwrap(),
+        env,
+    };
+    let y = repo.create(&["y"]);
+    let x = repo.path("x");
+    let said = format!(
+        "{} is a link, not a worktree: remove it by its own name",
+        x.display()
+    );
+    assert_fails(&repo.hive(&["remove", "x"]), &said);
+    let input = json!({"worktree_path": x}).to_string();
+    assert_fails(&repo.hook("hook-remove", input.as_bytes()), &said);
+    assert!(y.join(".git").is_file());
+    // A folder there that is no worktree: said before git runs.
+    std::fs::create_dir(repo.path("plain")).unwrap();
+    let said = format!(
+        "{} is not a worktree of this repository",
+        repo.path("plain").display()
+    );
+    assert_fails(&repo.hive(&["remove", "plain"]), &said);
+    assert!(repo.path("plain").exists());
+    // `y` itself, by its own name, goes.
+    let out = repo.hive(&["remove", "y"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!y.exists());
 }
 
 #[test]
