@@ -429,6 +429,9 @@ pub struct Catalog {
     problems: Vec<PluginProblem>,
     /// The grammars of the plugins in use, as the app is sent them (31.2b).
     grammars: Vec<PluginGrammar>,
+    /// How many of `problems` are the plugins' own, as read: the others follow from which
+    /// plugins are in use ([`Catalog::in_use`]).
+    read: usize,
 }
 
 impl Catalog {
@@ -440,6 +443,7 @@ impl Catalog {
             plugins: Vec::new(),
             problems: problems.into_iter().map(|line| problem("", line)).collect(),
             grammars: Vec::new(),
+            read: 0,
         };
         // Loaded in place: always read (`plugins.json` holds at most PLUGIN_LIMIT), never
         // pushed out by folders copied by hand.
@@ -511,7 +515,6 @@ impl Catalog {
             let plugin = catalog.plugin(&id, plugin_dir, installed.plugins.get(&id));
             catalog.plugins.push(plugin);
         }
-        catalog.use_grammars();
         for id in installed.plugins.keys() {
             if !catalog.plugins.iter().any(|plugin| plugin.info.id == *id) {
                 // Its folder may be there, past the plugins read.
@@ -523,10 +526,19 @@ impl Catalog {
                 catalog.problems.push(problem(id, why));
             }
         }
-        // A layout change naming another plugin's element that no plugin in use has (31.2e).
-        let refused = layout::problems(&catalog);
-        catalog.problems.extend(refused);
+        catalog.read = catalog.problems.len();
+        catalog.in_use();
         catalog
+    }
+
+    /// What follows from which plugins are in use, worked out again: the grammars used, and
+    /// the problems of those not used and of a layout change naming another plugin's element
+    /// that no plugin in use has (31.2e).
+    fn in_use(&mut self) {
+        self.problems.truncate(self.read);
+        self.use_grammars();
+        let refused = layout::problems(self);
+        self.problems.extend(refused);
     }
 
     fn folder_problem(&mut self, line: String) {
@@ -661,11 +673,12 @@ impl Catalog {
     }
 
     /// Why each plugin of `stopped` (by id) was turned off for its crashes (31.2f); every other
-    /// one is not.
+    /// one is not. One turned off gives up its grammars and its elements (31.2m).
     pub fn set_stopped(&mut self, stopped: &BTreeMap<String, String>) {
         for plugin in &mut self.plugins {
             plugin.info.stopped = stopped.get(&plugin.info.id).cloned();
         }
+        self.in_use();
     }
 
     /// The plugins in use: switched on and usable.

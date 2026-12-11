@@ -115,38 +115,76 @@ async fn a_plugin_that_keeps_crashing_is_turned_off_and_the_apps_told() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_plugin_turned_off_for_its_crashes_gives_no_theme_or_server_any_more() {
+async fn a_plugin_turned_off_for_its_crashes_gives_no_theme_server_grammar_or_element_any_more() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("plugins").join("dusk");
     std::fs::create_dir_all(folder.join("themes")).unwrap();
+    std::fs::create_dir_all(folder.join("grammars")).unwrap();
     let server = json!({"language": "prisma", "files": ["*.prisma"], "program": "prisma-ls"});
     let manifest = json!({"schema": 1, "api": "1.0", "id": "dusk", "name": "Dusk",
         "version": "1.0.0", "commands": [{"id": "go", "label": "Go"}],
-        "themes": ["themes/dawn.json"], "servers": [server],
-        "permissions": {"process": ["prisma-ls"]}});
+        "themes": ["themes/dawn.json"], "servers": [server], "grammars": ["grammars/d.json"],
+        "status": [{"id": "n", "side": "left"}], "permissions": {"process": ["prisma-ls"]}});
     std::fs::write(folder.join("hive-plugin.json"), manifest.to_string()).unwrap();
     let theme = r##"{"name": "Dawn", "extends": "one-dark", "colors": {"bg": "#101010"}}"##;
     std::fs::write(folder.join("themes/dawn.json"), theme).unwrap();
+    let start = json!([{"match": "#.*", "token": "comment"}]);
+    let grammar = json!({"name": "Dusk", "files": ["*.dusk"], "states": {"start": start}});
+    std::fs::write(folder.join("grammars/d.json"), grammar.to_string()).unwrap();
     std::fs::write(folder.join("plugin.wasm"), b"\0asm").unwrap();
+    // Another plugin moves its status item.
+    let mover = dir.path().join("plugins").join("mover");
+    std::fs::create_dir_all(&mover).unwrap();
+    let manifest = json!({"schema": 1, "api": "1.0", "id": "mover", "name": "Mover",
+        "version": "1.0.0", "layout": [{"move": "dusk.n", "to": "statusbar.right"}]});
+    std::fs::write(mover.join("hive-plugin.json"), manifest.to_string()).unwrap();
     let entry = json!({"enabled": true, "source": {"kind": "folder", "path": "/src/dusk"},
         "granted": {"process": ["prisma-ls"]}});
-    let installed = json!({"plugins": {"dusk": entry}});
+    let moves = json!({"enabled": true, "source": {"kind": "folder", "path": "/src/mover"}});
+    let installed = json!({"plugins": {"dusk": entry, "mover": moves}});
     std::fs::write(dir.path().join("plugins.json"), installed.to_string()).unwrap();
     let state = state(dir.path(), "dd bs=1 count=1 2>/dev/null >/dev/null; exit 3");
     state.reload_plugins().await;
     let theme_listed = async |state: &State| state.themes.lock().await.catalog().has("dusk.dawn");
     assert!(theme_listed(&state).await);
     assert_eq!(state.plugin_servers().len(), 1);
+    let grammars = async |state: &State| state.plugins.lock().await.messages()[2].clone();
+    let problems = async |state: &State| state.plugins.lock().await.messages()[1].clone();
+    let none = Control::PluginProblems { problems: vec![] };
+    assert!(
+        matches!(grammars(&state).await, Control::PluginGrammars { grammars } if grammars.len() == 1)
+    );
+    assert_eq!(problems(&state).await, none);
     let (_app, mut control, _) = test_app(&state, None);
     let drive = tokio::spawn(drive(state.clone()));
     for _ in 0..3 {
         let failure = state.plugin_hosts.call(&dusk(dir.path()), go()).await;
         assert!(matches!(failure, Err(Failure::Crashed(_))), "{failure:?}");
     }
-    // Told once it is all done: its theme and its server are gone with it.
-    while !matches!(next(&mut control).await, Control::Notice { .. }) {}
+    // Told once it is all done: its theme, its server and its grammar are gone with it, and its
+    // status item is no plugin's in use: the apps were sent each.
+    let no_grammar = Control::PluginGrammars { grammars: vec![] };
+    let moved = Control::PluginProblems {
+        problems: vec![hive_protocol::plugin::PluginProblem {
+            plugin: "mover".into(),
+            message: "hive-plugin.json: layout[0].move: no plugin in use has dusk.n".into(),
+        }],
+    };
+    let mut sent = Vec::new();
+    loop {
+        match next(&mut control).await {
+            Control::Notice { .. } => break,
+            message => sent.push(message),
+        }
+    }
+    assert!(sent.contains(&no_grammar), "{sent:?}");
+    assert!(sent.contains(&moved), "{sent:?}");
     assert!(!theme_listed(&state).await);
     assert!(state.plugin_servers().is_empty());
+    // Read again, it stays so.
+    state.reload_plugins().await;
+    assert_eq!(grammars(&state).await, no_grammar);
+    assert_eq!(problems(&state).await, moved);
     drive.abort();
 }
 

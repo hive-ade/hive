@@ -948,6 +948,36 @@ fn a_layout_change_naming_a_plugin_not_in_use_is_its_problem() {
 }
 
 #[test]
+fn a_plugin_turned_off_for_its_crashes_gives_up_its_grammars_and_elements() {
+    let hive = Hive::new();
+    // `dock` comes first: its grammar and its status item.
+    let dock = json!({"status": [{"id": "n", "side": "left"}], "grammars": ["grammars/a.json"]});
+    plugin(&hive.dir.join("dock"), "dock", dock);
+    let a = ("grammars/a.json", grammar("Dusk", "*.dusk"));
+    write(&hive.dir.join("dock"), &[(WASM, "\0asm"), (a.0, &a.1)]);
+    let mover = json!({"layout": [{"move": "dock.n", "to": "statusbar.right"}],
+        "grammars": ["grammars/a.json"]});
+    plugin(&hive.dir.join("mover"), "mover", mover);
+    write(&hive.dir.join("mover"), &[(a.0, &a.1)]);
+    let on = json!({"enabled": true, "source": {"kind": "folder", "path": abs("p")}});
+    hive.install(json!({"dock": on, "mover": on}));
+    let mut catalog = hive.read();
+    let taken = "grammars/a.json: not used: Dusk is dock's (Dusk)";
+    assert_eq!(problems(&catalog), [pair("mover", taken)]);
+    assert_eq!(used(&catalog), ["dock/Dusk"]);
+    // Turned off: its grammar is no longer used (the other one's is), and its element is no
+    // plugin's in use.
+    let stopped = BTreeMap::from([("dock".to_owned(), "it crashed".to_owned())]);
+    catalog.set_stopped(&stopped);
+    let moved = "hive-plugin.json: layout[0].move: no plugin in use has dock.n";
+    assert_eq!(problems(&catalog), [pair("mover", moved)]);
+    assert_eq!(used(&catalog), ["mover/Dusk"]);
+    // On again: as read.
+    catalog.set_stopped(&BTreeMap::new());
+    assert_eq!(catalog, hive.read());
+}
+
+#[test]
 fn sent_tells_only_what_changed() {
     let hive = Hive::new();
     let mut sent = Sent::default();
