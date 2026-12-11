@@ -114,6 +114,42 @@ async fn a_plugin_that_keeps_crashing_is_turned_off_and_the_apps_told() {
     assert!(again.is_ok());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_turned_off_for_its_crashes_gives_no_theme_or_server_any_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("plugins").join("dusk");
+    std::fs::create_dir_all(folder.join("themes")).unwrap();
+    let server = json!({"language": "prisma", "files": ["*.prisma"], "program": "prisma-ls"});
+    let manifest = json!({"schema": 1, "api": "1.0", "id": "dusk", "name": "Dusk",
+        "version": "1.0.0", "commands": [{"id": "go", "label": "Go"}],
+        "themes": ["themes/dawn.json"], "servers": [server],
+        "permissions": {"process": ["prisma-ls"]}});
+    std::fs::write(folder.join("hive-plugin.json"), manifest.to_string()).unwrap();
+    let theme = r##"{"name": "Dawn", "extends": "one-dark", "colors": {"bg": "#101010"}}"##;
+    std::fs::write(folder.join("themes/dawn.json"), theme).unwrap();
+    std::fs::write(folder.join("plugin.wasm"), b"\0asm").unwrap();
+    let entry = json!({"enabled": true, "source": {"kind": "folder", "path": "/src/dusk"},
+        "granted": {"process": ["prisma-ls"]}});
+    let installed = json!({"plugins": {"dusk": entry}});
+    std::fs::write(dir.path().join("plugins.json"), installed.to_string()).unwrap();
+    let state = state(dir.path(), "dd bs=1 count=1 2>/dev/null >/dev/null; exit 3");
+    state.reload_plugins().await;
+    let theme_listed = async |state: &State| state.themes.lock().await.catalog().has("dusk.dawn");
+    assert!(theme_listed(&state).await);
+    assert_eq!(state.plugin_servers().len(), 1);
+    let (_app, mut control, _) = test_app(&state, None);
+    let drive = tokio::spawn(drive(state.clone()));
+    for _ in 0..3 {
+        let failure = state.plugin_hosts.call(&dusk(dir.path()), go()).await;
+        assert!(matches!(failure, Err(Failure::Crashed(_))), "{failure:?}");
+    }
+    // Told once it is all done: its theme and its server are gone with it.
+    while !matches!(next(&mut control).await, Control::Notice { .. }) {}
+    assert!(!theme_listed(&state).await);
+    assert!(state.plugin_servers().is_empty());
+    drive.abort();
+}
+
 #[tokio::test]
 async fn a_plugin_runs_only_while_it_is_on_and_unchanged() {
     let dir = tempfile::tempdir().unwrap();
