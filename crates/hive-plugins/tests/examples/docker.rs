@@ -1,10 +1,11 @@
 //! `plugins/example-docker` (31.2l), built for `wasm32-wasip2`, checked as a plugin folder, and
-//! loaded by `hive-plugins` through the service's side, with a fake `docker` on the login `PATH`.
+//! loaded by `hive-plugins` through the service's side, with a fake `docker` alone on the login
+//! `PATH`.
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hive::plugins::calls::{Pending, Service};
@@ -23,15 +24,35 @@ const WASM: &str = concat!(
     "/../wasm32-wasip2/debug/docker.wasm"
 );
 
-/// What the fake `docker` prints for `docker compose ps`: Compose 2.21's object a line.
-const PS: &str = r#"{"Name":"shop-web-1","Service":"web","State":"running","Status":"Up 2 hours","Health":"","ExitCode":0,"Publishers":[]}
-{"Name":"shop-worker-1","Service":"worker","State":"exited","Status":"Exited (1) 3 minutes ago","ExitCode":1}
-"#;
+/// What the fake `docker` prints for `docker compose ps` (Compose 2.21's object a line): two
+/// containers of the project in `worktree` (a label's value holding commas), and one of the
+/// project in `main`, the folder above it, which Compose also finds from the worktree.
+fn ps(worktree: &Path, main: &Path) -> String {
+    let labels = |dir: &Path| {
+        let dir = dir.display();
+        format!(
+            "com.docker.compose.project=shop,com.docker.compose.project.working_dir={dir},note=a,b"
+        )
+    };
+    let (here, there) = (labels(worktree), labels(main));
+    [
+        json!({"Name": "shop-web-1", "Service": "web", "State": "running", "Status": "Up 2 hours",
+               "Health": "", "ExitCode": 0, "Publishers": [], "Labels": here}),
+        json!({"Name": "shop-worker-1", "Service": "worker", "State": "exited",
+               "Status": "Exited (1) 3 minutes ago", "ExitCode": 1, "Labels": here}),
+        json!({"Name": "main-api-1", "Service": "api", "State": "running", "Status": "Up 1 day",
+               "Labels": there}),
+    ]
+    .map(|line| format!("{line}\n"))
+    .concat()
+}
 
-/// A service that follows one worktree, finds programs on `path`, and has the example's views.
+/// A service that follows one worktree, finds programs on `path`, has the example's views, and
+/// notes each render a plugin asks for.
 struct Follows {
     worktree: PathBuf,
     path: String,
+    refreshed: Mutex<Vec<String>>,
 }
 
 impl Service for Follows {
@@ -71,19 +92,21 @@ impl Service for Follows {
     }
 
     fn refresh(&self, id: &str, view: &str) -> Pending<'_, bool> {
+        self.refreshed.lock().unwrap().push(format!("{id}.{view}"));
         let found = id == "docker" && ["containers", "running"].contains(&view);
         Box::pin(async move { found })
     }
 }
 
 /// A fake `docker` in `dir/bin`: it notes where it ran and what it was asked in `dir/asked`,
-/// prints `dir/ps` for the listing, and restarts `web` only.
+/// prints `dir/ps` for the listing, and restarts `web` only. It names every program by its path,
+/// since the `PATH` it gets holds only its own folder.
 fn fake_docker(dir: &Path) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let (asked, ps) = (dir.join("asked"), dir.join("ps"));
     let script = format!(
-        "#!/bin/sh\nprintf '%s|%s\\n' \"$(pwd -P)\" \"$*\" >> '{}'\ncase \"$*\" in\n  'compose ps --all --format json') exec cat '{}' ;;\n  'compose restart web') echo ' Container shop-web-1  Restarting' >&2 ;;\n  *) echo \"docker: unknown command $*\" >&2; exit 1 ;;\nesac\n",
+        "#!/bin/sh\nprintf '%s|%s\\n' \"$(pwd -P)\" \"$*\" >> '{}'\ncase \"$*\" in\n  'compose ps --all --format json') exec /bin/cat '{}' ;;\n  'compose restart -- web') echo ' Container shop-web-1  Restarting' >&2 ;;\n  *) echo \"docker: unknown command $*\" >&2; exit 1 ;;\nesac\n",
         asked.display(),
         ps.display()
     );
@@ -116,20 +139,24 @@ async fn the_docker_example_lists_and_restarts_through_hive_plugins() {
     let wasm = folder.path().join("plugin.wasm");
     assert_eq!(hive::plugins::check_code(Path::new(BIN), &wasm), Ok(()));
 
+    // The main checkout, and a worktree inside it as Hive makes them.
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
-    let worktree = root.join("shop");
-    std::fs::create_dir(&worktree).unwrap();
-    std::fs::write(root.join("ps"), PS).unwrap();
+    let worktree = root.join(".claude/worktrees/shop");
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::write(root.join("ps"), ps(&worktree, &root)).unwrap();
     let bin = fake_docker(&root);
     let mut config = Config::new(PathBuf::from(BIN));
     config.tick = Duration::from_millis(50);
     let (hosts, _) = Hosts::new(config);
     let watch = tokio::spawn(hosts.clone().watch());
-    hosts.serve(Arc::new(Follows {
+    let service = Arc::new(Follows {
         worktree: worktree.clone(),
-        path: format!("{}:/usr/bin:/bin", bin.display()),
-    }));
+        path: bin.display().to_string(),
+        refreshed: Mutex::new(Vec::new()),
+    });
+    hosts.serve(service.clone());
+    let refreshed = || service.refreshed.lock().unwrap().clone();
     let code = Code {
         id: manifest.id.clone(),
         name: manifest.name.clone(),
@@ -146,7 +173,7 @@ async fn the_docker_example_lists_and_restarts_through_hive_plugins() {
         context: context.clone(),
     };
 
-    // The panel: a row a container, Restart on each.
+    // The panel: a row a container of the worktree's own project, Restart on each.
     let rendered = call(&hosts, &code, render.clone()).await.unwrap();
     let row = |label: &str, detail: &str, state: &str| TreeNode {
         node: ViewNode::Row(ViewRow {
@@ -187,21 +214,23 @@ async fn the_docker_example_lists_and_restarts_through_hive_plugins() {
     };
     assert_eq!(hive::plugins::view::status(&value, &commands), Ok(shown));
 
-    // Restart: the service listed, restarted in the worktree.
+    // Restart: the service listed, restarted in the worktree, the status item asked for again;
+    // the main checkout's service is none of the worktree's.
     let action = |service: &str| PluginCall::OnAction {
         view: "containers".into(),
         action: format!("restart:{service}"),
         context: context.clone(),
     };
     assert_eq!(call(&hosts, &code, action("web")).await, Ok(json!(null)));
+    assert_eq!(refreshed(), ["docker.running"]);
     let failed = call(&hosts, &code, action("api")).await;
     let none = Failure::Said("Docker: no service api in this worktree".into());
     assert_eq!(failed, Err(none));
     let asked = std::fs::read_to_string(root.join("asked")).unwrap();
     let at = worktree.display();
     let ps = format!("{at}|compose ps --all --format json");
-    let expected =
-        [&ps, &ps, &ps, &format!("{at}|compose restart web"), &ps].map(|l| format!("{l}\n"));
+    let restart = format!("{at}|compose restart -- web");
+    let expected = [&ps, &ps, &ps, &restart, &ps].map(|l| format!("{l}\n"));
     assert_eq!(asked, expected.concat());
 
     // The timer: both rendered again.
@@ -210,6 +239,8 @@ async fn the_docker_example_lists_and_restarts_through_hive_plugins() {
         context: context.clone(),
     };
     assert_eq!(call(&hosts, &code, timer).await, Ok(json!(null)));
+    let both = ["docker.running", "docker.containers", "docker.running"];
+    assert_eq!(refreshed(), both);
 
     // What docker prints is untrusted: past what it can read, the panel says so.
     std::fs::write(root.join("ps"), "{\"Service\": [").unwrap();
