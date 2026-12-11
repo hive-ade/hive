@@ -857,6 +857,14 @@ async fn a_setting_is_the_users_value_when_it_fits_else_its_default() {
         get("nope").await,
         error(r#""nope" is not one of its settings"#)
     );
+    // Another plugin declaring the same settings reads its own, never Dusk's (31.2m).
+    let dawn = Current {
+        id: "dawn".into(),
+        ..current(Permissions::default())
+    };
+    let get_dawn = |key: &str| env.ask(dawn.clone(), "get-setting", json!({"key": key}));
+    assert_eq!(get_dawn("label").await, value(json!("d")));
+    assert_eq!(get_dawn("token").await, value(Json::Null));
     kept.set("dusk", "token", None).unwrap();
     assert_eq!(get("token").await, value(Json::Null));
     // What does not fit its declared type or range reads as its default.
