@@ -423,10 +423,11 @@ async fn a_plugin_that_hangs_anywhere_is_stopped_at_its_deadline_and_holds_only_
     assert_eq!(shown, late("Shows", "2s"));
     assert_eq!(heard, late("Hears", "2s"));
     // The program's wait is cut at the render's deadline, from its first host call: never its
-    // own 100 s, nor the 10 s more a new process has to compile the plugin.
+    // own 100 s, nor the 10 s more a new process has to compile the plugin (which would end it
+    // 12 s after it was sent at the earliest, however fast the compile).
     assert_eq!(waited, late("Sleeper", "2s"));
     assert!(
-        started.elapsed() < Duration::from_secs(8),
+        started.elapsed() < Duration::from_secs(12),
         "{:?}",
         started.elapsed()
     );
