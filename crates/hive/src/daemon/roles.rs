@@ -39,9 +39,11 @@ pub(super) enum Place {
     /// followed), the worktree holding it most deeply (`projects::place`) must be of a project
     /// of a shared space.
     Folder(String),
-    /// A file or folder by its path in the worktree (the first): relative, with no `..`; the
-    /// deepest of its folders that exists is checked as a [`Place::Folder`] (a link out of
-    /// the worktree, or into another project's, is refused).
+    /// A file or folder by its path in the worktree (the first): relative, with no `..` and no
+    /// `.git` in any case; the deepest of its folders that exists is checked as a
+    /// [`Place::Folder`] (a link out of the worktree, or into another project's, is refused),
+    /// and, resolved, must not be in the `.git` of the worktree holding it (a link there,
+    /// R32.5.3).
     In(String, String),
     /// A file's new name: one name, no folder.
     Name(String),

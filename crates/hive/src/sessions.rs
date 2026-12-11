@@ -324,13 +324,23 @@ pub(crate) fn normalized(path: &str) -> String {
 
 /// What to type in a terminal to go on with `session` in its folder, as the account it ran as
 /// (12.2): for a POSIX shell or fish (WSL, Linux and macOS, `shell` `None`), else for the
-/// native Windows terminal `shell` (Git Bash as POSIX). `None` when Command Prompt cannot
-/// quote a folder: a `"`, `%`, `!` or control character. Its id needs no quotes ([`valid_id`]).
+/// native Windows terminal `shell` (Git Bash as POSIX). `None` when the shell cannot quote a
+/// folder: a control character in a POSIX shell, fish or Command Prompt, a `\` where fish may
+/// read the line, a `"`, `%` or `!` in Command Prompt. Its id needs no quotes ([`valid_id`]).
 pub fn resume_command(session: &Session, shell: Option<TerminalShell>) -> Option<String> {
     let (cwd, dir) = (session.cwd.as_str(), session.config_dir.as_deref());
     let claude = format!("claude --resume {}", session.id);
     let command = match shell {
         None | Some(TerminalShell::GitBash) => {
+            // fish reads `\'` and `\\` as escapes inside single quotes, POSIX shells do not:
+            // without a backslash the quotes mean the same in both (R32.5.2). Git Bash is never
+            // fish, and its Windows paths hold backslashes. A control character could end a
+            // bracketed paste (ESC `[201~`) or the line itself.
+            let fish = shell.is_none();
+            let odd = |text: &str| text.contains(char::is_control) || fish && text.contains('\\');
+            if odd(cwd) || dir.is_some_and(odd) {
+                return None;
+            }
             let posix = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
             let env = dir.map(|dir| format!("CLAUDE_CONFIG_DIR={} ", posix(dir)));
             format!("cd {} && {}{claude}", posix(cwd), env.unwrap_or_default())
@@ -1637,6 +1647,32 @@ not json
         ] {
             assert_eq!(line(&at(odd, None), cmd), None, "{odd:?}");
             assert_eq!(line(&at(r"C:\r", Some(odd)), cmd), None, "{odd:?}");
+        }
+        // fish reads `\'` and `\\` as escapes inside single quotes, so a folder holding a
+        // backslash gets no line (R32.5.2: `a\';echo PWNED;#` ran `echo` in fish); nor one
+        // holding a control character, which could end a bracketed paste (ESC `[201~`).
+        let fishy = [
+            r"/w/a\';echo PWNED;#",
+            r"/w/a\b",
+            "/w/a\u{1b}[201~b",
+            "/w/a\nb",
+            "/w/a\tb",
+        ];
+        for odd in fishy {
+            assert_eq!(line(&at(odd, None), None), None, "{odd:?}");
+            assert_eq!(line(&at("/r", Some(odd)), None), None, "{odd:?}");
+        }
+        // Git Bash is never fish: its Windows paths keep their backslashes. A control
+        // character is refused there too.
+        assert_eq!(
+            line(&at(r"C:\a b", Some(r"C:\w")), Some(TerminalShell::GitBash)).as_deref(),
+            Some(r"cd 'C:\a b' && CLAUDE_CONFIG_DIR='C:\w' claude --resume s-1")
+        );
+        for odd in &fishy[2..] {
+            for shell in [None, Some(TerminalShell::GitBash)] {
+                assert_eq!(line(&at(odd, None), shell), None, "{odd:?} {shell:?}");
+                assert_eq!(line(&at("/r", Some(odd)), shell), None, "{odd:?} {shell:?}");
+            }
         }
     }
 

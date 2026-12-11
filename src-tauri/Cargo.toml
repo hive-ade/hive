@@ -26,7 +26,6 @@ sha2 = "0.11.1"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-notification = "2.4.0"
 tauri-plugin-opener = "2"
-tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-updater = "2.12.0"
 tauri-plugin-window-state = "2.5.0"
 tokio = { version = "1.53.1", features = ["process", "io-util", "sync", "rt", "macros", "time"] }
@@ -48,3 +47,6 @@ tokio = { version = "1.53.1", features = ["rt-multi-thread"] }
 tauri-winrt-notification = "0.8.1"
 webview2-com = "0.39.1"
 windows-core = "0.62.2"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tauri-plugin-single-instance = "2.5.5"

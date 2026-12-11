@@ -1204,13 +1204,17 @@ impl State {
     }
 
     /// `message` as `session` gets it: a worktree's comments each with what it may do to them
-    /// (29.17); anything else as it is.
+    /// (29.17), a teammate's without those on a file in `.git` (R32.5.3: their lines are of a
+    /// file it may not read); anything else as it is.
     fn with_rights<'m>(&self, session: &Session, message: &'m Control) -> Cow<'m, Control> {
         let Control::Comments { path, comments } = message else {
             return Cow::Borrowed(message);
         };
         let by = self.asking(session);
         let mut comments = comments.clone();
+        if !by.owner {
+            comments.retain(|c| !crate::file::in_git(Path::new(&c.file)));
+        }
         by.rights(&mut comments);
         Cow::Owned(Control::Comments {
             path: path.clone(),
