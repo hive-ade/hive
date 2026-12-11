@@ -115,6 +115,35 @@ async fn a_plugin_that_keeps_crashing_is_turned_off_and_the_apps_told() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_read_of_the_plugins_that_hangs_never_holds_back_a_turn_off_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path(), true);
+    let state = state(dir.path(), "dd bs=1 count=1 2>/dev/null >/dev/null; exit 3");
+    state.reload_plugins().await;
+    let (_app, mut control, _) = test_app(&state, None);
+    let drive = tokio::spawn(drive(state.clone()));
+    // A read of the plugins that does not end (a dev plugin's folder on a mount that no
+    // longer answers).
+    let reading = state.plugins_reload.lock().await;
+    for _ in 0..3 {
+        let failure = state.plugin_hosts.call(&dusk(dir.path()), go()).await;
+        assert!(matches!(failure, Err(Failure::Crashed(_))), "{failure:?}");
+    }
+    // Told while it still reads; the list follows once it is done.
+    let notice = next(&mut control).await;
+    assert!(
+        matches!(&notice, Control::Notice { message } if message.starts_with("Dusk was turned off: ")),
+        "{notice:?}"
+    );
+    drop(reading);
+    let Control::Plugins { plugins } = next(&mut control).await else {
+        panic!("not the plugins");
+    };
+    assert!(plugins[0].stopped.is_some());
+    drive.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_turned_off_for_its_crashes_gives_no_theme_server_grammar_or_element_any_more() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("plugins").join("dusk");
