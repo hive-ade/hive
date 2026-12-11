@@ -163,19 +163,19 @@ A view is shown in the right panel's rail (`place` `panel`, with its `icon` and 
 |---|---|
 | section | A titled group of any nodes |
 | list | A list of rows |
-| row | A label, what follows it (`detail`), an icon, a short badge (32 characters), a state colour, and up to 8 buttons, each calling `on-action` with its `id` |
+| row | A label, what follows it (`detail`), an icon, a short badge (32 characters), a state colour, and up to 8 buttons, each with a label and calling `on-action` with its `id` |
 | table | Column headings (at most 32) and rows of cells (at most 2,000 rows, each no more cells than columns) |
 | text | Plain text, never read as Markdown or HTML; line ends kept |
-| markdown | Markdown, at most 32 KiB: no raw HTML, no image loaded, a link only when `https://` (opened in your browser) |
-| button | A label and an action id for `on-action`; `normal`, `primary` or `danger` (which asks "<label>?" first) |
+| markdown | Markdown, at most 32 KiB (cut past it, ending in `…`): no raw HTML, no image loaded, a link only when `https://` (opened in your browser); at most 1,024 links |
+| button | A label (never empty) and an action id for `on-action`; `normal`, `primary` or `danger` (which asks "<label>?" first) |
 | empty | What a view with nothing to show says |
 | progress | A label and a percentage (0–100), or none while it cannot say how far |
 
-Hive checks every render before showing it, and shows why instead of any of it when one passes a limit: 5,000 nodes, 16 deep, 256 KiB as JSON, a table or row past its size, a progress past 100, an icon or a state not in the lists below, an action id that is not 1–256 bytes, a Markdown link to anything but `https://` (`javascript:`, `data:`, `file:`, `http:`, `mailto:`). Texts are clipped at 1,024 characters, ending in `…`. A view is rendered when it is shown, after each of its actions, when the code calls `refresh-view`, and when the plugin changes; at most 10 times a second.
+Hive checks every render before showing it, and shows why instead of any of it when one passes a limit: 5,000 nodes, 16 deep, 256 KiB as JSON, a table or row past its size, a progress past 100, an icon or a state not in the lists below, an action id that is not 1–256 bytes, a button or a row's button with an empty label, a Markdown link to anything but `https://` (`javascript:`, `data:`, `file:`, `http:`, `mailto:`), a Markdown node with more than 1,024 links, or a link longer than 2,048 bytes (counted from its `(`, `:` or `<`, blanks before the destination included; a destination in `<…>` runs to its `>`). Texts are clipped at 1,024 characters and Markdown at 32 KiB, each ending in `…`; a text node and Markdown keep their line ends, every other text but a tooltip is one line. A view is rendered when it is shown, after each of its actions, when the code calls `refresh-view`, and when the plugin changes; at most 10 times a second.
 
 ### Status items
 
-A status item is shown on its `side` of the status bar. Its content is what the code's `render-status` returns: a text (48 characters), an icon, a tooltip (256), a state colour (a dot), and one of the plugin's commands, run on a click.
+A status item is shown on its `side` of the status bar. Its content is what the code's `render-status` returns: a text (48 characters, one line), an icon, a tooltip (256 characters; its line breaks kept), a state colour (a dot), and one of the plugin's commands, run on a click. The text may be empty only with an icon and a tooltip that is not blank: the icon shows alone, and the tooltip names it. A status with neither is refused: the bar shows a warning mark, with why as its tooltip.
 
 ### Icons and states
 
@@ -269,8 +269,8 @@ A host call fails with `denied` (not granted, or past the grant), `unsupported` 
 | A host call's arguments | 2 MiB | The host call fails, never sent |
 | What the process sends | 16 MiB a second | The process is ended: a crash |
 | Crashes | 3 within 10 minutes | The plugin's code is turned off ("turned off" in Settings → Plugins, with why and **Turn on again**) |
-| Processes | 8 plugins at once | The one idle longest is stopped |
-| Idle | 5 minutes without a call or a view shown | The process is stopped; the next call starts it again |
+| Processes | 8 plugins at once, those showing a view or status item included | The one idle longest, neither busy nor showing anything, is stopped; when there is none, the new one cannot start ("<name> cannot start: 8 plugins are running, each busy or showing a view") |
+| Idle | 5 minutes without a call or a view or status item shown | The process is stopped; the next call starts it again |
 | Calls of one plugin waiting | 16 | One more is refused ("busy") |
 
 A new process's first call has 10 s more than its own time (the plugin is compiled first), and a call after a crash or a timeout 2 s more (a new instance starts first).

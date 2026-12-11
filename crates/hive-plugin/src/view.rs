@@ -8,9 +8,11 @@
 //! these is passed: 5,000 nodes, 16 deep, 256 KiB as JSON, a table of 32 columns and 2,000 rows
 //! (a row at most as many cells as columns), 8 buttons on a row, a progress past 100, an icon
 //! not in Hive's set, a state not one of the theme's, an action id of more than 256 bytes, a
-//! Markdown link that is not `https://`. Texts are clipped (1,024 characters; a badge 32, a
-//! status item's text 48 and its tooltip 256; Markdown 32 KiB). `docs/plugins.md` lists the
-//! icons and states.
+//! button or a row's button with an empty label, a Markdown link that is not `https://`, more
+//! than 1,024 links in a Markdown node or one longer than 2,048 bytes, a status item with no
+//! text and no icon with a tooltip. Texts are clipped, ending in `…` (1,024 characters; a badge
+//! 32, a status item's text 48 and its tooltip 256; Markdown 32 KiB); only a text node,
+//! Markdown and a tooltip keep their line ends. `docs/plugins.md` lists the icons and states.
 
 pub use crate::__private::bindings::hive::plugin::types::{
     Button, ButtonStyle, Node as Item, Progress, Row, RowAction, Status, Table, ViewItem,
@@ -37,7 +39,7 @@ pub enum Node {
     Table(Table),
     /// Plain text: never read as Markdown or HTML; its line ends are kept.
     Text(String),
-    /// Markdown: no raw HTML, no image loaded, links only to `https://`.
+    /// Markdown, at most 32 KiB: no raw HTML, no image loaded, links only to `https://`.
     Markdown(String),
     Button(Button),
     /// What a view with nothing to show says.
@@ -195,7 +197,8 @@ impl Row {
         self
     }
 
-    /// A button `label` on the row, whose click calls [`crate::Plugin::on_action`] with `id`.
+    /// A button `label` (never empty) on the row, whose click calls
+    /// [`crate::Plugin::on_action`] with `id`.
     pub fn action(mut self, id: impl Into<String>, label: impl Into<String>) -> Self {
         let (id, label) = (id.into(), label.into());
         self.actions.push(RowAction { id, label });
@@ -220,7 +223,8 @@ impl Table {
 }
 
 impl Button {
-    /// A plain button `label`, whose click calls [`crate::Plugin::on_action`] with `action`.
+    /// A plain button `label` (never empty), whose click calls [`crate::Plugin::on_action`]
+    /// with `action`.
     pub fn new(label: impl Into<String>, action: impl Into<String>) -> Self {
         Button {
             label: label.into(),
@@ -261,7 +265,8 @@ impl Progress {
 }
 
 impl Status {
-    /// A status item showing `text` (48 characters), and nothing else yet.
+    /// A status item showing `text` (48 characters), and nothing else yet. `text` may be empty
+    /// only with an [`icon`](Status::icon) and a [`tooltip`](Status::tooltip): the icon alone.
     pub fn new(text: impl Into<String>) -> Self {
         Status {
             text: text.into(),
@@ -278,7 +283,7 @@ impl Status {
         self
     }
 
-    /// What it says on hover (256 characters).
+    /// What it says on hover (256 characters, line breaks kept).
     pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
         self.tooltip = Some(tooltip.into());
         self
