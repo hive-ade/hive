@@ -253,8 +253,11 @@ test("delete asks first; a refusal shows why and offers to force it", () => {
   expect(dialog.open).toBe(true);
   expect(dialog.textContent).toContain(`Delete fix-login and its folder ${login.path}?`);
   expect(dialog.textContent).toContain(`The branch ${login.branch} is kept.`);
+  // Destructive: Cancel has the focus, so Enter cancels (R32.4.1).
+  const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
   const submit = within(dialog).getByRole("button", { name: "Delete" });
-  expect(document.activeElement).toBe(submit);
+  submit.focus();
   fireEvent.click(submit);
   expect(remove).toHaveBeenLastCalledWith(login.path, false);
 
@@ -271,6 +274,8 @@ test("delete asks first; a refusal shows why and offers to force it", () => {
   const message = "contains modified or untracked files, use --force to delete it";
   act(() => apply({ type: "remove_worktree_failed", path: login.path, message }));
   expect(within(dialog).getByRole("alert").textContent).toBe(message);
+  // The button now forces: the focus goes back to Cancel, so a second Enter deletes nothing.
+  expect(document.activeElement).toBe(cancel);
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete anyway" }));
   expect(remove).toHaveBeenLastCalledWith(login.path, true);
 
@@ -413,6 +418,8 @@ test("the project menu removes merged worktrees without changes, each with its r
     within(dialog).getByRole("checkbox", { name: new RegExp(`^${name}`) });
   const submit = () => within(dialog).getByRole("button", { name: /^Remove/ }) as HTMLButtonElement;
   expect(within(dialog).getAllByRole("checkbox")).toHaveLength(2);
+  // Destructive: Close has the focus, so Enter removes nothing (R32.4.1).
+  expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
   expect([box("a"), box("b")].map((c) => (c as HTMLInputElement).checked)).toEqual([true, true]);
   expect(submit().textContent).toBe("Remove (2)");
   fireEvent.click(box("b"));

@@ -380,7 +380,8 @@ export function RemoveMergedDialog() {
     <dialog
       className="dialog"
       aria-labelledby="remove-merged-title"
-      ref={showModal("button[type=submit]")}
+      // Destructive: Close has the focus, so Enter removes nothing (R32.4.1).
+      ref={showModal(".secondary")}
       onClose={close}
     >
       <form
@@ -461,6 +462,22 @@ export const showModal = (focus: string) => (dialog: HTMLDialogElement | null) =
 };
 
 /**
+ * The ref of a dialog that deletes (R32.4.1): it opens with Cancel (`.secondary`) focused, as
+ * `ConfirmDialog` does, so Enter cancels. A refusal (`refused`) turns its button into
+ * "… anyway" (`--force`): the focus goes back to Cancel, so a second Enter forces nothing.
+ */
+export function useCancelFocus(refused: string | null) {
+  const dialog = useRef<HTMLDialogElement | null>(null);
+  useEffect(() => {
+    if (refused) dialog.current?.querySelector<HTMLElement>(".secondary")?.focus();
+  }, [refused]);
+  return (node: HTMLDialogElement | null) => {
+    dialog.current = node;
+    showModal(".secondary")(node);
+  };
+}
+
+/**
  * Deleting a worktree from its menu. The first attempt is plain `git worktree remove`; when the
  * service refuses it (changes, or a process working there) the reason shows and the button
  * becomes "Delete anyway" (`--force`). The branch is always kept.
@@ -468,15 +485,11 @@ export const showModal = (focus: string) => (dialog: HTMLDialogElement | null) =
 export function RemoveWorktreeDialog() {
   const w = useHive((s) => findWorktree(s.projects, s.modalWorktree));
   const failure = useHive((s) => s.worktreeDialog.failure);
+  const failed = w && failure?.path === w.path && failure.name === null ? failure.message : null;
+  const ref = useCancelFocus(failed);
   if (!w) return null;
-  const failed = failure?.path === w.path && failure.name === null ? failure.message : null;
   return (
-    <dialog
-      className="dialog"
-      aria-labelledby="remove-worktree-title"
-      ref={showModal("button[type=submit]")}
-      onClose={close}
-    >
+    <dialog className="dialog" aria-labelledby="remove-worktree-title" ref={ref} onClose={close}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
