@@ -1686,10 +1686,9 @@ fn huge_once_it_has_a_child(pgid: u32) -> u64 {
         .get()
         .and_then(|file| std::fs::read_to_string(file).ok());
     let pid = Pid::from_raw(i32::try_from(pgid).unwrap());
-    match child.is_some_and(|child| child.ends_with('\n')) && getpgid(Some(pid)) == Ok(pid) {
-        true => u64::MAX,
-        false => 0,
-    }
+    let ready = child.is_some_and(|child| child.ends_with('\n')) && getpgid(Some(pid)) == Ok(pid);
+    // On one line: whether a poll comes before the child is started depends on timing.
+    u64::MAX * u64::from(ready)
 }
 
 #[cfg(unix)]
