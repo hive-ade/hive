@@ -90,7 +90,9 @@ export const MOCK_HOVER =
  * What the fake TypeScript server completes (31.5), in its order: typing `cons` shows what
  * the human's screenshot of Zed shows. `text` is what accepting inserts (a snippet already made
  * plain text by the service), `docs` the selected item's Markdown, `import` an edit at the
- * file's start that comes when it is resolved.
+ * file's start that comes when it is resolved. `const`'s docs only repeat its label, as the
+ * real server's (32.11's screenshot); `quickS` and `drawEvery` match two items each, a list of
+ * short labels and one whose label is long, for the popup's layout (32.11).
  */
 export const MOCK_COMPLETIONS: {
   label: string;
@@ -99,7 +101,7 @@ export const MOCK_COMPLETIONS: {
   docs?: string;
   import?: string;
 }[] = [
-  { label: "const", detail: null },
+  { label: "const", detail: null, docs: "```typescript\nconst\n```" },
   {
     label: "console",
     detail: "var console: Console",
@@ -132,6 +134,19 @@ export const MOCK_COMPLETIONS: {
     docs: "```typescript\nfunction formatPrice(cents: number): string\n```\n\nFormats a price in cents.",
     import: 'import { formatPrice } from "./price";\n',
   },
+  {
+    label: "quickSort",
+    detail: "function quickSort(xs: number[]): number[]",
+    docs: "```typescript\nfunction quickSort(xs: number[]): number[]\n```",
+  },
+  { label: "quickSelect", detail: null },
+  {
+    label:
+      "drawEveryPendingFrameOfTheWholeWindowAfterTheLayoutHasSettledDownAgainAndTheFontsLoaded",
+    detail: "function drawEveryPendingFrame(): void",
+    docs: "```typescript\nfunction drawEveryPendingFrame(): void\n```\n\nDraws every pending frame of the whole window once its layout has settled down again and its fonts have loaded, so that nothing is measured twice.",
+  },
+  { label: "drawEveryFrame", detail: null },
 ];
 
 /** The fake service's language for a file, by its name (the service decides it). */
