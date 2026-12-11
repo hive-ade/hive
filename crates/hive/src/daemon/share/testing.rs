@@ -17,17 +17,27 @@ pub fn gid() -> u32 {
 /// A shareable service in `dir` whose users are `users` (uid, name); its groups are this
 /// process's, named `team` and `crew`, and one it is not in, `gone`.
 pub fn shared(dir: &std::path::Path, users: &[(u32, &str)]) -> Arc<State> {
-    let fake = sharing::Fake {
+    shared_with(dir, Arc::new(fake(users)))
+}
+
+/// The host's users `users` (uid, name), in this process's groups `team` and `crew`, and one it
+/// is not in, `gone`.
+pub fn fake(users: &[(u32, &str)]) -> sharing::Fake {
+    sharing::Fake {
         users: users.iter().map(|(id, n)| (*id, (*n).to_owned())).collect(),
         groups: vec![
             (gid(), "team".into()),
             (gid(), "crew".into()),
             (4_000_000_000, "gone".into()),
         ],
-    };
+    }
+}
+
+/// [`shared`], its host's users `users`.
+pub fn shared_with(dir: &std::path::Path, users: Arc<dyn Users>) -> Arc<State> {
     let share = Share::new(
         Store::load(dir.join("sharing.json")),
-        Arc::new(fake),
+        users,
         dir.join("tmp"),
         true,
     );

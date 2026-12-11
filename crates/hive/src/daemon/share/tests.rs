@@ -4007,9 +4007,37 @@ async fn the_driver_hands_a_terminal_over_and_its_driver_opener_or_owner_takes_i
     state.end_sharing();
 }
 
+/// `work` on a thread of its own, in this runtime: its answer, sent when it is done. A hang
+/// fails the test that waits for it ([`answer_in_time`]), its thread left behind, instead of
+/// hanging the suite.
+fn on_a_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::sync::mpsc::Receiver<T> {
+    let (answer, answered) = std::sync::mpsc::channel();
+    let runtime = tokio::runtime::Handle::current();
+    std::thread::spawn(move || {
+        let _entered = runtime.enter();
+        let _ = answer.send(work());
+    });
+    answered
+}
+
+/// What [`on_a_thread`]'s work answered, within 5 s.
+fn answer_in_time<T: std::fmt::Debug>(answered: &std::sync::mpsc::Receiver<T>) -> T {
+    let answer = tokio::task::block_in_place(|| answered.recv_timeout(Duration::from_secs(5)));
+    answer.expect("answered in time")
+}
+
+/// The group of the open shared socket.
+fn open_group(state: &State) -> Option<String> {
+    let open = lock(&state.share.open);
+    open.as_ref().map(|open| open.group.clone())
+}
+
 /// R32.5.5 (32.14): a new group with the space a teammate drives a handed-over terminal in
-/// unshared, in one save, gives it back to its opener and opens the socket for the new group,
-/// in time: it never locks the shared socket's state again on the thread that holds it.
+/// unshared, in one save, gives it back to its opener, who is told so, and opens the socket for
+/// the new group, in time: it never locks the shared socket's state again on the thread that
+/// holds it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_group_unsharing_the_space_a_teammate_drives_in_gives_the_terminal_back_in_time() {
     let tmp = tempfile::tempdir().unwrap();
@@ -4032,28 +4060,152 @@ async fn a_new_group_unsharing_the_space_a_teammate_drives_in_gives_the_terminal
     state.hand_over(&alice, 1, ("bob".into(), None)).await;
     assert!(state.drives(&bob, 5));
     drained_frames(&mut to_alice);
-    // The group `crew` and no space, in one save, on a thread of its own: a hang fails the test
-    // (its thread is left behind) instead of hanging the suite.
+    // The group `crew` and no space, in one save.
     let regroup = Sharing {
         group: "crew".into(),
         ..on(vec![person("bob", collaborator)])
     };
-    let (answer, answered) = std::sync::mpsc::channel();
-    let (runtime, applying) = (tokio::runtime::Handle::current(), state.clone());
-    std::thread::spawn(move || {
-        let _entered = runtime.enter();
-        let _ = answer.send(applying.set_sharing(regroup));
-    });
-    let reply = tokio::task::block_in_place(|| answered.recv_timeout(Duration::from_secs(5)));
-    assert!(matches!(reply, Ok(Control::Sharing { .. })), "{reply:?}");
-    // Back to alice, its opener; the socket is open for `crew`.
+    let applying = state.clone();
+    let reply = answer_in_time(&on_a_thread(move || applying.set_sharing(regroup)));
+    assert!(matches!(reply, Control::Sharing { .. }), "{reply:?}");
+    // Back to alice, its opener, and her app is told; the socket is open for `crew`.
     assert!(state.drives(&alice, 5));
     assert!(!state.drives(&bob, 5));
-    let open = lock(&state.share.open)
-        .as_ref()
-        .map(|open| open.group.clone());
-    assert_eq!(open.as_deref(), Some("crew"));
+    let owner = state.owner_author().login;
+    let told = driving_on(&drained_frames(&mut to_alice).0, 1);
+    assert!(told.contains(&(owner, true)), "{told:?}");
+    assert_eq!(open_group(&state).as_deref(), Some("crew"));
     state.end_sharing();
+}
+
+/// The host's users as [`fake`]'s, whose group lookup, once armed, waits until let go: an
+/// apply held between the old socket's close and the new one's opening.
+struct Gated {
+    fake: sharing::Fake,
+    armed: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+}
+
+impl Gated {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            fake: fake(&[(me(), "bob")]),
+            armed: Mutex::default(),
+        })
+    }
+
+    /// The next lookup waits: told when it is reached, and what lets it go.
+    fn arm(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (reached, reaching) = std::sync::mpsc::channel();
+        let (go, going) = std::sync::mpsc::channel();
+        *lock(&self.armed) = Some((reached, going));
+        (reaching, go)
+    }
+}
+
+impl Users for Gated {
+    fn name(&self, uid: u32) -> Option<String> {
+        self.fake.name(uid)
+    }
+    fn uid(&self, name: &str) -> Option<u32> {
+        self.fake.uid(name)
+    }
+    fn groups(&self) -> Vec<(u32, String)> {
+        let armed = lock(&self.armed).take();
+        if let Some((reached, going)) = armed {
+            let _ = reached.send(());
+            let _ = going.recv_timeout(Duration::from_secs(10));
+        }
+        self.fake.groups()
+    }
+}
+
+/// A service in `dir` whose users are `gated`, shared with bob, a Collaborator, for the group
+/// `team`, no space shared.
+fn gated_share(dir: &std::path::Path, gated: &Arc<Gated>) -> Arc<State> {
+    let state = shared_with(dir, gated.clone());
+    let sharing = on(vec![person("bob", ShareRole::Collaborator)]);
+    state.share.store.set(sharing).unwrap();
+    tokio::task::block_in_place(|| state.apply_sharing());
+    state
+}
+
+/// The group in the Sharing settings is now `group`, applied on a thread of its own.
+fn regroup(state: &Arc<State>, group: &str) -> std::sync::mpsc::Receiver<()> {
+    let sharing = Sharing {
+        group: group.into(),
+        ..state.share.store.get()
+    };
+    state.share.store.set(sharing).unwrap();
+    let applying = state.clone();
+    on_a_thread(move || applying.apply_sharing())
+}
+
+/// 32.14: while the group changes, from the old socket's close to the new one's opening, the
+/// service is shared, as when its callers waited for the new socket: a terminal opened then
+/// can be watched.
+#[tokio::test(flavor = "multi_thread")]
+async fn while_the_group_changes_the_service_is_shared_and_a_terminal_opened_then_rings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let gated = Gated::new();
+    let state = gated_share(tmp.path(), &gated);
+    let shared_repo = repo(tmp.path(), "shared");
+    state.projects.add(&shared_repo).unwrap();
+    let (alice, _to_alice, _alice_out) = super::super::test_app(&state, None);
+    let (reached, go) = gated.arm();
+    let applied = regroup(&state, "crew");
+    answer_in_time(&reached);
+    assert_eq!(open_group(&state), None);
+    assert!(state.shared());
+    state.open(&alice, 4, &shared_repo, (80, 24), None).await;
+    let rings: Vec<bool> = (state.inputs().values())
+        .map(|(_, output)| output.has_ring())
+        .collect();
+    assert_eq!(rings, [true]);
+    go.send(()).unwrap();
+    answer_in_time(&applied);
+    assert_eq!(open_group(&state).as_deref(), Some("crew"));
+    assert!(state.shared());
+    state.close_terminal(&alice, 4).await;
+    // A group this process is not in: nothing opens, and the service is not shared.
+    answer_in_time(&regroup(&state, "gone"));
+    assert_eq!(open_group(&state), None);
+    assert!(!state.shared());
+    state.end_sharing();
+}
+
+/// 32.14: another apply, and the end of sharing, wait for a group change under way: one new
+/// opening only, and the end closes the one it opened.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_apply_and_the_end_of_sharing_wait_for_a_group_change_under_way() {
+    let tmp = tempfile::tempdir().unwrap();
+    let gated = Gated::new();
+    let state = gated_share(tmp.path(), &gated);
+    let openings = || state.share.generation.load(Ordering::SeqCst);
+    let before = openings();
+    let (reached, go) = gated.arm();
+    let first = regroup(&state, "crew");
+    answer_in_time(&reached);
+    let applying = state.clone();
+    let second = on_a_thread(move || applying.apply_sharing());
+    // Time for it to reach the lock: never a failure when it is late.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    go.send(()).unwrap();
+    answer_in_time(&first);
+    answer_in_time(&second);
+    assert_eq!(openings(), before + 1);
+    assert_eq!(open_group(&state).as_deref(), Some("crew"));
+    // The end while the group changes again: nothing left open.
+    let (reached, go) = gated.arm();
+    let applied = regroup(&state, "team");
+    answer_in_time(&reached);
+    let ending = state.clone();
+    let ended = on_a_thread(move || ending.end_sharing());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    go.send(()).unwrap();
+    answer_in_time(&applied);
+    answer_in_time(&ended);
+    assert_eq!(open_group(&state), None);
+    assert!(!socket(&state).exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

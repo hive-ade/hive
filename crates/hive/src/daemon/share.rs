@@ -18,7 +18,7 @@
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -77,9 +77,12 @@ pub(super) struct Share {
     unavailable: Option<&'static str>,
     /// The shared folders' parent ([`sharing::root`]).
     root: PathBuf,
-    /// Held while the socket is closed or opened again (and while it ends), so applies run one
-    /// at a time though `open` is let go while the terminals ring and rescope (R32.5.5).
+    /// Held while the socket is closed or opened again, and while it ends: one at a time,
+    /// though `open` is let go while the terminals ring and rescope (R32.5.5).
     applying: Mutex<()>,
+    /// Whether a new group's (or the first) socket is being opened: the service counts as
+    /// shared meanwhile, as when `open` stayed locked and its callers waited for the new one.
+    regrouping: AtomicBool,
     open: Mutex<Option<Open>>,
     /// Why sharing is on but its socket is not open; none while sharing is off.
     error: Mutex<Option<String>>,
@@ -251,6 +254,7 @@ impl Share {
             unavailable: (!can).then_some(UNAVAILABLE),
             root,
             applying: Mutex::default(),
+            regrouping: AtomicBool::new(false),
             open: Mutex::default(),
             error: Mutex::default(),
             guests: Mutex::default(),
@@ -624,7 +628,7 @@ impl State {
     }
 
     /// [`State::apply_sharing`]'s socket: closed, or opened again for another group (`wanted`,
-    /// none while sharing is off); its opening now. One apply at a time.
+    /// none while sharing is off); its opening now. One at a time ([`Share::applying`]).
     fn reopen(self: &Arc<Self>, wanted: Option<&String>) -> Option<u64> {
         let share = &self.share;
         let _applying = lock(&share.applying);
@@ -634,6 +638,9 @@ impl State {
                 *lock(&share.error) = None;
             }
             let changed = open.as_ref().map(|open| &open.group) != wanted;
+            let regroup = changed.then_some(wanted).flatten();
+            // Shared from before the old socket closes until the new one is stored.
+            share.regrouping.store(regroup.is_some(), Ordering::SeqCst);
             if changed {
                 if let Some(old) = open.take() {
                     old.task.abort();
@@ -641,36 +648,40 @@ impl State {
                 }
                 *lock(&share.error) = None;
             }
-            changed.then_some(wanted).flatten()
+            regroup
         };
         if let Some(group) = regroup {
             // Its terminals can be watched once it accepts anyone, never what they printed
-            // before (29.14a). Not with `open` held: a terminal leaving the scope goes back to
-            // its opener, who is told so only while the service is shared, which locks `open`
-            // (R32.5.5). Meanwhile the service is not shared, as with `open` held.
+            // before (29.14a). Not with `open` held (R32.5.5): a terminal leaving the scope goes
+            // back to its opener, who is told so while the service is shared ([`State::shared`]
+            // locks `open`). Nor the group lookup, which may block (sssd, LDAP).
             self.ring_all();
             self.rescope(true);
+            let gid = self.gid_of(group);
             let mut open = lock(&share.open);
-            match self.open_shared(group) {
+            match gid.and_then(|gid| self.open_shared(group, gid)) {
                 Ok(opened) => *open = Some(opened),
                 Err(err) => {
                     eprintln!("hive: cannot share this Hive: {err}");
                     *lock(&share.error) = Some(err);
                 }
             }
+            share.regrouping.store(false, Ordering::SeqCst);
         }
         lock(&share.open).as_ref().map(|open| open.generation)
     }
 
-    /// The shared socket for `group`, accepting teammates, as a new opening.
-    fn open_shared(self: &Arc<Self>, group: &str) -> Result<Open, String> {
-        let share = &self.share;
-        let found = share
-            .users
-            .groups()
-            .into_iter()
-            .find(|(_, name)| name == group);
+    /// The id of `group`, one this process is in.
+    fn gid_of(&self, group: &str) -> Result<u32, String> {
+        let groups = self.share.users.groups();
+        let found = groups.into_iter().find(|(_, name)| name == group);
         let (gid, _) = found.ok_or_else(|| format!("you are no longer in the group {group:?}"))?;
+        Ok(gid)
+    }
+
+    /// The shared socket for `group` (of id `gid`), accepting teammates, as a new opening.
+    fn open_shared(self: &Arc<Self>, group: &str, gid: u32) -> Result<Open, String> {
+        let share = &self.share;
         let uid = nix::unistd::getuid().as_raw();
         let dir = sharing::dir(&share.root, uid);
         let (listener, id) = sharing::open(&dir, uid, gid).map_err(|err| err.to_string())?;
@@ -690,9 +701,9 @@ impl State {
         })
     }
 
-    /// Whether the shared socket is open (`welcome.shared`).
+    /// Whether the shared socket is open, or being opened for a new group (`welcome.shared`).
     pub(super) fn shared(&self) -> bool {
-        lock(&self.share.open).is_some()
+        self.share.regrouping.load(Ordering::SeqCst) || lock(&self.share.open).is_some()
     }
 
     /// The service ends: the shared socket and folder go, and every teammate's connection.
