@@ -1628,9 +1628,14 @@ fn checker(dir: &Path, body: &str) -> PathBuf {
 fn the_code_is_checked_by_hive_plugins() {
     let dir = temp();
     let wasm = dir.path().join(WASM);
+    // With nothing of the service's environment, in the temporary folder.
+    let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
     let fits = checker(
         dir.path(),
-        r#"[ "$1" = check ] && [ "$2" = "$(dirname "$0")/plugin.wasm" ] && echo ok >&2"#,
+        &format!(
+            r#"[ "$1" = check ] && [ "$2" = "$(dirname "$0")/plugin.wasm" ] && [ -z "$HOME" ] && [ "$(pwd -P)" = '{}' ] && echo ok >&2"#,
+            tmp.display()
+        ),
     );
     assert_eq!(check_code(&fits, &wasm), Ok(()));
     let missing = checker(
@@ -1652,13 +1657,74 @@ fn the_code_is_checked_by_hive_plugins() {
     assert!(why.starts_with(&start), "{why}");
     let slow = checker(dir.path(), "exec sleep 30");
     let started = std::time::Instant::now();
-    let why = check_code_within(&slow, &wasm, std::time::Duration::from_millis(100));
+    let briefly = Watch {
+        time: std::time::Duration::from_millis(100),
+        ..Watch::default()
+    };
+    let why = check_code_within(&slow, &wasm, &briefly);
     assert_eq!(
         why,
         Err("plugin.wasm: checking it took longer than 100ms".into())
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
     assert_eq!(CODE_CHECK_TIME, std::time::Duration::from_secs(60));
+    let watch = Watch::default();
+    assert_eq!(watch.time, CODE_CHECK_TIME);
+    assert_eq!(watch.most, host::MEMORY_LIMIT);
+}
+
+/// Where [`huge_once_it_has_a_child`]'s checker writes the id of its child.
+#[cfg(unix)]
+static CHILD_PID: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The memory of the group `pgid`: past any limit once its checker has started its child, and
+/// only when it is a group of its own, led by `pgid`.
+#[cfg(unix)]
+fn huge_once_it_has_a_child(pgid: u32) -> u64 {
+    use nix::unistd::{Pid, getpgid};
+    let child = CHILD_PID
+        .get()
+        .and_then(|file| std::fs::read_to_string(file).ok());
+    let pid = Pid::from_raw(i32::try_from(pgid).unwrap());
+    match child.is_some_and(|child| child.ends_with('\n')) && getpgid(Some(pid)) == Ok(pid) {
+        true => u64::MAX,
+        false => 0,
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_check_past_the_memory_a_plugin_may_use_is_ended_with_its_group() {
+    let dir = temp();
+    let wasm = dir.path().join(WASM);
+    // It starts a child of its own, then waits for it.
+    let pid = dir.path().join("pid");
+    CHILD_PID.set(pid.clone()).unwrap();
+    let script = format!("sleep 30 & echo $! > '{}'; wait", pid.display());
+    let growing = checker(dir.path(), &script);
+    let watch = Watch {
+        time: std::time::Duration::from_secs(10),
+        memory: huge_once_it_has_a_child,
+        ..Watch::default()
+    };
+    let why =
+        "plugin.wasm: compiling it takes more than 256 MiB of memory, more than a plugin may use";
+    assert_eq!(check_code_within(&growing, &wasm, &watch), Err(why.into()));
+    // Its child went with it.
+    let child = std::fs::read_to_string(&pid).unwrap();
+    let child = nix::unistd::Pid::from_raw(child.trim().parse().unwrap());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while nix::sys::signal::kill(child, None).is_ok() {
+        assert!(std::time::Instant::now() < deadline, "its child still runs");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // At the limit, it is not.
+    let fits = checker(dir.path(), "exit 0");
+    let at_most = Watch {
+        memory: |_| host::MEMORY_LIMIT,
+        ..Watch::default()
+    };
+    assert_eq!(check_code_within(&fits, &wasm, &at_most), Ok(()));
 }
 
 #[cfg(unix)]

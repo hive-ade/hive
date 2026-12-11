@@ -128,7 +128,7 @@ fn runnable(program: &std::path::Path) -> bool {
 }
 
 /// The memory of the process group `pgid` on this machine.
-fn system_memory(pgid: u32) -> u64 {
+pub(crate) fn system_memory(pgid: u32) -> u64 {
     let pgrp = i32::try_from(pgid).unwrap_or_default();
     crate::procs::group_memory(crate::procs::Source::System, pgrp)
 }
