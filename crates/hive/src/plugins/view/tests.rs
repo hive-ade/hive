@@ -632,3 +632,59 @@ fn buttons_and_status_items_need_a_label() {
         (String::new(), Some("box".into()), Some("3 running".into()))
     );
 }
+
+/// `docs/plugins.md`, the plugin authors' documentation (31.2j).
+const DOCS: &str = include_str!("../../../../../docs/plugins.md");
+
+/// `n` as the docs write it: `5,000`.
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// What `docs` should say of each cap a render or a status item is checked against, and of
+/// every icon and state, that it does not.
+fn caps_not_in(docs: &str) -> Vec<String> {
+    let caps = [
+        format!("{} nodes", thousands(NODE_LIMIT)),
+        format!("{DEPTH_LIMIT} deep"),
+        format!("{} KiB as JSON", VIEW_BYTES >> 10),
+        format!("clipped at {} characters", thousands(TEXT_CHARS)),
+        format!("a short badge ({BADGE_CHARS} characters)"),
+        format!("Markdown, at most {} KiB", MARKDOWN_BYTES >> 10),
+        format!("more than {} links", thousands(LINK_LIMIT)),
+        format!("longer than {} bytes", thousands(LINK_BYTES)),
+        format!("at most {} rows", thousands(TABLE_ROWS)),
+        format!("Column headings (at most {TABLE_COLUMNS})"),
+        format!("up to {ROW_ACTIONS} buttons"),
+        format!("1–{ACTION_BYTES} bytes"),
+        format!("a text ({STATUS_CHARS} characters"),
+        format!("a tooltip ({TOOLTIP_CHARS} characters"),
+        format!("at most {} times a second", crate::plugins::shown::RENDERS),
+    ];
+    let names = ICONS.iter().chain(&STATES).map(|name| format!("`{name}`"));
+    caps.into_iter()
+        .chain(names)
+        .filter(|said| !docs.contains(said.as_str()))
+        .collect()
+}
+
+#[test]
+fn the_docs_give_every_cap_icon_and_state() {
+    assert_eq!(thousands(32), "32");
+    assert_eq!(thousands(1024), "1,024");
+    assert_eq!(thousands(1_234_567), "1,234,567");
+    assert_eq!(caps_not_in(DOCS), Vec::<String>::new());
+    // A cap the docs give otherwise, or an icon they leave out, is missed.
+    let other = DOCS.replace("more than 1,024 links", "more than 512 links");
+    assert_eq!(caps_not_in(&other), ["more than 1,024 links"]);
+    let other = DOCS.replace("`x-circle`", "x-circle");
+    assert_eq!(caps_not_in(&other), ["`x-circle`"]);
+}

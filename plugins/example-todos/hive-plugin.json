@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "api": "1.0",
+  "id": "todos",
+  "name": "TODOs",
+  "version": "0.1.0",
+  "description": "The files at the root of the worktree that mention TODO.",
+  "permissions": { "files": "read" },
+  "commands": [{ "id": "refresh", "label": "Refresh" }],
+  "views": [{ "id": "todos", "label": "TODOs", "icon": "list", "place": "panel" }],
+  "status": [{ "id": "count", "side": "right" }],
+  "events": { "file-saved": true }
+}

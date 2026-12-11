@@ -1095,3 +1095,100 @@ fn a_line_is_trimmed_and_code_is_counted() {
     assert_eq!(line("  x  ", 1).as_deref(), Some("x"));
     assert_eq!(line("xy", 1), None);
 }
+
+/// `docs/plugins.md`, the plugin authors' documentation (31.2j).
+const DOCS: &str = include_str!("../../../../../docs/plugins.md");
+/// The plugin API's WIT.
+const WIT: &str = include_str!("../../../../hive-plugins/wit/plugin.wit");
+
+/// The first cell of each row of the tables of `docs`.
+fn first_cells(docs: &str) -> Vec<&str> {
+    let rows = docs.lines().filter_map(|line| line.strip_prefix("| "));
+    rows.filter_map(|row| row.split_once(" |").map(|(cell, _)| cell))
+        .collect()
+}
+
+/// Every manifest key (`views[].icon`) no table row of `docs` starts with: a row of its own
+/// (`` | `views[].icon` | ``), or of a group (`` | `layout[].move`, `layout[].to` | ``).
+fn keys_without_a_row(docs: &str) -> Vec<String> {
+    let cells = first_cells(docs);
+    let keys = KEYS
+        .iter()
+        .flat_map(|(at, keys)| keys.iter().map(move |key| format!("{at}{key}")));
+    let has_row = |key: &String| {
+        let named = format!("`{key}`");
+        cells
+            .iter()
+            .any(|cell| cell.split(", ").any(|it| it == named))
+    };
+    keys.filter(|key| !has_row(key)).collect()
+}
+
+#[test]
+fn the_docs_have_a_row_for_every_manifest_key() {
+    assert_eq!(keys_without_a_row(DOCS), Vec::<String>::new());
+    // One row gone, or one key gone from a group, is missed.
+    let gone = DOCS.replace("| `permissions.agents` | `\"read\"` |\n", "");
+    assert_eq!(keys_without_a_row(&gone), ["permissions.agents"]);
+    let gone = DOCS.replace("`layout[].to`, ", "");
+    assert_eq!(keys_without_a_row(&gone), ["layout[].to"]);
+}
+
+/// The functions of the WIT's `interface host`, and the world's exports.
+fn wit_functions() -> (Vec<&'static str>, Vec<&'static str>) {
+    let (mut host, mut exports, mut inside) = (Vec::new(), Vec::new(), false);
+    let name = |line: &'static str| line.split_once(": func").map(|(name, _)| name);
+    for line in WIT.lines() {
+        inside = (inside || line.starts_with("interface host ")) && line != "}";
+        match line.strip_prefix("    ") {
+            Some(line) if inside => host.extend(name(line)),
+            Some(line) => exports.extend(line.strip_prefix("export ").and_then(name)),
+            None => {}
+        }
+    }
+    (host, exports)
+}
+
+/// Every host call and export of the WIT no table row of `docs` starts with, by its signature
+/// (`` | `list-dir(worktree, path)` | ``).
+fn functions_without_a_row(docs: &str) -> Vec<&'static str> {
+    let cells = first_cells(docs);
+    let (host, exports) = wit_functions();
+    let has_row = |f: &&str| cells.iter().any(|cell| cell.starts_with(&format!("`{f}(")));
+    host.into_iter()
+        .chain(exports)
+        .filter(|f| !has_row(f))
+        .collect()
+}
+
+#[test]
+fn the_docs_have_a_row_for_every_host_call_and_export() {
+    let (host, exports) = wit_functions();
+    assert_eq!(host.len(), 11, "{host:?}");
+    assert_eq!(exports.len(), 5, "{exports:?}");
+    assert_eq!(functions_without_a_row(DOCS), Vec::<&str>::new());
+    // A row gone is missed, though the docs name the call elsewhere.
+    let gone = DOCS.replace("| `list-dir(worktree, path)` |", "| list-dir |");
+    assert!(gone.contains("`list-dir`"));
+    assert_eq!(functions_without_a_row(&gone), ["list-dir"]);
+    let gone = DOCS.replace("| `on-event(event, context)` |", "|");
+    assert_eq!(functions_without_a_row(&gone), ["on-event"]);
+}
+
+#[test]
+fn every_manifest_the_docs_show_is_valid() {
+    let blocks: Vec<&str> = (DOCS.split("```json\n").skip(1))
+        .filter_map(|block| block.split_once("```").map(|(json, _)| json))
+        .filter(|json| json.contains("\"schema\": 1"))
+        .collect();
+    assert_eq!(
+        blocks.len(),
+        2,
+        "the reference's manifest and the worked example's"
+    );
+    for json in blocks {
+        let (manifest, problems) = parse(json.as_bytes());
+        assert!(manifest.is_some(), "{json}");
+        assert!(problems.is_empty(), "{problems:?} in\n{json}");
+    }
+}
