@@ -267,13 +267,14 @@ A host call fails with `denied` (not granted, or past the grant), `unsupported` 
 | The process's memory | 256 MiB | The process is ended: a crash |
 | Host calls | 100 a second | The process is ended: a crash |
 | A host call's arguments | 2 MiB | The host call fails, never sent |
+| What Hive copies out of the code's memory at once (a host call's arguments, a call's answer), counting each text and each list's elements | 4 MiB | A crash: "it gave Hive more than 4 MiB at once" (a list of texts that all point at one place counts each time) |
 | What the process sends | 16 MiB a second | The process is ended: a crash |
-| Crashes | 3 within 10 minutes | The plugin's code is turned off ("turned off" in Settings → Plugins, with why and **Turn on again**) |
+| Crashes | 3 within 10 minutes | The plugin is turned off ("turned off" in Settings → Plugins, with why and **Turn on again**): its commands, views, status items, themes and language servers leave until it is turned on again |
 | Processes | 8 plugins at once, those showing a view or status item included | The one idle longest, neither busy nor showing anything, is stopped; when there is none, the new one cannot start ("<name> cannot start: 8 plugins are running, each busy or showing a view") |
 | Idle | 5 minutes without a call or a view or status item shown | The process is stopped; the next call starts it again |
 | Calls of one plugin waiting | 16 | One more is refused ("busy") |
 
-A new process's first call has 10 s more than its own time (the plugin is compiled first), and a call after a crash or a timeout 2 s more (a new instance starts first).
+A new process's first call has 10 s more than its own time (the plugin is compiled first), and a call after a crash or a timeout 2 s more (a new instance starts first); its host calls never get that time: from its first host call on, they end by the call's own time from then.
 
 The process starts at the plugin's first call (never when Hive starts), at a lower priority, and is ended with the service. Inside, the component gets an empty WASI context: no files, sockets, environment variables, arguments or input; clocks and random numbers work, and a sleep never lasts past the call's time. What it prints goes to its log. Every effect is a host call.
 
