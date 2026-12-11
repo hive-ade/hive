@@ -121,9 +121,10 @@ pub fn claim<C: Credentials>(
         }
     }
     let (listener, lock) = bind(&path)?;
+    let serving = move || serve(&listener, &credentials, launched);
     std::thread::Builder::new()
         .name("single-instance".to_owned())
-        .spawn(move || serve(&listener, &credentials, launched))?;
+        .spawn(serving)?;
     Ok(Claim::Running(lock))
 }
 
