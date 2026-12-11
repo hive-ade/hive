@@ -254,7 +254,7 @@ fn said(name: &str, outcome: &str) -> Result<Json, Failure> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn floods_of_host_calls_and_notices_are_ended_or_capped() {
+async fn floods_of_host_calls_notices_and_writes_are_ended_or_capped() {
     let lab = Lab::new().await;
     // A storm of `refresh-view`: past 100 host calls in a second, ended; never more asked.
     // Each process's second begins with its first call, not its start (its compile can take
@@ -286,6 +286,20 @@ async fn floods_of_host_calls_and_notices_are_ended_or_capped() {
     assert_eq!(*lab.seen.notices.lock().unwrap(), shown);
     // Each a refusal, never a crash.
     assert!(!lab.hosts.turned_off().contains_key("notes"));
+    lab.unharmed().await;
+    // Writes to its store until one is refused: the eleventh in a second, which it is told.
+    let mut data = Data::default();
+    let ((key, key_len), (text, text_len)) = (data.text("k"), data.text("v"));
+    let writes = format!(
+        "(loop $l (call $set (i32.const {key}) (i32.const {key_len}) (i32.const 1) (i32.const {text}) (i32.const {text_len}) (i32.const 200)) (br_if $l (i32.eqz (i32.load8_u (i32.const 200))))) (call $verdict (i32.const 200))"
+    );
+    let wasm = components::hostile(&[("run-command", writes)], "", &data);
+    let (_writer, code) = lab.plugin("writer", &wasm);
+    let capped = said("Writer", "at most 10 writes to its store a second");
+    assert_eq!(lab.call(&code, crate::binary::command()).await, capped);
+    assert!(!lab.hosts.turned_off().contains_key("writer"));
+    let stored = std::fs::read(lab.seen.data.join("writer/storage.json")).unwrap();
+    assert_eq!(stored, br#"{"k":"v"}"#);
     lab.unharmed().await;
     lab.done();
 }

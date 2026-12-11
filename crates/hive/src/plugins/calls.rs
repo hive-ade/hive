@@ -10,7 +10,8 @@
 //! programs by name on the login `PATH`, with separate arguments and no shell, a bounded
 //! environment, time and output; `agents` their states, titles and activity (Q12); `notify` a
 //! toast, [`NOTIFY_RATE`] a minute; its own settings and secrets; its own store, one file of at
-//! most [`STORAGE_LIMIT`] bytes in `~/.hive/plugins-data/<id>/`, never a path the plugin gave.
+//! most [`STORAGE_LIMIT`] bytes in `~/.hive/plugins-data/<id>/`, never a path the plugin gave,
+//! written [`STORE_RATE`] times a second at most.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
@@ -50,6 +51,10 @@ pub const RUN_TIME: Duration = Duration::from_secs(60);
 /// The most notifications of a plugin within [`NOTIFY_WINDOW`].
 pub const NOTIFY_RATE: usize = 3;
 pub const NOTIFY_WINDOW: Duration = Duration::from_secs(60);
+/// The most writes of a plugin's store within [`STORE_WINDOW`] (31.2m): each one reads, parses
+/// and writes the whole store again, up to [`STORAGE_LIMIT`].
+pub const STORE_RATE: usize = 10;
+pub const STORE_WINDOW: Duration = Duration::from_secs(1);
 /// The most characters of a notification's title and body (26.19's lengths).
 pub const TITLE_CHARS: usize = 256;
 pub const BODY_CHARS: usize = 1024;
@@ -124,21 +129,32 @@ impl Current {
 pub struct Limits {
     /// When it last notified, at most [`NOTIFY_RATE`].
     notified: VecDeque<Instant>,
+    /// When it last wrote its store, at most [`STORE_RATE`].
+    stored: VecDeque<Instant>,
 }
 
 impl Limits {
     /// One more notification at `now`, unless [`NOTIFY_RATE`] were within [`NOTIFY_WINDOW`].
     fn notify(&mut self, now: Instant) -> bool {
-        let notified = &mut self.notified;
-        while (notified.front()).is_some_and(|at| now.duration_since(*at) >= NOTIFY_WINDOW) {
-            notified.pop_front();
-        }
-        let room = notified.len() < NOTIFY_RATE;
-        if room {
-            notified.push_back(now);
-        }
-        room
+        room(&mut self.notified, now, (NOTIFY_RATE, NOTIFY_WINDOW))
     }
+
+    /// One more write of its store at `now`, unless [`STORE_RATE`] were within [`STORE_WINDOW`].
+    fn store(&mut self, now: Instant) -> bool {
+        room(&mut self.stored, now, (STORE_RATE, STORE_WINDOW))
+    }
+}
+
+/// One more of what was done at `times`, at `now`, unless `most` were within `window`.
+fn room(times: &mut VecDeque<Instant>, now: Instant, (most, window): (usize, Duration)) -> bool {
+    while (times.front()).is_some_and(|at| now.duration_since(*at) >= window) {
+        times.pop_front();
+    }
+    let room = times.len() < most;
+    if room {
+        times.push_back(now);
+    }
+    room
 }
 
 /// Why a host call did not do what it was asked.
@@ -194,8 +210,8 @@ pub async fn answer(
         "list-agents" => agents(&*service, &current).await,
         "notify" => notify(&*service, &current, args, limits).await,
         "get-setting" => setting(service, &current, args).await,
-        "storage-get" => storage(service, &current, args, false).await,
-        "storage-set" => storage(service, &current, args, true).await,
+        "storage-get" => storage(service, &current, args, None).await,
+        "storage-set" => storage(service, &current, args, Some(limits)).await,
         // `refresh-view`, the last of them.
         _ => refresh(&*service, &current, args).await,
     };
@@ -556,7 +572,8 @@ fn value(kind: &SettingKind, stored: &Json) -> Json {
     }
 }
 
-/// `storage-get` (`set` false) or `storage-set` of `args`' key, in the plugin's own store.
+/// `storage-get` (no `limits`) or `storage-set` of `args`' key, in the plugin's own store, at
+/// most [`STORE_RATE`] writes a second by its `limits`.
 /// `refresh-view {id}` (31.2h): its view or status item `id` rendered again wherever it is
 /// shown, in the background (the render waits for this call to end).
 async fn refresh(service: &dyn Service, current: &Current, args: &Json) -> Done {
@@ -572,7 +589,13 @@ async fn refresh(service: &dyn Service, current: &Current, args: &Json) -> Done 
     }
 }
 
-async fn storage(service: Arc<dyn Service>, current: &Current, args: &Json, set: bool) -> Done {
+async fn storage(
+    service: Arc<dyn Service>,
+    current: &Current,
+    args: &Json,
+    limits: Option<&Mutex<Limits>>,
+) -> Done {
+    let set = limits.is_some();
     let key = text(args, "key")?.to_owned();
     if key.is_empty() || key.len() > KEY_LIMIT || key.chars().any(char::is_control) {
         return Err(Refusal::Failed(format!(
@@ -585,6 +608,11 @@ async fn storage(service: Arc<dyn Service>, current: &Current, args: &Json, set:
         (true, Some(Json::String(value))) => Some(Some(value.clone())),
         (true, Some(_)) => return Err(Refusal::Failed("a value is text".into())),
     };
+    if limits.is_some_and(|limits| !lock(limits).store(Instant::now())) {
+        return Err(Refusal::Failed(format!(
+            "at most {STORE_RATE} writes to its store a second"
+        )));
+    }
     // The catalog's id, never a path of the plugin's; no folder once the service is gone.
     let data = service.data().ok_or(Refusal::Unsupported)?;
     let folder = data.join(&current.id);

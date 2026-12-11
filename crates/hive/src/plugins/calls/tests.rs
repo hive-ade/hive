@@ -738,6 +738,53 @@ fn at_most_three_notifications_go_out_in_a_minute() {
     assert!(!limits.notify(start + NOTIFY_WINDOW));
 }
 
+#[test]
+fn at_most_ten_writes_to_a_store_go_in_a_second() {
+    let mut limits = Limits::default();
+    let start = Instant::now();
+    for _ in 0..STORE_RATE {
+        assert!(limits.store(start));
+    }
+    assert!(!limits.store(start + STORE_WINDOW - Duration::from_millis(1)));
+    // A second after the first ones, room for as many again, and no more.
+    for _ in 0..STORE_RATE {
+        assert!(limits.store(start + STORE_WINDOW));
+    }
+    assert!(!limits.store(start + STORE_WINDOW));
+    // Notifications are counted on their own.
+    assert!(limits.notify(start + STORE_WINDOW));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flood_of_writes_to_the_store_is_refused_reads_are_not() {
+    let env = Env::new();
+    let none = current(Permissions::default());
+    let limits = Mutex::default();
+    let ask = |call: &'static str, args: Json| env.ask_with(none.clone(), &limits, call, args);
+    // All but one of a second's writes made already: one more goes in.
+    for _ in 1..STORE_RATE {
+        assert!(lock(&limits).store(Instant::now()));
+    }
+    let args = json!({"key": "a", "value": "last"});
+    assert_eq!(ask("storage-set", args).await, value(Json::Null));
+    let past = error("at most 10 writes to its store a second");
+    let set = ask("storage-set", json!({"key": "a", "value": "x"})).await;
+    assert_eq!(set, past);
+    let removed = ask("storage-set", json!({"key": "a", "value": null})).await;
+    assert_eq!(removed, past);
+    // Nothing more was written; it still reads.
+    assert_eq!(
+        ask("storage-get", json!({"key": "a"})).await,
+        value(json!("last"))
+    );
+    // A write that is not one is not counted (nor refused for the rate).
+    let bad = ask("storage-set", json!({"key": "", "value": "x"})).await;
+    assert_eq!(
+        bad,
+        error("a key is 1 to 256 bytes without control characters")
+    );
+}
+
 #[tokio::test]
 async fn a_notification_is_clipped_cleaned_and_at_most_three_a_minute() {
     let env = Env::new();
