@@ -7,7 +7,7 @@ Task 31.1 (`TODO.md`). An audit (D31.1): nothing here changed a test, a script, 
 - **CI data:** GitHub's API through the personal token (`gh run list`, `gh api …/runs/<id>/jobs`, `…/jobs/<id>/logs`). That is 1 500 runs from 2026-11-25 to 2026-12-11, with job and step timings for the 603 finished runs since 2026-12-01 and the logs of the 227 failed jobs in them. The extraction scripts were throwaway (session scratchpad), so they are not in the repository.
 - **Local runs:** see §2. Each ran in a throwaway `HOME`, `TMPDIR` and `XDG_*` under `/var/tmp`, never the real environment. Playwright ran headless only.
 
-**Machine load on the 10th and 11th.** From 2026-12-10 ~12:50 to 2026-12-11 ~11:20, 80 leftover CPU busy loops ran on the host: `hog.sh`, a load generator from an earlier flake reproduction in the Stage 31 session, orphaned with its parent gone and niced. They held about 9 of the 10 cores and kept the load average at 100–117. Every local gate run of Stage 31 in that window ran on that machine. So the local "fails under load, passes alone" flakes of those two days (FSEvents in `files::`, `registry::`, `theme::folder`, the terminal load tests) say how the tests behave when 9 cores are taken from them. They do not say how they behave on a normal machine. §2 measures them again on a quiet one. The loops were stopped on 2026-12-11 before the local runs here.
+**Machine load on the 10th and 11th.** From 2026-12-10 ~12:50 to 2026-12-11 ~08:15 (local time, UTC−3), 80 leftover CPU busy loops ran on the host: `hog.sh`, a load generator from an earlier flake reproduction in the Stage 31 session, orphaned with its parent gone and niced. They held about 9 of the 10 cores and kept the load average at 100–117. Every local gate run of Stage 31 in that window ran on that machine. So the local "fails under load, passes alone" flakes of those two days (FSEvents in `files::`, `registry::`, `theme::folder`, the terminal load tests) say how the tests behave when 9 cores are taken from them. They do not say how they behave on a normal machine. §2 measures them again on a quiet one. The loops were stopped on 2026-12-11 before the local runs here.
 
 ## 1. Summary
 
@@ -38,7 +38,7 @@ Task 31.1 (`TODO.md`). An audit (D31.1): nothing here changed a test, a script, 
 
 ## 2. Test suites: time and flakes (local)
 
-Run on 2026-12-11 between 08:22 and 09:40, after the `hog.sh` loops were stopped, with nothing else heavy running on the host (another agent's Claude sessions only). The load average was sampled every 10 s. Each suite ran in a fresh `HOME`/`TMPDIR`/`XDG_*` under `/var/tmp`.
+Run on 2026-12-11 between 08:22 and 09:45 (local time), after the `hog.sh` loops were stopped, with nothing else heavy running on the host (another agent's Claude sessions only). The load average was sampled every 10 s. Each suite ran in a fresh `HOME`/`TMPDIR`/`XDG_*` under `/var/tmp`.
 
 | Suite | Command | Runs | Time per run | Load (1 min) during the runs | Result |
 |---|---|---|---|---|---|
