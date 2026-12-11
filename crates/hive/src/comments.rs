@@ -589,9 +589,10 @@ fn cleaned(name: &str) -> String {
 }
 
 /// The file `file` of the worktree at `dir`, checked as `open_file` checks it (relative, inside
-/// the worktree through links, a regular file), at most [`READ_LIMIT`] bytes.
+/// the worktree through links, a regular file), at most [`READ_LIMIT`] bytes; never one in the
+/// repository's `.git`, by its name or a link (R32.5.3): its lines go to every teammate.
 fn read_file(dir: &Path, file: &str) -> io::Result<Option<Vec<u8>>> {
-    let opened = crate::file::open_inside(dir, file)?;
+    let opened = crate::file::open_outside_git(dir, file)?;
     opened
         .map(|mut f| crate::git::read_limited(&mut f, READ_LIMIT))
         .transpose()

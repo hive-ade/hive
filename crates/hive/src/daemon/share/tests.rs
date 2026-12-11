@@ -1772,6 +1772,128 @@ async fn a_viewer_reads_nothing_in_git_and_the_owner_reads_it_as_before() {
     state.end_sharing();
 }
 
+/// Everything `client` gets within `wait`, as text.
+async fn heard(client: &mut Client, wait: Duration) -> String {
+    let deadline = tokio::time::Instant::now() + wait;
+    let mut all = String::new();
+    while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(deadline, client.0.next()).await {
+        all.push_str(&String::from_utf8_lossy(&frame.payload));
+    }
+    all
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_commented_file_swapped_for_a_link_into_git_is_never_quoted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    git_links(&shared_repo);
+    let notes = std::path::Path::new(&shared_repo).join("notes.txt");
+    let config = std::path::Path::new(&shared_repo).join(".git/config");
+    // A copy of it but for its token.
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&notes, text.replace("s3cret", "nothing")).unwrap();
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    // His comment on the line above the token's: the token is in what it quotes after it.
+    let line = text.lines().count() as u32 - 1;
+    let add = Control::AddComment {
+        path: shared_repo.clone(),
+        file: "notes.txt".into(),
+        from: line,
+        to: line,
+        body: "why?".into(),
+    };
+    let Control::Comments { comments, .. } = review(&mut bob, &add).await else {
+        panic!()
+    };
+    let origin = ["[remote \"origin\"]"];
+    assert_eq!(comments[0].code, origin);
+    assert!(comments[0].after[0].contains("nothing"));
+    // A commit pulled makes the file a link to `.git/config`: its comment keeps its lines.
+    std::fs::remove_file(&notes).unwrap();
+    std::os::unix::fs::symlink(".git/config", &notes).unwrap();
+    let id = comments[0].id;
+    let list = Control::ListComments {
+        path: shared_repo.clone(),
+    };
+    let resolve = Control::ResolveComment {
+        path: shared_repo.clone(),
+        id,
+        resolved: true,
+    };
+    for request in [list, resolve] {
+        let Control::Comments { comments, .. } = review(&mut bob, &request).await else {
+            panic!()
+        };
+        assert_eq!(comments[0].code, origin, "{request:?}");
+        assert!(comments[0].after[0].contains("nothing"), "{request:?}");
+    }
+    // Nor in anything else either got: the owner, every change (his comment, resolved).
+    let hers = heard(&mut alice, Duration::from_millis(300)).await;
+    assert!(hers.contains("why?") && !hers.contains("s3cret"), "{hers}");
+    let his = heard(&mut bob, Duration::from_millis(100)).await;
+    assert!(!his.contains("s3cret"), "{his}");
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_on_a_file_in_git_goes_to_the_owner_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    git_links(&shared_repo);
+    // One on `.git/config`'s token, kept from before 32.17, when its lines were read.
+    let config = std::path::Path::new(&shared_repo).join(".git/config");
+    let line = std::fs::read_to_string(&config).unwrap().lines().count() as u32;
+    let read = |_: &str| std::fs::read(&config).map(Some);
+    let author = crate::comments::Author {
+        login: "alice".into(),
+        name: None,
+    };
+    let add = crate::comments::Request::Add {
+        file: ".git/config".into(),
+        lines: (line, line),
+        body: "a token".into(),
+        author,
+        ms: 1,
+    };
+    state
+        .comments
+        .handle_changed(&shared_repo, &read, add)
+        .unwrap();
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let list = Control::ListComments {
+        path: shared_repo.clone(),
+    };
+    // The owner's are as they were.
+    let Control::Comments { comments, .. } = review(&mut alice, &list).await else {
+        panic!()
+    };
+    assert!(comments[0].code[0].contains("s3cret"), "{comments:?}");
+    let resolve = Control::ResolveComment {
+        path: shared_repo.clone(),
+        id: comments[0].id,
+        resolved: true,
+    };
+    let Control::Comments { comments, .. } = review(&mut alice, &resolve).await else {
+        panic!()
+    };
+    assert!(comments[0].resolved);
+    // He gets none of it: neither listed nor changed.
+    let Control::Comments { comments, .. } = review(&mut bob, &list).await else {
+        panic!()
+    };
+    assert_eq!(comments, []);
+    let heard = heard(&mut bob, Duration::from_millis(300)).await;
+    assert!(
+        !heard.contains("s3cret") && !heard.contains("a token"),
+        "{heard}"
+    );
+    state.end_sharing();
+}
+
 /// Runs git in `dir` (the test's own identity, no user config).
 fn git(dir: &str, args: &[&str]) -> String {
     let out = std::process::Command::new("git")

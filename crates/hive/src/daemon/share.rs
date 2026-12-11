@@ -1167,7 +1167,7 @@ fn may(role: ShareRole, need: ShareRole) -> bool {
 fn relative(path: &str) -> bool {
     let path = Path::new(path);
     (path.components()).all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
-        && crate::file::not_git(Path::new(""), path.to_path_buf()).is_ok()
+        && !crate::file::in_git(path)
 }
 
 /// The followed worktrees, each resolved once for a request, with whether a shared space
