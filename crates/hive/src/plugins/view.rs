@@ -10,8 +10,8 @@
 //! [`ICONS`], a state one of [`STATES`], an action's id at most [`ACTION_BYTES`]. A link of a
 //! Markdown node that names a scheme must be `https`: `javascript:`, `data:`, `file:` and every
 //! other one is refused. Past any of these the view shows why, never part of it. A status item
-//! ([`status`]) has at most [`STATUS_CHARS`] characters, a tooltip [`TOOLTIP_CHARS`], and runs
-//! only a command of its own plugin.
+//! ([`status`]) has at most [`STATUS_CHARS`] characters (none only with an icon and a tooltip,
+//! which names it), a tooltip [`TOOLTIP_CHARS`], and runs only a command of its own plugin.
 
 use hive_protocol::plugin::view::{StatusItem, TreeNode, ViewItem, ViewNode, ViewRow};
 use serde_json::Value as Json;
@@ -149,26 +149,81 @@ fn markdown(text: &str) -> Result<String, String> {
         }
         kept.push('…');
     }
-    let links = destinations(&kept)?;
-    match links.into_iter().find(|link| !safe(link)) {
-        Some(link) => {
-            let link = super::clip(link);
-            Err(format!(
-                "its Markdown links to {link:?}: only https links open"
-            ))
-        }
-        None => Ok(kept),
-    }
+    links(&kept)?;
+    Ok(kept)
 }
 
-/// Where the links of `text` (Markdown) lead: an inline link's or an image's destination
-/// (`](…)`), a reference's (`]: …`) and an autolink's (`<scheme:…>`, a letter after the `<`).
-/// A destination inside code is found too, which only refuses more. Read in one pass: at most
-/// [`LINK_LIMIT`] links, each read at most [`LINK_BYTES`] far, else refused (so a text of
-/// nothing but `](` costs little more than a plain one).
-fn destinations(text: &str) -> Result<Vec<&str>, String> {
+/// For each byte of a Markdown text, where the next byte of each kind is from there on (the
+/// text's length when there is none). Read backwards once, so each link is then found, measured
+/// and checked in constant time: a text's check is linear in its length, however many links it
+/// has and however they overlap.
+#[derive(Debug, Clone, Copy)]
+struct Ahead {
+    /// Not a blank (a space, a tab, a line's end).
+    filled: usize,
+    /// The end of an inline link's or a reference's destination: a blank, `)` or `>`.
+    inline: usize,
+    /// The end of a destination in `<…>`: its `>`.
+    angle: usize,
+    /// The end of an autolink: a blank, `<` or `>`.
+    auto: usize,
+    /// A `/`: a link's head (where a scheme would be) ends there.
+    slash: usize,
+    /// A `:`, which ends a scheme.
+    colon: usize,
+    /// A `&` or `\`, which might spell a scheme's `:` once Markdown reads it.
+    spelled: usize,
+}
+
+/// [`Ahead`] for each byte of `bytes`, and one past the last.
+fn ahead(bytes: &[u8]) -> Vec<Ahead> {
+    let end = bytes.len();
+    let none = Ahead {
+        filled: end,
+        inline: end,
+        angle: end,
+        auto: end,
+        slash: end,
+        colon: end,
+        spelled: end,
+    };
+    let mut next = vec![none; end + 1];
+    for (at, &b) in bytes.iter().enumerate().rev() {
+        let mut here = next[at + 1];
+        let blank = b.is_ascii_whitespace();
+        if !b" \t\n".contains(&b) {
+            here.filled = at;
+        }
+        if blank || b == b')' || b == b'>' {
+            here.inline = at;
+        }
+        if b == b'>' {
+            here.angle = at;
+        }
+        if blank || b == b'<' || b == b'>' {
+            here.auto = at;
+        }
+        match b {
+            b'/' => here.slash = at,
+            b':' => here.colon = at,
+            b'&' | b'\\' => here.spelled = at,
+            _ => {}
+        }
+        next[at] = here;
+    }
+    next
+}
+
+/// Checks the links of `text` (Markdown): an inline link's or an image's destination (`](…)`),
+/// a reference's (`]: …`) and an autolink's (`<scheme:…>`, a letter after the `<`). A
+/// destination inside code is read too, which only refuses more. At most [`LINK_LIMIT`] links,
+/// each ending at most [`LINK_BYTES`] past its `(`, `:` or `<` (blanks before it count), and
+/// each naming no scheme or `https`; why not.
+fn links(text: &str) -> Result<(), String> {
     let bytes = text.as_bytes();
-    let mut found = Vec::new();
+    let next = ahead(bytes);
+    let mut count = 0;
+    let mut unsafe_link = None;
     for at in 0..bytes.len() {
         let after = bytes.get(at + 1).copied();
         let inline = bytes[at] == b']' && matches!(after, Some(b'(' | b':'));
@@ -176,58 +231,67 @@ fn destinations(text: &str) -> Result<Vec<&str>, String> {
         if !(inline || auto) {
             continue;
         }
-        if found.len() == LINK_LIMIT {
+        if count == LINK_LIMIT {
             return Err(format!("its Markdown has more than {LINK_LIMIT} links"));
         }
-        let rest = match inline {
-            true => &text[at + 2..],
-            false => &text[at + 1..],
-        };
-        found.push(destination(rest, inline)?);
+        count += 1;
+        let (start, end) = destination(&next, bytes, at + 1 + usize::from(inline), inline)?;
+        if unsafe_link.is_none() && !safe(&next, bytes, start, end) {
+            unsafe_link = Some((start, end));
+        }
     }
-    Ok(found)
+    match unsafe_link {
+        Some((start, end)) => {
+            let link = super::clip(&text[start..end]);
+            Err(format!(
+                "its Markdown links to {link:?}: only https links open"
+            ))
+        }
+        None => Ok(()),
+    }
 }
 
-/// The destination at the start of `rest`: what follows `](` or `]:` (`inline`), past blanks
-/// and without its `<`, up to a blank, `)` or `>`; what follows an autolink's `<`, up to a
-/// blank, `<` or `>`. Read at most [`LINK_BYTES`] into `rest`: a longer one is refused.
-fn destination(rest: &str, inline: bool) -> Result<&str, String> {
-    let bytes = rest.as_bytes();
-    // Every scan is of a slice, bounded by it: never past [`LINK_BYTES`] + 1.
-    let blank = |b: &&u8| b" \t\n".contains(*b);
-    let blanks = match inline {
-        true => bytes.iter().take(LINK_BYTES).take_while(blank).count(),
-        false => 0,
+/// Where the destination read from `from` starts and ends: past `](` or `]:` (`inline`), past
+/// blanks, in `<…>` up to its `>`, else up to a blank, `)` or `>`; past an autolink's `<`, up to
+/// a blank, `<` or `>`. Refused when it ends more than [`LINK_BYTES`] past `from`.
+fn destination(
+    next: &[Ahead],
+    bytes: &[u8],
+    from: usize,
+    inline: bool,
+) -> Result<(usize, usize), String> {
+    let (start, end) = match inline {
+        false => (from, next[from].auto),
+        true => {
+            let filled = next[from].filled;
+            match bytes.get(filled) {
+                // Its `<` is no `>`: the next `>` from there is its end.
+                Some(b'<') => (filled + 1, next[filled].angle),
+                _ => (filled, next[filled].inline),
+            }
+        }
     };
-    let start = blanks + usize::from(inline && bytes.get(blanks) == Some(&b'<'));
-    let ends = |b: &u8| match inline {
-        true => b.is_ascii_whitespace() || *b == b')' || *b == b'>',
-        false => b.is_ascii_whitespace() || *b == b'<' || *b == b'>',
-    };
-    let limit = bytes.len().min(LINK_BYTES + 1);
-    let read = &bytes[start.min(limit)..limit];
-    let end = read.iter().position(ends).map_or(limit, |at| start + at);
-    if end > LINK_BYTES {
+    if end - from > LINK_BYTES {
         return Err(format!(
             "its Markdown has a link longer than {LINK_BYTES} bytes"
         ));
     }
-    Ok(&rest[start..end])
+    Ok((start, end))
 }
 
-/// Whether the link `link` may stay: one that names no scheme (relative: the app shows it as
-/// text), or an `https` one. A `&` or `\` before its first `/` might spell a scheme once
-/// Markdown reads it (`javascript&#58;`, `javascript\:`): refused too.
-fn safe(link: &str) -> bool {
-    let head = link.split('/').next().unwrap_or_default();
-    if head.contains(['&', '\\']) {
+/// Whether the link from `start` to `end` of `bytes` (whose [`Ahead`] is `next`) may stay: one
+/// that names no scheme (relative: the app shows it as text), or an `https` one. A `&` or `\`
+/// before its first `/` might spell a scheme once Markdown reads it (`javascript&#58;`,
+/// `javascript\:`): refused too.
+fn safe(next: &[Ahead], bytes: &[u8], start: usize, end: usize) -> bool {
+    let first = next[start];
+    let head = first.slash.min(end);
+    if first.spelled < head {
         return false;
     }
     // A scheme ends the head (before any `/`): only `https://` may.
-    !head.contains(':')
-        || link
-            .get(..8)
-            .is_some_and(|start| start.eq_ignore_ascii_case("https://"))
+    first.colon >= head
+        || (bytes[start..end].get(..8)).is_some_and(|link| link.eq_ignore_ascii_case(b"https://"))
 }
 
 /// `label` as one line, refused when nothing of it shows: `what`'s.
@@ -424,13 +488,19 @@ pub fn status(value: &Json, commands: &[String]) -> Result<StatusItem, String> {
         return Err(format!("its status runs {command:?}, none of its commands"));
     }
     let text = line(&item.text, STATUS_CHARS);
-    if text.trim().is_empty() {
-        return Err("its status has no text".to_owned());
-    }
+    let icon = icon(item.icon)?;
+    let tooltip = item.tooltip.map(|tip| lines(&tip, TOOLTIP_CHARS));
+    let named = tooltip.as_ref().is_some_and(|tip| !tip.trim().is_empty());
+    // With no text, its icon alone shows it and its tooltip names it.
+    let text = match text.trim().is_empty() {
+        true if icon.is_some() && named => String::new(),
+        true => return Err("its status has no text, nor an icon with a tooltip".to_owned()),
+        false => text,
+    };
     Ok(StatusItem {
         text,
-        icon: icon(item.icon)?,
-        tooltip: item.tooltip.map(|tip| lines(&tip, TOOLTIP_CHARS)),
+        icon,
+        tooltip,
         state: state(item.state)?,
         command: item.command,
     })

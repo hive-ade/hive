@@ -200,7 +200,7 @@ export function PluginView({ place }: { place: ShownView }) {
 
 /**
  * A plugin's status item `id` (`<plugin>.<id>`, 31.2h) in the status bar: its state's colour, its
- * icon and text, its tooltip; a button running its command when it has one. Why it shows
+ * icon and text (or its icon alone, named by its tooltip), its tooltip; a button running its command when it has one. Why it shows
  * nothing is a warning mark whose tooltip says it. Nothing until the service rendered it, or
  * once its plugin is not in use.
  */
@@ -229,20 +229,29 @@ export function PluginStatusItem({ id }: { id: string }) {
     <>
       <StateDot state={item.state} />
       <PluginIcon name={item.icon} />
-      <span className="plugin-status-text">{item.text}</span>
+      {item.text && <span className="plugin-status-text">{item.text}</span>}
     </>
   );
   const tip = item.tooltip ?? undefined;
+  // Icon only (the service sends one only with a tooltip): its tooltip is its name.
+  const name = item.text ? undefined : tip;
   const command = item.command;
-  return command ? (
-    <button
-      type="button"
-      className="plugin-status"
-      title={tip}
-      onClick={() => runPluginCommand(place.plugin, command)}
-    >
+  if (command)
+    return (
+      <button
+        type="button"
+        className="plugin-status"
+        title={tip}
+        aria-label={name}
+        onClick={() => runPluginCommand(place.plugin, command)}
+      >
+        {inside}
+      </button>
+    );
+  return name ? (
+    <span className="plugin-status" title={tip} role="img" aria-label={name}>
       {inside}
-    </button>
+    </span>
   ) : (
     <span className="plugin-status" title={tip}>
       {inside}
