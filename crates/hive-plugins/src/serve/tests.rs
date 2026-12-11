@@ -217,8 +217,15 @@ fn a_host_call_the_service_does_not_answer_ends_it() {
 
 #[test]
 fn an_answer_too_large_for_a_frame_is_an_error() {
-    // A view of one text node of 5,000,000 NUL characters: 30 MB of JSON.
-    let body = "(drop (memory.grow (i32.const 100))) (i32.store (i32.const 100) (i32.const 0)) (i32.store (i32.const 104) (i32.const 200)) (i32.store (i32.const 108) (i32.const 1)) (i32.store (i32.const 200) (i32.const 0)) (i32.store8 (i32.const 208) (i32.const 4)) (i32.store (i32.const 212) (i32.const 1048576)) (i32.store (i32.const 216) (i32.const 5000000)) i32.const 100";
+    // A view of one text node of 1,000,000 NUL characters (memory grown, so zeros): within
+    // what is copied out of the guest at once, but 6 MB of JSON.
+    let mut data = components::Data::default();
+    let (view, text) = data.raw_text(4);
+    let body = format!(
+        "(drop (memory.grow (i32.const 100))) (i32.store (i32.const {text}) (i32.const 1048576)) (i32.store (i32.const {}) (i32.const 1000000)) i32.const {view}",
+        text + 4
+    );
+    let wasm = components::hostile(&[("render-view", body)], "", &data);
     let render = ToPlugin::Call {
         id: 1,
         call: PluginCall::RenderView {
@@ -227,8 +234,10 @@ fn an_answer_too_large_for_a_frame_is_an_error() {
         },
         network: Vec::new(),
     };
-    let (done, sent) = run(body, &[render]);
+    let output = Output::default();
+    let done = served(&wasm, Link::new(input(&[render]), output.clone()));
     assert_eq!(done, Ok(()));
+    let sent = output.messages();
     let [
         FromPlugin::Result {
             id: 1,

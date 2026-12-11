@@ -3,7 +3,8 @@
 //! unusable. The engine ticks its epoch every [`TICK`] on a thread of its own, and at each tick
 //! the guest looks at the clock: a call past its deadline traps wherever the guest loops (by the
 //! clock, so a thread that sleeps late never stretches it); the store's [`Budget`] caps all the
-//! instance's memories together at [`MEMORY_LIMIT`]. WASI is linked with an empty context: no folders, sockets, name lookups,
+//! instance's memories together at [`MEMORY_LIMIT`], and what is copied out of them at once at
+//! [`LIFT_LIMIT`]. WASI is linked with an empty context: no folders, sockets, name lookups,
 //! environment, arguments or input; the guest's output goes to the process's error output, which
 //! the service keeps as the plugin's log.
 
@@ -30,6 +31,12 @@ use crate::net::Net;
 pub const MEMORY_LIMIT: usize = 128 << 20;
 /// The most table elements, all its tables together.
 pub const TABLE_LIMIT: usize = 100_000;
+/// The most a host call's arguments, or a call's answer, may take once copied out of the
+/// guest's memory (4 MiB, what a frame holds): `wasmtime` counts each text by its bytes and each
+/// list by its elements as it copies them (its hostcall fuel), so a list of texts that all point
+/// at the same place in memory, which the guest's own memory cap does not see, is stopped while
+/// it is copied, never past this. Past it the guest traps.
+pub const LIFT_LIMIT: usize = hive_protocol::MAX_PAYLOAD;
 /// The most core instances, memories and tables of an instance: a Rust component has a few
 /// of each.
 pub const INSTANCES: usize = 16;
@@ -289,6 +296,7 @@ impl Runtime {
         let guest = Guest::new(host, self.net.clone());
         let mut store = Store::new(&self.engine, guest);
         store.limiter(|guest| &mut guest.limits);
+        store.set_hostcall_fuel(LIFT_LIMIT);
         // Nothing left of the deadline: stopped; else looked at again at the next tick.
         store.epoch_deadline_callback(|state| {
             let left = state
@@ -354,6 +362,10 @@ impl Instance {
             Ok(Err(why)) => Answer::Error(one_line(&why)),
             Err(error) if error.downcast_ref::<Trap>() == Some(&Trap::Interrupt) => {
                 Answer::Timeout(format!("{deadline:?}"))
+            }
+            Err(error) if error.downcast_ref::<Trap>() == Some(&Trap::HostcallFuelExhausted) => {
+                let most = LIFT_LIMIT >> 20;
+                Answer::Trap(format!("it gave Hive more than {most} MiB at once"))
             }
             Err(error) => Answer::Trap(text(error)),
         }

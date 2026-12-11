@@ -296,6 +296,65 @@ fn a_host_call_of_the_guest_reaches_the_host_and_comes_back() {
 }
 
 #[test]
+fn what_is_copied_out_of_the_guest_at_once_is_at_most_4_mib() {
+    // One text of 1 MiB at 1 MiB in memory, and pointer pairs at 3 MiB naming it `count` times.
+    let fill = "(call $fill (i32.const 64) (i32.const 1048576) (i32.const 1048576))";
+    let pairs = |count: u32| {
+        format!(
+            "{fill} (call $repeat (i32.const 3145728) (i32.const {count}) (i32.const 1048576) (i32.const 1048576))"
+        )
+    };
+    let mut data = components::Data::default();
+    // A table whose columns are that same text: 3 MiB copied, or 5 MiB.
+    let three = data.raw_table((3145728, 3), (0, 0));
+    let five = data.raw_table((3145728, 5), (0, 0));
+    let (program, len) = data.text("docker");
+    // A program whose arguments are that same text: 1 of them, or 5.
+    let run = |count: u32| {
+        format!(
+            "{} (call $run (i32.const {program}) (i32.const {len}) (i32.const 3145728) (i32.const {count}) (local.get 6) (local.get 7) (i32.const 200)) (call $verdict (i32.const 200))",
+            pairs(count)
+        )
+    };
+    let table = format!(
+        "{} (if (i32.eq (local.get 1) (i32.const 3)) (then (return (i32.const {five})))) i32.const {three}",
+        pairs(5)
+    );
+    let bodies = [
+        ("render-view", table),
+        ("run-command", run(1)),
+        ("on-action", run(5)),
+    ];
+    let output = json!({"status": 0, "stdout": "", "stderr": ""});
+    let host = recorder(Ok(Answer::Value(output)));
+    let runtime = Runtime::new(&components::hostile(&bodies, "", &data)).unwrap();
+    let mut guest = runtime.instance(host.clone()).unwrap();
+    let copied = Answer::Trap("it gave Hive more than 4 MiB at once".into());
+    let view = |id: &str| PluginCall::RenderView {
+        view: id.into(),
+        context: context(),
+    };
+    let Answer::Value(rendered) = guest.call(&view("list")) else {
+        panic!("not a render");
+    };
+    let columns = rendered[0]["node"]["columns"].as_array().unwrap();
+    assert_eq!(columns.len(), 3);
+    assert_eq!(columns[0].as_str().unwrap().len(), 1 << 20);
+    assert_eq!(guest.call(&view("big")), copied);
+    // Its arguments: past the limit, the host is never asked.
+    let mut guest = runtime.instance(host.clone()).unwrap();
+    assert_eq!(guest.call(&command("go")), Answer::Error("ok".into()));
+    assert_eq!(host.lock().unwrap().calls.len(), 1);
+    let action = PluginCall::OnAction {
+        view: "list".into(),
+        action: "go".into(),
+        context: context(),
+    };
+    assert_eq!(guest.call(&action), copied);
+    assert_eq!(host.lock().unwrap().calls.len(), 1);
+}
+
+#[test]
 fn the_clamped_clock_is_wasis_own_but_for_its_waits() {
     use wasmtime_wasi::p2::bindings::clocks::monotonic_clock::Host as _;
     let net = Arc::new(Mutex::new(crate::net::Net::default()));

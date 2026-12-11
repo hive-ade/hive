@@ -5,8 +5,12 @@
 //!
 //! Memory: 0–95 zeros (`ok`: nothing, an empty view, an empty status), [`ERR`] at 96
 //! `err("boom")`, 128 the text `hello`, 200 a host call's answer, 300 a view of one text node
-//! that [`READ`] fills (its result at 400), 1024 up a [`Data`]; the allocator hands out from
-//! 32768 up.
+//! that [`READ`] fills (its result at 400), 512–603 what `$verdict` answers, 1024 up a
+//! [`Data`]; the allocator hands out from 32768 up.
+//!
+//! Every host call of the world but `list-agents` and `get-setting` is imported; `$verdict` turns a host call's result into the export's `err` of its outcome
+//! (`ok`, `denied`, `unsupported`, `timeout`, or a failure's own text), so a test reads exactly
+//! how a host call went from what the plugin answered.
 
 use hive_protocol::plugin::view::{ButtonStyle, StatusItem, ViewItem, ViewNode};
 
@@ -215,6 +219,42 @@ impl Data {
         result
     }
 
+    /// `text` placed: its address and length.
+    pub fn text(&mut self, text: &str) -> (u32, u32) {
+        let ptr = self.alloc(text.len(), 1);
+        let start = (ptr - DATA) as usize;
+        self.bytes[start..start + text.len()].copy_from_slice(text.as_bytes());
+        (ptr, text.len() as u32)
+    }
+
+    /// `ok` of a render of one table whose columns are the `columns` pointer pairs at
+    /// `columns.0` and whose rows the `rows` pairs at `rows.0`, each a row's cells: none of it
+    /// written here, so a body can make every one point at the same text.
+    pub fn raw_table(&mut self, columns: (u32, u32), rows: (u32, u32)) -> u32 {
+        let item = self.alloc(76, 4);
+        self.u8(item + 8, 3);
+        self.u32(item + 12, columns.0);
+        self.u32(item + 16, columns.1);
+        self.u32(item + 20, rows.0);
+        self.u32(item + 24, rows.1);
+        let result = self.alloc(12, 4);
+        self.u32(result + 4, item);
+        self.u32(result + 8, 1);
+        result
+    }
+
+    /// `ok` of a render of one node of the text-like `case` (`0` a section, `4` a text, `5`
+    /// Markdown, `7` an empty view) whose text is not written: the render's address, and where
+    /// a body writes its text's address and length.
+    pub fn raw_text(&mut self, case: u8) -> (u32, u32) {
+        let item = self.alloc(76, 4);
+        self.u8(item + 8, case);
+        let result = self.alloc(12, 4);
+        self.u32(result + 4, item);
+        self.u32(result + 8, 1);
+        (result, item + 12)
+    }
+
     /// As a data segment of the component's memory.
     fn segment(&self) -> String {
         let escaped: String = self.bytes.iter().map(|b| format!("\\{b:02x}")).collect();
@@ -231,7 +271,7 @@ pub fn plugin(body: &str) -> Vec<u8> {
 /// result) runs when it is instantiated; `import` is more of the component's imports.
 pub fn build(body: &str, exports: &[&str], start: Option<&str>, import: &str) -> Vec<u8> {
     let body = |_: &str| body.to_owned();
-    parse(&text(&body, exports, start, import, ""))
+    parse(&text(&body, exports, start, (import, ""), ""))
 }
 
 /// A component whose exports named in `bodies` run their own body, and every other `ok`, its
@@ -242,7 +282,18 @@ pub fn with(bodies: &[(&str, String)], data: &Data) -> Vec<u8> {
         own.map_or_else(|| OK.to_owned(), |(_, body)| body.clone())
     };
     let exports = EXPORTS.map(|(name, _)| name);
-    parse(&text(&body, &exports, None, "", &data.segment()))
+    parse(&text(&body, &exports, None, ("", ""), &data.segment()))
+}
+
+/// A component whose exports named in `bodies` run their own body, and every other `ok`; `funcs`
+/// are more core functions its bodies may call, its memory starting with `data`.
+pub fn hostile(bodies: &[(&str, String)], funcs: &str, data: &Data) -> Vec<u8> {
+    let body = |name: &str| {
+        let own = bodies.iter().find(|(export, _)| *export == name);
+        own.map_or_else(|| OK.to_owned(), |(_, body)| body.clone())
+    };
+    let exports = EXPORTS.map(|(name, _)| name);
+    parse(&text(&body, &exports, None, ("", funcs), &data.segment()))
 }
 
 fn parse(wat: &str) -> Vec<u8> {
@@ -256,7 +307,7 @@ fn text(
     body: &dyn Fn(&str) -> String,
     exports: &[&str],
     start: Option<&str>,
-    import: &str,
+    (import, funcs): (&str, &str),
     data: &str,
 ) -> String {
     let mut core = String::new();
@@ -323,6 +374,20 @@ fn text(
     (export "error" (type $err (eq $e)))
     (export "read-file" (func (param "worktree" string) (param "path" string) (result (result string (error $err)))))
     (export "refresh-view" (func (param "id" string) (result (result (error $err)))))
+    (type $de (record (field "name" string) (field "folder" bool)))
+    (export "dir-entry" (type $dir-entry (eq $de)))
+    (export "list-dir" (func (param "worktree" string) (param "path" string) (result (result (list $dir-entry) (error $err)))))
+    (type $rq (record (field "method" string) (field "url" string) (field "headers" (list (tuple string string))) (field "body" (list u8))))
+    (export "request" (type $request (eq $rq)))
+    (type $rs (record (field "status" u16) (field "headers" (list (tuple string string))) (field "body" (list u8))))
+    (export "response" (type $response (eq $rs)))
+    (export "https-request" (func (param "request" $request) (result (result $response (error $err)))))
+    (type $ot (record (field "status" (option s32)) (field "stdout" string) (field "stderr" string)))
+    (export "output" (type $output (eq $ot)))
+    (export "run" (func (param "program" string) (param "args" (list string)) (param "cwd" string) (result (result $output (error $err)))))
+    (export "notify" (func (param "title" string) (param "body" string) (result (result (error $err)))))
+    (export "storage-get" (func (param "key" string) (result (result (option string) (error $err)))))
+    (export "storage-set" (func (param "key" string) (param "value" (option string)) (result (result (error $err)))))
   ))
   (import "wasi:io/poll@0.2.0" (instance $poll
     (export "pollable" (type $p (sub resource)))
@@ -333,6 +398,19 @@ fn text(
     (export "now" (func (result u64)))
     (export "subscribe-duration" (func (param "when" u64) (result (own $p))))
     (export "subscribe-instant" (func (param "when" u64) (result (own $p))))))
+  (import "wasi:io/error@0.2.0" (instance $io-error
+    (export "error" (type (sub resource)))))
+  (alias export $io-error "error" (type $error))
+  (import "wasi:io/streams@0.2.0" (instance $streams
+    (alias outer $plugin $error (type $e))
+    (export "output-stream" (type $os (sub resource)))
+    (type $se (variant (case "last-operation-failed" (own $e)) (case "closed")))
+    (export "stream-error" (type $stream-error (eq $se)))
+    (export "[method]output-stream.blocking-write-and-flush" (func (param "self" (borrow $os)) (param "contents" (list u8)) (result (result (error $stream-error)))))))
+  (alias export $streams "output-stream" (type $output-stream))
+  (import "wasi:cli/stderr@0.2.0" (instance $stderr
+    (alias outer $plugin $output-stream (type $os))
+    (export "get-stderr" (func (result (own $os))))))
   (import "wasi:cli/environment@0.2.0" (instance $environment
     (export "get-environment" (func (result (list (tuple string string)))))))
   {import}
@@ -365,6 +443,13 @@ fn text(
     (data (i32.const 128) "hello")
     (data (i32.const 308) "\04")
     (data (i32.const 404) "\2c\01\00\00\01\00\00\00")
+    ;; What `$verdict` answers: `err` of each refusal's name, and one of a failure's text.
+    (data (i32.const 512) "okdeniedunsupportedtimeout")
+    (data (i32.const 544) "\01\00\00\00\00\02\00\00\02\00\00\00")
+    (data (i32.const 556) "\01\00\00\00\02\02\00\00\06\00\00\00")
+    (data (i32.const 568) "\01\00\00\00\08\02\00\00\0b\00\00\00")
+    (data (i32.const 580) "\01\00\00\00\13\02\00\00\07\00\00\00")
+    (data (i32.const 592) "\01")
     {data})
   (core instance $libc (instantiate $libc))
   (alias export $host "log" (func $log))
@@ -373,6 +458,18 @@ fn text(
   (core func $read (canon lower (func $read-file) (memory (core memory $libc "memory")) (realloc (core func $libc "realloc"))))
   (alias export $host "refresh-view" (func $refresh-view))
   (core func $refresh (canon lower (func $refresh-view) (memory (core memory $libc "memory")) (realloc (core func $libc "realloc"))))
+  (alias export $host "list-dir" (func $list-dir))
+  (core func $list (canon lower (func $list-dir) (memory (core memory $libc "memory")) (realloc (core func $libc "realloc"))))
+  (alias export $host "https-request" (func $https-request))
+  (core func $https (canon lower (func $https-request) (memory (core memory $libc "memory")) (realloc (core func $libc "realloc"))))
+  (alias export $host "run" (func $run-program))
+  (core func $run (canon lower (func $run-program) (memory (core memory $libc "memory")) (realloc (core func $libc "realloc"))))
+  (alias export $host "notify" (func $notify-user))
+  (core func $notify (canon lower (func $notify-user) (memory (core memory $libc "memory")) (realloc (core func $libc "realloc"))))
+  (alias export $host "storage-get" (func $storage-get))
+  (core func $get (canon lower (func $storage-get) (memory (core memory $libc "memory")) (realloc (core func $libc "realloc"))))
+  (alias export $host "storage-set" (func $storage-set))
+  (core func $set (canon lower (func $storage-set) (memory (core memory $libc "memory")) (realloc (core func $libc "realloc"))))
   (alias export $clock "now" (func $now))
   (core func $now (canon lower (func $now)))
   (alias export $clock "subscribe-duration" (func $subscribe-duration))
@@ -382,6 +479,10 @@ fn text(
   (alias export $poll "[method]pollable.block" (func $block))
   (core func $block (canon lower (func $block)))
   (core func $drop (canon resource.drop $pollable))
+  (alias export $stderr "get-stderr" (func $get-stderr))
+  (core func $stderr (canon lower (func $get-stderr)))
+  (alias export $streams "[method]output-stream.blocking-write-and-flush" (func $write-and-flush))
+  (core func $write (canon lower (func $write-and-flush) (memory (core memory $libc "memory"))))
   (alias export $environment "get-environment" (func $get-environment))
   (core func $env (canon lower (func $get-environment) (memory (core memory $libc "memory")) (realloc (core func $libc "realloc"))))
   (core module $main
@@ -390,26 +491,70 @@ fn text(
     (import "host" "log" (func $log (param i32 i32 i32)))
     (import "host" "read" (func $read (param i32 i32 i32 i32 i32)))
     (import "host" "refresh" (func $refresh (param i32 i32 i32)))
+    (import "host" "list" (func $list (param i32 i32 i32 i32 i32)))
+    (import "host" "https" (func $https (param i32 i32 i32 i32 i32 i32 i32 i32 i32)))
+    (import "host" "run" (func $run (param i32 i32 i32 i32 i32 i32 i32)))
+    (import "host" "notify" (func $notify (param i32 i32 i32 i32 i32)))
+    (import "host" "get" (func $get (param i32 i32 i32)))
+    (import "host" "set" (func $set (param i32 i32 i32 i32 i32 i32)))
     (import "wasi" "now" (func $now (result i64)))
     (import "wasi" "env" (func $env (param i32)))
     (import "wasi" "after" (func $after (param i64) (result i32)))
     (import "wasi" "at" (func $at (param i64) (result i32)))
     (import "wasi" "block" (func $block (param i32)))
     (import "wasi" "drop" (func $drop (param i32)))
+    (import "wasi" "stderr" (func $stderr (result i32)))
+    (import "wasi" "write" (func $write (param i32 i32 i32 i32)))
     ;; Set by an action of [`with`]'s components, read by their renders.
     (global $acted (mut i32) (i32.const 0))
     ;; Waits on a pollable, then drops it.
     (func $wait (param i32) (call $block (local.get 0)) (call $drop (local.get 0)))
     (func $sleep (param i64) (call $wait (call $after (local.get 0))))
     (func $sleep_until (param i64) (call $wait (call $at (local.get 0))))
+    ;; The host call's result at the first argument as an `err` of its outcome's name: `ok`,
+    ;; `denied`, `unsupported`, `timeout`, or the text of a failure.
+    (func $verdict (param $at i32) (result i32)
+      (if (i32.eqz (i32.load8_u (local.get $at))) (then (return (i32.const 544))))
+      (block $failed (block $timeout (block $unsupported (block $denied
+        (br_table $denied $unsupported $timeout $failed (i32.load8_u offset=4 (local.get $at))))
+        (return (i32.const 556)))
+        (return (i32.const 568)))
+        (return (i32.const 580)))
+      (i32.store (i32.const 596) (i32.load offset=8 (local.get $at)))
+      (i32.store (i32.const 600) (i32.load offset=12 (local.get $at)))
+      i32.const 592)
+    ;; `count` pointer pairs from `at` on, each `ptr` and `len`.
+    (func $repeat (param $at i32) (param $count i32) (param $ptr i32) (param $len i32)
+      (block $done (loop $l
+        (br_if $done (i32.eqz (local.get $count)))
+        (i32.store (local.get $at) (local.get $ptr))
+        (i32.store offset=4 (local.get $at) (local.get $len))
+        (local.set $at (i32.add (local.get $at) (i32.const 8)))
+        (local.set $count (i32.sub (local.get $count) (i32.const 1)))
+        (br $l))))
+    ;; Writes 4 KiB from `at` on to WASI's error output, `count` times.
+    (func $shout (param $at i32) (param $count i32) (local $out i32)
+      (local.set $out (call $stderr))
+      (block $done (loop $l
+        (br_if $done (i32.eqz (local.get $count)))
+        (call $write (local.get $out) (local.get $at) (i32.const 4096) (i32.const 200))
+        (local.set $count (i32.sub (local.get $count) (i32.const 1)))
+        (br $l))))
+    ;; Memory grown to `pages` 64 KiB pages, then `len` bytes of `a` from `at` on.
+    (func $fill (param $pages i32) (param $at i32) (param $len i32)
+      (drop (memory.grow (i32.sub (local.get $pages) (memory.size))))
+      (memory.fill (local.get $at) (i32.const 97) (local.get $len)))
+    {funcs}
     {start}
     {core})
   (core instance $main (instantiate $main
     (with "libc" (instance $libc))
-    (with "host" (instance (export "log" (func $log)) (export "read" (func $read)) (export "refresh" (func $refresh))))
+    (with "host" (instance (export "log" (func $log)) (export "read" (func $read)) (export "refresh" (func $refresh))
+      (export "list" (func $list)) (export "https" (func $https)) (export "run" (func $run))
+      (export "notify" (func $notify)) (export "get" (func $get)) (export "set" (func $set))))
     (with "wasi" (instance (export "now" (func $now)) (export "env" (func $env))
       (export "after" (func $after)) (export "at" (func $at)) (export "block" (func $block))
-      (export "drop" (func $drop))))))
+      (export "drop" (func $drop)) (export "stderr" (func $stderr)) (export "write" (func $write))))))
   (type $done (result (error string)))
   (type $items (result (list $view-item) (error string)))
   (type $shown (result $status (error string)))

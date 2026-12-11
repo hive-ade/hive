@@ -22,25 +22,25 @@ use hive_protocol::plugin::host::{
 use serde_json::{Value as Json, json};
 use tokio_util::codec::{Decoder, Encoder};
 
-const BIN: &str = env!("CARGO_BIN_EXE_hive-plugins");
+pub(crate) const BIN: &str = env!("CARGO_BIN_EXE_hive-plugins");
 
 /// A plugin folder holding `wasm` as its code.
-struct Plugin {
+pub(crate) struct Plugin {
     dir: tempfile::TempDir,
 }
 
 impl Plugin {
-    fn new(wasm: &[u8]) -> Self {
+    pub(crate) fn new(wasm: &[u8]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("plugin.wasm"), wasm).unwrap();
         Self { dir }
     }
 
-    fn wasm(&self) -> PathBuf {
+    pub(crate) fn wasm(&self) -> PathBuf {
         self.dir.path().join("plugin.wasm")
     }
 
-    fn code(&self) -> Code {
+    pub(crate) fn code(&self) -> Code {
         Code {
             id: "dusk".into(),
             name: "Dusk".into(),
@@ -53,7 +53,7 @@ impl Plugin {
 
 /// The service's side, running the real binary at its limits; idle processes and memory
 /// looked at every 50 ms.
-fn hosts() -> (Hosts, tokio::task::JoinHandle<()>) {
+pub(crate) fn hosts() -> (Hosts, tokio::task::JoinHandle<()>) {
     let mut config = Config::new(PathBuf::from(BIN));
     config.tick = Duration::from_millis(50);
     let (hosts, _) = Hosts::new(config);
@@ -61,21 +61,21 @@ fn hosts() -> (Hosts, tokio::task::JoinHandle<()>) {
     (hosts, watch)
 }
 
-fn context() -> PluginContext {
+pub(crate) fn context() -> PluginContext {
     PluginContext {
         host: None,
         worktree: Some("/w".into()),
     }
 }
 
-fn command() -> PluginCall {
+pub(crate) fn command() -> PluginCall {
     PluginCall::RunCommand {
         command: "go".into(),
         context: context(),
     }
 }
 
-fn render() -> PluginCall {
+pub(crate) fn render() -> PluginCall {
     PluginCall::RenderView {
         view: "list".into(),
         context: context(),
@@ -83,12 +83,12 @@ fn render() -> PluginCall {
 }
 
 /// `hosts.call`, failing past 60 s instead of hanging the test.
-async fn call(hosts: &Hosts, code: &Code, call: PluginCall) -> Result<Json, Failure> {
+pub(crate) async fn call(hosts: &Hosts, code: &Code, call: PluginCall) -> Result<Json, Failure> {
     let answer = tokio::time::timeout(Duration::from_secs(60), hosts.call(code, call)).await;
     answer.unwrap()
 }
 
-async fn until(mut done: impl FnMut() -> bool) {
+pub(crate) async fn until(mut done: impl FnMut() -> bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     while !done() {
         assert!(tokio::time::Instant::now() < deadline, "never");
