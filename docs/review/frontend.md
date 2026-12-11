@@ -418,7 +418,7 @@ The palette scenario in the harness did not open the palette (its chord is the h
   - `store.ts:2382–2387` (`spaceAccount`): an unknown account folder falls back to the default, "as the service takes it". This copies `settings.rs:293–296` (`Store::known`).
   - `shell/SettingsDialog.tsx:816–822` (`themeId`): the UI makes a new theme's id. The service only checks it (`theme.rs:530–539`).
   - `reduce.ts:944–957` (`deletedFiles`): a tab closes when a file left the listing. The service's watcher knows a deletion but has no event for one made outside Hive (only `file_deleted` for its own).
-  - `src/contrast.ts`: product code imported only by `contrast.test.ts` and `presence.test.ts`. Its rules were ported to `crates/hive/src/contrast.rs` (28.16).
+  - `src/contrast.ts`: product code imported only by `contrast.test.ts` and `presence.test.ts`. Its rules were ported to `crates/hive/src/contrast.rs` (28.16), whose `passes_aa` is in turn called only by tests (`docs/review/service-core.md`, its note for 32.4).
 - **Evidence:** the pairs above.
 - **Proposed change:**
   - the service sends a file's kind (`table` / `workbook` / text), or the UI asks for the table and takes the answer;
@@ -456,7 +456,7 @@ The palette scenario in the harness did not open the palette (its chord is the h
   - `apply` takes 1–4.5 ms;
   - the Files view's tree rebuild takes 20–33 ms (development build) on each change (§3).
 
-  A delta (`files_changed { added, removed }`) or a coalescing window in the service would make it proportional to the change. A `files_deleted` event would also let R32.4.15's `deletedFiles` go.
+  The app side pays for the same message too: R32.3.6 (`docs/review/app.md`) measured `pump`'s parse and re-serialization at 2.8–5.7 ms for a 3 MiB `files`. A delta (`files_changed { added, removed }`) or a coalescing window in the service would make all three proportional to the change. A `files_deleted` event would also let R32.4.15's `deletedFiles` go.
 - **32.1 (service core):** the new requests and fields that R32.4.3 (`resume_session`), R32.4.4 (setup on `worktree_created`), R32.4.14 (a mention's `alert` / `notify`, the reconnect summary) and R32.4.15 (a file's kind, a space's resolved account, a theme id) propose. Each is a `Control` variant or field plus a handler.
 - **32.5 (security):** the UI types two command lines into a shell:
   - `claude --resume <id>` (`sessions.ts:38–41`), guarded by a TypeScript copy of the id rule;
