@@ -23,8 +23,8 @@ import { shownEditor } from "./occurrences";
 // language server's items in a popup as a word or a trigger character is typed, or when the
 // keymap's "complete" (Ctrl+Space) asks. Which items, in which order, with what text, is the
 // service's (`completions`): the popup only matches the typed word against the labels (bold),
-// shows each detail after its label, and the selected item's docs below the list
-// (`completion_doc`). No server: no popup, never text guesses (the languages' own completions
+// shows each detail after its label, and the selected item's docs beside the list
+// (`completion_doc`, 32.11). No server: no popup, never text guesses (the languages' own completions
 // are overridden). Accepting applies the item's edit, its imports with it when they are
 // before it.
 
@@ -281,16 +281,81 @@ export function completionSource(ask: CompletionAsk) {
 }
 
 /**
- * Where the selected item's docs show: below the list, or above it when there is less room
- * below than above (the list itself above the cursor).
+ * The sizes the docs' placement needs, read from the CSS so the two cannot drift: the gap
+ * between the list and its docs (`--space-2`), the narrowest box beside the list (the list's own
+ * least width) and the lowest box worth showing (one line of code, its padding and border).
  */
-export function belowList(_view: EditorView, list: Rect, _option: Rect, info: Rect, space: Rect) {
-  const height = info.bottom - info.top;
-  const below = space.bottom - list.bottom;
-  const width = `min-width: ${list.right - list.left}px`;
-  if (below >= height || below >= list.top - space.top)
-    return { style: `top: ${list.bottom - list.top}px; left: 0; ${width}`, class: "below" };
-  return { style: `bottom: ${list.bottom - list.top}px; left: 0; ${width}`, class: "above" };
+export type DocsSizes = { gap: number; narrowest: number; least: number };
+
+/** The docs out of sight, as CodeMirror puts them when they have no place. */
+const HIDDEN = { style: "top: -1e6px", class: "hidden" };
+
+/**
+ * Where the selected item's docs show (32.11, the human's screenshot: never over the typed line
+ * or the text the list leaves in view): next to the list on its side of the line (`above`: the
+ * list above it). To the list's right when the box fits there, or at least the list's least
+ * width does (the box then narrower); else on the list's far edge, away from the line. Its
+ * edge on the line's side never passes the list's; `--docs-width` and `--docs-height` are the
+ * room it has, the CSS caps it with them. A place lower than one line of code is not taken:
+ * the other one, else no box at all, never an empty frame.
+ */
+export function placeDocs(above: boolean, list: Rect, info: Rect, space: Rect, sizes: DocsSizes) {
+  const beside = space.right - list.right - sizes.gap;
+  const offset = "calc(100% + var(--border-w) + var(--space-2))";
+  const flush = "calc(-1 * var(--border-w))";
+  const edge = above ? "bottom" : "top";
+  const besideHeight = above ? list.bottom - space.top : space.bottom - list.top;
+  const farHeight = (above ? list.top - space.top : space.bottom - list.bottom) - sizes.gap;
+  if (beside >= Math.min(info.right - info.left, sizes.narrowest) && besideHeight >= sizes.least)
+    return {
+      style: `${edge}: ${flush}; left: ${offset}; --docs-width: ${beside}px; --docs-height: ${besideHeight}px`,
+      class: "right",
+    };
+  if (farHeight >= sizes.least)
+    return {
+      style: `${edge}: ${offset}; left: ${flush}; min-width: ${list.right - list.left}px; --docs-width: ${space.right - list.left}px; --docs-height: ${farHeight}px`,
+      class: above ? "above" : "below",
+    };
+  return HIDDEN;
+}
+
+/** A CSS length in pixels (`0` when it is not one). */
+const px = (value: string) => Number.parseFloat(value) || 0;
+
+/**
+ * CodeMirror's `positionInfo`: the docs placed on the side of the line it put the list on (the
+ * popup, its `tooltip`, says which), within the editor's own box: its tooltips rise over its own
+ * text only (23.11), so the panels around it hide whatever passes its edges.
+ */
+export function docsPlace(
+  view: EditorView,
+  list: Rect,
+  _option: Rect,
+  info: Rect,
+  space: Rect,
+  tooltip: HTMLElement,
+) {
+  const above = tooltip.classList.contains("cm-tooltip-above");
+  const editor = view.dom.getBoundingClientRect();
+  const room = {
+    left: Math.max(space.left, editor.left),
+    right: Math.min(space.right, editor.right),
+    top: Math.max(space.top, editor.top),
+    bottom: Math.min(space.bottom, editor.bottom),
+  };
+  const popup = getComputedStyle(tooltip);
+  const box = getComputedStyle(tooltip.querySelector(".cm-completionInfo") as Element);
+  const sizes = {
+    gap: px(popup.getPropertyValue("--space-2")),
+    narrowest: px(getComputedStyle(tooltip.querySelector("ul") as Element).minWidth),
+    least:
+      px(popup.getPropertyValue("--lh-code")) +
+      px(box.paddingTop) +
+      px(box.paddingBottom) +
+      px(box.borderTopWidth) +
+      px(box.borderBottomWidth),
+  };
+  return placeDocs(above, list, info, room, sizes);
 }
 
 /**
@@ -304,7 +369,8 @@ export function completion(ask: CompletionAsk) {
       override: [completionSource(ask)],
       defaultKeymap: false,
       icons: false,
-      positionInfo: belowList,
+      // CodeMirror passes the popup as a sixth argument its types leave out.
+      positionInfo: docsPlace as NonNullable<Parameters<typeof autocompletion>[0]>["positionInfo"],
       tooltipClass: () => "completion-popup",
     }),
     // The popup closed: the docs its items asked for and nobody waits for are forgotten.
