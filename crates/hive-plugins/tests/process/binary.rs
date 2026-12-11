@@ -300,6 +300,30 @@ fn its_address_space_is_capped_on_linux() {
     assert!(exited(child).0.success());
 }
 
+/// `check` run as the program (the service runs it with no environment, `plugins::check_code`).
+#[test]
+fn the_binary_checks_a_component_and_says_why_one_does_not_fit() {
+    let check = |wasm: &[u8]| {
+        let plugin = Plugin::new(wasm);
+        let out = Command::new(BIN)
+            .arg("check")
+            .arg(plugin.wasm())
+            .output()
+            .unwrap();
+        (out.status.code(), String::from_utf8(out.stderr).unwrap())
+    };
+    assert_eq!(
+        check(&components::plugin(components::OK)),
+        (Some(0), "ok\n".into())
+    );
+    let (code, said) = check(b"junk");
+    assert_eq!(code, Some(1));
+    assert!(
+        said.starts_with("it is not a WebAssembly component: "),
+        "{said}"
+    );
+}
+
 #[test]
 fn the_binary_serves_frames_until_its_input_ends() {
     let plugin = Plugin::new(&components::plugin(components::OK));
