@@ -1212,9 +1212,7 @@ impl State {
         };
         let by = self.asking(session);
         let mut comments = comments.clone();
-        if !by.owner {
-            comments.retain(|c| !crate::file::in_git(Path::new(&c.file)));
-        }
+        comments.retain(|c| by.sees(c));
         by.rights(&mut comments);
         Cow::Owned(Control::Comments {
             path: path.clone(),
