@@ -344,7 +344,13 @@ fn a_folder_is_reviewed_then_installed_with_its_declared_files_only() {
         ("dusk", "Dusk", "1.0.0")
     );
     assert_eq!(shown.adds, "1 grammar");
-    assert_eq!(shown.asks, texts(&["Run docker", "Show notifications"]));
+    assert_eq!(
+        shown.asks,
+        texts(&[
+            "Run docker with any arguments: docker runs any program or code it is given, so the plugin can do anything you can",
+            "Show notifications"
+        ])
+    );
     assert_eq!(shown.problems, Vec::<String>::new());
     assert_eq!(shown.update, None);
     let path = source.to_string_lossy().into_owned();
@@ -445,9 +451,25 @@ fn an_update_shows_what_it_asks_more_and_keeps_what_the_user_revoked() {
     let (shown, pending) = review_folder(&home, &source, &before, 2);
     let change = shown.update.clone().unwrap();
     assert_eq!(change.version, "1.0.0");
-    assert_eq!(change.asks, texts(&["Run kubectl"]));
-    assert_eq!(change.drops, texts(&["Run docker"]));
-    assert_eq!(shown.asks, texts(&["Run kubectl", "Show notifications"]));
+    assert_eq!(
+        change.asks,
+        texts(&[
+            "Run kubectl with any arguments: kubectl runs any program or code it is given, so the plugin can do anything you can"
+        ])
+    );
+    assert_eq!(
+        change.drops,
+        texts(&[
+            "Run docker with any arguments: docker runs any program or code it is given, so the plugin can do anything you can"
+        ])
+    );
+    assert_eq!(
+        shown.asks,
+        texts(&[
+            "Run kubectl with any arguments: kubectl runs any program or code it is given, so the plugin can do anything you can",
+            "Show notifications"
+        ])
+    );
     let pending = pending.unwrap();
     confirm(&home.dir, &home.file, &pending).unwrap();
     let (read, _) = Installed::load(&home.file);
@@ -1478,7 +1500,12 @@ fn an_update_keeps_off_a_kind_the_user_turned_off() {
     };
     let (shown, pending) = review_folder(&home, &source, &before, 2);
     let change = shown.update.unwrap();
-    assert_eq!(change.asks, texts(&["Run kubectl"]));
+    assert_eq!(
+        change.asks,
+        texts(&[
+            "Run kubectl with any arguments: kubectl runs any program or code it is given, so the plugin can do anything you can"
+        ])
+    );
     assert_eq!(change.off, texts(&["Connect to a.com and b.com"]));
     confirm(&home.dir, &home.file, &pending.unwrap()).unwrap();
     let granted = Installed::load(&home.file).0.plugins["dusk"]

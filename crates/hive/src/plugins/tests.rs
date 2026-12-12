@@ -1227,13 +1227,92 @@ fn permissions_in_the_install_dialogs_words() {
         [
             "Read files in your projects' worktrees",
             "Connect to api.github.com and *.sentry.io",
-            "Run docker, kubectl and helm",
+            "Run docker, kubectl and helm with any arguments: they run any program or code \
+             they are given, so the plugin can do anything you can",
             "See your agents' states, titles and activity",
             "Show notifications",
         ]
     );
     assert_eq!(and(&[]), "");
     assert_eq!(and(&["a".into()]), "a");
+}
+
+#[test]
+fn a_process_grant_says_the_plugin_can_do_what_the_program_can() {
+    // 32.7's Q14 (R32.5.7): the arguments are the plugin's, so `git -c alias.x='!sh …'` runs
+    // any command; the grant stays, and the dialog says so.
+    let run = |programs: &[&str]| {
+        let process = programs.iter().map(|p| (*p).to_owned()).collect();
+        describe(&Permissions {
+            process,
+            ..Permissions::default()
+        })
+    };
+    assert_eq!(
+        run(&["git"]),
+        [
+            "Run git with any arguments: the plugin can do whatever git can, including running \
+          other commands"
+        ]
+    );
+    assert_eq!(
+        run(&["git", "gh"]),
+        [
+            "Run git and gh with any arguments: the plugin can do whatever they can, including \
+          running other commands"
+        ]
+    );
+    // A shell, an interpreter or a build tool: a stronger warning, naming it.
+    assert_eq!(
+        run(&["sh"]),
+        [
+            "Run sh with any arguments: sh runs any program or code it is given, so the plugin \
+          can do anything you can"
+        ]
+    );
+    assert_eq!(
+        run(&["git", "python3.12", "make"]),
+        [
+            "Run git, python3.12 and make with any arguments: python3.12 and make run any \
+          program or code they are given, so the plugin can do anything you can"
+        ]
+    );
+    for program in [
+        "bash",
+        "zsh",
+        "fish",
+        "Python",
+        "python3",
+        "node",
+        "node20",
+        "ruby",
+        "perl",
+        "npm",
+        "npx",
+        "yarn",
+        "make",
+        "cargo",
+        "go",
+        "docker",
+        "kubectl",
+        "env",
+        "xargs",
+        "osascript",
+    ] {
+        assert!(runs_anything(program), "{program}");
+    }
+    for program in [
+        "git",
+        "gh",
+        "rg",
+        "jq",
+        "prisma-language-server",
+        "7z",
+        "3",
+        "shellcheck",
+    ] {
+        assert!(!runs_anything(program), "{program}");
+    }
 }
 
 #[test]
@@ -1255,7 +1334,7 @@ fn what_a_manifest_adds_in_words() {
             "commands": [{"id": "c", "label": "C"}],
             "views": [{"id": "v", "label": "V", "icon": "box", "place": "tab"}],
             "status": [{"id": "s", "side": "left"}],
-            "layout": [{"hide": "titlebar.update"}],
+            "layout": [{"hide": "titlebar.pending"}],
             "settings": [{"key": "k", "type": "boolean", "label": "K"}],
         }),
     );
@@ -1293,7 +1372,7 @@ fn check_command_says_what_it_found() {
         run(dir),
         (
             false,
-            "dusk 1.0.0: \nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker\nproblem: hive-plugin.json: name must be 1 to 64 characters, without control or invisible characters (got \"Dusk  pack\")\n1 problem\n"
+            "dusk 1.0.0: \nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker with any arguments: docker runs any program or code it is given, so the plugin can do anything you can\nproblem: hive-plugin.json: name must be 1 to 64 characters, without control or invisible characters (got \"Dusk  pack\")\n1 problem\n"
                 .to_owned()
         )
     );
@@ -1306,7 +1385,7 @@ fn check_command_says_what_it_found() {
         run(dir),
         (
             true,
-            "dusk 1.0.0: Dusk pack\nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker\nok\n"
+            "dusk 1.0.0: Dusk pack\nadds: nothing\nasks: Read files in your projects' worktrees\nasks: Run docker with any arguments: docker runs any program or code it is given, so the plugin can do anything you can\nok\n"
                 .to_owned()
         )
     );
@@ -1430,7 +1509,11 @@ fn each_kind_asked_says_how_much_of_it_is_granted() {
                 "Connect to a.com and b.com",
                 Granted::Part
             ),
-            ask(PluginPermission::Process, "Run docker", Granted::Nothing),
+            ask(
+                PluginPermission::Process,
+                "Run docker with any arguments: docker runs any program or code it is given, so the plugin can do anything you can",
+                Granted::Nothing
+            ),
             ask(PluginPermission::Agents, agents, Granted::Nothing),
             ask(
                 PluginPermission::Notify,

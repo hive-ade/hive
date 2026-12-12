@@ -1033,8 +1033,7 @@ pub fn kinds(permissions: &Permissions) -> Vec<(PluginPermission, String)> {
         lines.push((PluginPermission::Network, line));
     }
     if !permissions.process.is_empty() {
-        let line = format!("Run {}", and(&permissions.process));
-        lines.push((PluginPermission::Process, line));
+        lines.push((PluginPermission::Process, runs(&permissions.process)));
     }
     if permissions.agents {
         let line = "See your agents' states, titles and activity".to_owned();
@@ -1071,6 +1070,54 @@ pub fn asks(asked: &Permissions, granted: &Permissions) -> Vec<PluginAsk> {
             }
         })
         .collect()
+}
+
+/// The programs whose work is to run other programs or code (32.7's Q14, R32.5.7): shells,
+/// interpreters, launchers, package and build tools, containers and clusters. Each by its name
+/// in lower case, without a version (`python3.12` is `python`).
+const RUNS_ANYTHING: &str = "\
+     ansible ansible-playbook ant ash awk bash bazel brew bun bunx cargo cmake csh dash \
+     deno doas docker dotnet env fish gawk gem go gradle gradlew helm java julia just ksh \
+     kubectl lua luajit make mix mvn ninja nix node nodejs nohup npm npx nu osascript perl \
+     php pip pipx pnpm podman poetry pwsh python rake ruby rscript sbt sh ssh sudo swift \
+     tclsh tcsh terraform timeout uv uvx vagrant xargs yarn zsh";
+
+/// Whether `program` runs other programs or code by its work ([`RUNS_ANYTHING`]).
+fn runs_anything(program: &str) -> bool {
+    let name = program.to_ascii_lowercase();
+    let unversioned = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    RUNS_ANYTHING
+        .split_whitespace()
+        .any(|known| known == unversioned)
+}
+
+/// The install dialog's words for a `process` grant of `programs` (32.7's Q14): the plugin
+/// gives the arguments, so it can do whatever they can (`git -c alias.x='!sh …'` runs any
+/// command); a shell, an interpreter or a build tool runs anything, which is said more
+/// strongly, naming it.
+fn runs(programs: &[String]) -> String {
+    let all = and(programs);
+    let anything: Vec<String> = (programs.iter())
+        .filter(|program| runs_anything(program))
+        .cloned()
+        .collect();
+    let warning = match (anything.as_slice(), programs.len()) {
+        ([], 1) => {
+            format!("the plugin can do whatever {all} can, including running other commands")
+        }
+        ([], _) => "the plugin can do whatever they can, including running other commands".into(),
+        ([one], _) => format!("{one} runs any program or code it is given"),
+        (many, n) if many.len() == n => "they run any program or code they are given".into(),
+        (many, _) => format!("{} run any program or code they are given", and(many)),
+    };
+    match anything.is_empty() {
+        true => format!("Run {all} with any arguments: {warning}"),
+        false => {
+            format!(
+                "Run {all} with any arguments: {warning}, so the plugin can do anything you can"
+            )
+        }
+    }
 }
 
 /// `a`, `a and b`, `a, b and c`.
