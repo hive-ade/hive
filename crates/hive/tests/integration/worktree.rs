@@ -679,6 +679,12 @@ fn a_remove_by_name_never_follows_a_link_to_another_worktree() {
     assert_fails(&repo.hive(&["remove", "x"]), &said);
     let input = json!({"worktree_path": x}).to_string();
     assert_fails(&repo.hook("hook-remove", input.as_bytes()), &said);
+    // Nor past it by a trailing separator or a `.`, which would follow it (32.19).
+    for spelled in [format!("{}/", x.display()), format!("{}/.", x.display())] {
+        let input = json!({ "worktree_path": spelled }).to_string();
+        let said = format!("refusing to remove {spelled}: name the worktree by its own path");
+        assert_fails(&repo.hook("hook-remove", input.as_bytes()), &said);
+    }
     assert!(y.join(".git").is_file());
     // A folder there that is no worktree: said before git runs.
     std::fs::create_dir(repo.path("plain")).unwrap();
