@@ -1131,4 +1131,7 @@ async fn a_confirm_that_fails_says_why_and_deletes_no_secret() {
         "~/.hive/plugins/bare exists and was not installed by Hive: remove it first"
     );
     assert!(!dir.path().join("calls").exists());
+    // That review is over: confirming it again says so.
+    let told = failed_message(state.plugin_changed(Change::Confirm(review.review)).await);
+    assert_eq!(told, "This install is no longer waiting: start it again");
 }
