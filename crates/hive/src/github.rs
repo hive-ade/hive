@@ -36,9 +36,9 @@ pub const INTERVAL: Duration = Duration::from_secs(120);
 /// The longest wait after GitHub's rate limit; the wait doubles from [`INTERVAL`].
 const BACKOFF_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// The longest a list request waits for the fetch of the same list another request started
-/// (that fetch's `gh` call alone may take 30 s): past it, it gets no answer, as every such
-/// request did before R32.2.18.
-const WAIT_LIMIT: Duration = Duration::from_secs(120);
+/// (its token takes up to 5 s and its `gh` call up to 30 s, `gh::TIME`): past it, it gets no
+/// answer, as every such request did before R32.2.18.
+const WAIT_LIMIT: Duration = Duration::from_secs(45);
 /// The list's GraphQL query (one request per refresh).
 const QUERY: &str = include_str!("pulls.graphql");
 /// Pull requests in each list.

@@ -391,6 +391,9 @@ fn a_started_workflow_is_followed_to_its_run() {
     ];
     assert_eq!(calls[1], run);
     assert_eq!(calls[2], listed);
+    // Found at the first look: no more looks, then the run and the branch's list.
+    assert_eq!(calls.len(), 5);
+    assert_eq!(calls[3][..2], ["run", "view"]);
     // GitHub not listing it yet: started, with no run, after a few looks.
     std::fs::remove_file(setup.tmp.path().join("next")).unwrap();
     let before = setup.calls().len();
