@@ -235,34 +235,50 @@ test("arbitrary printable lines are read in every state, each part after the one
   }
 });
 
-/** The CPU time reading `line` from `stack` takes, in ms (load elsewhere does not add to it). */
-function readTime(line: string, stack: Stack) {
-  const start = process.cpuUsage();
-  tokenize(states, line, stack);
-  const { user, system } = process.cpuUsage(start);
+/**
+ * The CPU time this thread takes reading `line` from `stack` `times` times, in ms. Neither other
+ * processes' load nor this process's other threads (JavaScriptCore's concurrent collector and
+ * JIT, which `process.cpuUsage` counts) add to it.
+ */
+function readTime(line: string, stack: Stack, times: number) {
+  const start = process.threadCpuUsage();
+  for (let i = 0; i < times; i++) tokenize(states, line, stack);
+  const { user, system } = process.threadCpuUsage(start);
   return (user + system) / 1000;
 }
 
 const SHAPES = ["a", "a(", "((", "@", "@a.", '"', '\\"', "//", "1.", "-1", "a ", " ", "a:", "}{"];
 
 test("one long line is read in linear time in every state, as 30.1's mode was", () => {
+  const lines = SHAPES.map((shape) => {
+    const short = shape.repeat(Math.ceil(LINE_LIMIT / 8 / shape.length));
+    return { shape, short, long: short.repeat(8).slice(0, LINE_LIMIT) };
+  });
+  // Warmed up once, so the JIT's tier-ups happen before any timing, not inside one run.
+  for (const stack of STACKS) {
+    for (const { short, long } of lines) for (const line of [short, long]) readTime(line, stack, 1);
+  }
   // Earlier tests' garbage collected once, not before each shape: in the whole suite's heap a
-  // full collection takes long enough that one per shape outruns the test's time.
+  // full collection takes 0.1–0.6 s, so one per shape outruns the test's time.
   Bun.gc(true);
   for (const stack of STACKS) {
-    for (const shape of SHAPES) {
+    for (const { shape, short, long } of lines) {
       // A line 8 times longer takes about 8 times as long when reading is linear, 64 when
-      // quadratic: a ratio of CPU times (best of interleaved runs, which drops the pauses),
-      // never a wall-clock limit.
-      const short = shape.repeat(Math.ceil(LINE_LIMIT / 8 / shape.length));
-      const long = short.repeat(8).slice(0, LINE_LIMIT);
+      // quadratic: a ratio of CPU times per read (best of interleaved runs, which drops the
+      // pauses), never a wall-clock limit. Each run reads the short line enough times (doubled
+      // until they take 4 ms) to be well above the floor below, as one read can take 0.001 ms,
+      // and the long line an eighth as many times.
+      let shortTimes = 1;
+      while (shortTimes < 65_536 && readTime(short, stack, shortTimes) < 4) shortTimes *= 2;
+      const longTimes = Math.ceil(shortTimes / 8);
       let shortBest = Number.POSITIVE_INFINITY;
       let longBest = Number.POSITIVE_INFINITY;
       for (let run = 0; run < 3; run++) {
-        shortBest = Math.min(shortBest, readTime(short, stack));
-        longBest = Math.min(longBest, readTime(long, stack));
+        shortBest = Math.min(shortBest, readTime(short, stack, shortTimes));
+        longBest = Math.min(longBest, readTime(long, stack, longTimes));
       }
-      const ratio = longBest / Math.max(shortBest, 0.5);
+      // A floor under the short runs, so a sub-millisecond one cannot inflate the ratio.
+      const ratio = longBest / longTimes / (Math.max(shortBest, 0.5) / shortTimes);
       expect([stack, shape, ratio < 24]).toEqual([stack, shape, true]);
     }
   }
@@ -275,7 +291,7 @@ test("a 40,000-character line is read to LINE_LIMIT and stays fast in every stat
   for (const stack of STACKS) {
     for (const shape of SHAPES) {
       const line = shape.repeat(Math.ceil(40_000 / shape.length));
-      expect([stack, shape, readTime(line, stack) < 500]).toEqual([stack, shape, true]);
+      expect([stack, shape, readTime(line, stack, 1) < 500]).toEqual([stack, shape, true]);
     }
   }
 });

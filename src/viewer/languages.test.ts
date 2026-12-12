@@ -377,37 +377,51 @@ test("every Hive mode reads arbitrary printable lines without throwing (30.1)", 
 });
 
 /**
- * The CPU time parsing `text` with `support` takes, in ms: other processes' load does not add to
- * it as it does to wall time. A parse still unfinished after 10 s fails, the guard against a hang.
+ * The CPU time this thread takes parsing `text` with `support` `times` times, in ms. Neither other
+ * processes' load nor this process's other threads (JavaScriptCore's concurrent collector and
+ * JIT, which `process.cpuUsage` counts) add to it. A parse still unfinished after 10 s fails, the
+ * guard against a hang.
  */
-function parseTime(support: Extension, text: string) {
-  const start = process.cpuUsage();
-  const state = EditorState.create({ doc: text, extensions: support });
-  if (!ensureSyntaxTree(state, state.doc.length, 10_000)) throw new Error("did not parse");
-  const { user, system } = process.cpuUsage(start);
+function parseTime(support: Extension, text: string, times: number) {
+  const start = process.threadCpuUsage();
+  for (let i = 0; i < times; i++) {
+    const state = EditorState.create({ doc: text, extensions: support });
+    if (!ensureSyntaxTree(state, state.doc.length, 10_000)) throw new Error("did not parse");
+  }
+  const { user, system } = process.threadCpuUsage(start);
   return (user + system) / 1000;
 }
 
 test("one long line parses in linear time in every Hive mode (30.1)", async () => {
   const shapes = ["a", "[", "a[", "a-", ":", "a:=", '"', '"""', "/*", "@", "$(", "{", "a ", "\\"];
+  const lines = shapes.map((shape) => {
+    const short = shape.repeat(Math.ceil(10_000 / shape.length));
+    return { shape, short, long: short.repeat(8) };
+  });
   for (const path of MODES) {
     const { support } = await load(path);
-    for (const shape of shapes) {
+    // Warmed up once, so the JIT's tier-ups happen before any timing, not inside one run.
+    for (const { short, long } of lines)
+      for (const text of [short, long]) parseTime(support, text, 1);
+    for (const { shape, short, long } of lines) {
       // A line 8 times longer takes about 8 times as long when parsing is linear, 64 when
-      // quadratic. A ratio of CPU times, not a wall-clock limit, so a loaded machine cannot fail
-      // it; the best of interleaved runs drops the pauses.
-      const short = shape.repeat(Math.ceil(10_000 / shape.length));
-      const long = short.repeat(8);
+      // quadratic. A ratio of CPU times per parse, not a wall-clock limit, so a loaded machine
+      // cannot fail it; the best of interleaved runs drops the pauses.
       let shortBest = Number.POSITIVE_INFINITY;
       let longBest = Number.POSITIVE_INFINITY;
       // Earlier tests' garbage would be collected in the middle of a run.
       Bun.gc(true);
+      // Each run parses the short line enough times (doubled until they take 4 ms) to be well
+      // above the floor below, as one parse can take 0.02 ms, and the long line an eighth as many.
+      let shortTimes = 1;
+      while (shortTimes < 65_536 && parseTime(support, short, shortTimes) < 4) shortTimes *= 2;
+      const longTimes = Math.ceil(shortTimes / 8);
       for (let run = 0; run < 3; run++) {
-        shortBest = Math.min(shortBest, parseTime(support, short));
-        longBest = Math.min(longBest, parseTime(support, long));
+        shortBest = Math.min(shortBest, parseTime(support, short, shortTimes));
+        longBest = Math.min(longBest, parseTime(support, long, longTimes));
       }
-      // A floor under the short run, so a sub-millisecond one cannot inflate the ratio.
-      const ratio = longBest / Math.max(shortBest, 0.5);
+      // A floor under the short runs, so a sub-millisecond one cannot inflate the ratio.
+      const ratio = longBest / longTimes / (Math.max(shortBest, 0.5) / shortTimes);
       expect([path, shape, ratio < 24]).toEqual([path, shape, true]);
     }
   }
