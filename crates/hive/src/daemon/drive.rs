@@ -221,17 +221,13 @@ impl State {
     }
 
     /// Tells every app with a channel for `terminal` who drives it (`driving`): only a shared
-    /// service's apps may be told another drives it. Not shared, only its driver is told, that
-    /// it drives (sharing turned off gave it back, 32.19).
+    /// service's apps may be told another drives it.
     pub(super) fn tell_driving(&self, terminal: u32) {
-        let Some(drive) = self.drives.get(terminal) else {
+        if self.drives.get(terminal).is_none() || !self.shared_now() {
             return;
-        };
-        let shared = self.shared_now();
+        }
         for session in self.apps.all() {
-            if shared || drive.session == Some(session.id) {
-                self.tell_driving_to(&session, terminal);
-            }
+            self.tell_driving_to(&session, terminal);
         }
     }
 
@@ -333,6 +329,20 @@ impl State {
         };
         if drive.guest && !self.opener_drives(terminal, &drive) {
             self.give_back_now(terminal);
+            if !self.shared_now() {
+                self.tell_driver(terminal);
+            }
+        }
+    }
+
+    /// Tells the app driving `terminal` that it drives it, even when the service is no longer
+    /// shared, when [`State::tell_driving`] tells no one: sharing turned off gave it back
+    /// (32.19).
+    fn tell_driver(&self, terminal: u32) {
+        let driver = self.drives.get(terminal).and_then(|drive| drive.session);
+        let sessions = self.apps.all();
+        if let Some(session) = sessions.iter().find(|s| Some(s.id) == driver) {
+            self.tell_driving_to(session, terminal);
         }
     }
 
