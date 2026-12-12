@@ -1726,7 +1726,7 @@ test("Appearance lists the layout changes, who made each, and the file's problem
     .getAllByRole("listitem")
     .map((row) => [...row.children].map((c) => c.textContent));
   expect(rows).toEqual([
-    ["Update button (titlebar.update)", "Hidden", "Tidy bar (tidy-bar)"],
+    ["Notifications bell (titlebar.pending)", "Hidden", "Tidy bar (tidy-bar)"],
     ["Version (statusbar.version)", "Moved to the status bar, left: 1 of 2", "Tidy bar (tidy-bar)"],
     ["Files view (panel.files)", "Hidden", "Settings file"],
     ["PRs view (panel.pulls)", "Hidden", "Settings file (poser)"],

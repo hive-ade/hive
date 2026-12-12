@@ -662,7 +662,7 @@ export interface Transport {
  * `?mock=remote` too once joined); `?mock=choose` first asks where the service runs (12.5.4); `?mock=update` offers an update that fails; `?mock=states` adds agents in every state;
  * `?mock=load[&cast=<url>]` replays a recording into
  * every terminal (the load test, 1.11). `&layout=tidy` (with any of these but `remote` and
- * `guest`) has the plugin "Tidy bar" in use, which hides the update button and moves the
+ * `guest`) has the plugin "Tidy bar" in use, which hides the notifications bell and moves the
  * version (31.2e); `&views=on` puts the plugin `docker`'s panel view and status item in the layout
  * (31.2h). The fake service is a chunk of its own, loaded only then (9.24): the app's
  * startup bundle does not carry it.
