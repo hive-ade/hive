@@ -13,8 +13,13 @@
 //!   then its `--version`, before the rename. Any other OS or CPU is refused (Q5).
 //! - **Failures** are told from `ssh`'s stderr: a host key not known or changed (Q6), a login
 //!   that needs a password or passphrase, the platform, a remote service of another version
-//!   (Q8), a remote past its link's caps (26.19, `limits`); none of them is retried. Anything else retries after 1, 2, 5, 10 and 30 s, then every
-//!   30 s while the host keeps terminals; waking from sleep retries at once (Q7).
+//!   (Q8), a remote past its link's caps (26.19, `limits`), an `ssh` that cannot run (32.7's
+//!   Q3); none of them is retried. Anything else, a remote with no `welcome` within
+//!   [`WELCOME_WAIT`] too (Q2), retries after 1, 2, 5, 10 and 30 s, then every 30 s while the
+//!   host keeps terminals; waking from sleep retries at once (Q7), and Reconnect cuts short a
+//!   wait or a try still waiting for its `welcome`.
+//! - **What a remote says** (its `ssh`'s stderr, its version) is shown cut and cleaned: without
+//!   control or invisible characters, at most [`JOIN_LIMIT`] characters (R32.5.23).
 
 use std::collections::hash_map::RandomState;
 use std::ffi::OsString;
@@ -30,8 +35,10 @@ use hive_protocol::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::pin::Pin;
 use tauri::ipc::Channel;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::futures::Notified;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -171,8 +178,13 @@ impl Arch {
 
 /// The most characters of a host's `uname` text shown.
 const UNAME_LIMIT: usize = 64;
-/// The most characters of why joining a Hive was refused shown.
+/// The most characters of why a link failed shown, as the remote said it (why joining a Hive
+/// was refused, why an install failed, `ssh`'s first line, R32.5.23).
 const JOIN_LIMIT: usize = 300;
+
+/// How long a link waits from its `hello` for the remote service's `welcome` (Q2): a login
+/// shell or a service that hangs fails then, and is tried again, instead of connecting for good.
+pub const WELCOME_WAIT: Duration = Duration::from_secs(45);
 
 /// Why a link failed or ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,6 +218,8 @@ pub enum Failure {
     Dropped(String),
     /// Anything else: the network, or a link that dropped, with what `ssh` said.
     Network(String),
+    /// `ssh` itself cannot run (Q3): why. Not tried again until the user asks.
+    Ssh(String),
 }
 
 impl Failure {
@@ -219,14 +233,15 @@ impl Failure {
             Self::Version(..) => "version",
             Self::Limit(_) | Self::Dropped(_) => "limit",
             Self::Network(_) | Self::Down | Self::Busy(_) => "network",
+            Self::Ssh(_) => "ssh",
             Self::Join(_) | Self::Denied(_) => "denied",
         }
     }
 
     /// Whether trying again may help: a network failure, a joined Hive not running yet or with
     /// no seat now, or a shared service that dropped this app past its caps (it resyncs); not a
-    /// host key, a login, a platform, an install, a version, a remote past this app's caps or a
-    /// refusal.
+    /// host key, a login, a platform, an install, a version, a remote past this app's caps, a
+    /// refusal or an `ssh` that cannot run.
     pub fn retries(&self) -> bool {
         matches!(
             self,
@@ -284,21 +299,32 @@ impl Failure {
             Self::Busy(why) => format!("{alias}'s Hive has no room now: {why}"),
             Self::Dropped(why) => format!("{alias}'s Hive dropped this app: it {why}."),
             Self::Network(why) => format!("Cannot reach {alias}: {why}"),
+            Self::Ssh(why) => format!("Cannot reach {alias}: cannot run ssh: {why}"),
         }
     }
 }
 
-/// What `ssh`'s stderr `text` says went wrong.
+/// Text a remote host sent, as shown (R32.5.23): each control character a space, the other
+/// invisible ones ([`invisible`]: zero-width, bidi, ...) left out, at most `limit` characters.
+fn shown_text(text: &str, limit: usize) -> String {
+    let printable = |c: char| match c {
+        c if c.is_control() => Some(' '),
+        c if invisible(c) => None,
+        c => Some(c),
+    };
+    text.chars().filter_map(printable).take(limit).collect()
+}
+
+/// What `ssh`'s stderr `text` says went wrong, its words as shown ([`shown_text`]).
 pub fn classify(text: &str) -> Failure {
     let line = |prefix: &str| {
         let found = text
             .lines()
             .find_map(|line| line.trim().strip_prefix(prefix));
-        found.map(str::to_owned)
+        found.map(|found| shown_text(found, JOIN_LIMIT))
     };
     if let Some(uname) = line("hive-needs ") {
-        let printable = |c: char| if c.is_control() { ' ' } else { c };
-        let shown: String = uname.chars().take(UNAME_LIMIT).map(printable).collect();
+        let shown: String = uname.chars().take(UNAME_LIMIT).collect();
         return match shown.split_once(' ') {
             Some(("Linux", "x86_64")) => Failure::Needs(Arch::X86_64),
             Some(("Linux", "aarch64")) => Failure::Needs(Arch::Aarch64),
@@ -312,8 +338,7 @@ pub fn classify(text: &str) -> Failure {
         return Failure::Down;
     }
     if let Some(why) = line("hive-join: ") {
-        let printable = |c: char| if c.is_control() { ' ' } else { c };
-        return Failure::Join(why.chars().take(JOIN_LIMIT).map(printable).collect());
+        return Failure::Join(why);
     }
     if text.contains("Host key verification failed")
         || text.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
@@ -324,7 +349,7 @@ pub fn classify(text: &str) -> Failure {
         return Failure::Auth;
     }
     let first = text.lines().map(str::trim).find(|line| !line.is_empty());
-    Failure::Network(first.unwrap_or("the link closed").to_owned())
+    Failure::Network(shown_text(first.unwrap_or("the link closed"), JOIN_LIMIT))
 }
 
 /// The waits before each reconnect (Q7, ledger 26.1 (1)), then every 30 s while the host keeps
@@ -340,13 +365,18 @@ pub fn backoff(attempt: usize, kept: bool) -> Option<Duration> {
     }
 }
 
-/// The upload command's stdin for the build `bytes`: its byte count and SHA-256, then the bytes.
-pub fn upload_input(bytes: &[u8]) -> Vec<u8> {
+/// The first line of the upload command's stdin for the build `bytes`: its byte count and
+/// SHA-256. The bytes follow it.
+pub fn upload_header(bytes: &[u8]) -> String {
     let sum = Sha256::digest(bytes);
     let hex: String = sum.iter().map(|byte| format!("{byte:02x}")).collect();
-    let mut input = format!("{} {hex}\n", bytes.len()).into_bytes();
-    input.extend_from_slice(bytes);
-    input
+    format!("{} {hex}\n", bytes.len())
+}
+
+/// The upload command's whole stdin for the build `bytes` (the tests' remote input).
+#[cfg(test)]
+pub fn upload_input(bytes: &[u8]) -> Vec<u8> {
+    [upload_header(bytes).as_bytes(), bytes].concat()
 }
 
 /// A random id for this app launch (26.15): a new link of the same app takes over a stale one.
@@ -371,8 +401,8 @@ struct Remote {
     /// The owner of the Hive joined there (29.12); `None` for the user's own.
     owner: Option<Owner>,
     link: Arc<Mutex<Link>>,
-    /// A reconnect asked for (Reconnect, wake): ends a wait, and does nothing while the link
-    /// is up or connecting.
+    /// A reconnect asked for (Reconnect, wake): ends a wait, or a try still waiting for its
+    /// `welcome` (Q2); does nothing while the link is up.
     retry: Notify,
     /// The next try runs `hive bridge --replace` (Q8's "Restart the remote service").
     replace: AtomicBool,
@@ -395,6 +425,8 @@ pub struct Remotes {
     sleep: Box<Sleep>,
     /// [`UPLOAD_WAIT`]; shorter in tests.
     upload_wait: Duration,
+    /// [`WELCOME_WAIT`]; shorter in tests.
+    welcome_wait: Duration,
 }
 
 impl Remotes {
@@ -408,6 +440,7 @@ impl Remotes {
             hosts: Mutex::default(),
             sleep: Box::new(|wait| Box::pin(tokio::time::sleep(wait))),
             upload_wait: UPLOAD_WAIT,
+            welcome_wait: WELCOME_WAIT,
         }
     }
 
@@ -574,17 +607,19 @@ impl Remotes {
     }
 
     /// One try at `remote`'s link with `script`: why it failed or, once welcomed, why it ended,
-    /// and whether it was welcomed. Its terminals stay for a reconnect.
-    async fn connect_once(&self, remote: &Remote, script: Script) -> (Failure, bool) {
+    /// and whether it was welcomed; `None` when a reconnect asked for (`retry`) cut it short
+    /// before its `welcome`. A remote with no `welcome` within [`WELCOME_WAIT`] fails (Q2).
+    /// Its terminals stay for a reconnect.
+    async fn connect_once(
+        &self,
+        remote: &Remote,
+        script: Script,
+        retry: Pin<&mut Notified<'_>>,
+    ) -> Option<(Failure, bool)> {
         let args = ssh_args(&remote.alias, script);
         let (stdout, stdin, exit) = match start(&self.ssh, &args) {
             Ok(started) => started,
-            Err(error) => {
-                return (
-                    Failure::Network(format!("cannot start ssh: {error}")),
-                    false,
-                )
-            }
+            Err(error) => return Some((Failure::Ssh(error.to_string()), false)),
         };
         let hello = Control::Hello {
             protocol: PROTOCOL_VERSION,
@@ -593,12 +628,30 @@ impl Remotes {
             keep_secs: Some(self.keep_secs.load(SeqCst)),
             app_id: Some(self.app_id.clone()),
         };
-        let ended = speak(&remote.link, stdout, stdin, &hello).await;
+        let ended = speak(&remote.link, stdout, stdin, &hello);
+        tokio::pin!(ended);
+        // Until its `welcome`, the try ends when it takes too long or a reconnect is asked for;
+        // once welcomed, only when the link ends.
+        let early = tokio::select! {
+            ended = &mut ended => Ok(ended),
+            () = tokio::time::sleep(self.welcome_wait) => Err(true),
+            () = retry => Err(false),
+        };
+        let ended = match early {
+            Ok(ended) => ended,
+            Err(_) if lock(&remote.link).welcome.is_some() => ended.await,
+            Err(hung) => {
+                dropped(&mut lock(&remote.link));
+                let alias = &remote.alias.0;
+                let failure = Failure::Network(format!("no answer from hive on {alias}"));
+                return hung.then_some((failure, false));
+            }
+        };
         let failure = match ended {
             End::Refused => {
                 let refused = lock(&remote.link).refused.take().unwrap_or_default();
                 let version = refused["version"].as_str().unwrap_or_default();
-                let version: String = version.chars().take(UNAME_LIMIT).collect();
+                let version = shown_text(version, UNAME_LIMIT);
                 Failure::Version(version, refused["terminals"].as_u64())
             }
             End::Closed => classify(&exit.await),
@@ -611,13 +664,13 @@ impl Remotes {
         let mut link = lock(&remote.link);
         let welcomed = link.welcome.is_some();
         dropped(&mut link);
-        (failure, welcomed)
+        Some((failure, welcomed))
     }
 
     /// Installs this app's build for `arch` on `host` ([`Script::Upload`]).
     async fn upload(&self, host: &Alias, arch: Arch) -> Result<(), Failure> {
         let file = self.builds.join(arch.build());
-        let bytes = std::fs::read(&file).map_err(|error| {
+        let bytes = tokio::fs::read(&file).await.map_err(|error| {
             Failure::Install(format!("this app has no {}: {error}", arch.build()))
         })?;
         let args = ssh_args(host, Script::Upload);
@@ -634,13 +687,15 @@ impl Remotes {
             Ok((child, stdin, stderr))
         });
         let (mut child, mut stdin, stderr) =
-            started.map_err(|error| Failure::Network(format!("cannot start ssh: {error}")))?;
-        let input = upload_input(&bytes);
+            started.map_err(|error| Failure::Ssh(error.to_string()))?;
+        let header = upload_header(&bytes);
         let run = async {
             let mut text = Vec::new();
             let write = async move {
-                // A failed write shows in the remote's checks.
-                let _ = stdin.write_all(&input).await;
+                // A failed write shows in the remote's checks. The header, then the build as
+                // read, never copied behind it (R32.3.7).
+                let _ = stdin.write_all(header.as_bytes()).await;
+                let _ = stdin.write_all(&bytes).await;
             };
             let mut stderr = stderr.take(STDERR_LIMIT);
             let read = stderr.read_to_end(&mut text);
@@ -755,8 +810,16 @@ async fn supervise(remotes: Arc<Remotes>, remote: Arc<Remote>) {
             (None, true) => Script::Replace,
             (None, false) => Script::Run,
         };
+        // Waiting before the UI learns it connects, so a reconnect it asks for is never missed.
+        let retry = remote.retry.notified();
+        tokio::pin!(retry);
+        retry.as_mut().enable();
         status(&mut remote.link(), json!({"state": "connecting"}));
-        let (mut failure, welcomed) = remotes.connect_once(&remote, script).await;
+        let tried = remotes.connect_once(&remote, script, retry).await;
+        // A reconnect asked for cut the try short (Q2): tried again at once.
+        let Some((mut failure, welcomed)) = tried else {
+            continue;
+        };
         if welcomed {
             (attempt, installed) = (0, false);
         }
