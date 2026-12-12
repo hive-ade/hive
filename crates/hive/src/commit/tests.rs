@@ -197,6 +197,25 @@ fn the_repositorys_hooks_run_and_their_output_is_the_error() {
     assert_eq!(git(&dir, &["rev-list", "--count", "HEAD"]), "1\n");
 }
 
+/// R32.2.19: a commit made, then not readable (its object removed by a hook): said with git's
+/// message, never an empty "Committed : ".
+#[cfg(unix)]
+#[test]
+fn a_commit_git_cannot_name_is_said_with_gits_message() {
+    let (_tmp, dir) = repo(true);
+    let hook = dir.join(".git/hooks/post-commit");
+    let remove =
+        "h=$(git rev-parse HEAD)\nrm -f .git/objects/$(echo $h | cut -c1-2)/$(echo $h | cut -c3-)";
+    executable(&hook, &format!("#!/bin/sh\n{remove}\n"));
+    std::fs::write(dir.join("a.txt"), "b\n").unwrap();
+    stage(&dir, &paths(&["a.txt"]), true).unwrap();
+    let done = commit(&dir, "m", &env()).unwrap();
+    assert!(
+        done.starts_with("Committed, but git log failed: fatal: "),
+        "{done}"
+    );
+}
+
 /// A repository with a bare `origin` beside it (never a real remote).
 fn with_origin() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let (tmp, dir) = repo(true);

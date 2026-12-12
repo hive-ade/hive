@@ -889,6 +889,43 @@ fn only_followed_projects_are_asked_about() {
     assert_eq!(setup.calls().len(), 0);
 }
 
+/// R32.2.5: merge, ready and close make no worktree, so they never wait for the turn of the
+/// worktree changes while GitHub answers.
+#[cfg(unix)]
+#[test]
+fn merge_ready_and_close_never_wait_for_the_turn() {
+    let setup = setup("https://github.com/o/r");
+    let held = setup.changing.blocking_lock();
+    let (sent, answered) = std::sync::mpsc::channel();
+    let actions = [
+        PullAction::Ready,
+        PullAction::Close,
+        PullAction::Merge {
+            method: MergeMethod::Squash,
+            head: HEAD.into(),
+        },
+    ];
+    let done = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for action in actions {
+                sent.send(setup.act(5, action)).unwrap();
+            }
+        });
+        let wait = Duration::from_secs(30);
+        let done: Vec<_> = (0..3).map(|_| answered.recv_timeout(wait)).collect();
+        // Given back before the thread ends, even when it waited after all.
+        drop(held);
+        done
+    });
+    for replies in done {
+        let replies = replies.expect("answered while the turn is held");
+        assert!(
+            matches!(replies[0], Control::PullDone { .. }),
+            "{replies:?}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn details_and_actions_send_the_right_arguments() {

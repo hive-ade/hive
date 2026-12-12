@@ -1,8 +1,8 @@
 //! The GitHub CLI (9.30): the accounts logged in to `gh`, a space's account and its token, and
-//! the one way Hive runs `gh` for a space ([`SpaceGh::run`]). Always the `gh` executable with separate
-//! arguments, stdin closed, output size-limited and within [`TIME`]. A token only ever goes
-//! into the environment of `gh` and of a space's terminals: never into a log, a message to the
-//! app or a file.
+//! the one way Hive runs `gh` for a space ([`SpaceGh::run`]). Always the `gh` executable with
+//! separate arguments, stdin closed, output size-limited and within [`TIME`]. A token only ever
+//! goes into the environment of `gh`, of the git a request runs and of a space's terminals:
+//! never into a log, a message to the app or a file.
 
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -200,8 +200,8 @@ impl Gh {
     }
 
     /// `account`'s git identity (21.5): its login as the name and its noreply email, from
-    /// `gh api user` run with its token (looked up in `config_dir`), as [`SpaceGh::run`] runs `gh`.
-    /// The error names the login and says why, fit to show as is.
+    /// `gh api user` run with its token (looked up in `config_dir`), as [`SpaceGh::run`] runs
+    /// `gh`. The error names the login and says why, fit to show as is.
     pub fn identity(
         &self,
         config_dir: Option<&str>,

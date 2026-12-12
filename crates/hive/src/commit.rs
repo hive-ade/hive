@@ -357,8 +357,8 @@ pub fn push_args(target: &Target) -> Vec<String> {
 }
 
 /// Pushes the branch of the worktree at `dir` to its [`target`] with `env` (the space's,
-/// [`crate::gh::SpaceGh::remote_env`]), only while the branch, its remote and its ref are still the `confirmed`
-/// ones, compared exactly (the user saw them; something in the worktree may have switched the
+/// [`crate::gh::SpaceGh::remote_env`]), only while the branch, its remote and its ref are
+/// still the `confirmed` ones, compared exactly (the user saw them; something in the worktree may have switched the
 /// branch or changed its upstream since); a rejected push is git's message.
 pub fn push(
     dir: &Path,

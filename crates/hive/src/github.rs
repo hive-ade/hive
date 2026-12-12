@@ -138,12 +138,10 @@ impl<'a> Turn<'a> {
     }
 
     /// Waits for the turn, blocking: off the async runtime (in `block_in_place` or on a thread
-    /// of its own). Kept from then on.
+    /// of its own). Kept from then on. Once per request: a request makes one worktree at most.
     pub(crate) fn take(&self) {
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        if held.is_none() {
-            *held = Some(self.lock.blocking_lock());
-        }
+        let taken = self.lock.blocking_lock();
+        *self.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(taken);
     }
 }
 
@@ -832,29 +830,29 @@ impl Lists {
     fn get_within(
         &self,
         key: &str,
-        mut force: bool,
+        force: bool,
         limit: Duration,
         fetch: impl FnOnce() -> Control,
     ) -> Option<Control> {
-        let until = Instant::now() + limit;
-        let mut cache = self.cache();
-        loop {
-            match cache.plan(key, force, Instant::now()) {
-                Plan::Send(reply) => return Some(*reply),
-                Plan::Fetch => break,
-                Plan::Wait => {
-                    let left = until.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        return None;
-                    }
-                    #[cfg(test)]
-                    self.waits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    let woken = self.fetched.wait_timeout(cache, left);
-                    cache = woken.unwrap_or_else(PoisonError::into_inner).0;
-                    // That fetch answers this request too, forced or not.
-                    force = false;
-                }
-            }
+        let mut waited = false;
+        let busy = |cache: &mut Cache| {
+            let busy = cache.busy(key);
+            #[cfg(test)]
+            self.waits
+                .fetch_add(usize::from(busy), std::sync::atomic::Ordering::SeqCst);
+            waited |= busy;
+            busy
+        };
+        let woken = self.fetched.wait_timeout_while(self.cache(), limit, busy);
+        let (mut cache, timeout) = woken.unwrap_or_else(PoisonError::into_inner);
+        if timeout.timed_out() {
+            return None;
+        }
+        // A fetch that ended meanwhile answers this request too, forced or not.
+        match cache.plan(key, force && !waited, Instant::now()) {
+            Plan::Send(reply) => return Some(*reply),
+            // Never `Wait`: no fetch of `key` runs, and the lock was held since.
+            Plan::Fetch | Plan::Wait => {}
         }
         drop(cache);
         let _busy = Busy { lists: self, key };
@@ -951,6 +949,11 @@ impl Cache {
                 Plan::Fetch
             }
         }
+    }
+
+    /// Whether a fetch of `key` runs.
+    fn busy(&self, key: &str) -> bool {
+        self.0.get(key).is_some_and(|entry| entry.busy)
     }
 
     /// No fetch of `key` runs any longer (it ended, or failed with no list).

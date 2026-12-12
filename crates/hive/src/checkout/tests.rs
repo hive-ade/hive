@@ -496,6 +496,56 @@ fn a_fork_pull_request_comes_from_the_base_repository_onto_its_own_branch() {
     assert!(!setup.path("pr-16").exists());
 }
 
+/// R32.2.5: GitHub is asked and the branch fetched while another worktree change holds the
+/// turn; only making the worktree waits for it.
+#[cfg(unix)]
+#[test]
+fn only_making_the_worktree_waits_for_the_turn() {
+    let setup = setup();
+    setup.pull(12, "feature", &"0".repeat(40), false);
+    setup.issue(9, "Fix it");
+    let fetched = || {
+        let args = [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "refs/remotes/origin/feature",
+        ];
+        let out = crate::git::output(setup.root(), &args, &[0, 1]).unwrap();
+        !out.is_empty()
+    };
+    let held = setup.changing.blocking_lock();
+    let replies = std::thread::scope(|scope| {
+        let checkout = scope.spawn(|| setup.checkout(12));
+        let issue = scope.spawn(|| setup.for_issue(9, None));
+        for _ in 0..3000 {
+            if fetched() && setup.calls().len() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // Both asked GitHub, the pull request's branch is fetched, no worktree is made yet.
+        assert!(fetched());
+        assert_eq!(setup.calls().len(), 2);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!setup.path("pr-12").exists());
+        assert!(!setup.path("9-fix-it").exists());
+        drop(held);
+        (checkout.join().unwrap(), issue.join().unwrap())
+    });
+    assert_eq!(created(&replies.0).0.as_deref(), Some("feature"));
+    assert!(
+        matches!(replies.1, Control::WorktreeCreated { .. }),
+        "{replies:?}"
+    );
+    // The turn is kept until the answer is sent: dropped with the request's `Turn`.
+    let turn = Turn::new(&setup.changing);
+    turn.take();
+    assert!(setup.changing.try_lock().is_err());
+    drop(turn);
+    assert!(setup.changing.try_lock().is_ok());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_refused_pull_request_leaves_nothing_behind() {
