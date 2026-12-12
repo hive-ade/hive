@@ -815,9 +815,12 @@ async fn supervise(remotes: Arc<Remotes>, remote: Arc<Remote>) {
         tokio::pin!(retry);
         retry.as_mut().enable();
         status(&mut remote.link(), json!({"state": "connecting"}));
-        let tried = remotes.connect_once(&remote, script, retry).await;
-        // A reconnect asked for cut the try short (Q2): tried again at once.
+        let tried = remotes.connect_once(&remote, script, retry.as_mut()).await;
+        // A reconnect asked for cut the try short (Q2): tried again at once. Only once that
+        // reconnect is in (`retry` is then done, so this does not wait): no try follows another
+        // without one.
         let Some((mut failure, welcomed)) = tried else {
+            retry.await;
             continue;
         };
         if welcomed {
