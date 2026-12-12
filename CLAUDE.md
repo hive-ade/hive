@@ -17,7 +17,7 @@ Hive is a desktop companion for Claude Code agents: a Tauri app (macOS, the main
 | `.claude/skills/gates/`, `release/` | `/gates` runs every gate safely; `/release <version>` tags a release and pushes it with `main` |
 | `.claude/skills/<name>/` (copied, each with a `SOURCE.md`) | Process: `verification-before-completion`, `test-driven-development`, `systematic-debugging`, `receiving-code-review`. Testing: `property-based-testing`, `playwright-cli`. Rust: `rust-best-practices`. Frontend: `react-best-practices`, `composition-patterns`, `web-design-guidelines`, `accessibility`, `animate`, `review-animations`, `animation-performance`, `break-ui`. Security: `fp-check`, `sharp-edges`, `semgrep` + `sarif-parsing` (Semgrep is a host tool the human installs) |
 | `.claude/agents/` | `gate-integrity-reviewer` and `code-reviewer` (task fit and correctness), run before merging a task; `security-reviewer` (trust boundaries in the service/app); `fp-check-data-flow-analyzer` and `fp-check-exploitability-verifier` (spawned by `fp-check`) |
-| `.claude/settings.json` + `hooks/` | Hooks: `guard.py` blocks edits to read-only files, npm/npx/pnpm/yarn, any push but `task/*` branches, `main` and `v<x.y.z>` tags, rebase, force and global git config; `format.sh` runs `cargo fmt` / biome after each edit |
+| `.claude/settings.json` + `hooks/` | Hooks: `guard.py` blocks edits to read-only files, npm/npx/pnpm/yarn, any push but `task/*` branches, `main` and `v<x.y.z>` tags, rebase, force and global git config; `format.sh` formats the edited file after each edit (rustfmt / `biome format`) |
 
 ## Hard rules
 
@@ -46,14 +46,15 @@ Rust:
 
 ```
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo check --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings   # --locked: also `cargo check --workspace --locked`
 cargo deny check
 cargo machete
-cargo llvm-cov --workspace --fail-under-lines 100 --ignore-filename-regex 'src-tauri/src/main\.rs|crates/hive/src/macos\.rs|crates/hive/src/windows[^/]*\.rs|crates/hive-plugin/src/native_bindings\.rs'   # ci.yml's (Linux) regex; macos.yml covers macos.rs. Exclusions: COVERAGE_EXCLUSIONS.md
+cargo test --workspace --doc --locked   # the doctests, which llvm-cov leaves out
+cargo llvm-cov --workspace --locked --fail-under-lines 100 --ignore-filename-regex 'src-tauri/src/main\.rs|crates/hive/src/macos\.rs|crates/hive/src/windows[^/]*\.rs|crates/hive-plugin/src/native_bindings\.rs'   # ci.yml's (Linux) regex; macos.yml covers macos.rs. Exclusions: COVERAGE_EXCLUSIONS.md
 cargo mutants --in-diff <(git diff main -- '*.rs')     # no "missed" or "timeout" mutants (CI: sharded)
 ```
+
+`cargo test --workspace` is a gate, run once: `cargo llvm-cov` runs every test of it instrumented and fails on a failing test, so neither CI nor `scripts/gates.sh` runs it a second time; the doctests run on their own (the human, 2026-12-12, Q19).
 
 Frontend (from Stage 1):
 
@@ -83,7 +84,8 @@ Report: what was done, branch and commits, every gate with its result, anything 
 - **State:** every task branch starts from the current `main`; see `TODO.md` for the stage in progress.
 - **Toolchain:** the host is an Apple Silicon Mac (macOS 26, the human's shell is fish); setup steps in `README.md` (Development → macOS setup). Agent shells need `export PATH=$HOME/.cargo/bin:$PATH`. Hooks run on the stock `/usr/bin/python3` 3.9: keep them 3.9-compatible (`from __future__ import annotations`, no `match`); `python3 .claude/hooks/test_guard.py` tests the guard. macOS has no `flock` or GNU `timeout`, and its `sed -i` needs `''`: keep scripts portable. `cargo fuzz` needs `+nightly` (on Linux also `--target x86_64-unknown-linux-gnu`).
 - **Gates:** `scripts/gates.sh` runs every Rust gate. Use `BASE=<previous task branch>` to limit mutants to your diff, and `MUTANTS=0` to skip them.
-  - It sizes the build from the machine's cores and keeps a memory watchdog on the mutants, so a runaway mutant cannot exhaust the machine. Write loops that a mutated helper cannot make endless (bound them by the input).
+  - It sizes the build from the machine's cores and keeps a memory watchdog on the mutants, so a runaway mutant cannot exhaust the machine; the watchdog stops only its own run's process group, never another agent's, and stops it too if the gates script dies. Write loops that a mutated helper cannot make endless (bound them by the input).
+  - Before the tests it prints `fseventsd`'s CPU (macOS) and warns above 50%: a saturated `fseventsd` delivers watch events late, so a failing `files::` / `registry::` watch test on such a host may be the host: re-run once `fseventsd` has settled; the gate is still red and is never treated as passing (R31.1.20).
   - Mutant trees go to `/var/tmp/hive-mutants`: outside the repository, and a short path, since the Unix socket paths the tests create there must fit in 104 bytes on macOS. Never put a `TMPDIR` inside this repository: git in the tests would find this repo by walking up.
 - **Integration tests:** they live in one binary, `crates/hive/tests/integration/`. `common::Env` gives a temporary `HOME`/`XDG_*`; on drop it kills any process still carrying that environment.
   - Coverage of a spawned `hive` is recorded only when it exits normally: stop daemons with `common::stop` (SIGTERM) or by dropping the app connection, never SIGKILL.
