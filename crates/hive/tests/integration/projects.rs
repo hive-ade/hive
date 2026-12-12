@@ -187,6 +187,24 @@ async fn request(conn: &mut Conn, message: Control) -> Control {
     conn.control().await.1
 }
 
+/// The next message, skipping the `projects` the service pushes when git's worktree registry
+/// changes (9.36): a watch's event may come late (FSEvents on a loaded Mac), after the answer
+/// to a request sent later.
+async fn past_projects(conn: &mut Conn) -> (u32, Control) {
+    loop {
+        match conn.control().await {
+            (_, Control::Projects { .. }) => {}
+            next => return next,
+        }
+    }
+}
+
+/// [`request`], its answer read [`past_projects`].
+async fn answer(conn: &mut Conn, message: Control) -> Control {
+    conn.send(0, message).await;
+    past_projects(conn).await.1
+}
+
 /// [`request`] while a worktree is watched: its `Changes` pushes are skipped.
 async fn request_watching(conn: &mut Conn, message: Control) -> Control {
     conn.send(0, message).await;
@@ -344,7 +362,7 @@ async fn the_menu_removes_and_renames_worktrees() {
             name: name.into(),
             base: None,
         };
-        let created = request(&mut conn, create).await;
+        let created = answer(&mut conn, create).await;
         assert!(
             matches!(created, Control::WorktreeCreated { .. }),
             "{created:?}"
@@ -361,11 +379,16 @@ async fn the_menu_removes_and_renames_worktrees() {
     ]);
     // Canonical, as the service lists it (on macOS the temp dir is under a symlink).
     let outside = outside.canonicalize().unwrap().display().to_string();
-    // Seen in git's worktree registry: the app gets the projects again (9.36).
-    let (0, Control::Projects { projects }) = conn.control().await else {
-        panic!("expected projects");
-    };
-    assert!(projects[0].worktrees.iter().any(|w| w.path == outside));
+    // Seen in git's worktree registry: the app gets the projects again (9.36), after any it
+    // was sent for the worktrees made above.
+    loop {
+        let (0, Control::Projects { projects }) = conn.control().await else {
+            panic!("expected projects");
+        };
+        if projects[0].worktrees.iter().any(|w| w.path == outside) {
+            break;
+        }
+    }
 
     let remove = |path: &str, force: bool| Control::RemoveWorktree {
         path: path.into(),
@@ -385,11 +408,11 @@ async fn the_menu_removes_and_renames_worktrees() {
     };
 
     // Only linked worktrees of followed projects.
-    let main = remove_failure(request(&mut conn, remove(&root, true)).await);
+    let main = remove_failure(answer(&mut conn, remove(&root, true)).await);
     assert_eq!(main, format!("{root} is the project's main worktree"));
-    let stray = rename_failure(request(&mut conn, rename("/nope", "x")).await);
+    let stray = rename_failure(answer(&mut conn, rename("/nope", "x")).await);
     assert_eq!(stray, "/nope is not a worktree of a followed project");
-    let foreign = rename_failure(request(&mut conn, rename(&outside, "x")).await);
+    let foreign = rename_failure(answer(&mut conn, rename(&outside, "x")).await);
     assert_eq!(
         foreign,
         "only worktrees under .claude/worktrees can be renamed"
@@ -397,10 +420,10 @@ async fn the_menu_removes_and_renames_worktrees() {
 
     // Changes keep a worktree unless forced; its branch stays.
     std::fs::write(format!("{}/new.txt", wt("a")), "x").unwrap();
-    let dirty = remove_failure(request(&mut conn, remove(&wt("a"), false)).await);
+    let dirty = remove_failure(answer(&mut conn, remove(&wt("a"), false)).await);
     assert!(dirty.contains("use --force"), "{dirty}");
     let Control::WorktreeRemoved { project, path } =
-        request(&mut conn, remove(&wt("a"), true)).await
+        answer(&mut conn, remove(&wt("a"), true)).await
     else {
         panic!("expected a removal")
     };
@@ -409,20 +432,30 @@ async fn the_menu_removes_and_renames_worktrees() {
     assert_eq!(repo.git(&["branch", "--list", "worktree-a"]), "worktree-a");
 
     // A terminal working in a worktree keeps it from being renamed or removed.
-    conn.open_terminal(1, std::path::Path::new(&wt("b"))).await;
-    let busy = rename_failure(request(&mut conn, rename(&wt("b"), "d")).await);
+    let open = Control::OpenTerminal {
+        cwd: wt("b"),
+        cols: 80,
+        rows: 24,
+        account: None,
+    };
+    conn.send(1, open).await;
+    assert!(matches!(
+        past_projects(&mut conn).await,
+        (1, Control::TerminalOpened { .. })
+    ));
+    let busy = rename_failure(answer(&mut conn, rename(&wt("b"), "d")).await);
     assert!(busy.starts_with("in use by "), "{busy}");
     assert!(busy.ends_with(": close its terminals first"), "{busy}");
-    let busy = remove_failure(request(&mut conn, remove(&wt("b"), false)).await);
+    let busy = remove_failure(answer(&mut conn, remove(&wt("b"), false)).await);
     assert!(busy.starts_with("in use by "), "{busy}");
     conn.send(1, Control::CloseTerminal).await;
     assert!(matches!(
-        conn.control().await,
+        past_projects(&mut conn).await,
         (1, Control::TerminalExited { .. })
     ));
 
     // Folder and branch follow the new name.
-    let renamed = request(&mut conn, rename(&wt("b"), "d")).await;
+    let renamed = answer(&mut conn, rename(&wt("b"), "d")).await;
     let Control::WorktreeRenamed {
         project,
         from,
@@ -440,13 +473,13 @@ async fn the_menu_removes_and_renames_worktrees() {
     assert_eq!(repo.git(&["branch", "--list", "worktree-b"]), "");
 
     // A taken name is refused; a taken branch moves the folder back.
-    let taken = rename_failure(request(&mut conn, rename(&wt("d"), "c")).await);
+    let taken = rename_failure(answer(&mut conn, rename(&wt("d"), "c")).await);
     assert!(
         taken.starts_with("worktree \"c\" already exists"),
         "{taken}"
     );
     repo.git(&["branch", "worktree-e"]);
-    let taken = rename_failure(request(&mut conn, rename(&wt("d"), "e")).await);
+    let taken = rename_failure(answer(&mut conn, rename(&wt("d"), "e")).await);
     assert!(taken.contains("worktree-e"), "{taken}");
     assert!(std::path::Path::new(&wt("d")).is_dir());
     assert!(!std::path::Path::new(&wt("e")).exists());
@@ -464,17 +497,8 @@ async fn the_menu_removes_and_renames_worktrees() {
         &["switch", "-q", "-c", "other"],
     );
     // FSEvents (macOS) reports the switch in git's worktree registry, inotify does not: the
-    // `projects` it may send (9.36) comes before the next answer.
-    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-    conn.send(0, Control::GetSettings).await;
-    loop {
-        match conn.control().await.1 {
-            Control::Settings { .. } => break,
-            Control::Projects { .. } => {}
-            other => panic!("{other:?}"),
-        }
-    }
-    let renamed = request(&mut conn, rename(&wt("c"), "f")).await;
+    // `projects` it may send (9.36) is passed over by `answer`.
+    let renamed = answer(&mut conn, rename(&wt("c"), "f")).await;
     assert!(
         matches!(renamed, Control::WorktreeRenamed { .. }),
         "{renamed:?}"
@@ -716,13 +740,38 @@ async fn the_health_check_runs_no_git_while_the_window_is_hidden() {
     let start = ticks();
     wait_until(|| ticks() > start);
 
-    // Hidden, no git runs at all.
+    // Hidden, no git runs at all. Hidden while a tick runs, held in git: that tick goes on.
+    // A tick, in a clean worktree, reads the last commit and then the status.
+    let status = |call: &String| call.split(' ').any(|arg| arg == "status");
+    let of_ticks = || -> Vec<String> {
+        let calls = git.calls().into_iter();
+        calls
+            .filter(|c| c.contains("--format=%ct") || status(c))
+            .collect()
+    };
+    git.hold();
+    let before = of_ticks().len();
+    // Counted after the hold, so it waits: the tick it is of runs now, the next not yet.
+    wait_until(|| of_ticks().len() > before);
     conn.send(0, view(false)).await;
-    tokio::time::sleep(every).await; // A tick already running ends.
+    // Answered once the view is taken: no tick starts from now on.
+    conn.send(0, Control::GetSettings).await;
+    while !matches!(conn.control().await.1, Control::Settings { .. }) {}
+    git.release();
+    // That tick's last call.
+    wait_until(|| of_ticks().last().is_some_and(status));
+    // What a watch makes of what that status wrote in the git dir, if anything (FSEvents may
+    // wake the registry, which lists the worktrees again).
+    tokio::time::sleep(every).await;
     let hidden = ticks();
     let calls = git.count("");
     tokio::time::sleep(3 * every).await;
-    assert_eq!((ticks(), git.count("")), (hidden, calls));
+    assert_eq!(
+        (ticks(), git.count("")),
+        (hidden, calls),
+        "git ran: {:?}",
+        git.calls()
+    );
 
     // Shown again: one refresh at once, the next a whole interval later.
     conn.send(0, view(true)).await;

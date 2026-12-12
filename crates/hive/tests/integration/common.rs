@@ -215,16 +215,18 @@ impl Env {
         let dir = self.path("counting-git");
         std::fs::create_dir(&dir).unwrap();
         let log = self.path("git-calls.log");
+        let gate = self.path("git-gate");
         let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nwhile [ -e '{}' ]; do sleep 0.01; done\nexec '{}' \"$@\"\n",
             log.display(),
+            gate.display(),
             real.display()
         );
         let git = dir.join("git");
         std::fs::write(&git, script).unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
-        CountingGit { dir, log }
+        CountingGit { dir, log, gate }
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -515,6 +517,8 @@ impl Conn {
 pub struct CountingGit {
     pub dir: PathBuf,
     pub log: PathBuf,
+    /// While it exists, every call waits once counted ([`CountingGit::hold`]).
+    gate: PathBuf,
 }
 
 impl CountingGit {
@@ -523,6 +527,21 @@ impl CountingGit {
         let rest = std::env::var_os("PATH").unwrap();
         let dirs = std::iter::once(self.dir.clone()).chain(std::env::split_paths(&rest));
         std::env::join_paths(dirs).unwrap()
+    }
+
+    /// Holds every call started from now on, once counted, until [`CountingGit::release`].
+    pub fn hold(&self) {
+        std::fs::write(&self.gate, "").unwrap();
+    }
+
+    pub fn release(&self) {
+        std::fs::remove_file(&self.gate).unwrap();
+    }
+
+    /// The calls so far, one a line, as their arguments.
+    pub fn calls(&self) -> Vec<String> {
+        let calls = std::fs::read_to_string(&self.log).unwrap_or_default();
+        calls.lines().map(str::to_owned).collect()
     }
 
     /// How many calls so far had `pattern` in their arguments (e.g. `"worktree list"`).
