@@ -8,7 +8,7 @@
 //!   socket 0600.
 //! - Each end checks the other's uid ([`Credentials`]): a launch gives way only to a running app
 //!   of its own user, and the running app reads only its own user's launches.
-//! - A launch's message is at most [`LIMIT`] bytes, read for at most [`WAIT`].
+//! - A launch's message is at most [`LIMIT`] bytes, read whole within [`WAIT`].
 //! - Anything else at the socket's path (a socket an app that crashed left) is replaced.
 //!
 //! Unix, so Linux tests it too; only macOS uses it (Linux keeps the plugin's D-Bus name and
@@ -20,7 +20,7 @@ use std::net::Shutdown;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, Manager, Runtime};
@@ -195,16 +195,38 @@ fn serve<C: Credentials>(
     }
 }
 
-/// What a launch sent: at most [`LIMIT`] bytes, read within [`WAIT`]; none from another user,
-/// or when reading fails. The connection is closed before the launch is acted on.
+/// What a launch sent: at most [`LIMIT`] bytes, all read within [`WAIT`] of its connection
+/// being taken; none from another user, past the wait, or when reading fails. The connection is closed before the launch is acted on.
 fn read<C: Credentials>(credentials: &C, stream: UnixStream) -> Option<Vec<u8>> {
     if !ours(credentials, &stream) {
         return None;
     }
-    stream.set_read_timeout(Some(WAIT)).ok()?;
+    let mut within = Within {
+        stream: &stream,
+        until: Instant::now() + WAIT,
+    };
     let mut bytes = Vec::new();
-    (&stream).take(LIMIT as u64).read_to_end(&mut bytes).ok()?;
+    (&mut within)
+        .take(LIMIT as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
     Some(bytes)
+}
+
+/// A launch's connection read until a deadline, for all its reads together: one sending a byte
+/// now and then never holds the running app past it.
+struct Within<'a> {
+    stream: &'a UnixStream,
+    until: Instant,
+}
+
+impl Read for Within<'_> {
+    /// Fails once the deadline is past: a timeout of zero is refused.
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buf)
+    }
 }
 
 /// This launch's message: its working folder and arguments, not valid UTF-8 parts as U+FFFD.
@@ -471,6 +493,74 @@ mod tests {
         let _silent = UnixStream::connect(&path).unwrap();
         send_raw(&path, &message("/after", &[]));
         assert_eq!(rx.recv_timeout(PATIENCE).unwrap().cwd, "/after");
+    }
+
+    #[test]
+    fn a_launch_that_trickles_its_message_is_refused_past_the_wait() {
+        let folder = folder("trickle");
+        let (_lock, rx) = first(&folder, real(&folder, []));
+        let path = folder.join(SOCKET);
+        // One byte well within the wait each time, for longer than the wait in all: a limit per
+        // read would hold the running app for as long as it keeps sending.
+        let mut slow = UnixStream::connect(&path).unwrap();
+        let trickling = std::thread::spawn(move || {
+            for byte in b"/slow".iter().cycle().take(12) {
+                if slow.write_all(&[*byte]).is_err() {
+                    break;
+                }
+                std::thread::sleep(WAIT / 4);
+            }
+        });
+        // Read once the slow one is given up, before it is done: it never arrives.
+        send_raw(&path, &message("/after", &[]));
+        let got = rx.recv_timeout(PATIENCE).unwrap();
+        assert_eq!(got.cwd, "/after");
+        assert!(rx.try_recv().is_err());
+        trickling.join().unwrap();
+    }
+
+    /// Ids whose `peer` answers this user once `told` says so: a launch that connected to a
+    /// running app gone (as it took the connection) before it hands over.
+    struct Late {
+        me: u32,
+        told: std::sync::mpsc::Receiver<()>,
+    }
+
+    impl Credentials for Late {
+        fn me(&self) -> u32 {
+            self.me
+        }
+
+        fn peer(&self, _: &UnixStream) -> io::Result<u32> {
+            let _ = self.told.recv_timeout(PATIENCE);
+            Ok(self.me)
+        }
+    }
+
+    #[test]
+    fn a_launch_whose_running_app_is_gone_before_it_hands_over_runs_alone() {
+        let folder = folder("gone");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, PermissionsExt::from_mode(0o700)).unwrap();
+        let path = folder.join(SOCKET);
+        let running = UnixListener::bind(&path).unwrap();
+        let (tell, told) = channel();
+        // The running app takes the connection and ends before the launch writes.
+        let ending = std::thread::spawn(move || {
+            drop(running.accept().unwrap());
+            drop(running);
+            tell.send(()).unwrap();
+        });
+        let late = Late {
+            me: real_uid(&folder),
+            told,
+        };
+        // Refused on its closed end: EINVAL from macOS setting its timeout, EPIPE writing there.
+        let claimed = claim(&folder, late, &message("/late", &[]), launches().0);
+        assert!(claimed.is_err());
+        ending.join().unwrap();
+        // The app then runs without a single instance: its socket is left as it was.
+        assert!(path.exists());
     }
 
     #[test]
