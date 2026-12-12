@@ -11,7 +11,6 @@ use crate::worktree::Repo;
 
 /// Writes an executable `sh` script `name` in `dir`.
 fn script(dir: &Path, name: &str, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let file = dir.join(name);
     crate::program::write_program(&file, format!("#!/bin/sh\n{body}\n"));
 }
