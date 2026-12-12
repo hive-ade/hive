@@ -56,6 +56,8 @@ test("a new plugin lists every permission; Install confirms it", () => {
   expect(screen.getByText("Show notifications")).toBeDefined();
   expect(screen.getByText("Adds 1 command, code.")).toBeDefined();
   expect(screen.getByText(/Install grants these/)).toBeDefined();
+  // Opens on Cancel (32.18): Enter installs nothing.
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
   fireEvent.click(screen.getByRole("button", { name: "Install" }));
   expect(confirm).toHaveBeenCalledWith(7);
   expect(useHive.getState().modal).toBe("settings");
@@ -99,6 +101,7 @@ test("a plugin with problems can only be closed", () => {
   showing({ ...review, problems: ["grammars/a.json: there is none"] });
   expect(screen.getByRole("alert").textContent).toContain("grammars/a.json: there is none");
   expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }));
   fireEvent.submit(
     screen.getByRole("button", { name: "Close" }).closest("form") as HTMLFormElement,
   );
