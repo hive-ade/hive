@@ -1100,3 +1100,35 @@ async fn secrets_an_update_drops_or_an_unusable_plugin_recorded_leave_the_keycha
          delete-generic-password -s hive-plugin.mire -a token\n"
     ));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_confirm_that_fails_says_why_and_deletes_no_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = fake_security(dir.path());
+    let state = state(dir.path(), "exit 0");
+    let host = state.plugin_service(&program);
+    state.plugin_hosts.serve(Arc::new(host));
+    let folder = dir.path().join("src/bare");
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = json!({"schema": 1, "api": "1.0", "id": "bare", "name": "Bare",
+        "version": "1.0.0"});
+    std::fs::write(folder.join("hive-plugin.json"), manifest.to_string()).unwrap();
+    let (plugins, file, _) = state.plugin_places().unwrap();
+    let from = PluginFrom::Folder {
+        path: folder.to_string_lossy().into_owned(),
+    };
+    let reviewed = state
+        .plugin_review(&plugins, &file, Asked::Install(from))
+        .await;
+    let Control::PluginReview { review } = reviewed else {
+        panic!("no review");
+    };
+    // A folder of its id copied there by hand meanwhile: never installed over.
+    std::fs::create_dir_all(plugins.join("bare")).unwrap();
+    let told = failed_message(state.plugin_changed(Change::Confirm(review.review)).await);
+    assert_eq!(
+        told,
+        "~/.hive/plugins/bare exists and was not installed by Hive: remove it first"
+    );
+    assert!(!dir.path().join("calls").exists());
+}
