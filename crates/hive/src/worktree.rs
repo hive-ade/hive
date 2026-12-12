@@ -1264,6 +1264,25 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
         drop(held);
     }
 
+    /// A `worktree add` git refuses in time is git's error, and nothing is undone: the
+    /// branch `-b` names, already there, is kept.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_create_is_gits_error_and_keeps_the_branch() {
+        use crate::health::tests::run;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo(tmp.path());
+        run(&root, &["branch", "worktree-a"]);
+        let err = create(&root, "a", None).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Other, "{err}");
+        assert!(
+            err.to_string().contains("'worktree-a' already exists"),
+            "{err}"
+        );
+        assert!(has_branch(&root, "worktree-a"));
+        assert!(!worktrees_dir(&root).join("a").exists());
+    }
+
     /// R32.2.19: "not a branch name" only when git said so; a git that did not answer in
     /// time says that instead.
     #[cfg(unix)]
