@@ -35,13 +35,20 @@ jobs:
       n: ${{ steps.plan.outputs.n }}
       shards: ${{ steps.plan.outputs.shards }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: stable
-      - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29 # v2.87.21
+      # Its download tried once more when it fails (setup only, never a test).
+      - id: tools
+        continue-on-error: true
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-mutants
+      - if: steps.tools.outcome == 'failure'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-mutants
       # A task branch: the mutants of its own diff since it left `main` (merge base, so commits
@@ -67,7 +74,7 @@ jobs:
           echo "n=$n" >> "$GITHUB_OUTPUT"
           echo "shards=$(jq -nc "[range($n)]")" >> "$GITHUB_OUTPUT"
       - if: inputs.in-diff && steps.plan.outputs.n != '0'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: mutants-diff
           path: diff.patch
@@ -75,8 +82,10 @@ jobs:
 
   # The shards skip cargo-mutants' baseline (`--baseline=skip`); this job is that baseline, once:
   # it proves the unmutated suite passes with the shards' exact setup and times it for their
-  # test timeout (5x the suite, at least 20 s: cargo-mutants' own automatic rule). It also saves
-  # the build cache the shards restore.
+  # test timeout (5x the suite, at least 20 s: cargo-mutants' own automatic rule). Its build
+  # cache (`mutants`, shared with the shards and `warm`) is saved on `main` only (mutants-full).
+  # No mold: rustc links with its own LLD on x86_64 Linux (Rust 1.90), so a faster `ld` changed
+  # nothing, and `setup-mold`'s download failed shards (TODO 32.8a).
   baseline:
     needs: plan
     if: needs.plan.outputs.n != '0'
@@ -84,8 +93,7 @@ jobs:
     outputs:
       timeout: ${{ steps.test.outputs.timeout }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: ./.github/actions/setup-rust
         with:
           tools: cargo-nextest
@@ -99,6 +107,20 @@ jobs:
           echo "suite: ${secs}s"
           echo "timeout=$(( secs * 5 > 20 ? secs * 5 : 20 ))" >> "$GITHUB_OUTPUT"
 
+  # On `main` nothing is tested (`plan`), so this builds the mutants profile, without running a
+  # test, and saves its cache: a branch's baseline and shards start warm (TODO 32.8a).
+  warm:
+    needs: plan
+    if: needs.plan.outputs.n == '0' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: cargo-nextest
+          cache-key: mutants
+      - run: cargo nextest run --workspace --cargo-profile mutants --no-run
+
   shard:
     needs: [plan, baseline]
     runs-on: ubuntu-latest
@@ -107,16 +129,16 @@ jobs:
       matrix:
         k: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: rui314/setup-mold@10ca16bf91dc22e05ebdc935cad9c75ea248f621 # v1
-      # One cache for every shard (they build the same tree), written by the baseline job.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      # One cache for every shard (they build the same tree), written on `main` by `warm` (or
+      # the weekly baseline).
       - uses: ./.github/actions/setup-rust
         with:
           tools: cargo-mutants,cargo-nextest
           cache-key: mutants
           cache-save: "false"
       - if: inputs.in-diff
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
           name: mutants-diff
       # Identical arguments and denominator in every shard, or the shards do not partition the
@@ -132,7 +154,7 @@ jobs:
           cargo mutants --in-place --baseline=skip --timeout "$TIMEOUT" \
             --shard "$SHARD" --sharding round-robin "${args[@]}"
       - if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: mutants-shard-${{ matrix.k }}
           path: mutants.out
@@ -144,7 +166,7 @@ jobs:
     if: always() && needs.plan.result == 'success' && needs.plan.outputs.n != '0'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
           pattern: mutants-shard-*
           path: shards
@@ -160,7 +182,7 @@ jobs:
             echo "$f: $(wc -l < "mutants.out/$f.txt")" | tee -a "$GITHUB_STEP_SUMMARY"
           done
           cat mutants.out/missed.txt mutants.out/timeout.txt
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: mutants-out
           path: mutants.out

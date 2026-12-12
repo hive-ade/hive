@@ -27,7 +27,7 @@ jobs:
     outputs:
       service: ${{ steps.diff.outputs.service }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
       - id: diff
@@ -54,17 +54,29 @@ jobs:
     steps:
       # The protocol tests compare files byte for byte (fixture, message catalog): keep LF.
       - run: git config --global core.autocrlf false
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: stable
           components: llvm-tools-preview, clippy
-      - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29 # v2.87.21
+      # Its download tried once more when it fails (setup only, never a test). v2.90.19 or later:
+      # cargo-mutants ships for Windows as a .zip, and the runner image of 2026-12-07 has no
+      # `unzip`; from that version the action extracts it with 7-Zip (TODO 32.8a).
+      - id: tools
+        continue-on-error: true
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-llvm-cov,cargo-mutants,cargo-nextest
+      - if: steps.tools.outcome == 'failure'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-llvm-cov,cargo-mutants,cargo-nextest
+      # Saved on `main` only; a branch restores `main`'s (TODO 32.8a).
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy -p hive -p hive-protocol --all-targets --locked -- -D warnings
       # Runs `cargo test` of both crates instrumented; every Windows file needs all its lines.
       - run: cargo llvm-cov -p hive -p hive-protocol --locked --no-fail-fast --no-report
@@ -98,7 +110,7 @@ jobs:
             echo "::group::$log"; tail -n 150 "mutants.out/$log"; echo "::endgroup::"
           done
       - if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: mutants-windows
           path: mutants.out
