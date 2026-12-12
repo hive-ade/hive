@@ -477,6 +477,51 @@ fn theme_target(name: &str, dir: Result<PathBuf, String>) -> Control {
     }
 }
 
+/// Removes the Claude account whose folder is `config_dir`, deleting the folder when
+/// `delete_folder` (22.3): the settings then in use to every app, then why the folder could not
+/// be deleted, or why nothing was removed, to `session`.
+async fn remove_account(
+    state: &Arc<State>,
+    session: &Session,
+    config_dir: &str,
+    delete_folder: bool,
+) {
+    let using = |dir: &str| state.projects.using(dir);
+    let removed = tokio::task::block_in_place(|| {
+        state
+            .settings
+            .remove_account(config_dir, delete_folder, &using)
+    });
+    let (settings, why) = match removed {
+        Ok((settings, why)) => (Some(settings), why),
+        Err(message) => (None, Some(message)),
+    };
+    if let Some(settings) = settings {
+        state
+            .changed(session, &state.settings.message(settings))
+            .await;
+    }
+    if let Some(message) = why {
+        state.reply(session, 0, &Control::SettingsFailed { message });
+    }
+}
+
+/// The `diagnostics`: waits for the user's first `PATH` (the login shell, at most
+/// [`crate::wrapper::SHELL_TIMEOUT`]).
+async fn diagnostics(state: &Arc<State>) -> Control {
+    let claude = state.user_claude().await;
+    Control::Diagnostics {
+        settings_file: state.settings.file().display().to_string(),
+        wrapper: state.bin_dir.join("claude").display().to_string(),
+        claude: claude.map(|c| c.display().to_string()),
+        // Waits for the resolution at start, if still running (at most 2 s).
+        git_error: tokio::task::block_in_place(crate::git::current)
+            .err()
+            .as_ref()
+            .map(ToString::to_string),
+    }
+}
+
 /// The app's uninstall choices; `app` is removed only when it is an app bundle.
 fn choice(keep_data: bool, accounts: bool, app: Option<String>) -> uninstall::Choice {
     uninstall::Choice {
@@ -657,24 +702,11 @@ pub(super) async fn app_frame(
             config_dir,
             delete_folder,
         }) => {
-            let using = |dir: &str| state.projects.using(dir);
-            let removed = tokio::task::block_in_place(|| {
-                state
-                    .settings
-                    .remove_account(&config_dir, delete_folder, &using)
+            // Off the frame loop (R32.1.1): a large account folder takes a while to delete.
+            let (state, session, work) = (state.clone(), session.clone(), session.clone());
+            work.spawn(async move {
+                remove_account(&state, &session, &config_dir, delete_folder).await;
             });
-            let (settings, why) = match removed {
-                Ok((settings, why)) => (Some(settings), why),
-                Err(message) => (None, Some(message)),
-            };
-            if let Some(settings) = settings {
-                state
-                    .changed(session, &state.settings.message(settings))
-                    .await;
-            }
-            if let Some(message) = why {
-                state.reply(session, 0, &Control::SettingsFailed { message });
-            }
         }
         Ok(Control::ListUninstall {
             keep_data,
@@ -828,18 +860,12 @@ pub(super) async fn app_frame(
             state.reply(session, 0, &target);
         }
         Ok(Control::GetDiagnostics) => {
-            let claude = state.user_claude().await;
-            let diagnostics = Control::Diagnostics {
-                settings_file: state.settings.file().display().to_string(),
-                wrapper: state.bin_dir.join("claude").display().to_string(),
-                claude: claude.map(|c| c.display().to_string()),
-                // Waits for the resolution at start, if still running (at most 2 s).
-                git_error: tokio::task::block_in_place(crate::git::current)
-                    .err()
-                    .as_ref()
-                    .map(ToString::to_string),
-            };
-            state.reply(session, 0, &diagnostics);
+            // Off the frame loop (R32.1.1): the first one waits for the login shell.
+            let (state, session, work) = (state.clone(), session.clone(), session.clone());
+            work.spawn(async move {
+                let diagnostics = diagnostics(&state).await;
+                state.reply(&session, 0, &diagnostics);
+            });
         }
         Ok(Control::ListProjects) => {
             *session.listed() = None;

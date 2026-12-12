@@ -342,6 +342,36 @@ impl Conn {
         seen
     }
 
+    /// Types `command` into the terminal `channel` and collects its output until it contains
+    /// `needle`; panics if a control message that `slow` matches comes first (the answer to a
+    /// slow request sent before holds no typing up, R32.1.1).
+    pub async fn typed_before(
+        &mut self,
+        channel: u32,
+        (command, needle): (&str, &str),
+        slow: impl Fn(&Control) -> bool,
+    ) {
+        self.input(channel, command).await;
+        let mut seen = String::new();
+        while !seen.contains(needle) {
+            let frame = self.next().await.expect("connection closed");
+            match frame.to_control() {
+                Ok(message) if frame.kind == hive_protocol::FrameType::Control => {
+                    assert!(
+                        !slow(&message),
+                        "{message:?} came before {needle:?}: {seen:?}"
+                    );
+                }
+                _ if frame.kind == hive_protocol::FrameType::Terminal
+                    && frame.channel == channel =>
+                {
+                    seen.push_str(&String::from_utf8_lossy(&frame.payload));
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Next control frame, skipping terminal output, `worktree_status` (sent whenever a status
     /// changes, see [`Conn::worktree_status`]) and `spaces`, which comes before the answers to
     /// `list_projects` and `add_project` (see [`Conn::any_control`]), and `presence` (29.15:

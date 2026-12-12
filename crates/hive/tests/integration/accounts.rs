@@ -582,3 +582,45 @@ async fn hive_makes_a_new_accounts_private_folder_and_deletes_only_its_own() {
     drop(app);
     assert!(daemon.wait_exit().success());
 }
+
+#[tokio::test]
+async fn typing_goes_on_while_a_large_accounts_folder_is_deleted() {
+    let env = crate::common::Env::new();
+    let mut daemon = env.daemon();
+    let mut app = env.connect(Role::App).await;
+    app.open_terminal(1, &env.path("home")).await;
+    app.input(1, "echo ok-(math 1 + 1)\r").await;
+    app.output_until(1, "ok-2").await;
+    let create = Control::CreateAccount {
+        name: "Work".into(),
+    };
+    let Control::Settings { settings, .. } = request(&mut app, create).await else {
+        panic!("not created");
+    };
+    let work = env.path("data/hive/accounts/work");
+    // Sessions enough that deleting them takes a while.
+    for dir in 0..150 {
+        let dir = work.join(format!("projects/{dir}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in 0..200 {
+            std::fs::write(dir.join(format!("{file}.jsonl")), "").unwrap();
+        }
+    }
+    let remove = Control::RemoveAccount {
+        config_dir: settings.claude.accounts[0].config_dir.clone(),
+        delete_folder: true,
+    };
+    app.send(0, remove).await;
+    let settings = |message: &Control| matches!(message, Control::Settings { .. });
+    let typed = ("echo ok-(math 2 + 2)\r", "ok-4");
+    app.typed_before(1, typed, settings).await;
+    // The answer still comes, once the folder is gone.
+    let (_, answer) = app.control().await;
+    let Control::Settings { settings, .. } = answer else {
+        panic!("not removed: {answer:?}");
+    };
+    assert!(settings.claude.accounts.is_empty());
+    assert!(!work.exists());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}

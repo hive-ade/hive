@@ -460,6 +460,47 @@ async fn diagnostics_find_a_claude_installed_after_none_was_found() {
 }
 
 #[tokio::test]
+async fn typing_goes_on_while_diagnostics_wait_for_the_login_shell() {
+    let env = Env::new();
+    // A `fish` of the test's own, first on the service's `PATH` and its `$SHELL`: asked for
+    // the user's `PATH` (`-c`) it answers after 3 s; a terminal's (`-C`) is the real one.
+    let tools = env.path("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("fish"))
+        .find(|fish| fish.is_file())
+        .unwrap();
+    let shell = tools.join("fish");
+    let script = format!(
+        "#!/bin/sh\nfor arg do\n  if [ \"$arg\" = -c ]; then /bin/sleep 3; fi\ndone\n\
+         exec '{}' \"$@\"\n",
+        real.display()
+    );
+    std::fs::write(&shell, script).unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dirs = std::iter::once(tools).chain(std::env::split_paths(&path));
+    let path = std::env::join_paths(dirs).unwrap();
+    let mut daemon = env.daemon_with(env.hive().env("PATH", path).env("SHELL", &shell));
+    let mut app = env.connect(Role::App).await;
+    app.open_terminal(1, &env.path("home")).await;
+    app.input(1, "echo ok-(math 1 + 1)\r").await;
+    app.output_until(1, "ok-2").await;
+    // The first diagnostics wait for the login shell; typing meanwhile is not held up.
+    let asked = std::time::Instant::now();
+    app.send(0, Control::GetDiagnostics).await;
+    let diagnostics = |message: &Control| matches!(message, Control::Diagnostics { .. });
+    let typed = ("echo ok-(math 2 + 2)\r", "ok-4");
+    app.typed_before(1, typed, diagnostics).await;
+    // The answer still comes, once the shell answered.
+    let (_, answer) = app.control().await;
+    assert!(diagnostics(&answer), "{answer:?}");
+    assert!(asked.elapsed() >= std::time::Duration::from_secs(3));
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+#[tokio::test]
 async fn the_users_shell_runs_only_once_its_path_is_needed() {
     let env = Env::new();
     // A shell of the test's own that notes each run, and a `claude` it finds (9.20).
