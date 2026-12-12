@@ -563,10 +563,10 @@ fn a_fetch_that_panics_leaves_its_list_free() {
             let fetch = || {
                 began.send(()).unwrap();
                 for _ in 0..10_000 {
+                    std::thread::sleep(Duration::from_millis(1));
                     if lists.waits.load(std::sync::atomic::Ordering::SeqCst) > 0 {
                         break;
                     }
-                    std::thread::sleep(Duration::from_millis(1));
                 }
                 panic!("gh panicked")
             };

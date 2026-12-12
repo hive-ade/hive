@@ -825,11 +825,8 @@ esac
             gh_account: Some(in_dir(account("github.com", "fail"), None)),
             ..SpaceEnv::default()
         };
-        let vars = fake.gh.space(failing).remote_env();
-        assert!(
-            !vars.iter().any(|(key, _)| key.starts_with("GH_")),
-            "{vars:?}"
-        );
+        let vars = fake.gh.space(failing.clone()).remote_env();
+        assert_eq!(vars, spaces::vars(&failing));
         // Without an account, none is asked for.
         let none = fake.gh.space(SpaceEnv::default());
         none.run(&dir, &["pr", "list"], most).unwrap();

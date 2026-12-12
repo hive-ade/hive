@@ -879,11 +879,12 @@ impl Lists {
             let fetch = scope.spawn(|| {
                 self.get(key, true, || {
                     began.send(()).unwrap();
+                    // Every line runs whether `ask` already waits or not.
                     for _ in 0..10_000 {
+                        std::thread::sleep(Duration::from_millis(1));
                         if self.waits.load(Ordering::SeqCst) > waits {
                             break;
                         }
-                        std::thread::sleep(Duration::from_millis(1));
                     }
                     reply
                 })
