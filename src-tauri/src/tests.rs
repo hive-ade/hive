@@ -1003,6 +1003,82 @@ fn the_bridge_script_installs_hive_plugins_beside_hive_when_the_bundle_has_it() 
     assert!(!home.0.join(".hive/bin/hive-plugins.new").exists());
 }
 
+// The inode check (`MetadataExt::ino`) exists only on Unix, where the bridge script runs.
+#[cfg(unix)]
+#[test]
+fn the_bridge_script_compares_the_files_only_when_a_copy_s_stamp_no_longer_matches() {
+    use std::os::unix::fs::MetadataExt;
+    let home = ScriptHome::new("stamp");
+    // A `cmp` that notes each comparison.
+    home.write(
+        "fakebin/cmp",
+        "#!/bin/sh\necho \"$2\" >> \"$HOME/cmp.log\"\nexec /usr/bin/cmp \"$@\"\n",
+    );
+    let bundled = home.0.join("bundle/hive").display().to_string();
+    let installed = home.installed();
+    let stamp = home.0.join(".hive/bin/hive.stamp");
+    let compared = || {
+        let log = std::fs::read_to_string(home.0.join("cmp.log")).unwrap_or_default();
+        log.lines().count()
+    };
+    let inode = || std::fs::metadata(&installed).unwrap().ino();
+    // Set apart (`touch`), so two writes in one tick of the file system's clock still differ.
+    let touch = |path: &str, at: &str| {
+        let status = std::process::Command::new("touch")
+            .args(["-m", "-t", at])
+            .arg(home.0.join(path))
+            .status();
+        assert!(status.unwrap().success());
+    };
+    let v1 = format!("v1 {} bridge\n", installed.display());
+    assert_eq!(home.run("", &bundled), v1);
+    assert_eq!(compared(), 1);
+    // The bundled file's size and time, then the copy's.
+    let len = std::fs::metadata(&installed).unwrap().len().to_string();
+    let stamped = std::fs::read_to_string(&stamp).unwrap();
+    let fields: Vec<_> = stamped.split(' ').collect();
+    assert_eq!(fields[0], len, "{stamped}");
+    assert_eq!(fields.iter().filter(|field| **field == len).count(), 2);
+    // Unchanged: no comparison at all.
+    let first = inode();
+    for _ in 0..2 {
+        assert_eq!(home.run("", &bundled), v1);
+    }
+    assert_eq!(compared(), 1);
+    // The bundled file's time changed, its bytes did not: compared once, not copied.
+    touch("bundle/hive", "202001010000");
+    assert_eq!(home.run("", &bundled), v1);
+    assert_eq!(home.run("", &bundled), v1);
+    assert_eq!((compared(), inode()), (2, first));
+    // Another build of the same size: copied.
+    home.write("bundle/hive", "#!/bin/sh\necho \"v2 $0 $*\"\n");
+    touch("bundle/hive", "202101010000");
+    let v2 = format!("v2 {} bridge\n", installed.display());
+    assert_eq!(home.run("", &bundled), v2);
+    assert_eq!(compared(), 3);
+    // The copy changed in place (32.5 §6): copied over again.
+    home.write(".hive/bin/hive", "#!/bin/sh\necho \"v3 $0 $*\"\n");
+    touch(".hive/bin/hive", "202201010000");
+    assert_eq!(home.run("", &bundled), v2);
+    assert_eq!(home.run("", &bundled), v2);
+    assert_eq!(compared(), 4);
+    // Another size: copied.
+    home.write("bundle/hive", "#!/bin/sh\necho \"v10 $0 $*\"\n");
+    assert_eq!(home.run("", &bundled), v1.replace("v1", "v10"));
+    assert_eq!(compared(), 5);
+    // No stamp: compared again, and stamped. No copy: copied.
+    std::fs::remove_file(&stamp).unwrap();
+    let kept = inode();
+    home.run("", &bundled);
+    assert_eq!((compared(), inode()), (6, kept));
+    assert!(stamp.exists());
+    std::fs::remove_file(&installed).unwrap();
+    assert_eq!(home.run("", &bundled), v1.replace("v1", "v10"));
+    assert_eq!(compared(), 7);
+    home.run("", &bundled);
+    assert_eq!(compared(), 7);
+}
+
 #[test]
 fn the_bridge_script_installs_into_an_absolute_hive_home_only() {
     let home = ScriptHome::new("hive-home");

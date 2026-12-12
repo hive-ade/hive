@@ -61,6 +61,11 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// failure is ignored. A `hive-plugins` beside the bundled `hive` (the macOS app's, 31.2f) is
 /// copied beside the installed one the same way, since the service runs plugins with the one
 /// beside its own program. Without either, `cargo install`'s (development).
+///
+/// Each copy has a stamp beside it (`<copy>.stamp`, R32.3.3): the size and modification time of
+/// the bundled file and of the copy, as `stat` (BSD, else GNU) gives them after the last copy.
+/// The two files are compared byte by byte only when the stamp no longer matches (an update, a
+/// copy changed in place, a missing copy or stamp): about 47 MB read on every connect before.
 const BRIDGE_SCRIPT: &str = r#"[ -n "$1" ] && exec "$1" bridge
 hive=$HOME/.cargo/bin/hive
 if [ -n "$2" ]; then
@@ -72,17 +77,26 @@ if [ -n "$2" ]; then
     /*) src=$2 ;;
     *) src=$(wslpath -u "${2#'\\?\'}") || exit 1 ;;
   esac
-  if ! cmp -s "$src" "$hive"; then
-    (umask 077 && mkdir -p "${hive%/*}") && cp "$src" "$hive.new" && chmod 755 "$hive.new" || exit 1
-    xattr -d com.apple.quarantine "$hive.new" 2>/dev/null
-    mv -f "$hive.new" "$hive" || exit 1
-  fi
+  set -f
+  st() { stat -n -f '%z %Fm ' "$@" 2>/dev/null || stat -c '%s %y' "$@" 2>/dev/null; }
+  copy() {
+    from=$1 to=$2
+    set -- $(st "$from" "$to")
+    now=$* old=
+    { IFS= read -r old < "$to.stamp"; } 2>/dev/null
+    [ -n "$old" ] && [ "$old" = "$now" ] && return
+    if ! cmp -s "$from" "$to"; then
+      (umask 077 && mkdir -p "${to%/*}") && cp "$from" "$to.new" && chmod 755 "$to.new" || exit 1
+      xattr -d com.apple.quarantine "$to.new" 2>/dev/null
+      mv -f "$to.new" "$to" || exit 1
+      set -- $(st "$from" "$to")
+      now=$*
+    fi
+    { echo "$now" > "$to.stamp"; } 2>/dev/null
+  }
+  copy "$src" "$hive"
   plugins=${src%/*}/hive-plugins
-  if [ -f "$plugins" ] && ! cmp -s "$plugins" "$hive-plugins"; then
-    cp "$plugins" "$hive-plugins.new" && chmod 755 "$hive-plugins.new" || exit 1
-    xattr -d com.apple.quarantine "$hive-plugins.new" 2>/dev/null
-    mv -f "$hive-plugins.new" "$hive-plugins" || exit 1
-  fi
+  [ -f "$plugins" ] && copy "$plugins" "$hive-plugins"
 fi
 exec "$hive" bridge"#;
 
