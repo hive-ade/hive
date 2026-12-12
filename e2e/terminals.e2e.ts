@@ -123,3 +123,69 @@ test("terminals: tabs, typing, switching, copy and paste, exit and close", async
   await page.getByRole("button", { name: "Close terminal fix-login" }).click();
   await expect(tabs.getByRole("tab")).toHaveCount(0);
 });
+
+test("a hidden terminal draws nothing, keeps up, and shows again as it was left (32.8g)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const tree = page.getByRole("navigation", { name: "Projects" });
+  const plus = page.getByTitle("New terminal or file");
+  const open = async (worktree: string) => {
+    await tree.getByRole("button", { name: worktree }).click();
+    await plus.click();
+    await page.getByRole("menuitem", { name: "Terminal" }).click();
+  };
+  /** Terminal 1's place: the first line in view, its selection, and the lines in its buffer. */
+  const state = () =>
+    page.evaluate(async () => {
+      const url = "/src/terminals.ts";
+      const { terminal } = await import(/* @vite-ignore */ url);
+      const term = terminal(1);
+      const { active } = term.buffer;
+      return {
+        top: active.getLine(active.viewportY).translateToString(true),
+        selection: term.getSelection(),
+        length: active.length,
+      };
+    });
+  /** Writes `line <from>` to `line <to - 1>` into terminal 1, as its output. */
+  const write = (from: number, to: number) =>
+    page.evaluate(
+      async ([from, to]) => {
+        const url = "/src/terminals.ts";
+        const { terminal } = await import(/* @vite-ignore */ url);
+        const lines = Array.from({ length: to - from }, (_, i) => `line ${from + i}`);
+        await new Promise((done) => terminal(1).write(`\r\n${lines.join("\r\n")}`, done));
+      },
+      [from, to],
+    );
+  await open("fix-login");
+  await expect.poll(() => screen(page, 1)).toBe("mock$");
+  await write(0, 100);
+  // Scrolled up, with a line selected, as the user leaves it.
+  await page.evaluate(async () => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    const term = terminal(1);
+    term.scrollLines(-20);
+    term.select(0, term.buffer.active.viewportY + 2, 7);
+  });
+  await expect.poll(async () => (await state()).top).toMatch(/^line \d+$/);
+  const left = await state();
+  expect(left.selection).toMatch(/^line \d+$/);
+
+  await open("refactor-auth");
+  const pane = page.locator('.terminal-pane[data-terminal="1"]');
+  await expect(pane).toBeHidden();
+  // Hidden, it draws nothing (no canvas, no DOM rows); its output still lands in its buffer.
+  await write(100, 400);
+  await expect(pane.locator("canvas, .xterm-rows > div")).toHaveCount(0);
+  expect(await state()).toEqual({ ...left, length: left.length + 300 });
+
+  // Shown again: drawn with WebGL, where it was left, its selection kept.
+  await tree.getByRole("button", { name: "fix-login" }).click();
+  await expect(pane).toBeVisible();
+  await expect(pane.locator("canvas").first()).toBeAttached();
+  expect(await state()).toEqual({ ...left, length: left.length + 300 });
+  expect(await screen(page, 1)).toContain("line 399");
+});
