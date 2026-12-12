@@ -24,6 +24,7 @@ pub mod file;
 pub mod files;
 pub mod gh;
 pub mod git;
+pub mod github;
 pub mod health;
 pub mod hook;
 #[cfg(unix)]
@@ -45,7 +46,6 @@ pub mod presence;
 pub mod procs;
 pub mod projects;
 pub mod provenance;
-pub mod pulls;
 pub mod query;
 pub mod registry;
 pub mod review;
