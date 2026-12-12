@@ -3,7 +3,10 @@ name: setup-rust
 description: Rust toolchain and cargo tools, Tauri's Linux libraries, fish 4 and the built frontend.
 inputs:
   tools:
-    description: The cargo tools this job runs, comma-separated for taiki-e/install-action (none by default).
+    description: >-
+      The cargo tools this job runs, comma-separated for taiki-e/install-action (none by default),
+      each pinned by version (`cargo-deny@0.22.3`): a gate tool never moves with the action itself,
+      and every workflow names the same versions (TODO 32.8a).
     default: ""
   cache-key:
     description: >-
@@ -15,6 +18,10 @@ inputs:
       Whether this job saves the cache ("true"/"false"). Only on `main`: a branch restores
       `main`'s and saves none (a branch's cache serves no other branch, TODO 32.8a).
     default: "true"
+outputs:
+  cache-hit:
+    description: Whether the cargo cache matched exactly ("true"), so nothing new would be saved.
+    value: ${{ steps.cargo-cache.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -46,7 +53,8 @@ runs:
       uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
       with:
         tool: ${{ inputs.tools }}
-    - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+    - id: cargo-cache
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       with:
         shared-key: ${{ inputs.cache-key }}
         save-if: ${{ inputs.cache-save == 'true' && github.ref == 'refs/heads/main' }}

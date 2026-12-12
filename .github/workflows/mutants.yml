@@ -46,11 +46,11 @@ jobs:
         continue-on-error: true
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          tool: cargo-mutants
+          tool: cargo-mutants@27.1.0
       - if: steps.tools.outcome == 'failure'
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          tool: cargo-mutants
+          tool: cargo-mutants@27.1.0
       # A task branch: the mutants of its own diff since it left `main` (merge base, so commits
       # that landed on `main` meanwhile are not counted). On `main` itself nothing runs: every
       # commit arrives by fast-forward from a task branch whose run already tested its mutants.
@@ -96,7 +96,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: ./.github/actions/setup-rust
         with:
-          tools: cargo-nextest
+          tools: cargo-nextest@0.9.152
           cache-key: mutants
       - run: cargo nextest run --workspace --cargo-profile mutants --no-run
       - id: test
@@ -108,18 +108,23 @@ jobs:
           echo "timeout=$(( secs * 5 > 20 ? secs * 5 : 20 ))" >> "$GITHUB_OUTPUT"
 
   # On `main` nothing is tested (`plan`), so this builds the mutants profile, without running a
-  # test, and saves its cache: a branch's baseline and shards start warm (TODO 32.8a).
+  # test, and saves its cache: a branch's baseline and shards start warm (TODO 32.8a). Only when
+  # the cache missed (a new Cargo.lock, toolchain or config): an exact hit has nothing new to
+  # save. A newer push to `main` cancels it (ci.yml's `concurrency`); that push misses as well, so
+  # it builds and saves instead.
   warm:
     needs: plan
     if: needs.plan.outputs.n == '0' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - uses: ./.github/actions/setup-rust
+      - id: setup
+        uses: ./.github/actions/setup-rust
         with:
-          tools: cargo-nextest
+          tools: cargo-nextest@0.9.152
           cache-key: mutants
-      - run: cargo nextest run --workspace --cargo-profile mutants --no-run
+      - if: steps.setup.outputs.cache-hit != 'true'
+        run: cargo nextest run --workspace --cargo-profile mutants --no-run
 
   shard:
     needs: [plan, baseline]
@@ -134,7 +139,7 @@ jobs:
       # the weekly baseline).
       - uses: ./.github/actions/setup-rust
         with:
-          tools: cargo-mutants,cargo-nextest
+          tools: cargo-mutants@27.1.0,cargo-nextest@0.9.152
           cache-key: mutants
           cache-save: "false"
       - if: inputs.in-diff

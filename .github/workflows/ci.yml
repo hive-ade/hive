@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: ./.github/actions/setup-rust
         with:
-          tools: cargo-deny,cargo-machete
+          tools: cargo-deny@0.22.3,cargo-machete@0.10.1
       - run: cargo fmt --all --check
       # `--locked` here: clippy builds every target, so it stands for `cargo check --locked`.
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: ./.github/actions/setup-rust
         with:
-          tools: cargo-llvm-cov
+          tools: cargo-llvm-cov@0.9.4
       # Exclusions: COVERAGE_EXCLUSIONS.md (same regex as scripts/gates.sh).
       - run: cargo llvm-cov --workspace --locked --show-missing-lines --fail-under-lines 100 --ignore-filename-regex 'src-tauri/src/main\.rs|crates/hive/src/macos\.rs|crates/hive/src/windows[^/]*\.rs|crates/hive-plugin/src/native_bindings\.rs'
       # On a failure, the lines with no hits, from the profiles just collected: the summary's
