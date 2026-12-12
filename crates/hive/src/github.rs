@@ -958,9 +958,7 @@ impl Cache {
 
     /// No fetch of `key` runs any longer (it ended, or failed with no list).
     fn idle(&mut self, key: &str) {
-        if let Some(entry) = self.0.get_mut(key) {
-            entry.busy = false;
-        }
+        self.0.entry(key.to_owned()).or_default().busy = false;
     }
 
     /// Keeps the list (`pulls`, or 9.32's `runs`) fetched for `key` at `now`. After GitHub's
