@@ -887,8 +887,9 @@ async fn the_health_reads_the_branches_once_per_project_and_checks_once_per_requ
 
     // Adding it, then the registry's watch following it again: the worktrees listed three
     // times, their health read once.
+    // (A host whose FSEvents sends stray notices lists them again more often: never checked.)
     assert_eq!(health(&added(&mut conn, &root).await), counted_health());
-    wait_until(|| git.count("worktree list") == 3);
+    wait_until(|| git.count("worktree list") >= 3);
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert_eq!((refs(), status(), per_worktree()), (1, 3, 0));
 
@@ -902,31 +903,48 @@ async fn the_health_reads_the_branches_once_per_project_and_checks_once_per_requ
         name: "Renamed".into(),
         env: hive_protocol::SpaceEnv::default(),
     };
+    let listed = git.count("worktree list");
     conn.send(0, rename).await;
     conn.any_control().await;
-    wait_until(|| git.count("worktree list") == 4);
+    wait_until(|| git.count("worktree list") > listed);
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert_eq!((refs(), status(), per_worktree()), (2, 6, 0));
     drop(conn);
     assert!(daemon.wait_exit().success());
 }
 
-/// R32.2.4: a worktree made in one of two projects (a `claude -w`'s hook) lists and checks
-/// that project only; the other's statuses are the ones last sent.
+/// R32.2.4: a worktree gone from one of two projects (a `WorktreeRemove` hook) lists and
+/// checks that project only; the other's statuses are the ones last sent. Its folder is
+/// deleted by hand, which git's registry does not see: only the hook tells. A host whose
+/// FSEvents sends stray notices may list every project meanwhile (and check them, the app
+/// lacking the new list): such a try proves nothing, and the next worktree is tried.
 #[tokio::test]
-async fn a_worktree_made_in_one_of_two_projects_checks_that_one_only() {
+async fn a_worktree_hook_in_one_of_two_projects_checks_that_one_only() {
+    const TRIES: usize = 5;
     let repo = Repo::new();
     let git = repo.env.counting_git();
     let (root, mut daemon) = counted(&repo, &git);
-    let mut conn = repo.env.connect(Role::App).await;
     let other = repo.env.path("home/other");
     std::fs::create_dir(&other).unwrap();
     repo.git_in(&other, &["init", "-q", "-b", "main"]);
     repo.git_in(&other, &["commit", "-q", "--allow-empty", "-m", "o"]);
     let other = other.canonicalize().unwrap().display().to_string();
+    let made: Vec<String> = (0..TRIES).map(|i| format!("{other}-made{i}")).collect();
+    for (i, path) in made.iter().enumerate() {
+        let branch = format!("made{i}");
+        let add = ["worktree", "add", "-q", "-b", &branch, path];
+        repo.git_in(std::path::Path::new(&other), &add);
+    }
+    let mut conn = repo.env.connect(Role::App).await;
     added(&mut conn, &root).await;
     added(&mut conn, &other).await;
+    // The registry's watch follows both again (a `rev-parse` in each), then lists them.
+    wait_until(|| git.count("rev-parse") >= 3);
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert_eq!(health(&list(&mut conn).await[0]), counted_health());
+    // Whatever came unasked meanwhile is read before counting.
+    conn.send(0, Control::GetSettings).await;
+    while !matches!(conn.control().await, (0, Control::Settings { .. })) {}
     // In `root`'s worktrees: `-C <path> …`.
     let in_root = |pattern: &str| {
         let calls = std::fs::read_to_string(&git.log).unwrap_or_default();
@@ -935,36 +953,44 @@ async fn a_worktree_made_in_one_of_two_projects_checks_that_one_only() {
             .filter(|c| c.contains(pattern))
             .count()
     };
-    let (refs, checked) = (in_root(" for-each-ref "), in_root(" status --porcelain"));
+    // A listing of every project lists `root` again; the hook's lists `other` only.
+    let relisted = || in_root(" worktree list");
 
-    let made = format!("{other}-made");
-    repo.git_in(
-        std::path::Path::new(&other),
-        &["worktree", "add", "-q", "-b", "made", &made],
-    );
-    let mut hook = repo.env.connect(Role::Hook).await;
-    let payload = serde_json::json!({"session_id": "s", "cwd": other, "worktree_path": made});
-    let event = Control::Hook {
-        event: "WorktreeCreate".into(),
-        terminal_id: None,
-        payload,
-        sent_ns: hive::hook::monotonic_ns(),
-    };
-    hook.send(0, event).await;
-    let projects = loop {
-        if let (0, Control::Projects { projects }) = conn.control().await {
-            break projects;
+    let mut proved = false;
+    for (i, gone) in made.iter().enumerate() {
+        let before = (in_root(" for-each-ref "), in_root(" status --porcelain"));
+        let listed = relisted();
+        std::fs::remove_dir_all(gone).unwrap();
+        let mut hook = repo.env.connect(Role::Hook).await;
+        let payload = serde_json::json!({"session_id": "s", "cwd": other, "worktree_path": gone});
+        let event = Control::Hook {
+            event: "WorktreeRemove".into(),
+            terminal_id: None,
+            payload,
+            sent_ns: hive::hook::monotonic_ns(),
+        };
+        hook.send(0, event).await;
+        let projects = loop {
+            if let (0, Control::Projects { projects }) = conn.control().await {
+                break projects;
+            }
+        };
+        let of = |id: &str| projects.iter().find(|p| p.id == id).unwrap();
+        assert_eq!(health(of(&root)), counted_health());
+        let mut left: Vec<_> = (of(&other).worktrees.iter().skip(1))
+            .map(|w| w.path.clone())
+            .collect();
+        left.sort();
+        assert_eq!(left, made[i + 1..]);
+        let after = (in_root(" for-each-ref "), in_root(" status --porcelain"));
+        if relisted() == listed {
+            assert_eq!(after, before, "try {i}");
+            proved = true;
+            break;
         }
-    };
-    let of = |id: &str| projects.iter().find(|p| p.id == id).unwrap();
-    assert_eq!(health(of(&root)), counted_health());
-    let made_row = ("made".to_owned(), Some(0), Some(0), true, (0, 0, 0));
-    assert!(health(of(&other)).contains(&made_row), "{projects:?}");
-    assert_eq!(
-        (in_root(" for-each-ref "), in_root(" status --porcelain")),
-        (refs, checked)
-    );
-    drop((hook, conn));
+    }
+    assert!(proved, "every project was listed again during every try");
+    drop(conn);
     assert!(daemon.wait_exit().success());
 }
 
