@@ -104,7 +104,7 @@ pub fn current() -> io::Result<OsString> {
 /// `git -C <dir>`, ready for its arguments; an error, and nothing run, when no git can run
 /// ([`Resolved::Missing`]).
 pub fn command(dir: &Path) -> io::Result<Command> {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     if let Some(fake) = fake::program() {
         return command_with(dir, fake);
     }
@@ -506,8 +506,10 @@ pub fn read_limited(input: &mut dyn Read, limit: u64) -> io::Result<Vec<u8>> {
 }
 
 /// Fake gits for tests: while a [`fake::Fake`] lives, its thread's git calls ([`command`])
-/// run a script that passes each one to the real git, but one.
+/// run a script that passes each one to the real git, but one. Unix only: the fake is a
+/// shell script.
 #[cfg(test)]
+#[cfg(unix)]
 pub(crate) mod fake {
     use std::cell::RefCell;
     use std::ffi::OsString;
@@ -540,7 +542,6 @@ pub(crate) mod fake {
     }
 
     /// A fake that does `act` with the calls naming `word`.
-    #[cfg(unix)]
     pub fn on(word: &str, act: Act) -> Fake {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
@@ -566,7 +567,6 @@ pub(crate) mod fake {
     }
 
     /// The real git, by its full path: the fake does not look for it on `PATH`.
-    #[cfg(unix)]
     fn real() -> PathBuf {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let program = super::current().unwrap();
@@ -604,7 +604,6 @@ pub(crate) mod fake {
     }
 
     /// Whether the process `pid` has ended (within 5 s: a killed one is reaped a moment later).
-    #[cfg(unix)]
     pub fn ended(pid: i32) -> bool {
         use nix::sys::signal::kill;
         use nix::unistd::Pid;
@@ -618,7 +617,6 @@ pub(crate) mod fake {
     impl Drop for Fake {
         fn drop(&mut self) {
             PROGRAM.set(None);
-            #[cfg(unix)]
             for pid in [self.pids("hung"), self.pids("held")].concat() {
                 let pid = nix::unistd::Pid::from_raw(pid);
                 let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
