@@ -688,11 +688,19 @@ mod tests {
         #[cfg(unix)]
         {
             let hung = fake::on("version", fake::Act::Hang);
-            let time = Duration::from_millis(300);
-            let err = output_within(tmp.path(), &["version"], &[0], time).unwrap_err();
+            let mut command = command(tmp.path()).unwrap();
+            command.arg("version");
+            let (time, version) = (Duration::from_millis(300), [OsStr::new("version")]);
+            // Run on another thread, so its pid is known before the run ends.
+            let (err, git) = std::thread::scope(|scope| {
+                let keep = Stdout::Max(1024);
+                let run = scope.spawn(move || ran(command, "git", &version, &[], keep, time));
+                let git = hung.hung();
+                (run.join().unwrap().unwrap_err(), git)
+            });
             assert_eq!(err.kind(), io::ErrorKind::TimedOut);
-            let git = nix::unistd::Pid::from_raw(hung.hung());
             let gone = Err(nix::errno::Errno::ESRCH);
+            let git = nix::unistd::Pid::from_raw(git);
             assert_eq!(nix::sys::signal::kill(git, None), gone);
         }
         // No time at all is past its time at once: never "no limit".
