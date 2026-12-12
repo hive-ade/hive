@@ -5,6 +5,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use hive_protocol::{Control, Role, UninstallItem, UninstallKind};
 
@@ -275,14 +276,20 @@ async fn the_app_uninstalls_hive_after_its_terminals_ended() {
     // Its connection ends without a word, and nothing came back.
     assert!(hook.next().await.is_none());
     assert!(!home.has(".hive/usage.json"));
-    // Its terminals ended before anything was removed; only the service is left.
+    // Its terminals ended before anything was removed; only the service is left. A shell
+    // that outlives the grace period (this fish mostly does) is killed, and the service goes on
+    // without waiting for the kernel to be done with it (`terminal::end_sessions`): on a loaded
+    // machine it may still be listed a moment after `Uninstalled`, never past the timeout.
     let pid = daemon.0.id() as i32;
-    let left: Vec<_> = home
-        .env
-        .processes()
-        .into_iter()
-        .filter(|p| p.pid != pid)
-        .collect();
+    let left = || -> Vec<_> {
+        let all = home.env.processes().into_iter();
+        all.filter(|p| p.pid != pid).collect()
+    };
+    let deadline = Instant::now() + crate::common::TIMEOUT;
+    while !left().is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let left = left();
     assert!(left.is_empty(), "{left:?}");
     for (rel, _) in expected(true, false) {
         assert!(!home.has(rel), "{rel} is still there");

@@ -565,19 +565,25 @@ async fn a_flooded_terminal_waits_for_the_app_to_acknowledge_its_output() {
     assert!(daemon.wait_exit().success());
 }
 
-/// The next frame, read as the app does: terminal 1's output is acknowledged once written.
-async fn acked(app: &mut crate::common::Conn) -> hive_protocol::Frame {
+/// The next frame, read as the app does: terminal 1's output is acknowledged once written, in
+/// batches of the app's 64 KiB (`ACK_BYTES`, src/terminals.ts).
+async fn acked(app: &mut crate::common::Conn, unacked: &mut usize) -> hive_protocol::Frame {
     let frame = app.next().await.expect("connection closed");
     if frame.kind == hive_protocol::FrameType::Terminal && frame.channel == 1 {
-        let bytes = u32::try_from(frame.payload.len()).unwrap();
-        app.send(1, Control::Ack { bytes }).await;
+        *unacked += frame.payload.len();
+        if *unacked >= 64 * 1024 {
+            let bytes = u32::try_from(std::mem::take(unacked)).unwrap();
+            app.send(1, Control::Ack { bytes }).await;
+        }
     }
     frame
 }
 
 #[tokio::test]
 async fn a_terminal_echoes_within_the_load_test_bounds_while_another_floods() {
-    let env = Env::new();
+    // The bounds hold on a quiet machine (docs/architecture.md, Load test): no other test of
+    // the run beside it, whose processes would be timed too.
+    let env = Env::alone();
     let mut daemon = env.daemon();
     let mut app = env.connect(Role::App).await;
     app.open_terminal(1, &env.path("home")).await;
@@ -585,9 +591,10 @@ async fn a_terminal_echoes_within_the_load_test_bounds_while_another_floods() {
     app.input(2, "echo ok-(math 1 + 1)\r").await;
     app.output_until(2, "ok-2").await;
     app.input(1, "yes\r").await;
+    let mut unacked = 0;
     let mut flooded = 0;
     while flooded < 1024 * 1024 {
-        let frame = acked(&mut app).await;
+        let frame = acked(&mut app, &mut unacked).await;
         if frame.channel == 1 {
             flooded += frame.payload.len();
         }
@@ -599,7 +606,7 @@ async fn a_terminal_echoes_within_the_load_test_bounds_while_another_floods() {
         let typed = Instant::now();
         app.input(2, &key.to_string()).await;
         loop {
-            let frame = acked(&mut app).await;
+            let frame = acked(&mut app, &mut unacked).await;
             if frame.kind == hive_protocol::FrameType::Terminal && frame.channel == 2 {
                 break;
             }
@@ -607,7 +614,7 @@ async fn a_terminal_echoes_within_the_load_test_bounds_while_another_floods() {
         latencies.push(typed.elapsed());
         // The rest of fish's redraw, until the next key.
         let pause = typed + Duration::from_millis(100);
-        while tokio::time::timeout_at(pause.into(), acked(&mut app))
+        while tokio::time::timeout_at(pause.into(), acked(&mut app, &mut unacked))
             .await
             .is_ok()
         {}
