@@ -18,9 +18,9 @@ use hive_protocol::{BRING_BACK_SHOWN, Project, ReviewCommit, ReviewPlan, Worktre
 use serde::{Deserialize, Serialize};
 
 use crate::git::{self, Stdout};
+use crate::json_store::JsonStore;
 use crate::projects::Projects;
 use crate::worktree::{self, Head};
-use crate::wrapper::write_atomic;
 
 /// What a review's worktree and branch are named: `review-<name>`.
 pub const PREFIX: &str = "review-";
@@ -51,31 +51,17 @@ struct Link {
 
 /// The review links, as saved in their file.
 pub struct Reviews {
-    file: PathBuf,
+    file: JsonStore<Vec<Link>>,
     links: Mutex<Vec<Link>>,
 }
 
 impl Reviews {
     /// The links saved in `file`; none when it is missing, and none (with a warning) when it
-    /// cannot be read, which is moved aside to `<file>.corrupt`.
+    /// cannot be used: moved aside to `<file>.corrupt` when it does not parse or is too large,
+    /// kept and never saved over when it cannot be read ([`JsonStore::read`]).
     pub fn load(file: PathBuf) -> Self {
-        let read = std::fs::File::open(&file)
-            .and_then(|mut f| git::read_limited(&mut f, FILE_LIMIT))
-            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other));
-        let links = match read {
-            Ok(links) => links,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(err) => {
-                let aside = file.with_extension("json.corrupt");
-                let moved = std::fs::rename(&file, &aside).map(|()| aside.display().to_string());
-                let moved = moved.unwrap_or_else(|err| format!("nowhere ({err})"));
-                eprintln!(
-                    "hive: warning: {} is ignored, moved to {moved}: {err}",
-                    file.display()
-                );
-                Vec::new()
-            }
-        };
+        let file = JsonStore::new(file, FILE_LIMIT).pretty();
+        let links = file.read().unwrap_or_default();
         Self {
             file,
             links: Mutex::new(links),
@@ -84,13 +70,6 @@ impl Reviews {
 
     fn links(&self) -> MutexGuard<'_, Vec<Link>> {
         self.links.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Saves `links`: the file's folder is made when missing, the file is private.
-    fn save(&self, links: &[Link]) -> io::Result<()> {
-        self.file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
-        let json = serde_json::to_vec_pretty(links)?;
-        write_atomic(&self.file, &json, 0o600)
     }
 
     /// Whether one more link would be refused.
@@ -113,7 +92,7 @@ impl Reviews {
             review: review.to_owned(),
             reviewed: reviewed.to_owned(),
         });
-        self.save(&links)
+        self.file.write(&links)
     }
 
     /// Marks each worktree of `project` that reviews another of its worktrees with it.
@@ -138,7 +117,7 @@ impl Reviews {
         let before = links.len();
         links.retain(|l| l.project != project || (there(&l.review) && there(&l.reviewed)));
         if links.len() != before
-            && let Err(err) = self.save(&links)
+            && let Err(err) = self.file.write(&links)
         {
             eprintln!("hive: warning: the reviews could not be saved: {err}");
         }
@@ -156,7 +135,7 @@ impl Reviews {
                 }
             }
         }
-        if moved && let Err(err) = self.save(&links) {
+        if moved && let Err(err) = self.file.write(&links) {
             eprintln!("hive: warning: the reviews could not be saved: {err}");
         }
     }

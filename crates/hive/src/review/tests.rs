@@ -235,6 +235,50 @@ fn a_links_file_that_cannot_be_read_or_saved_is_no_failure() {
 }
 
 #[test]
+fn a_bad_links_file_is_kept_aside_whole() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("reviews.json");
+    let aside = tmp.path().join("reviews.json.corrupt");
+    let saved = r#"[{"project":"/r","review":"/r/v","reviewed":"/r/w"}]"#;
+    let over = format!("{saved}{}", " ".repeat(FILE_LIMIT as usize));
+    let newer = r#"{"version":2,"links":[]}"#.to_owned();
+    for bad in [saved[..saved.len() - 1].to_owned(), over, newer] {
+        std::fs::write(&file, &bad).unwrap();
+        let reviews = Reviews::load(file.clone());
+        assert!(reviews.links().is_empty());
+        assert_eq!(std::fs::read_to_string(&aside).unwrap(), bad);
+        assert_eq!(crate::json_store::warnings().len(), 1);
+        // The next link starts a new file; the old links stay in the one set aside.
+        reviews.link("/q", "/q/v", "/q/w").unwrap();
+        assert_eq!(Reviews::load(file.clone()).links().len(), 1);
+        assert_eq!(std::fs::read_to_string(&aside).unwrap(), bad);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_links_file_that_cannot_be_read_is_never_saved_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("reviews.json");
+    let saved = r#"[{"project":"/r","review":"/r/v","reviewed":"/r/w"}]"#;
+    std::fs::write(&file, saved).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let reviews = Reviews::load(file.clone());
+    assert!(reviews.links().is_empty());
+    assert!(reviews.link("/q", "/q/v", "/q/w").is_err());
+    // Kept for the run all the same.
+    assert_eq!(reviews.links().len(), 1);
+    assert_eq!(crate::json_store::warnings().len(), 1);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+    assert!(!tmp.path().join("reviews.json.corrupt").exists());
+}
+
+#[test]
 fn links_are_capped() {
     let tmp = tempfile::tempdir().unwrap();
     let reviews = Reviews::load(tmp.path().join("reviews.json"));

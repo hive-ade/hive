@@ -11,8 +11,7 @@ use std::sync::{Mutex, PoisonError};
 
 use hive_protocol::{Control, PullState, PullSummary, Worktree};
 
-use crate::git::read_limited;
-use crate::wrapper::write_atomic;
+use crate::json_store::JsonStore;
 
 /// Largest file read.
 const FILE_LIMIT: u64 = 256 * 1024;
@@ -21,14 +20,14 @@ const KEPT: usize = 1000;
 
 /// The pull requests already offered.
 pub struct Offers {
-    file: PathBuf,
+    file: JsonStore<Vec<String>>,
     lock: Mutex<()>,
 }
 
 impl Offers {
     pub fn new(file: PathBuf) -> Self {
         Self {
-            file,
+            file: JsonStore::new(file, FILE_LIMIT),
             lock: Mutex::new(()),
         }
     }
@@ -83,24 +82,15 @@ impl Offers {
             offered.extend(new.iter().map(|p| key(p)));
         }
         if offered != before {
-            self.write(&fitting(offered))?;
+            self.file.write(&fitting(offered))?;
         }
         Ok(raised)
     }
 
-    fn write(&self, offered: &[String]) -> io::Result<()> {
-        let json = serde_json::to_vec(offered)?;
-        self.file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
-        write_atomic(&self.file, &json, 0o600)
-    }
-
-    /// The pull requests in the file, the oldest offered first; an unreadable file has none.
+    /// The pull requests in the file, the oldest offered first; a file that cannot be used
+    /// ([`JsonStore::read`]) has none.
     fn read(&self) -> Vec<String> {
-        let read = std::fs::File::open(&self.file)
-            .and_then(|mut file| read_limited(&mut file, FILE_LIMIT))
-            .ok();
-        read.and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        self.file.read().unwrap_or_default()
     }
 }
 
@@ -350,6 +340,45 @@ mod tests {
         assert_eq!(fitting(over.clone()), over[1..]);
         // A single key too long for the file: nothing is kept.
         assert_eq!(fitting(vec![long(400)]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_bad_file_is_kept_aside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("offered-pulls.json");
+        let aside = tmp.path().join("offered-pulls.json.corrupt");
+        let offers = Offers::new(file.clone());
+        let list = pulls(vec![pull(1, PullState::Merged, Some("/a"))]);
+        let saved = r#"["/x\no/x#1"]"#;
+        let over = format!("{saved}{}", " ".repeat(FILE_LIMIT as usize));
+        let newer = r#"{"version":2,"offered":["/x\no/x#1"]}"#.to_owned();
+        for bad in [saved[..saved.len() - 1].to_owned(), over, newer] {
+            std::fs::write(&file, &bad).unwrap();
+            assert_eq!(offers.raised(&list, &worktrees()).unwrap().len(), 1);
+            assert_eq!(std::fs::read_to_string(&aside).unwrap(), bad);
+            assert_eq!(crate::json_store::warnings().len(), 1);
+            assert_eq!(offers.raised(&list, &worktrees()).unwrap(), []);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_saved_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("offered-pulls.json");
+        std::fs::write(&file, r#"["/x\no/x#1"]"#).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let offers = Offers::new(file.clone());
+        let list = pulls(vec![pull(1, PullState::Merged, Some("/a"))]);
+        assert!(offers.raised(&list, &worktrees()).is_err());
+        assert!(offers.raised(&list, &worktrees()).is_err());
+        assert_eq!(crate::json_store::warnings().len(), 1);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"["/x\no/x#1"]"#);
     }
 
     #[test]

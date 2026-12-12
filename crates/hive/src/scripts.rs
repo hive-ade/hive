@@ -22,8 +22,7 @@ use nix::sys::signal::{Signal, killpg};
 #[cfg(unix)]
 use nix::unistd::Pid;
 
-use crate::git::read_limited;
-use crate::wrapper::write_atomic;
+use crate::json_store::JsonStore;
 
 /// Ports each worktree gets, from `HIVE_PORT` on.
 pub const BLOCK: u16 = 10;
@@ -46,14 +45,14 @@ const OUTPUT_GRACE: Duration = Duration::from_millis(500);
 
 /// The port blocks, by worktree path, kept in `<data>/hive/ports.json` so they stay stable.
 pub struct Ports {
-    file: PathBuf,
+    file: JsonStore<BTreeMap<String, u16>>,
     lock: Mutex<()>,
 }
 
 impl Ports {
     pub fn new(file: PathBuf) -> Self {
         Self {
-            file,
+            file: JsonStore::new(file, FILE_LIMIT).pretty(),
             lock: Mutex::new(()),
         }
     }
@@ -72,42 +71,36 @@ impl Ports {
             .find(|port| !blocks.values().any(|p| p == port))
             .ok_or_else(|| io::Error::other("every block of ports is taken"))?;
         blocks.insert(worktree.to_owned(), port);
-        self.write(&blocks)?;
+        self.file.write(&blocks)?;
         Ok(port)
     }
 
     /// Takes back the blocks of `worktrees` (a removed project's, 9.28); nothing is written
-    /// when none of them has one.
+    /// when none of them has one, or the file cannot be used (left for the next block given).
     pub fn forget(&self, worktrees: &[String]) -> io::Result<()> {
         let _lock = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut blocks = self.read();
+        let mut blocks = valid(self.file.peek().unwrap_or_default());
         let before = blocks.len();
         blocks.retain(|path, _| !worktrees.contains(path));
         if blocks.len() == before {
             return Ok(());
         }
-        self.write(&blocks)
+        self.file.write(&blocks)
     }
 
-    fn write(&self, blocks: &BTreeMap<String, u16>) -> io::Result<()> {
-        let json = serde_json::to_vec_pretty(blocks)?;
-        self.file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
-        write_atomic(&self.file, &json, 0o600)
-    }
-
-    /// The blocks in the file; an unreadable file or a block outside the range counts as none.
+    /// The blocks in the file; a file that cannot be used ([`JsonStore::read`]) or a block
+    /// outside the range counts as none.
     fn read(&self) -> BTreeMap<String, u16> {
-        let read = std::fs::File::open(&self.file)
-            .and_then(|mut file| read_limited(&mut file, FILE_LIMIT))
-            .ok();
-        let blocks: BTreeMap<String, u16> = read
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        let last = FIRST + (BLOCKS - 1) * BLOCK;
-        // FIRST is a multiple of BLOCK, so every block starts at one.
-        let valid = |port: &u16| (FIRST..=last).contains(port) && port.is_multiple_of(BLOCK);
-        blocks.into_iter().filter(|(_, p)| valid(p)).collect()
+        valid(self.file.read().unwrap_or_default())
     }
+}
+
+/// The `blocks` inside the range.
+fn valid(blocks: BTreeMap<String, u16>) -> BTreeMap<String, u16> {
+    let last = FIRST + (BLOCKS - 1) * BLOCK;
+    // FIRST is a multiple of BLOCK, so every block starts at one.
+    let valid = |port: &u16| (FIRST..=last).contains(port) && port.is_multiple_of(BLOCK);
+    blocks.into_iter().filter(|(_, p)| valid(p)).collect()
 }
 
 /// The environment of a process in `worktree` of the project at `root`: `HIVE_PORT` (the
@@ -325,6 +318,51 @@ mod tests {
         std::fs::write(&file, serde_json::to_vec(&taken).unwrap()).unwrap();
         let err = Ports::new(file).port("/one-more").unwrap_err();
         assert_eq!(err.to_string(), "every block of ports is taken");
+    }
+
+    #[test]
+    fn a_bad_file_is_kept_aside_with_every_block_in_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("ports.json");
+        let aside = tmp.path().join("ports.json.corrupt");
+        let ports = Ports::new(file.clone());
+        let [a, b] = ["a", "b"].map(|w| {
+            let dir = tmp.path().join(w);
+            std::fs::create_dir(&dir).unwrap();
+            dir.display().to_string()
+        });
+        ports.port(&a).unwrap();
+        ports.port(&b).unwrap();
+        let saved = std::fs::read_to_string(&file).unwrap();
+        let over = format!("{saved}{}", " ".repeat(FILE_LIMIT as usize));
+        let newer = saved.replace("20010", r#"{"first": 20010}"#);
+        for bad in [saved[..saved.len() - 1].to_owned(), over, newer] {
+            std::fs::write(&file, &bad).unwrap();
+            // A new block for the worktree asking, the others' kept on disk as they were.
+            assert_eq!(ports.port("/c").unwrap(), 20_000);
+            assert_eq!(std::fs::read_to_string(&aside).unwrap(), bad);
+            assert_eq!(crate::json_store::warnings().len(), 1);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_saved_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("ports.json");
+        std::fs::write(&file, r#"{"/a":20000}"#).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let ports = Ports::new(file.clone());
+        assert!(ports.port("/b").is_err());
+        ports.forget(&["/a".into()]).unwrap();
+        assert!(ports.port("/b").is_err());
+        assert_eq!(crate::json_store::warnings().len(), 1);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"/a":20000}"#);
     }
 
     #[test]
