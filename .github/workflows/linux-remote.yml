@@ -33,20 +33,29 @@ jobs:
             zig-sha256: ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: stable
           targets: ${{ matrix.arch }}-unknown-linux-musl
-      # Not for a release: its binaries build from a clean tree.
+      # Not for a release: its binaries build from a clean tree. Saved on `main` only (TODO 32.8a).
       - if: inputs.cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           key: musl
-      # Its prebuilt release only, never a fallback that builds or fetches it elsewhere.
-      - uses: taiki-e/install-action@4cef1412cce204788f482e778a0b9187f9626a29 # v2.87.21
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Its prebuilt release only, never a fallback that builds or fetches it elsewhere; its
+      # download tried once more when it fails (setup only, never a test).
+      - id: tools
+        continue-on-error: true
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-zigbuild@0.23.4
+          fallback: none
+      - if: steps.tools.outcome == 'failure'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-zigbuild@0.23.4
           fallback: none
@@ -75,7 +84,7 @@ jobs:
           docker run --rm -v "$PWD/out:/out:ro" -v "$PWD/scripts/linux-smoke.sh:/linux-smoke.sh:ro" \
             debian:10@sha256:58ce6f1271ae1c8a2006ff7d3e54e9874d839f573d8009c20154ad0f2fb0a225 \
             /linux-smoke.sh "/out/hive-linux-$ARCH" "$version"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: hive-linux-${{ matrix.arch }}
           path: out/hive-linux-${{ matrix.arch }}

@@ -6,7 +6,8 @@
 # the mutants of macos.rs run as macos.yml does, and the diff mutants cannot test Linux-only `cfg`
 # code (it is not compiled there): CI's mutants.yml on Linux stays the authority for those.
 # Runs every Rust quality gate from CLAUDE.md, prints one line per gate, exits non-zero when any
-# gate failed.
+# gate failed. As CI, the test suite runs once (llvm-cov, plus the doctests) and builds once for
+# `--locked` (clippy).
 #   BASE=<rev>              diff base for cargo mutants (default: the merge base with main)
 #   MUTANTS=0               skip mutation testing
 #   MUTANTS_JOBS=<n>        mutants tested at a time (default 1)
@@ -22,12 +23,16 @@ mkdir -p target
 out=$(mktemp -d -p target gates-XXXXXX)
 source scripts/gates-lib.sh  # run, mutants: one line per gate, failures counted
 run fmt cargo fmt --all --check
-run clippy cargo clippy --workspace --all-targets -- -D warnings
-run test cargo test --workspace
-run check-locked cargo check --workspace --locked
+# As ci.yml: `--locked` here, since clippy builds every target, so it stands for
+# `cargo check --workspace --locked` (one build, not two).
+run clippy cargo clippy --workspace --all-targets --locked -- -D warnings
 run deny cargo deny check
 run machete cargo machete
 run guard python3 .claude/hooks/test_guard.py
+fseventsd_note  # a saturated fseventsd fails the watch tests on this host (R31.1.20)
+# As ci.yml: `cargo test --workspace` runs once, instrumented, in llvm-cov below (a failing test
+# fails that gate); llvm-cov leaves out the doctests (they need nightly), which run here.
+run doctest cargo test --workspace --doc --locked
 # Exclusions: COVERAGE_EXCLUSIONS.md. The same regex as ci.yml (Linux) and macos.yml (macOS, where
 # macos.rs is compiled and counted, and the windows files are not compiled).
 if [ "$os" = Darwin ]; then
@@ -35,7 +40,7 @@ if [ "$os" = Darwin ]; then
 else
   ignore='src-tauri/src/main\.rs|crates/hive/src/macos\.rs|crates/hive/src/windows[^/]*\.rs|crates/hive-plugin/src/native_bindings\.rs'
 fi
-run llvm-cov cargo llvm-cov --workspace --fail-under-lines 100 --ignore-filename-regex "$ignore"
+run llvm-cov cargo llvm-cov --workspace --locked --fail-under-lines 100 --ignore-filename-regex "$ignore"
 grep -E '^\S+\.rs|^TOTAL' "$out/llvm-cov.log" | awk '$10 != "100.00%" || /TOTAL/ {print "      " $1, "lines missed:", $9, $10}'
 
 if [ "${MUTANTS:-1}" = 1 ]; then
