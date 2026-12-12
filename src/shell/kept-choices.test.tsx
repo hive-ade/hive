@@ -55,13 +55,18 @@ test("a kept choice survives its component and is forgotten past the limit", () 
   render(<Choice name="a" />);
   expect(screen.getByRole("button").textContent).toBe("a=2");
   cleanup();
-  // The least recently changed goes first.
+  // The least recently changed goes first. The others are made in one render, each then changed
+  // once: a root made and torn down per choice took seconds on a loaded runner.
   const many = Array.from({ length: CHOICES_LIMIT }, (_, i) => `k${i}`);
-  for (const name of many) {
-    render(<Choice name={name} />);
-    fireEvent.click(screen.getByRole("button"));
-    cleanup();
-  }
+  render(
+    <div>
+      {many.map((name) => (
+        <Choice key={name} name={name} />
+      ))}
+    </div>,
+  );
+  for (const button of screen.getAllByRole("button")) fireEvent.click(button);
+  cleanup();
   render(<Choice name="a" />);
   expect(screen.getByRole("button").textContent).toBe("a=0");
   cleanup();
