@@ -3772,7 +3772,8 @@ async fn no_newer_release_or_a_failed_check_offers_nothing() {
 async fn an_uninstalled_app_installs_no_update_when_it_quits() {
     let (hive, mut rx, installed) = hive_installing(Ok(()));
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     next(&mut rx).await;
     // Another message keeps it.
     hive.link()
@@ -3790,7 +3791,8 @@ async fn a_downloaded_update_is_offered_then_installed_once_and_restarts() {
     let (tx, restarted) = std::sync::mpsc::channel();
     let hive = hive.with_restart(move || tx.send(()).unwrap());
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     assert_eq!(
         next(&mut rx).await,
         json!({"type": "update_ready", "version": "99.0.0"})
@@ -3811,8 +3813,10 @@ async fn a_downloaded_update_is_offered_then_installed_once_and_restarts() {
 async fn a_newer_download_replaces_the_saved_one() {
     let (hive, mut rx, installed) = hive_installing(Ok(()));
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
-    hive.downloaded(newer_update(&app).await, Ok(b"newer".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
+    hive.downloaded(newer_update(&app).await, Ok(b"newer".to_vec()), false)
+        .await;
     next(&mut rx).await;
     next(&mut rx).await;
     assert_eq!(hive.install_pending(), Some(Ok(())));
@@ -3825,7 +3829,8 @@ async fn an_update_that_cannot_be_saved_or_read_back_is_not_installed() {
     let dir = hive.update_dir.clone().unwrap();
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
     // Changed on disk after the download: refused, and removed.
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     next(&mut rx).await;
     std::fs::write(dir.join(download::FILE), "other").unwrap();
     hive.install_update().await;
@@ -3836,11 +3841,13 @@ async fn an_update_that_cannot_be_saved_or_read_back_is_not_installed() {
     // A cache folder that is a file: nothing saved, nothing offered.
     std::fs::remove_dir(&dir).unwrap();
     std::fs::write(&dir, "").unwrap();
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     assert_eq!(hive.install_pending(), None);
     // An app with no cache folder keeps no download either.
     let (bare, mut bare_rx) = hive_with_ui();
-    bare.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    bare.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     assert_eq!(bare.install_pending(), None);
     assert!(rx.try_recv().is_err());
     assert!(bare_rx.try_recv().is_err());
@@ -3943,7 +3950,8 @@ async fn a_translocated_app_does_not_run_the_installer() {
         .with_translocated(true)
         .with_restart(move || tx.send(()).unwrap());
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     next(&mut rx).await;
     hive.install_update().await;
     let failed = json!({"type": "update_failed", "error": TRANSLOCATED});
@@ -3956,11 +3964,13 @@ async fn a_translocated_app_does_not_run_the_installer() {
 async fn a_failed_download_offers_nothing() {
     let (hive, mut rx, _installed) = hive_installing(Ok(()));
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Err("offline".into()), false);
+    hive.downloaded(newer_update(&app).await, Err("offline".into()), false)
+        .await;
     assert_eq!(hive.install_pending(), None);
     assert!(rx.try_recv().is_err());
     // Asked from the menu, it says why.
-    hive.downloaded(newer_update(&app).await, Err("offline".into()), true);
+    hive.downloaded(newer_update(&app).await, Err("offline".into()), true)
+        .await;
     assert_eq!(
         next(&mut rx).await,
         json!({"type": "update_checked", "error": "offline"})
@@ -3973,7 +3983,8 @@ async fn a_failed_install_says_why_and_does_not_restart() {
     let (tx, restarted) = std::sync::mpsc::channel();
     let hive = hive.with_restart(move || tx.send(()).unwrap());
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     next(&mut rx).await;
     hive.install_update().await;
     assert_eq!(
@@ -3989,7 +4000,8 @@ async fn a_downloaded_update_is_installed_when_the_app_exits() {
     let app = updater_app(&release_server("99.0.0"), hive);
     let update = newer_update(&app).await;
     app.state::<Hive>()
-        .downloaded(update, Ok(b"setup".to_vec()), false);
+        .downloaded(update, Ok(b"setup".to_vec()), false)
+        .await;
     // `on_run_event` blocks on the runtime, which a Tokio test cannot do from its own thread.
     let handle = app.handle().clone();
     std::thread::spawn(move || on_run_event(&handle, RunEvent::Exit))
@@ -4909,7 +4921,8 @@ async fn a_check_from_the_menu_offers_a_downloaded_update_again() {
     let (hive, mut rx, _installed) = hive_installing(Ok(()));
     let (endpoint, downloads) = counted_release_server("99.0.0");
     let app = updater_app(&endpoint, hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     let ready = json!({"type": "update_ready", "version": "99.0.0"});
     assert_eq!(next(&mut rx).await, ready);
     hive.check_update(app.updater(), true).await;
@@ -5162,6 +5175,30 @@ async fn served(
     let mime = response.headers().get("Content-Type");
     let mime = mime.map(|mime| mime.to_str().unwrap().to_owned());
     (response.status().as_u16(), response.body().clone(), mime)
+}
+
+#[tokio::test]
+async fn a_file_url_s_answer_takes_its_room_once_and_never_more_than_its_reads_bring() {
+    let most = (READS + 1) * READ_LIMIT as usize;
+    assert_eq!(most, 101 * 1024 * 1024);
+    for (size, room) in [(0, 0), (3, 3), (most as u64, most)] {
+        assert_eq!(reserved(size), room);
+    }
+    assert_eq!(reserved(most as u64 + 1), most);
+    assert_eq!(reserved(u64::MAX), most);
+    // Three reads: the first one's bytes, then room for the whole file at once.
+    let (hive, mut service, _rx) = welcomed().await;
+    let size = 2 * u64::from(READ_LIMIT) + 5;
+    let reads = async {
+        let range = Some((size, "application/pdf", "v"));
+        for bytes in [READ_LIMIT as usize, READ_LIMIT as usize, 5] {
+            answer_read(&mut service, range, None, Some(vec![1; bytes])).await;
+        }
+    };
+    let both = async { tokio::join!(hive.whole_file("/t/a.pdf"), reads).0 };
+    let (mime, body) = tokio::time::timeout(WAIT, both).await.unwrap().unwrap();
+    assert_eq!(mime, "application/pdf");
+    assert_eq!((body.len() as u64, body.capacity() as u64), (size, size));
 }
 
 #[tokio::test]
