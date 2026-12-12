@@ -13,9 +13,8 @@
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
-use std::io::{self, Read};
+use std::io;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
-use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -384,10 +383,25 @@ fn forward(
 ) {
     // Git reads the worktree on every re-list: reads never count.
     let read = matches!(&event, Ok(event) if event.kind.is_access());
-    if !read && lock(filter).wants(&event) {
+    if !read && !folders_own(&event) && lock(filter).wants(&event) {
         // Full: a burst is already waiting to be seen.
         let _ = tx.try_send(event);
     }
+}
+
+/// Whether `event` is only folders' own change, which changes nothing git lists: what a folder
+/// holds has its own watch, or is ignored. (Windows reports one for a write anywhere under it,
+/// Unix for its mode.) Each path is looked at here, on the watcher's thread, never on the
+/// service's runtime (R32.2.20).
+fn folders_own(event: &notify::Result<Event>) -> bool {
+    let Ok(event) = event else { return false };
+    let itself = matches!(
+        event.kind,
+        EventKind::Modify(ModifyKind::Any | ModifyKind::Metadata(_))
+    );
+    // Never through a link: one to a network path would reach its host.
+    let folder = |path: &PathBuf| path.symlink_metadata().is_ok_and(|meta| meta.is_dir());
+    itself && event.paths.iter().all(folder)
 }
 
 /// The filter, whoever panicked holding it: it is only ever replaced whole.
@@ -680,33 +694,22 @@ impl Watcher {
 
     /// Whether `event` may change what git lists.
     fn saw(&mut self, event: notify::Result<Event>) -> bool {
-        if let Ok(event) = &event {
-            if matches!(
+        if let Ok(event) = &event
+            && matches!(
                 event.kind,
                 EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
-            ) {
-                // A directory gone or moved lost its watch. Kept with git's `/` (Windows: `\`).
-                for path in &event.paths {
-                    let dir = path.strip_prefix(&self.root).ok().and_then(Path::to_str);
-                    if let Some(dir) = dir.map(|dir| dir.replace(MAIN_SEPARATOR, "/")) {
-                        self.dirs.remove(&dir);
-                        self.own.remove(&dir);
-                    }
+            )
+        {
+            // A directory gone or moved lost its watch. Kept with git's `/` (Windows: `\`).
+            for path in &event.paths {
+                let dir = path.strip_prefix(&self.root).ok().and_then(Path::to_str);
+                if let Some(dir) = dir.map(|dir| dir.replace(MAIN_SEPARATOR, "/")) {
+                    self.dirs.remove(&dir);
+                    self.own.remove(&dir);
                 }
             }
-            // A folder's own change changes nothing git lists: what it holds has its own watch,
-            // or is ignored. (Windows reports one for a write anywhere under it, Unix for its
-            // mode.)
-            let itself = matches!(
-                event.kind,
-                EventKind::Modify(ModifyKind::Any | ModifyKind::Metadata(_))
-            );
-            // Never through a link: one to a network path would reach its host.
-            let folder = |path: &PathBuf| path.symlink_metadata().is_ok_and(|meta| meta.is_dir());
-            if itself && event.paths.iter().all(folder) {
-                return false;
-            }
         }
+        // A folder's own change was dropped before it was queued ([`folders_own`]).
         lock(&self.filter).wants(&event)
     }
 }
@@ -739,37 +742,21 @@ fn parse_dirs(out: &[u8]) -> impl Iterator<Item = &str> {
 }
 
 /// `git -C <root> <args>`'s output (in no repository with `plain`, [`git::command_in`]), at
-/// most `limit` bytes; true when it was cut off there.
+/// most `limit` bytes, within [`git::TIME_LIMIT`]; true when it was cut off there (git is
+/// then stopped).
 fn git(
     root: &Path,
     plain: Option<&Path>,
     args: &[&str],
     limit: u64,
 ) -> io::Result<(Vec<u8>, bool)> {
-    let mut child = git::command_in(root, plain)?
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let mut out = Vec::new();
-    let read = child
-        .stdout
-        .take()
-        .map(|s| s.take(limit + 1).read_to_end(&mut out));
-    let cut = out.len() as u64 > limit;
-    if cut {
-        out.truncate(out.len() - 1);
-        let _ = child.kill();
-    }
-    let status = child.wait()?;
-    read.transpose()?;
-    if cut || status.success() {
-        return Ok((out, cut));
-    }
-    let args = args.join(" ");
-    let root = root.display();
-    Err(io::Error::other(format!("git {args} failed in {root}")))
+    let mut command = git::command_in(root, plain)?;
+    let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+    command.args(&args);
+    let keep = git::Stdout::Cut(limit);
+    let ran = git::ran(command, "git", &args, &[], keep, git::TIME_LIMIT)?;
+    let ran = git::checked(ran, "git", &args, &[0], keep)?;
+    Ok((ran.out, ran.cut))
 }
 
 #[cfg(test)]
@@ -1201,9 +1188,15 @@ pub(crate) mod tests {
             Ok(event)
         };
         let metadata = ModifyKind::Metadata(notify::event::MetadataKind::Any);
-        assert!(!watcher.saw(modified(ModifyKind::Any, "src")));
-        assert!(!watcher.saw(modified(metadata, "src")));
-        assert!(watcher.saw(modified(ModifyKind::Any, "src/a.rs")));
+        // Dropped before it is queued, on the watcher's thread.
+        let queued = |event| {
+            let (tx, mut queue) = mpsc::channel(1);
+            forward(event, &watcher.filter, &tx);
+            queue.try_recv().is_ok()
+        };
+        assert!(!queued(modified(ModifyKind::Any, "src")));
+        assert!(!queued(modified(metadata, "src")));
+        assert!(queued(modified(ModifyKind::Any, "src/a.rs")));
         // A folder removed outside the worktree drops none of its watched folders.
         let outside = notify::event::RemoveKind::Folder;
         let outside =
@@ -1691,7 +1684,68 @@ pub(crate) mod tests {
     fn a_failing_git_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let err = git(dir.path(), None, &["no-such-command"], 1024).unwrap_err();
-        let want = format!("git no-such-command failed in {}", dir.path().display());
+        // With what git said.
+        let want = "git no-such-command failed: \
+            git: 'no-such-command' is not a git command. See 'git --help'.";
         assert_eq!(err.to_string(), want);
+    }
+
+    /// The listing's git within [`git::TIME_LIMIT`] (R32.2.2): a hung `ls-files` fails the
+    /// listing, and is killed; a process left holding git's output holds nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_git_fails_the_listing_within_its_limit() {
+        use crate::git::fake::{self, Act};
+        let dir = tempfile::tempdir().unwrap();
+        let init = git::command(dir.path())
+            .unwrap()
+            .args(["init", "-q"])
+            .status();
+        assert!(init.unwrap().success());
+        std::fs::write(dir.path().join("a.txt"), "a").unwrap();
+        let mut watcher = Watcher::new(dir.path()).unwrap();
+        let hung = fake::on("ls-files", Act::Hang);
+        let started = std::time::Instant::now();
+        let err = watcher.list().unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+        assert!(started.elapsed() < git::TIME_LIMIT * 2, "not killed");
+        assert!(fake::ended(hung.hung()), "left running");
+        drop(hung);
+        let held = fake::on("ls-files", Act::Hold);
+        let started = std::time::Instant::now();
+        let listing = watcher.list().unwrap();
+        assert!(
+            started.elapsed() < git::TIME_LIMIT / 2,
+            "waited for the holder"
+        );
+        assert_eq!(names(&listing), ["a.txt"]);
+        drop(held);
+    }
+
+    /// A folder's own change is dropped on the watcher's thread, before it is queued
+    /// (R32.2.20): never looked at on the service's runtime.
+    #[test]
+    fn a_folders_own_change_is_dropped_before_it_is_queued() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("a.rs"), "").unwrap();
+        let event = |kind, names: &[&str]| {
+            let paths = names.iter().map(|name| dir.path().join(name)).collect();
+            Ok(Event {
+                kind: EventKind::Modify(kind),
+                paths,
+                attrs: Default::default(),
+            })
+        };
+        let metadata = ModifyKind::Metadata(notify::event::MetadataKind::Any);
+        assert!(folders_own(&event(ModifyKind::Any, &["src"])));
+        assert!(folders_own(&event(metadata, &["src"])));
+        // A file's, or one of a folder and a file, counts; so does any other change.
+        assert!(!folders_own(&event(ModifyKind::Any, &["a.rs"])));
+        assert!(!folders_own(&event(ModifyKind::Any, &["src", "a.rs"])));
+        assert!(!folders_own(&event(ModifyKind::Any, &["gone"])));
+        let data = ModifyKind::Data(notify::event::DataChange::Any);
+        assert!(!folders_own(&event(data, &["src"])));
+        assert!(!folders_own(&Err(notify::Error::generic("lost"))));
     }
 }
