@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use serde_json::json;
@@ -16,6 +17,7 @@ fn entry(source: PluginSource) -> Entry {
         enabled: true,
         source,
         granted: Permissions::default(),
+        secrets: BTreeSet::new(),
     }
 }
 
@@ -55,6 +57,7 @@ fn it_is_saved_private_and_read_back() {
             enabled: false,
             source: git("https://example.com/dusk"),
             granted,
+            secrets: BTreeSet::from(["token".to_owned(), "api-key".to_owned()]),
         },
     );
     installed.plugins.insert(
@@ -67,6 +70,13 @@ fn it_is_saved_private_and_read_back() {
     let folder_mode = std::fs::metadata(file.parent().unwrap()).unwrap();
     assert_eq!(folder_mode.permissions().mode() & 0o777, 0o700);
     assert_eq!(Installed::load(&file), (installed.clone(), Vec::new()));
+    // No secret recorded: no key (a file of before 32.8h reads the same).
+    let written: Json = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        written["plugins"]["dusk"]["secrets"],
+        json!(["api-key", "token"])
+    );
+    assert_eq!(written["plugins"]["dev-one"].get("secrets"), None);
     // Written again over itself, whole.
     installed.plugins.remove("dev-one");
     installed.save(&file).unwrap();
@@ -174,6 +184,11 @@ fn a_fifo_is_never_waited_on() {
     );
 }
 
+/// `n` keys of secrets.
+fn many(n: usize) -> Json {
+    (0..n).map(|i| json!(format!("k{i}"))).collect()
+}
+
 #[test]
 fn an_entry_that_is_not_right_is_dropped() {
     let (_dir, file) = temp();
@@ -193,11 +208,15 @@ fn an_entry_that_is_not_right_is_dropped() {
         "host": {"enabled": true, "source": {"kind": "folder", "path": abs("p")}, "granted": {"network": ["localhost"]}},
         "program": {"enabled": true, "source": {"kind": "folder", "path": abs("p")}, "granted": {"process": ["/bin/sh"]}},
         "shape": {"enabled": "yes", "source": {"kind": "folder", "path": abs("p")}},
+        "secret": {"enabled": true, "source": {"kind": "folder", "path": abs("p")}, "secrets": ["a.b"]},
+        "secrets": {"enabled": true, "source": {"kind": "folder", "path": abs("p")}, "secrets": many(65)},
+        "kept": {"enabled": true, "source": {"kind": "folder", "path": abs("p")}, "secrets": many(64)},
     });
     std::fs::write(&file, json!({ "plugins": plugins }).to_string()).unwrap();
     let (read, problems) = Installed::load(&file);
     let kept: Vec<&str> = read.plugins.keys().map(String::as_str).collect();
-    assert_eq!(kept, ["git", "ok"]);
+    assert_eq!(kept, ["git", "kept", "ok"]);
+    assert_eq!(read.plugins["kept"].secrets.len(), 64);
     let source_problem = |id: &str| {
         format!(
             "plugins.json: {id} is ignored: its source is not an absolute folder or an https URL"
@@ -205,6 +224,9 @@ fn an_entry_that_is_not_right_is_dropped() {
     };
     let grant = |id: &str| {
         format!("plugins.json: {id} is ignored: a grant is not a host or a program's name")
+    };
+    let secret = |id: &str| {
+        format!("plugins.json: {id} is ignored: its secrets are not at most 64 settings' keys")
     };
     assert_eq!(
         problems,
@@ -219,6 +241,8 @@ fn an_entry_that_is_not_right_is_dropped() {
             source_problem("plain-http"),
             grant("program"),
             source_problem("relative"),
+            secret("secret"),
+            secret("secrets"),
             "plugins.json: shape is ignored: invalid type: string \"yes\", expected a boolean"
                 .to_owned(),
         ]
@@ -263,6 +287,7 @@ fn too_much_is_never_saved() {
             enabled: true,
             source: folder("/p"),
             granted,
+            secrets: BTreeSet::new(),
         },
     );
     let err = installed.save(&file).unwrap_err();
