@@ -927,9 +927,14 @@ mod tests {
                 err,
                 format!("{UNREADABLE}: it needs more than 1024 MiB of memory")
             );
-            // At the limit is within it.
-            let mut full = shell(r#"echo '{"Ok":[]}'"#);
-            full.memory = Some(|_| Some(MEMORY_LIMIT));
+            // At the limit is within it. The child stops itself and goes on only once its
+            // memory was taken, so it is taken at least once however fast the child is.
+            let mut full = shell(r#"kill -STOP $$; echo '{"Ok":[]}'"#);
+            full.memory = Some(|pid| {
+                let pid = nix::unistd::Pid::from_raw(pid.try_into().unwrap());
+                nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGCONT).unwrap();
+                Some(MEMORY_LIMIT)
+            });
             assert_eq!(read_with(&full, b"").unwrap(), []);
         }
 

@@ -971,6 +971,48 @@ pub(crate) mod tests {
         assert_eq!(keys(&watcher), all);
     }
 
+    // The watches made through a link always come and go here: the folder swapped is inside
+    // one no watch held yet, so no event of the swap reaches the watcher. (Swapped in a watched
+    // folder, inotify's thread may read the swap's event only after the new watches are made,
+    // and drop them all itself before they are checked.)
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_folder_swapped_inside_one_not_yet_watched_loses_every_watch_made_through_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = canonical(dir.path()).unwrap().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        run_git(&root, &["init", "-q"]);
+        std::fs::write(root.join(".gitignore"), "deps/\n").unwrap();
+        write(&root, "deps/x.js");
+        write(&root, "deps/a/z.js");
+        write(&root, "deps/a/b/w.js");
+        let mut watcher = Watcher::new(&root).unwrap();
+        let open = ["deps", "deps/a", "deps/a/b"];
+        watcher.open(open.map(str::to_owned));
+        // Read from the worktree, swapped right before it is watched.
+        watcher.hook = |step, root, folder| {
+            if matches!(step, Step::Watch) && folder == "deps/a" {
+                swap(root, folder);
+            }
+        };
+        let listing = watcher.list().unwrap();
+        let read = [
+            "deps/",
+            "deps/a/",
+            "deps/a/b/",
+            "deps/a/b/w.js",
+            "deps/a/z.js",
+            "deps/x.js",
+        ];
+        assert_eq!(listing.ignored, read);
+        // The folder it is in keeps its watch; the link and the folder past it have none.
+        assert_eq!(watched(&watcher), ["", "deps"]);
+        let paths = watcher.watcher.watched_paths().unwrap();
+        let keys: BTreeSet<PathBuf> = paths.into_iter().map(|(path, _)| path).collect();
+        let want = [root.clone(), root.join(".git"), root.join("deps")];
+        assert_eq!(keys, BTreeSet::from(want));
+    }
+
     #[test]
     fn every_directory_of_the_listed_paths_is_watched() {
         let got = dirs(["a/b/c.rs", "a/d.rs", "top.rs", "new/", "x/y/"]);
