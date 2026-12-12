@@ -64,9 +64,9 @@ test("closing with a working agent asks first: cancel keeps the app, confirm clo
   await expect(dialog).toHaveCount(0);
   expect(await closed(page)).toBe(false);
 
-  // The confirmation has the focus: Enter closes.
+  // Cancel has the focus (32.18): the confirmation is clicked.
   await close.click();
-  await expect(dialog).toBeVisible();
-  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await dialog.getByRole("button", { name: "Close Hive" }).click();
   expect(await closed(page)).toBe(true);
 });
