@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Tests the portable scripts on this OS, Linux or macOS (TODO 17.2):
 #   - release.sh in a scratch repository holding a copy of the manifests (a fake `cargo`)
-#   - gates-lib.sh: a failing gate or mutants run is reported and counted (a fake `cargo`)
+#   - gates-lib.sh: a failing gate or mutants run is reported and counted (a fake `cargo`); the
+#     watchdog stops its own mutants run only; fseventsd's CPU is noted, and warned of above 50%
+#     (a fake `ps`)
 #   - ci.sh with a fake `gh`: watch waits for ci and macos (--all adds windows), green asks for
 #     both (D18.1)
-#   - memwatch.sh reads the available memory, stops a process below its threshold, and leaves it
-#     alone above
+#   - memwatch.sh reads the available memory, stops a process (by pid, with its group when it
+#     leads one) below its threshold, leaves it alone above, and never touches another run
 #   - energy.sh: its argument checks, and finding Hive's processes in and parsing canned `ps` and
 #     `top` output
 #   - release-notes.sh: the notes of a scratch repository's commits since its previous tag
@@ -57,23 +59,43 @@ check "release: toml versions" \
 
 # --- memwatch.sh --------------------------------------------------------------------------------
 check "memwatch: available memory" '[[ $(scripts/memwatch.sh --available) =~ ^[1-9][0-9]*$ ]]'
-# A process with a name of its own, so pkill hits only it. Built with cc: macOS kills a copy of a
-# system binary (/bin/dash, /bin/sleep) run from another folder.
+check "memwatch: refuses a pid that is not one" \
+  '! scripts/memwatch.sh --pid 0 0 "$tmp/no.log" 2>/dev/null && ! scripts/memwatch.sh --pid -1 0 "$tmp/no.log" 2>/dev/null'
+# A process with a name of its own, so the EXIT trap's pkill hits only it. Built with cc: macOS
+# kills a copy of a system binary (/bin/dash, /bin/sleep) run from another folder.
 printf '#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n' | cc -x c -o "$tmp/$probe" -
 export MEMWATCH_INTERVAL=0.2
-# Below the threshold (more than any machine has): stopped, and the log says why.
+# Below the threshold (more than any machine has): stopped, and the log says why. The probe is in
+# this script's process group, so only it is stopped, never the group (this script survives).
 "$tmp/$probe" &
 low=$!
-scripts/memwatch.sh $probe 999999999999 "$tmp/low.log"
+scripts/memwatch.sh --pid $low 999999999999 "$tmp/low.log"
 fired=$?
 wait $low 2>/dev/null
 low_status=$?
 check "memwatch: stops below the threshold" '[ $low_status = 143 ] && [ $fired = 3 ]'  # 128 + SIGTERM
 check "memwatch: logs the stop" 'grep -q "memory low" "$tmp/low.log"'
+# Two runs side by side, each in a process group of its own as gates-lib.sh starts them: stopping
+# one stops its whole group (here a probe and its child) and leaves the other run alone.
+group() { set -m; sh -c '"$0" & exec "$0"' "$tmp/$probe" & set +m; }
+group
+one=$!
+group
+other=$!
+sleep 0.5  # each group's child is started
+scripts/memwatch.sh --pid $one 999999999999 "$tmp/one.log"
+fired=$?
+wait $one 2>/dev/null
+for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -g $one >/dev/null || break; sleep 0.2; done
+check "memwatch: stops the run's whole group" '[ $fired = 3 ] && ! pgrep -g $one >/dev/null'
+check "memwatch: leaves the other run alone" \
+  'kill -0 $other 2>/dev/null && [ "$(pgrep -g $other | wc -l | tr -d " ")" = 2 ]'
+kill -TERM -- -$other
+wait $other 2>/dev/null
 # Above it: left running; the watchdog exits once the process is gone.
 "$tmp/$probe" &
 high=$!
-scripts/memwatch.sh $probe 0 "$tmp/high.log" &
+scripts/memwatch.sh --pid $high 0 "$tmp/high.log" &
 watch=$!
 sleep 1
 check "memwatch: leaves it above the threshold" 'kill -0 $high 2>/dev/null && kill -0 $watch 2>/dev/null'
@@ -87,7 +109,7 @@ check "memwatch: exits with the process" '[ $watch_status = 0 ] && [ ! -s "$tmp/
 # gates.sh's accounting with a fake `cargo` that exits with $FAKE_STATUS: a failed gate or mutants
 # run prints FAIL with its reason and is counted, so gates.sh exits non-zero.
 mkdir -p "$tmp/bin" "$tmp/out"
-printf '#!/bin/sh\nexit "${FAKE_STATUS:-0}"\n' >"$tmp/bin/cargo"
+printf '#!/bin/sh\n[ -z "$FAKE_SLEEP" ] || sleep "$FAKE_SLEEP"\nexit "${FAKE_STATUS:-0}"\n' >"$tmp/bin/cargo"
 chmod +x "$tmp/bin/cargo"
 gates() {  # gates <cargo status> <function and args…>: its output, then "failures=<n>"
   ( FAKE_STATUS=$1; export FAKE_STATUS; shift
@@ -115,6 +137,31 @@ o=$(gates 0 mutants_verdict m 0 3)
 check "gates: the watchdog's stop fails" 'has "$o" "FAIL  m (stopped by the memory watchdog, .*" "failures=1"'
 o=$(gates 0 mutants_verdict m 0 1)
 check "gates: an unreadable memory fails" 'has "$o" "FAIL  m (stopped by the memory watchdog, .*" "failures=1"'
+# A low-memory stop of one mutants run (the fake `cargo` sleeps) leaves another agent's run alone:
+# the probe stands for it, in a process group of its own.
+group
+other=$!
+o=$(FAKE_SLEEP=30 GATES_MEM_MIN_KIB=999999999999 gates 0 mutants m)
+check "gates: the watchdog stops this run" 'has "$o" "FAIL  m (stopped by the memory watchdog, .*" "failures=1"'
+check "gates: the watchdog leaves another run alone" 'kill -0 $other 2>/dev/null'
+kill -TERM -- -$other
+wait $other 2>/dev/null
+# fseventsd's CPU from a fake `ps` (its own folder: memwatch needs the real one): a note, a warning
+# above 50%, and nothing where there is none.
+mkdir -p "$tmp/ps"
+printf '#!/bin/sh\nprintf "%%s\\n" "$FAKE_PS"\n' >"$tmp/ps/ps"
+chmod +x "$tmp/ps/ps"
+fsevents() { FAKE_PS=$1 PATH=$tmp/ps:$PATH gates 0 fseventsd_note; }
+fseventsd=/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/Support/fseventsd
+o=$(fsevents " 12.5 /usr/sbin/notifyd
+  3.1 $fseventsd")
+check "gates: fseventsd's CPU is noted" 'has "$o" "note  fseventsd at 3.1% CPU" "failures=0"'
+o=$(fsevents "103.4 $fseventsd")
+check "gates: a saturated fseventsd warns" 'has "$o" "WARN  fseventsd at 103.4% CPU: .*" "failures=0"'
+o=$(fsevents " 50.0 $fseventsd")
+check "gates: 50% is not saturated" 'has "$o" "note  fseventsd at 50.0% CPU"'
+o=$(fsevents " 99.0 /usr/libexec/fseventsd-helper")
+check "gates: no fseventsd, no line" '[ "$o" = failures=0 ]'
 
 # --- ci.sh --------------------------------------------------------------------------------------
 # In a scratch repository on a task branch, with a fake `gh`: it logs each call, lists the runs
