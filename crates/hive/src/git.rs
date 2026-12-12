@@ -394,9 +394,9 @@ pub fn ran_until(
         let code = child.wait().ok().and_then(|status| status.code());
         let _ = tell.send(Said::Exited(code));
     };
-    std::thread::Builder::new()
-        .spawn(waiter)
-        .inspect_err(|_| kill())?;
+    // Without a thread (not a panic: it would end the service) no exit is seen: the command
+    // is killed at its time, an error.
+    let _ = std::thread::Builder::new().spawn(waiter);
     let mut until = Instant::now() + time;
     let mut kept = Kept {
         keep,
@@ -438,9 +438,8 @@ pub fn ran_until(
             && let Some(halt) = halt.or_else(|| enough(&kept.out).then_some(Stop::Cut))
         {
             stop = Some(halt);
-            if !exited {
-                kill();
-            }
+            // Not once it exited: its pid may name another group by now.
+            let _ = (!exited).then(kill);
             until = Instant::now() + OUTPUT_GRACE;
         }
     }
