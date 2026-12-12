@@ -33,6 +33,11 @@ const OUTPUT_LIMIT: u64 = 67_108_864; // 64 MiB
 /// The longest `git fetch` of a remote base may take before the worktree starts from the
 /// last fetched copy (13.2).
 const FETCH_TIME: Duration = Duration::from_secs(30);
+/// The longest each step of making or removing a worktree may take that goes through all its
+/// files: `git worktree add` (its checkout, filters such as LFS', the `post-checkout` hook),
+/// listing the files `.worktreeinclude` copies, `git worktree remove`. As long as a commit
+/// (`commit::COMMIT_TIME`): its hooks may install dependencies.
+pub const CHECKOUT_TIME: Duration = Duration::from_secs(300);
 /// Longest branch name taken from outside Hive (a pull request's, 17.24).
 pub const BRANCH_LIMIT: usize = 255;
 
@@ -181,7 +186,7 @@ pub fn branches(root: &Path) -> io::Result<Branches> {
         "refs/heads",
         "refs/remotes",
     ];
-    git(root, &args).map(|out| parse_branches(&out))
+    git::output(root, &args, &[0]).map(|out| parse_branches(&out))
 }
 
 /// The bookmarks jj's default `trunk()` looks for, in its order: a colocated jj repository's
@@ -270,6 +275,11 @@ pub fn create(dir: &Path, name: &str, base: Option<&str>) -> io::Result<Created>
 /// [`create`] with the worktree `name` on `head` (17.24: a pull request's or an issue's
 /// branch, checked with [`check_branch`] first).
 pub fn create_on(dir: &Path, name: &str, head: Head) -> io::Result<Created> {
+    create_within(dir, name, head, CHECKOUT_TIME)
+}
+
+/// [`create_on`], each step through the worktree's files within `time`.
+fn create_within(dir: &Path, name: &str, head: Head, time: Duration) -> io::Result<Created> {
     validate_name(name)?;
     let (branch, start) = match head {
         Head::New { branch, start } => (branch, start),
@@ -288,7 +298,7 @@ pub fn create_on(dir: &Path, name: &str, head: Head) -> io::Result<Created> {
             )
         })
         .collect();
-    let included = included_files(&root)?;
+    let included = included_files(&root, time)?;
     let mut args = vec![OsStr::new("worktree"), OsStr::new("add")];
     match head {
         // `-b` refuses an existing branch.
@@ -298,26 +308,47 @@ pub fn create_on(dir: &Path, name: &str, head: Head) -> io::Result<Created> {
         }
         Head::Existing(_) => args.extend([path.as_os_str(), OsStr::new(branch)]),
     }
-    git::run(&root, &args, &[], &[0], OUTPUT_LIMIT)?;
+    // Whether the branch `-b` makes is known not to be there yet: only then is it deleted
+    // when git is stopped (a branch of the user's that `-b` refuses is never touched).
+    let new = matches!(head, Head::New { .. }) && absent(&root, branch);
+    if let Err(err) = git::run_within(&root, &args, &[], &[0], OUTPUT_LIMIT, time) {
+        // Stopped past its time, git leaves what it had made: the branch, and the worktree
+        // with what it checked out (locked as "initializing" until its checkout is done).
+        if err.kind() == io::ErrorKind::TimedOut {
+            undo(&root, &path, new.then_some(branch), time);
+        }
+        return Err(err);
+    }
     match copy_included(&cow::System, &root, &path, &included) {
         Ok(0) => {}
         Ok(copied) => notes.push(copied_note(copied)),
         Err(err) => {
-            // Undo the brand-new worktree and branch: a failed create leaves nothing behind.
-            let remove = [
-                OsStr::new("worktree"),
-                OsStr::new("remove"),
-                OsStr::new("--force"),
-                path.as_os_str(),
-            ];
-            let _ = git::run(&root, &remove, &[], &[0], OUTPUT_LIMIT);
-            if let Head::New { .. } = head {
-                let _ = git(&root, &["branch", "-D", branch]);
-            }
+            let made = matches!(head, Head::New { .. }).then_some(branch);
+            undo(&root, &path, made, time);
             return Err(err);
         }
     }
     Ok(Created { path, notes })
+}
+
+/// Whether the repository at `root` has no branch `branch`, as far as git can tell.
+fn absent(root: &Path, branch: &str) -> bool {
+    let name = format!("refs/heads/{branch}");
+    let args = ["rev-parse", "--verify", "--quiet", &name];
+    git::output(root, &args, &[0, 1]).is_ok_and(|out| out.is_empty())
+}
+
+/// Undoes the worktree at `path` that [`create_on`] began, so a failed create leaves nothing
+/// behind: removed even when git left it locked (`--force` twice), and `branch`, made for it,
+/// deleted. Each step within its own limit; a step that fails leaves the rest as it is.
+fn undo(root: &Path, path: &Path, branch: Option<&str>, time: Duration) {
+    let force = OsStr::new("--force");
+    let remove = [OsStr::new("worktree"), OsStr::new("remove"), force, force];
+    let remove = [&remove[..], &[path.as_os_str()]].concat();
+    let _ = git::run_within(root, &remove, &[], &[0], OUTPUT_LIMIT, time);
+    if let Some(branch) = branch {
+        let _ = git::output_within(root, &["branch", "-D", branch], &[0], git::WRITE_TIME);
+    }
 }
 
 /// Refuses a branch name from outside (GitHub's) longer than [`BRANCH_LIMIT`] or one
@@ -329,11 +360,15 @@ pub fn check_branch(dir: &Path, branch: &str) -> Result<(), String> {
             "A branch name over {BRANCH_LIMIT} bytes is not accepted"
         ));
     }
-    // Refused: git prints nothing.
-    let out = git(dir, &["check-ref-format", "--branch", branch]).unwrap_or_default();
-    match out.strip_suffix(b"\n") == Some(branch.as_bytes()) {
-        true => Ok(()),
-        false => Err(format!("{branch:?} is not a branch name git accepts")),
+    let refused = || format!("{branch:?} is not a branch name git accepts");
+    match git::output(dir, &["check-ref-format", "--branch", branch], &[0]) {
+        Ok(out) if out.strip_suffix(b"\n") == Some(branch.as_bytes()) => Ok(()),
+        // Rewritten: `@{-1}` names another branch.
+        Ok(_) => Err(refused()),
+        // Refused: git exits with an error.
+        Err(err) if err.kind() == io::ErrorKind::Other => Err(refused()),
+        // Git did not run, or not in time: what happened, not a verdict on the name.
+        Err(err) => Err(err.to_string()),
     }
 }
 
@@ -387,7 +422,7 @@ pub fn quiet<'a>(
 /// failure does not stop the creation: it is a note, and the worktree starts from the last
 /// fetched copy. Run before [`create`], outside any lock.
 pub fn fetch_base(dir: &Path, base: &str, env: &[(&str, String)]) -> Option<String> {
-    let remotes = git(dir, &["remote"]).ok()?;
+    let remotes = git::output(dir, &["remote"], &[0]).ok()?;
     let remotes = String::from_utf8_lossy(&remotes);
     let (remote, branch) = remote_branch(&remotes, base)?;
     // Fully named, so the branch is never read as an option, `+` (force) or `^` (negative).
@@ -410,7 +445,7 @@ pub fn fetch(dir: &Path, remote: &str, refspec: &str, env: &[(&str, String)]) ->
     let mut command = git::command(dir)?;
     quiet(command.args(args), env);
     let keep = Stdout::Max(OUTPUT_LIMIT);
-    git::limited(command, "git", &args, &[], &[0], keep, Some(FETCH_TIME)).map(drop)
+    git::limited(command, "git", &args, &[], &[0], keep, FETCH_TIME).map(drop)
 }
 
 fn copied_note(copied: usize) -> String {
@@ -458,7 +493,9 @@ pub fn rename(root: &Path, path: &Path, name: &str) -> io::Result<PathBuf> {
     let on_branch = list(root)?
         .iter()
         .any(|wt| wt.path == path && wt.branch.as_deref() == Some(branch.as_str()));
-    let run = |args: &[&OsStr]| git::run(root, args, &[], &[0], OUTPUT_LIMIT);
+    // A move renames one folder and the branch one ref: neither goes through the files.
+    let run =
+        |args: &[&OsStr]| git::run_within(root, args, &[], &[0], OUTPUT_LIMIT, git::WRITE_TIME);
     let [worktree, mv] = ["worktree", "move"].map(OsStr::new);
     run(&[worktree, mv, path.as_os_str(), to.as_os_str()])?;
     if on_branch {
@@ -506,7 +543,7 @@ fn existing(dir: &Path, name: &str) -> io::Result<Option<PathBuf>> {
 pub fn hook_remove(payload: &Map<String, Value>) -> io::Result<()> {
     let named = Path::new(field(payload, "worktree_path")?);
     no_link(named)?;
-    let path = canonical(named)?;
+    let path = canonical(named).map_err(at(named))?;
     let root = main_root(&path)?;
     check_worktrees_dir(&root)?;
     if path.parent() != Some(canonical(&worktrees_dir(&root))?.as_path()) {
@@ -519,14 +556,16 @@ pub fn hook_remove(payload: &Map<String, Value>) -> io::Result<()> {
     remove_path(&root, &path, false)
 }
 
-/// `git worktree remove`; without `force` a worktree with changes is kept. The branch stays.
+/// `git worktree remove` within [`CHECKOUT_TIME`]; without `force` a worktree with changes is
+/// kept. The branch stays. Stopped past its time, git leaves the worktree registered with what
+/// it had not deleted yet, and another removal finishes it.
 pub fn remove_path(root: &Path, path: &Path, force: bool) -> io::Result<()> {
     let mut args = vec![OsStr::new("worktree"), OsStr::new("remove")];
     if force {
         args.push(OsStr::new("--force"));
     }
     args.push(path.as_os_str());
-    git::run(root, &args, &[], &[0], OUTPUT_LIMIT).map(drop)
+    git::run_within(root, &args, &[], &[0], OUTPUT_LIMIT, CHECKOUT_TIME).map(drop)
 }
 
 /// A worktree hook's JSON object input, at most [`HOOK_INPUT_LIMIT`] bytes.
@@ -577,17 +616,17 @@ pub fn main_root(dir: &Path) -> io::Result<PathBuf> {
 
 /// Untracked files matched by `.worktreeinclude` (gitignore syntax) that are also
 /// gitignored, as Claude Code copies them: NUL-separated paths relative to `root`.
-/// Git evaluates both pattern sets.
-fn included_files(root: &Path) -> io::Result<Vec<u8>> {
+/// Git evaluates both pattern sets, each within `time`: they go through the whole tree.
+fn included_files(root: &Path, time: Duration) -> io::Result<Vec<u8>> {
     if !root.join(INCLUDE_FILE).is_file() {
         return Ok(Vec::new());
     }
     let exclude_from = format!("--exclude-from={INCLUDE_FILE}");
-    let args = ["ls-files", "-z", "--others", "--ignored", &exclude_from];
-    let matching = git(root, &args)?;
+    let args = ["ls-files", "-z", "--others", "--ignored", &exclude_from].map(OsStr::new);
+    let matching = git::run_within(root, &args, &[], &[0], OUTPUT_LIMIT, time)?;
     // Exit code 1 means none of them is ignored.
     let args = ["check-ignore", "-z", "--stdin"].map(OsStr::new);
-    git::run(root, &args, &matching, &[0, 1], OUTPUT_LIMIT)
+    git::run_within(root, &args, &matching, &[0, 1], OUTPUT_LIMIT, time)
 }
 
 /// Copies `included` (from [`included_files`]) from `root` into the new worktree. Only
@@ -602,8 +641,8 @@ fn copy_included(
     worktree: &Path,
     included: &[u8],
 ) -> io::Result<usize> {
-    let root = canonical(root)?;
-    let real = canonical(worktree)?;
+    let root = canonical(root).map_err(at(root))?;
+    let real = canonical(worktree).map_err(at(worktree))?;
     if !real.starts_with(&root) {
         return Err(io::Error::other(format!(
             "refusing to copy the files listed in {INCLUDE_FILE} to {}: not inside {}",
@@ -624,10 +663,11 @@ fn copy_included(
         if !is_file || unsafe_target(worktree, &rel) {
             continue;
         }
-        let src = sources.open(&rel)?;
+        let src = sources.open(&rel).map_err(at(&root.join(&rel)))?;
         let dst = worktree.join(&rel);
-        std::fs::create_dir_all(dst.parent().unwrap_or(worktree))?;
-        cow::copy_new(copier, src, &dst)?;
+        let parent = dst.parent().unwrap_or(worktree);
+        std::fs::create_dir_all(parent).map_err(at(parent))?;
+        cow::copy_new(copier, src, &dst).map_err(at(&dst))?;
         copied += 1;
     }
     Ok(copied)
@@ -644,9 +684,9 @@ fn unsafe_target(base: &Path, rel: &Path) -> bool {
         })
 }
 
-fn git(dir: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
-    let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-    git::run(dir, &args, &[], &[0], OUTPUT_LIMIT)
+/// An OS error about `path`, naming it (R32.2.19), of the same kind.
+fn at(path: &Path) -> impl FnOnce(io::Error) -> io::Error + '_ {
+    move |err| io::Error::new(err.kind(), format!("{}: {err}", path.display()))
 }
 
 #[cfg(test)]
@@ -975,9 +1015,17 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
         let worktree = worktrees_dir(root.path()).join("w");
         std::fs::create_dir_all(&worktree).unwrap();
         let err = copy_included(&cow::System, root.path(), &worktree, b"cache/secret").unwrap_err();
-        // `O_NOFOLLOW | O_DIRECTORY` on a link: ENOTDIR on macOS, ELOOP on Linux.
-        let refused = [nix::libc::ENOTDIR, nix::libc::ELOOP].map(Some);
-        assert!(refused.contains(&err.raw_os_error()), "{err}");
+        // `O_NOFOLLOW | O_DIRECTORY` on a link: ENOTDIR on macOS, ELOOP on Linux. The error
+        // names the file (R32.2.19).
+        let refused = [nix::libc::ENOTDIR, nix::libc::ELOOP].map(|code| {
+            let source = canonical(root.path()).unwrap().join("cache/secret");
+            format!(
+                "{}: {}",
+                source.display(),
+                io::Error::from_raw_os_error(code)
+            )
+        });
+        assert!(refused.contains(&err.to_string()), "{err}");
         assert!(!worktree.join("cache").exists());
     }
 
@@ -1128,6 +1176,128 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
         assert_eq!(err.to_string(), refusal(&root, WORKTREES_DIR));
         assert_eq!(entries(&outside), ["a"]);
         assert!(has_branch(&root, "worktree-a"));
+    }
+
+    /// A repository at `<tmp>/repo` (canonical) with one commit on `main`.
+    #[cfg(unix)]
+    fn repo(tmp: &Path) -> PathBuf {
+        use crate::health::tests::{commit, run};
+        let root = canonical(tmp).unwrap().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        root
+    }
+
+    /// `git worktree add` past its time (R32.2.2), stopped in its checkout by a hung smudge
+    /// filter: an error within the limit, git and its filter killed, and what git had made
+    /// (the worktree, locked as "initializing", and its branch) undone.
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_checkout_is_undone_within_its_limit() {
+        use crate::health::tests::{commit, run};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo(tmp.path());
+        commit(&root, "slow");
+        std::fs::write(root.join(".gitattributes"), "slow filter=hang\n").unwrap();
+        run(&root, &["add", ".gitattributes"]);
+        run(&root, &["commit", "-q", "-m", "attributes"]);
+        let pid = tmp.path().join("pid");
+        let smudge = format!("echo $$ > '{}'; sleep 30", pid.display());
+        run(&root, &["config", "filter.hang.smudge", &smudge]);
+        let head = Head::New {
+            branch: "worktree-a",
+            start: None,
+        };
+        let started = std::time::Instant::now();
+        let err = create_within(&root, "a", head, Duration::from_secs(2)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+        assert!(err.to_string().starts_with("git worktree add "), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(15), "not killed");
+        let pid = std::fs::read_to_string(&pid).unwrap();
+        assert!(
+            git::fake::ended(pid.trim().parse().unwrap()),
+            "left running"
+        );
+        assert_eq!(list(&root).unwrap().len(), 1);
+        assert!(!worktrees_dir(&root).join("a").exists());
+        assert!(!has_branch(&root, "worktree-a"));
+        // Without the filter, the same worktree is made.
+        run(&root, &["config", "--unset", "filter.hang.smudge"]);
+        let made = create(&root, "a", None).unwrap();
+        assert_eq!(made.path, worktrees_dir(&root).join("a"));
+    }
+
+    /// A stopped `worktree add` never deletes a branch it did not make: one `-b` names that is
+    /// already there is the user's.
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_create_keeps_a_branch_it_did_not_make() {
+        use crate::git::fake::{self, Act};
+        use crate::health::tests::run;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo(tmp.path());
+        run(&root, &["branch", "kept"]);
+        let hung = fake::on("add", Act::Hang);
+        let head = Head::New {
+            branch: "kept",
+            start: None,
+        };
+        let err = create_within(&root, "b", head, Duration::from_secs(1)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+        assert!(fake::ended(hung.hung()), "left running");
+        drop(hung);
+        assert!(has_branch(&root, "kept"));
+        // A process left holding git's output holds nothing: the worktree is made in time.
+        let held = fake::on("add", Act::Hold);
+        let started = std::time::Instant::now();
+        let head = Head::New {
+            branch: "worktree-c",
+            start: None,
+        };
+        let made = create_within(&root, "c", head, Duration::from_secs(30)).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "waited for the holder"
+        );
+        assert_eq!(made.path, worktrees_dir(&root).join("c"));
+        drop(held);
+    }
+
+    /// R32.2.19: "not a branch name" only when git said so; a git that did not answer in
+    /// time says that instead.
+    #[cfg(unix)]
+    #[test]
+    fn a_branch_name_is_refused_only_by_git() {
+        use crate::git::fake::{self, Act};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo(tmp.path());
+        let refused = check_branch(&root, "a..b").unwrap_err();
+        assert_eq!(refused, r#""a..b" is not a branch name git accepts"#);
+        assert_eq!(check_branch(&root, "ok"), Ok(()));
+        let hung = fake::on("check-ref-format", Act::Hang);
+        let err = check_branch(&root, "ok").unwrap_err();
+        assert_eq!(
+            err,
+            format!(
+                "git check-ref-format --branch ok took longer than {} s",
+                git::TIME_LIMIT.as_secs_f32()
+            )
+        );
+        drop(hung);
+    }
+
+    /// R32.2.19: an OS error names its path, and keeps its kind.
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_worktree_path_is_named() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("missing");
+        let payload = serde_json::json!({ "worktree_path": missing });
+        let err = hook_remove(payload.as_object().unwrap()).unwrap_err();
+        let gone = io::Error::from_raw_os_error(nix::libc::ENOENT);
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert_eq!(err.to_string(), format!("{}: {gone}", missing.display()));
     }
 
     #[test]
