@@ -3417,8 +3417,10 @@ async fn pump(link: &Mutex<Link>, mut frames: FramedRead<Reader<'_>, FrameCodec>
         if remote && !shown && !REMOTE_LINK.contains(&kind) {
             continue;
         }
-        // What the UI takes of a remote is read as its type (26.19).
-        if remote && shown {
+        // What the UI takes of a remote is read as its type, and its notifications are counted
+        // (26.19, below).
+        let as_type = remote && shown;
+        if as_type {
             match limits::typed(value) {
                 Ok(typed) => value = typed,
                 Err(why) => return End::Limit(why),
@@ -3436,8 +3438,8 @@ async fn pump(link: &Mutex<Link>, mut frames: FramedRead<Reader<'_>, FrameCodec>
         };
         value["channel"] = ui.into();
         value = link.tagged(value);
-        // A remote's notifications are counted (26.19), of the messages the UI gets only.
-        if remote && shown {
+        // Of a message the UI gets only.
+        if as_type {
             if let Err(why) = rate.alert(Instant::now(), &value) {
                 return End::Limit(why);
             }
