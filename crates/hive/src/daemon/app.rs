@@ -1360,9 +1360,7 @@ pub(super) async fn app_frame(
             completion,
             index,
         }) => state.resolve_completion(session, (id, seq), (worktree, path), (completion, index)),
-        Ok(Control::SearchFiles { worktree, query }) => state.projects(session, move |projects| {
-            file::answer::search(projects, worktree, query)
-        }),
+        Ok(Control::SearchFiles { worktree, query }) => state.search(session, worktree, query),
         // A definition's file outside the worktree (30.3, Q5): only one named to this session.
         Ok(Control::OpenFile { worktree, path, .. })
             if std::path::Path::new(&path).is_absolute() =>

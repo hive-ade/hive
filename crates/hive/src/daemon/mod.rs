@@ -1562,6 +1562,22 @@ impl State {
         work.spawn(async move { state.answer(&session, request).await });
     }
 
+    /// Answers `search_files` off the frame loop. One search a session (R32.2.7): a newer one
+    /// stops this one's git, and this one is not answered (the app shows the newer one's).
+    fn search(self: &Arc<Self>, session: &Arc<Session>, worktree: String, query: String) {
+        let turn = session.new_search();
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let stop = || !session.latest_search(turn);
+            let reply = tokio::task::block_in_place(|| {
+                crate::file::answer::search(&state.projects, worktree, query, &stop)
+            });
+            if !stop() {
+                state.reply(&session, 0, &reply);
+            }
+        });
+    }
+
     /// Answers `read_file` (24.2) off the frame loop: its `file_range`, then the bytes in a data
     /// frame, in that order on the control queue (another answer may come between).
     fn read_file(

@@ -45,11 +45,17 @@ pub mod answer {
     use crate::snapshot::Snapshots;
     use crate::{changes, procs, search};
 
-    /// `search_files`: `query` in the files of `worktree`.
-    pub fn search(projects: &Projects, worktree: String, query: String) -> Control {
+    /// `search_files`: `query` in the files of `worktree`, until `stop` says a newer search
+    /// replaced it ([`search::search`]).
+    pub fn search(
+        projects: &Projects,
+        worktree: String,
+        query: String,
+        stop: &dyn Fn() -> bool,
+    ) -> Control {
         let found = projects
             .tree(&worktree)
-            .and_then(|(dir, plain)| search::search(&dir, plain.as_deref(), &query));
+            .and_then(|(dir, plain)| search::search(&dir, plain.as_deref(), &query, stop));
         let (matches, truncated, error) = match found {
             Ok((matches, truncated)) => (matches, truncated, None),
             Err(err) => (Vec::new(), false, Some(err.to_string())),

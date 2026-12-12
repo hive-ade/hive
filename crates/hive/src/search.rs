@@ -18,16 +18,21 @@ pub const MATCH_LIMIT: usize = 1000;
 const PER_FILE: &str = "--max-count=50";
 /// Most characters of a matching line sent.
 const TEXT_LIMIT: usize = 300;
-/// Most bytes read from `git grep`.
+/// Most bytes read from `git grep`: git is stopped there, and the matches whole by then are
+/// the answer (`truncated`).
 const OUTPUT_LIMIT: u64 = 16_777_216; // 16 MiB
 
 /// The lines of the worktree at `dir` holding `query`, in path order, and whether there were
-/// more than [`MATCH_LIMIT`]. With `plain` (a folder project, 23.1), `dir` is in no repository
-/// and is searched as the work tree of that empty one ([`git::command_in`]).
+/// more than [`MATCH_LIMIT`] (or more than [`OUTPUT_LIMIT`] bytes of them). With `plain` (a
+/// folder project, 23.1), `dir` is in no repository and is searched as the work tree of that
+/// empty one ([`git::command_in`]). Git is stopped as soon as it printed one match more than
+/// are kept, or `stop` says so (a newer search replaced this one: an error of kind
+/// `Interrupted`); within [`git::TIME_LIMIT`].
 pub fn search(
     dir: &Path,
     plain: Option<&Path>,
     query: &str,
+    stop: &dyn Fn() -> bool,
 ) -> io::Result<(Vec<SearchMatch>, bool)> {
     if query.trim().is_empty() || query.len() > QUERY_LIMIT || query.contains(['\n', '\r']) {
         return Err(io::Error::other(format!(
@@ -58,9 +63,72 @@ pub fn search(
         ]
     });
     let args: Vec<&OsStr> = tree.iter().flatten().copied().chain(args).collect();
+    let mut command = git::command(dir)?;
+    command.args(&args);
+    let keep = git::Stdout::Cut(OUTPUT_LIMIT);
+    let (mut records, mut stopped) = (Records::default(), false);
+    let mut enough = |out: &[u8]| {
+        stopped = stop();
+        stopped || records.past_limit(out)
+    };
+    let ran = git::ran_until(
+        command,
+        "git",
+        &args,
+        &[],
+        keep,
+        git::TIME_LIMIT,
+        &mut enough,
+    )?;
+    if stopped {
+        let replaced = "a newer search replaced this one";
+        return Err(io::Error::new(io::ErrorKind::Interrupted, replaced));
+    }
     // Exit code 1: nothing matched.
-    let out = git::run(dir, &args, &[], &[0, 1], OUTPUT_LIMIT)?;
-    Ok(parse(&out))
+    let ran = git::checked(ran, "git", &args, &[0, 1], keep)?;
+    // Cut: only its whole records.
+    let whole = if ran.cut { records.end } else { ran.out.len() };
+    let (matches, truncated) = parse(&ran.out[..whole]);
+    Ok((matches, truncated || ran.cut))
+}
+
+/// Counts the whole records of `git grep -z`'s output as it comes, those [`parse`] keeps.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Records {
+    /// Where the next record starts: all before it is whole records.
+    end: usize,
+    /// How many of them have a line number.
+    count: usize,
+}
+
+impl Records {
+    /// Whether `out`, all of the output so far, holds more than [`MATCH_LIMIT`] matches;
+    /// counted from where the last call stopped.
+    fn past_limit(&mut self, out: &[u8]) -> bool {
+        // Each record takes at least one byte: bounded by the output.
+        for _ in self.end..out.len() {
+            if self.count > MATCH_LIMIT {
+                break;
+            }
+            let Some((_, after)) = split_once(&out[self.end..], 0) else {
+                break;
+            };
+            let Some((line, after)) = split_once(after, 0) else {
+                break;
+            };
+            let Some((_, after)) = split_once(after, b'\n') else {
+                break;
+            };
+            self.end = out.len() - after.len();
+            self.count += usize::from(number(line).is_some());
+        }
+        self.count > MATCH_LIMIT
+    }
+}
+
+/// A record's line number.
+fn number(line: &[u8]) -> Option<u64> {
+    std::str::from_utf8(line).ok()?.parse().ok()
 }
 
 /// Parses `git grep -n -z`: `path\0line\0text\n` per match (a path may hold any byte but NUL).
@@ -78,7 +146,7 @@ pub fn parse(out: &[u8]) -> (Vec<SearchMatch>, bool) {
         };
         let (text, after) = split_once(after, b'\n').unwrap_or((after, &[]));
         rest = after;
-        let Some(line) = std::str::from_utf8(line).ok().and_then(|l| l.parse().ok()) else {
+        let Some(line) = number(line) else {
             continue;
         };
         if matches.len() == MATCH_LIMIT {
@@ -104,6 +172,11 @@ fn split_once(bytes: &[u8], at: u8) -> Option<(&[u8], &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A search no newer one replaces.
+    fn never() -> bool {
+        false
+    }
 
     fn found(path: &str, line: u64, text: &str) -> SearchMatch {
         SearchMatch {
@@ -163,13 +236,19 @@ mod tests {
         assert!(init.success());
         std::fs::write(dir.path().join("a.txt"), "one\nTwo two\n").unwrap();
         assert_eq!(
-            search(dir.path(), None, "two").unwrap(),
+            search(dir.path(), None, "two", &never).unwrap(),
             (vec![found("a.txt", 2, "Two two")], false)
         );
-        assert_eq!(search(dir.path(), None, "three").unwrap(), (vec![], false));
+        assert_eq!(
+            search(dir.path(), None, "three", &never).unwrap(),
+            (vec![], false)
+        );
         // A query of exactly the limit is still searched.
         let longest = "x".repeat(QUERY_LIMIT);
-        assert_eq!(search(dir.path(), None, &longest).unwrap(), (vec![], false));
+        assert_eq!(
+            search(dir.path(), None, &longest, &never).unwrap(),
+            (vec![], false)
+        );
     }
 
     #[test]
@@ -188,21 +267,138 @@ mod tests {
         std::fs::write(dir.join(".gitignore"), "out/\n").unwrap();
         // What `.gitignore` ignores is not searched.
         assert_eq!(
-            search(&dir, Some(&plain), "two").unwrap(),
+            search(&dir, Some(&plain), "two", &never).unwrap(),
             (vec![found("a.txt", 1, "one two")], false)
         );
-        assert!(search(&dir, None, "two").is_err());
+        assert!(search(&dir, None, "two", &never).is_err());
     }
 
     #[test]
     fn bad_queries_are_refused() {
         let dir = tempfile::tempdir().unwrap();
         for query in ["", "  ", "a\nb", "a\rb", &"x".repeat(QUERY_LIMIT + 1)] {
-            let err = search(dir.path(), None, query).unwrap_err().to_string();
+            let err = search(dir.path(), None, query, &never)
+                .unwrap_err()
+                .to_string();
             assert_eq!(err, "search for 1 to 256 bytes on one line", "{query:?}");
         }
         // Outside a git repository git fails, and says why.
-        let err = search(dir.path(), None, "x").unwrap_err().to_string();
+        let err = search(dir.path(), None, "x", &never)
+            .unwrap_err()
+            .to_string();
         assert!(err.starts_with("git grep "), "{err}");
+    }
+
+    #[test]
+    fn records_are_counted_as_they_come() {
+        let mut records = Records::default();
+        // Not whole yet.
+        assert!(!records.past_limit(b"a\x001\x00t"));
+        assert_eq!(records, Records::default());
+        let mut out = b"a\x001\x00t\n".to_vec();
+        assert!(!records.past_limit(&out));
+        assert_eq!(records, Records { end: 6, count: 1 });
+        // A bad line number is a record, not a match; a path may hold a line break.
+        out.extend_from_slice(b"b\x00x\x00u\nodd\npath\x002\x00v\n");
+        assert!(!records.past_limit(&out));
+        assert_eq!(
+            records,
+            Records {
+                end: out.len(),
+                count: 2
+            }
+        );
+        // One more than are kept: enough, and counting stops there.
+        let rest = "c\x003\x00w\n".repeat(MATCH_LIMIT - 2);
+        out.extend_from_slice(rest.as_bytes());
+        assert!(!records.past_limit(&out));
+        assert_eq!(records.count, MATCH_LIMIT);
+        out.extend_from_slice(b"d\x004\x00x\ne\x005\x00y\n");
+        assert!(records.past_limit(&out));
+        let end = out.len() - b"e\x005\x00y\n".len();
+        assert_eq!(
+            records,
+            Records {
+                end,
+                count: MATCH_LIMIT + 1
+            }
+        );
+        assert!(records.past_limit(&out));
+        assert_eq!(records.end, end);
+        // What it counted is what `parse` keeps.
+        assert_eq!(parse(&out[..end]).0.len(), MATCH_LIMIT);
+    }
+
+    /// A worktree at `dir` with `files` (name, contents).
+    fn repo(dir: &Path, files: &[(String, String)]) {
+        let init = git::command(dir).unwrap().args(["init", "-q"]).status();
+        assert!(init.unwrap().success());
+        for (name, contents) in files {
+            std::fs::write(dir.join(name), contents).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_search_past_the_limits_gives_its_first_matches() {
+        // More matches than are kept: the first ones.
+        let dir = tempfile::tempdir().unwrap();
+        let line = "x needle\n".repeat(50);
+        let files: Vec<_> = (0..30)
+            .map(|i| (format!("f{i:02}.txt"), line.clone()))
+            .collect();
+        repo(dir.path(), &files);
+        let (matches, truncated) = search(dir.path(), None, "needle", &never).unwrap();
+        assert_eq!((matches.len(), truncated), (MATCH_LIMIT, true));
+        assert_eq!(matches[0], found("f00.txt", 1, "x needle"));
+        assert_eq!(matches[MATCH_LIMIT - 1], found("f19.txt", 50, "x needle"));
+        // More than `OUTPUT_LIMIT` bytes of them (an error before): git is stopped, and the
+        // matches whole by then are the answer.
+        let dir = tempfile::tempdir().unwrap();
+        let long = format!("needle {}\n", "y".repeat(1 << 20)).repeat(18);
+        repo(dir.path(), &[("long.txt".into(), long)]);
+        let (matches, truncated) = search(dir.path(), None, "needle", &never).unwrap();
+        assert_eq!((matches.len(), truncated), (15, true));
+        let text = format!("needle {}", "y".repeat(TEXT_LIMIT - 7));
+        assert_eq!(matches[14], found("long.txt", 15, &text));
+    }
+
+    /// The search's git within [`git::TIME_LIMIT`] (R32.2.2), stopped by a newer search
+    /// (R32.2.7).
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_or_replaced_search_is_an_error_and_its_git_stopped() {
+        use crate::git::fake::{self, Act};
+        let dir = tempfile::tempdir().unwrap();
+        repo(dir.path(), &[("a.txt".into(), "needle\n".into())]);
+        let hung = fake::on("grep", Act::Hang);
+        let started = std::time::Instant::now();
+        let err = search(dir.path(), None, "needle", &never).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+        assert!(started.elapsed() < git::TIME_LIMIT * 2, "not killed");
+        assert!(fake::ended(hung.hung()), "left running");
+        // Replaced: stopped as soon as it is told (it is asked while git prints nothing).
+        let started = std::time::Instant::now();
+        let replaced = || started.elapsed() > std::time::Duration::from_millis(300);
+        let err = search(dir.path(), None, "needle", &replaced).unwrap_err();
+        assert_eq!(
+            (err.kind(), err.to_string()),
+            (
+                io::ErrorKind::Interrupted,
+                "a newer search replaced this one".into()
+            )
+        );
+        assert!(started.elapsed() < git::TIME_LIMIT / 2, "not stopped");
+        assert!(fake::ended(hung.pids("hung")[1]), "left running");
+        drop(hung);
+        // A process left holding git's output holds nothing.
+        let held = fake::on("grep", Act::Hold);
+        let started = std::time::Instant::now();
+        let found_ = search(dir.path(), None, "needle", &never).unwrap();
+        assert!(
+            started.elapsed() < git::TIME_LIMIT / 2,
+            "waited for the holder"
+        );
+        assert_eq!(found_, (vec![found("a.txt", 1, "needle")], false));
+        drop(held);
     }
 }
