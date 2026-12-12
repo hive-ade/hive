@@ -3184,9 +3184,9 @@ mod tests {
         queue: &mut mpsc::UnboundedReceiver<Frame>,
     ) -> HashMap<String, Vec<(String, Option<hive_protocol::WorktreeStatus>)>> {
         let frame = queue.try_recv().unwrap();
-        let Ok(Control::Projects { projects }) = frame.to_control() else {
-            panic!("expected projects: {frame:?}");
-        };
+        let sent = serde_json::to_value(frame.to_control().unwrap()).unwrap();
+        assert_eq!(sent["type"], "projects", "{sent}");
+        let projects: Vec<Project> = serde_json::from_value(sent["projects"].clone()).unwrap();
         let worktrees = |p: &Project| {
             let each = p
                 .worktrees

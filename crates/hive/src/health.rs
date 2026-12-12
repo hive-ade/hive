@@ -55,13 +55,13 @@ fn base(project: &Project) -> Option<&str> {
 /// Gives every worktree of `projects` its status ([`statuses`]).
 pub fn fill(mut projects: Vec<&mut Project>) {
     let shared: Vec<&Project> = projects.iter().map(|p| &**p).collect();
+    // One status per worktree, in the projects' and their worktrees' order.
     let found: Vec<_> = (statuses(&shared, None).into_iter())
-        .map(|(p, w, _, status)| (p, w, status))
+        .map(|(_, _, _, status)| status)
         .collect();
-    for (p, w, status) in found {
-        if let Some(w) = projects.get_mut(p).and_then(|p| p.worktrees.get_mut(w)) {
-            w.status = status;
-        }
+    let worktrees = projects.iter_mut().flat_map(|p| p.worktrees.iter_mut());
+    for (w, status) in worktrees.zip(found) {
+        w.status = status;
     }
 }
 
