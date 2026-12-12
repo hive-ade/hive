@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   acceptCompletion,
   type Completion,
@@ -22,6 +24,7 @@ import {
   completionAnswered,
   completionSource,
   docsPlace,
+  onlyLabel,
   placeDocs,
 } from "./completion";
 
@@ -300,6 +303,79 @@ test("the selected item's docs are asked once, sanitised, and its import comes w
   expect(await none).toBeNull();
 });
 
+test("docs that only repeat the item's label: no box; docs that add anything: shown (32.18)", async () => {
+  const { option, resolved } = await options(
+    "x co",
+    4,
+    [item("const", 2, 4), item("console", 2, 4)],
+    2,
+  );
+  // `const`'s, as TypeScript's server sends them: its detail (the label) as a code block.
+  const label = info(option("const"));
+  const repeated = "```typescript\nconst\n```";
+  completionAnswered({ id: resolved[0]?.id as number, markdown: repeated, edits: [] });
+  expect(await label).toBeNull();
+  const more = info(option("console"));
+  const docs = "```typescript\nvar console: Console\n```\n\nThe console.";
+  completionAnswered({ id: resolved[1]?.id as number, markdown: docs, edits: [] });
+  expect(((await more) as HTMLElement).textContent).toContain("The console.");
+});
+
+test("what only repeats a label: the label alone, or alone in one code block", () => {
+  for (const markdown of [
+    "```typescript\nconst\n```",
+    "\n```ts\n  const \n```\n\n",
+    "~~~\nconst\n~~~",
+    "````\nconst\n````",
+    "const",
+    " const\n",
+  ])
+    expect([markdown, onlyLabel(markdown, "const")]).toEqual([markdown, true]);
+  for (const markdown of [
+    "```typescript\nconst x\n```",
+    "```typescript\nconst\n```\n\nDeclares a constant.",
+    "```\nconst\n```\n```\nconst\n```",
+    "```\nconst\n~~~",
+    "**const**",
+    "`const`",
+    "constant",
+    "",
+  ])
+    expect([markdown, onlyLabel(markdown, "const")]).toEqual([markdown, false]);
+});
+
+test("the list as wide as its labels, each detail clipped by an ellipsis (32.18, after Zed)", () => {
+  const css = readFileSync(join(import.meta.dir, "..", "styles.css"), "utf8");
+  /** The declarations of the rule whose selector ends with `selector`. */
+  const rule = (selector: string) => {
+    const at = css.indexOf(`${selector} {\n`);
+    expect(at).toBeGreaterThan(-1);
+    return css
+      .slice(at + selector.length + 3, css.indexOf("}", at))
+      .split(";")
+      .map((d) => d.trim())
+      .filter(Boolean);
+  };
+  // A row: its label and detail side by side.
+  expect(rule(".completion-popup > ul > li")).toContain("display: flex");
+  // The label gives the row its width; clipped only past the list's 560 px.
+  const label = rule(".completion-popup .cm-completionLabel");
+  expect(label).toEqual(
+    expect.arrayContaining(["flex: 0 1 auto", "overflow: hidden", "text-overflow: ellipsis"]),
+  );
+  // The detail adds nothing to it: it takes what the labels leave, clipped.
+  const detail = rule(".completion-popup .cm-completionDetail");
+  expect(detail).toEqual(
+    expect.arrayContaining([
+      "flex: 1 1 0",
+      "width: 0",
+      "min-width: 0",
+      "overflow: hidden",
+      "text-overflow: ellipsis",
+    ]),
+  );
+});
+
 test("a docs request that cannot go, or is passed over, is asked again later", async () => {
   const recorded = await options("x co", 4, [item("const", 2, 4), item("console", 2, 4)], 2);
   recorded.failing.resolve = true;
@@ -452,27 +528,25 @@ test("the docs' placement: the popup's side of the line, in the editor, the CSS'
   box.style.borderBottom = "1px solid red";
   popup.append(ul, box);
   view.dom.appendChild(popup);
-  // The editor's box within the window: the room is the part of it in the window.
-  view.dom.getBoundingClientRect = () =>
-    DOMRect.fromRect({ x: 50, y: 100, width: 1200, height: 600 });
+  // The room is the tooltips' space: the editor's own box (`editorSpace`, 32.18).
   expect(docsPlace(view, list, list, info, space, popup)).toEqual(
-    placeDocs(false, list, info, rect(50, 1000, 100, 700), sizes),
+    placeDocs(false, list, info, space, sizes),
   );
   // An editor narrower than the room the docs need beside the list: on its far edge.
-  view.dom.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 600, height: 800 });
-  expect(docsPlace(view, list, list, info, space, popup).class).toBe("below");
+  const narrow = rect(0, 600, 0, 800);
+  expect(docsPlace(view, list, list, info, narrow, popup).class).toBe("below");
   popup.classList.replace("cm-tooltip-below", "cm-tooltip-above");
-  expect(docsPlace(view, list, list, info, space, popup).class).toBe("above");
+  expect(docsPlace(view, list, list, info, narrow, popup).class).toBe("above");
   // One line of code is the least: 5 px above the list are too few for it.
   const low = rect(400, 500, 5, 300);
-  expect(docsPlace(view, low, list, info, space, popup).class).toBe("hidden");
+  expect(docsPlace(view, low, list, info, narrow, popup).class).toBe("hidden");
   // A line height the CSS does not give counts for nothing: with no padding or border, 1 px is
   // enough.
   popup.style.removeProperty("--lh-code");
   box.style.padding = "0";
   box.style.borderTopWidth = "0";
   box.style.borderBottomWidth = "0";
-  expect(docsPlace(view, low, list, info, space, popup).class).toBe("above");
+  expect(docsPlace(view, low, list, info, narrow, popup).class).toBe("above");
 });
 
 test("typing a word opens the popup; Ctrl+Space's command, the keys, accept and Esc", async () => {

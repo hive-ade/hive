@@ -20,6 +20,8 @@ import {
   highlightActiveLineGutter,
   keymap,
   lineNumbers,
+  type Rect,
+  tooltips,
 } from "@codemirror/view";
 import type { CodeDiagnostic } from "../protocol";
 import { type Lines, useHive } from "../store";
@@ -370,6 +372,24 @@ export function revealAt(view: EditorView, at: number): void {
  */
 export const editorSearchKeymap = searchKeymap.filter((b) => b.key !== "Mod-Shift-l");
 
+/**
+ * Where an editor's tooltips go (32.18): its own box, within the window. They rise over its own
+ * text only (23.11), so the panels beside it would hide whatever passed its edges; CodeMirror
+ * moves them in instead (the completion list and its docs, the hovers, the diagnostics).
+ */
+export function editorSpace(view: EditorView): Rect {
+  const box = view.dom.getBoundingClientRect();
+  const page = view.dom.ownerDocument.documentElement;
+  return {
+    left: Math.max(box.left, 0),
+    top: Math.max(box.top, 0),
+    right: Math.min(box.right, page.clientWidth),
+    bottom: Math.min(box.bottom, page.clientHeight),
+  };
+}
+
+const editorTooltips = tooltips({ tooltipSpace: editorSpace });
+
 /** What the editable view tells its owner. */
 export type EditorEvents = {
   /** The user changed the text: `changes` from the text before (30.2a's sync). */
@@ -445,6 +465,7 @@ export function createEditor(
         highlightActiveLineGutter(),
         codeColors,
         theme,
+        editorTooltips,
         language.extension(),
         comparing.of([]),
         extra,

@@ -5,7 +5,9 @@ import { pickTheme } from "./theme";
 // Completion while typing (31.5) on the fake service: the TypeScript server's items as a word is
 // typed (the human's screenshot of Zed: `cons` puts `const` first, then `console` with its
 // detail), the typed characters bold, the selected item's docs beside the list; Ctrl+Space,
-// Enter, Esc. The popup's layout (32.11): its docs never over the typed line.
+// Enter, Esc. The popup's layout (32.11): its docs never over the typed line. 32.18: as wide as
+// its labels, each detail clipped (as Zed); no docs box that only repeats the label; the list, its
+// docs and the hovers within the editor's own box.
 
 /** Opens src/server.ts of fix-login, its project allowed, the cursor at its end on a new line. */
 async function openServer(page: Page) {
@@ -115,13 +117,13 @@ for (const theme of ["one-dark", "one-light"]) {
     const docs = popup.locator(".cm-completionInfo .completion-doc");
     await expect(docs).toContainText("The console object gives access to the debugging console.");
     await expect(docs.locator("strong")).toHaveText("console");
-    // The list at its widest leaves too little of the editor on its right: below it.
-    await expect(popup.locator(".cm-completionInfo")).toHaveClass(/(^| )below( |$)/);
+    // The list as wide as its labels leaves room in the editor on its right: the docs there.
+    await expect(popup.locator(".cm-completionInfo")).toHaveClass(/(^| )right( |$)/);
     const [list, info] = await Promise.all([
       popup.locator("ul").boundingBox(),
       popup.locator(".cm-completionInfo").boundingBox(),
     ]);
-    expect(info && list && info.y >= list.y + list.height).toBe(true);
+    expect(info && list && info.x >= list.x + list.width).toBe(true);
     await expectNoAxeViolations(page, [".cm-tooltip-autocomplete"]);
     await page.screenshot({ path: `target/e2e/completion-${theme}.png` });
 
@@ -185,8 +187,9 @@ test("Ctrl+Space asks where nothing is typed; a dozen rows show, the rest scroll
 });
 
 /**
- * Where the popup, its docs and the typed text are in the window; how wide its rows are (their
- * text and padding) and whether one is clipped.
+ * Where the popup, its docs, the typed text and the editor are in the window; how wide its rows'
+ * labels make them (the label, the row's padding and the detail's margin when it has one), and
+ * which labels and details are clipped.
  */
 async function layout(page: Page) {
   return page.evaluate(() => {
@@ -203,16 +206,22 @@ async function layout(page: Page) {
       return range.getBoundingClientRect();
     };
     const popup = document.querySelector(".completion-popup") as HTMLElement;
-    const info = popup.querySelector(".cm-completionInfo") as HTMLElement;
+    const info = popup.querySelector(".cm-completionInfo") as HTMLElement | null;
     const rows = [...popup.querySelectorAll("li")];
     const widest = Math.max(
       ...rows.map((li) => {
-        const padding = getComputedStyle(li);
-        const sides =
-          Number.parseFloat(padding.paddingLeft) + Number.parseFloat(padding.paddingRight);
-        return contents(li).width + sides;
+        const style = getComputedStyle(li);
+        const sides = Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight);
+        const label = li.querySelector(".cm-completionLabel") as HTMLElement;
+        const detail = li.querySelector(".cm-completionDetail");
+        const margin = detail ? Number.parseFloat(getComputedStyle(detail).marginLeft) : 0;
+        return contents(label).width + sides + margin;
       }),
     );
+    const clippedOf = (selector: string) =>
+      [...popup.querySelectorAll<HTMLElement>(selector)]
+        .filter((el) => el.scrollWidth > el.clientWidth)
+        .map((el) => [el.textContent, getComputedStyle(el).textOverflow]);
     const probe = document.createElement("div");
     probe.style.color = getComputedStyle(document.documentElement).getPropertyValue("--bg");
     document.body.append(probe);
@@ -222,13 +231,15 @@ async function layout(page: Page) {
       above: popup.classList.contains("cm-tooltip-above"),
       list: box(popup.getBoundingClientRect()),
       listInside: (popup.querySelector("ul") as HTMLElement).clientWidth,
-      docs: box(info.getBoundingClientRect()),
+      docs: info && box(info.getBoundingClientRect()),
       line: box(contents(document.querySelector(".cm-activeLine") as Element)),
+      editor: box((popup.closest(".cm-editor") as HTMLElement).getBoundingClientRect()),
       widest,
-      clipped: rows.some((li) => li.scrollWidth > li.clientWidth),
-      frame: getComputedStyle(info.querySelector("pre") as HTMLElement).borderTopWidth,
-      copy: getComputedStyle(info.querySelector(".md-code-copy") as HTMLElement).display,
-      docsBackground: getComputedStyle(info).backgroundColor,
+      labels: clippedOf(".cm-completionLabel"),
+      details: clippedOf(".cm-completionDetail"),
+      frame: info && getComputedStyle(info.querySelector("pre") as HTMLElement).borderTopWidth,
+      copy: info && getComputedStyle(info.querySelector(".md-code-copy") as HTMLElement).display,
+      docsBackground: info && getComputedStyle(info).backgroundColor,
       bg,
     };
   });
@@ -262,6 +273,7 @@ for (const side of ["below", "above"] as const) {
       await expect(docs).toHaveClass(new RegExp(`(^| )${place}( |$)`));
       const at = await layout(page);
       await page.screenshot({ path: `target/e2e/completion-layout-${side}-${label}.png` });
+      if (!at.docs) throw new Error("no docs box");
 
       // The list on the expected side of the line, its docs on that side too.
       expect(at.above).toBe(side === "above");
@@ -280,9 +292,11 @@ for (const side of ["below", "above"] as const) {
       }
 
       if (label === "short") {
-        // The list as wide as its widest row: nothing clipped, nothing empty past it.
-        expect(at.clipped).toBe(false);
-        expect(Math.abs(at.listInside - at.widest)).toBeLessThanOrEqual(1.5);
+        // The list as wide as its labels (at least 240 px): no label clipped, `quickSort`'s
+        // long detail clipped by an ellipsis rather than widening it (32.18).
+        expect(at.labels).toEqual([]);
+        expect(at.details).toEqual([["function quickSort(xs: number[]): number[]", "ellipsis"]]);
+        expect(Math.abs(at.listInside - Math.max(240, at.widest))).toBeLessThanOrEqual(1.5);
         expect(at.list.width).toBeLessThan(560);
         // Docs that are one code block: the code in the box itself, no frame of its own.
         await expect(docs.locator("code")).toHaveText("function quickSort(xs: number[]): number[]");
@@ -291,9 +305,9 @@ for (const side of ["below", "above"] as const) {
         expect(at.copy).toBe("none");
         await expectNoAxeViolations(page, [".cm-tooltip-autocomplete"]);
       } else {
-        // At its widest (560 px inside its border), the long row clipped.
+        // At its widest (560 px inside its border), the long label clipped by an ellipsis.
         expect(at.widest).toBeGreaterThan(560);
-        expect(at.clipped).toBe(true);
+        expect(at.labels).toEqual([[expect.stringMatching(/^drawEveryPending/), "ellipsis"]]);
         expect(Math.round(at.list.width)).toBe(562);
         // A code block among other docs keeps its frame and its copy button.
         expect(at.frame).not.toBe("0px");
@@ -304,11 +318,11 @@ for (const side of ["below", "above"] as const) {
 }
 
 // The screenshot's own case (32.11): `cons` typed on the last line in view, the list above it,
-// `const` selected, its docs only its label as a code block. So narrow a box fits whole beside
-// the list even at its widest: on its right, their bottoms even, clear of the line, one box on
-// the editor's background with no frame or copy button inside it, in both themes.
+// `const` selected. Its docs only repeat its label as a code block: no box at all (32.18), while
+// `console`'s, which say more, show on the list's right. The list as wide as its labels, not
+// 560 px for `CountQueuingStrategy`'s long detail further down, in both themes.
 for (const theme of ["one-dark", "one-light"]) {
-  test(`the screenshot's case: \`const\`'s docs beside the list, one frame, in ${theme} (32.11)`, async ({
+  test(`the screenshot's case: no box for \`const\`'s label-only docs, a narrow list, in ${theme} (32.18)`, async ({
     page,
   }) => {
     const view = await openServer(page);
@@ -318,22 +332,96 @@ for (const theme of ["one-dark", "one-light"]) {
     await newLine(page, view, "end");
     await page.keyboard.type("cons");
     const popup = page.locator(".cm-tooltip-autocomplete.completion-popup");
-    await expect(popup.getByRole("option").first()).toHaveText("const");
-    await expect(popup.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+    const options = popup.getByRole("option");
+    await expect(options.first()).toHaveText("const");
+    await expect(options.first()).toHaveAttribute("aria-selected", "true");
     const docs = popup.locator(".cm-completionInfo");
-    await expect(docs.locator("code")).toHaveText("const");
+    // `console`'s docs come, then `const` again: its docs, answered, show no box.
+    await page.waitForTimeout(100);
+    await page.keyboard.press("ArrowDown");
+    await expect(docs).toContainText("The console object gives access to the debugging console.");
     await expect(docs).toHaveClass(/(^| )right( |$)/);
+    await page.keyboard.press("ArrowUp");
+    await expect(options.first()).toHaveAttribute("aria-selected", "true");
+    await expect(docs).toHaveCount(0);
     const at = await layout(page);
     await page.screenshot({ path: `target/e2e/completion-screenshot-case-${theme}.png` });
     expect(at.above).toBe(true);
-    expect(Math.round(at.list.width)).toBe(562);
-    expect(at.docs.left).toBeGreaterThanOrEqual(at.list.right);
-    expect(Math.abs(at.docs.bottom - at.list.bottom)).toBeLessThan(1);
-    expect(at.docs.bottom).toBeLessThanOrEqual(at.line.top + 0.5);
-    expect(at.frame).toBe("0px");
-    expect(at.docsBackground).toBe(at.bg);
-    expect(at.copy).toBe("none");
+    expect(at.docs).toBeNull();
+    expect(at.labels).toEqual([]);
+    expect(at.details).toContainEqual([
+      expect.stringMatching(/^var CountQueuingStrategy/),
+      "ellipsis",
+    ]);
+    expect(Math.abs(at.listInside - Math.max(240, at.widest))).toBeLessThanOrEqual(1.5);
+    expect(at.list.width).toBeLessThan(400);
     await expectNoAxeViolations(page, [".cm-tooltip-autocomplete"]);
+  });
+}
+
+// Near the editor's right edge (32.18): the list, its docs and a hover move left to stay inside
+// the editor's own box (CodeMirror's `tooltipSpace`), never under the panel beside it.
+for (const theme of ["one-dark", "one-light"]) {
+  test(`near the editor's right edge the list, its docs and a hover stay in the editor, in ${theme} (32.18)`, async ({
+    page,
+  }) => {
+    const view = await openServer(page);
+    await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+    await expect(view.locator(".code-status")).toHaveAttribute("data-state", "ready");
+    await pickTheme(page, theme);
+    await newLine(page, view, "start");
+    // Spaces up to a dozen characters short of the editor's right edge, which a panel follows.
+    const room = await view.evaluate((el) => {
+      const editor = (el.querySelector(".cm-editor") as HTMLElement).getBoundingClientRect();
+      const content = (el.querySelector(".cm-content") as HTMLElement).getBoundingClientRect();
+      // A line with text (the new one is empty): its width a character.
+      const lines = [...el.querySelectorAll<HTMLElement>(".cm-line")];
+      const probe = lines.find((l) => (l.textContent ?? "").length > 0) as HTMLElement;
+      const range = document.createRange();
+      range.selectNodeContents(probe);
+      const width = range.getBoundingClientRect().width / (probe.textContent ?? "").length;
+      return {
+        spaces: Math.floor((editor.right - content.left) / width) - 12,
+        right: editor.right,
+        window: window.innerWidth,
+      };
+    });
+    expect(room.right).toBeLessThan(room.window - 100);
+    await page.keyboard.insertText(" ".repeat(room.spaces));
+    await page.keyboard.type("quickS");
+    const popup = page.locator(".cm-tooltip-autocomplete.completion-popup");
+    await expect(popup.getByRole("option")).toHaveCount(2);
+    const docs = popup.locator(".cm-completionInfo");
+    await expect(docs.locator("code")).toHaveText("function quickSort(xs: number[]): number[]");
+    const at = await layout(page);
+    await page.screenshot({ path: `target/e2e/completion-right-edge-${theme}.png` });
+    if (!at.docs) throw new Error("no docs box");
+    for (const shown of [at.list, at.docs]) {
+      expect(shown.left).toBeGreaterThanOrEqual(at.editor.left - 0.5);
+      expect(shown.right).toBeLessThanOrEqual(at.editor.right + 0.5);
+    }
+    await expectNoAxeViolations(page, [".cm-tooltip-autocomplete"]);
+    await page.keyboard.press("Escape");
+    await expect(popup).toHaveCount(0);
+
+    // A hover over the word typed there.
+    const word = await view.locator(".cm-activeLine").evaluate((line) => {
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      const r = range.getBoundingClientRect();
+      return { x: r.right - 10, y: r.top + r.height / 2 };
+    });
+    await page.mouse.move(word.x, word.y);
+    const hover = page.locator(".cm-tooltip-hover");
+    await expect(hover.locator(".hover-info")).toBeVisible();
+    const [shown, editor] = await Promise.all([
+      hover.boundingBox(),
+      view.locator(".cm-editor").boundingBox(),
+    ]);
+    if (!shown || !editor) throw new Error("no hover");
+    expect(shown.x).toBeGreaterThanOrEqual(editor.x - 0.5);
+    expect(shown.x + shown.width).toBeLessThanOrEqual(editor.x + editor.width + 0.5);
+    await expectNoAxeViolations(page, [".cm-tooltip-hover"]);
   });
 }
 
