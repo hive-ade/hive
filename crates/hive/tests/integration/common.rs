@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -22,63 +21,57 @@ pub struct Env {
     _turn: Turn,
 }
 
-/// The tests of this binary holding an [`Env`] now, and whether one of them runs alone.
-static TURNS: Mutex<Turns> = Mutex::new(Turns {
-    running: 0,
-    alone: false,
-});
-static TURN_ENDED: Condvar = Condvar::new();
+/// How long a test waits for its turn ([`Turn`]): past the whole run of this binary, so it
+/// fails, saying so, only when a turn is never given up.
+const TURN_WAIT: Duration = Duration::from_secs(20 * 60);
 
-struct Turns {
-    running: usize,
-    alone: bool,
-}
-
-/// A test's turn in this binary's run (`cargo test` runs its tests on parallel threads):
-/// shared with the other tests, or alone ([`Env::alone`]).
+/// A test's turn in the run of this checkout's integration tests: shared with the other tests,
+/// or alone ([`Env::alone`]). A lock on one file per user and checkout, outside the repository:
+/// `cargo test` runs the tests on threads of one process, nextest each in a process of its own,
+/// and a file lock holds across both (each turn opens the file anew).
 struct Turn {
-    alone: bool,
+    _file: std::fs::File,
 }
 
 impl Turn {
-    fn turns() -> MutexGuard<'static, Turns> {
-        TURNS.lock().unwrap_or_else(PoisonError::into_inner)
+    fn file() -> std::fs::File {
+        use std::hash::{Hash as _, Hasher as _};
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut checkout = std::hash::DefaultHasher::new();
+        env!("CARGO_MANIFEST_DIR").hash(&mut checkout);
+        let uid = nix::unistd::getuid();
+        let path = format!("/var/tmp/hive-turns-{uid}-{:016x}", checkout.finish());
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(path)
+            .unwrap()
+    }
+
+    /// `lock` taken on the file, waited for up to [`TURN_WAIT`].
+    fn take(lock: impl Fn(&std::fs::File) -> Result<(), std::fs::TryLockError>) -> Self {
+        let file = Self::file();
+        let start = Instant::now();
+        while lock(&file).is_err() {
+            assert!(
+                start.elapsed() < TURN_WAIT,
+                "no turn for this test in {TURN_WAIT:?}: another kept it"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Self { _file: file }
     }
 
     /// Waits while a test runs alone.
     fn shared() -> Self {
-        let mut turns = Self::turns();
-        while turns.alone {
-            turns = TURN_ENDED
-                .wait(turns)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-        turns.running += 1;
-        Self { alone: false }
+        Self::take(std::fs::File::try_lock_shared)
     }
 
     /// Waits until no other test holds an [`Env`]; until it ends, none starts.
     fn alone() -> Self {
-        let mut turns = Self::turns();
-        while turns.alone || turns.running > 0 {
-            turns = TURN_ENDED
-                .wait(turns)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-        turns.alone = true;
-        Self { alone: true }
-    }
-}
-
-impl Drop for Turn {
-    fn drop(&mut self) {
-        let mut turns = Self::turns();
-        if self.alone {
-            turns.alone = false;
-        } else {
-            turns.running -= 1;
-        }
-        TURN_ENDED.notify_all();
+        Self::take(std::fs::File::try_lock)
     }
 }
 
@@ -171,8 +164,7 @@ impl Env {
 
     /// An environment for a test that measures time against a bound set for a quiet machine
     /// (the load test's, docs/architecture.md): it starts once the tests running beside it
-    /// have ended, and no other starts until it ends. Within one test process only: nextest
-    /// runs each test in a process of its own, out of this lock's reach.
+    /// have ended, and no other starts until it ends, under `cargo test` and nextest alike.
     pub fn alone() -> Self {
         Self::with(Turn::alone())
     }
