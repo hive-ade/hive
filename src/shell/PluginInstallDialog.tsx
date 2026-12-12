@@ -1,9 +1,8 @@
 import type { PluginReview } from "../protocol";
 import { useHive } from "../store";
 import { transport } from "../transport";
-import { CloseIcon } from "./icons";
+import { CANCEL, Dialog } from "../ui/Dialog";
 import { openSettings } from "./SettingsDialog";
-import { showModal } from "./WorktreeMenu";
 
 // The install dialog (31.2i, `docs/spike/plugins.md` §6): the plugin the service fetched and
 // checked, what it adds and every permission it asks for, by name, before anything is
@@ -39,81 +38,63 @@ export function PluginInstallDialog() {
   const granting = update ? update.asks : review.asks;
   return (
     // Its own element for each review, so the next one opens as a dialog of its own.
-    <dialog
+    <Dialog
       key={review.review}
-      className="dialog plugin-install"
-      aria-labelledby="plugin-install-title"
+      className="plugin-install"
       // Opens on Cancel (32.18): Enter grants nothing.
-      ref={showModal(".secondary")}
+      focus={CANCEL}
       onClose={cancel}
+      onSubmit={() => {
+        if (!blocked) answer(review, true);
+      }}
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!blocked) answer(review, true);
-        }}
-      >
-        <header>
-          <h2 id="plugin-install-title">
-            {verb} {review.name}?
-          </h2>
-          <button type="button" className="ghost" title="Close (Esc)" onClick={cancel}>
-            <CloseIcon />
-          </button>
-        </header>
-        <div className="dialog-body">
-          <p>
-            <strong>{review.name}</strong> {update ? `${update.version || "?"} → ` : ""}
-            {review.version} <span className="plugin-id">({review.id})</span>
+      <Dialog.Header>
+        {verb} {review.name}?
+      </Dialog.Header>
+      <Dialog.Body>
+        <p>
+          <strong>{review.name}</strong> {update ? `${update.version || "?"} → ` : ""}
+          {review.version} <span className="plugin-id">({review.id})</span>
+        </p>
+        {review.description && <p>{review.description}</p>}
+        <p className="field-help">From {reviewSource(review)}</p>
+        <p>Adds {review.adds}.</p>
+        {update ? (
+          <>
+            <Lines title="It now also asks to" lines={update.asks} empty="Nothing new is asked." />
+            {update.drops.length > 0 && <Lines title="It no longer asks to" lines={update.drops} />}
+            {update.off.length > 0 && (
+              <Lines title="Stays off, as you turned it off" lines={update.off} />
+            )}
+          </>
+        ) : (
+          <Lines title="It asks to" lines={review.asks} empty="It asks for no permission." />
+        )}
+        {blocked && (
+          <div role="alert">
+            <p className="field-error">It can't be installed:</p>
+            <ul className="plugin-problems">
+              {review.problems.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {!blocked && granting.length > 0 && (
+          <p className="field-help">
+            {verb} grants these. Each can be revoked in Settings → Plugins.
           </p>
-          {review.description && <p>{review.description}</p>}
-          <p className="field-help">From {reviewSource(review)}</p>
-          <p>Adds {review.adds}.</p>
-          {update ? (
-            <>
-              <Lines
-                title="It now also asks to"
-                lines={update.asks}
-                empty="Nothing new is asked."
-              />
-              {update.drops.length > 0 && (
-                <Lines title="It no longer asks to" lines={update.drops} />
-              )}
-              {update.off.length > 0 && (
-                <Lines title="Stays off, as you turned it off" lines={update.off} />
-              )}
-            </>
-          ) : (
-            <Lines title="It asks to" lines={review.asks} empty="It asks for no permission." />
-          )}
-          {blocked && (
-            <div role="alert">
-              <p className="field-error">It can't be installed:</p>
-              <ul className="plugin-problems">
-                {review.problems.map((p) => (
-                  <li key={p}>{p}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {!blocked && granting.length > 0 && (
-            <p className="field-help">
-              {verb} grants these. Each can be revoked in Settings → Plugins.
-            </p>
-          )}
-        </div>
-        <footer>
-          <button type="button" className="secondary" onClick={cancel}>
-            {blocked ? "Close" : "Cancel"}
+        )}
+      </Dialog.Body>
+      <Dialog.Footer>
+        <Dialog.Cancel>{blocked ? "Close" : "Cancel"}</Dialog.Cancel>
+        {!blocked && (
+          <button type="submit" className="primary">
+            {verb}
           </button>
-          {!blocked && (
-            <button type="submit" className="primary">
-              {verb}
-            </button>
-          )}
-        </footer>
-      </form>
-    </dialog>
+        )}
+      </Dialog.Footer>
+    </Dialog>
   );
 }
 
