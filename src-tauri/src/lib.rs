@@ -3125,8 +3125,10 @@ impl Hive {
         drop(self.link().update.take());
         // Written, and hashed, on a thread of its own, off the runtime that runs every link
         // (R32.3.7).
+        // A save that panicked (its thread's message already printed) is a save that failed.
         let save = tokio::task::spawn_blocking(move || download::save(&dir, &bytes));
-        let saved = match save.await.unwrap_or_else(|error| Err(error.to_string())) {
+        let stopped = Err("cannot save the update: it stopped".to_owned());
+        let saved = match save.await.unwrap_or(stopped) {
             Ok(saved) => saved,
             Err(error) => return eprintln!("hive-app: {error}"),
         };
@@ -3142,10 +3144,13 @@ impl Hive {
         let pending = pending.unwrap_or_else(|| Err("no update to install".to_owned()));
         let result = match pending {
             // Read back, checked and installed on a thread of its own, off the runtime that
-            // runs every link (R32.3.7).
-            Ok(install) => tokio::task::spawn_blocking(install)
-                .await
-                .unwrap_or_else(|error| Err(error.to_string())),
+            // runs every link (R32.3.7); one that panicked failed.
+            Ok(install) => {
+                let stopped = Err("the update's installer stopped".to_owned());
+                tokio::task::spawn_blocking(install)
+                    .await
+                    .unwrap_or(stopped)
+            }
             Err(error) => Err(error),
         };
         self.installed(result);
