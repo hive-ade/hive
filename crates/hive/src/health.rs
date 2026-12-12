@@ -80,7 +80,10 @@ pub fn statuses<'a>(
         let chosen: Vec<_> = (project.worktrees.iter().enumerate())
             .filter(|(_, w)| only.is_none_or(|(path, _)| path == w.path))
             .collect();
-        let tips = tips(project, chosen.iter().map(|(_, w)| *w));
+        let branches: Vec<&str> = (chosen.iter())
+            .filter_map(|(_, w)| w.branch.as_deref())
+            .collect();
+        let tips = tips(project, &branches);
         for (i, w) in chosen {
             let tip = w.branch.as_ref().and_then(|b| tips.get(b)).copied();
             jobs.push((p, i, project, w, tip));
@@ -118,16 +121,13 @@ struct Tip {
 /// characters, whatever the names (a ref name is at most 255 bytes here).
 const PATTERNS: usize = 100;
 
-/// The tips of the branches of `project`'s `worktrees`, by branch name, from one
+/// The tips of `project`'s `branches` (its worktrees'), by branch name, from one
 /// `git for-each-ref` in its main worktree (one per [`PATTERNS`] branches), counted against its
 /// [`base`]: only those branches, so git counts no other. None for a group, with no branch, or
 /// when git cannot tell (`%(ahead-behind)` needs git 2.41, a remote's may be older; the base
 /// branch gone; the time limit): a branch missing here is read in its own worktree ([`of`]).
-fn tips<'a>(
-    project: &Project,
-    worktrees: impl Iterator<Item = &'a Worktree>,
-) -> HashMap<String, Tip> {
-    let branches: Vec<String> = (worktrees.filter_map(|w| w.branch.as_deref()))
+fn tips(project: &Project, branches: &[&str]) -> HashMap<String, Tip> {
+    let branches: Vec<String> = (branches.iter())
         .map(|b| format!("refs/heads/{b}"))
         .collect();
     let base = base(project);
@@ -196,51 +196,49 @@ fn start<'scope>(
     std::thread::Builder::new().spawn_scoped(scope, job).is_ok()
 }
 
-/// `work` done on every item of `items` by `workers` threads at once, the answers in the items'
-/// order: each thread takes the next item no other took.
+/// `work` done on every item of `items` by `workers` threads at once ([`share`]), the answers
+/// in the items' order. (No branch of its own: every copy of it is run whole.)
 fn parallel<T: Sync, R: Send>(
     items: &[T],
     workers: usize,
     work: impl Fn(&T) -> R + Sync,
 ) -> Vec<R> {
-    parallel_with(items, workers, work, &start)
+    let (tx, rx) = std::sync::mpsc::channel();
+    let each = |i: usize| {
+        // The receiver outlives every thread.
+        let _ = items.get(i).map(|item| tx.send((i, work(item))));
+    };
+    share(items.len(), workers, &start, &each);
+    drop(tx);
+    let mut done: Vec<(usize, R)> = rx.into_iter().collect();
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, r)| r).collect()
 }
 
-/// [`parallel`], its threads started by `start`: those it gives do all the work, and with
-/// none the calling thread does.
-fn parallel_with<T: Sync, R: Send>(
-    items: &[T],
-    workers: usize,
-    work: impl Fn(&T) -> R + Sync,
-    start: &Start<'_>,
-) -> Vec<R> {
+/// `each` of `0..count`, once each, on `workers` threads started by `start`: each takes the
+/// next index no other took; those started do all the work, and with none the calling thread
+/// does.
+fn share(count: usize, workers: usize, start: &Start<'_>, each: &(dyn Fn(usize) + Sync)) {
     let next = AtomicUsize::new(0);
-    let (tx, rx) = std::sync::mpsc::channel();
-    let drain = |tx: std::sync::mpsc::Sender<(usize, R)>| {
-        // Bounded by the items: each turn takes one.
-        for _ in 0..items.len() {
+    let drain = || {
+        // Bounded by the count: each turn takes one.
+        for _ in 0..count {
             let i = next.fetch_add(1, Ordering::Relaxed);
-            let Some(item) = items.get(i) else { break };
-            // The receiver outlives every thread.
-            let _ = tx.send((i, work(item)));
+            if i >= count {
+                break;
+            }
+            each(i);
         }
     };
     std::thread::scope(|scope| {
         let drain = &drain;
         let started = (0..workers)
-            .filter(|_| {
-                let tx = tx.clone();
-                start(scope, Box::new(move || drain(tx)))
-            })
+            .filter(|_| start(scope, Box::new(drain)))
             .count();
         if started == 0 {
-            drain(tx.clone());
+            drain();
         }
     });
-    drop(tx);
-    let mut done: Vec<(usize, R)> = rx.into_iter().collect();
-    done.sort_by_key(|(i, _)| *i);
-    done.into_iter().map(|(_, r)| r).collect()
 }
 
 fn read(dir: &Path, base: Option<&str>, totals: Option<Totals>) -> io::Result<WorktreeStatus> {
@@ -570,12 +568,12 @@ pub(crate) mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (root, mut project) = branched(tmp.path());
         let tip = |seconds, counts| Tip { seconds, counts };
-        let ws = project.worktrees.clone();
+        let ws = ["main", "ahead", "even"];
         // Each branch its own time and counts.
         let ahead = ("ahead".to_owned(), tip(LATER, Some((2, 1))));
         let even = ("even".to_owned(), tip(1_700_000_000, Some((0, 0))));
         assert_eq!(
-            tips(&project, ws.iter()),
+            tips(&project, &ws),
             HashMap::from([
                 ("main".to_owned(), tip(1_700_000_000, Some((0, 0)))),
                 ahead.clone(),
@@ -583,11 +581,8 @@ pub(crate) mod tests {
             ])
         );
         // Only the branches asked are read.
-        assert_eq!(
-            tips(&project, ws[1..2].iter()),
-            HashMap::from([ahead.clone()])
-        );
-        assert_eq!(tips(&project, ws[1..].iter()), HashMap::from([ahead, even]));
+        assert_eq!(tips(&project, &ws[1..2]), HashMap::from([ahead.clone()]));
+        assert_eq!(tips(&project, &ws[1..]), HashMap::from([ahead, even]));
         assert_eq!(
             all(&[&project]),
             [
@@ -598,18 +593,18 @@ pub(crate) mod tests {
         );
         // None for no branch, for a group's folder, or a base git cannot be told of in the
         // format (`)` ends the atom, `%` starts another): those read each worktree.
-        assert_eq!(tips(&project, ws[..0].iter()), HashMap::new());
+        assert_eq!(tips(&project, &ws[..0]), HashMap::new());
         let mut group = project.clone();
         group.group = true;
-        assert_eq!(tips(&group, ws.iter()), HashMap::new());
+        assert_eq!(tips(&group, &ws), HashMap::new());
         for bad in ["a)b", "a%b"] {
             let mut odd = project.clone();
             odd.worktrees[0].branch = Some(bad.into());
-            assert_eq!(tips(&odd, ws.iter()), HashMap::new(), "{bad}");
+            assert_eq!(tips(&odd, &ws), HashMap::new(), "{bad}");
         }
         // A base branch gone: git fails, and each worktree's own reads fail as well.
         project.worktrees[0].branch = Some("gone".into());
-        assert_eq!(tips(&project, ws.iter()), HashMap::new());
+        assert_eq!(tips(&project, &ws), HashMap::new());
         let expected = (0..3).map(|w| (0, w, of(&project, &project.worktrees[w], None)));
         assert_eq!(all(&[&project]), expected.collect::<Vec<_>>());
         assert_eq!(all(&[&project])[1].2, None);
@@ -617,10 +612,7 @@ pub(crate) mod tests {
         // Without a base (the main worktree detached, no trunk), only the times.
         run(&root, &["switch", "-q", "--detach"]);
         project.worktrees[0].branch = None;
-        assert_eq!(
-            tips(&project, ws.iter()).get("ahead"),
-            Some(&tip(LATER, None))
-        );
+        assert_eq!(tips(&project, &ws).get("ahead"), Some(&tip(LATER, None)));
         assert_eq!(
             all(&[&project]),
             [
@@ -651,10 +643,8 @@ pub(crate) mod tests {
             .collect();
         let made = crate::git::output_with(&root, &["update-ref", "--stdin"], refs.as_bytes());
         made.unwrap();
-        let asked: Vec<Worktree> = (names.iter())
-            .map(|name| worktree(&root, Some(name), false))
-            .collect();
-        let got = tips(&project, asked.iter());
+        let asked: Vec<&str> = names.iter().map(String::as_str).collect();
+        let got = tips(&project, &asked);
         let mut read: Vec<&String> = got.keys().collect();
         read.sort();
         assert_eq!(read, names.iter().collect::<Vec<_>>());
@@ -764,18 +754,22 @@ pub(crate) mod tests {
         // A thread the system refuses is no panic: those started do the work, and with none
         // started the calling thread does.
         let caller = std::thread::current().id();
+        // Which thread did each index, in the order they were done.
+        let shared = |start: &Start<'_>| {
+            let done = Mutex::new(Vec::new());
+            let each = |i: usize| done.lock().unwrap().push((i, std::thread::current().id()));
+            share(7, 3, start, &each);
+            let mut done = done.into_inner().unwrap();
+            done.sort_by_key(|(i, _)| *i);
+            done
+        };
         let refused: &Start<'_> = &|_, _| false;
-        let here = parallel_with(
-            &items,
-            3,
-            |item| (*item, std::thread::current().id()),
-            refused,
-        );
-        assert_eq!(here, items.iter().map(|i| (*i, caller)).collect::<Vec<_>>());
+        let here = shared(refused);
+        assert_eq!(here, (0..7).map(|i| (i, caller)).collect::<Vec<_>>());
         let given = AtomicUsize::new(0);
         let one: &Start =
             &|scope, job| given.fetch_add(1, Ordering::SeqCst) == 0 && start(scope, job);
-        let ids = parallel_with(&items, 3, |item| (*item, std::thread::current().id()), one);
+        let ids = shared(one);
         assert_eq!(ids.iter().map(|(i, _)| *i).collect::<Vec<_>>(), items);
         let threads: std::collections::HashSet<_> = ids.iter().map(|(_, t)| *t).collect();
         assert_eq!(threads.len(), 1);
@@ -872,5 +866,8 @@ pub(crate) mod tests {
         assert!(sent.changed("/w", &status((2, 3, 0), None)));
         assert!(sent.changed("/w", &status((2, 3, 1), None)));
         assert!(sent.changed("/x", &status((2, 3, 1), None)), "another path");
+        // What was sent last, or nothing yet.
+        assert_eq!(sent.get("/x"), Some(status((2, 3, 1), None)));
+        assert_eq!(sent.get("/y"), None);
     }
 }

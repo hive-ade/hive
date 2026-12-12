@@ -1761,20 +1761,19 @@ impl State {
         session: &Session,
         change: impl FnOnce(&mut Spaces) -> Result<(), String>,
     ) {
-        let mut switched = false;
-        let changed = tokio::task::block_in_place(|| {
-            self.projects.change_spaces(|spaces| {
-                let before = spaces.current.clone();
-                change(spaces)?;
-                switched = spaces.current != before;
-                Ok(())
-            })
-        });
+        let before = self.projects.current_space();
+        let changed = tokio::task::block_in_place(|| self.projects.change_spaces(change));
+        self.spaces_changed(session, changed, &before).await;
+    }
+
+    /// [`State::change_spaces`]' answer, the current space being `before` until then. (Not
+    /// generic: every request shares one copy of it, whose coverage the tests give.)
+    async fn spaces_changed(&self, session: &Session, changed: Result<(), String>, before: &str) {
         let reply = match changed {
             Ok(()) => {
                 // A space switch changes the projects followed, and the statuses shown; a
                 // space made, renamed or given another environment, neither (R32.2.3).
-                match switched {
+                match self.projects.current_space() != before {
                     true => self.space_switched.notify_one(),
                     false => self.refollow.notify_one(),
                 }

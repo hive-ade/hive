@@ -307,6 +307,11 @@ impl Projects {
         (self.listed.lock().unwrap_or_else(PoisonError::into_inner)).remove(id);
     }
 
+    /// The current space's id.
+    pub fn current_space(&self) -> String {
+        self.spaces().current.clone()
+    }
+
     /// Forgets the worktrees of every repository git could not list (its `error`), so the
     /// next request tries again, as any change did before R32.2.4; their ids. One being
     /// listed now is left to that listing.
