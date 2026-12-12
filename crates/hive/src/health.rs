@@ -750,7 +750,10 @@ pub(crate) mod tests {
             *item
         });
         assert_eq!(one, items);
-        assert!(parallel(&items[..0], 4, |item| *item).is_empty());
+        // No work: nothing (one copy of the work with the call above, so it runs whole).
+        let ident = |item: &usize| *item;
+        assert_eq!(parallel(&items, 3, ident), items);
+        assert!(parallel(&items[..0], 4, ident).is_empty());
         // A thread the system refuses is no panic: those started do the work, and with none
         // started the calling thread does.
         let caller = std::thread::current().id();
