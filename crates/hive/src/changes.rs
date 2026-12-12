@@ -962,6 +962,36 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         assert!(err.starts_with("git status --porcelain=v2"), "{err}");
     }
 
+    /// The Changes panel's git within [`git::TIME_LIMIT`] (R32.2.2): a hung `git status` is an
+    /// error, and is killed; a process a filter leaves holding git's output holds nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_git_is_an_error_within_its_limit() {
+        use crate::git::fake::{self, Act};
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q"]).unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+        let expected = list(dir.path(), None).unwrap();
+        assert_eq!(expected.files.len(), 1);
+        let hung = fake::on("status", Act::Hang);
+        let started = std::time::Instant::now();
+        let err = list(dir.path(), None).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+        assert!(err.to_string().starts_with("git status "), "{err}");
+        assert!(started.elapsed() < git::TIME_LIMIT * 2, "not killed");
+        assert!(fake::ended(hung.hung()), "left running");
+        drop(hung);
+        let held = fake::on("status", Act::Hold);
+        let started = std::time::Instant::now();
+        let changes = list(dir.path(), None).unwrap();
+        assert!(
+            started.elapsed() < git::TIME_LIMIT / 2,
+            "waited for the holder"
+        );
+        assert_eq!(changes, expected);
+        drop(held);
+    }
+
     #[test]
     fn raw_diff_entries_are_parsed() {
         let out = b":100644 100644 aa bb M\0src/a b.rs\0\

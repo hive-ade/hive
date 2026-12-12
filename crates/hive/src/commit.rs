@@ -146,8 +146,7 @@ fn run(
     let mut command = git::command(dir).map_err(text)?;
     worktree::quiet(command.args(args), env);
     let shown = [OsStr::new(verb)];
-    git::limited(command, "git", &shown, input, &[0], OUTPUT, Some(time))
-        .map_err(|err| why(verb, &err))
+    git::limited(command, "git", &shown, input, &[0], OUTPUT, time).map_err(|err| why(verb, &err))
 }
 
 /// Checks the paths the app sent: 1 to [`PATHS_LIMIT`] of them, each relative to the

@@ -280,7 +280,7 @@ pub const LOCALE_LIMIT: u64 = 256;
 /// longer is killed, with all it started.
 pub fn system_locale(command: std::process::Command, time: std::time::Duration) -> Option<String> {
     let keep = crate::git::Stdout::Max(LOCALE_LIMIT);
-    let out = crate::git::limited(command, "defaults", &[], &[], &[0], keep, Some(time)).ok()?;
+    let out = crate::git::limited(command, "defaults", &[], &[], &[0], keep, time).ok()?;
     let text = String::from_utf8(out).ok()?;
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
@@ -310,7 +310,7 @@ const NO_TOOLS: [&str; 2] = [
 /// failure, a relative path, more than [`XCRUN_LIMIT`] bytes) `git` on `PATH`, as before.
 pub fn apple_git(command: std::process::Command, time: std::time::Duration) -> Resolved {
     let keep = crate::git::Stdout::Max(XCRUN_LIMIT);
-    match crate::git::limited(command, "xcrun", &[], &[], &[0], keep, Some(time)) {
+    match crate::git::limited(command, "xcrun", &[], &[], &[0], keep, time) {
         Ok(out) => {
             let git = PathBuf::from(OsStr::from_bytes(out.trim_ascii()));
             if git.is_absolute() {

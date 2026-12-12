@@ -106,7 +106,7 @@ impl Gh {
             command.current_dir(cwd);
         }
         let os: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-        let out = git::limited(command, "gh", &os, &[], ok, keep, Some(time));
+        let out = git::limited(command, "gh", &os, &[], ok, keep, time);
         out.map_err(|err| match err.kind() {
             io::ErrorKind::NotFound => NOT_INSTALLED.to_owned(),
             _ => err.to_string(),

@@ -514,7 +514,7 @@ impl Store {
     fn run(&self, mut command: Command, args: &[&OsStr], input: &[u8]) -> io::Result<Vec<u8>> {
         command.args(args);
         let keep = Stdout::Max(OUTPUT_LIMIT);
-        git::limited(command, "git", args, input, &[0], keep, Some(TIME_LIMIT))
+        git::limited(command, "git", args, input, &[0], keep, TIME_LIMIT)
     }
 
     /// `git <args>` in the store.
@@ -583,7 +583,7 @@ impl Store {
         command.args(["ls-files", "--stage", "-z"]);
         let keep = Stdout::Max(LISTING_LIMIT);
         let ls = args(&["ls-files", "--stage", "-z"]);
-        let out = git::limited(command, "git", &ls, &[], &[0], keep, Some(TIME_LIMIT))?;
+        let out = git::limited(command, "git", &ls, &[], &[0], keep, TIME_LIMIT)?;
         let links = out.split(|&b| b == 0).filter_map(|entry| {
             let (meta, path) = entry.split_at(entry.iter().position(|&b| b == b'\t')?);
             let path = path.get(1..).filter(|p| !p.is_empty())?;

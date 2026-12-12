@@ -34,7 +34,8 @@ const NAME_LIMIT: usize = 64;
 const TRIES: usize = 100;
 /// Most bytes of a commit's subject in a plan.
 const SUMMARY_LIMIT: usize = 200;
-/// The longest a merge (with the repository's hooks) may take.
+/// The longest a merge (with the repository's hooks) may take, and what undoes a stopped one
+/// (`merge --abort`, `reset --merge`: they write back as many files).
 const MERGE_TIME: Duration = Duration::from_secs(120);
 /// Most bytes read from one git command's stdout.
 const OUTPUT_LIMIT: u64 = 16_777_216;
@@ -384,7 +385,7 @@ fn merge(dir: &Path, plan: &ReviewPlan, env: &[(&str, String)], time: Duration) 
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_MERGE_AUTOEDIT", "no");
     let keep = Stdout::Max(OUTPUT_LIMIT);
-    let (said, killed) = match git::ran(command, "git", &args, &[], keep, Some(time)) {
+    let (said, killed) = match git::ran(command, "git", &args, &[], keep, time) {
         Ok(ran) if ran.code == Some(0) => return Ok(()),
         // Git says what stopped it on both: a conflict on stdout, a refusal on stderr.
         Ok(ran) => (
@@ -399,12 +400,12 @@ fn merge(dir: &Path, plan: &ReviewPlan, env: &[(&str, String)], time: Duration) 
     if !merging.is_empty() {
         // A conflict, a merge stopped before its commit, or what one stopped after it left:
         // `--abort` goes back to `HEAD`.
-        git::output(dir, &["merge", "--abort"], &[0])?;
+        git::output_within(dir, &["merge", "--abort"], &[0], time)?;
     } else if killed && !done {
         // Stopped by Hive before git wrote `MERGE_HEAD`: its files go back to before, which
         // was clean. (A merge git refused itself changed nothing, and is left alone: what was
         // staged meanwhile stays.)
-        git::output(dir, &["reset", "--merge"], &[0])?;
+        git::output_within(dir, &["reset", "--merge"], &[0], time)?;
     }
     if done {
         return Ok(());
@@ -442,7 +443,8 @@ pub fn discard(
             // Only while it is still at `tip`: a commit made meanwhile keeps it. The worktree is
             // gone already, and a branch kept loses nothing: a failure is not one of the discard.
             let name = format!("refs/heads/{branch}");
-            let _ = git::output(root, &["update-ref", "-d", &name, &tip], &[0]);
+            let args = ["update-ref", "-d", &name, &tip];
+            let _ = git::output_within(root, &args, &[0], git::WRITE_TIME);
         }
     }
     Ok(project)

@@ -6,8 +6,8 @@ use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use nix::sys::signal::{Signal, killpg};
@@ -18,10 +18,23 @@ use nix::unistd::Pid;
 const OUTPUT_LIMIT: u64 = 16_777_216; // 16 MiB
 /// Most bytes read from one git command's stderr.
 const STDERR_LIMIT: u64 = 67_108_864; // 64 MiB
-/// How much [`read_tail`] reads at a time.
-const TAIL_BLOCK: u64 = 65_536;
-/// The longest a git command that only reads may take (e.g. on a hung network drive).
+/// Most bytes read from a pipe at a time.
+const CHUNK: usize = 65_536;
+/// How many reads may wait to be taken: a command printing faster waits for them.
+const QUEUE: usize = 16;
+/// How often a running command that prints nothing is asked whether it said enough
+/// ([`ran_until`]).
+const POLL: Duration = Duration::from_millis(50);
+/// The longest a git command may take unless it is given its own limit: every read (e.g. on a
+/// hung network drive, or through a repository's hung filter driver).
 pub const TIME_LIMIT: Duration = Duration::from_secs(10);
+/// The longest a git write of refs alone may take (a branch renamed or deleted, a ref
+/// removed): it runs the repository's `reference-transaction` hook.
+pub const WRITE_TIME: Duration = Duration::from_secs(60);
+/// How long a command's output may take to end once it exited or was stopped: a process a
+/// hook or a filter left in the background may hold the pipes open; they are then abandoned
+/// (R32.5.24, as `scripts::run` does).
+pub const OUTPUT_GRACE: Duration = Duration::from_millis(500);
 
 /// Which git the service runs (D18.3), worked out once at start by [`resolved`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +104,10 @@ pub fn current() -> io::Result<OsString> {
 /// `git -C <dir>`, ready for its arguments; an error, and nothing run, when no git can run
 /// ([`Resolved::Missing`]).
 pub fn command(dir: &Path) -> io::Result<Command> {
+    #[cfg(test)]
+    if let Some(fake) = fake::program() {
+        return command_with(dir, fake);
+    }
     command_with(dir, current()?)
 }
 
@@ -135,9 +152,9 @@ fn command_with(dir: &Path, program: OsString) -> io::Result<Command> {
     Ok(command)
 }
 
-/// Runs `git -C <dir> <args>` with `input` on stdin; any exit code outside `ok` is an error
-/// carrying git's stderr, and so is more than `limit` bytes on stdout (git then stops on a
-/// broken pipe).
+/// Runs `git -C <dir> <args>` with `input` on stdin, within [`TIME_LIMIT`]; any exit code
+/// outside `ok` is an error carrying git's stderr, and so is more than `limit` bytes on stdout
+/// (git is then stopped).
 pub fn run(
     dir: &Path,
     args: &[&OsStr],
@@ -145,18 +162,18 @@ pub fn run(
     ok: &[i32],
     limit: u64,
 ) -> io::Result<Vec<u8>> {
-    run_within(dir, args, input, ok, limit, None)
+    run_within(dir, args, input, ok, limit, TIME_LIMIT)
 }
 
-/// [`run`]; with a `time` limit, git and everything it started (hooks, filters) are killed
-/// once it has passed, which is an error of kind `TimedOut`.
-fn run_within(
+/// [`run`] within `time`: once it has passed, git and everything it started (hooks, filters)
+/// are killed, which is an error of kind `TimedOut`.
+pub fn run_within(
     dir: &Path,
     args: &[&OsStr],
     input: &[u8],
     ok: &[i32],
     limit: u64,
-    time: Option<Duration>,
+    time: Duration,
 ) -> io::Result<Vec<u8>> {
     let mut command = command(dir)?;
     command.args(args);
@@ -173,6 +190,16 @@ pub enum Stdout {
     /// As `Max`, and a failure's error carries it before the stderr: what a repository's
     /// hooks print to stdout is part of why a commit or a push failed (27.6).
     Shown(u64),
+    /// Its first bytes, at most this many: the command is stopped there, which is no error
+    /// whatever its exit ([`Ran::cut`]).
+    Cut(u64),
+}
+
+impl Stdout {
+    fn limit(self) -> u64 {
+        let (Self::Max(limit) | Self::Tail(limit) | Self::Shown(limit) | Self::Cut(limit)) = self;
+        limit
+    }
 }
 
 /// Runs `command`, already given its `args` (`program` names it in errors), as
@@ -186,49 +213,157 @@ pub fn limited(
     input: &[u8],
     ok: &[i32],
     keep: Stdout,
-    time: Option<Duration>,
+    time: Duration,
 ) -> io::Result<Vec<u8>> {
     let ran = ran(command, program, args, input, keep, time)?;
-    if ran.code.is_some_and(|code| ok.contains(&code)) {
-        return Ok(ran.out);
+    checked(ran, program, args, ok, keep).map(|ran| ran.out)
+}
+
+/// `ran` when its exit code is one of `ok`, or its output was cut ([`Stdout::Cut`]); else an
+/// error carrying its stderr (with [`Stdout::Shown`], its stdout before it).
+pub fn checked(
+    ran: Ran,
+    program: &str,
+    args: &[&OsStr],
+    ok: &[i32],
+    keep: Stdout,
+) -> io::Result<Ran> {
+    if ran.cut || ran.code.is_some_and(|code| ok.contains(&code)) {
+        return Ok(ran);
     }
-    let command: Vec<_> = args.iter().map(|arg| arg.to_string_lossy()).collect();
     let shown = match keep {
         Stdout::Shown(_) => [&ran.out[..], &ran.err[..]].concat(),
         _ => ran.err,
     };
     Err(io::Error::other(format!(
         "{program} {} failed: {}",
-        command.join(" "),
+        joined(args),
         String::from_utf8_lossy(&shown).trim()
     )))
+}
+
+/// `args` as errors name them.
+fn joined(args: &[&OsStr]) -> String {
+    let args: Vec<_> = args.iter().map(|arg| arg.to_string_lossy()).collect();
+    args.join(" ")
 }
 
 /// What a command [`ran`] said, and how it exited.
 #[derive(Debug)]
 pub struct Ran {
-    /// Its exit code; `None` when a signal ended it.
+    /// Its exit code; `None` when a signal ended it, or when it was stopped and had not
+    /// ended a grace later.
     pub code: Option<i32>,
     pub out: Vec<u8>,
     /// At most [`STDERR_LIMIT`] bytes of it.
     pub err: Vec<u8>,
+    /// Its stdout was cut ([`Stdout::Cut`], or [`ran_until`]'s `enough`) and it was stopped.
+    pub cut: bool,
 }
 
 /// Runs `command` as [`limited`] does, whatever its exit code: an error only when it cannot
 /// start, takes longer than `time` or prints more than `keep` allows.
 pub fn ran(
+    command: Command,
+    program: &str,
+    args: &[&OsStr],
+    input: &[u8],
+    keep: Stdout,
+    time: Duration,
+) -> io::Result<Ran> {
+    ran_until(command, program, args, input, keep, time, &mut |_| false)
+}
+
+/// What the threads around a running command tell [`ran_until`].
+enum Said {
+    Out(Vec<u8>),
+    Err(Vec<u8>),
+    /// One of its pipes reached its end.
+    Closed,
+    /// It exited, with this code.
+    Exited(Option<i32>),
+}
+
+/// Why a command was stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    /// Past its time.
+    Expired,
+    /// It printed more than [`Stdout::Max`] or [`Stdout::Shown`] allow.
+    Over,
+    /// Its output was cut there.
+    Cut,
+}
+
+/// A command's stdout, kept as its [`Stdout`] says.
+struct Kept {
+    keep: Stdout,
+    out: Vec<u8>,
+}
+
+impl Kept {
+    /// Adds `chunk`; why the command must stop, if it must.
+    fn add(&mut self, chunk: &[u8]) -> Option<Stop> {
+        self.out.extend_from_slice(chunk);
+        let limit = usize::try_from(self.keep.limit()).unwrap_or(usize::MAX);
+        let over = self.out.len().saturating_sub(limit);
+        match self.keep {
+            Stdout::Max(_) | Stdout::Shown(_) => (over > 0).then_some(Stop::Over),
+            Stdout::Tail(_) => {
+                self.out.drain(..over);
+                None
+            }
+            Stdout::Cut(_) => {
+                self.out.truncate(limit);
+                (over > 0).then_some(Stop::Cut)
+            }
+        }
+    }
+}
+
+/// Sends what `pipe` gives, at most `limit` bytes, as `said`, then [`Said::Closed`], from a
+/// thread of its own that is never waited for: a process a hook or a filter left in the
+/// background (a server, a `setsid` child) may hold the pipe open long after git ended
+/// (R32.5.24). It stops once nobody listens. Without a thread (not a panic: it would end the
+/// service) the pipe is closed, which stops the command.
+fn forward<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    limit: u64,
+    said: fn(Vec<u8>) -> Said,
+    tell: mpsc::SyncSender<Said>,
+) {
+    let _ = std::thread::Builder::new().spawn(move || {
+        let mut pipe = pipe.map(|pipe| pipe.take(limit));
+        let mut buf = vec![0; CHUNK];
+        while let Some(Ok(read @ 1..)) = pipe.as_mut().map(|pipe| pipe.read(&mut buf)) {
+            if tell.send(said(buf[..read].to_vec())).is_err() {
+                return;
+            }
+        }
+        let _ = tell.send(Said::Closed);
+    });
+}
+
+/// [`ran`], stopped as soon as `enough` says what it printed so far is enough (asked after
+/// each read, and every [`POLL`] while it prints nothing): its output is then cut there
+/// ([`Ran::cut`]).
+///
+/// Every wait is bounded: by `time` until the command exits or is stopped, then by one
+/// [`OUTPUT_GRACE`] for its output to end. Its process group (its job on Windows) is killed
+/// when it is stopped: past `time`, over its limit, or cut. One still running a grace after
+/// that (a read stuck on a hung network drive) is left to the thread that waits for it.
+pub fn ran_until(
     mut command: Command,
     program: &str,
     args: &[&OsStr],
     input: &[u8],
     keep: Stdout,
-    time: Option<Duration>,
+    time: Duration,
+    enough: &mut dyn FnMut(&[u8]) -> bool,
 ) -> io::Result<Ran> {
-    if time.is_some() {
-        // Its own process group, so the limit ends its children too.
-        #[cfg(unix)]
-        command.process_group(0);
-    }
+    // Its own process group, so stopping it ends its children too.
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -236,66 +371,100 @@ pub fn ran(
         .spawn()
         .map_err(|err| io::Error::new(err.kind(), format!("cannot run {program}: {err}")))?;
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    // Killed only before it was seen to exit, while its pid still names its group.
     #[cfg(unix)]
     let group = Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
-    // Windows has no process groups: a job holds git and what it starts. It lives until git
-    // was waited for, then kills what git left running.
+    #[cfg(unix)]
+    let kill = || {
+        let _ = killpg(group, Signal::SIGKILL);
+    };
+    // Windows has no process groups: a job holds the command and what it starts. It lives
+    // until this returns, then kills what the command left running.
     #[cfg(windows)]
     let job = crate::windows::Job::of(&child)?;
     #[cfg(windows)]
-    let group = &job;
-    let (finished, done) = mpsc::channel::<()>();
-    // Feed stdin and drain stderr from other threads, so no pipe can deadlock another.
-    let (out, err, expired) = std::thread::scope(|scope| {
-        scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(input)));
-        let err = scope.spawn(move || {
-            let mut buf = Vec::new();
-            stderr.map(|stderr| stderr.take(STDERR_LIMIT).read_to_end(&mut buf));
-            buf
-        });
-        // Git is reaped only after this thread ends, so its pid still names its group.
-        let watchdog = time.map(|time| {
-            scope.spawn(move || {
-                let expired = done.recv_timeout(time) == Err(RecvTimeoutError::Timeout);
-                if expired {
-                    #[cfg(unix)]
-                    let _ = killpg(group, Signal::SIGKILL);
-                    #[cfg(windows)]
-                    group.kill();
+    let kill = || job.kill();
+    let (tell, said) = mpsc::sync_channel(QUEUE);
+    let input = input.to_vec();
+    // Fed from a thread never waited for: a command that does not read it all leaves the
+    // thread blocked until the command ends.
+    let _ = std::thread::Builder::new().spawn(move || stdin.map(|mut s| s.write_all(&input)));
+    forward(stdout, u64::MAX, Said::Out, tell.clone());
+    forward(stderr, STDERR_LIMIT, Said::Err, tell.clone());
+    let waiter = move || {
+        let code = child.wait().ok().and_then(|status| status.code());
+        let _ = tell.send(Said::Exited(code));
+    };
+    std::thread::Builder::new()
+        .spawn(waiter)
+        .inspect_err(|_| kill())?;
+    let mut until = Instant::now() + time;
+    let mut kept = Kept {
+        keep,
+        out: Vec::new(),
+    };
+    let (mut err, mut code, mut exited, mut open, mut stop) = (Vec::new(), None, false, 2, None);
+    loop {
+        if exited && (open == 0 || stop.is_some()) {
+            break;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        let halt = if left.is_zero() {
+            // Ended or stopped, and its output had its grace; else still running past `time`.
+            if exited || stop.is_some() {
+                break;
+            }
+            Some(Stop::Expired)
+        } else {
+            match said.recv_timeout(left.min(POLL)) {
+                Ok(Said::Out(chunk)) => kept.add(&chunk),
+                Ok(Said::Err(chunk)) => {
+                    err.extend(chunk);
+                    None
                 }
-                expired
-            })
-        });
-        let out = stdout.map_or(Ok(Vec::new()), |mut out| match keep {
-            Stdout::Max(limit) | Stdout::Shown(limit) => read_limited(&mut out, limit),
-            Stdout::Tail(limit) => read_tail(&mut out, limit),
-        });
-        let err = err.join().unwrap_or_default();
-        drop(finished);
-        let expired = watchdog.is_some_and(|w| w.join().unwrap_or_default());
-        (out, err, expired)
-    });
-    let status = child.wait()?;
-    let command: Vec<_> = args.iter().map(|arg| arg.to_string_lossy()).collect();
-    let command = command.join(" ");
-    if let (true, Some(time)) = (expired, time) {
-        let message = format!(
-            "{program} {command} took longer than {} s",
-            time.as_secs_f32()
-        );
-        return Err(io::Error::new(io::ErrorKind::TimedOut, message));
+                Ok(Said::Closed) => {
+                    open -= 1;
+                    None
+                }
+                Ok(Said::Exited(status)) => {
+                    (code, exited) = (status, true);
+                    until = Instant::now() + OUTPUT_GRACE;
+                    None
+                }
+                Err(_) => None,
+            }
+        };
+        if stop.is_none()
+            && let Some(halt) = halt.or_else(|| enough(&kept.out).then_some(Stop::Cut))
+        {
+            stop = Some(halt);
+            if !exited {
+                kill();
+            }
+            until = Instant::now() + OUTPUT_GRACE;
+        }
     }
-    let (Stdout::Max(limit) | Stdout::Tail(limit) | Stdout::Shown(limit)) = keep;
-    let out = out.map_err(|_| {
-        io::Error::other(format!(
-            "{program} {command} printed more than {limit} bytes"
-        ))
-    })?;
-    Ok(Ran {
-        code: status.code(),
-        out,
-        err,
-    })
+    match stop {
+        Some(Stop::Expired) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "{program} {} took longer than {} s",
+                joined(args),
+                time.as_secs_f32()
+            ),
+        )),
+        Some(Stop::Over) => Err(io::Error::other(format!(
+            "{program} {} printed more than {} bytes",
+            joined(args),
+            keep.limit()
+        ))),
+        Some(Stop::Cut) | None => Ok(Ran {
+            code,
+            out: kept.out,
+            err,
+            cut: stop.is_some(),
+        }),
+    }
 }
 
 /// What a program printed (a path, a `PATH`) as an OS string: its bytes on Unix; on Windows,
@@ -308,22 +477,23 @@ pub fn os_string(bytes: &[u8]) -> std::ffi::OsString {
 #[cfg(windows)]
 pub use crate::windows::os_string;
 
-/// `git <args>` in `dir` with `ok` exit codes and no input; at most [`OUTPUT_LIMIT`] bytes.
+/// `git <args>` in `dir` with `ok` exit codes and no input, within [`TIME_LIMIT`]; at most
+/// [`OUTPUT_LIMIT`] bytes.
 pub fn output(dir: &Path, args: &[&str], ok: &[i32]) -> io::Result<Vec<u8>> {
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
     run(dir, &args, &[], ok, OUTPUT_LIMIT)
 }
 
-/// [`output`] within a `time` limit (see [`run_within`]).
+/// [`output`] within `time` in place of [`TIME_LIMIT`] (see [`run_within`]).
 pub fn output_within(dir: &Path, args: &[&str], ok: &[i32], time: Duration) -> io::Result<Vec<u8>> {
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-    run_within(dir, &args, &[], ok, OUTPUT_LIMIT, Some(time))
+    run_within(dir, &args, &[], ok, OUTPUT_LIMIT, time)
 }
 
-/// [`output`] with `input` on stdin, within [`TIME_LIMIT`] (see [`run_within`]).
+/// [`output`] with `input` on stdin (see [`run`]).
 pub fn output_with(dir: &Path, args: &[&str], input: &[u8]) -> io::Result<Vec<u8>> {
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-    run_within(dir, &args, input, &[0], OUTPUT_LIMIT, Some(TIME_LIMIT))
+    run(dir, &args, input, &[0], OUTPUT_LIMIT)
 }
 
 /// Reads at most `limit` bytes; more is an error.
@@ -336,15 +506,131 @@ pub fn read_limited(input: &mut dyn Read, limit: u64) -> io::Result<Vec<u8>> {
     Ok(buf)
 }
 
-/// The last `keep` bytes of `input`, however long it is: read [`TAIL_BLOCK`] bytes at a time.
-pub fn read_tail(input: &mut dyn Read, keep: u64) -> io::Result<Vec<u8>> {
-    let mut tail = Vec::new();
-    loop {
-        let read = input.take(TAIL_BLOCK).read_to_end(&mut tail)?;
-        let over = tail.len().saturating_sub(keep as usize);
-        tail.drain(..over);
-        if read == 0 {
-            return Ok(tail);
+/// Fake gits for tests: while a [`fake::Fake`] lives, its thread's git calls ([`command`])
+/// run a script that passes each one to the real git, but one.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::cell::RefCell;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    thread_local! {
+        static PROGRAM: RefCell<Option<OsString>> = const { RefCell::new(None) };
+    }
+
+    /// The fake this thread's git calls run, if any.
+    pub(super) fn program() -> Option<OsString> {
+        PROGRAM.with_borrow(Clone::clone)
+    }
+
+    /// What the fake does with a call that has `word` among its arguments.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Act {
+        /// Hangs (30 s at most) in place of git; [`Fake::hung`] names it.
+        Hang,
+        /// Runs git, leaving behind a process outside git's process group that holds git's
+        /// stdout and stderr open (30 s at most); [`Fake::held`] names it.
+        Hold,
+    }
+
+    /// This thread's fake git; the real one again once dropped, which also kills what the
+    /// fake left running.
+    pub struct Fake {
+        dir: tempfile::TempDir,
+    }
+
+    /// A fake that does `act` with the calls naming `word`.
+    #[cfg(unix)]
+    pub fn on(word: &str, act: Act) -> Fake {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().display();
+        let real = real();
+        let real = real.display();
+        let what = match act {
+            Act::Hang => format!("echo $$ >> '{at}/hung'; exec sleep 30"),
+            Act::Hold => format!(
+                "perl -e 'setpgrp(0, 0); open my $f, \">>\", $ARGV[0]; print $f \"$$\\n\"; close $f; \
+                 sleep 30' '{at}/held' &"
+            ),
+        };
+        let script = format!(
+            "#!/bin/sh\nfor arg; do\n  if [ \"$arg\" = '{word}' ]; then\n    {what}\n  fi\ndone\n\
+             exec '{real}' \"$@\"\n"
+        );
+        let git = dir.path().join("git");
+        std::fs::write(&git, script).unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        PROGRAM.set(Some(git.into_os_string()));
+        Fake { dir }
+    }
+
+    /// The real git, by its full path: the fake does not look for it on `PATH`.
+    #[cfg(unix)]
+    fn real() -> PathBuf {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let program = super::current().unwrap();
+        let found = std::env::split_paths(&path).map(|dir| dir.join(&program));
+        found
+            .into_iter()
+            .find(|git| git.is_file())
+            .unwrap_or(program.into())
+    }
+
+    impl Fake {
+        /// The first pid the fake wrote to `name`, within 5 s.
+        fn pid(&self, name: &str) -> Option<i32> {
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(5) {
+                if let Some(&pid) = self.pids(name).first() {
+                    return Some(pid);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            None
+        }
+
+        /// Every pid the fake wrote to `name`, a line each.
+        pub fn pids(&self, name: &str) -> Vec<i32> {
+            let pids = std::fs::read_to_string(self.dir.path().join(name)).unwrap_or_default();
+            pids.lines().filter_map(|pid| pid.parse().ok()).collect()
+        }
+
+        /// The process that hung in git's place ([`Act::Hang`]).
+        pub fn hung(&self) -> i32 {
+            self.pid("hung").unwrap()
+        }
+
+        /// The process left holding git's pipes ([`Act::Hold`]).
+        pub fn held(&self) -> i32 {
+            self.pid("held").unwrap()
+        }
+    }
+
+    /// Whether the process `pid` has ended (within 5 s: a killed one is reaped a moment later).
+    #[cfg(unix)]
+    pub fn ended(pid: i32) -> bool {
+        use nix::sys::signal::kill;
+        use nix::unistd::Pid;
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(5) {
+            if kill(Pid::from_raw(pid), None) == Err(nix::errno::Errno::ESRCH) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            PROGRAM.set(None);
+            #[cfg(unix)]
+            for pid in [self.pids("hung"), self.pids("held")].concat() {
+                let pid = nix::unistd::Pid::from_raw(pid);
+                let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
+            }
         }
     }
 }
@@ -356,11 +642,31 @@ mod tests {
     #[test]
     fn input_is_size_limited() {
         assert_eq!(read_limited(&mut &b"abcd"[..], 4).unwrap(), b"abcd");
-        // A tail: the last bytes of an input over several blocks.
-        let long: Vec<u8> = (0..3 * TAIL_BLOCK).map(|i| i as u8).collect();
-        let tail = read_tail(&mut &long[..], 5).unwrap();
-        assert_eq!(tail, long[long.len() - 5..]);
-        assert_eq!(read_tail(&mut &b"abc"[..], 5).unwrap(), b"abc");
+        // A tail: the last bytes of an output read in several chunks.
+        let tail = |keep: u64, chunks: &[&[u8]]| {
+            let mut kept = Kept {
+                keep: Stdout::Tail(keep),
+                out: Vec::new(),
+            };
+            let stops: Vec<_> = chunks.iter().filter_map(|chunk| kept.add(chunk)).collect();
+            assert_eq!(stops, []);
+            kept.out
+        };
+        let long: Vec<u8> = (0..3 * CHUNK).map(|i| i as u8).collect();
+        let (a, b) = long.split_at(CHUNK);
+        assert_eq!(tail(5, &[a, b]), long[long.len() - 5..]);
+        assert_eq!(tail(5, &[b"abc"]), b"abc");
+        assert_eq!(tail(5, &[b"abc", b"def"]), b"bcdef");
+        // Cut: its first bytes, stopped once there are more.
+        let mut cut = Kept {
+            keep: Stdout::Cut(4),
+            out: Vec::new(),
+        };
+        assert_eq!((cut.add(b"ab"), cut.add(b"cd")), (None, None));
+        assert_eq!(
+            (cut.add(b"e"), &cut.out[..]),
+            (Some(Stop::Cut), &b"abcd"[..])
+        );
         let err = read_limited(&mut &b"abcde"[..], 4).unwrap_err();
         assert_eq!(err.to_string(), "input larger than 4 bytes");
     }
@@ -386,6 +692,155 @@ mod tests {
         );
         let failed = output_within(tmp.path(), &["nope"], &[0], Duration::from_secs(30));
         assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::Other);
+        // No time at all is past its time at once: never "no limit".
+        let none = output_within(tmp.path(), &["version"], &[0], Duration::ZERO).unwrap_err();
+        assert_eq!(
+            (none.kind(), none.to_string()),
+            (
+                io::ErrorKind::TimedOut,
+                "git version took longer than 0 s".into()
+            )
+        );
+    }
+
+    /// A shell `alias` of git's that writes its pid to `<dir>/pid`, then runs `then`.
+    #[cfg(unix)]
+    fn alias(dir: &Path, then: &str) -> (Command, [String; 3]) {
+        let pid = dir.join("pid").display().to_string();
+        let args = [
+            "-c".into(),
+            format!("alias.x=!echo $$ > '{pid}'; {then}"),
+            "x".into(),
+        ];
+        let mut command = command(dir).unwrap();
+        command.args(&args);
+        (command, args)
+    }
+
+    /// The pid [`alias`] wrote.
+    #[cfg(unix)]
+    fn alias_pid(dir: &Path) -> i32 {
+        std::fs::read_to_string(dir.join("pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cut_output_stops_the_command_and_is_no_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (command, args) = alias(tmp.path(), "yes");
+        let args = args.map(std::ffi::OsString::from);
+        let args: Vec<&OsStr> = args.iter().map(|arg| arg.as_os_str()).collect();
+        let keep = Stdout::Cut(100_000);
+        let cut = ran(command, "git", &args, &[], keep, TIME_LIMIT).unwrap();
+        assert_eq!((cut.out.len(), cut.cut), (100_000, true));
+        assert!(cut.out.starts_with(b"y\ny\n"));
+        assert!(fake::ended(alias_pid(tmp.path())), "left running");
+        // Whatever its exit (a signal here).
+        let cut = checked(cut, "git", &args, &[0], keep).unwrap();
+        assert!(cut.cut);
+        // Past `Max`, an error, and stopped all the same.
+        let (command, _) = alias(tmp.path(), "yes");
+        let over = ran(command, "git", &args, &[], Stdout::Max(10), TIME_LIMIT).unwrap_err();
+        assert!(
+            over.to_string().ends_with("printed more than 10 bytes"),
+            "{over}"
+        );
+        assert!(fake::ended(alias_pid(tmp.path())), "left running");
+        // `enough` cuts it once it says so, as it comes.
+        let (command, _) = alias(tmp.path(), "yes");
+        let enough = &mut |out: &[u8]| out.len() >= 10;
+        let keep = Stdout::Cut(1 << 20);
+        let cut = ran_until(command, "git", &args, &[], keep, TIME_LIMIT, enough).unwrap();
+        assert!(cut.cut && cut.out.len() >= 10 && cut.out.len() < 1 << 20);
+        assert!(fake::ended(alias_pid(tmp.path())), "left running");
+        // And while the command prints nothing.
+        let (command, _) = alias(tmp.path(), "sleep 30");
+        let mut asked = 0;
+        let enough = &mut |_: &[u8]| {
+            asked += 1;
+            asked == 3
+        };
+        let started = Instant::now();
+        let keep = Stdout::Max(10);
+        let cut = ran_until(command, "git", &args, &[], keep, TIME_LIMIT, enough).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!((cut.out, cut.cut, asked), (vec![], true, 3));
+        assert!(fake::ended(alias_pid(tmp.path())), "left running");
+        // An ordinary run is not cut.
+        let mut command = super::command(tmp.path()).unwrap();
+        command.arg("version");
+        let version = [OsStr::new("version")];
+        let whole = ran(command, "git", &version, &[], keep, TIME_LIMIT);
+        assert_eq!(
+            whole.unwrap_err().to_string(),
+            "git version printed more than 10 bytes"
+        );
+        let mut command = super::command(tmp.path()).unwrap();
+        command.arg("version");
+        let whole = ran(command, "git", &version, &[], Stdout::Cut(1024), TIME_LIMIT).unwrap();
+        assert_eq!((whole.code, whole.cut), (Some(0), false));
+    }
+
+    #[test]
+    fn an_output_is_read_whole_and_not_waited_for_past_its_end() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Larger than the pipes and the queue: every chunk comes before the end.
+        let big = ["-c", "alias.big=!head -c 3000000 /dev/zero", "big"];
+        let out = output(tmp.path(), &big, &[0]).unwrap();
+        assert_eq!(out.len(), 3_000_000);
+        // A command whose output ended with it costs no grace.
+        let fastest = (0..5)
+            .map(|_| {
+                let started = Instant::now();
+                output(tmp.path(), &["version"], &[0]).unwrap();
+                started.elapsed()
+            })
+            .min();
+        assert!(fastest < Some(OUTPUT_GRACE), "{fastest:?}");
+    }
+
+    /// R32.5.24: a process a hook or a filter leaves in the background, outside git's process
+    /// group, holding git's stdout and stderr, holds no limit open.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_left_holding_the_pipes_holds_no_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let held = fake::on("version", fake::Act::Hold);
+        let started = Instant::now();
+        let out = output(tmp.path(), &["version"], &[0]).unwrap();
+        assert!(out.starts_with(b"git version "), "{out:?}");
+        assert!(
+            started.elapsed() < OUTPUT_GRACE * 6,
+            "waited for the holder"
+        );
+        // Abandoned, not waited for: it is still there.
+        let holder = nix::unistd::Pid::from_raw(held.held());
+        assert_eq!(nix::sys::signal::kill(holder, None), Ok(()));
+        // A failure says what git said all the same.
+        let started = Instant::now();
+        let err = output(tmp.path(), &["version", "--nope"], &[0]).unwrap_err();
+        assert!(
+            started.elapsed() < OUTPUT_GRACE * 6,
+            "waited for the holder"
+        );
+        assert!(err.to_string().contains("usage: git version"), "{err}");
+        // And a limit holds: git and its own children are killed, the holder never reached.
+        drop(held);
+        let held = fake::on("nap", fake::Act::Hold);
+        let nap = ["-c", "alias.nap=!sleep 30", "nap"];
+        let started = Instant::now();
+        let time = Duration::from_millis(300);
+        let err = output_within(tmp.path(), &nap, &[0], time).unwrap_err();
+        assert!(
+            started.elapsed() < OUTPUT_GRACE * 6,
+            "waited for the holder"
+        );
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        drop(held);
     }
 
     #[test]
@@ -522,7 +977,15 @@ mod tests {
         let run = |keep| {
             let mut command = command(tmp.path()).unwrap();
             command.args(args);
-            limited(command, "git", &[OsStr::new("say")], &[], &[0], keep, None)
+            limited(
+                command,
+                "git",
+                &[OsStr::new("say")],
+                &[],
+                &[0],
+                keep,
+                TIME_LIMIT,
+            )
         };
         let shown = run(Stdout::Shown(1024)).unwrap_err().to_string();
         assert_eq!(shown, "git say failed: out\nerr");
@@ -532,11 +995,11 @@ mod tests {
         let ok = ["-c", "alias.say=!echo out", "say"].map(OsStr::new);
         let mut command = command(tmp.path()).unwrap();
         command.args(ok);
-        let out = limited(command, "git", &ok, &[], &[0], Stdout::Shown(4), None).unwrap();
+        let out = limited(command, "git", &ok, &[], &[0], Stdout::Shown(4), TIME_LIMIT).unwrap();
         assert_eq!(out, b"out\n");
         let mut command = super::command(tmp.path()).unwrap();
         command.args(ok);
-        let over = limited(command, "git", &ok, &[], &[0], Stdout::Shown(3), None);
+        let over = limited(command, "git", &ok, &[], &[0], Stdout::Shown(3), TIME_LIMIT);
         assert!(
             over.unwrap_err()
                 .to_string()

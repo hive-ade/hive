@@ -266,8 +266,7 @@ fn remote_git(
     command.envs(env.iter().copied());
     let shown: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
     let keep = Stdout::Max(OUTPUT_LIMIT);
-    git::limited(command, "git", &shown, &[], &[0], keep, Some(time))
-        .map_err(|e| clip_long(&text(e)))
+    git::limited(command, "git", &shown, &[], &[0], keep, time).map_err(|e| clip_long(&text(e)))
 }
 
 /// An error's text.
