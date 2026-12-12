@@ -292,6 +292,11 @@ fn each_failure_has_its_kind_message_and_retry() {
             "Cannot reach gpu: No route to host".to_owned(),
         ),
         (
+            Failure::Ssh("No such file or directory (os error 2)".into()),
+            "ssh",
+            "Cannot reach gpu: cannot run ssh: No such file or directory (os error 2)".to_owned(),
+        ),
+        (
             Failure::Down,
             "network",
             "The Hive joined on gpu is not running.".to_owned(),
@@ -1355,10 +1360,11 @@ async fn an_upload_without_a_build_or_ssh_or_time_fails() {
         lab.path("builds"),
         Arc::default(),
     );
-    let Err(Failure::Network(why)) = remotes.upload(&gpu, Arch::X86_64).await else {
+    // An `ssh` that cannot run is a failure of its own (Q3).
+    let Err(Failure::Ssh(why)) = remotes.upload(&gpu, Arch::X86_64).await else {
         panic!("no ssh")
     };
-    assert!(why.starts_with("cannot start ssh: "), "{why}");
+    assert!(why.contains("No such file or directory"), "{why}");
     remotes = lab.remotes(Arc::default());
     remotes.upload_wait = Duration::from_millis(200);
     lab.plan(&["hang".to_owned()]);
@@ -1386,23 +1392,36 @@ async fn a_ui_connecting_before_a_new_link_has_a_state_is_told_nothing_of_it_yet
 }
 
 #[tokio::test]
-async fn without_ssh_or_with_a_broken_stream_the_link_retries() {
+async fn without_ssh_the_link_stops_and_with_a_broken_stream_it_retries() {
     let lab = Lab::new("broken");
     let mut remotes = Remotes::new(
         "/nonexistent/ssh".into(),
         lab.path("builds"),
         Arc::default(),
     );
-    let _clock = fake_clock(&mut remotes);
+    let mut clock = fake_clock(&mut remotes);
     let remotes = Arc::new(remotes);
     let (channel, mut rx) = ui();
     remotes.sync(settings(&["gpu"], 1), Some(&channel));
-    let seen = until(&mut rx, "reconnecting").await;
-    let reason = seen.last().unwrap()["reason"].as_str().unwrap().to_owned();
+    // An `ssh` that cannot run (Q3): shown once, with a kind of its own, and not tried again,
+    // not even on wake; only Reconnect tries again.
+    let seen = until(&mut rx, "disconnected").await;
+    assert_eq!(states(&seen), ["connecting", "disconnected"]);
+    let stopped = seen.last().unwrap();
+    let reason = stopped["reason"].as_str().unwrap().to_owned();
     assert!(
-        reason.starts_with("Cannot reach gpu: cannot start ssh: "),
+        reason.starts_with("Cannot reach gpu: cannot run ssh: "),
         "{reason}"
     );
+    assert_eq!(stopped["kind"], "ssh");
+    remotes.wake();
+    let quiet = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await;
+    assert!(quiet.is_err(), "{quiet:?}");
+    assert!(clock.try_recv().is_err());
+    remotes.reconnect("gpu").unwrap();
+    let seen = until(&mut rx, "disconnected").await;
+    assert_eq!(states(&seen), ["connecting", "disconnected"]);
+    assert!(clock.try_recv().is_err());
     remotes.end();
     // A stream that breaks the protocol (a shell's startup file printing on stdout).
     let listener = lab.listen();
@@ -1423,6 +1442,108 @@ async fn without_ssh_or_with_a_broken_stream_the_link_retries() {
     let reason = seen.last().unwrap()["reason"].as_str().unwrap().to_owned();
     assert!(reason.starts_with("Cannot reach gpu: "), "{reason}");
     remotes.end();
+}
+
+#[tokio::test]
+async fn a_remote_that_never_welcomes_fails_in_time_and_reconnect_cuts_its_wait_short() {
+    let lab = Lab::new("hung");
+    // A login shell or a service that hangs (Q2): no `welcome` within the wait, retried on the
+    // ladder as any network failure.
+    let mut remotes = lab.remotes(Arc::default());
+    remotes.welcome_wait = Duration::from_millis(300);
+    let _clock = fake_clock(&mut remotes);
+    let remotes = Arc::new(remotes);
+    lab.plan(&["hang".to_owned()]);
+    let (channel, mut rx) = ui();
+    remotes.sync(settings(&["gpu"], 1), Some(&channel));
+    let seen = until(&mut rx, "reconnecting").await;
+    assert_eq!(states(&seen), ["connecting", "reconnecting"]);
+    let reconnecting = seen.last().unwrap();
+    let reason = "Cannot reach gpu: no answer from hive on gpu";
+    assert_eq!(reconnecting["reason"], reason);
+    assert_eq!(reconnecting["kind"], "network");
+    let seen = until(&mut rx, "disconnected").await;
+    let waits: Vec<_> = seen
+        .iter()
+        .filter_map(|m| m["retry_secs"].as_u64())
+        .collect();
+    assert_eq!(waits, [2, 5, 10, 30]);
+    assert_eq!(lab.runs().len(), 6);
+    remotes.end();
+
+    // Reconnect cuts short a try that waits for its `welcome`: the next one links at once.
+    let listener = lab.listen();
+    std::fs::remove_file(lab.path("log")).unwrap();
+    lab.plan(&["hang".to_owned(), lab.pipe()]);
+    let mut remotes = lab.remotes(Arc::default());
+    remotes.welcome_wait = WAIT * 6;
+    let remotes = Arc::new(remotes);
+    let (channel, mut rx) = ui();
+    remotes.sync(settings(&["gpu"], 1), Some(&channel));
+    until(&mut rx, "connecting").await;
+    // Its `ssh` runs (the fake one counts its runs once started).
+    for _ in 0..MOST {
+        if !lab.runs().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(lab.runs().len(), 1);
+    remotes.reconnect("gpu").unwrap();
+    let mut service = Service::accept(&listener).await;
+    service.welcome(60).await;
+    let seen = until(&mut rx, "connected").await;
+    assert_eq!(states(&seen), ["connecting", "connected"]);
+    // Once welcomed, Reconnect does nothing.
+    remotes.reconnect("gpu").unwrap();
+    let quiet = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await;
+    assert!(quiet.is_err(), "{quiet:?}");
+    assert_eq!(lab.runs().len(), 2);
+    remotes.end();
+
+    // A link welcomed in time stays up past the wait.
+    std::fs::remove_file(lab.path("log")).unwrap();
+    lab.plan(&[lab.pipe()]);
+    let mut remotes = lab.remotes(Arc::default());
+    remotes.welcome_wait = Duration::from_millis(300);
+    let remotes = Arc::new(remotes);
+    let (channel, mut rx) = ui();
+    remotes.sync(settings(&["gpu"], 1), Some(&channel));
+    let mut service = Service::accept(&listener).await;
+    service.welcome(60).await;
+    until(&mut rx, "connected").await;
+    let quiet = tokio::time::timeout(Duration::from_millis(900), rx.recv()).await;
+    assert!(quiet.is_err(), "{quiet:?}");
+    assert_eq!(lab.runs().len(), 1);
+    remotes.end();
+}
+
+#[test]
+fn what_a_remote_says_is_cut_and_cleaned_before_it_is_shown() {
+    // Control, zero-width and bidi characters, past `ssh`'s 16 KiB of stderr (R32.5.23).
+    let noise = "a\u{202E}b\u{200B}c\u{1b}[2Jd\u{2066}".repeat(1200);
+    assert!(noise.len() > 16_384);
+    let shown: String = "abc [2Jd".repeat(1200).chars().take(JOIN_LIMIT).collect();
+    let cases = [
+        (noise.clone(), Failure::Network(shown.clone())),
+        (
+            format!("hive-upload: {noise}"),
+            Failure::Install(shown.clone()),
+        ),
+        (format!("hive-join: {noise}"), Failure::Join(shown.clone())),
+        (
+            format!("hive-needs {noise}"),
+            Failure::Platform(shown.chars().take(UNAME_LIMIT).collect()),
+        ),
+    ];
+    for (text, failure) in cases {
+        assert_eq!(classify(&text), failure);
+    }
+    assert_eq!(
+        shown_text("\u{FEFF}hive\u{E0041} 0.1.0\n", 64),
+        "hive 0.1.0 "
+    );
+    assert_eq!(shown_text("0.1.0", 3), "0.1");
 }
 
 /// A control frame of `message`, any JSON.

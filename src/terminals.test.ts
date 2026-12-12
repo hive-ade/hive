@@ -34,6 +34,10 @@ import { mockThemes, ONE_DARK, ONE_LIGHT } from "./transport/mockThemes";
 detachAfterAll();
 
 // happy-dom has no WebGL: a fake addon records what the manager does with the renderer.
+type XtermCore = {
+  _renderService: { setRenderer(renderer: object): void };
+  _createRenderer(): object;
+};
 let webglFails = false;
 const addons: FakeWebgl[] = [];
 class FakeWebgl {
@@ -43,9 +47,12 @@ class FakeWebgl {
     this.lose = listener;
     return { dispose() {} };
   }
-  activate() {
+  activate(term: Terminal) {
     if (webglFails) throw new Error("WebGL is not available");
     addons.push(this);
+    // As the real addon does, it sets its own renderer: a DOM one stands in for WebGL's.
+    const core = (term as unknown as { _core: XtermCore })._core;
+    core._renderService.setRenderer(core._createRenderer());
   }
   dispose() {
     this.disposed = true;
@@ -473,6 +480,57 @@ test("only the shown terminal is rendered, with WebGL; hiding it frees the rende
   showTerminal(null);
   expect(addons[1].disposed).toBe(true);
   expect(pane(two.term).hidden).toBe(true);
+});
+
+test("a hidden terminal takes output but renders nothing; shown again, it renders once, as it was (32.8g)", async () => {
+  for (const fails of [false, true]) {
+    webglFails = fails; // with WebGL, and on DOM alone
+    const one = await open();
+    const two = await open();
+    const { term } = one;
+    const rows = () => term.element?.querySelector(".xterm-rows");
+    const drawn = () =>
+      [...(rows()?.children ?? [])].map((row) => row.textContent?.trimEnd() ?? "");
+    // What its buffer holds where it is scrolled to.
+    const screen = () => {
+      const { active } = term.buffer;
+      const at = (i: number) => active.getLine(active.viewportY + i)?.translateToString(true);
+      return Array.from({ length: term.rows }, (_, i) => at(i)?.trimEnd() ?? "");
+    };
+    const lines = Array.from({ length: 60 }, (_, i) => `line ${i}`);
+    showTerminal(one.id);
+    term.write(lines.slice(0, 40).join("\r\n"));
+    await written(term);
+    await frame();
+    expect(drawn()).toEqual(screen());
+    expect(drawn()).toContain("line 30");
+    showTerminal(two.id);
+    // Hidden: nothing of it is drawn any more, while its buffer and selection keep up.
+    expect(rows()).toBeNull();
+    term.write(`\r\n${lines.slice(40).join("\r\n")}`);
+    await written(term);
+    const top = term.buffer.active.length - term.rows;
+    term.select(0, top, 4);
+    await frame();
+    await frame();
+    expect(rows()).toBeNull();
+    expect(term.buffer.active.viewportY).toBe(top);
+
+    // Shown again: one render, of its last lines (scrolled with the output), its selection, at
+    // its size. (happy-dom cannot scroll a terminal: a scroll kept is the e2e spec's.)
+    let renders = 0;
+    const counted = term.onRender(() => renders++);
+    showTerminal(one.id);
+    await frame();
+    await frame();
+    counted.dispose();
+    expect(renders).toBe(1);
+    expect(term.buffer.active.viewportY).toBe(top);
+    expect(drawn()).toEqual(screen());
+    expect(drawn()).toContain("line 50");
+    expect(term.getSelection()).toBe(`line`);
+    expect(term.element?.querySelector(".xterm-selection")?.children.length).toBeGreaterThan(0);
+  }
 });
 
 test("a lost WebGL context falls back to the DOM renderer; no WebGL at all is fine too", async () => {
