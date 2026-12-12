@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -17,6 +18,68 @@ pub const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct Env {
     pub dir: tempfile::TempDir,
+    // Last, so it is given up once the processes are gone and the folder removed.
+    _turn: Turn,
+}
+
+/// The tests of this binary holding an [`Env`] now, and whether one of them runs alone.
+static TURNS: Mutex<Turns> = Mutex::new(Turns {
+    running: 0,
+    alone: false,
+});
+static TURN_ENDED: Condvar = Condvar::new();
+
+struct Turns {
+    running: usize,
+    alone: bool,
+}
+
+/// A test's turn in this binary's run (`cargo test` runs its tests on parallel threads):
+/// shared with the other tests, or alone ([`Env::alone`]).
+struct Turn {
+    alone: bool,
+}
+
+impl Turn {
+    fn turns() -> MutexGuard<'static, Turns> {
+        TURNS.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits while a test runs alone.
+    fn shared() -> Self {
+        let mut turns = Self::turns();
+        while turns.alone {
+            turns = TURN_ENDED
+                .wait(turns)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        turns.running += 1;
+        Self { alone: false }
+    }
+
+    /// Waits until no other test holds an [`Env`]; until it ends, none starts.
+    fn alone() -> Self {
+        let mut turns = Self::turns();
+        while turns.alone || turns.running > 0 {
+            turns = TURN_ENDED
+                .wait(turns)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        turns.alone = true;
+        Self { alone: true }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut turns = Self::turns();
+        if self.alone {
+            turns.alone = false;
+        } else {
+            turns.running -= 1;
+        }
+        TURN_ENDED.notify_all();
+    }
 }
 
 /// Kills every process still running with this environment (daemons started by a
@@ -103,8 +166,21 @@ pub struct Conn {
 
 impl Env {
     pub fn new() -> Self {
+        Self::with(Turn::shared())
+    }
+
+    /// An environment for a test that measures time against a bound set for a quiet machine
+    /// (the load test's, docs/architecture.md): it starts once the tests running beside it
+    /// have ended, and no other starts until it ends. nextest runs each test in a process of
+    /// its own; `.config/nextest.toml` gives such a test every thread instead.
+    pub fn alone() -> Self {
+        Self::with(Turn::alone())
+    }
+
+    fn with(turn: Turn) -> Self {
         let env = Self {
             dir: tempfile::tempdir().unwrap(),
+            _turn: turn,
         };
         for sub in ["home", "run", "data", "config", "tmp"] {
             std::fs::create_dir(env.path(sub)).unwrap();
