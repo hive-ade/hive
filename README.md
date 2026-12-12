@@ -359,12 +359,11 @@ Every change must pass these (see `CLAUDE.md`):
 ```sh
 # Rust (scripts/gates.sh runs them all; MUTANTS=0 skips mutation testing, BASE=<rev> sets its diff base)
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo check --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings   # --locked: also the lockfile check
 cargo deny check
 cargo machete
-cargo llvm-cov --workspace --fail-under-lines 100 --ignore-filename-regex 'src-tauri/src/main\.rs|crates/hive/src/macos\.rs|crates/hive/src/windows[^/]*\.rs|crates/hive-plugin/src/native_bindings\.rs'
+cargo test --workspace --doc --locked   # the doctests; llvm-cov below runs every other test
+cargo llvm-cov --workspace --locked --fail-under-lines 100 --ignore-filename-regex 'src-tauri/src/main\.rs|crates/hive/src/macos\.rs|crates/hive/src/windows[^/]*\.rs|crates/hive-plugin/src/native_bindings\.rs'
 cargo mutants --in-diff <(git diff main -- '*.rs')    # no missed mutants
 
 # Frontend

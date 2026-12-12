@@ -12,7 +12,8 @@ export default defineConfig({
   outputDir: "../target/e2e",
   use: { baseURL: url, viewport: { width: 1440, height: 900 } },
   // The load test (1.11) and the files tree's (9.23) measure timing, so each runs after the
-  // other specs (both browsers'), alone, on Chromium.
+  // other specs (both browsers'), alone, on Chromium. CI (ci.yml's `e2e`) runs the two in a job
+  // of their own, one at a time, and `ui` and `webkit` split in `--shard`s.
   projects: [
     { name: "ui", testIgnore: ["load.e2e.ts", "tree-perf.e2e.ts"] },
     { name: "load", testMatch: "load.e2e.ts", dependencies: ["ui", "webkit"] },
