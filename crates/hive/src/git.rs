@@ -335,11 +335,10 @@ fn forward<R: Read + Send + 'static>(
     let _ = std::thread::Builder::new().spawn(move || {
         let mut pipe = pipe.map(|pipe| pipe.take(limit));
         let mut buf = vec![0; CHUNK];
-        while let Some(Ok(read @ 1..)) = pipe.as_mut().map(|pipe| pipe.read(&mut buf)) {
-            if tell.send(said(buf[..read].to_vec())).is_err() {
-                return;
-            }
-        }
+        // Until its end, or nobody listens.
+        while let Some(Ok(read @ 1..)) = pipe.as_mut().map(|pipe| pipe.read(&mut buf))
+            && tell.send(said(buf[..read].to_vec())).is_ok()
+        {}
         let _ = tell.send(Said::Closed);
     });
 }
@@ -513,7 +512,7 @@ pub(crate) mod fake {
     use std::cell::RefCell;
     use std::ffi::OsString;
     use std::path::PathBuf;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     thread_local! {
         static PROGRAM: RefCell<Option<OsString>> = const { RefCell::new(None) };
@@ -579,16 +578,12 @@ pub(crate) mod fake {
     }
 
     impl Fake {
-        /// The first pid the fake wrote to `name`, within 5 s.
+        /// The first pid the fake wrote to `name`, looked for every 10 ms for 5 s at most.
         fn pid(&self, name: &str) -> Option<i32> {
-            let started = Instant::now();
-            while started.elapsed() < Duration::from_secs(5) {
-                if let Some(&pid) = self.pids(name).first() {
-                    return Some(pid);
-                }
+            (0..500).find_map(|_| {
                 std::thread::sleep(Duration::from_millis(10));
-            }
-            None
+                self.pids(name).first().copied()
+            })
         }
 
         /// Every pid the fake wrote to `name`, a line each.
@@ -613,14 +608,11 @@ pub(crate) mod fake {
     pub fn ended(pid: i32) -> bool {
         use nix::sys::signal::kill;
         use nix::unistd::Pid;
-        let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(5) {
-            if kill(Pid::from_raw(pid), None) == Err(nix::errno::Errno::ESRCH) {
-                return true;
-            }
+        // Asked every 10 ms, for 5 s at most.
+        (0..500).any(|_| {
             std::thread::sleep(Duration::from_millis(10));
-        }
-        false
+            kill(Pid::from_raw(pid), None) == Err(nix::errno::Errno::ESRCH)
+        })
     }
 
     impl Drop for Fake {
@@ -692,6 +684,17 @@ mod tests {
         );
         let failed = output_within(tmp.path(), &["nope"], &[0], Duration::from_secs(30));
         assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::Other);
+        // A git that hangs is killed, and has been waited for by the time the error comes.
+        #[cfg(unix)]
+        {
+            let hung = fake::on("version", fake::Act::Hang);
+            let time = Duration::from_millis(300);
+            let err = output_within(tmp.path(), &["version"], &[0], time).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+            let git = nix::unistd::Pid::from_raw(hung.hung());
+            let gone = Err(nix::errno::Errno::ESRCH);
+            assert_eq!(nix::sys::signal::kill(git, None), gone);
+        }
         // No time at all is past its time at once: never "no limit".
         let none = output_within(tmp.path(), &["version"], &[0], Duration::ZERO).unwrap_err();
         assert_eq!(

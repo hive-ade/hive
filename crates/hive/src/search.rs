@@ -293,6 +293,8 @@ mod tests {
     fn records_are_counted_as_they_come() {
         let mut records = Records::default();
         // Not whole yet.
+        assert!(!records.past_limit(b"a"));
+        assert!(!records.past_limit(b"a\x001"));
         assert!(!records.past_limit(b"a\x001\x00t"));
         assert_eq!(records, Records::default());
         let mut out = b"a\x001\x00t\n".to_vec();
