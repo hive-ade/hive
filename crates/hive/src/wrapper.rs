@@ -312,6 +312,8 @@ pub(crate) fn write_atomic(path: &Path, contents: &[u8], mode: u32) -> io::Resul
         .open(&tmp)?;
     file.write_all(contents)?;
     crate::mode::set(&file, mode)?;
+    // Closed before it becomes the program: one still open for writing cannot run (ETXTBSY).
+    drop(file);
     std::fs::rename(&tmp, path)
 }
 
