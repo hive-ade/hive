@@ -321,7 +321,6 @@ pub fn check_account(account: &GhAccount) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     #[cfg(unix)]
-    #[cfg(unix)]
     use std::path::PathBuf;
 
     use super::*;

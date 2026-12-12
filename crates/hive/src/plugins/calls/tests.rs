@@ -1042,9 +1042,8 @@ async fn the_store_holds_exactly_its_most() {
 async fn a_program_that_cannot_start_or_be_read_fails() {
     let env = Env::new();
     // Found and runnable, but its interpreter is not there: the start itself fails.
-    env.program("broken", "");
     let broken = env.bin().join("broken");
-    std::fs::write(&broken, "#!/nonexistent/sh\n").unwrap();
+    crate::program::write_program(&broken, "#!/nonexistent/sh\n");
     let granted = current(process(&["broken"]));
     let run = json!({"program": "broken", "args": [], "cwd": env.at()});
     let Answer::Error(why) = env.ask(granted, "run", run).await else {

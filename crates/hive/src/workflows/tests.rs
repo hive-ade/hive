@@ -439,16 +439,8 @@ fn a_start_is_refused_with_ghs_message_or_before_it_runs() {
     assert_eq!(setup.calls().len(), calls + 3);
 }
 
-/// An executable file written by a `sh` of its own: a file this process writes can be held
-/// open by a child another test thread forks meanwhile, and running it then fails with
-/// "Text file busy" (Linux).
+/// An executable file, written by [`crate::program::write_program`] ("Text file busy").
 #[cfg(unix)]
 fn executable(path: &Path, body: &str) {
-    let written = std::process::Command::new("sh")
-        .args(["-c", r#"printf '%s' "$1" > "$2" && chmod 755 "$2""#, "sh"])
-        .arg(body)
-        .arg(path)
-        .status()
-        .unwrap();
-    assert!(written.success());
+    crate::program::write_program(path, body);
 }

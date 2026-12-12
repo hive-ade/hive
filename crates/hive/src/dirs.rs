@@ -458,18 +458,11 @@ mod tests {
         )
     }
 
-    /// Written by a `sh` of its own: a file this process writes can be held open by a child
-    /// another test thread forks meanwhile, and running it then fails with "Text file busy".
+    /// Written by [`crate::program::write_program`] ("Text file busy").
     #[cfg(unix)]
     fn script(dir: &Path, name: &str, body: &str) -> String {
         let path = dir.join(name);
-        let written = std::process::Command::new("sh")
-            .args(["-c", r#"printf '%s\n' "$1" > "$2" && chmod 755 "$2""#, "sh"])
-            .arg(format!("#!/bin/sh\n{body}"))
-            .arg(&path)
-            .status()
-            .unwrap();
-        assert!(written.success());
+        crate::program::write_program(&path, format!("#!/bin/sh\n{body}\n"));
         path.display().to_string()
     }
 
