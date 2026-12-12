@@ -3421,6 +3421,34 @@ mod tests {
         state.with_health(&mut added, false);
         assert!(matches!(added, Control::ProjectAdded { .. }));
         assert!(state.sent().changed(&folder.display().to_string(), &None));
+
+        // Every reply of one project gives its worktrees their status.
+        use crate::health::tests::{commit, run};
+        let root = crate::paths::canonical(elsewhere.path()).unwrap().join("r");
+        std::fs::create_dir(&root).unwrap();
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        let path = root.display().to_string();
+        let project = state.projects.add(&path).unwrap();
+        assert_eq!(project.worktrees[0].status, None);
+        let replies = [
+            Control::ProjectCreated {
+                project: project.clone(),
+                path: path.clone(),
+            },
+            Control::WorktreeRenamed {
+                project: project.clone(),
+                from: path.clone(),
+                path: path.clone(),
+            },
+        ];
+        for mut reply in replies {
+            state.with_health(&mut reply, false);
+            let sent = serde_json::to_value(&reply).unwrap();
+            let status = &sent["project"]["worktrees"][0]["status"];
+            assert_eq!(status["changes"], 0, "{sent}");
+            assert_eq!(status["merged"], false, "{sent}");
+        }
     }
 
     #[test]
