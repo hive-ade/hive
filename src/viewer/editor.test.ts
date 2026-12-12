@@ -16,6 +16,7 @@ import {
   createViewer,
   type Editor,
   editorSearchKeymap,
+  editorSpace,
   restoreView,
   revealAt,
   revealLine,
@@ -215,6 +216,23 @@ test("the editor is editable text that reports edits, selections and Ctrl+S", ()
   const undo = new KeyboardEvent("keydown", { key: "z", ctrlKey: true });
   runScopeHandlers(view, undo, "editor");
   expect(view.state.doc.toString()).toBe("one\r\ntwo\n");
+});
+
+test("the editor's tooltips go within its own box, the part of it in the window (32.18)", () => {
+  const { view } = editing("x");
+  const page = document.documentElement;
+  Object.defineProperty(page, "clientWidth", { value: 1000, configurable: true });
+  Object.defineProperty(page, "clientHeight", { value: 700, configurable: true });
+  view.dom.getBoundingClientRect = () =>
+    DOMRect.fromRect({ x: 200, y: 40, width: 500, height: 600 });
+  expect(editorSpace(view)).toEqual({ left: 200, top: 40, right: 700, bottom: 640 });
+  // Past the window's edges: the window's.
+  view.dom.getBoundingClientRect = () =>
+    DOMRect.fromRect({ x: -10, y: -20, width: 1200, height: 900 });
+  expect(editorSpace(view)).toEqual({ left: 0, top: 0, right: 1000, bottom: 700 });
+  // The window's own sizes back.
+  Reflect.deleteProperty(page, "clientWidth");
+  Reflect.deleteProperty(page, "clientHeight");
 });
 
 test("Mod-f opens the search panel on top; next and previous select the matches (18.38)", () => {

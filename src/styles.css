@@ -5794,8 +5794,10 @@ button.link:hover {
 }
 
 /* A language server's hover (30.4a): the Markdown view's text in a box over the name, as a
-   context menu's; a long one scrolls inside it. */
+   context menu's; a long one scrolls inside it. Shorter than its text when the editor's box
+   leaves it less room (CodeMirror sets its height, 32.18): the box scrolls. */
 .cm-tooltip.cm-tooltip-hover {
+  overflow: auto;
   background: var(--panel);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
@@ -6680,10 +6682,11 @@ button.link:hover {
 
 /* Completion (31.5, after Zed): the server's items in the hover's box, in the editor's font,
    about a dozen rows then a scroll; each label's typed characters in bold, its detail after it
-   dimmer, one line clipped. The list as wide as its widest row within its limits, never squeezed
-   by the window's edge (CodeMirror moves it left instead, 32.11). The selected item's docs in a
-   box of their own beside the list, on the line's side (`placeDocs`). The base theme's colours
-   (its blue selection) never win. */
+   dimmer, one line clipped. The list as wide as its widest label within its limits, never
+   squeezed by the editor's edge (CodeMirror moves it left instead, 32.11): a detail takes what
+   the labels leave and ends in an ellipsis, so a long one never widens the list (32.18, as Zed).
+   The selected item's docs in a box of their own beside the list, on the line's side
+   (`placeDocs`). The base theme's colours (its blue selection) never win. */
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete.completion-popup {
   width: max-content;
   background: var(--panel);
@@ -6702,9 +6705,19 @@ button.link:hover {
 }
 
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete.completion-popup > ul > li {
+  display: flex;
+  align-items: baseline;
   padding: 1px var(--space-3);
   line-height: var(--lh-code);
   color: var(--text);
+}
+
+/* Clipped only when it alone passes the list's 560 px. */
+.completion-popup .cm-completionLabel {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete.completion-popup > ul > li[aria-selected] {
@@ -6717,7 +6730,14 @@ button.link:hover {
   text-decoration: none;
 }
 
+/* No width of its own (`width: 0`), so the list's comes from the labels; it grows into what
+   they leave. */
 .completion-popup .cm-completionDetail {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-left: var(--space-4);
   font-style: normal;
   color: var(--text-2);

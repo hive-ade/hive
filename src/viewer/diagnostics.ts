@@ -220,6 +220,8 @@ const look = EditorView.theme({
   },
   // At the cursor (the keymap's), a tooltip of its own: the theme's surface, as the hover's.
   ".cm-tooltip.cm-diagnostic-tooltip": {
+    // Shorter than its text when the editor's box leaves less room (32.18): it scrolls.
+    overflow: "auto",
     backgroundColor: "var(--panel)",
     border: "var(--border-w) solid var(--border)",
     borderRadius: "var(--radius-md)",

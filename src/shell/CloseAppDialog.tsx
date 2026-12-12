@@ -5,6 +5,7 @@ import { type HiveState, hostView, openModal, useHive } from "../store";
 import { transport } from "../transport";
 import { closeWindow } from "../window";
 import { CloseIcon } from "./icons";
+import { showModal } from "./WorktreeMenu";
 
 const cancel = () => openModal(null);
 
@@ -114,12 +115,8 @@ export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
     <dialog
       className="dialog"
       aria-labelledby="close-app-title"
-      ref={(dialog) => {
-        if (dialog && !dialog.open) {
-          dialog.showModal();
-          dialog.querySelector<HTMLButtonElement>(".primary")?.focus();
-        }
-      }}
+      // Opens on Cancel (32.18): Enter closes it, never quits or restarts by accident.
+      ref={showModal(".secondary")}
       onClose={cancel}
     >
       <form
