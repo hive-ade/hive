@@ -196,7 +196,8 @@ fn serve<C: Credentials>(
 }
 
 /// What a launch sent: at most [`LIMIT`] bytes, all read within [`WAIT`] of its connection
-/// being taken; none from another user, past the wait, or when reading fails. The connection is closed before the launch is acted on.
+/// being taken; none from another user, past the wait, or when reading fails. The connection is
+/// closed before the launch is acted on.
 fn read<C: Credentials>(credentials: &C, stream: UnixStream) -> Option<Vec<u8>> {
     if !ours(credentials, &stream) {
         return None;
