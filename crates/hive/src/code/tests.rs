@@ -967,6 +967,9 @@ async fn a_server_started_again_leaves_another_worktrees_files_open_at_theirs() 
     let mut fixture = Fixture::new(&[]);
     fixture.open("a.fk", "x");
     fixture.status(CodeState::Ready).await;
+    // Ready is told as `a.fk` is queued for `w`'s server, which logs it in its own time: `v`'s
+    // server, a process of its own sharing the log, starts once it is there.
+    fixture.logged("textDocument/didOpen", 1).await;
     fixture.open_in("v", "b.fk", Some("y"));
     fixture.status(CodeState::Ready).await;
     fixture.logged("textDocument/didOpen", 2).await;
