@@ -5109,8 +5109,8 @@ pub mod tray;
 #[cfg(test)]
 mod tests;
 
-/// Writes the fake programs tests run (R31.1.1).
-#[cfg(unix)]
+/// Writes the fake programs tests run (R31.1.1). On Windows too: the bridge script's tests
+/// (`ScriptHome`) are built there.
 #[cfg(test)]
 #[path = "../../crates/hive/tests/support/program.rs"]
 mod program;
