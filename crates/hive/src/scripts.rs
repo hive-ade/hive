@@ -345,24 +345,25 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_file_that_cannot_be_read_is_never_saved_over() {
-        use std::os::unix::fs::PermissionsExt;
+        // A folder in its place: unreadable as root too (the permissions case is
+        // `json_store`'s).
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("ports.json");
-        std::fs::write(&file, r#"{"/a":20000}"#).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if nix::unistd::geteuid().is_root() {
-            return;
-        }
+        std::fs::create_dir(&file).unwrap();
+        std::fs::write(file.join("kept"), "x").unwrap();
         let ports = Ports::new(file.clone());
-        assert!(ports.port("/b").is_err());
+        let err = ports.port("/b").unwrap_err();
+        assert!(
+            err.to_string().ends_with(", so it is not written over"),
+            "{err}"
+        );
         ports.forget(&["/a".into()]).unwrap();
         assert!(ports.port("/b").is_err());
         assert_eq!(crate::json_store::warnings().len(), 1);
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"/a":20000}"#);
+        assert_eq!(std::fs::read_to_string(file.join("kept")).unwrap(), "x");
+        assert!(!tmp.path().join("ports.json.corrupt").exists());
     }
 
     #[test]

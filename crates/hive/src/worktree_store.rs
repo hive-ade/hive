@@ -314,21 +314,16 @@ mod tests {
         assert_eq!(crate::json_store::warnings().len(), 1);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_file_that_cannot_be_read_is_never_saved_over() {
-        use std::os::unix::fs::PermissionsExt;
+        // A folder in its place: unreadable as root too (the permissions case is
+        // `json_store`'s).
         let tmp = tempfile::tempdir().unwrap();
-        let (a, b) = (folder(&tmp, "a"), folder(&tmp, "b"));
+        let a = folder(&tmp, "a");
         let file = tmp.path().join("store.json");
+        std::fs::create_dir(&file).unwrap();
+        std::fs::write(file.join("kept"), "x").unwrap();
         let store = Store::new(file.clone(), 4096);
-        store.update(&a, |d| d.extend(data(&[("x", "1")]))).unwrap();
-        store.update(&b, |d| d.extend(data(&[("y", "2")]))).unwrap();
-        let saved = std::fs::read(&file).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if nix::unistd::geteuid().is_root() {
-            return;
-        }
         assert_eq!(store.get(&a), data(&[]));
         let err = store
             .update(&a, |d| d.extend(data(&[("z", "3")])))
@@ -341,8 +336,7 @@ mod tests {
         // Nothing it can see to drop: left alone.
         store.forget(std::slice::from_ref(&a)).unwrap();
         assert_eq!(crate::json_store::warnings().len(), 1);
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert_eq!(std::fs::read(&file).unwrap(), saved);
+        assert_eq!(std::fs::read_to_string(file.join("kept")).unwrap(), "x");
         assert!(!tmp.path().join("store.json.corrupt").exists());
     }
 }
