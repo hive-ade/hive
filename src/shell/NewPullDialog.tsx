@@ -1,12 +1,9 @@
 import { useEffect, useState } from "react";
 import type { PushTarget } from "../git";
 import { setPullBusy } from "../pulls";
-import { findWorktree, openModal, owner, useHive } from "../store";
+import { findWorktree, owner, useHive } from "../store";
 import { transport } from "../transport";
-import { CloseIcon } from "./icons";
-import { showModal } from "./WorktreeMenu";
-
-const close = () => openModal(null);
+import { Dialog } from "../ui/Dialog";
 
 /** Whether the branch has work GitHub lacks: no upstream yet, commits ahead, or not known. */
 export const needsPush = (target: PushTarget | undefined) =>
@@ -39,87 +36,73 @@ export function NewPullDialog() {
   }, [path]);
   if (!w || !project) return null;
   return (
-    <dialog
-      className="dialog"
-      aria-labelledby="new-pull-title"
-      ref={showModal("input[name=title]")}
-      onClose={close}
+    <Dialog
+      focus="input[name=title]"
+      onSubmit={() => {
+        setPullBusy({ project: project.id, number: null, action: "create" });
+        const to = offer && push ? (target?.at ?? null) : null;
+        void transport.createPull(w.path, title, body, base, draft, to);
+      }}
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          setPullBusy({ project: project.id, number: null, action: "create" });
-          const to = offer && push ? (target?.at ?? null) : null;
-          void transport.createPull(w.path, title, body, base, draft, to);
-        }}
-      >
-        <header>
-          <h2 id="new-pull-title">Create pull request</h2>
-          <button type="button" className="ghost" title="Close (Esc)" onClick={close}>
-            <CloseIcon />
-          </button>
-        </header>
-        <div className="dialog-body">
-          <p className="hint">
-            From <b>{w.branch}</b>.
-          </p>
-          <div className="field">
-            <label htmlFor="new-pull-title-input">Title</label>
-            <input
-              id="new-pull-title-input"
-              name="title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              maxLength={256}
-              autoComplete="off"
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="new-pull-base">Into</label>
-            <input
-              id="new-pull-base"
-              value={base}
-              onChange={(e) => setBase(e.target.value)}
-              spellCheck={false}
-              autoComplete="off"
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="new-pull-body">Description</label>
-            <textarea
-              id="new-pull-body"
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              rows={8}
-            />
-          </div>
-          <label className="checkbox">
-            <input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} />
-            Draft
-          </label>
-          {offer && target && (
-            <label className="checkbox">
-              <input type="checkbox" checked={push} onChange={(e) => setPush(e.target.checked)} />
-              {target.set_upstream
-                ? `Push ${target.branch} to ${target.target} first: it is not on GitHub yet`
-                : `Push ${target.branch} to ${target.target} first${target.ahead ? ` (${target.ahead} ${target.ahead === 1 ? "commit" : "commits"} not pushed)` : ""}`}
-            </label>
-          )}
-          {error && (
-            <span className="field-error" role="alert">
-              {error}
-            </span>
-          )}
+      <Dialog.Header>Create pull request</Dialog.Header>
+      <Dialog.Body>
+        <p className="hint">
+          From <b>{w.branch}</b>.
+        </p>
+        <div className="field">
+          <label htmlFor="new-pull-title-input">Title</label>
+          <input
+            id="new-pull-title-input"
+            name="title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={256}
+            autoComplete="off"
+          />
         </div>
-        <footer>
-          <button type="button" className="secondary" onClick={close}>
-            Cancel
-          </button>
-          <button type="submit" className="primary" disabled={busy || !title.trim()}>
-            {busy ? "Creating…" : "Create"}
-          </button>
-        </footer>
-      </form>
-    </dialog>
+        <div className="field">
+          <label htmlFor="new-pull-base">Into</label>
+          <input
+            id="new-pull-base"
+            value={base}
+            onChange={(e) => setBase(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="new-pull-body">Description</label>
+          <textarea
+            id="new-pull-body"
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            rows={8}
+          />
+        </div>
+        <label className="checkbox">
+          <input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} />
+          Draft
+        </label>
+        {offer && target && (
+          <label className="checkbox">
+            <input type="checkbox" checked={push} onChange={(e) => setPush(e.target.checked)} />
+            {target.set_upstream
+              ? `Push ${target.branch} to ${target.target} first: it is not on GitHub yet`
+              : `Push ${target.branch} to ${target.target} first${target.ahead ? ` (${target.ahead} ${target.ahead === 1 ? "commit" : "commits"} not pushed)` : ""}`}
+          </label>
+        )}
+        {error && (
+          <span className="field-error" role="alert">
+            {error}
+          </span>
+        )}
+      </Dialog.Body>
+      <Dialog.Footer>
+        <Dialog.Cancel />
+        <button type="submit" className="primary" disabled={busy || !title.trim()}>
+          {busy ? "Creating…" : "Create"}
+        </button>
+      </Dialog.Footer>
+    </Dialog>
   );
 }

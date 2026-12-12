@@ -7,17 +7,14 @@ import {
   type HostAccounts,
   hostAccounts,
   mayOwn,
-  openModal,
   spaceAccount,
   switchedHost,
   useHive,
 } from "../store";
 import { transport } from "../transport";
+import { Dialog } from "../ui/Dialog";
 import { Select } from "../ui/Select";
 import { HostPicker } from "./Hosts";
-import { CloseIcon } from "./icons";
-
-const close = () => openModal(null);
 
 /**
  * Shows `host`, picked as a new space's place (27.8), with the dialog left open: the space and
@@ -278,94 +275,77 @@ export function SpaceDialog({ editing }: { editing: boolean }) {
   const hosts = useHive((s) => !editing && Object.keys(s.links).length > 0);
   const host = useHive((s) => s.host);
   return (
-    <dialog
-      className="dialog"
-      aria-labelledby="space-title"
-      ref={(dialog) => {
-        if (dialog && !dialog.open) dialog.showModal();
+    <Dialog
+      onSubmit={() => {
+        if (space) void transport.updateSpace(space.id, name, env);
+        else void transport.createSpace(name, env);
       }}
-      onClose={close}
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (space) void transport.updateSpace(space.id, name, env);
-          else void transport.createSpace(name, env);
-        }}
-      >
-        <header>
-          <h2 id="space-title">{title}</h2>
-          <button type="button" className="ghost" title="Close (Esc)" onClick={close}>
-            <CloseIcon />
-          </button>
-        </header>
-        <div className="dialog-body">
-          <div className="field">
-            <label htmlFor="space-name">Name</label>
+      <Dialog.Header>{title}</Dialog.Header>
+      <Dialog.Body>
+        <div className="field">
+          <label htmlFor="space-name">Name</label>
+          <input
+            id="space-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Work"
+            autoComplete="off"
+          />
+        </div>
+        {hosts && (
+          <HostPicker
+            value={host}
+            onChange={(picked) => {
+              // A Claude account is one host's own (27.11): another host starts on its default.
+              if (picked !== host) setEnv((e) => ({ ...e, claude_account: null }));
+              showHostHere(picked);
+            }}
+          />
+        )}
+        <ClaudeAccountField env={env} setEnv={setEnv} />
+        {FIELDS.map((f) => (
+          <div className="field" key={f.key}>
+            <label htmlFor={`space-${f.key}`}>{f.label}</label>
             <input
-              id="space-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Work"
+              id={`space-${f.key}`}
+              value={env[f.key] ?? ""}
+              onChange={(e) => setEnv({ ...env, [f.key]: e.target.value || null })}
+              placeholder={f.placeholder}
+              spellCheck={false}
               autoComplete="off"
             />
+            <p className="field-help">{f.help}</p>
           </div>
-          {hosts && (
-            <HostPicker
-              value={host}
-              onChange={(picked) => {
-                // A Claude account is one host's own (27.11): another host starts on its default.
-                if (picked !== host) setEnv((e) => ({ ...e, claude_account: null }));
-                showHostHere(picked);
-              }}
-            />
-          )}
-          <ClaudeAccountField env={env} setEnv={setEnv} />
-          {FIELDS.map((f) => (
-            <div className="field" key={f.key}>
-              <label htmlFor={`space-${f.key}`}>{f.label}</label>
-              <input
-                id={`space-${f.key}`}
-                value={env[f.key] ?? ""}
-                onChange={(e) => setEnv({ ...env, [f.key]: e.target.value || null })}
-                placeholder={f.placeholder}
-                spellCheck={false}
-                autoComplete="off"
-              />
-              <p className="field-help">{f.help}</p>
-            </div>
-          ))}
-          <GhAccountField env={env} setEnv={setEnv} />
-          <IdentityWarning env={env} setEnv={setEnv} />
-          {error && (
-            <span className="field-error" role="alert">
-              {error}
-            </span>
-          )}
-          <p className="field-help">
-            Applies to terminals opened from now on. Agents of every space keep alerting.
-          </p>
-        </div>
-        <footer>
-          {space && (
-            <button
-              type="button"
-              className="secondary space-delete"
-              disabled={!empty}
-              title={empty ? undefined : "Only a space without projects can be deleted"}
-              onClick={() => void transport.deleteSpace(space.id)}
-            >
-              Delete space
-            </button>
-          )}
-          <button type="button" className="secondary" onClick={close}>
-            Cancel
+        ))}
+        <GhAccountField env={env} setEnv={setEnv} />
+        <IdentityWarning env={env} setEnv={setEnv} />
+        {error && (
+          <span className="field-error" role="alert">
+            {error}
+          </span>
+        )}
+        <p className="field-help">
+          Applies to terminals opened from now on. Agents of every space keep alerting.
+        </p>
+      </Dialog.Body>
+      <Dialog.Footer>
+        {space && (
+          <button
+            type="button"
+            className="secondary space-delete"
+            disabled={!empty}
+            title={empty ? undefined : "Only a space without projects can be deleted"}
+            onClick={() => void transport.deleteSpace(space.id)}
+          >
+            Delete space
           </button>
-          <button type="submit" className="primary">
-            {editing ? "Save" : "Create space"}
-          </button>
-        </footer>
-      </form>
-    </dialog>
+        )}
+        <Dialog.Cancel />
+        <button type="submit" className="primary">
+          {editing ? "Save" : "Create space"}
+        </button>
+      </Dialog.Footer>
+    </Dialog>
   );
 }
