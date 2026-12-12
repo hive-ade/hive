@@ -24,13 +24,22 @@ const show = (page: Page, rows: [string, string | null][]) =>
     });
   }, rows);
 
-/** Each row starts at or below the end of the one before it. */
+/**
+ * Each row starts at or below the end of the one before it. A row new to the list is placed at
+ * the estimated height until the virtualizer has measured it, a render later, so the boxes are
+ * read until they settle (each overlap as [row, its top, the bottom above]); a size left at
+ * another session's index (16.2) never settles and fails.
+ */
 async function noOverlap(rows: Locator, titles: string[]) {
   await expect(rows.locator(".session-title .label")).toHaveText(titles);
-  const boxes = await rows.evaluateAll((li) => li.map((e) => e.getBoundingClientRect().toJSON()));
-  for (let i = 1; i < boxes.length; i++) {
-    expect(boxes[i].top).toBeGreaterThanOrEqual(boxes[i - 1].bottom - 0.5);
-  }
+  const overlaps = () =>
+    rows.evaluateAll((li) => {
+      const boxes = li.map((e) => e.getBoundingClientRect());
+      return boxes.flatMap((box, i) =>
+        i > 0 && box.top < boxes[i - 1].bottom - 0.5 ? [[i, box.top, boxes[i - 1].bottom]] : [],
+      );
+    });
+  await expect.poll(overlaps).toEqual([]);
 }
 
 // 16.2: a row's measured height follows its session when the list reorders or filters.
