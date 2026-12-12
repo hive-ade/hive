@@ -31,6 +31,7 @@ CI is the authority: a task merges only when CI is green on its branch tip. The 
 - #37: domain logic in Rust. The frontend renders service messages, keeps UI state and sends actions; no path/git/worktree/state logic in TS.
 - New service request: `Control` variant in `hive-protocol` → handler in `hive::daemon` → app command in `src-tauri/src/lib.rs`, registered in `main.rs` → `Transport` method → the browser mock handles it. Keep the message catalog in `docs/architecture.md` exact.
 - Tests never touch the real environment (temp HOME/XDG via `common::Env`); never run the real `claude`.
+- A fake program a Rust test runs (a script, or a copy of a binary) is written with `crate::program::write_program` (`crates/hive/tests/support/program.rs`), never `std::fs::write`/`std::fs::copy` and a mode: on Linux, a child another test thread forks meanwhile holds the file open, and running it fails with "Text file busy" (R31.1.1). Clippy cannot tell a test's program from other files, so this note is the guard.
 - Dependencies only through the CLI; add only what the orchestrator announced, and list anything else you had to add, with the reason, in your report.
 
 ## Finishing (CLAUDE.md rule 4: you own your work, conflicts included)

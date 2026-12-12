@@ -347,7 +347,6 @@ fn current_input(now: u64) -> Value {
 
 #[tokio::test]
 async fn a_terminal_of_another_accounts_space_shows_that_accounts_usage() {
-    use std::os::unix::fs::PermissionsExt;
     let repo = crate::worktree::Repo::new();
     let env = &repo.env;
     let mut daemon = env.daemon();
@@ -372,8 +371,7 @@ async fn a_terminal_of_another_accounts_space_shows_that_accounts_usage() {
          sh -c \"$command\" < '{}'\necho \"<status $?>\"\n",
         input.display()
     );
-    std::fs::write(fake.join("claude"), script).unwrap();
-    std::fs::set_permissions(fake.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&fake.join("claude"), script);
 
     // An account with its own statusline, the current space's (22.5).
     let work = env.path("data/hive/accounts/work");

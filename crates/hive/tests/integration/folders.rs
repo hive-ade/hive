@@ -140,10 +140,7 @@ async fn a_new_project_whose_git_init_fails_says_so_and_its_folder_stays() {
         "#!/bin/sh\ncase \"$*\" in *' init -q') echo nope >&2; exit 1;; esac\nexec '{}' \"$@\"\n",
         real.display()
     );
-    std::fs::write(bin.join("git"), script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    let mode = std::fs::Permissions::from_mode(0o755);
-    std::fs::set_permissions(bin.join("git"), mode).unwrap();
+    crate::program::write_program(&bin.join("git"), script);
     let path = std::env::join_paths(
         std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )

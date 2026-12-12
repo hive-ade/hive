@@ -428,9 +428,7 @@ mod tests {
         let sha = run(dir, &args, signed.as_bytes(), &[0], OUTPUT_LIMIT).unwrap();
         git(&["update-ref", "HEAD", String::from_utf8(sha).unwrap().trim()]);
         let gpg = dir.join("gpg");
-        std::fs::write(&gpg, "#!/bin/sh\ntouch \"$0.ran\"\n").unwrap();
-        std::fs::set_permissions(&gpg, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        crate::program::write_program(&gpg, "#!/bin/sh\ntouch \"$0.ran\"\n");
         git(&["config", "gpg.program", gpg.to_str().unwrap()]);
         git(&["config", "log.showSignature", "true"]);
         git(&["log", "-1", "--format=%ct", "HEAD", "--"]);
@@ -442,9 +440,7 @@ mod tests {
     fn fake_git(dir: &Path) -> PathBuf {
         std::fs::create_dir_all(dir).unwrap();
         let git = dir.join("git");
-        std::fs::write(&git, "#!/bin/sh\ntouch \"$0.ran\"\n").unwrap();
-        std::fs::set_permissions(&git, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        crate::program::write_program(&git, "#!/bin/sh\ntouch \"$0.ran\"\n");
         git
     }
 

@@ -13,8 +13,7 @@ use crate::worktree::Repo;
 fn script(dir: &Path, name: &str, body: &str) {
     use std::os::unix::fs::PermissionsExt;
     let file = dir.join(name);
-    std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&file, format!("#!/bin/sh\n{body}\n"));
 }
 
 /// The folder of the first `name` on the tests' `PATH`.

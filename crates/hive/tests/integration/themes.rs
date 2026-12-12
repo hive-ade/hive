@@ -85,8 +85,7 @@ async fn the_themes_follow_their_folder_and_the_settings() {
     write(&dir.join("broken.json"), "{'name': ");
     let tools = env.path("tools");
     std::fs::create_dir(&tools).unwrap();
-    std::fs::write(tools.join("wslpath"), "#!/bin/sh\necho \"W:$2\"\n").unwrap();
-    std::fs::set_permissions(tools.join("wslpath"), PermissionsExt::from_mode(0o755)).unwrap();
+    crate::program::write_program(&tools.join("wslpath"), "#!/bin/sh\necho \"W:$2\"\n");
     let mut daemon = env.daemon_with(
         env.hive()
             .env("PATH", format!("{}:/usr/bin:/bin", tools.display())),

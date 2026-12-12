@@ -2,7 +2,6 @@
 //! input and answers as told): never the real one (CLAUDE.md rule 5). Unix only.
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use super::*;
@@ -17,8 +16,7 @@ fn security(dir: &Path, status: i32, out: &str, err: &str) -> Keychain {
         "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{dir}/args'\ncat > '{dir}/input'\nprintf '{out}'\nprintf '{err}' >&2\nexit {status}\n",
         dir = dir.display()
     );
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&program, script);
     Keychain { program }
 }
 
@@ -159,8 +157,7 @@ fn a_keychain_that_does_not_answer_in_time_is_left() {
     let program = dir.path().join("security");
     let marker = dir.path().join("answered");
     let script = format!("#!/bin/sh\nsleep 3\ntouch '{}'\n", marker.display());
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&program, script);
     let slow = Keychain { program };
     let started = Instant::now();
     let late = slow

@@ -149,10 +149,8 @@ async fn the_archive_script_runs_before_a_removal_and_can_cancel_it() {
 
 /// Writes an executable `sh` script `name` in `dir`.
 fn script(dir: &std::path::Path, name: &str, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let file = dir.join(name);
-    std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&file, format!("#!/bin/sh\n{body}\n"));
 }
 
 #[tokio::test]

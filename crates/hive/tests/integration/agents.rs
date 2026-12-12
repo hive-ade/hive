@@ -1584,7 +1584,6 @@ async fn an_interrupt_in_the_transcript_waits_for_you_and_a_compaction_keeps_the
 /// on macOS a reader that opens a FIFO already open by another reader and a writer never sees
 /// its end once the writer closes, nor can a writer open it again, so that git hung on.
 fn hanging_git(env: &crate::common::Env) -> std::process::Command {
-    use std::os::unix::fs::PermissionsExt;
     let path = std::env::var_os("PATH").unwrap();
     let real = std::env::split_paths(&path)
         .map(|dir| dir.join("git"))
@@ -1601,8 +1600,7 @@ fn hanging_git(env: &crate::common::Env) -> std::process::Command {
          exec '{}' \"$@\"\n",
         real.display()
     );
-    std::fs::write(bin.join("git"), script).unwrap();
-    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&bin.join("git"), script);
     let mut dirs = vec![bin];
     dirs.extend(std::env::split_paths(&path));
     let mut hive = env.hive();

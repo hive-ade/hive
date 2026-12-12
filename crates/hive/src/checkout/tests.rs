@@ -324,8 +324,7 @@ esac
 "#
     );
     let program = tmp.path().join("gh");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&program, script);
     let gh = Gh {
         program: program.into(),
         path: "/usr/bin:/bin".into(),

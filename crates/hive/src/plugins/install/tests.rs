@@ -1636,14 +1636,12 @@ fn an_update_is_offered_only_past_a_known_installed_version() {
 /// `dir/checked`, then runs `body`.
 #[cfg(unix)]
 fn checker(dir: &Path, name: &str, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = dir.join(name);
     let script = format!(
         "#!/bin/sh\nprintf '%s' \"$2\" > '{}'\n{body}\n",
         dir.join("checked").display()
     );
-    fs::write(&path, script).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&path, script);
     path
 }
 

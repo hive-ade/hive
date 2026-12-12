@@ -57,6 +57,10 @@ mod locale;
 mod plugins;
 #[cfg(unix)]
 #[cfg(test)]
+#[path = "../support/program.rs"]
+mod program;
+#[cfg(unix)]
+#[cfg(test)]
 mod projects;
 #[cfg(unix)]
 #[cfg(test)]

@@ -144,10 +144,8 @@ impl Env {
 
     /// A program `name` in `bin` running `script` under `sh`.
     fn program(&self, name: &str, script: &str) {
-        use std::os::unix::fs::PermissionsExt;
         let at = self.bin().join(name);
-        std::fs::write(&at, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::program::write_program(&at, format!("#!/bin/sh\n{script}\n"));
     }
 
     /// Where its programs are, first on its `PATH`.

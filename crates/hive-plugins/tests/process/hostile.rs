@@ -140,9 +140,7 @@ impl Lab {
         std::os::unix::fs::symlink(other.join("secret"), work.join("peer")).unwrap();
         // A program that never ends on its own.
         let sleepy = bin.join("sleepy");
-        std::fs::write(&sleepy, "#!/bin/sh\nexec /bin/sleep 100\n").unwrap();
-        let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        std::fs::set_permissions(&sleepy, executable).unwrap();
+        crate::program::write_program(&sleepy, "#!/bin/sh\nexec /bin/sleep 100\n");
         let seen = Arc::new(Seen {
             followed: vec![work.clone(), other.clone()],
             bin,

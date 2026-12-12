@@ -145,9 +145,7 @@ impl Env {
             real.display()
         );
         let git = dir.join("git");
-        std::fs::write(&git, script).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::program::write_program(&git, script);
         CountingGit { dir, log }
     }
 

@@ -1,7 +1,6 @@
 //! Claude accounts (12.2): kept in the settings, given to new terminals, their sessions
 //! listed together, and made of the Claude config folders spaces had.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use hive_protocol::{Account, AccountDir, ClaudeLogin, Control, Role, Settings};
@@ -288,7 +287,6 @@ async fn the_account_selected_before_spaces_had_one_becomes_every_spaces() {
 
 #[tokio::test]
 async fn every_claude_in_a_terminal_gets_the_shared_plugin_which_settings_list_and_open() {
-    use std::os::unix::fs::PermissionsExt;
     let env = crate::common::Env::new();
     // A `wslpath`, and a `claude` that prints its arguments (never the real one), of the
     // test's own.
@@ -302,8 +300,7 @@ async fn every_claude_in_a_terminal_gets_the_shared_plugin_which_settings_list_a
         (tools.join("wslpath"), "#!/bin/sh\necho \"W:$2\"\n"),
         (fake.join("claude"), args),
     ] {
-        std::fs::write(&file, script).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::program::write_program(&file, script);
     }
     // First on the service's own `PATH`, which still finds the terminals' shell.
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -442,8 +439,7 @@ async fn each_account_says_whether_it_logged_in() {
     let done = r#"{"numStartups":1,"oauthAccount":{}}"#;
     std::fs::write(Path::new(&work).join(".claude.json"), done).unwrap();
     let claude = tools.join("claude");
-    std::fs::write(&claude, "").unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&claude, "");
     let logins = vec![
         login(None, "Default", true),
         login(Some(&work), "Work", true),

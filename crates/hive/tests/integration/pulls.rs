@@ -25,9 +25,7 @@ fn fake_gh(repo: &Repo, answer: &str) -> PathBuf {
         "#!/bin/sh\necho \"$1 $2 $3\" >> '{}'\ncase \"$1 $2\" in\n{answer}\nesac\n",
         log.display()
     );
-    std::fs::write(fake.join("gh"), script).unwrap();
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(fake.join("gh"), mode).unwrap();
+    crate::program::write_program(&fake.join("gh"), script);
     let fish = repo.env.path("config/fish");
     std::fs::create_dir_all(&fish).unwrap();
     let config = format!("set -gx PATH '{}' $PATH\n", fake.display());

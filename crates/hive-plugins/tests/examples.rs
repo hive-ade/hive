@@ -12,3 +12,9 @@
 #[cfg(test)]
 #[path = "examples/docker.rs"]
 mod docker;
+
+/// Writes the fake programs tests run (R31.1.1).
+#[cfg(unix)]
+#[cfg(test)]
+#[path = "../../hive/tests/support/program.rs"]
+mod program;

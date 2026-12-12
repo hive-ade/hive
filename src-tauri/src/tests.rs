@@ -868,16 +868,7 @@ impl ScriptHome {
     fn write(&self, path: &str, text: &str) {
         let path = self.0.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        // Written by a child shell, never through a descriptor of this process: a child that
-        // another test thread forks while this process holds the file open for writing keeps
-        // that descriptor until it execs, and running the script meanwhile fails with ETXTBSY.
-        let status = std::process::Command::new("/bin/sh")
-            .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
-            .arg(&path)
-            .arg(text)
-            .status()
-            .unwrap();
-        assert!(status.success());
+        crate::program::write_program(&path, text);
     }
 
     /// Runs the bridge script as `wsl.exe` would, with the given `$1` and `$2`.
@@ -4728,7 +4719,6 @@ fn a_tone_fails_without_a_player_or_a_folder() {
 #[cfg(unix)]
 #[test]
 fn afplay_gets_the_volume_and_the_file_as_separate_arguments() {
-    use std::os::unix::fs::PermissionsExt;
     let root = scratch("afplay");
     let program = root.join("afplay");
     let args = root.join("args");
@@ -4736,8 +4726,7 @@ fn afplay_gets_the_volume_and_the_file_as_separate_arguments() {
         "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}.tmp'\nmv '{0}.tmp' '{0}'\n",
         args.display()
     );
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&program, script);
     let play = afplay(program.clone());
     let file = root.join("a tone; echo x.wav");
     assert_eq!(play(&file, 0.25), Ok(()));
@@ -4757,7 +4746,6 @@ fn afplay_gets_the_volume_and_the_file_as_separate_arguments() {
 #[cfg(unix)]
 #[test]
 fn a_file_no_app_opens_opens_in_the_text_editor_or_says_so() {
-    use std::os::unix::fs::PermissionsExt;
     let root = scratch("open");
     let calls = root.join("calls");
     let fake = |name: &str, plain: u8, text: u8| {
@@ -4766,16 +4754,7 @@ fn a_file_no_app_opens_opens_in_the_text_editor_or_says_so() {
             "#!/bin/sh\nprintf '%s\\n' \"$@\" '' >> '{}'\n[ \"$1\" = -t ] && exit {text}\nexit {plain}\n",
             calls.display()
         );
-        // `cp` writes the program in its own process: a test thread forking meanwhile would
-        // inherit a write fd of ours to it, and running it would fail with ETXTBSY on Linux.
-        let source = root.join(format!("{name}.sh"));
-        std::fs::write(&source, script).unwrap();
-        let copied = std::process::Command::new("cp")
-            .arg(&source)
-            .arg(&program)
-            .status();
-        assert!(copied.unwrap().success());
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::program::write_program(&program, script);
         mac_open(program)
     };
     let file = root.join("a log; echo x.jsonl");

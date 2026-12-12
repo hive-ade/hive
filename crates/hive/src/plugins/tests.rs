@@ -1616,10 +1616,8 @@ fn only_the_plugins_in_use_give_their_themes_and_granted_servers() {
 /// <wasm>` as `$1 $2`.
 #[cfg(unix)]
 fn checker(dir: &Path, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = dir.join("hive-plugins");
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&path, format!("#!/bin/sh\n{body}\n"));
     path
 }
 

@@ -160,7 +160,9 @@ mod tests {
             None,
             "the stranger was killed"
         );
-        let _ = stranger.kill();
+        // Ended by its group, as `left` was: its `sleep` too, so no process outlives the test.
+        let group = nix::unistd::Pid::from_raw(stranger.id() as i32);
+        let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
         let _ = stranger.wait();
         // No folder: nothing to do.
         clean(tmp.path(), &runtime);

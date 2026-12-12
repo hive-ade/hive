@@ -419,12 +419,10 @@ async fn diagnostics_find_a_claude_installed_after_none_was_found() {
     let tools = env.path("tools");
     std::fs::create_dir_all(&tools).unwrap();
     let shell = tools.join("fish");
-    std::fs::write(
+    crate::program::write_program(
         &shell,
         "#!/bin/sh\n/bin/sleep 1\nprintf '%s\\n' \"$PATH\"\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let child = env
         .hive()
         .env("PATH", &tools)
@@ -450,8 +448,7 @@ async fn diagnostics_find_a_claude_installed_after_none_was_found() {
     assert_eq!(app.control().await, (0, diagnostics(None)));
     // Installed meanwhile: found on the `PATH` asked for again.
     let claude = tools.join("claude");
-    std::fs::write(&claude, "").unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&claude, "");
     app.send(0, Control::GetDiagnostics).await;
     let found = diagnostics(Some(claude.display().to_string()));
     assert_eq!(app.control().await, (0, found));
@@ -471,11 +468,8 @@ async fn the_users_shell_runs_only_once_its_path_is_needed() {
         "#!/bin/sh\necho run >> '{}'\nprintf '%s\\n' \"$PATH\"\n",
         runs.display()
     );
-    std::fs::write(&shell, script).unwrap();
-    std::fs::write(tools.join("claude"), "").unwrap();
-    for program in [&shell, &tools.join("claude")] {
-        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::program::write_program(&shell, script);
+    crate::program::write_program(&tools.join("claude"), "");
     let mut daemon = env.daemon_with(env.hive().env("PATH", &tools).env("SHELL", &shell));
     let mut app = env.connect(Role::App).await;
     let count = || std::fs::read_to_string(&runs).map_or(0, |runs| runs.lines().count());
@@ -513,8 +507,7 @@ async fn the_settings_file_is_written_to_be_opened_and_diagnostics_name_it() {
     let tools = env.path("tools");
     std::fs::create_dir_all(&tools).unwrap();
     for (name, script) in [("wslpath", "#!/bin/sh\necho \"W:$2\"\n"), ("claude", "")] {
-        std::fs::write(tools.join(name), script).unwrap();
-        std::fs::set_permissions(tools.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::program::write_program(&tools.join(name), script);
     }
     let child = env
         .hive()

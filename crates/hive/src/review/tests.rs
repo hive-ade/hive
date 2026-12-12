@@ -484,7 +484,6 @@ fn a_merge_git_refuses_is_its_message() {
 #[cfg(unix)]
 #[test]
 fn a_merge_that_takes_too_long_is_stopped_and_aborted() {
-    use std::os::unix::fs::PermissionsExt;
     let repo = Repo::new();
     let w = repo.linked("fix");
     let review = repo.review(&w);
@@ -492,8 +491,7 @@ fn a_merge_that_takes_too_long_is_stopped_and_aborted() {
     commit_file(Path::new(&w), "c");
     let hook = repo.root().join(".git/hooks/pre-merge-commit");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(&hook, "#!/bin/sh\nsleep 5\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&hook, "#!/bin/sh\nsleep 5\n");
     let before = repo.git(&w, &["rev-parse", "HEAD"]);
     let shown = plan(&repo.projects, &review).unwrap();
     let err = merge(Path::new(&w), &shown, &env(), Duration::from_millis(500)).unwrap_err();
@@ -504,8 +502,7 @@ fn a_merge_that_takes_too_long_is_stopped_and_aborted() {
     // Stopped by a hook after the merge, it is done.
     std::fs::remove_file(&hook).unwrap();
     let after = hook.with_file_name("post-merge");
-    std::fs::write(&after, "#!/bin/sh\nsleep 5\n").unwrap();
-    std::fs::set_permissions(&after, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&after, "#!/bin/sh\nsleep 5\n");
     merge(Path::new(&w), &shown, &env(), Duration::from_millis(500)).unwrap();
     assert_eq!(repo.git(&w, &["rev-parse", "HEAD^2"]), shown.tip);
 }

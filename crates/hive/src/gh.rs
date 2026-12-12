@@ -321,7 +321,6 @@ pub fn check_account(account: &GhAccount) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
     #[cfg(unix)]
     use std::path::PathBuf;
 
@@ -398,8 +397,7 @@ esac
 "#
             );
             let program = dir.path().join("gh");
-            std::fs::write(&program, script).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::program::write_program(&program, script);
             let gh = Gh {
                 program: program.into(),
                 path: "/usr/bin:/bin".into(),

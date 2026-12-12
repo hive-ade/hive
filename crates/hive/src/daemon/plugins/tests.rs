@@ -950,9 +950,7 @@ async fn a_removed_plugins_declared_secrets_leave_the_keychain_with_it() {
          echo 'locked' >&2\nexit 1\n",
         calls.display()
     );
-    std::fs::write(&program, script).unwrap();
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(&program, mode).unwrap();
+    crate::program::write_program(&program, script);
     let state = state(dir.path(), "exit 0");
     state.reload_plugins().await;
     let there = |state: &State, id: &str| {

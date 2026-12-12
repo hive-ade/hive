@@ -397,8 +397,7 @@ mod tests {
         // The login shell (macOS, a remote Linux service) for a given `$SHELL` and `PATH`.
         let dir = tempfile::tempdir().unwrap();
         let mine = dir.path().join("mine");
-        std::fs::write(&mine, "").unwrap();
-        std::fs::set_permissions(&mine, Permissions::from_mode(0o755)).unwrap();
+        crate::program::write_program(&mine, "");
         let of = |shell: Option<&str>| {
             login_shell_of(shell.map(Into::into), Some(dir.path().as_os_str()))
         };
@@ -480,8 +479,7 @@ mod tests {
             let dir = self.tmp.path().join(name);
             std::fs::create_dir_all(&dir).unwrap();
             let claude = dir.join("claude");
-            std::fs::write(&claude, script).unwrap();
-            std::fs::set_permissions(&claude, Permissions::from_mode(0o755)).unwrap();
+            crate::program::write_program(&claude, script);
             dir
         }
 
@@ -506,8 +504,9 @@ mod tests {
     /// Runs `program` with only `PATH` (and `extra`) set; the real `claude` is never on it.
     /// Killed after 10 s, so a wrapper that execs itself fails instead of hanging.
     fn run(program: &Path, path: &OsStr, extra: &[(&str, &str)], args: &[&str]) -> Output {
-        // A script this process just wrote can be held open by a child another test thread
-        // forks meanwhile: "Text file busy" until that child execs, so it is tried again.
+        // The wrapper is written by `install`, in this process (not by `write_program`): a child
+        // another test thread forks meanwhile holds it open until that child execs, and running
+        // it fails with "Text file busy" (Linux) until then, so it is tried again.
         let spawn = |attempt: u64| {
             std::thread::sleep(std::time::Duration::from_millis(10 * attempt));
             Command::new(program)
@@ -607,8 +606,7 @@ mod tests {
         // A copy of the wrapper that treats `bogus` as the hive bin dir.
         let copy = s.tmp.path().join("copy");
         let shared = Path::new("/nonexistent/shared");
-        std::fs::write(&copy, script(&bogus, Path::new("/s"), shared)).unwrap();
-        std::fs::set_permissions(&copy, Permissions::from_mode(0o755)).unwrap();
+        crate::program::write_program(&copy, script(&bogus, Path::new("/s"), shared));
         let out = run(&copy, &path_var(&[&bogus, &s.fake()]), &[], &[]);
         assert_eq!(stdout(&out), "wrapped=1\n[--settings]\n[/s]\n");
     }

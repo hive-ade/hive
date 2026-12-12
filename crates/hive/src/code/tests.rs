@@ -897,7 +897,7 @@ async fn a_server_that_cannot_be_started_says_why_and_events_of_old_servers_are_
     let dir = tempfile::tempdir().unwrap();
     // Found, but gone when started.
     let program = dir.path().join("server");
-    std::fs::copy(fake_server(), &program).unwrap();
+    crate::program::write_program(&program, std::fs::read(fake_server()).unwrap());
     fixture.settings.code.servers[0].program = program.to_string_lossy().into_owned();
     let worktree = fixture.worktree("w");
     fixture.settings_changed();

@@ -290,9 +290,17 @@ async fn a_plugin_in_use_has_its_commands_bound_and_answered_until_its_code_runs
         ..Default::default()
     };
     app.send(0, Control::SetSettings { settings: saved }).await;
-    let (read, problems) = keymap_problems(&mut app).await;
     let normalised = json!({"docker.restart": "Ctrl+Alt+R", "off.restart": "ctrl+alt+o"});
-    assert_eq!((read, problems), (normalised, vec![off]));
+    loop {
+        let (read, problems) = keymap_problems(&mut app).await;
+        if read == normalised {
+            assert_eq!(problems, [off]);
+            break;
+        }
+        // The catalog's own `settings` (the handshake's already had it read) can come after
+        // the loop above left: the file as written, with the same problem, before the save's.
+        assert_eq!((read, problems), (keymap.clone(), vec![off.clone()]));
+    }
 
     // Running a command: its code runs in `hive-plugins` beside `hive` (31.2f). Built there
     // (a test of the whole workspace builds it), it crashes on this `plugin.wasm` (no
@@ -1036,7 +1044,8 @@ async fn a_service_run_from_its_installed_copy_runs_hive_plugins_beside_it() {
     let bin = env.path("installed/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let hive = bin.join("hive");
-    std::fs::copy(env!("CARGO_BIN_EXE_hive"), &hive).unwrap();
+    let built = std::fs::read(env!("CARGO_BIN_EXE_hive")).unwrap();
+    crate::program::write_program(&hive, built);
     // A stand-in for `hive-plugins`: it answers the first call with its own error.
     let mut answer = BytesMut::new();
     let said = FromPlugin::Result {
@@ -1049,12 +1058,7 @@ async fn a_service_run_from_its_installed_copy_runs_hive_plugins_beside_it() {
         "#!/bin/sh\n[ \"$1\" = host ] || exit 3\ndd bs=1 count=1 2>/dev/null >/dev/null\ncat '{}'\nexec cat > /dev/null\n",
         bin.join("answer").display()
     );
-    std::fs::write(bin.join("hive-plugins"), script).unwrap();
-    std::fs::set_permissions(
-        bin.join("hive-plugins"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    crate::program::write_program(&bin.join("hive-plugins"), script);
     let dir = env.path("data/hive/plugins");
     let mut manifest = valid("docker");
     manifest["name"] = json!("Docker");

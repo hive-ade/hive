@@ -79,5 +79,11 @@ pub mod worktree;
 pub mod worktree_store;
 pub mod wrapper;
 
+/// Writes the fake programs tests run (R31.1.1).
+#[cfg(unix)]
+#[cfg(test)]
+#[path = "../tests/support/program.rs"]
+mod program;
+
 /// Binary version, compared with the app's in the handshake.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

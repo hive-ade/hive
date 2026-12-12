@@ -289,9 +289,7 @@ esac
         log.display()
     );
     let gh = dir.join("gh");
-    std::fs::write(&gh, script).unwrap();
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(&gh, mode).unwrap();
+    crate::program::write_program(&gh, script);
     dir
 }
 
@@ -506,9 +504,7 @@ async fn a_remote_base_is_fetched_as_the_space_and_never_prompts() {
         "#!/bin/sh\nprintf '%s|%s|%s|%s\\n' \"$GH_TOKEN\" \"$GIT_TERMINAL_PROMPT\" \"$GCM_INTERACTIVE\" \"$WSLENV\" >> '{}'\necho 'ssh: no network here' >&2\nexit 255\n",
         log.display()
     );
-    std::fs::write(&ssh, script).unwrap();
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(&ssh, mode).unwrap();
+    crate::program::write_program(&ssh, script);
     repo.git(&["remote", "add", "origin", "ssh://example.invalid/x.git"]);
     repo.git(&["config", "core.sshCommand", ssh.to_str().unwrap()]);
     repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);

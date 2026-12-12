@@ -420,10 +420,8 @@ impl Lab {
     }
 
     fn script(&self, sub: &str, body: &str) {
-        use std::os::unix::fs::PermissionsExt;
         let path = self.path(sub);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::program::write_program(&path, format!("#!/bin/sh\n{body}\n"));
     }
 
     /// This app's x86_64 build, answering `--version` with `version`.
@@ -530,7 +528,8 @@ fn the_check_runs_a_bridge_of_this_version_only_else_names_the_platform() {
     let bin = lab.path("home/.hive/bin");
     std::fs::create_dir_all(&bin).unwrap();
     lab.build("0.0.1");
-    std::fs::copy(lab.path("builds/hive-linux-x86_64"), bin.join("hive")).unwrap();
+    let built = std::fs::read(lab.path("builds/hive-linux-x86_64")).unwrap();
+    crate::program::write_program(&bin.join("hive"), built);
     assert_eq!(
         remote(&lab, Script::Run, "home", b"").status.code(),
         Some(3)
@@ -539,7 +538,8 @@ fn the_check_runs_a_bridge_of_this_version_only_else_names_the_platform() {
     assert_eq!(ran, "--version\n");
     // This version's runs `bridge --remote`, with `--replace` to restart the service.
     lab.build(VERSION);
-    std::fs::copy(lab.path("builds/hive-linux-x86_64"), bin.join("hive")).unwrap();
+    let built = std::fs::read(lab.path("builds/hive-linux-x86_64")).unwrap();
+    crate::program::write_program(&bin.join("hive"), built);
     std::fs::remove_file(lab.path("ran")).unwrap();
     remote(&lab, Script::Run, "home", b"");
     remote(&lab, Script::Replace, "home", b"");

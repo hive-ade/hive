@@ -3,7 +3,6 @@
 //! `PATH`.
 
 use std::collections::BTreeMap;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -111,8 +110,7 @@ fn fake_docker(dir: &Path) -> PathBuf {
         ps.display()
     );
     let docker = bin.join("docker");
-    std::fs::write(&docker, script).unwrap();
-    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&docker, script);
     bin
 }
 
