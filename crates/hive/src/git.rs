@@ -416,7 +416,8 @@ pub fn ran_until(
             Some(Stop::Expired)
         } else {
             match said.recv_timeout(left.min(POLL)) {
-                Ok(Said::Out(chunk)) => kept.add(&chunk),
+                // Once stopped, what was still on its way is not kept: a cut output ends there.
+                Ok(Said::Out(chunk)) => stop.is_none().then(|| kept.add(&chunk)).flatten(),
                 Ok(Said::Err(chunk)) => {
                     err.extend(chunk);
                     None
@@ -758,7 +759,8 @@ mod tests {
         let enough = &mut |out: &[u8]| out.len() >= 10;
         let keep = Stdout::Cut(1 << 20);
         let cut = ran_until(command, "git", &args, &[], keep, TIME_LIMIT, enough).unwrap();
-        assert!(cut.cut && cut.out.len() >= 10 && cut.out.len() < 1 << 20);
+        // Its first reads only: what was still on its way when it was stopped is not kept.
+        assert!(cut.cut && cut.out.len() >= 10 && cut.out.len() <= 2 * CHUNK);
         assert!(fake::ended(alias_pid(tmp.path())), "left running");
         // And while the command prints nothing.
         let (command, _) = alias(tmp.path(), "sleep 30");
