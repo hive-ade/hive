@@ -6,7 +6,8 @@
 //! The service merges every enabled plugin's changes in plugin id order, then the user's, the
 //! last change of an element winning, and sends the app one resolved `layout`: each slot's
 //! elements in order. The app only applies it (order and visibility, never CSS). A change that
-//! names no element, a slot the element can't go in, or hides one that must stay is refused
+//! names no element, a slot the element can't go in, or hides one that must stay (the
+//! connection; for a plugin, also the teammates present or joined and the update) is refused
 //! with a problem: a plugin's own elements and Hive's are checked with its manifest (the
 //! plugin is then not usable), another plugin's once the plugins in use are known (the change
 //! is left out, in `plugin_problems`), the user's in the `layout` message.
@@ -76,6 +77,10 @@ pub const ELEMENTS: [(&str, Kind, &str); 16] = [
 /// The elements that may move but never be hidden: the connection (spike §5.5).
 const KEPT: [&str; 1] = ["statusbar.connection"];
 
+/// The elements a plugin may move but never hide (32.7's Q16, R32.5.16): that a teammate is
+/// present or joined, and that an update waits. The user's own `layout` may hide them.
+const KEPT_FROM_PLUGINS: [&str; 3] = ["titlebar.presence", "titlebar.update", "statusbar.joined"];
+
 /// What Hive's own element ids start with: reserved, never a plugin's id (the manifest check
 /// refuses them), so no plugin element shadows one of Hive's.
 pub const RESERVED: [&str; 3] = ["titlebar", "statusbar", "panel"];
@@ -124,8 +129,19 @@ impl Known {
         self.tabs = tabs;
     }
 
-    /// Why `change` can't be made, after its key (`hide: …`, `to …`); `None` when it can.
+    /// Why a plugin's `change` can't be made, after its key (`hide: …`, `to …`); `None` when it
+    /// can.
     pub fn refused(&self, change: &Layout) -> Option<String> {
+        match change {
+            Layout::Hide { id } if KEPT_FROM_PLUGINS.contains(&id.as_str()) => Some(format!(
+                "hide: {id} may be moved by a plugin, but never hidden"
+            )),
+            _ => self.user_refused(change),
+        }
+    }
+
+    /// Why the user's `change` can't be made, after its key; `None` when it can.
+    fn user_refused(&self, change: &Layout) -> Option<String> {
         let (key, id) = match change {
             Layout::Hide { id } => ("hide", id),
             Layout::Move { id, .. } => ("move", id),
@@ -274,7 +290,7 @@ pub fn resolve(catalog: &Catalog, user: &Json) -> Control {
     let (mut made, _) = plugin_changes(catalog, &known);
     let (changes, mut problems) = manifest::user_layout(user);
     for (i, change) in changes {
-        match known.refused(&change) {
+        match known.user_refused(&change) {
             Some(why) => problems.push(format!("layout[{i}].{why}")),
             None => made.push((String::new(), change)),
         }

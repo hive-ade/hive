@@ -83,7 +83,7 @@ fn every_key_is_read() {
             {"id": "show", "label": "Show containers", "view": "containers"},
         ],
         "layout": [
-            {"hide": "titlebar.update"},
+            {"hide": "titlebar.pending"},
             {"move": "statusbar.version", "to": "statusbar.left", "order": 3},
             {"move": "panel.scripts", "to": "panel.rail"},
         ],
@@ -146,7 +146,7 @@ fn every_key_is_read() {
         manifest.layout,
         [
             Layout::Hide {
-                id: "titlebar.update".into()
+                id: "titlebar.pending".into()
             },
             Layout::Move {
                 id: "statusbar.version".into(),
@@ -817,7 +817,7 @@ fn layout_changes_hide_or_move() {
         ]
     );
     assert_eq!(
-        layout(json!({"hide": "titlebar.update", "to": "x"})),
+        layout(json!({"hide": "titlebar.pending", "to": "x"})),
         ["layout[0].to is not a manifest key"]
     );
     assert_eq!(
@@ -842,7 +842,7 @@ fn layout_changes_hide_or_move() {
         assert!(!is_layout_id(bad), "{bad}");
     }
     let many: Vec<Json> = (0..65)
-        .map(|_| json!({"hide": "titlebar.update"}))
+        .map(|_| json!({"hide": "titlebar.pending"}))
         .collect();
     assert_eq!(
         problems(json!({ "layout": many })),
@@ -927,7 +927,7 @@ fn only_a_command_that_opens_a_view_needs_no_code() {
     let only_data = ok(json!({
         "grammars": ["grammars/a.json"],
         "themes": ["themes/a.json"],
-        "layout": [{"hide": "titlebar.update"}],
+        "layout": [{"hide": "titlebar.pending"}],
         "settings": [{"key": "a", "type": "boolean", "label": "A"}],
     }));
     assert!(!only_data.has_logic());
