@@ -1,6 +1,7 @@
 //! The menu bar icon (17.22): the agents' most urgent state as the icon, and a menu of the
 //! pending agents and the usage ring's text. The UI sends what the service told it (#37); the
-//! menu and the icon are built here, and `main.rs` only hands them to the tray.
+//! menu and the icon are built here and put on the tray through [`Host`] ([`apply`]); `main.rs`
+//! holds only Tauri's side.
 
 use hive_protocol::AgentState;
 use serde_json::json;
@@ -79,7 +80,7 @@ pub enum Tray {
     Show(View),
 }
 
-/// Applies a [`Tray`] to the platform's tray; given by `main.rs` (`with_tray`).
+/// Applies a [`Tray`] to the platform's tray; given by `main.rs` (`with_tray`, [`apply`]).
 pub type Apply = dyn Fn(Tray) -> Result<(), String> + Send + Sync;
 
 /// The platform's tray and the most urgent state its icon shows (`None`: no icon shown yet), so
@@ -89,20 +90,78 @@ pub struct Shown {
     urgent: Mutex<Option<Option<(AgentState, bool)>>>,
 }
 
-/// Shows `view` on the tray `found` (`update` it in place) or on a new one (`create`). A new
-/// tray needs an icon: without one (the tray gone behind Hive's back) it fails, and the next
-/// view draws it again.
-pub fn place<T>(
-    found: Option<T>,
-    view: View,
-    update: impl FnOnce(T, View) -> Result<(), String>,
-    create: impl FnOnce(View) -> Result<(), String>,
-) -> Result<(), String> {
-    match found {
-        Some(tray) => update(tray, view),
-        None if view.icon.is_none() => Err("the menu bar icon is gone".into()),
-        None => create(view),
+/// The platform's tray, behind a trait so what the tray shows is decided and tested here
+/// ([`apply`]); `main.rs` holds Tauri's side, each method one call.
+pub trait Host {
+    /// A tray shown.
+    type Shown;
+    /// A menu being made.
+    type Menu;
+    /// The tray [`TRAY`], if shown.
+    fn find(&self) -> Option<Self::Shown>;
+    /// Removes the tray [`TRAY`], if shown.
+    fn remove(&self);
+    /// A new, empty menu.
+    fn menu(&self) -> Result<Self::Menu, String>;
+    /// Adds an item to `menu`: `enabled`, it can be chosen.
+    fn item(&self, menu: &Self::Menu, id: &str, text: &str, enabled: bool) -> Result<(), String>;
+    fn separator(&self, menu: &Self::Menu) -> Result<(), String>;
+    /// Sets the icon's pixels ([`Icon::rgba`], [`SIZE`]×[`SIZE`]).
+    fn set_icon(&self, shown: &Self::Shown, rgba: Vec<u8>) -> Result<(), String>;
+    /// Whether the icon is drawn as a template ([`Icon::template`]).
+    fn set_template(&self, shown: &Self::Shown, template: bool) -> Result<(), String>;
+    fn set_tooltip(&self, shown: &Self::Shown, tooltip: String) -> Result<(), String>;
+    fn set_menu(&self, shown: &Self::Shown, menu: Self::Menu) -> Result<(), String>;
+    /// Shows a new tray [`TRAY`] with `icon`, `tooltip` and `menu`, which opens on a left click
+    /// too; choosing an item goes to [`chosen`].
+    fn create(&self, icon: Icon, tooltip: String, menu: Self::Menu) -> Result<(), String>;
+}
+
+/// Applies `wanted` to the platform's tray: removes it, or shows the view ([`place`]).
+pub fn apply<H: Host>(host: &H, wanted: Tray) -> Result<(), String> {
+    match wanted {
+        Tray::Remove => {
+            host.remove();
+            Ok(())
+        }
+        Tray::Show(view) => place(host, view),
     }
+}
+
+/// Shows `view` on the tray found (updated in place: the icon only when the view has one) or on
+/// a new one. A new tray needs an icon: without one (the tray gone behind Hive's back) it fails,
+/// and the next view draws it again. The menu is made first; the first failure stops it.
+pub fn place<H: Host>(host: &H, view: View) -> Result<(), String> {
+    let View {
+        icon,
+        tooltip,
+        entries,
+    } = view;
+    match (host.find(), icon) {
+        (None, None) => Err("the menu bar icon is gone".into()),
+        (None, Some(icon)) => host.create(icon, tooltip, menu(host, &entries)?),
+        (Some(shown), icon) => {
+            let menu = menu(host, &entries)?;
+            if let Some(icon) = icon {
+                host.set_icon(&shown, icon.rgba)?;
+                host.set_template(&shown, icon.template)?;
+            }
+            host.set_tooltip(&shown, tooltip)?;
+            host.set_menu(&shown, menu)
+        }
+    }
+}
+
+/// The view's menu: one item per entry, in order.
+fn menu<H: Host>(host: &H, entries: &[Entry]) -> Result<H::Menu, String> {
+    let menu = host.menu()?;
+    for entry in entries {
+        match entry {
+            Entry::Item { id, text, enabled } => host.item(&menu, id, text, *enabled)?,
+            Entry::Separator => host.separator(&menu)?,
+        }
+    }
+    Ok(menu)
 }
 
 /// What a state says in the menu, as the sidebar says it.

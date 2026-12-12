@@ -321,22 +321,202 @@ fn set_tray_refuses_an_agent_id_longer_than_max_id() {
     assert_eq!(shown.lock().unwrap().len(), 1, "nothing shown for it");
 }
 
+/// A platform tray that records each call, the tray `found` (its id), and fails the call that
+/// starts with `fail`.
+#[derive(Default)]
+struct FakeHost {
+    found: Option<u8>,
+    fail: Option<&'static str>,
+    calls: std::cell::RefCell<Vec<String>>,
+}
+
+impl FakeHost {
+    fn found(found: u8) -> Self {
+        let found = Some(found);
+        Self {
+            found,
+            ..Self::default()
+        }
+    }
+
+    fn call(&self, call: String) -> Result<(), String> {
+        let failed = self.fail.is_some_and(|fail| call.starts_with(fail));
+        self.calls.borrow_mut().push(call.clone());
+        match failed {
+            true => Err(format!("refused {call}")),
+            false => Ok(()),
+        }
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.borrow().clone()
+    }
+}
+
+impl Host for FakeHost {
+    type Shown = u8;
+    /// A menu is its number among those made.
+    type Menu = usize;
+
+    fn find(&self) -> Option<u8> {
+        self.calls.borrow_mut().push("find".into());
+        self.found
+    }
+
+    fn remove(&self) {
+        self.calls.borrow_mut().push("remove".into());
+    }
+
+    fn menu(&self) -> Result<usize, String> {
+        let made = self.calls().iter().filter(|c| *c == "menu").count();
+        self.call("menu".into()).map(|()| made)
+    }
+
+    fn item(&self, menu: &usize, id: &str, text: &str, enabled: bool) -> Result<(), String> {
+        self.call(format!("item {menu} {id} {text} {enabled}"))
+    }
+
+    fn separator(&self, menu: &usize) -> Result<(), String> {
+        self.call(format!("separator {menu}"))
+    }
+
+    fn set_icon(&self, shown: &u8, rgba: Vec<u8>) -> Result<(), String> {
+        let tinted = rgba.chunks(4).any(|pixel| pixel[..3] != [0, 0, 0]);
+        self.call(format!("icon {shown} {} {tinted}", rgba.len()))
+    }
+
+    fn set_template(&self, shown: &u8, template: bool) -> Result<(), String> {
+        self.call(format!("template {shown} {template}"))
+    }
+
+    fn set_tooltip(&self, shown: &u8, tooltip: String) -> Result<(), String> {
+        self.call(format!("tooltip {shown} {tooltip}"))
+    }
+
+    fn set_menu(&self, shown: &u8, menu: usize) -> Result<(), String> {
+        self.call(format!("menu of {shown} {menu}"))
+    }
+
+    fn create(&self, icon: Icon, tooltip: String, menu: usize) -> Result<(), String> {
+        let (size, template) = (icon.rgba.len(), icon.template);
+        self.call(format!("create {size} {template} {tooltip} {menu}"))
+    }
+}
+
+/// What the fake tray recorded for each entry of a view with one agent and one usage line.
+fn one_agent() -> (View, [String; 5]) {
+    let agents = [agent("a1", "fix", AgentState::Error, None)];
+    let entries = [
+        "item 0 agent:a1 fix — error true".to_owned(),
+        "separator 0".into(),
+        "item 0 note:usage0 Session 1% false".into(),
+        "separator 0".into(),
+        "item 0 show Show Hive true".into(),
+    ];
+    (view(None, &agents, &["Session 1%".into()]), entries)
+}
+
 #[test]
 fn a_view_updates_the_tray_found_or_creates_one() {
-    // One instantiation of `place` for both cases, so its coverage counts both arms.
-    let place_on = |found: Option<u8>, drawn: Option<Icon>| {
-        place(
-            found,
-            view(drawn, &[], &[]),
-            |tray, v| Err(format!("updated {tray} {}", v.tooltip)),
-            |v| Err(format!("created {}", v.tooltip)),
-        )
+    let urgent = Some((AgentState::Error, true));
+    let bytes = (SIZE * SIZE * 4) as usize;
+    // Found: its menu made first, then the icon (only when the view has one), the tooltip and
+    // the menu set.
+    let (calm, entries) = one_agent();
+    let tray = FakeHost::found(7);
+    assert_eq!(place(&tray, calm.clone()), Ok(()));
+    let mut want = vec!["find".to_owned(), "menu".into()];
+    want.extend(entries.clone());
+    want.extend([
+        "tooltip 7 Hive — 1 agent needs you".into(),
+        "menu of 7 0".into(),
+    ]);
+    assert_eq!(tray.calls(), want);
+    let tray = FakeHost::found(7);
+    let tinted = View {
+        icon: Some(icon(urgent)),
+        ..calm.clone()
     };
-    assert_eq!(place_on(None, Some(icon(None))), Err("created Hive".into()));
-    assert_eq!(place_on(Some(7), None), Err("updated 7 Hive".into()));
-    // No new tray without an icon.
+    assert_eq!(place(&tray, tinted.clone()), Ok(()));
+    assert_eq!(
+        tray.calls()[7..9],
+        [format!("icon 7 {bytes} true"), "template 7 false".into()]
+    );
+    assert_eq!(tray.calls().len(), 11);
+    // None found: a new one with the icon, the tooltip and the menu.
+    let tray = FakeHost::default();
+    assert_eq!(place(&tray, tinted), Ok(()));
+    let mut want = vec!["find".to_owned(), "menu".into()];
+    want.extend(entries);
+    want.push(format!("create {bytes} false Hive — 1 agent needs you 0"));
+    assert_eq!(tray.calls(), want);
+    let tray = FakeHost::default();
+    let template = View {
+        icon: Some(icon(None)),
+        ..calm.clone()
+    };
+    assert_eq!(place(&tray, template), Ok(()));
+    let created = format!("create {bytes} true Hive — 1 agent needs you 0");
+    assert_eq!(tray.calls().last(), Some(&created));
+    // No new tray without an icon: nothing made.
+    let tray = FakeHost::default();
     let gone = Err("the menu bar icon is gone".into());
-    assert_eq!(place_on(None, None), gone);
+    assert_eq!(place(&tray, calm), gone);
+    assert_eq!(tray.calls(), ["find"]);
+}
+
+#[test]
+fn a_tray_call_that_fails_stops_the_view_there() {
+    let (_, entries) = one_agent();
+    let tinted = || View {
+        icon: Some(icon(Some((AgentState::Error, true)))),
+        ..one_agent().0
+    };
+    let failing = |found: Option<u8>, fail: &'static str| {
+        let tray = FakeHost {
+            found,
+            fail: Some(fail),
+            ..FakeHost::default()
+        };
+        let result = place(&tray, tinted());
+        let last = tray.calls().last().cloned().unwrap();
+        (result, last, tray.calls().len())
+    };
+    for (fail, step) in [
+        ("menu", 2),
+        ("item 0 agent", 3),
+        ("separator", 4),
+        ("icon", 8),
+        ("template", 9),
+        ("tooltip", 10),
+        ("menu of", 11),
+    ] {
+        let (result, last, calls) = failing(Some(7), fail);
+        assert_eq!(result, Err(format!("refused {last}")), "{fail}");
+        assert!(last.starts_with(fail), "{fail}: {last}");
+        assert_eq!(calls, step, "{fail}: stops there");
+    }
+    let (result, last, calls) = failing(None, "create");
+    assert_eq!(result, Err(format!("refused {last}")));
+    assert_eq!(calls, 2 + entries.len() + 1);
+    let (result, _, calls) = failing(None, "item");
+    assert!(result.is_err());
+    assert_eq!(calls, 3, "no tray without its menu");
+}
+
+#[test]
+fn applying_shows_the_view_or_removes_the_tray() {
+    let tray = FakeHost::found(7);
+    assert_eq!(apply(&tray, Tray::Remove), Ok(()));
+    assert_eq!(tray.calls(), ["remove"]);
+    let (view, _) = one_agent();
+    assert_eq!(apply(&tray, Tray::Show(view)), Ok(()));
+    assert_eq!(tray.calls()[1..3], ["find", "menu"]);
+    assert_eq!(tray.calls().last().map(String::as_str), Some("menu of 7 0"));
+    let gone = FakeHost::default();
+    let (view, _) = one_agent();
+    let refused = Err("the menu bar icon is gone".into());
+    assert_eq!(apply(&gone, Tray::Show(view)), refused);
 }
 
 #[test]

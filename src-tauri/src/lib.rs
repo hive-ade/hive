@@ -214,6 +214,19 @@ impl Mode {
     }
 }
 
+/// `wsl.exe -l -q`: the WSL distributions, if any ([`Modes::new`] runs it, time-limited),
+/// without a console window on Windows.
+pub fn list_wsl() -> std::process::Command {
+    let mut command = std::process::Command::new("wsl.exe");
+    command.args(["-l", "-q"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    command
+}
+
 /// The choice between the service in WSL and on Windows itself (12.5.4). The app keeps it, since
 /// it is needed before any service starts. Each mode has a service of its own, so its own
 /// projects, spaces and settings.
@@ -673,6 +686,29 @@ pub fn in_app_bundle(exe: &Path) -> bool {
     macos == Some("MacOS".as_ref())
         && contents == Some("Contents".as_ref())
         && bundle == Some("app".as_ref())
+}
+
+/// macOS's notifier (13.5, 19.10), silent (Hive plays its own tone). An app run from its bundle
+/// (`exe`, [`in_app_bundle`]) posts on `UNUserNotificationCenter` with `post(identifier, title,
+/// body)` ([`identified_notifier`]) and gets the clicks through the center's delegate, which
+/// `receive_clicks` sets once (false: it could not, said on `log`); nothing waits for a click.
+/// Any other build (a development one) cannot use the center, which raises an exception outside
+/// an app bundle, and gets `plugin`'s notifications, without clicks.
+pub fn bundle_notifier(
+    exe: Option<&Path>,
+    plugin: impl FnOnce() -> Box<Notifier>,
+    post: impl Fn(&str, &str, &str) -> Result<(), String> + Send + Sync + 'static,
+    receive_clicks: impl FnOnce(Box<Clicked>) -> bool,
+    log: &mut dyn std::io::Write,
+) -> Box<Notifier> {
+    if !exe.is_some_and(in_app_bundle) {
+        return plugin();
+    }
+    let (notify, clicked) = identified_notifier(post);
+    if !receive_clicks(clicked) {
+        let _ = writeln!(log, "hive-app: notification clicks cannot reach Hive");
+    }
+    notify
 }
 
 /// The alert tone's sample rate, length and frequency, as `src/notify.ts` synthesizes it.
