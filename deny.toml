@@ -3,19 +3,17 @@ all-features = true
 
 [advisories]
 version = 2
+# A yanked crate in Cargo.lock warns, never fails: an upstream yank must not turn every branch
+# red (the human, 2026-12-12, Q25). Update it away when one shows up.
+yanked = "warn"
+# Every crate in the graph, as cargo-deny before 0.22 did by default (its default became
+# `workspace`, the direct dependencies only).
+unmaintained = "all"
 # Unmaintained crates pulled in only by Tauri; no fix is available on our side.
 # Approved by the human on 2026-09-23. Remove each entry once Tauri drops the crate.
 ignore = [
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: build-time only, via gtk 0.18 (Tauri on Linux)" },
-    { id = "RUSTSEC-2025-0075", reason = "unic-*: via tauri-utils -> urlpattern" },
-    { id = "RUSTSEC-2025-0080", reason = "unic-*: via tauri-utils -> urlpattern" },
-    { id = "RUSTSEC-2025-0081", reason = "unic-*: via tauri-utils -> urlpattern" },
-    { id = "RUSTSEC-2025-0098", reason = "unic-*: via tauri-utils -> urlpattern" },
-    { id = "RUSTSEC-2025-0100", reason = "unic-*: via tauri-utils -> urlpattern" },
-    # Approved by the human on 2026-10-19. Remove once Tauri moves to zip >= 9 / zbus 6.
-    { id = "RUSTSEC-2026-0367", reason = "zip < 9: via tauri-plugin-updater 2.12 (latest stable); it extracts only an update whose minisign signature it verified" },
-    { id = "RUSTSEC-2026-0368", reason = "zip < 9: via tauri-plugin-updater 2.12 (latest stable); it extracts only an update whose minisign signature it verified" },
-    { id = "RUSTSEC-2026-0369", reason = "zip < 9: via tauri-plugin-updater 2.12 (latest stable); it extracts only an update whose minisign signature it verified" },
+    # Approved by the human on 2026-10-19. Remove once Tauri moves to zbus 6.
     { id = "RUSTSEC-2026-0370", reason = "zvariant: unmaintained, merged into zbus 6; via zbus 5 (notify-rust, tauri-plugin-opener)" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: unmaintained, merged into zbus 6; via zbus 5 (notify-rust, tauri-plugin-opener)" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: unmaintained, merged into zbus 6; via zbus 5 (notify-rust, tauri-plugin-opener)" },
