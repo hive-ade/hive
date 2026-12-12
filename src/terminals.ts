@@ -1117,7 +1117,7 @@ export function showTerminals(ids: number[], focus: number | null): void {
       entry.term.open(entry.el);
       entry.term.registerCharacterJoiner(ligatureRanges);
     }
-    if (!entry.webgl) entry.webgl = webgl(entry);
+    wake(entry);
     fitEntry(entry);
   }
   outline();
@@ -1354,6 +1354,74 @@ function hide(entry: Entry): void {
   entry.webgl?.dispose();
   entry.webgl = null;
   entry.el.hidden = true;
+  rest(entry.term);
+}
+
+/**
+ * The part of xterm.js's core that swaps a terminal's renderer, as the WebGL addon does (its
+ * `activate` and `dispose`): xterm has no public way to stop a terminal rendering.
+ */
+type RenderCore = {
+  _renderService?: {
+    readonly dimensions: object;
+    setRenderer(renderer: object): void;
+    handleResize(cols: number, rows: number): void;
+  };
+  _createRenderer?: () => object;
+};
+
+const renderCore = (term: Terminal) => (term as unknown as { _core: RenderCore })._core;
+
+/** A renderer that draws nothing, at the size its terminal was last drawn. */
+const idleRenderer = (dimensions: object) => {
+  const none = () => {};
+  return {
+    dimensions,
+    onRequestRedraw: () => ({ dispose: none }),
+    dispose: none,
+    handleDevicePixelRatioChange: none,
+    handleResize: none,
+    handleCharSizeChanged: none,
+    handleBlur: none,
+    handleFocus: none,
+    handleSelectionChanged: none,
+    handleCursorMove: none,
+    clear: none,
+    renderRows: none,
+  };
+};
+
+/** Terminals whose renderer is idle (`rest`) until they are shown again (`wake`). */
+const resting = new WeakSet<Terminal>();
+
+/**
+ * A hidden terminal stops rendering (28.5 §5.2): xterm's DOM renderer, its fallback once WebGL
+ * is gone, would keep rebuilding rows and measuring glyphs in a `display: none` pane on every
+ * scroll (a third of the main thread with 20 terminals replaying) and keep their DOM. Its
+ * buffer, scroll position and selection keep up as before; only drawing them waits for
+ * `wake`. Never opened (no renderer yet) or an xterm without these internals: left as it is.
+ */
+function rest(term: Terminal): void {
+  const core = renderCore(term);
+  const service = core._renderService;
+  if (!term.element || resting.has(term) || !service || !core._createRenderer) return;
+  service.setRenderer(idleRenderer(service.dimensions));
+  resting.add(term);
+}
+
+/**
+ * A terminal shown again (`showTerminals`) draws again: WebGL's renderer replaces the idle one
+ * when it loads; without WebGL, a DOM renderer does, at the terminal's size. xterm then draws
+ * every row once, with its selection, on the next frame.
+ */
+function wake(entry: Entry): void {
+  const { term } = entry;
+  const idle = resting.delete(term);
+  entry.webgl ??= webgl(entry);
+  if (!idle || entry.webgl) return;
+  const core = renderCore(term) as Required<RenderCore>;
+  core._renderService.setRenderer(core._createRenderer());
+  core._renderService.handleResize(term.cols, term.rows);
 }
 
 /** Lost contexts in a row a shown terminal recovers WebGL from before it stays on DOM (18.23). */
