@@ -1783,7 +1783,7 @@ async fn heard(client: &mut Client, wait: Duration) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_commented_file_swapped_for_a_link_into_git_is_never_quoted() {
+async fn a_commented_file_swapped_for_a_link_into_git_is_never_quoted_and_loses_its_lines() {
     let tmp = tempfile::tempdir().unwrap();
     let (state, shared_repo, _own) = two_spaces(tmp.path());
     git_links(&shared_repo);
@@ -1810,7 +1810,8 @@ async fn a_commented_file_swapped_for_a_link_into_git_is_never_quoted() {
     let origin = ["[remote \"origin\"]"];
     assert_eq!(comments[0].code, origin);
     assert!(comments[0].after[0].contains("nothing"));
-    // A commit pulled makes the file a link to `.git/config`: its comment keeps its lines.
+    // A commit pulled makes the file a link to `.git/config`: its comment is never quoted from
+    // it, and keeps none of the lines it quoted before (32.19), outdated.
     std::fs::remove_file(&notes).unwrap();
     std::os::unix::fs::symlink(".git/config", &notes).unwrap();
     let id = comments[0].id;
@@ -1822,13 +1823,22 @@ async fn a_commented_file_swapped_for_a_link_into_git_is_never_quoted() {
         id,
         resolved: true,
     };
-    for request in [list, resolve] {
+    for request in [list.clone(), resolve] {
         let Control::Comments { comments, .. } = review(&mut bob, &request).await else {
             panic!()
         };
-        assert_eq!(comments[0].code, origin, "{request:?}");
-        assert!(comments[0].after[0].contains("nothing"), "{request:?}");
+        let quoted = (&comments[0].code, &comments[0].before, &comments[0].after);
+        assert!(quoted.0.is_empty() && quoted.1.is_empty() && quoted.2.is_empty());
+        assert!(comments[0].outdated, "{request:?}");
     }
+    // The file back as it was: its lines again.
+    std::fs::remove_file(&notes).unwrap();
+    std::fs::write(&notes, text.replace("s3cret", "nothing")).unwrap();
+    let Control::Comments { comments, .. } = review(&mut bob, &list).await else {
+        panic!()
+    };
+    assert_eq!(comments[0].code, origin);
+    assert!(!comments[0].outdated);
     // Nor in anything else either got: the owner, every change (his comment, resolved).
     let hers = heard(&mut alice, Duration::from_millis(300)).await;
     assert!(hers.contains("why?") && !hers.contains("s3cret"), "{hers}");
@@ -1867,22 +1877,50 @@ async fn a_comment_on_a_file_in_git_goes_to_the_owner_only() {
     let list = Control::ListComments {
         path: shared_repo.clone(),
     };
-    // The owner's are as they were.
+    // The owner's: read again from `.git` no more, it keeps none of the lines it quoted
+    // (32.19).
     let Control::Comments { comments, .. } = review(&mut alice, &list).await else {
         panic!()
     };
-    assert!(comments[0].code[0].contains("s3cret"), "{comments:?}");
+    assert!(
+        comments[0].code.is_empty() && comments[0].outdated,
+        "{comments:?}"
+    );
+    let id = comments[0].id;
+    // He gets none of it, as a Viewer or a Collaborator: neither listed nor changed, his
+    // requests answered as for a comment that does not exist.
+    hidden_from(&mut bob, &shared_repo, id).await;
+    state
+        .share
+        .store
+        .set(bob_as(ShareRole::Collaborator))
+        .unwrap();
+    tokio::task::block_in_place(|| state.apply_sharing());
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    hidden_from(&mut bob, &shared_repo, id).await;
+    // Hers work.
+    let Control::Comments { comments, .. } = review(&mut alice, &list).await else {
+        panic!()
+    };
+    assert_eq!(
+        (comments[0].body.as_str(), comments[0].resolved),
+        ("a token", false)
+    );
     let resolve = Control::ResolveComment {
         path: shared_repo.clone(),
-        id: comments[0].id,
+        id,
         resolved: true,
     };
     let Control::Comments { comments, .. } = review(&mut alice, &resolve).await else {
         panic!()
     };
     assert!(comments[0].resolved);
-    // He gets none of it: neither listed nor changed.
-    let Control::Comments { comments, .. } = review(&mut bob, &list).await else {
+    let delete = Control::DeleteComment {
+        path: shared_repo.clone(),
+        id,
+    };
+    let Control::Comments { comments, .. } = review(&mut alice, &delete).await else {
         panic!()
     };
     assert_eq!(comments, []);
@@ -1892,6 +1930,38 @@ async fn a_comment_on_a_file_in_git_goes_to_the_owner_only() {
         "{heard}"
     );
     state.end_sharing();
+}
+
+/// A teammate's list, resolve, edit and delete of the comment `id` of the worktree `path`,
+/// hidden from it: none listed, each answered as for a comment that does not exist.
+async fn hidden_from(client: &mut Client, path: &str, id: u64) {
+    let path = path.to_owned();
+    let none = Control::Comments {
+        path: path.clone(),
+        comments: vec![],
+    };
+    let list = Control::ListComments { path: path.clone() };
+    let resolve = Control::ResolveComment {
+        path: path.clone(),
+        id,
+        resolved: true,
+    };
+    let delete = Control::DeleteComment {
+        path: path.clone(),
+        id,
+    };
+    for request in [list, resolve, delete] {
+        assert_eq!(review(client, &request).await, none, "{request:?}");
+    }
+    let edit = Control::EditComment {
+        path,
+        id,
+        body: "changed".into(),
+    };
+    let deleted = Control::Error {
+        message: "Cannot edit the comment: it was deleted".into(),
+    };
+    assert_eq!(review(client, &edit).await, deleted);
 }
 
 /// Runs git in `dir` (the test's own identity, no user config).
@@ -4353,6 +4423,41 @@ async fn a_new_group_unsharing_the_space_a_teammate_drives_in_gives_the_terminal
     let told = driving_on(&drained_frames(&mut to_alice).0, 1);
     assert!(told.contains(&(owner, true)), "{told:?}");
     assert_eq!(open_group(&state).as_deref(), Some("crew"));
+    state.end_sharing();
+}
+
+/// 32.19: sharing turned off entirely while a teammate drives a handed-over terminal gives it
+/// back to its opener, who is told it drives again, as a group change tells it.
+#[tokio::test(flavor = "multi_thread")]
+async fn sharing_turned_off_tells_the_opener_it_drives_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = shared_by(tmp.path(), "alice", "bob");
+    let shared_repo = repo(tmp.path(), "shared");
+    state.projects.add(&shared_repo).unwrap();
+    let collaborator = ShareRole::Collaborator;
+    state.share.store.set(bob_as(collaborator)).unwrap();
+    tokio::task::block_in_place(|| state.apply_sharing());
+    let (alice, mut to_alice, _alice_out) = super::super::test_app(&state, None);
+    let (_typed, _output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let (bob, _to_bob, _bob_out) = super::super::test_guest(&state, collaborator, None);
+    bob.sent_worktree(&shared_repo);
+    state.watch(&bob, 3, (5, 0)).await;
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    assert!(state.drives(&bob, 5));
+    drained_frames(&mut to_alice);
+    let off = Sharing {
+        on: false,
+        ..bob_as(collaborator)
+    };
+    let applying = state.clone();
+    let reply = answer_in_time(&on_a_thread(move || applying.set_sharing(off)));
+    assert!(matches!(reply, Control::Sharing { .. }), "{reply:?}");
+    assert!(!state.shared());
+    assert!(state.drives(&alice, 5));
+    let owner = state.owner_author().login;
+    let told = driving_on(&drained_frames(&mut to_alice).0, 1);
+    assert_eq!(told, [(owner, true)]);
     state.end_sharing();
 }
 

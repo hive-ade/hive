@@ -221,13 +221,17 @@ impl State {
     }
 
     /// Tells every app with a channel for `terminal` who drives it (`driving`): only a shared
-    /// service's apps may be told another drives it.
+    /// service's apps may be told another drives it. Not shared, only its driver is told, that
+    /// it drives (sharing turned off gave it back, 32.19).
     pub(super) fn tell_driving(&self, terminal: u32) {
-        if self.drives.get(terminal).is_none() || !self.shared_now() {
+        let Some(drive) = self.drives.get(terminal) else {
             return;
-        }
+        };
+        let shared = self.shared_now();
         for session in self.apps.all() {
-            self.tell_driving_to(&session, terminal);
+            if shared || drive.session == Some(session.id) {
+                self.tell_driving_to(&session, terminal);
+            }
         }
     }
 
