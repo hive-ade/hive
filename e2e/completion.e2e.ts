@@ -393,13 +393,16 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(popup.getByRole("option")).toHaveCount(2);
     const docs = popup.locator(".cm-completionInfo");
     await expect(docs.locator("code")).toHaveText("function quickSort(xs: number[]): number[]");
-    const at = await layout(page);
+    // Once CodeMirror has placed them (a measure after the docs came): each within the editor.
+    const outside = async () => {
+      const at = await layout(page);
+      return [at.list, at.docs].filter(
+        (shown) =>
+          !shown || shown.left < at.editor.left - 0.5 || shown.right > at.editor.right + 0.5,
+      ).length;
+    };
+    await expect.poll(outside).toBe(0);
     await page.screenshot({ path: `target/e2e/completion-right-edge-${theme}.png` });
-    if (!at.docs) throw new Error("no docs box");
-    for (const shown of [at.list, at.docs]) {
-      expect(shown.left).toBeGreaterThanOrEqual(at.editor.left - 0.5);
-      expect(shown.right).toBeLessThanOrEqual(at.editor.right + 0.5);
-    }
     await expectNoAxeViolations(page, [".cm-tooltip-autocomplete"]);
     await page.keyboard.press("Escape");
     await expect(popup).toHaveCount(0);
