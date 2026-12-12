@@ -26,6 +26,7 @@ pub mod gh;
 pub mod git;
 pub mod health;
 pub mod hook;
+pub mod json_store;
 #[cfg(unix)]
 pub mod legacy;
 #[cfg(unix)]
