@@ -24,9 +24,9 @@ import { shownEditor } from "./occurrences";
 // keymap's "complete" (Ctrl+Space) asks. Which items, in which order, with what text, is the
 // service's (`completions`): the popup only matches the typed word against the labels (bold),
 // shows each detail after its label, and the selected item's docs beside the list
-// (`completion_doc`, 32.11). No server: no popup, never text guesses (the languages' own completions
-// are overridden). Accepting applies the item's edit, its imports with it when they are
-// before it.
+// (`completion_doc`, 32.11; none when they only repeat its label, 32.18). No server: no popup,
+// never text guesses (the languages' own completions are overridden). Accepting applies the
+// item's edit, its imports with it when they are before it.
 
 /** A `completions`, with the remote host it came from (none: this Mac's service). */
 export type CompletionsAnswer = {
@@ -125,6 +125,19 @@ function docsView(markdown: string) {
   return { dom, destroy: () => queueMicrotask(() => root.unmount()) };
 }
 
+/** One fenced code block and nothing else: its fence, its info string, its code. */
+const FENCED = /^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n\1$/;
+
+/**
+ * Whether `markdown` only repeats `label` (32.18, the human: no box for it): the label alone, or
+ * alone in one code block (a keyword's docs, e.g. `const`: its detail as a fenced block, 31.5).
+ */
+export function onlyLabel(markdown: string, label: string): boolean {
+  const text = markdown.trim();
+  const code = FENCED.exec(text)?.[2] ?? text;
+  return code.trim() === label;
+}
+
 /** An item's place among the server's: the order of items the popup matches as well. */
 const rank = (index: number) => String(index).padStart(4, "0");
 
@@ -184,7 +197,9 @@ function result(
         sortText: rank(index),
         info: async () => {
           const got = await docsOf(index).answer;
-          return got?.markdown ? docsView(got.markdown) : null;
+          return got?.markdown && !onlyLabel(got.markdown, item.label)
+            ? docsView(got.markdown)
+            : null;
         },
         apply: (view, completion, start, end) => {
           // The text typed since moved what is past the cursor; nothing before the word.
@@ -324,11 +339,11 @@ const px = (value: string) => Number.parseFloat(value) || 0;
 
 /**
  * CodeMirror's `positionInfo`: the docs placed on the side of the line it put the list on (the
- * popup, its `tooltip`, says which), within the editor's own box: its tooltips rise over its own
- * text only (23.11), so the panels around it hide whatever passes its edges.
+ * popup, its `tooltip`, says which), within the tooltips' `space`: the editor's own box
+ * (`editorSpace`, 32.18), as its tooltips rise over its own text only (23.11).
  */
 export function docsPlace(
-  view: EditorView,
+  _view: EditorView,
   list: Rect,
   _option: Rect,
   info: Rect,
@@ -336,13 +351,6 @@ export function docsPlace(
   tooltip: HTMLElement,
 ) {
   const above = tooltip.classList.contains("cm-tooltip-above");
-  const editor = view.dom.getBoundingClientRect();
-  const room = {
-    left: Math.max(space.left, editor.left),
-    right: Math.min(space.right, editor.right),
-    top: Math.max(space.top, editor.top),
-    bottom: Math.min(space.bottom, editor.bottom),
-  };
   const popup = getComputedStyle(tooltip);
   const box = getComputedStyle(tooltip.querySelector(".cm-completionInfo") as Element);
   const sizes = {
@@ -355,7 +363,7 @@ export function docsPlace(
       px(box.borderTopWidth) +
       px(box.borderBottomWidth),
   };
-  return placeDocs(above, list, info, room, sizes);
+  return placeDocs(above, list, info, space, sizes);
 }
 
 /**

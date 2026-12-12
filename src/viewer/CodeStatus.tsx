@@ -1,9 +1,8 @@
 import type { CodeStatus as Status } from "../protocol";
-import { CloseIcon } from "../shell/icons";
 import { openLink } from "../shell/Markdown";
-import { showModal } from "../shell/WorktreeMenu";
 import { closeCodeLog, codeStatusOf, diagnosticsOf, useHive } from "../store";
 import { transport } from "../transport";
+import { CANCEL, Dialog } from "../ui/Dialog";
 import { countText, worstOf } from "./diagnostics";
 
 // The file's language server under its header (30.2a, spike §6.6): nothing while it is ready,
@@ -94,29 +93,17 @@ export function CodeStatusLine({ worktree, path }: { worktree: string; path: str
 /** A server's error output ("Show log"): Esc or Close closes it. */
 function CodeLogDialog({ text }: { text: string }) {
   return (
-    <dialog
-      className="dialog code-log"
-      aria-labelledby="code-log-title"
-      ref={showModal(".secondary")}
-      onClose={closeCodeLog}
-    >
-      <header>
-        <h2 id="code-log-title">Server log</h2>
-        <button type="button" className="ghost" title="Close (Esc)" onClick={closeCodeLog}>
-          <CloseIcon />
-        </button>
-      </header>
-      <div className="dialog-body">
+    <Dialog className="code-log" focus={CANCEL} onClose={closeCodeLog}>
+      <Dialog.Header>Server log</Dialog.Header>
+      <Dialog.Body>
         {/* biome-ignore lint/a11y/noNoninteractiveTabindex: the log scrolls by keyboard too. */}
         <pre className="code-log-text" tabIndex={0}>
           {text || "The server wrote nothing."}
         </pre>
-      </div>
-      <footer>
-        <button type="button" className="secondary" onClick={closeCodeLog}>
-          Close
-        </button>
-      </footer>
-    </dialog>
+      </Dialog.Body>
+      <Dialog.Footer>
+        <Dialog.Cancel>Close</Dialog.Cancel>
+      </Dialog.Footer>
+    </Dialog>
   );
 }

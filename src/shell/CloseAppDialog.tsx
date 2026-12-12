@@ -3,10 +3,8 @@ import { useShallow } from "zustand/react/shallow";
 import type { AgentState } from "../protocol";
 import { type HiveState, hostView, openModal, useHive } from "../store";
 import { transport } from "../transport";
+import { CANCEL, Dialog } from "../ui/Dialog";
 import { closeWindow } from "../window";
-import { CloseIcon } from "./icons";
-
-const cancel = () => openModal(null);
 
 const AT_RISK = new Set<AgentState>([
   "working",
@@ -110,78 +108,57 @@ export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
   const [ending, setEnding] = useState<string[]>([]);
   const title = updating ? "Update Hive?" : "Close Hive?";
   return (
-    // A native modal dialog: the page behind is inert and Esc closes it.
-    <dialog
-      className="dialog"
-      aria-labelledby="close-app-title"
-      ref={(dialog) => {
-        if (dialog && !dialog.open) {
-          dialog.showModal();
-          dialog.querySelector<HTMLButtonElement>(".primary")?.focus();
-        }
+    <Dialog
+      // Opens on Cancel (32.18): Enter closes it, never quits or restarts by accident.
+      focus={CANCEL}
+      onSubmit={() => {
+        if (updating) installUpdate();
+        else void quit(ending);
       }}
-      onClose={cancel}
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (updating) installUpdate();
-          else void quit(ending);
-        }}
-      >
-        <header>
-          <h2 id="close-app-title">{title}</h2>
-          <button type="button" className="ghost" title="Close (Esc)" onClick={cancel}>
-            <CloseIcon />
-          </button>
-        </header>
-        <div className="dialog-body">
-          {(count > 0 || updating) && (
-            <p>
-              {count === 1 ? "1 agent is" : `${count} agents are`} running.{" "}
-              {updating ? "Updating restarts Hive, which ends" : "Closing Hive ends"}{" "}
-              {remoteKept ? "this Mac's terminals" : "every terminal"} and the agents in them.
-            </p>
-          )}
-          {remoteKept && (
-            <p className="field-help">
-              Remote hosts keep their terminals and agents running for the time set in Settings →
-              Hosts.
-            </p>
-          )}
-          {!updating &&
-            remotes.map(({ host, count }) => (
-              <label key={host} className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={!ending.includes(host)}
-                  onChange={(e) =>
-                    setEnding(
-                      e.currentTarget.checked
-                        ? ending.filter((h) => h !== host)
-                        : [...ending, host],
-                    )
-                  }
-                />
-                Keep {count === 1 ? "1 agent" : `${count} agents`} running on {host}?
-              </label>
-            ))}
-          {!updating && remotes.length > 0 && (
-            <p className="field-help">
-              A host keeps the agents you keep for the time set in Settings → Hosts; Hive takes them
-              up again when it opens.
-            </p>
-          )}
-        </div>
-        <footer>
-          <button type="button" className="secondary" onClick={cancel}>
-            Cancel
-          </button>
-          <button type="submit" className="primary">
-            {updating ? "Update and restart" : "Close Hive"}
-          </button>
-        </footer>
-      </form>
-    </dialog>
+      <Dialog.Header>{title}</Dialog.Header>
+      <Dialog.Body>
+        {(count > 0 || updating) && (
+          <p>
+            {count === 1 ? "1 agent is" : `${count} agents are`} running.{" "}
+            {updating ? "Updating restarts Hive, which ends" : "Closing Hive ends"}{" "}
+            {remoteKept ? "this Mac's terminals" : "every terminal"} and the agents in them.
+          </p>
+        )}
+        {remoteKept && (
+          <p className="field-help">
+            Remote hosts keep their terminals and agents running for the time set in Settings →
+            Hosts.
+          </p>
+        )}
+        {!updating &&
+          remotes.map(({ host, count }) => (
+            <label key={host} className="checkbox">
+              <input
+                type="checkbox"
+                checked={!ending.includes(host)}
+                onChange={(e) =>
+                  setEnding(
+                    e.currentTarget.checked ? ending.filter((h) => h !== host) : [...ending, host],
+                  )
+                }
+              />
+              Keep {count === 1 ? "1 agent" : `${count} agents`} running on {host}?
+            </label>
+          ))}
+        {!updating && remotes.length > 0 && (
+          <p className="field-help">
+            A host keeps the agents you keep for the time set in Settings → Hosts; Hive takes them
+            up again when it opens.
+          </p>
+        )}
+      </Dialog.Body>
+      <Dialog.Footer>
+        <Dialog.Cancel />
+        <button type="submit" className="primary">
+          {updating ? "Update and restart" : "Close Hive"}
+        </button>
+      </Dialog.Footer>
+    </Dialog>
   );
 }

@@ -61,6 +61,11 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// failure is ignored. A `hive-plugins` beside the bundled `hive` (the macOS app's, 31.2f) is
 /// copied beside the installed one the same way, since the service runs plugins with the one
 /// beside its own program. Without either, `cargo install`'s (development).
+///
+/// Each copy has a stamp beside it (`<copy>.stamp`, R32.3.3): the size and modification time of
+/// the bundled file and of the copy, as `stat` (BSD, else GNU) gives them after the last copy.
+/// The two files are compared byte by byte only when the stamp no longer matches (an update, a
+/// copy changed in place, a missing copy or stamp): about 47 MB read on every connect before.
 const BRIDGE_SCRIPT: &str = r#"[ -n "$1" ] && exec "$1" bridge
 hive=$HOME/.cargo/bin/hive
 if [ -n "$2" ]; then
@@ -72,17 +77,26 @@ if [ -n "$2" ]; then
     /*) src=$2 ;;
     *) src=$(wslpath -u "${2#'\\?\'}") || exit 1 ;;
   esac
-  if ! cmp -s "$src" "$hive"; then
-    (umask 077 && mkdir -p "${hive%/*}") && cp "$src" "$hive.new" && chmod 755 "$hive.new" || exit 1
-    xattr -d com.apple.quarantine "$hive.new" 2>/dev/null
-    mv -f "$hive.new" "$hive" || exit 1
-  fi
+  set -f
+  st() { stat -n -f '%z %Fm ' "$@" 2>/dev/null || stat -c '%s %y' "$@" 2>/dev/null; }
+  copy() {
+    from=$1 to=$2
+    set -- $(st "$from" "$to")
+    now=$* old=
+    { IFS= read -r old < "$to.stamp"; } 2>/dev/null
+    [ -n "$old" ] && [ "$old" = "$now" ] && return
+    if ! cmp -s "$from" "$to"; then
+      (umask 077 && mkdir -p "${to%/*}") && cp "$from" "$to.new" && chmod 755 "$to.new" || exit 1
+      xattr -d com.apple.quarantine "$to.new" 2>/dev/null
+      mv -f "$to.new" "$to" || exit 1
+      set -- $(st "$from" "$to")
+      now=$*
+    fi
+    { echo "$now" > "$to.stamp"; } 2>/dev/null
+  }
+  copy "$src" "$hive"
   plugins=${src%/*}/hive-plugins
-  if [ -f "$plugins" ] && ! cmp -s "$plugins" "$hive-plugins"; then
-    cp "$plugins" "$hive-plugins.new" && chmod 755 "$hive-plugins.new" || exit 1
-    xattr -d com.apple.quarantine "$hive-plugins.new" 2>/dev/null
-    mv -f "$hive-plugins.new" "$hive-plugins" || exit 1
-  fi
+  [ -f "$plugins" ] && copy "$plugins" "$hive-plugins"
 fi
 exec "$hive" bridge"#;
 
@@ -114,6 +128,13 @@ pub const QUEUED: usize = 32;
 /// The longest one `read_file` may take before its answer fails (24.4), so a read the
 /// service never answers does not hold its turn forever.
 const READ_WAIT: Duration = Duration::from_secs(10);
+
+/// The room a `hive-file:` answer of `size` bytes takes: at most what its reads can bring,
+/// `(READS + 1) × READ_LIMIT` (101 MiB), so a size the service got wrong reserves no more.
+fn reserved(size: u64) -> usize {
+    let most = (READS as u64 + 1) * u64::from(READ_LIMIT);
+    usize::try_from(size.min(most)).unwrap_or(usize::MAX)
+}
 
 /// A read of a file for the `hive-file:` scheme (24.2): its size, type and version, and the
 /// bytes read.
@@ -423,7 +444,7 @@ pub struct Hive {
     /// Ends the app (Tauri's `exit`); given by `main.rs` (`with_exit`).
     exit: Option<Box<dyn Fn() + Send + Sync>>,
     /// Runs a downloaded update's installer; given by `main.rs` (`with_install`).
-    install: Option<Box<Installer>>,
+    install: Option<Arc<Installer>>,
     /// Where a downloaded update waits to be installed (`with_update_dir`, 19.11); without
     /// it a download is not kept.
     update_dir: Option<PathBuf>,
@@ -467,6 +488,8 @@ pub trait Clipboard: Send + Sync {
 
 /// Runs the installer of a downloaded update.
 type Installer = dyn Fn(&Update, &[u8]) -> Result<(), String> + Send + Sync;
+/// A downloaded update's install ([`Hive::pending`]): read back, checked, then installed.
+type Install = Box<dyn FnOnce() -> Result<(), String> + Send>;
 /// Opens `path` with the system's default app, or shows it in the file manager when `reveal`.
 type Opener = dyn Fn(&str, bool) -> Result<(), String> + Send + Sync;
 /// Opens a URL with the system's handler for it.
@@ -1684,7 +1707,7 @@ impl Hive {
         mut self,
         install: impl Fn(&Update, &[u8]) -> Result<(), String> + Send + Sync + 'static,
     ) -> Self {
-        self.install = Some(Box::new(install));
+        self.install = Some(Arc::new(install));
         self
     }
 
@@ -2006,6 +2029,9 @@ impl Hive {
     async fn whole_file(&self, path: &str) -> Result<(String, Vec<u8>), String> {
         let (token, file) = scheme::request(path).ok_or("not a file URL")?;
         let (size, mime, version, mut body) = self.read_file(&token, &file, 0).await?;
+        // The whole answer's room at once (R32.3.8), not doubled read after read; never more
+        // than the reads can bring, whatever size the service says.
+        body.reserve_exact(reserved(size).saturating_sub(body.len()));
         for _ in 0..READS {
             if body.len() as u64 >= size {
                 break;
@@ -3071,7 +3097,8 @@ impl Hive {
             checked => return self.checked(manual, checked.err().map(|e| e.to_string())),
         };
         let bytes = update.download(|_, _| {}, || {}).await;
-        self.downloaded(update, bytes.map_err(|error| error.to_string()), manual);
+        let bytes = bytes.map_err(|error| error.to_string());
+        self.downloaded(update, bytes, manual).await;
     }
 
     /// A check that found nothing to offer: `update_checked {error}` (null: up to date) when the
@@ -3086,15 +3113,22 @@ impl Hive {
     /// A downloaded update, its signature checked, is saved to wait for `install_update` or the
     /// app's exit, and goes to the UI as `update_ready {version}`. A failed download is
     /// answered as a failed check; a failed save sends nothing: the next start tries again.
-    fn downloaded(&self, update: Update, bytes: Result<Vec<u8>, String>, manual: bool) {
+    async fn downloaded(&self, update: Update, bytes: Result<Vec<u8>, String>, manual: bool) {
         let bytes = match bytes {
             Ok(bytes) => bytes,
             Err(error) => return self.checked(manual, Some(error)),
         };
-        let Some(dir) = &self.update_dir else { return };
+        let Some(dir) = self.update_dir.clone() else {
+            return;
+        };
         // The one saved before goes first: it is the same file.
         drop(self.link().update.take());
-        let saved = match download::save(dir, &bytes) {
+        // Written, and hashed, on a thread of its own, off the runtime that runs every link
+        // (R32.3.7).
+        // A save that panicked (its thread's message already printed) is a save that failed.
+        let save = tokio::task::spawn_blocking(move || download::save(&dir, &bytes));
+        let stopped = Err("cannot save the update: it stopped".to_owned());
+        let saved = match save.await.unwrap_or(stopped) {
             Ok(saved) => saved,
             Err(error) => return eprintln!("hive-app: {error}"),
         };
@@ -3106,23 +3140,40 @@ impl Hive {
     /// Runs the installer of the downloaded update, then restarts. On Windows the installer
     /// ends the app itself.
     pub async fn install_update(&self) {
-        let result = self
-            .install_pending()
-            .unwrap_or_else(|| Err("no update to install".to_owned()));
+        let pending = self.pending();
+        let pending = pending.unwrap_or_else(|| Err("no update to install".to_owned()));
+        let result = match pending {
+            // Read back, checked and installed on a thread of its own, off the runtime that
+            // runs every link (R32.3.7); one that panicked failed.
+            Ok(install) => {
+                let stopped = Err("the update's installer stopped".to_owned());
+                tokio::task::spawn_blocking(install)
+                    .await
+                    .unwrap_or(stopped)
+            }
+            Err(error) => Err(error),
+        };
         self.installed(result);
     }
 
-    /// Installs the downloaded update, if any, so the next start runs it. Taken once: the exit
-    /// that follows `install_update`'s restart does not install it again. A translocated app
-    /// cannot replace itself, so it says why instead of running the installer (17.10).
-    /// Its saved installer is removed either way.
+    /// Installs the downloaded update, if any, so the next start runs it ([`Hive::pending`]).
     pub fn install_pending(&self) -> Option<Result<(), String>> {
+        Some(self.pending()?.and_then(|install| install()))
+    }
+
+    /// The downloaded update's install, to run, if any. Taken once: the exit that follows
+    /// `install_update`'s restart does not install it again. A translocated app cannot replace
+    /// itself, so it says why instead of running the installer (17.10). Its saved installer is
+    /// removed either way.
+    fn pending(&self) -> Option<Result<Install, String>> {
         let (update, saved) = self.link().update.take()?;
         if self.translocated {
             return Some(Err(TRANSLOCATED.to_owned()));
         }
-        let install = self.install.as_ref()?;
-        Some(saved.read().and_then(|bytes| install(&update, &bytes)))
+        let install = Arc::clone(self.install.as_ref()?);
+        Some(Ok(Box::new(move || {
+            saved.read().and_then(|bytes| install(&update, &bytes))
+        })))
     }
 
     /// Restarts once installed; a failure goes to the UI as `update_failed {error}`.
@@ -3338,9 +3389,10 @@ async fn pump(link: &Mutex<Link>, mut frames: FramedRead<Reader<'_>, FrameCodec>
             }
             continue;
         }
-        let mut link = lock(link);
         // Forwarded as the service's JSON: only the type is read here. One message this side
-        // cannot read is skipped; the connection and its terminals stay up.
+        // cannot read is skipped; the connection and its terminals stay up. Read, and a
+        // remote's checked and typed, before the link is locked (R32.3.6): every command takes
+        // that lock, and a large message (a 3 MiB `files`) takes milliseconds to parse.
         let value = serde_json::from_slice::<Value>(&frame.payload).ok();
         let Some(mut value) = value.filter(|value| value["type"].is_string()) else {
             eprintln!("hive-app: skipped a control message it cannot read");
@@ -3356,6 +3408,25 @@ async fn pump(link: &Mutex<Link>, mut frames: FramedRead<Reader<'_>, FrameCodec>
         if let Err(why) = checked {
             return End::Limit(why);
         }
+        let kind = value["type"].as_str().unwrap_or_default().to_owned();
+        let kind = kind.as_str();
+        // A remote's message goes no further unless its link acts on it or the UI applies it
+        // to that host's data (26.18): no arm below ever sees another one (a remote's
+        // `editor_target`, `settings`, …).
+        let shown = REMOTE_TO_UI.contains(&kind);
+        if remote && !shown && !REMOTE_LINK.contains(&kind) {
+            continue;
+        }
+        // What the UI takes of a remote is read as its type, and its notifications are counted
+        // (26.19, below).
+        let as_type = remote && shown;
+        if as_type {
+            match limits::typed(value) {
+                Ok(typed) => value = typed,
+                Err(why) => return End::Limit(why),
+            }
+        }
+        let mut link = lock(link);
         // Messages for a terminal this UI did not open (e.g. one closed by a reload) are
         // dropped; the others name it by its id in the UI.
         let ui = match frame.channel {
@@ -3367,25 +3438,10 @@ async fn pump(link: &Mutex<Link>, mut frames: FramedRead<Reader<'_>, FrameCodec>
         };
         value["channel"] = ui.into();
         value = link.tagged(value);
-        let kind = value["type"].as_str().unwrap_or_default().to_owned();
-        let kind = kind.as_str();
-        // A remote's message goes no further unless its link acts on it or the UI applies it
-        // to that host's data (26.18): no arm below ever sees another one (a remote's
-        // `editor_target`, `settings`, …).
-        let shown = REMOTE_TO_UI.contains(&kind);
-        if remote && !shown && !REMOTE_LINK.contains(&kind) {
-            continue;
-        }
-        // What the UI takes of a remote is read as its type, and its notifications are
-        // counted (26.19).
-        if remote && shown {
-            let checked = limits::typed(value).and_then(|typed| {
-                rate.alert(Instant::now(), &typed)?;
-                Ok(typed)
-            });
-            match checked {
-                Ok(typed) => value = typed,
-                Err(why) => return End::Limit(why),
+        // Of a message the UI gets only.
+        if as_type {
+            if let Err(why) = rate.alert(Instant::now(), &value) {
+                return End::Limit(why);
             }
         }
         match kind {

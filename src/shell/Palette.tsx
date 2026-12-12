@@ -35,6 +35,7 @@ import { isPinned, shownTab } from "../tabs";
 import { showOpenFailure } from "../terminals";
 import { shownTheme } from "../theme";
 import { transport } from "../transport";
+import { showModal } from "../ui/Dialog";
 import { codeSyncOf, nextQueryId } from "../viewer/codeSync";
 import { openTheme, openThemesFolder } from "../viewer/external";
 import { cursorAsk } from "../viewer/lineAuthor";
@@ -450,9 +451,7 @@ export function Palette({ themes = false }: { themes?: boolean }) {
     <dialog
       className="dialog picker palette"
       aria-label={themes ? "Select a theme" : "Command palette"}
-      ref={(dialog) => {
-        if (dialog && !dialog.open) dialog.showModal();
-      }}
+      ref={showModal()}
       onClose={closed}
       // A click outside the palette lands on the dialog itself (its backdrop): it closes.
       onClick={(e) => e.target === e.currentTarget && closed()}

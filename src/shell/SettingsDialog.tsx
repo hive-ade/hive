@@ -55,6 +55,7 @@ import {
 import { MAC_TERMINAL_KEYS, openClaude, showOpenFailure } from "../terminals";
 import { shownTheme } from "../theme";
 import { transport } from "../transport";
+import { Dialog } from "../ui/Dialog";
 import { NumberInput } from "../ui/NumberInput";
 import { Select, type SelectGroup, type SelectOption } from "../ui/Select";
 import {
@@ -2411,23 +2412,8 @@ export function SettingsDialog() {
   // Sharing is a remote host's (29.12): only where hosts are.
   const sections = SECTIONS.filter((name) => hosts || (name !== "Hosts" && name !== "Sharing"));
   return (
-    <dialog
-      className="dialog settings"
-      aria-labelledby="settings-title"
-      ref={(dialog) => {
-        if (dialog && !dialog.open) {
-          dialog.showModal();
-          dialog.querySelector("input")?.focus();
-        }
-      }}
-      onClose={close}
-    >
-      <header>
-        <h2 id="settings-title">Settings</h2>
-        <button type="button" className="ghost" title="Close (Esc)" onClick={close}>
-          <CloseIcon />
-        </button>
-      </header>
+    <Dialog className="settings" focus="input">
+      <Dialog.Header>Settings</Dialog.Header>
       <div className="settings-main">
         <nav className="settings-nav">
           <SearchField
@@ -2456,26 +2442,24 @@ export function SettingsDialog() {
             );
           })}
         </nav>
-        <div className="dialog-body settings-body">
+        <Dialog.Body className="settings-body">
           {error && (
             <span className="field-error" role="alert">
               {error}
             </span>
           )}
           <Content section={section} query={query.trim()} />
-        </div>
+        </Dialog.Body>
       </div>
-      <footer>
+      <Dialog.Footer>
         {/* Off in a remote space, as every open of a path (26.18). */}
         {!remote && (
           <button type="button" className="secondary settings-file" onClick={openSettingsFile}>
             Open settings file
           </button>
         )}
-        <button type="button" className="secondary" onClick={close}>
-          Close
-        </button>
-      </footer>
-    </dialog>
+        <Dialog.Cancel>Close</Dialog.Cancel>
+      </Dialog.Footer>
+    </Dialog>
   );
 }
