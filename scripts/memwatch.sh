@@ -3,8 +3,10 @@
 # below <min-kib>, and appends why to <log>. Exits once that process is gone. It stops the
 # process' group when the process leads one of its own (gates-lib.sh starts each cargo-mutants run
 # so), or else the process alone: never another agent's run, nor its own group (the gates script).
-# Checks every MEMWATCH_INTERVAL seconds (default 2). Exits 0 when the process ended by itself, 3
-# when it stopped it for low memory, 1 when it stopped it because memory could not be read.
+# It also stops it when its own parent (the gates script) is gone, killed or hung up on, so a run
+# is never left without its watchdog. Checks every MEMWATCH_INTERVAL seconds (default 2). Exits 0
+# when the process ended by itself, 3 when it stopped it for low memory, 1 when it stopped it
+# because memory could not be read, 4 when it stopped it because its parent was gone.
 #   memwatch.sh --pid <pid> <min-kib> <log>
 #   memwatch.sh --available        prints the available memory in KiB
 # Linux: MemAvailable from /proc/meminfo. macOS: free, inactive and speculative pages from vm_stat
@@ -44,8 +46,21 @@ stop() {
   fi
 }
 
+parent=$PPID
+# parent_gone: its parent (the gates script) has ended, and it was handed to another (a zombie
+# parent, or its pid used again, would still answer `kill -0`).
+parent_gone() { [ "$(ps -o ppid= -p $$ | tr -d ' ')" != "$parent" ]; }
+
+# A Ctrl-C or a closed terminal must not end it before the run: it outlives the gates script and
+# stops the run once that script is gone (killed, or interrupted before passing the signal on).
+trap '' HUP INT QUIT
 while sleep "${MEMWATCH_INTERVAL:-2}"; do
   kill -0 "$pid" 2>/dev/null || exit 0
+  if parent_gone; then
+    echo "gates: the gates script is gone, process $pid stopped" >>"$log"
+    stop
+    exit 4
+  fi
   kib=$(available_kib)
   if ! [[ $kib =~ ^[0-9]+$ ]]; then
     # Never fail silently (it used to error every 2 s on macOS, where /proc does not exist).
