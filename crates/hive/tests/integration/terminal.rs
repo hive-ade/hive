@@ -582,7 +582,8 @@ async fn acked(app: &mut crate::common::Conn, unacked: &mut usize) -> hive_proto
 #[tokio::test]
 async fn a_terminal_echoes_within_the_load_test_bounds_while_another_floods() {
     // The bounds hold on a quiet machine (docs/architecture.md, Load test): no other test of
-    // the run beside it, whose processes would be timed too.
+    // this binary beside it, whose processes would be timed too (other test binaries of the
+    // run do not take the turn).
     let env = Env::alone();
     let mut daemon = env.daemon();
     let mut app = env.connect(Role::App).await;

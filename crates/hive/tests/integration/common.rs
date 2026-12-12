@@ -25,27 +25,25 @@ pub struct Env {
 /// fails, saying so, only when a turn is never given up.
 const TURN_WAIT: Duration = Duration::from_secs(20 * 60);
 
-/// A test's turn in the run of this checkout's integration tests: shared with the other tests,
-/// or alone ([`Env::alone`]). A lock on one file per user and checkout, outside the repository:
-/// `cargo test` runs the tests on threads of one process, nextest each in a process of its own,
-/// and a file lock holds across both (each turn opens the file anew).
+/// A test's turn in the run of these integration tests: shared with the other tests, or alone
+/// ([`Env::alone`]). A lock on one file in this build folder's `CARGO_TARGET_TMPDIR`, so runs
+/// of other checkouts and builds never wait on it: `cargo test` runs the tests on threads of one
+/// process, nextest each in a process of its own, and a file lock holds across both (each turn
+/// opens the file anew). Only this binary's tests take it.
 struct Turn {
     _file: std::fs::File,
 }
 
 impl Turn {
     fn file() -> std::fs::File {
-        use std::hash::{Hash as _, Hasher as _};
         use std::os::unix::fs::OpenOptionsExt as _;
-        let mut checkout = std::hash::DefaultHasher::new();
-        env!("CARGO_MANIFEST_DIR").hash(&mut checkout);
-        let uid = nix::unistd::getuid();
-        let path = format!("/var/tmp/hive-turns-{uid}-{:016x}", checkout.finish());
+        let path = concat!(env!("CARGO_TARGET_TMPDIR"), "/hive-turns");
         std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .mode(0o600)
+            .custom_flags(nix::libc::O_NOFOLLOW)
             .open(path)
             .unwrap()
     }
@@ -163,8 +161,9 @@ impl Env {
     }
 
     /// An environment for a test that measures time against a bound set for a quiet machine
-    /// (the load test's, docs/architecture.md): it starts once the tests running beside it
-    /// have ended, and no other starts until it ends, under `cargo test` and nextest alike.
+    /// (the load test's, docs/architecture.md): it starts once this binary's tests running
+    /// beside it have ended, and no other starts until it ends, under `cargo test` and nextest
+    /// alike.
     pub fn alone() -> Self {
         Self::with(Turn::alone())
     }
