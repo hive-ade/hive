@@ -1298,6 +1298,21 @@ fn a_process_grant_says_the_plugin_can_do_what_the_program_can() {
         "env",
         "xargs",
         "osascript",
+        "cmd.exe",
+        "CMD.EXE",
+        "powershell.exe",
+        "pwsh",
+        "python3.12.EXE",
+        "npm.cmd",
+        "gradlew.bat",
+        "Script.ps1",
+        "wsl",
+        "busybox",
+        "launchctl",
+        "nvim",
+        "docker-compose",
+        "nix-shell",
+        "xcrun",
     ] {
         assert!(runs_anything(program), "{program}");
     }
@@ -1310,6 +1325,12 @@ fn a_process_grant_says_the_plugin_can_do_what_the_program_can() {
         "7z",
         "3",
         "shellcheck",
+        "git.exe",
+        "rg.CMD",
+        "bash.exe.txt",
+        "cmd.exe.bak",
+        "exe",
+        "vimdiff",
     ] {
         assert!(!runs_anything(program), "{program}");
     }

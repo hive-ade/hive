@@ -1073,19 +1073,29 @@ pub fn asks(asked: &Permissions, granted: &Permissions) -> Vec<PluginAsk> {
 }
 
 /// The programs whose work is to run other programs or code (32.7's Q14, R32.5.7): shells,
-/// interpreters, launchers, package and build tools, containers and clusters. Each by its name
-/// in lower case, without a version (`python3.12` is `python`).
+/// interpreters, launchers, editors, package, environment and build tools, containers and
+/// clusters. Each by its name in lower case, without a Windows extension or a version
+/// (`Python3.12.EXE` is `python`). Not exhaustive: every grant already says the plugin can do
+/// whatever the program can.
 const RUNS_ANYTHING: &str = "\
-     ansible ansible-playbook ant ash awk bash bazel brew bun bunx cargo cmake csh dash \
-     deno doas docker dotnet env fish gawk gem go gradle gradlew helm java julia just ksh \
-     kubectl lua luajit make mix mvn ninja nix node nodejs nohup npm npx nu osascript perl \
-     php pip pipx pnpm podman poetry pwsh python rake ruby rscript sbt sh ssh sudo swift \
-     tclsh tcsh terraform timeout uv uvx vagrant xargs yarn zsh";
+     ansible ansible-playbook ant arch asdf ash awk bash bazel brew bun bundle bunx busybox \
+     caffeinate cargo cmake cmd composer conda corepack csh dash deno direnv doas docker \
+     docker-compose dotnet emacs env find fish gawk gem go gradle gradlew hatch helm java julia \
+     just ksh kubectl launchctl lua luajit make mise mix mvn nice ninja nix nix-shell node \
+     nodejs nohup npm npx nu nvim open osascript pdm perl php pip pipenv pipx pnpm pnpx podman \
+     poetry powershell pwsh python pythonw rake rscript ruby sbt screen script sh ssh sudo \
+     swift tclsh tcsh terraform timeout tmux tox uv uvx vagrant vim wsl xargs xcrun yarn zsh";
+
+/// The Windows extensions a program's name may end with, stripped before it is looked up.
+const EXTENSIONS: [&str; 4] = [".exe", ".cmd", ".bat", ".ps1"];
 
 /// Whether `program` runs other programs or code by its work ([`RUNS_ANYTHING`]).
 fn runs_anything(program: &str) -> bool {
     let name = program.to_ascii_lowercase();
-    let unversioned = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let bare = (EXTENSIONS.iter())
+        .find_map(|extension| name.strip_suffix(extension))
+        .unwrap_or(&name);
+    let unversioned = bare.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
     RUNS_ANYTHING
         .split_whitespace()
         .any(|known| known == unversioned)
