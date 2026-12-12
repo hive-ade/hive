@@ -43,7 +43,8 @@ export function PluginInstallDialog() {
       key={review.review}
       className="dialog plugin-install"
       aria-labelledby="plugin-install-title"
-      ref={showModal(blocked ? ".secondary" : ".primary")}
+      // Opens on Cancel (32.18): Enter grants nothing.
+      ref={showModal(".secondary")}
       onClose={cancel}
     >
       <form
