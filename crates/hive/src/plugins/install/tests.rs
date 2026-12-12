@@ -671,6 +671,93 @@ fn removing_takes_the_folder_the_data_and_the_entry() {
     assert_eq!(fs::read(&home.file).unwrap(), before);
 }
 
+/// A plugin folder of `id` at `version` declaring the secrets `keys` and a setting `size`.
+fn with_secrets(dir: &Path, id: &str, version: &str, keys: &[&str]) {
+    let mut settings = vec![json!({"key": "size", "type": "boolean", "label": "Size"})];
+    let secret = |key: &&str| json!({"key": key, "type": "secret", "label": "Secret"});
+    settings.extend(keys.iter().map(secret));
+    let extra = json!({ "settings": settings });
+    write(
+        dir,
+        &[(manifest::FILE, &manifest_text(id, version, &extra))],
+    );
+}
+
+/// The keys of the secrets `plugins.json` records for `id`.
+fn recorded(home: &Home, id: &str) -> Vec<String> {
+    let (read, _) = Installed::load(&home.file);
+    read.plugins[id].secrets.iter().cloned().collect()
+}
+
+#[test]
+fn the_secrets_a_plugin_declares_are_recorded_until_it_is_removed() {
+    // R32.5.13: what Hive deletes from the Keychain is what it recorded, never only what the
+    // manifest says at that moment.
+    let home = home();
+    let source = home.root.join("src").join("dusk");
+    with_secrets(&source, "dusk", "1.0.0", &["token", "old"]);
+    let (_, pending) = review_folder(&home, &source, &none, 1);
+    let pending = pending.unwrap();
+    assert_eq!(
+        pending.secrets,
+        BTreeSet::from(["old".into(), "token".into()])
+    );
+    // A new plugin has nothing to drop.
+    assert_eq!(
+        confirm(&home.dir, &home.file, &pending),
+        Ok(BTreeSet::new())
+    );
+    assert_eq!(recorded(&home, "dusk"), ["old", "token"]);
+    // 1.1.0 no longer declares `old` and declares `key`: `old` is given back to delete, and
+    // stays recorded until it is.
+    with_secrets(&source, "dusk", "1.1.0", &["token", "key"]);
+    let (_, pending) = review_folder(&home, &source, &none, 2);
+    let dropped = confirm(&home.dir, &home.file, &pending.unwrap()).unwrap();
+    assert_eq!(dropped, BTreeSet::from(["old".into()]));
+    assert_eq!(recorded(&home, "dusk"), ["key", "old", "token"]);
+    // Deleted: no longer recorded. One of another plugin, or not recorded, changes nothing.
+    forgotten(&home.file, "dusk", &BTreeSet::from(["old".into()])).unwrap();
+    assert_eq!(recorded(&home, "dusk"), ["key", "token"]);
+    let before = fs::read(&home.file).unwrap();
+    forgotten(&home.file, "dusk", &BTreeSet::from(["gone".into()])).unwrap();
+    forgotten(&home.file, "other", &BTreeSet::from(["key".into()])).unwrap();
+    assert_eq!(fs::read(&home.file).unwrap(), before);
+    // The folder broken (no longer a plugin): removal gives back every recorded key.
+    fs::write(home.dir.join("dusk").join(manifest::FILE), "{").unwrap();
+    let keys = remove(&home.dir, &home.file, &home.data, "dusk").unwrap();
+    assert_eq!(keys, BTreeSet::from(["key".into(), "token".into()]));
+    // One with no entry (copied by hand) has none recorded.
+    with_secrets(&home.dir.join("byhand"), "byhand", "1.0.0", &["token"]);
+    let keys = remove(&home.dir, &home.file, &home.data, "byhand").unwrap();
+    assert_eq!(keys, BTreeSet::new());
+}
+
+#[test]
+fn recorded_secrets_never_pass_their_limit() {
+    let home = home();
+    let source = home.root.join("src").join("dusk");
+    let keys: Vec<String> = (0..31).map(|i| format!("k{i:02}")).collect();
+    let first: Vec<&str> = keys.iter().map(String::as_str).collect();
+    with_secrets(&source, "dusk", "1.0.0", &first);
+    let (_, pending) = review_folder(&home, &source, &none, 1);
+    confirm(&home.dir, &home.file, &pending.unwrap()).unwrap();
+    // Each update drops every key, none deleted: its own are recorded first, then those
+    // recorded before, in key order, up to the limit.
+    for version in 1..4 {
+        let keys: Vec<String> = (0..31).map(|i| format!("v{version}-{i:02}")).collect();
+        let next: Vec<&str> = keys.iter().map(String::as_str).collect();
+        with_secrets(&source, "dusk", &format!("1.{version}.0"), &next);
+        let (_, pending) = review_folder(&home, &source, &none, version + 1);
+        let pending = pending.unwrap();
+        let dropped = confirm(&home.dir, &home.file, &pending).unwrap();
+        assert!(dropped.iter().all(|key| !pending.secrets.contains(key)));
+        let now = recorded(&home, "dusk");
+        assert_eq!(now.len(), (31 * (version as usize + 1)).min(SECRETS_LIMIT));
+        assert!(pending.secrets.iter().all(|key| now.contains(key)));
+    }
+    assert!(Installed::load(&home.file).1.is_empty());
+}
+
 #[test]
 fn switches_and_grants_need_an_installed_plugin() {
     let home = home();
@@ -1100,6 +1187,7 @@ fn a_repository_with_no_version_tag_or_out_of_reach_is_a_problem() {
                 commit: "a".into(),
             },
             granted: Permissions::default(),
+            secrets: BTreeSet::new(),
         },
     );
     installed.plugins.insert(
@@ -1108,6 +1196,7 @@ fn a_repository_with_no_version_tag_or_out_of_reach_is_a_problem() {
             enabled: true,
             source: PluginSource::Folder { path: "/p".into() },
             granted: Permissions::default(),
+            secrets: BTreeSet::new(),
         },
     );
     installed.save(&home.file).unwrap();

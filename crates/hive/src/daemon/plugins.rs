@@ -9,7 +9,7 @@
 //! its crashes. What their host calls reach of the service, where a call may be made, and the
 //! events (31.2g).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -126,15 +126,7 @@ impl State {
                 tokio::task::block_in_place(|| changes.cancel(review));
                 return None;
             }
-            Change::Confirm(review) => {
-                let mut changes = self.plugin_changes.lock().await;
-                match changes.take(review) {
-                    Some(pending) => {
-                        tokio::task::block_in_place(|| install::confirm(&dir, &file, &pending))
-                    }
-                    None => Err("This install is no longer waiting: start it again".to_owned()),
-                }
-            }
+            Change::Confirm(review) => return self.plugin_confirmed(&dir, &file, review).await,
             Change::Remove(id) => return self.plugin_removed([&dir, &file, &data], &id).await,
             Change::Enable(id, enabled) => {
                 let _changing = self.plugin_changes.lock().await;
@@ -215,25 +207,62 @@ impl State {
         Control::PluginLog { id, text }
     }
 
-    /// Removes plugin `id` (its folder, entry and data, from `places`), and the secrets it
-    /// declared (31.2g): the plugins read again then; why not, or why a secret is left.
+    /// Confirms review `review` (its plugin installed, `dir` and `file`), then deletes the
+    /// secrets an update no longer declares (R32.5.13): the plugins read again then; why not,
+    /// or why a secret is left (still recorded, so a removal tries again).
+    async fn plugin_confirmed(
+        self: &Arc<Self>,
+        dir: &Path,
+        file: &Path,
+        review: u64,
+    ) -> Option<Control> {
+        let (id, dropped) = {
+            let mut changes = self.plugin_changes.lock().await;
+            let Some(pending) = changes.take(review) else {
+                return Some(failed("This install is no longer waiting: start it again"));
+            };
+            match tokio::task::block_in_place(|| install::confirm(dir, file, &pending)) {
+                Ok(dropped) => (pending.id, dropped),
+                Err(message) => return Some(failed(message)),
+            }
+        };
+        let left = self.forget_secrets(&id, &dropped);
+        let deleted = (dropped.into_iter())
+            .filter(|key| !left.contains_key(key))
+            .collect();
+        let recorded = {
+            let _changing = self.plugin_changes.lock().await;
+            tokio::task::block_in_place(|| install::forgotten(file, &id, &deleted))
+        };
+        self.reload_plugins().await;
+        let what =
+            format!("{id} is updated, but the Keychain still holds secrets it no longer declares");
+        let told = recorded.err().or_else(|| still_there(&what, &left));
+        told.map(failed)
+    }
+
+    /// Removes plugin `id` (its folder, entry and data, from `places`), and its secrets (31.2g):
+    /// those its entry recorded (R32.5.13) and those its manifest declares, as last read. The
+    /// plugins read again then; why not, or why a secret is left.
     async fn plugin_removed(self: &Arc<Self>, places: [&Path; 3], id: &str) -> Option<Control> {
         let [dir, file, data] = places;
-        let keys = self.plugin_secret_keys(id).await;
+        let mut keys = self.plugin_secret_keys(id).await;
         let removed = {
             let _changing = self.plugin_changes.lock().await;
             tokio::task::block_in_place(|| install::remove(dir, file, data, id))
         };
-        if let Err(message) = removed {
-            return Some(failed(message));
+        match removed {
+            Ok(recorded) => keys.extend(recorded),
+            Err(message) => return Some(failed(message)),
         }
-        let forgotten = self.forget_secrets(id, &keys);
+        let left = self.forget_secrets(id, &keys);
         self.reload_plugins().await;
-        forgotten.err().map(failed)
+        let what = format!("{id} is removed, but not its secrets in the Keychain");
+        still_there(&what, &left).map(failed)
     }
 
     /// The keys of the `secret` settings plugin `id` declares, as last read.
-    async fn plugin_secret_keys(&self, id: &str) -> Vec<String> {
+    async fn plugin_secret_keys(&self, id: &str) -> BTreeSet<String> {
         let sent = self.plugins.lock().await;
         let manifest = sent.catalog().find(id).and_then(|p| p.manifest.as_ref());
         let settings = manifest.map(|manifest| manifest.settings.iter());
@@ -242,24 +271,19 @@ impl State {
         keys.map(|setting| setting.key.clone()).collect()
     }
 
-    /// Deletes plugin `id`'s secrets `keys` from where they are kept; why one is still there.
-    fn forget_secrets(&self, id: &str, keys: &[String]) -> Result<(), String> {
+    /// Deletes plugin `id`'s secrets `keys` from where they are kept: each still there, with
+    /// why. Where none are kept, none is there.
+    fn forget_secrets(&self, id: &str, keys: &BTreeSet<String>) -> BTreeMap<String, String> {
         let Some(secrets) = self.plugin_hosts.secrets() else {
-            return Ok(());
+            return BTreeMap::new();
         };
-        let mut left = Vec::new();
+        let mut left = BTreeMap::new();
         for key in keys {
             if let Err(e) = tokio::task::block_in_place(|| secrets.set(id, key, None)) {
-                left.push(format!("{key} ({e})"));
+                left.insert(key.clone(), e.to_string());
             }
         }
-        match left.is_empty() {
-            true => Ok(()),
-            false => Err(format!(
-                "{id} is removed, but not its secrets in the Keychain: {}",
-                left.join(", ")
-            )),
-        }
+        left
     }
 
     /// The plugin `id` as last read.
@@ -322,6 +346,15 @@ impl State {
             watches.insert(folder, task);
         }
     }
+}
+
+/// `what` (a plugin removed or updated) with the secrets `left` in the Keychain, each with
+/// why; `None` when none is.
+fn still_there(what: &str, left: &BTreeMap<String, String>) -> Option<String> {
+    let each: Vec<String> = (left.iter())
+        .map(|(key, why)| format!("{key} ({why})"))
+        .collect();
+    (!each.is_empty()).then(|| format!("{what}: {}", each.join(", ")))
 }
 
 /// `c` of a plugin's log as the app shows it.

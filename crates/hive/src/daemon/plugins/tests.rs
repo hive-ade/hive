@@ -981,8 +981,8 @@ async fn a_removed_plugins_declared_secrets_leave_the_keychain_with_it() {
     assert!(!there(&state, "fog"));
     assert_eq!(
         noted(),
-        "delete-generic-password -s hive-plugin.fog -a token\n\
-         delete-generic-password -s hive-plugin.fog -a broken\n"
+        "delete-generic-password -s hive-plugin.fog -a broken\n\
+         delete-generic-password -s hive-plugin.fog -a token\n"
     );
     // One that will not go is said; the plugin is removed all the same.
     let mire = Change::Remove("mire".into());
@@ -992,7 +992,111 @@ async fn a_removed_plugins_declared_secrets_leave_the_keychain_with_it() {
     assert!(!there(&state, "mire"));
     assert!(!dir.path().join("plugins/mire").exists());
     assert!(noted().ends_with(
-        "delete-generic-password -s hive-plugin.mire -a token\n\
-         delete-generic-password -s hive-plugin.mire -a broken\n"
+        "delete-generic-password -s hive-plugin.mire -a broken\n\
+         delete-generic-password -s hive-plugin.mire -a token\n"
+    ));
+}
+
+/// A stand-in `security` in `dir` noting each call's arguments in `dir/calls`, failing for the
+/// secret `broken` of `mire`.
+fn fake_security(dir: &Path) -> PathBuf {
+    let program = dir.join("security");
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> '{}'\n[ \"$3$5\" = hive-plugin.mirebroken ] || exit 0\n\
+         echo 'locked' >&2\nexit 1\n",
+        dir.join("calls").display()
+    );
+    std::fs::write(&program, script).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&program, mode).unwrap();
+    program
+}
+
+/// Installs (or updates) plugin `id` from `dir/src/<id>`, declaring the secrets `keys`, as the
+/// install dialog confirmed does; the answer.
+async fn install_declaring(
+    state: &Arc<State>,
+    dir: &Path,
+    id: &str,
+    keys: &[&str],
+) -> Option<Control> {
+    let folder = dir.join("src").join(id);
+    std::fs::create_dir_all(&folder).unwrap();
+    let settings: Vec<Json> = (keys.iter())
+        .map(|key| json!({"key": key, "type": "secret", "label": "Secret"}))
+        .collect();
+    let manifest = json!({"schema": 1, "api": "1.0", "id": id, "name": "Fog",
+        "version": "1.0.0", "settings": settings});
+    std::fs::write(folder.join("hive-plugin.json"), manifest.to_string()).unwrap();
+    let (plugins, file, _) = state.plugin_places().unwrap();
+    let from = PluginFrom::Folder {
+        path: folder.to_string_lossy().into_owned(),
+    };
+    let Control::PluginReview { review } = state
+        .plugin_review(&plugins, &file, Asked::Install(from))
+        .await
+    else {
+        panic!("no review");
+    };
+    assert_eq!(review.problems, Vec::<String>::new());
+    state.plugin_changed(Change::Confirm(review.review)).await
+}
+
+/// The keys `plugins.json` (in `dir`) records for plugin `id`.
+fn recorded(dir: &Path, id: &str) -> Vec<String> {
+    let (installed, _) = crate::plugins::Installed::load(&dir.join("plugins.json"));
+    installed.plugins[id].secrets.iter().cloned().collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn secrets_an_update_drops_or_an_unusable_plugin_recorded_leave_the_keychain() {
+    // R32.5.13: what is deleted is what `plugins.json` recorded, whatever the manifest says now.
+    let dir = tempfile::tempdir().unwrap();
+    let program = fake_security(dir.path());
+    let noted = || std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default();
+    let state = state(dir.path(), "exit 0");
+    state
+        .plugin_hosts
+        .serve(Arc::new(state.plugin_service(&program)));
+    // Installed: its secrets recorded, none deleted.
+    assert_eq!(
+        install_declaring(&state, dir.path(), "fog", &["token", "old"]).await,
+        None
+    );
+    assert_eq!(recorded(dir.path(), "fog"), ["old", "token"]);
+    assert_eq!(noted(), "");
+    // An update that no longer declares `old`: deleted, and no longer recorded.
+    assert_eq!(
+        install_declaring(&state, dir.path(), "fog", &["token"]).await,
+        None
+    );
+    assert_eq!(
+        noted(),
+        "delete-generic-password -s hive-plugin.fog -a old\n"
+    );
+    assert_eq!(recorded(dir.path(), "fog"), ["token"]);
+    // Broken since (not usable, its manifest unread): its recorded secret goes with it.
+    std::fs::write(dir.path().join("plugins/fog/hive-plugin.json"), "{").unwrap();
+    state.reload_plugins().await;
+    assert_eq!(
+        state.plugin_changed(Change::Remove("fog".into())).await,
+        None
+    );
+    assert!(noted().ends_with("delete-generic-password -s hive-plugin.fog -a token\n"));
+    // One that will not go is said, and stays recorded: the removal tries it again.
+    assert_eq!(
+        install_declaring(&state, dir.path(), "mire", &["broken", "token"]).await,
+        None
+    );
+    let told = failed_message(install_declaring(&state, dir.path(), "mire", &["token"]).await);
+    let why = "mire is updated, but the Keychain still holds secrets it no longer declares: \
+               broken (the Keychain: locked)";
+    assert_eq!(told, why);
+    assert_eq!(recorded(dir.path(), "mire"), ["broken", "token"]);
+    let told = failed_message(state.plugin_changed(Change::Remove("mire".into())).await);
+    assert!(told.ends_with("not its secrets in the Keychain: broken (the Keychain: locked)"));
+    assert!(noted().ends_with(
+        "delete-generic-password -s hive-plugin.mire -a broken\n\
+         delete-generic-password -s hive-plugin.mire -a token\n"
     ));
 }

@@ -597,7 +597,7 @@ fn hive_plugin_check_says_what_it_found() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         String::from_utf8(out.stdout).unwrap(),
-        "dusk 1.0.0: Dusk\nadds: nothing\nasks: Run docker\nok\n"
+        "dusk 1.0.0: Dusk\nadds: nothing\nasks: Run docker with any arguments: docker runs any program or code it is given, so the plugin can do anything you can\nok\n"
     );
     plugin(
         &folder,

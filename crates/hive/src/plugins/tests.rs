@@ -1565,6 +1565,7 @@ fn only_dev_plugins_whose_folder_was_walked_whole_are_watched() {
             path: path.to_string_lossy().into_owned(),
         },
         granted: Permissions::default(),
+        secrets: Default::default(),
     };
     let folder = Entry {
         enabled: true,
@@ -1572,6 +1573,7 @@ fn only_dev_plugins_whose_folder_was_walked_whole_are_watched() {
             path: abs("copied"),
         },
         granted: Permissions::default(),
+        secrets: Default::default(),
     };
     let mut installed = Installed::default();
     installed.plugins.insert("small".into(), dev(&small));

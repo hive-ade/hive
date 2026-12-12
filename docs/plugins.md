@@ -27,7 +27,7 @@ Hive reads the whole folder: at most 256 files and folders (folders count too), 
 - **Settings → Plugins → Install from folder…** checks a folder and copies the files the manifest declares (and `README.md`, `LICENSE`) into `~/.hive/plugins/<id>/`.
 - **Settings → Plugins → Install from Git…** clones an `https://` repository at a tag (by default its highest stable `vX.Y.Z` tag), without submodules, LFS or hooks, and installs its root as a folder. The tag must hold the built `plugin.wasm`: Hive never compiles a plugin. **Check for updates** offers a newer tag, with what changes in its permissions.
 
-Every install shows what the plugin adds and asks for each permission by name; nothing is granted by default. Settings → Plugins lists each plugin with its switch, a switch per permission kind it asks (turning one off takes effect at the plugin's next call), its problems, its **Log** (what the plugin wrote, its last 64 KiB), and Remove. Removing deletes the plugin's folder, its store and its secrets.
+Every install shows what the plugin adds and asks for each permission by name; nothing is granted by default. Settings → Plugins lists each plugin with its switch, a switch per permission kind it asks (turning one off takes effect at the plugin's next call), its problems, its **Log** (what the plugin wrote, its last 64 KiB), and Remove. Removing deletes the plugin's folder, its store and its secrets: every secret it declared since it was installed, even if its folder is broken by then. An update deletes the secrets it no longer declares.
 
 ## The manifest
 
@@ -96,7 +96,7 @@ Every install shows what the plugin adds and asks for each permission by name; n
 | `status[].id` | An id, unique among the views and status items |
 | `status[].side` | `"left"` or `"right"` of the status bar |
 | `layout` | At most 64 changes: [Layout](#layout) |
-| `layout[].hide` | An element's id: `{"hide": "titlebar.update"}` |
+| `layout[].hide` | An element's id: `{"hide": "titlebar.pending"}` |
 | `layout[].move`, `layout[].to`, `layout[].order` | An element's id, a slot, and its place there (0–99, default 0) |
 | `events` | What the code is called for: [Events](#events) |
 | `events.worktree-shown` | `true` or `false` |
@@ -187,9 +187,10 @@ States are the theme's colours, never values: `state.working`, `state.permission
 
 A layout change hides one of Hive's elements or moves it to a slot; the app only orders and shows them (no CSS from a plugin). Every plugin's changes apply in plugin id order, then yours (`layout` in `settings.json`, the same shape), so you can undo a plugin's change without removing it. Settings → Plugins lists the changes in effect.
 
-- Elements: `titlebar.presence`, `titlebar.update`, `titlebar.pending`; `statusbar.connection` (moved, never hidden), `statusbar.joined`, `statusbar.account`, `statusbar.usage`, `statusbar.version`; the right panel's views `panel.files`, `panel.changes`, `panel.comments`, `panel.scripts`, `panel.references`, `panel.pulls`, `panel.actions`, `panel.sessions`; and each plugin's panel views and status items, `<plugin>.<id>` (a tab view has no place in the layout).
+- Elements: `titlebar.presence` (a plugin moves it, never hides it), `titlebar.update` (a plugin moves it, never hides it), `titlebar.pending`; `statusbar.connection` (moved, never hidden), `statusbar.joined` (a plugin moves it, never hides it), `statusbar.account`, `statusbar.usage`, `statusbar.version`; the right panel's views `panel.files`, `panel.changes`, `panel.comments`, `panel.scripts`, `panel.references`, `panel.pulls`, `panel.actions`, `panel.sessions`; and each plugin's panel views and status items, `<plugin>.<id>` (a tab view has no place in the layout).
 - Slots: `titlebar.left` and `titlebar.right` for the title bar's elements, `statusbar.left` and `statusbar.right` for the status bar's and status items, `panel.rail` for panel views.
 - The window's buttons, the connection block, warnings, dialogs and toasts are never hidden or moved.
+- Whether a teammate is watching (`titlebar.presence`), whom you joined as (`statusbar.joined`) and that an update waits (`titlebar.update`) stay shown whatever a plugin does: a plugin may move them, never hide them. Your own `layout` may hide them.
 
 ### Events
 
@@ -211,6 +212,7 @@ Events are coalesced: while one of a kind is delivered, only the latest after it
 - `text`: `default` at most 256 bytes, without control characters (empty when left out).
 - `choice`: `choices`, `default` one of them (the first when left out).
 - `secret`: kept in the macOS Keychain, never in a file, never shown back: the generic password of the service `hive-plugin.<id>` and the account `<key>` (`security add-generic-password -s hive-plugin.docker -a token -w`). `get-setting` reads none until it is set. Windows has no Keychain: a `secret` is not supported there.
+  - A secret is kept out of files and out of sight, not out of reach of your own programs: the item trusts `/usr/bin/security`, which writes it, so any process you run can read it without a prompt (`security find-generic-password -s hive-plugin.docker -a token -w`), as it could read a file only you can read. An access list naming Hive alone comes later, with Settings' field for secrets.
 
 ## Permissions
 
@@ -218,9 +220,11 @@ Events are coalesced: while one of a kind is delivered, only the latest after it
 |---|---|---|---|
 | `files: "read"` | Read files in your projects' worktrees | `list-dir`, `read-file` | Worktrees Hive follows, on this Mac; inside the worktree after links, never a `.git`; UTF-8 text of at most 1 MiB; at most 4,096 entries a folder |
 | `network: ["api.github.com", "*.sentry.io"]` | Connect to api.github.com and *.sentry.io | `https-request` | `https` only, to a host the list names (exactly, or one label before a `*.` name's rest), never an address, `localhost` or a private network (a name with any address that is not public is `denied`), never with a user name or password in the URL (`denied`); a URL of at most 8 KiB; at most 64 headers, a name of 256 bytes and a value of 8 KiB, never `host`, `content-length`, `transfer-encoding`, `connection`, `keep-alive`, `upgrade`, `te`, `trailer` or a `proxy-*` header, which are the client's (past any of these the call fails); no redirect followed; request body 1 MiB, response 8 MiB, 30 s, 10 requests a second; no cookies kept |
-| `process: ["docker", "kubectl"]` | Run docker and kubectl | `run` | The program by name, found on the login `PATH`, never a path or a shell; separate arguments (at most 256 of 4,096 bytes, 128 KiB in all); in a followed worktree; no input; output 4 MiB, 60 s |
+| `process: ["git", "gh"]` | Run git and gh with any arguments: the plugin can do whatever they can, including running other commands | `run` | The program by name, found on the login `PATH` (never a path), started directly (never through a shell); separate arguments (at most 256 of 4,096 bytes, 128 KiB in all); in a followed worktree; no input; output 4 MiB, 60 s |
 | `agents: "read"` | See your agents' states, titles and activity | `list-agents` | States, titles and activity only: never transcripts, prompts or the chat |
 | `notify: true` | Show notifications | `notify` | A toast; title 256 characters, body 1,024; 3 a minute |
+
+A `process` grant lets the plugin do whatever that program can: the plugin chooses the arguments, and many programs run other commands from them (`git -c alias.x='!sh …' x`, `docker run -v /:/host …`, a package's scripts). Hive does not restrict the arguments, so the install dialog says it: "Run git with any arguments: the plugin can do whatever git can, including running other commands". For a shell, an interpreter, a launcher, a package or build tool, or a container or cluster tool (`sh`, `python`, `node`, `env`, `npm`, `make`, `cargo`, `docker`, `kubectl` and the like) it warns more strongly: "Run sh with any arguments: sh runs any program or code it is given, so the plugin can do anything you can". Grant it only to a plugin you trust as much as that program.
 
 `log`, `get-setting`, `storage-get`, `storage-set` and `refresh-view` need no permission. Data contributions need none either, but are listed when installing. A call the plugin was not granted, or one past its grant (a path out of the worktree, a host or a program not listed), answers `denied`; turning a permission off in Settings takes effect at the next call. An update's dialog shows what it asks that the installed version did not; nothing changes until you confirm it, and a kind you turned off stays off.
 
