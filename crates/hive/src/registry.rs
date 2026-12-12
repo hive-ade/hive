@@ -80,6 +80,9 @@ pub struct Registry {
     watched: BTreeSet<PathBuf>,
     /// The followed repositories (as followed) of each common git dir.
     roots: BTreeMap<PathBuf, BTreeSet<String>>,
+    /// The followed repositories whose git dir could not be read, so not watched: every
+    /// change lists them again, as before R32.2.4, so they recover.
+    unwatched: BTreeSet<String>,
     /// What the burst being coalesced touched so far.
     touched: Option<Changed>,
     /// The git dirs whose `HEAD` counts: each common git dir and each entry of its
@@ -110,6 +113,7 @@ impl Registry {
             events,
             watched: BTreeSet::new(),
             roots: BTreeMap::new(),
+            unwatched: BTreeSet::new(),
             touched: None,
             heads: BTreeSet::new(),
             groups,
@@ -124,10 +128,12 @@ impl Registry {
         let mut wanted = BTreeSet::new();
         let mut heads = BTreeSet::new();
         let mut of = BTreeMap::<PathBuf, BTreeSet<String>>::new();
-        for (root, common) in roots
-            .iter()
-            .filter_map(|root| Some((root, common_dir(Path::new(root))?)))
-        {
+        self.unwatched.clear();
+        for root in roots {
+            let Some(common) = common_dir(Path::new(root)) else {
+                self.unwatched.insert(root.clone());
+                continue;
+            };
             let worktrees = common.join(WORKTREES);
             if worktrees.is_dir() {
                 heads.extend(subfolders(&worktrees));
@@ -188,7 +194,8 @@ impl Registry {
                 }
                 () = settled, if deadline.is_some() => {
                     self.burst = None;
-                    return self.touched.take().unwrap_or(Changed::Every);
+                    let touched = self.touched.take().unwrap_or(Changed::Every);
+                    return touched.and(Changed::Roots(self.unwatched.clone()));
                 }
             }
         }
@@ -681,12 +688,18 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let group = canonical(tmp.path()).unwrap();
         let mut registry = Registry::new().unwrap();
-        // `b` followed twice, by itself and through its linked worktree.
-        registry.follow(&roots(&[&a, &b, &wt, &c]), &roots(&[&group]));
+        // `b` followed twice, by itself and through its linked worktree; a folder whose git
+        // dir cannot be read, unwatched, is in every change (it recovers as before).
+        let plain = tempfile::tempdir().unwrap();
+        let plain = plain.path();
+        registry.follow(&roots(&[&a, &b, &wt, &c, plain]), &roots(&[&group]));
         let (tx, events) = mpsc::channel(8);
         registry.events = events;
         let id = |root: &Path| root.display().to_string();
-        let only = |ids: &[&Path]| Changed::Roots(ids.iter().map(|r| id(r)).collect());
+        let only = |ids: &[&Path]| {
+            let ids = ids.iter().chain([&plain]).map(|r| id(r));
+            Changed::Roots(ids.collect())
+        };
         let made = EventKind::Create(CreateKind::Any);
         let (a_git, b_git) = (a.join(".git"), b.join(".git"));
         let mut burst = async |paths: &[&[&Path]]| {

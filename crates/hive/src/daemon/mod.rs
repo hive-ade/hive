@@ -944,8 +944,10 @@ impl State {
                     self.projects.forget();
                     None
                 }
-                Changed::Roots(ids) => {
+                Changed::Roots(mut ids) => {
                     ids.iter().for_each(|id| self.projects.forget_one(id));
+                    // Those git could not list try again, as at any change before.
+                    ids.extend(self.projects.forget_failed());
                     Some(ids)
                 }
             };
@@ -985,10 +987,15 @@ impl State {
             listed.or_else(|| projects::holder(&projects, Path::new(place)).map(|(p, _)| p))
         };
         let found = places.iter().flatten().find_map(holder);
-        match found.filter(|p| !p.group) {
-            Some(project) => Changed::Roots(BTreeSet::from([project.id.clone()])),
-            None => Changed::Every,
-        }
+        let Some(found) = found.filter(|p| !p.group) else {
+            return Changed::Every;
+        };
+        // Every project of that repository (one followed twice), as the registry maps its
+        // git dir: the same main worktree.
+        let main = |p: &Project| (p.worktrees.iter().find(|w| w.main)).map(|w| w.path.clone());
+        let same = |p: &&Project| main(p).is_some() && main(p) == main(found);
+        let ids = projects.iter().filter(same).map(|p| p.id.clone());
+        Changed::Roots(ids.chain([found.id.clone()]).collect())
     }
 
     /// Gives the worktrees of the projects in a reply their status (git, so on a blocking
@@ -3297,6 +3304,28 @@ mod tests {
             assert_eq!(state.hooked(&[None, at(&top)]), Changed::Every);
             assert_eq!(state.hooked(&[]), Changed::Every);
             assert_eq!(state.hooked(&[at(&folder), at(&root)]), Changed::Every);
+        });
+
+        // The repository followed twice (also through a linked worktree, as a spaces file may
+        // have it): both, as the registry maps their git dir; another repository, alone.
+        let kept = top.join("kept").display().to_string();
+        run(&root, &["worktree", "add", "-q", "-b", "kept", &kept]);
+        let other = top.join("other");
+        std::fs::create_dir(&other).unwrap();
+        run(&other, &["init", "-q", "-b", "main"]);
+        commit(&other, "a");
+        let other = other.display().to_string();
+        state.projects.add(&other).unwrap();
+        let twice = |spaces: &mut Spaces| {
+            spaces.spaces[0].projects.push(kept.clone());
+            Ok(())
+        };
+        state.projects.change_spaces(twice).unwrap();
+        tokio::task::block_in_place(|| {
+            let both = Changed::Roots(BTreeSet::from([id.clone(), kept.clone()]));
+            assert_eq!(state.hooked(&[at(&inside), None]), both);
+            let alone = Changed::Roots(BTreeSet::from([other.clone()]));
+            assert_eq!(state.hooked(&[Some(other.clone()), None]), alone);
         });
     }
 

@@ -955,10 +955,20 @@ async fn a_worktree_hook_in_one_of_two_projects_checks_that_one_only() {
     };
     // A listing of every project lists `root` again; the hook's lists `other` only.
     let relisted = || in_root(" worktree list");
+    assert!(relisted() > 0, "root's listings are counted");
+    // `other`'s branches, read in its main worktree.
+    let in_other = || {
+        let calls = std::fs::read_to_string(&git.log).unwrap_or_default();
+        let ours = format!("-C {other} ");
+        (calls.lines())
+            .filter(|c| c.contains(&ours) && c.contains(" for-each-ref "))
+            .count()
+    };
 
     let mut proved = false;
     for (i, gone) in made.iter().enumerate() {
         let before = (in_root(" for-each-ref "), in_root(" status --porcelain"));
+        let checked = in_other();
         let listed = relisted();
         std::fs::remove_dir_all(gone).unwrap();
         let mut hook = repo.env.connect(Role::Hook).await;
@@ -983,6 +993,8 @@ async fn a_worktree_hook_in_one_of_two_projects_checks_that_one_only() {
         left.sort();
         assert_eq!(left, made[i + 1..]);
         let after = (in_root(" for-each-ref "), in_root(" status --porcelain"));
+        // `other` is checked again, `root` only when everything was listed meanwhile.
+        assert!(in_other() > checked, "try {i}");
         if relisted() == listed {
             assert_eq!(after, before, "try {i}");
             proved = true;

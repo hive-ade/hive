@@ -307,6 +307,23 @@ impl Projects {
         (self.listed.lock().unwrap_or_else(PoisonError::into_inner)).remove(id);
     }
 
+    /// Forgets the worktrees of every repository git could not list (its `error`), so the
+    /// next request tries again, as any change did before R32.2.4; their ids. One being
+    /// listed now is left to that listing.
+    pub fn forget_failed(&self) -> Vec<String> {
+        let mut listed = self.listed.lock().unwrap_or_else(PoisonError::into_inner);
+        let failed = |slot: &Arc<Mutex<Option<Project>>>| {
+            let slot = slot.try_lock();
+            slot.is_ok_and(|slot| slot.as_ref().is_some_and(|p| p.error.is_some()))
+        };
+        let ids: Vec<String> = (listed.iter())
+            .filter(|(_, slot)| failed(slot))
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.iter().for_each(|id| drop(listed.remove(id)));
+        ids
+    }
+
     /// The group `path`'s repositories, read from its folder only when not known.
     fn scanned(&self, path: &str) -> Result<Scan, String> {
         let known = self.scanned.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1594,6 +1611,18 @@ mod tests {
         assert_eq!((count(), others()), (3, 2));
         projects.forget_one(&id);
         assert_eq!(count(), 4);
+
+        // A listing that failed is forgotten on its own, and listed again.
+        let moved = top.join("moved");
+        std::fs::rename(&other, &moved).unwrap();
+        projects.forget_one(&other_id);
+        let error = || projects.followed(&other_id).unwrap().error;
+        assert!(error().is_some());
+        std::fs::rename(&moved, &other).unwrap();
+        assert!(error().is_some(), "kept until forgotten");
+        assert_eq!(projects.forget_failed(), std::slice::from_ref(&other_id));
+        assert_eq!((error(), others()), (None, 2));
+        assert_eq!(projects.forget_failed(), Vec::<String>::new());
     }
 
     #[cfg(unix)]
