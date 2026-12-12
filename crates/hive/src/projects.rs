@@ -301,6 +301,12 @@ impl Projects {
         (self.scanned.lock().unwrap_or_else(PoisonError::into_inner)).clear();
     }
 
+    /// Forgets the worktrees of the repository `id` only (R32.2.4): git's registry or a hook
+    /// says they changed. The next request lists them again.
+    pub fn forget_one(&self, id: &str) {
+        (self.listed.lock().unwrap_or_else(PoisonError::into_inner)).remove(id);
+    }
+
     /// The group `path`'s repositories, read from its folder only when not known.
     fn scanned(&self, path: &str) -> Result<Scan, String> {
         let known = self.scanned.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1576,6 +1582,18 @@ mod tests {
         assert_eq!(count(), 2);
         projects.add(&other.display().to_string()).unwrap();
         assert_eq!(count(), 3);
+
+        // One project forgotten (R32.2.4): only it is listed again.
+        let other_id = other.display().to_string();
+        let others = || projects.followed(&other_id).unwrap().worktrees.len();
+        add("w3");
+        let path = top.join("w4").display().to_string();
+        run(&other, &["worktree", "add", "-q", "-b", "w4", &path]);
+        assert_eq!((count(), others()), (3, 1));
+        projects.forget_one(&other_id);
+        assert_eq!((count(), others()), (3, 2));
+        projects.forget_one(&id);
+        assert_eq!(count(), 4);
     }
 
     #[cfg(unix)]

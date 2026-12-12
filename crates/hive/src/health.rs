@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hive_protocol::{Project, Worktree, WorktreeStatus};
@@ -41,40 +42,192 @@ pub fn of(project: &Project, w: &Worktree, totals: Option<Totals>) -> Option<Wor
 /// worktree, when it has one; in a jj repository, whose main worktree is detached, its trunk
 /// (28.26). The Changes panel's `branch` base (9.11) compares with it too.
 pub fn branch<'a>(project: &'a Project, w: &Worktree) -> Option<&'a str> {
-    let main = project.worktrees.iter().find(|w| w.main);
-    let main = main.and_then(|m| m.branch.as_deref());
-    main.or(project.trunk.as_deref()).filter(|_| !w.main)
+    base(project).filter(|_| !w.main)
 }
 
-/// Gives every worktree of `project` its status.
-pub fn fill(project: &mut Project) {
-    let statuses: Vec<_> = project
-        .worktrees
-        .iter()
-        .map(|w| of(project, w, None))
+/// The branch `project`'s linked worktrees are counted against ([`branch`]).
+fn base(project: &Project) -> Option<&str> {
+    let main = project.worktrees.iter().find(|w| w.main);
+    let main = main.and_then(|m| m.branch.as_deref());
+    main.or(project.trunk.as_deref())
+}
+
+/// Gives every worktree of `projects` its status ([`statuses`]).
+pub fn fill(mut projects: Vec<&mut Project>) {
+    let shared: Vec<&Project> = projects.iter().map(|p| &**p).collect();
+    let found: Vec<_> = (statuses(&shared, None).into_iter())
+        .map(|(p, w, _, status)| (p, w, status))
         .collect();
-    for (w, status) in project.worktrees.iter_mut().zip(statuses) {
-        w.status = status;
+    for (p, w, status) in found {
+        if let Some(w) = projects.get_mut(p).and_then(|p| p.worktrees.get_mut(w)) {
+            w.status = status;
+        }
     }
+}
+
+/// The status of every worktree of `projects`, or only of the one at `only` (with its changes
+/// against `HEAD` when already counted), in order: the project's and the worktree's indexes,
+/// the worktree, its status. One `git for-each-ref` per project gives every branch's last
+/// commit and counts (R32.2.1); then the worktrees' changes are counted side by side, on at
+/// most one thread per core.
+pub fn statuses<'a>(
+    projects: &[&'a Project],
+    only: Option<(&str, Option<Totals>)>,
+) -> Vec<(usize, usize, &'a Worktree, Option<WorktreeStatus>)> {
+    let totals = only.and_then(|(_, totals)| totals);
+    let mut jobs = Vec::new();
+    for (p, &project) in projects.iter().enumerate() {
+        let chosen: Vec<_> = (project.worktrees.iter().enumerate())
+            .filter(|(_, w)| only.is_none_or(|(path, _)| path == w.path))
+            .collect();
+        let tips = tips(project, chosen.iter().map(|(_, w)| *w));
+        for (i, w) in chosen {
+            let tip = w.branch.as_ref().and_then(|b| tips.get(b)).copied();
+            jobs.push((p, i, project, w, tip));
+        }
+    }
+    parallel(&jobs, workers(jobs.len()), |&(p, i, project, w, tip)| {
+        (p, i, w, status(project, w, tip, totals))
+    })
+}
+
+/// The status of `project`'s worktree `w` ([`of`]), from its branch's `tip` when read.
+fn status(
+    project: &Project,
+    w: &Worktree,
+    tip: Option<Tip>,
+    totals: Option<Totals>,
+) -> Option<WorktreeStatus> {
+    let Some(tip) = tip else {
+        return of(project, w, totals);
+    };
+    let totals = counted(Path::new(&w.path), totals).ok()?;
+    // The main worktree is counted against nothing.
+    Some(built(tip.seconds, totals, tip.counts.filter(|_| !w.main)))
+}
+
+/// What `git for-each-ref` says of a branch: its last commit's time, and its commits ahead of
+/// and behind the project's base branch when there is one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Tip {
+    seconds: u64,
+    counts: Option<(u64, u64)>,
+}
+
+/// The tips of the branches of `project`'s `worktrees`, by branch name, from one
+/// `git for-each-ref` in its main worktree, counted against its [`base`]. None for a group,
+/// with no branch, or when git cannot tell (`%(ahead-behind)` needs git 2.41, a remote's may be
+/// older; the base branch gone; the time limit): a branch missing here is read in its own
+/// worktree ([`of`]).
+fn tips<'a>(
+    project: &Project,
+    worktrees: impl Iterator<Item = &'a Worktree>,
+) -> HashMap<String, Tip> {
+    let branches: Vec<&str> = worktrees.filter_map(|w| w.branch.as_deref()).collect();
+    let base = base(project);
+    // A name that would end the atom, or start another, is left to each worktree.
+    let fits = base.is_none_or(|base| !base.contains([')', '%']));
+    if project.group || branches.is_empty() || !fits {
+        return HashMap::new();
+    }
+    let mut format = String::from("--format=%(refname) %(committerdate:unix)");
+    if let Some(base) = base {
+        format.push_str(&format!(" %(ahead-behind:refs/heads/{base})"));
+    }
+    // One branch: only its ref, so git counts no other.
+    let pattern = match branches.as_slice() {
+        [one] => format!("refs/heads/{one}"),
+        _ => "refs/heads".to_owned(),
+    };
+    let args = ["for-each-ref", &format, &pattern];
+    let out = git(Path::new(&project.path), &args).unwrap_or_default();
+    parse_tips(&out, base.is_some())
+}
+
+/// [`tips`]' lines: a branch's full ref and its time, and when `counted` its commits ahead and
+/// behind. A line that is not that is left out.
+fn parse_tips(out: &[u8], counted: bool) -> HashMap<String, Tip> {
+    let text = String::from_utf8_lossy(out);
+    let tip = |line: &str| {
+        let (name, numbers) = line.split_once(' ')?;
+        let name = name.strip_prefix("refs/heads/")?;
+        let numbers: Vec<u64> = (numbers.split(' ').map(str::parse))
+            .collect::<Result<_, _>>()
+            .ok()?;
+        let counts = match (numbers.as_slice(), counted) {
+            ([_], false) => None,
+            ([_, ahead, behind], true) => Some((*ahead, *behind)),
+            _ => return None,
+        };
+        let seconds = *numbers.first()?;
+        Some((name.to_owned(), Tip { seconds, counts }))
+    };
+    text.lines().filter_map(tip).collect()
+}
+
+/// How many threads count `jobs` worktrees' changes: one per core, and no more than the jobs.
+fn workers(jobs: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    cores.min(jobs)
+}
+
+/// `work` done on every item of `items` by `workers` threads at once, the answers in the items'
+/// order: each thread takes the next item no other took.
+fn parallel<T: Sync, R: Send>(
+    items: &[T],
+    workers: usize,
+    work: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let (tx, next, work) = (tx.clone(), &next, &work);
+            scope.spawn(move || {
+                // Bounded by the items: each turn takes one.
+                for _ in 0..items.len() {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(i) else { break };
+                    // The receiver outlives every thread.
+                    let _ = tx.send((i, work(item)));
+                }
+            });
+        }
+    });
+    drop(tx);
+    let mut done: Vec<(usize, R)> = rx.into_iter().collect();
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, r)| r).collect()
 }
 
 fn read(dir: &Path, base: Option<&str>, totals: Option<Totals>) -> io::Result<WorktreeStatus> {
     let [seconds] = numbers(&git(dir, &["log", "-1", "--format=%ct", "HEAD", "--"])?)?;
-    let totals = match totals {
-        Some(totals) => totals,
-        None => count(dir)?,
-    };
-    let (ahead, behind) = match base {
+    let totals = counted(dir, totals)?;
+    let counts = match base {
         Some(base) => {
             // A full ref name: a branch can never be read as an option.
             let range = format!("HEAD...refs/heads/{base}");
             let args = ["rev-list", "--left-right", "--count", &range, "--"];
             let [ahead, behind] = numbers(&git(dir, &args)?)?;
-            (Some(ahead), Some(behind))
+            Some((ahead, behind))
         }
-        None => (None, None),
+        None => None,
     };
-    Ok(WorktreeStatus {
+    Ok(built(seconds, totals, counts))
+}
+
+/// `totals` when already counted, else the worktree's changes ([`count`]).
+fn counted(dir: &Path, totals: Option<Totals>) -> io::Result<Totals> {
+    match totals {
+        Some(totals) => Ok(totals),
+        None => count(dir),
+    }
+}
+
+/// A status from its parts; `counts` are the commits ahead of and behind the base branch.
+fn built(seconds: u64, totals: Totals, counts: Option<(u64, u64)>) -> WorktreeStatus {
+    let (ahead, behind) = (counts.map(|c| c.0), counts.map(|c| c.1));
+    WorktreeStatus {
         changes: totals.files,
         added: totals.added,
         removed: totals.removed,
@@ -84,7 +237,7 @@ fn read(dir: &Path, base: Option<&str>, totals: Option<Totals>) -> io::Result<Wo
         // `git merge-base --is-ancestor HEAD <base>` would say, without another git run.
         merged: ahead == Some(0),
         last_commit_ms: seconds.saturating_mul(1000),
-    })
+    }
 }
 
 /// The worktree's changes against `HEAD`, as `changes::list` totals them. A `git diff` that
@@ -132,6 +285,11 @@ impl Sent {
     /// Remembers `status` as sent for `path`; true when it is not the one sent last.
     pub fn changed(&mut self, path: &str, status: &Option<WorktreeStatus>) -> bool {
         self.0.insert(path.to_owned(), status.clone()).as_ref() != Some(status)
+    }
+
+    /// The status last sent for `path`; `None` when none was.
+    pub fn get(&self, path: &str) -> Option<Option<WorktreeStatus>> {
+        self.0.get(path).cloned()
     }
 }
 
@@ -219,7 +377,7 @@ pub(crate) mod tests {
         let mut project = Project {
             id: String::new(),
             name: String::new(),
-            path: String::new(),
+            path: root.display().to_string(),
             worktrees: vec![
                 worktree(&root, Some("main"), true),
                 worktree(&wt("ahead"), Some("ahead"), false),
@@ -234,20 +392,23 @@ pub(crate) mod tests {
             jj: false,
             trunk: None,
         };
-        fill(&mut project);
+        let expected = [
+            // The linked worktrees inside it are untracked folders, as `changes` lists them.
+            status((3, 0, 0), None),
+            status((0, 0, 0), Some((2, 1))),
+            // An empty new file, and "a" changed on its one line.
+            status((2, 1, 1), Some((0, 1))),
+            status((0, 0, 0), Some((0, 1))),
+            None,
+        ];
+        fill(vec![&mut project]);
         let got: Vec<_> = project.worktrees.iter().map(|w| w.status.clone()).collect();
-        assert_eq!(
-            got,
-            [
-                // The linked worktrees inside it are untracked folders, as `changes` lists them.
-                status((3, 0, 0), None),
-                status((0, 0, 0), Some((2, 1))),
-                // An empty new file, and "a" changed on its one line.
-                status((2, 1, 1), Some((0, 1))),
-                status((0, 0, 0), Some((0, 1))),
-                None,
-            ]
-        );
+        assert_eq!(got, expected);
+        // Each worktree read on its own (R32.2.1's fallback) says the same.
+        let alone: Vec<_> = (project.worktrees.iter())
+            .map(|w| of(&project, w, None))
+            .collect();
+        assert_eq!(alone, expected);
 
         // With the main worktree detached there is nothing to count against; with no main
         // worktree listed, neither.
@@ -291,6 +452,212 @@ pub(crate) mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.starts_with("git rev-list"), "{err}");
+    }
+
+    /// A repository at `<tmp>/r` on `main` (two commits), with linked worktrees beside it on
+    /// `ahead` (two commits more, one behind) and `even`, and its project; its root.
+    fn branched(tmp: &Path) -> (PathBuf, Project) {
+        let root: PathBuf = crate::paths::canonical(tmp).unwrap().join("r");
+        std::fs::create_dir(&root).unwrap();
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        // Beside it, so the main worktree has no untracked folders.
+        let wt = |name: &str| root.with_file_name(format!("r-{name}"));
+        for name in ["ahead", "even"] {
+            let path = wt(name).display().to_string();
+            run(&root, &["worktree", "add", "-q", "-b", name, &path]);
+        }
+        commit(&wt("ahead"), "b");
+        commit(&wt("ahead"), "c");
+        commit(&root, "d");
+        run(&wt("even"), &["merge", "-q", "--ff-only", "main"]);
+        let project = Project {
+            id: root.display().to_string(),
+            name: String::new(),
+            path: root.display().to_string(),
+            worktrees: vec![
+                worktree(&root, Some("main"), true),
+                worktree(&wt("ahead"), Some("ahead"), false),
+                worktree(&wt("even"), Some("even"), false),
+            ],
+            error: None,
+            group: false,
+            folder: false,
+            parent: None,
+            jj: false,
+            trunk: None,
+        };
+        (root, project)
+    }
+
+    /// Every worktree's status as `statuses` gives it, with its indexes.
+    fn all(projects: &[&Project]) -> Vec<(usize, usize, Option<WorktreeStatus>)> {
+        (statuses(projects, None).into_iter())
+            .map(|(p, w, _, status)| (p, w, status))
+            .collect()
+    }
+
+    #[test]
+    fn one_for_each_ref_reads_every_branch_as_each_worktree_would() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, mut project) = branched(tmp.path());
+        let tip = |seconds, counts| Tip { seconds, counts };
+        let ws = project.worktrees.clone();
+        assert_eq!(
+            tips(&project, ws.iter()),
+            HashMap::from([
+                ("main".to_owned(), tip(1_700_000_000, Some((0, 0)))),
+                ("ahead".to_owned(), tip(1_700_000_000, Some((2, 1)))),
+                ("even".to_owned(), tip(1_700_000_000, Some((0, 0)))),
+            ])
+        );
+        // One branch: only its own ref is read.
+        let ahead = HashMap::from([("ahead".to_owned(), tip(1_700_000_000, Some((2, 1))))]);
+        assert_eq!(tips(&project, ws[1..2].iter()), ahead);
+        // None for no branch, for a group's folder, or a base git cannot be told of in the
+        // format (`)` ends the atom, `%` starts another): those read each worktree.
+        assert_eq!(tips(&project, ws[..0].iter()), HashMap::new());
+        let mut group = project.clone();
+        group.group = true;
+        assert_eq!(tips(&group, ws.iter()), HashMap::new());
+        for bad in ["a)b", "a%b"] {
+            let mut odd = project.clone();
+            odd.worktrees[0].branch = Some(bad.into());
+            assert_eq!(tips(&odd, ws.iter()), HashMap::new(), "{bad}");
+        }
+        // A base branch gone: git fails, and each worktree's own reads fail as well.
+        project.worktrees[0].branch = Some("gone".into());
+        assert_eq!(tips(&project, ws.iter()), HashMap::new());
+        let expected = (0..3).map(|w| (0, w, of(&project, &project.worktrees[w], None)));
+        assert_eq!(all(&[&project]), expected.collect::<Vec<_>>());
+        assert_eq!(all(&[&project])[1].2, None);
+
+        // Without a base (the main worktree detached, no trunk), only the times.
+        run(&root, &["switch", "-q", "--detach"]);
+        project.worktrees[0].branch = None;
+        assert_eq!(
+            tips(&project, ws.iter()).get("ahead"),
+            Some(&tip(1_700_000_000, None))
+        );
+        assert_eq!(
+            all(&[&project]),
+            [
+                (0, 0, status((0, 0, 0), None)),
+                (0, 1, status((0, 0, 0), None)),
+                (0, 2, status((0, 0, 0), None)),
+            ]
+        );
+        // A jj repository's trunk (28.26) is the base.
+        project.trunk = Some("main".into());
+        assert_eq!(
+            all(&[&project]),
+            [
+                (0, 0, status((0, 0, 0), None)),
+                (0, 1, status((0, 0, 0), Some((2, 1)))),
+                (0, 2, status((0, 0, 0), Some((0, 0)))),
+            ]
+        );
+    }
+
+    #[test]
+    fn several_projects_are_read_at_once_or_only_the_worktree_asked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, project) = branched(tmp.path());
+        let other = tempfile::tempdir().unwrap();
+        let (_, mut second) = branched(other.path());
+        second.worktrees.truncate(2);
+        let expected = |p| {
+            vec![
+                (p, 0, status((0, 0, 0), None)),
+                (p, 1, status((0, 0, 0), Some((2, 1)))),
+            ]
+        };
+        let mut both = expected(0);
+        both.push((0, 2, status((0, 0, 0), Some((0, 0)))));
+        both.extend(expected(1));
+        assert_eq!(all(&[&project, &second]), both);
+        // `fill` gives them to the projects.
+        let (mut first, mut two) = (project.clone(), second.clone());
+        fill(vec![&mut first, &mut two]);
+        let filled: Vec<_> = (first.worktrees.iter().map(|w| (0, w)))
+            .chain(two.worktrees.iter().map(|w| (1, w)))
+            .collect();
+        let got: Vec<_> = filled.iter().map(|(p, w)| (*p, w.status.clone())).collect();
+        let want: Vec<_> = both.iter().map(|(p, _, s)| (*p, s.clone())).collect();
+        assert_eq!(got, want);
+
+        // Only the worktree at a path, with its changes already counted.
+        let counted = Totals {
+            files: 9,
+            added: 8,
+            removed: 7,
+        };
+        let path = second.worktrees[1].path.clone();
+        let only = statuses(&[&project, &second], Some((&path, Some(counted))));
+        let only: Vec<_> = (only.into_iter())
+            .map(|(p, i, w, s)| (p, i, w.path.clone(), s))
+            .collect();
+        assert_eq!(
+            only,
+            [(1, 1, path.clone(), status((9, 8, 7), Some((2, 1))))]
+        );
+        // A path of none: nothing.
+        assert!(statuses(&[&project], Some((&path, None))).is_empty());
+    }
+
+    #[test]
+    fn a_for_each_ref_line_is_a_branch_its_time_and_its_counts() {
+        let out = b"refs/heads/a 17 2 1\nrefs/heads/b/c 18 0 0\nrefs/tags/t 1 0 0\n\
+            refs/heads/x 1 2\nrefs/heads/y z 0 0\nrefs/heads/z 5\nrefs/heads/w\n";
+        let tip = |seconds, counts| Tip { seconds, counts };
+        assert_eq!(
+            parse_tips(out, true),
+            HashMap::from([
+                ("a".to_owned(), tip(17, Some((2, 1)))),
+                ("b/c".to_owned(), tip(18, Some((0, 0)))),
+            ])
+        );
+        assert_eq!(
+            parse_tips(out, false),
+            HashMap::from([("z".to_owned(), tip(5, None))])
+        );
+    }
+
+    #[test]
+    fn the_work_is_shared_by_at_most_the_workers_and_answered_in_order() {
+        use std::sync::{Condvar, Mutex};
+        // Each item waits (a while at most) until two run at once: they did.
+        let running = (Mutex::new((0usize, 0usize)), Condvar::new());
+        let work = |item: &usize| {
+            let (lock, wake) = &running;
+            let mut now = lock.lock().unwrap();
+            now.0 += 1;
+            now.1 = now.1.max(now.0);
+            wake.notify_all();
+            let wait = Duration::from_secs(5);
+            let (mut now, _) = wake.wait_timeout_while(now, wait, |n| n.1 < 2).unwrap();
+            now.0 -= 1;
+            item * 10
+        };
+        let items: Vec<usize> = (0..7).collect();
+        assert_eq!(parallel(&items, 2, work), [0, 10, 20, 30, 40, 50, 60]);
+        assert_eq!(
+            running.0.lock().unwrap().1,
+            2,
+            "two at most, and two at once"
+        );
+        // One worker does it all, alone.
+        let alone = AtomicUsize::new(0);
+        let one = parallel(&items, 1, |item| {
+            assert_eq!(alone.fetch_add(1, Ordering::SeqCst), 0);
+            alone.fetch_sub(1, Ordering::SeqCst);
+            *item
+        });
+        assert_eq!(one, items);
+        assert!(parallel(&items[..0], 4, |item| *item).is_empty());
+        // As many workers as cores, never more than the work.
+        let cores = std::thread::available_parallelism().unwrap().get();
+        assert_eq!((workers(0), workers(1), workers(usize::MAX)), (0, 1, cores));
     }
 
     #[test]

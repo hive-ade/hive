@@ -699,8 +699,8 @@ async fn the_health_check_runs_no_git_while_the_window_is_hidden() {
     let mut daemon = repo.env.daemon_with(&mut hive);
     let mut conn = repo.env.connect(Role::App).await;
     added(&mut conn, &repo.root.display().to_string()).await;
-    // Each tick reads each worktree's last commit.
-    let ticks = || git.count("--format=%ct");
+    // Each tick reads its project's branches once (R32.2.1).
+    let ticks = || git.count(" for-each-ref ");
     let view = |visible| {
         let (terminal, focused) = (None, false);
         Control::View {
@@ -785,12 +785,12 @@ async fn the_health_tick_runs_git_for_the_current_space_only_and_lists_nothing()
     list(&mut conn).await;
     wait_until(|| git.count("rev-parse") > followed);
 
-    // Counted from a tick's first call, reading the last commit's time, to the first call of
+    // Counted from a tick's first call, reading the branches, to the first call of
     // the tick `n` later: ticks run one after another, so that holds `n` whole ticks however
     // long each takes (a loaded machine may take more than half an interval for one). From
     // the next time read from now on: the one before may be the list's or the first tick's.
-    let ticks = |k: usize| git.before("--format=%ct", k);
-    let (start, n) = (git.count("--format=%ct") + 1, 3);
+    let ticks = |k: usize| git.before(" for-each-ref ", k);
+    let (start, n) = (git.count(" for-each-ref ") + 1, 3);
     let calls = ticks(start + n) - ticks(start);
     // `root`'s one worktree, clean: its last commit and its status, nothing else.
     assert_eq!(calls, 2 * n, "{n} ticks");
@@ -835,6 +835,150 @@ async fn a_space_switched_to_gets_its_health() {
     conn.send(0, default).await;
     let status = conn.worktree_status(&other).await.expect("a status");
     assert_eq!((status.changes, status.added), (1, 1));
+    drop(conn);
+    assert!(daemon.wait_exit().success());
+}
+
+/// A repository with linked worktrees `a` (a commit ahead) and `b` beside it, and a service
+/// running `git` as `git` gives (a [`crate::common::CountingGit`]), with no tick after its
+/// first: the root's path.
+fn counted(repo: &Repo, git: &crate::common::CountingGit) -> (String, crate::common::Daemon) {
+    let root = repo.root.display().to_string();
+    for name in ["a", "b"] {
+        repo.git(&[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            name,
+            &format!("{root}-{name}"),
+        ]);
+    }
+    let a = std::path::PathBuf::from(format!("{root}-a"));
+    repo.git_in(&a, &["commit", "-q", "--allow-empty", "-m", "a"]);
+    let mut hive = repo.env.hive();
+    hive.env("PATH", git.path())
+        .env(hive::health::INTERVAL_MS, "600000");
+    (root, repo.env.daemon_with(&mut hive))
+}
+
+/// The statuses of the repository [`counted`] makes, as a fresh read gives them.
+fn counted_health() -> Vec<Health> {
+    let row =
+        |name: &str, ahead, behind, merged| (name.to_owned(), ahead, behind, merged, (0, 0, 0));
+    vec![
+        row("a", Some(1), Some(0), false),
+        row("b", Some(0), Some(0), true),
+        row("main", None, None, false),
+    ]
+}
+
+/// R32.2.1, R32.2.3: a project's health is one `git for-each-ref` and each worktree's
+/// `status`; adding a project or renaming a space checks it once, not twice.
+#[tokio::test]
+async fn the_health_reads_the_branches_once_per_project_and_checks_once_per_request() {
+    let repo = Repo::new();
+    let git = repo.env.counting_git();
+    let (root, mut daemon) = counted(&repo, &git);
+    let mut conn = repo.env.connect(Role::App).await;
+    let status = || git.count(" status --porcelain");
+    let refs = || git.count(" for-each-ref ");
+    let per_worktree = || git.count(" log -1 ") + git.count(" rev-list ");
+
+    // Adding it, then the registry's watch following it again: the worktrees listed three
+    // times, their health read once.
+    assert_eq!(health(&added(&mut conn, &root).await), counted_health());
+    wait_until(|| git.count("worktree list") == 3);
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!((refs(), status(), per_worktree()), (1, 3, 0));
+
+    // A refresh: once more.
+    assert_eq!(health(&list(&mut conn).await[0]), counted_health());
+    assert_eq!((refs(), status(), per_worktree()), (2, 6, 0));
+
+    // A space renamed: followed again, listed again, not checked again.
+    let rename = Control::UpdateSpace {
+        id: "default".into(),
+        name: "Renamed".into(),
+        env: hive_protocol::SpaceEnv::default(),
+    };
+    conn.send(0, rename).await;
+    conn.any_control().await;
+    wait_until(|| git.count("worktree list") == 4);
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!((refs(), status(), per_worktree()), (2, 6, 0));
+    drop(conn);
+    assert!(daemon.wait_exit().success());
+}
+
+/// R32.2.4: a worktree made in one of two projects (a `claude -w`'s hook) lists and checks
+/// that project only; the other's statuses are the ones last sent.
+#[tokio::test]
+async fn a_worktree_made_in_one_of_two_projects_checks_that_one_only() {
+    let repo = Repo::new();
+    let git = repo.env.counting_git();
+    let (root, mut daemon) = counted(&repo, &git);
+    let mut conn = repo.env.connect(Role::App).await;
+    let other = repo.env.path("home/other");
+    std::fs::create_dir(&other).unwrap();
+    repo.git_in(&other, &["init", "-q", "-b", "main"]);
+    repo.git_in(&other, &["commit", "-q", "--allow-empty", "-m", "o"]);
+    let other = other.canonicalize().unwrap().display().to_string();
+    added(&mut conn, &root).await;
+    added(&mut conn, &other).await;
+    assert_eq!(health(&list(&mut conn).await[0]), counted_health());
+    // In `root`'s worktrees: `-C <path> …`.
+    let in_root = |pattern: &str| {
+        let calls = std::fs::read_to_string(&git.log).unwrap_or_default();
+        let ours = |call: &&str| call.contains(root.as_str());
+        (calls.lines().filter(ours))
+            .filter(|c| c.contains(pattern))
+            .count()
+    };
+    let (refs, checked) = (in_root(" for-each-ref "), in_root(" status --porcelain"));
+
+    let made = format!("{other}-made");
+    repo.git_in(
+        std::path::Path::new(&other),
+        &["worktree", "add", "-q", "-b", "made", &made],
+    );
+    let mut hook = repo.env.connect(Role::Hook).await;
+    let payload = serde_json::json!({"session_id": "s", "cwd": other, "worktree_path": made});
+    let event = Control::Hook {
+        event: "WorktreeCreate".into(),
+        terminal_id: None,
+        payload,
+        sent_ns: hive::hook::monotonic_ns(),
+    };
+    hook.send(0, event).await;
+    let projects = loop {
+        if let (0, Control::Projects { projects }) = conn.control().await {
+            break projects;
+        }
+    };
+    let of = |id: &str| projects.iter().find(|p| p.id == id).unwrap();
+    assert_eq!(health(of(&root)), counted_health());
+    let made_row = ("made".to_owned(), Some(0), Some(0), true, (0, 0, 0));
+    assert!(health(of(&other)).contains(&made_row), "{projects:?}");
+    assert_eq!(
+        (in_root(" for-each-ref "), in_root(" status --porcelain")),
+        (refs, checked)
+    );
+    drop((hook, conn));
+    assert!(daemon.wait_exit().success());
+}
+
+/// R32.2.1: a git older than 2.41 has no `%(ahead-behind)`: each worktree is read on its own,
+/// with the same statuses.
+#[tokio::test]
+async fn a_git_without_ahead_behind_reads_each_worktree() {
+    let repo = Repo::new();
+    let git = repo.env.counting_git_refusing("ahead-behind");
+    let (root, mut daemon) = counted(&repo, &git);
+    let mut conn = repo.env.connect(Role::App).await;
+    assert_eq!(health(&added(&mut conn, &root).await), counted_health());
+    assert_eq!(git.count("ahead-behind"), 1);
+    assert_eq!((git.count(" log -1 "), git.count(" rev-list ")), (3, 2));
     drop(conn);
     assert!(daemon.wait_exit().success());
 }

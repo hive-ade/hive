@@ -20,7 +20,7 @@
 //! watch per folder of a recursive one (every `node_modules`, every `.git/objects/xx`), the
 //! group's folder and the folders directly in it are watched non-recursively instead.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -50,12 +50,38 @@ const WORKTREES: &str = "worktrees";
 /// The file naming a worktree's branch (or commit), in its git dir.
 const HEAD: &str = "HEAD";
 
+/// What a burst of changes touched (R32.2.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Changed {
+    /// Anything: a group's folder, lost events, or the projects followed themselves.
+    Every,
+    /// Only the registries of these followed repositories (their ids, as followed).
+    Roots(BTreeSet<String>),
+}
+
+impl Changed {
+    /// This and `other` together.
+    fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Roots(mut one), Self::Roots(other)) => {
+                one.extend(other);
+                Self::Roots(one)
+            }
+            _ => Self::Every,
+        }
+    }
+}
+
 pub struct Registry {
     watcher: RecommendedWatcher,
     events: mpsc::Receiver<notify::Result<Event>>,
     /// Watched directories: common git dirs and their `worktrees/`, canonical, and groups'
     /// folders.
     watched: BTreeSet<PathBuf>,
+    /// The followed repositories (as followed) of each common git dir.
+    roots: BTreeMap<PathBuf, BTreeSet<String>>,
+    /// What the burst being coalesced touched so far.
+    touched: Option<Changed>,
     /// The git dirs whose `HEAD` counts: each common git dir and each entry of its
     /// `worktrees/` (19.5).
     heads: BTreeSet<PathBuf>,
@@ -83,6 +109,8 @@ impl Registry {
             watcher,
             events,
             watched: BTreeSet::new(),
+            roots: BTreeMap::new(),
+            touched: None,
             heads: BTreeSet::new(),
             groups,
             burst: None,
@@ -95,16 +123,22 @@ impl Registry {
     pub fn follow(&mut self, roots: &[String], groups: &[String]) {
         let mut wanted = BTreeSet::new();
         let mut heads = BTreeSet::new();
-        for common in roots.iter().filter_map(|root| common_dir(Path::new(root))) {
+        let mut of = BTreeMap::<PathBuf, BTreeSet<String>>::new();
+        for (root, common) in roots
+            .iter()
+            .filter_map(|root| Some((root, common_dir(Path::new(root))?)))
+        {
             let worktrees = common.join(WORKTREES);
             if worktrees.is_dir() {
                 heads.extend(subfolders(&worktrees));
                 wanted.insert(worktrees);
             }
+            of.entry(common.clone()).or_default().insert(root.clone());
             heads.insert(common);
         }
         wanted.extend(heads.iter().cloned());
         self.heads = heads;
+        self.roots = of;
         let groups: BTreeSet<PathBuf> = groups.iter().map(PathBuf::from).collect();
         let recursive: BTreeSet<PathBuf> =
             groups.iter().filter(|dir| dir.is_dir()).cloned().collect();
@@ -135,9 +169,9 @@ impl Registry {
         self.watched.extend(watched);
     }
 
-    /// Waits until a registry changed and the burst of events is over. Once the watcher is
-    /// gone, it waits forever.
-    pub async fn changed(&mut self) {
+    /// Waits until a registry changed and the burst of events is over: what it touched. Once
+    /// the watcher is gone, it waits forever.
+    pub async fn changed(&mut self) -> Changed {
         // Every wait is in this one loop, so no helper can return without waiting.
         loop {
             let deadline = self.burst.map(|burst| burst.deadline());
@@ -154,16 +188,28 @@ impl Registry {
                 }
                 () = settled, if deadline.is_some() => {
                     self.burst = None;
-                    return;
+                    return self.touched.take().unwrap_or(Changed::Every);
                 }
             }
         }
     }
 
-    /// Whether `event` may have changed a registry.
+    /// Whether `event` may have changed a registry; what it touched joins the burst's.
     fn saw(&mut self, event: notify::Result<Event>) -> bool {
+        let Some(touched) = self.touches(event) else {
+            return false;
+        };
+        let before = self.touched.take();
+        self.touched = Some(before.map_or(touched.clone(), |before| before.and(touched)));
+        true
+    }
+
+    /// What `event` may have changed: `None` when no registry.
+    fn touches(&mut self, event: notify::Result<Event>) -> Option<Changed> {
         // A watcher error may have lost events: listing again is safe.
-        let Ok(event) = event else { return true };
+        let Ok(event) = event else {
+            return Some(Changed::Every);
+        };
         if matches!(
             event.kind,
             EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
@@ -180,8 +226,18 @@ impl Registry {
         let groups = self.groups.lock().unwrap_or_else(PoisonError::into_inner);
         let group = |path: &PathBuf| entries && in_group(&groups, path) == Some(true);
         // No path: an overflow, which calls for listing again.
-        let mut paths = event.paths.iter();
-        event.paths.is_empty() || paths.any(|path| self.counts(path) || group(path))
+        if event.paths.is_empty() || event.paths.iter().any(group) {
+            return Some(Changed::Every);
+        }
+        let paths = event.paths.iter().filter(|path| self.counts(path));
+        paths.map(|path| self.root_of(path)).reduce(Changed::and)
+    }
+
+    /// The followed repositories whose registry holds `path` (one [`Registry::counts`]):
+    /// every one when none does.
+    fn root_of(&self, path: &Path) -> Changed {
+        let found = path.ancestors().find_map(|dir| self.roots.get(dir));
+        found.map_or(Changed::Every, |roots| Changed::Roots(roots.clone()))
     }
 
     /// Whether a change to `path` counts: `worktrees/` in a common git dir, an entry in it,
@@ -612,5 +668,59 @@ mod tests {
         drop(tx);
         let later = tokio::time::timeout(NEVER, registry.changed()).await;
         assert!(later.is_err());
+    }
+
+    /// R32.2.4: a burst says which followed repositories' registries it touched.
+    #[tokio::test]
+    async fn a_burst_names_the_repositories_whose_registry_changed() {
+        let (_a, a) = repo();
+        let (_b, b) = repo();
+        let (_c, c) = repo();
+        run_git(&b, &["worktree", "add", "-q", "../wt"]);
+        let wt = b.join("../wt");
+        let tmp = tempfile::tempdir().unwrap();
+        let group = canonical(tmp.path()).unwrap();
+        let mut registry = Registry::new().unwrap();
+        // `b` followed twice, by itself and through its linked worktree.
+        registry.follow(&roots(&[&a, &b, &wt, &c]), &roots(&[&group]));
+        let (tx, events) = mpsc::channel(8);
+        registry.events = events;
+        let id = |root: &Path| root.display().to_string();
+        let only = |ids: &[&Path]| Changed::Roots(ids.iter().map(|r| id(r)).collect());
+        let made = EventKind::Create(CreateKind::Any);
+        let (a_git, b_git) = (a.join(".git"), b.join(".git"));
+        let mut burst = async |paths: &[&[&Path]]| {
+            for paths in paths {
+                tx.send(event(made, paths)).await.unwrap();
+            }
+            let settled = tokio::time::timeout(NEVER, registry.changed()).await;
+            settled.unwrap()
+        };
+        // A branch switched in `a`'s main worktree; a worktree's entry in `b`'s registry, or
+        // its `HEAD`; an event about two paths; the files no registry holds left out.
+        assert_eq!(burst(&[&[&a_git.join(HEAD)]]).await, only(&[&a]));
+        let entry = b_git.join(WORKTREES).join("wt");
+        assert_eq!(burst(&[&[&entry.join(HEAD)]]).await, only(&[&b, &wt]));
+        assert_eq!(
+            burst(&[&[&entry], &[&a_git.join("index")]]).await,
+            only(&[&b, &wt])
+        );
+        let both = [a_git.join(HEAD), c.join(".git").join(HEAD)];
+        let both: Vec<&Path> = both.iter().map(PathBuf::as_path).collect();
+        assert_eq!(burst(&[&both]).await, only(&[&a, &c]));
+        assert_eq!(
+            burst(&[&[&a_git.join(HEAD)], &[&entry]]).await,
+            only(&[&a, &b, &wt])
+        );
+        // A group's entry, or lost events, may be anything; so is a burst holding one.
+        assert_eq!(burst(&[&[&group.join("new")]]).await, Changed::Every);
+        assert_eq!(burst(&[&[&a_git.join(HEAD)], &[]]).await, Changed::Every);
+        tx.send(Err(notify::Error::generic("lost"))).await.unwrap();
+        assert_eq!(burst(&[&[&entry]]).await, Changed::Every);
+        // A path no followed registry holds: every one.
+        assert_eq!(
+            registry.root_of(Path::new("/elsewhere/HEAD")),
+            Changed::Every
+        );
     }
 }
