@@ -69,6 +69,8 @@ test("with agents running the update asks first, like closing", () => {
   const install = offered(["a"]);
   fireEvent.click(button() as HTMLElement);
   const dialog = screen.getByRole("dialog", { name: "Update Hive?" });
+  // Opens on Cancel (32.18): Enter restarts nothing.
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
   expect(dialog.textContent).toContain(
     "1 agent is running. Updating restarts Hive, which ends every terminal and the agents in them.",
   );

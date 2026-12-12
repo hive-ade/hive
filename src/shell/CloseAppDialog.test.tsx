@@ -36,12 +36,13 @@ test("with no agent the app closes at once", () => {
   expect(closed()).toBe(true);
 });
 
-test("with agents the close waits for a confirmation, focused on it", () => {
+test("with agents the close waits for a confirmation, focused on Cancel (32.18)", () => {
   closeWith(["a"]);
   expect(closed()).toBe(false);
   expect(dialog().open).toBe(true);
   expect(dialog().textContent).toContain("1 agent is running.");
-  expect(document.activeElement).toBe(confirm());
+  // Enter on it cancels: it ends no agent by accident.
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
   act(() => agent("b"));
   expect(dialog().textContent).toContain("2 agents are running.");
   fireEvent.click(confirm());

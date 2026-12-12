@@ -1,7 +1,12 @@
 import { expect, type Page, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
+import { mod } from "./host";
+import { pickTheme } from "./theme";
 
 // R32.4.1: a dialog that deletes opens with Cancel focused, and focuses it again when a refusal
-// turns its button into "… anyway" (`--force`). Enter, then Enter again, deletes nothing.
+// turns its button into "… anyway" (`--force`). Enter, then Enter again, deletes nothing. 32.18:
+// Close Hive, Update and restart and the plugin install dialog open on Cancel too; Enter closes
+// them, nothing quit, restarted or installed.
 
 const tree = (page: Page) => page.getByRole("navigation", { name: "Projects" });
 const row = (page: Page, name: string) =>
@@ -90,3 +95,84 @@ test("Discard review opens on Cancel, and goes back to it on Discard anyway", as
   await enterTwice(page, dialog);
   await expect(review).toBeVisible();
 });
+
+/** A working agent: the fake `claude` in a new terminal of main, then a prompt. */
+async function workingAgent(page: Page) {
+  await tree(page).getByRole("button", { name: "main", exact: true }).first().click();
+  await page.getByTitle("New terminal or file").click();
+  await page.getByRole("menuitem", { name: "Terminal" }).click();
+  await page.keyboard.type("claude");
+  await page.keyboard.press("Enter");
+  await expect(tree(page).getByRole("img", { name: "idle" })).toHaveCount(1);
+  await page.locator(".xterm").click();
+  await page.keyboard.type("fix the login bug");
+  await page.keyboard.press("Enter");
+  await expect(tree(page).getByRole("img", { name: "working" })).toHaveCount(1);
+}
+
+// Outside Tauri a close that went through marks the page (`closeWindow` in window.ts).
+const closed = (page: Page) =>
+  page.evaluate(() => document.documentElement.dataset.closed !== undefined);
+
+for (const theme of ["one-dark", "one-light"]) {
+  test(`Close Hive opens on Cancel: Enter closes the dialog, not Hive, in ${theme} (32.18)`, async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await workingAgent(page);
+    await pickTheme(page, theme);
+    // The close request the title bar's Close (or macOS's traffic light) sends.
+    await page.evaluate(async () => {
+      const url = "/src/window.ts";
+      const { windowAction } = await import(/* @vite-ignore */ url);
+      windowAction("close");
+    });
+    const dialog = page.getByRole("dialog", { name: "Close Hive?" });
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expectNoAxeViolations(page, ["dialog[open]"]);
+    await page.keyboard.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    expect(await closed(page)).toBe(false);
+    await expect(tree(page).getByRole("img", { name: "working" })).toHaveCount(1);
+  });
+
+  test(`Update and restart opens on Cancel: Enter restarts nothing, in ${theme} (32.18)`, async ({
+    page,
+  }) => {
+    await page.goto("/?mock=update");
+    await workingAgent(page);
+    await pickTheme(page, theme);
+    const update = page.getByRole("button", { name: "Restart to update to v9.9.9" });
+    await update.click();
+    const dialog = page.getByRole("dialog", { name: "Update Hive?" });
+    await expect(dialog.getByRole("button", { name: "Update and restart" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expectNoAxeViolations(page, ["dialog[open]"]);
+    await page.keyboard.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    // Not restarting: the button still offers the update.
+    await expect(update).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Restarting…" })).toHaveCount(0);
+  });
+
+  test(`the plugin install dialog opens on Cancel: Enter installs nothing, in ${theme} (32.18)`, async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(tree(page)).toBeVisible();
+    await page.keyboard.press(`${mod}+Comma`);
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Plugins" }).click();
+    await pickTheme(page, theme);
+    await settings.getByRole("button", { name: "Install from folder…" }).click();
+    await settings.getByLabel("Plugin folder").fill("/home/mock/plugins/prisma");
+    await settings.getByRole("button", { name: "Check…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Install prisma?" });
+    await expect(dialog.getByRole("button", { name: "Install" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expectNoAxeViolations(page, [".plugin-install"]);
+    await page.keyboard.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(settings.getByRole("listitem", { name: "prisma" })).toHaveCount(0);
+  });
+}
