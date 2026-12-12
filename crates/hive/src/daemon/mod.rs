@@ -3005,6 +3005,54 @@ mod tests {
         runtime.shutdown_background();
     }
 
+    /// R32.2.3: the registry watch sends a space switched to its health; the projects followed
+    /// changing otherwise (`refollow`), no status.
+    #[test]
+    fn a_space_switch_seen_by_the_registry_watch_refreshes_the_health() {
+        use crate::health::tests::{commit, run};
+        let dir = tempfile::tempdir().unwrap();
+        let top = crate::paths::canonical(dir.path()).unwrap();
+        let (root, hive) = (top.join("r"), top.join("hive"));
+        for dir in [&root, &hive] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        let root = root.display().to_string();
+        let state = test_state(&hive);
+        state.projects.add(&root).unwrap();
+        let (_app, mut to_app, _) = test_app(&state, None);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // The next message the app gets within `wait`, as JSON.
+        let mut next = |wait: Duration| {
+            let deadline = std::time::Instant::now() + wait;
+            let frame = std::iter::from_fn(|| {
+                std::thread::sleep(Duration::from_millis(10));
+                Some(to_app.try_recv().ok())
+            })
+            .take_while(|_| std::time::Instant::now() < deadline)
+            .find_map(|frame| frame);
+            frame.map(|f| serde_json::to_value(f.to_control().unwrap()).unwrap())
+        };
+        state.refollow.notify_one();
+        let _watching = runtime.spawn(watch_registry(state.clone(), Registry::new()));
+        let projects = next(Duration::from_secs(5)).unwrap();
+        assert_eq!(projects["type"], "projects", "{projects}");
+        // The app has the projects; a status it lacks is sent at a space switch only.
+        state.sent().changed(&root, &None);
+        state.refollow.notify_one();
+        assert_eq!(next(Duration::from_secs(1)), None);
+        state.space_switched.notify_one();
+        let status = next(Duration::from_secs(5)).unwrap();
+        assert_eq!(status["type"], "worktree_status", "{status}");
+        assert_eq!(status["path"], root.as_str());
+        assert_eq!(status["status"]["changes"], 0, "{status}");
+        runtime.shutdown_background();
+    }
+
     #[test]
     fn the_sessions_watch_ends_only_without_a_watcher() {
         let dir = tempfile::tempdir().unwrap();
