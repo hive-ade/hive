@@ -17,8 +17,8 @@ use crate::adapter::clip;
 use crate::changes;
 use crate::gh::Gh;
 use crate::git::{self, Stdout};
+use crate::github::multiline;
 use crate::projects::Projects;
-use crate::pulls::multiline;
 use crate::spaces;
 use crate::worktree;
 
@@ -82,7 +82,7 @@ pub fn answer(
             at,
         } => {
             let done = located(projects, &worktree)
-                .and_then(|(dir, env)| push(&dir, &remote_env(gh, &env), (&branch, &at)));
+                .and_then(|(dir, env)| push(&dir, &gh.space(env).remote_env(), (&branch, &at)));
             vec![reply(worktree, GitAction::Push, done)]
         }
         _ => Vec::new(),
@@ -110,15 +110,6 @@ fn reply(worktree: String, action: GitAction, done: Result<String, String>) -> C
 fn located(projects: &Projects, path: &str) -> Result<(PathBuf, SpaceEnv), String> {
     let (_, worktree) = projects.holding(path).map_err(text)?;
     Ok((PathBuf::from(worktree.path), projects.space_env(path)))
-}
-
-/// What a git call that reaches a remote gets from the space `env`, as its terminals would:
-/// its identity and `GH_CONFIG_DIR`, and its GitHub account's token when `gh` gives one (else
-/// git asks the user's credentials as it always does, without a prompt).
-pub fn remote_env(gh: &Gh, env: &SpaceEnv) -> Vec<(&'static str, String)> {
-    let mut vars = spaces::vars(env);
-    vars.extend(gh.vars(env).unwrap_or_default());
-    vars
 }
 
 /// An error as shown (one function for every call: an error path git rarely takes).
@@ -227,7 +218,18 @@ pub fn commit(dir: &Path, message: &str, env: &[(&str, String)]) -> Result<Strin
     let args = [OsStr::new("commit"), OsStr::new(&message)];
     run(dir, ("commit", &args), &[], env, COMMIT_TIME)?;
     let args = ["log", "-1", "--format=%h%x00%s"];
-    let out = git::output(dir, &args, &[0]).unwrap_or_default();
+    // Committed all the same: git's own message on why the commit cannot be named (R32.2.19).
+    let out = match git::output(dir, &args, &[0]) {
+        Ok(out) => out,
+        Err(err) => {
+            let err = err.to_string();
+            let cause = err
+                .split_once(" failed: ")
+                .map_or(err.as_str(), |(_, cause)| cause);
+            let cause = multiline(cause, ERROR_LIMIT);
+            return Ok(format!("Committed, but git log failed: {cause}"));
+        }
+    };
     let out = String::from_utf8_lossy(&out);
     let (commit, subject) = out.trim_end().split_once('\0').unwrap_or_default();
     Ok(format!(
@@ -355,7 +357,7 @@ pub fn push_args(target: &Target) -> Vec<String> {
 }
 
 /// Pushes the branch of the worktree at `dir` to its [`target`] with `env` (the space's,
-/// [`remote_env`]), only while the branch, its remote and its ref are still the `confirmed`
+/// [`crate::gh::SpaceGh::remote_env`]), only while the branch, its remote and its ref are still the `confirmed`
 /// ones, compared exactly (the user saw them; something in the worktree may have switched the
 /// branch or changed its upstream since); a rejected push is git's message.
 pub fn push(

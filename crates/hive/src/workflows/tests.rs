@@ -29,7 +29,9 @@ on:
 
 #[test]
 fn a_dispatchable_workflow_gives_its_inputs() {
-    let workflow = parse("release.yml", DISPATCHED.as_bytes()).unwrap();
+    let workflow = parse("release.yml", DISPATCHED.as_bytes())
+        .unwrap()
+        .unwrap();
     assert_eq!(workflow.file, "release.yml");
     assert_eq!(workflow.name, "Release");
     let input = |name: &str| workflow.inputs.iter().find(|i| i.name == name).unwrap();
@@ -67,7 +69,7 @@ fn a_dispatchable_workflow_gives_its_inputs() {
 
 #[test]
 fn only_workflows_run_by_hand_are_listed() {
-    let parsed = |yaml: &str| parse("w.yml", yaml.as_bytes());
+    let parsed = |yaml: &str| parse("w.yml", yaml.as_bytes()).unwrap();
     // The trigger as a word, in a list, or a map without inputs; the file names it otherwise.
     let word = parsed("on: workflow_dispatch").unwrap();
     assert_eq!((word.name.as_str(), word.inputs.len()), ("w.yml", 0));
@@ -81,11 +83,13 @@ fn only_workflows_run_by_hand_are_listed() {
         "on:\n  push:\n",
         "on: 3",
         "name: x",
-        "{",
         "- a",
     ] {
         assert_eq!(parsed(not), None, "{not}");
     }
+    // No YAML at all: said (R32.2.19).
+    let err = parse("w.yml", b"{").unwrap_err();
+    assert!(err.starts_with("not valid YAML: "), "{err}");
     // Many inputs or options are cut.
     let many: String = (0..INPUTS_LIMIT + 5)
         .map(|i| format!("      i{i}: {{}}\n"))
@@ -134,9 +138,12 @@ fn file_and_input_names_are_checked() {
     assert!(check_name(&"a".repeat(100)).is_ok());
     assert_eq!(
         ids(br#"[{"databaseId":3},{"x":1},{"databaseId":2}]"#),
-        [3, 2]
+        Ok(vec![3, 2])
     );
-    assert_eq!(ids(b"nope"), Vec::<u64>::new());
+    // No list: an error, never "no run yet" (R32.2.19).
+    let err = ids(b"nope").unwrap_err();
+    assert!(err.starts_with("gh gave no runs: "), "{err}");
+    assert_eq!(ids(b"{}"), Err("gh gave no runs".into()));
 }
 
 /// A followed repository whose `HEAD` has workflows, and a fake `gh` that logs each call's
@@ -148,7 +155,7 @@ struct Setup {
     projects: Projects,
     id: String,
     gh: Gh,
-    cache: Mutex<Cache>,
+    cache: Lists,
 }
 
 #[cfg(unix)]
@@ -204,20 +211,24 @@ esac
         projects,
         id,
         gh,
-        cache: Mutex::default(),
+        cache: Lists::default(),
     }
 }
 
 #[cfg(unix)]
 impl Setup {
+    /// What the service answers: `list_workflows` from [`answer`], `run_workflow` from [`run`]
+    /// on a runtime as the daemon's (each ignores the other's request).
     fn answer(&self, request: Control) -> Vec<Control> {
-        answer(
-            &self.gh,
-            &self.projects,
-            &self.cache,
-            request,
-            Duration::ZERO,
-        )
+        let mut replies = answer(&self.projects, request.clone());
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_time()
+            .build()
+            .unwrap();
+        let (gh, projects, lists) = (&self.gh, &self.projects, &self.cache);
+        replies.extend(runtime.block_on(run(gh, projects, lists, request, Duration::ZERO)));
+        replies
     }
 
     fn calls(&self) -> Vec<Vec<String>> {
@@ -282,14 +293,28 @@ fn the_workflows_are_read_from_the_worktrees_head() {
     git(root, &["commit", "-q", "-m", "flows"]);
     // Not committed: not on GitHub either.
     std::fs::write(flows.join("new.yml"), "on: workflow_dispatch\n").unwrap();
-    // Sorted by name: `a.yaml` is named by its file.
+    // Sorted by name: `a.yaml` is named by its file. A file that cannot be read is said, with
+    // git's message (R32.2.19).
+    let too_big =
+        "big.yml: git cat-file blob HEAD:.github/workflows/big.yml printed more than 262144 bytes";
     assert_eq!(
         listed(list()),
         (
             vec!["r2.yml".into(), "release.yml".into(), "a.yaml".into()],
-            None
+            Some(format!("Could not read {too_big}"))
         )
     );
+    std::fs::write(flows.join("bad.yml"), "{").unwrap();
+    git(root, &["add", ".github/workflows/bad.yml"]);
+    git(root, &["commit", "-q", "-m", "bad"]);
+    let (files, error) = listed(list());
+    assert_eq!(files.len(), 3);
+    let error = error.unwrap();
+    assert!(
+        error.starts_with("Could not read bad.yml: not valid YAML: "),
+        "{error}"
+    );
+    assert!(error.ends_with(&format!("; {too_big}")), "{error}");
     // A worktree of another project, or none.
     let other = Control::ListWorkflows {
         project: "/elsewhere".into(),
@@ -303,6 +328,13 @@ fn the_workflows_are_read_from_the_worktrees_head() {
     };
     let error = Some("/nope is not a worktree of a followed project".to_owned());
     assert_eq!(listed(setup.answer(none)), (vec![], error));
+    // Git cannot read the worktree at all: its message, not "no workflow".
+    std::fs::rename(root.join(".git"), setup.tmp.path().join("moved.git")).unwrap();
+    let (files, error) = listed(list());
+    assert_eq!(files.len(), 0);
+    let error = error.unwrap();
+    assert!(error.starts_with("git ls-tree "), "{error}");
+    assert!(error.contains("not a git repository"), "{error}");
     assert_eq!(setup.calls().len(), 0);
 }
 

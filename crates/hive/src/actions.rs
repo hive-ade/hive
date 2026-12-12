@@ -1,12 +1,8 @@
 //! The Actions view (9.32): a followed project's latest GitHub Actions workflow runs, a run's
 //! jobs and steps, a failed job's log tail, and re-running or cancelling a run, through `gh`
-//! as the project's space account. Built on [`crate::pulls`]: its repository lookup, its
-//! `gh` runner, its untrusted-text helpers and its [`Cache`] (the list is fetched at most once
+//! as the project's space account. Built on [`crate::github`]: its repository lookup, its
+//! `gh` runner, its untrusted-text helpers and its [`Lists`] (the list is fetched at most once
 //! per 2 minutes for a project, branch and account unless forced).
-
-use std::path::Path;
-use std::sync::{Mutex, PoisonError};
-use std::time::Instant;
 
 use hive_protocol::{
     CheckState, Control, RunAction, RunDetail, RunJob, RunStep, RunSummary, Worktree,
@@ -16,12 +12,12 @@ use serde_json::Value;
 use crate::adapter::{clip, invisible};
 use crate::gh::Gh;
 use crate::git::Stdout;
+use crate::github::{
+    ACTION_OUTPUT, LINE_LIMIT, Lists, Located, items, key, line, link, locate, located, number,
+    text,
+};
 use crate::hook::now_ms;
 use crate::projects::Projects;
-use crate::pulls::{
-    ACTION_OUTPUT, Cache, LINE_LIMIT, Plan, host, items, key, line, link, located, number, remote,
-    run, text,
-};
 
 /// Runs in a list.
 const LIMIT: &str = "30";
@@ -42,41 +38,42 @@ const WORD_LIMIT: usize = 32;
 
 /// Answers a request of the Actions view: the messages for the app. It blocks while `gh`
 /// asks GitHub.
-pub fn answer(
-    gh: &Gh,
-    projects: &Projects,
-    cache: &Mutex<Cache>,
-    request: Control,
-) -> Vec<Control> {
+pub fn answer(gh: &Gh, projects: &Projects, lists: &Lists, request: Control) -> Vec<Control> {
     match request {
         Control::ListRuns {
             project,
             branch,
             force,
-        } => list(gh, projects, cache, project, branch, force)
+        } => list(gh, projects, lists, (project, branch, force), None)
             .into_iter()
             .collect(),
-        Control::OpenRun { project, run } => vec![open(gh, projects, &project, run)],
-        Control::OpenJobLog { project, job } => vec![job_log(gh, projects, project, job)],
+        Control::OpenRun { project, run } => {
+            let at = located(gh, projects, &project);
+            vec![open(project, run, at.as_ref())]
+        }
+        Control::OpenJobLog { project, job } => {
+            let at = located(gh, projects, &project);
+            vec![job_log(project, job, at.as_ref())]
+        }
         Control::ActOnRun {
             project,
             run,
             action,
             branch,
-        } => act(gh, projects, cache, (project, run), action, branch),
+        } => act(gh, projects, lists, (project, run), action, branch),
         _ => Vec::new(),
     }
 }
 
-/// The project `id`'s `runs` on `branch` (all branches without one), as `pulls::list` gives
-/// its pull requests: from the cache while recent or rate-limited, none while a fetch runs.
+/// The project `id`'s `runs` on `branch` (all branches without one), as the pull requests'
+/// list: from the cache while recent or rate-limited, a running fetch's, else from GitHub,
+/// through the repository already `at` hand when there is one (after an action).
 fn list(
     gh: &Gh,
     projects: &Projects,
-    cache: &Mutex<Cache>,
-    id: String,
-    branch: Option<String>,
-    force: bool,
+    lists: &Lists,
+    (id, branch, force): (String, Option<String>, bool),
+    at: Option<&Located>,
 ) -> Option<Control> {
     let reply = |runs: Result<Vec<RunSummary>, String>, fetched_ms: u64| {
         let (runs, error) = match runs {
@@ -95,43 +92,46 @@ fn list(
         Ok(project) => project,
         Err(err) => return Some(reply(Err(err.to_string()), 0)),
     };
-    // The remote is looked up only to fetch: a cached answer runs no git (19.8).
-    let env = projects.space_env(&id);
+    let env = match at {
+        Some(at) => at.gh.env().clone(),
+        None => projects.space_env(&id),
+    };
     let key = format!("{}\n{branch:?}", key(&id, &env));
-    let cache = || cache.lock().unwrap_or_else(PoisonError::into_inner);
-    match cache().plan(&key, force, Instant::now()) {
-        Plan::Send(reply) => return Some(*reply),
-        Plan::Wait => return None,
-        Plan::Fetch => {}
-    }
-    let root = Path::new(&project.path);
-    let runs = remote(root, host(&env)).and_then(|repo| {
-        let repo = repo.arg();
-        let mut args = vec!["run", "list", "--repo", &repo, "--limit", LIMIT];
-        let only = branch.as_ref().map(|branch| format!("--branch={branch}"));
-        args.extend(only.as_deref());
-        args.extend(["--json", FIELDS]);
-        let out = run(gh, &env, root, &args, LIST_OUTPUT)?;
-        parse_list(&out, &project.worktrees)
-    });
-    Some(cache().done(&key, reply(runs, now_ms()), Instant::now()))
+    lists.get(&key, force, || {
+        let worktrees = project.worktrees.clone();
+        let fetch = |at: &Located| {
+            let repo = at.repo.arg();
+            let mut args = vec!["run", "list", "--repo", &repo, "--limit", LIMIT];
+            let only = branch.as_ref().map(|branch| format!("--branch={branch}"));
+            args.extend(only.as_deref());
+            args.extend(["--json", FIELDS]);
+            let out = at.run(&args, LIST_OUTPUT)?;
+            parse_list(&out, &worktrees)
+        };
+        let runs = match at {
+            Some(at) => fetch(at),
+            // The remote is looked up only to fetch: a cached answer runs no git (19.8).
+            None => locate(gh, project, env).and_then(|at| fetch(&at)),
+        };
+        reply(runs, now_ms())
+    })
 }
 
-/// The `run` message for run `id` of the project `project`.
-fn open(gh: &Gh, projects: &Projects, project: &str, id: u64) -> Control {
-    let detail = located(projects, project).and_then(|(found, env, repo)| {
-        let (id, repo) = (id.to_string(), repo.arg());
+/// The `run` message for run `id` of the project `project`, its repository `at`.
+fn open(project: String, id: u64, at: Result<&Located, &String>) -> Control {
+    let detail = at.map_err(Clone::clone).and_then(|at| {
+        let (id, repo) = (id.to_string(), at.repo.arg());
         let fields = format!("{FIELDS},jobs");
         let args = ["run", "view", &id, "--repo", &repo, "--json", &fields];
-        let out = run(gh, &env, Path::new(&found.path), &args, VIEW_OUTPUT)?;
-        parse_view(&out, &found.worktrees)
+        let out = at.run(&args, VIEW_OUTPUT)?;
+        parse_view(&out, &at.project.worktrees)
     });
     let (detail, error) = match detail {
         Ok(detail) => (Some(detail), None),
         Err(error) => (None, Some(error)),
     };
     Control::Run {
-        project: project.to_owned(),
+        project,
         run: id,
         detail,
         error,
@@ -139,11 +139,12 @@ fn open(gh: &Gh, projects: &Projects, project: &str, id: u64) -> Control {
 }
 
 /// The `job_log` message: the end of job `job`'s log ([`log_tail`]).
-fn job_log(gh: &Gh, projects: &Projects, project: String, job: u64) -> Control {
-    let log = located(projects, &project).and_then(|(found, env, repo)| {
+fn job_log(project: String, job: u64, at: Result<&Located, &String>) -> Control {
+    let log = at.map_err(Clone::clone).and_then(|at| {
+        let repo = &at.repo;
         let path = format!("repos/{}/{}/actions/jobs/{job}/logs", repo.owner, repo.name);
         let args = ["api", "--hostname", &repo.host, &path];
-        let out = run(gh, &env, Path::new(&found.path), &args, RAW_LOG)?;
+        let out = at.run(&args, RAW_LOG)?;
         Ok(log_tail(&String::from_utf8_lossy(&out)))
     });
     let (log, error) = match log {
@@ -162,48 +163,65 @@ fn job_log(gh: &Gh, projects: &Projects, project: String, job: u64) -> Control {
 fn act(
     gh: &Gh,
     projects: &Projects,
-    cache: &Mutex<Cache>,
+    lists: &Lists,
     (project, id): (String, u64),
     action: RunAction,
     branch: Option<String>,
 ) -> Vec<Control> {
-    let done = located(projects, &project).and_then(|(found, env, repo)| {
-        let (id, repo) = (id.to_string(), repo.arg());
-        let (mut args, message) = match action {
-            RunAction::Rerun { failed: false } => (vec!["run", "rerun"], "Re-running every job"),
-            RunAction::Rerun { failed: true } => {
-                (vec!["run", "rerun"], "Re-running the failed jobs")
-            }
-            RunAction::Cancel => (vec!["run", "cancel"], "Cancelling the run"),
-        };
-        args.extend([id.as_str(), "--repo", &repo]);
-        if action == (RunAction::Rerun { failed: true }) {
-            args.push("--failed");
-        }
-        run(gh, &env, Path::new(&found.path), &args, ACTION_OUTPUT)?;
-        Ok(message.to_owned())
-    });
-    let message = match done {
-        Ok(message) => message,
-        Err(message) => {
-            return vec![Control::RunFailed {
-                project,
-                run: id,
-                message,
-            }];
-        }
+    let failed = |message: String| {
+        vec![Control::RunFailed {
+            project: project.clone(),
+            run: id,
+            message,
+        }]
     };
+    let at = match located(gh, projects, &project) {
+        Ok(at) => at,
+        Err(message) => return failed(message),
+    };
+    let (run, repo) = (id.to_string(), at.repo.arg());
+    let (mut args, message) = match action {
+        RunAction::Rerun { failed: false } => (vec!["run", "rerun"], "Re-running every job"),
+        RunAction::Rerun { failed: true } => (vec!["run", "rerun"], "Re-running the failed jobs"),
+        RunAction::Cancel => (vec!["run", "cancel"], "Cancelling the run"),
+    };
+    args.extend([run.as_str(), "--repo", &repo]);
+    if action == (RunAction::Rerun { failed: true }) {
+        args.push("--failed");
+    }
+    if let Err(message) = at.run(&args, ACTION_OUTPUT) {
+        return failed(message);
+    }
     let done = Control::RunDone {
         project: project.clone(),
         run: id,
-        message,
+        message: message.to_owned(),
     };
-    let detail = open(gh, projects, &project, id);
-    let listed = list(gh, projects, cache, project, branch, true);
-    [Some(done), Some(detail), listed]
-        .into_iter()
-        .flatten()
-        .collect()
+    let mut replies = vec![done];
+    replies.extend(again(gh, projects, lists, &at, Some(id), branch));
+    replies
+}
+
+/// After a run was started, re-run or cancelled in the project `at` hand: the run `id` (when
+/// known) and the `branch` list, from GitHub, within the same request.
+pub(crate) fn again(
+    gh: &Gh,
+    projects: &Projects,
+    lists: &Lists,
+    at: &Located,
+    id: Option<u64>,
+    branch: Option<String>,
+) -> Vec<Control> {
+    let project = &at.project.id;
+    let detail = id.map(|id| open(project.clone(), id, Ok(at)));
+    let listed = list(
+        gh,
+        projects,
+        lists,
+        (project.clone(), branch, true),
+        Some(at),
+    );
+    detail.into_iter().chain(listed).collect()
 }
 
 /// `gh run list --json`'s answer.

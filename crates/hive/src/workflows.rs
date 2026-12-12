@@ -1,11 +1,11 @@
 //! Running a workflow by hand from the Actions view (27.6, D27.3): the project's workflows
 //! that take `workflow_dispatch`, read from a worktree's `HEAD` (its files are untrusted YAML,
 //! read with size limits), and `gh workflow run` on the branch and inputs the user gave, as the
-//! project's space account ([`crate::pulls::run`]). The new run is then looked for, so the
-//! view can follow it as 9.32 does.
+//! project's space account ([`crate::github::run`]). The new run is then looked for, so the
+//! view can follow it as 9.32 does; the waits between the looks sleep off the runtime's
+//! workers (R32.2.20).
 
 use std::path::Path;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use hive_protocol::{Control, Workflow, WorkflowInput, WorkflowValue};
@@ -15,8 +15,8 @@ use serde_norway::Value;
 use crate::adapter::clip;
 use crate::gh::Gh;
 use crate::git;
+use crate::github::{ACTION_OUTPUT, ERROR_LIMIT, LINE_LIMIT, Lists, Located, located, multiline};
 use crate::projects::Projects;
-use crate::pulls::{ACTION_OUTPUT, Cache, LINE_LIMIT, located, multiline, run};
 
 /// Where the workflows are.
 const FOLDER: &str = ".github/workflows/";
@@ -35,19 +35,12 @@ const VALUE_LIMIT: usize = 64 << 10;
 const LOOKS: usize = 5;
 pub const LOOK_EVERY: Duration = Duration::from_secs(2);
 
-/// Answers `list_workflows` and `run_workflow`; `wait` is how long apart the new run is
-/// looked for ([`LOOK_EVERY`]).
-pub fn answer(
-    gh: &Gh,
-    projects: &Projects,
-    cache: &Mutex<Cache>,
-    request: Control,
-    wait: Duration,
-) -> Vec<Control> {
+/// Answers `list_workflows`; it blocks while git reads them.
+pub fn answer(projects: &Projects, request: Control) -> Vec<Control> {
     match request {
         Control::ListWorkflows { project, worktree } => {
             let (workflows, error) = match list(projects, &project, &worktree) {
-                Ok(workflows) => (workflows, None),
+                Ok((workflows, unread)) => (workflows, unread),
                 Err(error) => (Vec::new(), Some(error)),
             };
             vec![Control::Workflows {
@@ -57,70 +50,117 @@ pub fn answer(
                 error,
             }]
         }
-        Control::RunWorkflow {
-            project,
-            workflow,
-            branch,
-            inputs,
-        } => match start(gh, projects, &project, (&workflow, &branch, &inputs), wait) {
-            Ok((run, message)) => {
-                let started = Control::WorkflowStarted {
-                    project: project.clone(),
-                    branch: branch.clone(),
-                    run,
-                    message,
-                };
-                // Then the run (when found) and the branch's list, as after a re-run.
-                let mut replies = vec![started];
-                let follow = run.map(|run| Control::OpenRun {
-                    project: project.clone(),
-                    run,
-                });
-                let list = Control::ListRuns {
-                    project,
-                    branch: Some(branch),
-                    force: true,
-                };
-                for request in follow.into_iter().chain([list]) {
-                    replies.extend(crate::actions::answer(gh, projects, cache, request));
-                }
-                replies
-            }
-            Err(message) => vec![Control::WorkflowFailed { project, message }],
-        },
         _ => Vec::new(),
     }
 }
 
+/// Answers `run_workflow`: starts it, then looks for its new run up to [`LOOKS`] times, `wait`
+/// ([`LOOK_EVERY`]) apart, sleeping in between without holding a worker of the runtime; then
+/// the run (when found) and the branch's list, as after a re-run. Each step that runs `gh` or
+/// git blocks in `block_in_place`, so this runs on a multi-threaded runtime.
+pub async fn run(
+    gh: &Gh,
+    projects: &Projects,
+    lists: &Lists,
+    request: Control,
+    wait: Duration,
+) -> Vec<Control> {
+    let Control::RunWorkflow {
+        project,
+        workflow,
+        branch,
+        inputs,
+    } = request
+    else {
+        return Vec::new();
+    };
+    let asked = (workflow.as_str(), branch.as_str(), inputs.as_slice());
+    let started = tokio::task::block_in_place(|| start(gh, projects, &project, asked));
+    let started = match started {
+        Ok(started) => started,
+        Err(message) => return vec![Control::WorkflowFailed { project, message }],
+    };
+    let mut run = None;
+    // Without the runs before, a new one cannot be told apart: it is not looked for.
+    let looks = match started.before.is_some() {
+        true => LOOKS,
+        false => 0,
+    };
+    for _ in 0..looks {
+        tokio::time::sleep(wait).await;
+        run = tokio::task::block_in_place(|| started.look());
+        if run.is_some() {
+            break;
+        }
+    }
+    let message = format!("Started {workflow} on {branch}");
+    let reply = Control::WorkflowStarted {
+        project,
+        branch: branch.clone(),
+        run,
+        message,
+    };
+    let at = &started.at;
+    let again = || crate::actions::again(gh, projects, lists, at, run, Some(branch));
+    std::iter::once(reply)
+        .chain(tokio::task::block_in_place(again))
+        .collect()
+}
+
 /// The workflows of the project `id` that can be run by hand, as its worktree `worktree`'s
-/// `HEAD` has them, by file name; none before the first commit.
-fn list(projects: &Projects, id: &str, worktree: &str) -> Result<Vec<Workflow>, String> {
+/// `HEAD` has them, by file name (none before the first commit), and which files could not be
+/// read, with why (R32.2.19).
+fn list(
+    projects: &Projects,
+    id: &str,
+    worktree: &str,
+) -> Result<(Vec<Workflow>, Option<String>), String> {
     let (project, wt) = projects.holding(worktree).map_err(|err| err.to_string())?;
     if project.id != id {
         return Err(format!("{worktree} is not a worktree of {id}"));
     }
     let dir = Path::new(&wt.path);
     let args = ["ls-tree", "-z", "--name-only", "HEAD", "--", FOLDER];
-    // No `HEAD` yet: no workflow.
-    let Ok(out) = git::output(dir, &args, &[0]) else {
-        return Ok(Vec::new());
+    let out = match git::output(dir, &args, &[0]) {
+        Ok(out) => out,
+        // No `HEAD` yet: no workflow.
+        Err(_) if unborn(dir) => return Ok((Vec::new(), None)),
+        Err(err) => return Err(multiline(&err.to_string(), ERROR_LIMIT)),
     };
     let files = out.split(|&b| b == 0).filter_map(|path| {
         let path = std::str::from_utf8(path).ok()?;
         let file = path.strip_prefix(FOLDER)?;
         check_file(file).ok().map(|()| (path, file))
     });
+    let mut unread = Vec::new();
     let mut workflows: Vec<Workflow> = files
         .take(FILES_LIMIT)
         .filter_map(|(path, file)| {
             let spec = format!("HEAD:{path}");
             let args = ["cat-file", "blob", spec.as_str()].map(std::ffi::OsStr::new);
-            let bytes = git::run(dir, &args, &[], &[0], FILE_LIMIT).ok()?;
-            parse(file, &bytes)
+            let read = git::run(dir, &args, &[], &[0], FILE_LIMIT).map_err(|e| e.to_string());
+            match read.and_then(|bytes| parse(file, &bytes)) {
+                Ok(workflow) => workflow,
+                Err(why) => {
+                    unread.push(format!("{file}: {why}"));
+                    None
+                }
+            }
         })
         .collect();
     workflows.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.file.cmp(&b.file)));
-    Ok(workflows)
+    let unread = (!unread.is_empty()).then(|| {
+        let unread = format!("Could not read {}", unread.join("; "));
+        multiline(&unread, ERROR_LIMIT)
+    });
+    Ok((workflows, unread))
+}
+
+/// Whether the repository of the worktree at `dir` has no commit yet: its `HEAD` names none.
+fn unborn(dir: &Path) -> bool {
+    let args = ["rev-parse", "--verify", "--quiet", "HEAD"];
+    // Exit 1, nothing printed: no such commit.
+    git::output(dir, &args, &[0, 1]).is_ok_and(|out| out.is_empty())
 }
 
 /// A workflow file name `gh workflow run` takes: `[A-Za-z0-9._-]`, `.yml` or `.yaml`, never
@@ -137,9 +177,16 @@ fn check_file(file: &str) -> Result<(), String> {
 }
 
 /// The workflow in the YAML `bytes` of `.github/workflows/<file>` when it takes
-/// `workflow_dispatch` (`on: workflow_dispatch`, a list holding it, or a map with its inputs).
-fn parse(file: &str, bytes: &[u8]) -> Option<Workflow> {
-    let yaml: Value = serde_norway::from_slice(bytes).ok()?;
+/// `workflow_dispatch` (`on: workflow_dispatch`, a list holding it, or a map with its inputs);
+/// an error when they are no YAML (R32.2.19).
+fn parse(file: &str, bytes: &[u8]) -> Result<Option<Workflow>, String> {
+    let yaml: Value =
+        serde_norway::from_slice(bytes).map_err(|err| format!("not valid YAML: {err}"))?;
+    Ok(dispatched(file, &yaml))
+}
+
+/// [`parse`]'s workflow in `yaml`.
+fn dispatched(file: &str, yaml: &Value) -> Option<Workflow> {
     // YAML 1.1 reads a bare `on` as `true`.
     let on = yaml.get("on").or_else(|| yaml.get(Value::Bool(true)))?;
     let dispatch = |value: &Value| value.as_str() == Some("workflow_dispatch");
@@ -214,16 +261,39 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
-/// Starts the workflow `file` on `branch` with `inputs` (`gh workflow run`), then looks for
-/// its run: the first of that workflow and branch that was not there before. Answers the run
-/// (none when GitHub has not listed it yet) and what to show.
-fn start(
-    gh: &Gh,
+/// A workflow started by [`start`], whose run is looked for ([`Started::look`]).
+struct Started<'a> {
+    /// The project's repository, for the whole request (R32.2.6).
+    at: Located<'a>,
+    /// `gh run list` of the workflow's runs by hand on the branch.
+    runs: Vec<String>,
+    /// Those runs before the start; none when they could not be listed.
+    before: Option<Vec<u64>>,
+}
+
+impl Started<'_> {
+    /// The workflow's runs on the branch now, newest first.
+    fn listed(&self) -> Result<Vec<u64>, String> {
+        let args: Vec<&str> = self.runs.iter().map(String::as_str).collect();
+        ids(&self.at.run(&args, ACTION_OUTPUT)?)
+    }
+
+    /// The first run listed now that was not there before the start, if any: one look.
+    fn look(&self) -> Option<u64> {
+        let before = self.before.as_ref()?;
+        let now = self.listed().ok()?;
+        now.into_iter().find(|id| !before.contains(id))
+    }
+}
+
+/// Starts the workflow `file` on `branch` with `inputs` (`gh workflow run`), after listing the
+/// runs it may have already, so that its new one can be told apart.
+fn start<'a>(
+    gh: &'a Gh,
     projects: &Projects,
     id: &str,
     (file, branch, inputs): (&str, &str, &[WorkflowValue]),
-    wait: Duration,
-) -> Result<(Option<u64>, String), String> {
+) -> Result<Started<'a>, String> {
     check_file(file)?;
     if inputs.len() > INPUTS_LIMIT {
         return Err(format!("At most {INPUTS_LIMIT} inputs can be given"));
@@ -239,28 +309,28 @@ fn start(
     if total > VALUE_LIMIT {
         return Err("The inputs' values are over 64 KiB".to_owned());
     }
-    let (project, env, repo) = located(projects, id)?;
-    let root = Path::new(&project.path);
-    crate::worktree::check_branch(root, branch)?;
-    let repo = repo.arg();
-    let workflow = format!("--workflow={file}");
-    let only = format!("--branch={branch}");
+    let at = located(gh, projects, id)?;
+    crate::worktree::check_branch(at.root(), branch)?;
+    let repo = at.repo.arg();
     let runs = [
         "run",
         "list",
         "--repo",
         &repo,
-        &workflow,
-        &only,
+        &format!("--workflow={file}"),
+        &format!("--branch={branch}"),
         "--event=workflow_dispatch",
         "--limit",
         "20",
         "--json",
         "databaseId",
     ];
-    let listed = || run(gh, &env, root, &runs, ACTION_OUTPUT).map(|out| ids(&out));
-    // Without the runs before, a new one cannot be told apart: it is not looked for.
-    let before = listed().ok();
+    let mut started = Started {
+        runs: runs.map(str::to_owned).to_vec(),
+        at,
+        before: None,
+    };
+    started.before = started.listed().ok();
     let fields: Vec<String> = inputs
         .iter()
         .map(|WorkflowValue { name, value }| format!("{name}={value}"))
@@ -270,31 +340,20 @@ fn start(
     for field in &fields {
         args.extend(["--raw-field", field.as_str()]);
     }
-    run(gh, &env, root, &args, ACTION_OUTPUT)?;
-    let message = format!("Started {file} on {branch}");
-    let Some(before) = before else {
-        return Ok((None, message));
-    };
-    for _ in 0..LOOKS {
-        std::thread::sleep(wait);
-        let new = listed().ok().and_then(|now| {
-            let mut new = now.into_iter().filter(|id| !before.contains(id));
-            new.next()
-        });
-        if new.is_some() {
-            return Ok((new, message));
-        }
-    }
-    Ok((None, message))
+    started.at.run(&args, ACTION_OUTPUT)?;
+    Ok(started)
 }
 
-/// The run ids of `gh run list --json databaseId`'s answer, newest first.
-fn ids(out: &[u8]) -> Vec<u64> {
-    let list: Json = serde_json::from_slice(out).unwrap_or_default();
-    let runs = list.as_array().map(Vec::as_slice).unwrap_or_default();
-    runs.iter()
-        .filter_map(|run| run.get("databaseId").and_then(Json::as_u64))
-        .collect()
+/// The run ids of `gh run list --json databaseId`'s answer, newest first; an error when it is
+/// no list (R32.2.19: an old run must never be taken for the new one).
+fn ids(out: &[u8]) -> Result<Vec<u64>, String> {
+    let list: Json =
+        serde_json::from_slice(out).map_err(|err| format!("gh gave no runs: {err}"))?;
+    let runs = list.as_array().ok_or("gh gave no runs")?;
+    let ids = runs
+        .iter()
+        .filter_map(|run| run.get("databaseId")?.as_u64());
+    Ok(ids.collect())
 }
 
 #[cfg(test)]

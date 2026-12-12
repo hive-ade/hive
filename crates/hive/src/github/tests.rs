@@ -82,8 +82,11 @@ fn remotes_name_the_repository_gh_would_use() {
 
     // gh's order: the remote `gh repo set-default` chose, upstream, github, origin, the first.
     let config = "remote.fork.url https://github.com/me/r\nremote.origin.url https://github.com/o/origin\nremote.github.url https://github.com/o/github\nremote.upstream.url https://github.com/o/upstream\nremote.other.url https://gitlab.com/o/x\nbranch.x.remote origin\n";
-    let pick = |config: &str| pick_remote(config, "github.com").map(|r| r.name);
+    let pick = |config: &str| pick_remote(config, "github.com").map(|(_, r)| r.name);
     assert_eq!(pick(config).as_deref(), Some("upstream"));
+    // With that remote's name, which a checkout fetches from (R32.2.17).
+    let named = pick_remote(config, "github.com").map(|(name, _)| name);
+    assert_eq!(named.as_deref(), Some("upstream"));
     let chosen = format!("{config}remote.fork.gh-resolved base\nremote.origin.gh-resolved other\n");
     assert_eq!(pick(&chosen).as_deref(), Some("r"));
     let lines: Vec<&str> = config.lines().collect();
@@ -522,6 +525,63 @@ fn the_rate_limit_makes_the_next_fetch_wait_longer() {
     );
 }
 
+#[test]
+fn a_request_made_during_a_fetch_gets_that_fetchs_answer() {
+    let lists = Lists::default();
+    let fetches = std::sync::atomic::AtomicUsize::new(0);
+    let fetch = || {
+        fetches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        pulls(Some("fetched again"))
+    };
+    // Forced or not: the running fetch answers both requests, and GitHub is asked once.
+    for force in [false, true] {
+        let key = format!("{force}");
+        let asked = lists.during_fetch(&key, pulls(None), || lists.get(&key, force, fetch));
+        assert_eq!(asked, Some(pulls(None)));
+    }
+    assert_eq!(fetches.load(std::sync::atomic::Ordering::SeqCst), 0);
+    // A fetch longer than a request waits: no answer then, as before.
+    assert_eq!(lists.cache().plan("k", false, Instant::now()), Plan::Fetch);
+    assert_eq!(lists.get_within("k", false, Duration::ZERO, fetch), None);
+    assert_eq!(fetches.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_fetch_that_panics_leaves_its_list_free() {
+    let lists = Lists::default();
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        lists.get("k", false, || panic!("gh panicked"))
+    }));
+    assert!(panicked.is_err());
+    // Fetched again at once, not waited for.
+    let again = lists.get_within("k", false, Duration::ZERO, || pulls(None));
+    assert_eq!(again, Some(pulls(None)));
+    // A request waiting for it is woken and fetches the list itself.
+    let (began, fetching) = std::sync::mpsc::channel();
+    let waiting = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let fetch = || {
+                began.send(()).unwrap();
+                for _ in 0..10_000 {
+                    if lists.waits.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                panic!("gh panicked")
+            };
+            let fetched = std::panic::AssertUnwindSafe(|| lists.get("w", false, fetch));
+            assert!(std::panic::catch_unwind(fetched).is_err());
+        });
+        fetching.recv().unwrap();
+        scope
+            .spawn(|| lists.get("w", false, || pulls(None)))
+            .join()
+            .unwrap()
+    });
+    assert_eq!(waiting, Some(pulls(None)));
+}
+
 /// A followed repository with a GitHub remote (`remote`), and a fake `gh` in the same
 /// temporary folder: it records every call's arguments and folder in `gh.log`, answers the
 /// list and the details with the recordings, and refuses pull request 13.
@@ -531,7 +591,8 @@ struct Setup {
     projects: Projects,
     id: String,
     gh: Gh,
-    cache: Mutex<Cache>,
+    cache: Lists,
+    changing: tokio::sync::Mutex<()>,
 }
 
 #[cfg(unix)]
@@ -603,20 +664,22 @@ esac
         program: program.into(),
         path: "/usr/bin:/bin".into(),
     };
-    let cache = Mutex::default();
+    let cache = Lists::default();
     Setup {
         tmp,
         projects,
         id,
         gh,
         cache,
+        changing: tokio::sync::Mutex::default(),
     }
 }
 
 #[cfg(unix)]
 impl Setup {
     fn answer(&self, request: Control) -> Vec<Control> {
-        answer(&self.gh, &self.projects, &self.cache, request)
+        let turn = Turn::new(&self.changing);
+        answer(&self.gh, &self.projects, &self.cache, &turn, request)
     }
 
     /// Each `gh` call so far: its arguments, then its folder.
@@ -694,16 +757,15 @@ fn the_list_is_one_graphql_request_as_the_space_account() {
     // Asked again within the interval: the same answer, GitHub not asked.
     assert_eq!(setup.list(false), replies);
     assert_eq!(setup.calls().len(), 1);
-    // While a fetch runs, another request waits for its answer.
+    // While a fetch runs, another request (a teammate's) gets its answer, forced or not
+    // (R32.2.18), and GitHub is not asked again.
     let key = key(&setup.id, &SpaceEnv::default());
-    let running = setup.cache.lock().unwrap().plan(&key, true, Instant::now());
-    assert_eq!(running, Plan::Fetch);
-    assert_eq!(setup.list(true), []);
-    setup
+    let fetched = pulls(None);
+    let asked = setup
         .cache
-        .lock()
-        .unwrap()
-        .done(&key, replies[0].clone(), Instant::now());
+        .during_fetch(&key, fetched.clone(), || setup.list(true));
+    assert_eq!(asked, [fetched]);
+    assert_eq!(setup.calls().len(), 1);
     // On demand: asked again; gh's error is shown without the query.
     std::fs::write(setup.tmp.path().join("fail"), "gh: Something went wrong\n").unwrap();
     let [

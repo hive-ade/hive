@@ -1,5 +1,5 @@
 //! The GitHub CLI (9.30): the accounts logged in to `gh`, a space's account and its token, and
-//! the one way Hive runs `gh` ([`Gh::run`]). Always the `gh` executable with separate
+//! the one way Hive runs `gh` for a space ([`SpaceGh::run`]). Always the `gh` executable with separate
 //! arguments, stdin closed, output size-limited and within [`TIME`]. A token only ever goes
 //! into the environment of `gh` and of a space's terminals: never into a log, a message to the
 //! app or a file.
@@ -200,7 +200,7 @@ impl Gh {
     }
 
     /// `account`'s git identity (21.5): its login as the name and its noreply email, from
-    /// `gh api user` run with its token (looked up in `config_dir`), as [`Gh::run`] runs `gh`.
+    /// `gh api user` run with its token (looked up in `config_dir`), as [`SpaceGh::run`] runs `gh`.
     /// The error names the login and says why, fit to show as is.
     pub fn identity(
         &self,
@@ -253,7 +253,9 @@ impl SpaceGh<'_> {
         };
         let config_dir = spaces::gh_dir(&self.env);
         let limits = (&[0][..], keep, TIME);
-        let out = self.gh.output((config_dir, &given), Some(cwd), args, limits);
+        let out = self
+            .gh
+            .output((config_dir, &given), Some(cwd), args, limits);
         // Kept for the next call only while `gh` takes it.
         *vars = out.is_ok().then_some(given);
         out
@@ -730,26 +732,108 @@ esac
         let dir = fake.path();
         let mut env = SpaceEnv::default();
         let most = Stdout::Max(1024);
-        let out = fake.gh.space(env.clone()).run(&dir, &["pr", "list"], most).unwrap();
+        let out = fake
+            .gh
+            .space(env.clone())
+            .run(&dir, &["pr", "list"], most)
+            .unwrap();
         assert_eq!(out, b"ran pr list\n");
         let at = dir.display();
         assert_eq!(fake.log(), format!("pr list||||1|{at}\n"));
         env.gh_account = Some(in_dir(account("github.com", "me"), Some("/cfg")));
-        fake.gh.space(env.clone()).run(&dir, &["run", "list"], most).unwrap();
+        fake.gh
+            .space(env.clone())
+            .run(&dir, &["run", "list"], most)
+            .unwrap();
         let last = fake.log().lines().last().unwrap().to_owned();
         assert_eq!(last, format!("run list|tok-me|github.com|/cfg|1|{at}"));
-        let big = fake.gh.space(env.clone()).run(&dir, &["big", "out"], Stdout::Max(99));
+        let big = fake
+            .gh
+            .space(env.clone())
+            .run(&dir, &["big", "out"], Stdout::Max(99));
         assert_eq!(big.unwrap_err(), "gh big out printed more than 99 bytes");
-        let all = fake.gh.space(env.clone()).run(&dir, &["big", "out"], Stdout::Max(100));
+        let all = fake
+            .gh
+            .space(env.clone())
+            .run(&dir, &["big", "out"], Stdout::Max(100));
         assert_eq!(all.unwrap().len(), 100);
         // Or only its tail.
-        let tail = fake.gh.space(env.clone()).run(&dir, &["big", "out"], Stdout::Tail(7));
+        let tail = fake
+            .gh
+            .space(env.clone())
+            .run(&dir, &["big", "out"], Stdout::Tail(7));
         assert_eq!(tail.unwrap(), [0; 7]);
         // No token, nothing run.
         env.gh_account = Some(in_dir(account("github.com", "fail"), None));
         let calls = fake.log().lines().count();
-        let err = fake.gh.space(env.clone()).run(&dir, &["pr", "list"], most).unwrap_err();
+        let err = fake
+            .gh
+            .space(env.clone())
+            .run(&dir, &["pr", "list"], most)
+            .unwrap_err();
         assert!(err.starts_with("gh auth token"), "{err}");
         assert_eq!(fake.log().lines().count(), calls + 1);
+    }
+
+    /// R32.2.6: one request's `gh` calls and its git push or fetch share the token, asked once;
+    /// no later request gets it, and a call `gh` refused drops it.
+    #[cfg(unix)]
+    #[test]
+    fn a_request_asks_gh_for_its_token_once() {
+        let fake = Fake::new(STATUS);
+        let dir = fake.path();
+        let most = Stdout::Max(1024);
+        let env = SpaceEnv {
+            gh_account: Some(in_dir(account("github.com", "me"), None)),
+            ..SpaceEnv::default()
+        };
+        let tokens = || {
+            let log = fake.log();
+            log.lines().filter(|l| l.starts_with("auth token ")).count()
+        };
+        let space = fake.gh.space(env.clone());
+        assert_eq!(space.env(), &env);
+        space.run(&dir, &["pr", "merge"], most).unwrap();
+        space.run(&dir, &["pr", "view"], most).unwrap();
+        let vars = space.remote_env();
+        assert!(vars.contains(&("GH_TOKEN", "tok-me".into())), "{vars:?}");
+        assert!(vars.contains(&("GH_HOST", "github.com".into())), "{vars:?}");
+        assert_eq!(tokens(), 1);
+        let log = fake.log();
+        let ran: Vec<&str> = log.lines().filter(|l| !l.starts_with("auth ")).collect();
+        assert_eq!(ran.len(), 2);
+        assert!(
+            ran.iter().all(|l| l.contains("|tok-me|github.com|")),
+            "{ran:?}"
+        );
+        // A call gh refused drops it: the next one asks again (a revoked token).
+        assert!(space.run(&dir, &["big", "out"], Stdout::Max(1)).is_err());
+        space.run(&dir, &["pr", "view"], most).unwrap();
+        assert_eq!(tokens(), 2);
+        // Each request asks for its own.
+        fake.gh
+            .space(env.clone())
+            .run(&dir, &["pr", "list"], most)
+            .unwrap();
+        assert_eq!(tokens(), 3);
+        let space = fake.gh.space(env.clone());
+        space.remote_env();
+        space.run(&dir, &["pr", "list"], most).unwrap();
+        assert_eq!(tokens(), 4);
+        // A token gh cannot give: a push or fetch goes without it, as git's own credentials.
+        let failing = SpaceEnv {
+            gh_account: Some(in_dir(account("github.com", "fail"), None)),
+            ..SpaceEnv::default()
+        };
+        let vars = fake.gh.space(failing).remote_env();
+        assert!(
+            !vars.iter().any(|(key, _)| key.starts_with("GH_")),
+            "{vars:?}"
+        );
+        // Without an account, none is asked for.
+        let none = fake.gh.space(SpaceEnv::default());
+        none.run(&dir, &["pr", "list"], most).unwrap();
+        assert_eq!(none.remote_env(), []);
+        assert_eq!(tokens(), 5);
     }
 }

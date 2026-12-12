@@ -1,15 +1,17 @@
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
+use std::path::Path;
+#[cfg(unix)]
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use hive_protocol::SpaceEnv;
 use serde_json::json;
 
 use super::*;
-use crate::pulls::INTERVAL;
+use crate::github::{Cache, INTERVAL, Plan};
 
 const LIST: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -285,7 +287,7 @@ struct Setup {
     projects: Projects,
     id: String,
     gh: Gh,
-    cache: Mutex<Cache>,
+    cache: Lists,
 }
 
 #[cfg(unix)]
@@ -343,7 +345,7 @@ esac
         projects,
         id,
         gh,
-        cache: Mutex::default(),
+        cache: Lists::default(),
     }
 }
 
@@ -411,16 +413,13 @@ fn the_list_is_asked_per_branch_once_per_interval() {
     assert_eq!(branch.as_deref(), Some("feature"));
     let only = ["--branch=feature"];
     assert_eq!(setup.calls()[1], [&list[..], &only[..], &json[..]].concat());
-    // While a fetch runs, another request waits for its answer.
+    // While a fetch runs, another request gets its answer (R32.2.18), GitHub not asked.
     let key = format!("{}\nNone", key(id, &SpaceEnv::default()));
-    let running = setup.cache.lock().unwrap().plan(&key, true, Instant::now());
-    assert_eq!(running, Plan::Fetch);
-    assert_eq!(setup.list(None, true), []);
-    setup
+    let asked = setup
         .cache
-        .lock()
-        .unwrap()
-        .done(&key, empty(None), Instant::now());
+        .during_fetch(&key, empty(None), || setup.list(None, true));
+    assert_eq!(asked, [empty(None)]);
+    assert_eq!(setup.calls().len(), 2);
     // On demand: asked again; gh's refusal is shown, GitHub's rate limit held.
     std::fs::write(setup.tmp.path().join("fail"), "API rate limit exceeded\n").unwrap();
     let [

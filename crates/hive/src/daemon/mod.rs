@@ -620,9 +620,9 @@ struct State {
     /// Whether the user's `PATH` is being asked for.
     asking_path: std::sync::atomic::AtomicBool,
     /// The pull requests lists fetched (9.31).
-    pulls: std::sync::Mutex<crate::pulls::Cache>,
+    pulls: crate::github::Lists,
     /// The Actions runs lists fetched (9.32).
-    runs: std::sync::Mutex<crate::pulls::Cache>,
+    runs: crate::github::Lists,
     /// The usage windows `hive statusline` reported (12.1, 15.3; kept across restarts, 21.8),
     /// and the ones the app has.
     usage: Mutex<usage::Usage>,
@@ -1830,30 +1830,29 @@ impl State {
             // What an open fetched is kept for teammates (29.13b).
             #[cfg(unix)]
             let key = share::open_key(&request);
-            // A checkout or an issue makes a worktree: in turn with the registry watch, as
-            // `change_worktrees`.
-            let _turn = match request {
-                Control::ActOnPull { .. } | Control::CreateIssueWorktree { .. } => {
-                    Some(state.changing.lock().await)
-                }
-                _ => None,
-            };
             let gh = state.gh().await;
-            let replies = tokio::task::block_in_place(|| {
-                let projects = &state.projects;
-                let mut replies = match request {
+            let projects = &state.projects;
+            // A checkout or an issue makes a worktree: in turn with the registry watch, as
+            // `change_worktrees`, once GitHub was asked and the branch fetched (R32.2.5). Kept
+            // until the answer is sent, so no older list of the worktrees follows it.
+            let turn = crate::github::Turn::new(&state.changing);
+            let mut replies = match request {
+                Control::RunWorkflow { .. } => {
+                    let wait = crate::workflows::LOOK_EVERY;
+                    crate::workflows::run(&gh, projects, &state.runs, request, wait).await
+                }
+                request => tokio::task::block_in_place(|| match request {
                     Control::ListRuns { .. }
                     | Control::OpenRun { .. }
                     | Control::OpenJobLog { .. }
                     | Control::ActOnRun { .. } => {
                         crate::actions::answer(&gh, projects, &state.runs, request)
                     }
-                    Control::ListWorkflows { .. } | Control::RunWorkflow { .. } => {
-                        let wait = crate::workflows::LOOK_EVERY;
-                        crate::workflows::answer(&gh, projects, &state.runs, request, wait)
-                    }
-                    _ => crate::pulls::answer(&gh, projects, &state.pulls, request),
-                };
+                    Control::ListWorkflows { .. } => crate::workflows::answer(projects, request),
+                    _ => crate::github::answer(&gh, projects, &state.pulls, &turn, request),
+                }),
+            };
+            let replies = tokio::task::block_in_place(|| {
                 replies
                     .iter_mut()
                     .for_each(|reply| state.with_health(reply, state.alone()));
@@ -1867,6 +1866,7 @@ impl State {
             for reply in replies {
                 state.reply(&session, 0, &reply);
             }
+            drop(turn);
         });
     }
 

@@ -1,16 +1,15 @@
 #[cfg(unix)]
+use hive_protocol::PullAction;
+use hive_protocol::SpaceEnv;
+use serde_json::json;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::path::PathBuf;
 use std::process::Command;
-#[cfg(unix)]
-use std::sync::Mutex;
-
-#[cfg(unix)]
-use hive_protocol::PullAction;
-use serde_json::json;
 
 use super::*;
+use crate::github::{Lists, Repo};
 
 fn repo() -> Repo {
     Repo {
@@ -112,27 +111,25 @@ fn gh_answers_are_read_for_the_number_asked() {
 
 #[test]
 fn the_remote_is_the_one_naming_the_repository() {
-    let config = "remote.fork.url https://github.com/me/r\nremote.origin.pushurl x\nremote.origin.url git@github.com:o/r.git\nremote.up.url https://github.com/o/r\n";
-    assert_eq!(named_remote(config, &repo()).as_deref(), Some("origin"));
-    assert_eq!(
-        named_remote("remote.fork.url https://github.com/me/r\n", &repo()),
-        None
-    );
-    assert_eq!(
-        named_remote("x.origin.url https://github.com/o/r\n", &repo()),
-        None
-    );
+    // The remote the repository was found on, by its name (R32.2.17).
     let tmp = tempfile::tempdir().unwrap();
-    git(tmp.path(), &["init", "-q"]);
-    assert_eq!(
-        remote_name(tmp.path(), &repo()),
-        Err("No remote of this repository is github.com/o/r".into())
-    );
-    git(
-        tmp.path(),
-        &["remote", "add", "gh", "https://github.com/o/r.git"],
-    );
-    assert_eq!(remote_name(tmp.path(), &repo()), Ok("gh".into()));
+    let dir = tmp.path();
+    git(dir, &["init", "-q"]);
+    let remote = |dir: &Path| crate::github::remote(dir, "github.com");
+    let none = Err("No remote of this repository is on github.com".to_owned());
+    assert_eq!(remote(dir), none);
+    let add = |name: &str, url: &str| git(dir, &["remote", "add", name, url]);
+    add("fork", "https://gitlab.com/me/r");
+    assert_eq!(remote(dir), none);
+    add("gh", "https://github.com/o/r.git");
+    assert_eq!(remote(dir), Ok(("gh".into(), repo())));
+    add("origin", "git@github.com:o/r.git");
+    assert_eq!(remote(dir), Ok(("origin".into(), repo())));
+    // Git failing is git's message, never "no remote" (R32.2.19).
+    std::fs::write(dir.join(".git/config"), "[remote \"origin\"\n").unwrap();
+    let err = remote(dir).unwrap_err();
+    assert!(err.starts_with("git config "), "{err}");
+    assert!(err.contains("fatal: bad config line"), "{err}");
 }
 
 #[test]
@@ -193,7 +190,7 @@ fn fetches_carry_the_space_identity_without_a_token_gh_cannot_give() {
         ("GIT_AUTHOR_NAME", "Me".to_owned()),
         ("GIT_COMMITTER_NAME", "Me".to_owned()),
     ];
-    assert_eq!(fetch_vars(&gh, &env), identity);
+    assert_eq!(gh.space(env.clone()).remote_env(), identity);
     env.gh_account = Some(hive_protocol::SpaceGhAccount {
         account: hive_protocol::GhAccount {
             host: "github.com".into(),
@@ -201,7 +198,7 @@ fn fetches_carry_the_space_identity_without_a_token_gh_cannot_give() {
         },
         config_dir: None,
     });
-    assert_eq!(fetch_vars(&gh, &env), identity);
+    assert_eq!(gh.space(env.clone()).remote_env(), identity);
 }
 
 #[cfg(unix)]
@@ -274,7 +271,8 @@ struct Setup {
     projects: Projects,
     id: String,
     gh: Gh,
-    cache: Mutex<pulls::Cache>,
+    cache: Lists,
+    changing: tokio::sync::Mutex<()>,
     /// The remote's `feature` and `refs/pull/14/head`: a commit the repository lacks.
     remote_commit: String,
 }
@@ -335,13 +333,19 @@ esac
         projects,
         id,
         gh,
-        cache: Mutex::default(),
+        cache: Lists::default(),
+        changing: tokio::sync::Mutex::default(),
         remote_commit,
     }
 }
 
 #[cfg(unix)]
 impl Setup {
+    fn answer(&self, request: Control) -> Vec<Control> {
+        let turn = Turn::new(&self.changing);
+        crate::github::answer(&self.gh, &self.projects, &self.cache, &turn, request)
+    }
+
     fn root(&self) -> &Path {
         Path::new(&self.id)
     }
@@ -369,7 +373,7 @@ impl Setup {
             number,
             action: PullAction::Checkout,
         };
-        pulls::answer(&self.gh, &self.projects, &self.cache, request)
+        self.answer(request)
     }
 
     fn for_issue(&self, number: u64, base: Option<&str>) -> Control {
@@ -378,7 +382,7 @@ impl Setup {
             number,
             base: base.map(Into::into),
         };
-        let mut replies = pulls::answer(&self.gh, &self.projects, &self.cache, request);
+        let mut replies = self.answer(request);
         assert_eq!(replies.len(), 1, "{replies:?}");
         replies.remove(0)
     }
@@ -620,7 +624,7 @@ fn a_refused_issue_is_answered_with_its_number() {
         number: 1,
         base: None,
     };
-    let replies = pulls::answer(&setup.gh, &setup.projects, &setup.cache, request);
+    let replies = setup.answer(request);
     let [Control::CreateWorktreeFailed { project, .. }] = &replies[..] else {
         panic!("{replies:?}")
     };

@@ -1,13 +1,21 @@
-//! The pull requests view (9.31): a followed project's GitHub repository (from its remotes),
-//! its pull requests through `gh` as the project's space account ([`Gh::run`]), and the
-//! actions on them. What `gh` prints is untrusted: read with size limits, text made fit to
-//! show, links kept only when `https://`. The list is fetched from GitHub at most once per
-//! [`INTERVAL`] for a project and account unless forced, and less often after GitHub's rate
-//! limit ([`Cache`]).
+//! GitHub through `gh` (R32.2.22): what the pull requests view (9.31), the Actions view
+//! ([`crate::actions`]), running a workflow ([`crate::workflows`]) and the worktrees from GitHub
+//! ([`crate::checkout`]) share, and the pull requests view itself.
+//!
+//! - **One request, one lookup** (R32.2.6): a request finds its project's repository and its
+//!   space's `gh` once ([`located`]); its `gh` calls then share the account's token
+//!   ([`SpaceGh`]), which no later request ever gets.
+//! - **Untrusted output:** what `gh` prints is read with size limits, text made fit to show,
+//!   links kept only when `https://`.
+//! - **The lists** ([`Lists`]): fetched from GitHub at most once per [`INTERVAL`] for a project
+//!   and account unless forced, less often after GitHub's rate limit; a request made while
+//!   the same list is fetched gets that fetch's answer.
+//! - **Worktree changes** ([`Turn`]): only a request that makes a worktree waits for the
+//!   service's turn, once GitHub was asked and the branch fetched (R32.2.5).
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use hive_protocol::{
@@ -18,7 +26,7 @@ use serde_json::Value;
 
 use crate::adapter::{clip, invisible};
 use crate::checkout;
-use crate::gh::Gh;
+use crate::gh::{Gh, SpaceGh};
 use crate::git::{self, Stdout};
 use crate::hook::now_ms;
 use crate::projects::Projects;
@@ -27,6 +35,10 @@ use crate::projects::Projects;
 pub const INTERVAL: Duration = Duration::from_secs(120);
 /// The longest wait after GitHub's rate limit; the wait doubles from [`INTERVAL`].
 const BACKOFF_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// The longest a list request waits for the fetch of the same list another request started
+/// (that fetch's `gh` call alone may take 30 s): past it, it gets no answer, as every such
+/// request did before R32.2.18.
+const WAIT_LIMIT: Duration = Duration::from_secs(120);
 /// The list's GraphQL query (one request per refresh).
 const QUERY: &str = include_str!("pulls.graphql");
 /// Pull requests in each list.
@@ -43,7 +55,7 @@ pub(crate) const LINE_LIMIT: usize = 256;
 const BODY_LIMIT: usize = 64 << 10;
 const NOTE_LIMIT: usize = 16 << 10;
 const URL_LIMIT: usize = 2048;
-/// Most bytes of an error from `gh`.
+/// Most bytes of an error from `gh` or git.
 pub(crate) const ERROR_LIMIT: usize = 4 << 10;
 /// Most reviews and comments (the newest), checks and files in the details.
 const NOTES_LIMIT: usize = 50;
@@ -65,24 +77,98 @@ impl Repo {
     }
 }
 
+/// A followed project's GitHub repository, looked up once for one request (R32.2.6): the
+/// project, its space's `gh` (which asks the account's token at most once), and the remote
+/// naming the repository.
+pub(crate) struct Located<'a> {
+    pub(crate) project: Project,
+    pub(crate) gh: SpaceGh<'a>,
+    /// The name of the remote that is [`Located::repo`] ([`pick_remote`]).
+    pub(crate) remote: String,
+    pub(crate) repo: Repo,
+}
+
+impl Located<'_> {
+    /// The project's main worktree.
+    pub(crate) fn root(&self) -> &Path {
+        Path::new(&self.project.path)
+    }
+
+    /// `gh <args>` in the project's main worktree ([`run`]).
+    pub(crate) fn run(&self, args: &[&str], keep: Stdout) -> Result<Vec<u8>, String> {
+        run(&self.gh, self.root(), args, keep)
+    }
+}
+
+/// The followed project `id`, its space's `gh` and its GitHub repository.
+pub(crate) fn located<'a>(
+    gh: &'a Gh,
+    projects: &Projects,
+    id: &str,
+) -> Result<Located<'a>, String> {
+    let project = projects.followed(id).map_err(|err| err.to_string())?;
+    locate(gh, project, projects.space_env(id))
+}
+
+/// `project`'s GitHub repository for its space's `env`.
+pub(crate) fn locate(gh: &Gh, project: Project, env: SpaceEnv) -> Result<Located<'_>, String> {
+    let (remote, repo) = remote(Path::new(&project.path), host(&env))?;
+    Ok(Located {
+        project,
+        gh: gh.space(env),
+        remote,
+        repo,
+    })
+}
+
+/// A request's turn with the service's worktree changes (`State::changing`, as
+/// `change_worktrees` takes it), for a request that makes a worktree (R32.2.5): taken only
+/// right before the worktree is made ([`Turn::take`]), once GitHub was asked and the branch
+/// fetched, and kept until this is dropped, once the answer is sent, so that no list of the
+/// worktrees older than that answer can follow it. Merge, ready and close never take it.
+pub struct Turn<'a> {
+    lock: &'a tokio::sync::Mutex<()>,
+    held: Mutex<Option<tokio::sync::MutexGuard<'a, ()>>>,
+}
+
+impl<'a> Turn<'a> {
+    pub fn new(lock: &'a tokio::sync::Mutex<()>) -> Self {
+        let held = Mutex::new(None);
+        Self { lock, held }
+    }
+
+    /// Waits for the turn, blocking: off the async runtime (in `block_in_place` or on a thread
+    /// of its own). Kept from then on.
+    pub(crate) fn take(&self) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.is_none() {
+            *held = Some(self.lock.blocking_lock());
+        }
+    }
+}
+
 /// Answers a request of the pull requests view: the messages for the app. It blocks while
-/// `gh` asks GitHub.
+/// `gh` asks GitHub, and while a request making a worktree waits for its `turn`.
 pub fn answer(
     gh: &Gh,
     projects: &Projects,
-    cache: &Mutex<Cache>,
+    lists: &Lists,
+    turn: &Turn,
     request: Control,
 ) -> Vec<Control> {
     match request {
-        Control::ListPulls { project, force } => list(gh, projects, cache, project, force)
+        Control::ListPulls { project, force } => list(gh, projects, lists, (project, force), None)
             .into_iter()
             .collect(),
-        Control::OpenPull { project, number } => vec![open(gh, projects, &project, number)],
+        Control::OpenPull { project, number } => {
+            let at = located(gh, projects, &project);
+            vec![open(project, number, at.as_ref())]
+        }
         Control::ActOnPull {
             project,
             number,
             action,
-        } => act(gh, projects, cache, project, number, action),
+        } => act(gh, projects, (lists, turn), (project, number), action),
         Control::CreatePull {
             worktree,
             title,
@@ -99,7 +185,8 @@ pub fn answer(
                 push,
             };
             match create(gh, projects, &worktree, form) {
-                Ok((project, number)) => {
+                Ok((at, number)) => {
+                    let project = at.project.id.clone();
                     let message = match number {
                         0 => "Opened the pull request".to_owned(),
                         _ => format!("Opened pull request #{number}"),
@@ -109,7 +196,7 @@ pub fn answer(
                         number,
                         message,
                     };
-                    let listed = list(gh, projects, cache, project, true);
+                    let listed = list(gh, projects, lists, (project, true), Some(&at));
                     [Some(done), listed].into_iter().flatten().collect()
                 }
                 Err((project, message)) => vec![Control::PullFailed {
@@ -124,26 +211,26 @@ pub fn answer(
             number,
             base,
         } => vec![
-            checkout::issue(gh, projects, &project, number, base.as_deref()).unwrap_or_else(
-                |message| Control::CreateWorktreeFailed {
+            checkout::issue(gh, projects, turn, &project, (number, base.as_deref()))
+                .unwrap_or_else(|message| Control::CreateWorktreeFailed {
                     project,
                     name: format!("#{number}"),
                     message,
-                },
-            ),
+                }),
         ],
         _ => Vec::new(),
     }
 }
 
 /// The project `id`'s `pulls`: the last one while it is recent (unless `force`d) or GitHub's
-/// rate limit holds, none while a fetch runs (it answers), else a new one from GitHub.
+/// rate limit holds, a fetch's that runs, else a new one from GitHub, through the
+/// repository already `at` hand when there is one (after an action).
 fn list(
     gh: &Gh,
     projects: &Projects,
-    cache: &Mutex<Cache>,
-    id: String,
-    force: bool,
+    lists: &Lists,
+    (id, force): (String, bool),
+    at: Option<&Located>,
 ) -> Option<Control> {
     let failed = |error: String, fetched_ms: u64| Control::Pulls {
         project: id.clone(),
@@ -153,30 +240,35 @@ fn list(
         fetched_ms,
         error: Some(error),
     };
+    // As it is now: after a checkout, with its new worktree.
     let project = match projects.followed(&id) {
         Ok(project) => project,
         Err(err) => return Some(failed(err.to_string(), 0)),
     };
-    let env = projects.space_env(&id);
-    let key = key(&id, &env);
-    let cache = || cache.lock().unwrap_or_else(PoisonError::into_inner);
-    match cache().plan(&key, force, Instant::now()) {
-        Plan::Send(reply) => return Some(*reply),
-        Plan::Wait => return None,
-        Plan::Fetch => {}
-    }
-    let reply = match fetch(gh, &env, &project) {
-        Ok((repo, mine, review)) => Control::Pulls {
-            project: id.clone(),
-            repo: Some(repo),
-            mine,
-            review,
-            fetched_ms: now_ms(),
-            error: None,
-        },
-        Err(error) => failed(error, now_ms()),
+    let env = match at {
+        Some(at) => at.gh.env().clone(),
+        None => projects.space_env(&id),
     };
-    Some(cache().done(&key, reply, Instant::now()))
+    let key = key(&id, &env);
+    lists.get(&key, force, || {
+        let worktrees = project.worktrees.clone();
+        let fetched = match at {
+            Some(at) => fetch(at, &worktrees),
+            // The remote is looked up only to fetch: a cached answer runs no git (19.8).
+            None => locate(gh, project, env).and_then(|at| fetch(&at, &worktrees)),
+        };
+        match fetched {
+            Ok((repo, mine, review)) => Control::Pulls {
+                project: id.clone(),
+                repo: Some(repo),
+                mine,
+                review,
+                fetched_ms: now_ms(),
+                error: None,
+            },
+            Err(error) => failed(error, now_ms()),
+        }
+    })
 }
 
 /// The list's key in the [`Cache`]: the project and the space's account.
@@ -185,23 +277,17 @@ pub(crate) fn key(id: &str, env: &SpaceEnv) -> String {
 }
 
 /// The repository, the account's pull requests and those asking for its review, in one
-/// GraphQL request.
+/// GraphQL request; each mapped to the project's `worktrees` on its branch.
 fn fetch(
-    gh: &Gh,
-    env: &SpaceEnv,
-    project: &Project,
+    at: &Located,
+    worktrees: &[Worktree],
 ) -> Result<(PullRepo, Vec<PullSummary>, Vec<PullSummary>), String> {
-    let host = host(env);
-    let root = Path::new(&project.path);
-    let repo = remote(root, host)?;
-    let search = |filter: &str| {
-        let Repo { owner, name, .. } = &repo;
-        format!("repo:{owner}/{name} is:pr {filter} sort:updated-desc")
-    };
+    let Repo { host, owner, name } = &at.repo;
+    let search = |filter: &str| format!("repo:{owner}/{name} is:pr {filter} sort:updated-desc");
     let fields = [
         format!("query={QUERY}"),
-        format!("owner={}", repo.owner),
-        format!("name={}", repo.name),
+        format!("owner={owner}"),
+        format!("name={name}"),
         format!("mine={}", search("author:@me")),
         format!("review={}", search("is:open review-requested:@me")),
     ];
@@ -209,19 +295,19 @@ fn fetch(
     for field in &fields {
         args.extend(["-f", field.as_str()]);
     }
-    let out = run(gh, env, root, &args, LIST_OUTPUT)?;
-    parse_list(&out, &project.worktrees)
+    let out = at.run(&args, LIST_OUTPUT)?;
+    parse_list(&out, worktrees)
 }
 
-/// The `pull` message for pull request `number` of the project `id`.
-fn open(gh: &Gh, projects: &Projects, id: &str, number: u64) -> Control {
-    let pull = located(projects, id).and_then(|(project, env, repo)| {
-        let (number, arg) = (number.to_string(), repo.arg());
+/// The `pull` message for pull request `number` of the project `id`, its repository `at`.
+fn open(id: String, number: u64, at: Result<&Located, &String>) -> Control {
+    let pull = at.map_err(Clone::clone).and_then(|at| {
+        let (number, arg) = (number.to_string(), at.repo.arg());
         let args = ["pr", "view", &number, "--repo", &arg, "--json", VIEW_FIELDS];
-        let out = run(gh, &env, Path::new(&project.path), &args, VIEW_OUTPUT)?;
-        let mut pull = parse_view(&out, &project.worktrees)?;
+        let out = at.run(&args, VIEW_OUTPUT)?;
+        let mut pull = parse_view(&out, &at.project.worktrees)?;
         for check in &mut pull.checks {
-            check.run = check.url.as_deref().and_then(|url| run_of(url, &repo));
+            check.run = check.url.as_deref().and_then(|url| run_of(url, &at.repo));
         }
         Ok(pull)
     });
@@ -230,60 +316,68 @@ fn open(gh: &Gh, projects: &Projects, id: &str, number: u64) -> Control {
         Err(error) => (None, Some(error)),
     };
     Control::Pull {
-        project: id.to_owned(),
+        project: id,
         number,
         pull,
         error,
     }
 }
 
-/// Acts on pull request `number`, then sends it and the list again; a checkout answers the
-/// new worktree instead.
+/// Acts on pull request `number` of the project `id`, then sends it and the list again; a
+/// checkout answers the new worktree instead, made in its `turn`. The repository is looked
+/// up once for all of it.
 fn act(
     gh: &Gh,
     projects: &Projects,
-    cache: &Mutex<Cache>,
-    id: String,
-    number: u64,
+    (lists, turn): (&Lists, &Turn),
+    (id, number): (String, u64),
     action: PullAction,
 ) -> Vec<Control> {
-    let done = located(projects, &id).and_then(|(project, env, repo)| {
-        let (n, repo_arg) = (number.to_string(), repo.arg());
-        let pr = |verb: &'static str| vec!["pr", verb, &n, "--repo", &repo_arg];
-        let (args, message) = match &action {
-            PullAction::Ready => (pr("ready"), format!("#{number} is ready for review")),
-            PullAction::Close => (pr("close"), format!("Closed pull request #{number}")),
-            PullAction::Merge { method, head } => {
-                check_head(head)?;
-                let mut args = pr("merge");
-                args.extend([merge_flag(*method), "--match-head-commit", head]);
-                (args, format!("Merged pull request #{number}"))
+    let failed = |message: String| Control::PullFailed {
+        project: id.clone(),
+        number: Some(number),
+        message,
+    };
+    let at = match located(gh, projects, &id) {
+        Ok(at) => at,
+        Err(message) => return vec![failed(message)],
+    };
+    let (n, repo_arg) = (number.to_string(), at.repo.arg());
+    let pr = |verb: &'static str| vec!["pr", verb, &n, "--repo", &repo_arg];
+    let (args, message) = match &action {
+        PullAction::Ready => (pr("ready"), format!("#{number} is ready for review")),
+        PullAction::Close => (pr("close"), format!("Closed pull request #{number}")),
+        PullAction::Merge { method, head } => {
+            if let Err(message) = check_head(head) {
+                return vec![failed(message)];
             }
-            PullAction::Checkout => {
-                return checkout::pull(gh, projects, &env, &repo, &project, number);
-            }
-        };
-        run(gh, &env, Path::new(&project.path), &args, ACTION_OUTPUT)?;
-        Ok(Control::PullDone {
-            project: id.clone(),
-            number,
-            message,
-        })
-    });
-    let done = match done {
-        Ok(done) => done,
-        Err(message) => {
-            let number = Some(number);
-            return vec![Control::PullFailed {
-                project: id,
-                number,
-                message,
-            }];
+            let mut args = pr("merge");
+            args.extend([merge_flag(*method), "--match-head-commit", head]);
+            (args, format!("Merged pull request #{number}"))
+        }
+        PullAction::Checkout => {
+            let created = match checkout::pull(projects, turn, &at, number) {
+                Ok(created) => created,
+                Err(message) => return vec![failed(message)],
+            };
+            let listed = list(gh, projects, lists, (id, true), Some(&at));
+            return [Some(created), listed].into_iter().flatten().collect();
         }
     };
-    let pull = matches!(done, Control::PullDone { .. }).then(|| open(gh, projects, &id, number));
-    let listed = list(gh, projects, cache, id, true);
-    [Some(done), pull, listed].into_iter().flatten().collect()
+    if let Err(message) = at.run(&args, ACTION_OUTPUT) {
+        return vec![failed(message)];
+    }
+    let done = Control::PullDone {
+        project: id.clone(),
+        number,
+        message,
+    };
+    let pull = open(id.clone(), number, Ok(&at));
+    let listed = list(gh, projects, lists, (id, true), Some(&at));
+    [Some(done), Some(pull), listed]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// What `create_pull` asks for.
@@ -297,14 +391,14 @@ struct Form<'a> {
 }
 
 /// Opens a pull request from the branch of `worktree`, pushed first when asked
-/// ([`crate::commit::push`]): its project and number, or the project (empty when not
-/// followed) and why not.
-fn create(
-    gh: &Gh,
+/// ([`crate::commit::push`]): its project's repository and the number, or the project (empty
+/// when not followed) and why not.
+fn create<'a>(
+    gh: &'a Gh,
     projects: &Projects,
     worktree: &str,
     form: Form,
-) -> Result<(String, u64), (String, String)> {
+) -> Result<(Located<'a>, u64), (String, String)> {
     // Its branch as it is now, not as last listed (9.14).
     projects.forget();
     let (project, wt) = projects
@@ -327,19 +421,19 @@ fn create(
         return fail("The base branch is not a branch name");
     }
     let env = projects.space_env(&id);
-    let repo = remote(Path::new(&project.path), host(&env)).map_err(|err| (id.clone(), err))?;
-    if let Some(at) = &form.push {
+    let at = locate(gh, project, env).map_err(|err| (id.clone(), err))?;
+    if let Some(push) = &form.push {
         // The pull request's head is the local branch's name: its upstream ref must be that
         // very branch (`push` then checks it is still the one confirmed).
-        if at.merge != format!("refs/heads/{branch}") {
+        if push.merge != format!("refs/heads/{branch}") {
             return fail("Its upstream has another name: push it in a terminal");
         }
-        let env = crate::commit::remote_env(gh, &env);
-        let pushed = crate::commit::push(Path::new(&wt.path), &env, (&branch, at));
+        let env = at.gh.remote_env();
+        let pushed = crate::commit::push(Path::new(&wt.path), &env, (&branch, push));
         pushed.map_err(|err| (id.clone(), format!("Could not push {branch}: {err}")))?;
     }
     let fields = [
-        repo.arg(),
+        at.repo.arg(),
         format!("--head={branch}"),
         format!("--base={base}"),
         format!("--title={title}"),
@@ -350,20 +444,12 @@ fn create(
     if form.draft {
         args.push("--draft");
     }
-    let out = run(gh, &env, Path::new(&wt.path), &args, ACTION_OUTPUT);
+    let out = run(&at.gh, Path::new(&wt.path), &args, ACTION_OUTPUT);
     let out = out.map_err(|err| (id.clone(), err))?;
     // gh prints the new pull request's link.
     let link = String::from_utf8_lossy(&out);
     let number = link.trim().rsplit_once("/pull/").map(|(_, n)| n.parse());
-    Ok((id, number.and_then(Result::ok).unwrap_or(0)))
-}
-
-/// The followed project `id`, its space's environment and its GitHub repository.
-pub(crate) fn located(projects: &Projects, id: &str) -> Result<(Project, SpaceEnv, Repo), String> {
-    let project = projects.followed(id).map_err(|err| err.to_string())?;
-    let env = projects.space_env(id);
-    let repo = remote(Path::new(&project.path), host(&env))?;
-    Ok((project, env, repo))
+    Ok((at, number.and_then(Result::ok).unwrap_or(0)))
 }
 
 /// The GitHub host of a space: its account's, else github.com.
@@ -373,35 +459,38 @@ pub(crate) fn host(env: &SpaceEnv) -> &str {
         .map_or("github.com", |space| space.account.host.as_str())
 }
 
-/// `gh <args>` as the space runs it. An error (`gh`'s stderr) is cut at [`ERROR_LIMIT`] and
-/// names the command by its first two words: the rest can be long (the query, a description).
+/// `gh <args>` in `cwd` as the space runs it. An error (`gh`'s stderr) is cut at
+/// [`ERROR_LIMIT`] and names the command by its first two words: the rest can be long (the
+/// query, a description).
 pub(crate) fn run(
-    gh: &Gh,
-    env: &SpaceEnv,
+    gh: &SpaceGh,
     cwd: &Path,
     args: &[&str],
     keep: Stdout,
 ) -> Result<Vec<u8>, String> {
     let short: Vec<&str> = args.iter().take(2).copied().collect();
-    gh.run(env, cwd, args, keep).map_err(|err| {
+    gh.run(cwd, args, keep).map_err(|err| {
         let err = err.replacen(&args.join(" "), &short.join(" "), 1);
         multiline(&err, ERROR_LIMIT)
     })
 }
 
-/// The GitHub repository of the project at `root`, from its remotes on `host`.
-pub(crate) fn remote(root: &Path, host: &str) -> Result<Repo, String> {
+/// The GitHub repository of the project at `root`, from its remotes on `host`, and that
+/// remote's name. Git's own message when it cannot read the remotes (R32.2.19).
+pub(crate) fn remote(root: &Path, host: &str) -> Result<(String, Repo), String> {
     let args = ["config", "--get-regexp", r"^remote\..*\.(url|gh-resolved)$"];
-    // A repository git cannot read has no remote either.
-    let out = git::output(root, &args, &[0, 1]).unwrap_or_default();
+    // Exit 1: no remote at all.
+    let out = git::output(root, &args, &[0, 1]);
+    let out = out.map_err(|err| multiline(&err.to_string(), ERROR_LIMIT))?;
     pick_remote(&String::from_utf8_lossy(&out), host)
         .ok_or_else(|| format!("No remote of this repository is on {host}"))
 }
 
-/// The repository `gh` takes as the base one, from `git config --get-regexp` lines: the
-/// remote `gh repo set-default` chose (`gh-resolved = base`), else `upstream`, `github`,
-/// `origin`, else the first; only remotes on `host`.
-fn pick_remote(config: &str, host: &str) -> Option<Repo> {
+/// The remote `gh` takes as the base repository, and that repository, from
+/// `git config --get-regexp` lines: the remote `gh repo set-default` chose
+/// (`gh-resolved = base`), else `upstream`, `github`, `origin`, else the first; only remotes on
+/// `host`.
+fn pick_remote(config: &str, host: &str) -> Option<(String, Repo)> {
     let mut base = None;
     let mut found = Vec::new();
     for (key, value) in config.lines().filter_map(|line| line.split_once(' ')) {
@@ -424,7 +513,7 @@ fn pick_remote(config: &str, host: &str) -> Option<Repo> {
         _ => 4,
     };
     let best = found.into_iter().min_by_key(|(name, _)| rank(name));
-    best.map(|(_, repo)| repo)
+    best.map(|(name, repo)| (name.to_owned(), repo))
 }
 
 /// The repository a remote URL names on `host`: `https://[user@]host/owner/name[.git]`,
@@ -710,9 +799,123 @@ fn merge_flag(method: MergeMethod) -> &'static str {
     }
 }
 
+/// The lists of the GitHub views (pull requests, and 9.32's runs), shared by every session
+/// (R32.2.18): their [`Cache`], and the end of a fetch, which the requests made meanwhile for
+/// the same list wait for.
+#[derive(Default)]
+pub struct Lists {
+    cache: Mutex<Cache>,
+    fetched: Condvar,
+    /// How many times a request began waiting for a fetch (tests wait for it).
+    #[cfg(test)]
+    waits: std::sync::atomic::AtomicUsize,
+}
+
+impl Lists {
+    fn cache(&self) -> MutexGuard<'_, Cache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The list for `key`: the last one while it is recent (unless `force`d) or GitHub's rate
+    /// limit holds; else `fetch`'s answer, kept ([`Cache::done`]). While a fetch for `key`
+    /// runs, its answer, waited for (blocking), forced or not; none past [`WAIT_LIMIT`]. The
+    /// fetch's end is marked even when `fetch` panics, so no list stays busy.
+    pub(crate) fn get(
+        &self,
+        key: &str,
+        force: bool,
+        fetch: impl FnOnce() -> Control,
+    ) -> Option<Control> {
+        self.get_within(key, force, WAIT_LIMIT, fetch)
+    }
+
+    fn get_within(
+        &self,
+        key: &str,
+        mut force: bool,
+        limit: Duration,
+        fetch: impl FnOnce() -> Control,
+    ) -> Option<Control> {
+        let until = Instant::now() + limit;
+        let mut cache = self.cache();
+        loop {
+            match cache.plan(key, force, Instant::now()) {
+                Plan::Send(reply) => return Some(*reply),
+                Plan::Fetch => break,
+                Plan::Wait => {
+                    let left = until.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return None;
+                    }
+                    #[cfg(test)]
+                    self.waits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let woken = self.fetched.wait_timeout(cache, left);
+                    cache = woken.unwrap_or_else(PoisonError::into_inner).0;
+                    // That fetch answers this request too, forced or not.
+                    force = false;
+                }
+            }
+        }
+        drop(cache);
+        let _busy = Busy { lists: self, key };
+        let reply = fetch();
+        Some(self.cache().done(key, reply, Instant::now()))
+    }
+}
+
+#[cfg(test)]
+impl Lists {
+    /// `ask`'s answer, asked on a thread of its own while a fetch of `key` runs; the fetch
+    /// gives `reply` once `ask` waits for it (at most 10 s later).
+    pub(crate) fn during_fetch<T: Send>(
+        &self,
+        key: &str,
+        reply: Control,
+        ask: impl FnOnce() -> T + Send,
+    ) -> T {
+        use std::sync::atomic::Ordering;
+        let waits = self.waits.load(Ordering::SeqCst);
+        let (began, fetching) = std::sync::mpsc::channel();
+        let fetched = reply.clone();
+        std::thread::scope(|scope| {
+            let fetch = scope.spawn(|| {
+                self.get(key, true, || {
+                    began.send(()).unwrap();
+                    for _ in 0..10_000 {
+                        if self.waits.load(Ordering::SeqCst) > waits {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    reply
+                })
+            });
+            fetching.recv().unwrap();
+            let asked = scope.spawn(ask).join().unwrap();
+            // The request that fetched gets its own answer too.
+            assert_eq!(fetch.join().unwrap(), Some(fetched));
+            asked
+        })
+    }
+}
+
+/// A fetch of the list `key` running: its end marked when dropped ([`Cache::idle`]), and the
+/// requests waiting for it woken.
+struct Busy<'a> {
+    lists: &'a Lists,
+    key: &'a str,
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.lists.cache().idle(self.key);
+        self.lists.fetched.notify_all();
+    }
+}
+
 /// The last list of each project and account, and when GitHub may be asked again.
 #[derive(Default)]
-pub struct Cache(HashMap<String, Entry>);
+pub(crate) struct Cache(HashMap<String, Entry>);
 
 #[derive(Default)]
 struct Entry {
@@ -747,6 +950,13 @@ impl Cache {
                 entry.busy = true;
                 Plan::Fetch
             }
+        }
+    }
+
+    /// No fetch of `key` runs any longer (it ended, or failed with no list).
+    fn idle(&mut self, key: &str) {
+        if let Some(entry) = self.0.get_mut(key) {
+            entry.busy = false;
         }
     }
 

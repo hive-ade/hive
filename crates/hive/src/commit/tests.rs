@@ -407,7 +407,7 @@ fn a_push_gets_the_spaces_identity_and_its_accounts_token() {
         gh_account: Some(account),
         ..SpaceEnv::default()
     };
-    let vars = remote_env(&gh, &space);
+    let vars = gh.space(space).remote_env();
     assert!(vars.contains(&("GIT_AUTHOR_NAME", "Me".into())), "{vars:?}");
     assert!(vars.contains(&("GH_TOKEN", "tok-123".into())), "{vars:?}");
     assert!(vars.contains(&("GH_HOST", "github.com".into())), "{vars:?}");
@@ -417,7 +417,7 @@ fn a_push_gets_the_spaces_identity_and_its_accounts_token() {
         ..SpaceEnv::default()
     };
     assert_eq!(
-        remote_env(&gh, &plain),
+        gh.space(plain).remote_env(),
         [
             ("GIT_AUTHOR_NAME", "Me".to_owned()),
             ("GIT_COMMITTER_NAME", "Me".to_owned())
