@@ -308,47 +308,71 @@ fn create_within(dir: &Path, name: &str, head: Head, time: Duration) -> io::Resu
         }
         Head::Existing(_) => args.extend([path.as_os_str(), OsStr::new(branch)]),
     }
-    // Whether the branch `-b` makes is known not to be there yet: only then is it deleted
-    // when git is stopped (a branch of the user's that `-b` refuses is never touched).
-    let new = matches!(head, Head::New { .. }) && absent(&root, branch);
+    // The commit the branch `-b` makes starts on, when that branch is known not to be there
+    // yet: only then is it deleted when the create fails, and only while it is still there (a
+    // branch of the user's that `-b` refuses, or one moved since, is never touched).
+    let made = match head {
+        Head::New { .. } if !has_branch(&root, branch) => commit_of(&root, start.unwrap_or("HEAD")),
+        _ => None,
+    };
     if let Err(err) = git::run_within(&root, &args, &[], &[0], OUTPUT_LIMIT, time) {
+        if err.kind() != io::ErrorKind::TimedOut {
+            return Err(err);
+        }
         // Stopped past its time, git leaves what it had made: the branch, and the worktree
         // with what it checked out (locked as "initializing" until its checkout is done).
-        if err.kind() == io::ErrorKind::TimedOut {
-            undo(&root, &path, new.then_some(branch), time);
-        }
-        return Err(err);
+        let undone = match undo(&root, &path, branch, made.as_deref(), time) {
+            true => "what it had made was undone".to_owned(),
+            false => format!(
+                "what it had made could not all be undone: see {} and the branch {branch}",
+                path.display()
+            ),
+        };
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("{err} (a hook or a filter of the repository may hang); {undone}"),
+        ));
     }
     match copy_included(&cow::System, &root, &path, &included) {
         Ok(0) => {}
         Ok(copied) => notes.push(copied_note(copied)),
         Err(err) => {
-            let made = matches!(head, Head::New { .. }).then_some(branch);
-            undo(&root, &path, made, time);
+            undo(&root, &path, branch, made.as_deref(), time);
             return Err(err);
         }
     }
     Ok(Created { path, notes })
 }
 
-/// Whether the repository at `root` has no branch `branch`, as far as git can tell.
-fn absent(root: &Path, branch: &str) -> bool {
-    let name = format!("refs/heads/{branch}");
-    let args = ["rev-parse", "--verify", "--quiet", &name];
-    git::output(root, &args, &[0, 1]).is_ok_and(|out| out.is_empty())
+/// The commit `rev` names in the repository at `root`, if git can tell.
+fn commit_of(root: &Path, rev: &str) -> Option<String> {
+    let rev = format!("{rev}^{{commit}}");
+    let out = git::output(root, &["rev-parse", "--verify", "--quiet", &rev], &[0]).ok()?;
+    Some(String::from_utf8_lossy(&out).trim().to_owned())
 }
 
-/// Undoes the worktree at `path` that [`create_on`] began, so a failed create leaves nothing
-/// behind: removed even when git left it locked (`--force` twice), and `branch`, made for it,
-/// deleted. Each step within its own limit; a step that fails leaves the rest as it is.
-fn undo(root: &Path, path: &Path, branch: Option<&str>, time: Duration) {
+/// Undoes what [`create_on`] began at `path` on `branch`, so a failed create leaves nothing
+/// behind: the worktree, only when git lists it there on that branch (removed even when git
+/// left it locked: `--force` twice), then the branch, when it was `made` on that commit and is
+/// still there (as `review::discard` deletes one). Each step within its own limit; a step that
+/// fails keeps what follows. Whether it is all undone.
+fn undo(root: &Path, path: &Path, branch: &str, made: Option<&str>, time: Duration) -> bool {
     let force = OsStr::new("--force");
     let remove = [OsStr::new("worktree"), OsStr::new("remove"), force, force];
     let remove = [&remove[..], &[path.as_os_str()]].concat();
-    let _ = git::run_within(root, &remove, &[], &[0], OUTPUT_LIMIT, time);
-    if let Some(branch) = branch {
-        let _ = git::output_within(root, &["branch", "-D", branch], &[0], git::WRITE_TIME);
-    }
+    let removed = list(root).is_ok_and(|all| {
+        let ours = all
+            .iter()
+            .any(|wt| wt.path == path && wt.branch.as_deref() == Some(branch));
+        !ours || git::run_within(root, &remove, &[], &[0], OUTPUT_LIMIT, time).is_ok()
+    });
+    let name = format!("refs/heads/{branch}");
+    let delete = |made| {
+        let args = ["update-ref", "-d", &name, made];
+        git::output_within(root, &args, &[0], git::WRITE_TIME).is_ok()
+    };
+    // A branch still checked out by a worktree left behind is kept.
+    removed && made.is_none_or(delete)
 }
 
 /// Refuses a branch name from outside (GitHub's) longer than [`BRANCH_LIMIT`] or one
@@ -1195,16 +1219,11 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
     #[cfg(unix)]
     #[test]
     fn a_hung_checkout_is_undone_within_its_limit() {
-        use crate::health::tests::{commit, run};
+        use crate::health::tests::run;
         let tmp = tempfile::tempdir().unwrap();
         let root = repo(tmp.path());
-        commit(&root, "slow");
-        std::fs::write(root.join(".gitattributes"), "slow filter=hang\n").unwrap();
-        run(&root, &["add", ".gitattributes"]);
-        run(&root, &["commit", "-q", "-m", "attributes"]);
         let pid = tmp.path().join("pid");
-        let smudge = format!("echo $$ > '{}'; sleep 30", pid.display());
-        run(&root, &["config", "filter.hang.smudge", &smudge]);
+        hang_checkout(&root, &format!("echo $$ > '{}'", pid.display()));
         let head = Head::New {
             branch: "worktree-a",
             start: None,
@@ -1212,7 +1231,10 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
         let started = std::time::Instant::now();
         let err = create_within(&root, "a", head, Duration::from_secs(2)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
-        assert!(err.to_string().starts_with("git worktree add "), "{err}");
+        let err = err.to_string();
+        assert!(err.starts_with("git worktree add "), "{err}");
+        let undone = "(a hook or a filter of the repository may hang); what it had made was undone";
+        assert!(err.ends_with(undone), "{err}");
         assert!(started.elapsed() < Duration::from_secs(15), "not killed");
         let pid = std::fs::read_to_string(&pid).unwrap();
         assert!(
@@ -1226,6 +1248,84 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
         run(&root, &["config", "--unset", "filter.hang.smudge"]);
         let made = create(&root, "a", None).unwrap();
         assert_eq!(made.path, worktrees_dir(&root).join("a"));
+    }
+
+    /// Makes the checkout of the file `slow`, committed in `root`, run `first` then hang (30 s),
+    /// through a smudge filter.
+    #[cfg(unix)]
+    fn hang_checkout(root: &Path, first: &str) {
+        use crate::health::tests::{commit, run};
+        commit(root, "slow");
+        std::fs::write(root.join(".gitattributes"), "slow filter=hang\n").unwrap();
+        run(root, &["add", ".gitattributes"]);
+        run(root, &["commit", "-q", "-m", "attributes"]);
+        let smudge = format!("{first}; sleep 30");
+        run(root, &["config", "filter.hang.smudge", &smudge]);
+    }
+
+    /// R32.5 LOW-3: the branch a stopped `worktree add` made is deleted only while it is still
+    /// on the commit it was made on: moved meanwhile, it is kept, and the error says so.
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_create_keeps_its_branch_once_moved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo(tmp.path());
+        let first = commit_of(&root, "HEAD").unwrap();
+        // Moved by the filter, outside the checkout's own repository settings.
+        let moved = format!(
+            "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR \
+             git -C '{}' update-ref refs/heads/worktree-a {first}",
+            root.display()
+        );
+        hang_checkout(&root, &moved);
+        let head = Head::New {
+            branch: "worktree-a",
+            start: None,
+        };
+        let err = create_within(&root, "a", head, Duration::from_secs(2)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+        let path = worktrees_dir(&root).join("a");
+        let kept = format!(
+            "could not all be undone: see {} and the branch worktree-a",
+            path.display()
+        );
+        assert!(err.to_string().ends_with(&kept), "{err}");
+        assert_eq!(commit_of(&root, "worktree-a"), Some(first));
+        // The worktree, still on it, removed all the same.
+        assert_eq!(list(&root).unwrap().len(), 1);
+        assert!(!path.exists());
+    }
+
+    /// An undo removes only a worktree git lists at its path on its branch, and deletes the
+    /// branch only while it is on the commit it was made on.
+    #[cfg(unix)]
+    #[test]
+    fn an_undo_touches_only_what_the_create_made() {
+        use crate::health::tests::{commit, run};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo(tmp.path());
+        let first = commit_of(&root, "HEAD").unwrap();
+        let path = worktrees_dir(&root).join("a");
+        run(&root, &["branch", "other"]);
+        run(
+            &root,
+            &["worktree", "add", "-q", path.to_str().unwrap(), "other"],
+        );
+        let time = Duration::from_secs(30);
+        // On another branch than the create's: not its.
+        assert!(undo(&root, &path, "worktree-a", None, time));
+        assert!(path.exists());
+        assert_eq!(list(&root).unwrap().len(), 2);
+        // Its own, and its branch.
+        assert!(undo(&root, &path, "other", Some(&first), time));
+        assert!(!path.exists());
+        assert!(!has_branch(&root, "other"));
+        // A branch moved since is kept.
+        run(&root, &["branch", "moved"]);
+        commit(&root, "b");
+        run(&root, &["branch", "-f", "moved", "HEAD"]);
+        assert!(!undo(&root, &path, "moved", Some(&first), time));
+        assert!(has_branch(&root, "moved"));
     }
 
     /// A stopped `worktree add` never deletes a branch it did not make: one `-b` names that is
