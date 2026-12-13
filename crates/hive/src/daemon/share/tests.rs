@@ -2895,7 +2895,8 @@ async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners(
         .unwrap();
     nothing_but_the_shared_space(&mut bob).await;
     assert!(output.send(b"more").await);
-    let quiet = tokio::time::timeout(Duration::from_millis(200), bob.0.next()).await;
+    // Nothing but presence, which is sent when due.
+    let quiet = quiet_for(&mut bob, Duration::from_millis(200)).await;
     assert!(quiet.is_err(), "{quiet:?}");
     // Watching again, then gone: the terminal stays alice's, running, hers to type in.
     bob.1.send(Frame::control(3, &watch(5))).await.unwrap();
