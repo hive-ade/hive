@@ -492,9 +492,10 @@ impl Store {
         Ok(())
     }
 
-    /// `git -C <dir>` with the repository's hooks and the split index turned off.
+    /// `git -C <dir>` with the repository's hooks and the split index turned off, fetching
+    /// nothing ([`git::background`]: a snapshot is made on its own).
     fn command(&self, dir: &Path) -> io::Result<Command> {
-        let mut command = git::command(dir)?;
+        let mut command = git::background(dir)?;
         let mut hooks = OsString::from("core.hooksPath=");
         hooks.push(self.hooks());
         command
@@ -531,7 +532,7 @@ impl Store {
         &self,
         worktree: &Path,
         index: &Path,
-        filters: &[String],
+        filters: &[OsString],
         args: &[&OsStr],
     ) -> io::Result<Vec<u8>> {
         let mut command = self.command(worktree)?;
@@ -551,7 +552,7 @@ impl Store {
         worktree: &Path,
         index: &Path,
         most: usize,
-    ) -> io::Result<Vec<String>> {
+    ) -> io::Result<Vec<OsString>> {
         let command = |dir: &Path| self.command(dir);
         git::filters_off(worktree, Some(index), most, &command, TIME_LIMIT)
     }

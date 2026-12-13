@@ -144,7 +144,7 @@ fn merge_base(dir: &Path, branch: Option<&str>) -> Result<String, String> {
     let name = branch.ok_or(NO_BRANCH)?;
     // A full ref name: a branch can never be read as an option.
     let theirs = format!("refs/heads/{name}");
-    match git::output(dir, &["merge-base", "HEAD", &theirs], &[0, 1]) {
+    match read(dir, &["merge-base", "HEAD", &theirs], &[0, 1]) {
         Ok(out) if !out.is_empty() => Ok(lossy(out.trim_ascii())),
         Ok(_) => Err(format!("No commit in common with {name}")),
         Err(err) => Err(err.to_string()),
@@ -160,7 +160,7 @@ fn verify(dir: &Path, id: &str) -> Result<String, String> {
     }
     let rev = format!("{id}^{{commit}}");
     let args = ["rev-parse", "--verify", "--quiet", "--end-of-options", &rev];
-    match git::output(dir, &args, &[0, 1]) {
+    match read(dir, &args, &[0, 1]) {
         Ok(out) if !out.is_empty() => Ok(lossy(out.trim_ascii())),
         _ => Err(GONE.to_owned()),
     }
@@ -336,7 +336,7 @@ pub fn commits(projects: &[Project], path: String) -> Control {
 /// The last [`COMMITS`] commits of `HEAD` in `dir`, those made since it left the main
 /// worktree's `branch` first, and whether more were left out.
 fn log(dir: &Path, branch: Option<String>, most: usize) -> io::Result<(Vec<CommitInfo>, bool)> {
-    let head = git::output(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], &[0, 1])?;
+    let head = read(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], &[0, 1])?;
     if head.is_empty() {
         return Ok((Vec::new(), false));
     }
@@ -410,7 +410,7 @@ pub fn numstat(base: &str) -> [&str; 8] {
 
 /// `HEAD`'s commit, or the empty tree before the first commit.
 pub(crate) fn head(dir: &Path) -> io::Result<String> {
-    let head = git::output(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], &[0, 1])?;
+    let head = read(dir, &["rev-parse", "--verify", "--quiet", "HEAD"], &[0, 1])?;
     let base = if head.is_empty() {
         git(dir, &["hash-object", "-t", "tree", "/dev/null"])?
     } else {
@@ -714,7 +714,13 @@ fn lossy(path: &[u8]) -> String {
 }
 
 fn git(dir: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
-    git::output(dir, args, &[0])
+    read(dir, args, &[0])
+}
+
+/// `git <args>` in `dir`, a read Hive makes on its own ([`git::background`]: nothing fetched),
+/// with the repository's filters as they are (none of these reads goes through them).
+fn read(dir: &Path, args: &[&str], ok: &[i32]) -> io::Result<Vec<u8>> {
+    git::output_off(dir, &git::FiltersOff::none(), args, ok)
 }
 
 #[cfg(test)]
@@ -968,7 +974,7 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
     #[test]
     fn a_folder_outside_git_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        let err = list(dir.path(), None, &Default::default())
+        let err = list(dir.path(), None, &crate::git::FiltersOff::none())
             .unwrap_err()
             .to_string();
         assert!(err.starts_with("git status --porcelain=v2"), "{err}");
@@ -983,11 +989,11 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         let dir = tempfile::tempdir().unwrap();
         git(dir.path(), &["init", "-q"]).unwrap();
         std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
-        let expected = list(dir.path(), None, &Default::default()).unwrap();
+        let expected = list(dir.path(), None, &crate::git::FiltersOff::none()).unwrap();
         assert_eq!(expected.files.len(), 1);
         let hung = fake::on("status", Act::Hang);
         let started = std::time::Instant::now();
-        let err = list(dir.path(), None, &Default::default()).unwrap_err();
+        let err = list(dir.path(), None, &crate::git::FiltersOff::none()).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
         assert!(err.to_string().starts_with("git status "), "{err}");
         assert!(started.elapsed() < git::TIME_LIMIT * 2, "not killed");
@@ -995,7 +1001,7 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         drop(hung);
         let held = fake::on("status", Act::Hold);
         let started = std::time::Instant::now();
-        let changes = list(dir.path(), None, &Default::default()).unwrap();
+        let changes = list(dir.path(), None, &crate::git::FiltersOff::none()).unwrap();
         assert!(
             started.elapsed() < git::TIME_LIMIT / 2,
             "waited for the holder"
@@ -1127,7 +1133,7 @@ garbage\0\
                 branch: Some("main".into()),
                 error: None,
                 // Only a listing turns them off.
-                off: git::FiltersOff::default(),
+                off: git::FiltersOff::none(),
             }
         );
         let mut renamed = file("s", FileStatus::Renamed, (Some(0), Some(0)));
@@ -1333,7 +1339,9 @@ garbage\0\
             &seen,
         );
         assert_eq!(totals, None);
-        let why = list(&w, None, &Default::default()).unwrap_err().to_string();
+        let why = list(&w, None, &crate::git::FiltersOff::none())
+            .unwrap_err()
+            .to_string();
         assert!(why.starts_with("git status --porcelain=v2"), "{why}");
         // The listing stops first, at the filters it turns off.
         let why = git::FiltersOff::of(&w).unwrap_err().to_string();
@@ -1433,6 +1441,24 @@ garbage\0\
         assert!(held, "{listed:?}");
         crate::commit::stage(&root, &["f".to_owned()], true).unwrap();
         assert!(spy.exists(), "staging did not run the filter");
+    }
+
+    /// A Changes listing in a partial clone fetches nothing (R32.5.8): a blob it never fetched
+    /// is the listing's error, never a run of the repository's `uploadpack`.
+    #[test]
+    fn a_changes_listing_fetches_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = crate::paths::canonical(tmp.path()).unwrap();
+        let (clone, fetched) = crate::health::tests::partial(&top);
+        let projects = [project(vec![worktree(&clone, Some("main"), true)])];
+        let path = clone.display().to_string();
+        let seen = Seen::new(top.join("hive/seen.json"));
+        let snapshots = &no_snapshots(&top);
+        let head = DiffBase::Head;
+        let (listed, _) = answer(&projects, snapshots, path, &head, &HashMap::new(), &seen);
+        assert!(!fetched.exists(), "a Changes listing fetched");
+        let failed = matches!(&listed, Control::Changes { error: Some(_), .. });
+        assert!(failed, "{listed:?}");
     }
 
     #[test]
@@ -1656,7 +1682,9 @@ garbage\0\
         assert!(used.since.is_none());
         assert_eq!(
             listed.files,
-            list(&root, None, &Default::default()).unwrap().files
+            list(&root, None, &crate::git::FiltersOff::none())
+                .unwrap()
+                .files
         );
     }
 
@@ -1754,7 +1782,7 @@ garbage\0\
             base: DiffBase::Branch,
             branch: Some("main".into()),
             error: None,
-            off: git::FiltersOff::default(),
+            off: git::FiltersOff::none(),
         };
         let turns = vec![TurnBase {
             session: "s".into(),

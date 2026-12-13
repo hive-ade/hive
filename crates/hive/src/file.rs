@@ -1283,11 +1283,12 @@ pub fn parse_ls_tree(out: &[u8]) -> Option<(String, u64)> {
 }
 
 /// Where a rename to `path` since `commit` came from, as the Changes panel lists it; against
-/// `HEAD`, a staged rename. The user opened the file: the repository's filters run, as for
-/// any action of theirs (R32.5.8 turns them off only in what Hive reads on its own).
+/// `HEAD`, a staged rename. Read again on every `changes` while the file is open, so read as the
+/// Changes listing is: the repository's filter drivers off, nothing fetched (R32.5.8).
 fn renamed_from(dir: &Path, path: &str, commit: Option<&str>) -> io::Result<Option<String>> {
+    let off = git::FiltersOff::of(dir)?;
     let entries = match commit {
-        Some(commit) => changes::committed(dir, commit, &Default::default())?,
+        Some(commit) => changes::committed(dir, commit, &off)?,
         None => {
             let args = [
                 "status",
@@ -1296,7 +1297,7 @@ fn renamed_from(dir: &Path, path: &str, commit: Option<&str>) -> io::Result<Opti
                 "--untracked-files=no",
                 "--find-renames",
             ];
-            changes::parse_status(&git::output(dir, &args, &[0])?)
+            changes::parse_status(&git::output_off(dir, &off, &args, &[0])?)
         }
     };
     Ok(entries
@@ -2943,6 +2944,32 @@ mod tests {
         assert_eq!(limited(&mut &over[..]).unwrap(), Side::TooLarge);
     }
 
+    /// The open file's diff, read again on every `changes`, runs no filter driver of the
+    /// repository to find a rename (R32.5.8), against `HEAD` and against a commit.
+    #[test]
+    fn a_renamed_files_base_is_found_with_no_filter() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = crate::paths::canonical(tmp.path()).unwrap();
+        let (root, spy) = (top.join("r"), top.join("spy"));
+        std::fs::create_dir(&root).unwrap();
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        let head = ["rev-parse", "HEAD"];
+        let first = String::from_utf8(git::output(&root, &head, &[0]).unwrap()).unwrap();
+        crate::health::tests::spied(&root, "x", &spy);
+        // `f` staged as `h` (git's `mv` reads it through the filter), then changed: its base
+        // is `f` at `HEAD`.
+        std::fs::write(root.join("f"), "f").unwrap();
+        run(&root, &["mv", "f", "h"]);
+        std::fs::remove_file(&spy).unwrap();
+        std::fs::write(root.join("h"), "g").unwrap();
+        assert_eq!(read(&root, "h", None).unwrap(), (bytes("g"), bytes("f")));
+        // Since the first commit `f` was added: `h` is added too, with no base.
+        let since = read(&root, "h", Some(first.trim())).unwrap();
+        assert_eq!(since, (bytes("g"), Side::Missing));
+        assert!(!spy.exists(), "a filter ran for the open file");
+    }
+
     #[test]
     fn a_file_is_read_at_the_merge_base() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3037,7 +3064,7 @@ mod tests {
 
     /// The changed files' paths and states.
     fn changed(root: &Path) -> Vec<(String, FileStatus)> {
-        let files = changes::list(root, None, &Default::default())
+        let files = changes::list(root, None, &crate::git::FiltersOff::none())
             .unwrap()
             .files;
         files.into_iter().map(|f| (f.path, f.status)).collect()

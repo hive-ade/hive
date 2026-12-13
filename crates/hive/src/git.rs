@@ -1,5 +1,6 @@
 //! Git always runs as the `git` executable with separate arguments, output size-limited.
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 #[cfg(unix)]
@@ -591,38 +592,105 @@ pub fn output_with(dir: &Path, args: &[&str], input: &[u8]) -> io::Result<Vec<u8
     run(dir, &args, input, &[0], OUTPUT_LIMIT)
 }
 
-/// The most nested repositories (submodules, embedded repositories) whose filter drivers
-/// [`filters_off`] turns off.
+/// The most nested repositories (submodules, embedded repositories) checked out in a worktree
+/// whose filter drivers [`filters_off`] turns off: past it, an error.
 pub const NESTED: usize = 256;
+/// The most filter drivers [`filters_off`] turns off, of a repository and its nested ones
+/// together: past it, an error.
+pub const DRIVERS: usize = 256;
+/// The most bytes of the `-c` options turning drivers off: past it, an error. Git's command line
+/// (and `GIT_CONFIG_PARAMETERS`, which carries them to nested repositories) stays well within
+/// Windows' 32 767 characters.
+pub const OPTIONS_LIMIT: usize = 24_576;
 /// Most bytes of an index's listing (`git ls-files --stage`), read to find its gitlinks.
 const LISTING_LIMIT: u64 = 256 << 20;
 
-/// The `-c` options that turn off every filter driver the configuration of the repository at
-/// `dir` names: a driver only runs when configured, so these are all. A driver whose name holds
-/// a `=` cannot be turned off (`-c` splits at the first one): an error.
-pub fn filters(dir: &Path) -> io::Result<Vec<String>> {
-    let names = ["config", "--name-only", "--get-regexp", r"^filter\."];
-    let out = output(dir, &names, &[0, 1])?;
-    let mut options = Vec::new();
-    let mut seen = Vec::new();
-    for key in String::from_utf8_lossy(&out).lines() {
-        let Some((name, _)) = key.strip_prefix("filter.").and_then(|k| k.rsplit_once('.')) else {
+/// [`command`] for a read Hive makes on its own (R32.5.8): no object is fetched for it, so a
+/// partial clone's missing object is an error, never a run of the repository's `uploadpack`,
+/// `core.sshCommand`, remote helper or credential helper (`GIT_NO_LAZY_FETCH`, git 2.44, and
+/// `protocol.allow=never` for any git: both reach the git it runs in nested repositories).
+pub fn background(dir: &Path) -> io::Result<Command> {
+    let mut git = command(dir)?;
+    git.args(["-c", "protocol.allow=never"])
+        .env("GIT_NO_LAZY_FETCH", "1");
+    Ok(git)
+}
+
+/// Adds to `names` the filter drivers the configuration of the repository at `dir` names
+/// (`git config --list --name-only -z`, read as bytes: a name need not be UTF-8): a driver only
+/// runs when configured, so these are all. A name holding a `=` cannot be turned off (`-c`
+/// splits at the first one), and neither can more than [`DRIVERS`]: an error.
+fn drivers(dir: &Path, names: &mut BTreeSet<Vec<u8>>) -> io::Result<()> {
+    let list = ["config", "--list", "--name-only", "-z"].map(OsStr::new);
+    let mut git = background(dir)?;
+    git.args(list);
+    let keep = Stdout::Max(OUTPUT_LIMIT);
+    let out = limited(git, "git", &list, &[], &[0, 1], keep, TIME_LIMIT)?;
+    for key in out.split(|&b| b == 0) {
+        let Some(rest) = key.strip_prefix(b"filter.") else {
             continue;
         };
-        if name.contains('=') {
+        let Some(end) = rest.iter().rposition(|&b| b == b'.') else {
+            continue;
+        };
+        let name = &rest[..end];
+        if name.contains(&b'=') {
+            let name = String::from_utf8_lossy(name);
             return Err(io::Error::other(format!(
                 "cannot turn off the filter {name}"
             )));
         }
-        if seen.contains(&name) {
-            continue;
-        }
-        seen.push(name);
-        for (field, value) in [("clean", ""), ("process", ""), ("required", "false")] {
-            options.extend(["-c".to_owned(), format!("filter.{name}.{field}={value}")]);
+        if names.insert(name.to_vec()) && names.len() > DRIVERS {
+            return Err(io::Error::other("too many filter drivers to turn them off"));
         }
     }
+    Ok(())
+}
+
+/// The `-c` options emptying every driver of `names`: `filter.<name>.clean=`,
+/// `filter.<name>.process=` and `filter.<name>.required=false`, the name's exact bytes (on
+/// Windows a name that is not UTF-8 cannot be given: an error), at most [`OPTIONS_LIMIT`] bytes.
+fn emptied(names: &BTreeSet<Vec<u8>>) -> io::Result<Vec<OsString>> {
+    let mut options = Vec::new();
+    let mut bytes = 0;
+    for name in names {
+        for (field, value) in [("clean", ""), ("process", ""), ("required", "false")] {
+            let option = [
+                b"filter.",
+                &name[..],
+                format!(".{field}={value}").as_bytes(),
+            ]
+            .concat();
+            bytes += option.len() + 4;
+            options.extend([OsString::from("-c"), option_string(option)?]);
+        }
+    }
+    if bytes > OPTIONS_LIMIT {
+        return Err(io::Error::other("too many filter drivers to turn them off"));
+    }
     Ok(options)
+}
+
+/// An option's exact bytes as an argument.
+#[cfg(unix)]
+fn option_string(option: Vec<u8>) -> io::Result<OsString> {
+    Ok(std::os::unix::ffi::OsStringExt::from_vec(option))
+}
+
+/// An option as an argument: only UTF-8 can be given on Windows.
+#[cfg(windows)]
+fn option_string(option: Vec<u8>) -> io::Result<OsString> {
+    String::from_utf8(option)
+        .map(OsString::from)
+        .map_err(|_| io::Error::other("cannot turn off a filter whose name is not UTF-8"))
+}
+
+/// The `-c` options that turn off every filter driver the configuration of the repository at
+/// `dir` names ([`drivers`]).
+pub fn filters(dir: &Path) -> io::Result<Vec<OsString>> {
+    let mut names = BTreeSet::new();
+    drivers(dir, &mut names)?;
+    emptied(&names)
 }
 
 /// The `-c` options turning off the filter drivers of the repository at `dir` ([`filters`])
@@ -631,14 +699,15 @@ pub fn filters(dir: &Path) -> io::Result<Vec<String>> {
 /// repository), which runs that repository's own filters, and so on down. The options reach
 /// those through `GIT_CONFIG_PARAMETERS`. `dir`'s gitlinks are read through `index` when given
 /// (a snapshot's), else its own; each `git ls-files` runs as `command` gives git in a folder,
-/// within `time`. At most `most` nested repositories, else an error.
+/// within `time`. At most `most` nested repositories checked out (one that is not is looked
+/// into by no git), else an error.
 pub fn filters_off(
     dir: &Path,
     index: Option<&Path>,
     most: usize,
     command: &dyn Fn(&Path) -> io::Result<Command>,
     time: Duration,
-) -> io::Result<Vec<String>> {
+) -> io::Result<Vec<OsString>> {
     let gitlinks = |dir: &Path, index: Option<&Path>| {
         let mut command = command(dir)?;
         if let Some(index) = index {
@@ -646,34 +715,29 @@ pub fn filters_off(
         }
         let ls = ["ls-files", "--stage", "-z"].map(OsStr::new);
         command.args(ls);
-        let out = limited(
-            command,
-            "git",
-            &ls,
-            &[],
-            &[0],
-            Stdout::Max(LISTING_LIMIT),
-            time,
-        )?;
+        let keep = Stdout::Max(LISTING_LIMIT);
+        let out = limited(command, "git", &ls, &[], &[0], keep, time)?;
         Ok::<_, io::Error>(parse_gitlinks(dir, &out))
     };
-    let mut options = filters(dir)?;
+    let mut names = BTreeSet::new();
+    drivers(dir, &mut names)?;
     let mut queue = gitlinks(dir, index)?;
     let mut seen = 0;
     while let Some(nested) = queue.pop() {
+        // Not checked out: git looks into nothing there.
+        if !nested.join(".git").exists() {
+            continue;
+        }
         seen += 1;
         if seen > most {
             return Err(io::Error::other(
                 "too many nested repositories to turn their filters off",
             ));
         }
-        // Not checked out: git looks into nothing there.
-        if nested.join(".git").exists() {
-            options.extend(filters(&nested)?);
-            queue.extend(gitlinks(&nested, None)?);
-        }
+        drivers(&nested, &mut names)?;
+        queue.extend(gitlinks(&nested, None)?);
     }
-    Ok(options)
+    emptied(&names)
 }
 
 /// The gitlinks (mode `160000`) of `git ls-files --stage -z`'s output `out` in the repository
@@ -691,36 +755,34 @@ fn parse_gitlinks(dir: &Path, out: &[u8]) -> Vec<PathBuf> {
 /// The `-c` options a read Hive makes on its own runs with (R32.5.8): the repository's filter
 /// drivers, and its nested repositories', turned off ([`filters_off`]), so a repository that
 /// arrived from outside (an archive, a shared folder, one appearing in a followed group) runs
-/// none of its programs on Hive's health tick or Changes listing. A Git LFS file is then not
-/// cleaned into its pointer: its content in the worktree is compared with the pointer
-/// committed, so such a file whose stat data changed shows as changed. The default turns
-/// nothing off: an action of the user's keeps the repository's filters.
+/// none of its programs on Hive's health tick, Changes listing or open file's diff. A Git LFS
+/// file is then not cleaned into its pointer: its content in the worktree is compared with the
+/// pointer committed, so such a file whose stat data changed shows as changed. [`FiltersOff::none`]
+/// (also the default) turns nothing off: an action of the user's keeps the repository's filters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FiltersOff(Vec<String>);
+pub struct FiltersOff(Vec<OsString>);
 
 impl FiltersOff {
     /// The options turning off the filter drivers of the worktree at `dir` and of the
     /// repositories nested in it, at most [`NESTED`]; an error when one cannot be turned off.
     pub fn of(dir: &Path) -> io::Result<Self> {
-        filters_off(dir, None, NESTED, &command, TIME_LIMIT).map(Self)
+        filters_off(dir, None, NESTED, &background, TIME_LIMIT).map(Self)
+    }
+
+    /// None turned off: the repository's filters run, as for an action of the user's.
+    pub fn none() -> Self {
+        Self(Vec::new())
     }
 }
 
-/// [`output`] with the repository's filter drivers turned off as `off` says (its errors name
-/// `args` alone).
+/// [`output`] as a read Hive makes on its own ([`background`]: nothing fetched), with the
+/// repository's filter drivers turned off as `off` says (its errors name `args` alone).
 pub fn output_off(dir: &Path, off: &FiltersOff, args: &[&str], ok: &[i32]) -> io::Result<Vec<u8>> {
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-    let mut git = command(dir)?;
+    let mut git = background(dir)?;
     git.args(&off.0).args(&args);
-    limited(
-        git,
-        "git",
-        &args,
-        &[],
-        ok,
-        Stdout::Max(OUTPUT_LIMIT),
-        TIME_LIMIT,
-    )
+    let keep = Stdout::Max(OUTPUT_LIMIT);
+    limited(git, "git", &args, &[], ok, keep, TIME_LIMIT)
 }
 
 /// Reads at most `limit` bytes; more is an error.
@@ -1383,6 +1445,146 @@ mod tests {
                 .to_string()
                 .ends_with("printed more than 3 bytes")
         );
+    }
+
+    /// A repository at `<tmp>/r` with `f` committed through a filter driver named `name` (any
+    /// bytes) whose `clean` adds a line to `<tmp>/spy`, then `f` changed keeping its size, so
+    /// only its content read through the filter tells; `spy` removed. The repository and `spy`.
+    #[cfg(unix)]
+    fn filtered(tmp: &Path, name: &[u8]) -> (PathBuf, PathBuf) {
+        use std::os::unix::ffi::OsStrExt;
+        let (dir, spy) = (tmp.join("r"), tmp.join("spy"));
+        std::fs::create_dir(&dir).unwrap();
+        let git = |args: &[&str]| output(&dir, args, &[0]).unwrap();
+        git(&["init", "-q"]);
+        let spied = spy.as_os_str().as_bytes();
+        let driver = [
+            b"[filter \"",
+            name,
+            b"\"]\n\tclean = echo ran >> '",
+            spied,
+            b"'; cat\n",
+        ];
+        let mut config = std::fs::read(dir.join(".git/config")).unwrap();
+        config.extend(driver.concat());
+        std::fs::write(dir.join(".git/config"), config).unwrap();
+        std::fs::write(
+            dir.join(".gitattributes"),
+            [b"* filter=", name, b"\n"].concat(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("f"), "f").unwrap();
+        git(&["add", "-A"]);
+        let who = ["-c", "user.name=a", "-c", "user.email=a@b"];
+        git(&[&who[..], &["commit", "-q", "-m", "m"]].concat());
+        assert!(spy.exists(), "the filter never ran");
+        std::fs::remove_file(&spy).unwrap();
+        std::fs::write(dir.join("f"), "g").unwrap();
+        (dir, spy)
+    }
+
+    /// Every filter driver is turned off, whatever its name's bytes (R32.5.8): one not UTF-8,
+    /// one with a dot, in any case; git run without the options runs it.
+    #[cfg(unix)]
+    #[test]
+    fn a_driver_of_any_name_is_turned_off() {
+        let status = ["status", "--porcelain=v2", "-z", "--untracked-files=all"];
+        for name in [&b"x"[..], b"\xff", b"a.b", b"Up\xc3"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (dir, spy) = filtered(tmp.path(), name);
+            let off = FiltersOff::of(&dir).unwrap();
+            output_off(&dir, &off, &status, &[0]).unwrap();
+            assert!(!spy.exists(), "the filter {name:?} ran");
+            output_off(&dir, &FiltersOff::none(), &status, &[0]).unwrap();
+            assert!(spy.exists(), "the filter {name:?} never ran");
+        }
+    }
+
+    /// At most [`DRIVERS`] drivers are turned off, and [`OPTIONS_LIMIT`] bytes of options: past
+    /// either, an error, never a read with some of them left on.
+    #[test]
+    fn too_many_drivers_are_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        output(dir, &["init", "-q"], &[0]).unwrap();
+        // The user's own drivers (Git LFS's) count too.
+        let own = FiltersOff::of(dir).unwrap().0.len() / 6;
+        let config = std::fs::read_to_string(dir.join(".git/config")).unwrap();
+        let drivers = |n: usize| {
+            let more: String = (0..n)
+                .map(|i| format!("[filter \"d{i}\"]\n\tclean = cat\n"))
+                .collect();
+            std::fs::write(dir.join(".git/config"), format!("{config}{more}")).unwrap();
+        };
+        drivers(DRIVERS - own);
+        assert_eq!(FiltersOff::of(dir).unwrap().0.len(), DRIVERS * 6);
+        drivers(DRIVERS - own + 1);
+        let err = FiltersOff::of(dir).unwrap_err();
+        assert_eq!(err.to_string(), "too many filter drivers to turn them off");
+        // One name long enough to take the options past their bytes.
+        let long = "n".repeat(OPTIONS_LIMIT / 3);
+        let driver = format!("[filter \"{long}\"]\n\tclean = cat\n");
+        std::fs::write(dir.join(".git/config"), format!("{config}{driver}")).unwrap();
+        let err = FiltersOff::of(dir).unwrap_err();
+        assert_eq!(err.to_string(), "too many filter drivers to turn them off");
+        assert_eq!((DRIVERS, OPTIONS_LIMIT), (256, 24_576));
+    }
+
+    /// Only nested repositories checked out count against the most looked into: git looks into
+    /// no other.
+    #[test]
+    fn only_checked_out_nested_repositories_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let git = |dir: &Path, args: &[&str]| output(dir, args, &[0]).unwrap();
+        let who = ["-c", "user.name=a", "-c", "user.email=a@b"];
+        git(dir, &["init", "-q"]);
+        git(
+            dir,
+            &[&who[..], &["commit", "-q", "--allow-empty", "-m", "m"]].concat(),
+        );
+        let sha = String::from_utf8(git(dir, &["rev-parse", "HEAD"])).unwrap();
+        for gone in ["gone-a", "gone-b", "gone-c"] {
+            let link = format!("160000,{},{gone}", sha.trim());
+            git(dir, &["update-index", "--add", "--cacheinfo", &link]);
+        }
+        let off = |most| filters_off(dir, None, most, &background, TIME_LIMIT);
+        assert!(off(0).is_ok());
+        let inner = dir.join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        git(&inner, &["init", "-q"]);
+        git(
+            &inner,
+            &[&who[..], &["commit", "-q", "--allow-empty", "-m", "i"]].concat(),
+        );
+        git(dir, &["-c", "advice.addEmbeddedRepo=false", "add", "inner"]);
+        assert!(off(1).is_ok());
+        let err = off(0).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "too many nested repositories to turn their filters off"
+        );
+    }
+
+    /// A read Hive makes on its own fetches nothing and allows no transport: a partial clone's
+    /// missing object is an error (R32.5.8). [`command`] alone, for the user's own actions,
+    /// keeps both.
+    #[test]
+    fn a_background_read_fetches_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let args = |command: Command| {
+            let env: Vec<_> = (command.get_envs())
+                .filter(|(key, _)| *key == "GIT_NO_LAZY_FETCH")
+                .map(|(_, value)| value.map(OsStr::to_owned))
+                .collect();
+            let args: Vec<_> = command.get_args().map(OsStr::to_owned).collect();
+            (env, args.contains(&"protocol.allow=never".into()))
+        };
+        let none: Vec<Option<OsString>> = Vec::new();
+        assert_eq!(args(command(tmp.path()).unwrap()), (none, false));
+        let set = vec![Some(OsString::from("1"))];
+        assert_eq!(args(background(tmp.path()).unwrap()), (set, true));
+        assert_eq!(FiltersOff::none(), FiltersOff::default());
     }
 
     #[test]

@@ -317,8 +317,9 @@ fn numbers<const N: usize>(out: &[u8]) -> io::Result<[u64; N]> {
     parsed.try_into().map_err(|_| bad())
 }
 
+/// `git <args>` in `dir`, a read Hive makes on its own ([`git::background`]: nothing fetched).
 fn git(dir: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
-    git::output_within(dir, args, &[0], git::TIME_LIMIT)
+    git::output_off(dir, &git::FiltersOff::none(), args, &[0])
 }
 
 /// The last status sent to the app, by worktree path, so only changes are sent again.
@@ -376,6 +377,26 @@ pub(crate) mod tests {
         assert!(spy.exists(), "the filter of {name} never ran");
         std::fs::remove_file(spy).unwrap();
         std::fs::write(dir.join("f"), "g").unwrap();
+    }
+
+    /// A partial clone (`--filter=blob:none`) at `<top>/clone` of a repository at `<top>/src`
+    /// whose `a` it never fetched, changed in its worktree; its `remote.origin.uploadpack` adds a
+    /// line to `<top>/fetched` before it serves a fetch. The clone and that file.
+    pub(crate) fn partial(top: &Path) -> (PathBuf, PathBuf) {
+        let (src, clone, fetched) = (top.join("src"), top.join("clone"), top.join("fetched"));
+        std::fs::create_dir(&src).unwrap();
+        run(&src, &["init", "-q", "-b", "main"]);
+        commit(&src, "a");
+        run(&src, &["config", "uploadpack.allowFilter", "true"]);
+        let url = format!("file://{}", src.display());
+        let clone_args = ["clone", "-q", "--filter=blob:none", "--no-checkout"];
+        run(top, &[&clone_args[..], &[&url, "clone"]].concat());
+        // Its index from `HEAD`'s tree: no blob is read.
+        run(&clone, &["reset", "-q"]);
+        let spy = format!("echo ran >> '{}'; git-upload-pack", fetched.display());
+        run(&clone, &["config", "remote.origin.uploadpack", &spy]);
+        std::fs::write(clone.join("a"), "changed\n").unwrap();
+        (clone, fetched)
     }
 
     pub(crate) fn worktree(path: &Path, branch: Option<&str>, main: bool) -> Worktree {
@@ -565,6 +586,34 @@ pub(crate) mod tests {
         ran.sort_unstable();
         ran.dedup();
         assert_eq!(ran, ["inner", "x"]);
+    }
+
+    /// A health tick in a partial clone fetches nothing (R32.5.8): the repository's
+    /// `uploadpack` never runs; the file is counted, its lines unknown (0). Git run for the
+    /// user fetches the blob.
+    #[test]
+    fn a_health_tick_fetches_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = crate::paths::canonical(tmp.path()).unwrap();
+        let (clone, fetched) = partial(&top);
+        let mut project = Project {
+            id: String::new(),
+            name: String::new(),
+            path: clone.display().to_string(),
+            worktrees: vec![worktree(&clone, Some("main"), true)],
+            error: None,
+            group: false,
+            folder: false,
+            parent: None,
+            jj: false,
+            trunk: None,
+        };
+        fill(vec![&mut project]);
+        assert!(!fetched.exists(), "a health tick fetched");
+        let status = project.worktrees[0].status.as_ref().unwrap();
+        assert_eq!((status.changes, status.added, status.removed), (1, 0, 0));
+        git::output(&clone, &changes::numstat("HEAD"), &[0]).unwrap();
+        assert!(fetched.exists(), "the blob was there already");
     }
 
     /// When `ahead`'s last commit was made ([`branched`]); the others', 1 700 000 000.
@@ -885,7 +934,7 @@ pub(crate) mod tests {
         run(dir, &["add", "m"]);
         assert_eq!(count(dir).unwrap(), totals(5, 5, 3));
         // What the Changes panel totals against HEAD.
-        let listed = changes::list(dir, None, &Default::default()).unwrap();
+        let listed = changes::list(dir, None, &crate::git::FiltersOff::none()).unwrap();
         let panel = totals(listed.changed, listed.added, listed.removed);
         assert_eq!(panel, totals(5, 5, 3));
         let status = read(dir, None, None).unwrap();
