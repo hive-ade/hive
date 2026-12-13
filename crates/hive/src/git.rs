@@ -360,6 +360,10 @@ fn forward<R: Read + Send + 'static>(
     });
 }
 
+/// What [`exit_of`] waits for: an exit, left to be reaped.
+#[cfg(unix)]
+const EXITED: nix::libc::c_int = nix::libc::WEXITED | nix::libc::WNOWAIT;
+
 /// What waits until `child` has exited, without reaping it, and says whether it saw it exit:
 /// until it is reaped, its pid, and so its process group's id, can name no other process
 /// (`waitid` with `WNOWAIT`).
@@ -374,29 +378,15 @@ fn exit_of(child: &Child) -> impl FnOnce() -> bool + Send + 'static {
         while waited == Err(Errno::EINTR) {
             // SAFETY: an all-zero `siginfo_t` is a valid one, and `waitid` only writes to it.
             let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-            let flags = libc::WEXITED | libc::WNOWAIT;
             // SAFETY: `info` is a `siginfo_t` that outlives the call.
-            waited = Errno::result(unsafe { libc::waitid(libc::P_PID, id, &mut info, flags) });
+            waited = Errno::result(unsafe { libc::waitid(libc::P_PID, id, &mut info, EXITED) });
         }
         waited.is_ok()
     }
 }
 
-/// [`exit_of`] on Windows: the process's handle, which `child` keeps open until it is dropped,
-/// waited on through a copy of its own.
 #[cfg(windows)]
-fn exit_of(child: &Child) -> impl FnOnce() -> bool + Send + 'static {
-    use std::os::windows::io::{AsHandle, AsRawHandle};
-    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
-    use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
-    let process = child.as_handle().try_clone_to_owned();
-    move || {
-        process.is_ok_and(|process| {
-            let waited = unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
-            waited == WAIT_OBJECT_0
-        })
-    }
-}
+use crate::windows::exit_of;
 
 /// The exit code of `child`, reaped: `None` when a signal ended it, or when it is still running
 /// (killed, stuck in a read of a hung network drive), then reaped by [`reap`].
@@ -1048,13 +1038,17 @@ mod tests {
             pid.trim().parse().unwrap()
         };
         assert!(fake::ended(bg(&pid)), "left holding the pipes");
-        // Let go of: left running, as git left it.
-        let free = format!("sleep 30 > /dev/null 2>&1 & echo $! > '{pid}'");
+        // Let go of: left running, as git left it, it ends its work a second later.
+        let later = tmp.path().join("later");
+        let free = format!("(sleep 1; touch '{}') > /dev/null 2>&1 &", later.display());
         let done = aliased(tmp.path(), &free, Stdout::Max(10), TIME_LIMIT);
         assert_eq!(done.unwrap().code, Some(0));
-        let free = Pid::from_raw(bg(&pid));
-        assert_eq!(nix::sys::signal::kill(free, None), Ok(()));
-        nix::sys::signal::kill(free, Signal::SIGKILL).unwrap();
+        // Looked for every 10 ms, for 5 s at most.
+        let finished = (0..500).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            later.exists()
+        });
+        assert!(finished, "killed");
     }
 
     /// Output still coming after the exit gets a grace again at each read, so it is not cut in
