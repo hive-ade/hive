@@ -322,3 +322,33 @@ test("every dead key's accent keeps the key after it, ^ as ^, and a held ~ goes 
   }, id);
   await expect.poll(() => sent(page, id)).toBe("^/^/¨/`/â˜xˆ");
 });
+
+// Q17: a program that does not read its input (`sleep` in the mock) holds at most 4 MiB of it;
+// a paste past that is refused, and a toast says so, never a silent loss.
+test("a paste past what a program left unread is refused with a toast (Q17)", async ({ page }) => {
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Projects" })
+    .getByRole("button", { name: "fix-login" })
+    .click();
+  await page.getByTitle("New terminal or file").click();
+  await page.getByRole("menuitem", { name: "Terminal" }).click();
+  await expect(page.locator(".terminal-pane:not([hidden]) .xterm-helper-textarea")).toBeFocused();
+  const id = await focused(page);
+  await page.keyboard.type("sleep\r");
+  const toasts = page.getByRole("status", { name: "Messages" });
+  // Under the cap: taken, no toast.
+  await page.keyboard.type("ls");
+  await expect.poll(() => sent(page, id)).toBe("sleep\rls");
+  await expect(toasts).not.toContainText("Not sent to the terminal");
+  // A paste of 4 MiB more: refused, and said.
+  await page.evaluate(async (id) => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    terminal(id).paste("x".repeat(4 * 1024 * 1024));
+  }, id);
+  await expect(toasts).toContainText(
+    "Not sent to the terminal: its program has not read the 4 MiB of input already waiting for it",
+  );
+  expect(await sent(page, id)).toBe("sleep\rls");
+});

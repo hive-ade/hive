@@ -889,6 +889,24 @@ test("a notice from the service is an error toast: it stays until dismissed", ()
   expect([notice(), noticeKind()]).toEqual(["No GitHub token for me", "error"]);
 });
 
+test("an error about a terminal is an error toast, once while it shows; another is answered where asked", () => {
+  const shown = () => useHive.getState().notices.map((n) => `${n.kind}:${n.text}`);
+  useHive.setState({ notices: [] });
+  // Q17: its input refused, its program not reading what already waits.
+  const refused = "Not sent to the terminal: its program has not read the 4 MiB";
+  apply({ type: "error", channel: 3, message: refused });
+  expect(shown()).toEqual([`error:${refused}`]);
+  apply({ type: "error", channel: 4, message: refused });
+  expect(shown()).toEqual([`error:${refused}`]);
+  // Not about a terminal: its request's own place says it, no toast.
+  apply({ type: "error", channel: 0, message: "not a worktree" });
+  apply({ type: "error", message: "not a folder project" });
+  expect(shown()).toEqual([`error:${refused}`]);
+  dismissNotice(useHive.getState().notices[0]?.id as number);
+  apply({ type: "error", channel: 3, message: refused });
+  expect(shown()).toEqual([`error:${refused}`]);
+});
+
 test("toasts: each has a kind; at most 3 show, the newest last; one is dismissed by its id", () => {
   const shown = () => useHive.getState().notices.map((n) => `${n.kind}:${n.text}`);
   showNotice("error", "a");

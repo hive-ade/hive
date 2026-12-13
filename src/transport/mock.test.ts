@@ -16,6 +16,7 @@ import {
   agentStatus,
   createMockTransport,
   ECHO_MARK,
+  INPUT_CAP,
   LOAD_STAGGER_MS,
   LOAD_START_MS,
   MOCK_ACCOUNTS_DIR,
@@ -649,6 +650,33 @@ test("each write to a terminal is recorded by its id, as sent (29.7)", async () 
   await transport.writeTerminal(9999, "nowhere");
   expect(MOCK_INPUT.get(id)).toEqual(["a", "ã\r"]);
   expect(MOCK_INPUT.has(9999)).toBe(false);
+});
+
+test("a program that reads nothing (`sleep`) holds 4 MiB typed, then refuses more (Q17)", async () => {
+  const { transport, messages, id, output } = await opened();
+  await transport.writeTerminal(id, "sleep\r");
+  const before = output();
+  MOCK_INPUT.delete(id);
+  // Up to the cap it is taken, unread and not echoed; "é" is two bytes.
+  await transport.writeTerminal(id, "x".repeat(INPUT_CAP - 3));
+  await transport.writeTerminal(id, "é");
+  await transport.writeTerminal(id, "y");
+  await tick();
+  expect(messages.filter((m) => m.type === "error")).toEqual([]);
+  expect(MOCK_INPUT.get(id)?.length).toBe(3);
+  expect(output()).toBe(before);
+  // Past it: refused, the app told on the terminal's channel.
+  await transport.writeTerminal(id, "z");
+  await tick();
+  expect(messages.filter((m) => m.type === "error")).toEqual([
+    {
+      type: "error",
+      channel: id,
+      message:
+        "Not sent to the terminal: its program has not read the 4 MiB of input already waiting for it",
+    },
+  ]);
+  expect(MOCK_INPUT.get(id)?.length).toBe(3);
 });
 
 test("`copy-files` stands in for files copied in Finder, as the app side reads them (18.3)", async () => {

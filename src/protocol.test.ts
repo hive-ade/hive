@@ -180,7 +180,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   bring_back_failed: { path: true, message: true },
   worktree_status: { path: true, status: true },
   files: { path: true, files: true, ignored: true, truncated: true },
-  error: { message: true },
+  error: { message: true, channel: true },
   changes: {
     path: true,
     base: true,
