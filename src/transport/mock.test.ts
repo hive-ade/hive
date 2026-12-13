@@ -679,6 +679,23 @@ test("a program that reads nothing (`sleep`) holds 4 MiB typed, then refuses mor
   expect(MOCK_INPUT.get(id)?.length).toBe(3);
 });
 
+test("more than 4 MiB written at once is refused whole, even to a shell that reads (32.8p)", async () => {
+  const { transport, messages, id, output } = await opened();
+  const before = output();
+  MOCK_INPUT.delete(id);
+  await transport.writeTerminal(id, "x".repeat(INPUT_CAP + 1));
+  await tick();
+  expect(messages.filter((m) => m.type === "error")).toEqual([
+    {
+      type: "error",
+      channel: id,
+      message: "Not sent to the terminal: more than 4 MiB at once, more than its input holds",
+    },
+  ]);
+  expect(MOCK_INPUT.has(id)).toBe(false);
+  expect(output()).toBe(before);
+});
+
 test("`copy-files` stands in for files copied in Finder, as the app side reads them (18.3)", async () => {
   const { transport, id } = await opened();
   expect(await transport.pastedFiles()).toBe("");

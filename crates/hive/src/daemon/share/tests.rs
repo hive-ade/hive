@@ -4532,9 +4532,10 @@ async fn input_its_program_does_not_read_is_refused_past_one_frame_whoever_drive
     let collaborator = ShareRole::Collaborator;
     let (bob, mut to_bob, _bob_out) = super::super::test_guest(&state, collaborator, None);
     bob.sent_worktree(&shared_repo);
-    // The program reads nothing: the owner's typing goes up to one frame...
-    state.input(&alice, 1, Input::Data(vec![b'x'; INPUT_CAP - 1].into()));
-    state.input(&alice, 1, Input::Data("y".into()));
+    // The program reads nothing: the owner's typing goes up to one frame, and nothing typed or a
+    // resize adds nothing to what is held...
+    state.input(&alice, 1, Input::Data(vec![b'x'; INPUT_CAP].into()));
+    state.input(&alice, 1, Input::Data("".into()));
     state.resize(&alice, 1, (90, 20)).await;
     assert!(drained_frames(&mut to_alice).0.is_empty());
     // ...and past it is refused, her app told on that terminal's channel.
@@ -4562,7 +4563,7 @@ async fn input_its_program_does_not_read_is_refused_past_one_frame_whoever_drive
         }
     }
     assert_eq!(queued.len(), INPUT_CAP);
-    assert!(queued.ends_with(b"xy"));
+    assert!(queued.iter().all(|&b| b == b'x'));
     state.end_sharing();
 }
 
@@ -5083,9 +5084,11 @@ async fn a_teammate_drivers_size_is_kept_within_what_a_page_shows() {
     bob.sent_worktree(&shared_repo);
     state.watch(&bob, 3, (5, 0)).await;
     state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    // Each taken by the PTY before the next (only the last size not applied yet is kept, 32.8p).
     state.resize(&bob, 3, (0, 0)).await;
+    assert_eq!(typed_now(&mut typed), ["2x1"]);
     state.resize(&bob, 3, (65535, 65535)).await;
-    assert_eq!(typed_now(&mut typed), ["2x1", "1000x500"]);
+    assert_eq!(typed_now(&mut typed), ["1000x500"]);
     let size = state.listed().get(&5).map(|t| (t.cols, t.rows));
     assert_eq!(size, Some((1000, 500)));
     state.end_sharing();

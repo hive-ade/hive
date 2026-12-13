@@ -351,4 +351,14 @@ test("a paste past what a program left unread is refused with a toast (Q17)", as
     "Not sent to the terminal: its program has not read the 4 MiB of input already waiting for it",
   );
   expect(await sent(page, id)).toBe("sleep\rls");
+  // More than 4 MiB at once: refused whole, never half sent (32.8p).
+  await page.evaluate(async (id) => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    terminal(id).paste("x".repeat(4 * 1024 * 1024 + 1));
+  }, id);
+  await expect(toasts).toContainText(
+    "Not sent to the terminal: more than 4 MiB at once, more than its input holds",
+  );
+  expect(await sent(page, id)).toBe("sleep\rls");
 });

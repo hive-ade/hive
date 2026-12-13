@@ -87,6 +87,8 @@ export const INPUT_CAP = 4 * 1024 * 1024;
 /** What the service says of input refused past `INPUT_CAP`. */
 const REFUSED =
   "Not sent to the terminal: its program has not read the 4 MiB of input already waiting for it";
+/** What the app side says of a paste bigger than `INPUT_CAP`, refused whole (32.8p). */
+const TOO_BIG = "Not sent to the terminal: more than 4 MiB at once, more than its input holds";
 
 /** `?mock=load`: when the first terminal's replay starts, and how much later each next one does. */
 export const LOAD_START_MS = 500;
@@ -2798,9 +2800,12 @@ export function createMockTransport(
     async writeTerminal(id, data) {
       const terminal = terminals.get(id);
       if (!terminal) return;
+      // More than a terminal's input holds at once: refused whole, as the app side does (32.8p).
+      const bytes = new TextEncoder().encode(data).length;
+      if (bytes > INPUT_CAP) return void later({ type: "error", channel: id, message: TOO_BIG });
       // A program that reads nothing (`sleep`): what is typed waits, up to the cap (Q17).
       if (terminal.unread !== undefined) {
-        const unread = terminal.unread + new TextEncoder().encode(data).length;
+        const unread = terminal.unread + bytes;
         if (unread > INPUT_CAP) return void later({ type: "error", channel: id, message: REFUSED });
         terminal.unread = unread;
         return void MOCK_INPUT.set(id, [...(MOCK_INPUT.get(id) ?? []), data]);

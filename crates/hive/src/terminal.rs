@@ -64,83 +64,135 @@ pub enum Input {
 /// dropped silently.
 pub const INPUT_CAP: usize = hive_protocol::MAX_PAYLOAD;
 
+/// What each input queued costs besides its bytes (32.8p): a flood of tiny inputs is bounded
+/// too. The queue holds [`INPUT_CAP`] and one input's cost, so one whole frame always fits it.
+pub const INPUT_ENTRY: usize = 64;
+
 /// What the app is told of input refused past [`INPUT_CAP`], shown in a toast.
 pub const INPUT_REFUSED: &str = "Not sent to the terminal: its program has not read the 4 MiB \
     of input already waiting for it";
 
+/// What a terminal's input queue and the task writing to its PTY share: what is queued (each
+/// input's bytes and [`INPUT_ENTRY`]), and the size asked last, not applied yet. Resizes are not
+/// queued: only the latest counts, applied as soon as the PTY is not being written to.
+#[derive(Default)]
+struct Shared {
+    queued: AtomicUsize,
+    size: std::sync::Mutex<Option<(u16, u16)>>,
+    resized: tokio::sync::Notify,
+}
+
+impl Shared {
+    fn size(&self) -> std::sync::MutexGuard<'_, Option<(u16, u16)>> {
+        self.size
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// A terminal's input queue (typing and resizes), as the registry keeps it: it counts the bytes
 /// typed that its PTY was not given yet, and refuses what would take them past [`INPUT_CAP`].
 pub struct Typing {
-    input: mpsc::UnboundedSender<Input>,
-    queued: Arc<AtomicUsize>,
+    data: mpsc::UnboundedSender<Bytes>,
+    shared: Arc<Shared>,
 }
 
 /// The other end of a [`Typing`], read by the task that writes to the PTY: each input it takes
 /// counts as queued until it asks for the next, once the PTY has it.
 pub struct Typed {
-    input: mpsc::UnboundedReceiver<Input>,
-    queued: Arc<AtomicUsize>,
-    /// The bytes of the input taken last, written by the time the next is asked for.
+    data: mpsc::UnboundedReceiver<Bytes>,
+    shared: Arc<Shared>,
+    /// What the input taken last cost, written by the time the next is asked for.
     writing: usize,
 }
 
 /// A terminal's input queue: its sending and its receiving end. It ends once the [`Typing`] is
 /// dropped.
 pub fn typing() -> (Typing, Typed) {
-    let (input, received) = mpsc::unbounded_channel();
-    let queued = Arc::<AtomicUsize>::default();
+    let (data, received) = mpsc::unbounded_channel();
+    let shared = Arc::<Shared>::default();
     let typing = Typing {
-        input,
-        queued: queued.clone(),
+        data,
+        shared: shared.clone(),
     };
     let typed = Typed {
-        input: received,
-        queued,
+        data: received,
+        shared,
         writing: 0,
     };
     (typing, typed)
 }
 
 impl Typing {
-    /// Queues `input` for the PTY: refused ([`INPUT_REFUSED`]) when its bytes would take what
-    /// is queued past [`INPUT_CAP`]; a resize always goes. A terminal that is gone takes it and
-    /// does nothing with it, as before.
+    /// Queues `input` for the PTY: refused ([`INPUT_REFUSED`]) when its cost would take what is
+    /// queued past [`INPUT_CAP`] (and one input's cost). Nothing typed is no input; a resize
+    /// always goes, in place of one not applied yet. A terminal that is gone takes it and does
+    /// nothing with it, as before.
     pub fn send(&self, input: Input) -> Result<(), &'static str> {
-        let len = match &input {
-            Input::Data(bytes) => bytes.len(),
-            Input::Resize { .. } => 0,
+        let bytes = match input {
+            Input::Data(bytes) => bytes,
+            Input::Resize { cols, rows } => {
+                *self.shared.size() = Some((cols, rows));
+                self.shared.resized.notify_one();
+                return Ok(());
+            }
         };
-        let room = |queued: usize| queued.checked_add(len).filter(|&n| n <= INPUT_CAP);
-        (self.queued)
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let cost = bytes.len() + INPUT_ENTRY;
+        let room = |queued: usize| queued.checked_add(cost).filter(|&n| n <= INPUT_BUDGET);
+        (self.shared.queued)
             .try_update(Ordering::Relaxed, Ordering::Relaxed, room)
             .map_err(|_| INPUT_REFUSED)?;
-        let _ = self.input.send(input);
+        // Its own copy: a slice of the connection's read buffer would keep all of that buffer.
+        if self.data.send(Bytes::copy_from_slice(&bytes)).is_err() {
+            self.shared.queued.fetch_sub(cost, Ordering::Relaxed);
+        }
         Ok(())
     }
 
-    /// The bytes queued and not yet written to the PTY.
+    /// What is queued and not yet written to the PTY: each input's bytes and [`INPUT_ENTRY`].
     pub fn queued(&self) -> usize {
-        self.queued.load(Ordering::Relaxed)
+        self.shared.queued.load(Ordering::Relaxed)
     }
 }
 
+/// What a terminal's input queue holds at most.
+const INPUT_BUDGET: usize = INPUT_CAP + INPUT_ENTRY;
+
 impl Typed {
-    /// The next input, once there is one; `None` once the [`Typing`] is dropped. What was taken
-    /// before no longer counts: the PTY has it by now.
+    /// The next input, once there is one: the size asked last first; `None` once the [`Typing`]
+    /// is dropped. What was taken before no longer counts: the PTY has it by now.
     pub async fn recv(&mut self) -> Option<Input> {
         let written = std::mem::take(&mut self.writing);
-        self.queued.fetch_sub(written, Ordering::Relaxed);
-        let input = self.input.recv().await?;
-        if let Input::Data(bytes) = &input {
-            self.writing = bytes.len();
+        self.shared.queued.fetch_sub(written, Ordering::Relaxed);
+        loop {
+            if let Some((cols, rows)) = self.shared.size().take() {
+                return Some(Input::Resize { cols, rows });
+            }
+            tokio::select! {
+                biased;
+                bytes = self.data.recv() => {
+                    let bytes = bytes?;
+                    self.writing = bytes.len() + INPUT_ENTRY;
+                    return Some(Input::Data(bytes));
+                }
+                () = self.shared.resized.notified() => {}
+            }
         }
-        Some(input)
     }
 
-    /// What is queued now, as a test reads it: still counted as queued, as nothing wrote it.
+    /// What is queued now, as a test reads it (typing, then the size asked last): still counted
+    /// as queued, as nothing wrote it.
     #[cfg(test)]
     pub fn try_recv(&mut self) -> Result<Input, mpsc::error::TryRecvError> {
-        self.input.try_recv()
+        let data = self.data.try_recv().map(Input::Data);
+        data.or_else(|empty| {
+            let size = self.shared.size().take();
+            size.map(|(cols, rows)| Input::Resize { cols, rows })
+                .ok_or(empty)
+        })
     }
 }
 
@@ -427,21 +479,25 @@ impl Output {
     /// terminal (26.16), starting with the output it wrote from offset `from` on: what the ring holds
     /// of it, or, once the ring no longer holds `from`, `TerminalReset` and the whole ring. The
     /// replay is the first output of 9.19's window afresh, and nothing the program writes
-    /// meanwhile is lost or sent twice (one lock). `None`, and nothing sent, for a terminal
-    /// that is not kept; else what the app's queue holds of it ([`Output::queue`]). One already
-    /// going to `to` does nothing, so a flood of `attach_terminal` never replays the ring into a
-    /// queue again; another connection's (a takeover's, before the replaced one detached) is
-    /// taken over, and that one's [`Output::detach`] then leaves it alone.
+    /// meanwhile is lost or sent twice (one lock). False, and nothing sent, for a terminal that
+    /// is not kept. What the app's queue holds of it ([`Output::queue`]) is given to `register`
+    /// before any of the replay is queued, so its writer counts every byte of it down (32.8p).
+    /// One already going to `to` does nothing (its count is registered already), so a flood of
+    /// `attach_terminal` never replays the ring into a queue again; another connection's (a
+    /// takeover's, before the replaced one detached) is taken over, and that one's
+    /// [`Output::detach`] then leaves it alone.
     pub fn reattach(
         &self,
         to: mpsc::UnboundedSender<Frame>,
-        channel: u32,
-        from: u64,
-    ) -> Option<Queue> {
+        (channel, from): (u32, u64),
+        register: impl FnOnce(Queue),
+    ) -> bool {
         let mut sink = self.sink();
-        let ring = sink.ring.as_ref()?;
+        let Some(ring) = &sink.ring else {
+            return false;
+        };
         if (sink.app.as_ref()).is_some_and(|(app, _)| app.same_channel(&to)) {
-            return Some(self.queue());
+            return true;
         }
         let replay = ring.since(from).unwrap_or_else(|| {
             let offset = ring.start();
@@ -450,22 +506,25 @@ impl Output {
             ring.since(offset).unwrap_or_default()
         });
         self.pace.send_replace(Pace::sent(replay.len()));
+        register(self.queue());
         for frame in frames(channel, replay) {
             let _ = to.send(frame);
         }
         sink.app = Some((to, channel));
-        Some(self.queue())
+        true
     }
 
     /// `to` drives this terminal from now on (29.14b): it is sent what its watch was not, from
     /// its offset there (from the ring's end when it did not watch it; a reset first, then the
     /// whole ring, when the ring no longer holds it), and only its acknowledgements pace the PTY;
     /// the app that drove, `was`, watches it from the ring's end, having been sent all of it.
-    /// `None`, and nothing changed, for a terminal with no ring; else what `to`'s queue holds of
-    /// it ([`Output::queue`]).
-    pub fn drive(&self, to: Driver, was: Option<Watcher>) -> Option<Queue> {
+    /// False, and nothing changed, for a terminal with no ring. What `to`'s queue holds of it
+    /// ([`Output::queue`]) is given to `register` before any of the replay is queued (32.8p).
+    pub fn drive(&self, to: Driver, was: Option<Watcher>, register: impl FnOnce(Queue)) -> bool {
         let mut sink = self.sink();
-        let ring = sink.ring.as_ref()?;
+        let Some(ring) = &sink.ring else {
+            return false;
+        };
         let (start, end) = (ring.start(), ring.end());
         let from = sink.fanout.offset(to.key).unwrap_or(end);
         let replay = match ring.since(from) {
@@ -479,6 +538,7 @@ impl Output {
         sink.fanout.unwatch(to.key);
         sink.watchers.retain(|w| w.key != to.key);
         self.pace.send_replace(Pace::sent(replay.len()));
+        register(self.queue());
         for frame in frames(to.channel, replay) {
             let _ = to.frames.send(frame);
         }
@@ -488,7 +548,7 @@ impl Output {
             sink.watchers.retain(|w| w.key != was.key);
             sink.watchers.push(was);
         }
-        Some(self.queue())
+        true
     }
 
     /// Gives the terminal a ring from now on, when it has none: a shared service's (29.14a), so
@@ -582,8 +642,10 @@ pub fn spawn(
 
 /// A new PTY, both its ends close-on-exec from the moment they are opened (R32.5.9): a process
 /// another thread spawns meanwhile (a language server, git) never inherits either.
-/// `pty_process::open` sets it on the master only after `grantpt` and `unlockpt`, and never on
-/// the terminal end. The shell still gets the terminal end: spawning makes it its 0, 1 and 2.
+/// `pty_process::open` opens the master without it (`posix_openpt` cannot ask for it on macOS)
+/// and sets it only after `grantpt` and `unlockpt`: a spawn in between inherited the master. Its
+/// terminal end was already opened close-on-exec (std's `OpenOptions`), as here. The shell
+/// still gets the terminal end: spawning makes it its 0, 1 and 2.
 #[cfg(unix)]
 pub(crate) fn open_pty() -> pty_process::Result<(pty_process::Pty, pty_process::Pts)> {
     use nix::fcntl::{FcntlArg, OFlag, fcntl, open};
@@ -1697,22 +1759,23 @@ mod tests {
         let (_output, writer) = pty.into_split();
         let (typing, typed) = typing();
         let fed = tokio::spawn(feed(writer, typed));
-        // Pasting under the cap goes, up to the cap itself (the first paste more than the PTY's
-        // buffer takes, so it is never all written).
-        let mebibyte = Bytes::from(vec![b'x'; 1024 * 1024]);
-        for _ in 0..3 {
-            typing.send(Input::Data(mebibyte.clone())).unwrap();
-        }
-        typing.send(Input::Data(mebibyte.slice(3..))).unwrap();
-        typing.send(Input::Data("ls\r".into())).unwrap();
+        // One whole frame goes (more than the PTY's buffer takes, so it is never all written).
+        typing
+            .send(Input::Data(Bytes::from(vec![b'x'; INPUT_CAP])))
+            .unwrap();
         // The program reads none of it: it stays queued, all of it, and no more is taken.
         tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(typing.queued(), INPUT_CAP);
+        assert_eq!(typing.queued(), INPUT_CAP + INPUT_ENTRY);
         assert_eq!(typing.send(Input::Data("y".into())), Err(INPUT_REFUSED));
-        assert_eq!(typing.queued(), INPUT_CAP);
-        // A resize is no input: it goes.
-        typing.send(Input::Resize { cols: 90, rows: 20 }).unwrap();
-        // The program reads it all: the queue empties, and input goes again.
+        // Nothing typed is no input, and resizes are not queued: however many, the queue holds
+        // no more (32.8p).
+        for cols in 80..1080 {
+            typing.send(Input::Data(Bytes::new())).unwrap();
+            typing.send(Input::Resize { cols, rows: 20 }).unwrap();
+        }
+        assert_eq!(typing.queued(), INPUT_CAP + INPUT_ENTRY);
+        // The program reads it all: the queue empties, the last size applies, and input goes
+        // again.
         let mut reading =
             std::fs::File::from(std::os::fd::AsFd::as_fd(&pts).try_clone_to_owned().unwrap());
         let read = tokio::task::spawn_blocking(move || {
@@ -1721,8 +1784,7 @@ mod tests {
         });
         let all = tokio::time::timeout(Duration::from_secs(20), read).await;
         let all = all.unwrap().unwrap().unwrap();
-        let (pasted, typed) = all.split_at(INPUT_CAP - 3);
-        assert!(pasted.iter().all(|&b| b == b'x') && typed == b"ls\r");
+        assert!(all.iter().all(|&b| b == b'x'));
         // Looked at every 10 ms (once at least: it may be empty already), for 20 s at most; the
         // writing task runs on another of the runtime's threads meanwhile.
         let looks = (0..2000).take_while(|_| {
@@ -1731,12 +1793,71 @@ mod tests {
             left != 0
         });
         assert!(looks.count() < 2000, "{} still queued", typing.queued());
+        let size = || {
+            let mut size = nix::libc::winsize {
+                ws_row: 0,
+                ws_col: 0,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
+            let fd = std::os::fd::AsRawFd::as_raw_fd(&pts);
+            // SAFETY: `TIOCGWINSZ` writes one `winsize` to the pointer given, a live one.
+            unsafe { nix::libc::ioctl(fd, nix::libc::TIOCGWINSZ, &mut size) };
+            (size.ws_col, size.ws_row)
+        };
+        let looks = (0..2000).take_while(|_| {
+            let now = size();
+            std::thread::sleep(Duration::from_millis(10));
+            now != (1079, 20)
+        });
+        assert!(looks.count() < 2000, "{:?}", size());
         assert_eq!(typing.send(Input::Data("y".into())), Ok(()));
         drop(typing);
         tokio::time::timeout(Duration::from_secs(20), fed)
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_input_queue_charges_each_input_keeps_one_size_and_holds_no_read_buffer() {
+        let (typing, mut typed) = typing();
+        // Each input costs its bytes and `INPUT_ENTRY`; nothing typed costs nothing.
+        typing.send(Input::Data("ab".into())).unwrap();
+        typing.send(Input::Data(Bytes::new())).unwrap();
+        assert_eq!(typing.queued(), 2 + INPUT_ENTRY);
+        // A copy is queued: a byte of a connection's read buffer never keeps the whole buffer.
+        let buffer = Bytes::from(vec![b'c'; 4096]);
+        typing.send(Input::Data(buffer.slice(..1))).unwrap();
+        assert!(buffer.is_unique());
+        assert_eq!(typing.queued(), 3 + 2 * INPUT_ENTRY);
+        // Sizes asked while it waits: only the last is taken, before the typing still queued.
+        for cols in 1..=50 {
+            typing.send(Input::Resize { cols, rows: 9 }).unwrap();
+        }
+        let next = typed.recv().await;
+        assert!(matches!(next, Some(Input::Resize { cols: 50, rows: 9 })));
+        assert!(matches!(typed.recv().await, Some(Input::Data(b)) if b == "ab"));
+        // What was taken before counts no more once the next is asked for.
+        assert!(matches!(typed.recv().await, Some(Input::Data(b)) if b == "c"));
+        assert_eq!(typing.queued(), 1 + INPUT_ENTRY);
+        // A size asked while it waits for input is taken at once.
+        let waiting = tokio::spawn(async move { (typed.recv().await, typed) });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        typing.send(Input::Resize { cols: 7, rows: 3 }).unwrap();
+        let (next, typed) = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(next, Some(Input::Resize { cols: 7, rows: 3 })));
+        assert_eq!(typing.queued(), 0);
+        // Its end gone, input sent counts nothing; and it ends once its sender is dropped.
+        drop(typed);
+        typing.send(Input::Data("lost".into())).unwrap();
+        assert_eq!(typing.queued(), 0);
+        let (typing, mut typed) = super::typing();
+        drop(typing);
+        assert!(typed.recv().await.is_none());
     }
 
     /// Whether `send` is still waiting for acknowledgements.
@@ -1822,13 +1943,23 @@ mod tests {
         let kept = Output::new(3, frames.clone(), true);
         assert!(flows(kept.send(b"abc")).await);
         let before = kept.queue();
-        let (again, _requeued) = mpsc::unbounded_channel();
-        let after = kept.reattach(again.clone(), 3, 1).unwrap();
+        let (again, requeued) = mpsc::unbounded_channel();
+        // Its count is given before any of the replay is queued, all of the replay in it, so
+        // its writer never writes a byte it does not count down.
+        let registered = std::cell::RefCell::new(None);
+        let register = |queue: Queue| {
+            assert!(requeued.is_empty());
+            *registered.borrow_mut() = Some(queue);
+        };
+        assert!(kept.reattach(again.clone(), (3, 1), register));
+        assert_eq!(requeued.len(), 1);
+        let after = registered.take().unwrap();
         assert_eq!((before.queued(), after.queued()), (3, 2));
         before.written(3);
         assert_eq!((before.queued(), after.queued()), (0, 2));
-        // Attached already by this app: the same count.
-        assert_eq!(kept.reattach(again.clone(), 3, 0).unwrap().queued(), 2);
+        // Attached already by this app: nothing replayed, its count as it was.
+        assert!(kept.reattach(again.clone(), (3, 0), drop));
+        assert_eq!((requeued.len(), kept.queue().queued()), (1, 2));
         // Detached, it counts nothing: a pump waiting on the gone app's queue goes on.
         assert!(flows(kept.send(&vec![b'z'; HIGH_WATER - 2])).await);
         let send = kept.send(b"!");
@@ -1889,7 +2020,7 @@ mod tests {
         // Attached again (26.16) by an app that has it all: nothing replayed, and output
         // reaches the new app, under the window afresh.
         let (again, mut requeued) = mpsc::unbounded_channel();
-        assert!(output.reattach(again, 3, total).is_some());
+        assert!(output.reattach(again, (3, total), drop));
         assert!(flows(output.send(&vec![b'f'; HIGH_WATER])).await);
         output.control(&hive_protocol::Control::CloseTerminal);
         let send = output.send(b"g");
@@ -1931,7 +2062,7 @@ mod tests {
         let (start, end) = (over as u64, (RING + over) as u64);
         let attach = |from: u64| {
             let (app, mut queued) = mpsc::unbounded_channel();
-            assert!(output.reattach(app.clone(), 5, from).is_some());
+            assert!(output.reattach(app.clone(), (5, from), drop));
             output.detach(&app);
             replayed(&mut queued)
         };
@@ -1961,7 +2092,7 @@ mod tests {
         }
         // The replay counts against the window: past the high water, the program waits.
         let (app, mut queued) = mpsc::unbounded_channel();
-        assert!(output.reattach(app.clone(), 5, 0).is_some());
+        assert!(output.reattach(app.clone(), (5, 0), drop));
         let send = output.send(b"x");
         tokio::pin!(send);
         assert!(waits(&mut send).await);
@@ -1971,7 +2102,7 @@ mod tests {
         let last = replayed(&mut queued).pop();
         assert_eq!(last, Some((5, Ok(b"x".to_vec()))));
         // Attached already by this app: nothing is replayed, the window stays.
-        assert!(output.reattach(app.clone(), 5, 0).is_some());
+        assert!(output.reattach(app.clone(), (5, 0), drop));
         assert!(queued.try_recv().is_err());
         assert_eq!(output.pace.borrow().unacked, 1);
         assert!(flows(output.send(b"y")).await);
@@ -1981,7 +2112,7 @@ mod tests {
         // attached.
         let (new, mut new_queued) = mpsc::unbounded_channel();
         let from = end + 2 - 1;
-        assert!(output.reattach(new.clone(), 9, from).is_some());
+        assert!(output.reattach(new.clone(), (9, from), drop));
         assert_eq!(replayed(&mut new_queued), [(9, Ok(b"y".to_vec()))]);
         assert_eq!(output.pace.borrow().unacked, 1);
         output.detach(&app);
@@ -2003,7 +2134,7 @@ mod tests {
         let output = Output::new(1, frames.clone(), false);
         // Nothing to reattach: it is not taken by another app.
         let (other, mut other_queued) = mpsc::unbounded_channel();
-        assert!(output.reattach(other, 1, 0).is_none());
+        assert!(!output.reattach(other, (1, 0), drop));
         assert!(other_queued.try_recv().is_err());
         assert_eq!(output.kept(Ring::end), None);
         drop(queued);
@@ -2105,7 +2236,7 @@ mod tests {
             frames: frames.clone(),
             channel: 3,
         };
-        assert!(plain.drive(driver(&to), None).is_none());
+        assert!(!plain.drive(driver(&to), None, drop));
         // Watched from the start, then handed over: what its window had no room for comes.
         let output = Output::new(1, frames, true);
         let (watching, mut watched) = mpsc::unbounded_channel();
@@ -2134,7 +2265,7 @@ mod tests {
             queued: Arc::default(),
         };
         assert!(output.watch(another, u64::MAX));
-        assert!(output.drive(driver(&watching), None).is_some());
+        assert!(output.drive(driver(&watching), None, drop));
         assert!(flows(output.send(b"on")).await);
         caught_up(&output);
         let frame = others.try_recv().unwrap();
@@ -2158,7 +2289,7 @@ mod tests {
             frames: next,
             channel: 6,
         };
-        assert!(output.drive(other, Some(was)).is_some());
+        assert!(output.drive(other, Some(was), drop));
         while others.try_recv().is_ok() {}
         while watched.try_recv().is_ok() {}
         // A chunk large enough not to wait for their queues.
@@ -2181,7 +2312,11 @@ mod tests {
             assert!(flows(behind.send(&chunk)).await);
             caught_up(&behind);
         }
-        assert!(behind.drive(driver(&late), None).is_some());
+        // Its count is given before any of the replay is queued (only the reset is), with all of
+        // the replay in it (32.8p).
+        let register = |queue: Queue| assert_eq!((late_rx.len(), queue.queued()), (1, RING));
+        assert!(behind.drive(driver(&late), None, register));
+        assert!(late_rx.len() > 1);
         let first = late_rx.try_recv().unwrap().to_control().unwrap();
         assert!(
             matches!(first, hive_protocol::Control::TerminalReset { .. }),

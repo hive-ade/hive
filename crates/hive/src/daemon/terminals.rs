@@ -317,9 +317,11 @@ impl State {
                 if self.attach_watching(session, (channel, terminal), &output, from) {
                     return;
                 }
-                if let Some(queue) = output.reattach(session.terminal.clone(), channel, from) {
+                // Its writer counts the replay down from the first byte: registered before any
+                // is queued.
+                let register = |queue| session.spectating.drive(channel, (terminal, queue));
+                if output.reattach(session.terminal.clone(), (channel, from), register) {
                     session.channels().map(channel, terminal);
-                    session.spectating.drive(channel, (terminal, queue));
                     self.reattached(terminal, session);
                     return;
                 }
