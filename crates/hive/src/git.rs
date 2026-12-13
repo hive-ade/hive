@@ -322,14 +322,14 @@ impl Kept {
     }
 }
 
-/// Runs `work` on a thread of its own that is never waited for; whether one started (no thread
-/// is no panic: it would end the service).
-fn detached(work: impl FnOnce() + Send + 'static) -> bool {
+/// Runs `work` on a thread of its own that is never waited for. Without a thread (no panic: it
+/// would end the service), `work` is dropped unrun.
+fn detached(work: impl FnOnce() + Send + 'static) {
     #[cfg(test)]
     if NO_THREADS.get() {
-        return false;
+        return;
     }
-    std::thread::Builder::new().spawn(work).is_ok()
+    let _ = std::thread::Builder::new().spawn(work);
 }
 
 #[cfg(test)]
@@ -1080,7 +1080,7 @@ mod tests {
         assert_eq!(done.unwrap().out, b"1\n2\n3\n4\n5\n6\n");
         // One that never stops is read until the command's time, then abandoned.
         let (started, time) = (Instant::now(), Duration::from_secs(1));
-        let done = aliased(tmp.path(), &write(1000), Stdout::Max(10_000), time).unwrap();
+        let done = aliased(tmp.path(), &write(100), Stdout::Max(10_000), time).unwrap();
         assert!(started.elapsed() < time * 3, "{:?}", started.elapsed());
         assert!(done.out.starts_with(b"1\n2\n3\n"), "{:?}", done.out);
         assert!(done.out.len() < 100, "{:?}", done.out);
