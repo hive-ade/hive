@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use super::*;
-use crate::github::{Lists, Repo};
+#[cfg(unix)]
+use crate::github::Lists;
+use crate::github::Repo;
 
 fn repo() -> Repo {
     Repo {

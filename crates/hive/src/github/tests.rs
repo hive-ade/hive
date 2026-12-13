@@ -562,12 +562,10 @@ fn a_fetch_that_panics_leaves_its_list_free() {
         scope.spawn(|| {
             let fetch = || {
                 began.send(()).unwrap();
-                for _ in 0..10_000 {
+                let _ = (0..10_000).find(|_| {
                     std::thread::sleep(Duration::from_millis(1));
-                    if lists.waits.load(std::sync::atomic::Ordering::SeqCst) > 0 {
-                        break;
-                    }
-                }
+                    lists.waits.load(std::sync::atomic::Ordering::SeqCst) > 0
+                });
                 panic!("gh panicked")
             };
             let fetched = std::panic::AssertUnwindSafe(|| lists.get("w", false, fetch));
