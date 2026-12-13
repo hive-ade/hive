@@ -27,12 +27,24 @@ const OUTPUT_LIMIT: u64 = 16_777_216; // 16 MiB
 /// folder project, 23.1), `dir` is in no repository and is searched as the work tree of that
 /// empty one ([`git::command_in`]). Git is stopped as soon as it printed one match more than
 /// are kept, or `stop` says so (a newer search replaced this one: an error of kind
-/// `Interrupted`); within [`git::TIME_LIMIT`].
+/// `Interrupted`), or at [`git::TIME_LIMIT`]: the matches found by then are the answer,
+/// `truncated`.
 pub fn search(
     dir: &Path,
     plain: Option<&Path>,
     query: &str,
     stop: &dyn Fn() -> bool,
+) -> io::Result<(Vec<SearchMatch>, bool)> {
+    search_within(dir, plain, query, stop, git::TIME_LIMIT)
+}
+
+/// [`search`] cut at `time`; git is killed a grace later if it did not stop by then.
+fn search_within(
+    dir: &Path,
+    plain: Option<&Path>,
+    query: &str,
+    stop: &dyn Fn() -> bool,
+    time: std::time::Duration,
 ) -> io::Result<(Vec<SearchMatch>, bool)> {
     if query.trim().is_empty() || query.len() > QUERY_LIMIT || query.contains(['\n', '\r']) {
         return Err(io::Error::other(format!(
@@ -67,19 +79,14 @@ pub fn search(
     command.args(&args);
     let keep = git::Stdout::Cut(OUTPUT_LIMIT);
     let (mut records, mut stopped) = (Records::default(), false);
+    // Asked after each read and every poll: cut at `time`, before git's own limit.
+    let late = std::time::Instant::now() + time;
     let mut enough = |out: &[u8]| {
         stopped = stop();
-        stopped || records.past_limit(out)
+        stopped || records.past_limit(out) || std::time::Instant::now() >= late
     };
-    let ran = git::ran_until(
-        command,
-        "git",
-        &args,
-        &[],
-        keep,
-        git::TIME_LIMIT,
-        &mut enough,
-    )?;
+    let limit = time + git::OUTPUT_GRACE;
+    let ran = git::ran_until(command, "git", &args, &[], keep, limit, &mut enough)?;
     if stopped {
         let replaced = "a newer search replaced this one";
         return Err(io::Error::new(io::ErrorKind::Interrupted, replaced));
@@ -364,19 +371,19 @@ mod tests {
         assert_eq!(matches[14], found("long.txt", 15, &text));
     }
 
-    /// The search's git within [`git::TIME_LIMIT`] (R32.2.2), stopped by a newer search
-    /// (R32.2.7).
+    /// The search's git stopped at its time (R32.2.2), its matches by then the answer, or by a
+    /// newer search (R32.2.7), an error.
     #[cfg(unix)]
     #[test]
-    fn a_hung_or_replaced_search_is_an_error_and_its_git_stopped() {
+    fn a_hung_or_replaced_search_stops_its_git() {
         use crate::git::fake::{self, Act};
         let dir = tempfile::tempdir().unwrap();
         repo(dir.path(), &[("a.txt".into(), "needle\n".into())]);
         let hung = fake::on("grep", Act::Hang);
-        let started = std::time::Instant::now();
-        let err = search(dir.path(), None, "needle", &never).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
-        assert!(started.elapsed() < git::TIME_LIMIT * 2, "not killed");
+        let (started, time) = (std::time::Instant::now(), std::time::Duration::from_secs(1));
+        let none = search_within(dir.path(), None, "needle", &never, time).unwrap();
+        assert_eq!(none, (vec![], true));
+        assert!(started.elapsed() < time * 3, "not stopped");
         assert!(fake::ended(hung.hung()), "left running");
         // Replaced: stopped as soon as it is told (it is asked while git prints nothing).
         let started = std::time::Instant::now();
@@ -402,5 +409,12 @@ mod tests {
         );
         assert_eq!(found_, (vec![found("a.txt", 1, "needle")], false));
         drop(held);
+        // Past its time once it printed matches: those, `truncated`.
+        let stalled = fake::on("grep", Act::Stall);
+        let started = std::time::Instant::now();
+        let some = search_within(dir.path(), None, "needle", &never, time).unwrap();
+        assert_eq!(some, (vec![found("a.txt", 1, "needle")], true));
+        assert!(started.elapsed() >= time, "cut before its time");
+        assert!(fake::ended(stalled.hung()), "left running");
     }
 }
