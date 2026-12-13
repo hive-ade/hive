@@ -23,10 +23,19 @@ impl Files {
         self.0.borrow_mut().remove(file);
     }
 
+    /// `file` resolves into `.git` now: its read is refused as `file::open_outside_git` does.
+    fn linked_into_git(&self, file: &str) {
+        let err = io::Error::other(crate::file::InGit);
+        self.0.borrow_mut().insert(file.to_owned(), Err(err));
+    }
+
     fn read(&self, file: &str) -> io::Result<Option<Vec<u8>>> {
         match self.0.borrow().get(file) {
             None => Ok(None),
             Some(Ok(bytes)) => Ok(Some(bytes.clone())),
+            Some(Err(err)) if crate::file::refused_in_git(err) => {
+                Err(io::Error::other(crate::file::InGit))
+            }
             Some(Err(err)) => Err(io::Error::other(err.to_string())),
         }
     }
@@ -259,6 +268,84 @@ fn a_file_that_cannot_be_read_keeps_its_comments_where_they_were() {
     assert_eq!(std::fs::read(fx.store()).unwrap(), saved);
 }
 
+/// 32.19: a commented file that resolves into `.git` now (a link there) keeps none of the lines
+/// its comments quoted, saved or listed; out of it again, they are found and quote it again.
+#[test]
+fn a_file_now_in_git_keeps_none_of_its_comments_lines() {
+    let fx = Fixture::new();
+    fx.files.set("a.rs", &text(&numbered(10)));
+    fx.files.set("b.rs", "fn b() {}\n");
+    fx.add("a.rs", 4, 5, "why?").unwrap();
+    fx.add("b.rs", 1, 1, "and this").unwrap();
+    fx.files.linked_into_git("a.rs");
+    let listed = fx.list();
+    let lines = |c: &ReviewComment| (c.code.len(), c.before.len(), c.after.len());
+    assert_eq!(lines(&listed[0]), (0, 0, 0));
+    assert_eq!(
+        (listed[0].from, listed[0].to, listed[0].outdated),
+        (4, 5, true)
+    );
+    let saved = std::fs::read_to_string(fx.store()).unwrap();
+    assert!(!saved.contains("line_"), "{saved}");
+    // The other file's are as they were.
+    assert_eq!(listed[1].code, ["fn b() {}"]);
+    assert!(!listed[1].outdated);
+    // Out of `.git`, unchanged: placed and quoted again.
+    fx.files.set("a.rs", &text(&numbered(10)));
+    let back = fx.list();
+    assert_eq!(lines(&back[0]), (2, 3, 3));
+    assert_eq!(
+        back[0].code,
+        strings(&["let line_4 = 4;", "let line_5 = 5;"])
+    );
+    assert!(!back[0].outdated);
+}
+
+/// 32.19: a comment a teammate does not see (on a file in `.git`) is to them as one that does
+/// not exist: neither resolved, edited nor deleted, its author's though it is; the owner's
+/// requests change it.
+#[test]
+fn a_teammate_changes_no_comment_it_does_not_see() {
+    let fx = Fixture::new();
+    fx.files.set(".git/config", "[core]\n");
+    fx.files.set("a.rs", &text(&numbered(5)));
+    fx.add(".git/config", 1, 1, "hidden").unwrap();
+    fx.add("a.rs", 1, 1, "seen").unwrap();
+    let owner = Asking {
+        owner: true,
+        ..ana()
+    };
+    let read = |file: &str| fx.files.read(file);
+    let handle = |request| fx.comments.handle_changed(&fx.worktree, &read, request);
+    let resolve = |id, by: &Asking| Request::Resolve {
+        id,
+        resolved: true,
+        by: by.clone(),
+    };
+    let edit = |id, by: &Asking| Request::Edit {
+        id,
+        body: "changed".into(),
+        by: by.clone(),
+        ms: 7,
+    };
+    let delete = |id, by: &Asking| Request::Delete { id, by: by.clone() };
+    assert!(ana().sees(&fx.list()[1]) && !ana().sees(&fx.list()[0]));
+    assert!(!handle(resolve(1, &ana())).unwrap().1);
+    let err = handle(edit(1, &ana())).unwrap_err().to_string();
+    assert_eq!(err, "it was deleted");
+    assert!(!handle(delete(1, &ana())).unwrap().1);
+    assert_eq!(fx.list()[0].body, "hidden");
+    assert!(!fx.list()[0].resolved);
+    // The one she sees, she changes.
+    assert!(handle(resolve(2, &ana())).unwrap().1);
+    // The owner changes the hidden one.
+    assert!(handle(resolve(1, &owner)).unwrap().1);
+    assert_eq!(handle(edit(1, &owner)).unwrap().0[0].body, "changed");
+    let (left, changed) = handle(delete(1, &owner)).unwrap();
+    assert!(changed);
+    assert_eq!(left.iter().map(|c| c.id).collect::<Vec<_>>(), [2]);
+}
+
 #[test]
 fn an_outdated_comment_is_found_by_its_text_only() {
     let fx = Fixture::new();
@@ -310,6 +397,7 @@ fn resolved_comments_stay_listed_and_deleted_ones_go() {
         .handle(Request::Resolve {
             id: 1,
             resolved: true,
+            by: ana(),
         })
         .unwrap();
     assert_eq!(
@@ -320,6 +408,7 @@ fn resolved_comments_stay_listed_and_deleted_ones_go() {
         .handle(Request::Resolve {
             id: 1,
             resolved: false,
+            by: ana(),
         })
         .unwrap();
     assert!(!open[0].resolved);
@@ -327,7 +416,8 @@ fn resolved_comments_stay_listed_and_deleted_ones_go() {
     assert_eq!(
         fx.handle(Request::Resolve {
             id: 9,
-            resolved: true
+            resolved: true,
+            by: ana(),
         })
         .unwrap(),
         open
@@ -755,12 +845,14 @@ fn a_request_that_changes_nothing_says_so() {
     assert!(!handle(Request::Delete { id: 9, by: ana() }));
     assert!(!handle(Request::Resolve {
         id: 9,
-        resolved: true
+        resolved: true,
+        by: ana(),
     }));
     assert!(!handle(Request::List));
     assert!(handle(Request::Resolve {
         id: 1,
-        resolved: true
+        resolved: true,
+        by: ana(),
     }));
     assert!(handle(Request::Delete { id: 1, by: ana() }));
 }

@@ -24,7 +24,7 @@ mod terminals;
 mod usage;
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{File, TryLockError};
 use std::io;
@@ -47,7 +47,7 @@ use crate::files::{Listing, Watcher};
 use crate::paths::Paths;
 use crate::power;
 use crate::projects::{self, Projects};
-use crate::registry::Registry;
+use crate::registry::{Changed, Registry};
 use crate::scripts::{self, Ports};
 use crate::session_watch;
 use crate::sessions::{self, Sessions};
@@ -606,6 +606,10 @@ struct State {
     owned: std::sync::Mutex<Vec<String>>,
     /// Woken when the current space's projects change, so their registries are watched.
     refollow: tokio::sync::Notify,
+    /// Woken when another space becomes the current one: as [`State::refollow`], and its
+    /// worktrees get their health (D19.3); a project added or removed has its statuses
+    /// already (R32.2.3).
+    space_switched: tokio::sync::Notify,
     /// Woken when the app asks for the sessions, so the accounts' Claude folders are watched.
     sessions_follow: tokio::sync::Notify,
     /// Woken when an agent of Hive's terminals is detected or ends, so the list (its `running`)
@@ -761,6 +765,7 @@ impl State {
             sent: Default::default(),
             owned: Default::default(),
             refollow: Default::default(),
+            space_switched: Default::default(),
             sessions_follow: Default::default(),
             sessions_poke: Default::default(),
             changing: Mutex::new(()),
@@ -925,14 +930,27 @@ impl State {
     /// The one place the followed projects' worktrees are known to have changed outside
     /// Hive's own requests: a worktree hook, or git's registry (9.36). Each session gets the
     /// projects again, with health, unless they are what it has (both saw the same change);
-    /// a teammate's, those of the shared spaces only.
-    async fn worktrees_changed(&self) {
+    /// a teammate's, those of the shared spaces only. Only the projects `changed` names are
+    /// listed and checked again (R32.2.4); the current space's others carry the statuses last
+    /// sent, which the health tick keeps current.
+    async fn worktrees_changed(&self, changed: Changed) {
         // One change at a time, so the second of two at once sees what the first sent.
         let _turn = self.changing.lock().await;
         let sessions = self.apps.all();
         let scope = self.scope(&sessions);
         let reply = tokio::task::block_in_place(|| {
-            self.projects.forget();
+            let fresh = match changed {
+                Changed::Every => {
+                    self.projects.forget();
+                    None
+                }
+                Changed::Roots(mut ids) => {
+                    ids.iter().for_each(|id| self.projects.forget_one(id));
+                    // Those git could not list try again, as at any change before.
+                    ids.extend(self.projects.forget_failed());
+                    Some(ids)
+                }
+            };
             let projects = self.projects.list();
             // A worktree removed, a project no longer followed: its language servers end.
             let followed = (projects.iter())
@@ -947,7 +965,8 @@ impl State {
                 return None;
             }
             let mut reply = Control::Projects { projects };
-            self.with_health(&mut reply, unknown.len() == sessions.len());
+            let all = unknown.len() == sessions.len();
+            self.with_health_of(&mut reply, all, fresh.as_ref());
             Some((reply, unknown))
         });
         if let Some((reply, unknown)) = reply {
@@ -957,12 +976,40 @@ impl State {
         }
     }
 
+    /// What a `WorktreeCreate` or `WorktreeRemove` hook changed (R32.2.4): the project of the
+    /// first of `places` (its worktree, then the agent's `cwd`) that a followed repository
+    /// holds; every project when none does. Lists the projects not known yet (git).
+    fn hooked(&self, places: &[Option<String>]) -> Changed {
+        let projects = self.projects.list();
+        let holder = |place: &String| {
+            // A worktree removed is no folder any more: its path, as listed.
+            let listed = (projects.iter()).find(|p| p.worktrees.iter().any(|w| &w.path == place));
+            listed.or_else(|| projects::holder(&projects, Path::new(place)).map(|(p, _)| p))
+        };
+        let found = places.iter().flatten().find_map(holder);
+        let Some(found) = found.filter(|p| !p.group) else {
+            return Changed::Every;
+        };
+        // Every project of that repository (one followed twice), as the registry maps its
+        // git dir: the same main worktree.
+        let main = |p: &Project| (p.worktrees.iter().find(|w| w.main)).map(|w| w.path.clone());
+        let same = |p: &&Project| main(p).is_some() && main(p) == main(found);
+        let ids = projects.iter().filter(same).map(|p| p.id.clone());
+        Changed::Roots(ids.chain([found.id.clone()]).collect())
+    }
+
     /// Gives the worktrees of the projects in a reply their status (git, so on a blocking
     /// thread). A list of every space's projects gets only the current space's (D19.3): no
     /// view shows another's, which a space switch refreshes. Each session notes the projects
     /// it is sent as it is sent them ([`Session::reply`]); the statuses are noted as the apps'
     /// only when the reply goes to `all` of them, so none misses a status it was not sent.
     fn with_health(&self, reply: &mut Control, all: bool) {
+        self.with_health_of(reply, all, None);
+    }
+
+    /// [`State::with_health`]; with `fresh`, the current space's projects not in it whose
+    /// every worktree had a status sent get those instead (R32.2.4), with no git run.
+    fn with_health_of(&self, reply: &mut Control, all: bool, fresh: Option<&BTreeSet<String>>) {
         let (projects, every) = match reply {
             Control::Projects { projects } => (projects.as_mut_slice(), true),
             Control::ProjectAdded { project }
@@ -975,13 +1022,37 @@ impl State {
         };
         // The owner's current space's, and each teammate's selected one's (29.13b).
         let selected: Vec<String> = (self.apps.all().iter()).filter_map(|s| s.space()).collect();
-        for project in projects {
+        let mut checked = Vec::new();
+        for project in projects.iter_mut() {
             let shown = |space: &String| self.projects.in_space(project, space);
-            if !every || self.projects.in_current(project) || selected.iter().any(shown) {
-                health::fill(project);
+            let current = self.projects.in_current(project);
+            let wanted = !every || current || selected.iter().any(shown);
+            // Unchanged, and kept current by the tick (only the current space's is).
+            let kept = fresh.is_some_and(|fresh| !fresh.contains(&project.id)) && current;
+            if wanted && !(kept && self.last_sent(project)) {
+                checked.push(project);
             }
-            all.then(|| self.note_sent(project));
         }
+        health::fill(checked);
+        if all {
+            projects.iter().for_each(|project| self.note_sent(project));
+        }
+    }
+
+    /// Gives `project`'s worktrees the statuses last sent, when every one had one: whether it
+    /// did (else nothing changes).
+    fn last_sent(&self, project: &mut Project) -> bool {
+        let sent = self.sent();
+        let known: Option<Vec<_>> = (project.worktrees.iter())
+            .map(|w| sent.get(&w.path))
+            .collect();
+        let Some(known) = known else {
+            return false;
+        };
+        for (w, status) in project.worktrees.iter_mut().zip(known) {
+            w.status = status;
+        }
+        true
     }
 
     /// The statuses of `project`'s worktrees are the apps' from now on.
@@ -1129,15 +1200,12 @@ impl State {
         projects: &[Project],
         only: Option<(&str, Option<changes::Totals>)>,
     ) -> Vec<Control> {
+        let shared: Vec<&Project> = projects.iter().collect();
         let mut changed = Vec::new();
-        for project in projects {
-            let chosen = project.worktrees.iter();
-            for w in chosen.filter(|w| only.is_none_or(|(path, _)| path == w.path)) {
-                let status = health::of(project, w, only.and_then(|(_, totals)| totals));
-                if self.sent().changed(&w.path, &status) {
-                    let path = w.path.clone();
-                    changed.push(Control::WorktreeStatus { path, status });
-                }
+        for (_, _, w, status) in health::statuses(&shared, only) {
+            if self.sent().changed(&w.path, &status) {
+                let path = w.path.clone();
+                changed.push(Control::WorktreeStatus { path, status });
             }
         }
         changed
@@ -1212,9 +1280,7 @@ impl State {
         };
         let by = self.asking(session);
         let mut comments = comments.clone();
-        if !by.owner {
-            comments.retain(|c| !crate::file::in_git(Path::new(&c.file)));
-        }
+        comments.retain(|c| by.sees(c));
         by.rights(&mut comments);
         Cow::Owned(Control::Comments {
             path: path.clone(),
@@ -1709,11 +1775,22 @@ impl State {
         session: &Session,
         change: impl FnOnce(&mut Spaces) -> Result<(), String>,
     ) {
+        let before = self.projects.current_space();
         let changed = tokio::task::block_in_place(|| self.projects.change_spaces(change));
+        self.spaces_changed(session, changed, &before).await;
+    }
+
+    /// [`State::change_spaces`]' answer, the current space being `before` until then. (Not
+    /// generic: every request shares one copy of it, whose coverage the tests give.)
+    async fn spaces_changed(&self, session: &Session, changed: Result<(), String>, before: &str) {
         let reply = match changed {
             Ok(()) => {
-                // A space switch changes the projects followed.
-                self.refollow.notify_one();
+                // A space switch changes the projects followed, and the statuses shown; a
+                // space made, renamed or given another environment, neither (R32.2.3).
+                match self.projects.current_space() != before {
+                    true => self.space_switched.notify_one(),
+                    false => self.refollow.notify_one(),
+                }
                 self.projects.spaces_message()
             }
             Err(message) => Control::SpaceFailed { message },
@@ -2526,8 +2603,9 @@ async fn watch_registry(state: Arc<State>, registry: io::Result<Registry>) {
         // E.g. no inotify instance left: the worktrees still follow hooks and the app.
         Err(err) => return eprintln!("hive: warning: cannot watch git's worktrees: {err}"),
     };
-    let mut started = false;
-    let mut refollowed = false;
+    // What woke the watch last: nothing yet, then the change to send.
+    let mut changed = None;
+    let mut switched = false;
     loop {
         // A folder project `git init`ed (23.1) is kept a project from now on.
         state.projects.settle();
@@ -2536,18 +2614,18 @@ async fn watch_registry(state: Arc<State>, registry: io::Result<Registry>) {
         tokio::task::block_in_place(|| registry.follow(&roots, &groups));
         // After a change, and after the projects followed changed: what happened in a
         // registry while it was not watched yet (e.g. right after a space switch) is sent too.
-        if started {
-            state.worktrees_changed().await;
+        if let Some(changed) = changed.take() {
+            state.worktrees_changed(changed).await;
         }
         // A space switched to gets its health (D19.3); a status the projects just sent
         // carried is not sent again.
-        if refollowed {
+        if switched {
             state.refresh_health().await;
         }
-        started = true;
-        refollowed = tokio::select! {
-            () = state.refollow.notified() => true,
-            () = registry.changed() => false,
+        (changed, switched) = tokio::select! {
+            () = state.space_switched.notified() => (Some(Changed::Every), true),
+            () = state.refollow.notified() => (Some(Changed::Every), false),
+            changed = registry.changed() => (Some(changed), false),
         };
     }
 }
@@ -2941,6 +3019,54 @@ mod tests {
         runtime.shutdown_background();
     }
 
+    /// R32.2.3: the registry watch sends a space switched to its health; the projects followed
+    /// changing otherwise (`refollow`), no status.
+    #[test]
+    fn a_space_switch_seen_by_the_registry_watch_refreshes_the_health() {
+        use crate::health::tests::{commit, run};
+        let dir = tempfile::tempdir().unwrap();
+        let top = crate::paths::canonical(dir.path()).unwrap();
+        let (root, hive) = (top.join("r"), top.join("hive"));
+        for dir in [&root, &hive] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        let root = root.display().to_string();
+        let state = test_state(&hive);
+        state.projects.add(&root).unwrap();
+        let (_app, mut to_app, _) = test_app(&state, None);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // The next message the app gets within `wait`, as JSON.
+        let mut next = |wait: Duration| {
+            let deadline = std::time::Instant::now() + wait;
+            let frame = std::iter::from_fn(|| {
+                std::thread::sleep(Duration::from_millis(10));
+                Some(to_app.try_recv().ok())
+            })
+            .take_while(|_| std::time::Instant::now() < deadline)
+            .find_map(|frame| frame);
+            frame.map(|f| serde_json::to_value(f.to_control().unwrap()).unwrap())
+        };
+        state.refollow.notify_one();
+        let _watching = runtime.spawn(watch_registry(state.clone(), Registry::new()));
+        let projects = next(Duration::from_secs(5)).unwrap();
+        assert_eq!(projects["type"], "projects", "{projects}");
+        // The app has the projects; a status it lacks is sent at a space switch only.
+        state.sent().changed(&root, &None);
+        state.refollow.notify_one();
+        assert_eq!(next(Duration::from_secs(1)), None);
+        state.space_switched.notify_one();
+        let status = next(Duration::from_secs(5)).unwrap();
+        assert_eq!(status["type"], "worktree_status", "{status}");
+        assert_eq!(status["path"], root.as_str());
+        assert_eq!(status["status"]["changes"], 0, "{status}");
+        runtime.shutdown_background();
+    }
+
     #[test]
     fn the_sessions_watch_ends_only_without_a_watcher() {
         let dir = tempfile::tempdir().unwrap();
@@ -3099,7 +3225,7 @@ mod tests {
             None,
         );
         let (_new, mut to_new, _) = test_app(&state, None);
-        state.worktrees_changed().await;
+        state.worktrees_changed(Changed::Every).await;
         assert!(to_new.try_recv().is_ok());
         let unsent = tokio::task::block_in_place(|| state.health_changed(&projects, None));
         assert_eq!(unsent.len(), 1, "{unsent:?}");
@@ -3108,10 +3234,160 @@ mod tests {
         let alone = test_state(dir.path());
         alone.projects.add(&root.display().to_string()).unwrap();
         let (_only, mut to_only, _) = test_app(&alone, None);
-        alone.worktrees_changed().await;
+        alone.worktrees_changed(Changed::Every).await;
         assert!(to_only.try_recv().is_ok());
         let unsent = tokio::task::block_in_place(|| alone.health_changed(&projects, None));
         assert_eq!(unsent, []);
+    }
+
+    /// The projects an app is sent next, by id, with their worktrees' paths and statuses.
+    fn sent_projects(
+        queue: &mut mpsc::UnboundedReceiver<Frame>,
+    ) -> HashMap<String, Vec<(String, Option<hive_protocol::WorktreeStatus>)>> {
+        let frame = queue.try_recv().unwrap();
+        let sent = serde_json::to_value(frame.to_control().unwrap()).unwrap();
+        assert_eq!(sent["type"], "projects", "{sent}");
+        let projects: Vec<Project> = serde_json::from_value(sent["projects"].clone()).unwrap();
+        let worktrees = |p: &Project| {
+            let each = p
+                .worktrees
+                .iter()
+                .map(|w| (w.path.clone(), w.status.clone()));
+            each.collect()
+        };
+        (projects.iter())
+            .map(|p| (p.id.clone(), worktrees(p)))
+            .collect()
+    }
+
+    /// R32.2.4: a worktree made in one of two projects lists and checks that one again; the
+    /// other carries the statuses last sent (which the tick keeps current).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_worktree_change_checks_only_its_own_project_again() {
+        use crate::health::tests::{commit, run};
+        let dir = tempfile::tempdir().unwrap();
+        let top = crate::paths::canonical(dir.path()).unwrap();
+        let [one, two] = ["one", "two"].map(|name| {
+            let root = top.join(name);
+            std::fs::create_dir(&root).unwrap();
+            run(&root, &["init", "-q", "-b", "main"]);
+            commit(&root, "a");
+            root.display().to_string()
+        });
+        let followed = |name: &str| {
+            let hive = top.join(name);
+            std::fs::create_dir(&hive).unwrap();
+            let state = test_state(&hive);
+            for root in [&one, &two] {
+                state.projects.add(root).unwrap();
+            }
+            state
+        };
+        let state = followed("hive");
+        let (_app, mut to_app, _) = test_app(&state, None);
+        state.worktrees_changed(Changed::Every).await;
+        let first = sent_projects(&mut to_app);
+        assert!(first[&one][0].1.is_some(), "{first:?}");
+
+        // `one`'s status as the app last had it; a new worktree in `two`, which its agent
+        // (in `two`) made.
+        let kept = Some(hive_protocol::WorktreeStatus {
+            changes: 99,
+            ..first[&one][0].1.clone().unwrap()
+        });
+        state.sent().changed(&one, &kept);
+        std::fs::write(Path::new(&one).join("new"), "").unwrap();
+        let made = top.join("made").display().to_string();
+        let args = ["worktree", "add", "-q", "-b", "made", &made];
+        run(Path::new(&two), &args);
+        let two_only = Changed::Roots(BTreeSet::from([two.clone()]));
+        let places = [Some(made.clone()), Some(two.clone())];
+        let hooked = tokio::task::block_in_place(|| state.hooked(&places));
+        assert_eq!(hooked, two_only);
+        state.worktrees_changed(two_only).await;
+        let got = sent_projects(&mut to_app);
+        assert_eq!(got[&one], [(one.clone(), kept.clone())]);
+        let made_status = &got[&two][1];
+        assert_eq!(made_status.0, made);
+        assert_eq!(made_status.1.as_ref().map(|s| s.ahead), Some(Some(0)));
+        // Noted as the app's.
+        assert!(!state.sent().changed(&made, &made_status.1));
+
+        // A project with a worktree no status was sent for yet is checked.
+        let fresh = followed("fresh");
+        let (_other, mut to_other, _) = test_app(&fresh, None);
+        fresh
+            .worktrees_changed(Changed::Roots(BTreeSet::new()))
+            .await;
+        let got = sent_projects(&mut to_other);
+        assert_eq!(got[&one][0].1.as_ref().map(|s| s.changes), Some(1));
+        // Every project when the change may be anywhere: `one` counted afresh.
+        std::fs::write(Path::new(&one).join("other"), "").unwrap();
+        let w = top.join("w").display().to_string();
+        run(Path::new(&one), &["worktree", "add", "-q", "-b", "w", &w]);
+        state.worktrees_changed(Changed::Every).await;
+        let got = sent_projects(&mut to_app);
+        assert_eq!(got[&one][0].1.as_ref().map(|s| s.changes), Some(2));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_worktree_hook_names_the_project_of_its_worktree_or_of_its_agent() {
+        use crate::health::tests::{commit, run};
+        let dir = tempfile::tempdir().unwrap();
+        let top = crate::paths::canonical(dir.path()).unwrap();
+        let root = top.join("r");
+        std::fs::create_dir(&root).unwrap();
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        let gone = top.join("gone");
+        let gone_path = gone.display().to_string();
+        run(&root, &["worktree", "add", "-q", "-b", "gone", &gone_path]);
+        let [folder, hive, inside] = [top.join("folder"), top.join("hive"), root.join("x")];
+        for dir in [&folder, &hive, &inside] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        let state = test_state(&hive);
+        let id = root.display().to_string();
+        for path in [&id, &folder.display().to_string()] {
+            state.projects.add(path).unwrap();
+        }
+        let only = Changed::Roots(BTreeSet::from([id.clone()]));
+        let at = |path: &Path| Some(path.display().to_string());
+        // A worktree removed: its path as listed (before), its folder gone.
+        assert_eq!(state.projects.list()[0].worktrees.len(), 2);
+        std::fs::remove_dir_all(&gone).unwrap();
+        tokio::task::block_in_place(|| {
+            assert_eq!(state.hooked(&[Some(gone_path.clone()), None]), only);
+            // Inside a worktree; else the agent's folder.
+            assert_eq!(state.hooked(&[at(&root.join("x")), None]), only);
+            assert_eq!(state.hooked(&[at(&top.join("x")), at(&root)]), only);
+            // Nowhere followed, or in a folder project: anything may have changed.
+            assert_eq!(state.hooked(&[None, at(&top)]), Changed::Every);
+            assert_eq!(state.hooked(&[]), Changed::Every);
+            assert_eq!(state.hooked(&[at(&folder), at(&root)]), Changed::Every);
+        });
+
+        // The repository followed twice (also through a linked worktree, as a spaces file may
+        // have it): both, as the registry maps their git dir; another repository, alone.
+        let kept = top.join("kept").display().to_string();
+        run(&root, &["worktree", "add", "-q", "-b", "kept", &kept]);
+        let other = top.join("other");
+        std::fs::create_dir(&other).unwrap();
+        run(&other, &["init", "-q", "-b", "main"]);
+        commit(&other, "a");
+        let other = other.display().to_string();
+        state.projects.add(&other).unwrap();
+        let twice = |spaces: &mut Spaces| {
+            spaces.spaces[0].projects.push(kept.clone());
+            Ok(())
+        };
+        state.projects.change_spaces(twice).unwrap();
+        tokio::task::block_in_place(|| {
+            let both = Changed::Roots(BTreeSet::from([id.clone(), kept.clone()]));
+            assert_eq!(state.hooked(&[at(&inside), None]), both);
+            let alone = Changed::Roots(BTreeSet::from([other.clone()]));
+            assert_eq!(state.hooked(&[Some(other.clone()), None]), alone);
+        });
     }
 
     #[cfg(unix)]
@@ -3207,6 +3483,34 @@ mod tests {
         state.with_health(&mut added, false);
         assert!(matches!(added, Control::ProjectAdded { .. }));
         assert!(state.sent().changed(&folder.display().to_string(), &None));
+
+        // Every reply of one project gives its worktrees their status.
+        use crate::health::tests::{commit, run};
+        let root = crate::paths::canonical(elsewhere.path()).unwrap().join("r");
+        std::fs::create_dir(&root).unwrap();
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        let path = root.display().to_string();
+        let project = state.projects.add(&path).unwrap();
+        assert_eq!(project.worktrees[0].status, None);
+        let replies = [
+            Control::ProjectCreated {
+                project: project.clone(),
+                path: path.clone(),
+            },
+            Control::WorktreeRenamed {
+                project: project.clone(),
+                from: path.clone(),
+                path: path.clone(),
+            },
+        ];
+        for mut reply in replies {
+            state.with_health(&mut reply, false);
+            let sent = serde_json::to_value(&reply).unwrap();
+            let status = &sent["project"]["worktrees"][0]["status"];
+            assert_eq!(status["changes"], 0, "{sent}");
+            assert_eq!(status["merged"], false, "{sent}");
+        }
     }
 
     #[test]
