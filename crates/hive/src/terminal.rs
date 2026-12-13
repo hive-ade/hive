@@ -1842,14 +1842,15 @@ mod tests {
         assert!(matches!(typed.recv().await, Some(Input::Data(b)) if b == "c"));
         assert_eq!(typing.queued(), 1 + INPUT_ENTRY);
         // A size asked while it waits for input is taken at once.
-        let waiting = tokio::spawn(async move { (typed.recv().await, typed) });
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        typing.send(Input::Resize { cols: 7, rows: 3 }).unwrap();
-        let (next, typed) = tokio::time::timeout(Duration::from_secs(5), waiting)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(matches!(next, Some(Input::Resize { cols: 7, rows: 3 })));
+        {
+            let waiting = typed.recv();
+            tokio::pin!(waiting);
+            let idle = tokio::time::timeout(Duration::from_millis(20), &mut waiting).await;
+            assert!(idle.is_err());
+            typing.send(Input::Resize { cols: 7, rows: 3 }).unwrap();
+            let next = tokio::time::timeout(Duration::from_secs(5), waiting).await;
+            assert!(matches!(next, Ok(Some(Input::Resize { cols: 7, rows: 3 }))));
+        }
         assert_eq!(typing.queued(), 0);
         // Its end gone, input sent counts nothing; and it ends once its sender is dropped.
         drop(typed);
