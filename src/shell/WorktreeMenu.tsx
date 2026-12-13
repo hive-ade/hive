@@ -38,13 +38,13 @@ import {
 } from "../store";
 import { openTerminal, showOpenFailure } from "../terminals";
 import { transport } from "../transport";
+import { Dialog } from "../ui/Dialog";
 import { openInEditor } from "../viewer/external";
 import { isMac } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
-import { CloseIcon, ICON } from "./icons";
+import { ICON } from "./icons";
 
 const closeMenu = () => openMenu(null);
-const close = () => openModal(null);
 
 /** Up/down move between the menu's enabled items, wrapping around; Esc and Tab close it. */
 /** A menu's enabled items: actions, and settings it switches (the bell's, 29.16). */
@@ -377,156 +377,122 @@ export function RemoveMergedDialog() {
     });
   const result = (path: string) => failures[path] ?? (present.has(path) ? "Removing…" : "Removed");
   return (
-    <dialog
-      className="dialog"
-      aria-labelledby="remove-merged-title"
-      // Destructive: Close has the focus, so Enter removes nothing (R32.4.1).
-      ref={showModal(".secondary")}
-      onClose={close}
+    // Destructive: Close has the focus, so Enter removes nothing (R32.4.1).
+    <Dialog
+      destructive
+      onSubmit={() => {
+        for (const w of chosen) {
+          // Not sent (a toast says why): the row is no longer "Removing…".
+          transport
+            .removeWorktree(w.path, false)
+            .catch(() => setSent((was) => new Set([...was].filter((path) => path !== w.path))));
+        }
+        setSent(new Set([...sent, ...chosen.map((w) => w.path)]));
+      }}
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          for (const w of chosen) {
-            // Not sent (a toast says why): the row is no longer "Removing…".
-            transport
-              .removeWorktree(w.path, false)
-              .catch(() => setSent((was) => new Set([...was].filter((path) => path !== w.path))));
-          }
-          setSent(new Set([...sent, ...chosen.map((w) => w.path)]));
-        }}
-      >
-        <header>
-          <h2 id="remove-merged-title">Remove merged worktrees</h2>
-          <button type="button" className="ghost" title="Close (Esc)" onClick={close}>
-            <CloseIcon />
-          </button>
-        </header>
-        <div className="dialog-body">
-          {listed.length === 0 ? (
-            <p>No merged worktrees without changes.</p>
-          ) : (
-            <>
-              <p className="field-help">
-                Every commit of these is on the main worktree's branch and they have no changes.
-                Their branches are kept.
-              </p>
-              <ul className="merged-list">
-                {listed.map((w) => (
-                  <li key={w.path} className="merged-item">
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={!unchecked.has(w.path)}
-                        disabled={sent.has(w.path)}
-                        onChange={() => toggle(w.path)}
-                      />
-                      <span className="label">{w.name}</span>
-                      <span className="field-help">
-                        last commit {new Date(w.status?.last_commit_ms ?? 0).toLocaleDateString()}
-                      </span>
-                    </label>
-                    {sent.has(w.path) && (
-                      <span
-                        className={failures[w.path] ? "field-error" : "field-help"}
-                        role="status"
-                      >
-                        {result(w.path)}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </div>
-        <footer>
-          <button type="button" className="secondary" onClick={close}>
-            Close
-          </button>
-          <button type="submit" className="primary danger" disabled={chosen.length === 0}>
-            Remove ({chosen.length})
-          </button>
-        </footer>
-      </form>
-    </dialog>
+      <Dialog.Header>Remove merged worktrees</Dialog.Header>
+      <Dialog.Body>
+        {listed.length === 0 ? (
+          <p>No merged worktrees without changes.</p>
+        ) : (
+          <>
+            <p className="field-help">
+              Every commit of these is on the main worktree's branch and they have no changes. Their
+              branches are kept.
+            </p>
+            <ul className="merged-list">
+              {listed.map((w) => (
+                <li key={w.path} className="merged-item">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!unchecked.has(w.path)}
+                      disabled={sent.has(w.path)}
+                      onChange={() => toggle(w.path)}
+                    />
+                    <span className="label">{w.name}</span>
+                    <span className="field-help">
+                      last commit {new Date(w.status?.last_commit_ms ?? 0).toLocaleDateString()}
+                    </span>
+                  </label>
+                  {sent.has(w.path) && (
+                    <span className={failures[w.path] ? "field-error" : "field-help"} role="status">
+                      {result(w.path)}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </Dialog.Body>
+      <Dialog.Footer>
+        <Dialog.Cancel>Close</Dialog.Cancel>
+        <button type="submit" className="primary danger" disabled={chosen.length === 0}>
+          Remove ({chosen.length})
+        </button>
+      </Dialog.Footer>
+    </Dialog>
   );
 }
 
-/** Opens a native modal dialog once and focuses `focus` inside it. */
-export const showModal = (focus: string) => (dialog: HTMLDialogElement | null) => {
-  if (dialog && !dialog.open) {
-    dialog.showModal();
-    dialog.querySelector<HTMLElement>(focus)?.focus();
-  }
-};
-
 /**
- * The ref of a dialog that deletes (R32.4.1): it opens with Cancel (`.secondary`) focused, as
- * `ConfirmDialog` does, so Enter cancels. A refusal (`refused`) turns its button into
- * "… anyway" (`--force`): the focus goes back to Cancel, so a second Enter forces nothing.
+ * Deleting a worktree (Delete worktree, Discard review): the first attempt is plain; when the
+ * service refuses it (changes, or a process working there) the reason shows and the button
+ * becomes "<verb> anyway" (`--force`). Opened on Cancel, and on Cancel again after a refusal
+ * (R32.4.1): Enter, then Enter again, deletes nothing. `children` say what goes and what stays.
  */
-export function useCancelFocus(refused: string | null) {
-  const dialog = useRef<HTMLDialogElement | null>(null);
-  useEffect(() => {
-    if (refused) dialog.current?.querySelector<HTMLElement>(".secondary")?.focus();
-  }, [refused]);
-  return (node: HTMLDialogElement | null) => {
-    dialog.current = node;
-    showModal(".secondary")(node);
-  };
+export function DeleteWorktreeDialog(props: {
+  worktree: Worktree;
+  title: string;
+  verb: string;
+  remove: (path: string, force: boolean) => Promise<unknown>;
+  children: ReactNode;
+}) {
+  const { worktree: w, verb } = props;
+  const failure = useHive((s) => s.worktreeDialog.failure);
+  const failed = failure?.path === w.path && failure.name === null ? failure.message : null;
+  return (
+    <Dialog destructive refusal={failed} onSubmit={() => void props.remove(w.path, !!failed)}>
+      <Dialog.Header>{props.title}</Dialog.Header>
+      <Dialog.Body>
+        {props.children}
+        {failed && (
+          <p className="field-error" role="alert">
+            {failed}
+          </p>
+        )}
+      </Dialog.Body>
+      <Dialog.Footer>
+        <Dialog.Cancel />
+        <button type="submit" className="primary danger">
+          {failed ? `${verb} anyway` : verb}
+        </button>
+      </Dialog.Footer>
+    </Dialog>
+  );
 }
 
-/**
- * Deleting a worktree from its menu. The first attempt is plain `git worktree remove`; when the
- * service refuses it (changes, or a process working there) the reason shows and the button
- * becomes "Delete anyway" (`--force`). The branch is always kept.
- */
+/** Deleting a worktree from its menu. The branch is always kept. */
 export function RemoveWorktreeDialog() {
   const w = useHive((s) => findWorktree(s.projects, s.modalWorktree));
-  const failure = useHive((s) => s.worktreeDialog.failure);
-  const failed = w && failure?.path === w.path && failure.name === null ? failure.message : null;
-  const ref = useCancelFocus(failed);
   if (!w) return null;
   return (
-    <dialog className="dialog" aria-labelledby="remove-worktree-title" ref={ref} onClose={close}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void transport.removeWorktree(w.path, failed !== null);
-        }}
-      >
-        <header>
-          <h2 id="remove-worktree-title">Delete worktree</h2>
-          <button type="button" className="ghost" title="Close (Esc)" onClick={close}>
-            <CloseIcon />
-          </button>
-        </header>
-        <div className="dialog-body">
-          <p>
-            Delete <strong>{w.name}</strong> and its folder <code>{w.path}</code>?
-          </p>
-          {w.branch && (
-            <p className="field-help">
-              The branch <code>{w.branch}</code> is kept.
-            </p>
-          )}
-          {failed && (
-            <p className="field-error" role="alert">
-              {failed}
-            </p>
-          )}
-        </div>
-        <footer>
-          <button type="button" className="secondary" onClick={close}>
-            Cancel
-          </button>
-          <button type="submit" className="primary danger">
-            {failed ? "Delete anyway" : "Delete"}
-          </button>
-        </footer>
-      </form>
-    </dialog>
+    <DeleteWorktreeDialog
+      worktree={w}
+      title="Delete worktree"
+      verb="Delete"
+      remove={(path, force) => transport.removeWorktree(path, force)}
+    >
+      <p>
+        Delete <strong>{w.name}</strong> and its folder <code>{w.path}</code>?
+      </p>
+      {w.branch && (
+        <p className="field-help">
+          The branch <code>{w.branch}</code> is kept.
+        </p>
+      )}
+    </DeleteWorktreeDialog>
   );
 }
 
@@ -550,62 +516,48 @@ export function RenameWorktreeDialog() {
   // The branch follows only while the worktree is still on its own `worktree-<name>`.
   const ownBranch = w.branch === `worktree-${w.name}`;
   return (
-    <dialog
-      className="dialog"
-      aria-labelledby="rename-worktree-title"
-      ref={showModal("input[name=name]")}
-      onClose={close}
+    <Dialog
+      focus="input[name=name]"
+      onSubmit={() => {
+        if (canRename) void transport.renameWorktree(w.path, name);
+      }}
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (canRename) void transport.renameWorktree(w.path, name);
-        }}
-      >
-        <header>
-          <h2 id="rename-worktree-title">Rename worktree</h2>
-          <button type="button" className="ghost" title="Close (Esc)" onClick={close}>
-            <CloseIcon />
-          </button>
-        </header>
-        <div className="dialog-body">
-          <div className="field">
-            <label htmlFor="rename-worktree-name">New name</label>
-            <input
-              id="rename-worktree-name"
-              name="name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              spellCheck={false}
-              autoComplete="off"
-              aria-invalid={Boolean(error)}
-            />
-            {error && (
-              <span className="field-error" role="alert">
-                {error}
-              </span>
-            )}
+      <Dialog.Header>Rename worktree</Dialog.Header>
+      <Dialog.Body>
+        <div className="field">
+          <label htmlFor="rename-worktree-name">New name</label>
+          <input
+            id="rename-worktree-name"
+            name="name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+            aria-invalid={Boolean(error)}
+          />
+          {error && (
+            <span className="field-error" role="alert">
+              {error}
+            </span>
+          )}
+        </div>
+        <div className="plan">
+          <div>
+            <span className="plan-label">Folder: </span>
+            {check?.folder}
           </div>
-          <div className="plan">
-            <div>
-              <span className="plan-label">Folder: </span>
-              {check?.folder}
-            </div>
-            <div>
-              <span className="plan-label">Branch: </span>
-              {ownBranch ? check?.branch : `${w.branch ?? "detached"} (unchanged)`}
-            </div>
+          <div>
+            <span className="plan-label">Branch: </span>
+            {ownBranch ? check?.branch : `${w.branch ?? "detached"} (unchanged)`}
           </div>
         </div>
-        <footer>
-          <button type="button" className="secondary" onClick={close}>
-            Cancel
-          </button>
-          <button type="submit" className="primary" disabled={!canRename}>
-            Rename
-          </button>
-        </footer>
-      </form>
-    </dialog>
+      </Dialog.Body>
+      <Dialog.Footer>
+        <Dialog.Cancel />
+        <button type="submit" className="primary" disabled={!canRename}>
+          Rename
+        </button>
+      </Dialog.Footer>
+    </Dialog>
   );
 }

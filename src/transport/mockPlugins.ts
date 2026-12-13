@@ -123,14 +123,34 @@ const PROBLEMS: PluginProblem[] = [
   { plugin: "broken", message: "hive-plugin.json: there is none" },
 ];
 
+/** `a`, `a and b`, `a, b and c`. */
+const and = (items: string[]) =>
+  items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join("");
+
+/** A few of the programs the service knows run anything (`plugins::RUNS_ANYTHING`). */
+const RUNS_ANYTHING = ["bash", "docker", "node", "python", "sh"];
+
+/** The words for a `process` grant of `programs`, as `plugins::runs`. */
+function runs(programs: string[]): string {
+  const all = and(programs);
+  const anything = programs.filter((program) => RUNS_ANYTHING.includes(program));
+  if (anything.length === 0) {
+    const who = programs.length === 1 ? all : "they";
+    return `Run ${all} with any arguments: the plugin can do whatever ${who} can, including running other commands`;
+  }
+  const warning =
+    anything.length === 1
+      ? `${anything[0]} runs any program or code it is given`
+      : `${anything.length === programs.length ? "they" : and(anything)} run any program or code they are given`;
+  return `Run ${all} with any arguments: ${warning}, so the plugin can do anything you can`;
+}
+
 /** Each kind `p` holds, in the install dialog's words, as `plugins::kinds`. */
 function kinds(p: PluginPermissions): [PluginPermission, string][] {
-  const and = (items: string[]) =>
-    items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join("");
   const all: [PluginPermission, string | null][] = [
     ["files", p.files ? "Read files in your projects' worktrees" : null],
     ["network", p.network.length > 0 ? `Connect to ${and(p.network)}` : null],
-    ["process", p.process.length > 0 ? `Run ${and(p.process)}` : null],
+    ["process", p.process.length > 0 ? runs(p.process) : null],
     ["agents", p.agents ? "See your agents' states, titles and activity" : null],
     ["notify", p.notify ? "Show notifications" : null],
   ];

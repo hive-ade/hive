@@ -1,11 +1,8 @@
 import { useState } from "react";
 import { runWorkflow, type Workflow, type WorkflowInput } from "../git";
-import { findWorktree, openModal, useHive } from "../store";
+import { findWorktree, useHive } from "../store";
+import { Dialog } from "../ui/Dialog";
 import { Select } from "../ui/Select";
-import { CloseIcon } from "./icons";
-import { showModal } from "./WorktreeMenu";
-
-const close = () => openModal(null);
 
 /** Each input's value as the form starts: its default, a choice's first option, else empty. */
 export const startValues = (workflow: Workflow | undefined): Record<string, string> =>
@@ -88,91 +85,77 @@ export function RunWorkflowDialog() {
     setValues({});
   };
   return (
-    <dialog
-      className="dialog"
-      aria-labelledby="run-workflow-title"
-      ref={showModal("button.primary")}
-      onClose={close}
+    <Dialog
+      focus="button.primary"
+      onSubmit={() => {
+        if (!workflow) return;
+        const inputs = workflow.inputs.map((i) => ({ name: i.name, value: shown[i.name] ?? "" }));
+        runWorkflow(project, workflow.file, branch.trim(), inputs);
+      }}
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!workflow) return;
-          const inputs = workflow.inputs.map((i) => ({ name: i.name, value: shown[i.name] ?? "" }));
-          runWorkflow(project, workflow.file, branch.trim(), inputs);
-        }}
-      >
-        <header>
-          <h2 id="run-workflow-title">Run workflow</h2>
-          <button type="button" className="ghost" title="Close (Esc)" onClick={close}>
-            <CloseIcon />
-          </button>
-        </header>
-        <div className="dialog-body">
-          {!workflows && !listed?.error && <p className="hint">Reading the workflows…</p>}
-          {listed?.error && (
-            <span className="field-error" role="alert">
-              {listed.error}
-            </span>
-          )}
-          {workflows?.length === 0 && (
-            <p className="hint">
-              No workflow of this repository can be run by hand (workflow_dispatch).
-            </p>
-          )}
-          {workflow && workflows && (
-            <>
-              <div className="field">
-                <span id="run-workflow-pick">Workflow</span>
-                <Select
-                  aria-labelledby="run-workflow-pick"
-                  value={workflow.file}
-                  options={workflows.map((f) => ({
-                    value: f.file,
-                    label: `${f.name} (${f.file})`,
-                  }))}
-                  onChange={pick}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="run-workflow-branch">Branch</label>
-                <input
-                  id="run-workflow-branch"
-                  value={branch}
-                  onChange={(e) => setBranch(e.target.value)}
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-              </div>
-              {workflow.inputs.map((input) => (
-                <InputField
-                  key={`${workflow.file}:${input.name}`}
-                  input={input}
-                  value={shown[input.name] ?? ""}
-                  onChange={(value) => setValues((v) => ({ ...v, [input.name]: value }))}
-                />
-              ))}
-            </>
-          )}
-          {error && (
-            <span className="field-error" role="alert">
-              {error}
-            </span>
-          )}
-        </div>
-        <footer>
-          <button type="button" className="secondary" onClick={close}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="primary"
-            disabled={busy || !workflow || !branch.trim() || missing}
-          >
-            {busy ? "Starting…" : "Run"}
-          </button>
-        </footer>
-      </form>
-    </dialog>
+      <Dialog.Header>Run workflow</Dialog.Header>
+      <Dialog.Body>
+        {!workflows && !listed?.error && <p className="hint">Reading the workflows…</p>}
+        {listed?.error && (
+          <span className="field-error" role="alert">
+            {listed.error}
+          </span>
+        )}
+        {workflows?.length === 0 && (
+          <p className="hint">
+            No workflow of this repository can be run by hand (workflow_dispatch).
+          </p>
+        )}
+        {workflow && workflows && (
+          <>
+            <div className="field">
+              <span id="run-workflow-pick">Workflow</span>
+              <Select
+                aria-labelledby="run-workflow-pick"
+                value={workflow.file}
+                options={workflows.map((f) => ({
+                  value: f.file,
+                  label: `${f.name} (${f.file})`,
+                }))}
+                onChange={pick}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="run-workflow-branch">Branch</label>
+              <input
+                id="run-workflow-branch"
+                value={branch}
+                onChange={(e) => setBranch(e.target.value)}
+                spellCheck={false}
+                autoComplete="off"
+              />
+            </div>
+            {workflow.inputs.map((input) => (
+              <InputField
+                key={`${workflow.file}:${input.name}`}
+                input={input}
+                value={shown[input.name] ?? ""}
+                onChange={(value) => setValues((v) => ({ ...v, [input.name]: value }))}
+              />
+            ))}
+          </>
+        )}
+        {error && (
+          <span className="field-error" role="alert">
+            {error}
+          </span>
+        )}
+      </Dialog.Body>
+      <Dialog.Footer>
+        <Dialog.Cancel />
+        <button
+          type="submit"
+          className="primary"
+          disabled={busy || !workflow || !branch.trim() || missing}
+        >
+          {busy ? "Starting…" : "Run"}
+        </button>
+      </Dialog.Footer>
+    </Dialog>
   );
 }

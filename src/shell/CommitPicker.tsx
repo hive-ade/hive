@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { CommitInfo } from "../protocol";
 import { setDiffBase, useHive } from "../store";
 import { transport } from "../transport";
+import { showModal } from "../ui/Dialog";
 import { composing } from "../window";
 import { SearchIcon } from "./icons";
 
@@ -37,9 +38,7 @@ export function CommitPicker(props: { path: string; onClose: () => void }) {
     <dialog
       className="dialog picker"
       aria-label="Compare with a commit"
-      ref={(dialog) => {
-        if (dialog && !dialog.open) dialog.showModal();
-      }}
+      ref={showModal()}
       onClose={onClose}
       // A click outside the picker lands on the dialog itself (its backdrop): it closes.
       onClick={(e) => e.target === e.currentTarget && onClose()}

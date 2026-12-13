@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use hive_protocol::{Control, SessionWindow, UsageWindow};
 use serde::{Deserialize, Serialize};
 
-use crate::git::read_limited;
+use crate::json_store::read_in_place;
 use crate::wrapper::write_atomic;
 
 /// Most Claude config folders the service keeps a window for; a new one past it is ignored.
@@ -132,14 +132,9 @@ fn alert(
 impl Usage {
     /// The windows kept in `file` (untrusted: as bounded as reports), written there again on
     /// each change; the thresholds they reached already alerted. An unreadable or corrupt file
-    /// has none.
+    /// has none, with a warning (it is written over by the next change).
     pub fn load(file: PathBuf) -> Self {
-        let read = std::fs::File::open(&file)
-            .and_then(|mut file| read_limited(&mut file, FILE_LIMIT))
-            .ok();
-        let saved: HashMap<String, Saved> = read
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let saved: HashMap<String, Saved> = read_in_place(&file, FILE_LIMIT).unwrap_or_default();
         let mut usage = Self::default();
         for (claude_dir, saved) in saved {
             let before = [alerted_before(saved.usage), alerted_before(saved.week)];
@@ -526,6 +521,42 @@ mod tests {
         let mut usage = Usage::load(blocked);
         assert!(usage.report("/a".into(), Some(window(6, 9)), None).is_err());
         assert_eq!(usage.windows["/a"], (Some(window(6, 9)), None));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_used_is_said_once_and_a_missing_one_not_at_all() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("usage.json");
+        Usage::load(file.clone());
+        assert_eq!(crate::json_store::warnings(), Vec::<String>::new());
+        let secret = "s3cr3t";
+        let over = format!(r#"{{"{secret}":{{}}}}{}"#, " ".repeat(FILE_LIMIT as usize));
+        let cases = [
+            (format!("{{\"{secret}\"]"), "not JSON at line 1 column 10"),
+            (format!("{{\"{secret}\":"), "cut short at line 1 column 10"),
+            (
+                format!(r#"["{secret}"]"#),
+                "not in the shape this Hive writes at line 1 column 0",
+            ),
+            (over, "over 2097152 bytes"),
+        ];
+        for (bad, why) in cases {
+            std::fs::write(&file, &bad).unwrap();
+            assert!(Usage::load(file.clone()).windows.is_empty());
+            let said = crate::json_store::warnings();
+            assert_eq!(said, [format!("{} is ignored ({why})", file.display())]);
+            assert!(!said[0].contains(secret));
+            // Left in place, for the next report to write over (D31.2).
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), bad);
+        }
+        // A folder in its place.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(Usage::load(file.clone()).windows.is_empty());
+        let said = crate::json_store::warnings();
+        assert_eq!(said.len(), 1, "{said:?}");
+        let start = format!("{} cannot be read (", file.display());
+        assert!(said[0].starts_with(&start), "{}", said[0]);
     }
 
     #[test]

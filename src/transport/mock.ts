@@ -1121,7 +1121,7 @@ export type MockOptions = {
   plugins?: PluginInfo[];
   /**
    * Whether the plugin "Tidy bar" (`MOCK_TIDY`) is in use too (31.2e, `?layout=tidy`): it hides
-   * the update button and moves the version first in the status bar's left.
+   * the notifications bell and moves the version first in the status bar's left.
    */
   tidy?: boolean;
   /**
@@ -1136,7 +1136,7 @@ export const MOCK_TIDY: PluginInfo = {
   id: "tidy-bar",
   name: "Tidy bar",
   version: "1.0.0",
-  description: "Hides the update button and moves the version",
+  description: "Hides the notifications bell and moves the version",
   source: { kind: "folder", path: "/home/mock/tidy-bar" },
   enabled: true,
   usable: true,
@@ -1163,7 +1163,7 @@ export const MOCK_TIDY: PluginInfo = {
 
 /**
  * The `layout` the fake service sends, as the service resolves it (31.2e): every element in its
- * own slot, or with "Tidy bar" in use, the update button hidden and the version moved first in
+ * own slot, or with "Tidy bar" in use, the notifications bell hidden and the version moved first in
  * the status bar's left.
  */
 export function mockLayout(tidy: boolean, views = false): ServiceMessage {
@@ -1184,12 +1184,12 @@ export function mockLayout(tidy: boolean, views = false): ServiceMessage {
     type: "layout",
     slots: {
       ...slots,
-      "titlebar.right": without("titlebar.right", "titlebar.update"),
+      "titlebar.right": without("titlebar.right", "titlebar.pending"),
       "statusbar.left": ["statusbar.version", ...(slots["statusbar.left"] ?? [])],
       "statusbar.right": without("statusbar.right", "statusbar.version"),
     },
     changes: [
-      { id: "titlebar.update", by: MOCK_TIDY.id, to: null, order: 0 },
+      { id: "titlebar.pending", by: MOCK_TIDY.id, to: null, order: 0 },
       { id: "statusbar.version", by: MOCK_TIDY.id, to: "statusbar.left", order: 0 },
     ],
     problems: [],
