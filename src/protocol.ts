@@ -259,8 +259,10 @@ export type ServiceMessage =
   | { type: "bring_back_failed"; path: string; message: string }
   | { type: "worktree_status"; path: string; status: WorktreeStatus | null }
   | ({ type: "files" } & WorktreeFiles)
-  // A refused request, e.g. watching a worktree that is not followed. Not stored.
-  | { type: "error"; message: string }
+  // A refused request, e.g. watching a worktree that is not followed. Not stored. `channel` is
+  // the terminal it is about (its input refused past 4 MiB unread, Q17), shown as a toast; 0 or
+  // absent: answered where it was asked.
+  | { type: "error"; message: string; channel?: number }
   | ({ type: "changes" } & Changes)
   | { type: "comments"; path: string; comments: ReviewComment[] }
   // 29.17: this app's person's mentions, all of them, oldest first.

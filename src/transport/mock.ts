@@ -82,6 +82,13 @@ const HANDSHAKE: Record<string, ServiceMessage> = {
  * every key typed reaches its terminal once.
  */
 export const MOCK_INPUT = new Map<number, string[]>();
+/** The bytes typed that a terminal holds unread before more is refused (Q17), as the service's. */
+export const INPUT_CAP = 4 * 1024 * 1024;
+/** What the service says of input refused past `INPUT_CAP`. */
+const REFUSED =
+  "Not sent to the terminal: its program has not read the 4 MiB of input already waiting for it";
+/** What the app side says of a paste bigger than `INPUT_CAP`, refused whole (32.8p). */
+const TOO_BIG = "Not sent to the terminal: more than 4 MiB at once, more than its input holds";
 
 /** `?mock=load`: when the first terminal's replay starts, and how much later each next one does. */
 export const LOAD_START_MS = 500;
@@ -1328,6 +1335,11 @@ export function createMockTransport(
     agent: string | null;
     /** Its `CLAUDE_CONFIG_DIR` (12.2): the account asked for, else the current one. */
     claude: string | null;
+    /**
+     * The bytes typed that its program has not read, once `sleep` runs (it reads none): past
+     * `INPUT_CAP` input is refused, as the service does (Q17). Absent while the shell reads.
+     */
+    unread?: number;
   };
   const terminals = new Map<number, MockTerminal>();
   /** The shared terminals this app watches (29.14a), by the id it knows each by. */
@@ -2788,6 +2800,16 @@ export function createMockTransport(
     async writeTerminal(id, data) {
       const terminal = terminals.get(id);
       if (!terminal) return;
+      // More than a terminal's input holds at once: refused whole, as the app side does (32.8p).
+      const bytes = new TextEncoder().encode(data).length;
+      if (bytes > INPUT_CAP) return void later({ type: "error", channel: id, message: TOO_BIG });
+      // A program that reads nothing (`sleep`): what is typed waits, up to the cap (Q17).
+      if (terminal.unread !== undefined) {
+        const unread = terminal.unread + bytes;
+        if (unread > INPUT_CAP) return void later({ type: "error", channel: id, message: REFUSED });
+        terminal.unread = unread;
+        return void MOCK_INPUT.set(id, [...(MOCK_INPUT.get(id) ?? []), data]);
+      }
       MOCK_INPUT.set(id, [...(MOCK_INPUT.get(id) ?? []), data]);
       for (const char of data) {
         if (char !== "\r") {
@@ -2799,6 +2821,11 @@ export function createMockTransport(
         terminal.line = "";
         options.onLine?.(line);
         if (line === "exit") return exit(id, 0);
+        // A program that never reads its input: what is typed after it waits unread.
+        if (line === "sleep") {
+          terminal.unread = 0;
+          return print(id, "\r\n");
+        }
         // A stand-in for `UserPromptSubmit`: any line typed to a running agent sets it working.
         if (terminal.agent && line) setState(terminal.agent, "working", line);
         if (line === "claude") detect(id, terminal);

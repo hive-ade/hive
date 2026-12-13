@@ -2017,7 +2017,7 @@ async fn a_collaborator_changes_the_shared_space_only_and_as_who_they_are() {
     seated(&state).await;
     let session = state.apps.all().into_iter().find(|s| !s.owner()).unwrap();
     let terminal = |id: u32| {
-        let (input, typed) = tokio::sync::mpsc::unbounded_channel();
+        let (input, typed) = crate::terminal::typing();
         let (frames, _) = tokio::sync::mpsc::unbounded_channel();
         let output = crate::terminal::Output::new(id, frames, false);
         state.inputs().insert(id, (input, output));
@@ -2968,7 +2968,7 @@ async fn a_watch_is_refused_on_a_channel_in_use_for_a_terminal_of_ones_own_or_wi
     );
     // One with no ring (opened before sharing, with no keep time): until sharing gives it one.
     let output = crate::terminal::Output::new(2, second.terminal.clone(), false);
-    let (input, _) = tokio::sync::mpsc::unbounded_channel();
+    let (input, _) = crate::terminal::typing();
     state.inputs().insert(7, (input, output));
     state.watch_terminal(&alice, 3, (7, 0));
     assert_eq!(
@@ -3292,7 +3292,7 @@ async fn sharing_turned_on_rings_running_terminals_and_floors_them_and_so_does_s
     let (alice, _, _) = super::super::test_app(&state, None);
     let (_kept_typed, kept) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
     let plain = crate::terminal::Output::new(2, alice.terminal.clone(), false);
-    let (input, _plain_typed) = tokio::sync::mpsc::unbounded_channel();
+    let (input, _plain_typed) = crate::terminal::typing();
     state.inputs().insert(6, (input, plain.clone()));
     assert!(kept.send(b"private").await);
     kept.ack(u32::MAX);
@@ -3425,6 +3425,8 @@ async fn a_watcher_that_stops_reading_never_stalls_the_terminal_and_is_reset_whe
     let printed = tokio::time::timeout(Duration::from_secs(10), async {
         for _ in 0..48 {
             assert!(output.send(&chunk).await);
+            // Alice's app keeps up: its writer wrote it all, and her screen shows it.
+            output.queue().written(usize::MAX);
             output.ack(u32::MAX);
         }
     });
@@ -4503,9 +4505,7 @@ async fn a_list_with_health_notes_its_statuses_as_sent_only_when_every_app_gets_
 }
 
 /// What `typed` holds now.
-fn typed_now(
-    typed: &mut tokio::sync::mpsc::UnboundedReceiver<crate::terminal::Input>,
-) -> Vec<String> {
+fn typed_now(typed: &mut crate::terminal::Typed) -> Vec<String> {
     let mut all = Vec::new();
     while let Ok(input) = typed.try_recv() {
         all.push(match input {
@@ -4514,6 +4514,52 @@ fn typed_now(
         });
     }
     all
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn input_its_program_does_not_read_is_refused_past_one_frame_whoever_drives() {
+    use crate::terminal::{INPUT_CAP, INPUT_REFUSED, Input};
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    let (alice, mut to_alice, _alice_out) = super::super::test_app(&state, None);
+    let (mut typed, output) = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let collaborator = ShareRole::Collaborator;
+    let (bob, mut to_bob, _bob_out) = super::super::test_guest(&state, collaborator, None);
+    bob.sent_worktree(&shared_repo);
+    // The program reads nothing: the owner's typing goes up to one frame, and nothing typed or a
+    // resize adds nothing to what is held...
+    state.input(&alice, 1, Input::Data(vec![b'x'; INPUT_CAP].into()));
+    state.input(&alice, 1, Input::Data("".into()));
+    state.resize(&alice, 1, (90, 20)).await;
+    assert!(drained_frames(&mut to_alice).0.is_empty());
+    // ...and past it is refused, her app told on that terminal's channel.
+    state.input(&alice, 1, Input::Data("z".into()));
+    let refused = Control::Error {
+        message: INPUT_REFUSED.into(),
+    };
+    assert_eq!(drained_frames(&mut to_alice).0, [(1, refused.clone())]);
+    // A teammate allowed to type in it, driving it now, is refused the same.
+    state.watch(&bob, 3, (5, 0)).await;
+    state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    drained_frames(&mut to_bob);
+    state.input(&bob, 3, Input::Data("rm -rf /".into()));
+    assert_eq!(drained_frames(&mut to_bob).0, [(3, refused)]);
+    // His app paces its output now (32.8p): what his writer writes of it is counted down.
+    assert!(output.send(b"more").await);
+    assert_eq!(output.queue().queued(), 4);
+    bob.spectating.written(3, 4);
+    assert_eq!(output.queue().queued(), 0);
+    // The service holds what was taken, one frame, and nothing else.
+    let mut queued = Vec::new();
+    while let Ok(input) = typed.try_recv() {
+        if let Input::Data(bytes) = input {
+            queued.extend_from_slice(&bytes);
+        }
+    }
+    assert_eq!(queued.len(), INPUT_CAP);
+    assert!(queued.iter().all(|&b| b == b'x'));
+    state.end_sharing();
 }
 
 /// The `driving` (who, and whether it is this app) among `controls`, on `channel`.
@@ -5033,9 +5079,11 @@ async fn a_teammate_drivers_size_is_kept_within_what_a_page_shows() {
     bob.sent_worktree(&shared_repo);
     state.watch(&bob, 3, (5, 0)).await;
     state.hand_over(&alice, 1, ("bob".into(), None)).await;
+    // Each taken by the PTY before the next (only the last size not applied yet is kept, 32.8p).
     state.resize(&bob, 3, (0, 0)).await;
+    assert_eq!(typed_now(&mut typed), ["2x1"]);
     state.resize(&bob, 3, (65535, 65535)).await;
-    assert_eq!(typed_now(&mut typed), ["2x1", "1000x500"]);
+    assert_eq!(typed_now(&mut typed), ["1000x500"]);
     let size = state.listed().get(&5).map(|t| (t.cols, t.rows));
     assert_eq!(size, Some((1000, 500)));
     state.end_sharing();
@@ -5254,7 +5302,7 @@ async fn drivings_edges_answer_nothing_wrong_and_change_nothing_they_should_not(
     alice.channels().map(9, 99);
     assert!(state.set_driver_now(99, &alice).is_err());
     let plain = crate::terminal::Output::new(8, alice.terminal.clone(), false);
-    let (input, _plain_typed) = tokio::sync::mpsc::unbounded_channel();
+    let (input, _plain_typed) = crate::terminal::typing();
     state.inputs().insert(8, (input, plain));
     alice.channels().map(8, 8);
     assert!(state.set_driver_now(8, &alice).is_err());
@@ -5396,7 +5444,7 @@ async fn a_driver_made_a_viewer_then_taken_over_keeps_no_drive_and_a_failed_hand
     assert!(state.drives(&alice, 5));
     // Its ring gone from under it (a terminal no longer shared): the hand over says why.
     let plain = crate::terminal::Output::new(1, alice.terminal.clone(), false);
-    let (input, _plain_typed) = tokio::sync::mpsc::unbounded_channel();
+    let (input, _plain_typed) = crate::terminal::typing();
     state.inputs().insert(5, (input, plain));
     drained_frames(&mut to_alice);
     state.hand_over(&alice, 1, ("bob".into(), None)).await;
@@ -5483,7 +5531,7 @@ async fn a_take_back_that_cannot_be_done_says_why_and_a_teammate_opener_takes_ba
     state.hand_over(&alice, 1, ("bob".into(), None)).await;
     // Its ring gone from under it: alice's take back says why.
     let plain = crate::terminal::Output::new(1, alice.terminal.clone(), false);
-    let (input, _plain_typed) = tokio::sync::mpsc::unbounded_channel();
+    let (input, _plain_typed) = crate::terminal::typing();
     state.inputs().insert(5, (input, plain));
     drained_frames(&mut to_alice);
     state.take_back(&alice, 1).await;

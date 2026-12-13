@@ -700,6 +700,27 @@ fn an_own_terminal_watched_counts_its_queue_and_is_listed_until_disowned() {
     assert!(watched.watches(3));
 }
 
+#[tokio::test]
+async fn what_its_writer_writes_of_a_terminal_it_drives_is_counted_down_until_it_ends() {
+    let watched = Watched::default();
+    let (frames, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let output = crate::terminal::Output::new(4, frames, false);
+    assert!(output.send(b"abcdef").await);
+    watched.drive(4, (9, output.queue()));
+    watched.written(4, 2);
+    assert_eq!(output.queue().queued(), 4);
+    // Another channel's, or another terminal ending: still counted.
+    watched.written(5, 2);
+    watched.forget(8);
+    assert_eq!(output.queue().queued(), 4);
+    watched.written(4, 1);
+    assert_eq!(output.queue().queued(), 3);
+    // Its terminal ended: nothing more of it is counted.
+    watched.forget(9);
+    watched.written(4, 3);
+    assert_eq!(output.queue().queued(), 3);
+}
+
 #[test]
 fn every_message_of_a_worktree_or_project_audience_names_its_place() {
     // The protocol's sample of every message the app receives (9.25): a teammate's session
