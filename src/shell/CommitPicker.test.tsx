@@ -6,12 +6,12 @@ import { initialState, useHive } from "../store";
 import { transport } from "../transport";
 import { CommitPicker } from "./CommitPicker";
 
-// The time zone a test set goes back to the host's.
-const TZ = process.env.TZ;
+// The time zone a test set goes back to the one the run started in: `bun test` runs in
+// UTC with `TZ` unset, and deleting `TZ` would switch later files to the machine's zone.
+const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 afterEach(() => {
-  if (TZ === undefined) delete process.env.TZ;
-  else process.env.TZ = TZ;
+  process.env.TZ = ZONE;
   cleanup();
   mock.restore();
   useHive.setState(initialState, true);
