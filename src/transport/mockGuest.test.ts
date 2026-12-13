@@ -121,6 +121,9 @@ test("what §3 never shows a teammate is refused to every role", async () => {
   for (const role of ["viewer", "collaborator"] as const) {
     const { transport, got } = await joined(role);
     got.length = 0;
+    // A resume opens as an account the service picks (32.8q): the owner's alone.
+    const resume = { id: "s", fork: false, cwd: MOCK_SHARED_REPO };
+    await expect(transport.resumeSession(resume, 80, 24, () => {})).rejects.toThrow("Not allowed");
     await transport.listClaudeLogins(ALICE);
     await transport.listGhAccounts(null);
     await transport.getGhIdentity(null, { host: "github.com", login: "alice" });
@@ -128,6 +131,7 @@ test("what §3 never shows a teammate is refused to every role", async () => {
     await transport.setSharing(ALICE, { on: false, group: "", spaces: [], people: [] });
     await settle();
     expect(refusals(got).map(([, request]) => request)).toEqual([
+      "resume_session",
       "list_claude_logins",
       "list_gh_accounts",
       "get_gh_identity",

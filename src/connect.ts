@@ -4,7 +4,7 @@ import { runMenuItem } from "./menu";
 import { goToClicked, notify } from "./notify";
 import type { HostMessage } from "./protocol";
 import { apply } from "./reduce";
-import { onMoved, openLocated, restore } from "./sessions";
+import { openLocated, restore } from "./sessions";
 import { requestQuit } from "./shell/CloseAppDialog";
 import { onUninstalled } from "./shell/UninstallDialog";
 import { hostView, reattachDone, reattachStarted, useHive } from "./store";
@@ -12,6 +12,7 @@ import {
   applyDriving,
   dropFiles,
   followWatched,
+  onResumed,
   reattachTerminal,
   redrawTerminal,
   showAsk,
@@ -35,8 +36,8 @@ export function onMessage(received: HostMessage): void {
   bounceFor(message);
   apply(message);
   if (message.type === "session_located") void openLocated(message);
-  if (message.type === "session_moved" || message.type === "move_session_failed") {
-    onMoved(message);
+  if (message.type === "terminal_opened" || message.type === "resume_session_failed") {
+    onResumed(message);
   }
   if (message.type === "restore_sessions") void restore(message.sessions);
   if (message.type === "editor_target") void openTarget(message);

@@ -45,6 +45,12 @@ export const tauriTransport: Transport = {
     const host = on === undefined ? shownHost() : (on ?? undefined);
     return invoke<number>("open_terminal", { host, cwd, cols, rows, account, onData: channel });
   },
+  resumeSession(resume, cols, rows, onData, on) {
+    const channel = new Channel<ArrayBuffer>((bytes) => onData(new Uint8Array(bytes)));
+    const host = on === undefined ? shownHost() : (on ?? undefined);
+    const ask = { ...resume, account: resume.account ?? null, cols, rows };
+    return invoke<number>("resume_session", { host, resume: ask, onData: channel });
+  },
   attachTerminal(id, onData) {
     const channel = new Channel<ArrayBuffer>((bytes) => onData(new Uint8Array(bytes)));
     return invoke<void>("attach_terminal", { id, onData: channel });

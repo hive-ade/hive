@@ -5,7 +5,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, type ITheme, Terminal } from "@xterm/xterm";
 import LIGATURES from "./assets/fonts/ligatures.json";
 import { Marks } from "./marks";
-import type { AccountDir, SharedTerminal } from "./protocol";
+import type { AccountDir, ServiceMessage, SharedTerminal } from "./protocol";
 import { openLink, safeUrl } from "./shell/Markdown";
 import {
   addTab,
@@ -32,7 +32,7 @@ import {
   tabWorktree,
 } from "./tabs";
 import { shownTheme } from "./theme";
-import { transport } from "./transport";
+import { type SessionResume, transport } from "./transport";
 import { watchLabel, watchScale, watchSize } from "./watched";
 import { commandKey, composing, isMac } from "./window";
 
@@ -250,6 +250,61 @@ export const openTerminal = (
   startTerminal(
     cwd,
     (term, onData) => transport.openTerminal(cwd, term.cols, term.rows, onData, account, host),
+    host,
+    focus,
+  );
+
+/** A resume the service refused (32.8q): its `message` says why, as it is shown. */
+export class ResumeFailed extends Error {}
+
+/** The resumes asked of the service, by their terminal's id, until it answers: why not, or null. */
+const resuming = new Map<number, (why: string | null) => void>();
+
+/** Refusals that came before their resume waited for them, by terminal id. */
+const refusedEarly = new Map<number, string>();
+
+type Resumed = Extract<ServiceMessage, { type: "terminal_opened" | "resume_session_failed" }>;
+
+/** The service's answer to a resume (32.8q): its terminal opened, or why not. */
+export function onResumed(answer: Resumed): void {
+  const done = resuming.get(answer.channel);
+  resuming.delete(answer.channel);
+  const why = answer.type === "resume_session_failed" ? answer.message : null;
+  if (done) done(why);
+  else if (why !== null) refusedEarly.set(answer.channel, why);
+}
+
+/** Waits for the service's answer to the resume on terminal `id`: why not, or null. */
+const answered = (id: number) =>
+  new Promise<string | null>((done) => {
+    const early = refusedEarly.get(id);
+    refusedEarly.delete(id);
+    if (early !== undefined) return done(early);
+    // Opened already (`terminal_opened` is in the store).
+    if (useHive.getState().terminals[id]) return done(null);
+    resuming.set(id, done);
+  });
+
+/**
+ * Resumes a listed session in a new terminal, or starts a new session from it (32.8q): the
+ * service picks the account, moves its log and types its resume command; the tab comes once it
+ * answers, its output kept meanwhile. Rejects with `ResumeFailed` when it refuses. A chat resumed
+ * at launch takes no focus (`focus` false, 28.27: `addTab`).
+ */
+export const resumeTerminal = (
+  resume: SessionResume,
+  // The host it runs on (26.18: null for this Mac); the host shown when not given.
+  host: string | null = useHive.getState().host,
+  focus = true,
+): Promise<number> =>
+  startTerminal(
+    resume.cwd,
+    async (term, onData) => {
+      const id = await transport.resumeSession(resume, term.cols, term.rows, onData, host);
+      const why = await answered(id);
+      if (why !== null) throw new ResumeFailed(why);
+      return id;
+    },
     host,
     focus,
   );

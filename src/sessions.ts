@@ -1,18 +1,8 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { agentKey } from "./hosts";
 import type { OpenSession, ServiceMessage, Session, SessionTarget } from "./protocol";
-import {
-  activateTab,
-  ask,
-  currentSpace,
-  onRemote,
-  resumeAtLaunch,
-  resumeFailed,
-  showNotice,
-  spaceAccount,
-  useHive,
-} from "./store";
-import { openClaude } from "./terminals";
+import { activateTab, ask, resumeAtLaunch, resumeFailed, showNotice, useHive } from "./store";
+import { ResumeFailed, resumeTerminal } from "./terminals";
 import { transport } from "./transport";
 import { openPath } from "./viewer/external";
 
@@ -25,100 +15,34 @@ type Handing = "open" | "reveal";
 /** How each located path goes to Windows, by `<id>:<target>`, until the service answers. */
 const pending = new Map<string, Handing>();
 
-/**
- * A Claude session id, as the service's `valid_id` takes one: letters, digits and `-`, at most
- * 64, not starting with `-`. Only such an id is ever typed into a terminal.
- */
-export const isSessionId = (id: string): boolean => /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(id);
-
-/**
- * `claude`'s arguments to go on with session `id`, or to start a new one from it (`fork`).
- * Throws for anything that is not a session id ([`isSessionId`]): it would run in the shell.
- */
-export function resumeArgs(id: string, fork = false): string {
-  if (!isSessionId(id)) throw new Error("not a session id");
-  return `--resume ${id}${fork ? " --fork-session" : ""}`;
-}
-
-type Moved = Extract<ServiceMessage, { type: "session_moved" | "move_session_failed" }>;
-
-/** The moves asked of the service, by session id, until it answers: why one failed, or null. */
-const moving = new Map<string, (error: string | null) => void>();
-
 /** What a rewind loses when a session moves (its `file-history` stays behind, 21.10). */
 export const MOVE_NOTE =
   "Its log moves into that account's folder: rewind checkpoints from before the move are lost.";
 
-/**
- * The Claude account a session goes on as: `account` when one is asked ("Continue in"), its
- * project's space's when sessions are shared (21.10, D22.5; the history lists only the current
- * space's projects, so the current space's, 22.5), else the one it ran as (12.2).
- */
-export function accountFor(session: Session, account?: string | null): string | null {
-  if (account !== undefined) return account;
-  const s = useHive.getState();
-  return s.settings.claude.share_sessions ? spaceAccount(s, currentSpace(s)) : session.config_dir;
-}
-
-/** How long a move may wait for the service's answer. */
-export const MOVE_WAIT_MS = 30_000;
+/** Why a resume did not open, as shown: the service's own words, else the terminal's failure. */
+const why = (error: unknown, cwd: string) =>
+  error instanceof ResumeFailed ? error.message : `Cannot open a terminal in ${cwd}: ${error}`;
 
 /**
- * Asks the service to move a session's log into `account`'s folder; why it could not, or null.
- * One move of a session at a time; no answer within `MOVE_WAIT_MS` ends the wait as a failure.
- */
-const moveTo = (id: string, account: string | null) =>
-  new Promise<string | null>((done) => {
-    if (moving.has(id)) return done("it is already being moved");
-    const timer = setTimeout(() => {
-      moving.delete(id);
-      done("the service did not answer");
-    }, MOVE_WAIT_MS);
-    moving.set(id, (error) => {
-      clearTimeout(timer);
-      done(error);
-    });
-    void transport.moveSession(id, account);
-  });
-
-/** The service's answer to a move: the waiting `resume` goes on, or says why not. */
-export function onMoved(moved: Moved): void {
-  const done = moving.get(moved.id);
-  moving.delete(moved.id);
-  done?.(moved.type === "session_moved" ? null : moved.message);
-}
-
-/**
- * Goes on with the session: shows its terminal when it runs in one, else runs
- * `claude --resume` in a new terminal in its folder, as the account `accountFor` picks. Its log
- * is moved into that account's folder first when it is in another (Claude Code resumes only a
- * log in its own folder). `fork` always starts a new session; one running elsewhere is forked
- * as its own account, since its log cannot move; so is a remote's (26.18 review: its service's
- * answer to a move never reaches the UI).
+ * Goes on with the session: shows its terminal when it runs in one, else asks the service to
+ * resume it (32.8q, #37), or always to start a new session from it (`fork`), as the Claude
+ * `account` asked ("Continue in", 21.10; left out: the service picks it). It opens on the
+ * session's own host (26.18 review), even when another is shown once the service answered.
  */
 export async function resume(
   session: Session,
   fork = false,
   account?: string | null,
 ): Promise<void> {
-  if (!isSessionId(session.id)) return showNotice("error", "Cannot resume: not a session id");
   const s = useHive.getState();
   const agent = s.agents[agentKey(s.host, session.id)];
   const tab = agent && s.tabs.find((t) => t.id === agent.terminal);
   if (tab && !fork) return activateTab(tab);
-  // Running outside Hive: a second `claude` on the same session would write the same log.
-  if (session.running && !fork) return;
-  const stays = session.running || onRemote(s);
-  const dir = stays ? session.config_dir : accountFor(session, account);
-  if (dir !== session.config_dir) {
-    const error = await moveTo(session.id, dir);
-    if (error) return showNotice("error", `Cannot move the session: ${error}`);
-  }
+  const asked = account === undefined ? {} : { account: { config_dir: account } };
   try {
-    // On the session's own host (26.18 review), even when another is shown once the move is done.
-    await openClaude(session.cwd, resumeArgs(session.id, fork), { config_dir: dir }, s.host);
+    await resumeTerminal({ id: session.id, fork, cwd: session.cwd, ...asked }, s.host);
   } catch (error) {
-    showNotice("error", `Cannot open a terminal in ${session.cwd}: ${error}`);
+    showNotice("error", why(error, session.cwd));
   }
 }
 
@@ -132,10 +56,11 @@ export async function restore(sessions: OpenSession[]): Promise<void> {
   resumeAtLaunch(sessions.map((x) => x.id));
   for (const { id, cwd, config_dir } of sessions) {
     try {
-      await openClaude(cwd, resumeArgs(id), { config_dir }, undefined, false);
+      await resumeTerminal({ id, fork: false, cwd, account: { config_dir } }, undefined, false);
     } catch (error) {
       resumeFailed(id);
-      showNotice("error", `Cannot resume the session in ${cwd}: ${error}`);
+      const reason = error instanceof ResumeFailed ? error.message : error;
+      showNotice("error", `Cannot resume the session in ${cwd}: ${reason}`);
     }
   }
 }

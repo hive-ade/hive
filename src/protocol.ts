@@ -139,6 +139,8 @@ export type ServiceMessage =
   // `worktree`: the followed worktree the service placed the terminal's cwd in, null outside.
   // `account`: the name of the Claude account it runs as (21.7).
   | { type: "terminal_opened"; channel: number; worktree: string | null; account: string }
+  // No terminal opened for the `resume_session` asked on `channel` (32.8q), and why (shown as is).
+  | { type: "resume_session_failed"; channel: number; id: string; message: string }
   | { type: "terminal_exited"; channel: number; code: number | null }
   | { type: "unhooked_agent"; channel: number }
   // `hive badge` in that terminal; empty clears it.

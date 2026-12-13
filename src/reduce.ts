@@ -790,6 +790,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "session_located":
     case "session_moved":
     case "move_session_failed":
+    // The waiting resume takes it (`src/sessions.ts`, 32.8q).
+    case "resume_session_failed":
     case "restore_sessions":
     case "editor_target":
     case "hover_info":

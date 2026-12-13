@@ -13,6 +13,7 @@ import type { HostMessage, ServiceMessage, Space } from "./protocol";
  */
 export const REMOTE_TYPES = [
   "terminal_opened",
+  "resume_session_failed",
   "terminal_exited",
   "error",
   "badge",

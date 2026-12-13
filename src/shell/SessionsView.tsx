@@ -238,8 +238,9 @@ function SessionRow({ session: x, live, worktree, index, measure, top }: RowProp
   const account = useHive((s) => accountName(s.settings.claude, x));
   // A Viewer of a joined Hive resumes nothing (29.13c, D29.9); one shown still shows.
   const change = useHive(mayChange);
-  const acts = live || change;
-  // Running outside Hive: nothing to do here, and nothing said.
+  // Running outside Hive: nothing to do here, and nothing said (the service resumes it only
+  // forked, 32.8q).
+  const acts = live || (change && !x.running);
   const title = live
     ? "Show its terminal"
     : x.running || !change

@@ -45,6 +45,7 @@ import {
   MOCK_TEXTS,
   MOCK_TIDY,
   MOCK_TURNS,
+  type MockOptions,
   mockDirs,
   mockLayout,
   mockSessionFiles,
@@ -1900,6 +1901,80 @@ test("sessions: listed, located, and deleted unless running", async () => {
   expect(listed.sessions).toHaveLength(MOCK_SESSIONS.length - 1);
   // The shared fake list is left alone.
   expect(MOCK_SESSIONS[0]).toBe(first);
+});
+
+test("sessions: resumed as the service resumes them (32.8q)", async () => {
+  const resumedOn = async (options: MockOptions = {}) => {
+    // Each fake service numbers its terminals from 1.
+    MOCK_INPUT.clear();
+    const transport = createMockTransport(null, null, options);
+    const messages: ServiceMessage[] = [];
+    await transport.connect((m) => messages.push(m));
+    await tick();
+    // Sessions shared, the space's account the work one.
+    const claude = {
+      accounts: [{ name: "Work", config_dir: "/w" }],
+      default_name: "Default",
+      share_sessions: true,
+    };
+    await transport.setSettings({ ...DEFAULT_SETTINGS, claude });
+    const env = { git_name: null, git_email: null, gh_account: null, claude_account: "/w" };
+    await transport.updateSpace("default", "Default", env);
+    await tick();
+    const resume = async (id: string, fork = false, account?: { config_dir: string | null }) => {
+      messages.length = 0;
+      const ask = { id, fork, cwd: "/x", ...(account ? { account } : {}) };
+      const channel = await transport.resumeSession(ask, 80, 24, () => {});
+      await tick();
+      await tick();
+      return { channel, answers: messages, typed: MOCK_INPUT.get(channel) };
+    };
+    return resume;
+  };
+  const [running, checkout] = MOCK_SESSIONS;
+  const resume = await resumedOn();
+  // Shared: as its space's account, its log moved there (listed again), its command typed.
+  const shared = await resume(checkout.id);
+  const line = `cd '${checkout.cwd}' && CLAUDE_CONFIG_DIR='/w' claude --resume ${checkout.id}\r`;
+  expect(shared.typed).toEqual([line]);
+  const listed = shared.answers.flatMap((m) => (m.type === "sessions" ? m.sessions : []));
+  expect(listed.find((s) => s.id === checkout.id)?.config_dir).toBe("/w");
+  expect(shared.answers.find((m) => m.type === "terminal_opened")).toMatchObject({
+    channel: shared.channel,
+    account: "Work",
+  });
+  // "Continue in" names the account; a fork starts a new session.
+  const named = await resume(checkout.id, true, { config_dir: null });
+  const forked = `cd '${checkout.cwd}' && claude --resume ${checkout.id} --fork-session\r`;
+  expect(named.typed).toEqual([forked]);
+  // Running outside Hive: refused unless forked, which stays its own account.
+  const refused = await resume(running.id);
+  expect(refused.answers).toEqual([
+    {
+      type: "resume_session_failed",
+      channel: refused.channel,
+      id: running.id,
+      message: "Cannot resume the session: it is running; fork it instead",
+    },
+  ]);
+  expect(refused.typed).toBeUndefined();
+  const fork = await resume(running.id, true);
+  expect(fork.typed).toEqual([
+    `cd '${running.cwd}' && claude --resume ${running.id} --fork-session\r`,
+  ]);
+  const unknown = await resume("nope");
+  expect(unknown.answers).toEqual([
+    {
+      type: "resume_session_failed",
+      channel: unknown.channel,
+      id: "nope",
+      message: "Cannot resume the session: no session nope in the followed projects",
+    },
+  ]);
+  // A remote app's session keeps its account (26.18).
+  const remote = await resumedOn({ remote: true });
+  const own = await remote(checkout.id);
+  expect(own.typed).toEqual([`cd '${checkout.cwd}' && claude --resume ${checkout.id}\r`]);
 });
 
 test("?mock=update offers an update whose install fails; otherwise none is offered", async () => {

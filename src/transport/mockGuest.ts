@@ -120,6 +120,8 @@ const OWNERS = [
   "actOnRun",
   "deleteSession",
   "moveSession",
+  // Its terminal opens as an account the service picks (32.8q), an owner's choice (§3).
+  "resumeSession",
 ] as const satisfies readonly (keyof Transport)[];
 
 /** A request's type on the wire, from its method's name: `saveFile` is `save_file`. */
@@ -257,6 +259,11 @@ export function guestHive(service: Transport, links: GuestLinks) {
         mine.add(`${path}\n${next}`);
       }
       return (service[method] as (...args: unknown[]) => Promise<void>)(...args);
+    },
+    /** Resumes a session there (32.8q): the owner's alone, so refused. */
+    async resumeSession(): Promise<number> {
+      refuse("resumeSession");
+      throw new Error("Not allowed");
     },
     /** Opens a terminal there: a Collaborator's, as the owner; a Viewer is refused. */
     async openTerminal(...args: Parameters<Transport["openTerminal"]>) {
