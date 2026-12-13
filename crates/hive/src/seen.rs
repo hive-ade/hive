@@ -480,7 +480,8 @@ fn key(against: &Against) -> String {
     }
 }
 
-/// The diff identity of each of `files`: its base side's blob id and its side on disk.
+/// The diff identity of each of `files`: its base side's blob id and its side on disk, read with
+/// the filter drivers the listing turned off (`against.off`).
 fn identities(against: &Against, files: &[&ChangedFile]) -> io::Result<HashMap<String, String>> {
     let dir = &against.dir;
     // At an agent's turn (27.2), the base side is the snapshot's.
@@ -500,7 +501,7 @@ fn identities(against: &Against, files: &[&ChangedFile]) -> io::Result<HashMap<S
                 &base,
                 "--",
             ];
-            git::output(dir, &args, &[0])?
+            git::output_off(dir, &against.off, &args, &[0])?
         }
     };
     let before = parse_ids(&before);
@@ -651,9 +652,10 @@ mod tests {
 
         /// The changes against `against`, with their marks.
         fn listed(&self, against: &Against) -> Vec<ChangedFile> {
-            let mut files = changes::list(&self.dir, against.commit.as_deref())
-                .unwrap()
-                .files;
+            let mut files =
+                changes::list(&self.dir, against.commit.as_deref(), &Default::default())
+                    .unwrap()
+                    .files;
             self.seen.apply(&self.path(), against, &mut files);
             files
         }
@@ -700,7 +702,9 @@ mod tests {
         );
         // Kept across restarts, in Hive's folder: nothing inside `.git`.
         let again = Seen::new(repo.file.clone());
-        let mut files = changes::list(&repo.dir, None).unwrap().files;
+        let mut files = changes::list(&repo.dir, None, &Default::default())
+            .unwrap()
+            .files;
         again.apply(&repo.path(), &head, &mut files);
         assert_eq!(files[0].seen, Some(Marked));
         // A new change to a seen file makes it changed since seen; the same text again, seen.
@@ -838,7 +842,9 @@ mod tests {
         let repo = Repo::new();
         repo.write("a", "a2");
         repo.mark(&repo.head(), &["a"], true);
-        let listed = changes::list(&repo.dir, None).unwrap().files;
+        let listed = changes::list(&repo.dir, None, &Default::default())
+            .unwrap()
+            .files;
         let paths = vec!["a".to_owned()];
         // A base git cannot read: its marks are under `branch`, none yet; marking fails.
         let gone = Against {
@@ -887,7 +893,7 @@ mod tests {
 
     /// `person`'s marks of the changes against `against`.
     fn marks_of(repo: &Repo, person: Person<'_>, against: &Against) -> Vec<Option<SeenMark>> {
-        let mut files = changes::list(&repo.dir, against.commit.as_deref())
+        let mut files = changes::list(&repo.dir, against.commit.as_deref(), &Default::default())
             .unwrap()
             .files;
         repo.seen
@@ -897,7 +903,9 @@ mod tests {
 
     fn mark_as(repo: &Repo, person: Person<'_>, paths: &[&str], seen: bool) {
         let head = repo.head();
-        let files = changes::list(&repo.dir, None).unwrap().files;
+        let files = changes::list(&repo.dir, None, &Default::default())
+            .unwrap()
+            .files;
         let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
         let path = repo.path();
         repo.seen
@@ -985,7 +993,9 @@ mod tests {
         std::fs::write(&repo.file, all.to_string()).unwrap();
         // Not read, not marked, and not rewritten by a change elsewhere.
         assert_eq!(marks_of(&repo, Person::Owner, &head), [None]);
-        let files = changes::list(&repo.dir, None).unwrap().files;
+        let files = changes::list(&repo.dir, None, &Default::default())
+            .unwrap()
+            .files;
         let path = repo.path();
         let err = repo
             .seen
@@ -1019,7 +1029,7 @@ mod tests {
         };
         let bob = Person::Guest("bob");
         let mark = |seen: &Seen, person, against: &Against, paths: &[&str]| {
-            let files = changes::list(&repo.dir, against.commit.as_deref())
+            let files = changes::list(&repo.dir, against.commit.as_deref(), &Default::default())
                 .unwrap()
                 .files;
             let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
@@ -1089,7 +1099,9 @@ mod tests {
         assert!(size >= with - without, "{size} {with} {without}");
         // Exactly at the room: kept, nothing of theirs goes.
         let exact = Seen::with_limits(repo.file.clone(), FILE_LIMIT, size);
-        let files = changes::list(&repo.dir, None).unwrap().files;
+        let files = changes::list(&repo.dir, None, &Default::default())
+            .unwrap()
+            .files;
         let path = repo.path();
         let bob = Person::Guest("bob");
         exact
@@ -1113,7 +1125,9 @@ mod tests {
         repo.seen.forget(&[repo.path()]).unwrap();
         assert_eq!(repo.marks(&head), of(&[("a", None)]));
         let small = Seen::with_limit(repo.file.clone(), 16);
-        let files = changes::list(&repo.dir, None).unwrap().files;
+        let files = changes::list(&repo.dir, None, &Default::default())
+            .unwrap()
+            .files;
         let err = small
             .mark(&repo.path(), &head, &files, &["a".into()], true)
             .unwrap_err();
@@ -1138,7 +1152,7 @@ mod tests {
         mark_as(&repo, Person::Guest("gus"), &["b"], true);
         mark_as(&repo, Person::Owner, &["a", "b", "c"], true);
         // Dave's marks are of another base: not counted here.
-        let files = changes::list(&repo.dir, branch.commit.as_deref())
+        let files = changes::list(&repo.dir, branch.commit.as_deref(), &Default::default())
             .unwrap()
             .files;
         let path = repo.path();
@@ -1158,7 +1172,9 @@ mod tests {
             name: name.to_owned(),
             count,
         };
-        let mut files = changes::list(&repo.dir, None).unwrap().files;
+        let mut files = changes::list(&repo.dir, None, &Default::default())
+            .unwrap()
+            .files;
         let others = vec![
             (Person::Owner, "alice"),
             (Person::Guest("carol"), "carol"),
@@ -1173,7 +1189,9 @@ mod tests {
         let marks: Vec<_> = files.iter().map(|f| f.seen).collect();
         assert_eq!(marks, [Some(Marked), Some(Changed), None]);
         // With no marks of anyone's in the list, none are named.
-        let mut none = changes::list(&repo.dir, None).unwrap().files;
+        let mut none = changes::list(&repo.dir, None, &Default::default())
+            .unwrap()
+            .files;
         let nobody = asker(Person::Guest("erin"), vec![(Person::Guest("zed"), "zed")]);
         let named = (repo.seen).apply_with(&nobody, &path, &head, &mut none);
         assert!(named.is_empty());
@@ -1186,7 +1204,9 @@ mod tests {
         let many = (logins.iter())
             .map(|l| (Person::Guest(l), l.as_str()))
             .collect();
-        let mut files = changes::list(&repo.dir, None).unwrap().files;
+        let mut files = changes::list(&repo.dir, None, &Default::default())
+            .unwrap()
+            .files;
         let owner = asker(Person::Owner, many);
         let seen_by = (repo.seen).apply_with(&owner, &path, &head, &mut files);
         let names: Vec<&str> = seen_by.iter().map(|s| s.name.as_str()).collect();
@@ -1232,7 +1252,9 @@ mod tests {
         repo.write("a", "a2");
         mark_as(&repo, Person::Guest("bob"), &["a"], true);
         mark_as(&repo, Person::Guest("carol"), &["a"], true);
-        let files = changes::list(&repo.dir, None).unwrap().files;
+        let files = changes::list(&repo.dir, None, &Default::default())
+            .unwrap()
+            .files;
         let path = repo.path();
         let a = ["a".to_owned()];
         // Bob is no longer on the list: his change is refused, nothing of it kept.

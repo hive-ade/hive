@@ -2192,6 +2192,32 @@ mod tests {
         assert!(error.starts_with(&format!("cannot read {g}: ")), "{error}");
     }
 
+    /// A repository arriving in a followed group (14.1) runs none of its filter drivers when
+    /// the group is scanned again and its status read (R32.5.8): the user never opened it.
+    #[test]
+    fn a_repository_arriving_in_a_group_runs_no_filter() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = canonical(tmp.path()).unwrap();
+        let (g, api, spy) = (top.join("g"), top.join("g").join("api"), top.join("spy"));
+        std::fs::create_dir_all(&g).unwrap();
+        let projects = load(&top.join("data"));
+        projects.add(&g.display().to_string()).unwrap();
+        // From an archive, say: its own `.git/config` names a filter.
+        repo(&api);
+        crate::health::tests::commit(&api, "a");
+        crate::health::tests::spied(&api, "x", &spy);
+        // Its folder's watch: the group is scanned again, then the projects sent with their
+        // statuses.
+        projects.forget();
+        let mut listed = projects.list();
+        crate::health::fill(listed.iter_mut().collect());
+        assert!(!spy.exists(), "a filter of the new repository ran");
+        let api = api.display().to_string();
+        let found = listed.iter().find(|p| p.id == api).unwrap();
+        let status = found.worktrees[0].status.as_ref().unwrap();
+        assert_eq!((status.changes, status.added, status.removed), (1, 1, 1));
+    }
+
     #[test]
     fn a_groups_folder_is_read_up_to_its_limit() {
         let tmp = tempfile::tempdir().unwrap();

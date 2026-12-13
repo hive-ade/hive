@@ -1283,10 +1283,11 @@ pub fn parse_ls_tree(out: &[u8]) -> Option<(String, u64)> {
 }
 
 /// Where a rename to `path` since `commit` came from, as the Changes panel lists it; against
-/// `HEAD`, a staged rename.
+/// `HEAD`, a staged rename. The user opened the file: the repository's filters run, as for
+/// any action of theirs (R32.5.8 turns them off only in what Hive reads on its own).
 fn renamed_from(dir: &Path, path: &str, commit: Option<&str>) -> io::Result<Option<String>> {
     let entries = match commit {
-        Some(commit) => changes::committed(dir, commit)?,
+        Some(commit) => changes::committed(dir, commit, &Default::default())?,
         None => {
             let args = [
                 "status",
@@ -3036,7 +3037,9 @@ mod tests {
 
     /// The changed files' paths and states.
     fn changed(root: &Path) -> Vec<(String, FileStatus)> {
-        let files = changes::list(root, None).unwrap().files;
+        let files = changes::list(root, None, &Default::default())
+            .unwrap()
+            .files;
         files.into_iter().map(|f| (f.path, f.status)).collect()
     }
 

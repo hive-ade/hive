@@ -55,7 +55,7 @@ fn repo(committed: bool) -> (tempfile::TempDir, PathBuf) {
 
 /// Each file's staged state as the Changes panel gets it.
 fn staged(dir: &Path) -> Vec<(String, Option<Staged>)> {
-    let listed = changes::list(dir, None).unwrap();
+    let listed = changes::list(dir, None, &Default::default()).unwrap();
     listed
         .files
         .into_iter()

@@ -134,7 +134,8 @@ fn command_with(dir: &Path, program: OsString) -> io::Result<Command> {
         .arg(dir)
         // A repository's own `.git/config` (from an archive or a shared folder) must not make
         // Hive's `git status` run its fsmonitor, nor `git log` its `gpg.program`. (Its filter
-        // drivers still run: their names are arbitrary, so no `-c` turns them off.)
+        // drivers have names of its own: a read Hive makes on its own turns them off by name,
+        // `FiltersOff`; the user's own actions keep them.)
         .args([
             "-c",
             "core.fsmonitor=false",
@@ -588,6 +589,138 @@ pub fn output_within(dir: &Path, args: &[&str], ok: &[i32], time: Duration) -> i
 pub fn output_with(dir: &Path, args: &[&str], input: &[u8]) -> io::Result<Vec<u8>> {
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
     run(dir, &args, input, &[0], OUTPUT_LIMIT)
+}
+
+/// The most nested repositories (submodules, embedded repositories) whose filter drivers
+/// [`filters_off`] turns off.
+pub const NESTED: usize = 256;
+/// Most bytes of an index's listing (`git ls-files --stage`), read to find its gitlinks.
+const LISTING_LIMIT: u64 = 256 << 20;
+
+/// The `-c` options that turn off every filter driver the configuration of the repository at
+/// `dir` names: a driver only runs when configured, so these are all. A driver whose name holds
+/// a `=` cannot be turned off (`-c` splits at the first one): an error.
+pub fn filters(dir: &Path) -> io::Result<Vec<String>> {
+    let names = ["config", "--name-only", "--get-regexp", r"^filter\."];
+    let out = output(dir, &names, &[0, 1])?;
+    let mut options = Vec::new();
+    let mut seen = Vec::new();
+    for key in String::from_utf8_lossy(&out).lines() {
+        let Some((name, _)) = key.strip_prefix("filter.").and_then(|k| k.rsplit_once('.')) else {
+            continue;
+        };
+        if name.contains('=') {
+            return Err(io::Error::other(format!(
+                "cannot turn off the filter {name}"
+            )));
+        }
+        if seen.contains(&name) {
+            continue;
+        }
+        seen.push(name);
+        for (field, value) in [("clean", ""), ("process", ""), ("required", "false")] {
+            options.extend(["-c".to_owned(), format!("filter.{name}.{field}={value}")]);
+        }
+    }
+    Ok(options)
+}
+
+/// The `-c` options turning off the filter drivers of the repository at `dir` ([`filters`])
+/// and of every repository nested in it that git looks into: `git status`, `git diff` and
+/// `git add -A` run `git status` in each checked-out gitlink (a submodule, an embedded
+/// repository), which runs that repository's own filters, and so on down. The options reach
+/// those through `GIT_CONFIG_PARAMETERS`. `dir`'s gitlinks are read through `index` when given
+/// (a snapshot's), else its own; each `git ls-files` runs as `command` gives git in a folder,
+/// within `time`. At most `most` nested repositories, else an error.
+pub fn filters_off(
+    dir: &Path,
+    index: Option<&Path>,
+    most: usize,
+    command: &dyn Fn(&Path) -> io::Result<Command>,
+    time: Duration,
+) -> io::Result<Vec<String>> {
+    let gitlinks = |dir: &Path, index: Option<&Path>| {
+        let mut command = command(dir)?;
+        if let Some(index) = index {
+            command.env("GIT_INDEX_FILE", index);
+        }
+        let ls = ["ls-files", "--stage", "-z"].map(OsStr::new);
+        command.args(ls);
+        let out = limited(
+            command,
+            "git",
+            &ls,
+            &[],
+            &[0],
+            Stdout::Max(LISTING_LIMIT),
+            time,
+        )?;
+        Ok::<_, io::Error>(parse_gitlinks(dir, &out))
+    };
+    let mut options = filters(dir)?;
+    let mut queue = gitlinks(dir, index)?;
+    let mut seen = 0;
+    while let Some(nested) = queue.pop() {
+        seen += 1;
+        if seen > most {
+            return Err(io::Error::other(
+                "too many nested repositories to turn their filters off",
+            ));
+        }
+        // Not checked out: git looks into nothing there.
+        if nested.join(".git").exists() {
+            options.extend(filters(&nested)?);
+            queue.extend(gitlinks(&nested, None)?);
+        }
+    }
+    Ok(options)
+}
+
+/// The gitlinks (mode `160000`) of `git ls-files --stage -z`'s output `out` in the repository
+/// at `dir`, as paths in `dir`.
+fn parse_gitlinks(dir: &Path, out: &[u8]) -> Vec<PathBuf> {
+    let links = out.split(|&b| b == 0).filter_map(|entry| {
+        let (meta, path) = entry.split_at(entry.iter().position(|&b| b == b'\t')?);
+        let path = path.get(1..).filter(|p| !p.is_empty())?;
+        meta.starts_with(b"160000 ")
+            .then(|| dir.join(os_string(path)))
+    });
+    links.collect()
+}
+
+/// The `-c` options a read Hive makes on its own runs with (R32.5.8): the repository's filter
+/// drivers, and its nested repositories', turned off ([`filters_off`]), so a repository that
+/// arrived from outside (an archive, a shared folder, one appearing in a followed group) runs
+/// none of its programs on Hive's health tick or Changes listing. A Git LFS file is then read
+/// as its pointer: its content in the worktree differs from the pointer committed, so such a
+/// file whose stat data changed shows as changed. The default turns nothing off: an action of
+/// the user's keeps the repository's filters.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FiltersOff(Vec<String>);
+
+impl FiltersOff {
+    /// The options turning off the filter drivers of the worktree at `dir` and of the
+    /// repositories nested in it, at most [`NESTED`]; an error when one cannot be turned off.
+    pub fn of(dir: &Path) -> io::Result<Self> {
+        filters_off(dir, None, NESTED, &command, TIME_LIMIT).map(Self)
+    }
+}
+
+/// [`output`] with the repository's filter drivers turned off as `off` says (its errors name
+/// `args` alone).
+pub fn output_off(dir: &Path, off: &FiltersOff, args: &[&str], ok: &[i32]) -> io::Result<Vec<u8>> {
+    let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+    let mut git = command(dir)?;
+    git.args(&off.0).args(&args);
+    limited(
+        git,
+        "git",
+        &args,
+        &[],
+        ok,
+        Stdout::Max(OUTPUT_LIMIT),
+        TIME_LIMIT,
+    )
 }
 
 /// Reads at most `limit` bytes; more is an error.

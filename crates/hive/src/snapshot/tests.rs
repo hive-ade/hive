@@ -582,8 +582,11 @@ fn a_snapshot_looks_into_a_bounded_number_of_nested_repositories() {
     let index = store.index(&id(&root));
     assert!(store.nested_filters(&root, &index, 2).is_ok());
     let err = store.nested_filters(&root, &index, 1).unwrap_err();
-    assert_eq!(err.to_string(), "too many nested repositories to snapshot");
-    assert_eq!(NESTED, 256);
+    assert_eq!(
+        err.to_string(),
+        "too many nested repositories to turn their filters off"
+    );
+    assert_eq!(git::NESTED, 256);
 }
 
 #[test]

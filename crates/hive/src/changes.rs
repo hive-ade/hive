@@ -73,6 +73,9 @@ pub struct Against {
     pub branch: Option<String>,
     /// Why the base asked is not used but `HEAD` is.
     pub error: Option<String>,
+    /// The repository's filter drivers the listing's reads turn off (R32.5.8): all of them
+    /// once listed ([`answer`], [`mark`]); none before, as for the file view's reads.
+    pub off: git::FiltersOff,
 }
 
 /// The base `asked` for the worktree `path` of `projects`: for `branch`, the merge-base of its
@@ -249,13 +252,17 @@ fn marked(
     }
 }
 
-/// The changes against `against`, whose turn base was found in `kept`. A snapshot that cannot
-/// be listed falls back to `HEAD` and says why: no longer whole, or no longer kept (dropped
-/// since it was read, then also left out of `kept`).
+/// The changes against `against`, whose turn base was found in `kept`, read with the
+/// repository's filter drivers off (R32.5.8: Hive lists them again on every file event), which
+/// `against` keeps for the marks' reads. A snapshot that cannot be listed falls back to `HEAD`
+/// and says why: no longer whole, or no longer kept (dropped since it was read, then also left
+/// out of `kept`).
 fn listing(against: &mut Against, kept: &mut Vec<Turn>) -> io::Result<Changes> {
+    against.off = git::FiltersOff::of(&against.dir)?;
+    let off = &against.off;
     let since = against.since.as_ref();
-    let why = match since.map(|since| (since_turn(&against.dir, since), since)) {
-        None => return list(&against.dir, against.commit.as_deref()),
+    let why = match since.map(|since| (since_turn(&against.dir, since, off), since)) {
+        None => return list(&against.dir, against.commit.as_deref(), off),
         Some((Ok(changes), _)) => return Ok(changes),
         // Dropped (its `SessionEnd`) while this waited for its store.
         Some((Err(err), since)) if snapshot::dropped(&err) => {
@@ -268,7 +275,7 @@ fn listing(against: &mut Against, kept: &mut Vec<Turn>) -> io::Result<Changes> {
     against.since = None;
     against.base = DiffBase::Head;
     against.error = Some(why);
-    list(&against.dir, None)
+    list(&against.dir, None, off)
 }
 
 /// The agents of `kept`, the worktree's [`Snapshots::turns`], each named by its title in
@@ -289,11 +296,12 @@ fn turns(kept: Vec<Turn>, titles: &HashMap<String, String>) -> Vec<TurnBase> {
 
 /// The changes of the worktree at `dir` since the turn `since`: every file that differs from
 /// its snapshot, with its lines from numstat, and what of each is staged (27.6, from
-/// `git status`: a file the turn changed and that was committed since has nothing to stage).
-pub fn since_turn(dir: &Path, since: &Since) -> io::Result<Changes> {
+/// `git status`, with the filter drivers `off` turned off: a file the turn changed and that was
+/// committed since has nothing to stage).
+pub fn since_turn(dir: &Path, since: &Since, off: &git::FiltersOff) -> io::Result<Changes> {
     let (raw, numstat) = since.list()?;
     let counts = parse_numstat(&numstat);
-    let staged = parse_staged(&git(dir, &STATUS)?);
+    let staged = parse_staged(&git::output_off(dir, off, &STATUS, &[0])?);
     Ok(collect(
         dir,
         parse_raw(&raw),
@@ -363,21 +371,23 @@ fn log(dir: &Path, branch: Option<String>, most: usize) -> io::Result<(Vec<Commi
 
 /// The changes of the worktree at `dir` against `commit`, else `HEAD` (the empty tree before
 /// the first commit). Against `HEAD` they are what `git status` lists; against another commit,
-/// what `git diff` finds from it to the worktree, and the untracked files.
-pub fn list(dir: &Path, commit: Option<&str>) -> io::Result<Changes> {
-    let out = git(dir, &STATUS)?;
+/// what `git diff` finds from it to the worktree, and the untracked files. Read with the filter
+/// drivers `off` turned off.
+pub fn list(dir: &Path, commit: Option<&str>, off: &git::FiltersOff) -> io::Result<Changes> {
+    let read = |args: &[&str]| git::output_off(dir, off, args, &[0]);
+    let out = read(&STATUS)?;
     let status = parse_status(&out);
     let staged = parse_staged(&out);
     let changed = status.len() as u64;
     let (base, entries) = match commit {
         Some(commit) => {
-            let mut entries = committed(dir, commit)?;
+            let mut entries = committed(dir, commit, off)?;
             entries.extend(status.into_iter().filter(|e| e.1 == FileStatus::Untracked));
             (commit.to_owned(), entries)
         }
         None => (head(dir)?, status),
     };
-    let counts = parse_numstat(&git(dir, &numstat(&base))?);
+    let counts = parse_numstat(&read(&numstat(&base))?);
     Ok(Changes {
         changed,
         ..collect(dir, entries, (&counts, &staged), UNTRACKED_BUDGET)
@@ -410,10 +420,10 @@ pub(crate) fn head(dir: &Path) -> io::Result<String> {
 }
 
 /// The tracked files that differ between `commit` and the worktree (committed since, staged
-/// or not).
-pub fn committed(dir: &Path, commit: &str) -> io::Result<Vec<Entry>> {
+/// or not), with the filter drivers `off` turned off.
+pub fn committed(dir: &Path, commit: &str, off: &git::FiltersOff) -> io::Result<Vec<Entry>> {
     let args = ["diff", "--raw", "-z", "--find-renames", commit, "--"];
-    Ok(parse_raw(&git(dir, &args)?))
+    Ok(parse_raw(&git::output_off(dir, off, &args, &[0])?))
 }
 
 /// Parses `git diff --raw -z --find-renames`: `:<modes> <ids> <status>`, then the path, or
@@ -958,7 +968,9 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
     #[test]
     fn a_folder_outside_git_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        let err = list(dir.path(), None).unwrap_err().to_string();
+        let err = list(dir.path(), None, &Default::default())
+            .unwrap_err()
+            .to_string();
         assert!(err.starts_with("git status --porcelain=v2"), "{err}");
     }
 
@@ -971,11 +983,11 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         let dir = tempfile::tempdir().unwrap();
         git(dir.path(), &["init", "-q"]).unwrap();
         std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
-        let expected = list(dir.path(), None).unwrap();
+        let expected = list(dir.path(), None, &Default::default()).unwrap();
         assert_eq!(expected.files.len(), 1);
         let hung = fake::on("status", Act::Hang);
         let started = std::time::Instant::now();
-        let err = list(dir.path(), None).unwrap_err();
+        let err = list(dir.path(), None, &Default::default()).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
         assert!(err.to_string().starts_with("git status "), "{err}");
         assert!(started.elapsed() < git::TIME_LIMIT * 2, "not killed");
@@ -983,7 +995,7 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         drop(hung);
         let held = fake::on("status", Act::Hold);
         let started = std::time::Instant::now();
-        let changes = list(dir.path(), None).unwrap();
+        let changes = list(dir.path(), None, &Default::default()).unwrap();
         assert!(
             started.elapsed() < git::TIME_LIMIT / 2,
             "waited for the holder"
@@ -1114,6 +1126,8 @@ garbage\0\
                 base: DiffBase::Branch,
                 branch: Some("main".into()),
                 error: None,
+                // Only a listing turns them off.
+                off: git::FiltersOff::default(),
             }
         );
         let mut renamed = file("s", FileStatus::Renamed, (Some(0), Some(0)));
@@ -1319,8 +1333,11 @@ garbage\0\
             &seen,
         );
         assert_eq!(totals, None);
-        let why = list(&w, None).unwrap_err().to_string();
+        let why = list(&w, None, &Default::default()).unwrap_err().to_string();
         assert!(why.starts_with("git status --porcelain=v2"), "{why}");
+        // The listing stops first, at the filters it turns off.
+        let why = git::FiltersOff::of(&w).unwrap_err().to_string();
+        assert!(why.starts_with("git ls-files --stage"), "{why}");
         assert_eq!(
             reply,
             Control::Changes {
@@ -1363,6 +1380,60 @@ garbage\0\
                 None
             )
         );
+    }
+
+    /// The Changes listing, which Hive makes again on every file event, runs no filter driver
+    /// of the repository (R32.5.8), against any base and with files marked seen; staging the
+    /// file, the user's own action, still does.
+    #[test]
+    fn a_changes_listing_runs_no_filter_but_staging_does() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = crate::paths::canonical(tmp.path()).unwrap();
+        let (root, spy) = (top.join("r"), top.join("spy"));
+        let snapshots = &no_snapshots(&top);
+        let titles = &HashMap::new();
+        std::fs::create_dir(&root).unwrap();
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        let first = rev(&root);
+        let projects = [project(vec![worktree(&root, Some("main"), true)])];
+        let path = root.display().to_string();
+        // An agent's turn before `f` was made.
+        snapshots.take(&root, &path, "s", 1).unwrap();
+        crate::health::tests::spied(&root, "x", &spy);
+        let seen = Seen::new(top.join("hive/seen.json"));
+        let f = ["f".to_owned()];
+        let head = DiffBase::Head;
+        mark(
+            &projects,
+            (snapshots, titles),
+            path.clone(),
+            &head,
+            &seen,
+            (&f, true),
+        );
+        let commit = DiffBase::Commit { id: first };
+        let turn = DiffBase::Turn {
+            session: "s".into(),
+        };
+        for base in [&head, &commit, &turn] {
+            let (listed, _) = answer(&projects, snapshots, path.clone(), base, titles, &seen);
+            let Control::Changes { files, error, .. } = listed else {
+                panic!("{listed:?}");
+            };
+            assert_eq!(error, None);
+            assert!(files.iter().any(|file| file.path == "f"), "{files:?}");
+        }
+        assert!(!spy.exists(), "a filter ran on a Changes listing");
+        // `f` read as it is: the mark holds.
+        let (listed, _) = answer(&projects, snapshots, path.clone(), &head, titles, &seen);
+        let Control::Changes { files, .. } = listed else {
+            panic!("{listed:?}");
+        };
+        let f = files.iter().find(|file| file.path == "f").unwrap();
+        assert_eq!(f.seen, Some(hive_protocol::SeenMark::Seen));
+        crate::commit::stage(&root, &["f".to_owned()], true).unwrap();
+        assert!(spy.exists(), "staging did not run the filter");
     }
 
     #[test]
@@ -1584,7 +1655,10 @@ garbage\0\
             )
         );
         assert!(used.since.is_none());
-        assert_eq!(listed.files, list(&root, None).unwrap().files);
+        assert_eq!(
+            listed.files,
+            list(&root, None, &Default::default()).unwrap().files
+        );
     }
 
     #[test]
@@ -1681,6 +1755,7 @@ garbage\0\
             base: DiffBase::Branch,
             branch: Some("main".into()),
             error: None,
+            off: git::FiltersOff::default(),
         };
         let turns = vec![TurnBase {
             session: "s".into(),
