@@ -447,7 +447,7 @@ async fn serve(
         stop(task).await;
     }
     // A removed account's folder still being deleted (off the frame loop, 32.8n) is not cut.
-    wait_deletes(|| state.settings.deleting(), DELETE_WAIT).await;
+    wait_deletes(&|| state.settings.deleting(), DELETE_WAIT).await;
     // What changed since the last write; nothing when Hive is being uninstalled.
     if state.uninstalling().is_none() {
         tokio::task::block_in_place(|| state.provenance.flush());
@@ -478,8 +478,9 @@ async fn serve(
 }
 
 /// Waits while `deleting`, at most `wait`; past it, says that what is left of the folder stays
-/// set aside (a new account of its name can still be made, [`settings::Store`]).
-async fn wait_deletes(deleting: impl Fn() -> bool, wait: Duration) {
+/// set aside (a new account of its name can still be made, [`settings::Store`]). Not generic:
+/// the service and the tests share one copy, whose coverage the tests give.
+async fn wait_deletes(deleting: &(dyn Fn() -> bool + Sync), wait: Duration) {
     let done = async {
         while deleting() {
             tokio::time::sleep(DELETE_POLL).await;
@@ -2873,7 +2874,7 @@ mod tests {
         let ms = Duration::from_millis;
         // Nothing being deleted: no wait.
         let started = std::time::Instant::now();
-        wait_deletes(|| false, ms(5_000)).await;
+        wait_deletes(&|| false, ms(5_000)).await;
         assert!(started.elapsed() < ms(2_000));
         // A delete: until it ends.
         let deleting = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -2883,11 +2884,11 @@ mod tests {
             ends.store(false, Ordering::SeqCst);
         });
         let started = std::time::Instant::now();
-        wait_deletes(|| deleting.load(Ordering::SeqCst), ms(5_000)).await;
+        wait_deletes(&|| deleting.load(Ordering::SeqCst), ms(5_000)).await;
         assert!((ms(300)..ms(3_000)).contains(&started.elapsed()));
         // One that never ends: the wait, no longer.
         let started = std::time::Instant::now();
-        wait_deletes(|| true, ms(200)).await;
+        wait_deletes(&|| true, ms(200)).await;
         assert!((ms(200)..ms(3_000)).contains(&started.elapsed()));
     }
 

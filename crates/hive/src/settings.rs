@@ -2463,6 +2463,7 @@ mod tests {
     }
 
     /// The names in the folder `dir`, sorted.
+    #[cfg(unix)]
     fn entries(dir: &Path) -> Vec<String> {
         let entries = std::fs::read_dir(dir).unwrap();
         let mut names: Vec<_> = entries
