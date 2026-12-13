@@ -5,8 +5,8 @@ use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -280,8 +280,9 @@ enum Said {
     Err(Vec<u8>),
     /// One of its pipes reached its end.
     Closed,
-    /// It exited, with this code.
-    Exited(Option<i32>),
+    /// It exited. It is not reaped yet ([`exit_of`]): [`ran_until`] reaps it once no kill of
+    /// its group can follow.
+    Exited,
 }
 
 /// Why a command was stopped.
@@ -321,18 +322,34 @@ impl Kept {
     }
 }
 
+/// Runs `work` on a thread of its own that is never waited for; whether one started (no thread
+/// is no panic: it would end the service).
+fn detached(work: impl FnOnce() + Send + 'static) -> bool {
+    #[cfg(test)]
+    if NO_THREADS.get() {
+        return false;
+    }
+    std::thread::Builder::new().spawn(work).is_ok()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Set by a test: this thread's [`detached`] starts no thread, as when none can be made.
+    static NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Sends what `pipe` gives, at most `limit` bytes, as `said`, then [`Said::Closed`], from a
 /// thread of its own that is never waited for: a process a hook or a filter left in the
 /// background (a server, a `setsid` child) may hold the pipe open long after git ended
-/// (R32.5.24). It stops once nobody listens. Without a thread (not a panic: it would end the
-/// service) the pipe is closed, which stops the command.
+/// (R32.5.24). It stops once nobody listens. Without a thread the pipe is closed, which stops
+/// the command.
 fn forward<R: Read + Send + 'static>(
     pipe: Option<R>,
     limit: u64,
     said: fn(Vec<u8>) -> Said,
     tell: mpsc::SyncSender<Said>,
 ) {
-    let _ = std::thread::Builder::new().spawn(move || {
+    detached(move || {
         let mut pipe = pipe.map(|pipe| pipe.take(limit));
         let mut buf = vec![0; CHUNK];
         // Until its end, or nobody listens.
@@ -343,14 +360,79 @@ fn forward<R: Read + Send + 'static>(
     });
 }
 
+/// What waits until `child` has exited, without reaping it, and says whether it saw it exit:
+/// until it is reaped, its pid, and so its process group's id, can name no other process
+/// (`waitid` with `WNOWAIT`).
+#[cfg(unix)]
+fn exit_of(child: &Child) -> impl FnOnce() -> bool + Send + 'static {
+    use nix::errno::Errno;
+    use nix::libc;
+    let id = child.id();
+    move || {
+        let mut waited = Err(Errno::EINTR);
+        // Asked again only when a signal interrupted the wait.
+        while waited == Err(Errno::EINTR) {
+            // SAFETY: an all-zero `siginfo_t` is a valid one, and `waitid` only writes to it.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let flags = libc::WEXITED | libc::WNOWAIT;
+            // SAFETY: `info` is a `siginfo_t` that outlives the call.
+            waited = Errno::result(unsafe { libc::waitid(libc::P_PID, id, &mut info, flags) });
+        }
+        waited.is_ok()
+    }
+}
+
+/// [`exit_of`] on Windows: the process's handle, which `child` keeps open until it is dropped,
+/// waited on through a copy of its own.
+#[cfg(windows)]
+fn exit_of(child: &Child) -> impl FnOnce() -> bool + Send + 'static {
+    use std::os::windows::io::{AsHandle, AsRawHandle};
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+    let process = child.as_handle().try_clone_to_owned();
+    move || {
+        process.is_ok_and(|process| {
+            let waited = unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
+            waited == WAIT_OBJECT_0
+        })
+    }
+}
+
+/// The exit code of `child`, reaped: `None` when a signal ended it, or when it is still running
+/// (killed, stuck in a read of a hung network drive), then reaped by [`reap`].
+fn exit_code(mut child: Child) -> Option<i32> {
+    match child.try_wait() {
+        Ok(Some(status)) => status.code(),
+        _ => {
+            reap(child);
+            None
+        }
+    }
+}
+
+/// Reaps `child`, killed, on a thread of its own, as it may take long to end. Without a thread,
+/// here.
+fn reap(child: Child) {
+    let (give, take) = mpsc::channel::<Child>();
+    detached(move || drop(take.recv().map(|mut child| child.wait())));
+    // Refused only when the thread, and the receiver it held, never started.
+    if let Err(mpsc::SendError(mut child)) = give.send(child) {
+        let _ = child.wait();
+    }
+}
+
 /// [`ran`], stopped as soon as `enough` says what it printed so far is enough (asked after
 /// each read, and every [`POLL`] while it prints nothing): its output is then cut there
 /// ([`Ran::cut`]).
 ///
 /// Every wait is bounded: by `time` until the command exits or is stopped, then by one
-/// [`OUTPUT_GRACE`] for its output to end. Its process group (its job on Windows) is killed
-/// when it is stopped: past `time`, over its limit, or cut. One still running a grace after
-/// that (a read stuck on a hung network drive) is left to the thread that waits for it.
+/// [`OUTPUT_GRACE`] for its output to end, given again for each read that still comes after
+/// its exit, never past `time` (but for that first grace). Its process group (its job on
+/// Windows) is killed when it is stopped (past `time`, over its limit, or cut), and when its
+/// pipes are still held at the end of the grace: what it left in its group holding them ends
+/// with it. It is reaped only after that, so its pid names its group until the last kill. One
+/// still running a grace after it was killed (a read stuck on a hung network drive) is left to
+/// a thread that waits for it.
 pub fn ran_until(
     mut command: Command,
     program: &str,
@@ -370,7 +452,8 @@ pub fn ran_until(
         .spawn()
         .map_err(|err| io::Error::new(err.kind(), format!("cannot run {program}: {err}")))?;
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-    // Killed only before it was seen to exit, while its pid still names its group.
+    // Killed only before it is reaped: until then its pid, even once it exited, names its
+    // group and no other.
     #[cfg(unix)]
     let group = Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
     #[cfg(unix)]
@@ -387,22 +470,20 @@ pub fn ran_until(
     let input = input.to_vec();
     // Fed from a thread never waited for: a command that does not read it all leaves the
     // thread blocked until the command ends.
-    let _ = std::thread::Builder::new().spawn(move || stdin.map(|mut s| s.write_all(&input)));
+    detached(move || drop(stdin.map(|mut stdin| stdin.write_all(&input))));
     forward(stdout, u64::MAX, Said::Out, tell.clone());
     forward(stderr, STDERR_LIMIT, Said::Err, tell.clone());
-    let waiter = move || {
-        let code = child.wait().ok().and_then(|status| status.code());
-        let _ = tell.send(Said::Exited(code));
-    };
-    // Without a thread (not a panic: it would end the service) no exit is seen: the command
-    // is killed at its time, an error.
-    let _ = std::thread::Builder::new().spawn(waiter);
-    let mut until = Instant::now() + time;
+    let exit = exit_of(&child);
+    // Without a thread no exit is seen: the command is killed at its time, an error.
+    detached(move || drop(exit().then(|| tell.send(Said::Exited))));
+    // Past it, the output of a command that exited is no longer waited for.
+    let mut last = Instant::now() + time;
+    let mut until = last;
     let mut kept = Kept {
         keep,
         out: Vec::new(),
     };
-    let (mut err, mut code, mut exited, mut open, mut stop) = (Vec::new(), None, false, 2, None);
+    let (mut err, mut exited, mut open, mut stop) = (Vec::new(), false, 2, None);
     loop {
         if exited && (open == 0 || stop.is_some()) {
             break;
@@ -415,7 +496,13 @@ pub fn ran_until(
             }
             Some(Stop::Expired)
         } else {
-            match said.recv_timeout(left.min(POLL)) {
+            let said = said.recv_timeout(left.min(POLL));
+            // Output still coming after the exit (read late on a busy machine, or from what it
+            // left running) gets a grace again: it ends at a pause, not in the middle.
+            if exited && stop.is_none() && matches!(said, Ok(Said::Out(_) | Said::Err(_))) {
+                until = (Instant::now() + OUTPUT_GRACE).min(last);
+            }
+            match said {
                 // Once stopped, what was still on its way is not kept: a cut output ends there.
                 Ok(Said::Out(chunk)) => stop.is_none().then(|| kept.add(&chunk)).flatten(),
                 Ok(Said::Err(chunk)) => {
@@ -426,23 +513,36 @@ pub fn ran_until(
                     open -= 1;
                     None
                 }
-                Ok(Said::Exited(status)) => {
-                    (code, exited) = (status, true);
+                Ok(Said::Exited) => {
+                    exited = true;
                     until = Instant::now() + OUTPUT_GRACE;
+                    last = last.max(until);
                     None
                 }
-                Err(_) => None,
+                // Nobody is left to tell (no thread started): asked again a poll later, not
+                // at once.
+                Err(RecvTimeoutError::Disconnected) => {
+                    std::thread::sleep(left.min(POLL));
+                    None
+                }
+                Err(RecvTimeoutError::Timeout) => None,
             }
         };
         if stop.is_none()
             && let Some(halt) = halt.or_else(|| enough(&kept.out).then_some(Stop::Cut))
         {
             stop = Some(halt);
-            // Not once it exited: its pid may name another group by now.
-            let _ = (!exited).then(kill);
+            kill();
             until = Instant::now() + OUTPUT_GRACE;
         }
     }
+    // Its pipes still held by what it left in its group: killed with it, so the threads
+    // reading them end.
+    if open > 0 {
+        kill();
+    }
+    // Reaped once no kill can follow.
+    let code = exit_code(child);
     match stop {
         Some(Stop::Expired) => Err(io::Error::new(
             io::ErrorKind::TimedOut,
@@ -533,6 +633,8 @@ pub(crate) mod fake {
         /// Runs git, leaving behind a process outside git's process group that holds git's
         /// stdout and stderr open (30 s at most); [`Fake::held`] names it.
         Hold,
+        /// Runs git, then hangs (30 s at most) before it exits; [`Fake::hung`] names it.
+        Stall,
     }
 
     /// This thread's fake git; the real one again once dropped, which also kills what the
@@ -554,6 +656,7 @@ pub(crate) mod fake {
                 "perl -e 'setpgrp(0, 0); open my $f, \">>\", $ARGV[0]; print $f \"$$\\n\"; close $f; \
                  sleep 30' '{at}/held' &"
             ),
+            Act::Stall => format!("'{real}' \"$@\"; echo $$ >> '{at}/hung'; exec sleep 30"),
         };
         let script = format!(
             "#!/bin/sh\nfor arg; do\n  if [ \"$arg\" = '{word}' ]; then\n    {what}\n  fi\ndone\n\
@@ -592,7 +695,7 @@ pub(crate) mod fake {
             pids.lines().filter_map(|pid| pid.parse().ok()).collect()
         }
 
-        /// The process that hung in git's place ([`Act::Hang`]).
+        /// The process that hung in git's place, or after it ([`Act::Hang`], [`Act::Stall`]).
         pub fn hung(&self) -> i32 {
             self.pid("hung").unwrap()
         }
@@ -851,6 +954,139 @@ mod tests {
         );
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         drop(held);
+    }
+
+    /// [`ran`] of the [`alias`] that runs `then`.
+    #[cfg(unix)]
+    fn aliased(dir: &Path, then: &str, keep: Stdout, time: Duration) -> io::Result<Ran> {
+        let (command, args) = alias(dir, then);
+        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        ran(command, "git", &args, &[], keep, time)
+    }
+
+    /// Whether the process `pid` runs, or has exited and is not reaped yet.
+    #[cfg(unix)]
+    fn there(pid: i32) -> bool {
+        nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
+    }
+
+    /// Low-1: an exit is seen without reaping the process, so a kill of its group that follows
+    /// cannot reach another's; it is reaped after.
+    #[cfg(unix)]
+    #[test]
+    fn an_exit_is_seen_without_reaping_it() {
+        let child = Command::new("sh").args(["-c", "exit 3"]).spawn().unwrap();
+        assert!(exit_of(&child)());
+        let pid = i32::try_from(child.id()).unwrap();
+        assert!(there(pid), "reaped");
+        assert_eq!(exit_code(child), Some(3));
+        // Reaped now: no exit is left to see.
+        let gone = Err(nix::errno::Errno::ECHILD);
+        assert_eq!(nix::sys::wait::waitpid(Pid::from_raw(pid), None), gone);
+    }
+
+    /// A process still running once it was killed is reaped on a thread, or, without one, at
+    /// once: no zombie either way.
+    #[cfg(unix)]
+    #[test]
+    fn a_killed_process_is_reaped_with_or_without_a_thread() {
+        let gone = Err(nix::errno::Errno::ECHILD);
+        let child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = Pid::from_raw(i32::try_from(child.id()).unwrap());
+        assert_eq!(exit_code(child), None);
+        nix::sys::signal::kill(pid, Signal::SIGKILL).unwrap();
+        assert!(fake::ended(pid.as_raw()), "not reaped");
+        NO_THREADS.set(true);
+        let child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = Pid::from_raw(i32::try_from(child.id()).unwrap());
+        nix::sys::signal::kill(pid, Signal::SIGKILL).unwrap();
+        reap(child);
+        NO_THREADS.set(false);
+        assert_eq!(nix::sys::wait::waitpid(pid, None), gone);
+    }
+
+    /// Without a thread for its pipes or its exit, a command is killed at its time, without
+    /// spinning while it waits, and reaped.
+    #[cfg(unix)]
+    #[test]
+    fn no_thread_neither_spins_nor_leaves_a_zombie() {
+        use nix::time::{ClockId, clock_gettime};
+        let tmp = tempfile::tempdir().unwrap();
+        let hung = fake::on("version", fake::Act::Hang);
+        let mut command = command(tmp.path()).unwrap();
+        command.arg("version");
+        let cpu = || Duration::from(clock_gettime(ClockId::CLOCK_THREAD_CPUTIME_ID).unwrap());
+        let (started, spent) = (Instant::now(), cpu());
+        NO_THREADS.set(true);
+        let version = [OsStr::new("version")];
+        let time = Duration::from_millis(300);
+        let err = ran(command, "git", &version, &[], Stdout::Max(1024), time).unwrap_err();
+        NO_THREADS.set(false);
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+        assert!(started.elapsed() >= time + OUTPUT_GRACE);
+        let spent = cpu() - spent;
+        assert!(spent < Duration::from_millis(200), "spun: {spent:?}");
+        let gone = Err(nix::errno::Errno::ECHILD);
+        let git = Pid::from_raw(hung.hung());
+        assert_eq!(nix::sys::wait::waitpid(git, None), gone);
+    }
+
+    /// Low-2: what a command left in its own group still holding its pipes at the end of the
+    /// grace is killed, so the threads reading them end; what let go of them is not.
+    #[cfg(unix)]
+    #[test]
+    fn what_holds_the_pipes_in_its_group_ends_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pid = tmp.path().join("bg").display().to_string();
+        let held = format!("sleep 30 & echo $! > '{pid}'");
+        let started = Instant::now();
+        let done = aliased(tmp.path(), &held, Stdout::Max(10), TIME_LIMIT);
+        assert_eq!(done.unwrap().code, Some(0));
+        assert!(started.elapsed() < OUTPUT_GRACE * 6, "waited for it");
+        let bg = |path: &str| -> i32 {
+            let pid = std::fs::read_to_string(path).unwrap();
+            pid.trim().parse().unwrap()
+        };
+        assert!(fake::ended(bg(&pid)), "left holding the pipes");
+        // Let go of: left running, as git left it.
+        let free = format!("sleep 30 > /dev/null 2>&1 & echo $! > '{pid}'");
+        let done = aliased(tmp.path(), &free, Stdout::Max(10), TIME_LIMIT);
+        assert_eq!(done.unwrap().code, Some(0));
+        let free = Pid::from_raw(bg(&pid));
+        assert_eq!(nix::sys::signal::kill(free, None), Ok(()));
+        nix::sys::signal::kill(free, Signal::SIGKILL).unwrap();
+    }
+
+    /// Output still coming after the exit gets a grace again at each read, so it is not cut in
+    /// the middle; never past the command's time.
+    #[cfg(unix)]
+    #[test]
+    fn output_after_the_exit_is_read_until_it_pauses_within_the_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A pause before the exit is no end.
+        let paused = "echo a; sleep 1; echo b";
+        let done = aliased(tmp.path(), paused, Stdout::Max(10), TIME_LIMIT);
+        assert_eq!(done.unwrap().out, b"a\nb\n");
+        // A writer outside its group, printing every 200 ms after git exited.
+        let writer = tmp.path().join("writer").display().to_string();
+        let write = |count: u32| {
+            format!(
+                "perl -e '$|=1; setpgrp(0, 0); open my $f, \">\", \"{writer}\"; print $f $$; \
+                 close $f; for my $i (1..{count}) {{ print \"$i\\n\"; \
+                 select(undef, undef, undef, 0.2) }}' &"
+            )
+        };
+        let done = aliased(tmp.path(), &write(6), Stdout::Max(100), TIME_LIMIT);
+        assert_eq!(done.unwrap().out, b"1\n2\n3\n4\n5\n6\n");
+        // One that never stops is read until the command's time, then abandoned.
+        let (started, time) = (Instant::now(), Duration::from_secs(1));
+        let done = aliased(tmp.path(), &write(1000), Stdout::Max(10_000), time).unwrap();
+        assert!(started.elapsed() < time * 3, "{:?}", started.elapsed());
+        assert!(done.out.starts_with(b"1\n2\n3\n"), "{:?}", done.out);
+        assert!(done.out.len() < 100, "{:?}", done.out);
+        // Abandoned, its pipe closed: its next print ends it.
+        let writer = std::fs::read_to_string(&writer).unwrap().parse().unwrap();
+        assert!(fake::ended(writer), "still writing");
     }
 
     #[test]
