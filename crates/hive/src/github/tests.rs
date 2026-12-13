@@ -542,7 +542,10 @@ fn a_request_made_during_a_fetch_gets_that_fetchs_answer() {
     assert_eq!(fetches.load(std::sync::atomic::Ordering::SeqCst), 0);
     // A fetch longer than a request waits: no answer then, as before.
     assert_eq!(lists.cache().plan("k", false, Instant::now()), Plan::Fetch);
-    assert_eq!(lists.get_within("k", false, Duration::ZERO, fetch), None);
+    assert_eq!(
+        lists.get_within("k", false, Duration::ZERO, Box::new(fetch)),
+        None
+    );
     assert_eq!(fetches.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
@@ -554,7 +557,7 @@ fn a_fetch_that_panics_leaves_its_list_free() {
     }));
     assert!(panicked.is_err());
     // Fetched again at once, not waited for.
-    let again = lists.get_within("k", false, Duration::ZERO, || pulls(None));
+    let again = lists.get_within("k", false, Duration::ZERO, Box::new(|| pulls(None)));
     assert_eq!(again, Some(pulls(None)));
     // A request waiting for it is woken and fetches the list itself.
     let (began, fetching) = std::sync::mpsc::channel();

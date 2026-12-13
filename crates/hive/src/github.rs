@@ -824,15 +824,18 @@ impl Lists {
         force: bool,
         fetch: impl FnOnce() -> Control,
     ) -> Option<Control> {
-        self.get_within(key, force, WAIT_LIMIT, fetch)
+        self.get_within(key, force, WAIT_LIMIT, Box::new(fetch))
     }
 
+    /// [`Lists::get`], waiting at most `limit`. Not generic: one copy of its code, so each of
+    /// its lines counts as run once any request ran it (llvm-cov counts a generic function's
+    /// lines in its best single copy).
     fn get_within(
         &self,
         key: &str,
         force: bool,
         limit: Duration,
-        fetch: impl FnOnce() -> Control,
+        fetch: Box<dyn FnOnce() -> Control + '_>,
     ) -> Option<Control> {
         let mut waited = false;
         let busy = |cache: &mut Cache| {
