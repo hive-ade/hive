@@ -650,9 +650,9 @@ struct State {
     /// Whether the user's `PATH` is being asked for.
     asking_path: std::sync::atomic::AtomicBool,
     /// The pull requests lists fetched (9.31).
-    pulls: std::sync::Mutex<crate::pulls::Cache>,
+    pulls: crate::github::Lists,
     /// The Actions runs lists fetched (9.32).
-    runs: std::sync::Mutex<crate::pulls::Cache>,
+    runs: crate::github::Lists,
     /// The usage windows `hive statusline` reported (12.1, 15.3; kept across restarts, 21.8),
     /// and the ones the app has.
     usage: Mutex<usage::Usage>,
@@ -1933,44 +1933,52 @@ impl State {
             // What an open fetched is kept for teammates (29.13b).
             #[cfg(unix)]
             let key = share::open_key(&request);
-            // A checkout or an issue makes a worktree: in turn with the registry watch, as
-            // `change_worktrees`.
-            let _turn = match request {
-                Control::ActOnPull { .. } | Control::CreateIssueWorktree { .. } => {
-                    Some(state.changing.lock().await)
-                }
-                _ => None,
-            };
             let gh = state.gh().await;
-            let replies = tokio::task::block_in_place(|| {
-                let projects = &state.projects;
-                let mut replies = match request {
+            let projects = &state.projects;
+            // A checkout or an issue makes a worktree: in turn with the registry watch, as
+            // `change_worktrees`, once GitHub was asked and the branch fetched (R32.2.5). Kept
+            // until the new worktree is sent, so no older list of the worktrees follows it.
+            let send = |replies: Vec<Control>| {
+                for reply in state.prepared(&session, replies) {
+                    state.reply(&session, 0, &reply);
+                }
+            };
+            let turn = crate::github::Turn::new(&state.changing, &send);
+            let replies = match request {
+                Control::RunWorkflow { .. } => {
+                    let wait = crate::workflows::LOOK_EVERY;
+                    crate::workflows::run(&gh, projects, &state.runs, request, wait).await
+                }
+                request => tokio::task::block_in_place(|| match request {
                     Control::ListRuns { .. }
                     | Control::OpenRun { .. }
                     | Control::OpenJobLog { .. }
                     | Control::ActOnRun { .. } => {
                         crate::actions::answer(&gh, projects, &state.runs, request)
                     }
-                    Control::ListWorkflows { .. } | Control::RunWorkflow { .. } => {
-                        let wait = crate::workflows::LOOK_EVERY;
-                        crate::workflows::answer(&gh, projects, &state.runs, request, wait)
-                    }
-                    _ => crate::pulls::answer(&gh, projects, &state.pulls, request),
-                };
-                replies
-                    .iter_mut()
-                    .for_each(|reply| state.with_health(reply, state.alone()));
-                // The offers a list raised (17.27), before the replies.
-                let mut offers = state.offers_for(&session, &replies);
-                offers.append(&mut replies);
-                offers
-            });
+                    Control::ListWorkflows { .. } => crate::workflows::answer(projects, request),
+                    _ => crate::github::answer(&gh, projects, &state.pulls, &turn, request),
+                }),
+            };
+            let replies = tokio::task::block_in_place(|| state.prepared(&session, replies));
             #[cfg(unix)]
             state.keep_opened(key, &replies);
             for reply in replies {
                 state.reply(&session, 0, &reply);
             }
+            drop(turn);
         });
+    }
+
+    /// A GitHub request's `replies` as `session` is sent them: each with its worktrees' health,
+    /// after the offers they raise (17.27). Blocks (git).
+    fn prepared(&self, session: &Session, mut replies: Vec<Control>) -> Vec<Control> {
+        replies
+            .iter_mut()
+            .for_each(|reply| self.with_health(reply, self.alone()));
+        let mut offers = self.offers_for(session, &replies);
+        offers.append(&mut replies);
+        offers
     }
 
     /// The offers `replies` raise, for `session`: the owner's alone, since raising them uses

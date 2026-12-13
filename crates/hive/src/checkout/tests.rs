@@ -1,16 +1,17 @@
 #[cfg(unix)]
+use hive_protocol::PullAction;
+use hive_protocol::SpaceEnv;
+use serde_json::json;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::path::PathBuf;
 use std::process::Command;
-#[cfg(unix)]
-use std::sync::Mutex;
-
-#[cfg(unix)]
-use hive_protocol::PullAction;
-use serde_json::json;
 
 use super::*;
+#[cfg(unix)]
+use crate::github::Lists;
+use crate::github::Repo;
 
 fn repo() -> Repo {
     Repo {
@@ -112,27 +113,25 @@ fn gh_answers_are_read_for_the_number_asked() {
 
 #[test]
 fn the_remote_is_the_one_naming_the_repository() {
-    let config = "remote.fork.url https://github.com/me/r\nremote.origin.pushurl x\nremote.origin.url git@github.com:o/r.git\nremote.up.url https://github.com/o/r\n";
-    assert_eq!(named_remote(config, &repo()).as_deref(), Some("origin"));
-    assert_eq!(
-        named_remote("remote.fork.url https://github.com/me/r\n", &repo()),
-        None
-    );
-    assert_eq!(
-        named_remote("x.origin.url https://github.com/o/r\n", &repo()),
-        None
-    );
+    // The remote the repository was found on, by its name (R32.2.17).
     let tmp = tempfile::tempdir().unwrap();
-    git(tmp.path(), &["init", "-q"]);
-    assert_eq!(
-        remote_name(tmp.path(), &repo()),
-        Err("No remote of this repository is github.com/o/r".into())
-    );
-    git(
-        tmp.path(),
-        &["remote", "add", "gh", "https://github.com/o/r.git"],
-    );
-    assert_eq!(remote_name(tmp.path(), &repo()), Ok("gh".into()));
+    let dir = tmp.path();
+    git(dir, &["init", "-q"]);
+    let remote = |dir: &Path| crate::github::remote(dir, "github.com");
+    let none = Err("No remote of this repository is on github.com".to_owned());
+    assert_eq!(remote(dir), none);
+    let add = |name: &str, url: &str| git(dir, &["remote", "add", name, url]);
+    add("fork", "https://gitlab.com/me/r");
+    assert_eq!(remote(dir), none);
+    add("gh", "https://github.com/o/r.git");
+    assert_eq!(remote(dir), Ok(("gh".into(), repo())));
+    add("origin", "git@github.com:o/r.git");
+    assert_eq!(remote(dir), Ok(("origin".into(), repo())));
+    // Git failing is git's message, never "no remote" (R32.2.19).
+    std::fs::write(dir.join(".git/config"), "[remote \"origin\"\n").unwrap();
+    let err = remote(dir).unwrap_err();
+    assert!(err.starts_with("git config "), "{err}");
+    assert!(err.contains("fatal: bad config line"), "{err}");
 }
 
 #[test]
@@ -193,7 +192,7 @@ fn fetches_carry_the_space_identity_without_a_token_gh_cannot_give() {
         ("GIT_AUTHOR_NAME", "Me".to_owned()),
         ("GIT_COMMITTER_NAME", "Me".to_owned()),
     ];
-    assert_eq!(fetch_vars(&gh, &env), identity);
+    assert_eq!(gh.space(env.clone()).remote_env(), identity);
     env.gh_account = Some(hive_protocol::SpaceGhAccount {
         account: hive_protocol::GhAccount {
             host: "github.com".into(),
@@ -201,7 +200,7 @@ fn fetches_carry_the_space_identity_without_a_token_gh_cannot_give() {
         },
         config_dir: None,
     });
-    assert_eq!(fetch_vars(&gh, &env), identity);
+    assert_eq!(gh.space(env.clone()).remote_env(), identity);
 }
 
 #[cfg(unix)]
@@ -274,7 +273,8 @@ struct Setup {
     projects: Projects,
     id: String,
     gh: Gh,
-    cache: Mutex<pulls::Cache>,
+    cache: Lists,
+    changing: tokio::sync::Mutex<()>,
     /// The remote's `feature` and `refs/pull/14/head`: a commit the repository lacks.
     remote_commit: String,
 }
@@ -319,6 +319,8 @@ printf '\036' >> '{dir}/gh.log'
 case "$1 $2" in
   "pr view") cat '{dir}/pr-'"$3"'.json' ;;
   "issue view") cat '{dir}/issue-'"$3"'.json' ;;
+  "api graphql") i=0; while [ -f '{dir}/hold' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
+    echo 'not faked' >&2; exit 1 ;;
   *) echo 'not faked' >&2; exit 1 ;;
 esac
 "#
@@ -334,13 +336,20 @@ esac
         projects,
         id,
         gh,
-        cache: Mutex::default(),
+        cache: Lists::default(),
+        changing: tokio::sync::Mutex::default(),
         remote_commit,
     }
 }
 
 #[cfg(unix)]
 impl Setup {
+    fn answer(&self, request: Control) -> Vec<Control> {
+        crate::github::answered(&self.changing, |turn| {
+            crate::github::answer(&self.gh, &self.projects, &self.cache, turn, request)
+        })
+    }
+
     fn root(&self) -> &Path {
         Path::new(&self.id)
     }
@@ -368,7 +377,7 @@ impl Setup {
             number,
             action: PullAction::Checkout,
         };
-        pulls::answer(&self.gh, &self.projects, &self.cache, request)
+        self.answer(request)
     }
 
     fn for_issue(&self, number: u64, base: Option<&str>) -> Control {
@@ -377,7 +386,7 @@ impl Setup {
             number,
             base: base.map(Into::into),
         };
-        let mut replies = pulls::answer(&self.gh, &self.projects, &self.cache, request);
+        let mut replies = self.answer(request);
         assert_eq!(replies.len(), 1, "{replies:?}");
         replies.remove(0)
     }
@@ -447,6 +456,9 @@ fn a_pull_request_of_the_repository_is_checked_out_on_its_branch() {
     let pr = "number,headRefName,headRefOid,isCrossRepository";
     let view = ["pr", "view", "12", "--repo", "github.com/o/r", "--json", pr];
     assert_eq!(setup.calls()[0], view);
+    // Then only the list: two `gh` calls in all.
+    assert_eq!(setup.calls()[1][..2], ["api", "graphql"]);
+    assert_eq!(setup.calls().len(), 2);
     // On the remote's commit, tracking it.
     assert_eq!(setup.head("pr-12").1, setup.remote_commit);
     let upstream = git(&setup.path("pr-12"), &["rev-parse", "--abbrev-ref", "@{u}"]);
@@ -489,6 +501,123 @@ fn a_fork_pull_request_comes_from_the_base_repository_onto_its_own_branch() {
     let message = failed(&setup.checkout(16));
     assert_eq!(message, "The pull request's head is not a commit");
     assert!(!setup.path("pr-16").exists());
+}
+
+/// R32.2.5: GitHub is asked and the branch fetched while another worktree change holds the
+/// turn; only making the worktree waits for it.
+#[cfg(unix)]
+#[test]
+fn only_making_the_worktree_waits_for_the_turn() {
+    let setup = setup();
+    setup.pull(12, "feature", &"0".repeat(40), false);
+    setup.issue(9, "Fix it");
+    let fetched = || {
+        let args = [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "refs/remotes/origin/feature",
+        ];
+        let out = crate::git::output(setup.root(), &args, &[0, 1]).unwrap();
+        !out.is_empty()
+    };
+    let held = setup.changing.blocking_lock();
+    let replies = std::thread::scope(|scope| {
+        let checkout = scope.spawn(|| setup.checkout(12));
+        let issue = scope.spawn(|| setup.for_issue(9, None));
+        for _ in 0..3000 {
+            if fetched() && setup.calls().len() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // Both asked GitHub, the pull request's branch is fetched, no worktree is made yet.
+        assert!(fetched());
+        assert_eq!(setup.calls().len(), 2);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!setup.path("pr-12").exists());
+        assert!(!setup.path("9-fix-it").exists());
+        drop(held);
+        (checkout.join().unwrap(), issue.join().unwrap())
+    });
+    assert_eq!(created(&replies.0).0.as_deref(), Some("feature"));
+    assert!(
+        matches!(replies.1, Control::WorktreeCreated { .. }),
+        "{replies:?}"
+    );
+    // The turn is kept until the answer is sent: dropped with the request's `Turn`.
+    let none = |_: Vec<Control>| {};
+    let turn = Turn::new(&setup.changing, &none);
+    turn.take();
+    assert!(setup.changing.try_lock().is_err());
+    drop(turn);
+    assert!(setup.changing.try_lock().is_ok());
+}
+
+/// Taken again by the same request, the turn is already held: it does not wait for itself.
+#[test]
+fn a_turn_taken_twice_is_held_once() {
+    let lock: &'static tokio::sync::Mutex<()> = Box::leak(Box::default());
+    let (done, taken) = std::sync::mpsc::channel();
+    // On a thread of its own: were it to wait for itself, the test fails rather than hangs.
+    std::thread::spawn(move || {
+        let none = |_: Vec<Control>| {};
+        let turn = Turn::new(lock, &none);
+        turn.take();
+        turn.take();
+        done.send(lock.try_lock().is_err()).unwrap();
+    });
+    let held = taken.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(held, Ok(true));
+}
+
+/// R32.2.5: a checkout's new worktree is sent in turn, then the turn is given back: the list
+/// fetched after it (a `gh` call) holds no other worktree change.
+#[cfg(unix)]
+#[test]
+fn the_list_after_a_checkout_holds_no_turn() {
+    let setup = setup();
+    setup.pull(12, "feature", &"0".repeat(40), false);
+    // The list's `gh api graphql` waits while `hold` is there (at most 30 s).
+    let hold = setup.tmp.path().join("hold");
+    std::fs::write(&hold, "").unwrap();
+    let listing = || {
+        let calls = setup.calls();
+        calls
+            .iter()
+            .any(|call| call.first().is_some_and(|c| c == "api"))
+    };
+    let sent = std::sync::Mutex::new(Vec::new());
+    let send = |replies: Vec<Control>| sent.lock().unwrap().extend(replies);
+    let (free, early, rest) = std::thread::scope(|scope| {
+        let checkout = scope.spawn(|| {
+            let turn = Turn::new(&setup.changing, &send);
+            let request = Control::ActOnPull {
+                project: setup.id.clone(),
+                number: 12,
+                action: PullAction::Checkout,
+            };
+            crate::github::answer(&setup.gh, &setup.projects, &setup.cache, &turn, request)
+        });
+        for _ in 0..3000 {
+            if listing() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // GitHub is asked for the list: the new worktree was sent, and the turn is free.
+        assert!(listing());
+        let free = setup.changing.try_lock().is_ok();
+        let early = sent.lock().unwrap().clone();
+        std::fs::remove_file(&hold).unwrap();
+        (free, early, checkout.join().unwrap())
+    });
+    assert!(free);
+    assert!(
+        matches!(early[..], [Control::WorktreeCreated { .. }]),
+        "{early:?}"
+    );
+    assert!(matches!(rest[..], [Control::Pulls { .. }]), "{rest:?}");
 }
 
 #[cfg(unix)]
@@ -619,7 +748,7 @@ fn a_refused_issue_is_answered_with_its_number() {
         number: 1,
         base: None,
     };
-    let replies = pulls::answer(&setup.gh, &setup.projects, &setup.cache, request);
+    let replies = setup.answer(request);
     let [Control::CreateWorktreeFailed { project, .. }] = &replies[..] else {
         panic!("{replies:?}")
     };

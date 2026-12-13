@@ -1,13 +1,14 @@
 //! The GitHub CLI (9.30): the accounts logged in to `gh`, a space's account and its token, and
-//! the one way Hive runs `gh` ([`Gh::run`]). Always the `gh` executable with separate
-//! arguments, stdin closed, output size-limited and within [`TIME`]. A token only ever goes
-//! into the environment of `gh` and of a space's terminals: never into a log, a message to the
-//! app or a file.
+//! the one way Hive runs `gh` for a space ([`SpaceGh::run`]). Always the `gh` executable with
+//! separate arguments, stdin closed, output size-limited and within [`TIME`]. A token only ever
+//! goes into the environment of `gh`, of the git a request runs and of a space's terminals:
+//! never into a log, a message to the app or a file.
 
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::Path;
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use hive_protocol::{GhAccount, GhLogin, SpaceEnv};
@@ -189,29 +190,18 @@ impl Gh {
         Ok(token_vars(account, token))
     }
 
-    /// `gh <args>` in `cwd` as a terminal of the space with `env` would run it: with its
-    /// `GH_CONFIG_DIR` and its account's `GH_TOKEN` and `GH_HOST` (`gh`'s active account
-    /// without one). Its stdout kept as `keep` says, within [`TIME`]; the error (`gh`'s
-    /// stderr, or why there is no token) is fit to show as is. For the pull requests (9.31)
-    /// and Actions (9.32) views: the stdout is untrusted, to parse with its own limits.
-    pub fn run(
-        &self,
-        env: &SpaceEnv,
-        cwd: &Path,
-        args: &[&str],
-        keep: Stdout,
-    ) -> Result<Vec<u8>, String> {
-        let config_dir = spaces::gh_dir(env);
-        let vars = match &env.gh_account {
-            Some(space) => token_vars(&space.account, self.token(config_dir, &space.account)?),
-            None => Vec::new(),
-        };
-        self.output((config_dir, &vars), Some(cwd), args, (&[0], keep, TIME))
+    /// `gh` as a terminal of the space with `env` runs it, for one request ([`SpaceGh`]).
+    pub fn space(&self, env: SpaceEnv) -> SpaceGh<'_> {
+        SpaceGh {
+            gh: self,
+            env,
+            vars: Mutex::new(None),
+        }
     }
 
     /// `account`'s git identity (21.5): its login as the name and its noreply email, from
-    /// `gh api user` run with its token (looked up in `config_dir`), as [`Gh::run`] runs `gh`.
-    /// The error names the login and says why, fit to show as is.
+    /// `gh api user` run with its token (looked up in `config_dir`), as [`SpaceGh::run`] runs
+    /// `gh`. The error names the login and says why, fit to show as is.
     pub fn identity(
         &self,
         config_dir: Option<&str>,
@@ -225,6 +215,73 @@ impl Gh {
         });
         let GhAccount { host, login } = account;
         found.map_err(|err| format!("Could not get the identity of {login} on {host}: {err}"))
+    }
+}
+
+/// The environment giving `gh` an account's token ([`token_vars`]).
+type Vars = Vec<(&'static str, String)>;
+
+/// `gh` as a terminal of one space runs it ([`SpaceGh::run`]), for one request of the GitHub
+/// views (R32.2.6): its account's token is asked of `gh` at the request's first call and kept
+/// for its next ones, never longer. Each request makes its own, so a token is never served to
+/// a later request (a revoked one, another account's after a switch); a call that failed
+/// drops it, so the next call asks `gh` again, as every call did before. The token is never
+/// logged nor shown: this has no `Debug`, and only `gh`'s and git's environments get it.
+pub struct SpaceGh<'a> {
+    gh: &'a Gh,
+    env: SpaceEnv,
+    /// The account's token ([`token_vars`]) once `gh` gave it; none without an account.
+    vars: Mutex<Option<Vars>>,
+}
+
+impl SpaceGh<'_> {
+    /// The space's environment this runs `gh` as.
+    pub fn env(&self) -> &SpaceEnv {
+        &self.env
+    }
+
+    /// `gh <args>` in `cwd` as a terminal of the space would run it: with its `GH_CONFIG_DIR`
+    /// and its account's `GH_TOKEN` and `GH_HOST` (`gh`'s active account without one). Its
+    /// stdout kept as `keep` says, within [`TIME`]; the error (`gh`'s stderr, or why there is
+    /// no token) is fit to show as is. For the pull requests (9.31) and Actions (9.32) views:
+    /// the stdout is untrusted, to parse with its own limits.
+    pub fn run(&self, cwd: &Path, args: &[&str], keep: Stdout) -> Result<Vec<u8>, String> {
+        let mut vars = self.vars.lock().unwrap_or_else(PoisonError::into_inner);
+        let given = match vars.take() {
+            Some(given) => given,
+            None => self.token_vars()?,
+        };
+        let config_dir = spaces::gh_dir(&self.env);
+        let limits = (&[0][..], keep, TIME);
+        let out = self
+            .gh
+            .output((config_dir, &given), Some(cwd), args, limits);
+        // Kept for the next call only while `gh` takes it.
+        *vars = out.is_ok().then_some(given);
+        out
+    }
+
+    /// What a git call that reaches a remote gets from the space, as its terminals would: its
+    /// identity and `GH_CONFIG_DIR`, and its GitHub account's token when `gh` gives one (else
+    /// git asks the user's credentials as it always does, without a prompt). A push (27.6) and
+    /// a fetch from GitHub (17.24) alike (R32.2.17).
+    pub fn remote_env(&self) -> Vars {
+        let mut env = spaces::vars(&self.env);
+        let mut vars = self.vars.lock().unwrap_or_else(PoisonError::into_inner);
+        if vars.is_none() {
+            *vars = self.token_vars().ok();
+        }
+        env.extend(vars.iter().flatten().cloned());
+        env
+    }
+
+    /// The account's token from `gh` ([`Gh::token`]); none without an account.
+    fn token_vars(&self) -> Result<Vars, String> {
+        let Some(space) = &self.env.gh_account else {
+            return Ok(Vec::new());
+        };
+        let token = self.gh.token(spaces::gh_dir(&self.env), &space.account)?;
+        Ok(token_vars(&space.account, token))
     }
 }
 
@@ -251,7 +308,7 @@ fn noreply(out: &[u8], host: &str) -> Result<(String, String), String> {
 /// The environment giving `gh` `account`'s `token`: `GH_TOKEN` on github.com and `*.ghe.com`,
 /// `GH_ENTERPRISE_TOKEN` on any other host (GitHub Enterprise Server, where `gh` ignores
 /// `GH_TOKEN`), and `GH_HOST`.
-fn token_vars(account: &GhAccount, token: String) -> Vec<(&'static str, String)> {
+fn token_vars(account: &GhAccount, token: String) -> Vars {
     let host = account.host.as_str();
     let key = match host == "github.com" || host.ends_with(".ghe.com") {
         true => "GH_TOKEN",
@@ -672,26 +729,105 @@ esac
         let dir = fake.path();
         let mut env = SpaceEnv::default();
         let most = Stdout::Max(1024);
-        let out = fake.gh.run(&env, &dir, &["pr", "list"], most).unwrap();
+        let out = fake
+            .gh
+            .space(env.clone())
+            .run(&dir, &["pr", "list"], most)
+            .unwrap();
         assert_eq!(out, b"ran pr list\n");
         let at = dir.display();
         assert_eq!(fake.log(), format!("pr list||||1|{at}\n"));
         env.gh_account = Some(in_dir(account("github.com", "me"), Some("/cfg")));
-        fake.gh.run(&env, &dir, &["run", "list"], most).unwrap();
+        fake.gh
+            .space(env.clone())
+            .run(&dir, &["run", "list"], most)
+            .unwrap();
         let last = fake.log().lines().last().unwrap().to_owned();
         assert_eq!(last, format!("run list|tok-me|github.com|/cfg|1|{at}"));
-        let big = fake.gh.run(&env, &dir, &["big", "out"], Stdout::Max(99));
+        let big = fake
+            .gh
+            .space(env.clone())
+            .run(&dir, &["big", "out"], Stdout::Max(99));
         assert_eq!(big.unwrap_err(), "gh big out printed more than 99 bytes");
-        let all = fake.gh.run(&env, &dir, &["big", "out"], Stdout::Max(100));
+        let all = fake
+            .gh
+            .space(env.clone())
+            .run(&dir, &["big", "out"], Stdout::Max(100));
         assert_eq!(all.unwrap().len(), 100);
         // Or only its tail.
-        let tail = fake.gh.run(&env, &dir, &["big", "out"], Stdout::Tail(7));
+        let tail = fake
+            .gh
+            .space(env.clone())
+            .run(&dir, &["big", "out"], Stdout::Tail(7));
         assert_eq!(tail.unwrap(), [0; 7]);
         // No token, nothing run.
         env.gh_account = Some(in_dir(account("github.com", "fail"), None));
         let calls = fake.log().lines().count();
-        let err = fake.gh.run(&env, &dir, &["pr", "list"], most).unwrap_err();
+        let err = fake
+            .gh
+            .space(env.clone())
+            .run(&dir, &["pr", "list"], most)
+            .unwrap_err();
         assert!(err.starts_with("gh auth token"), "{err}");
         assert_eq!(fake.log().lines().count(), calls + 1);
+    }
+
+    /// R32.2.6: one request's `gh` calls and its git push or fetch share the token, asked once;
+    /// no later request gets it, and a call `gh` refused drops it.
+    #[cfg(unix)]
+    #[test]
+    fn a_request_asks_gh_for_its_token_once() {
+        let fake = Fake::new(STATUS);
+        let dir = fake.path();
+        let most = Stdout::Max(1024);
+        let env = SpaceEnv {
+            gh_account: Some(in_dir(account("github.com", "me"), None)),
+            ..SpaceEnv::default()
+        };
+        let tokens = || {
+            let log = fake.log();
+            log.lines().filter(|l| l.starts_with("auth token ")).count()
+        };
+        let space = fake.gh.space(env.clone());
+        assert_eq!(space.env(), &env);
+        space.run(&dir, &["pr", "merge"], most).unwrap();
+        space.run(&dir, &["pr", "view"], most).unwrap();
+        let vars = space.remote_env();
+        assert!(vars.contains(&("GH_TOKEN", "tok-me".into())), "{vars:?}");
+        assert!(vars.contains(&("GH_HOST", "github.com".into())), "{vars:?}");
+        assert_eq!(tokens(), 1);
+        let log = fake.log();
+        let ran: Vec<&str> = log.lines().filter(|l| !l.starts_with("auth ")).collect();
+        assert_eq!(ran.len(), 2);
+        assert!(
+            ran.iter().all(|l| l.contains("|tok-me|github.com|")),
+            "{ran:?}"
+        );
+        // A call gh refused drops it: the next one asks again (a revoked token).
+        assert!(space.run(&dir, &["big", "out"], Stdout::Max(1)).is_err());
+        space.run(&dir, &["pr", "view"], most).unwrap();
+        assert_eq!(tokens(), 2);
+        // Each request asks for its own.
+        fake.gh
+            .space(env.clone())
+            .run(&dir, &["pr", "list"], most)
+            .unwrap();
+        assert_eq!(tokens(), 3);
+        let space = fake.gh.space(env.clone());
+        space.remote_env();
+        space.run(&dir, &["pr", "list"], most).unwrap();
+        assert_eq!(tokens(), 4);
+        // A token gh cannot give: a push or fetch goes without it, as git's own credentials.
+        let failing = SpaceEnv {
+            gh_account: Some(in_dir(account("github.com", "fail"), None)),
+            ..SpaceEnv::default()
+        };
+        let vars = fake.gh.space(failing.clone()).remote_env();
+        assert_eq!(vars, spaces::vars(&failing));
+        // Without an account, none is asked for.
+        let none = fake.gh.space(SpaceEnv::default());
+        none.run(&dir, &["pr", "list"], most).unwrap();
+        assert_eq!(none.remote_env(), []);
+        assert_eq!(tokens(), 5);
     }
 }

@@ -155,7 +155,7 @@ impl Share {
 pub const GH_EVERY: Duration = Duration::from_secs(3);
 /// How long an opened pull request, run or job log is answered from what was fetched, to a
 /// teammate: the lists' own interval.
-pub const GH_KEPT: Duration = crate::pulls::INTERVAL;
+pub const GH_KEPT: Duration = crate::github::INTERVAL;
 /// The most answers kept at once.
 const ANSWERS: usize = 256;
 /// The most bytes of answers kept at once (29.18), as they go out.
