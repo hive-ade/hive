@@ -321,6 +321,22 @@ pub fn spawn_detached(command: &mut Command) -> io::Result<Child> {
         .or_else(|_| command.creation_flags(detached).spawn())
 }
 
+/// `git::exit_of` on Windows: what waits until `child` has exited and says whether it saw it
+/// exit, through a copy of its handle (which `child` keeps open until it is dropped).
+pub fn exit_of(child: &Child) -> impl FnOnce() -> bool + Send + 'static {
+    use std::os::windows::io::AsHandle;
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+    let process = child.as_handle().try_clone_to_owned();
+    move || {
+        process.is_ok_and(|process| {
+            // SAFETY: `process` is an owned, open process handle that outlives the call.
+            let waited = unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
+            waited == WAIT_OBJECT_0
+        })
+    }
+}
+
 /// Ends the process `pid` and its children (a language server, 30.2a: no process groups here).
 pub fn kill_tree(pid: u32) {
     let _ = std::process::Command::new("taskkill")

@@ -555,6 +555,67 @@ async fn contents_are_searched_in_tracked_and_untracked_files() {
     assert!(daemon.wait_exit().success());
 }
 
+/// One search a session (R32.2.7): a newer one stops the older one's git, which is never
+/// answered.
+#[tokio::test]
+async fn a_newer_search_stops_the_older_one() {
+    let repo = Repo::new();
+    repo.commit("a.txt", "needle\n");
+    let root = repo.root.display().to_string();
+    // A `git` that hangs on a search for "slow", its pid in `pid`.
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let dir = repo.env.path("slow-git");
+    std::fs::create_dir(&dir).unwrap();
+    let pid = dir.join("pid");
+    let script = format!(
+        "#!/bin/sh\nfor arg; do\n  [ \"$arg\" = slow ] && {{ echo $$ > '{}'; exec sleep 30; }}\n\
+         done\nexec '{}' \"$@\"\n",
+        pid.display(),
+        real.display()
+    );
+    std::fs::write(dir.join("git"), script).unwrap();
+    std::fs::set_permissions(dir.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let rest = std::env::var_os("PATH").unwrap();
+    let path = std::iter::once(dir.clone()).chain(std::env::split_paths(&rest));
+    let mut hive = repo.env.hive();
+    hive.env("PATH", std::env::join_paths(path).unwrap());
+    let mut daemon = repo.env.daemon_with(&mut hive);
+    let mut conn = repo.env.connect(Role::App).await;
+    added(&mut conn, &root).await;
+    let search = |query: &str| Control::SearchFiles {
+        worktree: root.clone(),
+        query: query.into(),
+    };
+    conn.send(0, search("slow")).await;
+    wait_until(|| pid.exists() && !std::fs::read_to_string(&pid).unwrap().is_empty());
+    let slow: i32 = std::fs::read_to_string(&pid)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let Control::SearchResults { query, matches, .. } = request(&mut conn, search("needle")).await
+    else {
+        panic!("expected results")
+    };
+    assert_eq!((query.as_str(), matches.len()), ("needle", 1));
+    // Its git was stopped.
+    let gone = || {
+        let alive = nix::sys::signal::kill(nix::unistd::Pid::from_raw(slow), None);
+        alive == Err(nix::errno::Errno::ESRCH)
+    };
+    wait_until(gone);
+    // And it was never answered: the next answer is the next search's.
+    let Control::SearchResults { query, .. } = request(&mut conn, search("absent")).await else {
+        panic!("expected results")
+    };
+    assert_eq!(query, "absent");
+    drop(conn);
+    assert!(daemon.wait_exit().success());
+}
+
 #[tokio::test]
 async fn folders_are_browsed_from_home() {
     let env = Env::new();
