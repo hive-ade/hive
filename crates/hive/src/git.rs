@@ -691,10 +691,10 @@ fn parse_gitlinks(dir: &Path, out: &[u8]) -> Vec<PathBuf> {
 /// The `-c` options a read Hive makes on its own runs with (R32.5.8): the repository's filter
 /// drivers, and its nested repositories', turned off ([`filters_off`]), so a repository that
 /// arrived from outside (an archive, a shared folder, one appearing in a followed group) runs
-/// none of its programs on Hive's health tick or Changes listing. A Git LFS file is then read
-/// as its pointer: its content in the worktree differs from the pointer committed, so such a
-/// file whose stat data changed shows as changed. The default turns nothing off: an action of
-/// the user's keeps the repository's filters.
+/// none of its programs on Hive's health tick or Changes listing. A Git LFS file is then not
+/// cleaned into its pointer: its content in the worktree is compared with the pointer
+/// committed, so such a file whose stat data changed shows as changed. The default turns
+/// nothing off: an action of the user's keeps the repository's filters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FiltersOff(Vec<String>);
 
