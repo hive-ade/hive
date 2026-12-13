@@ -1,4 +1,3 @@
-use std::os::unix::fs::PermissionsExt;
 use std::time::Instant;
 
 use super::*;
@@ -8,8 +7,7 @@ fn script(dir: &Path, name: &str, version: &str, code: i32) -> PathBuf {
     let path = dir.join(name);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let script = format!("#!/bin/sh\necho '{version}'\necho second line\nexit {code}\n");
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&path, script);
     path
 }
 
@@ -132,8 +130,7 @@ fn versions_are_a_first_line_clipped_or_none_when_it_fails_or_hangs() {
     assert_eq!(version(&failing), None);
     assert_eq!(version(&dir.path().join("nothing")), None);
     let slow = dir.path().join("slow");
-    std::fs::write(&slow, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&slow, "#!/bin/sh\nexec sleep 30\n");
     let start = Instant::now();
     assert_eq!(version(&slow), None);
     let took = start.elapsed();

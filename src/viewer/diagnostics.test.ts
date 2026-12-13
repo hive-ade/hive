@@ -88,20 +88,27 @@ test("a line's mark is its most serious diagnostic, every message its title", ()
 
 test("many diagnostics on one line are gathered in a time that grows with their number", () => {
   // On one line of an empty text (nothing to underline), 50,000 against 5,000, timed alike
-  // (best of three, interleaved), so a loaded machine slows both: linear is ten times as long,
-  // a copy of the line's list per diagnostic (which took seconds) a hundred.
-  const gather = (n: number) => {
+  // (best of three, interleaved): linear is ten times as long, a copy of the line's list per
+  // diagnostic (which took seconds) a hundred. This thread's CPU time per gathering, so neither
+  // other processes' load nor this process's collector and JIT threads add to it; the 5,000 are
+  // gathered ten times a run, which takes about as long as the 50,000 once (a few ms each).
+  const gather = (n: number, times: number) => {
     const many = Array.from({ length: n }, () => item(0, 0, "hint"));
-    const start = performance.now();
-    const { lines, marks } = draw(toText(""), many);
-    const took = performance.now() - start;
-    expect([lines.size, marks.size]).toEqual([1, 0]);
-    return took;
+    const drawn: ReturnType<typeof draw>[] = [];
+    const start = process.threadCpuUsage();
+    for (let i = 0; i < times; i++) drawn.push(draw(toText(""), many));
+    const { user, system } = process.threadCpuUsage(start);
+    for (const { lines, marks } of drawn) expect([lines.size, marks.size]).toEqual([1, 0]);
+    return (user + system) / 1000 / times;
   };
+  // Warmed up once, so the JIT's tier-ups happen before any timing, not inside one run.
+  gather(50_000, 1);
   const [few, lots] = [[] as number[], [] as number[]];
   for (let i = 0; i < 3; i++) {
-    few.push(gather(5_000));
-    lots.push(gather(50_000));
+    // The garbage of the run before collected first, not in the middle of this one.
+    Bun.gc(true);
+    few.push(gather(5_000, 10));
+    lots.push(gather(50_000, 1));
   }
   expect(Math.min(...lots)).toBeLessThan(Math.min(...few) * 40);
 });

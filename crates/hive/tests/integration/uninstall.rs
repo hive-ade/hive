@@ -275,7 +275,9 @@ async fn the_app_uninstalls_hive_after_its_terminals_ended() {
     // Its connection ends without a word, and nothing came back.
     assert!(hook.next().await.is_none());
     assert!(!home.has(".hive/usage.json"));
-    // Its terminals ended before anything was removed; only the service is left.
+    // Its terminals ended before anything was removed; only the service is left. Its shell
+    // (fish) mostly outlives the grace period after its SIGHUP and is killed: the service waits
+    // for it to go too (`terminal::end_sessions`).
     let pid = daemon.0.id() as i32;
     let left: Vec<_> = home
         .env

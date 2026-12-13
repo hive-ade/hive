@@ -389,7 +389,7 @@ pub fn app_id() -> String {
 /// How long an upload may take.
 const UPLOAD_WAIT: Duration = Duration::from_secs(600);
 
-/// The clock the reconnect ladder waits on: Tokio's, a fake one in tests.
+/// A clock to wait on (the reconnect ladder, a `welcome`): Tokio's, a fake one in tests.
 type Sleep = dyn Fn(Duration) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
     + Send
     + Sync;
@@ -425,8 +425,9 @@ pub struct Remotes {
     sleep: Box<Sleep>,
     /// [`UPLOAD_WAIT`]; shorter in tests.
     upload_wait: Duration,
-    /// [`WELCOME_WAIT`]; shorter in tests.
-    welcome_wait: Duration,
+    /// The clock a try waits for its `welcome` on, [`WELCOME_WAIT`] long: Tokio's, one the test
+    /// drives in tests.
+    welcome_clock: Box<Sleep>,
 }
 
 impl Remotes {
@@ -440,7 +441,7 @@ impl Remotes {
             hosts: Mutex::default(),
             sleep: Box::new(|wait| Box::pin(tokio::time::sleep(wait))),
             upload_wait: UPLOAD_WAIT,
-            welcome_wait: WELCOME_WAIT,
+            welcome_clock: Box::new(|wait| Box::pin(tokio::time::sleep(wait))),
         }
     }
 
@@ -634,7 +635,7 @@ impl Remotes {
         // once welcomed, only when the link ends.
         let early = tokio::select! {
             ended = &mut ended => Ok(ended),
-            () = tokio::time::sleep(self.welcome_wait) => Err(true),
+            () = (self.welcome_clock)(WELCOME_WAIT) => Err(true),
             () = retry => Err(false),
         };
         let ended = match early {

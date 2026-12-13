@@ -13,3 +13,9 @@ mod binary;
 #[cfg(test)]
 #[path = "process/hostile.rs"]
 mod hostile;
+
+/// Writes the fake programs tests run (R31.1.1).
+#[cfg(unix)]
+#[cfg(test)]
+#[path = "../../hive/tests/support/program.rs"]
+mod program;

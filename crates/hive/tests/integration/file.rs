@@ -498,9 +498,7 @@ async fn file_requests_list_the_worktrees_once() {
         log.display(),
         real.unwrap().display()
     );
-    std::fs::write(bin.join("git"), script).unwrap();
-    let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(bin.join("git"), executable).unwrap();
+    crate::program::write_program(&bin.join("git"), script);
     let on_path = std::env::join_paths(std::iter::once(bin).chain(dirs())).unwrap();
     let daemon = repo.env.daemon_with(repo.env.hive().env("PATH", on_path));
     let lists = || {

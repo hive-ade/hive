@@ -425,10 +425,8 @@ impl Lab {
     }
 
     fn script(&self, sub: &str, body: &str) {
-        use std::os::unix::fs::PermissionsExt;
         let path = self.path(sub);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::program::write_program(&path, format!("#!/bin/sh\n{body}\n"));
     }
 
     /// This app's x86_64 build, answering `--version` with `version`.
@@ -535,7 +533,8 @@ fn the_check_runs_a_bridge_of_this_version_only_else_names_the_platform() {
     let bin = lab.path("home/.hive/bin");
     std::fs::create_dir_all(&bin).unwrap();
     lab.build("0.0.1");
-    std::fs::copy(lab.path("builds/hive-linux-x86_64"), bin.join("hive")).unwrap();
+    let built = std::fs::read(lab.path("builds/hive-linux-x86_64")).unwrap();
+    crate::program::write_program(&bin.join("hive"), built);
     assert_eq!(
         remote(&lab, Script::Run, "home", b"").status.code(),
         Some(3)
@@ -544,7 +543,8 @@ fn the_check_runs_a_bridge_of_this_version_only_else_names_the_platform() {
     assert_eq!(ran, "--version\n");
     // This version's runs `bridge --remote`, with `--replace` to restart the service.
     lab.build(VERSION);
-    std::fs::copy(lab.path("builds/hive-linux-x86_64"), bin.join("hive")).unwrap();
+    let built = std::fs::read(lab.path("builds/hive-linux-x86_64")).unwrap();
+    crate::program::write_program(&bin.join("hive"), built);
     std::fs::remove_file(lab.path("ran")).unwrap();
     remote(&lab, Script::Run, "home", b"");
     remote(&lab, Script::Replace, "home", b"");
@@ -794,6 +794,20 @@ fn states(messages: &[Value]) -> Vec<String> {
     links
         .map(|m| m["state"].as_str().unwrap().to_owned())
         .collect()
+}
+
+/// A fake clock for the `welcome` wait, which the test drives: each wait is [`WELCOME_WAIT`]
+/// long and over once it takes a permit of the semaphore returned (`add_permits`); never on its
+/// own.
+fn welcome_clock(remotes: &mut Remotes) -> Arc<tokio::sync::Semaphore> {
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let given = Arc::clone(&gate);
+    remotes.welcome_clock = Box::new(move |wait| {
+        assert_eq!(wait, WELCOME_WAIT);
+        let gate = Arc::clone(&given);
+        Box::pin(async move { gate.acquire().await.unwrap().forget() })
+    });
+    gate
 }
 
 /// A fake clock: each wait is recorded, and over at once.
@@ -1450,10 +1464,27 @@ async fn a_remote_that_never_welcomes_fails_in_time_and_reconnect_cuts_its_wait_
     // A login shell or a service that hangs (Q2): no `welcome` within the wait, retried on the
     // ladder as any network failure.
     let mut remotes = lab.remotes(Arc::default());
-    remotes.welcome_wait = Duration::from_millis(300);
+    let gate = welcome_clock(&mut remotes);
     let _clock = fake_clock(&mut remotes);
     let remotes = Arc::new(remotes);
     lab.plan(&["hang".to_owned()]);
+    // Each try's wait ends once its `ssh` has run (the fake one counts its runs once started):
+    // a permit for each run, and the tries come one after the other.
+    let log = lab.path("log");
+    let runs = tokio::spawn(async move {
+        let mut given = 0;
+        loop {
+            let ran = std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .count();
+            if ran > given {
+                gate.add_permits(ran - given);
+                given = ran;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
     let (channel, mut rx) = ui();
     remotes.sync(settings(&["gpu"], 1), Some(&channel));
     let seen = until(&mut rx, "reconnecting").await;
@@ -1469,6 +1500,7 @@ async fn a_remote_that_never_welcomes_fails_in_time_and_reconnect_cuts_its_wait_
         .collect();
     assert_eq!(waits, [2, 5, 10, 30]);
     assert_eq!(lab.runs().len(), 6);
+    runs.abort();
     remotes.end();
 
     // Reconnect cuts short a try that waits for its `welcome`: the next one links at once.
@@ -1476,7 +1508,8 @@ async fn a_remote_that_never_welcomes_fails_in_time_and_reconnect_cuts_its_wait_
     std::fs::remove_file(lab.path("log")).unwrap();
     lab.plan(&["hang".to_owned(), lab.pipe()]);
     let mut remotes = lab.remotes(Arc::default());
-    remotes.welcome_wait = WAIT * 6;
+    // The wait never ends on its own.
+    let _gate = welcome_clock(&mut remotes);
     let remotes = Arc::new(remotes);
     let (channel, mut rx) = ui();
     remotes.sync(settings(&["gpu"], 1), Some(&channel));
@@ -1505,13 +1538,22 @@ async fn a_remote_that_never_welcomes_fails_in_time_and_reconnect_cuts_its_wait_
     std::fs::remove_file(lab.path("log")).unwrap();
     lab.plan(&[lab.pipe()]);
     let mut remotes = lab.remotes(Arc::default());
-    remotes.welcome_wait = Duration::from_millis(300);
+    let gate = welcome_clock(&mut remotes);
     let remotes = Arc::new(remotes);
     let (channel, mut rx) = ui();
     remotes.sync(settings(&["gpu"], 1), Some(&channel));
     let mut service = Service::accept(&listener).await;
     service.welcome(60).await;
     until(&mut rx, "connected").await;
+    // The wait ends once welcomed, and the try goes on.
+    gate.add_permits(1);
+    for _ in 0..MOST {
+        if gate.available_permits() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(gate.available_permits(), 0);
     let quiet = tokio::time::timeout(Duration::from_millis(900), rx.recv()).await;
     assert!(quiet.is_err(), "{quiet:?}");
     assert_eq!(lab.runs().len(), 1);

@@ -1083,7 +1083,7 @@ The local app's connection (no `keep_secs`, #18), a `bye {end: true}`, a SIGTERM
 
 1. The accept loop stops and the watcher stops.
 2. For every terminal, every process group in its PTY session gets SIGHUP.
-3. The service waits until no process in those sessions is alive, for at most 2 s, then sends SIGKILL to what is left.
+3. The service waits until no process in those sessions is alive, for at most 2 s, then sends SIGKILL to what is left and waits for it to be gone, at most 1 s more; anything still there then is logged as a warning (pid and name).
 4. The socket is removed and the daemon exits 0.
 
 fish job control puts each job in its own process group, which is why the service ends the groups of the whole session and not only fish's group. Processes that left the session with `setsid` or `nohup` survive (risk 9).

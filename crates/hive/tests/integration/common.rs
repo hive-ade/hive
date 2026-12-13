@@ -17,6 +17,62 @@ pub const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct Env {
     pub dir: tempfile::TempDir,
+    // Last, so it is given up once the processes are gone and the folder removed.
+    _turn: Turn,
+}
+
+/// How long a test waits for its turn ([`Turn`]): past the whole run of this binary, so it
+/// fails, saying so, only when a turn is never given up.
+const TURN_WAIT: Duration = Duration::from_secs(20 * 60);
+
+/// A test's turn in the run of these integration tests: shared with the other tests, or alone
+/// ([`Env::alone`]). A lock on one file in the `CARGO_TARGET_TMPDIR` of the target folder this
+/// binary was built in, so runs of other checkouts or other target folders (`cargo llvm-cov`'s,
+/// a mutant tree's) never wait on it: `cargo test` runs the tests on threads of one process,
+/// nextest each in a process of its own, and a file lock holds across both (each turn opens the
+/// file anew). Only this binary's tests take it; other binaries' tests are kept off by nextest's
+/// own setting (.config/nextest.toml), and `cargo test` runs one binary at a time.
+struct Turn {
+    _file: std::fs::File,
+}
+
+impl Turn {
+    fn file() -> std::fs::File {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let path = concat!(env!("CARGO_TARGET_TMPDIR"), "/hive-turns");
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(nix::libc::O_NOFOLLOW)
+            .open(path)
+            .unwrap()
+    }
+
+    /// `lock` taken on the file, waited for up to [`TURN_WAIT`].
+    fn take(lock: impl Fn(&std::fs::File) -> Result<(), std::fs::TryLockError>) -> Self {
+        let file = Self::file();
+        let start = Instant::now();
+        while lock(&file).is_err() {
+            assert!(
+                start.elapsed() < TURN_WAIT,
+                "no turn for this test in {TURN_WAIT:?}: another kept it"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Self { _file: file }
+    }
+
+    /// Waits while a test runs alone.
+    fn shared() -> Self {
+        Self::take(std::fs::File::try_lock_shared)
+    }
+
+    /// Waits until no other test holds an [`Env`]; until it ends, none starts.
+    fn alone() -> Self {
+        Self::take(std::fs::File::try_lock)
+    }
 }
 
 /// Kills every process still running with this environment (daemons started by a
@@ -103,8 +159,21 @@ pub struct Conn {
 
 impl Env {
     pub fn new() -> Self {
+        Self::with(Turn::shared())
+    }
+
+    /// An environment for a test that measures time against a bound set for a quiet machine
+    /// (the load test's, docs/architecture.md): it starts once this binary's tests running
+    /// beside it have ended, and no other starts until it ends, under `cargo test` and nextest
+    /// alike.
+    pub fn alone() -> Self {
+        Self::with(Turn::alone())
+    }
+
+    fn with(turn: Turn) -> Self {
         let env = Self {
             dir: tempfile::tempdir().unwrap(),
+            _turn: turn,
         };
         for sub in ["home", "run", "data", "config", "tmp"] {
             std::fs::create_dir(env.path(sub)).unwrap();
@@ -145,6 +214,7 @@ impl Env {
         let dir = self.path("counting-git");
         std::fs::create_dir(&dir).unwrap();
         let log = self.path("git-calls.log");
+        let gate = self.path("git-gate");
         let refuse = match atom {
             "" => String::new(),
             atom => format!(
@@ -153,15 +223,14 @@ impl Env {
             ),
         };
         let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n{refuse}exec '{}' \"$@\"\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nwhile [ -e '{}' ]; do sleep 0.01; done\n{refuse}exec '{}' \"$@\"\n",
             log.display(),
+            gate.display(),
             real.display()
         );
         let git = dir.join("git");
-        std::fs::write(&git, script).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
-        CountingGit { dir, log }
+        crate::program::write_program(&git, script);
+        CountingGit { dir, log, gate }
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -482,6 +551,8 @@ impl Conn {
 pub struct CountingGit {
     pub dir: PathBuf,
     pub log: PathBuf,
+    /// While it exists, every call waits once counted ([`CountingGit::hold`]).
+    gate: PathBuf,
 }
 
 impl CountingGit {
@@ -490,6 +561,21 @@ impl CountingGit {
         let rest = std::env::var_os("PATH").unwrap();
         let dirs = std::iter::once(self.dir.clone()).chain(std::env::split_paths(&rest));
         std::env::join_paths(dirs).unwrap()
+    }
+
+    /// Holds every call started from now on, once counted, until [`CountingGit::release`].
+    pub fn hold(&self) {
+        std::fs::write(&self.gate, "").unwrap();
+    }
+
+    pub fn release(&self) {
+        std::fs::remove_file(&self.gate).unwrap();
+    }
+
+    /// The calls so far, one a line, as their arguments.
+    pub fn calls(&self) -> Vec<String> {
+        let calls = std::fs::read_to_string(&self.log).unwrap_or_default();
+        calls.lines().map(str::to_owned).collect()
     }
 
     /// How many calls so far had `pattern` in their arguments (e.g. `"worktree list"`).
