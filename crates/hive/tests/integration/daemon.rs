@@ -474,8 +474,7 @@ async fn typing_goes_on_while_diagnostics_wait_for_the_login_shell() {
          exec '{}' \"$@\"\n",
         real.display()
     );
-    std::fs::write(&shell, script).unwrap();
-    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&shell, script);
     let dirs = std::iter::once(tools).chain(std::env::split_paths(&path));
     let path = std::env::join_paths(dirs).unwrap();
     let mut daemon = env.daemon_with(env.hive().env("PATH", path).env("SHELL", &shell));

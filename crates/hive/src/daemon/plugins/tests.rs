@@ -1004,9 +1004,7 @@ fn fake_security(dir: &Path) -> PathBuf {
          echo 'locked' >&2\nexit 1\n",
         dir.join("calls").display()
     );
-    std::fs::write(&program, script).unwrap();
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(&program, mode).unwrap();
+    crate::program::write_program(&program, script);
     program
 }
 

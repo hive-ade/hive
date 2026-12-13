@@ -173,9 +173,7 @@ async fn a_merge_asks_once_and_never_holds_worktree_changes() {
         git_log.display(),
         real.display()
     );
-    std::fs::write(fake.join("git"), git).unwrap();
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(fake.join("git"), mode).unwrap();
+    crate::program::write_program(&fake.join("git"), git);
     let mut daemon = repo.env.daemon();
     let mut app = repo.env.connect(Role::App).await;
     let root = repo.root.display().to_string();
