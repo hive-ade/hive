@@ -11,12 +11,17 @@ import {
 import { CheckIcon } from "../shell/icons";
 
 /** An option; a `disabled` one shows but cannot be picked; `title` is its tooltip. */
-export type SelectOption = { value: string; label: string; disabled?: boolean; title?: string };
+export type SelectOption<V extends string = string> = {
+  value: V;
+  label: string;
+  disabled?: boolean;
+  title?: string;
+};
 /**
  * A labelled group of options (28.18); the label is never an option, so the keys and type-ahead
  * skip it. The same value may appear in several groups: each is the same choice.
  */
-export type SelectGroup = { group: string; options: SelectOption[] };
+export type SelectGroup<V extends string = string> = { group: string; options: SelectOption<V>[] };
 
 /** How long a pause in typing starts a new type-ahead search. */
 export const TYPE_AHEAD_MS = 500;
@@ -56,11 +61,12 @@ export function placeList(
  * click, ↑/↓, Enter, Space or typing, and closes on a pick, Esc (which never reaches an
  * enclosing `<dialog>`), Tab, blur, scrolling or resizing. It is `position: fixed`, so the
  * dialog's own overflow does not clip it, and placed where it fits in the window (`placeList`).
+ * Its values are `V`'s, so a setting's union needs no cast (R32.4.16).
  */
-export function Select(props: {
-  value: string;
-  options: (SelectOption | SelectGroup)[];
-  onChange: (value: string) => void;
+export function Select<V extends string>(props: {
+  value: V;
+  options: (SelectOption<V> | SelectGroup<V>)[];
+  onChange: (value: V) => void;
   "aria-label"?: string;
   "aria-labelledby"?: string;
   disabled?: boolean;
@@ -158,7 +164,7 @@ export function Select(props: {
     e.preventDefault();
   };
 
-  const option = ({ o, at }: { o: SelectOption; at: number }) => (
+  const option = ({ o, at }: { o: SelectOption<V>; at: number }) => (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the trigger handles the keys.
     <div
       key={at}
@@ -247,8 +253,8 @@ export function Select(props: {
  * The options in runs to render: each group under its label, the options outside a group in
  * runs with none; each option with its place in the flat list the keys move through.
  */
-function groups(items: (SelectOption | SelectGroup)[]) {
-  const runs: { label: string | null; items: { o: SelectOption; at: number }[] }[] = [];
+function groups<V extends string>(items: (SelectOption<V> | SelectGroup<V>)[]) {
+  const runs: { label: string | null; items: { o: SelectOption<V>; at: number }[] }[] = [];
   let at = 0;
   for (const item of items) {
     if ("group" in item) {

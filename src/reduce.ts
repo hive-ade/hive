@@ -4,7 +4,9 @@ import type {
   Changes,
   FileText,
   HostMessage,
+  Project,
   ServiceMessage,
+  Worktree,
   WorktreeFiles,
 } from "./protocol";
 import { authorAnswered } from "./provenance";
@@ -13,8 +15,10 @@ import {
   type FileTab,
   forgetHostPlaces,
   type HiveState,
+  type HostData,
   hostData,
   hostKey,
+  hostPatch,
   hostView,
   inCurrentSpace,
   leaveSpace,
@@ -83,6 +87,36 @@ function keptChanges(old: Changes | undefined, changes: Changes): Changes {
     old.files.length === changes.files.length &&
     old.files.every((f, i) => sameFields(f, changes.files[i] as ChangedFile));
   return same ? old : changes;
+}
+
+/** Whether `a` and `b` hold the same items (`===`) in the same order. */
+const sameItems = <T>(a: readonly T[], b: readonly T[]): boolean =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** `old` when `w` equals it field for field, its status too, so its row is kept (R32.4.6). */
+function keptWorktree(old: Worktree | undefined, w: Worktree): Worktree {
+  if (!old || !sameFields({ ...old, status: null }, { ...w, status: null })) return w;
+  const same = old.status && w.status ? sameFields(old.status, w.status) : old.status === w.status;
+  return same ? old : w;
+}
+
+/**
+ * `old` when `p` equals it, its worktrees too; otherwise `p` holding the old object of each
+ * worktree that did not change (R32.4.6).
+ */
+function keptProject(old: Project | undefined, p: Project): Project {
+  const before = new Map(old?.worktrees.map((w) => [w.id, w]));
+  const worktrees = p.worktrees.map((w) => keptWorktree(before.get(w.id), w));
+  const own = (x: Project) => ({ ...x, worktrees: null });
+  if (old && sameFields(own(old), own(p)) && sameItems(old.worktrees, worktrees)) return old;
+  return sameItems(p.worktrees, worktrees) ? p : { ...p, worktrees };
+}
+
+/** The projects of a `projects` message, `old` itself when every one was kept in its place. */
+function keptProjects(old: HiveState["projects"], list: Project[]): Record<string, Project> {
+  const projects = list.map((p) => keptProject(old?.[p.id], p));
+  if (old && sameItems(Object.values(old), projects)) return old;
+  return Object.fromEntries(projects.map((p) => [p.id, p]));
 }
 
 function patchDialog(s: HiveState, patch: Partial<WorktreeDialog>): Partial<HiveState> {
@@ -282,7 +316,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return { agentStates, pendingSeen };
     }
     case "projects": {
-      const projects = Object.fromEntries(m.projects.map((p) => [p.id, p]));
+      // What did not change keeps its object, so only the changed rows render (R32.4.6).
+      const projects = keptProjects(s.projects, m.projects);
       const ids = new Set(m.projects.flatMap((p) => [p.id, ...p.worktrees.map((w) => w.id)]));
       // A selected worktree that went away (e.g. `WorktreeRemove`) leaves its project selected.
       const was = owner(s.projects, s.selection);
@@ -290,18 +325,21 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const selection = gone ? (projects[was.id] ? was.id : null) : s.selection;
       // So does a terminal's: its tab shows under the project (its main worktree's id). Only
       // this host's terminals (26.18): another's paths are not its.
-      const terminals = Object.fromEntries(
-        Object.values(s.terminals).map((t) => {
-          const left = (t.host ?? null) === s.host && t.worktree !== null && !ids.has(t.worktree);
-          const project = left ? owner(s.projects, t.worktree)?.id : undefined;
-          return [t.id, project && projects[project] ? { ...t, worktree: project } : t];
-        }),
+      const moved = Object.values(s.terminals).map((t) => {
+        const left = (t.host ?? null) === s.host && t.worktree !== null && !ids.has(t.worktree);
+        const project = left ? owner(s.projects, t.worktree)?.id : undefined;
+        return project && projects[project] ? { ...t, worktree: project } : t;
+      });
+      const terminals = sameItems(Object.values(s.terminals), moved)
+        ? s.terminals
+        : Object.fromEntries(moved.map((t) => [t.id, t]));
+      const listed = Object.entries(s.collapsed).filter(
+        ([key]) => !key.startsWith("worktree:") || ids.has(key.slice("worktree:".length)),
       );
-      const collapsed = Object.fromEntries(
-        Object.entries(s.collapsed).filter(
-          ([key]) => !key.startsWith("worktree:") || ids.has(key.slice("worktree:".length)),
-        ),
-      );
+      const collapsed =
+        listed.length === Object.keys(s.collapsed).length
+          ? s.collapsed
+          : Object.fromEntries(listed);
       return {
         projects,
         selection,
@@ -1052,11 +1090,8 @@ export function applied(s: HiveState, m: HostMessage): Partial<HiveState> {
   const shared = Object.fromEntries(
     SHARED_FIELDS.flatMap((f) => (f in patch ? [[f, patch[f]]] : [])),
   );
-  const data = { ...hostData(view), ...hostData(patch) };
-  return {
-    ...shared,
-    stash: { ...s.stash, [hostKey(m.host)]: data as HiveState["stash"][string] },
-  };
+  const data: HostData = { ...hostData(view), ...hostPatch(patch) };
+  return { ...shared, stash: { ...s.stash, [hostKey(m.host)]: data } };
 }
 
 /**

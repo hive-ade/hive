@@ -68,6 +68,13 @@ const LOCK_RETRY: Duration = Duration::from_millis(20);
 /// How often the service checks that its lock and socket are still in place ([`Claim::keep`]).
 const CLAIM_CHECK: Duration = Duration::from_secs(2);
 
+/// How long the service, as it ends, waits for a removed account's folder still being deleted
+/// (32.8n, [`wait_deletes`]).
+const DELETE_WAIT: Duration = Duration::from_secs(5);
+
+/// How often it looks whether that delete is done.
+const DELETE_POLL: Duration = Duration::from_millis(20);
+
 /// `remote`: a remote service (`hive daemon --remote`), which on Linux may be shared (29.12).
 pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     // Started by `hive bridge`: leave its session, so the service outlives nothing but the
@@ -439,6 +446,8 @@ async fn serve(
     {
         stop(task).await;
     }
+    // A removed account's folder still being deleted (off the frame loop, 32.8n) is not cut.
+    wait_deletes(&|| state.settings.deleting(), DELETE_WAIT).await;
     // What changed since the last write; nothing when Hive is being uninstalled.
     if state.uninstalling().is_none() {
         tokio::task::block_in_place(|| state.provenance.flush());
@@ -466,6 +475,23 @@ async fn serve(
     }
     // The lock goes last, with `hold`.
     ended
+}
+
+/// Waits while `deleting`, at most `wait`; past it, says that what is left of the folder stays
+/// set aside (a new account of its name can still be made, [`settings::Store`]). Not generic:
+/// the service and the tests share one copy, whose coverage the tests give.
+async fn wait_deletes(deleting: &(dyn Fn() -> bool + Sync), wait: Duration) {
+    let done = async {
+        while deleting() {
+            tokio::time::sleep(DELETE_POLL).await;
+        }
+    };
+    if tokio::time::timeout(wait, done).await.is_err() {
+        eprintln!(
+            "hive: warning: ending while a removed account's folder is still being deleted: \
+             what is left stays in Hive's accounts folder"
+        );
+    }
 }
 
 /// The tasks of the files panels' watches still running as the service ends (a session still
@@ -624,9 +650,9 @@ struct State {
     /// Whether the user's `PATH` is being asked for.
     asking_path: std::sync::atomic::AtomicBool,
     /// The pull requests lists fetched (9.31).
-    pulls: std::sync::Mutex<crate::pulls::Cache>,
+    pulls: crate::github::Lists,
     /// The Actions runs lists fetched (9.32).
-    runs: std::sync::Mutex<crate::pulls::Cache>,
+    runs: crate::github::Lists,
     /// The usage windows `hive statusline` reported (12.1, 15.3; kept across restarts, 21.8),
     /// and the ones the app has.
     usage: Mutex<usage::Usage>,
@@ -1627,6 +1653,22 @@ impl State {
         work.spawn(async move { state.answer(&session, request).await });
     }
 
+    /// Answers `search_files` off the frame loop. One search a session (R32.2.7): a newer one
+    /// stops this one's git, and this one is not answered (the app shows the newer one's).
+    fn search(self: &Arc<Self>, session: &Arc<Session>, worktree: String, query: String) {
+        let turn = session.new_search();
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let stop = || !session.latest_search(turn);
+            let reply = tokio::task::block_in_place(|| {
+                crate::file::answer::search(&state.projects, worktree, query, &stop)
+            });
+            if !stop() {
+                state.reply(&session, 0, &reply);
+            }
+        });
+    }
+
     /// Answers `read_file` (24.2) off the frame loop: its `file_range`, then the bytes in a data
     /// frame, in that order on the control queue (another answer may come between).
     fn read_file(
@@ -1906,44 +1948,52 @@ impl State {
             // What an open fetched is kept for teammates (29.13b).
             #[cfg(unix)]
             let key = share::open_key(&request);
-            // A checkout or an issue makes a worktree: in turn with the registry watch, as
-            // `change_worktrees`.
-            let _turn = match request {
-                Control::ActOnPull { .. } | Control::CreateIssueWorktree { .. } => {
-                    Some(state.changing.lock().await)
-                }
-                _ => None,
-            };
             let gh = state.gh().await;
-            let replies = tokio::task::block_in_place(|| {
-                let projects = &state.projects;
-                let mut replies = match request {
+            let projects = &state.projects;
+            // A checkout or an issue makes a worktree: in turn with the registry watch, as
+            // `change_worktrees`, once GitHub was asked and the branch fetched (R32.2.5). Kept
+            // until the new worktree is sent, so no older list of the worktrees follows it.
+            let send = |replies: Vec<Control>| {
+                for reply in state.prepared(&session, replies) {
+                    state.reply(&session, 0, &reply);
+                }
+            };
+            let turn = crate::github::Turn::new(&state.changing, &send);
+            let replies = match request {
+                Control::RunWorkflow { .. } => {
+                    let wait = crate::workflows::LOOK_EVERY;
+                    crate::workflows::run(&gh, projects, &state.runs, request, wait).await
+                }
+                request => tokio::task::block_in_place(|| match request {
                     Control::ListRuns { .. }
                     | Control::OpenRun { .. }
                     | Control::OpenJobLog { .. }
                     | Control::ActOnRun { .. } => {
                         crate::actions::answer(&gh, projects, &state.runs, request)
                     }
-                    Control::ListWorkflows { .. } | Control::RunWorkflow { .. } => {
-                        let wait = crate::workflows::LOOK_EVERY;
-                        crate::workflows::answer(&gh, projects, &state.runs, request, wait)
-                    }
-                    _ => crate::pulls::answer(&gh, projects, &state.pulls, request),
-                };
-                replies
-                    .iter_mut()
-                    .for_each(|reply| state.with_health(reply, state.alone()));
-                // The offers a list raised (17.27), before the replies.
-                let mut offers = state.offers_for(&session, &replies);
-                offers.append(&mut replies);
-                offers
-            });
+                    Control::ListWorkflows { .. } => crate::workflows::answer(projects, request),
+                    _ => crate::github::answer(&gh, projects, &state.pulls, &turn, request),
+                }),
+            };
+            let replies = tokio::task::block_in_place(|| state.prepared(&session, replies));
             #[cfg(unix)]
             state.keep_opened(key, &replies);
             for reply in replies {
                 state.reply(&session, 0, &reply);
             }
+            drop(turn);
         });
+    }
+
+    /// A GitHub request's `replies` as `session` is sent them: each with its worktrees' health,
+    /// after the offers they raise (17.27). Blocks (git).
+    fn prepared(&self, session: &Session, mut replies: Vec<Control>) -> Vec<Control> {
+        replies
+            .iter_mut()
+            .for_each(|reply| self.with_health(reply, self.alone()));
+        let mut offers = self.offers_for(session, &replies);
+        offers.append(&mut replies);
+        offers
     }
 
     /// The offers `replies` raise, for `session`: the owner's alone, since raising them uses
@@ -2189,6 +2239,17 @@ impl State {
         let texted = request.texted();
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
+            // A teammate's resolve or delete counts against their comment cap (D29.10, Q13)
+            // when it changes something: counted before it runs, given back if not.
+            #[cfg(unix)]
+            let counted = {
+                let login = session.guest().map(|guest| guest.name.as_str());
+                let now = std::time::Instant::now();
+                match state.share.count_change(login, &request, now) {
+                    Ok(counted) => counted,
+                    Err(message) => return state.reply(&session, 0, &Control::Error { message }),
+                }
+            };
             let worktree = path.clone();
             // Who its text mentions (29.17), kept under the comments' lock with the change.
             let mut told = Vec::new();
@@ -2201,6 +2262,10 @@ impl State {
                 let (projects, kept) = (&state.projects, &state.comments);
                 crate::comments::answer_then(projects, kept, path, request, &mut mentioned)
             });
+            #[cfg(unix)]
+            if let Some(counted) = counted.filter(|_| !changed) {
+                state.share.uncount(counted);
+            }
             match !listed && changed {
                 false => state.reply(&session, 0, &reply),
                 true => state.changed(&session, &reply).await,
@@ -2918,6 +2983,29 @@ mod tests {
             (None, vec![hive.clone(), claude("/c")])
         );
         assert_eq!(protected(&paths, vars(&[])), (None, vec![hive]));
+    }
+
+    #[tokio::test]
+    async fn the_service_ends_once_a_folder_being_deleted_is_gone_or_after_the_wait() {
+        let ms = Duration::from_millis;
+        // Nothing being deleted: no wait.
+        let started = std::time::Instant::now();
+        wait_deletes(&|| false, ms(5_000)).await;
+        assert!(started.elapsed() < ms(2_000));
+        // A delete: until it ends.
+        let deleting = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let ends = deleting.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(ms(300)).await;
+            ends.store(false, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        wait_deletes(&|| deleting.load(Ordering::SeqCst), ms(5_000)).await;
+        assert!((ms(300)..ms(3_000)).contains(&started.elapsed()));
+        // One that never ends: the wait, no longer.
+        let started = std::time::Instant::now();
+        wait_deletes(&|| true, ms(200)).await;
+        assert!((ms(200)..ms(3_000)).contains(&started.elapsed()));
     }
 
     #[test]

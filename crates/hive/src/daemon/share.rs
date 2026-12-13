@@ -103,8 +103,8 @@ pub(super) struct Share {
     /// The answers of the last pull requests, runs and job logs opened ([`OpenKey`]), for
     /// [`GH_KEPT`]: a teammate is served from them.
     answers: Mutex<HashMap<OpenKey, Kept>>,
-    /// When each teammate (by login) wrote or edited their comments within the last
-    /// [`COMMENTS_WINDOW`] (D29.10), across their sessions and reconnects.
+    /// When each teammate (by login) wrote, edited, resolved, reopened or deleted comments
+    /// within the last [`COMMENTS_WINDOW`] (D29.10, Q13), across their sessions and reconnects.
     written: Mutex<HashMap<String, Vec<Instant>>>,
     /// The health of the shared worktrees read for a teammate's project list, by path, and
     /// when ([`HEALTH_KEPT`]).
@@ -155,7 +155,7 @@ impl Share {
 pub const GH_EVERY: Duration = Duration::from_secs(3);
 /// How long an opened pull request, run or job log is answered from what was fetched, to a
 /// teammate: the lists' own interval.
-pub const GH_KEPT: Duration = crate::pulls::INTERVAL;
+pub const GH_KEPT: Duration = crate::github::INTERVAL;
 /// The most answers kept at once.
 const ANSWERS: usize = 256;
 /// The most bytes of answers kept at once (29.18), as they go out.
@@ -404,9 +404,71 @@ impl Share {
         }
         due
     }
+
+    /// Counts the teammate `login`'s resolve, reopen or delete `request` at `now` against their
+    /// comment cap ([`Share::comment_due`], D29.10 as Q13 extends it): `Err` with the cap's
+    /// message past it ([`past_cap`]). The owner's (no `login`) and any other request are not counted here
+    /// (adds and edits are, before they run: [`served_as`]). A change counted is given back
+    /// ([`Share::uncount`]) when it turns out to change nothing (an unknown or hidden comment, a
+    /// resolve of a resolved one, a refused delete): only a change goes to every session, which
+    /// is what the cap keeps the other sessions from waiting on.
+    pub(super) fn count_change(
+        &self,
+        login: Option<&str>,
+        request: &crate::comments::Request,
+        now: Instant,
+    ) -> Result<Option<Counted>, String> {
+        use crate::comments::Request;
+        let what = match request {
+            Request::Resolve { resolved: true, .. } => "resolve",
+            Request::Resolve { .. } => "reopen",
+            Request::Delete { .. } => "delete",
+            _ => return Ok(None),
+        };
+        let Some(login) = login else {
+            return Ok(None);
+        };
+        if !self.comment_due(login, now) {
+            return Err(past_cap(what));
+        }
+        let login = login.to_owned();
+        Ok(Some(Counted { login, at: now }))
+    }
+
+    /// Gives back a change [`Share::count_change`] counted, which changed nothing.
+    pub(super) fn uncount(&self, counted: Counted) {
+        let mut written = lock(&self.written);
+        let Some(times) = written.get_mut(&counted.login) else {
+            return;
+        };
+        if let Some(at) = times.iter().position(|at| *at == counted.at) {
+            times.remove(at);
+        }
+        if times.is_empty() {
+            written.remove(&counted.login);
+        }
+    }
 }
 
-/// The most comments one teammate writes or edits in [`COMMENTS_WINDOW`] (D29.10).
+/// A teammate's change to the comments counted against their cap ([`Share::count_change`]):
+/// whose, and when.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Counted {
+    login: String,
+    at: Instant,
+}
+
+/// Why a teammate's comment request is refused past their cap, `what` it would have done: the
+/// comment's own failure (`error`), as the app shows any other (D29.10).
+fn past_cap(what: &str) -> String {
+    let minute = COMMENTS_WINDOW.as_secs();
+    format!(
+        "Cannot {what} the comment: you wrote or changed comments {COMMENTS_MOST} times in the last {minute} seconds; wait a little"
+    )
+}
+
+/// The most comments one teammate writes, edits, resolves, reopens or deletes in
+/// [`COMMENTS_WINDOW`] (D29.10; resolves and deletes since Q13, [`Share::count_change`]).
 pub const COMMENTS_MOST: usize = 30;
 /// The sliding window of [`COMMENTS_MOST`].
 pub const COMMENTS_WINDOW: Duration = Duration::from_secs(60);
@@ -1108,7 +1170,9 @@ fn served_as(state: &State, session: &Session, request: &Control) -> Option<Cont
             }
         }
     }
-    // Past the cap, the comment's own failure, as the app shows any other (D29.10).
+    // Past the cap, the comment's own failure, as the app shows any other (D29.10). A resolve
+    // or delete is counted when it runs, only if it changes something
+    // (`Share::count_change`).
     let what = match request {
         Control::AddComment { .. } => Some("add"),
         Control::EditComment { .. } => Some("edit"),
@@ -1118,10 +1182,7 @@ fn served_as(state: &State, session: &Session, request: &Control) -> Option<Cont
         let login = session.guest().map_or("", |g| g.name.as_str());
         if !state.share.comment_due(login, now) {
             session.done();
-            let minute = COMMENTS_WINDOW.as_secs();
-            let message = format!(
-                "Cannot {what} the comment: you wrote {COMMENTS_MOST} in the last {minute} seconds; wait a little"
-            );
+            let message = past_cap(what);
             return Some(Control::Error { message });
         }
     }

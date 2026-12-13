@@ -3619,17 +3619,10 @@ async fn comments_are_their_authors_to_edit_and_the_owners_to_delete_at_30_a_min
         let added = review(&mut bob, &add(&format!("{n}"))).await;
         assert!(matches!(added, Control::Comments { .. }), "{n}: {added:?}");
     }
-    let past = format!(
-        "you wrote {COMMENTS_MOST} in the last {} seconds; wait a little",
-        COMMENTS_WINDOW.as_secs()
-    );
     let refused = review(&mut bob, &add("one more")).await;
-    assert_eq!(refused, refusal(&format!("Cannot add the comment: {past}")));
+    assert_eq!(refused, past_the_cap("add"));
     let refused = review(&mut bob, &edit(3, "again")).await;
-    assert_eq!(
-        refused,
-        refusal(&format!("Cannot edit the comment: {past}"))
-    );
+    assert_eq!(refused, past_the_cap("edit"));
     let listed = review(
         &mut bob,
         &Control::ListComments {
@@ -3686,6 +3679,288 @@ fn a_teammates_comments_are_counted_in_a_sliding_minute_across_their_apps() {
     assert!(state.share.comment_due("bob", later(90)));
     // Only those within the window are kept: carol's are gone.
     assert!(!lock(&state.share.written).contains_key("carol"));
+}
+
+/// The refusal of a teammate's comment request past the cap, `what` it would have done.
+fn past_the_cap(what: &str) -> Control {
+    refusal(&format!(
+        "Cannot {what} the comment: you wrote or changed comments {COMMENTS_MOST} times in the last {} seconds; wait a little",
+        COMMENTS_WINDOW.as_secs()
+    ))
+}
+
+#[test]
+fn a_teammates_resolves_and_deletes_count_against_the_comment_cap_unless_given_back() {
+    use crate::comments::{Asking, Author, Request};
+    let tmp = tempfile::tempdir().unwrap();
+    let state = shared(tmp.path(), &[(me(), "bob")]);
+    let share = &state.share;
+    let at = Instant::now();
+    let later = |secs| at + Duration::from_secs(secs);
+    let by = Asking {
+        login: "bob".into(),
+        owner: false,
+        also: None,
+    };
+    let resolve = |resolved| Request::Resolve {
+        id: 1,
+        resolved,
+        by: by.clone(),
+    };
+    let delete = Request::Delete {
+        id: 1,
+        by: by.clone(),
+    };
+    // The owner's are never counted; nor, here, a list or an add (counted before it runs).
+    for request in [resolve(true), resolve(false), delete.clone()] {
+        assert_eq!(share.count_change(None, &request, at), Ok(None));
+    }
+    let add = Request::Add {
+        file: "a.txt".into(),
+        lines: (1, 1),
+        body: "hi".into(),
+        author: Author {
+            login: "bob".into(),
+            name: None,
+        },
+        ms: 1,
+    };
+    for request in [Request::List, add] {
+        assert_eq!(share.count_change(Some("bob"), &request, at), Ok(None));
+    }
+    assert!(!lock(&share.written).contains_key("bob"));
+    // His resolves, reopens and deletes, with his adds and edits: 30 a minute.
+    let mut counted = Vec::new();
+    for n in 0..COMMENTS_MOST - 1 {
+        let request = [resolve(true), resolve(false), delete.clone()][n % 3].clone();
+        let change = share.count_change(Some("bob"), &request, at).unwrap();
+        counted.push(change.unwrap());
+    }
+    assert!(share.comment_due("bob", later(30)));
+    for (request, what) in [
+        (resolve(true), "resolve"),
+        (resolve(false), "reopen"),
+        (delete.clone(), "delete"),
+    ] {
+        let refused = share.count_change(Some("bob"), &request, later(30));
+        assert_eq!(refused.map_err(|m| refusal(&m)), Err(past_the_cap(what)));
+    }
+    assert!(!share.comment_due("bob", later(30)));
+    // One that changed nothing is given back: room for one more at once.
+    share.uncount(counted.pop().unwrap());
+    let change = share.count_change(Some("bob"), &resolve(true), later(30));
+    assert!(change.unwrap().is_some());
+    assert!(share.count_change(Some("bob"), &delete, later(30)).is_err());
+    // A minute after the first ones, they leave the window; the two at 30 s stay.
+    for _ in 0..COMMENTS_MOST - 2 {
+        let change = share.count_change(Some("bob"), &delete, later(60));
+        assert!(change.unwrap().is_some());
+    }
+    let refused = share.count_change(Some("bob"), &delete, later(60));
+    assert_eq!(
+        refused.map_err(|m| refusal(&m)),
+        Err(past_the_cap("delete"))
+    );
+    // Given back, a change takes out its own time, not another one.
+    let first = share.count_change(Some("carol"), &delete, at).unwrap();
+    let second = share.count_change(Some("carol"), &delete, later(30));
+    share.uncount(second.unwrap().unwrap());
+    for _ in 0..COMMENTS_MOST {
+        assert!(share.comment_due("carol", later(60)));
+    }
+    assert!(!share.comment_due("carol", later(60)));
+    // One whose time already left the window gives back nothing; the last one given back
+    // leaves no one.
+    share.uncount(first.unwrap());
+    assert!(!share.comment_due("carol", later(60)));
+    let dave = share.count_change(Some("dave"), &delete, at).unwrap();
+    share.uncount(dave.unwrap());
+    assert!(!lock(&share.written).contains_key("dave"));
+    // One given back after its person's times all left the window (a change at work for more
+    // than a minute) gives back nothing, and counts no one.
+    let erin = share.count_change(Some("erin"), &delete, at).unwrap();
+    assert!(share.comment_due("frank", later(60)));
+    assert!(!lock(&share.written).contains_key("erin"));
+    share.uncount(erin.unwrap());
+    assert!(!lock(&share.written).contains_key("erin"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewers_changing_resolves_and_deletes_are_capped_and_the_owners_are_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    let add = Control::AddComment {
+        path: shared_repo.clone(),
+        file: "a.txt".into(),
+        from: 1,
+        to: 1,
+        body: "by alice".into(),
+    };
+    assert!(matches!(
+        review(&mut alice, &add).await,
+        Control::Comments { .. }
+    ));
+    let _ = until(&mut bob, |m| matches!(m, Control::Comments { .. })).await;
+    let resolve = |id, resolved| Control::ResolveComment {
+        path: shared_repo.clone(),
+        id,
+        resolved,
+    };
+    let delete = |id| Control::DeleteComment {
+        path: shared_repo.clone(),
+        id,
+    };
+    // What changes nothing is his alone and never counted, however often: an unknown comment,
+    // a reopen of an open one, a delete of hers (refused).
+    for _ in 0..COMMENTS_MOST {
+        for request in [resolve(9, true), delete(9), resolve(1, false)] {
+            let answer = review(&mut bob, &request).await;
+            assert_eq!(rights(&answer).len(), 1, "{request:?}");
+        }
+        let refused = review(&mut bob, &delete(1)).await;
+        assert_eq!(
+            refused,
+            refusal("Cannot delete the comment: only its author or the owner may delete it")
+        );
+    }
+    assert_eq!(
+        quiet_for(&mut alice, Duration::from_millis(200)).await,
+        Err(())
+    );
+    // Each of his 30 resolves and reopens goes to her.
+    for n in 0..COMMENTS_MOST {
+        let resolved = n.is_multiple_of(2);
+        let Control::Comments { comments, .. } = review(&mut bob, &resolve(1, resolved)).await
+        else {
+            panic!("{n}")
+        };
+        assert_eq!(comments[0].resolved, resolved);
+        let Control::Comments { comments, .. } = next(&mut alice).await else {
+            panic!("{n}")
+        };
+        assert_eq!(comments[0].resolved, resolved);
+    }
+    // The next is refused with the cap's message, and nothing goes to her.
+    let refused = review(&mut bob, &resolve(1, true)).await;
+    assert_eq!(refused, past_the_cap("resolve"));
+    assert_eq!(
+        quiet_for(&mut alice, Duration::from_millis(300)).await,
+        Err(())
+    );
+    // The owner is not capped (D29.10: per teammate).
+    for n in 0..COMMENTS_MOST + 1 {
+        let resolved = n.is_multiple_of(2);
+        let Control::Comments { comments, .. } = review(&mut alice, &resolve(1, resolved)).await
+        else {
+            panic!("{n}")
+        };
+        assert_eq!(comments[0].resolved, resolved);
+    }
+    let Control::Comments { comments, .. } = review(&mut alice, &delete(1)).await else {
+        panic!()
+    };
+    assert_eq!(comments, []);
+    state.end_sharing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewers_burst_of_resolves_on_a_long_list_reaches_the_owner_at_most_30_times() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo) = alice_and_bob(tmp.path());
+    // About 1 MiB of comments, hers: 64 of 4,000 four-byte characters.
+    let read = |file: &str| std::fs::read(std::path::Path::new(&shared_repo).join(file)).map(Some);
+    for n in 0..64 {
+        let add = crate::comments::Request::Add {
+            file: "a.txt".into(),
+            lines: (1, 1),
+            body: format!("{n:02} {}", "\u{1F41D}".repeat(4000 - 3)),
+            author: crate::comments::Author {
+                login: "alice".into(),
+                name: None,
+            },
+            ms: 1,
+        };
+        state
+            .comments
+            .handle_changed(&shared_repo, &read, add)
+            .unwrap();
+    }
+    let mut alice = owner(&state).await;
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    // She reads all the while: the lists she is sent, until as many as his changes counted
+    // (known once his burst is answered) and a quiet moment.
+    let (counted, mut changes) = tokio::sync::oneshot::channel::<usize>();
+    let read = tokio::spawn(async move {
+        let (mut sizes, mut most) = (Vec::new(), None);
+        loop {
+            let wait = match most.is_some_and(|most| sizes.len() >= most) {
+                false => Duration::from_secs(30),
+                true => Duration::from_millis(500),
+            };
+            tokio::select! {
+                changed = &mut changes, if most.is_none() => most = Some(changed.unwrap()),
+                frame = tokio::time::timeout(wait, alice.0.next()) => {
+                    let Ok(frame) = frame else { break };
+                    let frame = frame.unwrap().unwrap();
+                    if matches!(frame.to_control(), Ok(Control::Comments { .. })) {
+                        sizes.push(frame.payload.len());
+                    }
+                }
+            }
+        }
+        (sizes, alice)
+    });
+    // He keeps 16 resolves and reopens at work, 200 in all.
+    let resolve = |n: usize| Control::ResolveComment {
+        path: shared_repo.clone(),
+        id: 1,
+        resolved: n.is_multiple_of(2),
+    };
+    for n in 0..IN_FLIGHT {
+        bob.1.send(Frame::control(0, &resolve(n))).await.unwrap();
+    }
+    let (mut sent, mut answered) = (IN_FLIGHT, 0);
+    let past = [past_the_cap("resolve"), past_the_cap("reopen")];
+    while answered < 200 {
+        match next(&mut bob).await {
+            Control::Comments { .. } | Control::Busy { .. } => {}
+            Control::Error { message } => {
+                assert!(past.contains(&refusal(&message)), "{message}");
+            }
+            _ => continue,
+        }
+        answered += 1;
+        if sent < 200 {
+            bob.1.send(Frame::control(0, &resolve(sent))).await.unwrap();
+            sent += 1;
+        }
+    }
+    // His changes the cap counted: at most 30 (and the first resolve that ran changed the
+    // list), but not always 30 (32.8i2): of his 200, one answered busy (16 at work) or that
+    // changed nothing (two at work at once that asked the same) is spent, and one refused
+    // while a counted request still at work was to change nothing would have fit.
+    let changed = lock(&state.share.written).get("bob").map_or(0, Vec::len);
+    assert!((1..=COMMENTS_MOST).contains(&changed), "{changed}");
+    counted.send(changed).unwrap();
+    // She got a list of about 1 MB for each, not 200 (or as many as 16 at work let through);
+    // the rest of his were refused past the cap, or changed nothing and were his alone. The
+    // 30 can still come within a second (a release build sends them in under 0.1 s): more
+    // than a remote app takes a second (16 MiB); that part of R32.5.4 waits for the human
+    // (32.8i's note).
+    let (sizes, mut alice) = read.await.unwrap();
+    assert_eq!(sizes.len(), changed);
+    assert!(sizes.iter().all(|size| *size > 1_000_000), "{sizes:?}");
+    // Her link is up and served; she is not capped.
+    let resolve = resolve(0);
+    let Control::Comments { comments, .. } = review(&mut alice, &resolve).await else {
+        panic!()
+    };
+    assert_eq!(comments.len(), 64);
+    state.end_sharing();
 }
 
 #[tokio::test(flavor = "multi_thread")]

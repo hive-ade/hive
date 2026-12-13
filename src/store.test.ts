@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "bun:test";
 import { renderHook } from "@testing-library/react";
 import { notice, noticeKind } from "../test/notice";
-import type { AgentState, FileText, ServiceMessage, ShareRole } from "./protocol";
+import type { AgentState, FileText, ServiceMessage, ShareRole, WorktreeStatus } from "./protocol";
 import { apply } from "./reduce";
 import {
   accountLine,
@@ -991,4 +991,71 @@ test("a worktree status replaces only that worktree's; before any projects it is
   expect(Object.keys(projects ?? {})).toEqual([shop.id, api.id]);
   apply({ type: "worktree_status", path: "/nowhere", status });
   expect(useHive.getState().projects).toBe(projects);
+});
+
+test("the same projects again keep every object, so no row renders again (R32.4.6)", () => {
+  const [shop, api] = MOCK_REPOS;
+  apply({ type: "projects", projects: structuredClone([shop, api]) });
+  addTab(1, shop.path);
+  apply({ type: "terminal_opened", channel: 1, worktree: shop.worktrees[1].id, account: "A" });
+  toggleCollapsed(`worktree:${shop.worktrees[1].id}`);
+  const before = useHive.getState();
+  apply({ type: "projects", projects: structuredClone([shop, api]) });
+  const s = useHive.getState();
+  expect([s.projects, s.terminals, s.collapsed]).toEqual([
+    before.projects,
+    before.terminals,
+    before.collapsed,
+  ]);
+  expect(s.projects).toBe(before.projects);
+  expect(s.terminals).toBe(before.terminals);
+  expect(s.collapsed).toBe(before.collapsed);
+});
+
+test("changed projects keep the objects of what did not change (R32.4.6)", () => {
+  const [shop, api, dotfiles] = MOCK_REPOS;
+  apply({ type: "projects", projects: structuredClone([shop, api]) });
+  const before = useHive.getState().projects ?? {};
+  const old = before[shop.id].worktrees;
+  const projects = () => useHive.getState().projects ?? {};
+  // One worktree's field: that worktree and its project are new, the rest kept.
+  const renamed = structuredClone([shop, api]);
+  renamed[0].worktrees[1].branch = "renamed";
+  apply({ type: "projects", projects: renamed });
+  let now = projects();
+  expect(now[shop.id]).toEqual(renamed[0]);
+  expect(now[shop.id]).not.toBe(before[shop.id]);
+  expect(now[shop.id].worktrees.map((w, i) => w === old[i])).toEqual([true, false, true]);
+  expect(now[api.id]).toBe(before[api.id]);
+  // A status field (one level down) counts too; a null status equals only a null one.
+  const kept = now[shop.id].worktrees;
+  for (const status of [{ ...(shop.worktrees[2].status as WorktreeStatus), behind: 9 }, null]) {
+    const next = structuredClone(renamed);
+    next[0].worktrees[2].status = status;
+    apply({ type: "projects", projects: next });
+    now = projects();
+    expect(now[shop.id].worktrees[2]).toEqual(next[0].worktrees[2]);
+    expect(now[shop.id].worktrees.map((w, i) => w === kept[i])).toEqual([true, true, false]);
+  }
+  const nulled = projects()[shop.id].worktrees[2];
+  const next = structuredClone(renamed);
+  next[0].worktrees[2].status = null;
+  apply({ type: "projects", projects: next });
+  expect(projects()[shop.id].worktrees[2]).toBe(nulled);
+  // A project's own field: a new project, its worktrees kept.
+  const failed = structuredClone(next);
+  failed[1].error = "gone";
+  apply({ type: "projects", projects: failed });
+  now = projects();
+  expect(now[api.id]).toEqual(failed[1]);
+  expect(now[api.id].worktrees.every((w, i) => w === before[api.id].worktrees[i])).toBe(true);
+  // A worktree fewer, the projects reordered, or one more: a new list.
+  const fewer = structuredClone(failed);
+  fewer[0].worktrees.pop();
+  for (const list of [fewer, [fewer[1], fewer[0]], [...fewer, dotfiles]]) {
+    const was = projects();
+    apply({ type: "projects", projects: list });
+    expect(Object.values(projects())).toEqual(list);
+    expect(projects()).not.toBe(was);
+  }
 });
