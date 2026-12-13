@@ -44,8 +44,8 @@ pub struct Store {
     plugin_commands: Mutex<Vec<String>>,
     /// The folders of the accounts removed whose folder is still being deleted (32.8n): set
     /// aside ([`Store::set_aside`]), so their names are free, but never an account's again
-    /// until the delete ends.
-    deleting: Mutex<Vec<PathBuf>>,
+    /// until the delete ends. Each with where it was set aside, a name of its own.
+    deleting: Mutex<Vec<(PathBuf, PathBuf)>>,
 }
 
 /// The folders set aside so far, so each has a name of its own.
@@ -327,7 +327,8 @@ impl Store {
         let name = format!(".{}.deleting-{}-{n}", name.display(), std::process::id());
         let aside = self.accounts.join(name);
         std::fs::rename(dir, &aside).map_err(|err| format!("Cannot delete {dir}: {err}"))?;
-        self.deleting_dirs().push(PathBuf::from(dir));
+        let deleting = (PathBuf::from(dir), aside.clone());
+        self.deleting_dirs().push(deleting);
         Ok(aside)
     }
 
@@ -335,22 +336,21 @@ impl Store {
     /// `dir` may then be an account's folder again.
     fn delete_aside(&self, dir: &str, aside: &Path) -> Option<String> {
         let deleted = std::fs::remove_dir_all(aside);
-        let mut deleting = self.deleting_dirs();
-        if let Some(at) = deleting.iter().position(|d| d == Path::new(dir)) {
-            deleting.swap_remove(at);
-        }
+        self.deleting_dirs().retain(|(_, at)| at != aside);
         let left = aside.display();
         let why = deleted.err();
         why.map(|err| format!("Cannot delete {dir}: {err} (what is left is in {left})"))
     }
 
-    fn deleting_dirs(&self) -> MutexGuard<'_, Vec<PathBuf>> {
+    fn deleting_dirs(&self) -> MutexGuard<'_, Vec<(PathBuf, PathBuf)>> {
         self.deleting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether the folder `dir` is still being deleted, its account removed (32.8n).
     fn is_deleting(&self, dir: &str) -> bool {
-        self.deleting_dirs().iter().any(|d| d == Path::new(dir))
+        self.deleting_dirs()
+            .iter()
+            .any(|(d, _)| d == Path::new(dir))
     }
 
     /// Whether a removed account's folder is still being deleted (32.8n): the service waits for
@@ -2486,10 +2486,9 @@ mod tests {
         assert!(settings.claude.accounts.is_empty());
         let aside = aside.unwrap().unwrap();
         assert!(aside.join(".claude.json").is_file());
-        let [name] = &entries(&accounts)[..] else {
-            panic!("not set aside: {:?}", entries(&accounts));
-        };
-        assert!(name.starts_with(".work.deleting-"), "{name}");
+        let names = entries(&accounts);
+        let set_aside = |name: &String| name.starts_with(".work.deleting-");
+        assert!(names.len() == 1 && set_aside(&names[0]), "{names:?}");
         assert!(store.deleting());
         // A save still listing it (made before the removal) is refused, with nothing saved.
         assert_eq!(
@@ -2529,10 +2528,9 @@ mod tests {
         std::fs::set_permissions(&locked, mode(0o500)).unwrap();
         let work = accounts.join("work").display().to_string();
         let (settings, why) = store.remove_account(&work, true, &|_| None).unwrap();
-        let [aside] = &entries(&accounts)[..] else {
-            panic!("not set aside: {:?}", entries(&accounts));
-        };
-        let aside = accounts.join(aside);
+        let names = entries(&accounts);
+        assert_eq!(names.len(), 1, "{names:?}");
+        let aside = accounts.join(&names[0]);
         std::fs::set_permissions(aside.join("projects"), mode(0o700)).unwrap();
         // Removed all the same; what is left is named, and is no longer being deleted.
         assert!(settings.claude.accounts.is_empty());
