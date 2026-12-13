@@ -34,7 +34,8 @@ const NAME_LIMIT: usize = 64;
 const TRIES: usize = 100;
 /// Most bytes of a commit's subject in a plan.
 const SUMMARY_LIMIT: usize = 200;
-/// The longest a merge (with the repository's hooks) may take.
+/// The longest a merge (with the repository's hooks) may take, and what undoes a stopped one
+/// (`merge --abort`, `reset --merge`: they write back as many files).
 const MERGE_TIME: Duration = Duration::from_secs(120);
 /// Most bytes read from one git command's stdout.
 const OUTPUT_LIMIT: u64 = 16_777_216;
@@ -363,7 +364,7 @@ fn merge(dir: &Path, plan: &ReviewPlan, env: &[(&str, String)], time: Duration) 
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_MERGE_AUTOEDIT", "no");
     let keep = Stdout::Max(OUTPUT_LIMIT);
-    let (said, killed) = match git::ran(command, "git", &args, &[], keep, Some(time)) {
+    let (said, killed) = match git::ran(command, "git", &args, &[], keep, time) {
         Ok(ran) if ran.code == Some(0) => return Ok(()),
         // Git says what stopped it on both: a conflict on stdout, a refusal on stderr.
         Ok(ran) => (
@@ -375,15 +376,25 @@ fn merge(dir: &Path, plan: &ReviewPlan, env: &[(&str, String)], time: Duration) 
     let merging = read(dir, &["rev-parse", "-q", "--verify", "MERGE_HEAD"], &[0, 1])?;
     // Stopped by Hive after its commit (a hook after it, past `time`): done all the same.
     let done = killed && count(dir, &format!("HEAD..{}", plan.tip))? == 0;
+    // An undo that fails (a hook or a filter hung past `time`) keeps what git said of the merge.
+    let stuck = |err: io::Error| {
+        let said = tail(said.trim(), SAID_LIMIT);
+        let at = dir.display();
+        let why = format!(
+            "git merge stopped, and undoing it failed: {err}; {at} may still be in the middle \
+             of the merge:\n{said}"
+        );
+        io::Error::new(err.kind(), why)
+    };
     if !merging.is_empty() {
         // A conflict, a merge stopped before its commit, or what one stopped after it left:
         // `--abort` goes back to `HEAD`.
-        git::output(dir, &["merge", "--abort"], &[0])?;
+        git::output_within(dir, &["merge", "--abort"], &[0], time).map_err(stuck)?;
     } else if killed && !done {
         // Stopped by Hive before git wrote `MERGE_HEAD`: its files go back to before, which
         // was clean. (A merge git refused itself changed nothing, and is left alone: what was
         // staged meanwhile stays.)
-        git::output(dir, &["reset", "--merge"], &[0])?;
+        git::output_within(dir, &["reset", "--merge"], &[0], time).map_err(stuck)?;
     }
     if done {
         return Ok(());
@@ -421,7 +432,8 @@ pub fn discard(
             // Only while it is still at `tip`: a commit made meanwhile keeps it. The worktree is
             // gone already, and a branch kept loses nothing: a failure is not one of the discard.
             let name = format!("refs/heads/{branch}");
-            let _ = git::output(root, &["update-ref", "-d", &name, &tip], &[0]);
+            let args = ["update-ref", "-d", &name, &tip];
+            let _ = git::output_within(root, &args, &[0], git::WRITE_TIME);
         }
     }
     Ok(project)

@@ -551,6 +551,36 @@ fn a_merge_that_takes_too_long_is_stopped_and_aborted() {
     assert_eq!(repo.git(&w, &["rev-parse", "HEAD^2"]), shown.tip);
 }
 
+/// An abort that hangs past its time keeps what git said of the merge, and says the worktree
+/// may still be in the middle of it.
+#[cfg(unix)]
+#[test]
+fn an_abort_past_its_time_keeps_the_merges_message() {
+    use crate::git::fake::{self, Act};
+    let repo = Repo::new();
+    let w = repo.linked("fix");
+    let review = repo.review(&w);
+    for (dir, text) in [(&review, "theirs"), (&w, "ours")] {
+        std::fs::write(Path::new(dir).join("a"), text).unwrap();
+        run(Path::new(dir), &["commit", "-q", "-am", text]);
+    }
+    let shown = plan(&repo.projects, &review).unwrap();
+    let hung = fake::on("--abort", Act::Hang);
+    let err = merge(Path::new(&w), &shown, &env(), Duration::from_secs(1)).unwrap_err();
+    assert!(fake::ended(hung.hung()), "left running");
+    drop(hung);
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+    let err = err.to_string();
+    let stuck = format!(
+        "git merge stopped, and undoing it failed: git merge --abort took longer than 1 s; \
+         {w} may still be in the middle of the merge:\n"
+    );
+    assert!(err.starts_with(&stuck), "{err}");
+    assert!(err.contains("CONFLICT"), "{err}");
+    let merging = ["rev-parse", "-q", "--verify", "MERGE_HEAD"];
+    assert_eq!(repo.git(&w, &merging), shown.tip);
+}
+
 #[test]
 fn a_merge_git_refuses_leaves_what_was_staged_meanwhile() {
     let repo = Repo::new();

@@ -11,7 +11,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 #[cfg(unix)]
@@ -181,6 +181,8 @@ pub(super) struct Session {
     pub(super) watching: tokio::sync::Mutex<Option<Watching>>,
     /// The terminal (by the service's id) in view in its focused window; 0 when none.
     watched: AtomicU32,
+    /// Its latest search's turn ([`Session::new_search`]): one search at a time (R32.2.7).
+    searches: AtomicU64,
     /// Whether its window is visible (`view`).
     pub(super) visible: AtomicBool,
     /// Its "Alert me for: every shared agent" (`alert_for`, 29.16); false at first.
@@ -404,6 +406,7 @@ impl Session {
             channels: Mutex::default(),
             watching: tokio::sync::Mutex::new(None),
             watched: AtomicU32::new(0),
+            searches: AtomicU64::new(0),
             visible: AtomicBool::new(true),
             every: AtomicBool::new(false),
             listed: Mutex::default(),
@@ -461,6 +464,16 @@ impl Session {
     #[cfg(unix)]
     pub(super) fn done(&self) {
         lock(&self.work.held).clear();
+    }
+
+    /// The turn of a search it asks for now, which replaces the one it asked for before.
+    pub(super) fn new_search(&self) -> u64 {
+        self.searches.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Whether the search of `turn` ([`Session::new_search`]) is still its latest.
+    pub(super) fn latest_search(&self, turn: u64) -> bool {
+        self.searches.load(Ordering::SeqCst) == turn
     }
 
     /// Runs `work`, a request's, as a task: holding the request's place; a bounded session's

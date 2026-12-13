@@ -594,7 +594,7 @@ async fn typing_goes_on_while_a_large_accounts_folder_is_deleted() {
         panic!("not created");
     };
     let work = env.path("data/hive/accounts/work");
-    fill(&work);
+    fill(&work, SLOW);
     let remove = Control::RemoveAccount {
         config_dir: settings.claude.accounts[0].config_dir.clone(),
         delete_folder: true,
@@ -614,9 +614,20 @@ async fn typing_goes_on_while_a_large_accounts_folder_is_deleted() {
     assert!(daemon.wait_exit().success());
 }
 
-/// Puts sessions enough in the account folder `work` that deleting them takes a while.
-fn fill(work: &Path) {
-    for dir in 0..150 {
+/// Folders of 200 sessions that take a while to delete: 30 000 files (about 0.6 s on the Mac
+/// host, several seconds on a loaded CI runner).
+const SLOW: usize = 150;
+
+/// Folders of 200 sessions still being deleted as a service told to end gets to its wait for
+/// them (about 70 ms of it left on the Mac host), yet deleted well within that wait, at most
+/// `DELETE_WAIT` (5 s), even on a loaded CI runner: 3 000 files. `SLOW`'s 30 000 took longer
+/// than the wait there, so the service ended first, as it should (32.8n2).
+const QUICK: usize = 15;
+
+/// Puts `dirs` folders of 200 sessions in the account folder `work`, so deleting it takes a
+/// while.
+fn fill(work: &Path, dirs: usize) {
+    for dir in 0..dirs {
         let dir = work.join(format!("projects/{dir}"));
         std::fs::create_dir_all(&dir).unwrap();
         for file in 0..200 {
@@ -648,16 +659,16 @@ async fn set_aside(accounts: &Path) {
     panic!("not set aside: {:?}", names(accounts));
 }
 
-/// A new account `Work` with sessions enough that deleting its folder takes a while, being
-/// removed (its folder set aside, the delete under way); the account's folder.
-async fn removing_work(app: &mut Conn, accounts: &Path) -> String {
+/// A new account `Work` with `dirs` folders of sessions ([`fill`]), being removed (its folder set
+/// aside, the delete under way); the account's folder.
+async fn removing_work(app: &mut Conn, accounts: &Path, dirs: usize) -> String {
     let create = Control::CreateAccount {
         name: "Work".into(),
     };
     let Control::Settings { settings, .. } = request(app, create).await else {
         panic!("not created");
     };
-    fill(&accounts.join("work"));
+    fill(&accounts.join("work"), dirs);
     let config_dir = settings.claude.accounts[0].config_dir.clone();
     let remove = Control::RemoveAccount {
         config_dir: config_dir.clone(),
@@ -677,7 +688,7 @@ async fn a_save_still_listing_an_account_whose_folder_is_being_deleted_is_refuse
         panic!("no settings");
     };
     let accounts = env.path("data/hive/accounts");
-    let work = removing_work(&mut app, &accounts).await;
+    let work = removing_work(&mut app, &accounts, SLOW).await;
     // A save made before the removal answered (another app's, or after a `settings` it did not
     // ask for), still listing the account: refused, while its folder is being deleted.
     let mut listing = settings;
@@ -713,7 +724,7 @@ async fn quitting_while_an_accounts_folder_is_deleted_ends_once_it_is_gone() {
     let mut daemon = env.daemon();
     let mut app = env.connect(Role::App).await;
     let accounts = env.path("data/hive/accounts");
-    removing_work(&mut app, &accounts).await;
+    removing_work(&mut app, &accounts, QUICK).await;
     // The owner quits Hive meanwhile: the service waits for the delete before it ends.
     app.send(0, Control::Bye { end: true }).await;
     assert!(daemon.wait_exit().success());
