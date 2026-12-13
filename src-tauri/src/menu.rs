@@ -1,5 +1,6 @@
 //! The app menu on macOS (17.13): its structure ([`MENUS`]) and what Hive's own items do
-//! ([`on_menu`]). `main.rs` turns [`MENUS`] into Tauri's menu, item for item.
+//! ([`on_menu`]). [`build`] turns [`MENUS`] into the platform's menu, item for item, through
+//! [`MenuBuilder`]; `main.rs` holds Tauri's side.
 //!
 //! The menu only sends user actions (#37): Quit goes through [`Hive::request_quit`] (17.7), every
 //! other item of Hive's own goes to the UI as `menu {item}`, which runs the action its shortcut or
@@ -167,6 +168,86 @@ pub const MENUS: &[Menu] = &[
         ],
     },
 ];
+
+/// Builds the platform's menu bar from [`MENUS`] ([`build`]), behind a trait so what goes where
+/// is decided and tested here: `main.rs` holds Tauri's side, each method one call. A menu is
+/// made of the items added since the last one ([`MenuBuilder::submenu`]); its role is set
+/// before it joins the menu bar ([`MenuBuilder::append`]).
+pub trait MenuBuilder {
+    /// Hive's own item `id`, showing `text`, with the accelerator `keys` (Tauri's form).
+    fn item(
+        &mut self,
+        id: &'static str,
+        text: &'static str,
+        keys: Option<&'static str>,
+    ) -> Result<(), String>;
+    fn separator(&mut self) -> Result<(), String>;
+    /// AppKit's predefined items, as Tauri names them; [`MenuBuilder::native`] picks one.
+    fn about(&mut self) -> Result<(), String>;
+    fn services(&mut self) -> Result<(), String>;
+    fn hide(&mut self) -> Result<(), String>;
+    fn hide_others(&mut self) -> Result<(), String>;
+    fn show_all(&mut self) -> Result<(), String>;
+    fn undo(&mut self) -> Result<(), String>;
+    fn redo(&mut self) -> Result<(), String>;
+    fn cut(&mut self) -> Result<(), String>;
+    fn copy(&mut self) -> Result<(), String>;
+    fn paste(&mut self) -> Result<(), String>;
+    fn select_all(&mut self) -> Result<(), String>;
+    fn fullscreen(&mut self) -> Result<(), String>;
+    fn minimize(&mut self) -> Result<(), String>;
+    fn maximize(&mut self) -> Result<(), String>;
+    /// Makes the menu `title` of the items added since the last one.
+    fn submenu(&mut self, title: &'static str) -> Result<(), String>;
+    /// The menu just made is the Window menu ([`Role::Window`]).
+    fn window_menu(&mut self) -> Result<(), String>;
+    /// The menu just made is the Help menu ([`Role::Help`]).
+    fn help_menu(&mut self) -> Result<(), String>;
+    /// Adds the menu just made to the menu bar.
+    fn append(&mut self) -> Result<(), String>;
+
+    /// Adds AppKit's item for `native`.
+    fn native(&mut self, native: Native) -> Result<(), String> {
+        match native {
+            Native::About => self.about(),
+            Native::Services => self.services(),
+            Native::Hide => self.hide(),
+            Native::HideOthers => self.hide_others(),
+            Native::ShowAll => self.show_all(),
+            Native::Undo => self.undo(),
+            Native::Redo => self.redo(),
+            Native::Cut => self.cut(),
+            Native::Copy => self.copy(),
+            Native::Paste => self.paste(),
+            Native::SelectAll => self.select_all(),
+            Native::Fullscreen => self.fullscreen(),
+            Native::Minimize => self.minimize(),
+            Native::Zoom => self.maximize(),
+        }
+    }
+}
+
+/// [`MENUS`] as the platform's menu bar (17.13): item for item, menu by menu, in order; the
+/// first failure stops it.
+pub fn build(builder: &mut dyn MenuBuilder) -> Result<(), String> {
+    for menu in MENUS {
+        for item in menu.items {
+            match *item {
+                Item::Own { id, text, keys } => builder.item(id, text, keys)?,
+                Item::Separator => builder.separator()?,
+                Item::Native(native) => builder.native(native)?,
+            }
+        }
+        builder.submenu(menu.title)?;
+        match menu.role {
+            Role::Window => builder.window_menu()?,
+            Role::Help => builder.help_menu()?,
+            Role::Plain => {}
+        }
+        builder.append()?;
+    }
+    Ok(())
+}
 
 /// What a click on the item `id` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

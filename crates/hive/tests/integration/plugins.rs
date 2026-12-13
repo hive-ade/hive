@@ -488,7 +488,7 @@ fn change(id: &str, by: &str, to: Option<&str>) -> Change {
 async fn the_layout_merges_the_plugins_then_the_settings() {
     let env = Env::new();
     let mut tidy = valid("tidy");
-    tidy["layout"] = json!([{"hide": "titlebar.update"}, {"hide": "panel.pulls"}]);
+    tidy["layout"] = json!([{"hide": "titlebar.pending"}, {"hide": "panel.pulls"}]);
     plugin(&env.path("data/hive/plugins/tidy"), tidy);
     let installed = json!({"plugins": {"tidy": {
         "enabled": true,
@@ -521,7 +521,7 @@ async fn the_layout_merges_the_plugins_then_the_settings() {
     assert_eq!(
         changes,
         [
-            change("titlebar.update", "tidy", None),
+            change("titlebar.pending", "tidy", None),
             mine[0].clone(),
             mine[1].clone()
         ]
@@ -542,7 +542,7 @@ async fn the_layout_merges_the_plugins_then_the_settings() {
     assert_eq!(
         changes,
         [
-            change("titlebar.update", "tidy", None),
+            change("titlebar.pending", "tidy", None),
             change("panel.pulls", "tidy", None)
         ]
     );
@@ -597,7 +597,7 @@ fn hive_plugin_check_says_what_it_found() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         String::from_utf8(out.stdout).unwrap(),
-        "dusk 1.0.0: Dusk\nadds: nothing\nasks: Run docker\nok\n"
+        "dusk 1.0.0: Dusk\nadds: nothing\nasks: Run docker with any arguments: docker runs any program or code it is given, so the plugin can do anything you can\nok\n"
     );
     plugin(
         &folder,
@@ -727,7 +727,13 @@ async fn a_folder_is_installed_switched_granted_and_removed_through_the_app() {
     app.send(0, Control::PluginInstall { from: from.clone() })
         .await;
     let review = reviewed(answer(&mut app).await);
-    assert_eq!(review.asks, ["Run docker", "Show notifications"]);
+    assert_eq!(
+        review.asks,
+        [
+            "Run docker with any arguments: docker runs any program or code it is given, so the plugin can do anything you can",
+            "Show notifications"
+        ]
+    );
     assert_eq!(review.problems, Vec::<String>::new());
     // Nothing installed before the answer; a cancelled one leaves nothing.
     let number = review.review;

@@ -158,6 +158,17 @@ test("confirming sends the choices once, and nothing can be changed or cancelled
   expect(useHive.getState().modal).toBe("uninstall");
 });
 
+test("it opens on Cancel, not its header's close button: Enter uninstalls nothing (32.8m)", () => {
+  open();
+  listed(false, false);
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
+  // Enter on a focused button clicks it: Cancel closes, nothing is sent.
+  fireEvent.click(cancel);
+  expect(useHive.getState().modal).toBeNull();
+  expect(uninstall).not.toHaveBeenCalled();
+});
+
 test("Esc and Cancel close the dialog before anything is sent", () => {
   open();
   listed(false, false);

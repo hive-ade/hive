@@ -242,7 +242,7 @@ fn plugins_merge_in_id_order_and_the_user_wins() {
     let a = plugin(
         "a",
         json!({"layout": [
-            {"hide": "titlebar.update"},
+            {"hide": "titlebar.pending"},
             {"move": "statusbar.version", "to": "statusbar.left"},
             {"hide": "panel.pulls"},
         ]}),
@@ -251,7 +251,7 @@ fn plugins_merge_in_id_order_and_the_user_wins() {
     let b = plugin(
         "b",
         json!({"layout": [
-            {"move": "titlebar.update", "to": "titlebar.left"},
+            {"move": "titlebar.pending", "to": "titlebar.left"},
             {"hide": "panel.actions"},
         ]}),
         true,
@@ -264,7 +264,7 @@ fn plugins_merge_in_id_order_and_the_user_wins() {
         {"move": "panel.pulls", "to": "panel.rail", "order": 0},
     ]);
     let (slots, changes, problems) = resolved(&both, user);
-    assert_eq!(slots["titlebar.left"], ids(&["titlebar.update"]));
+    assert_eq!(slots["titlebar.left"], ids(&["titlebar.pending"]));
     assert_eq!(slots["statusbar.left"], ids(&["statusbar.connection"]));
     assert!(!slots["statusbar.right"].contains(&"statusbar.version".to_owned()));
     assert_eq!(slots["panel.rail"][0], "panel.pulls");
@@ -273,7 +273,7 @@ fn plugins_merge_in_id_order_and_the_user_wins() {
     assert_eq!(
         changes,
         [
-            change("titlebar.update", "b", Some("titlebar.left"), 0),
+            change("titlebar.pending", "b", Some("titlebar.left"), 0),
             change("statusbar.version", "", None, 0),
             change("panel.pulls", "", Some("panel.rail"), 0),
             change("panel.actions", "b", None, 0),
@@ -406,7 +406,7 @@ fn a_manifest_names_known_elements_and_slots() {
         manifest::parse(json.to_string().as_bytes()).1
     };
     let fine = json!([
-        {"hide": "titlebar.update"},
+        {"hide": "titlebar.pending"},
         {"move": "dock.list", "to": "panel.rail"},
         {"move": "dock.n", "to": "statusbar.right"},
         // Another plugin's: checked once the plugins in use are known.
@@ -438,7 +438,7 @@ fn another_plugins_element_is_refused_while_no_plugin_in_use_has_it() {
     let mover = || {
         plugin(
             "mover",
-            json!({"layout": [{"hide": "titlebar.update"}, {"move": "dock.n", "to": "statusbar.right"}]}),
+            json!({"layout": [{"hide": "titlebar.pending"}, {"move": "dock.n", "to": "statusbar.right"}]}),
             true,
         )
     };
@@ -459,8 +459,8 @@ fn another_plugins_element_is_refused_while_no_plugin_in_use_has_it() {
     );
     // Its other changes are made.
     let (slots, changes, problems_of_user) = resolved(&off, json!([]));
-    assert!(!slots["titlebar.right"].contains(&"titlebar.update".to_owned()));
-    assert_eq!(changes, [change("titlebar.update", "mover", None, 0)]);
+    assert!(!slots["titlebar.right"].contains(&"titlebar.pending".to_owned()));
+    assert_eq!(changes, [change("titlebar.pending", "mover", None, 0)]);
     assert_eq!(problems_of_user, Vec::<String>::new());
     // With the other plugin in use, it is made.
     let on = catalog(vec![dock(true), mover()]);
@@ -546,4 +546,62 @@ fn a_plugins_refused_changes_are_capped_as_its_other_problems() {
         "hive-plugin.json: layout[0].hide: no plugin in use has gone.v0"
     );
     assert_eq!(refused[32].message, "… and 8 more");
+}
+
+#[test]
+fn a_plugin_moves_the_teammates_and_update_elements_but_never_hides_them() {
+    // 32.7's Q16: that a teammate is present or joined, and that an update waits, stay shown.
+    let kept = ["titlebar.presence", "titlebar.update", "statusbar.joined"];
+    let manifest = |layout: Json| {
+        let json = json!({"schema": 1, "api": "1.0", "id": "dock", "name": "D",
+            "version": "1.0.0", "layout": layout});
+        manifest::parse(json.to_string().as_bytes())
+    };
+    for id in kept {
+        let (read, problems) = manifest(json!([{ "hide": id }]));
+        assert_eq!(
+            problems,
+            [format!(
+                "hive-plugin.json: layout[0].hide: {id} may be moved by a plugin, but never hidden"
+            )]
+        );
+        assert_eq!(read.unwrap().layout, []);
+    }
+    // Moved: allowed, in the manifest and once merged.
+    let moves = json!([
+        {"move": "titlebar.presence", "to": "titlebar.left"},
+        {"move": "titlebar.update", "to": "titlebar.left", "order": 1},
+        {"move": "statusbar.joined", "to": "statusbar.left"},
+    ]);
+    assert_eq!(manifest(moves.clone()).1, Vec::<String>::new());
+    let mover = plugin("mover", json!({ "layout": moves }), true);
+    let (slots, changes, _) = resolved(&catalog(vec![mover]), json!([]));
+    assert_eq!(
+        slots["titlebar.left"],
+        ids(&["titlebar.presence", "titlebar.update"])
+    );
+    assert_eq!(slots["statusbar.left"][0], "statusbar.joined");
+    assert_eq!(changes.len(), 3);
+    // A plugin's hide that reached the merge is refused there too: none is made.
+    let mut hider = plugin("hider", json!({}), true);
+    let hides = kept.map(|id| Layout::Hide { id: id.into() });
+    hider.manifest.as_mut().unwrap().layout = hides.to_vec();
+    let hiders = catalog(vec![hider]);
+    let (slots, changes, _) = resolved(&hiders, json!([]));
+    assert_eq!(slots, defaults());
+    assert_eq!(changes, []);
+    assert_eq!(problems(&hiders).len(), 3);
+    // The user's own layout hides them: they are the user's to hide.
+    let user = json!(kept.map(|id| json!({ "hide": id })));
+    let (slots, changes, problems) = resolved(&catalog(Vec::new()), user);
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(changes.len(), 3);
+    assert_eq!(slots["titlebar.right"], ids(&["titlebar.pending"]));
+    assert!(!slots["statusbar.right"].contains(&"statusbar.joined".to_owned()));
+    // The connection is no one's to hide.
+    let connection = json!([{"hide": "statusbar.connection"}]);
+    assert_eq!(
+        resolved(&catalog(Vec::new()), connection).2,
+        ["layout[0].hide: statusbar.connection may be moved, but never hidden"]
+    );
 }

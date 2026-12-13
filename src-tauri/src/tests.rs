@@ -1003,6 +1003,82 @@ fn the_bridge_script_installs_hive_plugins_beside_hive_when_the_bundle_has_it() 
     assert!(!home.0.join(".hive/bin/hive-plugins.new").exists());
 }
 
+// The inode check (`MetadataExt::ino`) exists only on Unix, where the bridge script runs.
+#[cfg(unix)]
+#[test]
+fn the_bridge_script_compares_the_files_only_when_a_copy_s_stamp_no_longer_matches() {
+    use std::os::unix::fs::MetadataExt;
+    let home = ScriptHome::new("stamp");
+    // A `cmp` that notes each comparison.
+    home.write(
+        "fakebin/cmp",
+        "#!/bin/sh\necho \"$2\" >> \"$HOME/cmp.log\"\nexec /usr/bin/cmp \"$@\"\n",
+    );
+    let bundled = home.0.join("bundle/hive").display().to_string();
+    let installed = home.installed();
+    let stamp = home.0.join(".hive/bin/hive.stamp");
+    let compared = || {
+        let log = std::fs::read_to_string(home.0.join("cmp.log")).unwrap_or_default();
+        log.lines().count()
+    };
+    let inode = || std::fs::metadata(&installed).unwrap().ino();
+    // Set apart (`touch`), so two writes in one tick of the file system's clock still differ.
+    let touch = |path: &str, at: &str| {
+        let status = std::process::Command::new("touch")
+            .args(["-m", "-t", at])
+            .arg(home.0.join(path))
+            .status();
+        assert!(status.unwrap().success());
+    };
+    let v1 = format!("v1 {} bridge\n", installed.display());
+    assert_eq!(home.run("", &bundled), v1);
+    assert_eq!(compared(), 1);
+    // The bundled file's size and time, then the copy's.
+    let len = std::fs::metadata(&installed).unwrap().len().to_string();
+    let stamped = std::fs::read_to_string(&stamp).unwrap();
+    let fields: Vec<_> = stamped.split(' ').collect();
+    assert_eq!(fields[0], len, "{stamped}");
+    assert_eq!(fields.iter().filter(|field| **field == len).count(), 2);
+    // Unchanged: no comparison at all.
+    let first = inode();
+    for _ in 0..2 {
+        assert_eq!(home.run("", &bundled), v1);
+    }
+    assert_eq!(compared(), 1);
+    // The bundled file's time changed, its bytes did not: compared once, not copied.
+    touch("bundle/hive", "202001010000");
+    assert_eq!(home.run("", &bundled), v1);
+    assert_eq!(home.run("", &bundled), v1);
+    assert_eq!((compared(), inode()), (2, first));
+    // Another build of the same size: copied.
+    home.write("bundle/hive", "#!/bin/sh\necho \"v2 $0 $*\"\n");
+    touch("bundle/hive", "202101010000");
+    let v2 = format!("v2 {} bridge\n", installed.display());
+    assert_eq!(home.run("", &bundled), v2);
+    assert_eq!(compared(), 3);
+    // The copy changed in place (32.5 §6): copied over again.
+    home.write(".hive/bin/hive", "#!/bin/sh\necho \"v3 $0 $*\"\n");
+    touch(".hive/bin/hive", "202201010000");
+    assert_eq!(home.run("", &bundled), v2);
+    assert_eq!(home.run("", &bundled), v2);
+    assert_eq!(compared(), 4);
+    // Another size: copied.
+    home.write("bundle/hive", "#!/bin/sh\necho \"v10 $0 $*\"\n");
+    assert_eq!(home.run("", &bundled), v1.replace("v1", "v10"));
+    assert_eq!(compared(), 5);
+    // No stamp: compared again, and stamped. No copy: copied.
+    std::fs::remove_file(&stamp).unwrap();
+    let kept = inode();
+    home.run("", &bundled);
+    assert_eq!((compared(), inode()), (6, kept));
+    assert!(stamp.exists());
+    std::fs::remove_file(&installed).unwrap();
+    assert_eq!(home.run("", &bundled), v1.replace("v1", "v10"));
+    assert_eq!(compared(), 7);
+    home.run("", &bundled);
+    assert_eq!(compared(), 7);
+}
+
 #[test]
 fn the_bridge_script_installs_into_an_absolute_hive_home_only() {
     let home = ScriptHome::new("hive-home");
@@ -3696,7 +3772,8 @@ async fn no_newer_release_or_a_failed_check_offers_nothing() {
 async fn an_uninstalled_app_installs_no_update_when_it_quits() {
     let (hive, mut rx, installed) = hive_installing(Ok(()));
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     next(&mut rx).await;
     // Another message keeps it.
     hive.link()
@@ -3714,7 +3791,8 @@ async fn a_downloaded_update_is_offered_then_installed_once_and_restarts() {
     let (tx, restarted) = std::sync::mpsc::channel();
     let hive = hive.with_restart(move || tx.send(()).unwrap());
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     assert_eq!(
         next(&mut rx).await,
         json!({"type": "update_ready", "version": "99.0.0"})
@@ -3735,8 +3813,10 @@ async fn a_downloaded_update_is_offered_then_installed_once_and_restarts() {
 async fn a_newer_download_replaces_the_saved_one() {
     let (hive, mut rx, installed) = hive_installing(Ok(()));
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
-    hive.downloaded(newer_update(&app).await, Ok(b"newer".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
+    hive.downloaded(newer_update(&app).await, Ok(b"newer".to_vec()), false)
+        .await;
     next(&mut rx).await;
     next(&mut rx).await;
     assert_eq!(hive.install_pending(), Some(Ok(())));
@@ -3749,7 +3829,8 @@ async fn an_update_that_cannot_be_saved_or_read_back_is_not_installed() {
     let dir = hive.update_dir.clone().unwrap();
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
     // Changed on disk after the download: refused, and removed.
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     next(&mut rx).await;
     std::fs::write(dir.join(download::FILE), "other").unwrap();
     hive.install_update().await;
@@ -3760,11 +3841,13 @@ async fn an_update_that_cannot_be_saved_or_read_back_is_not_installed() {
     // A cache folder that is a file: nothing saved, nothing offered.
     std::fs::remove_dir(&dir).unwrap();
     std::fs::write(&dir, "").unwrap();
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     assert_eq!(hive.install_pending(), None);
     // An app with no cache folder keeps no download either.
     let (bare, mut bare_rx) = hive_with_ui();
-    bare.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    bare.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     assert_eq!(bare.install_pending(), None);
     assert!(rx.try_recv().is_err());
     assert!(bare_rx.try_recv().is_err());
@@ -3867,7 +3950,8 @@ async fn a_translocated_app_does_not_run_the_installer() {
         .with_translocated(true)
         .with_restart(move || tx.send(()).unwrap());
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     next(&mut rx).await;
     hive.install_update().await;
     let failed = json!({"type": "update_failed", "error": TRANSLOCATED});
@@ -3880,11 +3964,13 @@ async fn a_translocated_app_does_not_run_the_installer() {
 async fn a_failed_download_offers_nothing() {
     let (hive, mut rx, _installed) = hive_installing(Ok(()));
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Err("offline".into()), false);
+    hive.downloaded(newer_update(&app).await, Err("offline".into()), false)
+        .await;
     assert_eq!(hive.install_pending(), None);
     assert!(rx.try_recv().is_err());
     // Asked from the menu, it says why.
-    hive.downloaded(newer_update(&app).await, Err("offline".into()), true);
+    hive.downloaded(newer_update(&app).await, Err("offline".into()), true)
+        .await;
     assert_eq!(
         next(&mut rx).await,
         json!({"type": "update_checked", "error": "offline"})
@@ -3897,7 +3983,8 @@ async fn a_failed_install_says_why_and_does_not_restart() {
     let (tx, restarted) = std::sync::mpsc::channel();
     let hive = hive.with_restart(move || tx.send(()).unwrap());
     let app = updater_app(&release_server("99.0.0"), hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     next(&mut rx).await;
     hive.install_update().await;
     assert_eq!(
@@ -3913,7 +4000,8 @@ async fn a_downloaded_update_is_installed_when_the_app_exits() {
     let app = updater_app(&release_server("99.0.0"), hive);
     let update = newer_update(&app).await;
     app.state::<Hive>()
-        .downloaded(update, Ok(b"setup".to_vec()), false);
+        .downloaded(update, Ok(b"setup".to_vec()), false)
+        .await;
     // `on_run_event` blocks on the runtime, which a Tokio test cannot do from its own thread.
     let handle = app.handle().clone();
     std::thread::spawn(move || on_run_event(&handle, RunEvent::Exit))
@@ -4083,6 +4171,106 @@ fn a_click_on_another_runs_notification_finds_nothing() {
     assert!(clicks.try_recv().is_err());
     clicked(&second_posts.lock().unwrap()[0][0]);
     assert_eq!(clicks.try_recv(), Ok(()));
+}
+
+/// What [`bundle_notifier`] did for `exe`, the delegate taking the clicks or not (`delegate`),
+/// once one notification ("t", "b") was shown and the delegate (if set) clicked it.
+#[derive(Debug, PartialEq)]
+struct Chosen {
+    /// The center's posts, as `[identifier, title, body]`.
+    posted: Vec<[String; 3]>,
+    /// The titles the plugin showed.
+    shown: Vec<String>,
+    /// How many times the delegate was given the clicks.
+    delegates: usize,
+    /// Whether the notification's click ran.
+    clicked: bool,
+    /// What it said.
+    log: String,
+}
+
+fn notifier_for(exe: Option<&str>, delegate: bool) -> Chosen {
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let plugin_shown = Arc::clone(&shown);
+    let plugin = move || -> Box<Notifier> {
+        Box::new(move |title: &str, _: &str, _: Click| {
+            plugin_shown.lock().unwrap().push(title.to_owned());
+            Ok(())
+        })
+    };
+    let posted = Posted::default();
+    let list = Arc::clone(&posted);
+    let post = move |id: &str, title: &str, body: &str| {
+        let post = [id.into(), title.into(), body.into()];
+        list.lock().unwrap().push(post);
+        Ok(())
+    };
+    let receivers = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&receivers);
+    let receive = move |clicked: Box<Clicked>| {
+        kept.lock().unwrap().push(clicked);
+        delegate
+    };
+    let mut log = Vec::new();
+    let notify = bundle_notifier(exe.map(Path::new), plugin, post, receive, &mut log);
+    let (tx, clicks) = std::sync::mpsc::channel();
+    let click = Box::new(move || tx.send(()).unwrap());
+    assert_eq!(notify("t", "b", click), Ok(()));
+    let posted = posted.lock().unwrap().clone();
+    for clicked in receivers.lock().unwrap().iter() {
+        clicked(&posted[0][0]);
+    }
+    let delegates = receivers.lock().unwrap().len();
+    let shown = shown.lock().unwrap().clone();
+    let (clicked, log) = (clicks.try_recv().is_ok(), String::from_utf8(log).unwrap());
+    Chosen {
+        posted,
+        shown,
+        delegates,
+        clicked,
+        log,
+    }
+}
+
+#[test]
+fn only_an_app_run_from_its_bundle_notifies_through_the_center() {
+    let bundled = Some("/Applications/Hive.app/Contents/MacOS/hive-app");
+    let center = notifier_for(bundled, true);
+    assert_eq!(center.posted.len(), 1);
+    assert_eq!(center.posted[0][1..], ["t", "b"]);
+    // Its delegate set once, and its click on the notification runs the notification's click.
+    let want = Chosen {
+        posted: center.posted.clone(),
+        shown: vec![],
+        delegates: 1,
+        clicked: true,
+        log: String::new(),
+    };
+    assert_eq!(center, want);
+    // A delegate that could not be set leaves the center's notifications, and says so.
+    let refused = notifier_for(bundled, false);
+    assert_eq!(refused.posted.len(), 1);
+    let log = "hive-app: notification clicks cannot reach Hive\n";
+    assert_eq!((refused.delegates, refused.log.as_str()), (1, log));
+    // A development build, or no path: the plugin's, never the center nor its delegate.
+    for exe in [Some("/src/hive/target/debug/hive-app"), None] {
+        let want = Chosen {
+            posted: vec![],
+            shown: vec!["t".into()],
+            delegates: 0,
+            clicked: false,
+            log: String::new(),
+        };
+        assert_eq!(notifier_for(exe, true), want, "{exe:?}");
+    }
+}
+
+#[test]
+fn the_wsl_listing_is_wsl_exe_list_quiet() {
+    let command = list_wsl();
+    assert_eq!(command.get_program(), "wsl.exe");
+    let args: Vec<_> = command.get_args().collect();
+    assert_eq!(args, ["-l", "-q"]);
 }
 
 #[test]
@@ -4833,7 +5021,8 @@ async fn a_check_from_the_menu_offers_a_downloaded_update_again() {
     let (hive, mut rx, _installed) = hive_installing(Ok(()));
     let (endpoint, downloads) = counted_release_server("99.0.0");
     let app = updater_app(&endpoint, hive_with_ui().0);
-    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false);
+    hive.downloaded(newer_update(&app).await, Ok(b"setup".to_vec()), false)
+        .await;
     let ready = json!({"type": "update_ready", "version": "99.0.0"});
     assert_eq!(next(&mut rx).await, ready);
     hive.check_update(app.updater(), true).await;
@@ -4913,6 +5102,193 @@ fn the_menu_bar_has_hives_menus_and_the_native_editing_items() {
         MENUS[0].items.last(),
         Some(Item::Own { id: "quit", .. })
     ));
+}
+
+/// A menu bar that records each call, and fails the call numbered `fail` (from 0).
+#[derive(Default)]
+struct RecordedMenu {
+    calls: Vec<String>,
+    fail: Option<usize>,
+}
+
+impl RecordedMenu {
+    fn call(&mut self, call: impl Into<String>) -> Result<(), String> {
+        let call = call.into();
+        let failed = self.fail == Some(self.calls.len());
+        self.calls.push(call.clone());
+        match failed {
+            true => Err(format!("refused {call}")),
+            false => Ok(()),
+        }
+    }
+}
+
+impl menu::MenuBuilder for RecordedMenu {
+    fn item(
+        &mut self,
+        id: &'static str,
+        text: &'static str,
+        keys: Option<&'static str>,
+    ) -> Result<(), String> {
+        self.call(format!("item {id} {text} {}", keys.unwrap_or("-")))
+    }
+    fn separator(&mut self) -> Result<(), String> {
+        self.call("---")
+    }
+    fn about(&mut self) -> Result<(), String> {
+        self.call("about")
+    }
+    fn services(&mut self) -> Result<(), String> {
+        self.call("services")
+    }
+    fn hide(&mut self) -> Result<(), String> {
+        self.call("hide")
+    }
+    fn hide_others(&mut self) -> Result<(), String> {
+        self.call("hide_others")
+    }
+    fn show_all(&mut self) -> Result<(), String> {
+        self.call("show_all")
+    }
+    fn undo(&mut self) -> Result<(), String> {
+        self.call("undo")
+    }
+    fn redo(&mut self) -> Result<(), String> {
+        self.call("redo")
+    }
+    fn cut(&mut self) -> Result<(), String> {
+        self.call("cut")
+    }
+    fn copy(&mut self) -> Result<(), String> {
+        self.call("copy")
+    }
+    fn paste(&mut self) -> Result<(), String> {
+        self.call("paste")
+    }
+    fn select_all(&mut self) -> Result<(), String> {
+        self.call("select_all")
+    }
+    fn fullscreen(&mut self) -> Result<(), String> {
+        self.call("fullscreen")
+    }
+    fn minimize(&mut self) -> Result<(), String> {
+        self.call("minimize")
+    }
+    fn maximize(&mut self) -> Result<(), String> {
+        self.call("maximize")
+    }
+    fn submenu(&mut self, title: &'static str) -> Result<(), String> {
+        self.call(format!("submenu {title}"))
+    }
+    fn window_menu(&mut self) -> Result<(), String> {
+        self.call("window menu")
+    }
+    fn help_menu(&mut self) -> Result<(), String> {
+        self.call("help menu")
+    }
+    fn append(&mut self) -> Result<(), String> {
+        self.call("append")
+    }
+}
+
+#[test]
+fn the_menu_bar_is_built_item_for_item_with_appkits_items_and_roles() {
+    let mut bar = RecordedMenu::default();
+    assert_eq!(menu::build(&mut bar), Ok(()));
+    let want = [
+        "about",
+        "---",
+        "item settings Settings… CmdOrCtrl+,",
+        "item check-updates Check for Updates… -",
+        "item uninstall Uninstall Hive… -",
+        "---",
+        "services",
+        "---",
+        "hide",
+        "hide_others",
+        "show_all",
+        "---",
+        "item quit Quit Hive CmdOrCtrl+Q",
+        "submenu Hive",
+        "append",
+        "undo",
+        "redo",
+        "---",
+        "cut",
+        "copy",
+        "paste",
+        "select_all",
+        "submenu Edit",
+        "append",
+        "item toggle-sidebar Toggle Sidebar -",
+        "item toggle-panel Toggle Side Panel View CmdOrCtrl+Shift+B",
+        "---",
+        "fullscreen",
+        "submenu View",
+        "append",
+        "minimize",
+        "maximize",
+        "---",
+        "item close-tab Close Tab CmdOrCtrl+W",
+        "submenu Window",
+        "window menu",
+        "append",
+        "item help Hive Help -",
+        "item report-issue Report an Issue… -",
+        "submenu Help",
+        "help menu",
+        "append",
+    ];
+    assert_eq!(bar.calls, want);
+}
+
+#[test]
+fn each_native_item_is_its_own_appkit_item() {
+    use menu::{MenuBuilder, Native::*};
+    let natives = [
+        (About, "about"),
+        (Services, "services"),
+        (Hide, "hide"),
+        (HideOthers, "hide_others"),
+        (ShowAll, "show_all"),
+        (Undo, "undo"),
+        (Redo, "redo"),
+        (Cut, "cut"),
+        (Copy, "copy"),
+        (Paste, "paste"),
+        (SelectAll, "select_all"),
+        (Fullscreen, "fullscreen"),
+        (Minimize, "minimize"),
+        (Zoom, "maximize"),
+    ];
+    for (native, item) in natives {
+        let mut bar = RecordedMenu::default();
+        assert_eq!(bar.native(native), Ok(()));
+        assert_eq!(bar.calls, [item], "{native:?}");
+        // Its failure is the item's.
+        let mut bar = RecordedMenu {
+            fail: Some(0),
+            ..RecordedMenu::default()
+        };
+        assert_eq!(bar.native(native), Err(format!("refused {item}")));
+    }
+}
+
+#[test]
+fn a_menu_bar_call_that_fails_stops_the_build_there() {
+    let calls = {
+        let mut bar = RecordedMenu::default();
+        menu::build(&mut bar).unwrap();
+        bar.calls
+    };
+    for (at, call) in calls.iter().enumerate() {
+        let mut bar = RecordedMenu {
+            fail: Some(at),
+            ..RecordedMenu::default()
+        };
+        assert_eq!(menu::build(&mut bar), Err(format!("refused {call}")));
+        assert_eq!(bar.calls.len(), at + 1, "{call}: nothing after it");
+    }
 }
 
 #[test]
@@ -5086,6 +5462,30 @@ async fn served(
     let mime = response.headers().get("Content-Type");
     let mime = mime.map(|mime| mime.to_str().unwrap().to_owned());
     (response.status().as_u16(), response.body().clone(), mime)
+}
+
+#[tokio::test]
+async fn a_file_url_s_answer_takes_its_room_once_and_never_more_than_its_reads_bring() {
+    let most = (READS + 1) * READ_LIMIT as usize;
+    assert_eq!(most, 101 * 1024 * 1024);
+    for (size, room) in [(0, 0), (3, 3), (most as u64, most)] {
+        assert_eq!(reserved(size), room);
+    }
+    assert_eq!(reserved(most as u64 + 1), most);
+    assert_eq!(reserved(u64::MAX), most);
+    // Three reads: the first one's bytes, then room for the whole file at once.
+    let (hive, mut service, _rx) = welcomed().await;
+    let size = 2 * u64::from(READ_LIMIT) + 5;
+    let reads = async {
+        let range = Some((size, "application/pdf", "v"));
+        for bytes in [READ_LIMIT as usize, READ_LIMIT as usize, 5] {
+            answer_read(&mut service, range, None, Some(vec![1; bytes])).await;
+        }
+    };
+    let both = async { tokio::join!(hive.whole_file("/t/a.pdf"), reads).0 };
+    let (mime, body) = tokio::time::timeout(WAIT, both).await.unwrap().unwrap();
+    assert_eq!(mime, "application/pdf");
+    assert_eq!((body.len() as u64, body.capacity() as u64), (size, size));
 }
 
 #[tokio::test]

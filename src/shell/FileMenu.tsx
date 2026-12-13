@@ -20,10 +20,11 @@ import {
   within,
 } from "../store";
 import { transport } from "../transport";
+import { Dialog } from "../ui/Dialog";
 import { openInEditor } from "../viewer/external";
 import { isMac } from "../window";
-import { CloseIcon, ICON } from "./icons";
-import { ContextMenu, showModal } from "./WorktreeMenu";
+import { ICON } from "./icons";
+import { ContextMenu } from "./WorktreeMenu";
 
 const closeMenu = () => openFileMenu(null);
 const close = () => useHive.setState({ modal: null, fileDialog: null });
@@ -145,62 +146,49 @@ export function FileNameDialog() {
   const folder =
     kind === "rename" ? path.slice(0, Math.max(path.lastIndexOf("/"), 0)) : dialog.folder;
   return (
-    <dialog
-      className="dialog"
-      aria-labelledby="file-name-title"
-      ref={showModal("input[name=name]")}
+    <Dialog
+      focus="input[name=name]"
       onClose={close}
+      onSubmit={() => {
+        if (!canSubmit) return;
+        if (kind === "rename") void transport.renameFile(worktree, path, name);
+        else if (kind === "folder") void transport.createFolder(worktree, folder, name);
+        else void transport.createFile(worktree, folder, name);
+      }}
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!canSubmit) return;
-          if (kind === "rename") void transport.renameFile(worktree, path, name);
-          else if (kind === "folder") void transport.createFolder(worktree, folder, name);
-          else void transport.createFile(worktree, folder, name);
-        }}
-      >
-        <header>
-          <h2 id="file-name-title">{title}</h2>
-          <button type="button" className="ghost" title="Close (Esc)" onClick={close}>
-            <CloseIcon />
-          </button>
-        </header>
-        <div className="dialog-body">
-          <div className="field">
-            <label htmlFor="file-name">Name</label>
-            <input
-              id="file-name"
-              name="name"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                useHive.setState({ fileDialog: { ...dialog, error: null } });
-              }}
-              spellCheck={false}
-              autoComplete="off"
-              aria-invalid={Boolean(error)}
-            />
-            {error && (
-              <span className="field-error" role="alert">
-                {error}
-              </span>
-            )}
-          </div>
-          <div className="plan">
-            <span className="plan-label">Folder: </span>
-            {folder || "(worktree root)"}
-          </div>
+      <Dialog.Header>{title}</Dialog.Header>
+      <Dialog.Body>
+        <div className="field">
+          <label htmlFor="file-name">Name</label>
+          <input
+            id="file-name"
+            name="name"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              useHive.setState({ fileDialog: { ...dialog, error: null } });
+            }}
+            spellCheck={false}
+            autoComplete="off"
+            aria-invalid={Boolean(error)}
+          />
+          {error && (
+            <span className="field-error" role="alert">
+              {error}
+            </span>
+          )}
         </div>
-        <footer>
-          <button type="button" className="secondary" onClick={close}>
-            Cancel
-          </button>
-          <button type="submit" className="primary" disabled={!canSubmit}>
-            {action}
-          </button>
-        </footer>
-      </form>
-    </dialog>
+        <div className="plan">
+          <span className="plan-label">Folder: </span>
+          {folder || "(worktree root)"}
+        </div>
+      </Dialog.Body>
+      <Dialog.Footer>
+        <Dialog.Cancel />
+        <button type="submit" className="primary" disabled={!canSubmit}>
+          {action}
+        </button>
+      </Dialog.Footer>
+    </Dialog>
   );
 }

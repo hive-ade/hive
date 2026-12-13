@@ -36,9 +36,25 @@ test("permissions read as the install dialog's words", () => {
   expect(asksOf(all)).toEqual([
     "Read files in your projects' worktrees",
     "Connect to a.com, b.com and c.com",
-    "Run docker",
+    "Run docker with any arguments: docker runs any program or code it is given, so the plugin can do anything you can",
     "See your agents' states, titles and activity",
     "Show notifications",
+  ]);
+});
+
+test("a process grant says what its programs can do, as `plugins::runs`", () => {
+  const run = (process: string[]) => asksOf({ ...none, process });
+  expect(run(["git"])).toEqual([
+    "Run git with any arguments: the plugin can do whatever git can, including running other commands",
+  ]);
+  expect(run(["git", "gh"])).toEqual([
+    "Run git and gh with any arguments: the plugin can do whatever they can, including running other commands",
+  ]);
+  expect(run(["sh", "node"])).toEqual([
+    "Run sh and node with any arguments: they run any program or code they are given, so the plugin can do anything you can",
+  ]);
+  expect(run(["git", "sh", "python"])).toEqual([
+    "Run git, sh and python with any arguments: sh and python run any program or code they are given, so the plugin can do anything you can",
   ]);
 });
 
@@ -197,7 +213,11 @@ test("each kind is worded with how much of it is granted, and what a plugin adds
   expect(asksOfGranted(asked, granted)).toEqual([
     { permission: "files", text: "Read files in your projects' worktrees", granted: "nothing" },
     { permission: "network", text: "Connect to a.com and b.com", granted: "part" },
-    { permission: "process", text: "Run x", granted: "whole" },
+    {
+      permission: "process",
+      text: "Run x with any arguments: the plugin can do whatever x can, including running other commands",
+      granted: "whole",
+    },
     { permission: "notify", text: "Show notifications", granted: "whole" },
   ]);
   const none = {

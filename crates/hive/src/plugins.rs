@@ -1033,8 +1033,7 @@ pub fn kinds(permissions: &Permissions) -> Vec<(PluginPermission, String)> {
         lines.push((PluginPermission::Network, line));
     }
     if !permissions.process.is_empty() {
-        let line = format!("Run {}", and(&permissions.process));
-        lines.push((PluginPermission::Process, line));
+        lines.push((PluginPermission::Process, runs(&permissions.process)));
     }
     if permissions.agents {
         let line = "See your agents' states, titles and activity".to_owned();
@@ -1071,6 +1070,64 @@ pub fn asks(asked: &Permissions, granted: &Permissions) -> Vec<PluginAsk> {
             }
         })
         .collect()
+}
+
+/// The programs whose work is to run other programs or code (32.7's Q14, R32.5.7): shells,
+/// interpreters, launchers, editors, package, environment and build tools, containers and
+/// clusters. Each by its name in lower case, without a Windows extension or a version
+/// (`Python3.12.EXE` is `python`). Not exhaustive: every grant already says the plugin can do
+/// whatever the program can.
+const RUNS_ANYTHING: &str = "\
+     ansible ansible-playbook ant arch asdf ash awk bash bazel brew bun bundle bunx busybox \
+     caffeinate cargo cmake cmd composer conda corepack csh dash deno direnv doas docker \
+     docker-compose dotnet emacs env find fish gawk gem go gradle gradlew hatch helm java julia \
+     just ksh kubectl launchctl lua luajit make mise mix mvn nice ninja nix nix-shell node \
+     nodejs nohup npm npx nu nvim open osascript pdm perl php pip pipenv pipx pnpm pnpx podman \
+     poetry powershell pwsh python pythonw rake rscript ruby sbt screen script sh ssh sudo \
+     swift tclsh tcsh terraform timeout tmux tox uv uvx vagrant vim wsl xargs xcrun yarn zsh";
+
+/// The Windows extensions a program's name may end with, stripped before it is looked up.
+const EXTENSIONS: [&str; 4] = [".exe", ".cmd", ".bat", ".ps1"];
+
+/// Whether `program` runs other programs or code by its work ([`RUNS_ANYTHING`]).
+fn runs_anything(program: &str) -> bool {
+    let name = program.to_ascii_lowercase();
+    let bare = (EXTENSIONS.iter())
+        .find_map(|extension| name.strip_suffix(extension))
+        .unwrap_or(&name);
+    let unversioned = bare.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    RUNS_ANYTHING
+        .split_whitespace()
+        .any(|known| known == unversioned)
+}
+
+/// The install dialog's words for a `process` grant of `programs` (32.7's Q14): the plugin
+/// gives the arguments, so it can do whatever they can (`git -c alias.x='!sh …'` runs any
+/// command); a shell, an interpreter or a build tool runs anything, which is said more
+/// strongly, naming it.
+fn runs(programs: &[String]) -> String {
+    let all = and(programs);
+    let anything: Vec<String> = (programs.iter())
+        .filter(|program| runs_anything(program))
+        .cloned()
+        .collect();
+    let warning = match (anything.as_slice(), programs.len()) {
+        ([], 1) => {
+            format!("the plugin can do whatever {all} can, including running other commands")
+        }
+        ([], _) => "the plugin can do whatever they can, including running other commands".into(),
+        ([one], _) => format!("{one} runs any program or code it is given"),
+        (many, n) if many.len() == n => "they run any program or code they are given".into(),
+        (many, _) => format!("{} run any program or code they are given", and(many)),
+    };
+    match anything.is_empty() {
+        true => format!("Run {all} with any arguments: {warning}"),
+        false => {
+            format!(
+                "Run {all} with any arguments: {warning}, so the plugin can do anything you can"
+            )
+        }
+    }
 }
 
 /// `a`, `a and b`, `a, b and c`.
