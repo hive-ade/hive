@@ -298,23 +298,23 @@ type Field = {
   control: (id: string, label: string) => ReactNode;
 };
 
-const CURSORS = [
+const CURSORS: SelectOption<Settings["terminal"]["cursor_style"]>[] = [
   { value: "block", label: "Block" },
   { value: "bar", label: "Bar" },
   { value: "underline", label: "Underline" },
 ];
-const OPTION_SIDES = [
+const OPTION_SIDES: SelectOption<Settings["terminal"]["option_as_meta"]>[] = [
   { value: "off", label: "Off" },
   { value: "left", label: "Left Option" },
   { value: "right", label: "Right Option" },
   { value: "both", label: "Both" },
 ];
-const SHELLS = [
+const SHELLS: SelectOption<Settings["terminal"]["shell"]>[] = [
   { value: "default", label: "PowerShell" },
   { value: "cmd", label: "Command Prompt" },
   { value: "git_bash", label: "Git Bash" },
 ];
-const DIFF_COLORS = [
+const DIFF_COLORS: SelectOption<Settings["appearance"]["diff_colors"]>[] = [
   { value: "standard", label: "Standard" },
   { value: "color-blind", label: "Color-blind (blue and orange)" },
 ];
@@ -727,7 +727,7 @@ function CursorStyle({ id }: { id: string }) {
       options={CURSORS}
       onChange={(v) =>
         saveSettings((s) => {
-          s.terminal.cursor_style = v as Settings["terminal"]["cursor_style"];
+          s.terminal.cursor_style = v;
         })
       }
     />
@@ -743,7 +743,7 @@ function OptionAsMeta({ id }: { id: string }) {
       options={OPTION_SIDES}
       onChange={(v) =>
         saveSettings((s) => {
-          s.terminal.option_as_meta = v as Settings["terminal"]["option_as_meta"];
+          s.terminal.option_as_meta = v;
         })
       }
     />
@@ -759,7 +759,7 @@ function Shell({ id }: { id: string }) {
       options={SHELLS}
       onChange={(v) =>
         saveSettings((s) => {
-          s.terminal.shell = v as Settings["terminal"]["shell"];
+          s.terminal.shell = v;
         })
       }
     />
@@ -978,7 +978,7 @@ function DiffColors({ id }: { id: string }) {
       options={DIFF_COLORS}
       onChange={(v) =>
         saveSettings((s) => {
-          s.appearance.diff_colors = v as Settings["appearance"]["diff_colors"];
+          s.appearance.diff_colors = v;
         })
       }
     />
