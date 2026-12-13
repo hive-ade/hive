@@ -5,6 +5,11 @@
 //! there; confirmed ([`confirm`]), that folder is renamed into place and `plugins.json` gets its
 //! entry. A dev plugin (`hive plugin dev`) is loaded in place: never copied, never deleted.
 //!
+//! The entry records the keys of the secrets the plugin declares (R32.5.13): removing it gives
+//! back every key recorded, whatever its manifest says then (a broken folder, a key an update
+//! stopped declaring), and an update gives back the keys it no longer declares, for the
+//! service to delete from the Keychain ([`forgotten`] once they are).
+//!
 //! Git always runs with separate arguments ([`clone_args`], [`list_args`]): `https://` only,
 //! every other protocol refused by git itself, no hooks, no submodules, no LFS, no prompt. A
 //! clone is made without its files; they are written only once the tree git lists passed the
@@ -25,6 +30,8 @@ use hive_protocol::plugin::{
     PluginUpdate,
 };
 
+use super::manifest::SettingKind;
+use super::store::SECRETS_LIMIT;
 use super::{
     DEPTH_LIMIT, FILE_COUNT, FOLDER_LIMIT, Installed, WASM, WASM_LIMIT, adds, check, clip,
     describe, is_id, manifest,
@@ -408,6 +415,8 @@ pub struct Pending {
     /// The kinds the user had turned off (asked by the installed version, none of it granted):
     /// they stay off, whatever the update asks of them.
     pub off: Permissions,
+    /// The keys of the `secret` settings its manifest declares: recorded when confirmed.
+    pub secrets: BTreeSet<String>,
 }
 
 /// The installs waiting for the user's answer, by review number.
@@ -628,7 +637,10 @@ fn examine(
         problems.extend(super::check_code(checker, &code).err());
     }
     let shown = dialog(&manifest, checked.code, fetched, problems, change, number);
+    let secret = |setting: &&manifest::Setting| setting.kind == SettingKind::Secret;
+    let secrets = manifest.settings.iter().filter(secret);
     let pending = Pending {
+        secrets: secrets.map(|setting| setting.key.clone()).collect(),
         id,
         source: fetched.source.clone(),
         staged,
@@ -719,8 +731,10 @@ fn copy(folder: &Path, manifest: &manifest::Manifest, code: bool, into: &Path) -
 /// Installs `pending` (the user confirmed it): its copy renamed into `dir` (the installed
 /// folder of the same id moved aside first, then removed), then its `plugins.json` entry
 /// written: switched on (an update keeps the user's switch), granted what it asks that the
-/// installed version did not, with what the user had granted it before.
-pub fn confirm(dir: &Path, file: &Path, pending: &Pending) -> Result<(), String> {
+/// installed version did not, with what the user had granted it before, its secrets recorded.
+/// The keys recorded before that it no longer declares come back, to delete: they stay
+/// recorded (after its own, up to [`SECRETS_LIMIT`]) until [`forgotten`].
+pub fn confirm(dir: &Path, file: &Path, pending: &Pending) -> Result<BTreeSet<String>, String> {
     let (mut installed, _) = Installed::load(file);
     let dev = matches!(pending.source, PluginSource::Dev { .. });
     let by_hand = copied_by_hand(dir, &installed, &pending.id).filter(|_| !dev);
@@ -736,7 +750,15 @@ pub fn confirm(dir: &Path, file: &Path, pending: &Pending) -> Result<(), String>
     }
     let previous = installed.plugins.get(&pending.id);
     let had = previous.map_or_else(Permissions::default, |entry| entry.granted.clone());
+    let recorded = previous.map(|entry| &entry.secrets).into_iter().flatten();
+    let dropped: BTreeSet<String> = (recorded.filter(|key| !pending.secrets.contains(*key)))
+        .cloned()
+        .collect();
+    let room = SECRETS_LIMIT.saturating_sub(pending.secrets.len());
+    let mut secrets = pending.secrets.clone();
+    secrets.extend(dropped.iter().take(room).cloned());
     let entry = super::Entry {
+        secrets,
         enabled: previous.is_none_or(|entry| entry.enabled),
         source: pending.source.clone(),
         granted: except(
@@ -745,7 +767,22 @@ pub fn confirm(dir: &Path, file: &Path, pending: &Pending) -> Result<(), String>
         ),
     };
     installed.plugins.insert(pending.id.clone(), entry);
-    save(&installed, file)
+    save(&installed, file).map(|()| dropped)
+}
+
+/// Plugin `id`'s secrets `keys` deleted: no longer recorded. `plugins.json` is written only
+/// when that changes it.
+pub fn forgotten(file: &Path, id: &str, keys: &BTreeSet<String>) -> Result<(), String> {
+    let (mut installed, _) = Installed::load(file);
+    let Some(entry) = installed.plugins.get_mut(id) else {
+        return Ok(());
+    };
+    let before = entry.secrets.len();
+    entry.secrets.retain(|key| !keys.contains(key));
+    match entry.secrets.len() == before {
+        true => Ok(()),
+        false => save(&installed, file),
+    }
 }
 
 /// Writes `installed` to `file`, or says why not.
@@ -784,8 +821,9 @@ fn place(dir: &Path, id: &str, staged: &Path) -> io::Result<()> {
 }
 
 /// Removes plugin `id`: its `plugins.json` entry, its folder in `dir` (never a dev plugin's
-/// own folder) and its data in `data` (`~/.hive/plugins-data`).
-pub fn remove(dir: &Path, file: &Path, data: &Path, id: &str) -> Result<(), String> {
+/// own folder) and its data in `data` (`~/.hive/plugins-data`). The keys of the secrets its
+/// entry recorded come back, to delete.
+pub fn remove(dir: &Path, file: &Path, data: &Path, id: &str) -> Result<BTreeSet<String>, String> {
     if !is_id(id) {
         return Err(format!("{}: not a plugin's id", clip(id)));
     }
@@ -819,7 +857,7 @@ pub fn remove(dir: &Path, file: &Path, data: &Path, id: &str) -> Result<(), Stri
     if entry.is_some() {
         save(&installed, file)?;
     }
-    Ok(())
+    Ok(entry.map(|entry| entry.secrets).unwrap_or_default())
 }
 
 /// The entry of `id` in `installed`, or why there is none.

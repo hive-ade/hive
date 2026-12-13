@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
 use hive_protocol::{Control, Project, ProjectError, SpaceEnv, Worktree};
 use serde::de::DeserializeOwned;
@@ -34,12 +34,52 @@ const REVIEWS: &str = "reviews.json";
 /// The Claude config folders of spaces from before accounts (12.2), each with its space's name.
 pub type Legacy = Vec<(String, String)>;
 
+/// One project's worktrees as git last listed them ([`Projects::listed`]).
+type Slot = Arc<Mutex<Option<Project>>>;
+
+/// Each listed worktree's resolved folder (R32.1.2), by its path: resolved once when git lists
+/// its project, so [`holder`] resolves only the path it is asked about. An entry holds while
+/// the listing it came from is kept ([`Projects::forget`] drops it), as that listing's
+/// worktrees do; a worktree whose folder did not resolve has none, and is resolved on each call.
+static RESOLVED: LazyLock<Mutex<HashMap<String, Resolved>>> = LazyLock::new(Mutex::default);
+
+struct Resolved {
+    real: Arc<Path>,
+    /// The listing it came from.
+    listing: Weak<Mutex<Option<Project>>>,
+}
+
+impl Resolved {
+    /// Whether its listing is still kept.
+    fn kept(&self) -> bool {
+        self.listing.strong_count() > 0
+    }
+}
+
+fn resolved() -> MutexGuard<'static, HashMap<String, Resolved>> {
+    RESOLVED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Resolves each of `worktrees`, listed into `listing`, for [`holder`]; the entries of
+/// listings no longer kept go.
+fn remember(worktrees: &[Worktree], listing: &Slot) {
+    let reals: Vec<(String, Arc<Path>)> = (worktrees.iter())
+        .filter_map(|w| Some((w.path.clone(), canonical(Path::new(&w.path)).ok()?.into())))
+        .collect();
+    let mut known = resolved();
+    known.retain(|_, r| r.kept());
+    for (path, real) in reals {
+        let listing = Arc::downgrade(listing);
+        known.insert(path, Resolved { real, listing });
+    }
+}
+
 pub struct Projects {
     file: PathBuf,
     spaces: Mutex<Spaces>,
     /// Each project with its worktrees as git last listed them (9.14), until [`Projects::forget`].
     /// One lock per project, held while git lists it (9.20).
-    listed: Mutex<HashMap<String, Arc<Mutex<Option<Project>>>>>,
+    listed: Mutex<HashMap<String, Slot>>,
     /// What each group's folder held when last read ([`scan`], 14.1), or why it could not be
     /// read, until [`Projects::forget`] (its folder's watch): a slow folder never slows every
     /// list.
@@ -271,19 +311,20 @@ impl Projects {
 
     /// The repository `id` with its worktrees; git lists them only when they are not known.
     fn listed(&self, id: &str) -> Project {
-        let slot = (self.listed.lock().unwrap_or_else(PoisonError::into_inner))
+        let listing = (self.listed.lock().unwrap_or_else(PoisonError::into_inner))
             .entry(id.to_owned())
             .or_default()
             .clone();
         // Held while git runs: requests at once list a project once, and a git that hangs
         // holds up only the requests on its own project.
-        let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = listing.lock().unwrap_or_else(PoisonError::into_inner);
         slot.get_or_insert_with(|| {
             let listed = project(id);
             // Reviews whose worktree went are known only once git lists them all.
             if listed.error.is_none() {
                 self.reviews.prune(id, &listed.worktrees);
             }
+            remember(&listed.worktrees, &listing);
             listed
         })
         .clone()
@@ -787,13 +828,28 @@ pub fn place(projects: &[Project], cwd: &str) -> Option<(String, String)> {
     holder(projects, Path::new(cwd)).map(|(p, w)| (p.id.clone(), w.id.clone()))
 }
 
-/// [`place`]'s project and worktree themselves.
+/// [`place`]'s project and worktree themselves. A worktree's folder is resolved when git
+/// lists it ([`RESOLVED`]); one listed otherwise (a group's folder, a list made by hand) is
+/// resolved here.
 pub fn holder<'a>(projects: &'a [Project], cwd: &Path) -> Option<(&'a Project, &'a Worktree)> {
     let cwd = canonical(cwd).ok()?;
-    projects
-        .iter()
+    let all: Vec<(&Project, &Worktree)> = (projects.iter())
         .flat_map(|p| p.worktrees.iter().map(move |w| (p, w)))
-        .filter_map(|(p, w)| Some((p, w, canonical(Path::new(&w.path)).ok()?)))
+        .collect();
+    // Copied out: the folders not known are resolved without the lock.
+    let known: Vec<Option<Arc<Path>>> = {
+        let resolved = resolved();
+        (all.iter())
+            .map(|(_, w)| resolved.get(&w.path).filter(|r| r.kept()))
+            .map(|r| r.map(|r| r.real.clone()))
+            .collect()
+    };
+    let real = |w: &Worktree, known: Option<Arc<Path>>| {
+        known.or_else(|| Some(canonical(Path::new(&w.path)).ok()?.into()))
+    };
+    all.into_iter()
+        .zip(known)
+        .filter_map(|((p, w), known)| Some((p, w, real(w, known)?)))
         .filter(|(_, _, real)| cwd.starts_with(real))
         .max_by_key(|(_, _, real)| real.as_os_str().len())
         .map(|(p, w, _)| (p, w))
@@ -1576,6 +1632,75 @@ mod tests {
         assert_eq!(count(), 2);
         projects.add(&other.display().to_string()).unwrap();
         assert_eq!(count(), 3);
+    }
+
+    /// A worktree's folder is resolved when git lists it (R32.1.2), and kept as long as that
+    /// listing: one that becomes a link elsewhere is matched by its old folder until
+    /// [`Projects::forget`], as the listing itself is.
+    #[cfg(unix)]
+    #[test]
+    fn worktrees_are_placed_by_the_folders_resolved_when_listed() {
+        use crate::health::tests::{commit, run};
+        let tmp = tempfile::tempdir().unwrap();
+        let top = canonical(tmp.path()).unwrap();
+        let (root, w, gone) = (top.join("r"), top.join("w"), top.join("gone"));
+        std::fs::create_dir(&root).unwrap();
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        for (dir, branch) in [(&w, "w"), (&gone, "gone")] {
+            let path = dir.display().to_string();
+            run(&root, &["worktree", "add", "-q", "-b", branch, &path]);
+        }
+        let projects = load(&top);
+        let id = root.display().to_string();
+        projects.add(&id).unwrap();
+        let list = projects.list();
+        let at = |w: &Path| Some((id.clone(), w.display().to_string()));
+        let in_w = w.join("src");
+        std::fs::create_dir(&in_w).unwrap();
+        assert_eq!(place(&list, &in_w.display().to_string()), at(&w));
+        // APFS ignores case (macOS's default): a path spelled otherwise is in the same one.
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            place(&list, &top.join("W/SRC").display().to_string()),
+            at(&w)
+        );
+        assert_eq!(
+            place(&list, &root.join("a").display().to_string()),
+            at(&root)
+        );
+        // A worktree removed since: nothing resolves inside it.
+        std::fs::remove_dir_all(&gone).unwrap();
+        assert_eq!(place(&list, &gone.display().to_string()), None);
+
+        // `w` becomes a link to its folder moved elsewhere.
+        let moved = top.join("moved");
+        std::fs::rename(&w, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &w).unwrap();
+        let in_moved = moved.join("src").display().to_string();
+        assert_eq!(
+            place(&list, &in_moved),
+            None,
+            "its old folder, until forgotten"
+        );
+        projects.forget();
+        // Resolved again: the earlier list too, once its listing is forgotten.
+        assert_eq!(place(&list, &in_moved), at(&w));
+        let list = projects.list();
+        assert_eq!(place(&list, &in_moved), at(&w));
+        assert_eq!(place(&list, &in_w.display().to_string()), at(&w));
+
+        // A forgotten listing's folders go once another project is listed.
+        let known = || resolved().contains_key(&w.display().to_string());
+        assert!(known());
+        projects.forget();
+        let other = top.join("o");
+        std::fs::create_dir(&other).unwrap();
+        run(&other, &["init", "-q", "-b", "main"]);
+        let others = load(&other);
+        others.add(&other.display().to_string()).unwrap();
+        others.list();
+        assert!(!known());
     }
 
     #[cfg(unix)]
