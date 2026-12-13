@@ -741,12 +741,13 @@ async fn the_health_check_runs_no_git_while_the_window_is_hidden() {
     wait_until(|| ticks() > start);
 
     // Hidden, no git runs at all. Hidden while a tick runs, held in git: that tick goes on.
-    // A tick, in a clean worktree, reads the last commit and then the status.
+    // A tick, in a clean worktree, reads the branches (R32.2.1) and then the status; its first
+    // call held, it has started and the status waits.
     let status = |call: &String| call.split(' ').any(|arg| arg == "status");
     let of_ticks = || -> Vec<String> {
         let calls = git.calls().into_iter();
         calls
-            .filter(|c| c.contains("--format=%ct") || status(c))
+            .filter(|c| c.contains(" for-each-ref ") || status(c))
             .collect()
     };
     git.hold();
