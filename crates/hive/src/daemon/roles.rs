@@ -229,6 +229,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::LocateSession { .. }
         | Control::DeleteSession { .. }
         | Control::MoveSession { .. }
+        // A resume opens its terminal on an account the service picks, which an `open_terminal`
+        // with an account already is (above).
+        | Control::ResumeSession { .. }
         | Control::ListDirs { .. }
         | Control::OpenInEditor { .. }
         | Control::GetSettings
@@ -376,6 +379,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::DeleteSessionFailed { .. }
         | Control::SessionMoved { .. }
         | Control::MoveSessionFailed { .. }
+        | Control::ResumeSessionFailed { .. }
         | Control::LineAuthor { .. }
         | Control::SessionFiles { .. }
         | Control::SearchResults { .. }
@@ -525,7 +529,8 @@ tables! {
             | AddComment | ResolveComment | DeleteComment | EditComment | ReadMention | AlertFor
             | ListScripts
             | ListSessions
-            | LocateSession | DeleteSession | MoveSession | WhoWrote | ListSessionFiles
+            | LocateSession | DeleteSession | MoveSession | ResumeSession | WhoWrote
+            | ListSessionFiles
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing
@@ -542,6 +547,7 @@ tables! {
             | GhIdentityFailed | Notice | PullDone | RunDone | RunFailed | Workflows
             | WorkflowStarted | WorkflowFailed | PushTarget | RestoreSessions | SessionLocated
             | SessionDeleted | DeleteSessionFailed | SessionMoved | MoveSessionFailed
+            | ResumeSessionFailed
             | Dirs | EditorTarget | Settings | SettingsFailed | Themes | Theme | Plugins
             | PluginProblems | Layout | PluginGrammars | PluginCommandFailed | Sharing
             | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled

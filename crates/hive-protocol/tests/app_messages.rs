@@ -99,6 +99,7 @@ sort! {
         | LocateSession
         | DeleteSession
         | MoveSession
+        | ResumeSession
         | WhoWrote
         | ListSessionFiles
         | SearchFiles
@@ -242,6 +243,7 @@ sort! {
         | DeleteSessionFailed
         | SessionMoved
         | MoveSessionFailed
+        | ResumeSessionFailed
         | LineAuthor
         | SessionFiles
         | SearchResults
@@ -874,6 +876,10 @@ fn samples() -> Vec<Control> {
             config_dir: Some(s("/w")),
         },
         MoveSessionFailed {
+            id: s("s"),
+            message: m(),
+        },
+        ResumeSessionFailed {
             id: s("s"),
             message: m(),
         },

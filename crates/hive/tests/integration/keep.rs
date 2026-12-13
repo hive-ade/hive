@@ -19,7 +19,7 @@ fn hello(keep_secs: Option<u64>, app_id: Option<&str>) -> Control {
 
 /// Connects an app with `hello(keep_secs, app_id)` and waits until the service serves it; no
 /// terminal is kept.
-async fn app(env: &Env, keep_secs: Option<u64>, app_id: Option<&str>) -> Conn {
+pub(crate) async fn app(env: &Env, keep_secs: Option<u64>, app_id: Option<&str>) -> Conn {
     let (app, kept) = kept_app(env, keep_secs, app_id).await;
     assert_eq!(kept, []);
     app

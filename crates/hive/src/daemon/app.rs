@@ -1299,6 +1299,22 @@ pub(super) async fn app_frame(
                 }
             })
         }
+        Ok(Control::ResumeSession {
+            id,
+            fork,
+            account,
+            cols,
+            rows,
+        }) => {
+            let size = (cols, rows);
+            let resume = super::Resume {
+                id,
+                fork,
+                account,
+                size,
+            };
+            state.resume_session(session, channel, resume);
+        }
         Ok(Control::ListDirs {
             path,
             windows,
