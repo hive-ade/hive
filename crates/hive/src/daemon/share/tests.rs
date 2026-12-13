@@ -3889,20 +3889,25 @@ async fn a_viewers_burst_of_resolves_on_a_long_list_reaches_the_owner_at_most_30
     let mut alice = owner(&state).await;
     let (mut bob, _) = hello(&state, app()).await;
     nothing_but_the_shared_space(&mut bob).await;
-    // She reads all the while: the lists she is sent, until 30 and a quiet moment.
+    // She reads all the while: the lists she is sent, until as many as his changes counted
+    // (known once his burst is answered) and a quiet moment.
+    let (counted, mut changes) = tokio::sync::oneshot::channel::<usize>();
     let read = tokio::spawn(async move {
-        let mut sizes = Vec::new();
+        let (mut sizes, mut most) = (Vec::new(), None);
         loop {
-            let wait = match sizes.len() < COMMENTS_MOST {
-                true => Duration::from_secs(30),
-                false => Duration::from_millis(500),
+            let wait = match most.is_some_and(|most| sizes.len() >= most) {
+                false => Duration::from_secs(30),
+                true => Duration::from_millis(500),
             };
-            let Ok(frame) = tokio::time::timeout(wait, alice.0.next()).await else {
-                break;
-            };
-            let frame = frame.unwrap().unwrap();
-            if matches!(frame.to_control(), Ok(Control::Comments { .. })) {
-                sizes.push(frame.payload.len());
+            tokio::select! {
+                changed = &mut changes, if most.is_none() => most = Some(changed.unwrap()),
+                frame = tokio::time::timeout(wait, alice.0.next()) => {
+                    let Ok(frame) = frame else { break };
+                    let frame = frame.unwrap().unwrap();
+                    if matches!(frame.to_control(), Ok(Control::Comments { .. })) {
+                        sizes.push(frame.payload.len());
+                    }
+                }
             }
         }
         (sizes, alice)
@@ -3916,14 +3921,13 @@ async fn a_viewers_burst_of_resolves_on_a_long_list_reaches_the_owner_at_most_30
     for n in 0..IN_FLIGHT {
         bob.1.send(Frame::control(0, &resolve(n))).await.unwrap();
     }
-    let (mut sent, mut answered, mut refused) = (IN_FLIGHT, 0, 0);
+    let (mut sent, mut answered) = (IN_FLIGHT, 0);
     let past = [past_the_cap("resolve"), past_the_cap("reopen")];
     while answered < 200 {
         match next(&mut bob).await {
             Control::Comments { .. } | Control::Busy { .. } => {}
             Control::Error { message } => {
                 assert!(past.contains(&refusal(&message)), "{message}");
-                refused += 1;
             }
             _ => continue,
         }
@@ -3933,15 +3937,21 @@ async fn a_viewers_burst_of_resolves_on_a_long_list_reaches_the_owner_at_most_30
             sent += 1;
         }
     }
-    // She got 30 lists of about 1 MB, not 200 (or as many as 16 at work let through); the
-    // rest of his were refused past the cap, or changed nothing (two at work at once that
-    // asked the same) and were his alone. The 30 can still come within a second (a release
-    // build sends them in under 0.1 s): more than a remote app takes a second (16 MiB); that
-    // part of R32.5.4 waits for the human (32.8i's note).
+    // His changes the cap counted: at most 30 (and the first resolve that ran changed the
+    // list), but not always 30 (32.8i2): of his 200, one answered busy (16 at work) or that
+    // changed nothing (two at work at once that asked the same) is spent, and one refused
+    // while a counted request still at work was to change nothing would have fit.
+    let changed = lock(&state.share.written).get("bob").map_or(0, Vec::len);
+    assert!((1..=COMMENTS_MOST).contains(&changed), "{changed}");
+    counted.send(changed).unwrap();
+    // She got a list of about 1 MB for each, not 200 (or as many as 16 at work let through);
+    // the rest of his were refused past the cap, or changed nothing and were his alone. The
+    // 30 can still come within a second (a release build sends them in under 0.1 s): more
+    // than a remote app takes a second (16 MiB); that part of R32.5.4 waits for the human
+    // (32.8i's note).
     let (sizes, mut alice) = read.await.unwrap();
-    assert_eq!(sizes.len(), COMMENTS_MOST);
+    assert_eq!(sizes.len(), changed);
     assert!(sizes.iter().all(|size| *size > 1_000_000), "{sizes:?}");
-    assert!(refused > 0);
     // Her link is up and served; she is not capped.
     let resolve = resolve(0);
     let Control::Comments { comments, .. } = review(&mut alice, &resolve).await else {
