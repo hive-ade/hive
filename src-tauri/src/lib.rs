@@ -1994,11 +1994,10 @@ impl Hive {
         link.send(channel, &message)
     }
 
-    /// Keystrokes or pasted text, split to fit the frame size limit. Each terminal request goes
-    /// to the link holding terminal `id` (26.17).
-    /// Sends what was typed or pasted into terminal `id` as one frame. More than a terminal's
-    /// input holds (one frame, Q17) is refused whole, never half sent: the UI gets an `error` on
-    /// that terminal, a toast, as for input the service refuses (32.8p).
+    /// Sends what was typed or pasted into terminal `id` as one frame, to the link holding that
+    /// terminal (26.17). More than a terminal's input holds (one frame, Q17) is refused whole,
+    /// never half sent: the UI gets an `error` on that terminal, a toast, as for input the
+    /// service refuses (32.8p).
     pub fn write_terminal(&self, id: u32, data: &str) -> Result<(), String> {
         let (host, channel) = self.terminal(id);
         let link = host.link();
