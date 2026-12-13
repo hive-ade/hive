@@ -4173,6 +4173,106 @@ fn a_click_on_another_runs_notification_finds_nothing() {
     assert_eq!(clicks.try_recv(), Ok(()));
 }
 
+/// What [`bundle_notifier`] did for `exe`, the delegate taking the clicks or not (`delegate`),
+/// once one notification ("t", "b") was shown and the delegate (if set) clicked it.
+#[derive(Debug, PartialEq)]
+struct Chosen {
+    /// The center's posts, as `[identifier, title, body]`.
+    posted: Vec<[String; 3]>,
+    /// The titles the plugin showed.
+    shown: Vec<String>,
+    /// How many times the delegate was given the clicks.
+    delegates: usize,
+    /// Whether the notification's click ran.
+    clicked: bool,
+    /// What it said.
+    log: String,
+}
+
+fn notifier_for(exe: Option<&str>, delegate: bool) -> Chosen {
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let plugin_shown = Arc::clone(&shown);
+    let plugin = move || -> Box<Notifier> {
+        Box::new(move |title: &str, _: &str, _: Click| {
+            plugin_shown.lock().unwrap().push(title.to_owned());
+            Ok(())
+        })
+    };
+    let posted = Posted::default();
+    let list = Arc::clone(&posted);
+    let post = move |id: &str, title: &str, body: &str| {
+        let post = [id.into(), title.into(), body.into()];
+        list.lock().unwrap().push(post);
+        Ok(())
+    };
+    let receivers = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&receivers);
+    let receive = move |clicked: Box<Clicked>| {
+        kept.lock().unwrap().push(clicked);
+        delegate
+    };
+    let mut log = Vec::new();
+    let notify = bundle_notifier(exe.map(Path::new), plugin, post, receive, &mut log);
+    let (tx, clicks) = std::sync::mpsc::channel();
+    let click = Box::new(move || tx.send(()).unwrap());
+    assert_eq!(notify("t", "b", click), Ok(()));
+    let posted = posted.lock().unwrap().clone();
+    for clicked in receivers.lock().unwrap().iter() {
+        clicked(&posted[0][0]);
+    }
+    let delegates = receivers.lock().unwrap().len();
+    let shown = shown.lock().unwrap().clone();
+    let (clicked, log) = (clicks.try_recv().is_ok(), String::from_utf8(log).unwrap());
+    Chosen {
+        posted,
+        shown,
+        delegates,
+        clicked,
+        log,
+    }
+}
+
+#[test]
+fn only_an_app_run_from_its_bundle_notifies_through_the_center() {
+    let bundled = Some("/Applications/Hive.app/Contents/MacOS/hive-app");
+    let center = notifier_for(bundled, true);
+    assert_eq!(center.posted.len(), 1);
+    assert_eq!(center.posted[0][1..], ["t", "b"]);
+    // Its delegate set once, and its click on the notification runs the notification's click.
+    let want = Chosen {
+        posted: center.posted.clone(),
+        shown: vec![],
+        delegates: 1,
+        clicked: true,
+        log: String::new(),
+    };
+    assert_eq!(center, want);
+    // A delegate that could not be set leaves the center's notifications, and says so.
+    let refused = notifier_for(bundled, false);
+    assert_eq!(refused.posted.len(), 1);
+    let log = "hive-app: notification clicks cannot reach Hive\n";
+    assert_eq!((refused.delegates, refused.log.as_str()), (1, log));
+    // A development build, or no path: the plugin's, never the center nor its delegate.
+    for exe in [Some("/src/hive/target/debug/hive-app"), None] {
+        let want = Chosen {
+            posted: vec![],
+            shown: vec!["t".into()],
+            delegates: 0,
+            clicked: false,
+            log: String::new(),
+        };
+        assert_eq!(notifier_for(exe, true), want, "{exe:?}");
+    }
+}
+
+#[test]
+fn the_wsl_listing_is_wsl_exe_list_quiet() {
+    let command = list_wsl();
+    assert_eq!(command.get_program(), "wsl.exe");
+    let args: Vec<_> = command.get_args().collect();
+    assert_eq!(args, ["-l", "-q"]);
+}
+
 #[test]
 fn a_refused_notification_says_why() {
     let (notify, _) = identified_notifier(|_, _, _| Err("not allowed".into()));
@@ -5002,6 +5102,193 @@ fn the_menu_bar_has_hives_menus_and_the_native_editing_items() {
         MENUS[0].items.last(),
         Some(Item::Own { id: "quit", .. })
     ));
+}
+
+/// A menu bar that records each call, and fails the call numbered `fail` (from 0).
+#[derive(Default)]
+struct RecordedMenu {
+    calls: Vec<String>,
+    fail: Option<usize>,
+}
+
+impl RecordedMenu {
+    fn call(&mut self, call: impl Into<String>) -> Result<(), String> {
+        let call = call.into();
+        let failed = self.fail == Some(self.calls.len());
+        self.calls.push(call.clone());
+        match failed {
+            true => Err(format!("refused {call}")),
+            false => Ok(()),
+        }
+    }
+}
+
+impl menu::MenuBuilder for RecordedMenu {
+    fn item(
+        &mut self,
+        id: &'static str,
+        text: &'static str,
+        keys: Option<&'static str>,
+    ) -> Result<(), String> {
+        self.call(format!("item {id} {text} {}", keys.unwrap_or("-")))
+    }
+    fn separator(&mut self) -> Result<(), String> {
+        self.call("---")
+    }
+    fn about(&mut self) -> Result<(), String> {
+        self.call("about")
+    }
+    fn services(&mut self) -> Result<(), String> {
+        self.call("services")
+    }
+    fn hide(&mut self) -> Result<(), String> {
+        self.call("hide")
+    }
+    fn hide_others(&mut self) -> Result<(), String> {
+        self.call("hide_others")
+    }
+    fn show_all(&mut self) -> Result<(), String> {
+        self.call("show_all")
+    }
+    fn undo(&mut self) -> Result<(), String> {
+        self.call("undo")
+    }
+    fn redo(&mut self) -> Result<(), String> {
+        self.call("redo")
+    }
+    fn cut(&mut self) -> Result<(), String> {
+        self.call("cut")
+    }
+    fn copy(&mut self) -> Result<(), String> {
+        self.call("copy")
+    }
+    fn paste(&mut self) -> Result<(), String> {
+        self.call("paste")
+    }
+    fn select_all(&mut self) -> Result<(), String> {
+        self.call("select_all")
+    }
+    fn fullscreen(&mut self) -> Result<(), String> {
+        self.call("fullscreen")
+    }
+    fn minimize(&mut self) -> Result<(), String> {
+        self.call("minimize")
+    }
+    fn maximize(&mut self) -> Result<(), String> {
+        self.call("maximize")
+    }
+    fn submenu(&mut self, title: &'static str) -> Result<(), String> {
+        self.call(format!("submenu {title}"))
+    }
+    fn window_menu(&mut self) -> Result<(), String> {
+        self.call("window menu")
+    }
+    fn help_menu(&mut self) -> Result<(), String> {
+        self.call("help menu")
+    }
+    fn append(&mut self) -> Result<(), String> {
+        self.call("append")
+    }
+}
+
+#[test]
+fn the_menu_bar_is_built_item_for_item_with_appkits_items_and_roles() {
+    let mut bar = RecordedMenu::default();
+    assert_eq!(menu::build(&mut bar), Ok(()));
+    let want = [
+        "about",
+        "---",
+        "item settings Settings… CmdOrCtrl+,",
+        "item check-updates Check for Updates… -",
+        "item uninstall Uninstall Hive… -",
+        "---",
+        "services",
+        "---",
+        "hide",
+        "hide_others",
+        "show_all",
+        "---",
+        "item quit Quit Hive CmdOrCtrl+Q",
+        "submenu Hive",
+        "append",
+        "undo",
+        "redo",
+        "---",
+        "cut",
+        "copy",
+        "paste",
+        "select_all",
+        "submenu Edit",
+        "append",
+        "item toggle-sidebar Toggle Sidebar -",
+        "item toggle-panel Toggle Side Panel View CmdOrCtrl+Shift+B",
+        "---",
+        "fullscreen",
+        "submenu View",
+        "append",
+        "minimize",
+        "maximize",
+        "---",
+        "item close-tab Close Tab CmdOrCtrl+W",
+        "submenu Window",
+        "window menu",
+        "append",
+        "item help Hive Help -",
+        "item report-issue Report an Issue… -",
+        "submenu Help",
+        "help menu",
+        "append",
+    ];
+    assert_eq!(bar.calls, want);
+}
+
+#[test]
+fn each_native_item_is_its_own_appkit_item() {
+    use menu::{MenuBuilder, Native::*};
+    let natives = [
+        (About, "about"),
+        (Services, "services"),
+        (Hide, "hide"),
+        (HideOthers, "hide_others"),
+        (ShowAll, "show_all"),
+        (Undo, "undo"),
+        (Redo, "redo"),
+        (Cut, "cut"),
+        (Copy, "copy"),
+        (Paste, "paste"),
+        (SelectAll, "select_all"),
+        (Fullscreen, "fullscreen"),
+        (Minimize, "minimize"),
+        (Zoom, "maximize"),
+    ];
+    for (native, item) in natives {
+        let mut bar = RecordedMenu::default();
+        assert_eq!(bar.native(native), Ok(()));
+        assert_eq!(bar.calls, [item], "{native:?}");
+        // Its failure is the item's.
+        let mut bar = RecordedMenu {
+            fail: Some(0),
+            ..RecordedMenu::default()
+        };
+        assert_eq!(bar.native(native), Err(format!("refused {item}")));
+    }
+}
+
+#[test]
+fn a_menu_bar_call_that_fails_stops_the_build_there() {
+    let calls = {
+        let mut bar = RecordedMenu::default();
+        menu::build(&mut bar).unwrap();
+        bar.calls
+    };
+    for (at, call) in calls.iter().enumerate() {
+        let mut bar = RecordedMenu {
+            fail: Some(at),
+            ..RecordedMenu::default()
+        };
+        assert_eq!(menu::build(&mut bar), Err(format!("refused {call}")));
+        assert_eq!(bar.calls.len(), at + 1, "{call}: nothing after it");
+    }
 }
 
 #[test]

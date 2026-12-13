@@ -1,11 +1,12 @@
 //! `~/.hive/plugins.json` (spike §6, §7): for each installed plugin whether it is switched on,
-//! where it came from and what the user granted it. The service's own file (0600, written whole
+//! where it came from, what the user granted it and the keys of the secrets Hive may keep for
+//! it (32.8h). The service's own file (0600, written whole
 //! and renamed into place), never the plugin's folder, which an update replaces. Read as
 //! untrusted all the same: a file that cannot be read is ignored with a problem (every plugin
 //! then off, nothing granted), kept as it is until the next save moves it aside; an entry that
 //! is not right is dropped with a problem, the others kept.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 
@@ -13,7 +14,7 @@ use hive_protocol::plugin::{Permissions, PluginSource};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
-use super::manifest::{is_host, is_program};
+use super::manifest::{SETTING_LIMIT, is_host, is_program};
 use super::{PLUGIN_LIMIT, clip, is_id};
 use crate::changes::open_nonblocking;
 use crate::git::read_limited;
@@ -23,6 +24,9 @@ use crate::wrapper::write_atomic;
 pub const FILE_LIMIT: u64 = 256 * 1024;
 /// The most characters of a source's path, URL, ref or commit.
 const SOURCE_TEXT_LIMIT: usize = 4096;
+/// The most keys of secrets recorded for a plugin: what its manifest declares, and those of an
+/// earlier version that could not be deleted yet.
+pub const SECRETS_LIMIT: usize = 2 * SETTING_LIMIT;
 
 /// One installed plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +35,11 @@ pub struct Entry {
     pub source: PluginSource,
     #[serde(default)]
     pub granted: Permissions,
+    /// The keys of the `secret` settings Hive may keep in the Keychain for it (R32.5.13): its
+    /// manifest's when installed or updated, and those of an earlier version still there.
+    /// Removing the plugin deletes each, whatever its manifest says then.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub secrets: BTreeSet<String>,
 }
 
 /// The file's content.
@@ -150,7 +159,7 @@ fn read(file: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Whether an entry read from the file is right: an id, an absolute folder or an `https` URL,
-/// and grants in the manifest's own shapes.
+/// grants in the manifest's own shapes, and secrets' keys that are ids.
 fn check(id: &str, entry: &Entry) -> Result<(), String> {
     if !is_id(id) {
         return Err("not a plugin's id".into());
@@ -177,6 +186,12 @@ fn check(id: &str, entry: &Entry) -> Result<(), String> {
     let hosts = granted.network.iter().all(|host| is_host(host));
     if !hosts || !granted.process.iter().all(|program| is_program(program)) {
         return Err("a grant is not a host or a program's name".into());
+    }
+    let keys = entry.secrets.iter().all(|key| is_id(key));
+    if !keys || entry.secrets.len() > SECRETS_LIMIT {
+        return Err(format!(
+            "its secrets are not at most {SECRETS_LIMIT} settings' keys"
+        ));
     }
     Ok(())
 }
