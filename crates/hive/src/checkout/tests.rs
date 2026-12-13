@@ -319,6 +319,8 @@ printf '\036' >> '{dir}/gh.log'
 case "$1 $2" in
   "pr view") cat '{dir}/pr-'"$3"'.json' ;;
   "issue view") cat '{dir}/issue-'"$3"'.json' ;;
+  "api graphql") i=0; while [ -f '{dir}/hold' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
+    echo 'not faked' >&2; exit 1 ;;
   *) echo 'not faked' >&2; exit 1 ;;
 esac
 "#
@@ -344,8 +346,9 @@ esac
 #[cfg(unix)]
 impl Setup {
     fn answer(&self, request: Control) -> Vec<Control> {
-        let turn = Turn::new(&self.changing);
-        crate::github::answer(&self.gh, &self.projects, &self.cache, &turn, request)
+        crate::github::answered(&self.changing, |turn| {
+            crate::github::answer(&self.gh, &self.projects, &self.cache, turn, request)
+        })
     }
 
     fn root(&self) -> &Path {
@@ -454,6 +457,9 @@ fn a_pull_request_of_the_repository_is_checked_out_on_its_branch() {
     let pr = "number,headRefName,headRefOid,isCrossRepository";
     let view = ["pr", "view", "12", "--repo", "github.com/o/r", "--json", pr];
     assert_eq!(setup.calls()[0], view);
+    // Then only the list: two `gh` calls in all.
+    assert_eq!(setup.calls()[1][..2], ["api", "graphql"]);
+    assert_eq!(setup.calls().len(), 2);
     // On the remote's commit, tracking it.
     assert_eq!(setup.head("pr-12").1, setup.remote_commit);
     let upstream = git(&setup.path("pr-12"), &["rev-parse", "--abbrev-ref", "@{u}"]);
@@ -541,11 +547,78 @@ fn only_making_the_worktree_waits_for_the_turn() {
         "{replies:?}"
     );
     // The turn is kept until the answer is sent: dropped with the request's `Turn`.
-    let turn = Turn::new(&setup.changing);
+    let none = |_: Vec<Control>| {};
+    let turn = Turn::new(&setup.changing, &none);
     turn.take();
     assert!(setup.changing.try_lock().is_err());
     drop(turn);
     assert!(setup.changing.try_lock().is_ok());
+}
+
+/// Taken again by the same request, the turn is already held: it does not wait for itself.
+#[test]
+fn a_turn_taken_twice_is_held_once() {
+    let lock: &'static tokio::sync::Mutex<()> = Box::leak(Box::default());
+    let (done, taken) = std::sync::mpsc::channel();
+    // On a thread of its own: were it to wait for itself, the test fails rather than hangs.
+    std::thread::spawn(move || {
+        let none = |_: Vec<Control>| {};
+        let turn = Turn::new(lock, &none);
+        turn.take();
+        turn.take();
+        done.send(lock.try_lock().is_err()).unwrap();
+    });
+    let held = taken.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(held, Ok(true));
+}
+
+/// R32.2.5: a checkout's new worktree is sent in turn, then the turn is given back: the list
+/// fetched after it (a `gh` call) holds no other worktree change.
+#[cfg(unix)]
+#[test]
+fn the_list_after_a_checkout_holds_no_turn() {
+    let setup = setup();
+    setup.pull(12, "feature", &"0".repeat(40), false);
+    // The list's `gh api graphql` waits while `hold` is there (at most 30 s).
+    let hold = setup.tmp.path().join("hold");
+    std::fs::write(&hold, "").unwrap();
+    let listing = || {
+        let calls = setup.calls();
+        calls
+            .iter()
+            .any(|call| call.first().is_some_and(|c| c == "api"))
+    };
+    let sent = std::sync::Mutex::new(Vec::new());
+    let send = |replies: Vec<Control>| sent.lock().unwrap().extend(replies);
+    let (free, early, rest) = std::thread::scope(|scope| {
+        let checkout = scope.spawn(|| {
+            let turn = Turn::new(&setup.changing, &send);
+            let request = Control::ActOnPull {
+                project: setup.id.clone(),
+                number: 12,
+                action: PullAction::Checkout,
+            };
+            crate::github::answer(&setup.gh, &setup.projects, &setup.cache, &turn, request)
+        });
+        for _ in 0..3000 {
+            if listing() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // GitHub is asked for the list: the new worktree was sent, and the turn is free.
+        assert!(listing());
+        let free = setup.changing.try_lock().is_ok();
+        let early = sent.lock().unwrap().clone();
+        std::fs::remove_file(&hold).unwrap();
+        (free, early, checkout.join().unwrap())
+    });
+    assert!(free);
+    assert!(
+        matches!(early[..], [Control::WorktreeCreated { .. }]),
+        "{early:?}"
+    );
+    assert!(matches!(rest[..], [Control::Pulls { .. }]), "{rest:?}");
 }
 
 #[cfg(unix)]

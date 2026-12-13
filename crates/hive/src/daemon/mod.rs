@@ -1911,9 +1911,14 @@ impl State {
             let projects = &state.projects;
             // A checkout or an issue makes a worktree: in turn with the registry watch, as
             // `change_worktrees`, once GitHub was asked and the branch fetched (R32.2.5). Kept
-            // until the answer is sent, so no older list of the worktrees follows it.
-            let turn = crate::github::Turn::new(&state.changing);
-            let mut replies = match request {
+            // until the new worktree is sent, so no older list of the worktrees follows it.
+            let send = |replies: Vec<Control>| {
+                for reply in state.prepared(&session, replies) {
+                    state.reply(&session, 0, &reply);
+                }
+            };
+            let turn = crate::github::Turn::new(&state.changing, &send);
+            let replies = match request {
                 Control::RunWorkflow { .. } => {
                     let wait = crate::workflows::LOOK_EVERY;
                     crate::workflows::run(&gh, projects, &state.runs, request, wait).await
@@ -1929,15 +1934,7 @@ impl State {
                     _ => crate::github::answer(&gh, projects, &state.pulls, &turn, request),
                 }),
             };
-            let replies = tokio::task::block_in_place(|| {
-                replies
-                    .iter_mut()
-                    .for_each(|reply| state.with_health(reply, state.alone()));
-                // The offers a list raised (17.27), before the replies.
-                let mut offers = state.offers_for(&session, &replies);
-                offers.append(&mut replies);
-                offers
-            });
+            let replies = tokio::task::block_in_place(|| state.prepared(&session, replies));
             #[cfg(unix)]
             state.keep_opened(key, &replies);
             for reply in replies {
@@ -1945,6 +1942,17 @@ impl State {
             }
             drop(turn);
         });
+    }
+
+    /// A GitHub request's `replies` as `session` is sent them: each with its worktrees' health,
+    /// after the offers they raise (17.27). Blocks (git).
+    fn prepared(&self, session: &Session, mut replies: Vec<Control>) -> Vec<Control> {
+        replies
+            .iter_mut()
+            .for_each(|reply| self.with_health(reply, self.alone()));
+        let mut offers = self.offers_for(session, &replies);
+        offers.append(&mut replies);
+        offers
     }
 
     /// The offers `replies` raise, for `session`: the owner's alone, since raising them uses

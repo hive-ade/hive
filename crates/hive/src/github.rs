@@ -124,25 +124,54 @@ pub(crate) fn locate(gh: &Gh, project: Project, env: SpaceEnv) -> Result<Located
 /// A request's turn with the service's worktree changes (`State::changing`, as
 /// `change_worktrees` takes it), for a request that makes a worktree (R32.2.5): taken only
 /// right before the worktree is made ([`Turn::take`]), once GitHub was asked and the branch
-/// fetched, and kept until this is dropped, once the answer is sent, so that no list of the
-/// worktrees older than that answer can follow it. Merge, ready and close never take it.
+/// fetched, and kept until the new worktree is sent ([`Turn::send`]) or this is dropped, once
+/// the answer is sent, so that no list of the worktrees older than that answer can follow it.
+/// Merge, ready and close never take it.
 pub struct Turn<'a> {
     lock: &'a tokio::sync::Mutex<()>,
     held: Mutex<Option<tokio::sync::MutexGuard<'a, ()>>>,
+    /// Sends replies to the request's session at once, as its answer is sent.
+    sent: &'a (dyn Fn(Vec<Control>) + Sync),
 }
 
 impl<'a> Turn<'a> {
-    pub fn new(lock: &'a tokio::sync::Mutex<()>) -> Self {
+    /// The turn on `lock`, for a request whose replies [`Turn::send`] gives to `sent`.
+    pub fn new(lock: &'a tokio::sync::Mutex<()>, sent: &'a (dyn Fn(Vec<Control>) + Sync)) -> Self {
         let held = Mutex::new(None);
-        Self { lock, held }
+        Self { lock, held, sent }
     }
 
     /// Waits for the turn, blocking: off the async runtime (in `block_in_place` or on a thread
-    /// of its own). Kept from then on. Once per request: a request makes one worktree at most.
+    /// of its own). Kept from then on. Once per request: taken again, it is already held.
     pub(crate) fn take(&self) {
-        let taken = self.lock.blocking_lock();
-        *self.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(taken);
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.is_none() {
+            *held = Some(self.lock.blocking_lock());
+        }
     }
+
+    /// Sends `replies` now, in turn, then gives the turn back: what the request does next
+    /// (the list after a checkout, up to a `gh` call and a wait for another's fetch) holds no
+    /// worktree change (R32.2.5).
+    pub(crate) fn send(&self, replies: Vec<Control>) {
+        (self.sent)(replies);
+        *self.held.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+/// The replies of a request answered with a [`Turn`] on `lock` by `answer`: those it sent
+/// early, then those it returned.
+#[cfg(test)]
+pub(crate) fn answered(
+    lock: &tokio::sync::Mutex<()>,
+    answer: impl FnOnce(&Turn) -> Vec<Control>,
+) -> Vec<Control> {
+    let sent = Mutex::new(Vec::new());
+    let send = |replies: Vec<Control>| sent.lock().unwrap().extend(replies);
+    let rest = answer(&Turn::new(lock, &send));
+    let mut replies = sent.into_inner().unwrap();
+    replies.extend(rest);
+    replies
 }
 
 /// Answers a request of the pull requests view: the messages for the app. It blocks while
@@ -248,7 +277,7 @@ fn list(
         None => projects.space_env(&id),
     };
     let key = key(&id, &env);
-    lists.get(&key, force, || {
+    lists.get(&key, Ask::of(force, at.is_some()), || {
         let worktrees = project.worktrees.clone();
         let fetched = match at {
             Some(at) => fetch(at, &worktrees),
@@ -322,8 +351,8 @@ fn open(id: String, number: u64, at: Result<&Located, &String>) -> Control {
 }
 
 /// Acts on pull request `number` of the project `id`, then sends it and the list again; a
-/// checkout answers the new worktree instead, made in its `turn`. The repository is looked
-/// up once for all of it.
+/// checkout answers the new worktree instead, made and sent in its `turn`, then the list. The
+/// repository is looked up once for all of it.
 fn act(
     gh: &Gh,
     projects: &Projects,
@@ -358,8 +387,11 @@ fn act(
                 Ok(created) => created,
                 Err(message) => return vec![failed(message)],
             };
+            // The new worktree goes out in turn; the list after it waits for no worktree
+            // change, and none for it.
+            turn.send(vec![created]);
             let listed = list(gh, projects, lists, (id, true), Some(&at));
-            return [Some(created), listed].into_iter().flatten().collect();
+            return listed.into_iter().collect();
         }
     };
     if let Err(message) = at.run(&args, ACTION_OUTPUT) {
@@ -814,17 +846,18 @@ impl Lists {
         self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The list for `key`: the last one while it is recent (unless `force`d) or GitHub's rate
-    /// limit holds; else `fetch`'s answer, kept ([`Cache::done`]). While a fetch for `key`
-    /// runs, its answer, waited for (blocking), forced or not; none past [`WAIT_LIMIT`]. The
-    /// fetch's end is marked even when `fetch` panics, so no list stays busy.
+    /// The list for `key`, as `ask` accepts it: the last one while it is recent (unless asked
+    /// anew) or GitHub's rate limit holds; else `fetch`'s answer, kept ([`Cache::done`]).
+    /// While a fetch for `key` runs, it is waited for (blocking; none past [`WAIT_LIMIT`]),
+    /// then its answer is taken, except after an action ([`Ask::After`]). The fetch's end is
+    /// marked even when `fetch` panics, so no list stays busy.
     pub(crate) fn get(
         &self,
         key: &str,
-        force: bool,
+        ask: Ask,
         fetch: impl FnOnce() -> Control,
     ) -> Option<Control> {
-        self.get_within(key, force, WAIT_LIMIT, Box::new(fetch))
+        self.get_within(key, ask, WAIT_LIMIT, Box::new(fetch))
     }
 
     /// [`Lists::get`], waiting at most `limit`. Not generic: one copy of its code, so each of
@@ -833,7 +866,7 @@ impl Lists {
     fn get_within(
         &self,
         key: &str,
-        force: bool,
+        ask: Ask,
         limit: Duration,
         fetch: Box<dyn FnOnce() -> Control + '_>,
     ) -> Option<Control> {
@@ -851,8 +884,14 @@ impl Lists {
         if timeout.timed_out() {
             return None;
         }
-        // A fetch that ended meanwhile answers this request too, forced or not.
-        match cache.plan(key, force && !waited, Instant::now()) {
+        // A fetch that ended meanwhile answers this request too, forced or not; never one
+        // that began before an action, which may list the pull request as it was.
+        let force = match ask {
+            Ask::Cached => false,
+            Ask::Forced => !waited,
+            Ask::After => true,
+        };
+        match cache.plan(key, force, Instant::now()) {
             Plan::Send(reply) => return Some(*reply),
             // Never `Wait`: no fetch of `key` runs, and the lock was held since.
             Plan::Fetch | Plan::Wait => {}
@@ -880,7 +919,7 @@ impl Lists {
         let fetched = reply.clone();
         std::thread::scope(|scope| {
             let fetch = scope.spawn(|| {
-                self.get(key, true, || {
+                self.get(key, Ask::Forced, || {
                     began.send(()).unwrap();
                     // No branch of its own: every line runs whether `ask` already waits or not.
                     let _ = (0..10_000).find(|_| {
@@ -896,6 +935,29 @@ impl Lists {
             assert_eq!(fetch.join().unwrap(), Some(fetched));
             asked
         })
+    }
+}
+
+/// What a list request accepts ([`Lists::get`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Ask {
+    /// The last list while recent, or the answer of a fetch running.
+    Cached,
+    /// A new list, or the answer of a fetch running (the view's refresh).
+    Forced,
+    /// A list fetched after an action (a merge, a close, a checkout, a run cancelled): a fetch
+    /// running, which began before it, is waited for, then the list is fetched again.
+    After,
+}
+
+impl Ask {
+    /// What a list asked with `force`, or `after` an action, accepts.
+    pub(crate) fn of(force: bool, after: bool) -> Self {
+        match (after, force) {
+            (true, _) => Self::After,
+            (false, true) => Self::Forced,
+            (false, false) => Self::Cached,
+        }
     }
 }
 

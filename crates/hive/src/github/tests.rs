@@ -533,31 +533,47 @@ fn a_request_made_during_a_fetch_gets_that_fetchs_answer() {
         fetches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         pulls(Some("fetched again"))
     };
+    let fetched = || fetches.load(std::sync::atomic::Ordering::SeqCst);
     // Forced or not: the running fetch answers both requests, and GitHub is asked once.
-    for force in [false, true] {
-        let key = format!("{force}");
-        let asked = lists.during_fetch(&key, pulls(None), || lists.get(&key, force, fetch));
+    for ask in [Ask::Cached, Ask::Forced] {
+        let key = format!("{ask:?}");
+        let asked = lists.during_fetch(&key, pulls(None), || lists.get(&key, ask, fetch));
         assert_eq!(asked, Some(pulls(None)));
     }
-    assert_eq!(fetches.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(fetched(), 0);
+    // After an action: the fetch running began before it, so the list is fetched again once
+    // it ends, and kept.
+    let asked = lists.during_fetch("a", pulls(None), || lists.get("a", Ask::After, fetch));
+    assert_eq!(asked, Some(pulls(Some("fetched again"))));
+    assert_eq!(fetched(), 1);
+    // Even when the last list is recent.
+    assert_eq!(lists.get("a", Ask::Cached, fetch), asked);
+    assert_eq!(lists.get("a", Ask::After, fetch), asked);
+    assert_eq!(fetched(), 2);
     // A fetch longer than a request waits: no answer then, as before.
     assert_eq!(lists.cache().plan("k", false, Instant::now()), Plan::Fetch);
-    assert_eq!(
-        lists.get_within("k", false, Duration::ZERO, Box::new(fetch)),
-        None
-    );
-    assert_eq!(fetches.load(std::sync::atomic::Ordering::SeqCst), 0);
+    let late = lists.get_within("k", Ask::Cached, Duration::ZERO, Box::new(fetch));
+    assert_eq!(late, None);
+    assert_eq!(fetched(), 2);
+}
+
+#[test]
+fn a_list_after_an_action_is_asked_anew() {
+    assert_eq!(Ask::of(false, false), Ask::Cached);
+    assert_eq!(Ask::of(true, false), Ask::Forced);
+    assert_eq!(Ask::of(true, true), Ask::After);
+    assert_eq!(Ask::of(false, true), Ask::After);
 }
 
 #[test]
 fn a_fetch_that_panics_leaves_its_list_free() {
     let lists = Lists::default();
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        lists.get("k", false, || panic!("gh panicked"))
+        lists.get("k", Ask::Cached, || panic!("gh panicked"))
     }));
     assert!(panicked.is_err());
     // Fetched again at once, not waited for.
-    let again = lists.get_within("k", false, Duration::ZERO, Box::new(|| pulls(None)));
+    let again = lists.get_within("k", Ask::Cached, Duration::ZERO, Box::new(|| pulls(None)));
     assert_eq!(again, Some(pulls(None)));
     // A request waiting for it is woken and fetches the list itself.
     let (began, fetching) = std::sync::mpsc::channel();
@@ -571,12 +587,12 @@ fn a_fetch_that_panics_leaves_its_list_free() {
                 });
                 panic!("gh panicked")
             };
-            let fetched = std::panic::AssertUnwindSafe(|| lists.get("w", false, fetch));
+            let fetched = std::panic::AssertUnwindSafe(|| lists.get("w", Ask::Cached, fetch));
             assert!(std::panic::catch_unwind(fetched).is_err());
         });
         fetching.recv().unwrap();
         scope
-            .spawn(|| lists.get("w", false, || pulls(None)))
+            .spawn(|| lists.get("w", Ask::Cached, || pulls(None)))
             .join()
             .unwrap()
     });
@@ -679,8 +695,9 @@ esac
 #[cfg(unix)]
 impl Setup {
     fn answer(&self, request: Control) -> Vec<Control> {
-        let turn = Turn::new(&self.changing);
-        answer(&self.gh, &self.projects, &self.cache, &turn, request)
+        answered(&self.changing, |turn| {
+            answer(&self.gh, &self.projects, &self.cache, turn, request)
+        })
     }
 
     /// Each `gh` call so far: its arguments, then its folder.

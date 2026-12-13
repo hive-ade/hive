@@ -13,8 +13,8 @@ use crate::adapter::{clip, invisible};
 use crate::gh::Gh;
 use crate::git::Stdout;
 use crate::github::{
-    ACTION_OUTPUT, LINE_LIMIT, Lists, Located, items, key, line, link, locate, located, number,
-    text,
+    ACTION_OUTPUT, Ask, LINE_LIMIT, Lists, Located, items, key, line, link, locate, located,
+    number, text,
 };
 use crate::hook::now_ms;
 use crate::projects::Projects;
@@ -97,7 +97,7 @@ fn list(
         None => projects.space_env(&id),
     };
     let key = format!("{}\n{branch:?}", key(&id, &env));
-    lists.get(&key, force, || {
+    lists.get(&key, Ask::of(force, at.is_some()), || {
         let worktrees = project.worktrees.clone();
         let fetch = |at: &Located| {
             let repo = at.repo.arg();
