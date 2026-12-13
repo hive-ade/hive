@@ -2909,6 +2909,20 @@ pub struct PullForm {
     pub push: Option<PushAt>,
 }
 
+/// What the app's Sessions give its own `resume_session` command (32.8q), which sends it as
+/// `ResumeSession`: that message's fields, and the folder its tab shows the terminal in (the
+/// session's `cwd`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resume {
+    pub id: String,
+    pub fork: bool,
+    #[serde(default)]
+    pub account: Option<AccountDir>,
+    pub cwd: String,
+    pub cols: u16,
+    pub rows: u16,
+}
+
 /// Where a push goes (27.6): the remote (a name, or a URL as `branch.<name>.remote` may be)
 /// and its ref (`refs/heads/<name>`), compared exactly, never as the shown `remote/name`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

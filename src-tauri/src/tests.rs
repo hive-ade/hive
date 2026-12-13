@@ -1201,6 +1201,70 @@ async fn a_burst_of_terminal_output_is_bounded() {
     assert_eq!((BURST_FRAMES, BURST_BYTES), (64, 262_144));
 }
 
+/// 32.8q: a resume opens its terminal on a new channel; the service's answer comes there, and a
+/// failure leaves the channel taking nothing more.
+#[tokio::test]
+async fn a_resume_goes_on_a_terminals_channel_and_a_failure_closes_it() {
+    let (hive, mut service, mut rx) = welcomed().await;
+    let resume = |id: &str, account| Resume {
+        id: id.into(),
+        fork: true,
+        account,
+        cwd: "/w".into(),
+        cols: 80,
+        rows: 24,
+    };
+    let (channel, mut bytes) = output();
+    let account = Some(AccountDir { config_dir: None });
+    assert_eq!(
+        hive.resume_session(resume("s", account.clone()), channel),
+        Ok(1)
+    );
+    let asked = Control::ResumeSession {
+        id: "s".into(),
+        fork: true,
+        account,
+        cols: 80,
+        rows: 24,
+    };
+    assert_eq!(service.control().await, (1, asked));
+    let opened = Control::TerminalOpened {
+        worktree: Some("/w".into()),
+        account: "Default".into(),
+    };
+    service.send(1, opened).await;
+    service.writer.send(Frame::terminal(1, "$ ")).await.unwrap();
+    assert_eq!(
+        next(&mut rx).await,
+        json!({"type": "terminal_opened", "channel": 1, "worktree": "/w", "account": "Default"})
+    );
+    assert_eq!(next(&mut bytes).await, b"$ ");
+    // Refused: the UI hears why, and nothing more of that channel reaches it.
+    let (channel, _bytes) = output();
+    assert_eq!(hive.resume_session(resume("t", None), channel), Ok(2));
+    let (_, asked) = service.control().await;
+    assert!(
+        matches!(asked, Control::ResumeSession { account: None, .. }),
+        "{asked:?}"
+    );
+    let failed = Control::ResumeSessionFailed {
+        id: "t".into(),
+        message: "m".into(),
+    };
+    service.send(2, failed).await;
+    assert_eq!(
+        next(&mut rx).await,
+        json!({"type": "resume_session_failed", "channel": 2, "id": "t", "message": "m"})
+    );
+    service
+        .send(2, Control::TerminalExited { code: None })
+        .await;
+    let deleted = Control::SessionDeleted { id: "t".into() };
+    service.send(0, deleted).await;
+    let after = next(&mut rx).await;
+    assert_eq!(after["type"], "session_deleted", "{after}");
+}
+
 #[tokio::test]
 async fn terminal_messages_and_bytes_travel_on_their_channel() {
     let (hive, mut service, mut rx) = welcomed().await;
@@ -2971,6 +3035,7 @@ fn commands_reach_the_managed_hive() {
             restart_remote,
             bye_hosts,
             open_terminal,
+            resume_session,
             attach_terminal,
             write_terminal,
             resize_terminal,
@@ -3102,6 +3167,8 @@ fn commands_reach_the_managed_hive() {
         .build()
         .unwrap();
     let open = json!({"cwd": "/", "cols": 80, "rows": 24, "onData": "__CHANNEL__:2"});
+    let resume = json!({"cwd": "/", "id": "s", "fork": false, "cols": 80, "rows": 24});
+    let resume = json!({"resume": resume, "onData": "__CHANNEL__:2"});
     let account = json!({"config_dir": null});
     let with_account =
         json!({"cwd": "/", "cols": 80, "rows": 24, "account": account, "onData": "__CHANNEL__:2"});
@@ -3113,6 +3180,10 @@ fn commands_reach_the_managed_hive() {
     let not_connected = Err(json!(NOT_CONNECTED));
     assert_eq!(
         invoke(&webview, "open_terminal", open.clone()),
+        not_connected
+    );
+    assert_eq!(
+        invoke(&webview, "resume_session", resume.clone()),
         not_connected
     );
     assert_eq!(
@@ -3404,13 +3475,14 @@ fn commands_reach_the_managed_hive() {
         invoke(&webview, "open_terminal", with_account),
         Ok(json!(2))
     );
+    assert_eq!(invoke(&webview, "resume_session", resume), Ok(json!(3)));
     assert_eq!(invoke(&webview, "write_terminal", write), Ok(Value::Null));
     assert_eq!(invoke(&webview, "resize_terminal", resize), Ok(Value::Null));
     assert_eq!(invoke(&webview, "close_terminal", close), Ok(Value::Null));
     assert_eq!(invoke(&webview, "ack_terminal", ack), Ok(Value::Null));
-    assert_eq!(invoke(&webview, "watch_terminal", spectate), Ok(json!(3)));
+    assert_eq!(invoke(&webview, "watch_terminal", spectate), Ok(json!(4)));
     assert_eq!(
-        invoke(&webview, "unwatch_terminal", json!({"id": 3})),
+        invoke(&webview, "unwatch_terminal", json!({"id": 4})),
         Ok(Value::Null)
     );
     let over = json!({"id": 1, "to": "bob", "app": null});
