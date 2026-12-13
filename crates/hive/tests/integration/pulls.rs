@@ -1,12 +1,19 @@
 use std::path::PathBuf;
 
-use hive_protocol::{Control, PullAction, PullState, Role, RunAction};
+use hive_protocol::{
+    Control, GhAccount, MergeMethod, PullAction, PullState, Role, RunAction, SpaceEnv,
+    SpaceGhAccount,
+};
 
 use crate::worktree::Repo;
 
 const SEARCH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/gh/pr-search.json"
+);
+const VIEW: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/gh/pr-view.json"
 );
 const RUNS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -138,6 +145,105 @@ async fn the_pull_requests_view_runs_gh_off_the_frame_loop() {
     let created = project.worktrees.iter().find(|w| w.path == path).unwrap();
     assert_eq!(created.branch.as_deref(), Some("9-fix-it"));
     assert!(created.status.is_some());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// R32.2.5 and R32.2.6: a merge with a space account runs 5 processes (the remote looked up
+/// once, the token asked once, then merge, view and list), and holds no worktree change while
+/// GitHub answers.
+#[tokio::test]
+async fn a_merge_asks_once_and_never_holds_worktree_changes() {
+    let repo = Repo::new();
+    // The merge waits for `release` (at most 30 s).
+    let release = repo.env.path("release");
+    let answers = format!(
+        "  \"auth token\") echo tok-me ;;\n  \"pr merge\") i=0; while [ ! -f '{}' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done ;;\n  \"pr view\") cat '{VIEW}' ;;\n  \"api graphql\") cat '{SEARCH}' ;;",
+        release.display()
+    );
+    let log = fake_gh(&repo, &answers);
+    // A git beside it that logs its arguments, first on the same `PATH`.
+    let fake = repo.env.path("fake-gh");
+    let git_log = repo.env.path("git.log");
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let git = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        git_log.display(),
+        real.display()
+    );
+    std::fs::write(fake.join("git"), git).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(fake.join("git"), mode).unwrap();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    let root = repo.root.display().to_string();
+    app.send(0, Control::AddProject { path: root.clone() })
+        .await;
+    assert!(matches!(
+        app.control().await.1,
+        Control::ProjectAdded { .. }
+    ));
+    let env = SpaceEnv {
+        gh_account: Some(SpaceGhAccount {
+            account: GhAccount {
+                host: "github.com".into(),
+                login: "me".into(),
+            },
+            config_dir: None,
+        }),
+        ..SpaceEnv::default()
+    };
+    let space = Control::UpdateSpace {
+        id: "default".into(),
+        name: "Default".into(),
+        env,
+    };
+    app.send(0, space).await;
+    let Control::Spaces { .. } = app.any_control().await.1 else {
+        panic!("expected the spaces")
+    };
+
+    let lookups = || {
+        let logged = std::fs::read_to_string(&git_log).unwrap_or_default();
+        logged.matches("config --get-regexp ^remote").count()
+    };
+    let before = lookups();
+    let merge = Control::ActOnPull {
+        project: root.clone(),
+        number: 5,
+        action: PullAction::Merge {
+            method: MergeMethod::Squash,
+            head: "4a75987727d9a40c58546914e9fd74e6485b9443".into(),
+        },
+    };
+    app.send(0, merge).await;
+    let merging = || std::fs::read_to_string(&log).is_ok_and(|l| l.contains("pr merge"));
+    crate::common::wait_until(merging);
+    // A worktree change meanwhile is answered at once (`list_projects` takes the same turn).
+    app.send(0, Control::ListProjects).await;
+    assert!(matches!(app.control().await.1, Control::Projects { .. }));
+    std::fs::write(&release, "").unwrap();
+    let merged = Control::PullDone {
+        project: root.clone(),
+        number: 5,
+        message: "Merged pull request #5".into(),
+    };
+    assert_eq!(app.control().await.1, merged);
+    assert!(matches!(app.control().await.1, Control::Pull { .. }));
+    assert!(matches!(
+        app.control().await.1,
+        Control::Pulls { error: None, .. }
+    ));
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(
+        calls,
+        "auth token --hostname\npr merge 5\npr view 5\napi graphql --hostname\n"
+    );
+    assert_eq!(lookups(), before + 1);
     drop(app);
     assert!(daemon.wait_exit().success());
 }

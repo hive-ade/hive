@@ -8,16 +8,19 @@
 //! separate argument. Nothing is fetched from a fork: its pull request comes from the base
 //! repository's `refs/pull/<number>/head`, so no URL from GitHub ever reaches git. A local
 //! branch that already exists is checked out as it is, never moved.
+//!
+//! GitHub is asked and the branch fetched before the request's [`Turn`] (R32.2.5): neither
+//! changes a worktree (a fetch only moves a remote-tracking ref), and whether the branch
+//! exists is read in the turn, right before the worktree is made.
 
 use std::path::Path;
 
-use hive_protocol::{Control, Project, SpaceEnv};
+use hive_protocol::{Control, Project};
 use serde_json::Value;
 
 use crate::gh::Gh;
-use crate::git;
+use crate::github::{self, ACTION_OUTPUT, Located, Turn};
 use crate::projects::Projects;
-use crate::pulls::{self, ACTION_OUTPUT, Repo};
 use crate::worktree::{self, Head};
 
 /// Longest branch Hive names from an issue's title or a fork's branch.
@@ -36,26 +39,25 @@ struct PullHead {
     fork: bool,
 }
 
-/// Checks pull request `number` of `repo` out into a new worktree `pr-<number>`. A branch of
-/// the repository itself is fetched into its remote-tracking branch and the worktree gets a
-/// local branch of the same name tracking it; a fork's is fetched from `refs/pull/<number>/head`
-/// onto a new branch `pr-<number>-<its branch>`.
+/// Checks pull request `number` of the repository `at` hand out into a new worktree
+/// `pr-<number>`, made in `turn`. A branch of the repository itself is fetched into its
+/// remote-tracking branch and the worktree gets a local branch of the same name tracking it;
+/// a fork's is fetched from `refs/pull/<number>/head` onto a new branch
+/// `pr-<number>-<its branch>`.
 pub(crate) fn pull(
-    gh: &Gh,
     projects: &Projects,
-    env: &SpaceEnv,
-    repo: &Repo,
-    project: &Project,
+    turn: &Turn,
+    at: &Located,
     number: u64,
 ) -> Result<Control, String> {
-    let root = Path::new(&project.path);
-    let (n, repo_arg) = (number.to_string(), repo.arg());
+    let root = at.root();
+    let (n, repo_arg) = (number.to_string(), at.repo.arg());
     let args = ["pr", "view", &n, "--repo", &repo_arg, "--json", PULL_FIELDS];
-    let head = parse_pull(&pulls::run(gh, env, root, &args, ACTION_OUTPUT)?, number)?;
-    let remote = remote_name(root, repo)?;
+    let head = parse_pull(&at.run(&args, ACTION_OUTPUT)?, number)?;
+    let remote = &at.remote;
     let (branch, refspec, start) = match head.fork {
         true => {
-            pulls::check_head(&head.commit)?;
+            github::check_head(&head.commit)?;
             let branch = named("pr", number, &head.branch);
             (branch, format!("refs/pull/{number}/head"), head.commit)
         }
@@ -70,23 +72,25 @@ pub(crate) fn pull(
         }
     };
     worktree::check_branch(root, &branch)?;
-    worktree::fetch(root, &remote, &refspec, &fetch_vars(gh, env)).map_err(shown)?;
+    worktree::fetch(root, remote, &refspec, &at.gh.remote_env()).map_err(shown)?;
     let name = format!("pr-{number}");
-    created(projects, project, &name, &branch, Some(&start), None)
+    let made = (name.as_str(), branch.as_str(), Some(start.as_str()));
+    created(projects, turn, &at.project, made, None)
 }
 
 /// A new worktree for issue `number` of the followed project `id`'s repository, on the
-/// branch `<number>-<title>` from `base` (fetched first when remote, as `create_worktree`).
+/// branch `<number>-<title>` from `base` (fetched first when remote, as `create_worktree`),
+/// made in `turn`.
 pub(crate) fn issue(
     gh: &Gh,
     projects: &Projects,
+    turn: &Turn,
     id: &str,
-    number: u64,
-    base: Option<&str>,
+    (number, base): (u64, Option<&str>),
 ) -> Result<Control, String> {
-    let (project, env, repo) = pulls::located(projects, id)?;
-    let root = Path::new(&project.path);
-    let (n, repo_arg) = (number.to_string(), repo.arg());
+    let at = github::located(gh, projects, id)?;
+    let root = at.root();
+    let (n, repo_arg) = (number.to_string(), at.repo.arg());
     let args = [
         "issue",
         "view",
@@ -96,23 +100,30 @@ pub(crate) fn issue(
         "--json",
         ISSUE_FIELDS,
     ];
-    let title = parse_issue(&pulls::run(gh, &env, root, &args, ACTION_OUTPUT)?, number)?;
+    let title = parse_issue(&at.run(&args, ACTION_OUTPUT)?, number)?;
     let branch = named("issue", number, &title);
     worktree::check_branch(root, &branch)?;
-    let fetched = base.and_then(|base| worktree::fetch_base(root, base, &fetch_vars(gh, &env)));
-    created(projects, &project, &branch, &branch, base, fetched)
+    let fetched = base.and_then(|base| worktree::fetch_base(root, base, &at.gh.remote_env()));
+    created(
+        projects,
+        turn,
+        &at.project,
+        (&branch, &branch, base),
+        fetched,
+    )
 }
 
-/// The worktree `name` of `project` on `branch`: a new one from `start`, or the local branch
-/// as it is when it already exists (said in a note, after `fetched`'s).
+/// The worktree `name` of `project` on `branch`, in `turn`: a new one from `start`, or the
+/// local branch as it is when it already exists (said in a note, after `fetched`'s).
 fn created(
     projects: &Projects,
+    turn: &Turn,
     project: &Project,
-    name: &str,
-    branch: &str,
-    start: Option<&str>,
+    (name, branch, start): (&str, &str, Option<&str>),
     fetched: Option<String>,
 ) -> Result<Control, String> {
+    // In turn with every other worktree change, from whether the branch exists on.
+    turn.take();
     let root = Path::new(&project.path);
     let exists = worktree::has_branch(root, branch);
     let (head, kept) = match exists {
@@ -135,43 +146,17 @@ fn created(
     })
 }
 
-/// What the space's terminals give git to fetch: its identity and its account's token
-/// (none when `gh` gives none: git then uses the user's own credentials).
-fn fetch_vars(gh: &Gh, env: &SpaceEnv) -> Vec<(&'static str, String)> {
-    let mut vars = crate::spaces::vars(env);
-    vars.extend(gh.vars(env).unwrap_or_default());
-    vars
-}
-
 /// A git error fit to show: what a remote prints is untrusted.
 fn shown(err: std::io::Error) -> String {
-    pulls::multiline(&err.to_string(), pulls::ERROR_LIMIT)
-}
-
-/// The name of the remote of the repository at `root` that is `repo`.
-fn remote_name(root: &Path, repo: &Repo) -> Result<String, String> {
-    let args = ["config", "--get-regexp", r"^remote\..*\.url$"];
-    let out = git::output(root, &args, &[0, 1]).unwrap_or_default();
-    named_remote(&String::from_utf8_lossy(&out), repo)
-        .ok_or_else(|| format!("No remote of this repository is {}", repo.arg()))
-}
-
-/// The first remote whose URL, in `git config --get-regexp` lines, names `repo`.
-fn named_remote(config: &str, repo: &Repo) -> Option<String> {
-    config
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        .filter(|(_, url)| pulls::parse_url(url, &repo.host).as_ref() == Some(repo))
-        .find_map(|(key, _)| key.strip_prefix("remote.")?.strip_suffix(".url"))
-        .map(str::to_owned)
+    github::multiline(&err.to_string(), github::ERROR_LIMIT)
 }
 
 /// `gh pr view`'s answer about pull request `number`.
 fn parse_pull(out: &[u8], number: u64) -> Result<PullHead, String> {
     let value = answer(out, number, "pull request")?;
     Ok(PullHead {
-        branch: pulls::text(&value, "/headRefName").to_owned(),
-        commit: pulls::text(&value, "/headRefOid").to_owned(),
+        branch: github::text(&value, "/headRefName").to_owned(),
+        commit: github::text(&value, "/headRefOid").to_owned(),
         fork: value.pointer("/isCrossRepository").and_then(Value::as_bool) != Some(false),
     })
 }
@@ -179,14 +164,14 @@ fn parse_pull(out: &[u8], number: u64) -> Result<PullHead, String> {
 /// The title in `gh issue view`'s answer about issue `number`.
 fn parse_issue(out: &[u8], number: u64) -> Result<String, String> {
     let value = answer(out, number, "issue")?;
-    Ok(pulls::text(&value, "/title").to_owned())
+    Ok(github::text(&value, "/title").to_owned())
 }
 
 /// `gh`'s JSON answer, when it is about `what` `number`.
 fn answer(out: &[u8], number: u64, what: &str) -> Result<Value, String> {
     let value: Value =
         serde_json::from_slice(out).map_err(|err| format!("gh gave no {what}: {err}"))?;
-    match pulls::number(&value, "/number") == number {
+    match github::number(&value, "/number") == number {
         true => Ok(value),
         false => Err(format!("gh gave another {what} than #{number}")),
     }

@@ -215,6 +215,19 @@ async fn a_change_is_committed_as_the_space_and_pushed_never_forced() {
             break;
         }
     }
+    // A run by hand too (its looks sleep off the runtime's workers): refused before any gh.
+    let run = Control::RunWorkflow {
+        project: root.clone(),
+        workflow: "-x.yml".into(),
+        branch: "main".into(),
+        inputs: Vec::new(),
+    };
+    app.send(0, run).await;
+    let refused = Control::WorkflowFailed {
+        project: root.clone(),
+        message: "\"-x.yml\" is not a workflow of this repository".into(),
+    };
+    assert_eq!(app.control().await.1, refused);
     drop(app);
     stop(daemon);
 }

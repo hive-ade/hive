@@ -1,6 +1,6 @@
 # The pull requests view's list (TODO 9.31) in one request per refresh: the repository's merge
 # methods, the account's own pull requests and those asking for its review. Sent by
-# hive::pulls, recorded by scripts/spike/record-gh.sh.
+# hive::github, recorded by scripts/spike/record-gh.sh.
 query($owner: String!, $name: String!, $mine: String!, $review: String!, $first: Int!) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
