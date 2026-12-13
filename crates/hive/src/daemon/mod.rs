@@ -2190,6 +2190,14 @@ impl State {
         let texted = request.texted();
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
+            // A teammate's resolve or delete counts against their comment cap (D29.10, Q13)
+            // when it changes something: counted before it runs, given back if not.
+            let login = session.guest().map(|guest| guest.name.as_str());
+            let now = std::time::Instant::now();
+            let counted = match state.share.count_change(login, &request, now) {
+                Ok(counted) => counted,
+                Err(message) => return state.reply(&session, 0, &Control::Error { message }),
+            };
             let worktree = path.clone();
             // Who its text mentions (29.17), kept under the comments' lock with the change.
             let mut told = Vec::new();
@@ -2202,6 +2210,9 @@ impl State {
                 let (projects, kept) = (&state.projects, &state.comments);
                 crate::comments::answer_then(projects, kept, path, request, &mut mentioned)
             });
+            if let Some(counted) = counted.filter(|_| !changed) {
+                state.share.uncount(counted);
+            }
             match !listed && changed {
                 false => state.reply(&session, 0, &reply),
                 true => state.changed(&session, &reply).await,
