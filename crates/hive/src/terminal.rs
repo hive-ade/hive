@@ -317,9 +317,10 @@ impl Sink {
             let watcher = watchers.iter().find(|w| w.key == key);
             watcher.map_or(0, |w| w.queued.load(Ordering::Relaxed))
         };
-        // One watcher per key: watching again replaces it.
+        // One watcher per key (watching again replaces it), sent `out` itself, not a copy.
         for (key, out) in fanout.pump(ring, queued) {
-            if let Some(watcher) = watchers.iter().find(|w| w.key == key) {
+            let watcher = watchers.iter().filter(|w| w.key == key);
+            for (watcher, out) in watcher.zip([out]) {
                 watcher.send(out);
             }
         }
@@ -1732,8 +1733,13 @@ mod tests {
         let (pasted, typed) = all.split_at(INPUT_CAP - 3);
         assert!(pasted.iter().all(|&b| b == b'x') && typed == b"ls\r");
         let emptied = tokio::time::timeout(Duration::from_secs(20), async {
-            while typing.queued() != 0 {
+            // Looked at again until it is empty (once at least: it may be empty already).
+            loop {
+                let left = typing.queued();
                 tokio::time::sleep(Duration::from_millis(10)).await;
+                if left == 0 {
+                    break;
+                }
             }
         });
         assert!(emptied.await.is_ok(), "{} still queued", typing.queued());
