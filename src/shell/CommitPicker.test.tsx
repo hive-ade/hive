@@ -6,7 +6,12 @@ import { initialState, useHive } from "../store";
 import { transport } from "../transport";
 import { CommitPicker } from "./CommitPicker";
 
+// The time zone a test set goes back to the one the run started in: `bun test` runs in
+// UTC with `TZ` unset, and deleting `TZ` would switch later files to the machine's zone.
+const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 afterEach(() => {
+  process.env.TZ = ZONE;
   cleanup();
   mock.restore();
   useHive.setState(initialState, true);
@@ -49,6 +54,9 @@ const rows = () =>
 const headings = () => [...document.querySelectorAll(".picker-heading")].map((h) => h.textContent);
 
 test("asks for the commits and lists them, the branch's first under their heading", () => {
+  // Dates are local, as everywhere else (R32.4.13): at UTC−3 the first commit, made at
+  // midnight UTC, was still the day before.
+  process.env.TZ = "America/Sao_Paulo";
   const { asked, dialog } = open();
   expect(dialog.open).toBe(true);
   expect(asked).toHaveBeenCalledWith(PATH);
@@ -60,7 +68,10 @@ test("asks for the commits and lists them, the branch's first under their headin
     ["3333333", "false"],
   ]);
   expect(headings()).toEqual(["This branch", "Older commits"]);
-  expect(document.querySelector(".commit-row .picker-path")?.textContent).toBe("Ana · 2026-11-01");
+  expect(document.querySelector(".commit-row .picker-path")?.textContent).toBe("Ana · 2026-10-31");
+  expect(document.querySelectorAll(".commit-row .picker-path")[1]?.textContent).toBe(
+    "Lucas · 2026-11-01",
+  );
   expect(dialog.querySelector("footer")?.textContent).toBe("↑↓navigate");
   // A list cut short says so.
   listed(COMMITS, true);
