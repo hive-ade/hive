@@ -3024,6 +3024,19 @@ mod tests {
         assert_eq!(os_string(b"a\xffb"), "a\u{fffd}b");
     }
 
+    /// A filter driver's option is given only as UTF-8: one whose name is not cannot be
+    /// turned off, an error (R32.5.8), never a lossy name that would turn off another.
+    #[test]
+    fn a_filter_option_is_given_only_as_utf8() {
+        let option = b"filter.\xc3\xa9.clean=".to_vec();
+        assert_eq!(option_string(option).unwrap(), "filter.é.clean=");
+        let err = option_string(b"filter.\xff.clean=".to_vec()).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "cannot turn off a filter whose name is not UTF-8"
+        );
+    }
+
     #[test]
     fn files_keep_their_folders_acl_and_never_run_by_their_bits() {
         let tmp = tempfile::tempdir().unwrap();
