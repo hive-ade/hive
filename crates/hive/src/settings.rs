@@ -42,7 +42,14 @@ pub struct Store {
     /// The `<plugin>.<id>` commands of the plugins in use (31.2d), which the keymap may bind:
     /// none until the plugins are read ([`Store::set_plugin_commands`]).
     plugin_commands: Mutex<Vec<String>>,
+    /// The folders of the accounts removed whose folder is still being deleted (32.8n): set
+    /// aside ([`Store::set_aside`]), so their names are free, but never an account's again
+    /// until the delete ends. Each with where it was set aside, a name of its own.
+    deleting: Mutex<Vec<(PathBuf, PathBuf)>>,
 }
+
+/// The folders set aside so far, so each has a name of its own.
+static ASIDE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Store {
     /// Loads `file`. A missing file is the defaults; an unreadable or invalid one is the
@@ -68,6 +75,7 @@ impl Store {
             accounts: PathBuf::new(),
             selected: Mutex::new(selected),
             plugin_commands: Mutex::default(),
+            deleting: Mutex::default(),
         }
     }
 
@@ -143,17 +151,34 @@ impl Store {
     /// caller shares one copy, whose coverage the tests give.)
     pub fn set_with(
         &self,
+        settings: Settings,
+        using: &dyn Fn(&str) -> Option<String>,
+        using_gh: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Settings, String> {
+        self.set_in(&mut self.current(), settings, using, using_gh)
+    }
+
+    /// [`Store::set_with`], with the settings already locked. A new account's folder must not
+    /// be one still being deleted (32.8n): its account was removed, and it goes.
+    fn set_in(
+        &self,
+        current: &mut MutexGuard<'_, (Settings, Option<String>)>,
         mut settings: Settings,
         using: &dyn Fn(&str) -> Option<String>,
         using_gh: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Settings, String> {
         tidy(&mut settings, &self.plugin_commands());
         check(&settings)?;
-        let mut current = self.current();
         let known = &current.0.claude.accounts;
         for account in &settings.claude.accounts {
             if known.iter().all(|a| a.config_dir != account.config_dir) {
-                spaces::claude_config_dir(Some(account.config_dir.clone()), true)?;
+                let dir = &account.config_dir;
+                if self.is_deleting(dir) {
+                    return Err(format!(
+                        "{dir} is being deleted: its account was removed, and it cannot be added again"
+                    ));
+                }
+                spaces::claude_config_dir(Some(dir.clone()), true)?;
             }
         }
         let kept = |dir: &str| settings.claude.accounts.iter().any(|a| a.config_dir == dir);
@@ -178,7 +203,7 @@ impl Store {
         }
         settle(&mut settings);
         mark(&mut settings, &self.accounts);
-        self.save_in(&mut current, settings)
+        self.save_in(current, settings)
     }
 
     /// Adds the Claude account `name` (22.3, D22.1) with a new folder of its own, made private
@@ -241,10 +266,29 @@ impl Store {
         delete: bool,
         using: &dyn Fn(&str) -> Option<String>,
     ) -> Result<(Settings, Option<String>), String> {
+        let (settings, aside) = self.take_account(dir, delete, using)?;
+        let why = match aside {
+            Ok(Some(aside)) => self.delete_aside(dir, &aside),
+            Ok(None) => None,
+            Err(why) => Some(why),
+        };
+        Ok((settings, why))
+    }
+
+    /// [`Store::remove_account`] but the delete: the settings then in use, and the folder set
+    /// aside to delete (`None`: not to delete) or why it could not be. With the settings locked
+    /// throughout, so no save meanwhile finds the account gone and its folder still there.
+    fn take_account(
+        &self,
+        dir: &str,
+        delete: bool,
+        using: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<(Settings, Result<Option<PathBuf>, String>), String> {
         if delete && !own(&self.accounts, dir) {
             return Err(format!("Hive did not make {dir}: it is never deleted"));
         }
-        let mut settings = self.get().0;
+        let mut current = self.current();
+        let mut settings = current.0.clone();
         let before = settings.claude.accounts.len();
         settings.claude.accounts.retain(|a| a.config_dir != dir);
         if settings.claude.accounts.len() == before {
@@ -264,17 +308,55 @@ impl Store {
                 "{other} has the folder {dir} too: it is not deleted"
             ));
         }
-        // shortcut: the folder is deleted after the settings lock is released; a
-        // `create_account` meanwhile finds it still there and is refused, so nothing is lost.
         // The gh config folders stay as they are: none is removed.
-        let settings = self.set_with(settings, using, &|_| None)?;
-        let deleted = match delete {
-            // Not followed when it is a link: only the link goes.
-            true => std::fs::remove_dir_all(dir).err(),
-            false => None,
+        let settings = self.set_in(&mut current, settings, using, &|_| None)?;
+        let aside = match delete {
+            true => self.set_aside(dir).map(Some),
+            false => Ok(None),
         };
-        let why = deleted.map(|err| format!("Cannot delete {dir}: {err}"));
-        Ok((settings, why))
+        Ok((settings, aside))
+    }
+
+    /// Moves the folder `dir`, one Hive made, aside in [`Store::accounts`] under a hidden name
+    /// no account folder has ([`slug`]), to delete it there (32.8n): a delete cut short (the
+    /// service ending) never keeps a new account of that name from being made. Not followed
+    /// when it is a link: only the link moves. Why it could not be, with nothing moved.
+    fn set_aside(&self, dir: &str) -> Result<PathBuf, String> {
+        let name = Path::new(dir).file_name().unwrap_or_default();
+        let n = ASIDE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!(".{}.deleting-{}-{n}", name.display(), std::process::id());
+        let aside = self.accounts.join(name);
+        std::fs::rename(dir, &aside).map_err(|err| format!("Cannot delete {dir}: {err}"))?;
+        let deleting = (PathBuf::from(dir), aside.clone());
+        self.deleting_dirs().push(deleting);
+        Ok(aside)
+    }
+
+    /// Deletes `aside`, the folder `dir` set aside ([`Store::set_aside`]); why it could not be.
+    /// `dir` may then be an account's folder again.
+    fn delete_aside(&self, dir: &str, aside: &Path) -> Option<String> {
+        let deleted = std::fs::remove_dir_all(aside);
+        self.deleting_dirs().retain(|(_, at)| at != aside);
+        let left = aside.display();
+        let why = deleted.err();
+        why.map(|err| format!("Cannot delete {dir}: {err} (what is left is in {left})"))
+    }
+
+    fn deleting_dirs(&self) -> MutexGuard<'_, Vec<(PathBuf, PathBuf)>> {
+        self.deleting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the folder `dir` is still being deleted, its account removed (32.8n).
+    fn is_deleting(&self, dir: &str) -> bool {
+        self.deleting_dirs()
+            .iter()
+            .any(|(d, _)| d == Path::new(dir))
+    }
+
+    /// Whether a removed account's folder is still being deleted (32.8n): the service waits for
+    /// it as it ends.
+    pub fn deleting(&self) -> bool {
+        !self.deleting_dirs().is_empty()
     }
 
     /// Every Claude account's config folder but the default one's.
@@ -2365,7 +2447,9 @@ mod tests {
         // Hive's own: deleted with what it holds.
         let (settings, why) = store.remove_account(&work, true, &|_| None).unwrap();
         assert_eq!((settings.claude.accounts.len(), why), (1, None));
-        assert!(!accounts.join("work").exists());
+        // Nothing of it left, set aside or not.
+        assert_eq!(entries(&accounts), ["kept"]);
+        assert!(!store.deleting());
         assert_eq!(
             store.remove_account(&work, false, &|_| None),
             Err(format!("No Claude account has the folder {work}"))
@@ -2376,5 +2460,85 @@ mod tests {
         let (settings, why) = store.remove_account(&kept, true, &|_| None).unwrap();
         assert!(settings.claude.accounts.is_empty());
         assert!(why.unwrap().starts_with(&format!("Cannot delete {kept}: ")));
+    }
+
+    /// The names in the folder `dir`, sorted.
+    #[cfg(unix)]
+    fn entries(dir: &Path) -> Vec<String> {
+        let entries = std::fs::read_dir(dir).unwrap();
+        let mut names: Vec<_> = entries
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_being_deleted_is_no_accounts_again_and_its_name_is_free() {
+        let (_tmp, store, accounts) = store_with_accounts();
+        let had = store.create_account("Work").unwrap();
+        let work = accounts.join("work");
+        std::fs::write(work.join(".claude.json"), "{}").unwrap();
+        let work = work.display().to_string();
+        // Removed, its folder set aside, the delete not done yet (cut short by the service
+        // ending, or still running).
+        let (settings, aside) = store.take_account(&work, true, &|_| None).unwrap();
+        assert!(settings.claude.accounts.is_empty());
+        let aside = aside.unwrap().unwrap();
+        assert!(aside.join(".claude.json").is_file());
+        let names = entries(&accounts);
+        let set_aside = |name: &String| name.starts_with(".work.deleting-");
+        assert!(names.len() == 1 && set_aside(&names[0]), "{names:?}");
+        assert!(store.deleting());
+        // A save still listing it (made before the removal) is refused, with nothing saved.
+        assert_eq!(
+            store.set(had.clone()),
+            Err(format!(
+                "{work} is being deleted: its account was removed, and it cannot be added again"
+            ))
+        );
+        assert!(store.account_dirs().is_empty());
+        // The name is free: a new account of it is made, a new folder.
+        store.create_account("Work").unwrap();
+        assert_eq!(store.account_dirs(), std::slice::from_ref(&work));
+        assert!(!Path::new(&work).join(".claude.json").exists());
+        // The delete done: gone, and nothing is being deleted any more.
+        assert_eq!(store.delete_aside(&work, &aside), None);
+        assert_eq!(entries(&accounts), ["work"]);
+        assert!(!store.deleting());
+        // The new one removed as usual: then a save listing it is refused only for its folder
+        // being gone.
+        store.remove_account(&work, true, &|_| None).unwrap();
+        assert_eq!(
+            store.set(had),
+            Err(format!("The Claude config folder: {work} is not a folder"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_set_aside_that_cannot_be_deleted_says_where_it_is() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_tmp, store, accounts) = store_with_accounts();
+        store.create_account("Work").unwrap();
+        let locked = accounts.join("work/projects");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("a.jsonl"), "").unwrap();
+        let mode = std::fs::Permissions::from_mode;
+        std::fs::set_permissions(&locked, mode(0o500)).unwrap();
+        let work = accounts.join("work").display().to_string();
+        let (settings, why) = store.remove_account(&work, true, &|_| None).unwrap();
+        let names = entries(&accounts);
+        assert_eq!(names.len(), 1, "{names:?}");
+        let aside = accounts.join(&names[0]);
+        std::fs::set_permissions(aside.join("projects"), mode(0o700)).unwrap();
+        // Removed all the same; what is left is named, and is no longer being deleted.
+        assert!(settings.claude.accounts.is_empty());
+        let why = why.unwrap();
+        assert!(why.starts_with(&format!("Cannot delete {work}: ")), "{why}");
+        let left = format!("(what is left is in {})", aside.display());
+        assert!(why.ends_with(&left), "{why}");
+        assert!(!store.deleting());
     }
 }

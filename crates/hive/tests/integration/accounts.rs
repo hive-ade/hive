@@ -578,3 +578,155 @@ async fn hive_makes_a_new_accounts_private_folder_and_deletes_only_its_own() {
     drop(app);
     assert!(daemon.wait_exit().success());
 }
+
+#[tokio::test]
+async fn typing_goes_on_while_a_large_accounts_folder_is_deleted() {
+    let env = crate::common::Env::new();
+    let mut daemon = env.daemon();
+    let mut app = env.connect(Role::App).await;
+    app.open_terminal(1, &env.path("home")).await;
+    app.input(1, "echo ok-(math 1 + 1)\r").await;
+    app.output_until(1, "ok-2").await;
+    let create = Control::CreateAccount {
+        name: "Work".into(),
+    };
+    let Control::Settings { settings, .. } = request(&mut app, create).await else {
+        panic!("not created");
+    };
+    let work = env.path("data/hive/accounts/work");
+    fill(&work);
+    let remove = Control::RemoveAccount {
+        config_dir: settings.claude.accounts[0].config_dir.clone(),
+        delete_folder: true,
+    };
+    app.send(0, remove).await;
+    let settings = |message: &Control| matches!(message, Control::Settings { .. });
+    let typed = ("echo ok-(math 2 + 2)\r", "ok-4");
+    app.typed_before(1, typed, settings).await;
+    // The answer still comes, once the folder is gone.
+    let (_, answer) = app.control().await;
+    let Control::Settings { settings, .. } = answer else {
+        panic!("not removed: {answer:?}");
+    };
+    assert!(settings.claude.accounts.is_empty());
+    assert!(!work.exists());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// Puts sessions enough in the account folder `work` that deleting them takes a while.
+fn fill(work: &Path) {
+    for dir in 0..150 {
+        let dir = work.join(format!("projects/{dir}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in 0..200 {
+            std::fs::write(dir.join(format!("{file}.jsonl")), "").unwrap();
+        }
+    }
+}
+
+/// The names in Hive's accounts folder `accounts`, sorted.
+fn names(accounts: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(accounts).unwrap();
+    let mut names: Vec<_> = entries
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Waits until the folder of the account `work`, being removed, is set aside to be deleted.
+async fn set_aside(accounts: &Path) {
+    for _ in 0..1000 {
+        if let [name] = &names(accounts)[..]
+            && name.starts_with(".work.deleting-")
+        {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("not set aside: {:?}", names(accounts));
+}
+
+/// A new account `Work` with sessions enough that deleting its folder takes a while, being
+/// removed (its folder set aside, the delete under way); the account's folder.
+async fn removing_work(app: &mut Conn, accounts: &Path) -> String {
+    let create = Control::CreateAccount {
+        name: "Work".into(),
+    };
+    let Control::Settings { settings, .. } = request(app, create).await else {
+        panic!("not created");
+    };
+    fill(&accounts.join("work"));
+    let config_dir = settings.claude.accounts[0].config_dir.clone();
+    let remove = Control::RemoveAccount {
+        config_dir: config_dir.clone(),
+        delete_folder: true,
+    };
+    app.send(0, remove).await;
+    set_aside(accounts).await;
+    config_dir
+}
+
+#[tokio::test]
+async fn a_save_still_listing_an_account_whose_folder_is_being_deleted_is_refused() {
+    let env = crate::common::Env::new();
+    let mut daemon = env.daemon();
+    let mut app = env.connect(Role::App).await;
+    let Control::Settings { settings, .. } = request(&mut app, Control::GetSettings).await else {
+        panic!("no settings");
+    };
+    let accounts = env.path("data/hive/accounts");
+    let work = removing_work(&mut app, &accounts).await;
+    // A save made before the removal answered (another app's, or after a `settings` it did not
+    // ask for), still listing the account: refused, while its folder is being deleted.
+    let mut listing = settings;
+    listing.claude.accounts = vec![Account {
+        name: "Work".into(),
+        config_dir: work.clone(),
+        hive_folder: true,
+    }];
+    let save = Control::SetSettings { settings: listing };
+    app.send(0, save).await;
+    let (_, refused) = app.control().await;
+    let message =
+        format!("{work} is being deleted: its account was removed, and it cannot be added again");
+    assert_eq!(refused, Control::SettingsFailed { message });
+    // The removal's answer, once the folder is gone: removed, and it stays so.
+    let (_, answer) = app.control().await;
+    let Control::Settings { settings, .. } = answer else {
+        panic!("not removed: {answer:?}");
+    };
+    assert!(settings.claude.accounts.is_empty());
+    assert!(names(&accounts).is_empty());
+    let Control::Settings { settings, .. } = request(&mut app, Control::GetSettings).await else {
+        panic!("no settings");
+    };
+    assert!(settings.claude.accounts.is_empty());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+#[tokio::test]
+async fn quitting_while_an_accounts_folder_is_deleted_ends_once_it_is_gone() {
+    let env = crate::common::Env::new();
+    let mut daemon = env.daemon();
+    let mut app = env.connect(Role::App).await;
+    let accounts = env.path("data/hive/accounts");
+    removing_work(&mut app, &accounts).await;
+    // The owner quits Hive meanwhile: the service waits for the delete before it ends.
+    app.send(0, Control::Bye { end: true }).await;
+    assert!(daemon.wait_exit().success());
+    assert!(names(&accounts).is_empty(), "{:?}", names(&accounts));
+    drop(app);
+    // A new account of its name is made by the next service.
+    let mut daemon = env.daemon();
+    let mut app = env.connect(Role::App).await;
+    let create = Control::CreateAccount {
+        name: "Work".into(),
+    };
+    let made = request(&mut app, create).await;
+    assert!(matches!(made, Control::Settings { .. }), "{made:?}");
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
