@@ -237,13 +237,6 @@ async fn the_app_uninstalls_hive_after_its_terminals_ended() {
         );
     }
 
-    // The shell gives way to a program the SIGHUP ends (fish mostly outlives the grace period
-    // and is killed, and the service does not wait for a killed process to go): so the
-    // service's own wait for the terminals' processes to go (`terminal::end_sessions`) ends
-    // with every one of them gone, before anything is removed.
-    app.input(1, "exec sh -c 'echo pid=$$; exec sleep 30'\r")
-        .await;
-    crate::terminal::printed_pid(&mut app, 1).await;
     // The diagnostics wait for the git resolved at start (D18.3): on macOS `xcrun`, and the
     // `xcodebuild` it may start, run in the background for up to 2 s, so without this they may
     // still be running when the processes are counted below.
@@ -282,7 +275,9 @@ async fn the_app_uninstalls_hive_after_its_terminals_ended() {
     // Its connection ends without a word, and nothing came back.
     assert!(hook.next().await.is_none());
     assert!(!home.has(".hive/usage.json"));
-    // Its terminals ended before anything was removed; only the service is left.
+    // Its terminals ended before anything was removed; only the service is left. Its shell
+    // (fish) mostly outlives the grace period after its SIGHUP and is killed: the service waits
+    // for it to go too (`terminal::end_sessions`).
     let pid = daemon.0.id() as i32;
     let left: Vec<_> = home
         .env

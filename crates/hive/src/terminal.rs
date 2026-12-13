@@ -37,6 +37,11 @@ pub use crate::windows::terminal::{Child, Pty, end_sessions, spawn};
 /// they are killed.
 pub(crate) const GRACE: Duration = Duration::from_secs(2);
 
+/// Time a terminal's processes get to be gone after the SIGKILL that ends the [`GRACE`]: the
+/// kernel takes a moment, longer on a loaded machine.
+#[cfg(unix)]
+const KILL_WAIT: Duration = Duration::from_secs(1);
+
 /// A running terminal, as kept in the service registry.
 pub struct Terminal {
     /// Session id of the shell (it is the session leader, so this is also its pid).
@@ -1369,18 +1374,43 @@ async fn feed(mut pty: OwnedWritePty, mut input: mpsc::UnboundedReceiver<Input>)
     }
 }
 
-/// Ends every process group in the given sessions: SIGHUP, then SIGKILL for
-/// whatever is still alive after [`GRACE`].
+/// Ends every process group in the given sessions: SIGHUP, then SIGKILL for whatever is still
+/// alive after [`GRACE`]. Returns once they are gone, or [`KILL_WAIT`] after the SIGKILL, saying
+/// which are still there then.
 #[cfg(unix)]
 pub async fn end_sessions(sessions: &[i32]) {
     signal(&in_sessions(sessions).await, Signal::SIGHUP);
-    let _ = tokio::time::timeout(GRACE, async {
+    let _ = gone(sessions, GRACE).await;
+    signal(&in_sessions(sessions).await, Signal::SIGKILL);
+    let _ = gone(sessions, KILL_WAIT).await;
+    let left = in_sessions(sessions).await;
+    left_message(&left)
+        .into_iter()
+        .for_each(|m| eprintln!("{m}"));
+}
+
+/// Waits until no process is left in `sessions`, at most `wait`.
+#[cfg(unix)]
+async fn gone(sessions: &[i32], wait: Duration) -> Result<(), tokio::time::error::Elapsed> {
+    tokio::time::timeout(wait, async {
         while !in_sessions(sessions).await.is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
-    .await;
-    signal(&in_sessions(sessions).await, Signal::SIGKILL);
+    .await
+}
+
+/// What is said of the processes still in a terminal's session once [`end_sessions`] gave up
+/// on them; nothing when there are none.
+#[cfg(unix)]
+fn left_message(left: &[procs::Proc]) -> Option<String> {
+    let named: Vec<String> = (left.iter())
+        .map(|p| format!("{} ({})", p.pid, p.comm))
+        .collect();
+    (!named.is_empty()).then(|| {
+        let named = named.join(", ");
+        format!("hive: warning: a terminal's processes are still running after SIGKILL: {named}")
+    })
 }
 
 /// The processes in `sessions`, read from `/proc` on a blocking thread (9.13).
@@ -1401,6 +1431,53 @@ fn signal(procs: &[procs::Proc], signal: Signal) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_that_ignores_the_hangup_is_killed_and_gone_once_it_is_ended() {
+        use std::os::unix::process::ExitStatusExt as _;
+        use tokio::io::AsyncReadExt as _;
+        // A session of its own (its PTY's) whose process ignores SIGHUP: only the SIGKILL after
+        // the grace period ends it.
+        let (mut pty, pts) = pty_process::open().unwrap();
+        let mut child = pty_process::Command::new("sh")
+            .args(["-c", "trap '' HUP; echo ready; exec sleep 30"])
+            .spawn(pts)
+            .unwrap();
+        let session = child.id().unwrap() as i32;
+        // Its trap is set once it says so.
+        let mut said = Vec::new();
+        while !String::from_utf8_lossy(&said).contains("ready") {
+            let mut buf = [0; 256];
+            let read = tokio::time::timeout(Duration::from_secs(10), pty.read(&mut buf)).await;
+            let n = read.unwrap().unwrap();
+            assert!(n > 0, "{said:?}");
+            said.extend_from_slice(&buf[..n]);
+        }
+        end_sessions(&[session]).await;
+        // Gone by the time it returns, as the SIGKILL left it (not yet waited for: a zombie,
+        // which is no process of the session).
+        let left = in_sessions(&[session]).await;
+        assert!(left.is_empty(), "{left:?}");
+        let status = child.wait().await.unwrap();
+        assert_eq!(status.signal(), Some(Signal::SIGKILL as i32));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_processes_left_after_the_kill_are_named_and_none_says_nothing() {
+        let proc = |pid, comm: &str| procs::Proc {
+            pid,
+            pgrp: pid,
+            session: 7,
+            comm: comm.into(),
+        };
+        assert_eq!(left_message(&[]), None);
+        let said = "hive: warning: a terminal's processes are still running after SIGKILL: \
+            7 (fish), 9 (sleep)";
+        let left = [proc(7, "fish"), proc(9, "sleep")];
+        assert_eq!(left_message(&left).as_deref(), Some(said));
+    }
 
     // Only a terminal's spawn makes one (12.5.3 on Windows).
     #[cfg(unix)]
