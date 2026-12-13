@@ -502,9 +502,9 @@ fn existing(dir: &Path, name: &str) -> io::Result<Option<PathBuf>> {
 
 /// `WorktreeRemove` hook: removes `worktree_path`, which must be a worktree directly under
 /// its repository's `.claude/worktrees/`, a real folder ([`check_worktrees_dir`]), and not
-/// itself a link.
+/// itself a link, named plainly ([`plain`]).
 pub fn hook_remove(payload: &Map<String, Value>) -> io::Result<()> {
-    let named = Path::new(field(payload, "worktree_path")?);
+    let named = plain(field(payload, "worktree_path")?)?;
     no_link(named)?;
     let path = canonical(named)?;
     let root = main_root(&path)?;
@@ -517,6 +517,18 @@ pub fn hook_remove(payload: &Map<String, Value>) -> io::Result<()> {
         )));
     }
     remove_path(&root, &path, false)
+}
+
+/// `path` as a worktree's own path: refused when it ends in a separator or has a `.` or `..`
+/// part, which [`no_link`] would look through (`x/` and `x/.` are where a link `x` leads).
+fn plain(path: &str) -> io::Result<&Path> {
+    let dots = |part: &str| matches!(part, "." | "..");
+    if path.ends_with(std::path::is_separator) || path.split(std::path::is_separator).any(dots) {
+        return Err(io::Error::other(format!(
+            "refusing to remove {path}: name the worktree by its own path"
+        )));
+    }
+    Ok(Path::new(path))
 }
 
 /// `git worktree remove`; without `force` a worktree with changes is kept. The branch stays.
@@ -652,6 +664,32 @@ fn git(dir: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 32.19: a payload path that ends in a separator or has `.` or `..` parts is refused
+    /// before it is resolved: `x/` or `x/.` would follow a link `x`.
+    #[test]
+    fn hook_remove_refuses_a_path_that_is_not_plain() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().display().to_string();
+        let sep = std::path::MAIN_SEPARATOR;
+        for path in [
+            format!("{base}{sep}x{sep}"),
+            format!("{base}{sep}x{sep}.{sep}y"),
+            format!("{base}{sep}x{sep}..{sep}y"),
+            format!("{base}{sep}x{sep}."),
+            format!("{base}{sep}x{sep}.."),
+            format!("{base}{sep}x/"),
+        ] {
+            let payload = serde_json::json!({ "worktree_path": path });
+            let err = hook_remove(payload.as_object().unwrap()).unwrap_err();
+            let said = format!("refusing to remove {path}: name the worktree by its own path");
+            assert_eq!(err.to_string(), said, "{path:?}");
+        }
+        // A plain path goes on to be resolved (here: there is nothing).
+        let payload = serde_json::json!({ "worktree_path": format!("{base}{sep}x") });
+        let err = hook_remove(payload.as_object().unwrap()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound, "{err}");
+    }
 
     #[test]
     fn names_follow_the_dialog_rule() {

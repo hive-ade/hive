@@ -329,6 +329,20 @@ impl State {
         };
         if drive.guest && !self.opener_drives(terminal, &drive) {
             self.give_back_now(terminal);
+            if !self.shared_now() {
+                self.tell_driver(terminal);
+            }
+        }
+    }
+
+    /// Tells the app driving `terminal` that it drives it, even when the service is no longer
+    /// shared, when [`State::tell_driving`] tells no one: sharing turned off gave it back
+    /// (32.19).
+    fn tell_driver(&self, terminal: u32) {
+        let driver = self.drives.get(terminal).and_then(|drive| drive.session);
+        let sessions = self.apps.all();
+        if let Some(session) = sessions.iter().find(|s| Some(s.id) == driver) {
+            self.tell_driving_to(session, terminal);
         }
     }
 

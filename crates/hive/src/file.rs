@@ -656,9 +656,27 @@ fn folder_in(dir: &Path, root: &Path, folder: &str) -> io::Result<PathBuf> {
 /// case-insensitive file system (macOS, `/mnt/c`) `.GIT` is `.git`.
 pub(crate) fn not_git(root: &Path, folder: PathBuf) -> io::Result<PathBuf> {
     if in_git(folder.strip_prefix(root).unwrap_or(&folder)) {
-        return Err(io::Error::other("Hive does not change what is inside .git"));
+        return Err(io::Error::other(InGit));
     }
     Ok(folder)
+}
+
+/// [`not_git`]'s refusal, told apart from any other failure ([`refused_in_git`]).
+#[derive(Debug)]
+pub(crate) struct InGit;
+
+impl std::fmt::Display for InGit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Hive does not change what is inside .git")
+    }
+}
+
+impl std::error::Error for InGit {}
+
+/// Whether `err` is [`not_git`]'s refusal: a review comment's file that resolves into `.git`
+/// now shows none of its lines (32.19).
+pub(crate) fn refused_in_git(err: &io::Error) -> bool {
+    err.get_ref().is_some_and(|inner| inner.is::<InGit>())
 }
 
 /// Whether one of the names in `path` is `.git`, in any case (as [`not_git`] tells).
@@ -672,13 +690,14 @@ pub(crate) fn in_git(path: &Path) -> bool {
 }
 
 /// Creates the empty file `name` in `folder` of the worktree at `dir` (empty: its root), never
-/// over an existing one (`O_EXCL`, which also refuses a symlink). The folder must resolve
-/// inside `dir`. Returns the new file's path relative to the worktree.
+/// over an existing one (`O_EXCL`, which also refuses a symlink), never named `.git` in any case
+/// (#56, in any folder). The folder must resolve inside `dir`. Returns the new file's path
+/// relative to the worktree.
 pub fn create(dir: &Path, folder: &str, name: &str) -> io::Result<String> {
     let name = file_name(name)?;
     let root = canonical(dir)?;
     let parent = folder_in(dir, &root, folder)?;
-    let path = parent.join(name);
+    let path = not_git(&root, parent.join(name))?;
     OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -689,13 +708,13 @@ pub fn create(dir: &Path, folder: &str, name: &str) -> io::Result<String> {
 }
 
 /// Creates the folder `name` (0755, less the umask) in `folder` of the worktree at `dir` (empty:
-/// its root), never over an existing entry. The folder must resolve inside `dir`. Returns the
-/// new folder's path relative to the worktree.
+/// its root), never over an existing entry, never named `.git` in any case (#56, in any folder).
+/// The folder must resolve inside `dir`. Returns the new folder's path relative to the worktree.
 pub fn create_folder(dir: &Path, folder: &str, name: &str) -> io::Result<String> {
     let name = file_name(name)?;
     let root = canonical(dir)?;
     let parent = folder_in(dir, &root, folder)?;
-    let path = parent.join(name);
+    let path = not_git(&root, parent.join(name))?;
     mode::folder(&mut fs::DirBuilder::new(), 0o755)
         .create(&path)
         .map_err(taken(name))?;
@@ -2524,6 +2543,41 @@ mod tests {
         );
     }
 
+    /// 32.19: no `.git` is made in a subfolder either (#56), in any case, as a file, a folder
+    /// or a rename's new name; a name that only starts like it is made.
+    #[cfg(unix)]
+    #[test]
+    fn no_git_is_made_in_a_subfolder() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("sub/a"), "a").unwrap();
+        std::fs::create_dir(dir.path().join("sub/d")).unwrap();
+        let refused = "Hive does not change what is inside .git";
+        let err = |r: io::Result<String>| r.unwrap_err().to_string();
+        for name in [".git", ".GIT", ".Git"] {
+            assert_eq!(err(create(dir.path(), "sub", name)), refused, "{name}");
+            assert_eq!(
+                err(create_folder(dir.path(), "sub", name)),
+                refused,
+                "{name}"
+            );
+            assert_eq!(err(rename(dir.path(), "sub/a", name)), refused, "{name}");
+            assert_eq!(err(rename(dir.path(), "sub/d", name)), refused, "{name}");
+            assert_eq!(err(create(dir.path(), "", name)), refused, "{name}");
+            assert_eq!(err(create_folder(dir.path(), "", name)), refused, "{name}");
+        }
+        let names: Vec<_> = std::fs::read_dir(dir.path().join("sub"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert_eq!(create(dir.path(), "sub", ".gitx").unwrap(), "sub/.gitx");
+        assert_eq!(
+            create_folder(dir.path(), "sub", ".git2").unwrap(),
+            "sub/.git2"
+        );
+    }
+
     #[test]
     fn a_failed_move_leaves_the_old_name_only() {
         let dir = tempfile::tempdir().unwrap();
@@ -2732,8 +2786,14 @@ mod tests {
         for path in [".git/config", "config", "git/config"] {
             let err = open_outside_git(dir.path(), path).unwrap_err();
             assert_eq!(err.to_string(), refused, "{path:?}");
+            assert!(refused_in_git(&err), "{path:?}");
             assert_eq!(text(open_inside(dir.path(), path).unwrap()), "[core]\n");
         }
+        // Told apart from any other failure, the same words included.
+        let outside = open_outside_git(dir.path(), "../x").unwrap_err();
+        assert!(!refused_in_git(&outside), "{outside}");
+        assert!(!refused_in_git(&io::Error::other(refused)));
+        assert!(!refused_in_git(&io::Error::from(io::ErrorKind::NotFound)));
         let notes = open_outside_git(dir.path(), "notes.txt").unwrap();
         assert_eq!(text(notes), "notes\n");
         assert!(open_outside_git(dir.path(), "gone.txt").unwrap().is_none());
