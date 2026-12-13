@@ -212,12 +212,10 @@ fn no_hook_or_filter_of_the_repository_runs() {
     let script = format!("#!/bin/sh\necho ran >> '{}'\ncat\n", spy.display());
     for hook in ["post-index-change", "reference-transaction"] {
         let hook = hooks.join(hook);
-        std::fs::write(&hook, &script).unwrap();
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::program::write_program(&hook, &script);
+        #[cfg(not(unix))]
+        std::fs::write(&hook, &script).unwrap();
     }
     let filter = format!("echo ran >> '{}'; cat", spy.display());
     run(&root, &["config", "filter.spy.clean", &filter]);

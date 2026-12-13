@@ -948,9 +948,7 @@ async fn a_text_search_cancelled_is_never_answered_and_its_git_is_killed() {
         real.display()
     );
     let git = dir.join("git");
-    std::fs::write(&git, script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&git, script);
     let rest = std::env::var_os("PATH").unwrap();
     let dirs = std::iter::once(dir.clone()).chain(std::env::split_paths(&rest));
     let path = std::env::join_paths(dirs).unwrap();

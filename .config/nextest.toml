@@ -1,0 +1,9 @@
+# The terminal load test measures echo times against bounds set for a quiet machine
+# (docs/architecture.md, Load test). Nextest runs every test binary of the run side by side, so
+# the integration binary's own turn (`common::Env::alone`) cannot keep another binary's tests
+# off the machine (a red mutants baseline, 2026-12-12: p95 51 ms beside `hive-plugins`' guest
+# deadline tests). All of nextest's threads: no other test starts while it runs, nor it while
+# another runs. `cargo test` runs one binary at a time, where `Env::alone` is enough.
+[[profile.default.overrides]]
+filter = 'binary_id(hive::integration) & test(=terminal::a_terminal_echoes_within_the_load_test_bounds_while_another_floods)'
+threads-required = "num-test-threads"

@@ -144,10 +144,8 @@ impl Env {
 
     /// A program `name` in `bin` running `script` under `sh`.
     fn program(&self, name: &str, script: &str) {
-        use std::os::unix::fs::PermissionsExt;
         let at = self.bin().join(name);
-        std::fs::write(&at, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::program::write_program(&at, format!("#!/bin/sh\n{script}\n"));
     }
 
     /// Where its programs are, first on its `PATH`.
@@ -1044,9 +1042,8 @@ async fn the_store_holds_exactly_its_most() {
 async fn a_program_that_cannot_start_or_be_read_fails() {
     let env = Env::new();
     // Found and runnable, but its interpreter is not there: the start itself fails.
-    env.program("broken", "");
     let broken = env.bin().join("broken");
-    std::fs::write(&broken, "#!/nonexistent/sh\n").unwrap();
+    crate::program::write_program(&broken, "#!/nonexistent/sh\n");
     let granted = current(process(&["broken"]));
     let run = json!({"program": "broken", "args": [], "cwd": env.at()});
     let Answer::Error(why) = env.ask(granted, "run", run).await else {

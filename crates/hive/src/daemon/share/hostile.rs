@@ -639,7 +639,9 @@ async fn a_reconnect_storm_leaves_no_seat_and_a_third_app_or_a_removed_person_is
     second.closed().await;
     lab.calm.closed().await;
     lab.owner.still_served().await;
-    assert!(lock(&state.share.guests).is_empty());
+    // Each seat is released by its connection's task after its socket closes, which can come
+    // after the client sees the close: waited for, as above.
+    eventually(|| lock(&state.share.guests).is_empty()).await;
     state.end_sharing();
 }
 
