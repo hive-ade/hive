@@ -853,8 +853,11 @@ async fn the_health_tick_runs_git_for_the_current_space_only_and_lists_nothing()
     let ticks = |k: usize| git.before(" for-each-ref ", k);
     let (start, n) = (git.count(" for-each-ref ") + 1, 3);
     let calls = ticks(start + n) - ticks(start);
-    // `root`'s one worktree, clean: its last commit and its status, nothing else.
-    assert_eq!(calls, 2 * n, "{n} ticks");
+    // `root`'s one worktree, clean: its last commit, the filter drivers its status turns off
+    // (R32.5.8: `config --get-regexp`, and `ls-files --stage` for its nested repositories) and
+    // its status, nothing else.
+    assert_eq!(calls, 4 * n, "{n} ticks");
+    assert!(git.count(" ls-files --stage ") >= n);
     // Not even when the projects were added: their worktrees were clean.
     assert_eq!(git.count("diff"), 0);
 
