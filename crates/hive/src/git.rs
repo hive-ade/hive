@@ -640,7 +640,6 @@ pub(crate) mod fake {
 
     /// A fake that does `act` with the calls naming `word`.
     pub fn on(word: &str, act: Act) -> Fake {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let at = dir.path().display();
         let real = real();
@@ -658,8 +657,7 @@ pub(crate) mod fake {
              exec '{real}' \"$@\"\n"
         );
         let git = dir.path().join("git");
-        std::fs::write(&git, script).unwrap();
-        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::program::write_program(&git, script);
         PROGRAM.set(Some(git.into_os_string()));
         Fake { dir }
     }

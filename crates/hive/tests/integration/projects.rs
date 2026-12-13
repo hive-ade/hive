@@ -600,8 +600,7 @@ async fn a_newer_search_stops_the_older_one() {
         pid.display(),
         real.display()
     );
-    std::fs::write(dir.join("git"), script).unwrap();
-    std::fs::set_permissions(dir.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::program::write_program(&dir.join("git"), script);
     let rest = std::env::var_os("PATH").unwrap();
     let path = std::iter::once(dir.clone()).chain(std::env::split_paths(&rest));
     let mut hive = repo.env.hive();
