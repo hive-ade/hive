@@ -655,7 +655,7 @@ mod tests {
             let mut files = changes::list(
                 &self.dir,
                 against.commit.as_deref(),
-                &crate::git::FiltersOff::none(),
+                &crate::git::FiltersOff::NONE,
             )
             .unwrap()
             .files;
@@ -705,7 +705,7 @@ mod tests {
         );
         // Kept across restarts, in Hive's folder: nothing inside `.git`.
         let again = Seen::new(repo.file.clone());
-        let mut files = changes::list(&repo.dir, None, &crate::git::FiltersOff::none())
+        let mut files = changes::list(&repo.dir, None, &crate::git::FiltersOff::NONE)
             .unwrap()
             .files;
         again.apply(&repo.path(), &head, &mut files);
@@ -845,7 +845,7 @@ mod tests {
         let repo = Repo::new();
         repo.write("a", "a2");
         repo.mark(&repo.head(), &["a"], true);
-        let listed = changes::list(&repo.dir, None, &crate::git::FiltersOff::none())
+        let listed = changes::list(&repo.dir, None, &crate::git::FiltersOff::NONE)
             .unwrap()
             .files;
         let paths = vec!["a".to_owned()];
@@ -899,7 +899,7 @@ mod tests {
         let mut files = changes::list(
             &repo.dir,
             against.commit.as_deref(),
-            &crate::git::FiltersOff::none(),
+            &crate::git::FiltersOff::NONE,
         )
         .unwrap()
         .files;
@@ -910,7 +910,7 @@ mod tests {
 
     fn mark_as(repo: &Repo, person: Person<'_>, paths: &[&str], seen: bool) {
         let head = repo.head();
-        let files = changes::list(&repo.dir, None, &crate::git::FiltersOff::none())
+        let files = changes::list(&repo.dir, None, &crate::git::FiltersOff::NONE)
             .unwrap()
             .files;
         let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
@@ -1000,7 +1000,7 @@ mod tests {
         std::fs::write(&repo.file, all.to_string()).unwrap();
         // Not read, not marked, and not rewritten by a change elsewhere.
         assert_eq!(marks_of(&repo, Person::Owner, &head), [None]);
-        let files = changes::list(&repo.dir, None, &crate::git::FiltersOff::none())
+        let files = changes::list(&repo.dir, None, &crate::git::FiltersOff::NONE)
             .unwrap()
             .files;
         let path = repo.path();
@@ -1039,7 +1039,7 @@ mod tests {
             let files = changes::list(
                 &repo.dir,
                 against.commit.as_deref(),
-                &crate::git::FiltersOff::none(),
+                &crate::git::FiltersOff::NONE,
             )
             .unwrap()
             .files;
@@ -1110,7 +1110,7 @@ mod tests {
         assert!(size >= with - without, "{size} {with} {without}");
         // Exactly at the room: kept, nothing of theirs goes.
         let exact = Seen::with_limits(repo.file.clone(), FILE_LIMIT, size);
-        let files = changes::list(&repo.dir, None, &crate::git::FiltersOff::none())
+        let files = changes::list(&repo.dir, None, &crate::git::FiltersOff::NONE)
             .unwrap()
             .files;
         let path = repo.path();
@@ -1136,7 +1136,7 @@ mod tests {
         repo.seen.forget(&[repo.path()]).unwrap();
         assert_eq!(repo.marks(&head), of(&[("a", None)]));
         let small = Seen::with_limit(repo.file.clone(), 16);
-        let files = changes::list(&repo.dir, None, &crate::git::FiltersOff::none())
+        let files = changes::list(&repo.dir, None, &crate::git::FiltersOff::NONE)
             .unwrap()
             .files;
         let err = small
@@ -1166,7 +1166,7 @@ mod tests {
         let files = changes::list(
             &repo.dir,
             branch.commit.as_deref(),
-            &crate::git::FiltersOff::none(),
+            &crate::git::FiltersOff::NONE,
         )
         .unwrap()
         .files;
@@ -1187,7 +1187,7 @@ mod tests {
             name: name.to_owned(),
             count,
         };
-        let mut files = changes::list(&repo.dir, None, &crate::git::FiltersOff::none())
+        let mut files = changes::list(&repo.dir, None, &crate::git::FiltersOff::NONE)
             .unwrap()
             .files;
         let others = vec![
@@ -1204,7 +1204,7 @@ mod tests {
         let marks: Vec<_> = files.iter().map(|f| f.seen).collect();
         assert_eq!(marks, [Some(Marked), Some(Changed), None]);
         // With no marks of anyone's in the list, none are named.
-        let mut none = changes::list(&repo.dir, None, &crate::git::FiltersOff::none())
+        let mut none = changes::list(&repo.dir, None, &crate::git::FiltersOff::NONE)
             .unwrap()
             .files;
         let nobody = asker(Person::Guest("erin"), vec![(Person::Guest("zed"), "zed")]);
@@ -1219,7 +1219,7 @@ mod tests {
         let many = (logins.iter())
             .map(|l| (Person::Guest(l), l.as_str()))
             .collect();
-        let mut files = changes::list(&repo.dir, None, &crate::git::FiltersOff::none())
+        let mut files = changes::list(&repo.dir, None, &crate::git::FiltersOff::NONE)
             .unwrap()
             .files;
         let owner = asker(Person::Owner, many);
@@ -1267,7 +1267,7 @@ mod tests {
         repo.write("a", "a2");
         mark_as(&repo, Person::Guest("bob"), &["a"], true);
         mark_as(&repo, Person::Guest("carol"), &["a"], true);
-        let files = changes::list(&repo.dir, None, &crate::git::FiltersOff::none())
+        let files = changes::list(&repo.dir, None, &crate::git::FiltersOff::NONE)
             .unwrap()
             .files;
         let path = repo.path();

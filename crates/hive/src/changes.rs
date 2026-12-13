@@ -720,7 +720,7 @@ fn git(dir: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
 /// `git <args>` in `dir`, a read Hive makes on its own ([`git::background`]: nothing fetched),
 /// with the repository's filters as they are (none of these reads goes through them).
 fn read(dir: &Path, args: &[&str], ok: &[i32]) -> io::Result<Vec<u8>> {
-    git::output_off(dir, &git::FiltersOff::none(), args, ok)
+    git::output_off(dir, &git::FiltersOff::NONE, args, ok)
 }
 
 #[cfg(test)]
@@ -974,7 +974,7 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
     #[test]
     fn a_folder_outside_git_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        let err = list(dir.path(), None, &crate::git::FiltersOff::none())
+        let err = list(dir.path(), None, &crate::git::FiltersOff::NONE)
             .unwrap_err()
             .to_string();
         assert!(err.starts_with("git status --porcelain=v2"), "{err}");
@@ -989,11 +989,11 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         let dir = tempfile::tempdir().unwrap();
         git(dir.path(), &["init", "-q"]).unwrap();
         std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
-        let expected = list(dir.path(), None, &crate::git::FiltersOff::none()).unwrap();
+        let expected = list(dir.path(), None, &crate::git::FiltersOff::NONE).unwrap();
         assert_eq!(expected.files.len(), 1);
         let hung = fake::on("status", Act::Hang);
         let started = std::time::Instant::now();
-        let err = list(dir.path(), None, &crate::git::FiltersOff::none()).unwrap_err();
+        let err = list(dir.path(), None, &crate::git::FiltersOff::NONE).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
         assert!(err.to_string().starts_with("git status "), "{err}");
         assert!(started.elapsed() < git::TIME_LIMIT * 2, "not killed");
@@ -1001,7 +1001,7 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         drop(hung);
         let held = fake::on("status", Act::Hold);
         let started = std::time::Instant::now();
-        let changes = list(dir.path(), None, &crate::git::FiltersOff::none()).unwrap();
+        let changes = list(dir.path(), None, &crate::git::FiltersOff::NONE).unwrap();
         assert!(
             started.elapsed() < git::TIME_LIMIT / 2,
             "waited for the holder"
@@ -1133,7 +1133,7 @@ garbage\0\
                 branch: Some("main".into()),
                 error: None,
                 // Only a listing turns them off.
-                off: git::FiltersOff::none(),
+                off: git::FiltersOff::NONE,
             }
         );
         let mut renamed = file("s", FileStatus::Renamed, (Some(0), Some(0)));
@@ -1339,7 +1339,7 @@ garbage\0\
             &seen,
         );
         assert_eq!(totals, None);
-        let why = list(&w, None, &crate::git::FiltersOff::none())
+        let why = list(&w, None, &crate::git::FiltersOff::NONE)
             .unwrap_err()
             .to_string();
         assert!(why.starts_with("git status --porcelain=v2"), "{why}");
@@ -1682,7 +1682,7 @@ garbage\0\
         assert!(used.since.is_none());
         assert_eq!(
             listed.files,
-            list(&root, None, &crate::git::FiltersOff::none())
+            list(&root, None, &crate::git::FiltersOff::NONE)
                 .unwrap()
                 .files
         );
@@ -1782,7 +1782,7 @@ garbage\0\
             base: DiffBase::Branch,
             branch: Some("main".into()),
             error: None,
-            off: git::FiltersOff::none(),
+            off: git::FiltersOff::NONE,
         };
         let turns = vec![TurnBase {
             session: "s".into(),

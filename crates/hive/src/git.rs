@@ -677,13 +677,8 @@ fn option_string(option: Vec<u8>) -> io::Result<OsString> {
     Ok(std::os::unix::ffi::OsStringExt::from_vec(option))
 }
 
-/// An option as an argument: only UTF-8 can be given on Windows.
 #[cfg(windows)]
-fn option_string(option: Vec<u8>) -> io::Result<OsString> {
-    String::from_utf8(option)
-        .map(OsString::from)
-        .map_err(|_| io::Error::other("cannot turn off a filter whose name is not UTF-8"))
-}
+use crate::windows::option_string;
 
 /// The `-c` options that turn off every filter driver the configuration of the repository at
 /// `dir` names ([`drivers`]).
@@ -757,7 +752,7 @@ fn parse_gitlinks(dir: &Path, out: &[u8]) -> Vec<PathBuf> {
 /// arrived from outside (an archive, a shared folder, one appearing in a followed group) runs
 /// none of its programs on Hive's health tick, Changes listing or open file's diff. A Git LFS
 /// file is then not cleaned into its pointer: its content in the worktree is compared with the
-/// pointer committed, so such a file whose stat data changed shows as changed. [`FiltersOff::none`]
+/// pointer committed, so such a file whose stat data changed shows as changed. [`FiltersOff::NONE`]
 /// (also the default) turns nothing off: an action of the user's keeps the repository's filters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FiltersOff(Vec<OsString>);
@@ -770,9 +765,7 @@ impl FiltersOff {
     }
 
     /// None turned off: the repository's filters run, as for an action of the user's.
-    pub fn none() -> Self {
-        Self(Vec::new())
-    }
+    pub const NONE: Self = Self(Vec::new());
 }
 
 /// [`output`] as a read Hive makes on its own ([`background`]: nothing fetched), with the
@@ -1495,7 +1488,7 @@ mod tests {
             let off = FiltersOff::of(&dir).unwrap();
             output_off(&dir, &off, &status, &[0]).unwrap();
             assert!(!spy.exists(), "the filter {name:?} ran");
-            output_off(&dir, &FiltersOff::none(), &status, &[0]).unwrap();
+            output_off(&dir, &FiltersOff::NONE, &status, &[0]).unwrap();
             assert!(spy.exists(), "the filter {name:?} never ran");
         }
     }
@@ -1528,6 +1521,22 @@ mod tests {
         let err = FiltersOff::of(dir).unwrap_err();
         assert_eq!(err.to_string(), "too many filter drivers to turn them off");
         assert_eq!((DRIVERS, OPTIONS_LIMIT), (256, 24_576));
+    }
+
+    /// The options' bytes, each counted with its `-c` and the spaces around them, reach
+    /// [`OPTIONS_LIMIT`] and no further: three drivers' 156 bytes of fields and 36 of `-c`, and
+    /// their names thrice.
+    #[test]
+    fn the_options_fit_their_limit_to_the_byte() {
+        let names = |last: usize| {
+            let names = [("a", 4000), ("b", 4000), ("c", last)];
+            let names = names.map(|(name, n)| name.repeat(n).into_bytes());
+            BTreeSet::from(names)
+        };
+        assert_eq!(3 * (4000 + 4000 + 128) + 156 + 36, OPTIONS_LIMIT);
+        assert_eq!(emptied(&names(128)).unwrap().len(), 18);
+        let err = emptied(&names(129)).unwrap_err();
+        assert_eq!(err.to_string(), "too many filter drivers to turn them off");
     }
 
     /// Only nested repositories checked out count against the most looked into: git looks into
@@ -1584,7 +1593,7 @@ mod tests {
         assert_eq!(args(command(tmp.path()).unwrap()), (none, false));
         let set = vec![Some(OsString::from("1"))];
         assert_eq!(args(background(tmp.path()).unwrap()), (set, true));
-        assert_eq!(FiltersOff::none(), FiltersOff::default());
+        assert_eq!(FiltersOff::NONE, FiltersOff::default());
     }
 
     #[test]

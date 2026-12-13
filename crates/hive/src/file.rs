@@ -3064,7 +3064,7 @@ mod tests {
 
     /// The changed files' paths and states.
     fn changed(root: &Path) -> Vec<(String, FileStatus)> {
-        let files = changes::list(root, None, &crate::git::FiltersOff::none())
+        let files = changes::list(root, None, &crate::git::FiltersOff::NONE)
             .unwrap()
             .files;
         files.into_iter().map(|f| (f.path, f.status)).collect()

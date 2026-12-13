@@ -319,7 +319,7 @@ fn numbers<const N: usize>(out: &[u8]) -> io::Result<[u64; N]> {
 
 /// `git <args>` in `dir`, a read Hive makes on its own ([`git::background`]: nothing fetched).
 fn git(dir: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
-    git::output_off(dir, &git::FiltersOff::none(), args, &[0])
+    git::output_off(dir, &git::FiltersOff::NONE, args, &[0])
 }
 
 /// The last status sent to the app, by worktree path, so only changes are sent again.
@@ -934,7 +934,7 @@ pub(crate) mod tests {
         run(dir, &["add", "m"]);
         assert_eq!(count(dir).unwrap(), totals(5, 5, 3));
         // What the Changes panel totals against HEAD.
-        let listed = changes::list(dir, None, &crate::git::FiltersOff::none()).unwrap();
+        let listed = changes::list(dir, None, &crate::git::FiltersOff::NONE).unwrap();
         let panel = totals(listed.changed, listed.added, listed.removed);
         assert_eq!(panel, totals(5, 5, 3));
         let status = read(dir, None, None).unwrap();

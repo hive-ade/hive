@@ -1726,6 +1726,14 @@ pub fn os_string(bytes: &[u8]) -> OsString {
     String::from_utf8_lossy(bytes).replace('/', r"\").into()
 }
 
+/// A `-c` option turning a filter driver off, as an argument: only UTF-8 can be given on
+/// Windows, so a driver whose name is not UTF-8 cannot be turned off (an error).
+pub fn option_string(option: Vec<u8>) -> io::Result<OsString> {
+    String::from_utf8(option)
+        .map(OsString::from)
+        .map_err(|_| io::Error::other("cannot turn off a filter whose name is not UTF-8"))
+}
+
 /// A plain open: Windows has no FIFO a measured file could turn into.
 pub fn open_nonblocking(path: &Path) -> io::Result<File> {
     File::open(path)
