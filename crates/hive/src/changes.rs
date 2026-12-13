@@ -1418,20 +1418,19 @@ garbage\0\
         };
         for base in [&head, &commit, &turn] {
             let (listed, _) = answer(&projects, snapshots, path.clone(), base, titles, &seen);
-            let Control::Changes { files, error, .. } = listed else {
-                panic!("{listed:?}");
-            };
-            assert_eq!(error, None);
-            assert!(files.iter().any(|file| file.path == "f"), "{files:?}");
+            let has_f = |files: &[ChangedFile]| files.iter().any(|file| file.path == "f");
+            let fine =
+                matches!(&listed, Control::Changes { files, error: None, .. } if has_f(files));
+            assert!(fine, "{listed:?}");
         }
         assert!(!spy.exists(), "a filter ran on a Changes listing");
         // `f` read as it is: the mark holds.
         let (listed, _) = answer(&projects, snapshots, path.clone(), &head, titles, &seen);
-        let Control::Changes { files, .. } = listed else {
-            panic!("{listed:?}");
+        let marked = |file: &ChangedFile| {
+            file.path == "f" && file.seen == Some(hive_protocol::SeenMark::Seen)
         };
-        let f = files.iter().find(|file| file.path == "f").unwrap();
-        assert_eq!(f.seen, Some(hive_protocol::SeenMark::Seen));
+        let held = matches!(&listed, Control::Changes { files, .. } if files.iter().any(marked));
+        assert!(held, "{listed:?}");
         crate::commit::stage(&root, &["f".to_owned()], true).unwrap();
         assert!(spy.exists(), "staging did not run the filter");
     }
