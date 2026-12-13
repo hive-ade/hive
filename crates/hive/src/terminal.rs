@@ -1383,10 +1383,7 @@ pub async fn end_sessions(sessions: &[i32]) {
     let _ = gone(sessions, GRACE).await;
     signal(&in_sessions(sessions).await, Signal::SIGKILL);
     let _ = gone(sessions, KILL_WAIT).await;
-    let left = in_sessions(sessions).await;
-    left_message(&left)
-        .into_iter()
-        .for_each(|m| eprintln!("{m}"));
+    eprint!("{}", left_message(&in_sessions(sessions).await));
 }
 
 /// Waits until no process is left in `sessions`, at most `wait`.
@@ -1400,17 +1397,20 @@ async fn gone(sessions: &[i32], wait: Duration) -> Result<(), tokio::time::error
     .await
 }
 
-/// What is said of the processes still in a terminal's session once [`end_sessions`] gave up
-/// on them; nothing when there are none.
+/// What is said (a line) of the processes still in a terminal's session once [`end_sessions`]
+/// gave up on them; nothing when there are none.
 #[cfg(unix)]
-fn left_message(left: &[procs::Proc]) -> Option<String> {
+fn left_message(left: &[procs::Proc]) -> String {
     let named: Vec<String> = (left.iter())
         .map(|p| format!("{} ({})", p.pid, p.comm))
         .collect();
-    (!named.is_empty()).then(|| {
-        let named = named.join(", ");
-        format!("hive: warning: a terminal's processes are still running after SIGKILL: {named}")
-    })
+    match named.is_empty() {
+        true => String::new(),
+        false => format!(
+            "hive: warning: a terminal's processes are still running after SIGKILL: {}\n",
+            named.join(", ")
+        ),
+    }
 }
 
 /// The processes in `sessions`, read from `/proc` on a blocking thread (9.13).
@@ -1492,11 +1492,11 @@ mod tests {
             session: 7,
             comm: comm.into(),
         };
-        assert_eq!(left_message(&[]), None);
+        assert_eq!(left_message(&[]), "");
         let said = "hive: warning: a terminal's processes are still running after SIGKILL: \
-            7 (fish), 9 (sleep)";
+            7 (fish), 9 (sleep)\n";
         let left = [proc(7, "fish"), proc(9, "sleep")];
-        assert_eq!(left_message(&left).as_deref(), Some(said));
+        assert_eq!(left_message(&left), said);
     }
 
     // Only a terminal's spawn makes one (12.5.3 on Windows).
