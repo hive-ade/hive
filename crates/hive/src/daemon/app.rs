@@ -1156,7 +1156,9 @@ pub(super) async fn app_frame(
             state.comments(session, path, add);
         }
         Ok(Control::ResolveComment { path, id, resolved }) => {
-            state.comments(session, path, comments::Request::Resolve { id, resolved });
+            let by = state.asking(session);
+            let resolve = comments::Request::Resolve { id, resolved, by };
+            state.comments(session, path, resolve);
         }
         Ok(Control::DeleteComment { path, id }) => {
             let by = state.asking(session);
