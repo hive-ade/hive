@@ -320,7 +320,7 @@ impl State {
                 // Its writer counts the replay down from the first byte: registered before any
                 // is queued.
                 let register = |queue| session.spectating.drive(channel, (terminal, queue));
-                if output.reattach(session.terminal.clone(), (channel, from), register) {
+                if output.reattach(session.terminal.clone(), (channel, from), &register) {
                     session.channels().map(channel, terminal);
                     self.reattached(terminal, session);
                     return;

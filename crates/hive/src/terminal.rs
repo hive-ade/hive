@@ -490,7 +490,7 @@ impl Output {
         &self,
         to: mpsc::UnboundedSender<Frame>,
         (channel, from): (u32, u64),
-        register: impl FnOnce(Queue),
+        register: &dyn Fn(Queue),
     ) -> bool {
         let mut sink = self.sink();
         let Some(ring) = &sink.ring else {
@@ -520,7 +520,7 @@ impl Output {
     /// the app that drove, `was`, watches it from the ring's end, having been sent all of it.
     /// False, and nothing changed, for a terminal with no ring. What `to`'s queue holds of it
     /// ([`Output::queue`]) is given to `register` before any of the replay is queued (32.8p).
-    pub fn drive(&self, to: Driver, was: Option<Watcher>, register: impl FnOnce(Queue)) -> bool {
+    pub fn drive(&self, to: Driver, was: Option<Watcher>, register: &dyn Fn(Queue)) -> bool {
         let mut sink = self.sink();
         let Some(ring) = &sink.ring else {
             return false;
@@ -1952,14 +1952,14 @@ mod tests {
             assert!(requeued.is_empty());
             *registered.borrow_mut() = Some(queue);
         };
-        assert!(kept.reattach(again.clone(), (3, 1), register));
+        assert!(kept.reattach(again.clone(), (3, 1), &register));
         assert_eq!(requeued.len(), 1);
         let after = registered.take().unwrap();
         assert_eq!((before.queued(), after.queued()), (3, 2));
         before.written(3);
         assert_eq!((before.queued(), after.queued()), (0, 2));
         // Attached already by this app: nothing replayed, its count as it was.
-        assert!(kept.reattach(again.clone(), (3, 0), drop));
+        assert!(kept.reattach(again.clone(), (3, 0), &drop));
         assert_eq!((requeued.len(), kept.queue().queued()), (1, 2));
         // Detached, it counts nothing: a pump waiting on the gone app's queue goes on.
         assert!(flows(kept.send(&vec![b'z'; HIGH_WATER - 2])).await);
@@ -2021,7 +2021,7 @@ mod tests {
         // Attached again (26.16) by an app that has it all: nothing replayed, and output
         // reaches the new app, under the window afresh.
         let (again, mut requeued) = mpsc::unbounded_channel();
-        assert!(output.reattach(again, (3, total), drop));
+        assert!(output.reattach(again, (3, total), &drop));
         assert!(flows(output.send(&vec![b'f'; HIGH_WATER])).await);
         output.control(&hive_protocol::Control::CloseTerminal);
         let send = output.send(b"g");
@@ -2063,7 +2063,7 @@ mod tests {
         let (start, end) = (over as u64, (RING + over) as u64);
         let attach = |from: u64| {
             let (app, mut queued) = mpsc::unbounded_channel();
-            assert!(output.reattach(app.clone(), (5, from), drop));
+            assert!(output.reattach(app.clone(), (5, from), &drop));
             output.detach(&app);
             replayed(&mut queued)
         };
@@ -2093,7 +2093,7 @@ mod tests {
         }
         // The replay counts against the window: past the high water, the program waits.
         let (app, mut queued) = mpsc::unbounded_channel();
-        assert!(output.reattach(app.clone(), (5, 0), drop));
+        assert!(output.reattach(app.clone(), (5, 0), &drop));
         let send = output.send(b"x");
         tokio::pin!(send);
         assert!(waits(&mut send).await);
@@ -2103,7 +2103,7 @@ mod tests {
         let last = replayed(&mut queued).pop();
         assert_eq!(last, Some((5, Ok(b"x".to_vec()))));
         // Attached already by this app: nothing is replayed, the window stays.
-        assert!(output.reattach(app.clone(), (5, 0), drop));
+        assert!(output.reattach(app.clone(), (5, 0), &drop));
         assert!(queued.try_recv().is_err());
         assert_eq!(output.pace.borrow().unacked, 1);
         assert!(flows(output.send(b"y")).await);
@@ -2113,7 +2113,7 @@ mod tests {
         // attached.
         let (new, mut new_queued) = mpsc::unbounded_channel();
         let from = end + 2 - 1;
-        assert!(output.reattach(new.clone(), (9, from), drop));
+        assert!(output.reattach(new.clone(), (9, from), &drop));
         assert_eq!(replayed(&mut new_queued), [(9, Ok(b"y".to_vec()))]);
         assert_eq!(output.pace.borrow().unacked, 1);
         output.detach(&app);
@@ -2135,7 +2135,7 @@ mod tests {
         let output = Output::new(1, frames.clone(), false);
         // Nothing to reattach: it is not taken by another app.
         let (other, mut other_queued) = mpsc::unbounded_channel();
-        assert!(!output.reattach(other, (1, 0), drop));
+        assert!(!output.reattach(other, (1, 0), &drop));
         assert!(other_queued.try_recv().is_err());
         assert_eq!(output.kept(Ring::end), None);
         drop(queued);
@@ -2237,7 +2237,7 @@ mod tests {
             frames: frames.clone(),
             channel: 3,
         };
-        assert!(!plain.drive(driver(&to), None, drop));
+        assert!(!plain.drive(driver(&to), None, &drop));
         // Watched from the start, then handed over: what its window had no room for comes.
         let output = Output::new(1, frames, true);
         let (watching, mut watched) = mpsc::unbounded_channel();
@@ -2266,7 +2266,7 @@ mod tests {
             queued: Arc::default(),
         };
         assert!(output.watch(another, u64::MAX));
-        assert!(output.drive(driver(&watching), None, drop));
+        assert!(output.drive(driver(&watching), None, &drop));
         assert!(flows(output.send(b"on")).await);
         caught_up(&output);
         let frame = others.try_recv().unwrap();
@@ -2290,7 +2290,7 @@ mod tests {
             frames: next,
             channel: 6,
         };
-        assert!(output.drive(other, Some(was), drop));
+        assert!(output.drive(other, Some(was), &drop));
         while others.try_recv().is_ok() {}
         while watched.try_recv().is_ok() {}
         // A chunk large enough not to wait for their queues.
@@ -2316,7 +2316,7 @@ mod tests {
         // Its count is given before any of the replay is queued (only the reset is), with all of
         // the replay in it (32.8p).
         let register = |queue: Queue| assert_eq!((late_rx.len(), queue.queued()), (1, RING));
-        assert!(behind.drive(driver(&late), None, register));
+        assert!(behind.drive(driver(&late), None, &register));
         assert!(late_rx.len() > 1);
         let first = late_rx.try_recv().unwrap().to_control().unwrap();
         assert!(
