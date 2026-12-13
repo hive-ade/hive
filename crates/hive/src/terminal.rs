@@ -1432,20 +1432,18 @@ fn signal(procs: &[procs::Proc], signal: Signal) {
 mod tests {
     use super::*;
 
+    /// How `script`, run by `sh` in a session of its own (its PTY's), ended under
+    /// [`end_sessions`], once it printed `ready`; none of its processes is left when that returns
+    /// (a killed one not yet waited for is a zombie, which is no process of the session).
     #[cfg(unix)]
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_session_that_ignores_the_hangup_is_killed_and_gone_once_it_is_ended() {
-        use std::os::unix::process::ExitStatusExt as _;
+    async fn ended(script: &str) -> std::process::ExitStatus {
         use tokio::io::AsyncReadExt as _;
-        // A session of its own (its PTY's) whose process ignores SIGHUP: only the SIGKILL after
-        // the grace period ends it.
         let (mut pty, pts) = pty_process::open().unwrap();
         let mut child = pty_process::Command::new("sh")
-            .args(["-c", "trap '' HUP; echo ready; exec sleep 30"])
+            .args(["-c", script])
             .spawn(pts)
             .unwrap();
         let session = child.id().unwrap() as i32;
-        // Its trap is set once it says so.
         let mut said = Vec::new();
         while !String::from_utf8_lossy(&said).contains("ready") {
             let mut buf = [0; 256];
@@ -1454,13 +1452,35 @@ mod tests {
             assert!(n > 0, "{said:?}");
             said.extend_from_slice(&buf[..n]);
         }
+        // Read to the end, as the service does: macOS holds a process exiting with output its
+        // terminal still has to write.
+        let drain = tokio::spawn(async move {
+            let mut buf = [0; 256];
+            while matches!(pty.read(&mut buf).await, Ok(n) if n > 0) {}
+        });
         end_sessions(&[session]).await;
-        // Gone by the time it returns, as the SIGKILL left it (not yet waited for: a zombie,
-        // which is no process of the session).
         let left = in_sessions(&[session]).await;
         assert!(left.is_empty(), "{left:?}");
-        let status = child.wait().await.unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
+        drain.abort();
+        status.unwrap().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_that_ignores_the_hangup_is_killed_and_gone_once_it_is_ended() {
+        use std::os::unix::process::ExitStatusExt as _;
+        // Only the SIGKILL after the grace period ends it.
+        let status = ended("trap '' HUP; echo ready; exec sleep 30").await;
         assert_eq!(status.signal(), Some(Signal::SIGKILL as i32));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_that_ends_on_its_hangup_is_given_the_grace_period() {
+        // Its `sleep` hung up, it takes a moment to end on its own, well within [`GRACE`].
+        let script = "trap 'sleep 0.3; exit 3' HUP; echo ready; while :; do sleep 1; done";
+        assert_eq!(ended(script).await.code(), Some(3));
     }
 
     #[cfg(unix)]
