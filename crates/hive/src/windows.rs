@@ -390,7 +390,7 @@ pub mod terminal {
     use hive_protocol::TerminalShell;
     use tokio::io::AsyncWriteExt;
     use tokio::net::windows::named_pipe::NamedPipeServer;
-    use tokio::sync::{mpsc, watch};
+    use tokio::sync::watch;
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::System::Console::{
         COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole,
@@ -411,7 +411,7 @@ pub mod terminal {
     use windows_sys::core::HRESULT;
 
     use super::{check, instance, owned, process_user};
-    use crate::terminal::{GRACE, Input, LastOutput, Terminal, conpty};
+    use crate::terminal::{GRACE, Input, LastOutput, Terminal, Typed, Typing, conpty, typing};
     use crate::watch::Watch;
 
     /// The exit code of the processes still running once their terminal's grace is over.
@@ -527,7 +527,7 @@ pub mod terminal {
         bin_dir: &Path,
         env: &[(&'static str, String)],
         shell: TerminalShell,
-    ) -> Result<(Terminal, mpsc::UnboundedSender<Input>, Pty, Child), String> {
+    ) -> Result<(Terminal, Typing, Pty, Child), String> {
         let own = [
             ("HIVE_TERMINAL_ID", id.to_string()),
             ("TERM", "xterm-256color".into()),
@@ -539,8 +539,8 @@ pub mod terminal {
         let started = start(WINDOWS, cwd, size(cols, rows), bin_dir, set, shell);
         let (session, console, output, pipe, child) =
             started.map_err(|err| format!("cannot start a terminal in {cwd}: {err}"))?;
-        let (input, input_rx) = mpsc::unbounded_channel();
-        tokio::spawn(feed(pipe, console, input_rx));
+        let (input, typed) = typing();
+        tokio::spawn(feed(pipe, console, typed));
         let terminal = Terminal {
             session,
             watch: Watch::default(),
@@ -765,11 +765,7 @@ pub mod terminal {
     }
 
     /// Writes typing to the console and resizes it, until the terminal is dropped.
-    async fn feed(
-        mut pipe: NamedPipeServer,
-        console: Weak<Console>,
-        mut input: mpsc::UnboundedReceiver<Input>,
-    ) {
+    async fn feed(mut pipe: NamedPipeServer, console: Weak<Console>, mut input: Typed) {
         while let Some(input) = input.recv().await {
             match input {
                 // A closed console fails every write.
@@ -1074,7 +1070,7 @@ pub mod terminal {
 
             let user = process_user(std::process::id()).unwrap();
             let (ours, mut host) = pipe(&pipe_name(), &user, true).unwrap();
-            let (input, typed) = mpsc::unbounded_channel();
+            let (input, typed) = typing();
             // No console: its terminal ended.
             let fed = tokio::spawn(feed(ours, Weak::new(), typed));
             input.send(Input::Resize { cols: 1, rows: 1 }).unwrap();
@@ -1098,7 +1094,7 @@ pub mod terminal {
         struct Shell {
             dir: tempfile::TempDir,
             session: i32,
-            input: mpsc::UnboundedSender<Input>,
+            input: Typing,
             child: Child,
             output: Arc<Mutex<String>>,
         }

@@ -45,15 +45,33 @@ impl Ring {
     /// The bytes from offset `from` to the end, when `from` is still held (`start()..=end()`);
     /// `None` otherwise, when the reader missed bytes that are gone.
     pub fn since(&self, from: u64) -> Option<Vec<u8>> {
+        self.read(from, usize::MAX)
+    }
+
+    /// How many bytes from offset `from` on are held, when `from` is (`start()..=end()`), as
+    /// [`Ring::since`] would give them, without copying any.
+    pub fn held(&self, from: u64) -> Option<usize> {
         let skip = usize::try_from(from.checked_sub(self.start())?).ok()?;
-        (from <= self.end).then(|| self.bytes.range(skip..).copied().collect())
+        (from <= self.end).then(|| self.bytes.len() - skip)
     }
 
     /// At most `max` bytes from offset `from` on, when `from` is still held, as
     /// [`Ring::since`]: a watcher's share of its window (29.14), never a copy of the whole ring.
+    /// Copied from the ring's two halves in bulk (R32.1.8), not byte by byte.
     pub fn read(&self, from: u64, max: usize) -> Option<Vec<u8>> {
-        let skip = usize::try_from(from.checked_sub(self.start())?).ok()?;
-        (from <= self.end).then(|| self.bytes.range(skip..).take(max).copied().collect())
+        let held = self.held(from)?;
+        let skip = self.bytes.len() - held;
+        let (front, back) = self.bytes.as_slices();
+        // What of each half comes from `skip` on: the front's tail, or only the back's.
+        let back_skip = skip.saturating_sub(front.len());
+        let front = front.get(skip..).unwrap_or_default();
+        let back = back.get(back_skip..).unwrap_or_default();
+        let first = max.min(front.len());
+        let second = (max - first).min(back.len());
+        let mut bytes = Vec::with_capacity(first + second);
+        bytes.extend_from_slice(front.get(..first).unwrap_or_default());
+        bytes.extend_from_slice(back.get(..second).unwrap_or_default());
+        Some(bytes)
     }
 }
 
@@ -98,6 +116,28 @@ mod tests {
         // Before the start, or past the end: not held.
         assert_eq!(ring.read(1, 4), None);
         assert_eq!(ring.read(7, 4), None);
+    }
+
+    #[test]
+    fn reads_across_the_rings_wrap_copy_both_halves() {
+        let mut ring = Ring::new(8);
+        ring.push(b"abcdefgh");
+        ring.push(b"ijk");
+        // The oldest bytes went from the front and the new ones wrapped around: two halves.
+        let (front, back) = ring.bytes.as_slices();
+        assert!(!front.is_empty() && !back.is_empty(), "{front:?} {back:?}");
+        assert_eq!((ring.start(), ring.end()), (3, 11));
+        assert_eq!(ring.since(3).unwrap(), b"defghijk");
+        // From inside either half, across the wrap or not, and cut at `max` in either half.
+        for from in 3..=11 {
+            for max in 0..=9 {
+                let all = &b"defghijk"[(from - 3) as usize..];
+                let want = &all[..max.min(all.len())];
+                assert_eq!(ring.read(from, max).unwrap(), want, "from {from} max {max}");
+            }
+            assert_eq!(ring.held(from), Some(11 - from as usize));
+        }
+        assert_eq!((ring.held(2), ring.held(12)), (None, None));
     }
 
     #[test]

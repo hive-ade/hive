@@ -432,12 +432,9 @@ pub fn fake_terminal(
     session: &Session,
     (id, channel): (u32, u32),
     cwd: &str,
-) -> (
-    tokio::sync::mpsc::UnboundedReceiver<crate::terminal::Input>,
-    crate::terminal::Output,
-) {
+) -> (crate::terminal::Typed, crate::terminal::Output) {
     let output = crate::terminal::Output::new(channel, session.terminal.clone(), true);
-    let (input, typed) = tokio::sync::mpsc::unbounded_channel();
+    let (input, typed) = crate::terminal::typing();
     state.inputs().insert(id, (input, output.clone()));
     session.channels().map(channel, id);
     let entry = hive_protocol::multiplayer::SharedTerminal {

@@ -209,7 +209,9 @@ impl State {
             channel,
         };
         // It has a ring (above), and rings are never taken away.
-        let _ = output.drive(driver, watcher);
+        if let Some(queue) = output.drive(driver, watcher) {
+            to.spectating.drive(channel, (terminal, queue));
+        }
         let drive = self.drive_of(to);
         if let Some(listed) = self.listed().get_mut(&terminal) {
             listed.driver.clone_from(&drive.login);

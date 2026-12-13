@@ -229,7 +229,9 @@ impl State {
     }
 
     /// Queues input or a resize of `session`'s terminal `channel`; ignored once the terminal is
-    /// gone, or when the session does not know it.
+    /// gone, or when the session does not know it. Input its program has not read up to
+    /// [`terminal::INPUT_CAP`] refuses more: the session is told on that channel (Q17), its app
+    /// shows it.
     pub(super) fn input(&self, session: &Session, channel: u32, input: Input) {
         // Only its driver's reaches it (29.14b): anyone else's is dropped.
         let Some(terminal) = self.terminal_typed(session, channel) else {
@@ -238,8 +240,13 @@ impl State {
         if !self.drives(session, terminal) {
             return;
         }
-        if let Some((terminal, _)) = self.inputs().get(&terminal) {
-            let _ = terminal.send(input);
+        let refused = match self.inputs().get(&terminal) {
+            Some((typing, _)) => typing.send(input).err(),
+            None => None,
+        };
+        if let Some(message) = refused {
+            let message = message.to_owned();
+            self.reply(session, channel, &Control::Error { message });
         }
     }
 
@@ -310,8 +317,9 @@ impl State {
                 if self.attach_watching(session, (channel, terminal), &output, from) {
                     return;
                 }
-                if output.reattach(session.terminal.clone(), channel, from) {
+                if let Some(queue) = output.reattach(session.terminal.clone(), channel, from) {
                     session.channels().map(channel, terminal);
+                    session.spectating.drive(channel, (terminal, queue));
                     self.reattached(terminal, session);
                     return;
                 }
@@ -440,6 +448,7 @@ impl State {
                             terminals.insert(id, terminal);
                             session.channels().map(channel, id);
                             let output = terminal::Output::new(channel, frames, kept);
+                            session.spectating.drive(channel, (id, output.queue()));
                             self.inputs().insert(id, (input, output.clone()));
                             // A shared service's has a ring, to be watched (29.14a): asked once
                             // it is in `inputs`, so sharing turning on meanwhile (`ring_all`)
@@ -694,6 +703,7 @@ impl State {
             let watched = session.spectating.channel_of(id);
             watched.map(|channel| session.spectating.stop(channel));
             session.channels().unmap(id);
+            session.spectating.forget(id);
         }
         self.foreign().remove(&id);
         self.listed().remove(&id);
@@ -891,7 +901,7 @@ mod tests {
         kept: bool,
     ) -> terminal::Output {
         let output = terminal::Output::new(channel, frames.clone(), kept);
-        let (input, _) = mpsc::unbounded_channel();
+        let (input, _) = terminal::typing();
         state.inputs().insert(channel, (input, output.clone()));
         if kept {
             state.kept().insert(channel, place(channel, 0));
@@ -986,7 +996,7 @@ mod tests {
         state.attach(&guest, 2, 0).await;
         assert!(guest_replayed.try_recv().is_err());
         // Nor types in it, acknowledges or closes it; the owner's app does, by its id.
-        let (input, mut typed) = mpsc::unbounded_channel();
+        let (input, mut typed) = terminal::typing();
         state.inputs().insert(5, (input, kept.clone()));
         state.input(&guest, 5, Input::Data("x".into()));
         state.ack(&guest, 5, 1);
@@ -1057,7 +1067,7 @@ mod tests {
         let (owner, mut owner_rx, _) = super::super::test_app(&state, None);
         let (bob, _, _) = super::super::test_guest(&state, ShareRole::Collaborator, None);
         // A process leading its own session, as a terminal's shell does.
-        let (_pty, pts) = pty_process::open().unwrap();
+        let (_pty, pts) = terminal::open_pty().unwrap();
         let mut child = pty_process::Command::new("sleep")
             .arg("30")
             .spawn(pts)
@@ -1070,7 +1080,7 @@ mod tests {
             claude_dir: None,
         };
         state.terminals.lock().await.insert(5, terminal);
-        let (input, mut typed) = mpsc::unbounded_channel();
+        let (input, mut typed) = terminal::typing();
         let (frames, _) = mpsc::unbounded_channel();
         let output = terminal::Output::new(1, frames, false);
         state.inputs().insert(5, (input, output));
@@ -1150,9 +1160,9 @@ mod tests {
         session: &Session,
         id: u32,
         cwd: &str,
-    ) -> (mpsc::UnboundedReceiver<Input>, terminal::Output) {
+    ) -> (terminal::Typed, terminal::Output) {
         let output = terminal::Output::new(id, session.terminal.clone(), true);
-        let (input, typed) = mpsc::unbounded_channel();
+        let (input, typed) = terminal::typing();
         state.inputs().insert(id, (input, output.clone()));
         state.kept().insert(id, place(id, 0));
         session.channels().map(id, id);

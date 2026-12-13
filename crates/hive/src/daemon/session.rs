@@ -207,8 +207,15 @@ pub(super) struct Session {
 /// [`Channels`] mapping: the terminal stays its driver's to attach and type in. A terminal
 /// unwatched keeps its count while its queue still holds some of it, and a new watch of it
 /// starts from there, so watching it again and again never queues more than one window.
+///
+/// It also counts down what its queue holds of each terminal it drives (32.8p), by the channel
+/// it knows it by: the count that paces that terminal's PTY ([`crate::terminal::Queue`]).
 #[derive(Default)]
-pub(super) struct Watched(Mutex<HashMap<u32, Watch>>);
+pub(super) struct Watched {
+    watches: Mutex<HashMap<u32, Watch>>,
+    /// The terminals it drives, by channel: the terminal's id and its output's count.
+    driven: Mutex<HashMap<u32, (u32, crate::terminal::Queue)>>,
+}
 
 /// One channel's watch: the terminal, what of it is queued, and whether it is still watched (or
 /// only counted down until its queue is written).
@@ -233,7 +240,7 @@ impl Watched {
         channel: u32,
         (terminal, output): (u32, Option<crate::terminal::Output>),
     ) -> Arc<std::sync::atomic::AtomicUsize> {
-        let mut watches = lock(&self.0);
+        let mut watches = lock(&self.watches);
         let earlier = watches.values().find(|w| w.terminal == terminal);
         let queued = earlier.map(|w| w.queued.clone()).unwrap_or_default();
         let watch = Watch {
@@ -255,7 +262,7 @@ impl Watched {
         channel: u32,
         (terminal, output): (u32, crate::terminal::Output),
     ) -> Arc<std::sync::atomic::AtomicUsize> {
-        let mut watches = lock(&self.0);
+        let mut watches = lock(&self.watches);
         let earlier = watches.get(&channel).filter(|w| w.terminal == terminal);
         let queued = earlier.map(|w| w.queued.clone()).unwrap_or_default();
         let watch = Watch {
@@ -272,7 +279,7 @@ impl Watched {
     /// Its own terminal on `channel` is no longer only watched (29.14b): it drives it again, or
     /// it is gone. What its queue still holds stays counted until written.
     pub(super) fn disown(&self, channel: u32) {
-        let mut watches = lock(&self.0);
+        let mut watches = lock(&self.watches);
         if let Some(watch) = watches.get_mut(&channel).filter(|w| w.own) {
             watch.watching = false;
             watch.own = false;
@@ -284,7 +291,7 @@ impl Watched {
 
     /// The channels of its own terminals it only watches (29.14b), with their terminals.
     pub(super) fn owned(&self) -> Vec<(u32, u32)> {
-        let watches = lock(&self.0);
+        let watches = lock(&self.watches);
         let own = watches.iter().filter(|(_, w)| w.watching && w.own);
         own.map(|(channel, w)| (*channel, w.terminal)).collect()
     }
@@ -292,7 +299,7 @@ impl Watched {
     /// Stops watching `channel`'s terminal: which one, `None` when none was. What its queue
     /// still holds stays counted until written.
     pub(super) fn stop(&self, channel: u32) -> Option<u32> {
-        let mut watches = lock(&self.0);
+        let mut watches = lock(&self.watches);
         let watch = watches.get_mut(&channel).filter(|w| w.watching && !w.own)?;
         watch.watching = false;
         let terminal = watch.terminal;
@@ -304,7 +311,7 @@ impl Watched {
 
     /// The terminal `channel` watches.
     pub(super) fn terminal(&self, channel: u32) -> Option<u32> {
-        let watches = lock(&self.0);
+        let watches = lock(&self.watches);
         watches
             .get(&channel)
             .filter(|w| w.watching && !w.own)
@@ -319,12 +326,12 @@ impl Watched {
     /// Whether `channel` is a watch's, or an earlier one's whose output its queue still holds:
     /// not to be given to another watch, whose count it would take.
     pub(super) fn holds(&self, channel: u32) -> bool {
-        lock(&self.0).contains_key(&channel)
+        lock(&self.watches).contains_key(&channel)
     }
 
     /// The channel `terminal` is watched on.
     pub(super) fn channel_of(&self, terminal: u32) -> Option<u32> {
-        let watches = lock(&self.0);
+        let watches = lock(&self.watches);
         let watching = watches
             .iter()
             .find(|(_, w)| w.watching && !w.own && w.terminal == terminal);
@@ -333,7 +340,7 @@ impl Watched {
 
     /// The channels watched.
     pub(super) fn channels(&self) -> Vec<u32> {
-        let watches = lock(&self.0);
+        let watches = lock(&self.watches);
         watches
             .iter()
             .filter(|(_, w)| w.watching && !w.own)
@@ -344,8 +351,13 @@ impl Watched {
     /// Its writer wrote `bytes` of `channel`'s output; a channel no longer watched is forgotten
     /// once it is all written.
     /// A terminal whose queue is all written is pumped again, watched on this channel or not.
+    /// One it drives on `channel` is told too ([`crate::terminal::Queue::written`]).
     pub(super) fn written(&self, channel: u32, bytes: usize) {
-        let mut watches = lock(&self.0);
+        let driven = lock(&self.driven).get(&channel).map(|(_, q)| q.clone());
+        if let Some(queue) = driven {
+            queue.written(bytes);
+        }
+        let mut watches = lock(&self.watches);
         let Some(watch) = watches.get(&channel) else {
             return;
         };
@@ -366,6 +378,17 @@ impl Watched {
         if let Some(output) = output {
             output.drained();
         }
+    }
+
+    /// It drives `terminal` on `channel` from now on, its queue holding what `queue` counts of
+    /// that terminal's output.
+    pub(super) fn drive(&self, channel: u32, (terminal, queue): (u32, crate::terminal::Queue)) {
+        lock(&self.driven).insert(channel, (terminal, queue));
+    }
+
+    /// `terminal` ended: nothing more of it is counted.
+    pub(super) fn forget(&self, terminal: u32) {
+        lock(&self.driven).retain(|_, (t, _)| *t != terminal);
     }
 }
 
