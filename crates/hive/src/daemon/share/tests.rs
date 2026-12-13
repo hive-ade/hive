@@ -2790,6 +2790,20 @@ async fn a_collaborators_merge_brought_back_is_theirs_and_committed_by_the_space
     state.end_sharing();
 }
 
+/// The next frame `client` gets but presence (29.15), which is sent when due: before, between
+/// or after a watched terminal's frames.
+async fn next_watched(client: &mut Client) -> Frame {
+    loop {
+        let frame = next_frame(client).await;
+        let presence = frame.channel == 0
+            && frame.kind == FrameType::Control
+            && matches!(frame.to_control(), Ok(Control::Presence { .. }));
+        if !presence {
+            return frame;
+        }
+    }
+}
+
 /// The next frame `client` gets, at most 5 s from now.
 async fn next_frame(client: &mut Client) -> Frame {
     let next = tokio::time::timeout(Duration::from_secs(5), client.0.next()).await;
@@ -2816,13 +2830,8 @@ async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners(
     // He watches it on a channel of his: told it is open there, then its output.
     let watch = |terminal| Control::WatchTerminal { terminal, from: 0 };
     bob.1.send(Frame::control(3, &watch(5))).await.unwrap();
-    // Past what the service sends on channel 0 meanwhile (presence, 29.15).
-    let opened = loop {
-        let frame = next_frame(&mut bob).await;
-        if frame.channel != 0 {
-            break frame;
-        }
-    };
+    // Past presence (29.15).
+    let opened = next_watched(&mut bob).await;
     let account = "Default".to_owned();
     let worktree = Some(shared_repo.clone());
     let expected = Control::TerminalOpened { worktree, account };
@@ -2831,7 +2840,7 @@ async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners(
         (3, expected)
     );
     // Then who drives it (29.14b): alice, not this app.
-    let driving = next_frame(&mut bob).await;
+    let driving = next_watched(&mut bob).await;
     let driving = (driving.channel, driving.to_control().unwrap());
     let owner = state.owner_author().login;
     let alice_drives = Control::Driving {
@@ -2844,7 +2853,7 @@ async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners(
     };
     assert_eq!(driving, (3, alice_drives));
     assert!(output.send(b"hello").await);
-    let shown = next_frame(&mut bob).await;
+    let shown = next_watched(&mut bob).await;
     assert_eq!((shown.channel, &shown.payload[..]), (3, &b"hello"[..]));
     // His typing, resize and close never reach it: it is alice's to drive.
     bob.1
@@ -2890,20 +2899,15 @@ async fn a_teammate_watches_a_shared_terminal_read_only_and_it_stays_the_owners(
     assert!(quiet.is_err(), "{quiet:?}");
     // Watching again, then gone: the terminal stays alice's, running, hers to type in.
     bob.1.send(Frame::control(3, &watch(5))).await.unwrap();
-    // Its `terminal_opened`, past what the service sends on channel 0 meanwhile (presence).
-    let opened = loop {
-        let frame = next_frame(&mut bob).await;
-        if frame.channel != 0 {
-            break frame;
-        }
-    };
+    // Its `terminal_opened`, past presence.
+    let opened = next_watched(&mut bob).await;
     let opened = (opened.channel, opened.to_control().unwrap());
     assert!(
         matches!(opened, (3, Control::TerminalOpened { .. })),
         "{opened:?}"
     );
     // Then who drives it (29.14b).
-    let driving = next_frame(&mut bob).await;
+    let driving = next_watched(&mut bob).await;
     let driving = (driving.channel, driving.to_control().unwrap());
     let owner = state.owner_author().login;
     let alice_drives = Control::Driving {
@@ -3395,20 +3399,15 @@ async fn a_watcher_that_stops_reading_never_stalls_the_terminal_and_is_reset_whe
         from: 0,
     };
     bob.1.send(Frame::control(3, &watch)).await.unwrap();
-    // Its `terminal_opened`, past what the service sends on channel 0 meanwhile (presence).
-    let opened = loop {
-        let frame = next_frame(&mut bob).await;
-        if frame.channel != 0 {
-            break frame;
-        }
-    };
+    // Its `terminal_opened`, past presence.
+    let opened = next_watched(&mut bob).await;
     let opened = (opened.channel, opened.to_control().unwrap());
     assert!(
         matches!(opened, (3, Control::TerminalOpened { .. })),
         "{opened:?}"
     );
     // Then who drives it (29.14b).
-    let driving = next_frame(&mut bob).await;
+    let driving = next_watched(&mut bob).await;
     let driving = (driving.channel, driving.to_control().unwrap());
     let owner = state.owner_author().login;
     let alice_drives = Control::Driving {
@@ -3496,20 +3495,15 @@ async fn a_short_burst_reaches_a_watcher_that_never_acknowledged_anything() {
         from: 0,
     };
     bob.1.send(Frame::control(3, &watch)).await.unwrap();
-    // Its `terminal_opened`, past what the service sends on channel 0 meanwhile (presence).
-    let opened = loop {
-        let frame = next_frame(&mut bob).await;
-        if frame.channel != 0 {
-            break frame;
-        }
-    };
+    // Its `terminal_opened`, past presence.
+    let opened = next_watched(&mut bob).await;
     let opened = (opened.channel, opened.to_control().unwrap());
     assert!(
         matches!(opened, (3, Control::TerminalOpened { .. })),
         "{opened:?}"
     );
     // Then who drives it (29.14b).
-    let driving = next_frame(&mut bob).await;
+    let driving = next_watched(&mut bob).await;
     let driving = (driving.channel, driving.to_control().unwrap());
     let owner = state.owner_author().login;
     let alice_drives = Control::Driving {
@@ -3528,7 +3522,7 @@ async fn a_short_burst_reaches_a_watcher_that_never_acknowledged_anything() {
         output.ack(u32::MAX);
         let shown = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                let frame = next_frame(&mut bob).await;
+                let frame = next_watched(&mut bob).await;
                 assert_eq!((frame.kind, frame.channel), (FrameType::Terminal, 3));
                 seen.extend_from_slice(&frame.payload);
                 if seen.ends_with(chunk) {
