@@ -26,6 +26,9 @@ use tokio::sync::{mpsc, watch};
 use crate::fanout::{Fanout, Out, WINDOW};
 #[cfg(unix)]
 use crate::locale;
+// The path of a PTY master's terminal end: macOS's own, in `macos.rs` (tested by the macOS CI).
+#[cfg(target_os = "macos")]
+use crate::macos::pts_name;
 #[cfg(unix)]
 use crate::procs;
 use crate::ring::{RING, Ring};
@@ -608,18 +611,6 @@ pub(crate) fn open_pty() -> pty_process::Result<(pty_process::Pty, pty_process::
 #[cfg(target_os = "linux")]
 fn pts_name(master: &nix::pty::PtyMaster) -> nix::Result<String> {
     nix::pty::ptsname_r(master)
-}
-
-/// The path of `master`'s terminal end: `ptsname`, one call at a time.
-#[cfg(all(unix, not(target_os = "linux")))]
-fn pts_name(master: &nix::pty::PtyMaster) -> nix::Result<String> {
-    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = ONE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // SAFETY: `ptsname` returns a buffer the process shares; only this function calls it in the
-    // service, and only under `ONE`, which also keeps it until it is copied.
-    unsafe { nix::pty::ptsname(master) }
 }
 
 /// What runs out when opening a PTY fails with `ENXIO`.
