@@ -68,7 +68,7 @@ impl Ring {
         let back = back.get(back_skip..).unwrap_or_default();
         let first = max.min(front.len());
         let second = (max - first).min(back.len());
-        let mut bytes = Vec::with_capacity(first + second);
+        let mut bytes = Vec::with_capacity(held.min(max));
         bytes.extend_from_slice(front.get(..first).unwrap_or_default());
         bytes.extend_from_slice(back.get(..second).unwrap_or_default());
         Some(bytes)
