@@ -26,10 +26,12 @@ pub struct Env {
 const TURN_WAIT: Duration = Duration::from_secs(20 * 60);
 
 /// A test's turn in the run of these integration tests: shared with the other tests, or alone
-/// ([`Env::alone`]). A lock on one file in this build folder's `CARGO_TARGET_TMPDIR`, so runs
-/// of other checkouts and builds never wait on it: `cargo test` runs the tests on threads of one
-/// process, nextest each in a process of its own, and a file lock holds across both (each turn
-/// opens the file anew). Only this binary's tests take it.
+/// ([`Env::alone`]). A lock on one file in the `CARGO_TARGET_TMPDIR` of the target folder this
+/// binary was built in, so runs of other checkouts or other target folders (`cargo llvm-cov`'s,
+/// a mutant tree's) never wait on it: `cargo test` runs the tests on threads of one process,
+/// nextest each in a process of its own, and a file lock holds across both (each turn opens the
+/// file anew). Only this binary's tests take it; other binaries' tests are kept off by nextest's
+/// own setting (.config/nextest.toml), and `cargo test` runs one binary at a time.
 struct Turn {
     _file: std::fs::File,
 }
