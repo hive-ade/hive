@@ -132,9 +132,11 @@ pub enum Request {
         author: Author,
         ms: u64,
     },
+    /// Anyone's that `by` sees ([`Asking::sees`]).
     Resolve {
         id: u64,
         resolved: bool,
+        by: Asking,
     },
     /// Its author's, or anyone's for the owner (29.17).
     Delete {
@@ -182,6 +184,13 @@ pub struct Asking {
 }
 
 impl Asking {
+    /// Whether they see `comment`: the owner every one, a teammate none on a file in `.git`
+    /// (R32.5.3: its lines are of a file they may not read). One they do not see is to them as
+    /// one that does not exist.
+    pub fn sees(&self, comment: &ReviewComment) -> bool {
+        self.owner || !crate::file::in_git(Path::new(&comment.file))
+    }
+
     /// Whether they may edit `comment`: theirs.
     pub fn may_edit(&self, comment: &ReviewComment) -> bool {
         comment.author == self.login || self.also.as_ref() == Some(&comment.author)
@@ -290,7 +299,8 @@ impl Comments {
                 break;
             }
             // A file that cannot be read now (too large, not a regular file) keeps its comments
-            // where they were: whether its code is gone cannot be told.
+            // where they were: whether its code is gone cannot be told. One that resolves into
+            // `.git` now (a link there, R32.5.3) keeps none of its lines.
             match read(file) {
                 Ok(Some(bytes)) => {
                     spent += bytes.len() as u64;
@@ -299,6 +309,7 @@ impl Comments {
                     }
                 }
                 Ok(None) => follow(&mut kept, file, &Lines::default()),
+                Err(err) if crate::file::refused_in_git(&err) => in_git(&mut kept, file),
                 Err(_) => {}
             }
         }
@@ -349,15 +360,17 @@ fn apply(kept: &mut Kept, read: Read<'_>, request: Request, most: usize) -> io::
             author,
             ms,
         } => add(kept, read, (file, lines), body, (author, ms, most))?,
-        Request::Resolve { id, resolved } => {
-            let found = kept.comments.iter_mut().find(|c| c.comment.id == id);
+        Request::Resolve { id, resolved, by } => {
+            let found = kept.comments.iter_mut().find(|c| seen(c, id, &by));
             if let Some(stored) = found {
                 stored.comment.resolved = resolved;
             }
         }
         Request::Delete { id, by } => {
-            let found = kept.comments.iter().find(|c| c.comment.id == id);
-            if found.is_some_and(|stored| !by.may_delete(&stored.comment)) {
+            let Some(stored) = kept.comments.iter().find(|c| seen(c, id, &by)) else {
+                return Ok(());
+            };
+            if !by.may_delete(&stored.comment) {
                 return Err(io::Error::other(
                     "only its author or the owner may delete it",
                 ));
@@ -370,7 +383,7 @@ fn apply(kept: &mut Kept, read: Read<'_>, request: Request, most: usize) -> io::
         }
         Request::Edit { id, body, by, ms } => {
             let body = checked(&body)?;
-            let found = kept.comments.iter_mut().find(|c| c.comment.id == id);
+            let found = kept.comments.iter_mut().find(|c| seen(c, id, &by));
             let stored = found.ok_or_else(|| io::Error::other("it was deleted"))?;
             if !by.may_edit(&stored.comment) {
                 return Err(io::Error::other("only its author may edit it"));
@@ -382,6 +395,26 @@ fn apply(kept: &mut Kept, read: Read<'_>, request: Request, most: usize) -> io::
         }
     }
     Ok(())
+}
+
+/// Whether `stored` is the comment `id` and `by` sees it.
+fn seen(stored: &Stored, id: u64, by: &Asking) -> bool {
+    stored.comment.id == id && by.sees(&stored.comment)
+}
+
+/// The comments on `file`, which resolves into `.git` now (a link there, R32.5.3): outdated,
+/// without the lines they quoted, which were read before. Its hashes are dropped, so the file
+/// is read whole again once it is out of `.git`, and the comments found by their text.
+fn in_git(kept: &mut Kept, file: &str) {
+    for stored in kept.comments.iter_mut().filter(|c| c.comment.file == file) {
+        let comment = &mut stored.comment;
+        comment.outdated = true;
+        comment.code.clear();
+        comment.before.clear();
+        comment.after.clear();
+    }
+    kept.files.remove(file);
+    kept.digests.remove(file);
 }
 
 /// A comment's text, trimmed: some, and at most [`BODY_MOST`] characters.
