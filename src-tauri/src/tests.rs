@@ -2046,12 +2046,18 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
 }
 
 #[tokio::test]
-async fn big_input_is_split_into_frames_the_service_accepts() {
-    let (hive, mut service, _rx) = welcomed().await;
+async fn input_up_to_one_frame_goes_whole_and_more_is_refused_whole_with_a_toast() {
+    let (hive, mut service, mut rx) = welcomed().await;
+    // One frame, as much as a terminal's input holds (Q17): sent as it is.
+    hive.write_terminal(3, &"a".repeat(MAX_PAYLOAD)).unwrap();
+    assert_eq!(service.next().await.payload.len(), MAX_PAYLOAD);
+    // One byte more: nothing of it is sent (32.8p), the UI is told on that terminal.
     hive.write_terminal(3, &"a".repeat(MAX_PAYLOAD + 1))
         .unwrap();
-    assert_eq!(service.next().await.payload.len(), MAX_PAYLOAD);
-    assert_eq!(service.next().await, Frame::terminal(3, "a"));
+    let refused = json!({"type": "error", "channel": 3, "message": INPUT_TOO_BIG});
+    assert_eq!(next(&mut rx).await, refused);
+    hive.write_terminal(3, "x").unwrap();
+    assert_eq!(service.next().await, Frame::terminal(3, "x"));
 }
 
 #[tokio::test]

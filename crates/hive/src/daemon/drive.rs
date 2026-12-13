@@ -208,8 +208,10 @@ impl State {
             frames: to.terminal.clone(),
             channel,
         };
-        // It has a ring (above), and rings are never taken away.
-        let _ = output.drive(driver, watcher);
+        // It has a ring (above), and rings are never taken away. Its writer counts the replay
+        // down from the first byte: registered before any is queued.
+        let register = |queue| to.spectating.drive(channel, (terminal, queue));
+        let _ = output.drive(driver, watcher, &register);
         let drive = self.drive_of(to);
         if let Some(listed) = self.listed().get_mut(&terminal) {
             listed.driver.clone_from(&drive.login);

@@ -34,7 +34,7 @@ struct Lab {
     state: Arc<State>,
     shared_repo: String,
     owner: GuestClient,
-    typed: tokio::sync::mpsc::UnboundedReceiver<crate::terminal::Input>,
+    typed: crate::terminal::Typed,
     output: crate::terminal::Output,
     calm: GuestClient,
 }

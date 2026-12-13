@@ -144,12 +144,13 @@ impl<K: Copy + Eq> Fanout<K> {
             if room == 0 {
                 continue;
             }
-            let out = match ring.read(r.offset, room) {
-                Some(bytes) if bytes.is_empty() => continue,
+            // How much it would be sent, worked out before any of it is copied.
+            let out = match ring.held(r.offset).map(|held| held.min(room)) {
+                Some(0) => continue,
                 // Its queue still holds some: it waits for more, so its frames stay large
                 // (pumped again once its queue is written, so the tail always goes out).
-                Some(bytes) if bytes.len() < self.least && unwritten > 0 => continue,
-                Some(bytes) => Out::Bytes(bytes),
+                Some(len) if len < self.least && unwritten > 0 => continue,
+                Some(_) => Out::Bytes(ring.read(r.offset, room).unwrap_or_default()),
                 None => {
                     // The last window it can be sent: the most recent output, as much as the
                     // ring still holds.

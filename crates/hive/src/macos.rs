@@ -240,6 +240,18 @@ fn text(buf: &[c_char]) -> Option<String> {
     Some(text.to_string_lossy().into_owned())
 }
 
+/// The path of `master`'s terminal end (`terminal::open_pty`, R32.5.9): `ptsname`, one call at a
+/// time.
+pub fn pts_name(master: &nix::pty::PtyMaster) -> nix::Result<String> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // SAFETY: `ptsname` returns a buffer the process shares; only this function calls it in the
+    // service, and only under `ONE`, which also keeps it until it is copied.
+    unsafe { nix::pty::ptsname(master) }
+}
+
 /// The per-user temporary folder launchd gives every process of the user as `TMPDIR`
 /// (`confstr(_CS_DARWIN_USER_TEMP_DIR)`), asked of the system so that a `TMPDIR` changed in a
 /// shell (nix-shell sets its own) does not move the service's socket away from `hive hook`.

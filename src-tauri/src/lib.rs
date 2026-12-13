@@ -108,6 +108,9 @@ const EXIT_WAIT: Duration = Duration::from_secs(2);
 const BYE_POLL: Duration = Duration::from_millis(20);
 
 const NOT_CONNECTED: &str = "not connected to the hive service";
+/// Why a paste bigger than a terminal's input holds (4 MiB, Q17) was not sent at all (32.8p).
+const INPUT_TOO_BIG: &str =
+    "Not sent to the terminal: more than 4 MiB at once, more than its input holds";
 /// How many paths the service sent (`editor_target`, `session_located`) wait for `open_path`.
 const APPROVED_LIMIT: usize = 16;
 /// How long `wsl.exe -l -q` may take (12.5.4): it runs before the window shows, and a wedged WSL
@@ -1991,14 +1994,19 @@ impl Hive {
         link.send(channel, &message)
     }
 
-    /// Keystrokes or pasted text, split to fit the frame size limit. Each terminal request goes
-    /// to the link holding terminal `id` (26.17).
+    /// Sends what was typed or pasted into terminal `id` as one frame, to the link holding that
+    /// terminal (26.17). More than a terminal's input holds (one frame, Q17) is refused whole,
+    /// never half sent: the UI gets an `error` on that terminal, a toast, as for input the
+    /// service refuses (32.8p).
     pub fn write_terminal(&self, id: u32, data: &str) -> Result<(), String> {
         let (host, channel) = self.terminal(id);
         let link = host.link();
-        data.as_bytes()
-            .chunks(MAX_PAYLOAD)
-            .try_for_each(|chunk| link.frame(Frame::terminal(channel, chunk.to_vec())))
+        if data.len() > MAX_PAYLOAD {
+            let refused = json!({"type": "error", "channel": id, "message": INPUT_TOO_BIG});
+            link.to_ui(link.tagged(refused));
+            return Ok(());
+        }
+        link.frame(Frame::terminal(channel, data.as_bytes().to_vec()))
     }
 
     pub fn resize_terminal(&self, id: u32, cols: u16, rows: u16) -> Result<(), String> {

@@ -782,7 +782,11 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         subagentWorktrees: [],
         worktreeFiles: null,
       };
+    // An error about a terminal (Q17: its input refused, its program not reading the 4 MiB
+    // already waiting) is never silent: a toast says it, once while it shows.
     case "error":
+      if (!m.channel || s.notices.some((n) => n.text === m.message)) return {};
+      return withNotice(s, "error", m.message);
     case "session_located":
     case "session_moved":
     case "move_session_failed":

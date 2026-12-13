@@ -54,7 +54,7 @@ use crate::sessions::{self, Sessions};
 use crate::settings;
 use crate::spaces::Spaces;
 use crate::states::Agent;
-use crate::terminal::{self, Input, Terminal};
+use crate::terminal::{self, Terminal};
 use crate::{bridge, changes, health, hook, procs, uninstall, wrapper};
 use app::connection;
 #[cfg(unix)]
@@ -568,7 +568,7 @@ struct State {
     /// knows them by its own channels ([`session::Channels`]).
     terminals: Mutex<HashMap<u32, Terminal>>,
     /// Each open terminal's input queue and output (for the app's acknowledgements), by channel.
-    inputs: std::sync::Mutex<HashMap<u32, (mpsc::UnboundedSender<Input>, terminal::Output)>>,
+    inputs: std::sync::Mutex<HashMap<u32, (terminal::Typing, terminal::Output)>>,
     /// The worktree each open terminal opened in, by channel, when it is one: a subagent's
     /// own worktree with a terminal of the human's is not only the subagent's (9.35).
     terminal_worktrees: std::sync::Mutex<HashMap<u32, String>>,
@@ -940,8 +940,7 @@ impl State {
 
     fn inputs(
         &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<u32, (mpsc::UnboundedSender<Input>, terminal::Output)>>
-    {
+    ) -> std::sync::MutexGuard<'_, HashMap<u32, (terminal::Typing, terminal::Output)>> {
         self.inputs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
