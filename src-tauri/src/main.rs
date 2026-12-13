@@ -3,6 +3,8 @@
 
 use hive_lib::{commands, tray};
 use tauri::image::Image;
+#[cfg(target_os = "macos")]
+use tauri::menu::{AboutMetadata, IsMenuItem, PredefinedMenuItem as P, Submenu};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::path::BaseDirectory;
 use tauri::tray::{TrayIcon, TrayIconBuilder};
@@ -93,7 +95,10 @@ fn main() {
                 .with_url(|url: &str| {
                     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
                 })
-                .with_tray(tray(app));
+                .with_tray({
+                    let host = AppTray(app.handle().clone());
+                    move |wanted| tray::apply(&host, wanted)
+                });
             // Links to the remote hosts over ssh, which get the app's Linux builds (26.17).
             #[cfg(target_os = "macos")]
             let hive = hive.with_remote(hive_lib::remote::SSH.into(), app.path().resource_dir()?);
@@ -119,7 +124,7 @@ fn main() {
             #[cfg(windows)]
             let hive = hive.with_modes(hive_lib::Modes::new(
                 app.path().app_config_dir()?.join("mode"),
-                list_wsl,
+                hive_lib::list_wsl,
                 hive_lib::native_bridge(&var, resource("hive.exe")),
             ));
             app.manage(hive);
@@ -379,16 +384,6 @@ fn main() {
     }
 }
 
-/// `wsl.exe -l -q`: the WSL distributions, if any (`hive_lib::Modes` runs it, time-limited),
-/// without a console window.
-#[cfg(windows)]
-fn list_wsl() -> std::process::Command {
-    use std::os::windows::process::CommandExt;
-    let mut command = std::process::Command::new("wsl.exe");
-    command.args(["-l", "-q"]).creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    command
-}
-
 /// Turns off WebView2's browser keys (Ctrl+P print, F5/Ctrl+R reload, Ctrl+F find, F12, Alt+←/→…).
 /// Tauri does not expose wry's `with_browser_accelerator_keys`, so this sets it on the WebView2
 /// settings directly. Editing keys and the page's own key handlers keep working.
@@ -443,24 +438,19 @@ fn notifier(
     }
 }
 
-/// macOS notifications (13.5, 19.10), silent (Hive plays its own tone): an installed app posts
-/// them on `UNUserNotificationCenter` and gets their clicks through its delegate, set once here;
-/// nothing waits for a click. A development build cannot use the center (it raises an exception
-/// outside an app bundle) and shows the notification plugin's, without clicks.
+/// macOS notifications (13.5, 19.10): the notification center's, or the plugin's in a
+/// development build (`hive_lib::bundle_notifier` chooses).
 #[cfg(target_os = "macos")]
 fn notifier(app: &tauri::App) -> Box<hive_lib::Notifier> {
-    let exe = std::env::current_exe().ok();
-    if !exe.is_some_and(|exe| hive_lib::in_app_bundle(&exe)) {
-        return Box::new(plugin_notifier(app));
-    }
     let center = hive_lib::macos::CENTER;
-    let (notify, clicked) = hive_lib::identified_notifier(move |id, title, body| {
-        hive_lib::macos::post(center, id, title, body)
-    });
-    if !hive_lib::macos::receive_clicks(center, hive_lib::macos::DELEGATE_CLASS, clicked) {
-        eprintln!("hive-app: notification clicks cannot reach Hive");
-    }
-    notify
+    let class = hive_lib::macos::DELEGATE_CLASS;
+    hive_lib::bundle_notifier(
+        std::env::current_exe().ok().as_deref(),
+        || Box::new(plugin_notifier(app)),
+        move |id, title, body| hive_lib::macos::post(center, id, title, body),
+        |clicked| hive_lib::macos::receive_clicks(center, class, clicked),
+        &mut std::io::stderr(),
+    )
 }
 
 /// Linux (development only): the notification plugin's, which reports no click.
@@ -484,7 +474,6 @@ fn plugin_notifier(
     }
 }
 
-/// `hive_lib::menu::MENUS` as Tauri's menu (17.13): item for item, in order.
 /// Opens a file with its default app; on macOS, with the text editor when no app claims its type
 /// (D21.1).
 #[cfg(target_os = "macos")]
@@ -498,49 +487,117 @@ fn open_file() -> impl Fn(&str) -> Result<(), String> + Send + Sync + 'static {
     |path: &str| tauri_plugin_opener::open_path(path, None::<&str>).map_err(|e| e.to_string())
 }
 
+fn text(error: tauri::Error) -> String {
+    error.to_string()
+}
+
+/// `hive_lib::menu::MENUS` as Tauri's menu (17.13), as `hive_lib::menu::build` lays it out.
 #[cfg(target_os = "macos")]
-fn app_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use hive_lib::menu::{Item, Native, Role, MENUS};
-    use tauri::menu::{
-        AboutMetadata, IsMenuItem, Menu, MenuItem, PredefinedMenuItem as P, Submenu,
+fn app_menu(app: &tauri::AppHandle) -> Result<Menu<tauri::Wry>, String> {
+    let menu = Menu::new(app).map_err(text)?;
+    let (items, submenu) = (Vec::new(), None);
+    let mut bar = MenuBar {
+        app,
+        menu,
+        items,
+        submenu,
     };
-    let menu = Menu::new(app)?;
-    for spec in MENUS {
-        let mut items: Vec<Box<dyn IsMenuItem<tauri::Wry>>> = Vec::new();
-        for item in spec.items {
-            items.push(match *item {
-                Item::Own { id, text, keys } => {
-                    Box::new(MenuItem::with_id(app, id, text, true, keys)?)
-                }
-                Item::Separator => Box::new(P::separator(app)?),
-                Item::Native(native) => Box::new(match native {
-                    Native::About => P::about(app, None, Some(AboutMetadata::default()))?,
-                    Native::Services => P::services(app, None)?,
-                    Native::Hide => P::hide(app, None)?,
-                    Native::HideOthers => P::hide_others(app, None)?,
-                    Native::ShowAll => P::show_all(app, None)?,
-                    Native::Undo => P::undo(app, None)?,
-                    Native::Redo => P::redo(app, None)?,
-                    Native::Cut => P::cut(app, None)?,
-                    Native::Copy => P::copy(app, None)?,
-                    Native::Paste => P::paste(app, None)?,
-                    Native::SelectAll => P::select_all(app, None)?,
-                    Native::Fullscreen => P::fullscreen(app, None)?,
-                    Native::Minimize => P::minimize(app, None)?,
-                    Native::Zoom => P::maximize(app, None)?,
-                }),
-            });
-        }
-        let refs: Vec<&dyn IsMenuItem<tauri::Wry>> = items.iter().map(|item| &**item).collect();
-        let submenu = Submenu::with_items(app, spec.title, true, &refs)?;
-        match spec.role {
-            Role::Window => submenu.set_as_windows_menu_for_nsapp()?,
-            Role::Help => submenu.set_as_help_menu_for_nsapp()?,
-            Role::Plain => {}
-        }
-        menu.append(&submenu)?;
+    hive_lib::menu::build(&mut bar)?;
+    Ok(bar.menu)
+}
+
+/// Tauri's side of `hive_lib::menu::MenuBuilder`: the menu bar, the items of the menu being
+/// made, and the menu just made.
+#[cfg(target_os = "macos")]
+struct MenuBar<'a> {
+    app: &'a tauri::AppHandle,
+    menu: Menu<tauri::Wry>,
+    items: Vec<Box<dyn IsMenuItem<tauri::Wry>>>,
+    submenu: Option<Submenu<tauri::Wry>>,
+}
+
+#[cfg(target_os = "macos")]
+impl MenuBar<'_> {
+    fn push(
+        &mut self,
+        item: tauri::Result<impl IsMenuItem<tauri::Wry> + 'static>,
+    ) -> Result<(), String> {
+        self.items.push(Box::new(item.map_err(text)?));
+        Ok(())
     }
-    Ok(menu)
+
+    fn made(&self) -> Result<&Submenu<tauri::Wry>, String> {
+        self.submenu
+            .as_ref()
+            .ok_or_else(|| "no menu made yet".into())
+    }
+}
+
+/// `MenuBuilder`'s method for each of AppKit's items named as Tauri names it: it adds
+/// `PredefinedMenuItem::<name>`.
+#[cfg(target_os = "macos")]
+macro_rules! predefined {
+    ($($name:ident),*) => {$(
+        fn $name(&mut self) -> Result<(), String> {
+            self.push(P::$name(self.app, None))
+        }
+    )*};
+}
+
+#[cfg(target_os = "macos")]
+impl hive_lib::menu::MenuBuilder for MenuBar<'_> {
+    fn item(
+        &mut self,
+        id: &'static str,
+        text: &'static str,
+        keys: Option<&'static str>,
+    ) -> Result<(), String> {
+        self.push(MenuItem::with_id(self.app, id, text, true, keys))
+    }
+
+    fn separator(&mut self) -> Result<(), String> {
+        self.push(P::separator(self.app))
+    }
+
+    fn about(&mut self) -> Result<(), String> {
+        self.push(P::about(self.app, None, Some(AboutMetadata::default())))
+    }
+
+    predefined!(
+        services,
+        hide,
+        hide_others,
+        show_all,
+        undo,
+        redo,
+        cut,
+        copy,
+        paste,
+        select_all,
+        fullscreen,
+        minimize,
+        maximize
+    );
+
+    fn submenu(&mut self, title: &'static str) -> Result<(), String> {
+        let items = std::mem::take(&mut self.items);
+        let refs: Vec<&dyn IsMenuItem<tauri::Wry>> = items.iter().map(|item| &**item).collect();
+        let submenu = Submenu::with_items(self.app, title, true, &refs).map_err(text)?;
+        self.submenu = Some(submenu);
+        Ok(())
+    }
+
+    fn window_menu(&mut self) -> Result<(), String> {
+        self.made()?.set_as_windows_menu_for_nsapp().map_err(text)
+    }
+
+    fn help_menu(&mut self) -> Result<(), String> {
+        self.made()?.set_as_help_menu_for_nsapp().map_err(text)
+    }
+
+    fn append(&mut self) -> Result<(), String> {
+        self.menu.append(self.made()?).map_err(text)
+    }
 }
 
 /// The app menu's accelerators (28.7): Tauri's side of `hive_lib::menu::MenuKeys`.
@@ -574,65 +631,65 @@ impl hive_lib::menu::Submenu for AppSubmenu {
     }
 }
 
-/// The menu bar icon (17.22): shows `hive_lib::tray`'s view, or removes it. Choosing an item
-/// goes to `hive_lib::tray::chosen`.
-fn tray(app: &tauri::App) -> impl Fn(tray::Tray) -> Result<(), String> + Send + Sync {
-    let app = app.handle().clone();
-    move |wanted| match wanted {
-        tray::Tray::Remove => {
-            app.remove_tray_by_id(tray::TRAY);
-            Ok(())
-        }
-        tray::Tray::Show(view) => tray::place(
-            app.tray_by_id(tray::TRAY),
-            view,
-            |shown, view| update_tray(&app, &shown, view).map_err(|e| e.to_string()),
-            |view| create_tray(&app, view).map_err(|e| e.to_string()),
-        ),
-    }
-}
+/// The menu bar icon (17.22): Tauri's side of `hive_lib::tray::Host`, which `hive_lib::tray`
+/// drives.
+struct AppTray(tauri::AppHandle);
 
-/// The view's menu: one item per entry, as `hive_lib::tray` made it.
-fn tray_menu(app: &tauri::AppHandle, view: &tray::View) -> tauri::Result<Menu<tauri::Wry>> {
-    let menu = Menu::new(app)?;
-    for entry in &view.entries {
-        match entry {
-            tray::Entry::Item { id, text, enabled } => {
-                menu.append(&MenuItem::with_id(app, id, text, *enabled, None::<&str>)?)?
-            }
-            tray::Entry::Separator => menu.append(&PredefinedMenuItem::separator(app)?)?,
-        }
-    }
-    Ok(menu)
-}
+impl tray::Host for AppTray {
+    type Shown = TrayIcon;
+    type Menu = Menu<tauri::Wry>;
 
-fn update_tray(app: &tauri::AppHandle, shown: &TrayIcon, view: tray::View) -> tauri::Result<()> {
-    let menu = tray_menu(app, &view)?;
-    // Only when the most urgent state changed (`hive_lib::tray::Shown`).
-    if let Some(icon) = view.icon {
-        shown.set_icon(Some(Image::new_owned(icon.rgba, tray::SIZE, tray::SIZE)))?;
-        shown.set_icon_as_template(icon.template)?;
+    fn find(&self) -> Option<TrayIcon> {
+        self.0.tray_by_id(tray::TRAY)
     }
-    shown.set_tooltip(Some(view.tooltip))?;
-    shown.set_menu(Some(menu))
-}
 
-fn create_tray(app: &tauri::AppHandle, view: tray::View) -> tauri::Result<()> {
-    let menu = tray_menu(app, &view)?;
-    let mut builder = TrayIconBuilder::with_id(tray::TRAY);
-    // Always there: `hive_lib::tray::place` creates no tray without one.
-    if let Some(icon) = view.icon {
-        builder = builder
+    fn remove(&self) {
+        self.0.remove_tray_by_id(tray::TRAY);
+    }
+
+    fn menu(&self) -> Result<Menu<tauri::Wry>, String> {
+        Menu::new(&self.0).map_err(text)
+    }
+
+    fn item(&self, menu: &Self::Menu, id: &str, label: &str, enabled: bool) -> Result<(), String> {
+        let item = MenuItem::with_id(&self.0, id, label, enabled, None::<&str>).map_err(text)?;
+        menu.append(&item).map_err(text)
+    }
+
+    fn separator(&self, menu: &Self::Menu) -> Result<(), String> {
+        let item = PredefinedMenuItem::separator(&self.0).map_err(text)?;
+        menu.append(&item).map_err(text)
+    }
+
+    fn set_icon(&self, shown: &TrayIcon, rgba: Vec<u8>) -> Result<(), String> {
+        let icon = Image::new_owned(rgba, tray::SIZE, tray::SIZE);
+        shown.set_icon(Some(icon)).map_err(text)
+    }
+
+    fn set_template(&self, shown: &TrayIcon, template: bool) -> Result<(), String> {
+        shown.set_icon_as_template(template).map_err(text)
+    }
+
+    fn set_tooltip(&self, shown: &TrayIcon, tooltip: String) -> Result<(), String> {
+        shown.set_tooltip(Some(tooltip)).map_err(text)
+    }
+
+    fn set_menu(&self, shown: &TrayIcon, menu: Self::Menu) -> Result<(), String> {
+        shown.set_menu(Some(menu)).map_err(text)
+    }
+
+    fn create(&self, icon: tray::Icon, tooltip: String, menu: Self::Menu) -> Result<(), String> {
+        TrayIconBuilder::with_id(tray::TRAY)
             .icon(Image::new_owned(icon.rgba, tray::SIZE, tray::SIZE))
-            .icon_as_template(icon.template);
+            .icon_as_template(icon.template)
+            .tooltip(tooltip)
+            .menu(&menu)
+            .show_menu_on_left_click(true)
+            .on_menu_event(|app, event| {
+                let _ = tray::chosen(app, &app.state::<hive_lib::Hive>(), event.id().as_ref());
+            })
+            .build(&self.0)
+            .map(drop)
+            .map_err(text)
     }
-    builder
-        .tooltip(view.tooltip)
-        .menu(&menu)
-        .show_menu_on_left_click(true)
-        .on_menu_event(|app, event| {
-            let _ = tray::chosen(app, &app.state::<hive_lib::Hive>(), event.id().as_ref());
-        })
-        .build(app)
-        .map(drop)
 }
