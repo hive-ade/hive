@@ -1156,15 +1156,36 @@ export type LinkState = HostLinkOf & { since: number };
 /** A host's Settings → Sharing in the store (29.12): its `sharing`, and a refused save's why. */
 export type SharingView = SharingState & { failed: string | null };
 
-/** `s`'s fields of `HOST_FIELDS`: the shown host's service data. */
-export function hostData(s: Partial<HiveState>): Partial<HostData> {
-  const data: Partial<Record<keyof HostData, unknown>> = {};
-  for (const field of HOST_FIELDS) if (field in s) data[field] = s[field];
-  return data as Partial<HostData>;
+const HOST_KEYS = new Set<string>(HOST_FIELDS);
+
+/**
+ * `s`'s fields of `HOST_FIELDS`: the shown host's service data, whole. A `HiveState` is a
+ * `HostData` (a `Pick` of it), so the copy is whole by its type, not by a cast (R32.4.16); the
+ * app's own fields then go.
+ */
+export function hostData(s: HiveState): HostData {
+  const data: HostData = { ...s };
+  for (const key of Object.keys(data)) if (!HOST_KEYS.has(key)) Reflect.deleteProperty(data, key);
+  return data;
+}
+
+/** The fields of `HOST_FIELDS` that `patch` changes. */
+export function hostPatch(patch: Partial<HiveState>): Partial<HostData> {
+  const data: Partial<HostData> = {};
+  for (const field of HOST_FIELDS) if (field in patch) copyField(data, patch, field);
+  return data;
+}
+
+function copyField<K extends keyof HostData>(
+  to: Partial<HostData>,
+  from: Partial<HiveState>,
+  key: K,
+): void {
+  to[key] = from[key];
 }
 
 /** A host's data before its service told anything. */
-export const NO_HOST_DATA = hostData(initialState) as HostData;
+export const NO_HOST_DATA = hostData(initialState);
 
 /** The key of `host` in `stash` and the like: "" for the local service. */
 export const hostKey = (host: string | null | undefined): string => host ?? "";
@@ -1235,7 +1256,7 @@ export function startHosts(hosts: Record<string, HostPlaces> = savedHostPlaces()
 export function hostStart(key: string): HostData {
   const kept = starts.get(key);
   if (kept) return kept;
-  const data = { ...NO_HOST_DATA, ...restoredHost(lastRun[key], !launchOver) } as HostData;
+  const data: HostData = { ...NO_HOST_DATA, ...restoredHost(lastRun[key], !launchOver) };
   starts.set(key, data);
   return data;
 }
@@ -1268,7 +1289,7 @@ export function onHost(
   // A host removed meanwhile is gone with its data: a late failure brings none of it back.
   if (host !== null && !(hostKey(host) in s.stash) && !(host in s.links)) return {};
   const view = hostView(s, host);
-  const data = { ...hostData(view), ...hostData(change(view)) } as HostData;
+  const data: HostData = { ...hostData(view), ...hostPatch(change(view)) };
   return { stash: { ...s.stash, [hostKey(host)]: data } };
 }
 
@@ -2054,7 +2075,7 @@ export const activateTab = (tab: Tab) => {
 export function switchedHost(s: HiveState, host: string | null): Partial<HiveState> {
   if (host === s.host) return {};
   const left = leaveSpace(s);
-  const all = { ...s.stash, [hostKey(s.host)]: hostData(s) as HostData };
+  const all = { ...s.stash, [hostKey(s.host)]: hostData(s) };
   const { [hostKey(host)]: data = hostStart(hostKey(host)), ...stash } = all;
   // A dialog, a question or a menu asked on the host left would act on the one shown now: they
   // close (26.18 review).
