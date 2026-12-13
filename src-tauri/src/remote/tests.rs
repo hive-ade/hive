@@ -796,6 +796,20 @@ fn states(messages: &[Value]) -> Vec<String> {
         .collect()
 }
 
+/// A fake clock for the `welcome` wait, which the test drives: each wait is [`WELCOME_WAIT`]
+/// long and over once it takes a permit of the semaphore returned (`add_permits`); never on its
+/// own.
+fn welcome_clock(remotes: &mut Remotes) -> Arc<tokio::sync::Semaphore> {
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let given = Arc::clone(&gate);
+    remotes.welcome_clock = Box::new(move |wait| {
+        assert_eq!(wait, WELCOME_WAIT);
+        let gate = Arc::clone(&given);
+        Box::pin(async move { gate.acquire().await.unwrap().forget() })
+    });
+    gate
+}
+
 /// A fake clock: each wait is recorded, and over at once.
 fn fake_clock(remotes: &mut Remotes) -> mpsc::UnboundedReceiver<Duration> {
     let (tx, rx) = mpsc::unbounded_channel();
@@ -1450,10 +1464,27 @@ async fn a_remote_that_never_welcomes_fails_in_time_and_reconnect_cuts_its_wait_
     // A login shell or a service that hangs (Q2): no `welcome` within the wait, retried on the
     // ladder as any network failure.
     let mut remotes = lab.remotes(Arc::default());
-    remotes.welcome_wait = Duration::from_millis(300);
+    let gate = welcome_clock(&mut remotes);
     let _clock = fake_clock(&mut remotes);
     let remotes = Arc::new(remotes);
     lab.plan(&["hang".to_owned()]);
+    // Each try's wait ends once its `ssh` has run (the fake one counts its runs once started):
+    // a permit for each run, and the tries come one after the other.
+    let log = lab.path("log");
+    let runs = tokio::spawn(async move {
+        let mut given = 0;
+        loop {
+            let ran = std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .count();
+            if ran > given {
+                gate.add_permits(ran - given);
+                given = ran;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
     let (channel, mut rx) = ui();
     remotes.sync(settings(&["gpu"], 1), Some(&channel));
     let seen = until(&mut rx, "reconnecting").await;
@@ -1469,6 +1500,7 @@ async fn a_remote_that_never_welcomes_fails_in_time_and_reconnect_cuts_its_wait_
         .collect();
     assert_eq!(waits, [2, 5, 10, 30]);
     assert_eq!(lab.runs().len(), 6);
+    runs.abort();
     remotes.end();
 
     // Reconnect cuts short a try that waits for its `welcome`: the next one links at once.
@@ -1476,7 +1508,8 @@ async fn a_remote_that_never_welcomes_fails_in_time_and_reconnect_cuts_its_wait_
     std::fs::remove_file(lab.path("log")).unwrap();
     lab.plan(&["hang".to_owned(), lab.pipe()]);
     let mut remotes = lab.remotes(Arc::default());
-    remotes.welcome_wait = WAIT * 6;
+    // The wait never ends on its own.
+    let _gate = welcome_clock(&mut remotes);
     let remotes = Arc::new(remotes);
     let (channel, mut rx) = ui();
     remotes.sync(settings(&["gpu"], 1), Some(&channel));
@@ -1505,13 +1538,22 @@ async fn a_remote_that_never_welcomes_fails_in_time_and_reconnect_cuts_its_wait_
     std::fs::remove_file(lab.path("log")).unwrap();
     lab.plan(&[lab.pipe()]);
     let mut remotes = lab.remotes(Arc::default());
-    remotes.welcome_wait = Duration::from_millis(300);
+    let gate = welcome_clock(&mut remotes);
     let remotes = Arc::new(remotes);
     let (channel, mut rx) = ui();
     remotes.sync(settings(&["gpu"], 1), Some(&channel));
     let mut service = Service::accept(&listener).await;
     service.welcome(60).await;
     until(&mut rx, "connected").await;
+    // The wait ends once welcomed, and the try goes on.
+    gate.add_permits(1);
+    for _ in 0..MOST {
+        if gate.available_permits() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(gate.available_permits(), 0);
     let quiet = tokio::time::timeout(Duration::from_millis(900), rx.recv()).await;
     assert!(quiet.is_err(), "{quiet:?}");
     assert_eq!(lab.runs().len(), 1);
