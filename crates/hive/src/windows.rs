@@ -330,6 +330,7 @@ pub fn exit_of(child: &Child) -> impl FnOnce() -> bool + Send + 'static {
     let process = child.as_handle().try_clone_to_owned();
     move || {
         process.is_ok_and(|process| {
+            // SAFETY: `process` is an owned, open process handle that outlives the call.
             let waited = unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
             waited == WAIT_OBJECT_0
         })

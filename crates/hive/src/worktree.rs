@@ -355,7 +355,8 @@ fn commit_of(root: &Path, rev: &str) -> Option<String> {
 /// behind: the worktree, only when git lists it there on that branch (removed even when git
 /// left it locked: `--force` twice), then the branch, when it was `made` on that commit and is
 /// still there (as `review::discard` deletes one). Each step within its own limit; a step that
-/// fails keeps what follows. Whether it is all undone.
+/// fails keeps what follows. Whether it is all undone: nothing is left at `path` (git stopped
+/// before the worktree's `HEAD` named the branch leaves a folder it does not list there).
 fn undo(root: &Path, path: &Path, branch: &str, made: Option<&str>, time: Duration) -> bool {
     let force = OsStr::new("--force");
     let remove = [OsStr::new("worktree"), OsStr::new("remove"), force, force];
@@ -367,12 +368,14 @@ fn undo(root: &Path, path: &Path, branch: &str, made: Option<&str>, time: Durati
         !ours || git::run_within(root, &remove, &[], &[0], OUTPUT_LIMIT, time).is_ok()
     });
     let name = format!("refs/heads/{branch}");
+    // None to delete when git was stopped before `-b` made it.
     let delete = |made| {
         let args = ["update-ref", "-d", &name, made];
-        git::output_within(root, &args, &[0], git::WRITE_TIME).is_ok()
+        !has_branch(root, branch) || git::output_within(root, &args, &[0], git::WRITE_TIME).is_ok()
     };
     // A branch still checked out by a worktree left behind is kept.
-    removed && made.is_none_or(delete)
+    let deleted = removed && made.is_none_or(delete);
+    deleted && path.symlink_metadata().is_err()
 }
 
 /// Refuses a branch name from outside (GitHub's) longer than [`BRANCH_LIMIT`] or one
@@ -1350,8 +1353,8 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
             &["worktree", "add", "-q", path.to_str().unwrap(), "other"],
         );
         let time = Duration::from_secs(30);
-        // On another branch than the create's: not its.
-        assert!(undo(&root, &path, "worktree-a", None, time));
+        // On another branch than the create's: not its, kept, and so not all undone.
+        assert!(!undo(&root, &path, "worktree-a", None, time));
         assert!(path.exists());
         assert_eq!(list(&root).unwrap().len(), 2);
         // Its own, and its branch.
@@ -1364,6 +1367,50 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
         run(&root, &["branch", "-f", "moved", "HEAD"]);
         assert!(!undo(&root, &path, "moved", Some(&first), time));
         assert!(has_branch(&root, "moved"));
+        // A branch `-b` had not made yet: nothing to delete, all undone.
+        assert!(undo(&root, &path, "never-made", Some(&first), time));
+    }
+
+    /// A folder git leaves at the worktree's path without listing it on its branch (stopped
+    /// before the worktree's `HEAD` named it) is left: the undo says it is not all undone.
+    #[cfg(unix)]
+    #[test]
+    fn an_undo_that_leaves_the_folder_is_not_all_undone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo(tmp.path());
+        let path = worktrees_dir(&root).join("a");
+        std::fs::create_dir_all(&path).unwrap();
+        assert!(!undo(
+            &root,
+            &path,
+            "worktree-a",
+            None,
+            Duration::from_secs(30)
+        ));
+        assert!(path.exists());
+    }
+
+    /// A `worktree add` stopped before `-b` made its branch: nothing to delete, and the error
+    /// says what it had made was undone.
+    #[cfg(unix)]
+    #[test]
+    fn a_create_stopped_before_its_branch_was_made_is_undone() {
+        use crate::git::fake::{self, Act};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo(tmp.path());
+        let hung = fake::on("add", Act::Hang);
+        let head = Head::New {
+            branch: "worktree-z",
+            start: None,
+        };
+        let err = create_within(&root, "z", head, Duration::from_secs(1)).unwrap_err();
+        drop(hung);
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+        assert!(
+            err.to_string().ends_with("what it had made was undone"),
+            "{err}"
+        );
+        assert!(!has_branch(&root, "worktree-z"));
     }
 
     /// A stopped `worktree add` never deletes a branch it did not make: one `-b` names that is
