@@ -68,6 +68,13 @@ const LOCK_RETRY: Duration = Duration::from_millis(20);
 /// How often the service checks that its lock and socket are still in place ([`Claim::keep`]).
 const CLAIM_CHECK: Duration = Duration::from_secs(2);
 
+/// How long the service, as it ends, waits for a removed account's folder still being deleted
+/// (32.8n, [`wait_deletes`]).
+const DELETE_WAIT: Duration = Duration::from_secs(5);
+
+/// How often it looks whether that delete is done.
+const DELETE_POLL: Duration = Duration::from_millis(20);
+
 /// `remote`: a remote service (`hive daemon --remote`), which on Linux may be shared (29.12).
 pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     // Started by `hive bridge`: leave its session, so the service outlives nothing but the
@@ -439,6 +446,8 @@ async fn serve(
     {
         stop(task).await;
     }
+    // A removed account's folder still being deleted (off the frame loop, 32.8n) is not cut.
+    wait_deletes(&|| state.settings.deleting(), DELETE_WAIT).await;
     // What changed since the last write; nothing when Hive is being uninstalled.
     if state.uninstalling().is_none() {
         tokio::task::block_in_place(|| state.provenance.flush());
@@ -466,6 +475,23 @@ async fn serve(
     }
     // The lock goes last, with `hold`.
     ended
+}
+
+/// Waits while `deleting`, at most `wait`; past it, says that what is left of the folder stays
+/// set aside (a new account of its name can still be made, [`settings::Store`]). Not generic:
+/// the service and the tests share one copy, whose coverage the tests give.
+async fn wait_deletes(deleting: &(dyn Fn() -> bool + Sync), wait: Duration) {
+    let done = async {
+        while deleting() {
+            tokio::time::sleep(DELETE_POLL).await;
+        }
+    };
+    if tokio::time::timeout(wait, done).await.is_err() {
+        eprintln!(
+            "hive: warning: ending while a removed account's folder is still being deleted: \
+             what is left stays in Hive's accounts folder"
+        );
+    }
 }
 
 /// The tasks of the files panels' watches still running as the service ends (a session still
@@ -2919,6 +2945,29 @@ mod tests {
             (None, vec![hive.clone(), claude("/c")])
         );
         assert_eq!(protected(&paths, vars(&[])), (None, vec![hive]));
+    }
+
+    #[tokio::test]
+    async fn the_service_ends_once_a_folder_being_deleted_is_gone_or_after_the_wait() {
+        let ms = Duration::from_millis;
+        // Nothing being deleted: no wait.
+        let started = std::time::Instant::now();
+        wait_deletes(&|| false, ms(5_000)).await;
+        assert!(started.elapsed() < ms(2_000));
+        // A delete: until it ends.
+        let deleting = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let ends = deleting.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(ms(300)).await;
+            ends.store(false, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        wait_deletes(&|| deleting.load(Ordering::SeqCst), ms(5_000)).await;
+        assert!((ms(300)..ms(3_000)).contains(&started.elapsed()));
+        // One that never ends: the wait, no longer.
+        let started = std::time::Instant::now();
+        wait_deletes(&|| true, ms(200)).await;
+        assert!((ms(200)..ms(3_000)).contains(&started.elapsed()));
     }
 
     #[test]
