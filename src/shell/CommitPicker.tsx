@@ -6,8 +6,12 @@ import { showModal } from "../ui/Dialog";
 import { composing } from "../window";
 import { SearchIcon } from "./icons";
 
-/** The date a commit was made, as `YYYY-MM-DD`. */
-const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+/** The local date a commit was made, as `YYYY-MM-DD` (R32.4.13: every date shown is local). */
+function day(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
 
 /**
  * "A commit…" in the Changes panel's base menu (27.2): the worktree's last commits, as the
