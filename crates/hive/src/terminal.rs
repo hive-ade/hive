@@ -1723,17 +1723,14 @@ mod tests {
         let all = all.unwrap().unwrap().unwrap();
         let (pasted, typed) = all.split_at(INPUT_CAP - 3);
         assert!(pasted.iter().all(|&b| b == b'x') && typed == b"ls\r");
-        let emptied = tokio::time::timeout(Duration::from_secs(20), async {
-            // Looked at again until it is empty (once at least: it may be empty already).
-            loop {
-                let left = typing.queued();
-                tokio::time::sleep(Duration::from_millis(10)).await;
-                if left == 0 {
-                    break;
-                }
-            }
+        // Looked at every 10 ms (once at least: it may be empty already), for 20 s at most; the
+        // writing task runs on another of the runtime's threads meanwhile.
+        let looks = (0..2000).take_while(|_| {
+            let left = typing.queued();
+            std::thread::sleep(Duration::from_millis(10));
+            left != 0
         });
-        assert!(emptied.await.is_ok(), "{} still queued", typing.queued());
+        assert!(looks.count() < 2000, "{} still queued", typing.queued());
         assert_eq!(typing.send(Input::Data("y".into())), Ok(()));
         drop(typing);
         tokio::time::timeout(Duration::from_secs(20), fed)
