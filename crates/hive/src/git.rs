@@ -478,7 +478,8 @@ pub fn ran_until(
     };
     let (mut err, mut exited, mut open, mut stop) = (Vec::new(), false, 2, None);
     loop {
-        if exited && (open == 0 || stop.is_some()) {
+        // Stopped and ended: what it left holding its output is not waited for.
+        if exited && stop.is_some() {
             break;
         }
         let left = until.saturating_duration_since(Instant::now());
@@ -512,8 +513,9 @@ pub fn ran_until(
                     last = last.max(until);
                     None
                 }
-                // Nobody is left to tell (no thread started): asked again a poll later, not
-                // at once.
+                // Nobody is left to tell: it exited and its output ended.
+                Err(RecvTimeoutError::Disconnected) if exited => break,
+                // No thread started: asked again a poll later, not at once.
                 Err(RecvTimeoutError::Disconnected) => {
                     std::thread::sleep(left.min(POLL));
                     None
