@@ -3774,6 +3774,13 @@ fn a_teammates_resolves_and_deletes_count_against_the_comment_cap_unless_given_b
     let dave = share.count_change(Some("dave"), &delete, at).unwrap();
     share.uncount(dave.unwrap());
     assert!(!lock(&share.written).contains_key("dave"));
+    // One given back after its person's times all left the window (a change at work for more
+    // than a minute) gives back nothing, and counts no one.
+    let erin = share.count_change(Some("erin"), &delete, at).unwrap();
+    assert!(share.comment_due("frank", later(60)));
+    assert!(!lock(&share.written).contains_key("erin"));
+    share.uncount(erin.unwrap());
+    assert!(!lock(&share.written).contains_key("erin"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
