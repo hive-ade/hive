@@ -6,7 +6,7 @@ import { pickTheme } from "./theme";
 // R32.4.1: a dialog that deletes opens with Cancel focused, and focuses it again when a refusal
 // turns its button into "… anyway" (`--force`). Enter, then Enter again, deletes nothing. 32.18:
 // Close Hive, Update and restart and the plugin install dialog open on Cancel too; Enter closes
-// them, nothing quit, restarted or installed.
+// them, nothing quit, restarted or installed. 32.8m: Uninstall opens on Cancel too.
 
 const tree = (page: Page) => page.getByRole("navigation", { name: "Projects" });
 const row = (page: Page, name: string) =>
@@ -174,5 +174,26 @@ for (const theme of ["one-dark", "one-light"]) {
     await page.keyboard.press("Enter");
     await expect(dialog).toHaveCount(0);
     await expect(settings.getByRole("listitem", { name: "prisma" })).toHaveCount(0);
+  });
+
+  test(`Uninstall opens on Cancel: Enter uninstalls nothing, in ${theme} (32.8m)`, async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await pickTheme(page, theme);
+    // The app menu's "Uninstall Hive…", typed in a mock terminal. Its header's close button
+    // came first in the dialog: Cancel is focused explicitly.
+    await tree(page).getByRole("button", { name: "fix-login" }).click();
+    await page.getByTitle("New terminal or file").click();
+    await page.getByRole("menuitem", { name: "Terminal" }).click();
+    await page.keyboard.type("menu uninstall");
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Uninstall Hive?" });
+    await expect(dialog.getByRole("button", { name: "Uninstall", exact: true })).toBeEnabled();
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expectNoAxeViolations(page, [".uninstall"]);
+    await page.keyboard.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    expect(await closed(page)).toBe(false);
   });
 }

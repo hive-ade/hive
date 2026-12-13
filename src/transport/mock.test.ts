@@ -148,7 +148,7 @@ test("keeps the settings it is given in memory", async () => {
   ]);
 });
 
-test("?layout=tidy has a plugin hide the update button and move the version (31.2e)", async () => {
+test("?layout=tidy has a plugin hide the notifications bell and move the version (31.2e)", async () => {
   const transport = createMockTransport(null, null, { tidy: true });
   const messages: ServiceMessage[] = [];
   await transport.connect((m) => messages.push(m));
@@ -160,7 +160,7 @@ test("?layout=tidy has a plugin hide the update button and move the version (31.
   ]);
   const tidy = mockLayout(true);
   if (tidy.type !== "layout") throw new Error("not a layout");
-  expect(tidy.slots["titlebar.right"]).toEqual(["titlebar.presence", "titlebar.pending"]);
+  expect(tidy.slots["titlebar.right"]).toEqual(["titlebar.presence", "titlebar.update"]);
   expect(tidy.slots["statusbar.left"]).toEqual(["statusbar.version", "statusbar.connection"]);
   expect(tidy.slots["statusbar.right"]).not.toContain("statusbar.version");
   expect(tidy.changes.map((c) => c.by)).toEqual(["tidy-bar", "tidy-bar"]);

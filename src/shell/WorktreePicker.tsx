@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Worktree } from "../protocol";
 import { openModal, useHive } from "../store";
 import { openTerminal, showOpenFailure } from "../terminals";
+import { showModal } from "../ui/Dialog";
 import { composing } from "../window";
 import { BranchIcon, SearchIcon } from "./icons";
 
@@ -31,9 +32,7 @@ export function WorktreePicker() {
     <dialog
       className="dialog picker"
       aria-label="Open a terminal in worktree"
-      ref={(dialog) => {
-        if (dialog && !dialog.open) dialog.showModal();
-      }}
+      ref={showModal()}
       onClose={close}
       // A click outside the picker lands on the dialog itself (its backdrop): it closes.
       onClick={(e) => e.target === e.currentTarget && close()}

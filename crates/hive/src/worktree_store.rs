@@ -1,36 +1,31 @@
 //! What the service keeps per worktree in Hive's folder (22.1), never inside `.git` (#56): one
-//! JSON file `{<worktree path>: <its data>}`, written atomically with mode `0600` and refused
-//! past its size cap, so it never grows without bound. A worktree's data goes when it is removed
+//! JSON file `{<worktree path>: <its data>}` ([`JsonStore`]: written atomically with mode
+//! `0600`, refused past its size cap, so it never grows without bound, and never written over
+//! when it cannot be used). A worktree's data goes when it is removed
 //! ([`WorktreeStore::forget`]), and, at the next change, once its folder is gone (removed
 //! outside Hive). The seen marks of the diff (27.1, [`crate::seen`]) keep theirs here.
 
 use std::collections::BTreeMap;
 use std::io;
-use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::git::read_limited;
-use crate::wrapper::write_atomic;
+use crate::json_store::JsonStore;
 
 /// Each worktree's `T` in one file of at most `limit` bytes.
 pub struct WorktreeStore<T> {
-    file: PathBuf,
-    limit: u64,
+    file: JsonStore<BTreeMap<String, T>>,
     lock: Mutex<()>,
-    data: PhantomData<fn() -> T>,
 }
 
 impl<T: Serialize + DeserializeOwned + Default + PartialEq> WorktreeStore<T> {
     pub fn new(file: PathBuf, limit: u64) -> Self {
         Self {
-            file,
-            limit,
+            file: JsonStore::new(file, limit),
             lock: Mutex::new(()),
-            data: PhantomData,
         }
     }
 
@@ -42,7 +37,7 @@ impl<T: Serialize + DeserializeOwned + Default + PartialEq> WorktreeStore<T> {
 
     /// Changes `worktree`'s data with `change` and saves it, with the worktrees whose folder is
     /// gone left out, and `worktree` too when it is left with the default. Nothing is saved, and
-    /// the error says why, when the file would be over its cap.
+    /// the error says why, when the file would be over its cap or the one there cannot be read.
     pub fn update(&self, worktree: &str, change: impl FnOnce(&mut T)) -> io::Result<()> {
         let _lock = self.lock();
         let mut all = self.read();
@@ -52,7 +47,7 @@ impl<T: Serialize + DeserializeOwned + Default + PartialEq> WorktreeStore<T> {
         if data != T::default() {
             all.insert(worktree.to_owned(), data);
         }
-        self.write(&all)
+        self.file.write(&all)
     }
 
     /// Every worktree's data.
@@ -63,7 +58,8 @@ impl<T: Serialize + DeserializeOwned + Default + PartialEq> WorktreeStore<T> {
 
     /// Changes every worktree's data with `change` and saves it, as [`WorktreeStore::update`]
     /// does: the worktrees whose folder is gone and those left with the default are left out.
-    /// Nothing is saved when `change` fails, or the file would be over its cap.
+    /// Nothing is saved when `change` fails, the file would be over its cap or the one there
+    /// cannot be read.
     pub fn update_all(
         &self,
         // Not generic over the change: one copy per `T` (and so one coverage record).
@@ -74,45 +70,29 @@ impl<T: Serialize + DeserializeOwned + Default + PartialEq> WorktreeStore<T> {
         all.retain(|path, _| Path::new(path).is_dir());
         change(&mut all)?;
         all.retain(|_, data| *data != T::default());
-        self.write(&all)
+        self.file.write(&all)
     }
 
-    /// Drops the data of `worktrees` (removed ones); nothing is written when none has any.
+    /// Drops the data of `worktrees` (removed ones); nothing is written when none has any, or
+    /// the file cannot be used (it is left as it is, for the next change to deal with).
     pub fn forget(&self, worktrees: &[String]) -> io::Result<()> {
         let _lock = self.lock();
-        let mut all = self.read();
+        let mut all = self.file.peek().unwrap_or_default();
         let before = all.len();
         all.retain(|path, _| !worktrees.contains(path));
         if all.len() == before {
             return Ok(());
         }
-        self.write(&all)
+        self.file.write(&all)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
         self.lock.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The file's data; a missing, unreadable, invalid or oversized file counts as none.
+    /// The file's data; a missing file, or one that cannot be used, counts as none.
     fn read(&self) -> BTreeMap<String, T> {
-        let read = std::fs::File::open(&self.file)
-            .and_then(|mut file| read_limited(&mut file, self.limit))
-            .ok();
-        read.and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
-    }
-
-    fn write(&self, all: &BTreeMap<String, T>) -> io::Result<()> {
-        let json = serde_json::to_vec(all)?;
-        if json.len() as u64 > self.limit {
-            let name = self.file.file_name().unwrap_or_default().to_string_lossy();
-            return Err(io::Error::other(format!(
-                "{name} would be over {} bytes",
-                self.limit
-            )));
-        }
-        self.file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
-        write_atomic(&self.file, &json, 0o600)
+        self.file.read().unwrap_or_default()
     }
 }
 
@@ -296,5 +276,67 @@ mod tests {
             store.update(&a, |d| d.extend(data(&[("x", "1")]))).unwrap();
             assert_eq!(store.get(&a), data(&[("x", "1")]));
         }
+    }
+
+    /// The bad, oversized and newer (another shape) forms of a file `saved` with `"x":"1"` in it.
+    fn bad_files(saved: &str) -> [String; 3] {
+        let cut = saved[..saved.len() - 1].to_owned();
+        let over = format!("{saved}{}", " ".repeat(4096 - saved.len() + 1));
+        let newer = saved.replace(r#""x":"1""#, r#""x":{"v":2}"#);
+        [cut, over, newer]
+    }
+
+    #[test]
+    fn a_bad_file_is_kept_aside_and_the_next_save_wipes_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (folder(&tmp, "a"), folder(&tmp, "b"));
+        let file = tmp.path().join("store.json");
+        let aside = tmp.path().join("store.json.corrupt");
+        let store = Store::new(file.clone(), 4096);
+        store.update(&a, |d| d.extend(data(&[("x", "1")]))).unwrap();
+        store.update(&b, |d| d.extend(data(&[("y", "2")]))).unwrap();
+        let saved = std::fs::read_to_string(&file).unwrap();
+        for bad in bad_files(&saved) {
+            std::fs::write(&file, &bad).unwrap();
+            // The service keeps working: the next change saves its own worktree…
+            store.update(&a, |d| d.extend(data(&[("z", "3")]))).unwrap();
+            assert_eq!(store.get(&a), data(&[("z", "3")]));
+            // …and every other worktree's data is still on disk, as it was.
+            assert_eq!(std::fs::read_to_string(&aside).unwrap(), bad);
+            assert_eq!(crate::json_store::warnings().len(), 1, "{bad}");
+            std::fs::write(&file, &saved).unwrap();
+            assert_eq!(store.get(&b), data(&[("y", "2")]));
+        }
+        // Only read: moved aside all the same.
+        std::fs::write(&file, "{").unwrap();
+        assert_eq!(store.all(), BTreeMap::new());
+        assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{");
+        assert_eq!(crate::json_store::warnings().len(), 1);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_saved_over() {
+        // A folder in its place: unreadable as root too (the permissions case is
+        // `json_store`'s).
+        let tmp = tempfile::tempdir().unwrap();
+        let a = folder(&tmp, "a");
+        let file = tmp.path().join("store.json");
+        std::fs::create_dir(&file).unwrap();
+        std::fs::write(file.join("kept"), "x").unwrap();
+        let store = Store::new(file.clone(), 4096);
+        assert_eq!(store.get(&a), data(&[]));
+        let err = store
+            .update(&a, |d| d.extend(data(&[("z", "3")])))
+            .unwrap_err();
+        assert!(
+            err.to_string().ends_with(", so it is not written over"),
+            "{err}"
+        );
+        assert!(store.update_all(&mut |_| Ok(())).is_err());
+        // Nothing it can see to drop: left alone.
+        store.forget(std::slice::from_ref(&a)).unwrap();
+        assert_eq!(crate::json_store::warnings().len(), 1);
+        assert_eq!(std::fs::read_to_string(file.join("kept")).unwrap(), "x");
+        assert!(!tmp.path().join("store.json.corrupt").exists());
     }
 }

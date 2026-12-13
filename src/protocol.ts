@@ -412,6 +412,7 @@ export type AppMode = "wsl" | "native";
 /**
  * Why a remote host's link stopped (26.17): only `network` is retried by itself. `denied`
  * (29.12): a joined Hive refused this user (not on its Sharing list), or joining it failed.
+ * `ssh` (32.8f): this Mac's `ssh` cannot run.
  */
 export type HostFailure =
   | "host_key"
@@ -421,7 +422,8 @@ export type HostFailure =
   | "version"
   | "limit"
   | "denied"
-  | "network";
+  | "network"
+  | "ssh";
 
 /**
  * A remote host's link (26.17, `host_link`), as the app side tells it: `connecting`;

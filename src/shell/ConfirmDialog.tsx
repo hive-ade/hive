@@ -1,9 +1,8 @@
 import { ask, openModal, useHive } from "../store";
 import { fileTabState } from "../tabs";
 import { transport } from "../transport";
+import { Dialog } from "../ui/Dialog";
 import { isDirty } from "../viewer/buffer";
-import { CloseIcon } from "./icons";
-import { showModal } from "./WorktreeMenu";
 
 /** Asks before dropping the unsaved edits of `path`; `then` runs once the user picks Discard. */
 export const askDiscard = (path: string, then: () => void) =>
@@ -51,38 +50,25 @@ export function ConfirmDialog() {
   if (!question) return null;
   const cancel = () => openModal(question.back ?? null);
   return (
-    <dialog
-      className="dialog"
-      aria-labelledby="confirm-title"
-      ref={showModal(".secondary")}
+    <Dialog
+      destructive
       onClose={cancel}
+      onSubmit={() => {
+        // Closed first, so `run` may ask again. Only on the host it was asked on (26.18).
+        cancel();
+        if ((question.host ?? null) === useHive.getState().host) question.run();
+      }}
     >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          // Closed first, so `run` may ask again. Only on the host it was asked on (26.18).
-          cancel();
-          if ((question.host ?? null) === useHive.getState().host) question.run();
-        }}
-      >
-        <header>
-          <h2 id="confirm-title">{question.title}</h2>
-          <button type="button" className="ghost" title="Close (Esc)" onClick={cancel}>
-            <CloseIcon />
-          </button>
-        </header>
-        <div className="dialog-body">
-          <p>{question.text}</p>
-        </div>
-        <footer>
-          <button type="button" className="secondary" onClick={cancel}>
-            Cancel
-          </button>
-          <button type="submit" className="primary danger">
-            {question.action}
-          </button>
-        </footer>
-      </form>
-    </dialog>
+      <Dialog.Header>{question.title}</Dialog.Header>
+      <Dialog.Body>
+        <p>{question.text}</p>
+      </Dialog.Body>
+      <Dialog.Footer>
+        <Dialog.Cancel />
+        <button type="submit" className="primary danger">
+          {question.action}
+        </button>
+      </Dialog.Footer>
+    </Dialog>
   );
 }
