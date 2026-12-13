@@ -162,6 +162,7 @@ impl<'a> Turn<'a> {
 /// The replies of a request answered with a [`Turn`] on `lock` by `answer`: those it sent
 /// early, then those it returned.
 #[cfg(test)]
+#[cfg(unix)]
 pub(crate) fn answered(
     lock: &tokio::sync::Mutex<()>,
     answer: impl FnOnce(&Turn) -> Vec<Control>,
