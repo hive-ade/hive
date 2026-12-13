@@ -129,9 +129,11 @@ test("raw tables nested deep render without overflowing the stack; align takes G
     "",
     "text-align: right;",
   ]);
-  // No time is checked: happy-dom builds nested tables in time that grows with the square of
-  // their depth (its table collections), so these 600 take 0.3–1 s of CPU, and over the default
-  // 5 s on a loaded host (seen at a load of 27 on 10 cores). A slow host's limit, not the check's.
+  // No time is checked: nesting grows superlinearly with the depth, in the product's pipeline
+  // (remark/rehype/parse5: 16/63/243 ms at depth 300/600/1200, without a DOM) and more in
+  // happy-dom's table building (47/168/757 ms with it), so these 600 take 0.3–1 s of CPU, and
+  // over the default 5 s on a loaded host (seen at a load of 27 on 10 cores). A slow host's
+  // limit, not the check's.
 }, 30_000);
 
 test("a task checkbox stays a disabled checkbox; a raw input is never editable", () => {
