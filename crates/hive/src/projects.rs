@@ -39,8 +39,9 @@ type Slot = Arc<Mutex<Option<Project>>>;
 
 /// Each listed worktree's resolved folder (R32.1.2), by its path: resolved once when git lists
 /// its project, so [`holder`] resolves only the path it is asked about. An entry holds while
-/// the listing it came from is kept ([`Projects::forget`] drops it), as that listing's
-/// worktrees do; a worktree whose folder did not resolve has none, and is resolved on each call.
+/// the listing it came from is kept ([`Projects::forget`], [`Projects::forget_one`] and
+/// [`Projects::forget_failed`] drop it), as that listing's worktrees do; a worktree whose folder
+/// did not resolve has none, and is resolved on each call.
 static RESOLVED: LazyLock<Mutex<HashMap<String, Resolved>>> = LazyLock::new(Mutex::default);
 
 struct Resolved {
@@ -340,6 +341,34 @@ impl Projects {
     pub fn forget(&self) {
         (self.listed.lock().unwrap_or_else(PoisonError::into_inner)).clear();
         (self.scanned.lock().unwrap_or_else(PoisonError::into_inner)).clear();
+    }
+
+    /// Forgets the worktrees of the repository `id` only (R32.2.4): git's registry or a hook
+    /// says they changed. The next request lists them again.
+    pub fn forget_one(&self, id: &str) {
+        (self.listed.lock().unwrap_or_else(PoisonError::into_inner)).remove(id);
+    }
+
+    /// The current space's id.
+    pub fn current_space(&self) -> String {
+        self.spaces().current.clone()
+    }
+
+    /// Forgets the worktrees of every repository git could not list (its `error`), so the
+    /// next request tries again, as any change did before R32.2.4; their ids. One being
+    /// listed now is left to that listing.
+    pub fn forget_failed(&self) -> Vec<String> {
+        let mut listed = self.listed.lock().unwrap_or_else(PoisonError::into_inner);
+        let failed = |slot: &Arc<Mutex<Option<Project>>>| {
+            let slot = slot.try_lock();
+            slot.is_ok_and(|slot| slot.as_ref().is_some_and(|p| p.error.is_some()))
+        };
+        let ids: Vec<String> = (listed.iter())
+            .filter(|(_, slot)| failed(slot))
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.iter().for_each(|id| drop(listed.remove(id)));
+        ids
     }
 
     /// The group `path`'s repositories, read from its folder only when not known.
@@ -1632,6 +1661,30 @@ mod tests {
         assert_eq!(count(), 2);
         projects.add(&other.display().to_string()).unwrap();
         assert_eq!(count(), 3);
+
+        // One project forgotten (R32.2.4): only it is listed again.
+        let other_id = other.display().to_string();
+        let others = || projects.followed(&other_id).unwrap().worktrees.len();
+        add("w3");
+        let path = top.join("w4").display().to_string();
+        run(&other, &["worktree", "add", "-q", "-b", "w4", &path]);
+        assert_eq!((count(), others()), (3, 1));
+        projects.forget_one(&other_id);
+        assert_eq!((count(), others()), (3, 2));
+        projects.forget_one(&id);
+        assert_eq!(count(), 4);
+
+        // A listing that failed is forgotten on its own, and listed again.
+        let moved = top.join("moved");
+        std::fs::rename(&other, &moved).unwrap();
+        projects.forget_one(&other_id);
+        let error = || projects.followed(&other_id).unwrap().error;
+        assert!(error().is_some());
+        std::fs::rename(&moved, &other).unwrap();
+        assert!(error().is_some(), "kept until forgotten");
+        assert_eq!(projects.forget_failed(), std::slice::from_ref(&other_id));
+        assert_eq!((error(), others()), (None, 2));
+        assert_eq!(projects.forget_failed(), Vec::<String>::new());
     }
 
     /// A worktree's folder is resolved when git lists it (R32.1.2), and kept as long as that

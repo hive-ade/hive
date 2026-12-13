@@ -210,13 +210,16 @@ async fn hook_connection<R, W>(
             if let EventKind::SessionStarted | EventKind::SessionEnded { .. } = event.kind {
                 state.sessions_poke.notify_one();
             }
-            if let EventKind::WorktreeCreated { .. } | EventKind::WorktreeRemoved { .. } =
+            if let EventKind::WorktreeCreated { path, .. } | EventKind::WorktreeRemoved { path } =
                 event.kind
             {
                 // The app's worktrees follow a `claude -w` or a subagent's worktree; listed
                 // after the agent states it changed.
-                let state = state.clone();
-                tokio::spawn(async move { state.worktrees_changed().await });
+                let (state, places) = (state.clone(), [path, event.cwd]);
+                tokio::spawn(async move {
+                    let changed = tokio::task::block_in_place(|| state.hooked(&places));
+                    state.worktrees_changed(changed).await;
+                });
             }
         }
         _ => {}

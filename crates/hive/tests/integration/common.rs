@@ -132,6 +132,12 @@ impl Env {
 
     /// A `git` that counts its calls ([`CountingGit`]), in `<env>/counting-git`.
     pub fn counting_git(&self) -> CountingGit {
+        self.counting_git_refusing("")
+    }
+
+    /// [`Env::counting_git`] that, as a git older than 2.41 does, refuses any call holding
+    /// `atom` (none when empty) with git's "unknown field name".
+    pub fn counting_git_refusing(&self, atom: &str) -> CountingGit {
         let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
             .map(|dir| dir.join("git"))
             .find(|git| git.is_file())
@@ -139,8 +145,15 @@ impl Env {
         let dir = self.path("counting-git");
         std::fs::create_dir(&dir).unwrap();
         let log = self.path("git-calls.log");
+        let refuse = match atom {
+            "" => String::new(),
+            atom => format!(
+                "case \"$*\" in *'{atom}'*)\n\
+                 echo 'fatal: unknown field name: {atom}' >&2; exit 128;;\nesac\n"
+            ),
+        };
         let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n{refuse}exec '{}' \"$@\"\n",
             log.display(),
             real.display()
         );
