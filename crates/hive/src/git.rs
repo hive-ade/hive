@@ -362,7 +362,10 @@ fn forward<R: Read + Send + 'static>(
 
 /// What [`exit_of`] waits for: an exit, left to be reaped.
 #[cfg(unix)]
-const EXITED: nix::libc::c_int = nix::libc::WEXITED | nix::libc::WNOWAIT;
+const EXITED: nix::libc::c_int = {
+    use nix::sys::wait::WaitPidFlag;
+    WaitPidFlag::WEXITED.union(WaitPidFlag::WNOWAIT).bits()
+};
 
 /// What waits until `child` has exited, without reaping it, and says whether it saw it exit:
 /// until it is reaped, its pid, and so its process group's id, can name no other process
