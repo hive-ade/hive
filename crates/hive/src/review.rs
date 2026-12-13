@@ -397,15 +397,25 @@ fn merge(dir: &Path, plan: &ReviewPlan, env: &[(&str, String)], time: Duration) 
     let merging = read(dir, &["rev-parse", "-q", "--verify", "MERGE_HEAD"], &[0, 1])?;
     // Stopped by Hive after its commit (a hook after it, past `time`): done all the same.
     let done = killed && count(dir, &format!("HEAD..{}", plan.tip))? == 0;
+    // An undo that fails (a hook or a filter hung past `time`) keeps what git said of the merge.
+    let stuck = |err: io::Error| {
+        let said = tail(said.trim(), SAID_LIMIT);
+        let at = dir.display();
+        let why = format!(
+            "git merge stopped, and undoing it failed: {err}; {at} may still be in the middle \
+             of the merge:\n{said}"
+        );
+        io::Error::new(err.kind(), why)
+    };
     if !merging.is_empty() {
         // A conflict, a merge stopped before its commit, or what one stopped after it left:
         // `--abort` goes back to `HEAD`.
-        git::output_within(dir, &["merge", "--abort"], &[0], time)?;
+        git::output_within(dir, &["merge", "--abort"], &[0], time).map_err(stuck)?;
     } else if killed && !done {
         // Stopped by Hive before git wrote `MERGE_HEAD`: its files go back to before, which
         // was clean. (A merge git refused itself changed nothing, and is left alone: what was
         // staged meanwhile stays.)
-        git::output_within(dir, &["reset", "--merge"], &[0], time)?;
+        git::output_within(dir, &["reset", "--merge"], &[0], time).map_err(stuck)?;
     }
     if done {
         return Ok(());
