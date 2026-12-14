@@ -1935,8 +1935,7 @@ test("sessions: resumed as the service resumes them (32.8q)", async () => {
   const resume = await resumedOn();
   // Shared: as its space's account, its log moved there (listed again), its command typed.
   const shared = await resume(checkout.id);
-  const line = `cd '${checkout.cwd}' && CLAUDE_CONFIG_DIR='/w' claude --resume ${checkout.id}\r`;
-  expect(shared.typed).toEqual([line]);
+  expect(shared.typed).toEqual([`claude --resume ${checkout.id}\r`]);
   const listed = shared.answers.flatMap((m) => (m.type === "sessions" ? m.sessions : []));
   expect(listed.find((s) => s.id === checkout.id)?.config_dir).toBe("/w");
   expect(shared.answers.find((m) => m.type === "terminal_opened")).toMatchObject({
@@ -1945,8 +1944,9 @@ test("sessions: resumed as the service resumes them (32.8q)", async () => {
   });
   // "Continue in" names the account; a fork starts a new session.
   const named = await resume(checkout.id, true, { config_dir: null });
-  const forked = `cd '${checkout.cwd}' && claude --resume ${checkout.id} --fork-session\r`;
-  expect(named.typed).toEqual([forked]);
+  expect(named.typed).toEqual([`claude --resume ${checkout.id} --fork-session\r`]);
+  const opened = named.answers.find((m) => m.type === "terminal_opened");
+  expect(opened).toMatchObject({ account: "Default" });
   // Running outside Hive: refused unless forked, which stays its own account.
   const refused = await resume(running.id);
   expect(refused.answers).toEqual([
@@ -1959,9 +1959,7 @@ test("sessions: resumed as the service resumes them (32.8q)", async () => {
   ]);
   expect(refused.typed).toBeUndefined();
   const fork = await resume(running.id, true);
-  expect(fork.typed).toEqual([
-    `cd '${running.cwd}' && claude --resume ${running.id} --fork-session\r`,
-  ]);
+  expect(fork.typed).toEqual([`claude --resume ${running.id} --fork-session\r`]);
   const unknown = await resume("nope");
   expect(unknown.answers).toEqual([
     {
@@ -1974,7 +1972,9 @@ test("sessions: resumed as the service resumes them (32.8q)", async () => {
   // A remote app's session keeps its account (26.18).
   const remote = await resumedOn({ remote: true });
   const own = await remote(checkout.id);
-  expect(own.typed).toEqual([`cd '${checkout.cwd}' && claude --resume ${checkout.id}\r`]);
+  expect(own.typed).toEqual([`claude --resume ${checkout.id}\r`]);
+  const ownOpened = own.answers.find((m) => m.type === "terminal_opened");
+  expect(ownOpened).toMatchObject({ account: "Default" });
 });
 
 test("?mock=update offers an update whose install fails; otherwise none is offered", async () => {

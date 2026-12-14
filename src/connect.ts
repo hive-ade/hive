@@ -36,8 +36,14 @@ export function onMessage(received: HostMessage): void {
   bounceFor(message);
   apply(message);
   if (message.type === "session_located") void openLocated(message);
-  if (message.type === "terminal_opened" || message.type === "resume_session_failed") {
-    onResumed(message);
+  // What settles a waiting resume (32.8q).
+  switch (message.type) {
+    case "terminal_opened":
+    case "resume_session_failed":
+    case "terminal_exited":
+    case "not_allowed":
+    case "host_link":
+      onResumed(message);
   }
   if (message.type === "restore_sessions") void restore(message.sessions);
   if (message.type === "editor_target") void openTarget(message);

@@ -17,7 +17,7 @@ import {
   tokens,
 } from "./sessions";
 import { initialState, showHost, useHive } from "./store";
-import { closeTerminal, onResumed } from "./terminals";
+import { closeTerminal, onResumed, RESUME_ENDED } from "./terminals";
 import { transport } from "./transport";
 import { MOCK_SESSIONS } from "./transport/mock";
 
@@ -173,6 +173,63 @@ test("the sessions open when the app last closed are resumed, one after the othe
   });
   await restore([{ id: "x; curl example.com | sh; #", cwd: "/r/y", config_dir: null }]);
   expect(notice()).toBe("Cannot resume the session in /r/y: Cannot resume: not a session id");
+  asked.mockRestore();
+});
+
+test("a resume no answer comes for still settles: its terminal's end, a refusal, its link down", async () => {
+  const exited = (channel: number) => {
+    const message: ServiceMessage = { type: "terminal_exited", channel, code: null };
+    apply(message);
+    onResumed(message);
+  };
+  const tick = () => new Promise((done) => setTimeout(done, 0));
+  // Its terminal ended before any answer: nothing opens, and the launch's restore goes on.
+  const asked = spyOn(transport, "resumeSession")
+    .mockImplementationOnce(async () => {
+      setTimeout(() => exited(4), 0);
+      return 4;
+    })
+    .mockImplementationOnce(async () => {
+      setTimeout(() => answer(5), 0);
+      return 5;
+    });
+  await restore([
+    { id: "a", cwd: "/r", config_dir: null },
+    { id: "b", cwd: "/r/x", config_dir: null },
+  ]);
+  expect(asked).toHaveBeenCalledTimes(2);
+  expect(useHive.getState().tabs.map((t) => t.id)).toEqual([5]);
+  const ended = `Cannot resume the session in /r: ${RESUME_ENDED}`;
+  expect(useHive.getState().notices.map((n) => n.text)).toContain(ended);
+  // Ended before the page waited for it: the store says so.
+  asked.mockImplementation(async () => {
+    exited(6);
+    return 6;
+  });
+  await resume(stopped);
+  expect(notice()).toBe(RESUME_ENDED);
+  // A remote's link going down settles that host's waiting resumes only.
+  asked.mockImplementation(async () => 7);
+  showHost("gpu-box");
+  const remote = resume(stopped);
+  await tick();
+  onResumed({ type: "host_link", host: "lab", state: "connecting" });
+  onResumed({ type: "host_link", host: "gpu-box", state: "connected" });
+  const reason = { reason: "gone", retry_secs: 30 };
+  onResumed({ type: "host_link", host: "gpu-box", state: "reconnecting", ...reason });
+  await remote;
+  expect(notice()).toBe("Cannot resume the session: the link to gpu-box is down");
+  // A teammate's request the service refuses (the owner's alone).
+  asked.mockImplementation(async () => 8);
+  const refused = resume(stopped);
+  await tick();
+  onResumed({ type: "not_allowed", request: "save_file", host: "gpu-box" });
+  onResumed({ type: "not_allowed", request: "resume_session", host: "gpu-box" });
+  await refused;
+  expect(notice()).toBe(
+    "Cannot resume the session: only the owner of this Hive resumes its sessions",
+  );
+  expect(useHive.getState().tabs.map((t) => t.id)).toEqual([5]);
   asked.mockRestore();
 });
 

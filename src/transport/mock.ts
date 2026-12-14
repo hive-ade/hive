@@ -2785,8 +2785,8 @@ export function createMockTransport(
         listSessions();
       }
       const channel = await this.openTerminal(found.cwd, cols, rows, onData, { config_dir: dir });
-      const env = dir === null ? "" : `CLAUDE_CONFIG_DIR='${dir}' `;
-      const line = `cd '${found.cwd}' && ${env}claude --resume ${id}${fork ? " --fork-session" : ""}`;
+      // Only `claude` and the id: the terminal opens in its folder, as that account.
+      const line = `claude --resume ${id}${fork ? " --fork-session" : ""}`;
       // After its prompt, as a shell reads what was typed before it started.
       setTimeout(() => void this.writeTerminal(channel, `${line}\r`), 0);
       return channel;

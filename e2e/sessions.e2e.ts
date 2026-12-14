@@ -57,7 +57,8 @@ test("a session resumes, or forks, in a terminal the service opens with its comm
     .getByRole("tab", { name: "Sessions" })
     .click();
   const id = "0b1d2c3e-1111-4a4a-9b9b-000000000002";
-  const line = `cd '/home/user/projects/shop' && claude --resume ${id}`;
+  // Only `claude` and its id: the terminal opens in its folder (32.8q).
+  const line = `claude --resume ${id}`;
   // A click resumes it: its terminal's tab, with the line the service typed.
   await panel.getByTitle("Resume in its worktree").first().click();
   await expect.poll(() => screenOf(page, 1)).toContain(line);
