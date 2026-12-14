@@ -1882,7 +1882,7 @@ test("sessions: listed, located, and deleted unless running", async () => {
     {
       type: "move_session_failed",
       id: "nope",
-      message: "no session nope in the followed projects",
+      message: "no session nope",
     },
   ]);
   expect(await answers(() => transport.deleteSession(agent))).toEqual([
@@ -1966,7 +1966,7 @@ test("sessions: resumed as the service resumes them (32.8q)", async () => {
       type: "resume_session_failed",
       channel: unknown.channel,
       id: "nope",
-      message: "Cannot resume the session: no session nope in the followed projects",
+      message: "Cannot resume the session: no session nope",
     },
   ]);
   // A remote app's session keeps its account (26.18).

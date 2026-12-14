@@ -2575,9 +2575,7 @@ export function createMockTransport(
       const found = sessions.find((x) => x.id === id);
       const running = [...terminals.values()].some((t) => t.agent === id);
       if (!found || running) {
-        const message = running
-          ? "the session is running: end it first"
-          : `no session ${id} in the followed projects`;
+        const message = running ? "the session is running: end it first" : `no session ${id}`;
         return void later({ type: "move_session_failed", id, message });
       }
       sessions = sessions.map((x) => (x.id === id ? { ...x, config_dir } : x));
@@ -2765,7 +2763,7 @@ export function createMockTransport(
       const found = sessions.find((x) => x.id === id);
       const running = [...terminals.values()].some((t) => t.agent === id) || !!found?.running;
       const refused = !found
-        ? `Cannot resume the session: no session ${id} in the followed projects`
+        ? `Cannot resume the session: no session ${id}`
         : running && !fork
           ? "Cannot resume the session: it is running; fork it instead"
           : null;

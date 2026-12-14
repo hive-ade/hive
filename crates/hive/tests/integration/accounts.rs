@@ -515,7 +515,7 @@ async fn a_session_moves_into_another_accounts_folder() {
     let Control::MoveSessionFailed { message, .. } = ask("b", None).await else {
         panic!("expected a refusal")
     };
-    assert_eq!(message, "no session b in the followed projects");
+    assert_eq!(message, "no session b");
     // Listed once, in the account it now lives in.
     app.send(0, Control::ListSessions).await;
     let sessions = loop {
@@ -878,14 +878,14 @@ async fn a_session_resumes_through_the_service_as_the_account_it_picks() {
         opened("Default")
     );
     typed(&repo.env, "", "claude --resume q");
-    // Only a session id is ever typed; and only a listed session is resumed.
+    // Only a session id is ever typed; and only a session with a log is resumed.
     let refused = |id: &str, message: &str| Control::ResumeSessionFailed {
         id: id.into(),
         message: message.into(),
     };
     let bad = refused("-x", "Cannot resume: not a session id");
     assert_eq!(resume(&mut app, 6, ("-x", false), None).await, bad);
-    let missing = "Cannot resume the session: no session nope in the followed projects";
+    let missing = "Cannot resume the session: no session nope";
     let unknown = refused("nope", missing);
     assert_eq!(resume(&mut app, 7, ("nope", false), None).await, unknown);
     // Only into an account's folder.

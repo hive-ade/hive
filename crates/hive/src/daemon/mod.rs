@@ -1774,8 +1774,9 @@ impl State {
             let sessions = self.accounts_sessions(None);
             // Claude keeps a record of each running `claude` beside its projects folder.
             running.extend(procs::claude_sessions(self.procs(), &sessions.records()));
-            // Any followed project's: the launch's restore resumes every space's.
-            sessions.find(&self.projects.list(), id)
+            // Any followed project's, else wherever it ran (32.8q2): the launch's restore
+            // resumes every space's, and those a terminal ran in a folder no project follows.
+            sessions.resumable(&self.projects.list(), id)
         });
         let mut found = found.map_err(|err| format!("Cannot resume the session: {err}"))?;
         found.running = running.contains(id);
@@ -4069,7 +4070,7 @@ mod tests {
         };
         let bad = failed("-x", "Cannot resume: not a session id");
         assert_eq!(resumed(&state, ("-x", false), None).await, bad);
-        let missing = "Cannot resume the session: no session nope in the followed projects";
+        let missing = "Cannot resume the session: no session nope";
         assert_eq!(
             resumed(&state, ("nope", false), None).await,
             failed("nope", missing)

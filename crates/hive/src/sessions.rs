@@ -558,6 +558,29 @@ impl Sessions {
             .ok_or_else(|| io::Error::other(format!("no session {id} in the followed projects")))
     }
 
+    /// The session `id` to resume or move: the listed one, else (32.8q2) its newest log in any
+    /// account's projects folder, wherever it ran. The launch's restore resumes the sessions
+    /// Hive's terminals ran, in a folder no project follows too (a group's own folder), as it
+    /// did before resuming went through the service; a session past [`LIST_LIMIT`] as well.
+    pub fn resumable(&self, projects: &[Project], id: &str) -> io::Result<Session> {
+        let listed = self.find(projects, id);
+        if listed.is_ok() || !valid_id(id) {
+            return listed;
+        }
+        let name = format!("{id}.jsonl");
+        let mut logs = Vec::new();
+        for (config_dir, root) in &self.roots {
+            let dirs = std::fs::read_dir(root).into_iter().flatten().flatten();
+            logs.extend(dirs.filter_map(|dir| found(dir.path().join(&name), config_dir)));
+        }
+        let place = |cwd: &str| Some(projects::place(projects, cwd).unwrap_or_default());
+        let newest = logs.into_iter().max_by_key(|log| log.updated_ms);
+        newest
+            .and_then(|log| self.build(log, place))
+            .map(|(session, _)| session)
+            .ok_or_else(|| io::Error::other(format!("no session {id}")))
+    }
+
     /// Deletes the listed session `id`: its log and the folder of the same name beside it
     /// (its subagents' logs), if any.
     pub fn delete(&self, projects: &[Project], id: &str) -> io::Result<()> {
@@ -589,7 +612,7 @@ impl Sessions {
         running: &HashSet<String>,
         files: &impl Files,
     ) -> io::Result<()> {
-        let session = self.find(projects, id)?;
+        let session = self.resumable(projects, id)?;
         if running.contains(id) {
             return Err(io::Error::other("the session is running: end it first"));
         }
@@ -644,9 +667,19 @@ impl Sessions {
     /// The session of `log` (stopped until `list` says otherwise) and how its log ends, when
     /// its `cwd` lies in a followed worktree.
     fn session(&self, projects: &[Project], log: Found) -> Option<(Session, Ending)> {
+        self.build(log, |cwd| projects::place(projects, cwd))
+    }
+
+    /// The session of the log `log`, in the project and worktree `place` gives its `cwd`
+    /// (none: not a session to show).
+    fn build(
+        &self,
+        log: Found,
+        place: impl FnOnce(&str) -> Option<(String, String)>,
+    ) -> Option<(Session, Ending)> {
         let summary = self.summary(&log.path, &log.meta)?;
         let cwd = summary.cwd.clone()?;
-        let (project, worktree) = projects::place(projects, &cwd)?;
+        let (project, worktree) = place(&cwd)?;
         let (last_role, last_text) = summary.last.clone().unzip();
         let end = summary.end;
         let session = Session {
@@ -1958,6 +1991,24 @@ not json
             sessions.find(&followed, "zz").unwrap_err().to_string(),
             "no session zz in the followed projects"
         );
+        // To resume: the listed one, else its newest log wherever it ran (32.8q2).
+        let resumable = |id: &str| {
+            let found = sessions.resumable(&followed, id).unwrap();
+            (found.project, found.worktree, found.cwd, found.log)
+        };
+        let b = sessions.find(&followed, "b").unwrap();
+        assert_eq!(b.worktree, wt);
+        assert_eq!(resumable("b"), (b.project, b.worktree, b.cwd, b.log));
+        touched(&log(&root.join("-older"), "f.jsonl", "/older"), 0);
+        let f = root.join("-other/f.jsonl");
+        touched(&f, 1);
+        let f = f.to_string_lossy().into_owned();
+        let unplaced = (String::new(), String::new(), "/other".to_owned(), f);
+        assert_eq!(resumable("f"), unplaced);
+        assert_eq!(resumable("e").2, "/elsewhere");
+        let refused = |id: &str| sessions.resumable(&followed, id).unwrap_err().to_string();
+        assert_eq!(refused("zz"), "no session zz");
+        assert_eq!(refused("../f"), "invalid session id \"../f\"");
         sessions.delete(&followed, "b").unwrap();
         let none = (vec![], false, None);
         assert_eq!(sessions.list(&followed, &HashSet::new()), none);
