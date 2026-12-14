@@ -607,12 +607,16 @@ const LISTING_LIMIT: u64 = 256 << 20;
 
 /// [`command`] for a read Hive makes on its own (R32.5.8): no object is fetched for it, so a
 /// partial clone's missing object is an error, never a run of the repository's `uploadpack`,
-/// `core.sshCommand`, remote helper or credential helper (`GIT_NO_LAZY_FETCH`, git 2.44, and
-/// `protocol.allow=never` for any git: both reach the git it runs in nested repositories).
+/// `core.sshCommand`, remote helper or credential helper. `GIT_NO_LAZY_FETCH` (git 2.44) stops
+/// the fetch; an empty `GIT_ALLOW_PROTOCOL` allows no transport at all, whatever the
+/// repository's own `protocol.<name>.allow` or the service's environment says, on any git (the
+/// `-c protocol.allow=never` alone yields to the repository's `protocol.<name>.allow`). All
+/// three reach the git it runs in nested repositories.
 pub fn background(dir: &Path) -> io::Result<Command> {
     let mut git = command(dir)?;
     git.args(["-c", "protocol.allow=never"])
-        .env("GIT_NO_LAZY_FETCH", "1");
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "");
     Ok(git)
 }
 
@@ -764,7 +768,8 @@ impl FiltersOff {
         filters_off(dir, None, NESTED, &background, TIME_LIMIT).map(Self)
     }
 
-    /// None turned off: the repository's filters run, as for an action of the user's.
+    /// Turns nothing off: for an action of the user's, which keeps the repository's filters,
+    /// and for a read that goes through no filter.
     pub const NONE: Self = Self(Vec::new());
 }
 
@@ -1575,19 +1580,51 @@ mod tests {
     #[test]
     fn a_background_read_fetches_nothing() {
         let tmp = tempfile::tempdir().unwrap();
+        let names = ["GIT_ALLOW_PROTOCOL", "GIT_NO_LAZY_FETCH"].map(OsStr::new);
         let args = |command: Command| {
-            let env: Vec<_> = (command.get_envs())
-                .filter(|(key, _)| *key == "GIT_NO_LAZY_FETCH")
-                .map(|(_, value)| value.map(OsStr::to_owned))
+            let mut env: Vec<_> = (command.get_envs())
+                .filter(|(key, _)| names.contains(key))
+                .map(|(key, value)| (key.to_owned(), value.map(OsStr::to_owned)))
                 .collect();
+            env.sort();
             let args: Vec<_> = command.get_args().map(OsStr::to_owned).collect();
             (env, args.contains(&"protocol.allow=never".into()))
         };
-        let none: Vec<Option<OsString>> = Vec::new();
-        assert_eq!(args(command(tmp.path()).unwrap()), (none, false));
-        let set = vec![Some(OsString::from("1"))];
+        assert_eq!(args(command(tmp.path()).unwrap()), (Vec::new(), false));
+        // No protocol at all, whatever the service's own `GIT_ALLOW_PROTOCOL` said.
+        let set = vec![
+            (names[0].to_owned(), Some(OsString::new())),
+            (names[1].to_owned(), Some(OsString::from("1"))),
+        ];
         assert_eq!(args(background(tmp.path()).unwrap()), (set, true));
         assert_eq!(FiltersOff::NONE, FiltersOff::default());
+    }
+
+    /// No transport runs for a background read even where git would fetch lazily (one older
+    /// than 2.44 knows no `GIT_NO_LAZY_FETCH`) and the repository allows its protocol itself
+    /// (`protocol.file.allow=always`, which `-c protocol.allow=never` yields to): the empty
+    /// `GIT_ALLOW_PROTOCOL` holds. Without it, the repository's `uploadpack` runs.
+    #[test]
+    fn a_repositorys_own_protocol_allows_no_background_fetch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = crate::paths::canonical(tmp.path()).unwrap();
+        let (clone, fetched) = crate::health::tests::partial(&top);
+        output(&clone, &["config", "protocol.file.allow", "always"], &[0]).unwrap();
+        let read = |allowed: bool| {
+            let mut git = background(&clone).unwrap();
+            git.env_remove("GIT_NO_LAZY_FETCH");
+            if allowed {
+                git.env_remove("GIT_ALLOW_PROTOCOL");
+            }
+            let show = ["cat-file", "-p", "HEAD:a"].map(OsStr::new);
+            git.args(show);
+            let keep = Stdout::Max(OUTPUT_LIMIT);
+            limited(git, "git", &show, &[], &[0], keep, TIME_LIMIT)
+        };
+        assert!(read(false).is_err());
+        assert!(!fetched.exists(), "the repository's transport ran");
+        assert_eq!(read(true).unwrap(), b"a");
+        assert!(fetched.exists(), "the blob was there already");
     }
 
     #[test]
