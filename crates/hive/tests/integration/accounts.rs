@@ -866,6 +866,12 @@ async fn a_session_resumes_through_the_service_as_the_account_it_picks() {
     assert_eq!(own, opened("Default"));
     typed(&repo.env, "", &format!("cd '{root}' && claude --resume a"));
     assert!(log.exists());
+    // A terminal that cannot open (its channel taken) is the resume's refusal.
+    let taken = Control::ResumeSessionFailed {
+        id: "a".into(),
+        message: format!("Cannot open a terminal in {root}: terminal 1 is already open"),
+    };
+    assert_eq!(resume(&mut app, 1, ("a", false), None).await, taken);
     // Shared: as its project's space's account, its log moved there first.
     work_account(&mut app, &work, true).await;
     let shared = resume(&mut app, 2, ("a", false), None).await;
