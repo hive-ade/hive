@@ -831,7 +831,8 @@ async fn work_account(app: &mut Conn, work: &str, share_sessions: bool) {
 }
 
 /// 21.10's and D22.5's resume, moved from `src/sessions.test.ts` (32.8q): the service picks the
-/// account, moves the log there first, opens the terminal and types the resume command into it.
+/// account, moves the log there first, opens the terminal in the session's folder as that
+/// account, and types `claude --resume <id>` into it: never a folder name.
 #[tokio::test]
 async fn a_session_resumes_through_the_service_as_the_account_it_picks() {
     let repo = Repo::new();
@@ -850,6 +851,10 @@ async fn a_session_resumes_through_the_service_as_the_account_it_picks() {
     let file = std::fs::File::options().write(true).open(&b).unwrap();
     file.set_modified(newer).unwrap();
     let work = work.display().to_string();
+    // A folder whose name a shell would read as a command (the security review's Medium).
+    let odd = repo.root.join("a'; touch pwned; '");
+    std::fs::create_dir(&odd).unwrap();
+    session(&home, &odd.display().to_string(), "q");
     let mut daemon = typing_shell(&repo.env);
     let mut app = repo.env.connect(Role::App).await;
     let added = request(&mut app, Control::AddProject { path: root.clone() }).await;
@@ -864,8 +869,25 @@ async fn a_session_resumes_through_the_service_as_the_account_it_picks() {
     // Sessions not shared: as the account it ran as, nothing moved.
     let own = resume(&mut app, 1, ("a", false), None).await;
     assert_eq!(own, opened("Default"));
-    typed(&repo.env, "", &format!("cd '{root}' && claude --resume a"));
+    typed(&repo.env, "", "claude --resume a");
     assert!(log.exists());
+    // In a folder whose name a shell would run: only the command is typed, the terminal opening
+    // in it.
+    assert_eq!(
+        resume(&mut app, 5, ("q", false), None).await,
+        opened("Default")
+    );
+    typed(&repo.env, "", "claude --resume q");
+    // Only a session id is ever typed; and only a listed session is resumed.
+    let refused = |id: &str, message: &str| Control::ResumeSessionFailed {
+        id: id.into(),
+        message: message.into(),
+    };
+    let bad = refused("-x", "Cannot resume: not a session id");
+    assert_eq!(resume(&mut app, 6, ("-x", false), None).await, bad);
+    let missing = "Cannot resume the session: no session nope in the followed projects";
+    let unknown = refused("nope", missing);
+    assert_eq!(resume(&mut app, 7, ("nope", false), None).await, unknown);
     // A terminal that cannot open (its channel taken) is the resume's refusal.
     let taken = Control::ResumeSessionFailed {
         id: "a".into(),
@@ -876,15 +898,13 @@ async fn a_session_resumes_through_the_service_as_the_account_it_picks() {
     work_account(&mut app, &work, true).await;
     let shared = resume(&mut app, 2, ("a", false), None).await;
     assert_eq!(shared, opened("Work"));
-    let line = format!("cd '{root}' && CLAUDE_CONFIG_DIR='{work}' claude --resume a");
-    typed(&repo.env, &work, &line);
+    typed(&repo.env, &work, "claude --resume a");
     assert!(moved.exists() && !log.exists());
     // "Continue in" names the account, whatever the setting (the default one too); a fork
     // starts a new session.
     let named = resume(&mut app, 3, ("a", true), Some(None)).await;
     assert_eq!(named, opened("Default"));
-    let line = format!("cd '{root}' && claude --resume a --fork-session");
-    typed(&repo.env, "", &line);
+    typed(&repo.env, "", "claude --resume a --fork-session");
     assert!(log.exists() && !moved.exists());
     // A refused move opens nothing and says why.
     let refused = Control::ResumeSessionFailed {
@@ -917,7 +937,7 @@ async fn a_remote_apps_session_resumes_as_its_own_account() {
         account: "Default".into(),
     };
     assert_eq!(resume(&mut app, 1, ("a", false), None).await, opened);
-    typed(&repo.env, "", &format!("cd '{root}' && claude --resume a"));
+    typed(&repo.env, "", "claude --resume a");
     assert!(log.exists());
     app.send(0, Control::Bye { end: true }).await;
     assert!(daemon.wait_exit().success());

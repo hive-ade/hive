@@ -368,16 +368,6 @@ pub fn resume_command(session: &Session, shell: Option<TerminalShell>) -> Option
     Some(command)
 }
 
-/// What Hive types into the terminal it opens to go on with `session` (32.8q): its
-/// [`resume_command`], which starts a new session from it when `fork`.
-pub fn resume_line(session: &Session, shell: Option<TerminalShell>, fork: bool) -> Option<String> {
-    let line = resume_command(session, shell)?;
-    Some(match fork {
-        true => format!("{line} --fork-session"),
-        false => line,
-    })
-}
-
 /// The Claude account (its config folder; `None`: the default one) `session` is resumed or
 /// forked as (32.8q): the one `asked` ("Continue in", 21.10), else `space`, the account of its
 /// project's space when sessions are shared (`None` when they are not; D22.5), else the one it
@@ -1736,21 +1726,6 @@ not json
             resume_command: None,
             files_changed: 0,
         }
-    }
-
-    #[test]
-    fn hive_types_the_resume_command_and_a_forks_starts_a_new_session() {
-        let session = ran_as(Some("/w"));
-        let line = "cd '/r' && CLAUDE_CONFIG_DIR='/w' claude --resume s-1";
-        assert_eq!(resume_line(&session, None, false).as_deref(), Some(line));
-        let fork = format!("{line} --fork-session");
-        assert_eq!(resume_line(&session, None, true), Some(fork));
-        // Never a line the shell cannot quote.
-        let odd = Session {
-            cwd: r"/r/a\b".into(),
-            ..session
-        };
-        assert_eq!(resume_line(&odd, None, true), None);
     }
 
     /// 21.10, D22.5 and 26.18's account rules, moved from `src/sessions.test.ts` (32.8q).
