@@ -1121,6 +1121,8 @@ export type MockOptions = {
   claude?: boolean;
   /** Whether it may be shared (29.12): a remote Linux host's; false when left out. */
   shareable?: boolean;
+  /** Whether the app reaches it through a remote link (26.18): its sessions keep their accounts. */
+  remote?: boolean;
   /**
    * Its plugins (31.2a), sent after the themes as the service sends them; when left out, it sends
    * no `plugins` (as a remote service).
@@ -1488,6 +1490,15 @@ export function createMockTransport(
   };
   let sessions = MOCK_SESSIONS;
   /** Sends the current space's sessions, as the service does when asked or when they change. */
+  /** The account of the space of the project holding `cwd` (22.5); one no account has is the default one. */
+  const spaceAccountOf = (cwd: string) => {
+    const worktree = place(cwd);
+    const project = projects.find((p) => p.worktrees.some((w) => w.id === worktree));
+    const top = project && (project.parent ?? project.id);
+    const own = spaces.find((x) => top && x.projects.includes(top))?.env.claude_account;
+    const known = settings.claude.accounts.some((a) => a.config_dir === own);
+    return known ? (own ?? null) : null;
+  };
   const listSessions = () => {
     const shown = sessions.filter((x) => space(current)?.projects.includes(x.project));
     later({ type: "sessions", sessions: shown, error: null, truncated: false });
@@ -2737,14 +2748,8 @@ export function createMockTransport(
     },
     async openTerminal(cwd, _cols, _rows, onData, account) {
       const id = ++ids.last;
-      // The account asked for, else its project's space's (22.5); one no account has is the
-      // default one.
-      const worktree = place(cwd);
-      const project = projects.find((p) => p.worktrees.some((w) => w.id === worktree));
-      const top = project && (project.parent ?? project.id);
-      const own = spaces.find((x) => top && x.projects.includes(top))?.env.claude_account;
-      const known = settings.claude.accounts.some((a) => a.config_dir === own);
-      const claude = account ? account.config_dir : known ? (own ?? null) : null;
+      // The account asked for, else its project's space's (22.5).
+      const claude = account ? account.config_dir : spaceAccountOf(cwd);
       terminals.set(id, { onData, line: "", cwd, agent: null, claude });
       // Named as `Store::account_name` names it.
       const named = settings.claude.accounts.find((a) => a.config_dir === claude);
@@ -2753,6 +2758,38 @@ export function createMockTransport(
       setTimeout(() => print(id, PROMPT), 0);
       if (scenario === "load") void replay(id);
       return id;
+    },
+    // As the service resumes a session (32.8q): the account it picks, the log moved there, the
+    // terminal opened and its resume command typed; or why not, on the terminal's channel.
+    async resumeSession({ id, fork, account }, cols, rows, onData) {
+      const found = sessions.find((x) => x.id === id);
+      const running = [...terminals.values()].some((t) => t.agent === id) || !!found?.running;
+      const refused = !found
+        ? `Cannot resume the session: no session ${id} in the followed projects`
+        : running && !fork
+          ? "Cannot resume the session: it is running; fork it instead"
+          : null;
+      if (!found || refused) {
+        const channel = ++ids.last;
+        const message = refused as string;
+        later({ type: "resume_session_failed", channel, id, message });
+        return channel;
+      }
+      const own = found.config_dir;
+      // A running one, or a remote app's (26.18), stays its own.
+      const stays = running || options.remote;
+      const shared = settings.claude.share_sessions ? spaceAccountOf(found.cwd) : own;
+      const dir = stays ? own : account ? account.config_dir : shared;
+      if (dir !== own) {
+        sessions = sessions.map((x) => (x.id === id ? { ...x, config_dir: dir } : x));
+        listSessions();
+      }
+      const channel = await this.openTerminal(found.cwd, cols, rows, onData, { config_dir: dir });
+      // Only `claude` and the id: the terminal opens in its folder, as that account.
+      const line = `claude --resume ${id}${fork ? " --fork-session" : ""}`;
+      // After its prompt, as a shell reads what was typed before it started.
+      setTimeout(() => void this.writeTerminal(channel, `${line}\r`), 0);
+      return channel;
     },
     async attachTerminal(id, onData) {
       const terminal = terminals.get(id);

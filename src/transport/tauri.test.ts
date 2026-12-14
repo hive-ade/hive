@@ -51,6 +51,28 @@ test("each terminal gets its own byte channel", async () => {
   expect(calls[1]?.[1]).toMatchObject({ cwd: "/w", account: { config_dir: "/c" } });
 });
 
+test("a resumed session's terminal gets its own byte channel too (32.8q)", async () => {
+  const calls = record(8);
+  const received: Uint8Array[] = [];
+  const resume = { id: "s", fork: true, cwd: "/w" };
+  expect(await tauriTransport.resumeSession(resume, 80, 24, (b) => received.push(b))).toBe(8);
+  const [[cmd, { onData, ...args }]] = calls;
+  // No account asked: the service picks it.
+  const asked = { ...resume, account: null, cols: 80, rows: 24 };
+  expect([cmd, args]).toEqual(["resume_session", { resume: asked }]);
+  (onData as Channel<ArrayBuffer>).onmessage(new Uint8Array([104]).buffer);
+  expect(received).toEqual([new Uint8Array([104])]);
+  // "Continue in" names one; on the host given, else the one shown (26.18).
+  const account = { config_dir: "/c" };
+  await tauriTransport.resumeSession({ ...resume, account }, 80, 24, () => {}, "gpu");
+  expect(calls[1]?.[1]).toMatchObject({ host: "gpu", resume: { account } });
+  useHive.setState({ host: "lab" });
+  await tauriTransport.resumeSession(resume, 80, 24, () => {});
+  await tauriTransport.resumeSession(resume, 80, 24, () => {}, null);
+  expect(calls.slice(2).map(([, args]) => args.host)).toEqual(["lab", undefined]);
+  useHive.setState({ host: null });
+});
+
 test("a shared terminal is watched on a channel of its own, and unwatched (29.14a)", async () => {
   const calls = record(7);
   const received: Uint8Array[] = [];
@@ -388,6 +410,7 @@ test("a command that fails shows why as an error toast, and rejects already hand
   const own = [
     "connect",
     "openTerminal",
+    "resumeSession",
     "attachTerminal",
     "watchTerminal",
     "saveFile",
@@ -424,6 +447,10 @@ test("a command that fails shows why as an error toast, and rejects already hand
     "the hive link is down",
   );
   await expect(tauriTransport.attachTerminal(7, () => {})).rejects.toBe("the hive link is down");
+  const resume = { id: "s", fork: false, cwd: "/w" };
+  await expect(tauriTransport.resumeSession(resume, 80, 24, () => {})).rejects.toBe(
+    "the hive link is down",
+  );
   await expect(tauriTransport.saveFile("/w", "a", "", null)).rejects.toBe("the hive link is down");
   // A tone the app cannot play falls back to the webview's (`notify.ts`).
   await expect(tauriTransport.playTone(40)).rejects.toBe("the hive link is down");

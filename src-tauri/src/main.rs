@@ -227,6 +227,7 @@ fn main() {
             commands::restart_remote,
             commands::bye_hosts,
             commands::open_terminal,
+            commands::resume_session,
             commands::attach_terminal,
             commands::write_terminal,
             commands::resize_terminal,

@@ -203,7 +203,7 @@ export async function createHostsTransport(
     },
   };
   const local = createMockTransport(null, cast, { ids, settings, onLine });
-  const remoteOptions = { ids, repos, onLine, claude: true, shareable: true };
+  const remoteOptions = { ids, repos, onLine, claude: true, shareable: true, remote: true };
   const remote = createMockTransport(null, null, remoteOptions);
   // Alice's Hive (29.13c): her `web`, served to this user as `role`.
   const shared = [mockProject(MOCK_SHARED_REPO, "web", ["redesign"])];
@@ -399,6 +399,15 @@ export async function createHostsTransport(
       const remoteHost = host === undefined ? shown() : host === MOCK_HOST;
       if (!remoteHost) return local.openTerminal(cwd, cols, rows, onData, account);
       const id = await remote.openTerminal(cwd, cols, rows, onData, account);
+      remoteIds.add(id);
+      return id;
+    },
+    // A session resumed on its own host (32.8q), as `openTerminal` opens there.
+    async resumeSession(resume, cols, rows, onData, host) {
+      const there = host === undefined ? useHive.getState().host : host;
+      if (there !== null && there === guest.host()) return guest.resumeSession();
+      if (there !== MOCK_HOST) return local.resumeSession(resume, cols, rows, onData);
+      const id = await remote.resumeSession(resume, cols, rows, onData);
       remoteIds.add(id);
       return id;
     },

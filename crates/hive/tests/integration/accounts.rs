@@ -741,3 +741,209 @@ async fn quitting_while_an_accounts_folder_is_deleted_ends_once_it_is_gone() {
     drop(app);
     assert!(daemon.wait_exit().success());
 }
+
+/// A stand-in for every shell the service starts (fish on Linux, `$SHELL` on macOS): it writes
+/// its `CLAUDE_CONFIG_DIR`, then whatever is typed into it, to a file of its own in `typed/`, and
+/// runs nothing, so the resume line Hive types never runs a `claude` (32.8q). Returns the
+/// service, started with it.
+fn typing_shell(env: &crate::common::Env) -> crate::common::Daemon {
+    let (fake, typed) = (env.path("fake-shell"), env.path("typed"));
+    for dir in [&fake, &typed] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let script = format!(
+        "#!/bin/sh\nlog='{}'/$$\nprintf '[%s]\\n' \"$CLAUDE_CONFIG_DIR\" > \"$log\"\nexec cat >> \"$log\"\n",
+        typed.display()
+    );
+    let shell = fake.join("fish");
+    crate::program::write_program(&shell, script);
+    let path = std::env::var_os("PATH").unwrap();
+    let dirs = std::iter::once(fake).chain(std::env::split_paths(&path));
+    let path = std::env::join_paths(dirs).unwrap();
+    env.daemon_with(env.hive().env("PATH", path).env("SHELL", &shell))
+}
+
+/// Waits until a shell [`typing_shell`] started got `config_dir` (empty: none) and `line`.
+fn typed(env: &crate::common::Env, config_dir: &str, line: &str) {
+    let expected = format!("[{config_dir}]\n{line}\n");
+    crate::common::wait_until(|| {
+        let shells = std::fs::read_dir(env.path("typed")).unwrap();
+        (shells.flatten()).any(|f| std::fs::read_to_string(f.path()).unwrap() == expected)
+    });
+}
+
+/// Resumes session `id` (forked when `fork`, as the `account` asked when given) on `channel`,
+/// and returns the answer there.
+async fn resume(
+    app: &mut Conn,
+    channel: u32,
+    (id, fork): (&str, bool),
+    account: Option<Option<&str>>,
+) -> Control {
+    let account = account.map(|dir| AccountDir {
+        config_dir: dir.map(Into::into),
+    });
+    let (id, cols, rows) = (id.into(), 80, 24);
+    let request = Control::ResumeSession {
+        id,
+        fork,
+        account,
+        cols,
+        rows,
+    };
+    app.send(channel, request).await;
+    loop {
+        let (at, answer) = app.control().await;
+        let answered = matches!(
+            answer,
+            Control::TerminalOpened { .. } | Control::ResumeSessionFailed { .. }
+        );
+        if answered && at == channel {
+            return answer;
+        }
+    }
+}
+
+/// Settings with the account `Work` (its folder `work`), sessions shared or not, saved; and
+/// the space's account made that one.
+async fn work_account(app: &mut Conn, work: &str, share_sessions: bool) {
+    let mut settings = Settings::default();
+    settings.claude.accounts.push(Account {
+        name: "Work".into(),
+        config_dir: work.into(),
+        hive_folder: false,
+    });
+    settings.claude.share_sessions = share_sessions;
+    let set = Control::SetSettings { settings };
+    let saved = request(app, set).await;
+    assert!(matches!(saved, Control::Settings { .. }), "{saved:?}");
+    let select = Control::UpdateSpace {
+        id: "default".into(),
+        name: "Default".into(),
+        env: hive_protocol::SpaceEnv {
+            claude_account: Some(work.into()),
+            ..Default::default()
+        },
+    };
+    app.send(0, select).await;
+    let selected = app.any_control().await.1;
+    assert!(matches!(selected, Control::Spaces { .. }), "{selected:?}");
+}
+
+/// 21.10's and D22.5's resume, moved from `src/sessions.test.ts` (32.8q): the service picks the
+/// account, moves the log there first, opens the terminal in the session's folder as that
+/// account, and types `claude --resume <id>` into it: never a folder name.
+#[tokio::test]
+async fn a_session_resumes_through_the_service_as_the_account_it_picks() {
+    let repo = Repo::new();
+    let root = repo.root.display().to_string();
+    let home = repo.env.path("home/.claude");
+    let work = repo.env.path("home/.claude-work");
+    std::fs::create_dir_all(&work).unwrap();
+    let log = session(&home, &root, "a");
+    let moved = (work.join("projects"))
+        .join(log.parent().unwrap().file_name().unwrap())
+        .join("a.jsonl");
+    // `b`'s newest log is the default account's; the work account has an older one.
+    session(&work, &root, "b");
+    let b = session(&home, &root, "b");
+    let newer = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    let file = std::fs::File::options().write(true).open(&b).unwrap();
+    file.set_modified(newer).unwrap();
+    let work = work.display().to_string();
+    // A folder whose name a shell would read as a command (the security review's Medium).
+    let odd = repo.root.join("a'; touch pwned; '");
+    std::fs::create_dir(&odd).unwrap();
+    session(&home, &odd.display().to_string(), "q");
+    let mut daemon = typing_shell(&repo.env);
+    let mut app = repo.env.connect(Role::App).await;
+    let added = request(&mut app, Control::AddProject { path: root.clone() }).await;
+    assert!(matches!(added, Control::ProjectAdded { .. }), "{added:?}");
+    // The space's account is the work one.
+    work_account(&mut app, &work, false).await;
+    let opened = |account: &str| Control::TerminalOpened {
+        worktree: Some(root.clone()),
+        account: account.into(),
+    };
+
+    // Sessions not shared: as the account it ran as, nothing moved.
+    let own = resume(&mut app, 1, ("a", false), None).await;
+    assert_eq!(own, opened("Default"));
+    typed(&repo.env, "", "claude --resume a");
+    assert!(log.exists());
+    // In a folder whose name a shell would run: only the command is typed, the terminal opening
+    // in it.
+    assert_eq!(
+        resume(&mut app, 5, ("q", false), None).await,
+        opened("Default")
+    );
+    typed(&repo.env, "", "claude --resume q");
+    // Only a session id is ever typed; and only a listed session is resumed.
+    let refused = |id: &str, message: &str| Control::ResumeSessionFailed {
+        id: id.into(),
+        message: message.into(),
+    };
+    let bad = refused("-x", "Cannot resume: not a session id");
+    assert_eq!(resume(&mut app, 6, ("-x", false), None).await, bad);
+    let missing = "Cannot resume the session: no session nope in the followed projects";
+    let unknown = refused("nope", missing);
+    assert_eq!(resume(&mut app, 7, ("nope", false), None).await, unknown);
+    // Only into an account's folder.
+    let no_account = "Cannot resume the session: No Claude account has the folder /nope";
+    let asked = resume(&mut app, 8, ("a", false), Some(Some("/nope"))).await;
+    assert_eq!(asked, refused("a", no_account));
+    assert!(log.exists());
+    // A terminal that cannot open (its channel taken) is the resume's refusal.
+    let taken = Control::ResumeSessionFailed {
+        id: "a".into(),
+        message: format!("Cannot open a terminal in {root}: terminal 1 is already open"),
+    };
+    assert_eq!(resume(&mut app, 1, ("a", false), None).await, taken);
+    // Shared: as its project's space's account, its log moved there first.
+    work_account(&mut app, &work, true).await;
+    let shared = resume(&mut app, 2, ("a", false), None).await;
+    assert_eq!(shared, opened("Work"));
+    typed(&repo.env, &work, "claude --resume a");
+    assert!(moved.exists() && !log.exists());
+    // "Continue in" names the account, whatever the setting (the default one too); a fork
+    // starts a new session.
+    let named = resume(&mut app, 3, ("a", true), Some(None)).await;
+    assert_eq!(named, opened("Default"));
+    typed(&repo.env, "", "claude --resume a --fork-session");
+    assert!(log.exists() && !moved.exists());
+    // A refused move opens nothing and says why.
+    let refused = Control::ResumeSessionFailed {
+        id: "b".into(),
+        message: "Cannot move the session: the account already has a log of session b".into(),
+    };
+    assert_eq!(resume(&mut app, 4, ("b", false), None).await, refused);
+    assert!(b.exists());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// 26.18's review, moved from `src/sessions.test.ts` (32.8q): a remote app's session goes on as
+/// its own account, its log never moved to its space's.
+#[tokio::test]
+async fn a_remote_apps_session_resumes_as_its_own_account() {
+    let repo = Repo::new();
+    let root = repo.root.display().to_string();
+    let work = repo.env.path("home/.claude-work");
+    std::fs::create_dir_all(&work).unwrap();
+    let log = session(&repo.env.path("home/.claude"), &root, "a");
+    let mut daemon = typing_shell(&repo.env);
+    // A remote link's app: it keeps its terminals while it is gone (26.15).
+    let mut app = crate::keep::app(&repo.env, Some(60), Some("r")).await;
+    let added = request(&mut app, Control::AddProject { path: root.clone() }).await;
+    assert!(matches!(added, Control::ProjectAdded { .. }), "{added:?}");
+    work_account(&mut app, &work.display().to_string(), true).await;
+    let opened = Control::TerminalOpened {
+        worktree: Some(root.clone()),
+        account: "Default".into(),
+    };
+    assert_eq!(resume(&mut app, 1, ("a", false), None).await, opened);
+    typed(&repo.env, "", "claude --resume a");
+    assert!(log.exists());
+    app.send(0, Control::Bye { end: true }).await;
+    assert!(daemon.wait_exit().success());
+}

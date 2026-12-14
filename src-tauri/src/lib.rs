@@ -22,8 +22,9 @@ use hive_protocol::plugin::view::ShownView;
 use hive_protocol::plugin::{PluginFrom, PluginPermission};
 use hive_protocol::{
     AccountDir, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec, FrameError,
-    FrameType, GhAccount, LineSide, PullAction, PullForm, PushAt, Role, RunAction, SessionTarget,
-    Settings, SpaceEnv, TableEdit, WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
+    FrameType, GhAccount, LineSide, PullAction, PullForm, PushAt, Resume, Role, RunAction,
+    SessionTarget, Settings, SpaceEnv, TableEdit, WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION,
+    READ_LIMIT,
 };
 use serde_json::{json, Value};
 use tauri::http::Response;
@@ -1352,6 +1353,35 @@ impl Host {
             account,
         };
         let id = link.open(&open)?;
+        link.terminals.insert(id, Term::new(id, Some(output), cwd));
+        Ok(id)
+    }
+
+    /// Resumes a listed session in a terminal on a new channel (32.8q): the service picks its
+    /// account and opens it, its output going to `output`. Returns its id, also its channel; the
+    /// answer arrives there, as `terminal_opened` or `resume_session_failed`.
+    pub fn resume_session(
+        &self,
+        resume: Resume,
+        output: Channel<InvokeResponseBody>,
+    ) -> Result<u32, String> {
+        let Resume {
+            id,
+            fork,
+            account,
+            cwd,
+            cols,
+            rows,
+        } = resume;
+        let mut link = self.link();
+        let ask = Control::ResumeSession {
+            id,
+            fork,
+            account,
+            cols,
+            rows,
+        };
+        let id = link.open(&ask)?;
         link.terminals.insert(id, Term::new(id, Some(output), cwd));
         Ok(id)
     }
@@ -3542,7 +3572,10 @@ async fn pump(link: &Mutex<Link>, mut frames: FramedRead<Reader<'_>, FrameCodec>
                 link.frames = None;
                 return End::Refused;
             }
-            "terminal_exited" => drop(link.terminals.remove(&frame.channel)),
+            // No terminal opened for a resume (32.8q): its channel takes nothing more.
+            "terminal_exited" | "resume_session_failed" => {
+                drop(link.terminals.remove(&frame.channel));
+            }
             // The app's own (26.16): what the UI gets of them is `terminal_kept`,
             // `terminal_reattached` and a cleared screen.
             "terminals_kept" => {
@@ -3607,6 +3640,7 @@ const REMOTE_LINK: &[&str] = &[
 /// wrote.
 const REMOTE_TO_UI: &[&str] = &[
     "terminal_opened",
+    "resume_session_failed",
     "terminal_exited",
     "error",
     "badge",
@@ -3914,6 +3948,16 @@ pub mod commands {
     ) -> Result<u32, String> {
         hive.on(host.as_deref())?
             .open_terminal(cwd, cols, rows, account, on_data)
+    }
+
+    #[tauri::command]
+    pub fn resume_session(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        resume: Resume,
+        on_data: Channel<InvokeResponseBody>,
+    ) -> Result<u32, String> {
+        hive.on(host.as_deref())?.resume_session(resume, on_data)
     }
 
     #[tauri::command]

@@ -12,6 +12,9 @@ use super::{Session, State};
 use crate::terminal::{self, Child, Input};
 use crate::{osc, procs, projects, watch};
 
+/// How a terminal that cannot open is refused: an `error`, or a resume's own answer (32.8q).
+pub(super) type Refusal<'a> = dyn Fn(String) -> Control + Sync + 'a;
+
 impl State {
     /// Whether `session` may watch the terminal `terminal` (29.14a): one open, not its own; a
     /// teammate's only in the shared scope, in a worktree it was sent. One rule for the list
@@ -388,21 +391,35 @@ impl State {
     /// asked for (12.2; its project's space's when `None`, 22.5), its output going to the
     /// session's queue; with a ring when the session gave `keep_secs` (26.15). Decided by that
     /// session, never by the one attached when the spawn comes, which a takeover may change
-    /// meanwhile.
+    /// meanwhile. Refused with `error`.
     pub(super) async fn open(
         self: &Arc<Self>,
         session: &Session,
         channel: u32,
         cwd: &str,
-        (cols, rows): (u16, u16),
+        size: (u16, u16),
         account: Option<AccountDir>,
+    ) {
+        let error = |message| Control::Error { message };
+        self.open_as(session, channel, (cwd, size), account, (&error, None))
+            .await;
+    }
+
+    /// [`State::open`], refused with what `failed` makes of why, and with `typed` (32.8q: the
+    /// line resuming a session) queued as its first input, before anything its app types.
+    pub(super) async fn open_as(
+        self: &Arc<Self>,
+        session: &Session,
+        channel: u32,
+        (cwd, (cols, rows)): (&str, (u16, u16)),
+        account: Option<AccountDir>,
+        (failed, typed): (&Refusal<'_>, Option<bytes::Bytes>),
     ) {
         let (frames, kept) = (session.terminal.clone(), session.keep.is_some());
         // Never in a network or device folder: placing it would open it.
         #[cfg(windows)]
         if let Err(err) = crate::windows::local(std::path::Path::new(cwd)) {
-            let message = err.to_string();
-            return self.reply(session, channel, &Control::Error { message });
+            return self.reply(session, channel, &failed(err.to_string()));
         }
         // Its space's environment (6.14) with its Claude account (the asked one, 12.2, else the
         // space's, 22.5) and its GitHub account's token (9.30), and its worktree's `HIVE_*`
@@ -410,7 +427,7 @@ impl State {
         let mut space = tokio::task::block_in_place(|| self.projects.space_env(cwd));
         space.claude_account = match self.settings.claude_dir(account, space.claude_account) {
             Ok(dir) => dir,
-            Err(message) => return self.reply(session, channel, &Control::Error { message }),
+            Err(message) => return self.reply(session, channel, &failed(message)),
         };
         let claude_dir = space.claude_account.clone();
         let mut env = self.terminal_vars(session, &space);
@@ -451,6 +468,10 @@ impl State {
                             session.channels().map(channel, id);
                             let output = terminal::Output::new(channel, frames, kept);
                             session.spectating.drive(channel, (id, output.queue()));
+                            // Far below the queue's cap: never refused.
+                            if let Some(typed) = typed {
+                                let _ = input.send(Input::Data(typed));
+                            }
                             self.inputs().insert(id, (input, output.clone()));
                             // A shared service's has a ring, to be watched (29.14a): asked once
                             // it is in `inputs`, so sharing turning on meanwhile (`ring_all`)
@@ -504,7 +525,7 @@ impl State {
         let ok = opened.is_ok();
         let reply = match opened {
             Ok(()) => Control::TerminalOpened { worktree, account },
-            Err(message) => Control::Error { message },
+            Err(message) => failed(message),
         };
         self.reply(session, channel, &reply);
         self.tell_opened(session, channel, ok);

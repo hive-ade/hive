@@ -5,7 +5,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, type ITheme, Terminal } from "@xterm/xterm";
 import LIGATURES from "./assets/fonts/ligatures.json";
 import { Marks } from "./marks";
-import type { AccountDir, SharedTerminal } from "./protocol";
+import type { AccountDir, HostMessage, SharedTerminal } from "./protocol";
 import { openLink, safeUrl } from "./shell/Markdown";
 import {
   addTab,
@@ -32,7 +32,7 @@ import {
   tabWorktree,
 } from "./tabs";
 import { shownTheme } from "./theme";
-import { transport } from "./transport";
+import { type SessionResume, transport } from "./transport";
 import { watchLabel, watchScale, watchSize } from "./watched";
 import { commandKey, composing, isMac } from "./window";
 
@@ -250,6 +250,114 @@ export const openTerminal = (
   startTerminal(
     cwd,
     (term, onData) => transport.openTerminal(cwd, term.cols, term.rows, onData, account, host),
+    host,
+    focus,
+  );
+
+/** The errors of the resumes the service refused (32.8q). */
+const refusals = new WeakSet<Error>();
+
+/** Whether `error` is a resume the service refused: its `message` says why, as it is shown. */
+export const resumeRefused = (error: unknown): error is Error =>
+  error instanceof Error && refusals.has(error);
+
+/**
+ * The resumes asked of a service, by their terminal's id, until it answers (`done`: why not, or
+ * null), with the host they went to (null: this Mac's).
+ */
+const resuming = new Map<number, { done: (why: string | null) => void; host: string | null }>();
+
+/** Refusals that came before their resume waited for them, by terminal id. */
+const refusedEarly = new Map<number, string>();
+
+/** Why a resume whose terminal ended before any answer did not open. */
+export const RESUME_ENDED =
+  "Cannot resume the session: its terminal ended before the service answered";
+
+/** What settles a waiting resume (32.8q). */
+type Settling = Extract<
+  HostMessage,
+  {
+    type:
+      | "terminal_opened"
+      | "resume_session_failed"
+      | "terminal_exited"
+      | "not_allowed"
+      | "host_link";
+  }
+>;
+
+/** Settles the resume waiting on terminal `id`, if any: opened (null), or why not. */
+function settle(id: number, why: string | null): boolean {
+  const waiting = resuming.get(id);
+  resuming.delete(id);
+  waiting?.done(why);
+  return waiting !== undefined;
+}
+
+/**
+ * What settles a waiting resume (32.8q), so none waits for ever (its xterm and the app side's
+ * channel kept, a launch's restore stuck): the service's answer, its terminal's end, the
+ * service refusing the request (a teammate's, `not_allowed`), its host's link going down.
+ */
+export function onResumed(message: Settling): void {
+  if (message.type === "not_allowed" || message.type === "host_link") {
+    if (message.type === "not_allowed" && message.request !== "resume_session") return;
+    if (message.type === "host_link" && message.state === "connected") return;
+    const why =
+      message.type === "not_allowed"
+        ? "Cannot resume the session: only the owner of this Hive resumes its sessions"
+        : `Cannot resume the session: the link to ${message.host} is down`;
+    const host = message.host ?? null;
+    for (const [id, waiting] of resuming) if (waiting.host === host) settle(id, why);
+    return;
+  }
+  const why =
+    message.type === "terminal_opened"
+      ? null
+      : message.type === "terminal_exited"
+        ? RESUME_ENDED
+        : message.message;
+  if (!settle(message.channel, why) && message.type === "resume_session_failed") {
+    refusedEarly.set(message.channel, message.message);
+  }
+}
+
+/** Waits for the service's answer to the resume on terminal `id`, on `host`: why not, or null. */
+const answered = (id: number, host: string | null) =>
+  new Promise<string | null>((done) => {
+    const early = refusedEarly.get(id);
+    refusedEarly.delete(id);
+    if (early !== undefined) return done(early);
+    // Answered already: the store has its `terminal_opened`, or its end.
+    const known = useHive.getState().terminals[id];
+    if (known) return done(known.exited ? RESUME_ENDED : null);
+    resuming.set(id, { done, host });
+  });
+
+/**
+ * Resumes a listed session in a new terminal, or starts a new session from it (32.8q): the
+ * service picks the account, moves its log and types its resume command; the tab comes once it
+ * answers, its output kept meanwhile. Rejects with an error `resumeRefused` tells when it does not open (refused,
+ * ended, its link down). A chat resumed at launch takes no focus (`focus` false, 28.27:
+ * `addTab`).
+ */
+export const resumeTerminal = (
+  resume: SessionResume,
+  // The host it runs on (26.18: null for this Mac); the host shown when not given.
+  host: string | null = useHive.getState().host,
+  focus = true,
+): Promise<number> =>
+  startTerminal(
+    resume.cwd,
+    async (term, onData) => {
+      const id = await transport.resumeSession(resume, term.cols, term.rows, onData, host);
+      const why = await answered(id, host);
+      if (why === null) return id;
+      const refused = new Error(why);
+      refusals.add(refused);
+      throw refused;
+    },
     host,
     focus,
   );

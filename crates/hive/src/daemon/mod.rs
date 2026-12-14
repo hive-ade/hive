@@ -29,8 +29,8 @@ use std::ffi::OsString;
 use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use hive_protocol::{Control, DiffBase, Frame, GhAccount, OpenSession, Project};
@@ -74,6 +74,19 @@ const DELETE_WAIT: Duration = Duration::from_secs(5);
 
 /// How often it looks whether that delete is done.
 const DELETE_POLL: Duration = Duration::from_millis(20);
+
+/// How long a resume waits for its session's log to move (32.8q; the app waited as long,
+/// 21.10): past it the resume fails, and the move may still end, unwaited.
+const MOVE_WAIT: Duration = Duration::from_secs(30);
+
+/// What `resume_session` asks (32.8q): the session, whether it forks, the account asked
+/// ("Continue in") and the terminal's size.
+pub(super) struct Resume {
+    pub(super) id: String,
+    pub(super) fork: bool,
+    pub(super) account: Option<hive_protocol::AccountDir>,
+    pub(super) size: (u16, u16),
+}
 
 /// `remote`: a remote service (`hive daemon --remote`), which on Linux may be shared (29.12).
 pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
@@ -643,6 +656,9 @@ struct State {
     sessions_poke: tokio::sync::Notify,
     /// Held while [`State::worktrees_changed`] lists and sends.
     changing: Mutex<()>,
+    /// The sessions whose logs are being moved for a resume (32.8q): one move of a session at
+    /// a time, held until the move really ends ([`moved_within`]).
+    moving: Moving,
     /// The user's `PATH` ([`wrapper::user_path`]), asked for when first needed (diagnostics,
     /// `gh`), never at start (9.20), and again, in the background, while no `claude` is on it.
     /// Once known, git and the scripts get it too ([`crate::login_path`], 17.5).
@@ -795,6 +811,7 @@ impl State {
             sessions_follow: Default::default(),
             sessions_poke: Default::default(),
             changing: Mutex::new(()),
+            moving: Default::default(),
             user_path: tokio::sync::watch::Sender::new(None),
             asking_path: Default::default(),
             pulls: Default::default(),
@@ -1716,6 +1733,85 @@ impl State {
         }
     }
 
+    /// Goes on with a listed session in a new terminal on `session`'s `channel` (32.8q, #37), or
+    /// starts a new session from it, off the frame loop (its log may take a while to move):
+    /// `terminal_opened`, its resume command typed into it, or `resume_session_failed`.
+    fn resume_session(self: &Arc<Self>, session: &Arc<Session>, channel: u32, resume: Resume) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let id = resume.id.clone();
+            let failed = move |message| Control::ResumeSessionFailed {
+                id: id.clone(),
+                message,
+            };
+            match state.resuming(&session, &resume).await {
+                Ok((cwd, account, line)) => {
+                    let refused = |why| failed(format!("Cannot open a terminal in {cwd}: {why}"));
+                    let opening = (&cwd[..], resume.size);
+                    let typed = (&refused as &terminals::Refusal<'_>, Some(line));
+                    (state.open_as(&session, channel, opening, Some(account), typed)).await;
+                }
+                Err(message) => state.reply(&session, channel, &failed(message)),
+            }
+        });
+    }
+
+    /// Where, as which Claude account and with which line the session `resume` names goes on
+    /// (32.8q): the account [`sessions::resume_account`] picks, into whose folder its log moves
+    /// first; why not, as the app shows it.
+    async fn resuming(
+        self: &Arc<Self>,
+        session: &Session,
+        resume: &Resume,
+    ) -> Result<(String, hive_protocol::AccountDir, bytes::Bytes), String> {
+        let id = &resume.id;
+        if !sessions::valid_id(id) {
+            return Err("Cannot resume: not a session id".to_owned());
+        }
+        // Hive's terminals: their hooks name their sessions.
+        let mut running: HashSet<String> = self.agents.lock().await.keys().cloned().collect();
+        let found = tokio::task::block_in_place(|| {
+            let sessions = self.accounts_sessions(None);
+            // Claude keeps a record of each running `claude` beside its projects folder.
+            running.extend(procs::claude_sessions(self.procs(), &sessions.records()));
+            // Any followed project's: the launch's restore resumes every space's.
+            sessions.find(&self.projects.list(), id)
+        });
+        let mut found = found.map_err(|err| format!("Cannot resume the session: {err}"))?;
+        found.running = running.contains(id);
+        let cwd = found.cwd.clone();
+        // Shared, its project's space's account (D22.5; one no account has is the default).
+        let space = self.settings.get().0.claude.share_sessions.then(|| {
+            let space = tokio::task::block_in_place(|| self.projects.space_env(&found.cwd));
+            self.settings.known(space.claude_account)
+        });
+        // A remote app's session keeps its account (26.18): only a remote link keeps terminals.
+        let remote = session.keep.is_some();
+        let asked = (resume.account.clone(), space);
+        let dir = sessions::resume_account(&found, resume.fork, asked, remote)?;
+        let account = hive_protocol::AccountDir { config_dir: dir };
+        let dir = (self.settings.claude_dir(Some(account), None))
+            .map_err(|err| format!("Cannot resume the session: {err}"))?;
+        // Only `claude` and the session's id, checked above (the orchestrator's default after
+        // the security review): the terminal opens in its folder with its account's
+        // `CLAUDE_CONFIG_DIR` already, so no folder name is ever typed into the user's shell.
+        let fork = if resume.fork { " --fork-session" } else { "" };
+        let line = format!("claude --resume {id}{fork}\r");
+        // Claude Code resumes only a log in its own account's folder (21.10).
+        if dir != found.config_dir {
+            let (state, to) = (self.clone(), dir.clone());
+            let job: MoveJob = Box::new(move || {
+                let sessions = state.accounts_sessions(None);
+                let projects = state.projects.list();
+                let files = &sessions::System;
+                sessions.move_to(&projects, &found.id, to.as_deref(), &running, files)
+            });
+            moved_within(&self.moving, (id, MOVE_WAIT), job).await?;
+        }
+        let account = hive_protocol::AccountDir { config_dir: dir };
+        Ok((cwd, account, line.into()))
+    }
+
     /// Sends `session` the sessions list, unless it is the one it has.
     fn list_sessions(self: &Arc<Self>, session: &Arc<Session>) {
         // Resume commands for the terminals' shell: native Windows' own, else POSIX.
@@ -2623,6 +2719,50 @@ async fn watch_files(
         };
     }
 }
+
+/// The sessions whose logs are being moved (32.8q), shared with each move's own thread.
+type Moving = Arc<std::sync::Mutex<HashSet<String>>>;
+
+/// Session `id` taken in [`Moving`] while its move runs: let go when the move's thread ends,
+/// however it ends (a panic too), never when only the wait for it does.
+struct MoveTurn(Moving, String);
+
+impl Drop for MoveTurn {
+    fn drop(&mut self) {
+        (self.0.lock().unwrap_or_else(PoisonError::into_inner)).remove(&self.1);
+    }
+}
+
+/// Runs `job`, moving session `id`'s log (32.8q), on a blocking thread, one move of a session
+/// at a time (`moving`: until that thread ends, R32.5's Low), and waits for it at most `wait`:
+/// past that the resume fails, and the move may still end, unwaited (as the app's wait did,
+/// 21.10). Why not, as the app shows it. (Not generic: one copy of it whatever moves, so one
+/// coverage record.)
+async fn moved_within(
+    moving: &Moving,
+    (id, wait): (&str, Duration),
+    job: MoveJob,
+) -> Result<(), String> {
+    let first = (moving.lock().unwrap_or_else(PoisonError::into_inner)).insert(id.to_owned());
+    if !first {
+        return Err("Cannot move the session: it is already being moved".to_owned());
+    }
+    let turn = MoveTurn(moving.clone(), id.to_owned());
+    let run = move || {
+        let _turn = turn;
+        job()
+    };
+    let moved = tokio::time::timeout(wait, tokio::task::spawn_blocking(run)).await;
+    let joined = match moved {
+        Ok(joined) => joined.map_err(|err| err.to_string()),
+        Err(_) => Err(format!("it did not move within {} s", wait.as_secs())),
+    };
+    let done = joined.and_then(|moved| moved.map_err(|err| err.to_string()));
+    done.map_err(|why| format!("Cannot move the session: {why}"))
+}
+
+/// A session's log moving into another account's folder ([`moved_within`]).
+type MoveJob = Box<dyn FnOnce() -> io::Result<()> + Send + 'static>;
 
 /// A request [`State::sessions`] answers: from the projects shown, the sessions and the agents.
 type SessionsRequest =
@@ -3777,6 +3917,219 @@ mod tests {
         }
         // Unchanged since: nothing.
         assert_eq!(sent(&base.join("w"), 3), vec![]);
+    }
+
+    /// 21.10's wait, moved from `src/sessions.test.ts` (32.8q): a resume waits for its log's
+    /// move at most 30 s ([`MOVE_WAIT`], 1 s here), one move of a session at a time, held until
+    /// the move itself ends (a timed-out one too); past the wait the resume fails, and once the
+    /// move ended the next one moves again.
+    #[tokio::test]
+    async fn a_move_is_waited_for_at_most_30_s_and_one_move_of_a_session_at_a_time() {
+        // The moves that ran: a refused one never does (as the app asked for one move only).
+        static RAN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        fn moves() -> io::Result<()> {
+            RAN.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        let ran = || RAN.load(Ordering::SeqCst);
+        assert_eq!(MOVE_WAIT, Duration::from_secs(30));
+        let wait = Duration::from_secs(1);
+        let moving = Moving::default();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        // Says so once dropped: the hung move's answer, which its thread drops (nothing waits for
+        // it past the wait) only after it let the session go.
+        struct Ended(std::sync::mpsc::Sender<()>);
+        impl Drop for Ended {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+        let (ended, gone) = std::sync::mpsc::channel::<()>();
+        // The move never answers within the wait, then fails.
+        let hung = move || {
+            let _ = held.recv();
+            std::panic::panic_any(Ended(ended))
+        };
+        let start = std::time::Instant::now();
+        let first = moved_within(&moving, ("s", wait), Box::new(hung));
+        let others = async {
+            tokio::task::yield_now().await;
+            let again = moved_within(&moving, ("s", wait), Box::new(moves)).await;
+            let refused_ran = ran();
+            // Another session's move is never held up.
+            let other = moved_within(&moving, ("t", wait), Box::new(moves)).await;
+            (again, refused_ran, other, start.elapsed())
+        };
+        let (first, (again, refused_ran, other, at)) = tokio::join!(first, others);
+        let already = "Cannot move the session: it is already being moved";
+        assert_eq!(again, Err(already.to_owned()));
+        assert_eq!(refused_ran, 0);
+        assert_eq!((other, ran()), (Ok(()), 1));
+        assert!(at < wait, "{at:?}");
+        let late = "Cannot move the session: it did not move within 1 s";
+        assert_eq!(first, Err(late.to_owned()));
+        assert!(start.elapsed() >= wait);
+        // Its move still runs: another of that session is refused, and never runs.
+        let still = moved_within(&moving, ("s", wait), Box::new(moves)).await;
+        assert_eq!((still, ran()), (Err(already.to_owned()), 1));
+        // Once it ended, the next one is asked again, and its answer heard.
+        release.send(()).unwrap();
+        gone.recv_timeout(Duration::from_secs(10)).unwrap();
+        let free = || moving.lock().unwrap().is_empty();
+        assert!(free());
+        assert_eq!(
+            moved_within(&moving, ("s", wait), Box::new(moves)).await,
+            Ok(())
+        );
+        assert_eq!(ran(), 2);
+        let refused = || {
+            Err(io::Error::other(
+                "the account already has a log of session s",
+            ))
+        };
+        let why = "Cannot move the session: the account already has a log of session s";
+        let answer = moved_within(&moving, ("s", wait), Box::new(refused)).await;
+        assert_eq!(answer, Err(why.to_owned()));
+        // A move that panics fails its resume and holds no later one up.
+        let broken = moved_within(&moving, ("s", wait), Box::new(|| panic!("broken"))).await;
+        assert!(broken.is_err_and(|why| why.starts_with("Cannot move the session: ")));
+        assert!(free());
+    }
+
+    /// A session id as Claude writes them (a process's arguments name only such a one).
+    #[cfg(unix)]
+    const SESSION: &str = "0b9c6f2e-6c55-4a0e-8d2f-1e5b0c4d7a91";
+
+    /// A followed repository `<dir>/r` and a stopped session [`SESSION`] in it, in the default
+    /// account's folder; and its folder.
+    #[cfg(unix)]
+    fn resumable(dir: &Path) -> (Arc<State>, String) {
+        let top = crate::paths::canonical(dir).unwrap();
+        let (root, hive) = (top.join("r"), top.join("hive"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir(&hive).unwrap();
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["init", "-q", "-b", "main"])
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let state = test_state(&hive);
+        state.projects.add(&root.display().to_string()).unwrap();
+        let cwd = root.display().to_string();
+        let logs = hive
+            .join("claude-projects")
+            .join(sessions::normalized(&cwd));
+        std::fs::create_dir_all(&logs).unwrap();
+        let line = serde_json::json!({"type": "user", "cwd": cwd, "message": {"content": "hi"}});
+        std::fs::write(logs.join(format!("{SESSION}.jsonl")), format!("{line}\n")).unwrap();
+        (state, cwd)
+    }
+
+    /// The answer to resuming `id` (forked when `fork`, as `account` when given) on channel 0,
+    /// where no terminal ever opens: what got past every check is refused there, so nothing
+    /// these tests do runs a shell, nor `claude`.
+    #[cfg(unix)]
+    async fn resumed(
+        state: &Arc<State>,
+        (id, fork): (&str, bool),
+        account: Option<&str>,
+    ) -> Control {
+        let (app, mut sent, _) = test_app(state, None);
+        let account = account.map(|dir| hive_protocol::AccountDir {
+            config_dir: Some(dir.into()),
+        });
+        let resume = Resume {
+            id: id.into(),
+            fork,
+            account,
+            size: (80, 24),
+        };
+        state.resume_session(&app, 0, resume);
+        let frame = tokio::time::timeout(Duration::from_secs(10), sent.recv());
+        let frame = frame.await.unwrap().unwrap();
+        assert_eq!(frame.channel, 0);
+        frame.to_control().unwrap()
+    }
+
+    /// What the service refuses to resume (32.8q), answered on the request's channel: an id that
+    /// is none, a session it does not list, one running in Hive or outside unless forked, an
+    /// account asked that is none.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_resume_is_refused_on_its_channel_with_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, cwd) = resumable(dir.path());
+        let failed = |id: &str, message: &str| Control::ResumeSessionFailed {
+            id: id.into(),
+            message: message.into(),
+        };
+        let bad = failed("-x", "Cannot resume: not a session id");
+        assert_eq!(resumed(&state, ("-x", false), None).await, bad);
+        let missing = "Cannot resume the session: no session nope in the followed projects";
+        assert_eq!(
+            resumed(&state, ("nope", false), None).await,
+            failed("nope", missing)
+        );
+        // Past every check: only its terminal is refused (channel 0).
+        let opens = format!("Cannot open a terminal in {cwd}: terminal channels start at 1");
+        let opens = failed(SESSION, &opens);
+        assert_eq!(resumed(&state, (SESSION, false), None).await, opens);
+        // Running in a Hive terminal, or outside it: only forked.
+        let running = failed(
+            SESSION,
+            "Cannot resume the session: it is running; fork it instead",
+        );
+        let agent = crate::states::Agent::new(1, std::time::Instant::now(), 0);
+        state.agents.lock().await.insert(SESSION.into(), agent);
+        assert_eq!(resumed(&state, (SESSION, false), None).await, running);
+        assert_eq!(resumed(&state, (SESSION, true), None).await, opens);
+        state.agents.lock().await.clear();
+        let procs = dir.path().join("hive/procs/42");
+        std::fs::create_dir_all(&procs).unwrap();
+        std::fs::write(procs.join("stat"), "42 (claude) S 1 42 42 0").unwrap();
+        let args = format!("claude\0--resume\0{SESSION}\0");
+        std::fs::write(procs.join("cmdline"), args).unwrap();
+        assert_eq!(resumed(&state, (SESSION, false), None).await, running);
+        assert_eq!(resumed(&state, (SESSION, true), None).await, opens);
+        std::fs::remove_dir_all(&procs).unwrap();
+        // An account asked that no account has.
+        let unknown = "Cannot resume the session: No Claude account has the folder /nope";
+        let asked = resumed(&state, (SESSION, false), Some("/nope")).await;
+        assert_eq!(asked, failed(SESSION, unknown));
+    }
+
+    /// D22.5, as `src/sessions.test.ts` had it (32.8q): sessions shared, a space's account no
+    /// account has (a hand-edited `spaces.json`) is the default one: the session resumes as it,
+    /// nothing moved.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_space_account_no_account_has_resumes_as_the_default_one_nothing_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, cwd) = resumable(dir.path());
+        let mut settings = hive_protocol::Settings::default();
+        settings.claude.share_sessions = true;
+        state.settings.set(settings).unwrap();
+        let gone = |spaces: &mut Spaces| {
+            for space in &mut spaces.spaces {
+                space.env.claude_account = Some("/gone".into());
+            }
+            Ok(())
+        };
+        state.projects.change_spaces(gone).unwrap();
+        let opens = Control::ResumeSessionFailed {
+            id: SESSION.into(),
+            message: format!("Cannot open a terminal in {cwd}: terminal channels start at 1"),
+        };
+        assert_eq!(resumed(&state, (SESSION, false), None).await, opens);
+        let logs = dir.path().join("hive/claude-projects");
+        let log = logs
+            .join(sessions::normalized(&cwd))
+            .join(format!("{SESSION}.jsonl"));
+        assert!(log.exists());
     }
 
     /// Placing it would open it, which sends the user's credentials to its host.

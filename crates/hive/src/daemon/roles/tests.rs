@@ -397,6 +397,16 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Owner,
         ),
         (
+            Control::ResumeSession {
+                id: "s".into(),
+                fork: false,
+                account: None,
+                cols: 80,
+                rows: 24,
+            },
+            Owner,
+        ),
+        (
             Control::WhoWrote {
                 worktree: w(),
                 path: p(),
@@ -832,6 +842,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "DeleteSessionFailed",
     "SessionMoved",
     "MoveSessionFailed",
+    "ResumeSessionFailed",
     "LineAuthor",
     "SessionFiles",
     "SearchResults",

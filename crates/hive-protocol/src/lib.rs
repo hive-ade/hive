@@ -1266,6 +1266,27 @@ pub enum Control {
         id: String,
         message: String,
     },
+    /// App → service, on a channel the app picks for a new terminal (32.8q, #37): goes on with
+    /// the listed session `id` in a terminal of its own, `cols`×`rows`, or starts a new session
+    /// from it (`fork`). The service picks the Claude account: the one asked (`account`, "Continue
+    /// in"), else its project's space's when `claude.share_sessions` is on, else the one it ran
+    /// as; a session running (in Hive or outside), or resumed from a remote app, stays its own.
+    /// Its log moves into that account's folder first. Refused, unless forked, while it runs.
+    /// Answered on that channel by `TerminalOpened`, then the terminal's output (its resume
+    /// command typed into it), or by `ResumeSessionFailed`.
+    ResumeSession {
+        id: String,
+        fork: bool,
+        #[serde(default)]
+        account: Option<AccountDir>,
+        cols: u16,
+        rows: u16,
+    },
+    /// Service → app, on the channel of its `ResumeSession`: no terminal opened, and why.
+    ResumeSessionFailed {
+        id: String,
+        message: String,
+    },
     /// App → service (27.5): who wrote `line` (1-based) of `path` in the followed `worktree`, on
     /// its `side`: the file as it is now, or the diff's old side at `base`. Answered by
     /// `LineAuthor`. What Hive recorded is advisory, never proof.
@@ -2886,6 +2907,20 @@ pub struct PullForm {
     /// The confirmed remote and ref to push to first (27.6); none: no push.
     #[serde(default)]
     pub push: Option<PushAt>,
+}
+
+/// What the app's Sessions give its own `resume_session` command (32.8q), which sends it as
+/// `ResumeSession`: that message's fields, and the folder its tab shows the terminal in (the
+/// session's `cwd`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resume {
+    pub id: String,
+    pub fork: bool,
+    #[serde(default)]
+    pub account: Option<AccountDir>,
+    pub cwd: String,
+    pub cols: u16,
+    pub rows: u16,
 }
 
 /// Where a push goes (27.6): the remote (a name, or a URL as `branch.<name>.remote` may be)
@@ -5467,6 +5502,32 @@ mod tests {
             &Frame::control(0, &moved).payload[..],
             br#"{"type":"move_session","id":"s","config_dir":"/w"}"#
         );
+        let resume = Control::ResumeSession {
+            id: "s".into(),
+            fork: true,
+            account: Some(AccountDir {
+                config_dir: Some("/w".into()),
+            }),
+            cols: 80,
+            rows: 24,
+        };
+        assert_eq!(
+            &Frame::control(3, &resume).payload[..],
+            br#"{"type":"resume_session","id":"s","fork":true,"account":{"config_dir":"/w"},"cols":80,"rows":24}"#
+        );
+        // No account asked: the service picks it.
+        let picked: Control = serde_json::from_str(
+            r#"{"type":"resume_session","id":"s","fork":false,"cols":80,"rows":24}"#,
+        )
+        .unwrap();
+        let expected = Control::ResumeSession {
+            id: "s".into(),
+            fork: false,
+            account: None,
+            cols: 80,
+            rows: 24,
+        };
+        assert_eq!(picked, expected);
         let restore = Control::RestoreSessions {
             sessions: vec![OpenSession {
                 id: "s".into(),
@@ -5504,6 +5565,10 @@ mod tests {
                 config_dir: None,
             },
             Control::MoveSessionFailed {
+                id: "s".into(),
+                message: "m".into(),
+            },
+            Control::ResumeSessionFailed {
                 id: "s".into(),
                 message: "m".into(),
             },

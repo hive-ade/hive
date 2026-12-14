@@ -24,6 +24,13 @@ import type { Tray } from "../tray";
 import { tauriTransport } from "./tauri";
 
 /**
+ * A session to resume (32.8q): its id, whether a new session starts from it (`fork`), the Claude
+ * account asked ("Continue in", the launch's restore; left out: the service picks it), and the
+ * folder its tab shows the terminal in (its `cwd`).
+ */
+export type SessionResume = { id: string; fork: boolean; account?: AccountDir; cwd: string };
+
+/**
  * How the UI talks to the service. Control messages (service → UI) all arrive in the
  * `connect` handler; each terminal's output arrives in the `onData` given to `openTerminal`.
  */
@@ -60,6 +67,20 @@ export interface Transport {
     rows: number,
     onData: (bytes: Uint8Array) => void,
     account?: AccountDir,
+    host?: string | null,
+  ): Promise<number>;
+  /**
+   * Resumes the listed session `resume.id` in a new terminal, or starts a new session from it
+   * (32.8q): the service picks its Claude account, moves its log there and types its resume
+   * command. Resolves with the terminal's id (the frame channel) once asked; the service answers
+   * on it with `terminal_opened`, then the output in `onData`, or with `resume_session_failed`.
+   * It runs on `host` (null: this Mac), else on the host shown.
+   */
+  resumeSession(
+    resume: SessionResume,
+    cols: number,
+    rows: number,
+    onData: (bytes: Uint8Array) => void,
     host?: string | null,
   ): Promise<number>;
   /**

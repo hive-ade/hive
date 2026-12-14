@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hive_protocol::{AgentState, OpenSession, Project, Session, SessionRole, TerminalShell};
+use hive_protocol::{
+    AccountDir, AgentState, OpenSession, Project, Session, SessionRole, TerminalShell,
+};
 use serde_json::Value;
 
 use crate::projects;
@@ -364,6 +366,31 @@ pub fn resume_command(session: &Session, shell: Option<TerminalShell>) -> Option
         }
     };
     Some(command)
+}
+
+/// The Claude account (its config folder; `None`: the default one) `session` is resumed or
+/// forked as (32.8q): the one `asked` ("Continue in", 21.10), else `space`, the account of its
+/// project's space when sessions are shared (`None` when they are not; D22.5), else the one it
+/// ran as (12.2). One running (in Hive or outside) is refused unless forked (a second `claude`
+/// would write the same log, #20), and a fork of it stays its own account: its log cannot move.
+/// So does a remote app's (`remote`, 26.18 review: never moved to its space's account).
+pub fn resume_account(
+    session: &Session,
+    fork: bool,
+    (asked, space): (Option<AccountDir>, Option<Option<String>>),
+    remote: bool,
+) -> Result<Option<String>, String> {
+    if session.running && !fork {
+        return Err("Cannot resume the session: it is running; fork it instead".to_owned());
+    }
+    if session.running || remote {
+        return Ok(session.config_dir.clone());
+    }
+    Ok(match (asked, space) {
+        (Some(asked), _) => asked.config_dir,
+        (None, Some(space)) => space,
+        (None, None) => session.config_dir.clone(),
+    })
 }
 
 /// `text` in PowerShell's single quotes, where each of its quote marks (`'` and the typographic
@@ -1674,6 +1701,79 @@ not json
                 assert_eq!(line(&at("/r", Some(odd)), shell), None, "{odd:?} {shell:?}");
             }
         }
+    }
+
+    /// A stopped session of `/r` its account `dir`'s folder holds.
+    fn ran_as(dir: Option<&str>) -> Session {
+        Session {
+            id: "s-1".into(),
+            project: "/r".into(),
+            worktree: "/r".into(),
+            cwd: "/r".into(),
+            title: None,
+            last_role: None,
+            last_text: None,
+            messages: 0,
+            model: None,
+            branch: None,
+            context_tokens: 0,
+            output_tokens: 0,
+            updated_ms: 0,
+            log: String::new(),
+            state: AgentState::Ended,
+            running: false,
+            config_dir: dir.map(Into::into),
+            resume_command: None,
+            files_changed: 0,
+        }
+    }
+
+    /// 21.10, D22.5 and 26.18's account rules, moved from `src/sessions.test.ts` (32.8q).
+    #[test]
+    fn a_session_resumes_as_the_account_asked_its_spaces_when_shared_else_its_own() {
+        let asked = |dir: Option<&str>| {
+            Some(AccountDir {
+                config_dir: dir.map(Into::into),
+            })
+        };
+        let work = || Some(Some("/w".to_owned()));
+        let stopped = ran_as(None);
+        // Off: as the account it ran as.
+        assert_eq!(
+            resume_account(&stopped, false, (None, None), false),
+            Ok(None)
+        );
+        let own = ran_as(Some("/o"));
+        let mine = Ok(Some("/o".to_owned()));
+        assert_eq!(resume_account(&own, false, (None, None), false), mine);
+        // On: as its project's space's account.
+        let shared = resume_account(&stopped, false, (None, work()), false);
+        assert_eq!(shared, Ok(Some("/w".to_owned())));
+        // A space's account no account has is the default one (the service's `known`).
+        let default = resume_account(&own, false, (None, Some(None)), false);
+        assert_eq!(default, Ok(None));
+        // "Continue in" names the account, whatever the setting; the default one too.
+        let named = resume_account(&stopped, false, (asked(Some("/w")), None), false);
+        assert_eq!(named, Ok(Some("/w".to_owned())));
+        let named = resume_account(&own, false, (asked(None), work()), false);
+        assert_eq!(named, Ok(None));
+        // A fork of a session running elsewhere stays in its own account: its log cannot move.
+        let running = Session {
+            running: true,
+            ..own.clone()
+        };
+        let forked = resume_account(&running, true, (asked(Some("/w")), work()), false);
+        assert_eq!(forked, mine);
+        // Running and not forked: refused (a second `claude` would write the same log).
+        let refused = resume_account(&running, false, (None, None), false);
+        let why = "Cannot resume the session: it is running; fork it instead";
+        assert_eq!(refused, Err(why.to_owned()));
+        // A remote's session goes on as its own account, its log never moved (26.18 review).
+        assert_eq!(resume_account(&own, false, (None, work()), true), mine);
+        assert_eq!(
+            resume_account(&own, true, (asked(Some("/w")), None), true),
+            mine
+        );
     }
 
     fn project(path: &str) -> Project {

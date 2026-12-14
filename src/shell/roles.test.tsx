@@ -177,15 +177,18 @@ test("a teammate edits no space, a Viewer opens no tab, touches no file, resumes
   expect(items()).toContain("Copy Session ID");
 });
 
-test("a Collaborator resumes a session but deletes none", () => {
+test("a Collaborator neither resumes nor deletes a session: the owner's alone (32.8q)", () => {
   showAs("collaborator");
   const [session] = MOCK_SESSIONS;
   act(() => {
     apply({ type: "sessions", sessions: [session], error: null, truncated: false, host: HOST });
     openSessionMenu({ session: session.id, x: 1, y: 1 });
   });
-  expect(items()).toContain("Resume in Worktree");
+  // `resume_session` opens its terminal as an account the service picks: the owner's request.
+  expect(items()).not.toContain("Resume in Worktree");
+  expect(items()).not.toContain("Continue in New Session");
   expect(items()).not.toContain("Delete");
+  expect(items()).toContain("Copy Session ID");
 });
 
 test("a new space made while alice's Hive shows goes to the user's own: this Mac shows", () => {

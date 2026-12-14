@@ -50,6 +50,25 @@ test("this Mac's service links to gpu-box, whose messages carry its host", async
   expect(got.find((m) => m.type === "projects")?.host).toBe(MOCK_HOST);
 });
 
+test("a session resumes on its own host's service (32.8q)", async () => {
+  const { transport, got } = await linked();
+  const opened = (id: number) =>
+    got.find((m) => m.type === "terminal_opened" && m.channel === id)?.host;
+  // Each fake service lists the same sessions: on the host asked, else the one shown.
+  const resume = { id: "0b1d2c3e-1111-4a4a-9b9b-000000000002", fork: false, cwd: "/x" };
+  const here = await transport.resumeSession(resume, 80, 24, () => {}, null);
+  const there = await transport.resumeSession(resume, 80, 24, () => {}, MOCK_HOST);
+  useHive.setState({ host: MOCK_HOST });
+  const shown = await transport.resumeSession(resume, 80, 24, () => {});
+  await settle();
+  expect([opened(here), opened(there), opened(shown)]).toEqual([undefined, MOCK_HOST, MOCK_HOST]);
+  // Its terminal's requests go to gpu-box's service.
+  got.length = 0;
+  await transport.writeTerminal(there, "exit\r");
+  await settle();
+  expect(got.find((m) => m.type === "terminal_exited")?.host).toBe(MOCK_HOST);
+});
+
 test("a remote terminal drops with its link, takes Reconnect and is redrawn", async () => {
   const { transport, got } = await linked();
   useHive.setState({ host: MOCK_HOST });

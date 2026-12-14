@@ -902,6 +902,11 @@
     "message": "m"
   },
   {
+    "type": "resume_session_failed",
+    "id": "s",
+    "message": "m"
+  },
+  {
     "type": "line_author",
     "worktree": "/r",
     "path": "a.rs",

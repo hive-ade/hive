@@ -5,7 +5,6 @@ import { expectClearButton } from "../../test/searchClear";
 import { App } from "../App";
 import { onMessage } from "../connect";
 import { apply } from "../reduce";
-import { onMoved } from "../sessions";
 import { initialState, select, setPanelView, setRightPanel, showHost, useHive } from "../store";
 import { closeTerminal } from "../terminals";
 import { transport } from "../transport";
@@ -53,6 +52,17 @@ function show(worktree: string) {
   return listed;
 }
 
+/** `transport.resumeSession`, each resume opened by the service as a new terminal from 8 on. */
+function resumes() {
+  let next = 8;
+  return spyOn(transport, "resumeSession").mockImplementation(async () => {
+    const channel = next++;
+    const opened = { type: "terminal_opened" as const, channel, worktree: null, account: "D" };
+    setTimeout(() => act(() => onMessage(opened)), 0);
+    return channel;
+  });
+}
+
 const list = () => screen.getByRole("list", { name: "Sessions" });
 const titles = () =>
   [...list().querySelectorAll(".session-title .label")].map((t) => t.textContent);
@@ -91,7 +101,7 @@ test("Sessions lists the shown worktree's sessions only, searched", () => {
   const main = outside.querySelector(".session-main") as HTMLElement;
   expect(main.hasAttribute("title")).toBe(false);
   // A click does nothing.
-  const open = spyOn(transport, "openTerminal").mockResolvedValue(8);
+  const open = resumes();
   fireEvent.click(main);
   expect([open.mock.calls.length, notice()]).toEqual([0, null]);
 
@@ -152,12 +162,13 @@ test("the open tab asks once, then the service sends the changes (D19.4)", () =>
   expect(titles()).toEqual([checkout.title as string]);
 });
 
-test("a click resumes a session; a running one shows its state and its terminal", () => {
-  const open = spyOn(transport, "openTerminal").mockResolvedValue(8);
+test("a click resumes a session; a running one shows its state and its terminal", async () => {
+  const open = resumes();
   show(shop.id);
   act(() => apply({ type: "sessions", sessions: MOCK_SESSIONS, error: null, truncated: false }));
   fireEvent.click(screen.getAllByTitle("Resume in its worktree")[1] as HTMLElement);
-  expect(open.mock.calls[0]?.[0]).toBe(untitled.cwd);
+  expect(open.mock.calls[0]?.[0]).toEqual({ id: untitled.id, fork: false, cwd: untitled.cwd });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
   const { cwd } = checkout;
   act(() => {
@@ -191,8 +202,7 @@ test("a click resumes a session; a running one shows its state and its terminal"
 });
 
 test("⋯ and a right click open a session's menu of actions", async () => {
-  const open = spyOn(transport, "openTerminal").mockResolvedValue(8);
-  const write = spyOn(transport, "writeTerminal").mockResolvedValue();
+  const open = resumes();
   const located = spyOn(transport, "locateSession").mockResolvedValue();
   const deleted = spyOn(transport, "deleteSession").mockResolvedValue();
   const writeText = spyOn(navigator.clipboard, "writeText").mockResolvedValue();
@@ -255,11 +265,12 @@ test("⋯ and a right click open a session's menu of actions", async () => {
 
   act(() => select(api.worktrees[1].id));
   pick("Continue in New Session", "Refactor auth middleware");
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(write).toHaveBeenLastCalledWith(8, `claude --resume ${refactor.id} --fork-session\r`);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(open.mock.calls.at(-1)?.[0]).toEqual({ id: refactor.id, fork: true, cwd: refactor.cwd });
   act(() => select(shop.id));
   pick("Resume in Worktree", untitled.id);
-  expect(open.mock.calls.at(-1)?.[0]).toBe(untitled.cwd);
+  expect(open.mock.calls.at(-1)?.[0]).toEqual({ id: untitled.id, fork: false, cwd: untitled.cwd });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
   // Running outside Hive: neither resumed nor deleted here; a new session from it is fine.
   act(() => select(shop.worktrees[1].id));
@@ -301,11 +312,7 @@ test("⋯ and a right click open a session's menu of actions", async () => {
 });
 
 test("with accounts, a row names its account and the menu continues it in another (21.10)", async () => {
-  const open = spyOn(transport, "openTerminal").mockResolvedValue(8);
-  spyOn(transport, "writeTerminal").mockResolvedValue();
-  const moved = spyOn(transport, "moveSession").mockImplementation(async (id, config_dir) => {
-    queueMicrotask(() => onMoved({ type: "session_moved", id, config_dir }));
-  });
+  const open = resumes();
   show(shop.id);
   act(() => apply({ type: "sessions", sessions: MOCK_SESSIONS, error: null, truncated: false }));
   const name = "Checkout totals";
@@ -345,8 +352,9 @@ test("with accounts, a row names its account and the menu continues it in anothe
   fireEvent.click(within(screen.getByRole("menu", { name: "Continue in" })).getByRole("menuitem"));
   expect(screen.queryByRole("menu")).toBeNull();
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(moved).toHaveBeenCalledWith(checkout.id, null);
-  expect(open.mock.calls.at(-1)?.[4]).toEqual({ config_dir: null });
+  // As the account named: the service moves its log there first (32.8q).
+  const asked = { id: checkout.id, fork: false, cwd: checkout.cwd, account: { config_dir: null } };
+  expect(open.mock.calls.at(-1)?.[0]).toEqual(asked);
 
   // Running: its log cannot move.
   act(() => select(shop.worktrees[1].id));
