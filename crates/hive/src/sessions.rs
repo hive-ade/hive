@@ -571,6 +571,8 @@ impl Sessions {
         let mut logs = Vec::new();
         for (config_dir, root) in &self.roots {
             let dirs = std::fs::read_dir(root).into_iter().flatten().flatten();
+            // Real folders only: a project folder that is a link could lead outside the roots.
+            let dirs = dirs.filter(|dir| dir.file_type().is_ok_and(|t| t.is_dir()));
             logs.extend(dirs.filter_map(|dir| found(dir.path().join(&name), config_dir)));
         }
         let place = |cwd: &str| Some(projects::place(projects, cwd).unwrap_or_default());
@@ -597,7 +599,7 @@ impl Sessions {
         Ok(())
     }
 
-    /// Moves the listed session `id` into the projects folder of the account whose Claude
+    /// Moves the session `id` ([`Self::resumable`]'s) into the projects folder of the account whose Claude
     /// config folder is `config_dir` (`None`: the default account's), to resume it as that
     /// account (21.10, D22.5): its log and the folder of the same name beside it (subagents'
     /// logs, saved tool outputs), into the project folder of the same name. Claude Code does
@@ -620,7 +622,7 @@ impl Sessions {
         let to = to
             .first()
             .ok_or_else(|| io::Error::other("the default account has no folder"))?;
-        // Listed, so in one of the accounts' projects folders: `<root>/<project>/<id>.jsonl`.
+        // Found in one of the accounts' projects folders: `<root>/<project>/<id>.jsonl`.
         let log = PathBuf::from(&session.log);
         let from = log.parent().and_then(Path::parent);
         if from == Some(to.as_path()) {
@@ -2008,6 +2010,11 @@ not json
         assert_eq!(resumable("e").2, "/elsewhere");
         let refused = |id: &str| sessions.resumable(&followed, id).unwrap_err().to_string();
         assert_eq!(refused("zz"), "no session zz");
+        // Never through a project folder that is a link, which could lead outside the roots.
+        let outside = tmp.path().join("outside");
+        log(&outside, "l.jsonl", "/outside");
+        std::os::unix::fs::symlink(&outside, root.join("-linked")).unwrap();
+        assert_eq!(refused("l"), "no session l");
         assert_eq!(refused("../f"), "invalid session id \"../f\"");
         sessions.delete(&followed, "b").unwrap();
         let none = (vec![], false, None);
