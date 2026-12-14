@@ -3420,10 +3420,25 @@ async fn a_watcher_that_stops_reading_never_stalls_the_terminal_and_is_reset_whe
         rows: 24,
     };
     assert_eq!(driving, (3, alice_drives));
-    // He reads nothing while the terminal prints three rings' worth: it never waits on him.
+    // His watch is registered once he is sent output: `driving` is queued before it is, so
+    // output printed in between would reset him at once, to the window the ring ended on then.
+    // A first chunk, read and not acknowledged, comes before the rest.
     let chunk = vec![b'x'; 64 * 1024];
+    assert!(output.send(&chunk).await);
+    output.queue().written(usize::MAX);
+    output.ack(u32::MAX);
+    let first = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut got = 0;
+        while got < chunk.len() {
+            let frame = next_watched(&mut bob).await;
+            assert_eq!((frame.kind, frame.channel), (FrameType::Terminal, 3));
+            got += frame.payload.len();
+        }
+    });
+    assert!(first.await.is_ok(), "never sent the first chunk");
+    // He reads nothing more while the terminal prints three rings' worth: it never waits on him.
     let printed = tokio::time::timeout(Duration::from_secs(10), async {
-        for _ in 0..48 {
+        for _ in 1..48 {
             assert!(output.send(&chunk).await);
             // Alice's app keeps up: its writer wrote it all, and her screen shows it.
             output.queue().written(usize::MAX);
@@ -3450,7 +3465,9 @@ async fn a_watcher_that_stops_reading_never_stalls_the_terminal_and_is_reset_whe
         }
     });
     let offset = reset.await.expect("never reset");
-    let end = 48 * 64 * 1024u64;
+    // The last window of what the ring holds, as the service has it.
+    let end = output.kept(crate::ring::Ring::end).unwrap();
+    assert_eq!(end, 48 * 64 * 1024);
     assert_eq!(offset, end - crate::fanout::WINDOW as u64);
     state.end_sharing();
 }
