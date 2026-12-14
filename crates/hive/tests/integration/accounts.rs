@@ -888,6 +888,11 @@ async fn a_session_resumes_through_the_service_as_the_account_it_picks() {
     let missing = "Cannot resume the session: no session nope in the followed projects";
     let unknown = refused("nope", missing);
     assert_eq!(resume(&mut app, 7, ("nope", false), None).await, unknown);
+    // Only into an account's folder.
+    let no_account = "Cannot resume the session: No Claude account has the folder /nope";
+    let asked = resume(&mut app, 8, ("a", false), Some(Some("/nope"))).await;
+    assert_eq!(asked, refused("a", no_account));
+    assert!(log.exists());
     // A terminal that cannot open (its channel taken) is the resume's refusal.
     let taken = Control::ResumeSessionFailed {
         id: "a".into(),
