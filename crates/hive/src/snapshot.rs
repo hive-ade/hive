@@ -41,10 +41,6 @@ const TIME_LIMIT: Duration = Duration::from_secs(60);
 const OUTPUT_LIMIT: u64 = 16 << 20;
 /// Most bytes of a store's `turns.json`.
 const RECORD_LIMIT: u64 = 1 << 20;
-/// Most bytes of an index's listing (`git ls-files --stage`), read to find its gitlinks.
-const LISTING_LIMIT: u64 = 256 << 20;
-/// The most nested repositories (submodules, embedded repositories) a snapshot looks into.
-const NESTED: usize = 256;
 /// A store is pruned at most this often, unless snapshots were dropped.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
 /// The tools whose `PostToolUse` is an edit: one before the snapshot is done makes it late.
@@ -496,9 +492,10 @@ impl Store {
         Ok(())
     }
 
-    /// `git -C <dir>` with the repository's hooks and the split index turned off.
+    /// `git -C <dir>` with the repository's hooks and the split index turned off, fetching
+    /// nothing ([`git::background`]: a snapshot is made on its own).
     fn command(&self, dir: &Path) -> io::Result<Command> {
-        let mut command = git::command(dir)?;
+        let mut command = git::background(dir)?;
         let mut hooks = OsString::from("core.hooksPath=");
         hooks.push(self.hooks());
         command
@@ -527,7 +524,7 @@ impl Store {
     /// `git <args>` in the worktree at `worktree` with `index` as its index and the store as
     /// its object folder, its filters turned off.
     fn work(&self, worktree: &Path, index: &Path, args: &[&OsStr]) -> io::Result<Vec<u8>> {
-        self.work_with(worktree, index, &filters(worktree)?, args)
+        self.work_with(worktree, index, &git::filters(worktree)?, args)
     }
 
     /// [`Store::work`] with the `-c` options `filters`.
@@ -535,7 +532,7 @@ impl Store {
         &self,
         worktree: &Path,
         index: &Path,
-        filters: &[String],
+        filters: &[OsString],
         args: &[&OsStr],
     ) -> io::Result<Vec<u8>> {
         let mut command = self.command(worktree)?;
@@ -547,50 +544,17 @@ impl Store {
     }
 
     /// The `-c` options turning off the filter drivers of the worktree at `worktree` and of
-    /// every repository nested in it that git looks into: `git add -A` runs `git status` in each
-    /// checked-out gitlink of `index` (a submodule, an embedded repository), which runs that
-    /// repository's own filters, and so on down. The options reach those through
-    /// `GIT_CONFIG_PARAMETERS`. At most `most` nested repositories.
+    /// every repository nested in it that git looks into ([`git::filters_off`]): `git add -A`
+    /// runs `git status` in each checked-out gitlink of `index`. At most `most` nested
+    /// repositories.
     fn nested_filters(
         &self,
         worktree: &Path,
         index: &Path,
         most: usize,
-    ) -> io::Result<Vec<String>> {
-        let mut options = filters(worktree)?;
-        let mut queue = self.gitlinks(worktree, Some(index))?;
-        let mut seen = 0;
-        while let Some(dir) = queue.pop() {
-            seen += 1;
-            if seen > most {
-                return Err(io::Error::other("too many nested repositories to snapshot"));
-            }
-            // Not checked out: git looks into nothing there.
-            if dir.join(".git").exists() {
-                options.extend(filters(&dir)?);
-                queue.extend(self.gitlinks(&dir, None)?);
-            }
-        }
-        Ok(options)
-    }
-
-    /// The gitlinks of the repository at `dir`, through `index` (Hive's) or its own index.
-    fn gitlinks(&self, dir: &Path, index: Option<&Path>) -> io::Result<Vec<PathBuf>> {
-        let mut command = self.command(dir)?;
-        if let Some(index) = index {
-            command.env("GIT_INDEX_FILE", index);
-        }
-        command.args(["ls-files", "--stage", "-z"]);
-        let keep = Stdout::Max(LISTING_LIMIT);
-        let ls = args(&["ls-files", "--stage", "-z"]);
-        let out = git::limited(command, "git", &ls, &[], &[0], keep, TIME_LIMIT)?;
-        let links = out.split(|&b| b == 0).filter_map(|entry| {
-            let (meta, path) = entry.split_at(entry.iter().position(|&b| b == b'\t')?);
-            let path = path.get(1..).filter(|p| !p.is_empty())?;
-            meta.starts_with(b"160000 ")
-                .then(|| dir.join(git::os_string(path)))
-        });
-        Ok(links.collect())
+    ) -> io::Result<Vec<OsString>> {
+        let command = |dir: &Path| self.command(dir);
+        git::filters_off(worktree, Some(index), most, &command, TIME_LIMIT)
     }
 
     /// Brings `index` up to the worktree at `worktree` (`git add -A`): seeded from a copy of
@@ -602,7 +566,7 @@ impl Store {
             if !index.exists() && repo.index.exists() {
                 std::fs::copy(&repo.index, index)?;
             }
-            let filters = self.nested_filters(worktree, index, NESTED)?;
+            let filters = self.nested_filters(worktree, index, git::NESTED)?;
             self.work_with(worktree, index, &filters, &args(&["add", "-A"]))
                 .map(drop)
         })();
@@ -720,34 +684,6 @@ fn trim(turns: &mut Vec<Turn>, now_ms: u64, exists: impl Fn(&str) -> bool) -> Ve
         keep
     });
     dropped
-}
-
-/// The `-c` options that turn off every filter driver the configuration of the worktree at
-/// `dir` names: a driver only runs when configured, so these are all.
-fn filters(dir: &Path) -> io::Result<Vec<String>> {
-    let names = ["config", "--name-only", "--get-regexp", r"^filter\."];
-    let out = git::output(dir, &names, &[0, 1])?;
-    let mut options = Vec::new();
-    let mut seen = Vec::new();
-    for key in String::from_utf8_lossy(&out).lines() {
-        let Some((name, _)) = key.strip_prefix("filter.").and_then(|k| k.rsplit_once('.')) else {
-            continue;
-        };
-        // `-c` splits at the first `=`: such a driver could not be turned off.
-        if name.contains('=') {
-            return Err(io::Error::other(format!(
-                "cannot turn off the filter {name}"
-            )));
-        }
-        if seen.contains(&name) {
-            continue;
-        }
-        seen.push(name);
-        for (field, value) in [("clean", ""), ("process", ""), ("required", "false")] {
-            options.extend(["-c".to_owned(), format!("filter.{name}.{field}={value}")]);
-        }
-    }
-    Ok(options)
 }
 
 /// Whether `text` is an object id: 40 or 64 hex digits.

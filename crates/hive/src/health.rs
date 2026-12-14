@@ -281,15 +281,18 @@ fn built(seconds: u64, totals: Totals, counts: Option<(u64, u64)>) -> WorktreeSt
     }
 }
 
-/// The worktree's changes against `HEAD`, as `changes::list` totals them. A `git diff` that
+/// The worktree's changes against `HEAD`, as `changes::list` totals them, read with the
+/// repository's filter drivers off (R32.5.8: a read Hive makes on its own). A `git diff` that
 /// fails or times out leaves the files counted, with no lines: it never hides the status.
 fn count(dir: &Path) -> io::Result<Totals> {
-    let entries = changes::parse_status(&git(dir, &changes::STATUS)?);
+    let off = git::FiltersOff::of(dir)?;
+    let read = |args: &[&str]| git::output_off(dir, &off, args, &[0]);
+    let entries = changes::parse_status(&read(&changes::STATUS)?);
     // A clean worktree has no lines to count: `git diff` is not run (19.5).
     if entries.is_empty() {
         return Ok(Totals::default());
     }
-    let Ok(numstat) = git(dir, &changes::numstat("HEAD")) else {
+    let Ok(numstat) = read(&changes::numstat("HEAD")) else {
         return Ok(Totals {
             files: entries.len() as u64,
             ..Totals::default()
@@ -314,8 +317,9 @@ fn numbers<const N: usize>(out: &[u8]) -> io::Result<[u64; N]> {
     parsed.try_into().map_err(|_| bad())
 }
 
+/// `git <args>` in `dir`, a read Hive makes on its own ([`git::background`]: nothing fetched).
 fn git(dir: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
-    git::output_within(dir, args, &[0], git::TIME_LIMIT)
+    git::output_off(dir, &git::FiltersOff::NONE, args, &[0])
 }
 
 /// The last status sent to the app, by worktree path, so only changes are sent again.
@@ -357,6 +361,42 @@ pub(crate) mod tests {
         std::fs::write(dir.join(name), name).unwrap();
         run(dir, &["add", name]);
         run(dir, &["commit", "-q", "-m", name]);
+    }
+
+    /// Gives the repository at `dir` (with a commit) a filter driver `name` on every file, whose
+    /// `clean` and `smudge` each add `name` as a line to `spy`; commits `f` and `.gitattributes` through
+    /// it, then changes `f` keeping its size, so only its content, read through the filter,
+    /// tells. `spy` is then removed: it exists again only once the filter ran again.
+    pub(crate) fn spied(dir: &Path, name: &str, spy: &Path) {
+        let filter = format!("echo {name} >> '{}'; cat", spy.display());
+        run(dir, &["config", &format!("filter.{name}.clean"), &filter]);
+        run(dir, &["config", &format!("filter.{name}.smudge"), &filter]);
+        std::fs::write(dir.join(".gitattributes"), format!("* filter={name}\n")).unwrap();
+        run(dir, &["add", ".gitattributes"]);
+        commit(dir, "f");
+        assert!(spy.exists(), "the filter of {name} never ran");
+        std::fs::remove_file(spy).unwrap();
+        std::fs::write(dir.join("f"), "g").unwrap();
+    }
+
+    /// A partial clone (`--filter=blob:none`) at `<top>/clone` of a repository at `<top>/src`
+    /// whose `a` it never fetched, changed in its worktree; its `remote.origin.uploadpack` adds a
+    /// line to `<top>/fetched` before it serves a fetch. The clone and that file.
+    pub(crate) fn partial(top: &Path) -> (PathBuf, PathBuf) {
+        let (src, clone, fetched) = (top.join("src"), top.join("clone"), top.join("fetched"));
+        std::fs::create_dir(&src).unwrap();
+        run(&src, &["init", "-q", "-b", "main"]);
+        commit(&src, "a");
+        run(&src, &["config", "uploadpack.allowFilter", "true"]);
+        let url = format!("file://{}", src.display());
+        let clone_args = ["clone", "-q", "--filter=blob:none", "--no-checkout"];
+        run(top, &[&clone_args[..], &[&url, "clone"]].concat());
+        // Its index from `HEAD`'s tree: no blob is read.
+        run(&clone, &["reset", "-q"]);
+        let spy = format!("echo ran >> '{}'; git-upload-pack", fetched.display());
+        run(&clone, &["config", "remote.origin.uploadpack", &spy]);
+        std::fs::write(clone.join("a"), "changed\n").unwrap();
+        (clone, fetched)
     }
 
     pub(crate) fn worktree(path: &Path, branch: Option<&str>, main: bool) -> Worktree {
@@ -493,6 +533,87 @@ pub(crate) mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.starts_with("git rev-list"), "{err}");
+    }
+
+    /// A health tick runs no filter driver of the repository, nor of a repository nested in it
+    /// (R32.5.8), and still counts what changed; git run as before runs them.
+    #[test]
+    fn a_health_tick_runs_no_filter_of_the_repository() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = crate::paths::canonical(tmp.path()).unwrap();
+        let (root, spy) = (top.join("r"), top.join("spy"));
+        let inner = root.join("inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        for dir in [&inner, &root] {
+            run(dir, &["init", "-q", "-b", "main"]);
+            commit(dir, "a");
+        }
+        // An embedded repository, with a filter of its own: `git status` looks into it.
+        run(
+            &root,
+            &["-c", "advice.addEmbeddedRepo=false", "add", "inner"],
+        );
+        run(&root, &["commit", "-q", "-m", "inner"]);
+        spied(&inner, "inner", &spy);
+        spied(&root, "x", &spy);
+        let mut project = Project {
+            id: String::new(),
+            name: String::new(),
+            path: root.display().to_string(),
+            worktrees: vec![worktree(&root, Some("main"), true)],
+            error: None,
+            group: false,
+            folder: false,
+            parent: None,
+            jj: false,
+            trunk: None,
+        };
+        fill(vec![&mut project]);
+        assert!(!spy.exists(), "a filter ran on the health tick");
+        // `f`, read as it is (a line for a line), and the embedded repository, on a new commit
+        // and changed inside.
+        let found = project.worktrees[0].status.clone();
+        assert_eq!(
+            found.as_ref().map(|s| (s.changes, s.added, s.removed)),
+            Some((2, 2, 2))
+        );
+        assert_eq!(of(&project, &project.worktrees[0], None), found);
+        assert!(!spy.exists(), "a filter ran on a worktree read alone");
+        // Git run as Hive ran it before reads `f` through both filters.
+        git::output(&root, &changes::STATUS, &[0]).unwrap();
+        let ran = std::fs::read_to_string(&spy).unwrap();
+        let mut ran: Vec<&str> = ran.lines().collect();
+        ran.sort_unstable();
+        ran.dedup();
+        assert_eq!(ran, ["inner", "x"]);
+    }
+
+    /// A health tick in a partial clone fetches nothing (R32.5.8): the repository's
+    /// `uploadpack` never runs; the file is counted, its lines unknown (0). Git run for the
+    /// user fetches the blob.
+    #[test]
+    fn a_health_tick_fetches_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = crate::paths::canonical(tmp.path()).unwrap();
+        let (clone, fetched) = partial(&top);
+        let mut project = Project {
+            id: String::new(),
+            name: String::new(),
+            path: clone.display().to_string(),
+            worktrees: vec![worktree(&clone, Some("main"), true)],
+            error: None,
+            group: false,
+            folder: false,
+            parent: None,
+            jj: false,
+            trunk: None,
+        };
+        fill(vec![&mut project]);
+        assert!(!fetched.exists(), "a health tick fetched");
+        let status = project.worktrees[0].status.as_ref().unwrap();
+        assert_eq!((status.changes, status.added, status.removed), (1, 0, 0));
+        git::output(&clone, &changes::numstat("HEAD"), &[0]).unwrap();
+        assert!(fetched.exists(), "the blob was there already");
     }
 
     /// When `ahead`'s last commit was made ([`branched`]); the others', 1 700 000 000.
@@ -813,7 +934,7 @@ pub(crate) mod tests {
         run(dir, &["add", "m"]);
         assert_eq!(count(dir).unwrap(), totals(5, 5, 3));
         // What the Changes panel totals against HEAD.
-        let listed = changes::list(dir, None).unwrap();
+        let listed = changes::list(dir, None, &crate::git::FiltersOff::NONE).unwrap();
         let panel = totals(listed.changed, listed.added, listed.removed);
         assert_eq!(panel, totals(5, 5, 3));
         let status = read(dir, None, None).unwrap();
