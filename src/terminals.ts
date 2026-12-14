@@ -254,8 +254,12 @@ export const openTerminal = (
     focus,
   );
 
-/** A resume the service refused (32.8q): its `message` says why, as it is shown. */
-export class ResumeFailed extends Error {}
+/** The errors of the resumes the service refused (32.8q). */
+const refusals = new WeakSet<Error>();
+
+/** Whether `error` is a resume the service refused: its `message` says why, as it is shown. */
+export const resumeRefused = (error: unknown): error is Error =>
+  error instanceof Error && refusals.has(error);
 
 /** The resumes asked of the service, by their terminal's id, until it answers: why not, or null. */
 const resuming = new Map<number, (why: string | null) => void>();
@@ -288,7 +292,7 @@ const answered = (id: number) =>
 /**
  * Resumes a listed session in a new terminal, or starts a new session from it (32.8q): the
  * service picks the account, moves its log and types its resume command; the tab comes once it
- * answers, its output kept meanwhile. Rejects with `ResumeFailed` when it refuses. A chat resumed
+ * answers, its output kept meanwhile. Rejects with an error `resumeRefused` tells when it refuses. A chat resumed
  * at launch takes no focus (`focus` false, 28.27: `addTab`).
  */
 export const resumeTerminal = (
@@ -302,8 +306,10 @@ export const resumeTerminal = (
     async (term, onData) => {
       const id = await transport.resumeSession(resume, term.cols, term.rows, onData, host);
       const why = await answered(id);
-      if (why !== null) throw new ResumeFailed(why);
-      return id;
+      if (why === null) return id;
+      const refused = new Error(why);
+      refusals.add(refused);
+      throw refused;
     },
     host,
     focus,

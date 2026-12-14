@@ -2,7 +2,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { agentKey } from "./hosts";
 import type { OpenSession, ServiceMessage, Session, SessionTarget } from "./protocol";
 import { activateTab, ask, resumeAtLaunch, resumeFailed, showNotice, useHive } from "./store";
-import { ResumeFailed, resumeTerminal } from "./terminals";
+import { resumeRefused, resumeTerminal } from "./terminals";
 import { transport } from "./transport";
 import { openPath } from "./viewer/external";
 
@@ -21,7 +21,7 @@ export const MOVE_NOTE =
 
 /** Why a resume did not open, as shown: the service's own words, else the terminal's failure. */
 const why = (error: unknown, cwd: string) =>
-  error instanceof ResumeFailed ? error.message : `Cannot open a terminal in ${cwd}: ${error}`;
+  resumeRefused(error) ? error.message : `Cannot open a terminal in ${cwd}: ${error}`;
 
 /**
  * Goes on with the session: shows its terminal when it runs in one, else asks the service to
@@ -59,7 +59,7 @@ export async function restore(sessions: OpenSession[]): Promise<void> {
       await resumeTerminal({ id, fork: false, cwd, account: { config_dir } }, undefined, false);
     } catch (error) {
       resumeFailed(id);
-      const reason = error instanceof ResumeFailed ? error.message : error;
+      const reason = resumeRefused(error) ? error.message : error;
       showNotice("error", `Cannot resume the session in ${cwd}: ${reason}`);
     }
   }

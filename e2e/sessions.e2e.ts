@@ -24,15 +24,24 @@ test("sessions panel: the shown worktree's sessions, one under the other", async
   expect(height).toBeCloseTo(first.height + second.height, 1);
 });
 
-/** The text of terminal `id`'s buffer, read from the page's own terminal manager. */
+/**
+ * The text of terminal `id`'s buffer, read from the page's own terminal manager: a line the
+ * terminal's width wrapped is one line again.
+ */
 function screenOf(page: Page, id: number): Promise<string> {
   return page.evaluate(async (id) => {
     const url = "/src/terminals.ts";
     const { terminal } = await import(/* @vite-ignore */ url);
     const buffer = terminal(id).buffer.active;
     const lines: string[] = [];
-    for (let y = 0; y < buffer.length; y++) lines.push(buffer.getLine(y).translateToString(true));
-    return lines.join("\n");
+    for (let y = 0; y < buffer.length; y++) {
+      const line = buffer.getLine(y);
+      // Untrimmed: a row cut right after a space keeps it.
+      const text = line.translateToString(false);
+      if (line.isWrapped && lines.length > 0) lines[lines.length - 1] += text;
+      else lines.push(text);
+    }
+    return lines.map((text) => text.trimEnd()).join("\n");
   }, id);
 }
 
