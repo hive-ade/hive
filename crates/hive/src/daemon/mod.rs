@@ -3910,6 +3910,11 @@ mod tests {
     /// wait it fails, and the next one moves again.
     #[tokio::test]
     async fn a_move_is_waited_for_at_most_30_s_and_one_move_of_a_session_at_a_time() {
+        // A move that goes well: one function for each use, so the refused one, never run,
+        // leaves no function of its own uncovered.
+        fn moves() -> io::Result<()> {
+            Ok(())
+        }
         assert_eq!(MOVE_WAIT, Duration::from_secs(30));
         let wait = Duration::from_secs(1);
         let moving = std::sync::Mutex::default();
@@ -3923,9 +3928,9 @@ mod tests {
         let first = moved_within(&moving, ("s", wait), Box::new(hung));
         let others = async {
             tokio::task::yield_now().await;
-            let again = moved_within(&moving, ("s", wait), Box::new(|| Ok(()))).await;
+            let again = moved_within(&moving, ("s", wait), Box::new(moves)).await;
             // Another session's move is never held up.
-            let other = moved_within(&moving, ("t", wait), Box::new(|| Ok(()))).await;
+            let other = moved_within(&moving, ("t", wait), Box::new(moves)).await;
             (again, other, start.elapsed())
         };
         let (first, (again, other, at)) = tokio::join!(first, others);
@@ -3939,7 +3944,7 @@ mod tests {
         release.send(()).unwrap();
         // A late move finds nobody waiting; the next one is asked again, and its answer heard.
         assert_eq!(
-            moved_within(&moving, ("s", wait), Box::new(|| Ok(()))).await,
+            moved_within(&moving, ("s", wait), Box::new(moves)).await,
             Ok(())
         );
         let refused = || {
