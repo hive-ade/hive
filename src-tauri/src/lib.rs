@@ -3150,6 +3150,15 @@ impl Host {
     }
 }
 
+/// What the app's log says of an update check that offered nothing: why it failed, or nothing
+/// when no newer version was found (32.8q2). The check at start shows no notice, so a failure
+/// is only ever seen here.
+fn check_note(error: Option<&str>) -> String {
+    error.map_or_else(String::new, |error| {
+        format!("hive-app: update check failed: {error}\n")
+    })
+}
+
 impl Hive {
     /// Asks the release endpoint for a newer version (4.19) and downloads it at once. No newer
     /// version, or a failed check (offline, GitHub down), sends nothing: it is not worth a notice.
@@ -3170,6 +3179,7 @@ impl Hive {
             Ok(Some(update)) => update,
             checked => return self.checked(manual, checked.err().map(|e| e.to_string())),
         };
+        eprintln!("hive-app: update {} found, downloading", update.version);
         let bytes = update.download(|_, _| {}, || {}).await;
         let bytes = bytes.map_err(|error| error.to_string());
         self.downloaded(update, bytes, manual).await;
@@ -3178,6 +3188,8 @@ impl Hive {
     /// A check that found nothing to offer: `update_checked {error}` (null: up to date) when the
     /// user asked for it (`manual`); nothing for the check at start, which the next start repeats.
     fn checked(&self, manual: bool, error: Option<String>) {
+        // Said in the app's log whoever asked: the check at start shows no notice (32.8q2).
+        eprint!("{}", check_note(error.as_deref()));
         if manual {
             self.link()
                 .to_ui(json!({"type": "update_checked", "error": error}));
@@ -3206,6 +3218,10 @@ impl Hive {
             Ok(saved) => saved,
             Err(error) => return eprintln!("hive-app: {error}"),
         };
+        eprintln!(
+            "hive-app: update {} downloaded, ready to install",
+            update.version
+        );
         let mut link = self.link();
         link.to_ui(json!({"type": "update_ready", "version": update.version}));
         link.update = Some((update, saved));

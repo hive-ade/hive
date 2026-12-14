@@ -3806,6 +3806,15 @@ async fn an_unsigned_release_is_neither_offered_nor_installed() {
     assert!(installed.try_recv().is_err());
 }
 
+#[test]
+fn a_failed_update_check_is_said_in_the_log_and_none_found_says_nothing() {
+    assert_eq!(check_note(None), "");
+    assert_eq!(
+        check_note(Some("offline")),
+        "hive-app: update check failed: offline\n"
+    );
+}
+
 #[tokio::test]
 async fn no_newer_release_or_a_failed_check_offers_nothing() {
     use tauri_plugin_updater::UpdaterExt;
