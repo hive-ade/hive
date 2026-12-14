@@ -29,8 +29,8 @@ use std::ffi::OsString;
 use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use hive_protocol::{Control, DiffBase, Frame, GhAccount, OpenSession, Project};
@@ -1804,12 +1804,12 @@ impl State {
         // Claude Code resumes only a log in its own account's folder (21.10).
         if dir != found.config_dir {
             let (state, to) = (self.clone(), dir.clone());
-            let job = move || {
+            let job: MoveJob = Box::new(move || {
                 let sessions = state.accounts_sessions(None);
                 let projects = state.projects.list();
                 let files = &sessions::System;
                 sessions.move_to(&projects, &found.id, to.as_deref(), &running, files)
-            };
+            });
             moved_within(&self.moving, (id, MOVE_WAIT), job).await?;
         }
         let account = hive_protocol::AccountDir { config_dir: dir };
@@ -2727,21 +2727,18 @@ async fn watch_files(
 /// Runs `job`, moving session `id`'s log (32.8q), on a blocking thread, one move of a session
 /// at a time (`moving`), and waits for it at most `wait`: past that the resume fails, and the
 /// move may still end, unwaited (as the app's wait did, 21.10). Why not, as the app shows it.
+/// (Not generic: one copy of it whatever moves, so one coverage record.)
 async fn moved_within(
     moving: &std::sync::Mutex<HashSet<String>>,
     (id, wait): (&str, Duration),
-    job: impl FnOnce() -> io::Result<()> + Send + 'static,
+    job: MoveJob,
 ) -> Result<(), String> {
-    let lock = || {
-        moving
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    };
-    if !lock().insert(id.to_owned()) {
+    let first = (moving.lock().unwrap_or_else(PoisonError::into_inner)).insert(id.to_owned());
+    if !first {
         return Err("Cannot move the session: it is already being moved".to_owned());
     }
     let moved = tokio::time::timeout(wait, tokio::task::spawn_blocking(job)).await;
-    lock().remove(id);
+    (moving.lock().unwrap_or_else(PoisonError::into_inner)).remove(id);
     let joined = match moved {
         Ok(joined) => joined.map_err(|err| err.to_string()),
         Err(_) => Err(format!("it did not move within {} s", wait.as_secs())),
@@ -2749,6 +2746,9 @@ async fn moved_within(
     let done = joined.and_then(|moved| moved.map_err(|err| err.to_string()));
     done.map_err(|why| format!("Cannot move the session: {why}"))
 }
+
+/// A session's log moving into another account's folder ([`moved_within`]).
+type MoveJob = Box<dyn FnOnce() -> io::Result<()> + Send + 'static>;
 
 /// A request [`State::sessions`] answers: from the projects shown, the sessions and the agents.
 type SessionsRequest =
@@ -3920,12 +3920,12 @@ mod tests {
             Ok(())
         };
         let start = std::time::Instant::now();
-        let first = moved_within(&moving, ("s", wait), hung);
+        let first = moved_within(&moving, ("s", wait), Box::new(hung));
         let others = async {
             tokio::task::yield_now().await;
-            let again = moved_within(&moving, ("s", wait), || Ok(())).await;
+            let again = moved_within(&moving, ("s", wait), Box::new(|| Ok(()))).await;
             // Another session's move is never held up.
-            let other = moved_within(&moving, ("t", wait), || Ok(())).await;
+            let other = moved_within(&moving, ("t", wait), Box::new(|| Ok(()))).await;
             (again, other, start.elapsed())
         };
         let (first, (again, other, at)) = tokio::join!(first, others);
@@ -3938,17 +3938,20 @@ mod tests {
         assert!(start.elapsed() >= wait);
         release.send(()).unwrap();
         // A late move finds nobody waiting; the next one is asked again, and its answer heard.
-        assert_eq!(moved_within(&moving, ("s", wait), || Ok(())).await, Ok(()));
+        assert_eq!(
+            moved_within(&moving, ("s", wait), Box::new(|| Ok(()))).await,
+            Ok(())
+        );
         let refused = || {
             Err(io::Error::other(
                 "the account already has a log of session s",
             ))
         };
         let why = "Cannot move the session: the account already has a log of session s";
-        let answer = moved_within(&moving, ("s", wait), refused).await;
+        let answer = moved_within(&moving, ("s", wait), Box::new(refused)).await;
         assert_eq!(answer, Err(why.to_owned()));
         // A move that panics fails its resume and holds no later one up.
-        let broken = moved_within(&moving, ("s", wait), || panic!("broken")).await;
+        let broken = moved_within(&moving, ("s", wait), Box::new(|| panic!("broken"))).await;
         assert!(broken.is_err_and(|why| why.starts_with("Cannot move the session: ")));
         assert!(moving.lock().unwrap().is_empty());
     }
