@@ -3936,10 +3936,19 @@ mod tests {
         let wait = Duration::from_secs(1);
         let moving = Moving::default();
         let (release, held) = std::sync::mpsc::channel::<()>();
-        // The move never answers within the wait.
+        // Says so once dropped: the hung move's answer, which its thread drops (nothing waits for
+        // it past the wait) only after it let the session go.
+        struct Ended(std::sync::mpsc::Sender<()>);
+        impl Drop for Ended {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+        let (ended, gone) = std::sync::mpsc::channel::<()>();
+        // The move never answers within the wait, then fails.
         let hung = move || {
             let _ = held.recv();
-            Ok(())
+            std::panic::panic_any(Ended(ended))
         };
         let start = std::time::Instant::now();
         let first = moved_within(&moving, ("s", wait), Box::new(hung));
@@ -3965,14 +3974,8 @@ mod tests {
         assert_eq!((still, ran()), (Err(already.to_owned()), 1));
         // Once it ended, the next one is asked again, and its answer heard.
         release.send(()).unwrap();
+        gone.recv_timeout(Duration::from_secs(10)).unwrap();
         let free = || moving.lock().unwrap().is_empty();
-        // Each line runs, however soon its thread ends (no line of the test left to timing).
-        for _ in 0..500 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            if free() {
-                break;
-            }
-        }
         assert!(free());
         assert_eq!(
             moved_within(&moving, ("s", wait), Box::new(moves)).await,
