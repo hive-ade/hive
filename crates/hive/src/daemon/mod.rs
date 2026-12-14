@@ -3966,11 +3966,12 @@ mod tests {
         // Once it ended, the next one is asked again, and its answer heard.
         release.send(()).unwrap();
         let free = || moving.lock().unwrap().is_empty();
+        // Each line runs, however soon its thread ends (no line of the test left to timing).
         for _ in 0..500 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
             if free() {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(free());
         assert_eq!(
