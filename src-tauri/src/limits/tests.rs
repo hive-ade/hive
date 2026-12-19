@@ -520,14 +520,19 @@ fn quitting_follows_a_bounded_set_of_agents() {
         link.follow(&working(&n.to_string()));
     }
     assert_eq!(link.at_risk.len(), AGENTS);
+    // So are the agents an update waits for (33.17).
+    assert_eq!(link.mid_turn.len(), AGENTS);
     // A full set still forgets an agent that is no longer at risk.
     let idle = json!({"type": "agent_state", "id": "0", "state": "idle"});
     link.follow(&idle);
     assert_eq!(link.at_risk.len(), AGENTS - 1);
+    assert_eq!(link.mid_turn.len(), AGENTS - 1);
     let mut link = Link::default();
     link.follow(&working(&"i".repeat(ID)));
     link.follow(&working(&"j".repeat(ID + 1)));
     let ids: Vec<usize> = link.at_risk.iter().map(String::len).collect();
+    assert_eq!(ids, [ID]);
+    let ids: Vec<usize> = link.mid_turn.iter().map(String::len).collect();
     assert_eq!(ids, [ID]);
 }
 

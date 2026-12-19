@@ -50,6 +50,11 @@ fn main() {
     // A WebContent crash reloads the page and keeps the terminals (18.21).
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(hive_lib::web_content_terminated);
+    // Relaunched by an update while another app was in front (33.17): it does not take the
+    // focus.
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .activate_ignoring_other_apps(!hive_lib::update::background_launch(std::env::args_os()));
     // A worktree's image or PDF in the viewer (24.2, 24.3), its bytes from the service.
     let builder = builder.register_asynchronous_uri_scheme_protocol(
         hive_lib::scheme::SCHEME,
@@ -77,6 +82,7 @@ fn main() {
             // Restarting runs the exit events, so the connection ends first (`on_run_event`).
             let handle = app.handle().clone();
             let exit = app.handle().clone();
+            let front = app.handle().clone();
             let translocated = hive_lib::translocated(macos, std::env::current_exe().ok());
             let exe = std::env::current_exe().ok();
             let app_bundle = hive_lib::app_bundle(macos, exe.as_deref());
@@ -85,6 +91,10 @@ fn main() {
                 .with_translocated(translocated)
                 .with_app_bundle(app_bundle)
                 .with_restart(move || handle.request_restart())
+                .with_front(move || {
+                    let windows = front.webview_windows();
+                    windows.values().any(|w| w.is_focused().unwrap_or(false))
+                })
                 .with_exit(move || exit.exit(0))
                 .with_install(|update, bytes| update.install(bytes).map_err(|e| e.to_string()))
                 .with_update_dir(app.path().app_cache_dir()?)
@@ -128,14 +138,17 @@ fn main() {
                 hive_lib::native_bridge(&var, resource("hive.exe")),
             ));
             app.manage(hive);
-            // Waking from sleep reconnects the remote links at once (Q7).
+            // Looks for updates every 30 minutes while it runs (33.17); the page looks at start.
+            hive_lib::update::check_regularly(app.handle().clone());
+            // Waking from sleep reconnects the remote links at once (Q7) and looks for an update
+            // if 30 minutes passed (33.17).
             #[cfg(target_os = "macos")]
             {
                 let handle = app.handle().clone();
                 if !hive_lib::macos::observe_wake(move || {
                     hive_lib::woke(&handle);
                 }) {
-                    eprintln!("hive-app: waking from sleep cannot reconnect the remote hosts");
+                    eprintln!("hive-app: waking from sleep cannot reconnect the remote hosts nor look for updates");
                 }
             }
             #[cfg(target_os = "macos")]
@@ -223,6 +236,7 @@ fn main() {
             commands::set_mode,
             commands::check_update,
             commands::install_update,
+            commands::cancel_update,
             commands::reconnect_host,
             commands::restart_remote,
             commands::bye_hosts,

@@ -1,0 +1,504 @@
+//! Updates (4.19, 19.11, 33.17, `docs/spike/smooth-update.md` §6). A running Hive looks for a
+//! newer release when the page connects, every [`CHECK_EVERY`] after, when the computer wakes
+//! past that, and from the menu; one check at a time. A newer release downloads at once, its
+//! progress in the title bar (`update_downloading`), and waits saved in the cache folder
+//! (`download`) for the click (`update_ready`). The click installs it now, or once no local agent
+//! is in the middle of a turn (`update_waiting`, then a countdown of [`COUNTDOWN`] seconds);
+//! then Hive restarts, without taking the focus when another app is in front ([`BACKGROUND`]).
+
+use std::ffi::OsString;
+use std::process::{Command, Stdio};
+use std::sync::atomic::Ordering::SeqCst;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager, Runtime};
+use tauri_plugin_updater::{Update, Updater};
+
+use crate::{download, Hive, Link, TRANSLOCATED};
+
+/// How often a running Hive looks for a newer release (33.17, changes #29: "ao abrir" becomes
+/// "ao abrir e enquanto roda"). A constant, not a setting.
+pub const CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
+/// The seconds an unattended restart counts down, with "Not now", before it goes (33.17).
+pub const COUNTDOWN: u8 = 10;
+/// One second of the countdown; shorter in tests.
+pub const TICK: Duration = Duration::from_secs(1);
+/// The argument of a Hive relaunched by an update while another app was in front: it starts
+/// without activating itself (`main.rs`, [`background_launch`]).
+pub const BACKGROUND: &str = "--background";
+/// What relaunches the app without taking the focus (macOS's `open -n -g`).
+pub const OPEN: &str = "/usr/bin/open";
+/// The most characters of a release's version the UI is shown: it comes from `latest.json`,
+/// whose text no signature covers.
+pub const VERSION_SHOWN: usize = 32;
+
+/// The update checks: whether one runs (and whether the menu asked for it, or joined it), and
+/// when the last one started.
+#[derive(Default)]
+pub struct Checks {
+    pub(crate) running: Option<bool>,
+    pub(crate) last: Option<SystemTime>,
+}
+
+/// What the title bar's update slot shows, kept on the local link: the last state sent, shown
+/// again to a page that looks once more (a reload, the menu), and the wait for the agents.
+#[derive(Default)]
+pub struct Slot {
+    /// The last `update_downloading`, `update_ready` or `update_waiting` sent.
+    pub(crate) shown: Option<Value>,
+    /// The wait running (`install_update {when_idle}`), by its number.
+    pub(crate) waiting: Option<u64>,
+    /// The last wait's number.
+    pub(crate) waits: u64,
+}
+
+/// `version` as the UI shows it: at most [`VERSION_SHOWN`] characters.
+pub fn shown_version(version: &str) -> String {
+    version.chars().take(VERSION_SHOWN).collect()
+}
+
+/// A download's progress in whole percent, `None` without a length to measure it against.
+pub fn percent(done: u64, total: Option<u64>) -> Option<u8> {
+    let total = total.filter(|total| *total > 0)?;
+    let part = u128::from(done.min(total)) * 100 / u128::from(total);
+    Some(u8::try_from(part).unwrap_or(100))
+}
+
+/// Whether the app's arguments say an update relaunched it in the background ([`BACKGROUND`]).
+pub fn background_launch(args: impl IntoIterator<Item = OsString>) -> bool {
+    args.into_iter().skip(1).any(|arg| arg == BACKGROUND)
+}
+
+/// What the app's log says of an update check that offered nothing: why it failed, or nothing
+/// when no newer version was found (32.8q2). The check at start shows no notice, so a failure
+/// is only ever seen here.
+pub fn check_note(error: Option<&str>) -> String {
+    error.map_or_else(String::new, |error| {
+        format!("hive-app: update check failed: {error}\n")
+    })
+}
+
+/// What the app's log says of a relaunch ([`Hive::relaunch`]) that failed; nothing when it ran.
+pub fn relaunch_note(ran: std::io::Result<std::process::Output>) -> Option<String> {
+    match ran {
+        Ok(output) if output.status.success() => None,
+        Ok(output) => Some(format!(
+            "hive-app: cannot relaunch the updated app ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )),
+        Err(error) => Some(format!(
+            "hive-app: cannot relaunch the updated app: {error}"
+        )),
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Link {
+    /// Shows `message` in the update slot and keeps it to show again.
+    fn show_update(&mut self, message: Value) {
+        self.to_ui(message.clone());
+        self.slot.shown = Some(message);
+    }
+
+    /// The slot back to the downloaded update's button, or empty without one.
+    fn show_saved(&mut self) {
+        match self
+            .update
+            .as_ref()
+            .map(|(update, _)| ready(&update.version))
+        {
+            Some(message) => self.show_update(message),
+            None => {
+                self.slot.shown = None;
+                self.to_ui(json!({"type": "update_cleared"}));
+            }
+        }
+    }
+
+    /// A download that ended without a new update (failed, or not kept): the slot that showed
+    /// it goes back.
+    fn download_ended(&mut self) {
+        let downloading = self.slot.shown.as_ref();
+        if downloading.is_some_and(|shown| shown["type"] == "update_downloading") {
+            self.show_saved();
+        }
+    }
+
+    /// The local agents in the middle of a turn while the wait `id` goes on; `None` once it
+    /// ended: "Not now", "Update now", a newer wait, or the update gone.
+    fn wait_state(&self, id: u64) -> Option<usize> {
+        let on = self.slot.waiting == Some(id) && self.update.is_some();
+        on.then_some(self.mid_turn.len())
+    }
+
+    /// Shows the wait: for `agents` to finish, or `seconds` before the restart (0: now).
+    fn show_waiting(&mut self, agents: usize, seconds: Option<u8>) {
+        let Some((update, _)) = &self.update else {
+            return;
+        };
+        let version = shown_version(&update.version);
+        let message = json!({
+            "type": "update_waiting",
+            "version": version,
+            "agents": agents,
+            "seconds": seconds,
+        });
+        self.show_update(message);
+    }
+
+    /// Ends the wait for the agents, if any; true when there was one.
+    fn stop_waiting(&mut self) -> bool {
+        let stopped = self.slot.waiting.take().is_some();
+        self.changed.notify_one();
+        stopped
+    }
+}
+
+/// `update_ready` for `version`.
+fn ready(version: &str) -> Value {
+    json!({"type": "update_ready", "version": shown_version(version)})
+}
+
+impl Hive {
+    /// Asks the release endpoint for a newer version (4.19) and downloads it at once, its
+    /// progress shown. No newer version, or a failed check (offline, GitHub down), says nothing
+    /// but in the app's log, unless the menu asked (`manual`, 17.13): that check answers
+    /// `update_checked`. A check while another runs does not start: a `manual` one makes the
+    /// running one answer. A version already downloaded shows again and is not fetched again;
+    /// a newer one replaces it; while an update waits for the agents nothing new is fetched.
+    pub async fn check_update(&self, updater: tauri_plugin_updater::Result<Updater>, manual: bool) {
+        if !self.begin_check(manual) {
+            return;
+        }
+        self.look(updater, manual).await;
+        lock(&self.checks).running = None;
+    }
+
+    /// Starts a check, unless one runs: then a `manual` one joins it. True when it started.
+    pub(crate) fn begin_check(&self, manual: bool) -> bool {
+        let mut checks = lock(&self.checks);
+        if let Some(running) = &mut checks.running {
+            *running |= manual;
+            return false;
+        }
+        checks.running = Some(manual);
+        checks.last = Some(SystemTime::now());
+        true
+    }
+
+    /// Whether the running check answers what it found: the menu asked for it, or joined it.
+    pub(crate) fn asked(&self) -> bool {
+        lock(&self.checks).running == Some(true)
+    }
+
+    async fn look(&self, updater: tauri_plugin_updater::Result<Updater>, manual: bool) {
+        let (saved, waiting) = {
+            let link = self.link();
+            let saved = link
+                .update
+                .as_ref()
+                .map(|(update, _)| update.version.clone());
+            // Shown again to the page that asks (a reload's check, the menu's).
+            if let Some(shown) = link.slot.shown.clone().filter(|_| saved.is_some()) {
+                link.to_ui(shown);
+            }
+            (saved, link.slot.waiting.is_some())
+        };
+        if waiting || (manual && saved.is_some()) {
+            return;
+        }
+        let update = match async { updater?.check().await }.await {
+            Ok(Some(update)) => update,
+            checked => return self.checked(self.asked(), checked.err().map(|e| e.to_string())),
+        };
+        if saved.as_deref() == Some(update.version.as_str()) {
+            return;
+        }
+        eprintln!("hive-app: update {} found, downloading", update.version);
+        let version = shown_version(&update.version);
+        let downloading = |percent: Option<u8>| json!({"type": "update_downloading", "version": version, "percent": percent});
+        self.link().show_update(downloading(None));
+        let (mut done, mut shown) = (0_u64, None);
+        let on_chunk = |chunk: usize, total: Option<u64>| {
+            done = done.saturating_add(u64::try_from(chunk).unwrap_or(u64::MAX));
+            let now = percent(done, total);
+            if now != shown {
+                shown = now;
+                self.link().show_update(downloading(now));
+            }
+        };
+        let bytes = update.download(on_chunk, || {}).await;
+        let bytes = bytes.map_err(|error| error.to_string());
+        self.downloaded(update, bytes, self.asked()).await;
+    }
+
+    /// A check that found nothing to offer: `update_checked {error}` (null: up to date) when the
+    /// user asked for it (`manual`); nothing for the others, which the next check repeats.
+    fn checked(&self, manual: bool, error: Option<String>) {
+        // Said in the app's log whoever asked: the check at start shows no notice (32.8q2).
+        eprint!("{}", check_note(error.as_deref()));
+        if manual {
+            self.link()
+                .to_ui(json!({"type": "update_checked", "error": error}));
+        }
+    }
+
+    /// A downloaded update, its signature checked, is saved to wait for `install_update` or the
+    /// app's exit, and goes to the UI as `update_ready {version}`. A failed download or save is
+    /// answered as a failed check, and the slot goes back to what it showed before.
+    pub(crate) async fn downloaded(
+        &self,
+        update: Update,
+        bytes: Result<Vec<u8>, String>,
+        manual: bool,
+    ) {
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.link().download_ended();
+                return self.checked(manual, Some(error));
+            }
+        };
+        let Some(dir) = self.update_dir.clone() else {
+            self.link().download_ended();
+            let error = "cannot save the update: no cache folder".to_owned();
+            return self.checked(manual, Some(error));
+        };
+        // The one saved before goes first: it is the same file.
+        drop(self.link().update.take());
+        // Written, and hashed, on a thread of its own, off the runtime that runs every link
+        // (R32.3.7).
+        // A save that panicked (its thread's message already printed) is a save that failed.
+        let save = tokio::task::spawn_blocking(move || download::save(&dir, &bytes));
+        let stopped = Err("cannot save the update: it stopped".to_owned());
+        let saved = match save.await.unwrap_or(stopped) {
+            Ok(saved) => saved,
+            Err(error) => {
+                self.link().download_ended();
+                return self.checked(manual, Some(error));
+            }
+        };
+        eprintln!(
+            "hive-app: update {} downloaded, ready to install",
+            update.version
+        );
+        let mut link = self.link();
+        link.show_update(ready(&update.version));
+        link.update = Some((update, saved));
+    }
+
+    /// Installs the downloaded update now, or (`when_idle`) once no local agent is in the
+    /// middle of a turn: working, with subagents, or waiting for a permission, a plan or an
+    /// answer (an agent waiting for the next message does not hold it), after a countdown of
+    /// [`COUNTDOWN`] seconds. Then Hive restarts.
+    pub async fn install_update(&self, when_idle: bool) {
+        if when_idle {
+            return self.install_when_idle().await;
+        }
+        self.link().stop_waiting();
+        self.install_now().await;
+    }
+
+    /// Runs the installer of the downloaded update, then restarts. On Windows the installer
+    /// ends the app itself.
+    async fn install_now(&self) {
+        let pending = self.pending();
+        let pending = pending.unwrap_or_else(|| Err("no update to install".to_owned()));
+        let result = match pending {
+            // Read back, checked and installed on a thread of its own, off the runtime that
+            // runs every link (R32.3.7); one that panicked failed.
+            Ok(install) => {
+                let stopped = Err("the update's installer stopped".to_owned());
+                tokio::task::spawn_blocking(install)
+                    .await
+                    .unwrap_or(stopped)
+            }
+            Err(error) => Err(error),
+        };
+        self.installed(result);
+    }
+
+    /// Waits for the local agents mid-turn, counts down, then installs; until the wait ends
+    /// ("Not now", "Update now", the update gone).
+    async fn install_when_idle(&self) {
+        let (id, changed) = {
+            let mut link = self.link();
+            if link.update.is_none() {
+                let error = json!({"type": "update_failed", "error": "no update to install"});
+                link.to_ui(error);
+                return;
+            }
+            link.slot.waits += 1;
+            link.slot.waiting = Some(link.slot.waits);
+            (link.slot.waits, link.changed.clone())
+        };
+        let mut shown = None;
+        loop {
+            let Some(agents) = self.link().wait_state(id) else {
+                return;
+            };
+            if agents == 0 {
+                if self.count_down(id).await {
+                    break;
+                }
+                shown = None;
+                continue;
+            }
+            if shown != Some(agents) {
+                self.link().show_waiting(agents, None);
+                shown = Some(agents);
+            }
+            changed.notified().await;
+        }
+        self.install_now().await;
+    }
+
+    /// Counts [`COUNTDOWN`] seconds down. True when it ended with the wait still on and no agent
+    /// mid-turn: the wait is over, the restart goes. False when an agent started a turn or the
+    /// wait ended.
+    async fn count_down(&self, id: u64) -> bool {
+        for seconds in (1..=COUNTDOWN).rev() {
+            if !self.show_countdown(id, seconds) {
+                return false;
+            }
+            tokio::time::sleep(self.tick).await;
+        }
+        let mut link = self.link();
+        let over = link.wait_state(id) == Some(0);
+        if over {
+            link.slot.waiting = None;
+            link.show_waiting(0, Some(0));
+        }
+        over
+    }
+
+    /// Shows `seconds` left before the wait `id` restarts the app; false, showing nothing, once
+    /// the wait ended or an agent started a turn.
+    fn show_countdown(&self, id: u64, seconds: u8) -> bool {
+        let mut link = self.link();
+        let on = link.wait_state(id) == Some(0);
+        if on {
+            link.show_waiting(0, Some(seconds));
+        }
+        on
+    }
+
+    /// "Not now" or "Don't update yet" (33.17): the wait for the agents ends, and the slot
+    /// offers the update again.
+    pub fn cancel_update(&self) {
+        let mut link = self.link();
+        if link.stop_waiting() {
+            link.show_saved();
+        }
+    }
+
+    /// Installs the downloaded update, if any, so the next start runs it ([`Hive::pending`]).
+    pub fn install_pending(&self) -> Option<Result<(), String>> {
+        Some(self.pending()?.and_then(|install| install()))
+    }
+
+    /// The downloaded update's install, to run, if any. Taken once: the exit that follows
+    /// `install_update`'s restart does not install it again. A translocated app cannot replace
+    /// itself, so it says why instead of running the installer (17.10). Its saved installer is
+    /// removed either way.
+    fn pending(&self) -> Option<Result<crate::Install, String>> {
+        let (update, saved) = self.link().update.take()?;
+        if self.translocated {
+            return Some(Err(TRANSLOCATED.to_owned()));
+        }
+        let install = std::sync::Arc::clone(self.install.as_ref()?);
+        Some(Ok(Box::new(move || {
+            saved.read().and_then(|bytes| install(&update, &bytes))
+        })))
+    }
+
+    /// Restarts once installed; a failure goes to the UI as `update_failed {error}`.
+    pub(crate) fn installed(&self, result: Result<(), String>) {
+        match result {
+            Ok(()) => self.restart(),
+            Err(error) => {
+                let mut link = self.link();
+                link.slot.shown = None;
+                link.to_ui(json!({"type": "update_failed", "error": error}));
+            }
+        }
+    }
+
+    /// Restarts the app on the installed update: as Tauri does (the new one comes to the
+    /// front), or, when another app is in front and the app has its bundle, by ending it and
+    /// relaunching it in the background once it ended ([`Hive::relaunch`]).
+    fn restart(&self) {
+        let front = self.front.as_ref().is_none_or(|front| front());
+        match &self.exit {
+            Some(exit) if !front && self.app_bundle.is_some() => {
+                self.relaunching.store(true, SeqCst);
+                exit();
+            }
+            _ => self.restart.iter().for_each(|restart| restart()),
+        }
+    }
+
+    /// Whether the app ends to be relaunched in the background ([`Hive::restart`]).
+    pub fn relaunching(&self) -> bool {
+        self.relaunching.load(SeqCst)
+    }
+
+    /// Opens the app's bundle again without taking the focus (`open -n -g <bundle> --args
+    /// --background`), once the ending app let go of its single instance. A failure is said in
+    /// the app's log, and returned: the update is installed, the next launch runs it.
+    pub fn relaunch(&self) -> Option<String> {
+        let bundle = self.app_bundle.as_ref()?;
+        let (program, args) = &self.relaunch;
+        let mut open = Command::new(program);
+        open.args(args)
+            .arg(bundle)
+            .args(["--args", BACKGROUND])
+            .stdin(Stdio::null());
+        let note = relaunch_note(open.output());
+        if let Some(note) = &note {
+            eprintln!("{note}");
+        }
+        note
+    }
+
+    /// Looks for an update every [`CHECK_EVERY`] (`check_every`), and when the computer wakes
+    /// ([`Hive::woke`]) if that long passed since the last check: a sleeping computer's clock
+    /// does not move this timer on. Runs until the app ends.
+    pub async fn check_regularly<F>(&self, updater: F)
+    where
+        F: Fn() -> tauri_plugin_updater::Result<Updater>,
+    {
+        let mut next = tokio::time::Instant::now() + self.check_every;
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep_until(next) => {}
+                () = self.woken.notified() => if !self.due() {
+                    continue;
+                },
+            }
+            self.check_update(updater(), false).await;
+            next = tokio::time::Instant::now() + self.check_every;
+        }
+    }
+
+    /// Whether [`CHECK_EVERY`] passed since the last check started, by the wall clock (one set
+    /// back is not due).
+    fn due(&self) -> bool {
+        let last = lock(&self.checks).last;
+        last.is_none_or(|last| last.elapsed().is_ok_and(|ago| ago >= self.check_every))
+    }
+}
+
+/// Looks for updates while the app runs ([`Hive::check_regularly`]), on Tauri's runtime.
+pub fn check_regularly<R: Runtime>(app: AppHandle<R>) {
+    tauri::async_runtime::spawn(async move {
+        use tauri_plugin_updater::UpdaterExt;
+        app.state::<Hive>().check_regularly(|| app.updater()).await;
+    });
+}

@@ -30,7 +30,7 @@ use serde_json::{json, Value};
 use tauri::http::Response;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, RunEvent, Runtime};
-use tauri_plugin_updater::{Update, Updater};
+use tauri_plugin_updater::Update;
 use tauri_plugin_window_state::StateFlags;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
@@ -492,6 +492,22 @@ pub struct Hive {
     /// Reads the files copied to the clipboard; given by `main.rs` on macOS (`with_clipboard`,
     /// 18.3).
     clipboard: Option<Box<dyn Clipboard>>,
+    /// The update checks running and done (33.17).
+    checks: Mutex<update::Checks>,
+    /// [`update::CHECK_EVERY`]; shorter in tests.
+    check_every: Duration,
+    /// A second of the countdown before an unattended restart ([`update::TICK`]); shorter in
+    /// tests.
+    tick: Duration,
+    /// Wakes [`Hive::check_regularly`] when the computer wakes ([`Hive::woke`]).
+    woken: tokio::sync::Notify,
+    /// Whether Hive is the app in front; given by `main.rs` (`with_front`). Without it, it is.
+    front: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    /// What relaunches the app in the background, and its arguments before the bundle's path
+    /// ([`update::OPEN`] `-n -g`).
+    relaunch: (OsString, Vec<OsString>),
+    /// The app ends to be relaunched in the background (`Hive::restart`).
+    relaunching: std::sync::atomic::AtomicBool,
 }
 
 /// The clipboard's copied files (18.3), which WebKit shows a page only by name: read by the app
@@ -988,6 +1004,13 @@ struct Link {
     mode: Option<Mode>,
     /// The agents whose last state makes quitting ask first (`at_risk`), by id.
     at_risk: HashSet<String>,
+    /// The agents in the middle of a turn (`AgentState::writes`), by id: an update that waits
+    /// for them (33.17) restarts once there is none.
+    mid_turn: HashSet<String>,
+    /// Told when `mid_turn` may have changed, or the wait for it ended.
+    changed: Arc<tokio::sync::Notify>,
+    /// The title bar's update slot (33.17), on the local link only.
+    slot: update::Slot,
     /// The `confirm_close` setting the service last sent; `None` before any (its default: on).
     confirm_close: Option<bool>,
     /// When the UI was last asked to confirm a quit (`quit_requested`).
@@ -1045,18 +1068,32 @@ impl Link {
                 let state = serde_json::from_value(message["state"].clone()).ok();
                 // Bounded, whatever a service sends (26.19): quitting asks while any is there.
                 let room = self.at_risk.len() < limits::AGENTS && id.len() <= limits::ID;
+                let mid_turn = state.is_some_and(AgentState::writes);
                 if state.is_some_and(at_risk) {
                     if room {
-                        self.at_risk.insert(id);
+                        self.at_risk.insert(id.clone());
                     }
                 } else {
                     self.at_risk.remove(&id);
                 }
+                if mid_turn && room {
+                    self.mid_turn.insert(id);
+                } else {
+                    self.mid_turn.remove(&id);
+                }
+                self.changed.notify_one();
             }
-            (Some("agent_removed"), Some(id)) => drop(self.at_risk.remove(&id)),
+            (Some("agent_removed"), Some(id)) => {
+                self.at_risk.remove(&id);
+                self.mid_turn.remove(&id);
+                self.changed.notify_one();
+            }
             // Hive is uninstalled (23.5): quitting must not install an update, which would put
-            // the app back.
-            (Some("uninstalled"), _) => self.update = None,
+            // the app back, nor may a wait for the agents.
+            (Some("uninstalled"), _) => {
+                self.update = None;
+                self.changed.notify_one();
+            }
             (Some("settings"), _) => {
                 self.confirm_close = message["settings"]["agents"]["confirm_close"].as_bool();
                 // The local service's `remote` settings say which hosts to link to (26.17).
@@ -1458,6 +1495,13 @@ impl Hive {
             app_bundle: None,
             tray: None,
             clipboard: None,
+            checks: Mutex::default(),
+            check_every: update::CHECK_EVERY,
+            tick: update::TICK,
+            woken: tokio::sync::Notify::new(),
+            front: None,
+            relaunch: (update::OPEN.into(), vec!["-n".into(), "-g".into()]),
+            relaunching: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -1727,6 +1771,13 @@ impl Hive {
         }
     }
 
+    /// Tells whether Hive is the app in front: an update's restart that is not opens the new
+    /// app without taking the focus (33.17).
+    pub fn with_front(mut self, front: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.front = Some(Box::new(front));
+        self
+    }
+
     pub fn with_restart(mut self, restart: impl Fn() + Send + Sync + 'static) -> Self {
         self.restart = Some(Box::new(restart));
         self
@@ -1849,7 +1900,9 @@ impl Hive {
 
     /// The computer woke from sleep (Q7): each remote link waiting to reconnect tries at once.
     /// Whether this app links to remote hosts at all.
+    /// It also looks for an update, if [`update::CHECK_EVERY`] passed (33.17).
     pub fn woke(&self) -> bool {
+        self.woken.notify_one();
         self.remotes().map(|remotes| remotes.wake()).is_ok()
     }
 
@@ -3150,134 +3203,6 @@ impl Host {
     }
 }
 
-/// What the app's log says of an update check that offered nothing: why it failed, or nothing
-/// when no newer version was found (32.8q2). The check at start shows no notice, so a failure
-/// is only ever seen here.
-fn check_note(error: Option<&str>) -> String {
-    error.map_or_else(String::new, |error| {
-        format!("hive-app: update check failed: {error}\n")
-    })
-}
-
-impl Hive {
-    /// Asks the release endpoint for a newer version (4.19) and downloads it at once. No newer
-    /// version, or a failed check (offline, GitHub down), sends nothing: it is not worth a notice.
-    /// A `manual` check (the menu's "Check for Updates…", 17.13) answers those too
-    /// (`update_checked`), and offers again an update already downloaded.
-    pub async fn check_update(&self, updater: tauri_plugin_updater::Result<Updater>, manual: bool) {
-        let ready = self
-            .link()
-            .update
-            .as_ref()
-            .map(|(update, _)| update.version.clone());
-        if let Some(version) = ready.filter(|_| manual) {
-            self.link()
-                .to_ui(json!({"type": "update_ready", "version": version}));
-            return;
-        }
-        let update = match async { updater?.check().await }.await {
-            Ok(Some(update)) => update,
-            checked => return self.checked(manual, checked.err().map(|e| e.to_string())),
-        };
-        eprintln!("hive-app: update {} found, downloading", update.version);
-        let bytes = update.download(|_, _| {}, || {}).await;
-        let bytes = bytes.map_err(|error| error.to_string());
-        self.downloaded(update, bytes, manual).await;
-    }
-
-    /// A check that found nothing to offer: `update_checked {error}` (null: up to date) when the
-    /// user asked for it (`manual`); nothing for the check at start, which the next start repeats.
-    fn checked(&self, manual: bool, error: Option<String>) {
-        // Said in the app's log whoever asked: the check at start shows no notice (32.8q2).
-        eprint!("{}", check_note(error.as_deref()));
-        if manual {
-            self.link()
-                .to_ui(json!({"type": "update_checked", "error": error}));
-        }
-    }
-
-    /// A downloaded update, its signature checked, is saved to wait for `install_update` or the
-    /// app's exit, and goes to the UI as `update_ready {version}`. A failed download is
-    /// answered as a failed check; a failed save sends nothing: the next start tries again.
-    async fn downloaded(&self, update: Update, bytes: Result<Vec<u8>, String>, manual: bool) {
-        let bytes = match bytes {
-            Ok(bytes) => bytes,
-            Err(error) => return self.checked(manual, Some(error)),
-        };
-        let Some(dir) = self.update_dir.clone() else {
-            return;
-        };
-        // The one saved before goes first: it is the same file.
-        drop(self.link().update.take());
-        // Written, and hashed, on a thread of its own, off the runtime that runs every link
-        // (R32.3.7).
-        // A save that panicked (its thread's message already printed) is a save that failed.
-        let save = tokio::task::spawn_blocking(move || download::save(&dir, &bytes));
-        let stopped = Err("cannot save the update: it stopped".to_owned());
-        let saved = match save.await.unwrap_or(stopped) {
-            Ok(saved) => saved,
-            Err(error) => return eprintln!("hive-app: {error}"),
-        };
-        eprintln!(
-            "hive-app: update {} downloaded, ready to install",
-            update.version
-        );
-        let mut link = self.link();
-        link.to_ui(json!({"type": "update_ready", "version": update.version}));
-        link.update = Some((update, saved));
-    }
-
-    /// Runs the installer of the downloaded update, then restarts. On Windows the installer
-    /// ends the app itself.
-    pub async fn install_update(&self) {
-        let pending = self.pending();
-        let pending = pending.unwrap_or_else(|| Err("no update to install".to_owned()));
-        let result = match pending {
-            // Read back, checked and installed on a thread of its own, off the runtime that
-            // runs every link (R32.3.7); one that panicked failed.
-            Ok(install) => {
-                let stopped = Err("the update's installer stopped".to_owned());
-                tokio::task::spawn_blocking(install)
-                    .await
-                    .unwrap_or(stopped)
-            }
-            Err(error) => Err(error),
-        };
-        self.installed(result);
-    }
-
-    /// Installs the downloaded update, if any, so the next start runs it ([`Hive::pending`]).
-    pub fn install_pending(&self) -> Option<Result<(), String>> {
-        Some(self.pending()?.and_then(|install| install()))
-    }
-
-    /// The downloaded update's install, to run, if any. Taken once: the exit that follows
-    /// `install_update`'s restart does not install it again. A translocated app cannot replace
-    /// itself, so it says why instead of running the installer (17.10). Its saved installer is
-    /// removed either way.
-    fn pending(&self) -> Option<Result<Install, String>> {
-        let (update, saved) = self.link().update.take()?;
-        if self.translocated {
-            return Some(Err(TRANSLOCATED.to_owned()));
-        }
-        let install = Arc::clone(self.install.as_ref()?);
-        Some(Ok(Box::new(move || {
-            saved.read().and_then(|bytes| install(&update, &bytes))
-        })))
-    }
-
-    /// Restarts once installed; a failure goes to the UI as `update_failed {error}`.
-    fn installed(&self, result: Result<(), String>) {
-        match result {
-            Ok(()) => self.restart.iter().for_each(|restart| restart()),
-            Err(error) => {
-                self.link()
-                    .to_ui(json!({"type": "update_failed", "error": error}));
-            }
-        }
-    }
-}
-
 /// A piped stdio handle of the bridge; always there, since every one is requested.
 fn pipe<T>(pipe: Option<T>) -> std::io::Result<T> {
     pipe.ok_or(std::io::ErrorKind::BrokenPipe.into())
@@ -3793,6 +3718,8 @@ fn dropped(link: &mut Link) {
     link.welcome = None;
     // The agents end with the connection; a new one sends the live ones' states again.
     link.at_risk.clear();
+    link.mid_turn.clear();
+    link.changed.notify_one();
     // A path from an ended connection never opens.
     link.approved.clear();
     // Each waiting `hive-file:` read fails.
@@ -3885,6 +3812,12 @@ pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
         tauri::async_runtime::block_on(hive.shutdown(EXIT_WAIT));
         // An update downloaded but not applied is installed now: the next start runs it.
         let _ = hive.install_pending();
+        // An update installed while another app was in front (33.17): the single instance is
+        // let go first, as Tauri's restart does, then the new app opens behind it.
+        if hive.relaunching() {
+            app.cleanup_before_exit();
+            let _ = hive.relaunch();
+        }
     }
 }
 
@@ -3926,11 +3859,19 @@ pub mod commands {
         });
     }
 
+    /// Installs the downloaded update now, or (`when_idle`) once no agent is mid-turn (33.17).
     #[tauri::command]
-    pub fn install_update<R: Runtime>(app: AppHandle<R>) {
+    pub fn install_update<R: Runtime>(app: AppHandle<R>, when_idle: Option<bool>) {
         tauri::async_runtime::spawn(async move {
-            app.state::<Hive>().install_update().await;
+            let when_idle = when_idle == Some(true);
+            app.state::<Hive>().install_update(when_idle).await;
         });
+    }
+
+    /// "Not now", "Don't update yet" (33.17): an update waiting for the agents waits no more.
+    #[tauri::command]
+    pub fn cancel_update(hive: State<'_, Hive>) {
+        hive.cancel_update();
     }
 
     /// Tries the link to `host` again now (26.17).
@@ -5265,6 +5206,8 @@ pub mod scheme;
 #[cfg(unix)]
 pub mod single_instance;
 pub mod tray;
+/// Looking for, downloading and installing updates (33.17).
+pub mod update;
 
 #[cfg(test)]
 mod tests;
