@@ -41,7 +41,7 @@ Tokens live in two `:root` blocks of `src/styles.css`: the first holds the keys 
 | `--fs-h1`, `--fs-h2`, `--fs-h3` | 20, 16, 14 | A Markdown document's headings (Preview) |
 | `--fs-code` / `--lh-code` | 12 / 18 | The editor |
 
-Weights: 400, 500 and 600, the ones IBM Plex Sans and Mono ship bundled; `bold` only for Hive Mono in code (the syntax tokens). Two rules asked for 700, which the browser drew as a synthesized bold of 600: the bell's count and the completion list's matched letters now ask for 600.
+Weights: 400, 500 and 600, the ones IBM Plex Sans and Mono ship bundled; `bold` only for Hive Mono in code (the syntax tokens, the completion list's matched letters). Two rules asked for 700: the bell's count, in IBM Plex Sans, which the browser drew as a synthesized bold of 600, now asks for 600; the completion list's matched letters, in Hive Mono, which has a bold, ask for `bold`.
 
 ### Colours and their contrast
 
@@ -183,10 +183,11 @@ Each change keeps the look's intent; most move a thing by one or two pixels. The
 | The rail's separators | `margin: 3px 0` → `var(--space-2) 0` | [before](tokens/panel-rail-files-selected-dark-before.webp) · [after](tokens/panel-rail-files-selected-dark-after.webp) |
 | A comment's text field | `3px 8px` → `var(--space-1) var(--space-4)`: with its border, exactly its 24px | [before](tokens/panel-comments-editing-dark-before.webp) · [after](tokens/panel-comments-editing-dark-after.webp) |
 | A Markdown document: headings' top margin 22px, the rule's 20px → `--space-8`; inline code `1px 4px` and the panel's `0 3px` → `0 var(--space-2)`; a nested task list 42px → `calc(var(--list-indent) + var(--space-8))` | | [before](tokens/editor-markdown-preview-dark-before.webp) · [after](tokens/editor-markdown-preview-dark-after.webp) |
-| The completion list: rows `1px 6px` → `0 var(--space-3)`; matched letters 700 → 600 | | [before](tokens/editor-completion-list-dark-before.webp) · [after](tokens/editor-completion-list-dark-after.webp) |
 | The host-down overlay's text | `8px 14px` → `var(--space-4) var(--space-7)` | [before](tokens/terminals-remote-host-down-dark-before.webp) · [after](tokens/terminals-remote-host-down-dark-after.webp) |
 
-Without a picture of their own (a pixel or none): an icon's `margin-top: 1px` → `var(--space-1)` beside an 18px line (the agent state's, a usage alert's; centred now), the find bars' `3px` → `var(--space-1)`, the find field's `1px` gap → `var(--space-1)`, a toast's text `3px` → `--proto-3`, the seen label's `5px` gap → `var(--space-3)`, the Markdown table cells' `3px 8px` → `var(--space-2) var(--space-4)`, an image chip's `1px` → `0`, release notes' 18px list indent → `--list-indent` (20px), raw values that were already on the scale written as tokens (the language servers' status line and log, `4px 8px 4px 12px`, `6px`, `8px`, `12px`), the bell's count 700 → 600, radii 2, 4 and 8px → `--radius-sm`, `--radius`, `--radius-lg`.
+Without a picture of their own (a pixel or none): the completion list's rows, `1px 6px` → `var(--row-pad) var(--space-3)` with `--row-pad` named once with the list's `max-height` (twelve rows of `--lh-code` and two `--row-pad`, which wrote `2px` itself), and its matched letters `700` → `bold` (Hive Mono has a bold), the same look; an icon's `margin-top: 1px` → `var(--space-1)` beside an 18px line (the agent state's, a usage alert's; centred now), the find bars' `3px` → `var(--space-1)`, the find field's `1px` gap → `var(--space-1)`, a toast's text `3px` → `--proto-3`, the seen label's `5px` gap → `var(--space-3)`, the Markdown table cells' `3px 8px` → `var(--space-2) var(--space-4)`, an image chip's `1px` → `0`, release notes' 18px list indent → `--list-indent` (20px), raw values that were already on the scale written as tokens (the language servers' status line and log, `4px 8px 4px 12px`, `6px`, `8px`, `12px`), the bell's count 700 → 600, radii 2, 4 and 8px → `--radius-sm`, `--radius`, `--radius-lg`.
+
+The e2e screenshot baselines these changes move were taken again: the Markdown document and its task list (`e2e/markdown.e2e.ts`), the PR view scrolled (`e2e/mac-look.e2e.ts`) and the split bar (`e2e/split.e2e.ts`, the close cross), on macOS here and on Linux in Playwright's `v1.65.0-noble` container.
 
 ## Duplicates unified
 

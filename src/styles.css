@@ -6752,9 +6752,10 @@ button.link:hover {
 }
 
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete.completion-popup > ul {
+  --row-pad: calc(var(--space-1) / 2); /* a row is its line and 1px above and below */
   min-width: 240px;
   max-width: min(560px, 90vw);
-  max-height: calc(12 * (var(--lh-code) + 2px) + 2 * var(--space-1));
+  max-height: calc(12 * (var(--lh-code) + 2 * var(--row-pad)) + 2 * var(--space-1));
   padding: var(--space-1) 0;
   font-family: var(--font-code);
   font-size: var(--fs-code);
@@ -6763,7 +6764,7 @@ button.link:hover {
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete.completion-popup > ul > li {
   display: flex;
   align-items: baseline;
-  padding: 0 var(--space-3);
+  padding: var(--row-pad) var(--space-3);
   line-height: var(--lh-code);
   color: var(--text);
 }
@@ -6782,7 +6783,7 @@ button.link:hover {
 }
 
 .completion-popup .cm-completionMatchedText {
-  font-weight: 600;
+  font-weight: bold;
   text-decoration: none;
 }
 
