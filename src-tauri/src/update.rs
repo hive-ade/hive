@@ -130,19 +130,20 @@ impl Link {
         }
     }
 
-    /// The local agents in the middle of a turn while the wait `id` goes on; `None` once it
-    /// ended: "Not now", "Update now", a newer wait, or the update gone.
-    fn wait_state(&self, id: u64) -> Option<usize> {
-        let on = self.slot.waiting == Some(id) && self.update.is_some();
-        on.then_some(self.mid_turn.len())
+    /// The local agents in the middle of a turn while the wait `id` goes on, with the update's
+    /// version as shown; `None` once it ended: "Not now", "Update now", a newer wait, or the
+    /// update gone.
+    fn wait_state(&self, id: u64) -> Option<(usize, String)> {
+        let (update, _) = self
+            .update
+            .as_ref()
+            .filter(|_| self.slot.waiting == Some(id))?;
+        Some((self.mid_turn.len(), shown_version(&update.version)))
     }
 
-    /// Shows the wait: for `agents` to finish, or `seconds` before the restart (0: now).
-    fn show_waiting(&mut self, agents: usize, seconds: Option<u8>) {
-        let Some((update, _)) = &self.update else {
-            return;
-        };
-        let version = shown_version(&update.version);
+    /// Shows the wait for `version`: for `agents` to finish, or `seconds` before the restart
+    /// (0: now).
+    fn show_waiting(&mut self, version: &str, agents: usize, seconds: Option<u8>) {
         let message = json!({
             "type": "update_waiting",
             "version": version,
@@ -157,6 +158,28 @@ impl Link {
         let stopped = self.slot.waiting.take().is_some();
         self.changed.notify_one();
         stopped
+    }
+}
+
+/// A download's bytes so far and the whole percent shown last (none at first, as
+/// `update_downloading` starts).
+#[derive(Default)]
+pub(crate) struct Progress {
+    done: u64,
+    shown: Option<u8>,
+}
+
+impl Progress {
+    /// Adds a `chunk` of bytes out of `total`; the percent to show when it changed.
+    pub(crate) fn step(&mut self, chunk: usize, total: Option<u64>) -> Option<Option<u8>> {
+        self.done = self
+            .done
+            .saturating_add(u64::try_from(chunk).unwrap_or(u64::MAX));
+        let now = percent(self.done, total);
+        (now != self.shown).then(|| {
+            self.shown = now;
+            now
+        })
     }
 }
 
@@ -224,14 +247,12 @@ impl Hive {
         let version = shown_version(&update.version);
         let downloading = |percent: Option<u8>| json!({"type": "update_downloading", "version": version, "percent": percent});
         self.link().show_update(downloading(None));
-        let (mut done, mut shown) = (0_u64, None);
+        let mut progress = Progress::default();
         let on_chunk = |chunk: usize, total: Option<u64>| {
-            done = done.saturating_add(u64::try_from(chunk).unwrap_or(u64::MAX));
-            let now = percent(done, total);
-            if now != shown {
-                shown = now;
-                self.link().show_update(downloading(now));
-            }
+            let changed = progress.step(chunk, total);
+            changed
+                .into_iter()
+                .for_each(|now| self.link().show_update(downloading(now)));
         };
         let bytes = update.download(on_chunk, || {}).await;
         let bytes = bytes.map_err(|error| error.to_string());
@@ -336,11 +357,14 @@ impl Hive {
             }
             link.slot.waits += 1;
             link.slot.waiting = Some(link.slot.waits);
+            // An older wait, blocked on `changed`, sees it is over and ends: one waiter is left
+            // for the agents' changes to wake.
+            link.changed.notify_one();
             (link.slot.waits, link.changed.clone())
         };
         let mut shown = None;
         loop {
-            let Some(agents) = self.link().wait_state(id) else {
+            let Some((agents, version)) = self.link().wait_state(id) else {
                 return;
             };
             if agents == 0 {
@@ -351,7 +375,7 @@ impl Hive {
                 continue;
             }
             if shown != Some(agents) {
-                self.link().show_waiting(agents, None);
+                self.link().show_waiting(&version, agents, None);
                 shown = Some(agents);
             }
             changed.notified().await;
@@ -370,23 +394,23 @@ impl Hive {
             tokio::time::sleep(self.tick).await;
         }
         let mut link = self.link();
-        let over = link.wait_state(id) == Some(0);
-        if over {
-            link.slot.waiting = None;
-            link.show_waiting(0, Some(0));
-        }
-        over
+        let Some((0, version)) = link.wait_state(id) else {
+            return false;
+        };
+        link.slot.waiting = None;
+        link.show_waiting(&version, 0, Some(0));
+        true
     }
 
     /// Shows `seconds` left before the wait `id` restarts the app; false, showing nothing, once
     /// the wait ended or an agent started a turn.
     fn show_countdown(&self, id: u64, seconds: u8) -> bool {
         let mut link = self.link();
-        let on = link.wait_state(id) == Some(0);
-        if on {
-            link.show_waiting(0, Some(seconds));
-        }
-        on
+        let Some((0, version)) = link.wait_state(id) else {
+            return false;
+        };
+        link.show_waiting(&version, 0, Some(seconds));
+        true
     }
 
     /// "Not now" or "Don't update yet" (33.17): the wait for the agents ends, and the slot
@@ -469,7 +493,7 @@ impl Hive {
 
     /// Looks for an update every [`CHECK_EVERY`] (`check_every`), and when the computer wakes
     /// ([`Hive::woke`]) if that long passed since the last check: a sleeping computer's clock
-    /// does not move this timer on. Runs until the app ends.
+    /// does not move this timer on. Runs until the app ends ([`Hive::shutdown`]).
     pub async fn check_regularly<F>(&self, updater: F)
     where
         F: Fn() -> tauri_plugin_updater::Result<Updater>,
@@ -477,6 +501,7 @@ impl Hive {
         let mut next = tokio::time::Instant::now() + self.check_every;
         loop {
             tokio::select! {
+                () = self.ending.notified() => return,
                 () = tokio::time::sleep_until(next) => {}
                 () = self.woken.notified() => if !self.due() {
                     continue;
@@ -495,10 +520,11 @@ impl Hive {
     }
 }
 
-/// Looks for updates while the app runs ([`Hive::check_regularly`]), on Tauri's runtime.
-pub fn check_regularly<R: Runtime>(app: AppHandle<R>) {
+/// Looks for updates while the app runs ([`Hive::check_regularly`]), on Tauri's runtime; the
+/// task ends with the app.
+pub fn check_regularly<R: Runtime>(app: AppHandle<R>) -> tauri::async_runtime::JoinHandle<()> {
     tauri::async_runtime::spawn(async move {
         use tauri_plugin_updater::UpdaterExt;
         app.state::<Hive>().check_regularly(|| app.updater()).await;
-    });
+    })
 }

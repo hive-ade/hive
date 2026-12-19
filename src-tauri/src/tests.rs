@@ -3849,6 +3849,13 @@ async fn an_unsigned_release_is_neither_offered_nor_installed() {
         json!({"type": "update_failed", "error": "no update to install"})
     );
     assert!(installed.try_recv().is_err());
+    // "Not now" with nothing waiting says nothing.
+    assert_eq!(
+        invoke(&webview, "cancel_update", json!({})),
+        Ok(Value::Null)
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]
@@ -4243,7 +4250,10 @@ async fn waking_looks_for_an_update_once_the_interval_passed() {
     let (mut hive, _rx) = hive_with_ui();
     hive.check_every = Duration::from_secs(3600);
     let app = updater_app(&server.url, hive);
-    update::check_regularly(app.handle().clone());
+    let looking = update::check_regularly(app.handle().clone());
+    // Nothing before the interval passed.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(server.manifests(), 0);
     let server = &server;
     let looked = |n: usize| async move {
         while server.manifests() < n {
@@ -4262,6 +4272,12 @@ async fn waking_looks_for_an_update_once_the_interval_passed() {
     app.state::<Hive>().checks.lock().unwrap().last = Some(hour_ago);
     woke(app.handle());
     tokio::time::timeout(WAIT, looked(2)).await.unwrap();
+    // The app ends: so does the looking.
+    app.state::<Hive>().shutdown(WAIT).await;
+    tokio::time::timeout(WAIT, looking).await.unwrap().unwrap();
+    woke(app.handle());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(server.manifests(), 2);
 }
 
 #[tokio::test]
@@ -4337,6 +4353,28 @@ fn a_downloads_progress_is_a_whole_percent_of_its_length() {
 }
 
 #[test]
+fn a_download_shows_its_percent_again_only_once_it_changed() {
+    let mut progress = update::Progress::default();
+    // Without a length: nothing past the first `update_downloading`.
+    assert_eq!(progress.step(10, None), None);
+    let mut progress = update::Progress::default();
+    assert_eq!(progress.step(5, Some(1000)), Some(Some(0)));
+    assert_eq!(progress.step(4, Some(1000)), None);
+    assert_eq!(progress.step(1, Some(1000)), Some(Some(1)));
+    assert_eq!(progress.step(410, Some(1000)), Some(Some(42)));
+    assert_eq!(progress.step(580, Some(1000)), Some(Some(100)));
+    assert_eq!(progress.step(1, Some(1000)), None);
+}
+
+#[test]
+fn the_app_looks_every_half_hour_and_counts_ten_seconds_down() {
+    // The human's answers (33.17, Q2 and Q4).
+    assert_eq!(update::CHECK_EVERY, Duration::from_secs(1800));
+    assert_eq!(update::COUNTDOWN, 10);
+    assert_eq!(update::TICK, Duration::from_secs(1));
+}
+
+#[test]
 fn a_releases_version_is_shown_cut_short() {
     assert_eq!(update::shown_version("0.38.0"), "0.38.0");
     let long = format!("1.0.0-{}", "é".repeat(40));
@@ -4393,11 +4431,17 @@ async fn an_update_waits_for_the_agents_mid_turn_then_counts_down_and_restarts()
 
 #[tokio::test]
 async fn an_agent_starting_a_turn_during_the_countdown_is_waited_for_again() {
-    let (hive, mut rx, installed, restarted) = offering(Duration::from_millis(20)).await;
+    let (hive, mut rx, installed, restarted) = offering(Duration::from_millis(100)).await;
     let wait = wait_to_install(&hive);
     assert_eq!(next(&mut rx).await, waiting(0, Some(update::COUNTDOWN)));
     hive.link().follow(&agent("a", "working"));
     assert_eq!(past_countdown(&mut rx).await, waiting(1, None));
+    assert!(restarted.try_recv().is_err());
+    // Again, in its last second.
+    hive.link().follow(&agent("a", "idle"));
+    while next(&mut rx).await != waiting(0, Some(1)) {}
+    hive.link().follow(&agent("a", "working"));
+    assert_eq!(next(&mut rx).await, waiting(1, None));
     assert!(restarted.try_recv().is_err());
     hive.link().follow(&agent("a", "idle"));
     counts_down(&mut rx).await;
@@ -4425,6 +4469,25 @@ async fn not_now_stops_the_countdown_and_offers_the_update_again() {
     hive.install_update(false).await;
     assert_eq!(installed.try_recv(), Ok(b"setup".to_vec()));
     assert_eq!(restarted.try_recv(), Ok(()));
+}
+
+#[tokio::test]
+async fn a_newer_wait_ends_the_older_one_and_installs_once() {
+    let (hive, mut rx, installed, restarted) = offering(Duration::from_millis(5)).await;
+    hive.link().follow(&agent("a", "working"));
+    let older = wait_to_install(&hive);
+    assert_eq!(next(&mut rx).await, waiting(1, None));
+    let newer = wait_to_install(&hive);
+    // The older one ends with the agent still at work.
+    tokio::time::timeout(WAIT, older).await.unwrap().unwrap();
+    assert_eq!(next(&mut rx).await, waiting(1, None));
+    hive.link().follow(&agent("a", "idle"));
+    counts_down(&mut rx).await;
+    tokio::time::timeout(WAIT, newer).await.unwrap().unwrap();
+    assert_eq!(installed.try_recv(), Ok(b"setup".to_vec()));
+    assert_eq!(restarted.try_recv(), Ok(()));
+    assert!(installed.try_recv().is_err());
+    assert!(rx.try_recv().is_err());
 }
 
 #[tokio::test]

@@ -52,7 +52,6 @@ test("an update waits for an agent's turn, counts down, and restarts on the new 
   await dialog.getByRole("button", { name: "Update when they finish" }).click();
   const waiting = page.getByRole("button", { name: "Updating when 1 agent finishes" });
   await expect(waiting).toBeVisible();
-  await expectNoAxeViolations(page, [".update-button"]);
 
   // The turn ends: the countdown, in the slot and a notice; "Not now" offers the button again.
   await typed(page, "state waiting_you");

@@ -501,6 +501,8 @@ pub struct Hive {
     tick: Duration,
     /// Wakes [`Hive::check_regularly`] when the computer wakes ([`Hive::woke`]).
     woken: tokio::sync::Notify,
+    /// Ends [`Hive::check_regularly`] when the app ends ([`Hive::shutdown`]).
+    ending: tokio::sync::Notify,
     /// Whether Hive is the app in front; given by `main.rs` (`with_front`). Without it, it is.
     front: Option<Box<dyn Fn() -> bool + Send + Sync>>,
     /// What relaunches the app in the background, and its arguments before the bundle's path
@@ -1499,6 +1501,7 @@ impl Hive {
             check_every: update::CHECK_EVERY,
             tick: update::TICK,
             woken: tokio::sync::Notify::new(),
+            ending: tokio::sync::Notify::new(),
             front: None,
             relaunch: (update::OPEN.into(), vec!["-n".into(), "-g".into()]),
             relaunching: std::sync::atomic::AtomicBool::new(false),
@@ -2035,6 +2038,8 @@ impl Hive {
     /// exits and the service ends every terminal and agent with the app connection (#14).
     /// A bridge still running after `wait` is killed, so no `wsl.exe` outlives the app.
     pub async fn shutdown(&self, wait: Duration) {
+        // No update check starts while the app ends (33.17).
+        self.ending.notify_one();
         let reader = {
             let mut link = self.link();
             link.frames = None;
