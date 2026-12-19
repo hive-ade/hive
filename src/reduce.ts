@@ -1,3 +1,4 @@
+import { ranBefore } from "./persist";
 import { actionFailed, viewRendered } from "./pluginViews";
 import type {
   ChangedFile,
@@ -33,6 +34,7 @@ import {
   stopKey,
   switchedHost,
   type Terminal,
+  type UpdateSlot,
   useHive,
   type WorktreeDialog,
   withCollapsed,
@@ -56,6 +58,24 @@ import { failed, fromDisk, isDirty, isFor, saved, startEdit, toText } from "./vi
 
 /** The start of the keymap's problems toast (28.7): a new list replaces it, none removes it. */
 const KEYMAP_NOTICE = "The keymap has";
+
+/** The slot of `update_waiting` (33.17): waiting for agents, counting down, or restarting at 0. */
+function waitingSlot(version: string, agents: number, seconds: number | null): UpdateSlot {
+  if (seconds === null) return { phase: "waiting", version, agents };
+  return seconds > 0 ? { phase: "countdown", version, seconds } : { phase: "restarting", version };
+}
+
+/**
+ * "Hive updated to vX" (33.17), once, when the local service this window ran last had another
+ * version (the page's `localStorage`, `ranBefore`): a restart that updated is not mistaken for
+ * one that did not. Nothing the first time, nor on a reconnect.
+ */
+function updatedNotice(s: HiveState, version: string): Partial<HiveState> {
+  const before = ranBefore(version);
+  return before === null || before === version
+    ? {}
+    : withNotice(s, "info", `Hive updated to v${version}`);
+}
 
 // How service data enters the store: `apply` stores what the service sent without deriving
 // anything (#37).
@@ -173,6 +193,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
   switch (m.type) {
     case "welcome":
       return {
+        ...(m.host === undefined ? updatedNotice(s, m.version) : {}),
         // A new service's list of the user's mentions comes after, when it has some (29.17).
         mentions: withoutHost(s.mentions, m.host),
         connection: {
@@ -233,19 +254,31 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
           accessibility: m.accessibility,
         },
       };
+    case "update_downloading":
+      return {
+        update: { phase: "downloading", version: m.version, percent: m.percent },
+        updateChecking: false,
+      };
     case "update_ready":
-      return { update: { version: m.version, installing: false } };
+      return { update: { phase: "ready", version: m.version }, updateChecking: false };
+    case "update_waiting":
+      return { update: waitingSlot(m.version, m.agents, m.seconds) };
+    case "update_cleared":
+      return { update: null };
     case "translocated":
       return { translocated: true, ...(m.notice ? { modal: "translocated" as const } : {}) };
     case "update_failed":
       return {
-        update: s.update && { ...s.update, installing: false },
+        update: s.update && { phase: "ready", version: s.update.version },
         ...withNotice(s, "error", `Update failed: ${m.error}`),
       };
     case "update_checked":
-      return m.error === null
-        ? withNotice(s, "info", "Hive is up to date.")
-        : withNotice(s, "error", `Cannot check for updates: ${m.error}`);
+      return {
+        updateChecking: false,
+        ...(m.error === null
+          ? withNotice(s, "info", "Hive is up to date.")
+          : withNotice(s, "error", `Cannot check for updates: ${m.error}`)),
+      };
     case "version_mismatch": {
       const { type: _, ...versions } = m;
       return { connection: { status: "version_mismatch", ...versions } };

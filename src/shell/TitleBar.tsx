@@ -1,5 +1,4 @@
 import {
-  ArrowCircleUpIcon,
   AtIcon,
   BellIcon,
   CheckIcon,
@@ -31,7 +30,6 @@ import {
 } from "../store";
 import { transport } from "../transport";
 import { isMac, titleBarDoubleClick, watchFullscreen, windowAction } from "../window";
-import { requestUpdate } from "./CloseAppDialog";
 import {
   HiveIcon,
   ICON,
@@ -45,6 +43,7 @@ import {
 import { LayoutSlot } from "./LayoutSlot";
 import { TitlePresence } from "./Presence";
 import { useElapsed } from "./Sidebar";
+import { UpdateSlot } from "./UpdateSlot";
 import { ContextMenu } from "./WorktreeMenu";
 
 // On Windows the window has no native decorations; this bar drags it and holds the window
@@ -86,7 +85,7 @@ export function TitleBar() {
 /** The title bar's elements a layout may hide or move (31.2e), by id. */
 const TITLE_ITEMS: Record<string, () => ReactNode> = {
   "titlebar.presence": TitlePresence,
-  "titlebar.update": UpdateButton,
+  "titlebar.update": UpdateSlot,
   "titlebar.pending": PendingBell,
 };
 
@@ -115,27 +114,6 @@ function WindowControls() {
         <WindowCloseIcon />
       </button>
     </div>
-  );
-}
-
-/** A newer release, downloaded at startup (4.19): a click installs it and restarts Hive. */
-function UpdateButton() {
-  const update = useHive((s) => s.update);
-  const translocated = useHive((s) => s.translocated);
-  if (!update) return null;
-  return (
-    <button
-      type="button"
-      className="update-button"
-      title={
-        translocated ? "Move Hive to Applications to update" : "Restart Hive to finish the update"
-      }
-      disabled={update.installing}
-      onClick={requestUpdate}
-    >
-      <ArrowCircleUpIcon size={16} weight="bold" aria-hidden="true" />
-      {update.installing ? "Restarting…" : `Restart to update to v${update.version}`}
-    </button>
   );
 }
 

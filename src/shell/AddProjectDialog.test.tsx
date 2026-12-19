@@ -230,11 +230,12 @@ test("a blocked storage only loses the remembered choice", async () => {
   expect(savedWindows({ getItem: fail })).toBe(false);
   expect(savedWindows(null)).toBe(false);
   const real = Object.getOwnPropertyDescriptor(window, "localStorage") as PropertyDescriptor;
+  // The choice's writes; the page also keeps the version it runs (33.17, `ranBefore`).
   let writes = 0;
   const blocked = {
     getItem: () => null,
-    setItem: () => {
-      writes++;
+    setItem: (key: string) => {
+      if (key !== "hive.version") writes++;
       fail();
     },
   };

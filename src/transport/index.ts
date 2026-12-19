@@ -629,13 +629,20 @@ export interface Transport {
     worktree: string | null,
   ): Promise<void>;
   /**
-   * Asks GitHub for a newer release and downloads it; answered by `update_ready` only once one is
-   * downloaded. `manual` (the menu's "Check for Updates…") also answers "up to date" and a failed
-   * check (`update_checked`), and offers again an update already downloaded.
+   * Asks GitHub for a newer release and downloads it, its progress in `update_downloading`;
+   * answered by `update_ready` once one is downloaded. `manual` (the menu's "Check for
+   * Updates…") also answers "up to date" and a failed check (`update_checked`), and offers again
+   * an update already downloaded.
    */
   checkUpdate(manual?: boolean): Promise<void>;
-  /** Installs the downloaded release and restarts the app; answered by `update_failed` on a failure. */
-  installUpdate(): Promise<void>;
+  /**
+   * Installs the downloaded release and restarts the app, at once or (`whenIdle`, 33.17) once no
+   * agent is mid-turn, after a countdown (`update_waiting`); answered by `update_failed` on a
+   * failure.
+   */
+  installUpdate(whenIdle?: boolean): Promise<void>;
+  /** "Not now" (33.17): an update waiting for the agents waits no more (`update_ready`). */
+  cancelUpdate(): Promise<void>;
   /**
    * An OS notification about `agent` (13.5), shown by the app side; a click on it brings the
    * window up and is answered by `notification_clicked`.
@@ -680,7 +687,7 @@ export interface Transport {
  * remote host `gpu-box` (26.18, `mockHosts.ts`), and `&hosts=<n>` adds fake hosts up to n in
  * every link state (27.8); `?mock=guest` also starts with alice's Hive on gpu-box joined, which
  * takes this user for a Viewer, or with `&role=collaborator` a Collaborator (29.13c, in
- * `?mock=remote` too once joined); `?mock=choose` first asks where the service runs (12.5.4); `?mock=update` offers an update that fails; `?mock=states` adds agents in every state;
+ * `?mock=remote` too once joined); `?mock=choose` first asks where the service runs (12.5.4); `?mock=update` offers an update whose restart reloads the page as the new version (33.17, `mockUpdate.ts`); `?mock=states` adds agents in every state;
  * `?mock=load[&cast=<url>]` replays a recording into
  * every terminal (the load test, 1.11). `&layout=tidy` (with any of these but `remote` and
  * `guest`) has the plugin "Tidy bar" in use, which hides the notifications bell and moves the

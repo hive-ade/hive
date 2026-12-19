@@ -54,7 +54,7 @@ function everyTitleElement() {
     host: "gpu",
     links,
     presence: [person],
-    update: { version: "0.2.0", installing: false },
+    update: { phase: "ready", version: "0.2.0" },
   });
 }
 

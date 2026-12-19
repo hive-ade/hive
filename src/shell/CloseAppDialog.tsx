@@ -70,14 +70,23 @@ export function requestQuit(): void {
   if (!confirmClose()) closeWindow();
 }
 
-/** Installs the update found at startup (4.19); the app restarts, or says why it could not. */
+/** Installs the downloaded update now (4.19); the app restarts, or says why it could not. */
 export function installUpdate(): void {
   openModal(null);
-  const installing = (installing: boolean) =>
-    useHive.setState((s) => ({ update: s.update && { ...s.update, installing } }));
-  installing(true);
+  const slot = (phase: "ready" | "restarting") =>
+    useHive.setState((s) => ({ update: s.update && { phase, version: s.update.version } }));
+  slot("restarting");
   // Not sent (a toast says why): the button comes back.
-  transport.installUpdate().catch(() => installing(false));
+  transport.installUpdate().catch(() => slot("ready"));
+}
+
+/**
+ * "Update when they finish" (33.17): the app side restarts by itself once no agent is in the
+ * middle of a turn, after a countdown; the slot follows what it says (`update_waiting`).
+ */
+export function installWhenIdle(): void {
+  openModal(null);
+  void transport.installUpdate(true).catch(() => {});
 }
 
 /**
@@ -112,7 +121,7 @@ export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
       // Opens on Cancel (32.18): Enter closes it, never quits or restarts by accident.
       focus={CANCEL}
       onSubmit={() => {
-        if (updating) installUpdate();
+        if (updating) installWhenIdle();
         else void quit(ending);
       }}
     >
@@ -129,6 +138,12 @@ export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
           <p className="field-help">
             Remote hosts keep their terminals and agents running for the time set in Settings →
             Hosts.
+          </p>
+        )}
+        {updating && (
+          <p className="field-help">
+            Update when they finish: Hive restarts by itself once no agent is in the middle of a
+            turn, after a 10-second countdown you can stop.
           </p>
         )}
         {!updating &&
@@ -155,8 +170,13 @@ export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
+        {updating && (
+          <button type="button" className="secondary" onClick={installUpdate}>
+            Update now
+          </button>
+        )}
         <button type="submit" className="primary">
-          {updating ? "Update and restart" : "Close Hive"}
+          {updating ? "Update when they finish" : "Close Hive"}
         </button>
       </Dialog.Footer>
     </Dialog>

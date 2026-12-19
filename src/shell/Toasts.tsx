@@ -2,6 +2,7 @@ import { XIcon } from "@phosphor-icons/react";
 import { useEffect } from "react";
 import { dismissNotice, type Notice, useHive } from "../store";
 import { ICON } from "./icons";
+import { UpdateCountdown } from "./UpdateSlot";
 
 /** How long a confirmation ("info") shows; its fade (styles.css) ends then. */
 export const INFO_MS = 4000;
@@ -35,6 +36,7 @@ export function Toasts() {
   const notices = useHive((s) => s.notices);
   return (
     <div className="toasts" role="status" aria-live="polite" aria-label="Messages">
+      <UpdateCountdown />
       {notices.map((n) => (
         <Toast key={n.id} notice={n} />
       ))}

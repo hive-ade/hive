@@ -491,6 +491,19 @@ button.presence-chip:focus-visible {
   color: var(--text-3);
 }
 
+/* What the update slot says while it checks or downloads (33.17): plain text, no button. */
+.update-status {
+  height: 26px;
+  margin-right: var(--space-3);
+  padding: 0 var(--space-5);
+  display: flex;
+  align-items: center;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .pending-bell {
   position: relative;
   width: 32px;
@@ -4165,6 +4178,20 @@ button.chevron:hover {
 .toast-close:hover {
   background: var(--selected);
   color: var(--text);
+}
+
+/* The update countdown's "Not now" (33.17). */
+.toast-action {
+  flex: none;
+  height: 22px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius);
+  color: var(--accent);
+  font-size: var(--fs-small);
+}
+
+.toast-action:hover {
+  background: var(--selected);
 }
 
 /* The sidebar's Files: search by name or contents */

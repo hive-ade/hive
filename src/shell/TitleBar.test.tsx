@@ -86,7 +86,7 @@ test("with agents running the update asks first, like closing", () => {
     "Remote hosts keep their terminals and agents running for the time set in Settings → Hosts.",
   );
   expect(install).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Update and restart" }));
+  fireEvent.click(screen.getByRole("button", { name: "Update now" }));
   expect(install).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(button()?.textContent).toBe("Restarting…");

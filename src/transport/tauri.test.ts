@@ -225,6 +225,8 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.checkUpdate();
   await tauriTransport.checkUpdate(true);
   await tauriTransport.installUpdate();
+  await tauriTransport.installUpdate(true);
+  await tauriTransport.cancelUpdate();
   await tauriTransport.showNotification("fix login finished", "shop", "a");
   await tauriTransport.checkNotifications();
   await tauriTransport.openNotificationSettings();
@@ -357,7 +359,9 @@ test("terminal and project actions call their commands", async () => {
     ["uninstall", { keepData: false, accounts: true }],
     ["check_update", { manual: false }],
     ["check_update", { manual: true }],
-    ["install_update", {}],
+    ["install_update", { whenIdle: false }],
+    ["install_update", { whenIdle: true }],
+    ["cancel_update", {}],
     ["show_notification", { title: "fix login finished", body: "shop", agent: "a" }],
     ["check_notifications", {}],
     ["open_notification_settings", {}],

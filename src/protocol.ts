@@ -78,9 +78,16 @@ export type ServiceMessage =
   | ({ type: "uninstall_list" } & UninstallList)
   // 23.5: Hive is uninstalled; `failed` is what could not go.
   | { type: "uninstalled"; failed: UninstallFailure[] }
-  // From the app side (Rust), not the service: a newer release on GitHub (4.19).
+  // From the app side (Rust), not the service: a newer release on GitHub (4.19), downloaded.
   | { type: "update_ready"; version: string }
   | { type: "update_failed"; error: string }
+  // From the app side (Rust, 33.17): a newer release downloading; `percent` null without a length.
+  | { type: "update_downloading"; version: string; percent: number | null }
+  // From the app side (Rust, 33.17): the update waits for `agents` mid-turn to finish, or counts
+  // `seconds` down to the restart (0: restarting now).
+  | { type: "update_waiting"; version: string; agents: number; seconds: number | null }
+  // From the app side (Rust, 33.17): a download ended with nothing to offer: the slot empties.
+  | { type: "update_cleared" }
   // From the app side (Rust): macOS runs the app translocated (17.10), so updates cannot
   // install; `notice` on the first UI of the run only.
   | { type: "translocated"; notice: boolean }

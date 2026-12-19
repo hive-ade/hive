@@ -24,6 +24,7 @@ import { TitleBar } from "./shell/TitleBar";
 import { Toasts } from "./shell/Toasts";
 import { TranslocatedDialog } from "./shell/TranslocatedDialog";
 import { UninstallDialog } from "./shell/UninstallDialog";
+import { UpdateWaitingDialog } from "./shell/UpdateSlot";
 import {
   ProjectMenu,
   RemoveMergedDialog,
@@ -87,6 +88,7 @@ export function App() {
         {modal === "run-workflow" && !blocked && <RunWorkflowDialog />}
         {modal === "close-app" && <CloseAppDialog />}
         {modal === "update-app" && <CloseAppDialog updating />}
+        {modal === "update-waiting" && <UpdateWaitingDialog />}
         {modal === "translocated" && <TranslocatedDialog />}
         {modal === "uninstall" && <UninstallDialog />}
         {modal === "plugin-install" && !blocked && <PluginInstallDialog />}

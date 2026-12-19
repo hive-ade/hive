@@ -217,7 +217,8 @@ export const tauriTransport: Transport = {
   pluginAction: (plugin, view, action, host, worktree) =>
     send("plugin_action", { plugin, view, action, shownHost: host, worktree }),
   checkUpdate: (manual = false) => send("check_update", { manual }),
-  installUpdate: () => send("install_update"),
+  installUpdate: (whenIdle = false) => send("install_update", { whenIdle }),
+  cancelUpdate: () => send("cancel_update"),
   showNotification: (title, body, agent) => send("show_notification", { title, body, agent }),
   checkNotifications: () => send("check_notifications"),
   openNotificationSettings: () => send("open_notification_settings"),

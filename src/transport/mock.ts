@@ -51,6 +51,7 @@ import { createMockPulls } from "./mockPulls";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
+import { midTurn, mockUpdates } from "./mockUpdate";
 import { mockViews } from "./mockViews";
 import { loadReplay, type ReplayEvent } from "./replay";
 
@@ -1102,7 +1103,7 @@ function nameError(project: Project, name: string): string | null {
  * `scenario` ("mismatch" or "disconnected") answers `connect` with that failure instead;
  * "choose" asks where the service runs first (`app_mode`, 12.5.4) and connects on `setMode`;
  * "shared" (29.14a) lists `mockShared.ts`' terminals as the service's, in the first project's
- * worktrees, to watch; "empty" starts with no projects; "update" offers version 9.9.9, whose install fails; "states" adds `MOCK_STATES`' agents and the worktree one of their subagents owns. "load" (1.11) replays a recording into every terminal right
+ * worktrees, to watch; "empty" starts with no projects; "update" offers version 9.9.9 (`mockUpdate.ts`: its download, the wait for the agents, a restart that reloads the page as 9.9.9); "states" adds `MOCK_STATES`' agents and the worktree one of their subagents owns. "load" (1.11) replays a recording into every terminal right
  * after its prompt, at recorded timing, each terminal starting `LOAD_STAGGER_MS` later than
  * the previous one; `cast` is the URL of an asciinema recording to replay instead of the
  * generated one.
@@ -1138,6 +1139,8 @@ export type MockOptions = {
    * as the service puts a plugin in use's elements after Hive's.
    */
   views?: boolean;
+  /** The restart of `?mock=update`'s update (33.17); reloads the page when left out. */
+  restart?: () => void;
 };
 
 /** The fake plugin of `?layout=tidy` (31.2e). */
@@ -1354,6 +1357,10 @@ export function createMockTransport(
   };
   const encoder = new TextEncoder();
   const later = (message: ServiceMessage) => setTimeout(() => send(message), 0);
+  // The app side's updates (33.17): `?mock=update` offers 9.9.9.
+  const updates = mockUpdates(scenario === "update", later, () => midTurn(states.values()), {
+    ...(options.restart ? { restart: options.restart } : {}),
+  });
   /** Its Sharing settings (29.12). */
   let sharing: Sharing = { on: false, group: "", spaces: [], people: [] };
   const sendSharing = () =>
@@ -1604,6 +1611,8 @@ export function createMockTransport(
     const background = backgrounds.get(id) ?? [];
     const listed = background.length ? { background } : {};
     later({ type: "agent_state", id, ...status, subagents: [], ...listed });
+    // An update waiting for the agents mid-turn looks again (33.17).
+    setTimeout(updates.changed, 0);
   };
   /** The agent's state again, its background commands changed (no alert). */
   const resendState = (id: string) => {
@@ -1827,7 +1836,8 @@ export function createMockTransport(
   let mode: AppMode | null = null;
   const handshake = () => {
     const failure = HANDSHAKE[scenario ?? ""];
-    later(failure ?? (mode === "native" ? { ...WELCOME, distro: null } : WELCOME));
+    const welcome = { ...WELCOME, version: updates.version };
+    later(failure ?? (mode === "native" ? { ...welcome, distro: null } : welcome));
     if (failure) return;
     settingsAndThemes();
     // The plugins after the themes (31.2a); a reloaded UI keeps the ones it has, and "Tidy bar"
@@ -2171,11 +2181,13 @@ export function createMockTransport(
       });
     },
     async checkUpdate(manual) {
-      if (scenario === "update") later({ type: "update_ready", version: "9.9.9" });
-      else if (manual) later({ type: "update_checked", error: null });
+      updates.check(manual === true);
     },
-    async installUpdate() {
-      later({ type: "update_failed", error: "mock: nothing to install" });
+    async installUpdate(whenIdle) {
+      updates.install(whenIdle === true);
+    },
+    async cancelUpdate() {
+      updates.cancel();
     },
     // The browser shows none; `notification-click` typed in a terminal stands in for a click on
     // the last one.

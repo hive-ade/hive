@@ -5,7 +5,7 @@ import { pickTheme } from "./theme";
 
 // R32.4.1: a dialog that deletes opens with Cancel focused, and focuses it again when a refusal
 // turns its button into "… anyway" (`--force`). Enter, then Enter again, deletes nothing. 32.18:
-// Close Hive, Update and restart and the plugin install dialog open on Cancel too; Enter closes
+// Close Hive, Update Hive? and the plugin install dialog open on Cancel too; Enter closes
 // them, nothing quit, restarted or installed. 32.8m: Uninstall opens on Cancel too.
 
 const tree = (page: Page) => page.getByRole("navigation", { name: "Projects" });
@@ -136,7 +136,7 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(tree(page).getByRole("img", { name: "working" })).toHaveCount(1);
   });
 
-  test(`Update and restart opens on Cancel: Enter restarts nothing, in ${theme} (32.18)`, async ({
+  test(`Update Hive? opens on Cancel: Enter restarts nothing, in ${theme} (32.18)`, async ({
     page,
   }) => {
     await page.goto("/?mock=update");
@@ -145,7 +145,7 @@ for (const theme of ["one-dark", "one-light"]) {
     const update = page.getByRole("button", { name: "Restart to update to v9.9.9" });
     await update.click();
     const dialog = page.getByRole("dialog", { name: "Update Hive?" });
-    await expect(dialog.getByRole("button", { name: "Update and restart" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Update when they finish" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
     await expectNoAxeViolations(page, ["dialog[open]"]);
     await page.keyboard.press("Enter");

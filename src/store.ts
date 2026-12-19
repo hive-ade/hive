@@ -398,6 +398,7 @@ export type Modal =
   | "worktree-picker"
   | "close-app"
   | "update-app"
+  | "update-waiting"
   | "translocated"
   | "uninstall"
   | "remove-worktree"
@@ -422,6 +423,17 @@ export type Modal =
  * dismissed; an `info` confirmation ("Copied …") fades after `INFO_MS` (`Toasts`).
  */
 export type Notice = { id: number; kind: "error" | "info"; text: string };
+
+/**
+ * A newer release in the title bar (33.17): downloading, downloaded (the restart button),
+ * waiting for the agents mid-turn, counting down to the restart, or restarting.
+ */
+export type UpdateSlot =
+  | { phase: "downloading"; version: string; percent: number | null }
+  | { phase: "ready"; version: string }
+  | { phase: "waiting"; version: string; agents: number }
+  | { phase: "countdown"; version: string; seconds: number }
+  | { phase: "restarting"; version: string };
 
 /**
  * A yes/no question asked in a Hive dialog (8.20), never the WebView's `confirm`: `run` happens
@@ -505,8 +517,10 @@ export type HiveState = {
   question: Question | null;
   /** The toasts shown (10.3), oldest first, at most `NOTICE_LIMIT`. */
   notices: Notice[];
-  /** A downloaded release, shown as the title bar's restart button; `installing` once clicked. */
-  update: { version: string; installing: boolean } | null;
+  /** The title bar's update slot (33.17), as the app side last said; null: nothing to show. */
+  update: UpdateSlot | null;
+  /** A check the menu asked for (17.13) has not answered yet: "Checking for updates…". */
+  updateChecking: boolean;
   /** macOS runs Hive from a read-only copy (17.10): the update button explains the fix instead. */
   translocated: boolean;
   /** Whether the OS lets Hive notify (17.19), as the app last said (`notification_permission`). */
@@ -897,6 +911,7 @@ export const initialState: HiveState = {
   question: null,
   notices: [],
   update: null,
+  updateChecking: false,
   translocated: false,
   notificationPermission: "unknown",
   terminalPermissions: { screenRecording: "unknown", accessibility: "unknown" },

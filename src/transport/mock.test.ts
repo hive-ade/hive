@@ -56,6 +56,7 @@ import {
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
+import { DOWNLOAD_STEP_MS } from "./mockUpdate";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const tick = () => wait(0);
@@ -1977,27 +1978,56 @@ test("sessions: resumed as the service resumes them (32.8q)", async () => {
   expect(ownOpened).toMatchObject({ account: "Default" });
 });
 
-test("?mock=update offers an update whose install fails; otherwise none is offered", async () => {
+test("?mock=update offers 9.9.9 and waits for its agents; otherwise none is offered", async () => {
   const { transport, messages } = await connected();
   await transport.checkUpdate();
   await tick();
-  expect(messages.some((m) => m.type === "update_ready")).toBe(false);
+  expect(messages.some((m) => m.type === "update_downloading")).toBe(false);
   expect(messages.some((m) => m.type === "update_checked")).toBe(false);
   // Asked from the menu: up to date.
   await transport.checkUpdate(true);
   await tick();
   expect(messages.at(-1)).toEqual({ type: "update_checked", error: null });
 
-  const update = createMockTransport("update");
+  const restart = jest.fn();
+  const update = createMockTransport("update", null, { restart });
   const offered: ServiceMessage[] = [];
   await update.connect((m) => offered.push(m));
-  await update.checkUpdate();
-  await update.installUpdate();
   await tick();
-  expect(offered.slice(-2)).toEqual([
-    { type: "update_ready", version: "9.9.9" },
-    { type: "update_failed", error: "mock: nothing to install" },
-  ]);
+  expect(offered[0]).toMatchObject({ type: "welcome", version: "mock" });
+  jest.useFakeTimers();
+  try {
+    await update.checkUpdate();
+    jest.advanceTimersByTime(3 * DOWNLOAD_STEP_MS + 1);
+    expect(offered.at(-1)).toEqual({ type: "update_ready", version: "9.9.9" });
+    // An agent at work holds "Update when they finish"; its turn done, the countdown starts.
+    const id = await update.openTerminal("/home/user/projects/shop", 80, 24, () => {});
+    jest.advanceTimersByTime(0);
+    await update.writeTerminal(id, "claude\r");
+    jest.advanceTimersByTime(0);
+    await update.writeTerminal(id, "fix it\r");
+    jest.advanceTimersByTime(0);
+    await update.installUpdate(true);
+    jest.advanceTimersByTime(0);
+    const waits = () => offered.filter((m) => m.type === "update_waiting");
+    expect(waits().at(-1)).toEqual({
+      type: "update_waiting",
+      version: "9.9.9",
+      agents: 1,
+      seconds: null,
+    });
+    await update.writeTerminal(id, "state waiting_you\r");
+    jest.advanceTimersByTime(0);
+    jest.advanceTimersByTime(0);
+    expect(waits().at(-1)).toMatchObject({ agents: 0, seconds: 10 });
+    await update.cancelUpdate();
+    jest.advanceTimersByTime(0);
+    expect(offered.at(-1)).toEqual({ type: "update_ready", version: "9.9.9" });
+    await update.installUpdate();
+  } finally {
+    jest.useRealTimers();
+  }
+  expect(restart).toHaveBeenCalledTimes(1);
 });
 
 test("?mock=denied says notifications are off; the browser plays its own tone", async () => {
