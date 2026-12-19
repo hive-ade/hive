@@ -4537,6 +4537,12 @@ async fn update_now_ends_a_wait_and_installs_once() {
     hive.link().follow(&agent("a", "working"));
     let wait = wait_to_install(&hive);
     assert_eq!(next(&mut rx).await, waiting(1, None));
+    // A change that leaves as many agents mid-turn says nothing; another one more does.
+    hive.link().follow(&agent("b", "idle"));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(rx.try_recv().is_err());
+    hive.link().follow(&agent("b", "working"));
+    assert_eq!(next(&mut rx).await, waiting(2, None));
     hive.install_update(false).await;
     tokio::time::timeout(WAIT, wait).await.unwrap().unwrap();
     assert_eq!(installed.try_recv(), Ok(b"setup".to_vec()));
