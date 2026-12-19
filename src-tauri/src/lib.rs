@@ -1009,8 +1009,9 @@ struct Link {
     /// The agents in the middle of a turn (`AgentState::writes`), by id: an update that waits
     /// for them (33.17) restarts once there is none.
     mid_turn: HashSet<String>,
-    /// Told when `mid_turn` may have changed, or the wait for it ended.
-    changed: Arc<tokio::sync::Notify>,
+    /// Told when `mid_turn` may have changed, or the wait for it ended: each wait for the
+    /// agents follows it on a receiver of its own, so none misses a change.
+    changed: tokio::sync::watch::Sender<()>,
     /// The title bar's update slot (33.17), on the local link only.
     slot: update::Slot,
     /// The `confirm_close` setting the service last sent; `None` before any (its default: on).
@@ -1083,18 +1084,18 @@ impl Link {
                 } else {
                     self.mid_turn.remove(&id);
                 }
-                self.changed.notify_one();
+                self.changed.send_replace(());
             }
             (Some("agent_removed"), Some(id)) => {
                 self.at_risk.remove(&id);
                 self.mid_turn.remove(&id);
-                self.changed.notify_one();
+                self.changed.send_replace(());
             }
             // Hive is uninstalled (23.5): quitting must not install an update, which would put
             // the app back, nor may a wait for the agents.
             (Some("uninstalled"), _) => {
                 self.update = None;
-                self.changed.notify_one();
+                self.changed.send_replace(());
             }
             (Some("settings"), _) => {
                 self.confirm_close = message["settings"]["agents"]["confirm_close"].as_bool();
@@ -3724,7 +3725,7 @@ fn dropped(link: &mut Link) {
     // The agents end with the connection; a new one sends the live ones' states again.
     link.at_risk.clear();
     link.mid_turn.clear();
-    link.changed.notify_one();
+    link.changed.send_replace(());
     // A path from an ended connection never opens.
     link.approved.clear();
     // Each waiting `hive-file:` read fails.

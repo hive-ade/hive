@@ -156,7 +156,7 @@ impl Link {
     /// Ends the wait for the agents, if any; true when there was one.
     fn stop_waiting(&mut self) -> bool {
         let stopped = self.slot.waiting.take().is_some();
-        self.changed.notify_one();
+        self.changed.send_replace(());
         stopped
     }
 }
@@ -348,7 +348,7 @@ impl Hive {
     /// Waits for the local agents mid-turn, counts down, then installs; until the wait ends
     /// ("Not now", "Update now", the update gone).
     async fn install_when_idle(&self) {
-        let (id, changed) = {
+        let (id, mut changed) = {
             let mut link = self.link();
             if link.update.is_none() {
                 let error = json!({"type": "update_failed", "error": "no update to install"});
@@ -357,10 +357,9 @@ impl Hive {
             }
             link.slot.waits += 1;
             link.slot.waiting = Some(link.slot.waits);
-            // An older wait, blocked on `changed`, sees it is over and ends: one waiter is left
-            // for the agents' changes to wake.
-            link.changed.notify_one();
-            (link.slot.waits, link.changed.clone())
+            // An older wait sees it is over and ends.
+            link.changed.send_replace(());
+            (link.slot.waits, link.changed.subscribe())
         };
         let mut shown = None;
         loop {
@@ -371,14 +370,14 @@ impl Hive {
                 if self.count_down(id).await {
                     break;
                 }
+                // Cut short: by a change, which `changed` has seen too.
                 shown = None;
-                continue;
-            }
-            if shown != Some(agents) {
+            } else if shown != Some(agents) {
                 self.link().show_waiting(&version, agents, None);
                 shown = Some(agents);
             }
-            changed.notified().await;
+            // The sender lives in the link, as long as `self`: this ends at a change.
+            changed.changed().await.ok();
         }
         self.install_now().await;
     }

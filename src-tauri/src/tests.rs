@@ -4196,6 +4196,19 @@ async fn offering(
     std::sync::mpsc::Receiver<Vec<u8>>,
     std::sync::mpsc::Receiver<()>,
 ) {
+    let (hive, rx, installed, restarted) = offered(tick).await;
+    (Arc::new(hive), rx, installed, restarted)
+}
+
+/// [`offering`]'s `Hive`, not yet shared.
+async fn offered(
+    tick: Duration,
+) -> (
+    Hive,
+    mpsc::UnboundedReceiver<Value>,
+    std::sync::mpsc::Receiver<Vec<u8>>,
+    std::sync::mpsc::Receiver<()>,
+) {
     let (hive, mut rx, installed) = hive_installing(Ok(()));
     let (tx, restarted) = std::sync::mpsc::channel();
     let mut hive = hive.with_restart(move || tx.send(()).unwrap());
@@ -4205,7 +4218,7 @@ async fn offering(
         .await;
     let ready = json!({"type": "update_ready", "version": "99.0.0"});
     assert_eq!(next(&mut rx).await, ready);
-    (Arc::new(hive), rx, installed, restarted)
+    (hive, rx, installed, restarted)
 }
 
 /// `install_update {when_idle: true}` on its own task.
@@ -4469,6 +4482,26 @@ async fn not_now_stops_the_countdown_and_offers_the_update_again() {
     hive.install_update(false).await;
     assert_eq!(installed.try_recv(), Ok(b"setup".to_vec()));
     assert_eq!(restarted.try_recv(), Ok(()));
+}
+
+#[tokio::test]
+async fn the_install_command_waits_for_the_agents_when_asked() {
+    let (hive, mut rx, installed, restarted) = offered(Duration::from_millis(5)).await;
+    hive.link().follow(&agent("a", "working"));
+    let app = updater_app(&release_server("99.0.0"), hive);
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let asked = invoke(&webview, "install_update", json!({"whenIdle": true}));
+    assert_eq!(asked, Ok(Value::Null));
+    assert_eq!(next(&mut rx).await, waiting(1, None));
+    assert!(installed.try_recv().is_err());
+    // Update now: at once.
+    let asked = invoke(&webview, "install_update", json!({"whenIdle": false}));
+    assert_eq!(asked, Ok(Value::Null));
+    let installed = tokio::task::spawn_blocking(move || installed.recv_timeout(WAIT));
+    assert_eq!(installed.await.unwrap(), Ok(b"setup".to_vec()));
+    assert_eq!(restarted.recv_timeout(WAIT), Ok(()));
 }
 
 #[tokio::test]
