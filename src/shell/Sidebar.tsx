@@ -655,7 +655,7 @@ function BackgroundLine({
       data-ended={ended ? true : undefined}
       data-failed={ended?.alert === "failed" || undefined}
     >
-      <TerminalWindowIcon className="background-icon" size={11} aria-hidden="true" />
+      <TerminalWindowIcon className="background-icon" size={12} aria-hidden="true" />
       {by && <span className="subagent-type">{by}</span>}
       <span className="subagent-activity">{command.description || command.command || kind}</span>
       <span className="subagent-time">{ended ? endedText(ended) : time}</span>
