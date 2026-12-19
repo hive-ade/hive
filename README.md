@@ -151,7 +151,7 @@ taskkill /F /IM hive.exe
 
 ### Updates
 
-When a newer release exists, click **Update to vX** in the title bar. Hive asks first if agents are running (they end with the restart), installs the update and restarts. On macOS the update installs only when Hive runs from Applications (step 3 above); otherwise the button explains the move.
+Hive looks for a newer release when it opens, every 30 minutes while it runs, when your Mac wakes, and from **Hive → Check for Updates…**. It downloads it at once (the title bar shows `Downloading vX… 42%`), then shows **Restart to update to vX**. Click it: Hive installs the update and restarts. If agents are running (they end with the restart) it asks first: **Update when they finish** waits until no agent is in the middle of a turn, then restarts by itself after a 10-second countdown you can stop with **Not now**; **Update now** restarts at once. When another app is in front, the updated Hive opens without taking the focus; it says "Hive updated to vX" once. Quitting Hive with an update downloaded installs it on the way out. On macOS the update installs only when Hive runs from Applications (step 3 above); otherwise the button explains the move.
 
 ### Computer Use and screen recording
 
