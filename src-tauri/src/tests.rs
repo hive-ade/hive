@@ -4496,6 +4496,14 @@ async fn the_install_command_waits_for_the_agents_when_asked() {
     assert_eq!(asked, Ok(Value::Null));
     assert_eq!(next(&mut rx).await, waiting(1, None));
     assert!(installed.try_recv().is_err());
+    // Not now: the button again.
+    assert_eq!(
+        invoke(&webview, "cancel_update", json!({})),
+        Ok(Value::Null)
+    );
+    let ready = json!({"type": "update_ready", "version": "99.0.0"});
+    assert_eq!(next(&mut rx).await, ready);
+    assert!(installed.try_recv().is_err());
     // Update now: at once.
     let asked = invoke(&webview, "install_update", json!({"whenIdle": false}));
     assert_eq!(asked, Ok(Value::Null));
