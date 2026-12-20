@@ -191,6 +191,63 @@
 }
 
 /* The theme's appearance (30.5, `data-appearance`, set with the theme's variables). */
+/* The measures no theme sets (33.1, docs/review/design/design-system.md): the layout's named
+   sizes, the elevations, the motion's durations, and docs/prototype/'s own steps off the spacing
+   scale. A theme sets the first `:root`'s, `src/tokens.test.ts` keeps every rule on these. */
+:root {
+  /* docs/prototype/'s measures off the spacing scale (#32), kept where it draws them: the ghost
+     buttons, the tabs, the agent rows, the dialogs' rhythm, the picker's hints. A new rule takes
+     a --space-* step. */
+  --proto-1: 1px;
+  --proto-3: 3px;
+  --proto-5: 5px;
+  --proto-7: 7px;
+  --proto-14: 14px;
+
+  /* The tree's indents (prototype): project, worktree, agent and subagent rows; a group's
+     repositories and a review's worktrees go one step further in. */
+  --indent-project: 6px;
+  --indent-worktree: 20px;
+  --indent-agent: 40px;
+  --indent-subagent: 56px;
+  --indent-step: 14px;
+  --list-indent: 20px; /* a list's items past their marker */
+  --traffic-lights-w: 70px; /* macOS' window buttons, left of the title bar */
+  --dialog-top: 120px; /* a dialog's place from the top (Settings and the picker set theirs) */
+  --dialog-top-settings: 80px;
+  --dialog-top-picker: 44px; /* where the worktree picker always was, whatever its height */
+  --stepper-w: 22px; /* a number field's up and down buttons' column */
+  --tree-line-x: 5px; /* a subagent's tree line, right of its agent's indent */
+  --row-pad: 1px; /* a completion row: its code line and 1px above and below */
+  --icon: 14px; /* the icon scale's base (`ICON`, src/shell/icons.tsx) */
+  --scrollbar-w: 10px;
+  --scrollbar-inset: 3px; /* the thumb's transparent edge */
+
+  /* Type off the UI's scale: a badge's count or initials, a Markdown document's headings. */
+  --fs-badge: 10px;
+  --fs-h1: 20px;
+  --fs-h2: 16px;
+  --fs-h3: 14px;
+
+  --border-w-thick: 2px; /* a selection or drop stripe, an attention outline, a quote's rule */
+  --ring-gap: 2px; /* between a button and its outer focus ring */
+
+  /* Elevations: a popover or menu, a dialog, the worktree picker, a bar over a terminal. */
+  --elevation-popover: 0 8px 24px var(--shadow);
+  --elevation-dialog: 0 16px 40px var(--shadow);
+  --elevation-picker: 0 12px 32px var(--shadow-picker);
+  --elevation-bar: 0 4px 12px var(--shadow-toast);
+
+  /* Motion: a dialog gliding to its place, a confirmation toast fading at the end of its life, the
+     indeterminate progress bar's sweep, the working state's spin. */
+  --duration-quick: 120ms;
+  --duration-fade: 300ms;
+  --duration-busy: 1.2s;
+  --duration-spin: 3s;
+
+  --page-bg: #fff; /* a web page's own white, whatever the theme (24.4) */
+}
+
 :root[data-appearance="light"] {
   color-scheme: light;
 }
@@ -252,12 +309,12 @@ code,
 
 /* Scrollbars as in the prototype on every platform (D20.5): thin rounded thumb, no track. */
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: var(--scrollbar-w);
+  height: var(--scrollbar-w);
 }
 ::-webkit-scrollbar-thumb {
   background: var(--selected);
-  border: 3px solid transparent;
+  border: var(--scrollbar-inset) solid transparent;
   background-clip: padding-box;
   border-radius: var(--radius-md);
 }
@@ -351,7 +408,7 @@ label:has(> input[type="checkbox"]:disabled) {
 /* macOS: room for the native traffic lights on the left, none needed on the right; full
    screen hides them, so no room there. */
 .titlebar[data-mac] {
-  padding: 0 var(--space-4) 0 70px;
+  padding: 0 var(--space-4) 0 var(--traffic-lights-w);
 }
 .titlebar[data-mac][data-fullscreen] {
   padding-left: 0;
@@ -430,21 +487,21 @@ button.presence-chip {
 }
 
 button.presence-chip:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline: var(--border-w-thick) solid var(--focus);
+  outline-offset: var(--border-w);
 }
 
 /* Away for 5 minutes, or reconnecting: hollow, a ring of their colour round the initials. */
 .presence-chip[data-state] {
   background: transparent;
-  box-shadow: inset 0 0 0 2px var(--chip);
+  box-shadow: inset 0 0 0 var(--border-w-thick) var(--chip);
   color: var(--text);
 }
 
 .presence-marks .presence-chip {
   width: 16px;
   height: 16px;
-  font-size: 9px;
+  font-size: var(--fs-badge);
 }
 
 .tree-row .presence-marks {
@@ -536,13 +593,13 @@ button.presence-chip:focus-visible {
   min-width: 15px;
   height: 15px;
   padding: 0 var(--space-2);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   /* A ring of the bar's color and a warmer tone set it apart from the bell. */
-  box-shadow: 0 0 0 2px var(--bar);
+  box-shadow: 0 0 0 var(--border-w-thick) var(--bar);
   background: var(--state-you);
   color: var(--on-accent);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: var(--fs-badge);
+  font-weight: 600;
   line-height: 15px;
   text-align: center;
 }
@@ -567,7 +624,7 @@ button.presence-chip:focus-visible {
 /* A usage alert's item (17.23): the ring's warning colour. */
 .usage-alert-icon {
   flex: none;
-  margin-top: 1px;
+  margin-top: var(--space-1);
   color: var(--state-permission);
 }
 
@@ -597,7 +654,7 @@ button.presence-chip:focus-visible {
   flex: none;
   width: 24px;
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: linear-gradient(
     to right,
     var(--fill) var(--progress, 0%),
@@ -629,7 +686,7 @@ button.presence-chip:focus-visible {
   width: 400%;
   background: linear-gradient(to right, var(--border), var(--fill), var(--border));
   background-size: 50% 100%;
-  animation: hive-busy 1.2s linear infinite;
+  animation: hive-busy var(--duration-busy) linear infinite;
 }
 
 @keyframes hive-busy {
@@ -648,7 +705,7 @@ button.presence-chip:focus-visible {
    its command ended. */
 .shell-mark {
   pointer-events: none;
-  border-left: 2px solid var(--text-4);
+  border-left: var(--border-w-thick) solid var(--text-4);
 }
 
 .shell-mark[data-status="ok"] {
@@ -695,7 +752,7 @@ button.presence-chip:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: var(--proto-5);
   height: var(--button-ghost-h);
   border-radius: var(--radius);
   color: var(--text-2);
@@ -743,8 +800,8 @@ button.presence-chip:focus-visible {
   align-items: center;
   justify-content: center;
   height: var(--bar-h);
-  border-left: 2px solid transparent;
-  border-right: 2px solid transparent;
+  border-left: var(--border-w-thick) solid transparent;
+  border-right: var(--border-w-thick) solid transparent;
   color: var(--text-3);
 }
 
@@ -763,7 +820,7 @@ button.presence-chip:focus-visible {
   align-self: center;
   width: 16px;
   height: 1px;
-  margin: 3px 0;
+  margin: var(--space-2) 0;
   background: var(--border);
 }
 
@@ -789,7 +846,7 @@ button.presence-chip:focus-visible {
 }
 
 .sidebar .ghost {
-  padding: 0 7px 0 5px;
+  padding: 0 var(--proto-7) 0 var(--proto-5);
 }
 
 .sidebar-tree {
@@ -847,7 +904,7 @@ button.presence-chip:focus-visible {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--proto-7);
   height: 100%;
   padding: 0 var(--space-3) 0 var(--space-6);
   border-right: var(--border-w) solid var(--border-subtle);
@@ -867,7 +924,7 @@ button.presence-chip:focus-visible {
 .tab-label {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--proto-7);
   height: 100%;
   color: inherit;
 }
@@ -897,7 +954,7 @@ button.presence-chip:focus-visible {
 }
 
 .tab-badge {
-  padding: 0 5px;
+  padding: 0 var(--space-3);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-sm);
   font-size: var(--fs-meta);
@@ -966,7 +1023,7 @@ button.presence-chip:focus-visible {
 .terminal-host {
   position: absolute;
   inset: 0;
-  padding: var(--space-6) var(--space-7) 14px;
+  padding: var(--space-6) var(--space-7) var(--proto-14);
 }
 
 .terminal-host[hidden],
@@ -993,7 +1050,7 @@ button.presence-chip:focus-visible {
   background: var(--panel);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 4px 12px var(--shadow-toast);
+  box-shadow: var(--elevation-bar);
   font-size: var(--fs-small);
 }
 
@@ -1046,8 +1103,8 @@ button.presence-chip:focus-visible {
    the divider's line, 6px away. */
 .terminal-host[data-split] > .terminal-pane[data-attention],
 .terminal-host[data-half] > .terminal-pane[data-attention] {
-  outline: 2px solid var(--state-permission);
-  outline-offset: 2px;
+  outline: var(--border-w-thick) solid var(--state-permission);
+  outline-offset: var(--border-w-thick);
   border-radius: var(--radius-md);
 }
 
@@ -1179,7 +1236,7 @@ button.presence-chip:focus-visible {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--proto-3);
   padding: var(--space-4) var(--space-6);
   border-bottom: var(--border-w) solid var(--border-subtle);
   color: var(--text-3);
@@ -1354,7 +1411,7 @@ button.presence-chip:focus-visible {
 .status-dot {
   width: 6px;
   height: 6px;
-  margin-right: 3px;
+  margin-right: var(--proto-3);
   border-radius: 50%;
   background: var(--git);
 }
@@ -1443,7 +1500,7 @@ button.presence-chip:focus-visible {
 .seen-label {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-3);
   font-size: var(--fs-small);
   color: var(--text-2);
 }
@@ -1466,7 +1523,7 @@ button.presence-chip:focus-visible {
   border: var(--border-w) solid var(--border);
   background: var(--selected);
   color: var(--text);
-  font-size: 10px;
+  font-size: var(--fs-badge);
   font-weight: 600;
   line-height: 1;
 }
@@ -1475,7 +1532,7 @@ button.presence-chip:focus-visible {
 textarea.comment-text {
   height: auto;
   min-height: 24px;
-  padding: 3px var(--space-4);
+  padding: var(--space-1) var(--space-4);
   font: inherit;
   line-height: 1.4;
   resize: vertical;
@@ -1571,7 +1628,7 @@ div.media-view {
    browser draws one without a background of its own. */
 .page-frame {
   border: 0;
-  background: #fff;
+  background: var(--page-bg);
 }
 
 /* A table file (23.6, src/viewer/TableView.tsx): its sheets' tabs, then a grid that scrolls
@@ -1594,7 +1651,7 @@ div.media-view {
 
 .table-sheet {
   padding: var(--space-1) var(--space-4);
-  border-radius: 4px;
+  border-radius: var(--radius);
   color: var(--text-2);
 }
 
@@ -1702,7 +1759,7 @@ div.media-view {
   width: 24ch;
   padding: 0 var(--space-4);
   border: var(--border-w) solid var(--accent);
-  background: var(--bg-editor, var(--panel));
+  background: var(--panel);
   color: var(--text);
   font: inherit;
   line-height: 22px;
@@ -1772,7 +1829,7 @@ div.media-view {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: 5px var(--space-4) 5px var(--space-6);
+  padding: var(--space-3) var(--space-4) var(--space-3) var(--space-6);
   border-bottom: var(--border-w) solid var(--warning-border);
   background: var(--warning-surface);
   font-size: var(--fs-small);
@@ -1955,7 +2012,7 @@ div.media-view {
   background: var(--panel);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px var(--shadow);
+  box-shadow: var(--elevation-popover);
   color: var(--text);
   font-size: var(--fs-small);
   white-space: nowrap;
@@ -1982,18 +2039,18 @@ div.media-view {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding-top: 120px;
+  padding-top: var(--dialog-top);
   background: var(--backdrop);
 }
 
 .connection-block [role="alertdialog"] {
   width: 520px;
   max-width: calc(100% - 32px);
-  padding: var(--space-7) 20px;
+  padding: var(--space-7);
   background: var(--panel);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 16px 40px var(--shadow);
+  box-shadow: var(--elevation-dialog);
   color: var(--text-2);
 }
 
@@ -2107,8 +2164,8 @@ kbd {
 .primary:focus-visible,
 .secondary:focus-visible {
   box-shadow:
-    0 0 0 2px var(--panel),
-    0 0 0 3px var(--accent);
+    0 0 0 var(--ring-gap) var(--panel),
+    0 0 0 calc(var(--ring-gap) + var(--focus-w)) var(--accent);
 }
 
 /* Project tree (#22) */
@@ -2154,7 +2211,7 @@ kbd {
 
 .tree-row.worktree {
   height: var(--row-worktree-h);
-  padding: 0 var(--space-3) 0 20px;
+  padding: 0 var(--space-3) 0 var(--indent-worktree);
 }
 
 .tree-row .chevron {
@@ -2261,12 +2318,12 @@ button.chevron:hover {
 
 /* Agent rows: state icon, then the title over the state's name. */
 .tree-row.agent {
-  padding: var(--space-2) var(--space-4) 5px 40px;
+  padding: var(--space-2) var(--space-4) var(--proto-5) var(--indent-agent);
 }
 
 .agent .row-main {
   align-items: flex-start;
-  gap: 7px;
+  gap: var(--proto-7);
 }
 
 /*
@@ -2274,13 +2331,13 @@ button.chevron:hover {
  * nothing to click or hover. Tree lines go from the agent down to each; the last one stops.
  */
 .subagent-line {
-  --line: 45px;
+  --line: calc(var(--indent-agent) + var(--tree-line-x));
   position: relative;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--proto-5);
   height: var(--row-subagent-h);
-  padding: 0 var(--space-4) 0 56px;
+  padding: 0 var(--space-4) 0 var(--indent-subagent);
   font-size: var(--fs-meta);
   color: var(--text-3);
   white-space: nowrap;
@@ -2330,7 +2387,7 @@ button.chevron:hover {
 
 .state-icon {
   flex: none;
-  margin-top: 1px;
+  margin-top: var(--space-1);
 }
 
 /* An agent's background command (28.8); ended, for the 10 s it stays: struck, red when it failed. */
@@ -2376,7 +2433,7 @@ button.chevron:hover {
 }
 .state-icon[data-state="working"] {
   color: var(--state-working);
-  animation: hive-spin 3s linear infinite;
+  animation: hive-spin var(--duration-spin) linear infinite;
 }
 .state-icon[data-state="with_subagents"] {
   color: var(--state-subagents);
@@ -2411,7 +2468,7 @@ button.chevron:hover {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--proto-1);
 }
 
 .state-line {
@@ -2460,7 +2517,7 @@ button.chevron:hover {
 }
 
 .tree-error {
-  padding: var(--space-1) var(--space-4) var(--space-2) 40px;
+  padding: var(--space-1) var(--space-4) var(--space-2) var(--indent-agent);
   font-size: var(--fs-small);
   color: var(--state-error);
   overflow-wrap: anywhere;
@@ -2468,51 +2525,51 @@ button.chevron:hover {
 
 /* A group's repositories (14.1), and all under them, one level in. */
 .in-group .tree-row.project {
-  padding-left: 20px;
+  padding-left: calc(var(--indent-project) + var(--indent-step));
 }
 
 .in-group .tree-row.worktree {
-  padding-left: 34px;
+  padding-left: calc(var(--indent-worktree) + var(--indent-step));
 }
 
 .in-group .tree-row.agent {
-  padding-left: 54px;
+  padding-left: calc(var(--indent-agent) + var(--indent-step));
 }
 
 .in-group .subagent-line {
-  --line: 59px;
-  padding-left: 70px;
+  --line: calc(var(--indent-agent) + var(--indent-step) + var(--tree-line-x));
+  padding-left: calc(var(--indent-subagent) + var(--indent-step));
 }
 
 .in-group .tree-error {
-  padding-left: 54px;
+  padding-left: calc(var(--indent-agent) + var(--indent-step));
 }
 
 /* A review (27.4) under the worktree it reviews, and all under it, one level in. */
 .in-review > .tree-row.worktree {
-  padding-left: 34px;
+  padding-left: calc(var(--indent-worktree) + var(--indent-step));
 }
 
 .in-review .tree-row.agent {
-  padding-left: 54px;
+  padding-left: calc(var(--indent-agent) + var(--indent-step));
 }
 
 .in-review .subagent-line {
-  --line: 59px;
-  padding-left: 70px;
+  --line: calc(var(--indent-agent) + var(--indent-step) + var(--tree-line-x));
+  padding-left: calc(var(--indent-subagent) + var(--indent-step));
 }
 
 .in-group .in-review > .tree-row.worktree {
-  padding-left: 48px;
+  padding-left: calc(var(--indent-worktree) + 2 * var(--indent-step));
 }
 
 .in-group .in-review .tree-row.agent {
-  padding-left: 68px;
+  padding-left: calc(var(--indent-agent) + 2 * var(--indent-step));
 }
 
 .in-group .in-review .subagent-line {
-  --line: 73px;
-  padding-left: 84px;
+  --line: calc(var(--indent-agent) + 2 * var(--indent-step) + var(--tree-line-x));
+  padding-left: calc(var(--indent-subagent) + 2 * var(--indent-step));
 }
 
 .review-badge,
@@ -2549,7 +2606,7 @@ button.chevron:hover {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 14px;
+  gap: var(--proto-14);
   color: var(--text-3);
 }
 
@@ -2581,8 +2638,8 @@ button.chevron:hover {
 
 .empty-state .primary:focus-visible {
   box-shadow:
-    0 0 0 2px var(--bg),
-    0 0 0 3px var(--accent);
+    0 0 0 var(--ring-gap) var(--bg),
+    0 0 0 calc(var(--ring-gap) + var(--focus-w)) var(--accent);
 }
 
 .empty-state-example {
@@ -2590,7 +2647,7 @@ button.chevron:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding-top: 14px;
+  padding-top: var(--proto-14);
   border-top: var(--border-w) solid var(--border-subtle);
   font-size: var(--fs-small);
 }
@@ -2612,21 +2669,21 @@ button.chevron:hover {
    so its top only ever moves up while open, gliding: a folder list filtered as one types, or a
    warning that comes and goes, never makes it bob. */
 .dialog {
-  --dialog-top: 120px;
   width: 520px;
   max-width: calc(100% - 32px);
-  margin: max(24px, min(var(--dialog-top), (100vh - var(--dialog-height, 0px)) / 2)) auto auto;
+  margin: max(var(--space-8), min(var(--dialog-top), (100vh - var(--dialog-height, 0px)) / 2)) auto
+    auto;
   max-height: calc(100vh - 48px);
   padding: 0;
   color: var(--text);
   background: var(--panel);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: 0 16px 40px var(--shadow);
+  box-shadow: var(--elevation-dialog);
 }
 
 .dialog[data-placed] {
-  transition: margin-top 120ms ease-out;
+  transition: margin-top var(--duration-quick) ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2658,7 +2715,7 @@ button.chevron:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  padding: 14px var(--space-7) var(--space-7);
+  padding: var(--proto-14) var(--space-7) var(--space-7);
 }
 
 .field {
@@ -2700,7 +2757,7 @@ button.chevron:hover {
 .stepper input {
   flex: 1;
   min-width: 0;
-  padding-right: 28px;
+  padding-right: calc(var(--stepper-w) + var(--space-3));
   appearance: textfield;
 }
 
@@ -2717,7 +2774,7 @@ button.chevron:hover {
   bottom: 1px;
   display: flex;
   flex-direction: column;
-  width: 22px;
+  width: var(--stepper-w);
   border-left: var(--border-w) solid var(--border-subtle);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   overflow: hidden;
@@ -2848,12 +2905,12 @@ button.chevron:hover {
 }
 
 .dialog-body.wide {
-  gap: 14px;
+  gap: var(--proto-14);
 }
 
 /* Settings (6.2): sections on the left, the fields of one (or the search's) on the right. */
 .dialog.settings {
-  --dialog-top: 80px;
+  --dialog-top: var(--dialog-top-settings);
   width: 760px;
 }
 
@@ -2898,7 +2955,7 @@ button.chevron:hover {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  gap: 14px;
+  gap: var(--proto-14);
 }
 
 .settings-body .field input[type="range"] {
@@ -2938,7 +2995,7 @@ button.chevron:hover {
   grid-template-columns: 1fr auto;
   align-items: center;
   gap: var(--space-1) var(--space-6);
-  padding: 5px 0;
+  padding: var(--space-2) 0;
   border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
@@ -3110,7 +3167,7 @@ button.chevron:hover {
 }
 
 .settings-group + .settings-group {
-  padding-top: 14px;
+  padding-top: var(--proto-14);
   border-top: var(--border-w) solid var(--border-subtle);
 }
 
@@ -3202,7 +3259,7 @@ button.chevron:hover {
   background: var(--panel);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px var(--shadow);
+  box-shadow: var(--elevation-popover);
   font-size: var(--fs-body);
   color: var(--text);
 }
@@ -3248,7 +3305,7 @@ button.chevron:hover {
 
 .hosts-popover-shown {
   flex: none;
-  padding: 0 5px;
+  padding: 0 var(--space-3);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text-3);
@@ -3257,7 +3314,7 @@ button.chevron:hover {
 
 .hosts-popover .hint {
   padding: var(--space-3);
-  color: var(--text-4);
+  color: var(--text-3);
 }
 
 .hosts-popover-settings {
@@ -3316,7 +3373,7 @@ button.chevron:hover {
 /* "Join someone's Hive" (29.12): its title and help over the alias, the owner and Join. */
 .host-join {
   flex-wrap: wrap;
-  margin-top: 14px;
+  margin-top: var(--proto-14);
 }
 
 .host-join h4,
@@ -3542,7 +3599,7 @@ button.chevron:hover {
   background: var(--panel);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px var(--shadow);
+  box-shadow: var(--elevation-popover);
   font-size: var(--fs-body);
 }
 
@@ -3636,7 +3693,7 @@ button.chevron:hover {
 }
 
 .space-list [role="option"]:not(.space-host) {
-  padding-left: 26px;
+  padding-left: calc(var(--space-4) + var(--icon) + var(--space-2));
 }
 
 .space-list [role="option"].space-action {
@@ -3656,8 +3713,9 @@ button.chevron:hover {
   min-height: 22px;
   display: flex;
   align-items: center;
-  padding: var(--space-1) var(--space-4) var(--space-1) 26px;
-  color: var(--text-4);
+  padding: var(--space-1) var(--space-4) var(--space-1)
+    calc(var(--space-4) + var(--icon) + var(--space-2));
+  color: var(--text-3);
   font-size: var(--fs-small);
   overflow-wrap: anywhere;
 }
@@ -3742,7 +3800,7 @@ button.chevron:hover {
   grid-column: 1 / -1;
   height: 156px;
   overflow-y: auto;
-  padding: 3px;
+  padding: var(--proto-3);
   border-top: var(--border-w) solid var(--border-subtle);
 }
 
@@ -3826,7 +3884,7 @@ button.chevron:hover {
 
 .notes {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--list-indent);
   color: var(--state-permission);
   font-size: var(--fs-small);
 }
@@ -3834,11 +3892,11 @@ button.chevron:hover {
 /* Worktree picker (Ctrl+Shift+T) */
 .dialog.picker {
   width: 560px;
-  /* Where it always was, whatever its height. */
-  margin-top: 44px;
+  --dialog-top: var(--dialog-top-picker);
+  margin-top: var(--dialog-top);
   max-height: calc(100vh - 144px);
   background: var(--panel);
-  box-shadow: 0 12px 32px var(--shadow-picker);
+  box-shadow: var(--elevation-picker);
   overflow: hidden;
 }
 
@@ -3929,8 +3987,8 @@ button.chevron:hover {
 
 .dialog footer.picker-hints {
   justify-content: flex-start;
-  gap: 14px;
-  padding: 7px var(--space-6);
+  gap: var(--proto-14);
+  padding: var(--proto-7) var(--space-6);
   font-size: var(--fs-button-small);
   color: var(--text-3);
 }
@@ -3938,7 +3996,7 @@ button.chevron:hover {
 .dialog footer.picker-hints > span {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--proto-5);
 }
 
 .picker-hints kbd {
@@ -3992,7 +4050,7 @@ button.chevron:hover {
   background: var(--panel);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px var(--shadow);
+  box-shadow: var(--elevation-popover);
 }
 
 .context-menu [role="menuitem"],
@@ -4081,7 +4139,7 @@ button.chevron:hover {
 /* Steps, as in the translocation notice (17.10). */
 .dialog-body ol {
   margin: 0;
-  padding-left: 20px;
+  padding-left: var(--list-indent);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -4138,9 +4196,9 @@ button.chevron:hover {
   padding: var(--space-4) var(--space-3) var(--space-4) var(--space-5);
   background: var(--panel);
   border: var(--border-w) solid var(--border);
-  border-left: 3px solid var(--accent);
+  border-left: var(--border-w-thick) solid var(--accent);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px var(--shadow);
+  box-shadow: var(--elevation-popover);
   color: var(--text);
   font-size: var(--fs-small);
   pointer-events: auto;
@@ -4151,9 +4209,10 @@ button.chevron:hover {
   border-left-color: var(--state-error);
 }
 
-/* A confirmation fades out as `INFO_MS` (Toasts.tsx) ends. */
+/* A confirmation fades out over the last `--duration-fade` of its life, `INFO_MS` (Toasts.tsx). */
 .toast[data-kind="info"] {
-  animation: toast-fade 300ms ease-in 3700ms forwards;
+  animation: toast-fade var(--duration-fade) ease-in calc(var(--toast-life) - var(--duration-fade))
+    forwards;
 }
 
 @keyframes toast-fade {
@@ -4165,7 +4224,7 @@ button.chevron:hover {
 .toast-text {
   flex: 1;
   min-width: 0;
-  padding-top: 3px;
+  padding-top: var(--proto-3);
   overflow-wrap: anywhere;
 }
 
@@ -4356,15 +4415,15 @@ button.result-file:hover,
 }
 
 .result-count {
-  padding: 0 5px;
-  border-radius: 8px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-lg);
   background: var(--selected);
   color: var(--text-2);
   font-size: var(--fs-meta);
 }
 
 .result-line {
-  padding-left: 28px;
+  padding-left: calc(var(--space-4) + var(--icon) + var(--space-3));
   font-family: var(--font-mono);
   font-size: var(--fs-meta);
 }
@@ -4384,7 +4443,7 @@ button.result-file:hover,
 .result-line mark {
   background: var(--match);
   color: var(--text);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
 }
 
 /* The References view (30.3): its title over the files, as the files' search bar sits. */
@@ -4394,7 +4453,7 @@ button.result-file:hover,
   gap: var(--space-3);
   min-width: 0;
   padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--border-w) solid var(--border);
   font-size: var(--fs-small);
 }
 
@@ -4479,7 +4538,7 @@ button.result-file:hover,
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--proto-3);
   padding: var(--space-4) var(--space-6);
   text-align: left;
   min-width: 0;
@@ -4497,7 +4556,7 @@ button.result-file:hover,
 /* The ⋯ button shows only on hover/focus, beside the title: only the title row makes room for it. */
 .session:hover .session-title,
 .session:focus-within .session-title {
-  padding-right: 28px;
+  padding-right: calc(var(--button-ghost-h) + var(--space-2));
 }
 
 .session-title .label {
@@ -4557,7 +4616,7 @@ button.result-file:hover,
    padding, one 22px line each, the found file selected as the Files view selects the open one;
    the found session marked by a bar on its left, so the selected file still shows in it. */
 .session[data-focused] {
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow: inset var(--border-w-thick) 0 0 var(--accent);
 }
 
 /* A file or the edit line hovered: it, not the whole card, takes the hover (as in the Files view). */
@@ -4771,7 +4830,7 @@ button.result-file:hover,
   background: var(--panel);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px var(--shadow);
+  box-shadow: var(--elevation-popover);
 }
 
 .line-author p {
@@ -4880,7 +4939,7 @@ fieldset.new-account {
 .folder-list {
   height: 180px;
   margin: 0;
-  padding: 3px;
+  padding: var(--proto-3);
   list-style: none;
   overflow-y: auto;
   border-top: var(--border-w) solid var(--border-subtle);
@@ -5112,7 +5171,7 @@ fieldset.new-account {
 
 /* Where a dragged agent lands (8.2). */
 .tree-row[data-drop="before"] {
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 var(--border-w-thick) 0 var(--accent);
 }
 
 .tree-row[data-drop="after"] {
@@ -5194,7 +5253,7 @@ fieldset.new-account {
 }
 
 .host-overlay-text {
-  padding: var(--space-4) 14px;
+  padding: var(--space-4) var(--space-7);
   background: var(--panel);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
@@ -5205,7 +5264,7 @@ fieldset.new-account {
   z-index: 2;
   top: 0;
   bottom: 0;
-  border: 2px solid var(--accent);
+  border: var(--border-w-thick) solid var(--accent);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   pointer-events: none;
@@ -5273,7 +5332,7 @@ fieldset.new-account {
 }
 
 .markdown :is(ul, ol) {
-  padding-left: 20px;
+  padding-left: var(--list-indent);
 }
 
 .markdown a {
@@ -5285,7 +5344,7 @@ fieldset.new-account {
 }
 
 .markdown code {
-  padding: 0 3px;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--panel);
   font-family: var(--font-mono);
@@ -5305,7 +5364,7 @@ fieldset.new-account {
 
 .markdown blockquote {
   padding-left: var(--space-5);
-  border-left: 2px solid var(--border);
+  border-left: var(--border-w-thick) solid var(--border);
   color: var(--text-2);
 }
 
@@ -5328,7 +5387,7 @@ fieldset.new-account {
 /* A cell breaks a word only when it must (not `anywhere`): a column is never narrower than its
    longest word, so a date, a state or a path does not go one letter a line (20.1). */
 .markdown :is(th, td) {
-  padding: 3px var(--space-4);
+  padding: var(--space-2) var(--space-4);
   border: var(--border-w) solid var(--border);
   overflow-wrap: break-word;
 }
@@ -5371,7 +5430,7 @@ fieldset.new-account {
   width: 4px;
   height: 8px;
   border: solid var(--on-accent);
-  border-width: 0 2px 2px 0;
+  border-width: 0 var(--border-w-thick) var(--border-w-thick) 0;
   transform: rotate(45deg);
 }
 
@@ -5428,7 +5487,7 @@ fieldset.new-account {
 .pulls-bar .ghost:not(.icon) {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--proto-5);
   flex: none;
   /* Not the right panel's 24 px icon width: it would clip "← Pull requests" (10.1). */
   width: auto;
@@ -5492,12 +5551,12 @@ fieldset.new-account {
 }
 
 .pull[data-here="true"] {
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow: inset var(--border-w-thick) 0 0 var(--accent);
 }
 
 .pull-state {
   flex: none;
-  padding: 0 5px;
+  padding: 0 var(--space-3);
   border-radius: var(--radius-sm);
   font-size: var(--fs-meta);
   font-weight: 600;
@@ -5664,7 +5723,7 @@ button.link:hover {
 
 .run-steps {
   margin: 0;
-  padding: 0 0 var(--space-2) 20px;
+  padding: 0 0 var(--space-2) var(--list-indent);
   list-style: none;
 }
 
@@ -5694,7 +5753,7 @@ button.link:hover {
   padding: var(--space-3) var(--space-4);
   overflow: auto;
   border: var(--border-w) solid var(--border-subtle);
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: var(--bg);
   font-family: var(--font-mono);
   font-size: var(--fs-meta);
@@ -5735,7 +5794,7 @@ button.link:hover {
   margin-block: var(--space-4);
   padding: var(--space-3) var(--space-4);
   border: var(--border-w) solid var(--accent);
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: var(--panel);
   color: var(--text);
   font-family: var(--font-mono);
@@ -5761,22 +5820,22 @@ button.link:hover {
 }
 
 .markdown-doc :is(h1, h2, h3, h4, h5, h6) {
-  margin: 22px 0 var(--space-4);
+  margin: var(--space-8) 0 var(--space-4);
   line-height: 1.35;
 }
 
 .markdown-doc h1 {
   padding-bottom: var(--space-3);
   border-bottom: var(--border-w) solid var(--border-subtle);
-  font-size: 20px;
+  font-size: var(--fs-h1);
 }
 
 .markdown-doc h2 {
-  font-size: 16px;
+  font-size: var(--fs-h2);
 }
 
 .markdown-doc h3 {
-  font-size: 14px;
+  font-size: var(--fs-h3);
 }
 
 .markdown-doc :is(h4, h5, h6) {
@@ -5798,7 +5857,7 @@ button.link:hover {
 
 /* A list inside a task starts under its text, past the checkbox. */
 .markdown-doc .task-list-item :is(ul, ol) {
-  padding-left: 42px;
+  padding-left: calc(var(--list-indent) + var(--space-8));
 }
 
 .markdown-doc .task-list-item input {
@@ -5807,7 +5866,7 @@ button.link:hover {
 
 /* An image is never loaded: its alt text, as a chip. */
 .markdown-doc .md-img {
-  padding: 1px var(--space-3);
+  padding: 0 var(--space-3);
   border: var(--border-w) dashed var(--border);
   border-radius: var(--radius);
 }
@@ -5819,11 +5878,11 @@ button.link:hover {
 }
 
 .markdown-doc hr {
-  margin: 20px 0;
+  margin: var(--space-8) 0;
 }
 
 .markdown-doc :not(pre) > code {
-  padding: 1px var(--space-2);
+  padding: 0 var(--space-2);
   border: var(--border-w) solid var(--border-subtle);
   font-family: var(--font-code);
   font-size: var(--fs-code);
@@ -5846,7 +5905,7 @@ button.link:hover {
   background: var(--panel);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px var(--shadow);
+  box-shadow: var(--elevation-popover);
 }
 
 .hover-info {
@@ -6120,7 +6179,7 @@ button.link:hover {
   display: flex;
   align-items: baseline;
   gap: var(--space-4);
-  padding: 5px var(--space-6);
+  padding: var(--space-3) var(--space-6);
   text-align: left;
 }
 
@@ -6157,7 +6216,7 @@ button.link:hover {
 
 .script.running {
   gap: var(--space-4);
-  padding: 3px var(--space-3) 3px 14px;
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
 }
 
 .script-dot {
@@ -6189,7 +6248,7 @@ button.link:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: 3px var(--space-3) 3px var(--space-6);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
 }
 
 :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-row {
@@ -6204,7 +6263,7 @@ button.link:hover {
   min-width: 120px;
   display: flex;
   align-items: center;
-  gap: 1px;
+  gap: var(--space-1);
   height: 24px;
   padding: 0 var(--space-1) 0 var(--space-4);
   background: var(--bg);
@@ -6421,8 +6480,8 @@ button.link:hover {
 }
 
 .drive-action:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  outline: var(--border-w-thick) solid var(--focus);
+  outline-offset: var(--border-w);
 }
 
 .watched-label {
@@ -6448,9 +6507,9 @@ button.link:hover {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px 4px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-6);
+  border-bottom: var(--border-w) solid var(--border-subtle);
   background: var(--panel);
   font-size: var(--fs-small);
   color: var(--text-2);
@@ -6469,8 +6528,8 @@ button.link:hover {
 
 /* A plugin grammar stopped (31.2b): why its file shows plain text, above the text. */
 .grammar-stopped {
-  padding: 4px 8px 4px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-6);
+  border-bottom: var(--border-w) solid var(--border-subtle);
   background: var(--panel);
   font-family: var(--font-sans);
   font-size: var(--fs-small);
@@ -6484,7 +6543,7 @@ button.link:hover {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-3);
   font-variant-numeric: tabular-nums;
 }
 
@@ -6508,8 +6567,8 @@ button.link:hover {
   max-height: 50vh;
   overflow: auto;
   margin: 0;
-  padding: 8px;
-  border: 1px solid var(--border-subtle);
+  padding: var(--space-4);
+  border: var(--border-w) solid var(--border-subtle);
   border-radius: var(--radius);
   background: var(--bg);
   font-family: var(--font-mono);
@@ -6522,7 +6581,7 @@ button.link:hover {
 .code-servers {
   display: grid;
   grid-template-columns: minmax(96px, auto) auto minmax(0, 1fr) auto;
-  gap: 6px 12px;
+  gap: var(--space-3) var(--space-6);
   align-items: baseline;
 }
 
@@ -6544,7 +6603,7 @@ button.link:hover {
 .code-project {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 12px;
+  gap: var(--space-6);
   align-items: center;
 }
 
@@ -6737,13 +6796,13 @@ button.link:hover {
   background: var(--panel);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px var(--shadow);
+  box-shadow: var(--elevation-popover);
 }
 
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete.completion-popup > ul {
   min-width: 240px;
   max-width: min(560px, 90vw);
-  max-height: calc(12 * (var(--lh-code) + 2px) + 2 * var(--space-1));
+  max-height: calc(12 * (var(--lh-code) + 2 * var(--row-pad)) + 2 * var(--space-1));
   padding: var(--space-1) 0;
   font-family: var(--font-code);
   font-size: var(--fs-code);
@@ -6752,7 +6811,7 @@ button.link:hover {
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete.completion-popup > ul > li {
   display: flex;
   align-items: baseline;
-  padding: 1px var(--space-3);
+  padding: var(--row-pad) var(--space-3);
   line-height: var(--lh-code);
   color: var(--text);
 }
@@ -6771,7 +6830,7 @@ button.link:hover {
 }
 
 .completion-popup .cm-completionMatchedText {
-  font-weight: 700;
+  font-weight: bold;
   text-decoration: none;
 }
 
@@ -6804,7 +6863,7 @@ button.link:hover {
   color: var(--text);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px var(--shadow);
+  box-shadow: var(--elevation-popover);
 }
 
 /* Docs that are one code block (a keyword's, its detail alone): the code on the box's own
@@ -6899,7 +6958,7 @@ button.link:hover {
 
 .plugin-badge {
   flex: none;
-  padding: 0 5px;
+  padding: 0 var(--space-3);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-sm);
   font-size: var(--fs-meta);
@@ -6999,7 +7058,7 @@ button.link:hover {
 .plugin-view-error-icon {
   flex: none;
   display: inline-flex;
-  margin-top: 2px;
+  margin-top: var(--space-1);
   color: var(--state-permission);
 }
 

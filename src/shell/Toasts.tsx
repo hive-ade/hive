@@ -1,11 +1,13 @@
 import { XIcon } from "@phosphor-icons/react";
-import { useEffect } from "react";
+import { type CSSProperties, useEffect } from "react";
 import { dismissNotice, type Notice, useHive } from "../store";
 import { ICON } from "./icons";
 import { UpdateCountdown } from "./UpdateSlot";
 
-/** How long a confirmation ("info") shows; its fade (styles.css) ends then. */
+/** How long a confirmation ("info") shows; its fade (styles.css, `--toast-life`) ends then. */
 export const INFO_MS = 4000;
+
+const LIFE = { "--toast-life": `${INFO_MS}ms` } as CSSProperties;
 
 function Toast({ notice: { id, kind, text } }: { notice: Notice }) {
   useEffect(() => {
@@ -14,7 +16,7 @@ function Toast({ notice: { id, kind, text } }: { notice: Notice }) {
     return () => clearTimeout(timer);
   }, [id, kind]);
   return (
-    <div className="toast" data-kind={kind}>
+    <div className="toast" data-kind={kind} style={LIFE}>
       <span className="toast-text">{text}</span>
       <button
         type="button"

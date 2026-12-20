@@ -30,6 +30,9 @@ test("a confirmation fades after INFO_MS; an error stays until its × is clicked
     t.getAttribute("data-kind"),
   );
   expect(kinds).toEqual(["error", "info"]);
+  // The fade (styles.css) ends when the timer does: the toast carries the same life.
+  const info = screen.getByText("Copied /w").parentElement as HTMLElement;
+  expect(info.style.getPropertyValue("--toast-life")).toBe(`${INFO_MS}ms`);
   act(() => jest.advanceTimersByTime(INFO_MS - 1));
   expect(texts()).toEqual(["Cannot copy the path: denied", "Copied /w"]);
   act(() => jest.advanceTimersByTime(1));
