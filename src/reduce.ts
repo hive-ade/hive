@@ -1,4 +1,3 @@
-import { ranBefore } from "./persist";
 import { actionFailed, viewRendered } from "./pluginViews";
 import type {
   ChangedFile,
@@ -63,18 +62,6 @@ const KEYMAP_NOTICE = "The keymap has";
 function waitingSlot(version: string, agents: number, seconds: number | null): UpdateSlot {
   if (seconds === null) return { phase: "waiting", version, agents };
   return seconds > 0 ? { phase: "countdown", version, seconds } : { phase: "restarting", version };
-}
-
-/**
- * "Hive updated to vX" (33.17), once, when the local service this window ran last had another
- * version (the page's `localStorage`, `ranBefore`): a restart that updated is not mistaken for
- * one that did not. Nothing the first time, nor on a reconnect.
- */
-function updatedNotice(s: HiveState, version: string): Partial<HiveState> {
-  const before = ranBefore(version);
-  return before === null || before === version
-    ? {}
-    : withNotice(s, "info", `Hive updated to v${version}`);
 }
 
 // How service data enters the store: `apply` stores what the service sent without deriving
@@ -193,7 +180,6 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
   switch (m.type) {
     case "welcome":
       return {
-        ...(m.host === undefined ? updatedNotice(s, m.version) : {}),
         // A new service's list of the user's mentions comes after, when it has some (29.17).
         mentions: withoutHost(s.mentions, m.host),
         connection: {
@@ -262,9 +248,12 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "update_ready":
       return { update: { phase: "ready", version: m.version }, updateChecking: false };
     case "update_waiting":
-      return { update: waitingSlot(m.version, m.agents, m.seconds) };
+      return { update: waitingSlot(m.version, m.agents, m.seconds), updateChecking: false };
     case "update_cleared":
       return { update: null };
+    case "update_installed":
+      // The app side restarted on the update it installed (33.17).
+      return withNotice(s, "info", `Hive updated to v${m.version}`);
     case "translocated":
       return { translocated: true, ...(m.notice ? { modal: "translocated" as const } : {}) };
     case "update_failed":

@@ -1,4 +1,5 @@
 import { ArrowCircleUpIcon } from "@phosphor-icons/react";
+import { useState } from "react";
 import { openModal, useHive } from "../store";
 import { transport } from "../transport";
 import { CANCEL, Dialog } from "../ui/Dialog";
@@ -43,7 +44,7 @@ export function UpdateSlot() {
     return (
       <button
         type="button"
-        className="update-button"
+        className="update-button waiting"
         title="Update now, or don't update yet"
         onClick={() => openModal("update-waiting")}
       >
@@ -106,19 +107,34 @@ export function UpdateWaitingDialog() {
 
 /**
  * The countdown's notice (33.17): Hive restarts by itself in a few seconds, unless "Not now". It
- * takes no focus: the user may be typing elsewhere.
+ * takes no focus: the user may be typing elsewhere. In the toasts' live region a screen reader
+ * reads it as it starts, with the seconds it starts from, and the restart: not every second.
  */
-export function UpdateCountdown() {
-  const update = useHive((s) => s.update);
-  if (update?.phase !== "countdown") return null;
+function Countdown({ version, seconds }: { version: string; seconds: number }) {
+  const [from] = useState(seconds);
   return (
     <div className="toast" data-kind="update">
-      <span className="toast-text">
-        {`Restarting to update to v${update.version} in ${update.seconds} s`}
+      <span className="sr-only">{`Restarting to update to v${version} in ${from} seconds`}</span>
+      <span className="toast-text" aria-hidden="true">
+        {`Restarting to update to v${version} in ${seconds} s`}
       </span>
       <button type="button" className="toast-action" onClick={cancelUpdate}>
         Not now
       </button>
     </div>
   );
+}
+
+/** The update's notice: its countdown, then its restart. */
+export function UpdateCountdown() {
+  const update = useHive((s) => s.update);
+  if (update?.phase === "restarting") {
+    return (
+      <div className="toast" data-kind="update">
+        <span className="toast-text">{`Restarting to update to v${update.version}…`}</span>
+      </div>
+    );
+  }
+  if (update?.phase !== "countdown") return null;
+  return <Countdown version={update.version} seconds={update.seconds} />;
 }

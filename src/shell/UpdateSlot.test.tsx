@@ -4,7 +4,6 @@ import { notice, noticeKind } from "../../test/notice";
 import { LINK_DOWN, unsent } from "../../test/unsent";
 import { App } from "../App";
 import { runMenuItem } from "../menu";
-import { ranBefore } from "../persist";
 import type { ServiceMessage } from "../protocol";
 import { apply } from "../reduce";
 import { initialState, useHive } from "../store";
@@ -136,9 +135,17 @@ test("the countdown shows in the slot and a notice whose Not now stops it", () =
   shown(waiting(0, 10));
   expect(slot()).toBe("Restarting to update in 10 s");
   const toast = document.querySelector('.toast[data-kind="update"]');
-  expect(toast?.textContent).toBe("Restarting to update to v0.2.0 in 10 sNot now");
+  const shownText = () => toast?.querySelector(".toast-text");
+  const readText = () => toast?.querySelector(".sr-only")?.textContent;
+  expect(shownText()?.textContent).toBe("Restarting to update to v0.2.0 in 10 s");
+  // A screen reader reads it once, as it starts: the seconds shown are hidden from it.
+  expect(shownText()?.getAttribute("aria-hidden")).toBe("true");
+  expect(readText()).toBe("Restarting to update to v0.2.0 in 10 seconds");
+  expect(toast?.closest('[aria-live="polite"]')).not.toBeNull();
   act(() => apply(waiting(0, 9)));
   expect(slot()).toBe("Restarting to update in 9 s");
+  expect(shownText()?.textContent).toBe("Restarting to update to v0.2.0 in 9 s");
+  expect(readText()).toBe("Restarting to update to v0.2.0 in 10 seconds");
   // The notice takes no focus.
   expect(document.activeElement).toBe(document.body);
   // Another dialog stays open; the waiting one would close.
@@ -151,10 +158,12 @@ test("the countdown shows in the slot and a notice whose Not now stops it", () =
   fireEvent.click(slotButton() as HTMLButtonElement);
   const dialog = screen.getByRole("dialog", { name: "Update Hive?" });
   expect(dialog.textContent).toContain("Hive restarts to update to v0.2.0 in 9 s.");
-  // The countdown over: restarting, no notice.
+  // The countdown over: restarting, which the notice says (and a screen reader reads).
   act(() => apply(waiting(0, 0)));
   expect(slot()).toBe("Restarting…");
-  expect(document.querySelector('.toast[data-kind="update"]')).toBeNull();
+  const restarting = document.querySelector('.toast[data-kind="update"]');
+  expect(restarting?.textContent).toBe("Restarting to update to v0.2.0…");
+  expect(restarting?.querySelector("[aria-hidden]")).toBeNull();
   expect(dialog.textContent).toContain("Hive restarts to update to v0.2.0 when you choose.");
   cancel.mockRestore();
 });
@@ -189,44 +198,19 @@ test("a failure brings the button back; a wait or a stop that cannot be sent say
   restore();
 });
 
-test("after a restart onto another version, one notice says so", () => {
+test("the app side's word that it restarted on an update is one notice", () => {
   render(<App />);
-  // The first run: nothing to compare.
-  act(() => apply({ type: "welcome", version: "0.1.0", distro: null }));
-  expect(notice()).toBeNull();
-  // A reconnect to the same version says nothing.
-  act(() => apply({ type: "welcome", version: "0.1.0", distro: null }));
-  expect(notice()).toBeNull();
-  // A remote host's version is not this Mac's.
-  act(() => apply({ type: "welcome", version: "0.3.0", distro: null, host: "gpu" }));
-  expect(notice()).toBeNull();
   act(() => apply({ type: "welcome", version: "0.2.0", distro: null }));
+  expect(notice()).toBeNull();
+  act(() => apply({ type: "update_installed", version: "0.2.0" }));
   expect(notice()).toBe("Hive updated to v0.2.0");
   expect(noticeKind()).toBe("info");
 });
 
-test("the version ran before is kept in the page's storage, and nothing when it cannot be", () => {
-  const storage = new Map<string, string>();
-  let writes = 0;
-  const kept = {
-    getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      writes++;
-      storage.set(key, value);
-    },
-  };
-  expect(ranBefore("0.1.0", kept)).toBeNull();
-  expect(ranBefore("0.2.0", kept)).toBe("0.1.0");
-  expect(storage.get("hive.version")).toBe("0.2.0");
-  // The same version again writes nothing.
-  expect(ranBefore("0.2.0", kept)).toBe("0.2.0");
-  expect(writes).toBe(2);
-  const broken = {
-    getItem: () => {
-      throw new Error("denied");
-    },
-    setItem: () => {},
-  };
-  expect(ranBefore("0.2.0", broken)).toBeNull();
-  expect(ranBefore("0.2.0", null)).toBeNull();
+test("a countdown seen first part way says the seconds it starts from", () => {
+  shown(waiting(0, 4));
+  const toast = document.querySelector('.toast[data-kind="update"]');
+  expect(toast?.querySelector(".sr-only")?.textContent).toBe(
+    "Restarting to update to v0.2.0 in 4 seconds",
+  );
 });

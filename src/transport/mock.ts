@@ -1839,6 +1839,7 @@ export function createMockTransport(
     const welcome = { ...WELCOME, version: updates.version };
     later(failure ?? (mode === "native" ? { ...welcome, distro: null } : welcome));
     if (failure) return;
+    updates.connected();
     settingsAndThemes();
     // The plugins after the themes (31.2a); a reloaded UI keeps the ones it has, and "Tidy bar"
     // (31.2e) is sent with them by `settingsAndThemes`.

@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
+import { pickTheme } from "./theme";
 
 // 33.17 (T4, `docs/spike/smooth-update.md` §6): an update on the mock (`?mock=update`, version
 // 9.9.9) from the check to the restart. The check downloads it with its progress in the title
@@ -78,3 +79,34 @@ test("with no agent at risk the button restarts at once", async ({ page }) => {
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText("Hive updated to v9.9.9")).toBeVisible({ timeout: 10_000 });
 });
+
+/** Shows the app side's `message` as if it came, through the page's own reducer. */
+async function shown(page: Page, message: object) {
+  await page.evaluate(async (message) => {
+    const url = "/src/reduce.ts";
+    const { apply } = await import(/* @vite-ignore */ url);
+    apply(message);
+  }, message);
+}
+
+for (const theme of ["one-dark", "one-light"]) {
+  test(`the update's download, wait and countdown read clearly in ${theme} (WCAG AA)`, async ({
+    page,
+  }) => {
+    await page.goto("/?mock=update");
+    await expect(page.getByRole("button", { name: "Restart to update to v9.9.9" })).toBeVisible();
+    await pickTheme(page, theme);
+    const version = "9.9.9";
+    await shown(page, { type: "update_downloading", version, percent: 42 });
+    await expect(page.locator(".update-status")).toHaveText("Downloading v9.9.9… 42%");
+    await expectNoAxeViolations(page, [".update-status"]);
+    await shown(page, { type: "update_waiting", version, agents: 2, seconds: null });
+    const slot = page.getByRole("button", { name: "Updating when 2 agents finish" });
+    await expect(slot).toBeVisible();
+    await expectNoAxeViolations(page, [".update-button"]);
+    await shown(page, { type: "update_waiting", version, agents: 0, seconds: 5 });
+    const notice = page.locator('.toast[data-kind="update"]');
+    await expect(notice.getByRole("button", { name: "Not now" })).toBeVisible();
+    await expectNoAxeViolations(page, [".update-button", '.toast[data-kind="update"]']);
+  });
+}

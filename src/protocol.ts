@@ -88,6 +88,7 @@ export type ServiceMessage =
   | { type: "update_waiting"; version: string; agents: number; seconds: number | null }
   // From the app side (Rust, 33.17): a download ended with nothing to offer: the slot empties.
   | { type: "update_cleared" }
+  | { type: "update_installed"; version: string }
   // From the app side (Rust): macOS runs the app translocated (17.10), so updates cannot
   // install; `notice` on the first UI of the run only.
   | { type: "translocated"; notice: boolean }

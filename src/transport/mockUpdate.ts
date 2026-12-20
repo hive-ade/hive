@@ -4,7 +4,8 @@ import type { AgentState, ServiceMessage } from "../protocol";
 // 9.9.9. A check downloads it in steps (`update_downloading`) then offers it (`update_ready`);
 // "Update now" restarts at once, "Update when they finish" waits for the agents mid-turn and
 // counts down first (`update_waiting`), and "Not now" stops the wait. The restart reloads the
-// page as the updated version: its `welcome` says 9.9.9 and nothing more is offered.
+// page as the updated version: its `welcome` says 9.9.9, its first connection is told
+// `update_installed`, and nothing more is offered.
 
 /** The version `?mock=update` offers. */
 export const MOCK_RELEASE = "9.9.9";
@@ -16,6 +17,8 @@ export const MOCK_TICK_MS = 200;
 export const COUNTDOWN = 10;
 /** Where the page remembers, across the fake restart's reload, that it updated. */
 const UPDATED = "hive.mock.updated";
+/** Whether the page reloaded by the fake restart is still to be told it updated. */
+const TOLD = "hive.mock.updated.told";
 
 /** The states an update waits for (33.17): mid-turn, as `AgentState::writes`. */
 const MID_TURN = new Set<AgentState>([
@@ -33,6 +36,7 @@ export const midTurn = (states: Iterable<AgentState>) =>
 /** The fake restart: the page reloads as the updated version. */
 function reload(): void {
   sessionStorage.setItem(UPDATED, MOCK_RELEASE);
+  sessionStorage.setItem(TOLD, "1");
   location.reload();
 }
 
@@ -40,7 +44,7 @@ export type MockUpdatesOptions = {
   /** The fake restart; reloads the page as the updated version when left out. */
   restart?: () => void;
   /** Where the fake restart left its mark; the page's `sessionStorage` when left out. */
-  storage?: Pick<Storage, "getItem">;
+  storage?: Pick<Storage, "getItem" | "removeItem">;
 };
 
 export type MockUpdates = {
@@ -51,6 +55,8 @@ export type MockUpdates = {
   cancel(): void;
   /** The agents' states changed: a wait for them looks again. */
   changed(): void;
+  /** The page connected: after the fake restart, the first is told `update_installed`. */
+  connected(): void;
 };
 
 /**
@@ -149,5 +155,10 @@ export function mockUpdates(
       show({ type: "update_ready", version });
     },
     changed: look,
+    connected() {
+      if (storage.getItem(TOLD) === null) return;
+      storage.removeItem(TOLD);
+      send({ type: "update_installed", version });
+    },
   };
 }

@@ -37,26 +37,6 @@ export function savedWidths(storage: Pick<Storage, "getItem"> | null = safeStora
   }
 }
 
-/** Where the version of the last local service this window ran is kept (33.17). */
-const VERSION = "hive.version";
-
-/**
- * The version this window's local service had last time, replaced by `version` (33.17): null the
- * first time, or when the storage cannot be read.
- */
-export function ranBefore(
-  version: string,
-  storage: Pick<Storage, "getItem" | "setItem"> | null = safeStorage(),
-): string | null {
-  try {
-    const before = storage?.getItem(VERSION) ?? null;
-    if (before !== version) storage?.setItem(VERSION, version);
-    return before;
-  } catch {
-    return null;
-  }
-}
-
 export function safeStorage(): Storage | null {
   try {
     return window.localStorage;

@@ -140,11 +140,19 @@ test("not now stops the countdown and offers the update again; update now ends a
 
 test("after its restart the page is the updated version, and nothing more is offered", () => {
   sessionStorage.setItem("hive.mock.updated", MOCK_RELEASE);
+  sessionStorage.setItem("hive.mock.updated.told", "1");
   const u = updates();
   expect(u.it.version).toBe(MOCK_RELEASE);
+  // Its first connection is told it updated; a reconnection is not.
+  u.it.connected();
+  u.it.connected();
   u.it.check(false);
   u.it.check(true);
-  expect(u.sent).toEqual([{ type: "update_checked", error: null }]);
+  expect(u.sent).toEqual([
+    { type: "update_installed", version: MOCK_RELEASE },
+    { type: "update_checked", error: null },
+  ]);
+  expect(sessionStorage.getItem("hive.mock.updated.told")).toBeNull();
 });
 
 test("the default restart marks the page updated and reloads it", () => {
@@ -165,6 +173,7 @@ test("the default restart marks the page updated and reloads it", () => {
   }
   expect(reload).toHaveBeenCalledTimes(1);
   expect(sessionStorage.getItem("hive.mock.updated")).toBe(MOCK_RELEASE);
+  expect(sessionStorage.getItem("hive.mock.updated.told")).toBe("1");
 });
 
 test("the agents mid-turn are those working or waiting on a dialog", () => {
