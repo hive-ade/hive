@@ -1,12 +1,12 @@
 # The design system, measured (33.1)
 
-What the code draws with, measured against `docs/ui-reference.md` (the tokens' reference) and `docs/prototype/` (#32), with every value that was off its scale put on it. Every rule of `src/styles.css` now takes its measures from tokens, and `src/tokens.test.ts` keeps it so: a later change that writes a raw padding, font size, radius, border width, shadow, duration or colour fails `bun test`.
+What the code draws with, measured against `docs/ui-reference.md` (the tokens' reference) and `docs/prototype/` (#32), with every value that was off its scale put on it. Every padding, margin, gap, font size and weight, radius, border and outline width, shadow, duration and colour of `src/styles.css` now comes from a token, and so does every token a rule defines for itself; `src/tokens.test.ts` keeps it so, and a later change that writes one of these raw fails `bun test`. Widths, heights, line heights and offsets are not guarded: a fixed width of a dialog or a column is that element's own and stays written in its rule.
 
 Tokens live in two `:root` blocks of `src/styles.css`: the first holds the keys a theme sets (One Dark's values, `src/theme.test.ts` keeps it equal to the service's One Dark; every key is in `docs/themes.md`); the second holds the measures no theme sets (named layout sizes, elevations, durations, the prototype's own steps). The inventory of screens and states is [inventory.md](inventory.md).
 
 ## How it was measured
 
-- **Style sheet:** `src/tokens.test.ts` parses `src/styles.css` (every declaration with its selector and line) and lists every value that is not a token: paddings, margins and gaps; font sizes and weights; radii; border, outline and shadow geometry; transition and animation durations; colours. At the start of 33.1 it listed 148 declarations, three tokens used but never defined (two set from code, one dead fallback) and four icon sizes off the scale; now none.
+- **Style sheet:** `src/tokens.test.ts` parses `src/styles.css` (every declaration with its selector and line) and lists every value that is not a token: paddings, margins and gaps; font sizes and weights (`bold` only in code, Hive Mono's); radii; border, outline and shadow geometry; transition and animation durations; colours; and a raw length in a token a rule defines for itself (outside the two `:root`s). Widths, heights, line heights and offsets are left out. At the start of 33.1 it listed 148 declarations, three tokens used but never defined (two set from code, one dead fallback) and four icon sizes off the scale; now none.
 - **Components:** the inline `style` of every component (`grep style={{ src`) and every icon's `size`.
 - **Colours:** the contrast of each text colour on each surface, in both themes, with `src/contrast.ts` (WCAG 2.2: 4.5:1 for text, 3:1 for large text and for non-text such as icons, borders and focus rings).
 
@@ -23,8 +23,9 @@ Tokens live in two `:root` blocks of `src/styles.css`: the first holds the keys 
 | `--traffic-lights-w` | 70 | Room for macOS' window buttons |
 | `--icon` | 14 | The icon scale's base, for a measure that lines up under an icon (`calc(var(--space-4) + var(--icon) + var(--space-3))`) |
 | `--scrollbar-w` / `--scrollbar-inset` | 10 / 3 | The scrollbar and its thumb's transparent edge (D20.5) |
-| `--dialog-top` | 120 | A dialog's place from the top; the picker sets 44 and Settings 80, and the connection block uses it too (before: its own 120px) |
-| `--stepper-w` (in `.stepper`) | 22 | A number field's up and down buttons, and the room its text leaves them |
+| `--dialog-top`, `--dialog-top-settings`, `--dialog-top-picker` | 120, 80, 44 | A dialog's place from the top; Settings and the picker set theirs from the other two, and the connection block uses it too (before: its own 120px) |
+| `--tree-line-x` | 5 | A subagent's tree line right of its agent's indent: `--line` is `calc(var(--indent-agent) + var(--tree-line-x))`, plus `--indent-step` per level in a group or a review (before: 45, 59 and 73px written out) |
+| `--stepper-w` | 22 | A number field's up and down buttons, and the room its text leaves them |
 
 ### Type
 
@@ -132,7 +133,7 @@ What it means:
 
 ### Radius
 
-`--radius-sm` 3, `--radius` 4, `--radius-md` 6, `--radius-lg` 8, `50%` for a circle, `0`. Before: seven raw radii (2, 4 and 8px): the table's sheet, a run's log and the Markdown block editor now take `--radius`; the bell's count and a search result's count, pills 15–16px high, `--radius-lg`; the tab's progress bar and a search match `--radius-sm` (on a 4px bar both draw a 2px round end, as before).
+`--radius-sm` 3, `--radius` 4, `--radius-md` 6, `--radius-lg` 8, `50%` for a circle, `0`. Before: seven raw radii (2, 4 and 8px): the table's sheet, a run's log and the Markdown block editor now take `--radius`; the bell's count and a search result's count, pills 15–16px high, `--radius-lg`; the tab's progress bar `--radius-sm` (on a 4px bar it draws a 2px round end, as before); a search match's mark, 2px → `--radius-sm` (3px, a pixel rounder; listed in What was fixed).
 
 ### Borders, focus rings and elevation
 
@@ -180,12 +181,13 @@ Each change keeps the look's intent; most move a thing by one or two pixels. The
 | Scripts rows | `5px 12px` → `var(--space-3) var(--space-6)`; a running script's `3px 6px 3px 14px` → `var(--space-1) var(--space-3) var(--space-1) var(--space-6)` | [before](tokens/panel-scripts-row-hover-dark-before.webp) · [after](tokens/panel-scripts-row-hover-dark-after.webp) |
 | The editor's conflict banner | `5px 8px 5px 12px` → `var(--space-3) var(--space-4) var(--space-3) var(--space-6)` | [before](tokens/editor-conflict-changed-dark-before.webp) · [after](tokens/editor-conflict-changed-dark-after.webp) |
 | The connection block's card | `16px 20px` → `var(--space-7)`; its top `120px` → `var(--dialog-top)` | [before](tokens/dialogs-connection-disconnected-dark-before.webp) · [after](tokens/dialogs-connection-disconnected-dark-after.webp) |
+| A search match's mark (the Files view's contents results) | `border-radius: 2px` → `var(--radius-sm)` (3px) | [before](tokens/panel-files-contents-results-dark-before.webp) · [after](tokens/panel-files-contents-results-dark-after.webp) |
 | The rail's separators | `margin: 3px 0` → `var(--space-2) 0` | [before](tokens/panel-rail-files-selected-dark-before.webp) · [after](tokens/panel-rail-files-selected-dark-after.webp) |
 | A comment's text field | `3px 8px` → `var(--space-1) var(--space-4)`: with its border, exactly its 24px | [before](tokens/panel-comments-editing-dark-before.webp) · [after](tokens/panel-comments-editing-dark-after.webp) |
 | A Markdown document: headings' top margin 22px, the rule's 20px → `--space-8`; inline code `1px 4px` and the panel's `0 3px` → `0 var(--space-2)`; a nested task list 42px → `calc(var(--list-indent) + var(--space-8))` | | [before](tokens/editor-markdown-preview-dark-before.webp) · [after](tokens/editor-markdown-preview-dark-after.webp) |
 | The host-down overlay's text | `8px 14px` → `var(--space-4) var(--space-7)` | [before](tokens/terminals-remote-host-down-dark-before.webp) · [after](tokens/terminals-remote-host-down-dark-after.webp) |
 
-Without a picture of their own (a pixel or none): the completion list's rows, `1px 6px` → `var(--row-pad) var(--space-3)` with `--row-pad` named once with the list's `max-height` (twelve rows of `--lh-code` and two `--row-pad`, which wrote `2px` itself), and its matched letters `700` → `bold` (Hive Mono has a bold), the same look; an icon's `margin-top: 1px` → `var(--space-1)` beside an 18px line (the agent state's, a usage alert's; centred now), the find bars' `3px` → `var(--space-1)`, the find field's `1px` gap → `var(--space-1)`, a toast's text `3px` → `--proto-3`, the seen label's `5px` gap → `var(--space-3)`, the Markdown table cells' `3px 8px` → `var(--space-2) var(--space-4)`, an image chip's `1px` → `0`, release notes' 18px list indent → `--list-indent` (20px), raw values that were already on the scale written as tokens (the language servers' status line and log, `4px 8px 4px 12px`, `6px`, `8px`, `12px`), the bell's count 700 → 600, radii 2, 4 and 8px → `--radius-sm`, `--radius`, `--radius-lg`.
+Without a picture of their own (a pixel or none): the completion list's rows, `1px 6px` → `var(--row-pad) var(--space-3)` with `--row-pad` (1px, in the second `:root`) shared with the list's `max-height` (twelve rows of `--lh-code` and two `--row-pad`, which wrote `2px` itself), and its matched letters `700` → `bold` (Hive Mono has a bold), the same look; an icon's `margin-top: 1px` → `var(--space-1)` beside an 18px line (the agent state's, a usage alert's; centred now), the find bars' `3px` → `var(--space-1)`, the find field's `1px` gap → `var(--space-1)`, a toast's text `3px` → `--proto-3`, the seen label's `5px` gap → `var(--space-3)`, the Markdown table cells' `3px 8px` → `var(--space-2) var(--space-4)`, an image chip's `1px` → `0`, release notes' 18px list indent → `--list-indent` (20px), raw values that were already on the scale written as tokens (the language servers' status line and log, `4px 8px 4px 12px`, `6px`, `8px`, `12px`), the bell's count 700 → 600, radii 4 and 8px → `--radius`, `--radius-lg`.
 
 The e2e screenshot baselines these changes move were taken again: the Markdown document and its task list (`e2e/markdown.e2e.ts`), the PR view scrolled (`e2e/mac-look.e2e.ts`) and the split bar (`e2e/split.e2e.ts`, the close cross), on macOS here and on Linux in Playwright's `v1.65.0-noble` container.
 
@@ -213,6 +215,6 @@ The e2e screenshot baselines these changes move were taken again: the Markdown d
 ### For the area passes
 
 - The Files and Diff trees indent in TypeScript (`src/shell/RightPanel.tsx`, `FileRow`: `8 + depth × 14`, `13`, `18 + indent`, `6 + indent` as inline styles); moving them to CSS on the indent tokens changes `RightPanel.test.tsx`'s assertions, so it is left to 33.6.
-- The theme keys `--git-modified` and `--git-renamed` are read by nothing since the Diff colours (28.6) took over; they stay in the theme file's API. For 33.16 or the human.
+- The theme keys `--git-modified` and `--git-renamed` are no rule's since the Diff colours (28.6) took over, but plugin views still read them: a plugin's file icon tinted `modified` or `renamed` (`docs/plugins.md`, `crates/hive/src/plugins/view.rs`, `src/shell/pluginIcons.tsx`). They stay.
 - Placeholders of the find bars are `--text-4` (2.07:1); disabled items are too (WCAG exempts them). For 33.9.
 - The area notes in [inventory.md](inventory.md) ("Seen while capturing") are leads for each pass, not fixed here.

@@ -53,7 +53,13 @@ function declarations(css: string): Declaration[] {
 
 const sheet = declarations(readFileSync(join(import.meta.dir, "styles.css"), "utf8"));
 /** The rules' own declarations: not a token's definition, not a font's file. */
-const rules = sheet.filter((d) => !d.property.startsWith("--") && d.selector !== "@font-face");
+const rulesOf = (found: Declaration[]) =>
+  found.filter((d) => !d.property.startsWith("--") && d.selector !== "@font-face");
+const rules = rulesOf(sheet);
+
+/** A token defined by a rule for its own element, not by one of the two `:root`s of the scales. */
+const localTokens = (found: Declaration[]) =>
+  found.filter((d) => d.property.startsWith("--") && !/^:root(\[|$)/.test(d.selector));
 
 /** `found` as lines to read in a failure: where, and what. */
 const lines = (found: Declaration[]) =>
@@ -61,6 +67,16 @@ const lines = (found: Declaration[]) =>
 
 /** A length written as a number: `5px`, `1.5em`; `0px` (inside a `calc`) is no length. */
 const RAW_LENGTH = /(?<![\w.-])(?!0px)\d*\.?\d+(px|r?em|ch)\b/;
+/** A token cut off its scale: multiplied by a fraction or divided (`var(--space-1) * 2.5`, `/ 2`). */
+const OFF_STEP = /var\(--[a-z0-9-]+\)\s*(\*\s*\d*\.\d+|\/\s*\d)/;
+const raw = (value: string) => RAW_LENGTH.test(value) || OFF_STEP.test(value);
+
+const SPACING = /^(padding|margin)(-(top|right|bottom|left|inline|block))?$|^(row-|column-)?gap$/;
+/** Paddings, margins and gaps off the spacing scale. */
+const rawSpacing = (found: Declaration[]) =>
+  rulesOf(found).filter((d) => SPACING.test(d.property) && raw(d.value));
+/** Tokens a rule defines with a raw length: a measure of its own belongs in the second `:root`. */
+const rawLocalTokens = (found: Declaration[]) => localTokens(found).filter((d) => raw(d.value));
 
 test("the parser reads declarations, their selectors and their lines", () => {
   const css =
@@ -72,9 +88,22 @@ test("the parser reads declarations, their selectors and their lines", () => {
 });
 
 test("every padding, margin and gap is a step of the spacing scale or a named measure", () => {
-  const spacing = /^(padding|margin)(-(top|right|bottom|left|inline|block))?$|^(row-|column-)?gap$/;
-  const raw = rules.filter((d) => spacing.test(d.property) && RAW_LENGTH.test(d.value));
-  expect(lines(raw)).toEqual([]);
+  expect(lines(rawSpacing(sheet))).toEqual([]);
+});
+
+test("a token a rule defines for itself takes its measure from the scales too", () => {
+  expect(lines(rawLocalTokens(sheet))).toEqual([]);
+});
+
+test("a raw measure hidden in a rule's own token, or a step cut off its scale, is caught", () => {
+  const probe = declarations(
+    ".probe-b { --my-pad: 5px; padding: var(--my-pad); margin: calc(var(--space-1) * 2.5) }",
+  );
+  expect(lines(rawLocalTokens(probe))).toEqual(["1: .probe-b { --my-pad: 5px }"]);
+  expect(lines(rawSpacing(probe))).toEqual(["1: .probe-b { margin: calc(var(--space-1) * 2.5) }"]);
+  // The scales' own `:root`s define the measures; a theme's `:root[…]` may too.
+  const scales = declarations(':root { --x: 5px }\n:root[data-appearance="light"] { --y: 1px }');
+  expect(rawLocalTokens(scales)).toEqual([]);
 });
 
 test("every font size is a step of the type scale", () => {
@@ -85,11 +114,14 @@ test("every font size is a step of the type scale", () => {
 });
 
 test("every font weight is one the bundled fonts have", () => {
-  // IBM Plex Sans and Mono ship 400, 500 and 600; `bold` is Hive Mono's, in code.
+  // IBM Plex Sans and Mono ship 400, 500 and 600; `bold` is Hive Mono's, in code only: the syntax
+  // tokens and the completion list's matched letters.
+  const code = /^\.tok-|\.cm-completionMatchedText$/;
   const off = rules.filter(
     (d) =>
       d.property === "font-weight" &&
-      !/^(400|500|600|normal|bold|var\(--syn-[a-z]+-weight\))$/.test(d.value),
+      !/^(400|500|600|normal|var\(--syn-[a-z]+-weight\))$/.test(d.value) &&
+      !(d.value === "bold" && code.test(d.selector)),
   );
   expect(lines(off)).toEqual([]);
 });
@@ -177,8 +209,11 @@ function sources(): string[] {
 
 test("every icon is drawn at a size of the icon scale", () => {
   // 10 carets, 12 beside text, 14 the icon, 16 the title bar's, 28 an empty state's.
+  // `size={12}`, a default `({ size = 12 })`, or an object of props `{ size: 14, … }`.
   const sizes = sources().flatMap((source) =>
-    [...source.matchAll(/\bsize=\{(\d+)\}/g)].map((m) => Number(m[1])),
+    [...source.matchAll(/\bsize=\{(\d+)\}|\{\s*size = (\d+)|\bsize: (\d+)/g)].map((m) =>
+      Number(m[1] ?? m[2] ?? m[3]),
+    ),
   );
   expect(sizes.length).toBeGreaterThan(20);
   expect([...new Set(sizes)].sort((a, b) => a - b)).toEqual([10, 12, 14, 16, 28]);
