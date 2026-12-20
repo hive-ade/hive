@@ -37,9 +37,9 @@ The tokens live as CSS custom properties in `src/styles.css`, with One Dark's va
 | `--warning-surface` / `--warning-border` | `rgba(222,193,132,0.10)` / `0.28` | The editor's conflict banner |
 | `--match` | `rgba(222,193,132,0.3)` | Search result highlights in lists |
 | `--backdrop` | `rgba(18,20,24,0.55)` | Behind a modal dialog |
-| `--shadow` / `--shadow-picker` / `--shadow-toast` | `rgba(0,0,0,0.45)` / `0.4` / `0.3` | Shadow colours (dialogs and popovers / the picker / the terminal's search bar); their geometry is each rule's |
+| `--shadow` / `--shadow-picker` / `--shadow-toast` | `rgba(0,0,0,0.45)` / `0.4` / `0.3` | Shadow colours (dialogs and popovers / the picker / the terminal's search bar); their geometry is the `--elevation-*` tokens' (below) |
 
-Since 30.5a no colour outside these tokens is written in `src/styles.css` but the dev-server preview's white page. Other values seen: canvas behind the prototype `#1B1E23` (not used in the app), dialog shadow `0 16px 40px`, picker shadow `0 12px 32px`, pending chip `rgba(222,193,132,0.10)` background (`0.18` hover) and `0.28` border, sidebar resize hover `rgba(71,103,158,0.6)`.
+Since 30.5a no colour outside these tokens is written in `src/styles.css`; a web page's white under the Preview is the token `--page-bg` (33.1). Other values seen: canvas behind the prototype `#1B1E23` (not used in the app), dialog shadow `0 16px 40px`, picker shadow `0 12px 32px`, pending chip `rgba(222,193,132,0.10)` background (`0.18` hover) and `0.28` border, sidebar resize hover `rgba(71,103,158,0.6)`.
 
 ### Agent states (color + Phosphor icon, TODO 7.6)
 
@@ -84,6 +84,8 @@ IBM Plex Sans and IBM Plex Mono, weights 400/500/600, bundled with `@fontsource/
 | `--fs-mono` | 12.5px mono | Worktree and branch names, tabs, text fields |
 | `--fs-meta` | 11px | Time since, row badges, mono metadata |
 | `--fs-kbd` | 10.5px mono | Keyboard hints (`<kbd>`-like chips) |
+| `--fs-badge` | 10px | A badge's count or initials (33.1) |
+| `--fs-h1` / `--fs-h2` / `--fs-h3` | 20 / 16 / 14px | A Markdown document's headings (33.1) |
 | `--fs-button-small` | 11.5px | Small buttons, segmented control, picker footer |
 | `--lh-body` | 18px | Body text's line height |
 | `--fs-code` / `--lh-code` | 12px / 18px | The editor's text (`--font-code`) |
@@ -102,14 +104,17 @@ IBM Plex Sans and IBM Plex Mono, weights 400/500/600, bundled with `@fontsource/
 | `--row-project-h`, `--row-worktree-h`, `--row-subagent-h`, `--row-file-h`, `--row-picker-h`, `--row-branch-h` | 26, 24, 18, 22, 30, 24px | The row heights below |
 | `--button-h` / `--button-ghost-h` | 28px / 24px | Primary and secondary buttons / ghost buttons |
 | `--field-h` | 30px | Text fields and selects |
-| `--space-1` … `--space-8` | 2, 4, 6, 8, 10, 12, 16, 24px | The spacing scale: every padding, margin and gap of one of these sizes (others stay raw) |
+| `--space-1` … `--space-8` | 2, 4, 6, 8, 10, 12, 16, 24px | The spacing scale: every padding, margin and gap is a step of it or a named measure (33.1: the tree's indents, `--list-indent`, the prototype's own 1, 3, 5, 7 and 14px as `--proto-*` where it draws them); `src/tokens.test.ts` keeps every spacing, type, radius, border, shadow, duration and colour on tokens (a rule's own token too; widths and heights are not checked), [design-system.md](review/design/design-system.md) lists them all |
 | `--border-w` / `--focus-w` | 1px / 1px | Every border / focus ring (`0 0 0 var(--focus-w)`) |
+| `--border-w-thick` / `--ring-gap` | 2px / 2px | A selection, drop or toast stripe, an attention outline / the gap before a button's outer focus ring (33.1) |
+| `--elevation-popover`, `--elevation-dialog`, `--elevation-picker`, `--elevation-bar` | `0 8px 24px`, `0 16px 40px`, `0 12px 32px`, `0 4px 12px` | Shadows with their colour token: menus, popovers and toasts / dialogs / the picker / the terminal's search bar (33.1) |
+| `--duration-quick`, `--duration-fade`, `--duration-busy`, `--duration-spin` | 120ms, 300ms, 1.2s, 3s | A dialog gliding into place, a toast fading, the indeterminate progress bar, the working spin (33.1) |
 | `--sidebar-w` | 264px | Sidebar width (resizable 200–440 in the prototype) |
 | `--right-w` | 380px | Right panel width (resizable 280–640), a 36px rail of view icons included (25.3). With the view closed only the rail shows, 36px wide, no icon selected (26.12). Tab order: the rail, then the X, then the view; closed, the rail alone |
 
 Row heights: project 26px, worktree 24px, subagent line 18px, file row 22px, picker row 30px, branch row 24px. Indents: project 6px, worktree 20px, agent 40px, subagent 56px. Buttons: primary/secondary 28px high (empty-state primary 30px), ghost 24px, icon 26×24, window buttons 46px wide. Text fields 30px. Dialog 520px wide, 120px from the top; picker 560px wide, 44px from the top.
 
-Icons (7.7): Phosphor only (`@phosphor-icons/react`), regular weight at 14px (`ICON` in `src/shell/icons.tsx`), `currentColor`, `aria-hidden` when decorative, and an accessible name (`title` or `aria-label`) on icon-only buttons. Exceptions: chevrons and stepper carets 10px bold, inline plus/check beside text 12px, the dialogs' close cross 15px bold, the title bar's update and bell 16px bold, the window buttons light, empty-state icons 28–32px light. Agent states use their own Phosphor set (above). Files and folders in the file tree use `@react-symbols/icons`; the Hive logo is the only hand-drawn SVG. Leading icons go on context-menu items (muted `--text-2`, danger items in their color), settings sections and palette group headings; not on every button.
+Icons (7.7): Phosphor only (`@phosphor-icons/react`), regular weight at 14px (`ICON` in `src/shell/icons.tsx`), `currentColor`, `aria-hidden` when decorative, and an accessible name (`title` or `aria-label`) on icon-only buttons. Exceptions: chevrons and stepper carets 10px bold, inline plus/check beside text 12px, the dialogs' close cross 14px bold, the title bar's update and bell 16px bold, the window buttons light, empty-state icons 28px light (the prototype's). The scale is 10, 12, 14, 16 and 28 (33.1, `src/tokens.test.ts`). Agent states use their own Phosphor set (above). Files and folders in the file tree use `@react-symbols/icons`; the Hive logo is the only hand-drawn SVG. Leading icons go on context-menu items (muted `--text-2`, danger items in their color), settings sections and palette group headings; not on every button.
 
 ## Glossary (PT → EN)
 

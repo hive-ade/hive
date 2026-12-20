@@ -1,0 +1,220 @@
+import { expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import fixture from "./transport/mockThemes.json" with { type: "json" };
+
+// The design system's guard (33.1, docs/review/design/design-system.md): every measure of the
+// style sheet is a token, so a later change cannot bring back a size, a radius or a shadow that
+// belongs to no scale. The theme's tokens are the first `:root` (kept equal to One Dark by
+// `theme.test.ts`); the ones no theme sets are the second.
+
+type Declaration = { line: number; selector: string; property: string; value: string };
+
+/** Every declaration of `css` with the selector (and at-rules) around it, comments left out. */
+function declarations(css: string): Declaration[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+  const found: Declaration[] = [];
+  const around: string[] = [];
+  let piece = "";
+  let line = 1;
+  let start = 1;
+  const declare = () => {
+    const at = piece.indexOf(":");
+    if (at > 0 && around.length > 0) {
+      found.push({
+        line: start,
+        selector: around.join(" | "),
+        property: piece.slice(0, at).trim(),
+        value: piece
+          .slice(at + 1)
+          .replace(/\s+/g, " ")
+          .trim(),
+      });
+    }
+    piece = "";
+  };
+  for (const char of text) {
+    if (char === "\n") line++;
+    if (char === "{") {
+      around.push(piece.replace(/\s+/g, " ").trim());
+      piece = "";
+    } else if (char === "}") {
+      declare();
+      around.pop();
+    } else if (char === ";") {
+      declare();
+    } else {
+      if (piece.trim() === "") start = line;
+      piece += char;
+    }
+  }
+  return found;
+}
+
+const sheet = declarations(readFileSync(join(import.meta.dir, "styles.css"), "utf8"));
+/** The rules' own declarations: not a token's definition, not a font's file. */
+const rulesOf = (found: Declaration[]) =>
+  found.filter((d) => !d.property.startsWith("--") && d.selector !== "@font-face");
+const rules = rulesOf(sheet);
+
+/** A token defined by a rule for its own element, not by one of the two `:root`s of the scales. */
+const localTokens = (found: Declaration[]) =>
+  found.filter((d) => d.property.startsWith("--") && !/^:root(\[|$)/.test(d.selector));
+
+/** `found` as lines to read in a failure: where, and what. */
+const lines = (found: Declaration[]) =>
+  found.map((d) => `${d.line}: ${d.selector} { ${d.property}: ${d.value} }`);
+
+/** A length written as a number: `5px`, `1.5em`; `0px` (inside a `calc`) is no length. */
+const RAW_LENGTH = /(?<![\w.-])(?!0px)\d*\.?\d+(px|r?em|ch)\b/;
+/** A token cut off its scale: multiplied by a fraction or divided (`var(--space-1) * 2.5`, `/ 2`). */
+const OFF_STEP = /var\(--[a-z0-9-]+\)\s*(\*\s*\d*\.\d+|\/\s*\d)/;
+const raw = (value: string) => RAW_LENGTH.test(value) || OFF_STEP.test(value);
+
+const SPACING = /^(padding|margin)(-(top|right|bottom|left|inline|block))?$|^(row-|column-)?gap$/;
+/** Paddings, margins and gaps off the spacing scale. */
+const rawSpacing = (found: Declaration[]) =>
+  rulesOf(found).filter((d) => SPACING.test(d.property) && raw(d.value));
+/** Tokens a rule defines with a raw length: a measure of its own belongs in the second `:root`. */
+const rawLocalTokens = (found: Declaration[]) => localTokens(found).filter((d) => raw(d.value));
+
+test("the parser reads declarations, their selectors and their lines", () => {
+  const css =
+    "a {\n  color: red; /* b { x: y } */\n}\n@media (x) {\n  b:hover {\n    gap: 1px\n  }\n}\n";
+  expect(declarations(css)).toEqual([
+    { line: 2, selector: "a", property: "color", value: "red" },
+    { line: 6, selector: "@media (x) | b:hover", property: "gap", value: "1px" },
+  ]);
+});
+
+test("every padding, margin and gap is a step of the spacing scale or a named measure", () => {
+  expect(lines(rawSpacing(sheet))).toEqual([]);
+});
+
+test("a token a rule defines for itself takes its measure from the scales too", () => {
+  expect(lines(rawLocalTokens(sheet))).toEqual([]);
+});
+
+test("a raw measure hidden in a rule's own token, or a step cut off its scale, is caught", () => {
+  const probe = declarations(
+    ".probe-b { --my-pad: 5px; padding: var(--my-pad); margin: calc(var(--space-1) * 2.5) }",
+  );
+  expect(lines(rawLocalTokens(probe))).toEqual(["1: .probe-b { --my-pad: 5px }"]);
+  expect(lines(rawSpacing(probe))).toEqual(["1: .probe-b { margin: calc(var(--space-1) * 2.5) }"]);
+  // The scales' own `:root`s define the measures; a theme's `:root[…]` may too.
+  const scales = declarations(':root { --x: 5px }\n:root[data-appearance="light"] { --y: 1px }');
+  expect(rawLocalTokens(scales)).toEqual([]);
+});
+
+test("every font size is a step of the type scale", () => {
+  const off = rules.filter(
+    (d) => d.property === "font-size" && !/^(var\(--fs-[a-z0-9-]+\)|inherit)$/.test(d.value),
+  );
+  expect(lines(off)).toEqual([]);
+});
+
+test("every font weight is one the bundled fonts have", () => {
+  // IBM Plex Sans and Mono ship 400, 500 and 600; `bold` is Hive Mono's, in code only: the syntax
+  // tokens and the completion list's matched letters.
+  const code = /^\.tok-|\.cm-completionMatchedText$/;
+  const off = rules.filter(
+    (d) =>
+      d.property === "font-weight" &&
+      !/^(400|500|600|normal|var\(--syn-[a-z]+-weight\))$/.test(d.value) &&
+      !(d.value === "bold" && code.test(d.selector)),
+  );
+  expect(lines(off)).toEqual([]);
+});
+
+test("every corner radius is a radius token, a circle or square", () => {
+  const off = rules.filter(
+    (d) =>
+      d.property.endsWith("radius") &&
+      !d.value.split(" ").every((v) => /^(var\(--radius(-[a-z]+)?\)|50%|0)$/.test(v)),
+  );
+  expect(lines(off)).toEqual([]);
+});
+
+test("every border, outline and shadow takes its widths and its geometry from a token", () => {
+  const drawn = /^(border(-(top|right|bottom|left|width))?|outline(-offset)?|box-shadow)$/;
+  const raw = rules.filter((d) => drawn.test(d.property) && RAW_LENGTH.test(d.value));
+  expect(lines(raw)).toEqual([]);
+});
+
+test("every transition and animation takes its duration from a token", () => {
+  const raw = rules.filter(
+    (d) => /^(transition|animation)$/.test(d.property) && /(?<![\w.-])\d*\.?\d+m?s\b/.test(d.value),
+  );
+  expect(lines(raw)).toEqual([]);
+});
+
+test("no colour is written outside the theme's tokens", () => {
+  const raw = rules.filter((d) => /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?)\(/i.test(d.value));
+  expect(lines(raw)).toEqual([]);
+});
+
+test("the prototype's measures off the scale are used no more than they were", () => {
+  // `--proto-*` (docs/prototype/'s 1, 3, 5, 7 and 14 px, #32) are kept where the prototype draws
+  // them and nowhere new: a new rule takes a step of `--space-*`.
+  const uses = (token: string) =>
+    rules.filter((d) => d.value.includes(`var(--proto-${token})`)).length;
+  expect(uses("1")).toBeLessThanOrEqual(PROTO_USES[1]);
+  expect(uses("3")).toBeLessThanOrEqual(PROTO_USES[3]);
+  expect(uses("5")).toBeLessThanOrEqual(PROTO_USES[5]);
+  expect(uses("7")).toBeLessThanOrEqual(PROTO_USES[7]);
+  expect(uses("14")).toBeLessThanOrEqual(PROTO_USES[14]);
+});
+
+/** How many declarations use each of the prototype's off-scale measures (33.1). */
+const PROTO_USES = { 1: 1, 3: 6, 5: 6, 7: 5, 14: 9 };
+
+test("every token the rules use is defined, and every token defined is used", () => {
+  const defined = new Set(sheet.filter((d) => d.property.startsWith("--")).map((d) => d.property));
+  const used = new Set(
+    sheet.flatMap((d) => [...d.value.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => m[1] as string)),
+  );
+  // Set from a component, for one element: its style attribute, or the editor's own.
+  const fromCode = [
+    "--chip",
+    "--tail",
+    "--toast-life",
+    "--progress",
+    "--drop",
+    "--split",
+    "--dialog-height",
+    "--docs-width",
+    "--docs-height",
+  ];
+  const missing = [...used].filter((name) => !defined.has(name) && !fromCode.includes(name));
+  expect(missing).toEqual([]);
+  // A theme's keys are the theme file's API (28.16), whether a rule reads them or the app does
+  // (the terminal's colours, the presence chips'): only the measures no theme sets must be used.
+  const themeKeys = new Set(Object.keys(fixture.dark["one-dark"].vars));
+  const unused = [...defined].filter((name) => !themeKeys.has(name) && !used.has(name));
+  expect(unused).toEqual([]);
+});
+
+/** The text of every component and module of the app, tests left out. */
+function sources(): string[] {
+  const read = (folder: string): string[] =>
+    readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) return read(path);
+      return /\.tsx?$/.test(entry.name) && !entry.name.includes(".test.")
+        ? [readFileSync(path, "utf8")]
+        : [];
+    });
+  return read(import.meta.dir);
+}
+
+test("every icon is drawn at a size of the icon scale", () => {
+  // 10 carets, 12 beside text, 14 the icon, 16 the title bar's, 28 an empty state's.
+  // `size={12}`, a default `({ size = 12 })`, or an object of props `{ size: 14, … }`.
+  const sizes = sources().flatMap((source) =>
+    [...source.matchAll(/\bsize=\{(\d+)\}|\{\s*size = (\d+)|\bsize: (\d+)/g)].map((m) =>
+      Number(m[1] ?? m[2] ?? m[3]),
+    ),
+  );
+  expect(sizes.length).toBeGreaterThan(20);
+  expect([...new Set(sizes)].sort((a, b) => a - b)).toEqual([10, 12, 14, 16, 28]);
+});

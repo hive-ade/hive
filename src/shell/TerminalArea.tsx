@@ -761,7 +761,7 @@ function NoTerminals({ worktree }: { worktree: string }) {
   return (
     <div className="empty-state">
       <div className="empty-state-content centered">
-        <TerminalWindowIcon size={32} weight="light" aria-hidden="true" />
+        <TerminalWindowIcon size={28} weight="light" aria-hidden="true" />
         <p>No terminal in {name}</p>
         {change && (
           <button

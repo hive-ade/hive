@@ -298,7 +298,7 @@ function SessionRow({ session: x, live, worktree, index, measure, top }: RowProp
         title="Actions"
         onClick={menu}
       >
-        <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
+        <DotsThreeIcon size={16} weight="bold" aria-hidden="true" />
       </button>
     </li>
   );

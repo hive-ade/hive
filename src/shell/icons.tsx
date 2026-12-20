@@ -60,7 +60,7 @@ export const MaximizeIcon = () => <SquareIcon size={12} weight="light" aria-hidd
 
 export const WindowCloseIcon = () => <XIcon size={14} weight="light" aria-hidden="true" />;
 
-export const CloseIcon = () => <XIcon size={15} weight="bold" aria-hidden="true" />;
+export const CloseIcon = () => <XIcon size={14} weight="bold" aria-hidden="true" />;
 
 export const PlusIcon = ({ size = 12 }: { size?: number }) => (
   <PhosphorPlusIcon size={size} aria-hidden="true" />
