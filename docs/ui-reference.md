@@ -20,13 +20,13 @@ The tokens live as CSS custom properties in `src/styles.css`, with One Dark's va
 | `--border` | `#464B57` | Borders ("Borda") |
 | `--border-subtle` | `#363C46` | Inner separators ("sutil") |
 | `--tree-line` | `#4A505C` | Subagent tree lines, Claude Code box border |
-| `--focus` | `#47679E` | Focus ring ("Foco"): `inset 0 0 0 var(--focus-w)` or `0 0 0 var(--focus-w)` |
+| `--focus` | `#74ADE8` | Focus ring ("Foco"): the accent's colour (33.19, changes #4; the prototype's `#47679E` was 2.20:1 on `--panel`), One Light `#3D5BCC`; a theme that sets no `colors.focus` gets its own accent. `inset 0 0 0 var(--focus-w)` on a row, a tab or a ghost button; a text field's is its border in `--focus` and `0 0 0 calc(var(--focus-w) - var(--border-w))` outside it, `--focus-w` in all; a primary or secondary button's is outside it, past `--ring-gap` |
 | `--accent` | `#74ADE8` | Primary action ("Ação primária") |
 | `--accent-hover` | `#8BBBEE` | Primary button hover |
 | `--on-accent` | `#1F2329` | Text on the primary button |
 | `--text` | `#DCE0E5` | Text ("Texto") |
 | `--text-2` | `#A9AFBC` | Secondary text ("Secundário") |
-| `--text-3` | `#878A98` | Tertiary text ("Terciário") |
+| `--text-3` | `#9A9EAB` | Tertiary text ("Terciário"); One Light `#626469`. 33.19 (changes #2): AA on `--bg` and `--panel` in both themes, 3:1 or more on every surface (the prototype's `#878A98` was 3.64:1 on `--panel`) |
 | `--text-4` | `#5D636F` | Breadcrumb separators, diff line numbers, kbd borders |
 | `--active-line` | `rgba(255,255,255,0.04)` | The editor's cursor line and its line number (14.3, the number in `--text`); translucent so a selection under it still shows. One Light: `rgba(0,0,0,0.04)` |
 | `--editor-selection` | `#3E4451` | The editor's and viewer's selected text (15.1), One Dark's own; under the cursor line's `--active-line`. One Light: `#5C78E23D` (Zed's, as the terminal's selection) |
@@ -52,6 +52,8 @@ Since 30.5a no colour outside these tokens is written in `src/styles.css`; a web
 | `--state-subagents` | `#B477CF` | `CirclesThreeIcon` | low |
 | `--state-idle` | `#A1C181` | `CheckCircleIcon` | none |
 | `--state-ended` | `#878A98` | `StopCircleIcon` | none |
+
+One Light's state colours (33.19, changes #3), each 3:1 or more as an icon on `--bg`, `--panel`, `--bar`, `--hover` and `--selected`: permission `#887215`, error `#CB4633`, you `#A06622`, working `#4C6ADF`, subagents `#A449AB`, idle `#527E47`, ended `#717379`; its git colours are the same ones (modified, deleted, renamed, added).
 
 Git status colors in the files panel: modified `#DEC184`, added `#A1C181`, deleted `#D07277` (strikethrough). Diff backgrounds: added `rgba(161,193,129,0.12)`, removed `rgba(208,114,119,0.12)`, hunk header (collapsed lines) `--diff-hunk` `rgba(116,173,232,0.08)` with `--diff-hunk-text` (`#74ADE8`, One Light `#5C78E2`) text.
 
@@ -104,8 +106,8 @@ IBM Plex Sans and IBM Plex Mono, weights 400/500/600, bundled with `@fontsource/
 | `--row-project-h`, `--row-worktree-h`, `--row-subagent-h`, `--row-file-h`, `--row-picker-h`, `--row-branch-h` | 26, 24, 18, 22, 30, 24px | The row heights below |
 | `--button-h` / `--button-ghost-h` | 28px / 24px | Primary and secondary buttons / ghost buttons |
 | `--field-h` | 30px | Text fields and selects |
-| `--space-1` … `--space-8` | 2, 4, 6, 8, 10, 12, 16, 24px | The spacing scale: every padding, margin and gap is a step of it or a named measure (33.1: the tree's indents, `--list-indent`, the prototype's own 1, 3, 5, 7 and 14px as `--proto-*` where it draws them); `src/tokens.test.ts` keeps every spacing, type, radius, border, shadow, duration and colour on tokens (a rule's own token too; widths and heights are not checked), [design-system.md](review/design/design-system.md) lists them all |
-| `--border-w` / `--focus-w` | 1px / 1px | Every border / focus ring (`0 0 0 var(--focus-w)`) |
+| `--space-1` … `--space-8` | 2, 4, 6, 8, 10, 12, 16, 24px | The spacing scale: every padding, margin and gap is a step of it or a named measure (33.1: the tree's indents, `--list-indent`; the prototype's own 1, 3, 5, 7 and 14px went onto the scale in 33.19, changes #1: an icon and its label 6px apart, the dialogs' and the empty state's rhythm 16px, a two-line row's lines 2px apart); `src/tokens.test.ts` keeps every spacing, type, radius, border, shadow, duration and colour on tokens (a rule's own token too; widths and heights are not checked), [design-system.md](review/design/design-system.md) lists them all |
+| `--border-w` / `--focus-w` | 1px / 2px | Every border / the focus ring's thickness (2px since 33.19, changes #4) |
 | `--border-w-thick` / `--ring-gap` | 2px / 2px | A selection, drop or toast stripe, an attention outline / the gap before a button's outer focus ring (33.1) |
 | `--elevation-popover`, `--elevation-dialog`, `--elevation-picker`, `--elevation-bar` | `0 8px 24px`, `0 16px 40px`, `0 12px 32px`, `0 4px 12px` | Shadows with their colour token: menus, popovers and toasts / dialogs / the picker / the terminal's search bar (33.1) |
 | `--duration-quick`, `--duration-fade`, `--duration-busy`, `--duration-spin` | 120ms, 300ms, 1.2s, 3s | A dialog gliding into place, a toast fading, the indeterminate progress bar, the working spin (33.1) |

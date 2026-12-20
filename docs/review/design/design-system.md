@@ -2,7 +2,7 @@
 
 What the code draws with, measured against `docs/ui-reference.md` (the tokens' reference) and `docs/prototype/` (#32), with every value that was off its scale put on it. Every padding, margin, gap, font size and weight, radius, border and outline width, shadow, duration and colour of `src/styles.css` now comes from a token, and so does every token a rule defines for itself; `src/tokens.test.ts` keeps it so, and a later change that writes one of these raw fails `bun test`. Widths, heights, line heights and offsets are not guarded: a fixed width of a dialog or a column is that element's own and stays written in its rule.
 
-Tokens live in two `:root` blocks of `src/styles.css`: the first holds the keys a theme sets (One Dark's values, `src/theme.test.ts` keeps it equal to the service's One Dark; every key is in `docs/themes.md`); the second holds the measures no theme sets (named layout sizes, elevations, durations, the prototype's own steps). The inventory of screens and states is [inventory.md](inventory.md).
+Tokens live in two `:root` blocks of `src/styles.css`: the first holds the keys a theme sets (One Dark's values, `src/theme.test.ts` keeps it equal to the service's One Dark; every key is in `docs/themes.md`); the second holds the measures no theme sets (named layout sizes, elevations, durations). The inventory of screens and states is [inventory.md](inventory.md).
 
 ## How it was measured
 
@@ -17,7 +17,6 @@ Tokens live in two `:root` blocks of `src/styles.css`: the first holds the keys 
 | Token | px | Use |
 |---|---|---|
 | `--space-1` … `--space-8` | 2, 4, 6, 8, 10, 12, 16, 24 | Every padding, margin and gap (theme keys) |
-| `--proto-1`, `--proto-3`, `--proto-5`, `--proto-7`, `--proto-14` | 1, 3, 5, 7, 14 | The prototype's own steps, only where it draws them (26 declarations: the ghost button's `5px` gap and `0 7px 0 5px` padding, the tabs' and agent rows' `7px` gaps, the agent row's `5px` bottom, the two-line rows' `1px`/`3px`, the dialogs' and empty state's `14px` rhythm, the picker's hints, the branch and folder lists' `3px`). `src/tokens.test.ts` lets their count only go down; **changes #1** proposes putting them on the scale |
 | `--indent-project`, `--indent-worktree`, `--indent-agent`, `--indent-subagent`, `--indent-step` | 6, 20, 40, 56, 14 | The tree's indents (prototype); a group's repositories and a review's worktrees add `--indent-step` (before: ten raw lengths, 20 to 84px) |
 | `--list-indent` | 20 | A list's items past their marker: Markdown, the dialogs' steps, a run's steps, release notes (before: 20px four times and 18px once) |
 | `--traffic-lights-w` | 70 | Room for macOS' window buttons |
@@ -26,6 +25,8 @@ Tokens live in two `:root` blocks of `src/styles.css`: the first holds the keys 
 | `--dialog-top`, `--dialog-top-settings`, `--dialog-top-picker` | 120, 80, 44 | A dialog's place from the top; Settings and the picker set theirs from the other two, and the connection block uses it too (before: its own 120px) |
 | `--tree-line-x` | 5 | A subagent's tree line right of its agent's indent: `--line` is `calc(var(--indent-agent) + var(--tree-line-x))`, plus `--indent-step` per level in a group or a review (before: 45, 59 and 73px written out) |
 | `--stepper-w` | 22 | A number field's up and down buttons, and the room its text leaves them |
+
+The prototype's own steps off this scale (1, 3, 5, 7 and 14px, `--proto-*` after 33.1) are gone since 33.19: see [The approved changes](#the-approved-changes-3319).
 
 ### Type
 
@@ -48,7 +49,7 @@ Weights: 400, 500 and 600, the ones IBM Plex Sans and Mono ship bundled; `bold` 
 
 The colours are the theme's tokens only (since 30.5a); the one raw colour left, a web page's white under the Preview (`.page-frame`), is now the token `--page-bg`. The test's exemption for `.preview-frame`, a class that no longer exists, is gone.
 
-Text on each surface (✗ under 3:1, ◐ under 4.5:1):
+Text on each surface (✗ under 3:1, ◐ under 4.5:1), as the built-in themes are since 33.19 (33.1 measured `--text-3` at #878a98 and #74767c, One Light's state and git colours a step lighter and `--focus` at #47679e and #7b80e8; the values before are in [The approved changes](#the-approved-changes-3319)):
 
 #### One Dark
 
@@ -56,7 +57,7 @@ Text on each surface (✗ under 3:1, ◐ under 4.5:1):
 |---|---|---|---|---|---|
 | `--text` #dce0e5 | 10.57 | 9.42 | 7.73 | 8.37 | 6.69 |
 | `--text-2` #a9afbc | 6.37 | 5.68 | 4.66 | 5.05 | 4.03 ◐ |
-| `--text-3` #878a98 | 4.08 ◐ | 3.64 ◐ | 2.99 ✗ | 3.23 ◐ | 2.59 ✗ |
+| `--text-3` #9a9eab | 5.24 | 4.67 | 3.83 ◐ | 4.15 ◐ | 3.32 ◐ |
 | `--text-4` #5d636f | 2.32 ✗ | 2.07 ✗ | 1.70 ✗ | 1.84 ✗ | 1.47 ✗ |
 | `--accent` #74ade8 | 5.93 | 5.28 | 4.34 ◐ | 4.70 | 3.75 ◐ |
 | `--state-permission` #dec184 | 8.05 | 7.18 | 5.89 | 6.38 | 5.10 |
@@ -77,14 +78,13 @@ Text on each surface (✗ under 3:1, ◐ under 4.5:1):
 - `--on-accent` on `--accent`: 6.68
 - `--on-accent` on `--accent-hover`: 7.85
 - `--on-close-hover` on `--close-hover`: 5.66
-- `--text-3` on `--accent-disabled`: 2.62
+- `--text-3` on `--accent-disabled`: 3.36
 - `--presence-ink` on `--presence-0`: 4.94
 - `--on-accent` on `--state-you`: 5.98
 - non-text `--border` on `--panel`: 1.43 (under 3:1)
 - non-text `--border` on `--bg`: 1.60 (under 3:1)
 - non-text `--border-subtle` on `--panel`: 1.12 (under 3:1)
-- non-text `--focus` on `--panel`: 2.20 (under 3:1)
-- non-text `--focus` on `--bg`: 2.47 (under 3:1)
+- non-text `--focus` (the accent's since 33.19) on `--bg`, `--panel`, `--bar`, `--hover`, `--selected`: 5.93, 5.28, 4.34, 4.70, 3.75
 - non-text `--accent` on `--panel`: 5.28
 
 #### One Light
@@ -93,20 +93,20 @@ Text on each surface (✗ under 3:1, ◐ under 4.5:1):
 |---|---|---|---|---|---|
 | `--text` #2e3036 | 11.56 | 10.55 | 9.51 | 9.60 | 8.70 |
 | `--text-2` #55575c | 6.34 | 5.78 | 5.21 | 5.26 | 4.77 |
-| `--text-3` #74767c | 3.98 ◐ | 3.63 ◐ | 3.27 ◐ | 3.30 ◐ | 2.99 ✗ |
+| `--text-3` #626469 | 5.19 | 4.74 | 4.27 ◐ | 4.31 ◐ | 3.91 ◐ |
 | `--text-4` #aaacb1 | 1.99 ✗ | 1.82 ✗ | 1.64 ✗ | 1.65 ✗ | 1.50 ✗ |
 | `--accent` #3d5bcc | 5.16 | 4.71 | 4.24 ◐ | 4.28 ◐ | 3.88 ◐ |
-| `--state-permission` #9b8118 | 3.32 ◐ | 3.03 ◐ | 2.73 ✗ | 2.76 ✗ | 2.50 ✗ |
-| `--state-error` #d36050 | 3.31 ◐ | 3.02 ◐ | 2.72 ✗ | 2.75 ✗ | 2.49 ✗ |
-| `--state-you` #ad6e25 | 3.66 ◐ | 3.34 ◐ | 3.01 ◐ | 3.04 ◐ | 2.75 ✗ |
-| `--state-working` #5c78e2 | 3.51 ◐ | 3.20 ◐ | 2.89 ✗ | 2.92 ✗ | 2.64 ✗ |
+| `--state-permission` #887215 | 4.12 ◐ | 3.76 ◐ | 3.39 ◐ | 3.42 ◐ | 3.10 ◐ |
+| `--state-error` #cb4633 | 4.12 ◐ | 3.76 ◐ | 3.39 ◐ | 3.42 ◐ | 3.10 ◐ |
+| `--state-you` #a06622 | 4.17 ◐ | 3.80 ◐ | 3.43 ◐ | 3.46 ◐ | 3.13 ◐ |
+| `--state-working` #4c6adf | 4.15 ◐ | 3.79 ◐ | 3.41 ◐ | 3.45 ◐ | 3.12 ◐ |
 | `--state-subagents` #a449ab | 4.47 ◐ | 4.08 ◐ | 3.67 ◐ | 3.71 ◐ | 3.36 ◐ |
-| `--state-idle` #5d9051 | 3.30 ◐ | 3.01 ◐ | 2.72 ✗ | 2.74 ✗ | 2.48 ✗ |
-| `--state-ended` #7e8086 | 3.46 ◐ | 3.16 ◐ | 2.85 ✗ | 2.87 ✗ | 2.60 ✗ |
-| `--git-modified` #9b8118 | 3.32 ◐ | 3.03 ◐ | 2.73 ✗ | 2.76 ✗ | 2.50 ✗ |
-| `--git-added` #5d9051 | 3.30 ◐ | 3.01 ◐ | 2.72 ✗ | 2.74 ✗ | 2.48 ✗ |
-| `--git-deleted` #d36050 | 3.31 ◐ | 3.02 ◐ | 2.72 ✗ | 2.75 ✗ | 2.49 ✗ |
-| `--git-renamed` #5c78e2 | 3.51 ◐ | 3.20 ◐ | 2.89 ✗ | 2.92 ✗ | 2.64 ✗ |
+| `--state-idle` #527e47 | 4.15 ◐ | 3.79 ◐ | 3.41 ◐ | 3.45 ◐ | 3.12 ◐ |
+| `--state-ended` #717379 | 4.15 ◐ | 3.79 ◐ | 3.42 ◐ | 3.45 ◐ | 3.13 ◐ |
+| `--git-modified` #887215 | 4.12 ◐ | 3.76 ◐ | 3.39 ◐ | 3.42 ◐ | 3.10 ◐ |
+| `--git-added` #527e47 | 4.15 ◐ | 3.79 ◐ | 3.41 ◐ | 3.45 ◐ | 3.12 ◐ |
+| `--git-deleted` #cb4633 | 4.12 ◐ | 3.76 ◐ | 3.39 ◐ | 3.42 ◐ | 3.10 ◐ |
+| `--git-renamed` #4c6adf | 4.15 ◐ | 3.79 ◐ | 3.41 ◐ | 3.45 ◐ | 3.12 ◐ |
 | `--diff-added` #406338 | 6.01 | 5.49 | 4.95 | 4.99 | 4.53 |
 | `--diff-modified` #6c5910 | 5.99 | 5.46 | 4.92 | 4.97 | 4.51 |
 | `--diff-removed` #a03728 | 5.99 | 5.47 | 4.93 | 4.97 | 4.51 |
@@ -114,22 +114,21 @@ Text on each surface (✗ under 3:1, ◐ under 4.5:1):
 - `--on-accent` on `--accent`: 5.49
 - `--on-accent` on `--accent-hover`: 6.44
 - `--on-close-hover` on `--close-hover`: 5.66
-- `--text-3` on `--accent-disabled`: 3.04
+- `--text-3` on `--accent-disabled`: 3.97
 - `--presence-ink` on `--presence-0`: 5.07
 - `--on-accent` on `--state-you`: 3.89
 - non-text `--border` on `--panel`: 1.25 (under 3:1)
 - non-text `--border` on `--bg`: 1.37 (under 3:1)
 - non-text `--border-subtle` on `--panel`: 1.10 (under 3:1)
-- non-text `--focus` on `--panel`: 2.76 (under 3:1)
-- non-text `--focus` on `--bg`: 3.02
+- non-text `--focus` (the accent's since 33.19) on `--bg`, `--panel`, `--bar`, `--hover`, `--selected`: 5.16, 4.71, 4.24, 4.28, 3.88
 - non-text `--accent` on `--panel`: 4.71
 
 What it means:
 - `--text` and `--text-2` pass AA everywhere but `--text-2` on `--selected` in One Dark (4.03).
-- `--text-3`, the tertiary text of every row's metadata, is under AA on `--panel` in both themes (3.64 and 3.63) and under 3:1 on `--bar` and `--selected` in One Dark: **changes #2** (it is the prototype's `#878A98`).
+- `--text-3`, the tertiary text of every row's metadata, was under AA on `--panel` in both themes (3.64 and 3.63) and under 3:1 on `--bar` and `--selected` in One Dark; since 33.19 (**changes #2**) it passes AA on `--bg` and `--panel` in both themes and 3:1 on every surface. On `--bar`, `--hover` and `--selected` it stays under 4.5:1 (3.32 on One Dark's `--selected`): reaching it there would take `--text-2`'s colour and lose the level.
 - `--text-4` (2.07 on `--panel`) is for separators, line numbers and disabled items (`docs/ui-reference.md`); two hints used it as text, now `--text-3` (fixed below). The placeholders of the find bars still use it: 33.9.
-- One Light's state and git colours as icons (non-text, 3:1) are under 3:1 on `--bar`, `--hover` and `--selected` (2.5–2.9): **changes #3**.
-- The focus ring (`--focus` on `--panel`, 2.20 in One Dark, 2.76 in One Light) is under the 3:1 WCAG 2.2 asks of a focus indicator: **changes #4**.
+- One Light's state and git colours as icons (non-text, 3:1) were under 3:1 on `--bar`, `--hover` and `--selected` (2.5–2.9); since 33.19 (**changes #3**) each is 3.10 or more on every surface. Written as text in their colour (an agent's "waiting for permission") they are still under 4.5:1: 33.3's. One Dark's `--state-ended`, `--state-error`, `--state-subagents` and `--git-deleted` are under 3:1 on `--selected` (2.59–2.74), and `--state-ended` on `--bar` (2.99): not part of the approved changes, for 33.3.
+- The focus ring was 2.20:1 on `--panel` in One Dark and 2.76:1 in One Light, 1px thick; since 33.19 (**changes #4**) it is the accent's colour, 2px thick, 3.75:1 or more on every surface in both themes.
 
 ### Radius
 
@@ -141,8 +140,8 @@ What it means:
 |---|---|---|
 | `--border-w` | 1px | Every border |
 | `--border-w-thick` | 2px | A selection or drop stripe (the rail's tab, a focused session or pull, a tree drop line, a pane drop), an attention outline, a quote's rule, a shell mark, a hollow presence chip, the bell count's cut-out (before: 2px raw in 17 declarations, and the toast's 3px stripe) |
-| `--focus-w` | 1px | The focus ring, `inset 0 0 0 var(--focus-w) var(--focus)` |
-| `--ring-gap` | 2px | A primary or secondary button's outer ring: `0 0 0 var(--ring-gap) <surface>, 0 0 0 calc(var(--ring-gap) + var(--focus-w)) var(--accent)` |
+| `--focus-w` | 2px | The focus ring's thickness (1px before 33.19): `inset 0 0 0 var(--focus-w) var(--focus)` on a row, a tab or a ghost button; a text field's ring is its border in `--focus` and `0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus)` outside it, 2px in all as before (an invalid field's the same in `--state-error`); a composite field (the folder and branch pickers, the find bars, the terminal's search) shows its border in `--focus`, 1px, as the prototype draws it |
+| `--ring-gap` | 2px | A primary or secondary button's outer ring: `0 0 0 var(--ring-gap) <surface>, 0 0 0 calc(var(--ring-gap) + var(--focus-w)) var(--accent)`. The title bar's update button, 26px in a 34px bar, has the same ring with a `--border-w` gap |
 | `--elevation-popover` | `0 8px 24px var(--shadow)` | Menus, selects, popovers, tooltips, toasts, the completion list (before: written out in nine rules) |
 | `--elevation-dialog` | `0 16px 40px var(--shadow)` | Dialogs and the connection block |
 | `--elevation-picker` | `0 12px 32px var(--shadow-picker)` | The worktree picker |
@@ -187,7 +186,7 @@ Each change keeps the look's intent; most move a thing by one or two pixels. The
 | A Markdown document: headings' top margin 22px, the rule's 20px → `--space-8`; inline code `1px 4px` and the panel's `0 3px` → `0 var(--space-2)`; a nested task list 42px → `calc(var(--list-indent) + var(--space-8))` | | [before](tokens/editor-markdown-preview-dark-before.webp) · [after](tokens/editor-markdown-preview-dark-after.webp) |
 | The host-down overlay's text | `8px 14px` → `var(--space-4) var(--space-7)` | [before](tokens/terminals-remote-host-down-dark-before.webp) · [after](tokens/terminals-remote-host-down-dark-after.webp) |
 
-Without a picture of their own (a pixel or none): the completion list's rows, `1px 6px` → `var(--row-pad) var(--space-3)` with `--row-pad` (1px, in the second `:root`) shared with the list's `max-height` (twelve rows of `--lh-code` and two `--row-pad`, which wrote `2px` itself), and its matched letters `700` → `bold` (Hive Mono has a bold), the same look; an icon's `margin-top: 1px` → `var(--space-1)` beside an 18px line (the agent state's, a usage alert's; centred now), the find bars' `3px` → `var(--space-1)`, the find field's `1px` gap → `var(--space-1)`, a toast's text `3px` → `--proto-3`, the seen label's `5px` gap → `var(--space-3)`, the Markdown table cells' `3px 8px` → `var(--space-2) var(--space-4)`, an image chip's `1px` → `0`, release notes' 18px list indent → `--list-indent` (20px), raw values that were already on the scale written as tokens (the language servers' status line and log, `4px 8px 4px 12px`, `6px`, `8px`, `12px`), the bell's count 700 → 600, radii 4 and 8px → `--radius`, `--radius-lg`.
+Without a picture of their own (a pixel or none): the completion list's rows, `1px 6px` → `var(--row-pad) var(--space-3)` with `--row-pad` (1px, in the second `:root`) shared with the list's `max-height` (twelve rows of `--lh-code` and two `--row-pad`, which wrote `2px` itself), and its matched letters `700` → `bold` (Hive Mono has a bold), the same look; an icon's `margin-top: 1px` → `var(--space-1)` beside an 18px line (the agent state's, a usage alert's; centred now), the find bars' `3px` → `var(--space-1)`, the find field's `1px` gap → `var(--space-1)`, a toast's text `3px` → `--proto-3` (2px since 33.19), the seen label's `5px` gap → `var(--space-3)`, the Markdown table cells' `3px 8px` → `var(--space-2) var(--space-4)`, an image chip's `1px` → `0`, release notes' 18px list indent → `--list-indent` (20px), raw values that were already on the scale written as tokens (the language servers' status line and log, `4px 8px 4px 12px`, `6px`, `8px`, `12px`), the bell's count 700 → 600, radii 4 and 8px → `--radius`, `--radius-lg`.
 
 The e2e screenshot baselines these changes move were taken again: the Markdown document and its task list (`e2e/markdown.e2e.ts`), the PR view scrolled (`e2e/mac-look.e2e.ts`) and the split bar (`e2e/split.e2e.ts`, the close cross), on macOS here and on Linux in Playwright's `v1.65.0-noble` container.
 
@@ -203,14 +202,105 @@ The e2e screenshot baselines these changes move were taken again: the Markdown d
 - **Dialog tops:** the picker's `margin-top: 44px` and the connection block's `120px` now use the dialogs' own `--dialog-top`.
 - **Dead code:** `var(--bg-editor, var(--panel))` named a token nothing defines (now `var(--panel)`); the test's exemption for `.preview-frame`, a class no longer in the app, is gone.
 
+## The approved changes (33.19)
+
+33.1 left four changes that move the prototype's measures (#32) or its colours for the human to decide (D33.4), and two recommendations on 33.17's and 33.18's screens. The human approved them all on 2026-12-20, from a page showing each one before and after in both themes; 33.19 made them. `docs/prototype/` and `docs/hive.md` (#32's measures, the "Foco" colour, the tertiary text) are the human's to update.
+
+### changes #1 — the prototype's off-scale steps
+
+The 26 declarations that kept the prototype's 1, 3, 5, 7 and 14px are on the spacing scale, and `--proto-*` is gone. Three rules: an icon and its label are 6px apart everywhere; the dialogs', Settings' and the empty state's rhythm is 16px; a two-line row's lines are 2px apart; the rest took the next step.
+
+| Rule | Before (px) | Now (px) | |
+|---|---|---|---|
+| `.ghost` | gap 5 | 6 | icon and label |
+| `.sidebar .ghost` | padding 0 7 0 5 | 0 8 0 6 | the same lean (less on the icon's side) |
+| `.tab`, `.tab-label` | gap 7 | 6 | icon and label |
+| `.terminal-host` | padding 12 16 14 | 12 16 12 | the same above and below |
+| `.files-info` | gap 3 | 4 | |
+| `.status-dot` | margin-right 3 | 4 | |
+| `.tree-row.agent` | padding 4 8 5 56 | 4 8 4 56 | an agent's row is a pixel lower |
+| `.agent .row-main` | gap 7 | 6 | as a project's and a worktree's row |
+| `.subagent-line` | gap 5 | 6 | icon and label |
+| `.agent-lines` | gap 1 | 2 | a two-line row |
+| `.session-main` | gap 3 | 2 | a two-line row |
+| `.empty-state-content` | gap 14 | 16 | the dialogs' rhythm |
+| `.empty-state-example` | padding-top 14 | 16 | |
+| `.dialog-body` | padding 14 16 16 | 16 | 16px on every side |
+| `.dialog-body.wide`, `.settings-body` | gap 14 | 16 | |
+| `.settings-group + .settings-group` | padding-top 14 | 16 | |
+| `.host-join` | margin-top 14 | 16 | |
+| `.branch-list`, `.folder-list` | padding 3 | 4 | a list inside a field |
+| `.picker-hints` | gap 14, padding 7 12 | gap 16, padding 8 12 | |
+| `.picker-hints > span` | gap 5 | 6 | key and label |
+| `.toast-text` | padding-top 3 | 2 | its 18px line beside the 14px icon |
+| `.pulls-bar .ghost:not(.icon)` | gap 5 | 6 | icon and label |
+
+### changes #2 — the tertiary text
+
+| Theme | Before | Now | On `--panel` | On `--bg` |
+|---|---|---|---|---|
+| One Dark | `#878A98` (the prototype's) | `#9A9EAB` | 3.64 → 4.67 | 4.08 → 5.24 |
+| One Light | `#74767C` | `#626469` | 3.63 → 4.74 | 3.98 → 5.19 |
+
+It stays apart from `--text-2` (1.22:1 between the two, 1.56 before). On `--bar`, `--hover` and `--selected` it is 3.3–4.3:1: over the 3:1 it missed in One Dark, under 4.5:1.
+
+### changes #3 — One Light's state and git colours
+
+The same hue and saturation, darker, as 28.24 did for the diff colours: each is 3.10:1 or more as an icon on every surface (2.48–2.75 on `--selected` before). One Dark's are unchanged.
+
+| Colour | Before | Now |
+|---|---|---|
+| `--state-permission`, `--git-modified` | `#9B8118` | `#887215` |
+| `--state-error`, `--git-deleted` | `#D36050` | `#CB4633` |
+| `--state-you` | `#AD6E25` | `#A06622` |
+| `--state-working`, `--git-renamed` | `#5C78E2` | `#4C6ADF` |
+| `--state-idle`, `--git-added` | `#5D9051` | `#527E47` |
+| `--state-ended` | `#7E8086` | `#717379` |
+
+### changes #4 — the focus ring
+
+`--focus` is the accent (`#74ADE8` in One Dark, `#3D5BCC` in One Light; before `#47679E` and `#7B80E8`, 2.20 and 2.76:1 on `--panel`) and `--focus-w` is 2px (before 1px). In a theme file `colors.focus` is now a linked key: unset in the whole chain, it takes `colors.accent` (`follows` in `crates/hive/src/theme/keys.rs`), so a user theme that only changes its accent gets a ring to match, and One Dark's accepted pairs lose `colors.focus` on `colors.bg`. A text field already drew 2px (its border in the focus colour and 1px outside): it keeps 2px, the shadow now `--focus-w` less the border; an invalid field's ring the same.
+
+### The update button and the close question
+
+- **"Restart to update"** (33.17) is filled with the primary's colours: `--on-accent` on `--accent` (6.68:1 in One Dark, 5.49 in One Light), `--accent-hover` under the pointer (7.85, 6.44); before, the accent as text on the bar (4.34 and 4.24, 3.70 and 3.77 hovered). "Restarting…" is the primary's disabled look; the waiting states ("Updating when 2 agents finish") stay text on the bar. Its ring is the primary's, outside it.
+- **"Close Hive?"** (33.18) opened only for unsaved edits, `agents.confirm_close` off, no longer says how many agents are running nor asks about a remote host's (they are kept, as when nothing is asked); a path held in two worktrees names each ("README.md · fix-login"), two worktrees of one name by their folders, another host's with "on <host>".
+
+### What keeps them
+
+- `src/tokens.test.ts`: no `--proto-*` defined or used; the 26 declarations at their approved step; `--focus` equal to `--accent` and `--focus-w` 2px in the first `:root`; no field ring a border thicker than `--focus-w`; the update button's three colours and their 4.5:1 in both themes.
+- `crates/hive/src/theme/tests.rs` (`the_built_ins_keep_the_floors_33_19_set`): in both built-in themes `--text-3` at 4.5:1 on `--bg` and `--panel` and 3:1 on every surface, `--focus` equal to the accent, 2px and 3:1 on every surface, `--on-accent` at 4.5:1 on `--accent` and `--accent-hover`; in One Light every state and git colour at 3:1 on `--bg`, `--panel`, `--bar`, `--hover` and `--selected`, and each approved colour by its value.
+- `e2e/update.e2e.ts` (axe on the button at rest and hovered, both themes), `e2e/unsaved.e2e.ts` (the close question with the setting off, the worktree's name), `e2e/sharing.e2e.ts` (axe now covers the form's help lines, which `--text-3` kept out).
+
+### Pictures
+
+Before (33.1's look) and after, WebKit, 1440×900:
+
+| What | Pictures |
+|---|---|
+| An agent's rows: gap 7 → 6, bottom 5 → 4, the two lines 1 → 2; the tertiary text; One Light's state colours | One Dark: [before](tokens/33.19-agents-dark-before.webp) · [after](tokens/33.19-agents-dark-after.webp), One Light: [before](tokens/33.19-agents-light-before.webp) · [after](tokens/33.19-agents-light-after.webp) |
+| The tab bar: icon and label 7 → 6 | One Dark: [before](tokens/33.19-tabs-dark-before.webp) · [after](tokens/33.19-tabs-dark-after.webp) |
+| A dialog (Add project): body 14 → 16, the folder list 3 → 4, its help line's text | One Dark: [before](tokens/33.19-dialog-dark-before.webp) · [after](tokens/33.19-dialog-dark-after.webp) |
+| Settings: rhythm 14 → 16 | One Dark: [before](tokens/33.19-settings-dark-before.webp) · [after](tokens/33.19-settings-dark-after.webp) |
+| The empty state: 14 → 16 | One Dark: [before](tokens/33.19-empty-dark-before.webp) · [after](tokens/33.19-empty-dark-after.webp) |
+| The palette's hints: padding 7 → 8, gap 14 → 16, key and label 5 → 6 | One Dark: [before](tokens/33.19-palette-dark-before.webp) · [after](tokens/33.19-palette-dark-after.webp) |
+| The Sessions view: a row's lines 3 → 2, its metadata | One Dark: [before](tokens/33.19-sessions-dark-before.webp) · [after](tokens/33.19-sessions-dark-after.webp) |
+| Every agent state in One Light, and on the selected row's colour (painted on every row to compare) | One Light: [before](tokens/33.19-states-light-before.webp) · [after](tokens/33.19-states-light-after.webp), One Light: [before](tokens/33.19-states-selected-light-before.webp) · [after](tokens/33.19-states-selected-light-after.webp) |
+| The status bar's text in One Light | One Light: [before](tokens/33.19-statusbar-light-before.webp) · [after](tokens/33.19-statusbar-light-after.webp) |
+| The focus ring on the selected tree row and on a ghost button | One Dark: [before](tokens/33.19-focus-tree-dark-before.webp) · [after](tokens/33.19-focus-tree-dark-after.webp), One Light: [before](tokens/33.19-focus-tree-light-before.webp) · [after](tokens/33.19-focus-tree-light-after.webp), One Dark: [before](tokens/33.19-focus-ghost-dark-before.webp) · [after](tokens/33.19-focus-ghost-dark-after.webp) |
+| "Restart to update" | One Dark: [before](tokens/33.19-update-dark-before.webp) · [after](tokens/33.19-update-dark-after.webp), One Light: [before](tokens/33.19-update-light-before.webp) · [after](tokens/33.19-update-light-after.webp) |
+| "Close Hive?" with the confirmation off and an agent working | One Dark: [before](tokens/33.19-close-setting-off-dark-before.webp) · [after](tokens/33.19-close-setting-off-dark-after.webp) |
+| "Close Hive?" with README.md edited in two worktrees | One Dark: [before](tokens/33.19-close-same-path-dark-before.webp) · [after](tokens/33.19-close-same-path-dark-after.webp) |
+| A text field focused, and invalid: 2px in all | [focused](tokens/33.19-field-focus-dark-after.webp) · [invalid](tokens/33.19-field-invalid-dark-after.webp) |
+
+### Seen, not changed
+
+- A composite field (the folder and branch pickers, the find bars, the terminal's search) shows focus by its border alone, 1px in the focus colour, as the prototype draws it (`style-focus-within="border-color"`); a text field's ring is 2px. Making them alike moves the prototype's pattern: a proposal for 33.4.
+- One Dark's `--state-ended`, `--state-error`, `--state-subagents` and `--git-deleted` are under 3:1 as icons on `--selected` (2.59–2.74), `--state-ended` on `--bar` too (2.99). changes #3 was One Light's only.
+- Rules that took `--text-2` because `--text-3` was 3.6:1 on the panel (the references list's counts and folders, the plugins' section and dialog, the close and update questions' help lines) and the axe checks that leave `--text-3` out (`e2e/guest.e2e.ts`, `e2e/outline.e2e.ts`) can go back to `--text-3` now that it passes: each area pass decides for its screens.
+- The inventory's pictures ([inventory.md](inventory.md)) are from before these changes; each area pass takes its section again.
+
 ## Left for later
-
-### Changes that move the prototype or a decision (D33.4: proposed, not made)
-
-- **changes #1 — the prototype's off-scale steps.** 26 declarations keep the prototype's 1, 3, 5, 7 and 14px (`--proto-*`, listed in the spacing table): the ghost buttons, the tabs, the agent rows, the dialogs' rhythm. Proposal: put them on the scale (1→2, 3→4, 5→6 or 4, 7→8 or 6, 14→12 or 16), with a picture of each; it moves #32's reference measures, so it waits for the human. Until then `src/tokens.test.ts` lets their count only go down.
-- **changes #2 — `--text-3` under WCAG AA.** The tertiary text (`#878A98` in One Dark, the prototype's; `#74767C` in One Light) is 3.64 and 3.63:1 on `--panel`, under 3:1 on `--bar` and `--selected` in One Dark, and it is the metadata of every row. Proposal: lighten it in One Dark (about `#9A9EAB`, 4.67:1 on `--panel`) and darken it in One Light (about `#626469`, 4.74:1), keeping it apart from `--text-2`. A theme colour of the built-in themes (the service's, `crates/hive/src/theme`), so 33.9 does it once the human agrees.
-- **changes #3 — One Light's state and git colours as icons.** Under the 3:1 a non-text mark needs on `--bar`, `--hover` and `--selected` (2.5–2.9:1: permission, error, working, idle, ended, and the git colours); they pass on `--bg` and `--panel` only. Proposal: darken them as 28.24 darkened the diff colours.
-- **changes #4 — the focus ring.** `--focus` is 2.20:1 on `--panel` in One Dark and 2.76:1 in One Light, under the 3:1 of a focus indicator (WCAG 2.2, 1.4.11). Proposal: a lighter `--focus` in One Dark (or the accent) and a 2px ring; it changes the prototype's "Foco" colour.
 
 ### For the area passes
 

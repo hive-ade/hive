@@ -93,7 +93,7 @@ Each key sets one CSS variable of the app (`colors.bg` sets `--bg`), or a field 
 | `colors.border` | `--border` | Borders |
 | `colors.border-subtle` | `--border-subtle` | Inner separators |
 | `colors.tree-line` | `--tree-line` | The subagent tree's lines, Claude Code's box borders |
-| `colors.focus` | `--focus` | The focus ring, resize handles |
+| `colors.focus` | `--focus` | The focus ring, resize handles. Unset in the whole chain: `colors.accent` (the built-in themes set none, so their ring is their accent) |
 | `colors.accent` | `--accent` | The primary action, links, the bar beside commented lines |
 | `colors.accent-hover` | `--accent-hover` | The primary button under the pointer |
 | `colors.accent-disabled` | `--accent-disabled` | A disabled primary button |
@@ -317,7 +317,7 @@ Heights. Panel widths are not here: you drag them.
 | Key | CSS variable | Range |
 |---|---|---|
 | `borders.width` | `--border-w`: every border | 0–3 px |
-| `borders.focus-width` | `--focus-w`: the focus ring | 1–3 px |
+| `borders.focus-width` | `--focus-w`: the focus ring's thickness (2 in the built-in themes) | 1–3 px |
 
 ## When something is wrong
 
@@ -354,7 +354,7 @@ Hive checks the theme's colors against WCAG 2 AA and lists what falls short unde
 
 Not checked: `colors.text-4` (separators and line numbers), borders and lines, the terminal's 16 ANSI colors (programs choose them). Translucent text is laid over its surface first. A translucent surface can't be judged without what is under it: a pair on one (other than the diff's line backgrounds and `diff.hunk`, which are laid over `colors.bg`) gets a warning shown as "translucent". The ratio shown is rounded down, so a failing pair never reads as passing.
 
-One Light passes every check. One Dark keeps four pairs as they are, its look being Hive's reference, and they give no warning while both colors are still One Dark's: `colors.text-2` on `colors.selected`, `syntax.name` and `syntax.comment` on `colors.bg`, and `colors.focus` on `colors.bg`.
+One Light passes every check. One Dark keeps three pairs as they are, its look being Hive's reference, and they give no warning while both colors are still One Dark's: `colors.text-2` on `colors.selected`, and `syntax.name` and `syntax.comment` on `colors.bg`.
 
 ## Live reload
 
@@ -376,7 +376,7 @@ With System, Hive switches between the two as soon as the system's appearance ch
 
 ## A worked example
 
-Dusk is One Dark with a deeper background and a brighter focus ring, a gold accent, upright comments, bold keywords, a taller terminal line and rounder dialogs. Save it as `~/.hive/themes/dusk.json`:
+Dusk is One Dark with a deeper background, a focus ring of its own blue, a gold accent, upright comments, bold keywords, a taller terminal line and rounder dialogs. Save it as `~/.hive/themes/dusk.json`:
 
 ```json
 {
@@ -406,7 +406,7 @@ What each part does:
 
 - `"extends": "one-dark"`: every key Dusk does not set is One Dark's, and so is its appearance (dark).
 - `colors.bg`, `panel` and `bar` darken the three surfaces. The terminal's background and the character under its cursor follow `colors.bg`, since neither Dusk nor One Dark sets `terminal.background` or `terminal.cursor-accent`.
-- `colors.focus` keeps the focus ring visible on the darker background. Without it Settings would show one contrast warning, "colors.focus on colors.bg: 2.84:1, needs 3:1": One Dark's own focus color on its own background is accepted, but not on Dusk's.
+- `colors.focus` gives the focus ring a blue of its own. Without it the ring would be gold: a theme that sets no `colors.focus`, as One Dark, has its ring in `colors.accent`, here Dusk's.
 - `colors.accent` and `accent-hover` turn the primary button and the links gold. One Dark's `on-accent` (#1f2329) stays the button's text and still passes 4.5:1 on the gold.
 - `syntax.comment` sets the color and turns italic off (One Dark's comments are italic); `syntax.keyword` keeps One Dark's keyword color and makes it bold.
 - `terminal.cursor` matches the accent; `terminal.line-height` spaces the terminal's lines.
