@@ -69,7 +69,7 @@ test("a theme of yours applies whole: the page, the terminal, its hints and warn
   expect((await terminal(page)).lineHeight).toBe(1.2);
   // Its file's own text, as text.
   await expect(dialog.getByText("dusk.json: colors.bgg is not a theme key")).toBeVisible();
-  const warnings = dialog.getByText("4 contrast warnings");
+  const warnings = dialog.getByText("3 contrast warnings");
   await warnings.click();
   await expect(dialog.getByText("colors.text-3 on colors.panel: 1.59:1, needs 3:1")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Edit theme" })).toBeVisible();

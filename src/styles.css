@@ -42,7 +42,7 @@
   --border: #464b57;
   --border-subtle: #363c46;
   --tree-line: #4a505c;
-  --focus: #47679e;
+  --focus: #74ade8;
   --accent: #74ade8; /* primary action */
   --accent-hover: #8bbbee;
   --accent-disabled: #3e4a5c; /* the primary button disabled */
@@ -50,7 +50,7 @@
   --on-accent-border: rgba(31, 35, 41, 0.35); /* a kbd chip on the primary button */
   --text: #dce0e5;
   --text-2: #a9afbc;
-  --text-3: #878a98;
+  --text-3: #9a9eab;
   --text-4: #5d636f; /* separators, line numbers, kbd borders */
   --close-hover: #c42b1c;
   --on-close-hover: #ffffff;
@@ -184,7 +184,7 @@
   --field-h: 30px;
 
   --border-w: 1px; /* every border */
-  --focus-w: 1px; /* focus rings */
+  --focus-w: 2px; /* focus rings */
 
   /* Native controls (scrollbars, a select's popup) drawn dark too (D20.5). */
   color-scheme: dark;
@@ -192,18 +192,9 @@
 
 /* The theme's appearance (30.5, `data-appearance`, set with the theme's variables). */
 /* The measures no theme sets (33.1, docs/review/design/design-system.md): the layout's named
-   sizes, the elevations, the motion's durations, and docs/prototype/'s own steps off the spacing
-   scale. A theme sets the first `:root`'s, `src/tokens.test.ts` keeps every rule on these. */
+   sizes, the elevations and the motion's durations. A theme sets the first `:root`'s,
+   `src/tokens.test.ts` keeps every rule on these. */
 :root {
-  /* docs/prototype/'s measures off the spacing scale (#32), kept where it draws them: the ghost
-     buttons, the tabs, the agent rows, the dialogs' rhythm, the picker's hints. A new rule takes
-     a --space-* step. */
-  --proto-1: 1px;
-  --proto-3: 3px;
-  --proto-5: 5px;
-  --proto-7: 7px;
-  --proto-14: 14px;
-
   /* The tree's indents (prototype): project, worktree, agent and subagent rows; a group's
      repositories and a review's worktrees go one step further in. */
   --indent-project: 6px;
@@ -536,21 +527,43 @@ button.presence-chip:focus-visible {
   align-items: center;
   gap: var(--space-3);
   border-radius: var(--radius);
-  color: var(--accent);
+  /* Filled with the primary's colours (33.19): 4.5:1 in both built-ins, at rest and hovered. */
+  background: var(--accent);
+  color: var(--on-accent);
   font-size: var(--fs-small);
 }
 
 .update-button:not(:disabled):hover {
-  background: var(--border);
+  background: var(--accent-hover);
 }
 
+/* "Restarting…": the primary's disabled look, not the half-faded one of other buttons. */
 .update-button:disabled {
+  opacity: 1;
+  background: var(--accent-disabled);
   color: var(--text-3);
+}
+
+/* The primary's ring, outside the button: an inset one would not show on the accent. Its gap is
+   a border's width, not `--ring-gap`: the bar leaves 3px above and below the button. */
+.update-button:focus-visible {
+  box-shadow:
+    0 0 0 var(--border-w) var(--bar),
+    0 0 0 calc(var(--border-w) + var(--focus-w)) var(--accent);
 }
 
 /* Waiting for the agents or counting down (33.17): a status, as the download's text. */
 .update-button.waiting {
+  background: transparent;
   color: var(--text-2);
+}
+
+.update-button.waiting:hover {
+  background: var(--border);
+}
+
+.update-button.waiting:focus-visible {
+  box-shadow: inset 0 0 0 var(--focus-w) var(--focus);
 }
 
 /* What the update slot says while it checks or downloads (33.17): plain text, no button. */
@@ -752,7 +765,7 @@ button.presence-chip:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: var(--proto-5);
+  gap: var(--space-3);
   height: var(--button-ghost-h);
   border-radius: var(--radius);
   color: var(--text-2);
@@ -846,7 +859,7 @@ button.presence-chip:focus-visible {
 }
 
 .sidebar .ghost {
-  padding: 0 var(--proto-7) 0 var(--proto-5);
+  padding: 0 var(--space-4) 0 var(--space-3);
 }
 
 .sidebar-tree {
@@ -904,7 +917,7 @@ button.presence-chip:focus-visible {
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--proto-7);
+  gap: var(--space-3);
   height: 100%;
   padding: 0 var(--space-3) 0 var(--space-6);
   border-right: var(--border-w) solid var(--border-subtle);
@@ -924,7 +937,7 @@ button.presence-chip:focus-visible {
 .tab-label {
   display: flex;
   align-items: center;
-  gap: var(--proto-7);
+  gap: var(--space-3);
   height: 100%;
   color: inherit;
 }
@@ -1023,7 +1036,7 @@ button.presence-chip:focus-visible {
 .terminal-host {
   position: absolute;
   inset: 0;
-  padding: var(--space-6) var(--space-7) var(--proto-14);
+  padding: var(--space-6) var(--space-7) var(--space-6);
 }
 
 .terminal-host[hidden],
@@ -1236,7 +1249,7 @@ button.presence-chip:focus-visible {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: var(--proto-3);
+  gap: var(--space-2);
   padding: var(--space-4) var(--space-6);
   border-bottom: var(--border-w) solid var(--border-subtle);
   color: var(--text-3);
@@ -1411,7 +1424,7 @@ button.presence-chip:focus-visible {
 .status-dot {
   width: 6px;
   height: 6px;
-  margin-right: var(--proto-3);
+  margin-right: var(--space-2);
   border-radius: 50%;
   background: var(--git);
 }
@@ -2318,12 +2331,12 @@ button.chevron:hover {
 
 /* Agent rows: state icon, then the title over the state's name. */
 .tree-row.agent {
-  padding: var(--space-2) var(--space-4) var(--proto-5) var(--indent-agent);
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--indent-agent);
 }
 
 .agent .row-main {
   align-items: flex-start;
-  gap: var(--proto-7);
+  gap: var(--space-3);
 }
 
 /*
@@ -2335,7 +2348,7 @@ button.chevron:hover {
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--proto-5);
+  gap: var(--space-3);
   height: var(--row-subagent-h);
   padding: 0 var(--space-4) 0 var(--indent-subagent);
   font-size: var(--fs-meta);
@@ -2468,7 +2481,7 @@ button.chevron:hover {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--proto-1);
+  gap: var(--space-1);
 }
 
 .state-line {
@@ -2606,7 +2619,7 @@ button.chevron:hover {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--proto-14);
+  gap: var(--space-7);
   color: var(--text-3);
 }
 
@@ -2647,7 +2660,7 @@ button.chevron:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding-top: var(--proto-14);
+  padding-top: var(--space-7);
   border-top: var(--border-w) solid var(--border-subtle);
   font-size: var(--fs-small);
 }
@@ -2715,7 +2728,7 @@ button.chevron:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  padding: var(--proto-14) var(--space-7) var(--space-7);
+  padding: var(--space-7);
 }
 
 .field {
@@ -2738,14 +2751,16 @@ button.chevron:hover {
   outline: none;
 }
 
+/* A field's ring (33.19): its border in the focus colour, then the rest of `--focus-w` outside,
+   so it is as thick as a button's. */
 .field input:focus {
   border-color: var(--focus);
-  box-shadow: 0 0 0 var(--focus-w) var(--focus);
+  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
 .field input[aria-invalid="true"] {
   border-color: var(--state-error);
-  box-shadow: 0 0 0 var(--focus-w) var(--state-error);
+  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--state-error);
 }
 
 /* Number stepper (src/ui/NumberInput.tsx): the native spin buttons give way to two carets */
@@ -2905,7 +2920,7 @@ button.chevron:hover {
 }
 
 .dialog-body.wide {
-  gap: var(--proto-14);
+  gap: var(--space-7);
 }
 
 /* Settings (6.2): sections on the left, the fields of one (or the search's) on the right. */
@@ -2955,7 +2970,7 @@ button.chevron:hover {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  gap: var(--proto-14);
+  gap: var(--space-7);
 }
 
 .settings-body .field input[type="range"] {
@@ -3048,7 +3063,7 @@ button.chevron:hover {
   color: var(--text);
   font-size: var(--fs-small);
   outline: none;
-  box-shadow: 0 0 0 var(--focus-w) var(--focus);
+  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
 .keymap-note {
@@ -3138,7 +3153,7 @@ button.chevron:hover {
 .settings-body .field textarea:focus,
 .dialog-body .field textarea:focus {
   border-color: var(--focus);
-  box-shadow: 0 0 0 var(--focus-w) var(--focus);
+  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
 .script-run {
@@ -3167,7 +3182,7 @@ button.chevron:hover {
 }
 
 .settings-group + .settings-group {
-  padding-top: var(--proto-14);
+  padding-top: var(--space-7);
   border-top: var(--border-w) solid var(--border-subtle);
 }
 
@@ -3339,7 +3354,7 @@ button.chevron:hover {
 .host-picker:focus-visible {
   outline: none;
   border-color: var(--focus);
-  box-shadow: 0 0 0 var(--focus-w) var(--focus);
+  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
 .host-picker [role="option"] {
@@ -3373,7 +3388,7 @@ button.chevron:hover {
 /* "Join someone's Hive" (29.12): its title and help over the alias, the owner and Join. */
 .host-join {
   flex-wrap: wrap;
-  margin-top: var(--proto-14);
+  margin-top: var(--space-7);
 }
 
 .host-join h4,
@@ -3574,7 +3589,7 @@ button.chevron:hover {
 .select-trigger:focus-visible,
 .select-trigger[aria-expanded="true"] {
   border-color: var(--focus);
-  box-shadow: 0 0 0 var(--focus-w) var(--focus);
+  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
 .select-caret {
@@ -3800,7 +3815,7 @@ button.chevron:hover {
   grid-column: 1 / -1;
   height: 156px;
   overflow-y: auto;
-  padding: var(--proto-3);
+  padding: var(--space-2);
   border-top: var(--border-w) solid var(--border-subtle);
 }
 
@@ -3987,8 +4002,8 @@ button.chevron:hover {
 
 .dialog footer.picker-hints {
   justify-content: flex-start;
-  gap: var(--proto-14);
-  padding: var(--proto-7) var(--space-6);
+  gap: var(--space-7);
+  padding: var(--space-4) var(--space-6);
   font-size: var(--fs-button-small);
   color: var(--text-3);
 }
@@ -3996,7 +4011,7 @@ button.chevron:hover {
 .dialog footer.picker-hints > span {
   display: flex;
   align-items: center;
-  gap: var(--proto-5);
+  gap: var(--space-3);
 }
 
 .picker-hints kbd {
@@ -4225,7 +4240,7 @@ button.chevron:hover {
 .toast-text {
   flex: 1;
   min-width: 0;
-  padding-top: var(--proto-3);
+  padding-top: var(--space-1);
   overflow-wrap: anywhere;
 }
 
@@ -4296,7 +4311,7 @@ button.chevron:hover {
 
 .files-search-field:focus-within {
   border-color: var(--focus);
-  box-shadow: 0 0 0 var(--focus-w) var(--focus);
+  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
 .files-search-field input {
@@ -4539,7 +4554,7 @@ button.result-file:hover,
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: var(--proto-3);
+  gap: var(--space-1);
   padding: var(--space-4) var(--space-6);
   text-align: left;
   min-width: 0;
@@ -4940,7 +4955,7 @@ fieldset.new-account {
 .folder-list {
   height: 180px;
   margin: 0;
-  padding: var(--proto-3);
+  padding: var(--space-2);
   list-style: none;
   overflow-y: auto;
   border-top: var(--border-w) solid var(--border-subtle);
@@ -5042,7 +5057,7 @@ fieldset.new-account {
 
 .comment-text:focus {
   border-color: var(--focus);
-  box-shadow: 0 0 0 var(--focus-w) var(--focus);
+  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
 /* The right panel's Comments view (27.3): Open, Outdated and Resolved, each comment with its
@@ -5488,7 +5503,7 @@ fieldset.new-account {
 .pulls-bar .ghost:not(.icon) {
   display: flex;
   align-items: center;
-  gap: var(--proto-5);
+  gap: var(--space-3);
   flex: none;
   /* Not the right panel's 24 px icon width: it would clip "← Pull requests" (10.1). */
   width: auto;
@@ -6401,7 +6416,7 @@ button.link:hover {
 
 .files-info .commit-box textarea:focus {
   border-color: var(--focus);
-  box-shadow: 0 0 0 var(--focus-w) var(--focus);
+  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
 .commit-box-actions {

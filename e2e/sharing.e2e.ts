@@ -7,18 +7,10 @@ import { pickTheme } from "./theme";
 // Hive", on the mock's second host `gpu-box` (`?mock=remote`): its service checks and saves,
 // alice's Hive links once joined, carol's refuses this user.
 
-// Where the axe checks look: the controls and labels 29.12 added. Not their help lines and link
-// states: those are `.field-help` / `.connection-state` in `--text-3` (#878a98 on #2f343e in One
-// Dark, #74767c on #e6e6e3 in One Light, 3.63:1), the colour of every help line and state in
-// Settings since stage 6, below WCAG AA's 4.5:1 (axe's color-contrast) and not 29.12's to change.
-const AXE_SHARING = [
-  "form.sharing label",
-  "form.sharing legend",
-  "form.sharing input",
-  "form.sharing button",
-  "form.sharing [role=combobox]",
-];
-const AXE_JOIN = [".host-join h4", ".host-join input", ".host-join button", ".hosts button"];
+// Where the axe checks look: the form and the join's rows, their help lines and link states
+// included since 33.19 raised `--text-3` to AA on the panel (changes #2).
+const AXE_SHARING = ["form.sharing"];
+const AXE_JOIN = [".host-join", ".hosts"];
 
 /** Opens Settings on `section` in `theme`, once gpu-box is linked. */
 async function settings(page: Page, section: string, theme: string) {

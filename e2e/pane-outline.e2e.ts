@@ -18,7 +18,7 @@ function agent(page: Page, id: string, channel: number, state: string) {
 // 17.26: the state tokens of `src/styles.css`, as computed colours.
 const COLOURS = {
   "one-dark": { permission: "rgb(222, 193, 132)", error: "rgb(208, 114, 119)" },
-  "one-light": { permission: "rgb(155, 129, 24)", error: "rgb(211, 96, 80)" },
+  "one-light": { permission: "rgb(136, 114, 21)", error: "rgb(203, 70, 51)" },
 };
 
 for (const [theme, colour] of Object.entries(COLOURS)) {

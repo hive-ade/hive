@@ -510,7 +510,7 @@
         "--editor-selection": "#4a4260",
         "--field-h": "30px",
         "--focus": "#e8a87c",
-        "--focus-w": "1px",
+        "--focus-w": "2px",
         "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"IBM Plex Sans\", system-ui, sans-serif",

@@ -329,7 +329,7 @@ test("the theme shown's problems, hints and contrast warnings show as text under
   const dusk = { ...DEFAULT_SETTINGS.appearance, theme: "dusk" };
   act(() => apply(mockThemes().theme(dusk)));
   expect(screen.getByText("dusk.json: colors.bgg is not a theme key").className).toBe("field-help");
-  const warnings = screen.getByText("4 contrast warnings");
+  const warnings = screen.getByText("3 contrast warnings");
   expect(warnings.tagName).toBe("SUMMARY");
   expect(screen.getByText("colors.text-3 on colors.panel: 1.59:1, needs 3:1")).toBeTruthy();
   // A translucent colour cannot be judged; one warning says so in the singular.

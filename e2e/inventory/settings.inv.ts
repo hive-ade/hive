@@ -303,9 +303,9 @@ settingsState("Appearance: a theme of yours, its hints and warnings", "/", async
   await themes.getByRole("option", { name: "Dusk (dark)" }).click();
   // Dusk is shown in both runs: the theme picked is the state.
   await expect(dialog.getByRole("button", { name: "Edit theme" })).toBeVisible();
-  await expect(dialog.getByText("4 contrast warnings")).toBeVisible();
+  await expect(dialog.getByText("3 contrast warnings")).toBeVisible();
   await snap("appearance-theme-yours", body(dialog), 0);
-  await dialog.getByText("4 contrast warnings").click();
+  await dialog.getByText("3 contrast warnings").click();
   await expect(dialog.getByText("colors.text-3 on colors.panel: 1.59:1, needs 3:1")).toBeVisible();
   await snap(
     "appearance-theme-warnings-open",

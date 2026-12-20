@@ -78,6 +78,15 @@ const fn linked(path: &'static str, fields: &'static [&'static str], to: &'stati
     }
 }
 
+/// A colour that follows another one while no theme in the chain sets it (33.19: the focus ring
+/// is the accent's).
+const fn follows(path: &'static str, var: &'static str, to: &'static str) -> Key {
+    Key {
+        link: Some(to),
+        ..color(path, var)
+    }
+}
+
 /// A syntax group: its colour, italic and bold.
 macro_rules! syntax {
     ($($name:literal),* $(,)?) => {
@@ -104,7 +113,7 @@ const COLORS: [Key; 31] = [
     color("colors.border", "--border"),
     color("colors.border-subtle", "--border-subtle"),
     color("colors.tree-line", "--tree-line"),
-    color("colors.focus", "--focus"),
+    follows("colors.focus", "--focus", "colors.accent"),
     color("colors.accent", "--accent"),
     color("colors.accent-hover", "--accent-hover"),
     color("colors.accent-disabled", "--accent-disabled"),
@@ -399,11 +408,10 @@ pub fn pairs() -> Vec<Pair> {
 
 /// The pairs a built-in keeps under AA (Q10: One Dark's look is #23's reference), as long as
 /// both colours are still the built-in's.
-pub const ACCEPTED: [(&str, &str, &str); 4] = [
+pub const ACCEPTED: [(&str, &str, &str); 3] = [
     ("one-dark", "colors.text-2", "colors.selected"),
     ("one-dark", "syntax.name", "colors.bg"),
     ("one-dark", "syntax.comment", "colors.bg"),
-    ("one-dark", "colors.focus", "colors.bg"),
 ];
 
 #[cfg(test)]
@@ -467,6 +475,10 @@ mod tests {
         assert_eq!(
             linked("terminal.foreground", &["foreground"], "colors.text"),
             at("terminal.foreground")
+        );
+        assert_eq!(
+            follows("colors.focus", "--focus", "colors.accent"),
+            at("colors.focus")
         );
         assert_eq!(
             key(

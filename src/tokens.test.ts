@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { AA_TEXT, contrast, parseHex } from "./contrast";
 import fixture from "./transport/mockThemes.json" with { type: "json" };
 
 // The design system's guard (33.1, docs/review/design/design-system.md): every measure of the
@@ -153,20 +154,98 @@ test("no colour is written outside the theme's tokens", () => {
   expect(lines(raw)).toEqual([]);
 });
 
-test("the prototype's measures off the scale are used no more than they were", () => {
-  // `--proto-*` (docs/prototype/'s 1, 3, 5, 7 and 14 px, #32) are kept where the prototype draws
-  // them and nowhere new: a new rule takes a step of `--space-*`.
-  const uses = (token: string) =>
-    rules.filter((d) => d.value.includes(`var(--proto-${token})`)).length;
-  expect(uses("1")).toBeLessThanOrEqual(PROTO_USES[1]);
-  expect(uses("3")).toBeLessThanOrEqual(PROTO_USES[3]);
-  expect(uses("5")).toBeLessThanOrEqual(PROTO_USES[5]);
-  expect(uses("7")).toBeLessThanOrEqual(PROTO_USES[7]);
-  expect(uses("14")).toBeLessThanOrEqual(PROTO_USES[14]);
+test("the prototype's off-scale steps are gone: no `--proto-*` is defined or used (changes #1)", () => {
+  // 33.19: docs/prototype/'s 1, 3, 5, 7 and 14 px went onto the spacing scale (icon and label 6,
+  // the dialogs' rhythm 16, two-line rows 2, the rest the next step); a rule takes `--space-*`.
+  const proto = sheet.filter((d) => d.property.startsWith("--proto-") || /--proto-/.test(d.value));
+  expect(lines(proto)).toEqual([]);
 });
 
-/** How many declarations use each of the prototype's off-scale measures (33.1). */
-const PROTO_USES = { 1: 1, 3: 6, 5: 6, 7: 5, 14: 9 };
+test("the 26 declarations that held a `--proto-*` step take the approved one (changes #1)", () => {
+  // The human's choice of 2026-12-20, from the preview's table: icon and label 6px, the dialogs'
+  // and the empty state's rhythm 16px, two-line rows 2px, the rest the next step.
+  const approved: [selector: string, property: string, value: string][] = [
+    [".ghost", "gap", "var(--space-3)"],
+    [".sidebar .ghost", "padding", "0 var(--space-4) 0 var(--space-3)"],
+    [".tab", "gap", "var(--space-3)"],
+    [".tab-label", "gap", "var(--space-3)"],
+    [".terminal-host", "padding", "var(--space-6) var(--space-7) var(--space-6)"],
+    [".files-info", "gap", "var(--space-2)"],
+    [".status-dot", "margin-right", "var(--space-2)"],
+    [
+      ".tree-row.agent",
+      "padding",
+      "var(--space-2) var(--space-4) var(--space-2) var(--indent-agent)",
+    ],
+    [".agent .row-main", "gap", "var(--space-3)"],
+    [".subagent-line", "gap", "var(--space-3)"],
+    [".agent-lines", "gap", "var(--space-1)"],
+    [".session-main", "gap", "var(--space-1)"],
+    [".empty-state-content", "gap", "var(--space-7)"],
+    [".empty-state-example", "padding-top", "var(--space-7)"],
+    [".dialog-body", "padding", "var(--space-7)"],
+    [".dialog-body.wide", "gap", "var(--space-7)"],
+    [".settings-body", "gap", "var(--space-7)"],
+    [".settings-group + .settings-group", "padding-top", "var(--space-7)"],
+    [".host-join", "margin-top", "var(--space-7)"],
+    [".branch-list", "padding", "var(--space-2)"],
+    [".folder-list", "padding", "var(--space-2)"],
+    [".dialog footer.picker-hints", "gap", "var(--space-7)"],
+    [".dialog footer.picker-hints", "padding", "var(--space-4) var(--space-6)"],
+    [".dialog footer.picker-hints > span", "gap", "var(--space-3)"],
+    [".toast-text", "padding-top", "var(--space-1)"],
+    [".pulls-bar .ghost:not(.icon)", "gap", "var(--space-3)"],
+  ];
+  expect(approved.length).toBe(26);
+  const set = approved.map(([selector, property]) => {
+    const value = rules.find((d) => d.selector === selector && d.property === property)?.value;
+    return [selector, property, value ?? "(not set)"];
+  });
+  expect(set).toEqual(approved);
+});
+
+test("the focus ring is the accent's, and a field's is as thick as a button's (changes #4)", () => {
+  // The look before the service answers: `--focus` is `--accent`'s colour, `--focus-w` 2px.
+  const root = (name: string) =>
+    sheet.find((d) => d.selector === ":root" && d.property === name)?.value;
+  expect(root("--focus")).toBe(root("--accent"));
+  expect(root("--focus-w")).toBe("2px");
+  // A field's border is one pixel of its ring already: the shadow outside it draws the rest, so
+  // the ring is `--focus-w` thick and not a border thicker. Only a ring drawn inside (a row's, a
+  // ghost button's) or past a gap (the primary's) takes the whole width.
+  const whole = rules.filter((d) =>
+    d.value.split(",").some((shadow) => /^\s*0 0 0 var\(--focus-w\)/.test(shadow)),
+  );
+  expect(lines(whole)).toEqual([]);
+  const rings = rules.filter((d) => d.value.includes("var(--focus-w) - var(--border-w)"));
+  expect(rings.length).toBeGreaterThan(8);
+  for (const ring of rings) {
+    const border = rules.find(
+      (d) =>
+        d.selector === ring.selector && d.line < ring.line && /^border(-color)?$/.test(d.property),
+    );
+    expect(`${ring.selector}: ${border?.value}`).toMatch(/var\(--(focus|state-error)\)$/);
+  }
+});
+
+test("Restart to update is filled with the primary's colours, AA at rest and hovered (33.19)", () => {
+  /** The value of `property` the rule `selector` sets, a token's name. */
+  const token = (selector: string, property: string) => {
+    const value = rules.find((d) => d.selector === selector && d.property === property)?.value;
+    return /^var\((--[a-z0-9-]+)\)$/.exec(value ?? "")?.[1] ?? `${selector} ${property}: ${value}`;
+  };
+  const text = token(".update-button", "color");
+  const rest = token(".update-button", "background");
+  const hover = token(".update-button:not(:disabled):hover", "background");
+  expect([text, rest, hover]).toEqual(["--on-accent", "--accent", "--accent-hover"]);
+  for (const theme of [fixture.dark["one-dark"], fixture.light["one-light"]]) {
+    const vars: Record<string, string> = theme.vars;
+    const rgb = (name: string) => parseHex(vars[name] ?? "")?.rgb ?? [0, 0, 0];
+    for (const background of [rest, hover]) {
+      expect(contrast(rgb(text), rgb(background))).toBeGreaterThanOrEqual(AA_TEXT);
+    }
+  }
+});
 
 test("every token the rules use is defined, and every token defined is used", () => {
   const defined = new Set(sheet.filter((d) => d.property.startsWith("--")).map((d) => d.property));

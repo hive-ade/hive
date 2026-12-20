@@ -11,7 +11,6 @@
     "border": "#cfcfcb",
     "border-subtle": "#dcdcd9",
     "tree-line": "#cfcfcb",
-    "focus": "#7b80e8",
     "accent": "#3d5bcc",
     "accent-hover": "#3350bf",
     "accent-disabled": "#cdd3e8",
@@ -19,7 +18,7 @@
     "on-accent-border": "#f7f7f559",
     "text": "#2e3036",
     "text-2": "#55575c",
-    "text-3": "#74767c",
+    "text-3": "#626469",
     "text-4": "#aaacb1",
     "close-hover": "#c42b1c",
     "on-close-hover": "#ffffff",
@@ -35,19 +34,19 @@
     "shadow-toast": "#0000004d"
   },
   "states": {
-    "permission": "#9b8118",
-    "error": "#d36050",
-    "you": "#ad6e25",
-    "working": "#5c78e2",
+    "permission": "#887215",
+    "error": "#cb4633",
+    "you": "#a06622",
+    "working": "#4c6adf",
     "subagents": "#a449ab",
-    "idle": "#5d9051",
-    "ended": "#7e8086"
+    "idle": "#527e47",
+    "ended": "#717379"
   },
   "git": {
-    "modified": "#9b8118",
-    "added": "#5d9051",
-    "deleted": "#d36050",
-    "renamed": "#5c78e2"
+    "modified": "#887215",
+    "added": "#527e47",
+    "deleted": "#cb4633",
+    "renamed": "#4c6adf"
   },
   "diff": {
     "added": "#406338",
@@ -155,5 +154,5 @@
     "field": 30
   },
   "radius": { "sm": 3, "base": 4, "md": 6, "lg": 8 },
-  "borders": { "width": 1, "focus-width": 1 }
+  "borders": { "width": 1, "focus-width": 2 }
 }

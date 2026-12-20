@@ -177,8 +177,8 @@ test("states: a seen and an unseen agent waiting for you side by side, dark and 
   await expect(seen.locator(".state-icon")).toHaveAttribute("aria-label", "waiting for you, seen");
   const both = seen.locator("xpath=ancestor::ul[1]");
   const themes = {
-    dark: ["rgb(224, 138, 90)", "rgb(220, 224, 229)", "rgb(169, 175, 188)", "rgb(135, 138, 152)"],
-    light: ["rgb(173, 110, 37)", "rgb(46, 48, 54)", "rgb(85, 87, 92)", "rgb(116, 118, 124)"],
+    dark: ["rgb(224, 138, 90)", "rgb(220, 224, 229)", "rgb(169, 175, 188)", "rgb(154, 158, 171)"],
+    light: ["rgb(160, 102, 34)", "rgb(46, 48, 54)", "rgb(85, 87, 92)", "rgb(98, 100, 105)"],
   };
   for (const [theme, [you, text, text2, text3]] of Object.entries(themes)) {
     await pickTheme(page, theme === "light" ? "one-light" : "one-dark");

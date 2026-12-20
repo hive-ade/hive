@@ -90,12 +90,18 @@ async function shown(page: Page, message: object) {
 }
 
 for (const theme of ["one-dark", "one-light"]) {
-  test(`the update's download, wait and countdown read clearly in ${theme} (WCAG AA)`, async ({
+  test(`the update's button, download, wait and countdown read clearly in ${theme} (WCAG AA)`, async ({
     page,
   }) => {
     await page.goto("/?mock=update");
     await expect(page.getByRole("button", { name: "Restart to update to v9.9.9" })).toBeVisible();
     await pickTheme(page, theme);
+    // Filled with the primary's colours (33.19): AA at rest and under the pointer.
+    const button = page.getByRole("button", { name: "Restart to update to v9.9.9" });
+    await expectNoAxeViolations(page, [".update-button"]);
+    await button.hover();
+    await expectNoAxeViolations(page, [".update-button"]);
+    await page.mouse.move(600, 500);
     const version = "9.9.9";
     await shown(page, { type: "update_downloading", version, percent: 42 });
     await expect(page.locator(".update-status")).toHaveText("Downloading v9.9.9… 42%");

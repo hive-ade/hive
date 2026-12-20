@@ -98,7 +98,7 @@ fn the_built_ins_have_no_problem_no_hint_and_only_their_accepted_warnings() {
             }
         }
     }
-    // One Dark's four pairs under AA are accepted (Q10): without that, exactly these.
+    // One Dark's three pairs under AA are accepted (Q10): without that, exactly these.
     let raw = |id: &str| warnings(&builtin_values(id), "none", &BTreeMap::new());
     let warning = |text: &str, background: &str, ratio: f64, needs: f64| ContrastWarning {
         text: text.into(),
@@ -112,10 +112,93 @@ fn the_built_ins_have_no_problem_no_hint_and_only_their_accepted_warnings() {
             warning("colors.text-2", "colors.selected", 4.03, 4.5),
             warning("syntax.name", "colors.bg", 4.38, 4.5),
             warning("syntax.comment", "colors.bg", 3.73, 4.5),
-            warning("colors.focus", "colors.bg", 2.47, 3.0),
         ]
     );
     assert_eq!(raw(ONE_LIGHT), Vec::new());
+}
+
+/// The floors 33.19 set on the built-ins (33.1's changes #2–#4 and the update button, approved by
+/// the human 2026-12-20), measured on what the app is given: each failing pair with its ratio.
+#[test]
+fn the_built_ins_keep_the_floors_33_19_set() {
+    const SURFACES: [&str; 5] = ["--bg", "--panel", "--bar", "--hover", "--selected"];
+    let catalog = Catalog::default();
+    for id in [ONE_DARK, ONE_LIGHT] {
+        let theme = resolve(&catalog, id);
+        let ratio = |text: &str, on: &str| {
+            let colour = |var: &str| contrast::parse_hex(&theme.vars[var]).unwrap();
+            let ratio = contrast::ratio(colour(text), colour(on)).unwrap();
+            (ratio * 100.0).floor() / 100.0
+        };
+        let under = |pairs: &[(&str, &str)], floor: f64| -> Vec<String> {
+            pairs
+                .iter()
+                .map(|(text, on)| (text, on, ratio(text, on)))
+                .filter(|(_, _, r)| *r < floor)
+                .map(|(text, on, r)| format!("{id}: {text} on {on} {r}"))
+                .collect()
+        };
+        let on_every = |text: &'static str| SURFACES.map(|on| (text, on));
+        // #2: the tertiary text is AA on the background and the panel, and 3:1 on every surface.
+        assert_eq!(
+            under(&[("--text-3", "--bg"), ("--text-3", "--panel")], 4.5),
+            Vec::<String>::new()
+        );
+        assert_eq!(under(&on_every("--text-3"), 3.0), Vec::<String>::new());
+        // #4: the focus ring is the accent, 2px, and 3:1 on every surface.
+        assert_eq!(theme.vars["--focus"], theme.vars["--accent"], "{id}");
+        assert_eq!(theme.vars["--focus-w"], "2px", "{id}");
+        assert_eq!(under(&on_every("--focus"), 3.0), Vec::<String>::new());
+        // The update button, filled with the primary's colours: AA at rest and under the pointer.
+        assert_eq!(
+            under(
+                &[
+                    ("--on-accent", "--accent"),
+                    ("--on-accent", "--accent-hover")
+                ],
+                4.5
+            ),
+            Vec::<String>::new()
+        );
+    }
+    // #3: One Light's state and git colours, drawn as icons, are 3:1 on every surface.
+    let light = resolve(&catalog, ONE_LIGHT);
+    let marks = light
+        .vars
+        .keys()
+        .filter(|var| var.starts_with("--state-") || var.starts_with("--git-"));
+    let mut under = Vec::new();
+    for mark in marks {
+        for on in SURFACES {
+            let colour = |var: &str| contrast::parse_hex(&light.vars[var]).unwrap();
+            let ratio = contrast::ratio(colour(mark), colour(on)).unwrap();
+            if ratio < 3.0 {
+                under.push(format!("{mark} on {on} {ratio:.2}"));
+            }
+        }
+    }
+    assert_eq!(under, Vec::<String>::new());
+    // The colours the human approved, as the app is given them.
+    let dark = resolve(&catalog, ONE_DARK);
+    assert_eq!(dark.vars["--text-3"], "#9a9eab");
+    let approved = [
+        ("--text-3", "#626469"),
+        ("--state-permission", "#887215"),
+        ("--state-error", "#cb4633"),
+        ("--state-you", "#a06622"),
+        ("--state-working", "#4c6adf"),
+        ("--state-subagents", "#a449ab"),
+        ("--state-idle", "#527e47"),
+        ("--state-ended", "#717379"),
+        ("--git-modified", "#887215"),
+        ("--git-added", "#527e47"),
+        ("--git-deleted", "#cb4633"),
+        ("--git-renamed", "#4c6adf"),
+    ];
+    assert_eq!(
+        approved.map(|(var, _)| (var, light.vars[var].as_str())),
+        approved
+    );
 }
 
 /// The drift guard of §8: `src/styles.css`'s `:root`, the look before the service answers, is
@@ -173,7 +256,8 @@ fn the_mock_transports_themes_are_written_by_the_service() {
     let dusk = &fixture["dark"]["dusk"];
     assert_eq!(dusk["fallback"], false);
     assert_eq!(dusk["hints"].as_array().map(Vec::len), Some(1));
-    assert_eq!(dusk["warnings"].as_array().map(Vec::len), Some(4));
+    // Its focus ring follows its gold accent (33.19), which passes on its background.
+    assert_eq!(dusk["warnings"].as_array().map(Vec::len), Some(3));
     assert_eq!(fixture["light"]["broken"]["name"], "Broken");
     assert_eq!(fixture["light"]["broken"]["appearance"], "light");
     assert_ne!(fixture["edited"]["vars"], dusk["vars"]);
@@ -204,7 +288,7 @@ fn a_built_in_is_written_out_through_the_fixed_table() {
     assert_eq!(var("--lh-code"), Some("18px"));
     assert_eq!(var("--space-1"), Some("2px"));
     assert_eq!(var("--bar-h"), Some("34px"));
-    assert_eq!(var("--focus-w"), Some("1px"));
+    assert_eq!(var("--focus-w"), Some("2px"));
     assert_eq!(var("--syn-comment"), Some("#7f848e"));
     assert_eq!(var("--syn-comment-style"), Some("italic"));
     assert_eq!(var("--syn-comment-weight"), Some("normal"));
@@ -290,7 +374,7 @@ fn extends_resolves_the_chain_key_by_key_and_links_follow_the_nearest_colour() {
     let dir = folder(&[
         (
             "base.json",
-            json!({"appearance": "light", "colors": {"bg": "#fafafa", "text": "#111111"},
+            json!({"appearance": "light", "colors": {"bg": "#fafafa", "text": "#111111", "focus": "#123456"},
                    "terminal": {"background": "#ffffff"}})
             .to_string(),
         ),
@@ -324,6 +408,9 @@ fn extends_resolves_the_chain_key_by_key_and_links_follow_the_nearest_colour() {
     assert_eq!(of_builtin.appearance, Appearance::Light);
     assert_eq!(of_builtin.vars["--accent"], "#000000");
     assert_eq!(of_builtin.vars["--bg"], "#f0f0ee");
+    // The focus ring is the accent's while no theme in the chain sets it (33.19, changes #4).
+    assert_eq!(of_builtin.vars["--focus"], "#000000");
+    assert_eq!(child.vars["--focus"], "#123456");
 }
 
 #[test]
@@ -885,7 +972,7 @@ fn only_the_built_ins_own_pairs_are_accepted_not_another_pair_left_unchanged() {
         ]
     );
     // The same pairs under another root are not accepted.
-    assert_eq!(warnings(&values, ONE_LIGHT, &values).len(), 6);
+    assert_eq!(warnings(&values, ONE_LIGHT, &values).len(), 5);
 }
 
 #[test]

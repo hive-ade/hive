@@ -11,7 +11,6 @@
     "border": "#464b57",
     "border-subtle": "#363c46",
     "tree-line": "#4a505c",
-    "focus": "#47679e",
     "accent": "#74ade8",
     "accent-hover": "#8bbbee",
     "accent-disabled": "#3e4a5c",
@@ -19,7 +18,7 @@
     "on-accent-border": "#1f232959",
     "text": "#dce0e5",
     "text-2": "#a9afbc",
-    "text-3": "#878a98",
+    "text-3": "#9a9eab",
     "text-4": "#5d636f",
     "close-hover": "#c42b1c",
     "on-close-hover": "#ffffff",
@@ -155,5 +154,5 @@
     "field": 30
   },
   "radius": { "sm": 3, "base": 4, "md": 6, "lg": 8 },
-  "borders": { "width": 1, "focus-width": 1 }
+  "borders": { "width": 1, "focus-width": 2 }
 }
