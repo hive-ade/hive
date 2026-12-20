@@ -2190,6 +2190,9 @@ export function createMockTransport(
     async cancelUpdate() {
       updates.cancel();
     },
+    async unsavedEdits(count) {
+      updates.unsaved(count);
+    },
     // The browser shows none; `notification-click` typed in a terminal stands in for a click on
     // the last one.
     async showNotification(_title, _body, agent) {

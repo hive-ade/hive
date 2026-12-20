@@ -227,6 +227,7 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.installUpdate();
   await tauriTransport.installUpdate(true);
   await tauriTransport.cancelUpdate();
+  await tauriTransport.unsavedEdits(2);
   await tauriTransport.showNotification("fix login finished", "shop", "a");
   await tauriTransport.checkNotifications();
   await tauriTransport.openNotificationSettings();
@@ -362,6 +363,7 @@ test("terminal and project actions call their commands", async () => {
     ["install_update", { whenIdle: false }],
     ["install_update", { whenIdle: true }],
     ["cancel_update", {}],
+    ["unsaved_edits", { count: 2 }],
     ["show_notification", { title: "fix login finished", body: "shop", agent: "a" }],
     ["check_notifications", {}],
     ["open_notification_settings", {}],
@@ -420,6 +422,7 @@ test("a command that fails shows why as an error toast, and rejects already hand
     "saveFile",
     "playTone",
     "setTray",
+    "unsavedEdits",
     "pastedFiles",
     "findOccurrences",
     "cancelQuery",
@@ -461,6 +464,8 @@ test("a command that fails shows why as an error toast, and rejects already hand
   // The menu bar icon is a hint: `followTray` drops its failure, without a toast.
   const tray = { shown: false, urgent: null, agents: [], usage: [] };
   await expect(tauriTransport.setTray(tray)).rejects.toBe("the hive link is down");
+  // So is the count of unsaved edits: `followUnsaved` sends it again at the next change.
+  await expect(tauriTransport.unsavedEdits(2)).rejects.toBe("the hive link is down");
   // A paste whose files cannot be read pastes the clipboard's text (`terminals.ts`).
   await expect(tauriTransport.pastedFiles()).rejects.toBe("the hive link is down");
   // A code query goes at every rest of the cursor; the editor falls back on its own (30.2b).

@@ -58,9 +58,13 @@ import { failed, fromDisk, isDirty, isFor, saved, startEdit, toText } from "./vi
 /** The start of the keymap's problems toast (28.7): a new list replaces it, none removes it. */
 const KEYMAP_NOTICE = "The keymap has";
 
-/** The slot of `update_waiting` (33.17): waiting for agents, counting down, or restarting at 0. */
-function waitingSlot(version: string, agents: number, seconds: number | null): UpdateSlot {
-  if (seconds === null) return { phase: "waiting", version, agents };
+/**
+ * The slot of `update_waiting` (33.17): waiting for agents and unsaved edits (33.18), counting
+ * down, or restarting at 0.
+ */
+function waitingSlot(m: Extract<ServiceMessage, { type: "update_waiting" }>): UpdateSlot {
+  const { version, agents, unsaved, seconds } = m;
+  if (seconds === null) return { phase: "waiting", version, agents, unsaved };
   return seconds > 0 ? { phase: "countdown", version, seconds } : { phase: "restarting", version };
 }
 
@@ -248,7 +252,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "update_ready":
       return { update: { phase: "ready", version: m.version }, updateChecking: false };
     case "update_waiting":
-      return { update: waitingSlot(m.version, m.agents, m.seconds), updateChecking: false };
+      return { update: waitingSlot(m), updateChecking: false };
     case "update_cleared":
       return { update: null };
     case "update_installed":

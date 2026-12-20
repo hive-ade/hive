@@ -2014,12 +2014,17 @@ test("?mock=update offers 9.9.9 and waits for its agents; otherwise none is offe
       type: "update_waiting",
       version: "9.9.9",
       agents: 1,
+      unsaved: 0,
       seconds: null,
     });
     await update.writeTerminal(id, "state waiting_you\r");
     jest.advanceTimersByTime(0);
     jest.advanceTimersByTime(0);
     expect(waits().at(-1)).toMatchObject({ agents: 0, seconds: 10 });
+    // A file with unsaved edits holds it (33.18).
+    await update.unsavedEdits(1);
+    jest.advanceTimersByTime(0);
+    expect(waits().at(-1)).toMatchObject({ agents: 0, unsaved: 1, seconds: null });
     await update.cancelUpdate();
     jest.advanceTimersByTime(0);
     expect(offered.at(-1)).toEqual({ type: "update_ready", version: "9.9.9" });

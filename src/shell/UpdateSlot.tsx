@@ -3,7 +3,7 @@ import { useState } from "react";
 import { openModal, useHive } from "../store";
 import { transport } from "../transport";
 import { CANCEL, Dialog } from "../ui/Dialog";
-import { installUpdate, requestUpdate } from "./CloseAppDialog";
+import { installUpdate, requestUpdate, UnsavedFiles } from "./CloseAppDialog";
 
 // The title bar's update slot (4.19, 33.17): what the app side says of a newer release, from its
 // download to the restart. The app side decides when (#37); this only shows it and sends clicks.
@@ -28,6 +28,19 @@ export function cancelUpdate(): void {
 const finishing = (agents: number) =>
   agents === 1 ? "1 agent finishes" : `${agents} agents finish`;
 
+/** "1 file is saved", "2 files are saved" (33.18). */
+const saved = (files: number) => (files === 1 ? "1 file is saved" : `${files} files are saved`);
+
+/**
+ * What the update waits for: "1 agent finishes", "2 files are saved", or both joined by "and";
+ * `turn` adds "its turn" or "their turn" to the agents.
+ */
+function awaited(agents: number, unsaved: number, turn = false): string {
+  const theirs = turn ? (agents === 1 ? " its turn" : " their turn") : "";
+  const parts = [agents > 0 ? finishing(agents) + theirs : "", unsaved > 0 ? saved(unsaved) : ""];
+  return parts.filter(Boolean).join(" and ");
+}
+
 /** The slot: a status while it downloads or checks, else a button. */
 export function UpdateSlot() {
   const update = useHive((s) => s.update);
@@ -50,7 +63,7 @@ export function UpdateSlot() {
       >
         <ArrowCircleUpIcon size={16} weight="bold" aria-hidden="true" />
         {update.phase === "waiting"
-          ? `Updating when ${finishing(update.agents)}`
+          ? `Updating when ${awaited(update.agents, update.unsaved)}`
           : `Restarting to update in ${update.seconds} s`}
       </button>
     );
@@ -80,7 +93,7 @@ export function UpdateWaitingDialog() {
   const version = update?.version ?? "";
   const when =
     update?.phase === "waiting"
-      ? `once ${finishing(update.agents)} ${update.agents === 1 ? "its" : "their"} turn`
+      ? `once ${awaited(update.agents, update.unsaved, true)}`
       : update?.phase === "countdown"
         ? `in ${update.seconds} s`
         : "when you choose";
@@ -92,6 +105,7 @@ export function UpdateWaitingDialog() {
           Hive restarts to update to v{version} {when}. Updating now ends every terminal and the
           agents in them.
         </p>
+        <UnsavedFiles updating />
       </Dialog.Body>
       <Dialog.Footer>
         <button type="button" className="secondary" data-cancel="" onClick={cancelUpdate}>

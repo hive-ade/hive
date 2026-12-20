@@ -4100,7 +4100,8 @@ button.chevron:hover {
   color: var(--text-2);
 }
 
-.uninstall-list {
+.uninstall-list,
+.unsaved-files {
   margin: 0;
   padding-left: var(--space-7);
   display: flex;
@@ -6691,10 +6692,12 @@ button.link:hover {
 }
 
 /* On the dialog's background `--text-3` (3.6:1) and `--state-error` (3.8:1) miss WCAG AA's
-   4.5:1: the plugins' section and dialog use `--text-2` and `--danger-hover` instead. */
+   4.5:1: the plugins' section and dialog use `--text-2` and `--danger-hover` instead, as does the
+   close and update question (33.18). */
 .plugins h3,
 .plugins .field-help,
-.plugin-install .field-help {
+.plugin-install .field-help,
+.close-app .field-help {
   color: var(--text-2);
 }
 

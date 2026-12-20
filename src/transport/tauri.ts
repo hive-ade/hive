@@ -219,6 +219,8 @@ export const tauriTransport: Transport = {
   checkUpdate: (manual = false) => send("check_update", { manual }),
   installUpdate: (whenIdle = false) => send("install_update", { whenIdle }),
   cancelUpdate: () => send("cancel_update"),
+  // No toast on a failure: the page sends it again at the next change (`followUnsaved`).
+  unsavedEdits: (count) => invoke("unsaved_edits", { count }),
   showNotification: (title, body, agent) => send("show_notification", { title, body, agent }),
   checkNotifications: () => send("check_notifications"),
   openNotificationSettings: () => send("open_notification_settings"),

@@ -2,8 +2,8 @@ import type { AgentState, ServiceMessage } from "../protocol";
 
 // The app side's updates (4.19, 33.17) for the fake service: `?mock=update` offers version
 // 9.9.9. A check downloads it in steps (`update_downloading`) then offers it (`update_ready`);
-// "Update now" restarts at once, "Update when they finish" waits for the agents mid-turn and
-// counts down first (`update_waiting`), and "Not now" stops the wait. The restart reloads the
+// "Update now" restarts at once, "Update when they finish" waits for the agents mid-turn and the
+// unsaved edits (33.18), and counts down first (`update_waiting`), and "Not now" stops the wait. The restart reloads the
 // page as the updated version: its `welcome` says 9.9.9, its first connection is told
 // `update_installed`, and nothing more is offered.
 
@@ -55,6 +55,8 @@ export type MockUpdates = {
   cancel(): void;
   /** The agents' states changed: a wait for them looks again. */
   changed(): void;
+  /** How many open files have unsaved edits (33.18): a wait looks again. */
+  unsaved(count: number): void;
   /** The page connected: after the fake restart, the first is told `update_installed`. */
   connected(): void;
 };
@@ -75,6 +77,7 @@ export function mockUpdates(
   let phase: "none" | "downloading" | "ready" | "waiting" = "none";
   let shown: ServiceMessage | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsaved = 0;
   const show = (message: ServiceMessage) => {
     shown = message;
     send(message);
@@ -83,6 +86,7 @@ export function mockUpdates(
     type: "update_waiting",
     version,
     agents,
+    unsaved,
     seconds,
   });
   const download = (steps: (number | null)[]) => {
@@ -94,8 +98,8 @@ export function mockUpdates(
     show({ type: "update_downloading", version, percent });
     setTimeout(() => download(rest), DOWNLOAD_STEP_MS);
   };
-  /** The agents count last shown while waiting; -1 once something else was shown. */
-  let agentsShown = -1;
+  /** What was last shown while waiting ("agents unsaved"); "" once something else was shown. */
+  let holdShown = "";
   const countDown = (seconds: number) => {
     show(waiting(0, seconds));
     if (seconds > 0) {
@@ -105,21 +109,21 @@ export function mockUpdates(
     phase = "none";
     restart();
   };
-  /** Waiting: for the agents mid-turn, or counting down once there is none. */
+  /** Waiting: for the agents mid-turn and the unsaved edits, or counting down once none is. */
   const look = () => {
     if (phase !== "waiting") return;
     const agents = mid();
-    if (agents === 0) {
+    if (agents === 0 && unsaved === 0) {
       if (timer === undefined) {
-        agentsShown = -1;
+        holdShown = "";
         countDown(COUNTDOWN);
       }
       return;
     }
     clearTimeout(timer);
     timer = undefined;
-    if (agents !== agentsShown) {
-      agentsShown = agents;
+    if (`${agents} ${unsaved}` !== holdShown) {
+      holdShown = `${agents} ${unsaved}`;
       show(waiting(agents, null));
     }
   };
@@ -144,7 +148,7 @@ export function mockUpdates(
         return restart();
       }
       phase = "waiting";
-      agentsShown = -1;
+      holdShown = "";
       look();
     },
     cancel() {
@@ -155,6 +159,10 @@ export function mockUpdates(
       show({ type: "update_ready", version });
     },
     changed: look,
+    unsaved(count) {
+      unsaved = count;
+      look();
+    },
     connected() {
       if (storage.getItem(TOLD) === null) return;
       storage.removeItem(TOLD);

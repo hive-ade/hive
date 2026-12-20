@@ -644,6 +644,11 @@ export interface Transport {
   /** "Not now" (33.17): an update waiting for the agents waits no more (`update_ready`). */
   cancelUpdate(): Promise<void>;
   /**
+   * How many open files have unsaved edits (33.18), sent when it changes: quitting asks while any
+   * has, and an update that waits (`update_waiting`) restarts only once none has.
+   */
+  unsavedEdits(count: number): Promise<void>;
+  /**
    * An OS notification about `agent` (13.5), shown by the app side; a click on it brings the
    * window up and is answered by `notification_clicked`.
    */

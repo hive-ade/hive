@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { AgentState } from "../protocol";
-import { type HiveState, hostView, openModal, useHive } from "../store";
+import { type HiveState, hostView, knownHosts, openModal, useHive } from "../store";
 import { transport } from "../transport";
 import { CANCEL, Dialog } from "../ui/Dialog";
+import { type EditBuffer, isDirty, isFor } from "../viewer/buffer";
 import { closeWindow } from "../window";
 
 const AT_RISK = new Set<AgentState>([
@@ -38,13 +39,56 @@ export const remoteAgents = (s: HiveState): string[] =>
     });
 
 /**
+ * The open files with unsaved edits, of every host (33.18): quitting and an update's restart lose
+ * them. Their paths as their tabs show them, each host's open file first.
+ */
+export const unsavedFiles = (s: HiveState): string[] =>
+  knownHosts(s).flatMap((host) => {
+    const view = hostView(s, host);
+    const open = view.openFile;
+    // The open file's buffer is the live one; its tab's is not.
+    const tabs = view.openFiles.filter((f) => !(open && isFor(f, open))).map((f) => f.edit);
+    const dirty = (b: EditBuffer | null | undefined): b is EditBuffer => !!b && isDirty(b);
+    return [view.edit, ...tabs].filter(dirty).map((b) => b.path);
+  });
+
+/**
+ * Keeps the app side told how many open files have unsaved edits (33.18), sent when it changes:
+ * quitting asks while any has, and an update waiting to restart waits for them. A send that fails
+ * is sent again at the next change of the store. Returns the unsubscribe.
+ */
+export function followUnsaved(
+  send: (count: number) => Promise<void> = (count) => transport.unsavedEdits(count),
+): () => void {
+  let sent = -1;
+  // What the count is made of: unchanged, so is the count.
+  let from: unknown[] = [];
+  const sync = (s: HiveState) => {
+    const inputs = [s.edit, s.openFiles, s.openFile, s.stash, s.host];
+    if (inputs.every((x, i) => x === from[i])) return;
+    from = inputs;
+    const count = unsavedFiles(s).length;
+    if (count === sent) return;
+    sent = count;
+    send(count).catch(() => {
+      from = [];
+      sent = -1;
+    });
+  };
+  sync(useHive.getState());
+  return useHive.subscribe(sync);
+}
+
+/**
  * The close guard: asks when agents would end with the app, or run on a remote host (26.18),
- * unless the `confirm_close` setting is off. True keeps the window open.
+ * unless the `confirm_close` setting is off; and when open files have unsaved edits (33.18),
+ * whatever the setting, which is about the agents. True keeps the window open.
  */
 export function confirmClose(): boolean {
   const s = useHive.getState();
-  const asks = agentsAtRisk(s).length > 0 || remoteAgents(s).length > 0;
-  if (!s.settings.agents.confirm_close || !asks) return false;
+  const agents = agentsAtRisk(s).length > 0 || remoteAgents(s).length > 0;
+  const asks = (s.settings.agents.confirm_close && agents) || unsavedFiles(s).length > 0;
+  if (!asks) return false;
   openModal("close-app");
   return true;
 }
@@ -90,14 +134,47 @@ export function installWhenIdle(): void {
 }
 
 /**
- * The update button: restarting ends agents as closing does, so it asks the same way. A
- * translocated app cannot replace itself (17.10): it explains how to move it instead.
+ * The update button: restarting ends agents as closing does, and loses unsaved edits (33.18), so
+ * it asks the same way. A translocated app cannot replace itself (17.10): it explains how to move
+ * it instead.
  */
 export function requestUpdate(): void {
   const s = useHive.getState();
   if (s.translocated) openModal("translocated");
-  else if (agentsAtRisk(s).length === 0) installUpdate();
+  else if (agentsAtRisk(s).length === 0 && unsavedFiles(s).length === 0) installUpdate();
   else openModal("update-app");
+}
+
+/** The most unsaved files a question names; the rest are counted. */
+export const FILES_NAMED = 10;
+
+/**
+ * The files whose unsaved edits closing (or, `updating`, an update's restart) loses (33.18),
+ * named so the user can save them first; nothing is saved on their behalf. Nothing without any.
+ */
+export function UnsavedFiles({ updating = false }: { updating?: boolean }) {
+  const files = useHive(useShallow(unsavedFiles));
+  if (files.length === 0) return null;
+  const them = files.length === 1 ? "it" : "them";
+  const more = files.length - FILES_NAMED;
+  return (
+    <>
+      <p>
+        {updating ? "Updating restarts Hive, which loses" : "Closing Hive loses"} the unsaved
+        changes in {files.length === 1 ? "1 file" : `${files.length} files`}; save {them} first to
+        keep {them}:
+      </p>
+      <ul className="unsaved-files" aria-label="Files with unsaved changes">
+        {files.slice(0, FILES_NAMED).map((path, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: two worktrees may hold the same path.
+          <li key={i}>
+            <code>{path}</code>
+          </li>
+        ))}
+        {more > 0 && <li>{more === 1 ? "and 1 more file" : `and ${more} more files`}</li>}
+      </ul>
+    </>
+  );
 }
 
 /**
@@ -114,10 +191,20 @@ export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
   });
   // A restart says no goodbye (26.18 review): a remote host's terminals keep running there.
   const remoteKept = useHive((s) => updating && s.tabs.some((t) => !!t.host));
+  const unsaved = useHive((s) => unsavedFiles(s).length);
   const [ending, setEnding] = useState<string[]>([]);
   const title = updating ? "Update Hive?" : "Close Hive?";
+  // With only unsaved edits to wait for (33.18), the restart waits for them to be saved.
+  const whenSaved = count === 0 && unsaved > 0;
+  const waitsFor =
+    unsaved === 0
+      ? "once no agent is in the middle of a turn"
+      : whenSaved
+        ? "once every file is saved"
+        : "once no agent is in the middle of a turn and every file is saved";
   return (
     <Dialog
+      className="close-app"
       // Opens on Cancel (32.18): Enter closes it, never quits or restarts by accident.
       focus={CANCEL}
       onSubmit={() => {
@@ -127,7 +214,7 @@ export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
     >
       <Dialog.Header>{title}</Dialog.Header>
       <Dialog.Body>
-        {(count > 0 || updating) && (
+        {(count > 0 || (updating && unsaved === 0)) && (
           <p>
             {count === 1 ? "1 agent is" : `${count} agents are`} running.{" "}
             {updating ? "Updating restarts Hive, which ends" : "Closing Hive ends"}{" "}
@@ -140,10 +227,11 @@ export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
             Hosts.
           </p>
         )}
+        <UnsavedFiles updating={updating} />
         {updating && (
           <p className="field-help">
-            Update when they finish: Hive restarts by itself once no agent is in the middle of a
-            turn, after a 10-second countdown you can stop.
+            {whenSaved ? "Update when saved" : "Update when they finish"}: Hive restarts by itself{" "}
+            {waitsFor}, after a 10-second countdown you can stop.
           </p>
         )}
         {!updating &&
@@ -176,7 +264,7 @@ export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
           </button>
         )}
         <button type="submit" className="primary">
-          {updating ? "Update when they finish" : "Close Hive"}
+          {updating ? (whenSaved ? "Update when saved" : "Update when they finish") : "Close Hive"}
         </button>
       </Dialog.Footer>
     </Dialog>

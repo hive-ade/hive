@@ -15,7 +15,7 @@ test("mounts the app into #root", async () => {
   // The last run's look, light: the page starts light before the service answers (18.33).
   localStorage.setItem(LOOK_STORAGE, JSON.stringify(lookOf(ONE_LIGHT, false)));
   const media = spyOn(window, "matchMedia");
-  const { root, stopTheme } = await act(() => import("./main"));
+  const { root, stopTheme, stopUnsaved } = await act(() => import("./main"));
   expect(media).toHaveBeenCalledWith("(prefers-color-scheme: dark)");
   media.mockRestore();
   expect(document.documentElement.dataset.appearance).toBe("light");
@@ -32,6 +32,8 @@ test("mounts the app into #root", async () => {
   expect(document.documentElement.dataset.appearance).toBe("dark");
   // Unmounted, so this app does not keep reacting to the store in later tests.
   stopTheme();
+  // Nor tell the app side of later tests' edit buffers, partly built ones among them.
+  stopUnsaved();
   document.getElementById("theme")?.remove();
   act(() => root.unmount());
   document.body.innerHTML = "";

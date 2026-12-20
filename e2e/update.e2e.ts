@@ -100,11 +100,11 @@ for (const theme of ["one-dark", "one-light"]) {
     await shown(page, { type: "update_downloading", version, percent: 42 });
     await expect(page.locator(".update-status")).toHaveText("Downloading v9.9.9… 42%");
     await expectNoAxeViolations(page, [".update-status"]);
-    await shown(page, { type: "update_waiting", version, agents: 2, seconds: null });
+    await shown(page, { type: "update_waiting", version, agents: 2, unsaved: 0, seconds: null });
     const slot = page.getByRole("button", { name: "Updating when 2 agents finish" });
     await expect(slot).toBeVisible();
     await expectNoAxeViolations(page, [".update-button"]);
-    await shown(page, { type: "update_waiting", version, agents: 0, seconds: 5 });
+    await shown(page, { type: "update_waiting", version, agents: 0, unsaved: 0, seconds: 5 });
     const notice = page.locator('.toast[data-kind="update"]');
     await expect(notice.getByRole("button", { name: "Not now" })).toBeVisible();
     await expectNoAxeViolations(page, [".update-button", '.toast[data-kind="update"]']);

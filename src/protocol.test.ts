@@ -42,7 +42,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   update_ready: { version: true },
   update_failed: { error: true },
   update_downloading: { version: true, percent: true },
-  update_waiting: { version: true, agents: true, seconds: true },
+  update_waiting: { version: true, agents: true, unsaved: true, seconds: true },
   update_cleared: {},
   update_installed: { version: true },
   translocated: { notice: true },

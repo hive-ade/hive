@@ -13,6 +13,7 @@ import {
 } from "./follow";
 import { followPerson, stopOnInput } from "./following";
 import { followSessionFocus } from "./provenance";
+import { followUnsaved } from "./shell/CloseAppDialog";
 import { setFocused, setSystemAppearance, setVisible } from "./store";
 import { followTheme, showSavedLook } from "./theme";
 import { transport } from "./transport";
@@ -35,6 +36,8 @@ followPerson();
 stopOnInput();
 followDock();
 followTray();
+// Quitting and an update's restart ask about unsaved edits (33.18).
+export const stopUnsaved = followUnsaved();
 followSessionFocus();
 watchColorScheme(setSystemAppearance);
 placeDialogs(document.body);

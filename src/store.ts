@@ -431,7 +431,7 @@ export type Notice = { id: number; kind: "error" | "info"; text: string };
 export type UpdateSlot =
   | { phase: "downloading"; version: string; percent: number | null }
   | { phase: "ready"; version: string }
-  | { phase: "waiting"; version: string; agents: number }
+  | { phase: "waiting"; version: string; agents: number; unsaved: number }
   | { phase: "countdown"; version: string; seconds: number }
   | { phase: "restarting"; version: string };
 

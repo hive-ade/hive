@@ -32,10 +32,11 @@ function updates(offer = true, mid = { n: 0 }) {
   return { it, sent, restarts, mid };
 }
 
-const waiting = (agents: number, seconds: number | null): ServiceMessage => ({
+const waiting = (agents: number, seconds: number | null, unsaved = 0): ServiceMessage => ({
   type: "update_waiting",
   version: MOCK_RELEASE,
   agents,
+  unsaved,
   seconds,
 });
 const ready: ServiceMessage = { type: "update_ready", version: MOCK_RELEASE };
@@ -120,6 +121,28 @@ test("update when they finish waits for the agents mid-turn, counts down, then r
   u.it.changed();
   u.it.cancel();
   expect(u.sent.at(-1)).toEqual(waiting(0, 0));
+});
+
+test("unsaved edits hold the wait and cut the countdown short until they are saved (33.18)", () => {
+  const u = updates();
+  offered(u);
+  u.it.unsaved(2);
+  u.it.install(true);
+  expect(u.sent).toEqual([waiting(0, null, 2)]);
+  // The same count: nothing new.
+  u.it.unsaved(2);
+  expect(u.sent).toHaveLength(1);
+  u.it.unsaved(0);
+  expect(u.sent.at(-1)).toEqual(waiting(0, COUNTDOWN));
+  jest.advanceTimersByTime(3 * MOCK_TICK_MS);
+  u.it.unsaved(1);
+  expect(u.sent.at(-1)).toEqual(waiting(0, null, 1));
+  jest.advanceTimersByTime(2 * COUNTDOWN * MOCK_TICK_MS);
+  expect(u.restarts.n).toBe(0);
+  u.it.unsaved(0);
+  jest.advanceTimersByTime(COUNTDOWN * MOCK_TICK_MS);
+  expect(u.sent.at(-1)).toEqual(waiting(0, 0));
+  expect(u.restarts.n).toBe(1);
 });
 
 test("not now stops the countdown and offers the update again; update now ends a wait", () => {

@@ -6,9 +6,10 @@ import { App } from "../App";
 import { runMenuItem } from "../menu";
 import type { ServiceMessage } from "../protocol";
 import { apply } from "../reduce";
-import { initialState, useHive } from "../store";
+import { initialState, setEdit, setOpenFile, useHive } from "../store";
 import { transport } from "../transport";
 import { agentStatus } from "../transport/mock";
+import { startEdit, toText } from "../viewer/buffer";
 
 // 33.17: the title bar's update slot, from the download to the restart (T3's UI half).
 
@@ -29,10 +30,11 @@ function shown(...messages: ServiceMessage[]) {
   });
 }
 
-const waiting = (agents: number, seconds: number | null): ServiceMessage => ({
+const waiting = (agents: number, seconds: number | null, unsaved = 0): ServiceMessage => ({
   type: "update_waiting",
   version: "0.2.0",
   agents,
+  unsaved,
   seconds,
 });
 
@@ -213,4 +215,37 @@ test("a countdown seen first part way says the seconds it starts from", () => {
   expect(toast?.querySelector(".sr-only")?.textContent).toBe(
     "Restarting to update to v0.2.0 in 4 seconds",
   );
+});
+
+test("a wait for unsaved edits says so, and its dialog names the files (33.18)", () => {
+  shown(waiting(0, null, 2));
+  expect(slot()).toBe("Updating when 2 files are saved");
+  act(() => apply(waiting(1, null, 1)));
+  expect(slot()).toBe("Updating when 1 agent finishes and 1 file is saved");
+  act(() => {
+    const file = {
+      worktree: "/r",
+      path: "notes.md",
+      content: "on disk\n",
+      base: null,
+      version: "v1",
+      binary: false,
+      too_large: false,
+      error: null,
+      media: null,
+    };
+    setOpenFile(file, true);
+    apply({ type: "file", ...file });
+    const edit = startEdit(file);
+    if (edit) setEdit({ ...edit, doc: toText("edited\n") });
+  });
+  fireEvent.click(slotButton() as HTMLButtonElement);
+  const dialog = screen.getByRole("dialog", { name: "Update Hive?" });
+  expect(dialog.textContent).toContain(
+    "Hive restarts to update to v0.2.0 once 1 agent finishes its turn and 1 file is saved.",
+  );
+  const list = screen.getByRole("list", { name: "Files with unsaved changes" });
+  expect(list.textContent).toBe("notes.md");
+  act(() => apply(waiting(2, null, 3)));
+  expect(dialog.textContent).toContain("once 2 agents finish their turn and 3 files are saved.");
 });

@@ -3,10 +3,18 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { App } from "../App";
 import type { AgentState } from "../protocol";
 import { apply } from "../reduce";
-import { DEFAULT_SETTINGS, initialState, useHive } from "../store";
+import { DEFAULT_SETTINGS, initialState, setEdit, setOpenFile, showHost, useHive } from "../store";
 import { transport } from "../transport";
 import { agentStatus } from "../transport/mock";
-import { remoteAgents, requestQuit } from "./CloseAppDialog";
+import { startEdit, toText } from "../viewer/buffer";
+import {
+  FILES_NAMED,
+  followUnsaved,
+  remoteAgents,
+  requestQuit,
+  requestUpdate,
+  unsavedFiles,
+} from "./CloseAppDialog";
 
 afterEach(() => {
   cleanup();
@@ -174,4 +182,175 @@ test("a host whose link is down is not asked about", () => {
   remote("gpu-box", ["a"]);
   apply({ type: "host_link", host: "gpu-box", state: "reconnecting", reason: "x", retry_secs: 1 });
   expect(remoteAgents(useHive.getState())).toEqual([]);
+});
+
+// 33.18: unsaved edits are named before a quit or an update's restart, which would lose them.
+
+/** Opens file `path` of worktree `worktree` for editing, edited (`changed`) or as on disk. */
+function edited(path: string, worktree = "/r", changed = true) {
+  setOpenFile({ worktree, path }, true);
+  const file = {
+    worktree,
+    path,
+    content: "on disk\n",
+    base: null,
+    version: "v1",
+    binary: false,
+    too_large: false,
+    error: null,
+    media: null,
+  };
+  apply({ type: "file", ...file });
+  const edit = startEdit(file);
+  if (edit && changed) setEdit({ ...edit, doc: toText("edited\n") });
+}
+
+const unsaved = () => unsavedFiles(useHive.getState());
+
+test("the files with unsaved edits are every host's, the open one first, clean ones left out", () => {
+  expect(unsaved()).toEqual([]);
+  edited("a.ts");
+  expect(unsaved()).toEqual(["a.ts"]);
+  // Another file shown: the first keeps its edits in its tab.
+  edited("clean.ts", "/r", false);
+  edited("b.ts", "/r/wt");
+  expect(unsaved()).toEqual(["b.ts", "a.ts"]);
+  // The same path in two worktrees is two files.
+  edited("a.ts", "/r/wt");
+  expect(unsaved()).toEqual(["a.ts", "a.ts", "b.ts"]);
+  // A remote host shown: this Mac's are kept aside, and still lost by quitting.
+  apply({ type: "host_link", host: "gpu-box", state: "connected" });
+  act(() => showHost("gpu-box"));
+  expect(unsaved()).toEqual(["a.ts", "a.ts", "b.ts"]);
+  edited("remote.ts", "/home/me/r");
+  expect(unsaved()).toEqual(["a.ts", "a.ts", "b.ts", "remote.ts"]);
+  // Saved (the text is the one on disk again): no longer named.
+  const edit = useHive.getState().edit;
+  if (edit) setEdit({ ...edit, doc: toText("on disk\n") });
+  expect(unsaved()).toEqual(["a.ts", "a.ts", "b.ts"]);
+});
+
+test("closing with unsaved edits asks and names them, whatever confirm_close says", () => {
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  settings.agents.confirm_close = false;
+  apply({ type: "settings", settings });
+  edited("src/a.ts");
+  edited("src/b.ts");
+  closeWith([]);
+  expect(closed()).toBe(false);
+  const text = dialog().textContent;
+  expect(text).toContain(
+    "Closing Hive loses the unsaved changes in 2 files; save them first to keep them:",
+  );
+  expect(text).not.toContain("running");
+  const list = screen.getByRole("list", { name: "Files with unsaved changes" });
+  expect([...list.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+    "src/b.ts",
+    "src/a.ts",
+  ]);
+  // Opens on Cancel: Enter loses nothing.
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(confirm());
+  expect(closed()).toBe(true);
+});
+
+test("a quit request with one unsaved file and agents names both", () => {
+  render(<App />);
+  act(() => {
+    agent("a");
+    edited("a.ts");
+  });
+  act(() => requestQuit());
+  const text = dialog().textContent;
+  expect(text).toContain("1 agent is running. Closing Hive ends every terminal");
+  expect(text).toContain(
+    "Closing Hive loses the unsaved changes in 1 file; save it first to keep it:a.ts",
+  );
+});
+
+test("past the files it names, the question counts the rest", () => {
+  for (let i = 0; i < FILES_NAMED + 2; i++) edited(`f${i}.ts`);
+  closeWith([]);
+  const items = [...screen.getByRole("list").querySelectorAll("li")].map((li) => li.textContent);
+  expect(items).toHaveLength(FILES_NAMED + 1);
+  expect(items.at(-1)).toBe("and 2 more files");
+  expect(dialog().textContent).toContain(`in ${FILES_NAMED + 2} files;`);
+  act(() => {
+    const edit = useHive.getState().edit;
+    if (edit) setEdit({ ...edit, doc: toText("on disk\n") });
+  });
+  expect(screen.getByRole("list").querySelector("li:last-child")?.textContent).toBe(
+    "and 1 more file",
+  );
+});
+
+test("the update asks with only unsaved edits, and then waits for them to be saved", () => {
+  const install = spyOn(transport, "installUpdate").mockResolvedValue();
+  render(<App />);
+  act(() => {
+    apply({ type: "update_ready", version: "0.2.0" });
+    edited("a.ts");
+  });
+  act(() => requestUpdate());
+  const asked = screen.getByRole("dialog", { name: "Update Hive?" });
+  expect(asked.textContent).not.toContain("running");
+  expect(asked.textContent).toContain(
+    "Updating restarts Hive, which loses the unsaved changes in 1 file; save it first to keep it:a.ts",
+  );
+  expect(asked.textContent).toContain(
+    "Update when saved: Hive restarts by itself once every file is saved, after a 10-second countdown you can stop.",
+  );
+  // An agent too: both are waited for.
+  act(() => agent("b"));
+  expect(asked.textContent).toContain("1 agent is running.");
+  expect(asked.textContent).toContain(
+    "Update when they finish: Hive restarts by itself once no agent is in the middle of a turn and every file is saved, after",
+  );
+  act(() => apply({ type: "agent_removed", channel: 1, id: "b" }));
+  fireEvent.click(screen.getByRole("button", { name: "Update when saved" }));
+  expect(install).toHaveBeenCalledWith(true);
+  // Nothing at risk, nothing unsaved: it installs without asking.
+  act(() => {
+    const edit = useHive.getState().edit;
+    if (edit) setEdit({ ...edit, doc: toText("on disk\n") });
+  });
+  act(() => requestUpdate());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(install).toHaveBeenLastCalledWith();
+  install.mockRestore();
+});
+
+test("the app side is told the count of unsaved files when it changes, again after a failure", async () => {
+  const sent: number[] = [];
+  let fail = false;
+  const stop = followUnsaved(async (count) => {
+    sent.push(count);
+    if (fail) throw new Error("down");
+  });
+  expect(sent).toEqual([0]);
+  edited("a.ts");
+  expect(sent).toEqual([0, 1]);
+  // Another change of the store, or of the files that keeps the count: nothing sent.
+  useHive.setState({ modal: "settings" });
+  edited("clean.ts", "/r", false);
+  expect(sent).toEqual([0, 1]);
+  fail = true;
+  edited("b.ts");
+  expect(sent).toEqual([0, 1, 2]);
+  await Promise.resolve();
+  // The failed count goes again at the next change of the store.
+  fail = false;
+  useHive.setState({ modal: null });
+  expect(sent).toEqual([0, 1, 2, 2]);
+  stop();
+  edited("c.ts");
+  expect(sent).toEqual([0, 1, 2, 2]);
+});
+
+test("the default send is the transport's", () => {
+  const send = spyOn(transport, "unsavedEdits").mockResolvedValue();
+  const stop = followUnsaved();
+  expect(send).toHaveBeenCalledWith(0);
+  stop();
+  send.mockRestore();
 });

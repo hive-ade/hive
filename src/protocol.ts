@@ -83,9 +83,16 @@ export type ServiceMessage =
   | { type: "update_failed"; error: string }
   // From the app side (Rust, 33.17): a newer release downloading; `percent` null without a length.
   | { type: "update_downloading"; version: string; percent: number | null }
-  // From the app side (Rust, 33.17): the update waits for `agents` mid-turn to finish, or counts
-  // `seconds` down to the restart (0: restarting now).
-  | { type: "update_waiting"; version: string; agents: number; seconds: number | null }
+  // From the app side (Rust, 33.17): the update waits for `agents` mid-turn to finish and for
+  // `unsaved` open files to be saved (33.18), or counts `seconds` down to the restart (0:
+  // restarting now).
+  | {
+      type: "update_waiting";
+      version: string;
+      agents: number;
+      unsaved: number;
+      seconds: number | null;
+    }
   // From the app side (Rust, 33.17): a download ended with nothing to offer: the slot empties.
   | { type: "update_cleared" }
   | { type: "update_installed"; version: string }
