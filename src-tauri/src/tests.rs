@@ -5600,10 +5600,14 @@ fn a_second_launch_brings_the_window_up_when_there_is_one() {
     assert!(bring_up(app.handle()));
 }
 
-/// A folder of its own for `name` under the system's temporary folder, empty.
+/// A folder of its own for `name` under the system's temporary folder, empty. Whatever an
+/// earlier process with the same id left there goes first, a file too: a test may turn its
+/// folder into one (a cache folder that cannot hold the update), and nextest runs each test in
+/// a process of its own, whose ids come round again.
 pub(crate) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("hive-app-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
