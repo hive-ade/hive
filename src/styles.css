@@ -518,7 +518,7 @@ button.presence-chip:focus-visible {
   background: var(--border);
 }
 
-/* The pending agents: a bell with their number (F8). */
+/* The title bar's update button (4.19, 33.17). */
 .update-button {
   height: 26px;
   margin-right: var(--space-3);
