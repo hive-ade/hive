@@ -40,17 +40,33 @@ export const remoteAgents = (s: HiveState): string[] =>
 
 /**
  * The open files with unsaved edits, of every host (33.18): quitting and an update's restart lose
- * them. Their paths as their tabs show them, each host's open file first.
+ * them. Their paths as their tabs show them, each host's open file first; a path held in more
+ * than one worktree names its worktree ("README.md · fix-login", 33.19), so each line is one file
+ * and no two are alike.
  */
-export const unsavedFiles = (s: HiveState): string[] =>
-  knownHosts(s).flatMap((host) => {
+export const unsavedFiles = (s: HiveState): string[] => {
+  const files = knownHosts(s).flatMap((host) => {
     const view = hostView(s, host);
     const open = view.openFile;
     // The open file's buffer is the live one; its tab's is not.
     const tabs = view.openFiles.filter((f) => !(open && isFor(f, open))).map((f) => f.edit);
     const dirty = (b: EditBuffer | null | undefined): b is EditBuffer => !!b && isDirty(b);
-    return [view.edit, ...tabs].filter(dirty).map((b) => b.path);
+    const worktrees = Object.values(view.projects ?? {}).flatMap((p) => p.worktrees);
+    return [view.edit, ...tabs].filter(dirty).map(({ worktree, path }) => {
+      // The name the tree shows; its folder while no project lists it.
+      const name = worktrees.find((w) => w.id === worktree)?.name ?? worktree;
+      return { host, worktree, path, name };
+    });
   });
+  return files.map((file) => {
+    const same = files.filter((f) => f.path === file.path);
+    if (same.length === 1) return file.path;
+    // Two worktrees of one name on one host (two projects' main ones): their folders differ.
+    const alike = same.filter((f) => f.host === file.host && f.name === file.name).length > 1;
+    const on = file.host === null ? "" : ` on ${file.host}`;
+    return `${file.path} · ${alike ? file.worktree : file.name}${on}`;
+  });
+};
 
 /**
  * Keeps the app side told how many open files have unsaved edits (33.18), sent when it changes:
@@ -165,10 +181,9 @@ export function UnsavedFiles({ updating = false }: { updating?: boolean }) {
         keep {them}:
       </p>
       <ul className="unsaved-files" aria-label="Files with unsaved changes">
-        {files.slice(0, FILES_NAMED).map((path, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: two worktrees may hold the same path.
-          <li key={i}>
-            <code>{path}</code>
+        {files.slice(0, FILES_NAMED).map((file) => (
+          <li key={file}>
+            <code>{file}</code>
           </li>
         ))}
         {more > 0 && <li>{more === 1 ? "and 1 more file" : `and ${more} more files`}</li>}
@@ -183,7 +198,11 @@ export function UnsavedFiles({ updating = false }: { updating?: boolean }) {
  * for it.
  */
 export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
+  // Closing with `confirm_close` off asks only for unsaved edits (33.19): it names no agent, and
+  // the remote hosts keep theirs, as when nothing is asked. An update always asks about them.
+  const agentsAsked = useHive((s) => updating || s.settings.agents.confirm_close);
   const count = useHive((s) => agentsAtRisk(s).length);
+  const atRisk = agentsAsked ? count : 0;
   // Each remote host's agents, kept unless unticked (Q2: keep is the default).
   const remotes = useHive(useShallow(remoteAgents)).map((x) => {
     const at = x.indexOf("\n");
@@ -214,7 +233,7 @@ export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
     >
       <Dialog.Header>{title}</Dialog.Header>
       <Dialog.Body>
-        {(count > 0 || (updating && unsaved === 0)) && (
+        {(atRisk > 0 || (updating && unsaved === 0)) && (
           <p>
             {count === 1 ? "1 agent is" : `${count} agents are`} running.{" "}
             {updating ? "Updating restarts Hive, which ends" : "Closing Hive ends"}{" "}
@@ -235,6 +254,7 @@ export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
           </p>
         )}
         {!updating &&
+          agentsAsked &&
           remotes.map(({ host, count }) => (
             <label key={host} className="checkbox">
               <input
@@ -249,7 +269,7 @@ export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
               Keep {count === 1 ? "1 agent" : `${count} agents`} running on {host}?
             </label>
           ))}
-        {!updating && remotes.length > 0 && (
+        {!updating && agentsAsked && remotes.length > 0 && (
           <p className="field-help">
             A host keeps the agents you keep for the time set in Settings → Hosts; Hive takes them
             up again when it opens.

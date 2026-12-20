@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { App } from "../App";
-import type { AgentState } from "../protocol";
+import type { AgentState, Project } from "../protocol";
 import { apply } from "../reduce";
 import { DEFAULT_SETTINGS, initialState, setEdit, setOpenFile, showHost, useHive } from "../store";
 import { transport } from "../transport";
@@ -207,6 +207,23 @@ function edited(path: string, worktree = "/r", changed = true) {
 
 const unsaved = () => unsavedFiles(useHive.getState());
 
+/** Project `id` with its worktrees, each `[id (its folder), name]`. */
+const project = (id: string, worktrees: [string, string][]): Project => ({
+  id,
+  name: id,
+  path: worktrees[0]?.[0] ?? "",
+  worktrees: worktrees.map(([path, name], i) => ({
+    id: path,
+    name,
+    path,
+    branch: name,
+    main: i === 0,
+    claude: false,
+    status: null,
+  })),
+  error: null,
+});
+
 test("the files with unsaved edits are every host's, the open one first, clean ones left out", () => {
   expect(unsaved()).toEqual([]);
   edited("a.ts");
@@ -215,19 +232,81 @@ test("the files with unsaved edits are every host's, the open one first, clean o
   edited("clean.ts", "/r", false);
   edited("b.ts", "/r/wt");
   expect(unsaved()).toEqual(["b.ts", "a.ts"]);
-  // The same path in two worktrees is two files.
+  // The same path in two worktrees is two files, each named with its worktree (33.19): by the
+  // name the tree shows, by its folder while no project lists it.
   edited("a.ts", "/r/wt");
-  expect(unsaved()).toEqual(["a.ts", "a.ts", "b.ts"]);
+  expect(unsaved()).toEqual(["a.ts · /r/wt", "a.ts · /r", "b.ts"]);
+  useHive.setState({
+    projects: {
+      r: project("r", [
+        ["/r", "main"],
+        ["/r/wt", "fix-login"],
+      ]),
+    },
+  });
+  expect(unsaved()).toEqual(["a.ts · fix-login", "a.ts · main", "b.ts"]);
   // A remote host shown: this Mac's are kept aside, and still lost by quitting.
   apply({ type: "host_link", host: "gpu-box", state: "connected" });
   act(() => showHost("gpu-box"));
-  expect(unsaved()).toEqual(["a.ts", "a.ts", "b.ts"]);
+  expect(unsaved()).toEqual(["a.ts · fix-login", "a.ts · main", "b.ts"]);
   edited("remote.ts", "/home/me/r");
-  expect(unsaved()).toEqual(["a.ts", "a.ts", "b.ts", "remote.ts"]);
+  expect(unsaved()).toEqual(["a.ts · fix-login", "a.ts · main", "b.ts", "remote.ts"]);
   // Saved (the text is the one on disk again): no longer named.
   const edit = useHive.getState().edit;
   if (edit) setEdit({ ...edit, doc: toText("on disk\n") });
-  expect(unsaved()).toEqual(["a.ts", "a.ts", "b.ts"]);
+  expect(unsaved()).toEqual(["a.ts · fix-login", "a.ts · main", "b.ts"]);
+  // The same path on this Mac and on a host: the host's says where it is.
+  edited("a.ts", "/home/me/r");
+  expect(unsaved()).toEqual([
+    "a.ts · fix-login",
+    "a.ts · main",
+    "b.ts",
+    "a.ts · /home/me/r on gpu-box",
+  ]);
+});
+
+test("two worktrees of one name holding the same path are told apart by their folders", () => {
+  useHive.setState({
+    projects: {
+      web: project("web", [["/web", "main"]]),
+      api: project("api", [["/api", "main"]]),
+    },
+  });
+  edited("README.md", "/web");
+  edited("README.md", "/api");
+  edited("only.md", "/api");
+  expect(unsaved()).toEqual(["only.md", "README.md · /web", "README.md · /api"]);
+  closeWith([]);
+  const list = screen.getByRole("list", { name: "Files with unsaved changes" });
+  expect([...list.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+    "only.md",
+    "README.md · /web",
+    "README.md · /api",
+  ]);
+});
+
+test("with confirm_close off, a question asked for unsaved edits names no agent (33.19)", async () => {
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  settings.agents.confirm_close = false;
+  apply({ type: "settings", settings });
+  const bye = spyOn(transport, "byeHosts").mockResolvedValue();
+  render(<App />);
+  act(() => {
+    agent("a");
+    remote("gpu-box", ["b"]);
+    edited("a.ts");
+  });
+  act(() => requestQuit());
+  const text = dialog().textContent;
+  expect(text).not.toContain("running");
+  expect(text).toContain("Closing Hive loses the unsaved changes in 1 file");
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  // The agents are not asked about: the host keeps its own, as with nothing asked.
+  fireEvent.click(confirm());
+  await act(async () => {});
+  expect(bye.mock.calls).toEqual([[[["gpu-box", false]]]]);
+  expect(closed()).toBe(true);
+  bye.mockRestore();
 });
 
 test("closing with unsaved edits asks and names them, whatever confirm_close says", () => {
