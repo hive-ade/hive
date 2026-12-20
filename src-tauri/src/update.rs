@@ -3,8 +3,9 @@
 //! past that, and from the menu; one check at a time. A newer release downloads at once, its
 //! progress in the title bar (`update_downloading`), and waits saved in the cache folder
 //! (`download`) for the click (`update_ready`). The click installs it now, or once no local agent
-//! is in the middle of a turn (`update_waiting`, then a countdown of [`COUNTDOWN`] seconds);
-//! then Hive restarts, without taking the focus when another app is in front ([`BACKGROUND`]).
+//! is in the middle of a turn and no open file has unsaved edits (`update_waiting`, then a
+//! countdown of [`COUNTDOWN`] seconds); then Hive restarts, without taking the focus when another
+//! app is in front ([`BACKGROUND`]).
 
 use std::ffi::OsString;
 use std::process::{Command, Stdio};
@@ -130,24 +131,29 @@ impl Link {
         }
     }
 
-    /// The local agents in the middle of a turn while the wait `id` goes on, with the update's
-    /// version as shown; `None` once it ended: "Not now", "Update now", a newer wait, or the
-    /// update gone.
-    fn wait_state(&self, id: u64) -> Option<(usize, String)> {
+    /// What holds the wait `id` while it goes on (the local agents in the middle of a turn, the
+    /// open files with unsaved edits, 33.18), with the update's version as shown; `None` once it
+    /// ended: "Not now", "Update now", a newer wait, or the update gone.
+    fn wait_state(&self, id: u64) -> Option<(Holding, String)> {
         let (update, _) = self
             .update
             .as_ref()
             .filter(|_| self.slot.waiting == Some(id))?;
-        Some((self.mid_turn.len(), shown_version(&update.version)))
+        let holding = Holding {
+            agents: self.mid_turn.len(),
+            unsaved: self.unsaved,
+        };
+        Some((holding, shown_version(&update.version)))
     }
 
-    /// Shows the wait for `version`: for `agents` to finish, or `seconds` before the restart
+    /// Shows the wait for `version`: for what holds it to end, or `seconds` before the restart
     /// (0: now).
-    fn show_waiting(&mut self, version: &str, agents: usize, seconds: Option<u8>) {
+    fn show_waiting(&mut self, version: &str, holding: Holding, seconds: Option<u8>) {
         let message = json!({
             "type": "update_waiting",
             "version": version,
-            "agents": agents,
+            "agents": holding.agents,
+            "unsaved": holding.unsaved,
             "seconds": seconds,
         });
         self.show_update(message);
@@ -176,6 +182,21 @@ impl Link {
         let stopped = self.slot.waiting.take().is_some();
         self.changed.send_replace(());
         stopped
+    }
+}
+
+/// What an update waiting to restart waits for (33.17, 33.18): the local agents in the middle of
+/// a turn, and the open files with unsaved edits, which the restart would lose.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Holding {
+    agents: usize,
+    unsaved: usize,
+}
+
+impl Holding {
+    /// Nothing holds the restart: its countdown may run.
+    fn free(self) -> bool {
+        self == Self::default()
     }
 }
 
@@ -323,29 +344,38 @@ impl Hive {
         bytes: Result<Vec<u8>, String>,
         manual: bool,
     ) {
-        // An update waits for the agents (it began during the download): it is the one
-        // installed, this one is not kept.
-        if self.link().slot.waiting.is_some() {
-            eprintln!(
-                "hive-app: update {} not kept: another one waits for the agents",
-                update.version
-            );
-            return self.answer(manual);
-        }
-        let bytes = match bytes {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.link().download_ended();
-                return self.checked(manual, Some(error));
+        let to_save = bytes.and_then(|bytes| match self.update_dir.clone() {
+            Some(dir) => Ok((bytes, dir)),
+            None => Err("cannot save the update: no cache folder".to_owned()),
+        });
+        let before = {
+            let mut link = self.link();
+            // An update waits for the agents (it began during the download): it is the one
+            // installed, this one is not kept. Looked at, and the saved one taken, under one
+            // lock: a wait cannot begin in between and lose the update it waits with.
+            if link.slot.waiting.is_some() {
+                drop(link);
+                eprintln!(
+                    "hive-app: update {} not kept: another one waits for the agents",
+                    update.version
+                );
+                return self.answer(manual);
+            }
+            match &to_save {
+                // The one saved before goes first: it is the same file.
+                Ok(_) => link.update.take(),
+                Err(_) => {
+                    link.download_ended();
+                    None
+                }
             }
         };
-        let Some(dir) = self.update_dir.clone() else {
-            self.link().download_ended();
-            let error = "cannot save the update: no cache folder".to_owned();
-            return self.checked(manual, Some(error));
+        // Its file removed outside the lock.
+        drop(before);
+        let (bytes, dir) = match to_save {
+            Ok(to_save) => to_save,
+            Err(error) => return self.checked(manual, Some(error)),
         };
-        // The one saved before goes first: it is the same file.
-        drop(self.link().update.take());
         // Written, and hashed, on a thread of its own, off the runtime that runs every link
         // (R32.3.7).
         // A save that panicked (its thread's message already printed) is a save that failed.
@@ -369,8 +399,9 @@ impl Hive {
 
     /// Installs the downloaded update now, or (`when_idle`) once no local agent is in the
     /// middle of a turn: working, with subagents, or waiting for a permission, a plan or an
-    /// answer (an agent waiting for the next message does not hold it), after a countdown of
-    /// [`COUNTDOWN`] seconds. Then Hive restarts.
+    /// answer (an agent waiting for the next message does not hold it), and no open file has
+    /// unsaved edits (33.18: the restart would lose them), after a countdown of [`COUNTDOWN`]
+    /// seconds. Then Hive restarts.
     pub async fn install_update(&self, when_idle: bool) {
         if when_idle {
             return self.install_when_idle().await;
@@ -398,8 +429,8 @@ impl Hive {
         self.installed(result).await;
     }
 
-    /// Waits for the local agents mid-turn, counts down, then installs; until the wait ends
-    /// ("Not now", "Update now", the update gone).
+    /// Waits for the local agents mid-turn and the unsaved edits, counts down, then installs;
+    /// until the wait ends ("Not now", "Update now", the update gone).
     async fn install_when_idle(&self) {
         let (id, mut changed) = {
             let mut link = self.link();
@@ -416,18 +447,18 @@ impl Hive {
         };
         let mut shown = None;
         loop {
-            let Some((agents, version)) = self.link().wait_state(id) else {
+            let Some((holding, version)) = self.link().wait_state(id) else {
                 return;
             };
-            if agents == 0 {
+            if holding.free() {
                 if self.count_down(id).await {
                     break;
                 }
                 // Cut short: by a change, which `changed` has seen too.
                 shown = None;
-            } else if shown != Some(agents) {
-                self.link().show_waiting(&version, agents, None);
-                shown = Some(agents);
+            } else if shown != Some(holding) {
+                self.link().show_waiting(&version, holding, None);
+                shown = Some(holding);
             }
             // The sender lives in the link, as long as `self`: this ends at a change.
             changed.changed().await.ok();
@@ -435,9 +466,9 @@ impl Hive {
         self.install_now().await;
     }
 
-    /// Counts [`COUNTDOWN`] seconds down. True when it ended with the wait still on and no agent
-    /// mid-turn: the wait is over, the restart goes. False when an agent started a turn or the
-    /// wait ended.
+    /// Counts [`COUNTDOWN`] seconds down. True when it ended with the wait still on and nothing
+    /// holding it: the wait is over, the restart goes. False when an agent started a turn, a
+    /// file got unsaved edits, or the wait ended.
     async fn count_down(&self, id: u64) -> bool {
         for seconds in (1..=COUNTDOWN).rev() {
             if !self.show_countdown(id, seconds) {
@@ -446,23 +477,31 @@ impl Hive {
             tokio::time::sleep(self.tick).await;
         }
         let mut link = self.link();
-        let Some((0, version)) = link.wait_state(id) else {
+        let Some((holding, version)) = link.wait_state(id).filter(|(h, _)| h.free()) else {
             return false;
         };
         link.slot.waiting = None;
-        link.show_waiting(&version, 0, Some(0));
+        link.show_waiting(&version, holding, Some(0));
         true
     }
 
     /// Shows `seconds` left before the wait `id` restarts the app; false, showing nothing, once
-    /// the wait ended or an agent started a turn.
+    /// the wait ended, an agent started a turn or a file got unsaved edits.
     fn show_countdown(&self, id: u64, seconds: u8) -> bool {
         let mut link = self.link();
-        let Some((0, version)) = link.wait_state(id) else {
+        let Some((holding, version)) = link.wait_state(id).filter(|(h, _)| h.free()) else {
             return false;
         };
-        link.show_waiting(&version, 0, Some(seconds));
+        link.show_waiting(&version, holding, Some(seconds));
         true
+    }
+
+    /// How many open files have unsaved edits, as the page says when it changes (33.18):
+    /// quitting asks while any has, and an update that waits restarts only once none has.
+    pub fn unsaved_edits(&self, count: u32) {
+        let mut link = self.link();
+        link.unsaved = usize::try_from(count).unwrap_or(usize::MAX);
+        link.changed.send_replace(());
     }
 
     /// "Not now" or "Don't update yet" (33.17): the wait for the agents ends, and the slot

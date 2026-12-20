@@ -237,6 +237,7 @@ fn main() {
             commands::check_update,
             commands::install_update,
             commands::cancel_update,
+            commands::unsaved_edits,
             commands::reconnect_host,
             commands::restart_remote,
             commands::bye_hosts,

@@ -1009,8 +1009,12 @@ struct Link {
     /// The agents in the middle of a turn (`AgentState::writes`), by id: an update that waits
     /// for them (33.17) restarts once there is none.
     mid_turn: HashSet<String>,
-    /// Told when `mid_turn` may have changed, or the wait for it ended: each wait for the
-    /// agents follows it on a receiver of its own, so none misses a change.
+    /// The open files with unsaved edits, as the page last said (`unsaved_edits`, 33.18): the
+    /// edits are the page's, lost by quitting or an update's restart. Quitting asks while any
+    /// is there, and an update that waits (33.17) restarts only once there is none.
+    unsaved: usize,
+    /// Told when `mid_turn` or `unsaved` may have changed, or the wait for them ended: each
+    /// wait follows it on a receiver of its own, so none misses a change.
     changed: tokio::sync::watch::Sender<()>,
     /// The title bar's update slot (33.17), on the local link only.
     slot: update::Slot,
@@ -1127,6 +1131,7 @@ impl Link {
             self.ui.is_some(),
             confirm,
             self.at_risk.len() + remote,
+            self.unsaved,
             asked,
         )
     }
@@ -1795,7 +1800,8 @@ impl Hive {
 
     /// Whether the app may quit now (D17.3, #47): ⌘Q, the Dock's "Quit" and logging out ask
     /// this first on macOS (`macos::ask_before_terminating`), and `request_quit` too. When
-    /// agents would end with the app and the `confirm_close` setting is on, the answer is no:
+    /// agents would end with the app and the `confirm_close` setting is on, or open files would
+    /// lose their unsaved edits (33.18), the answer is no:
     /// the window comes up and the UI gets `quit_requested`, which shows the same close dialog
     /// as the window's Close button; confirming it closes the window, which quits. A UI that
     /// cannot get the message (gone, stale) is forgotten and the app quits; so does a second
@@ -1839,8 +1845,7 @@ impl Hive {
     /// installer an earlier run left there is removed.
     pub fn with_update_dir(mut self, dir: PathBuf) -> Self {
         download::clear(&dir);
-        let version = env!("CARGO_PKG_VERSION");
-        self.link().updated = download::installed(&dir, version).then(|| version.to_owned());
+        self.link().updated = download::installed(&dir, VERSION).then(|| VERSION.to_owned());
         self.update_dir = Some(dir);
         self
     }
@@ -3750,12 +3755,20 @@ enum Quit {
 /// ⌘Q twice quits even with a hung UI).
 const ASK_AGAIN: Duration = Duration::from_secs(5);
 
-/// The exit decision (D17.3, #47): ask first only when a UI is there to ask, the
-/// `confirm_close` setting is on and `at_risk` agents would end with the app, unless the UI
-/// was `asked` less than [`ASK_AGAIN`] ago.
-fn quit_decision(ui: bool, confirm_close: bool, at_risk: usize, asked: Option<Duration>) -> Quit {
+/// The exit decision (D17.3, #47): ask first only when a UI is there to ask and either the
+/// `confirm_close` setting is on and `at_risk` agents would end with the app, or `unsaved` open
+/// files would lose their edits (33.18, whatever the setting), unless the UI was `asked` less
+/// than [`ASK_AGAIN`] ago.
+fn quit_decision(
+    ui: bool,
+    confirm_close: bool,
+    at_risk: usize,
+    unsaved: usize,
+    asked: Option<Duration>,
+) -> Quit {
     let again = asked.is_some_and(|ago| ago < ASK_AGAIN);
-    if ui && confirm_close && at_risk > 0 && !again {
+    let asks = (confirm_close && at_risk > 0) || unsaved > 0;
+    if ui && asks && !again {
         Quit::Ask
     } else {
         Quit::Now
@@ -3885,6 +3898,12 @@ pub mod commands {
     #[tauri::command]
     pub fn cancel_update(hive: State<'_, Hive>) {
         hive.cancel_update();
+    }
+
+    /// How many open files have unsaved edits (33.18), sent by the page when it changes.
+    #[tauri::command]
+    pub fn unsaved_edits(hive: State<'_, Hive>, count: u32) {
+        hive.unsaved_edits(count);
     }
 
     /// Tries the link to `host` again now (26.17).

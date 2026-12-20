@@ -34,22 +34,37 @@ pub fn clear(dir: &Path) {
 pub const INSTALLED: &str = "installed";
 
 /// Notes in `dir` that `version` is being installed; the next start reads it ([`installed`]).
-/// A note that cannot be written only loses the "updated" notice.
+/// A note that cannot be written only loses the "updated" notice. Whatever was there goes
+/// first, and the note is created anew, readable by the user only: a link put there is removed,
+/// never written through.
 pub fn mark(dir: &Path, version: &str) {
-    let _ = std::fs::write(dir.join(INSTALLED), version);
+    let path = dir.join(INSTALLED);
+    let _ = std::fs::remove_file(&path);
+    let mut options = std::fs::File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let _ = options
+        .open(&path)
+        .and_then(|mut file| file.write_all(version.as_bytes()));
 }
 
 /// Whether an install noted in `dir` ([`mark`]) put `version` (the running app's) in place. The
 /// note is removed either way: it is told once, and an install that failed, or a later
-/// install by hand, does not say "updated".
+/// install by hand, does not say "updated". Only a regular file is read: this runs as the app
+/// starts, on its main thread, so a link or a FIFO put there must not be opened (a FIFO would
+/// block every launch).
 pub fn installed(dir: &Path, version: &str) -> bool {
     use std::io::Read as _;
     let path = dir.join(INSTALLED);
+    let regular = std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_file());
     let mut noted = String::new();
     // At most a version's length is read: the file is ours, but the folder is the user's.
-    let read = std::fs::File::open(&path).and_then(|file| file.take(64).read_to_string(&mut noted));
+    let read = regular.then(|| {
+        std::fs::File::open(&path).and_then(|file| file.take(64).read_to_string(&mut noted))
+    });
     let _ = std::fs::remove_file(&path);
-    read.is_ok_and(|_| noted == version)
+    read.is_some_and(|read| read.is_ok_and(|_| noted == version))
 }
 
 /// Writes `bytes` to [`FILE`] in `dir` (created if missing), readable by the user only.
@@ -189,5 +204,50 @@ mod tests {
         // A folder that cannot hold the note: no note, no error.
         mark(&tmp.join("missing"), "0.2.0");
         assert!(!tmp.join("missing").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_note_is_written_privately_and_never_through_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = crate::tests::scratch("update-mark-link");
+        let path = tmp.join(INSTALLED);
+        let target = tmp.join("target");
+        std::fs::write(&target, "kept").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        mark(&tmp, "0.2.0");
+        // The link is replaced by the note; what it pointed at is untouched.
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept");
+        let meta = std::fs::symlink_metadata(&path).unwrap();
+        assert!(meta.file_type().is_file());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "0.2.0");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_or_a_fifo_in_the_notes_place_is_not_read_and_is_removed() {
+        let tmp = crate::tests::scratch("update-installed-odd");
+        let path = tmp.join(INSTALLED);
+        // A link to a note that names the running version: not followed.
+        let target = tmp.join("target");
+        std::fs::write(&target, "0.2.0").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(!installed(&tmp, "0.2.0"));
+        assert!(std::fs::symlink_metadata(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "0.2.0");
+        // A FIFO with no writer, which an open would wait on forever: on a thread of its own,
+        // so a regression fails the test instead of hanging it.
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir = tmp.clone();
+        std::thread::spawn(move || tx.send(installed(&dir, "0.2.0")).unwrap());
+        let seen = rx.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(seen, Ok(false));
+        assert!(std::fs::symlink_metadata(&path).is_err());
+        // A folder in its place: not read, and left there.
+        std::fs::create_dir(&path).unwrap();
+        assert!(!installed(&tmp, "0.2.0"));
     }
 }

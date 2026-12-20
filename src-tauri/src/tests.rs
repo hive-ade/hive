@@ -3811,7 +3811,8 @@ fn updater_app(endpoint: &str, hive: Hive) -> tauri::App<tauri::test::MockRuntim
         .invoke_handler(tauri::generate_handler![
             check_update,
             install_update,
-            cancel_update
+            cancel_update,
+            unsaved_edits
         ])
         .build(context)
         .unwrap()
@@ -4206,9 +4207,20 @@ fn downloading(version: &str, percent: Option<u8>) -> Value {
     json!({"type": "update_downloading", "version": version, "percent": percent})
 }
 
-/// `update_waiting` for 99.0.0.
+/// `update_waiting` for 99.0.0, with no unsaved edits.
 fn waiting(agents: usize, seconds: Option<u8>) -> Value {
-    json!({"type": "update_waiting", "version": "99.0.0", "agents": agents, "seconds": seconds})
+    saving(agents, 0, seconds)
+}
+
+/// `update_waiting` for 99.0.0, with `unsaved` open files that have unsaved edits.
+fn saving(agents: usize, unsaved: usize, seconds: Option<u8>) -> Value {
+    json!({
+        "type": "update_waiting",
+        "version": "99.0.0",
+        "agents": agents,
+        "unsaved": unsaved,
+        "seconds": seconds,
+    })
 }
 
 /// The countdown's messages, from `COUNTDOWN` seconds down to the restart's 0.
@@ -4511,6 +4523,72 @@ async fn an_agent_starting_a_turn_during_the_countdown_is_waited_for_again() {
     tokio::time::timeout(WAIT, wait).await.unwrap().unwrap();
     assert_eq!(installed.try_recv(), Ok(b"setup".to_vec()));
     assert_eq!(restarted.try_recv(), Ok(()));
+}
+
+#[tokio::test]
+async fn unsaved_edits_hold_the_countdown_until_they_are_saved() {
+    // 33.18: the unattended restart would lose them; the wait says why.
+    let (hive, mut rx, installed, restarted) = offering(Duration::from_millis(5)).await;
+    hive.unsaved_edits(2);
+    hive.link().follow(&agent("a", "working"));
+    let wait = wait_to_install(&hive);
+    assert_eq!(next(&mut rx).await, saving(1, 2, None));
+    // The agent finishes: the files still hold it.
+    hive.link().follow(&agent("a", "idle"));
+    assert_eq!(next(&mut rx).await, saving(0, 2, None));
+    hive.unsaved_edits(1);
+    assert_eq!(next(&mut rx).await, saving(0, 1, None));
+    // The same count again says nothing new.
+    hive.unsaved_edits(1);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(rx.try_recv().is_err());
+    assert!(restarted.try_recv().is_err());
+    hive.unsaved_edits(0);
+    counts_down(&mut rx).await;
+    tokio::time::timeout(WAIT, wait).await.unwrap().unwrap();
+    assert_eq!(installed.try_recv(), Ok(b"setup".to_vec()));
+    assert_eq!(restarted.try_recv(), Ok(()));
+}
+
+#[tokio::test]
+async fn an_unsaved_edit_during_the_countdown_is_waited_for() {
+    let (hive, mut rx, installed, restarted) = offering(Duration::from_millis(100)).await;
+    let wait = wait_to_install(&hive);
+    assert_eq!(next(&mut rx).await, waiting(0, Some(update::COUNTDOWN)));
+    hive.unsaved_edits(1);
+    assert_eq!(past_countdown(&mut rx).await, saving(0, 1, None));
+    // Again, in its last second.
+    hive.unsaved_edits(0);
+    while next(&mut rx).await != waiting(0, Some(1)) {}
+    hive.unsaved_edits(3);
+    assert_eq!(next(&mut rx).await, saving(0, 3, None));
+    assert!(restarted.try_recv().is_err());
+    assert!(installed.try_recv().is_err());
+    hive.unsaved_edits(0);
+    counts_down(&mut rx).await;
+    tokio::time::timeout(WAIT, wait).await.unwrap().unwrap();
+    assert_eq!(installed.try_recv(), Ok(b"setup".to_vec()));
+    assert_eq!(restarted.try_recv(), Ok(()));
+}
+
+#[tokio::test]
+async fn the_page_tells_the_unsaved_edits_by_a_command() {
+    let (hive, mut rx, installed, _restarted) = offered(Duration::from_millis(5)).await;
+    let app = updater_app(&release_server("99.0.0"), hive);
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let told = invoke(&webview, "unsaved_edits", json!({"count": 4}));
+    assert_eq!(told, Ok(Value::Null));
+    assert_eq!(app.state::<Hive>().link().unsaved, 4);
+    let asked = invoke(&webview, "install_update", json!({"whenIdle": true}));
+    assert_eq!(asked, Ok(Value::Null));
+    assert_eq!(next(&mut rx).await, saving(0, 4, None));
+    assert!(installed.try_recv().is_err());
+    // A count that is not a number is refused, and changes nothing.
+    assert!(invoke(&webview, "unsaved_edits", json!({"count": -1})).is_err());
+    assert_eq!(app.state::<Hive>().link().unsaved, 4);
+    app.state::<Hive>().cancel_update();
 }
 
 #[tokio::test]
@@ -5231,16 +5309,41 @@ fn the_title_bar_command_reads_the_setting_on_each_click() {
 
 #[test]
 fn quitting_asks_only_with_a_ui_the_setting_on_and_agents_at_risk() {
-    assert_eq!(quit_decision(true, true, 1, None), Quit::Ask);
-    assert_eq!(quit_decision(true, true, 3, None), Quit::Ask);
-    assert_eq!(quit_decision(true, true, 0, None), Quit::Now);
-    assert_eq!(quit_decision(true, false, 2, None), Quit::Now);
-    assert_eq!(quit_decision(false, true, 2, None), Quit::Now);
+    assert_eq!(quit_decision(true, true, 1, 0, None), Quit::Ask);
+    assert_eq!(quit_decision(true, true, 3, 0, None), Quit::Ask);
+    assert_eq!(quit_decision(true, true, 0, 0, None), Quit::Now);
+    assert_eq!(quit_decision(true, false, 2, 0, None), Quit::Now);
+    assert_eq!(quit_decision(false, true, 2, 0, None), Quit::Now);
     // Asked again within ASK_AGAIN: it quits (a hung UI never keeps the app); later it asks.
     let ago = |secs| Some(Duration::from_millis(secs));
-    assert_eq!(quit_decision(true, true, 1, ago(0)), Quit::Now);
-    assert_eq!(quit_decision(true, true, 1, ago(4_999)), Quit::Now);
-    assert_eq!(quit_decision(true, true, 1, ago(5_000)), Quit::Ask);
+    assert_eq!(quit_decision(true, true, 1, 0, ago(0)), Quit::Now);
+    assert_eq!(quit_decision(true, true, 1, 0, ago(4_999)), Quit::Now);
+    assert_eq!(quit_decision(true, true, 1, 0, ago(5_000)), Quit::Ask);
+}
+
+#[test]
+fn unsaved_edits_make_quitting_ask_whatever_the_setting() {
+    // 33.18: the edits are lost by quitting, with or without agents, the setting on or off.
+    assert_eq!(quit_decision(true, true, 0, 1, None), Quit::Ask);
+    assert_eq!(quit_decision(true, false, 0, 2, None), Quit::Ask);
+    assert_eq!(quit_decision(true, false, 1, 1, None), Quit::Ask);
+    // No UI to ask, or asked a moment ago: it quits.
+    assert_eq!(quit_decision(false, false, 0, 1, None), Quit::Now);
+    let ago = |secs| Some(Duration::from_millis(secs));
+    assert_eq!(quit_decision(true, false, 0, 1, ago(10)), Quit::Now);
+    // The page's count is what the link follows; the app asks while it is not zero.
+    let app = mock_builder().build(mock_context(noop_assets())).unwrap();
+    let hive = Hive::new("/nonexistent/hive-test".into(), vec![]);
+    let (channel, mut rx) = ui();
+    hive.link().ui = Some(channel);
+    hive.link().confirm_close = Some(false);
+    hive.unsaved_edits(2);
+    assert!(!hive.should_quit(app.handle()));
+    assert_eq!(rx.try_recv().unwrap(), json!({"type": "quit_requested"}));
+    hive.link().asked = None;
+    hive.unsaved_edits(0);
+    assert!(hive.should_quit(app.handle()));
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]
