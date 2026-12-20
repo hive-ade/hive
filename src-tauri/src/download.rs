@@ -30,6 +30,28 @@ pub fn clear(dir: &Path) {
     let _ = std::fs::remove_file(dir.join(FILE));
 }
 
+/// The file an install leaves for the next start (33.17): the version installed.
+pub const INSTALLED: &str = "installed";
+
+/// Notes in `dir` that `version` is being installed; the next start reads it ([`installed`]).
+/// A note that cannot be written only loses the "updated" notice.
+pub fn mark(dir: &Path, version: &str) {
+    let _ = std::fs::write(dir.join(INSTALLED), version);
+}
+
+/// Whether an install noted in `dir` ([`mark`]) put `version` (the running app's) in place. The
+/// note is removed either way: it is told once, and an install that failed, or a later
+/// install by hand, does not say "updated".
+pub fn installed(dir: &Path, version: &str) -> bool {
+    use std::io::Read as _;
+    let path = dir.join(INSTALLED);
+    let mut noted = String::new();
+    // At most a version's length is read: the file is ours, but the folder is the user's.
+    let read = std::fs::File::open(&path).and_then(|file| file.take(64).read_to_string(&mut noted));
+    let _ = std::fs::remove_file(&path);
+    read.is_ok_and(|_| noted == version)
+}
+
 /// Writes `bytes` to [`FILE`] in `dir` (created if missing), readable by the user only.
 pub fn save(dir: &Path, bytes: &[u8]) -> Result<Saved, String> {
     let path = dir.join(FILE);
@@ -142,5 +164,30 @@ mod tests {
         std::fs::write(&blocked, "").unwrap();
         let failed = save(&blocked, b"setup").unwrap_err();
         assert!(failed.starts_with("cannot save the update: "), "{failed}");
+    }
+
+    #[test]
+    fn an_install_is_told_once_to_the_version_it_installed() {
+        let tmp = crate::tests::scratch("update-installed");
+        let path = tmp.join(INSTALLED);
+        assert!(!installed(&tmp, "0.2.0"));
+        mark(&tmp, "0.2.0");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "0.2.0");
+        assert!(installed(&tmp, "0.2.0"));
+        assert!(!path.exists());
+        assert!(!installed(&tmp, "0.2.0"));
+        // An install that failed, or one by hand since: another version runs.
+        mark(&tmp, "0.3.0");
+        assert!(!installed(&tmp, "0.2.0"));
+        assert!(!path.exists());
+        // Only a version's length is read.
+        std::fs::write(&path, format!("0.2.0{}", " ".repeat(100))).unwrap();
+        assert!(!installed(&tmp, "0.2.0"));
+        let long = "1".repeat(64);
+        std::fs::write(&path, format!("{long}2")).unwrap();
+        assert!(installed(&tmp, &long));
+        // A folder that cannot hold the note: no note, no error.
+        mark(&tmp.join("missing"), "0.2.0");
+        assert!(!tmp.join("missing").exists());
     }
 }

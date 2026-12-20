@@ -153,6 +153,24 @@ impl Link {
         self.show_update(message);
     }
 
+    /// Shows the slot's state again (a page that looks once more, a check the menu joined).
+    fn show_again(&self) {
+        if let Some(shown) = &self.slot.shown {
+            self.to_ui(shown.clone());
+        }
+    }
+
+    /// Hive is uninstalled (23.5): no update is installed on quitting, nor by a wait for the
+    /// agents, and the slot empties.
+    pub(crate) fn drop_update(&mut self) {
+        self.update = None;
+        self.slot.waiting = None;
+        self.changed.send_replace(());
+        if self.slot.shown.take().is_some() {
+            self.to_ui(json!({"type": "update_cleared"}));
+        }
+    }
+
     /// Ends the wait for the agents, if any; true when there was one.
     fn stop_waiting(&mut self) -> bool {
         let stopped = self.slot.waiting.take().is_some();
@@ -220,6 +238,24 @@ impl Hive {
         lock(&self.checks).running == Some(true)
     }
 
+    /// Shows the update slot's state again to the page that asks (`check_update`: a page that
+    /// connects or reloads, the menu), also while a check runs.
+    pub fn show_update_again(&self) {
+        self.link().show_again();
+    }
+
+    /// A check that found nothing new answers the menu (`manual`) with the slot as it is.
+    fn answer(&self, manual: bool) {
+        if manual {
+            self.link().show_again();
+        }
+    }
+
+    /// Ends [`Hive::check_regularly`]: the app ends (`RunEvent::Exit`).
+    pub fn end_checks(&self) {
+        self.ending.notify_one();
+    }
+
     async fn look(&self, updater: tauri_plugin_updater::Result<Updater>, manual: bool) {
         let (saved, waiting) = {
             let link = self.link();
@@ -227,10 +263,6 @@ impl Hive {
                 .update
                 .as_ref()
                 .map(|(update, _)| update.version.clone());
-            // Shown again to the page that asks (a reload's check, the menu's).
-            if let Some(shown) = link.slot.shown.clone().filter(|_| saved.is_some()) {
-                link.to_ui(shown);
-            }
             (saved, link.slot.waiting.is_some())
         };
         if waiting || (manual && saved.is_some()) {
@@ -241,18 +273,30 @@ impl Hive {
             checked => return self.checked(self.asked(), checked.err().map(|e| e.to_string())),
         };
         if saved.as_deref() == Some(update.version.as_str()) {
-            return;
+            return self.answer(self.asked());
         }
         eprintln!("hive-app: update {} found, downloading", update.version);
         let version = shown_version(&update.version);
         let downloading = |percent: Option<u8>| json!({"type": "update_downloading", "version": version, "percent": percent});
-        self.link().show_update(downloading(None));
+        {
+            let mut link = self.link();
+            // An update began waiting for the agents while this one was looked for: the wait
+            // goes on with the one it has, the next check after the restart finds this one.
+            if link.slot.waiting.is_some() {
+                drop(link);
+                return self.answer(self.asked());
+            }
+            link.show_update(downloading(None));
+        }
         let mut progress = Progress::default();
         let on_chunk = |chunk: usize, total: Option<u64>| {
             let changed = progress.step(chunk, total);
+            let mut link = self.link();
+            // Not shown once an update waits for the agents: the slot shows the wait.
+            let changed = changed.filter(|_| link.slot.waiting.is_none());
             changed
                 .into_iter()
-                .for_each(|now| self.link().show_update(downloading(now)));
+                .for_each(|now| link.show_update(downloading(now)));
         };
         let bytes = update.download(on_chunk, || {}).await;
         let bytes = bytes.map_err(|error| error.to_string());
@@ -279,6 +323,15 @@ impl Hive {
         bytes: Result<Vec<u8>, String>,
         manual: bool,
     ) {
+        // An update waits for the agents (it began during the download): it is the one
+        // installed, this one is not kept.
+        if self.link().slot.waiting.is_some() {
+            eprintln!(
+                "hive-app: update {} not kept: another one waits for the agents",
+                update.version
+            );
+            return self.answer(manual);
+        }
         let bytes = match bytes {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -342,7 +395,7 @@ impl Hive {
             }
             Err(error) => Err(error),
         };
-        self.installed(result);
+        self.installed(result).await;
     }
 
     /// Waits for the local agents mid-turn, counts down, then installs; until the wait ends
@@ -436,15 +489,20 @@ impl Hive {
             return Some(Err(TRANSLOCATED.to_owned()));
         }
         let install = std::sync::Arc::clone(self.install.as_ref()?);
+        let dir = self.update_dir.clone();
         Some(Ok(Box::new(move || {
-            saved.read().and_then(|bytes| install(&update, &bytes))
+            let bytes = saved.read()?;
+            // The next start says it updated (`update_installed`), if it runs this version.
+            dir.iter()
+                .for_each(|dir| download::mark(dir, &update.version));
+            install(&update, &bytes)
         })))
     }
 
     /// Restarts once installed; a failure goes to the UI as `update_failed {error}`.
-    pub(crate) fn installed(&self, result: Result<(), String>) {
+    pub(crate) async fn installed(&self, result: Result<(), String>) {
         match result {
-            Ok(()) => self.restart(),
+            Ok(()) => self.restart().await,
             Err(error) => {
                 let mut link = self.link();
                 link.slot.shown = None;
@@ -456,8 +514,11 @@ impl Hive {
     /// Restarts the app on the installed update: as Tauri does (the new one comes to the
     /// front), or, when another app is in front and the app has its bundle, by ending it and
     /// relaunching it in the background once it ended ([`Hive::relaunch`]).
-    fn restart(&self) {
-        let front = self.front.as_ref().is_none_or(|front| front());
+    async fn restart(&self) {
+        // Asking the windows waits for the main thread: not on a worker of the runtime.
+        let front = self.front.clone();
+        let front = tokio::task::spawn_blocking(move || front.is_none_or(|front| front()));
+        let front = front.await.unwrap_or(true);
         match &self.exit {
             Some(exit) if !front && self.app_bundle.is_some() => {
                 self.relaunching.store(true, SeqCst);
@@ -492,7 +553,7 @@ impl Hive {
 
     /// Looks for an update every [`CHECK_EVERY`] (`check_every`), and when the computer wakes
     /// ([`Hive::woke`]) if that long passed since the last check: a sleeping computer's clock
-    /// does not move this timer on. Runs until the app ends ([`Hive::shutdown`]).
+    /// does not move this timer on. Runs until the app ends ([`Hive::end_checks`]).
     pub async fn check_regularly<F>(&self, updater: F)
     where
         F: Fn() -> tauri_plugin_updater::Result<Updater>,

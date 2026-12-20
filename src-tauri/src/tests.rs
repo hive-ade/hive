@@ -3694,6 +3694,9 @@ fn counted_release_server(version: &str) -> (String, Arc<std::sync::atomic::Atom
 struct ReleaseServer {
     url: String,
     version: Arc<Mutex<String>>,
+    /// While true, a check (`hold`), or a download (`hold_downloads`), is counted but not
+    /// answered until `release`.
+    held: Arc<(Mutex<(bool, bool)>, std::sync::Condvar)>,
     manifests: Arc<std::sync::atomic::AtomicUsize>,
     downloads: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -3707,6 +3710,8 @@ impl ReleaseServer {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let (announced, checks, fetches) = (version.clone(), manifests.clone(), downloads.clone());
+        let held = Arc::new((Mutex::new((false, false)), std::sync::Condvar::new()));
+        let holding = held.clone();
         let installer = format!("{base}/hive-setup");
         std::thread::spawn(move || {
             for mut socket in listener.incoming().map_while(Result::ok) {
@@ -3714,6 +3719,12 @@ impl ReleaseServer {
                 let read = socket.read(&mut request).unwrap_or(0);
                 let body = if request[..read].starts_with(b"GET /latest.json ") {
                     checks.fetch_add(1, Ordering::SeqCst);
+                    let (lock, released) = &*holding;
+                    drop(
+                        released
+                            .wait_while(lock.lock().unwrap(), |held| held.0)
+                            .unwrap(),
+                    );
                     let platform = json!({"url": installer, "signature": "not signed"});
                     json!({
                         "version": *announced.lock().unwrap(),
@@ -3722,6 +3733,12 @@ impl ReleaseServer {
                     .to_string()
                 } else {
                     fetches.fetch_add(1, Ordering::SeqCst);
+                    let (lock, released) = &*holding;
+                    drop(
+                        released
+                            .wait_while(lock.lock().unwrap(), |held| held.1)
+                            .unwrap(),
+                    );
                     "not an installer".to_owned()
                 };
                 let head = format!(
@@ -3734,9 +3751,35 @@ impl ReleaseServer {
         Self {
             url: format!("{base}/latest.json"),
             version,
+            held,
             manifests,
             downloads,
         }
+    }
+
+    /// Counts the next checks but answers none until [`ReleaseServer::release`].
+    fn hold(&self) {
+        self.held.0.lock().unwrap().0 = true;
+    }
+
+    /// Counts the next downloads but answers none until [`ReleaseServer::release`].
+    fn hold_downloads(&self) {
+        self.held.0.lock().unwrap().1 = true;
+    }
+
+    fn release(&self) {
+        *self.held.0.lock().unwrap() = (false, false);
+        self.held.1.notify_all();
+    }
+
+    /// Waits until `n` checks reached it.
+    async fn checked(&self, n: usize) {
+        let reached = async {
+            while self.manifests() < n {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(WAIT, reached).await.unwrap();
     }
 
     /// Announces `version` from now on.
@@ -4140,12 +4183,12 @@ async fn a_downloaded_update_is_installed_when_the_app_exits() {
     assert_eq!(installed.try_recv(), Ok(b"setup".to_vec()));
 }
 
-#[test]
-fn an_installed_update_restarts_the_app() {
+#[tokio::test]
+async fn an_installed_update_restarts_the_app() {
     let (hive, mut rx) = hive_with_ui();
     let (tx, restarted) = std::sync::mpsc::channel();
     let hive = hive.with_restart(move || tx.send(()).unwrap());
-    hive.installed(Ok(()));
+    hive.installed(Ok(())).await;
     assert_eq!(restarted.try_recv(), Ok(()));
     assert!(rx.try_recv().is_err());
 }
@@ -4227,6 +4270,14 @@ fn wait_to_install(hive: &Arc<Hive>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move { hive.install_update(true).await })
 }
 
+/// A page's `check_update` (a page that connects or reloads, the menu): the slot again, then
+/// the check.
+async fn page_checks(hive: &Hive, app: &tauri::App<tauri::test::MockRuntime>, manual: bool) {
+    use tauri_plugin_updater::UpdaterExt;
+    hive.show_update_again();
+    hive.check_update(app.updater(), manual).await;
+}
+
 #[tokio::test]
 async fn a_running_app_looks_for_an_update_again_unasked() {
     // T1: an app whose release server offers nothing, then a newer version, gets it with no
@@ -4286,7 +4337,7 @@ async fn waking_looks_for_an_update_once_the_interval_passed() {
     woke(app.handle());
     tokio::time::timeout(WAIT, looked(2)).await.unwrap();
     // The app ends: so does the looking.
-    app.state::<Hive>().shutdown(WAIT).await;
+    app.state::<Hive>().end_checks();
     tokio::time::timeout(WAIT, looking).await.unwrap().unwrap();
     woke(app.handle());
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -4304,20 +4355,19 @@ async fn a_version_already_downloaded_is_not_fetched_again_and_shows_again() {
     let ready = json!({"type": "update_ready", "version": "99.0.0"});
     assert_eq!(next(&mut rx).await, ready);
     // A page that looks again (a reload) sees the button again; the release is the same one.
-    use tauri_plugin_updater::UpdaterExt;
-    hive.check_update(app.updater(), false).await;
+    page_checks(&hive, &app, false).await;
     assert_eq!(next(&mut rx).await, ready);
     assert_eq!((server.manifests(), server.downloads()), (2, 0));
     // A newer one downloads; unsigned, the slot goes back to the one saved.
     server.set("100.0.0");
-    hive.check_update(app.updater(), false).await;
+    page_checks(&hive, &app, false).await;
     assert_eq!(next(&mut rx).await, ready);
     assert_eq!(next(&mut rx).await, downloading("100.0.0", None));
     assert_eq!(next(&mut rx).await, downloading("100.0.0", Some(100)));
     assert_eq!(next(&mut rx).await, ready);
     assert_eq!(server.downloads(), 1);
     // The menu's check offers the saved one at once, asking nothing.
-    hive.check_update(app.updater(), true).await;
+    page_checks(&hive, &app, true).await;
     assert_eq!(next(&mut rx).await, ready);
     assert_eq!(server.manifests(), 3);
     assert!(rx.try_recv().is_err());
@@ -4513,6 +4563,155 @@ async fn the_install_command_waits_for_the_agents_when_asked() {
 }
 
 #[tokio::test]
+async fn a_reconnect_keeps_looking_for_updates() {
+    // Switching between WSL and native (12.5.4) reconnects: the timer goes on.
+    let server = ReleaseServer::new("0.0.1");
+    let mut hive = hive();
+    hive.check_every = Duration::from_millis(50);
+    let app = updater_app(&server.url, hive);
+    let looking = update::check_regularly(app.handle().clone());
+    server.checked(1).await;
+    app.state::<Hive>().reconnect().await;
+    let seen = server.manifests();
+    server.checked(seen + 2).await;
+    app.state::<Hive>().end_checks();
+    tokio::time::timeout(WAIT, looking).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn an_update_found_once_a_wait_began_is_not_downloaded() {
+    let server = ReleaseServer::new("100.0.0");
+    let app = updater_app(&server.url, hive_with_ui().0);
+    let (hive, mut rx, installed, _restarted) = offering(Duration::from_millis(5)).await;
+    hive.link().follow(&agent("a", "working"));
+    server.hold();
+    use tauri_plugin_updater::UpdaterExt;
+    let looking = hive.check_update(app.updater(), false);
+    let mut wait = None;
+    let waits = async {
+        server.checked(1).await;
+        // "Update when they finish" while the check runs.
+        wait = Some(wait_to_install(&hive));
+        assert_eq!(next(&mut rx).await, waiting(1, None));
+        server.release();
+    };
+    tokio::join!(looking, waits);
+    let wait = wait.unwrap();
+    // Neither downloaded nor shown: the slot keeps the wait.
+    assert_eq!(server.downloads(), 0);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(rx.try_recv().is_err());
+    // A download that ends during a wait is not kept: the wait installs the one it has.
+    hive.downloaded(newer_update(&app).await, Ok(b"newer".to_vec()), true)
+        .await;
+    assert_eq!(next(&mut rx).await, waiting(1, None));
+    hive.link().follow(&agent("a", "idle"));
+    counts_down(&mut rx).await;
+    tokio::time::timeout(WAIT, wait).await.unwrap().unwrap();
+    assert_eq!(installed.try_recv(), Ok(b"setup".to_vec()));
+}
+
+#[tokio::test]
+async fn a_download_running_when_a_wait_begins_shows_no_more_progress() {
+    let server = ReleaseServer::new("100.0.0");
+    let app = updater_app(&server.url, hive_with_ui().0);
+    let (hive, mut rx, _installed, _restarted) = offering(Duration::from_millis(5)).await;
+    hive.link().follow(&agent("a", "working"));
+    server.hold_downloads();
+    use tauri_plugin_updater::UpdaterExt;
+    let looking = hive.check_update(app.updater(), false);
+    let mut wait = None;
+    let waits = async {
+        assert_eq!(next(&mut rx).await, downloading("100.0.0", None));
+        let reached = async {
+            while server.downloads() < 1 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(WAIT, reached).await.unwrap();
+        wait = Some(wait_to_install(&hive));
+        assert_eq!(next(&mut rx).await, waiting(1, None));
+        server.release();
+    };
+    tokio::join!(looking, waits);
+    let wait = wait.unwrap();
+    // The rest of the download shows nothing: the slot keeps the wait.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(rx.try_recv().is_err());
+    hive.cancel_update();
+    let ready = json!({"type": "update_ready", "version": "99.0.0"});
+    assert_eq!(next(&mut rx).await, ready);
+    tokio::time::timeout(WAIT, wait).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_menu_check_that_joined_one_finding_the_saved_version_is_answered() {
+    let server = ReleaseServer::new("99.0.0");
+    let app = updater_app(&server.url, hive_with_ui().0);
+    let (hive, mut rx, _installed, _restarted) = offering(Duration::from_millis(5)).await;
+    server.hold();
+    use tauri_plugin_updater::UpdaterExt;
+    let looking = hive.check_update(app.updater(), false);
+    let joins = async {
+        server.checked(1).await;
+        // The menu's check joins the running one.
+        hive.check_update(app.updater(), true).await;
+        server.release();
+    };
+    tokio::join!(looking, joins);
+    let ready = json!({"type": "update_ready", "version": "99.0.0"});
+    assert_eq!(next(&mut rx).await, ready);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(server.downloads(), 0);
+}
+
+#[tokio::test]
+async fn a_page_that_reloads_during_a_check_sees_the_slot_again() {
+    let (hive, mut rx, _installed, _restarted) = offered(Duration::from_millis(5)).await;
+    let app = updater_app(&release_server("99.0.0"), hive);
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    // A check runs (the timer's).
+    assert!(app.state::<Hive>().begin_check(false));
+    assert_eq!(invoke(&webview, "check_update", json!({})), Ok(Value::Null));
+    let ready = json!({"type": "update_ready", "version": "99.0.0"});
+    assert_eq!(next(&mut rx).await, ready);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn an_installed_update_is_told_to_the_first_page_of_the_next_start() {
+    let dir = scratch("update-told");
+    // The install notes the version it installs.
+    let (hive, _rx, installed, _restarted) = offered(Duration::from_millis(5)).await;
+    let mut hive = hive;
+    hive.update_dir = Some(dir.clone());
+    assert_eq!(hive.install_pending(), Some(Ok(())));
+    assert_eq!(installed.try_recv(), Ok(b"setup".to_vec()));
+    let note = dir.join(download::INSTALLED);
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "99.0.0");
+    // A start on another version says nothing.
+    let hive = sh("exit 3").with_update_dir(dir.clone());
+    assert!(!note.exists());
+    let (channel, mut rx) = ui();
+    hive.connect(channel);
+    assert_eq!(next(&mut rx).await["type"], "disconnected");
+    // A start on the version installed says so, to the first page only.
+    download::mark(&dir, env!("CARGO_PKG_VERSION"));
+    let hive = sh("exit 3").with_update_dir(dir);
+    let told = json!({"type": "update_installed", "version": env!("CARGO_PKG_VERSION")});
+    let (channel, mut rx) = ui();
+    hive.connect(channel);
+    assert_eq!(next(&mut rx).await, told);
+    assert_eq!(next(&mut rx).await["type"], "disconnected");
+    let (channel, mut rx) = ui();
+    hive.connect(channel);
+    assert_eq!(next(&mut rx).await["type"], "disconnected");
+}
+
+#[tokio::test]
 async fn a_newer_wait_ends_the_older_one_and_installs_once() {
     let (hive, mut rx, installed, restarted) = offering(Duration::from_millis(5)).await;
     hive.link().follow(&agent("a", "working"));
@@ -4561,8 +4760,14 @@ async fn a_wait_ends_with_the_update_and_goes_on_without_the_service() {
     hive.link()
         .follow(&json!({"type": "uninstalled", "failed": []}));
     tokio::time::timeout(WAIT, wait).await.unwrap().unwrap();
+    // The slot no longer says it waits.
+    assert_eq!(next(&mut rx).await, json!({"type": "update_cleared"}));
     assert!(installed.try_recv().is_err());
     assert!(restarted.try_recv().is_err());
+    // Without a slot shown nothing is said.
+    hive.link()
+        .follow(&json!({"type": "uninstalled", "failed": []}));
+    assert!(rx.try_recv().is_err());
     // The service gone, its agents end with it: nothing holds the update.
     let (hive, mut rx, installed, restarted) = offering(Duration::from_millis(5)).await;
     hive.link().follow(&agent("a", "working"));
@@ -4588,9 +4793,8 @@ async fn a_wait_without_an_update_fails_and_a_page_looking_during_one_sees_it() 
     hive.link().follow(&agent("a", "working"));
     let _wait = wait_to_install(&hive);
     assert_eq!(next(&mut rx).await, waiting(1, None));
-    use tauri_plugin_updater::UpdaterExt;
     for manual in [false, true] {
-        hive.check_update(app.updater(), manual).await;
+        page_checks(&hive, &app, manual).await;
         assert_eq!(next(&mut rx).await, waiting(1, None));
     }
     assert_eq!(server.manifests(), 0);
@@ -4628,8 +4832,8 @@ async fn an_update_installed_behind_another_app_relaunches_it_in_the_background(
     );
 }
 
-#[test]
-fn an_update_restarts_in_front_when_hive_is_or_cannot_relaunch_itself() {
+#[tokio::test]
+async fn an_update_restarts_in_front_when_hive_is_or_cannot_relaunch_itself() {
     let bundle = || Some("/A/Hive.app".to_owned());
     // In front; behind with no bundle; behind with no way to end the app.
     for (front, bundle, exits) in [
@@ -4648,7 +4852,7 @@ fn an_update_restarts_in_front_when_hive_is_or_cannot_relaunch_itself() {
         } else {
             hive
         };
-        hive.installed(Ok(()));
+        hive.installed(Ok(())).await;
         assert_eq!(restarted.try_recv(), Ok(()));
         assert!(exited.try_recv().is_err());
         assert!(!hive.relaunching());
@@ -5713,13 +5917,16 @@ async fn a_check_from_the_menu_offers_a_downloaded_update_again() {
         .await;
     let ready = json!({"type": "update_ready", "version": "99.0.0"});
     assert_eq!(next(&mut rx).await, ready);
-    hive.check_update(app.updater(), true).await;
+    page_checks(&hive, &app, true).await;
     assert_eq!(next(&mut rx).await, ready);
     assert_eq!(downloads.load(Ordering::SeqCst), 0);
-    // The check at start shows it again, and finds the same release: it is not fetched again
-    // (33.17).
-    hive.check_update(app.updater(), false).await;
+    // The page's check at start shows it again, and finds the same release: it is not
+    // fetched again (33.17).
+    page_checks(&hive, &app, false).await;
     assert_eq!(next(&mut rx).await, ready);
+    assert_eq!(downloads.load(Ordering::SeqCst), 0);
+    // The timer's check finds it too, and says nothing: the slot shows it already.
+    hive.check_update(app.updater(), false).await;
     assert_eq!(downloads.load(Ordering::SeqCst), 0);
     assert!(rx.try_recv().is_err());
     assert_eq!(hive.install_pending(), Some(Ok(())));

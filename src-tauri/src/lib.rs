@@ -501,10 +501,10 @@ pub struct Hive {
     tick: Duration,
     /// Wakes [`Hive::check_regularly`] when the computer wakes ([`Hive::woke`]).
     woken: tokio::sync::Notify,
-    /// Ends [`Hive::check_regularly`] when the app ends ([`Hive::shutdown`]).
+    /// Ends [`Hive::check_regularly`] when the app ends ([`Hive::end_checks`]).
     ending: tokio::sync::Notify,
     /// Whether Hive is the app in front; given by `main.rs` (`with_front`). Without it, it is.
-    front: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    front: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// What relaunches the app in the background, and its arguments before the bundle's path
     /// ([`update::OPEN`] `-n -g`).
     relaunch: (OsString, Vec<OsString>),
@@ -1014,6 +1014,9 @@ struct Link {
     changed: tokio::sync::watch::Sender<()>,
     /// The title bar's update slot (33.17), on the local link only.
     slot: update::Slot,
+    /// The version an update installed and restarted into (33.17), told once to the first page
+    /// that connects (`update_installed`).
+    updated: Option<String>,
     /// The `confirm_close` setting the service last sent; `None` before any (its default: on).
     confirm_close: Option<bool>,
     /// When the UI was last asked to confirm a quit (`quit_requested`).
@@ -1093,10 +1096,7 @@ impl Link {
             }
             // Hive is uninstalled (23.5): quitting must not install an update, which would put
             // the app back, nor may a wait for the agents.
-            (Some("uninstalled"), _) => {
-                self.update = None;
-                self.changed.send_replace(());
-            }
+            (Some("uninstalled"), _) => self.drop_update(),
             (Some("settings"), _) => {
                 self.confirm_close = message["settings"]["agents"]["confirm_close"].as_bool();
                 // The local service's `remote` settings say which hosts to link to (26.17).
@@ -1778,7 +1778,7 @@ impl Hive {
     /// Tells whether Hive is the app in front: an update's restart that is not opens the new
     /// app without taking the focus (33.17).
     pub fn with_front(mut self, front: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-        self.front = Some(Box::new(front));
+        self.front = Some(Arc::new(front));
         self
     }
 
@@ -1839,6 +1839,8 @@ impl Hive {
     /// installer an earlier run left there is removed.
     pub fn with_update_dir(mut self, dir: PathBuf) -> Self {
         download::clear(&dir);
+        let version = env!("CARGO_PKG_VERSION");
+        self.link().updated = download::installed(&dir, version).then(|| version.to_owned());
         self.update_dir = Some(dir);
         self
     }
@@ -1959,6 +1961,10 @@ impl Hive {
             let notice = !std::mem::replace(&mut link.translocation_told, true);
             link.to_ui(json!({"type": "translocated", "notice": notice}));
         }
+        // Started by the update it installed (33.17): "Hive updated to vX", once.
+        if let Some(version) = link.updated.take() {
+            link.to_ui(json!({"type": "update_installed", "version": version}));
+        }
         // After a WebContent crash the agents in them live on: the UI reattaches (18.21).
         let crashed = std::mem::take(&mut link.crashed);
         if !crashed {
@@ -2039,8 +2045,6 @@ impl Hive {
     /// exits and the service ends every terminal and agent with the app connection (#14).
     /// A bridge still running after `wait` is killed, so no `wsl.exe` outlives the app.
     pub async fn shutdown(&self, wait: Duration) {
-        // No update check starts while the app ends (33.17).
-        self.ending.notify_one();
         let reader = {
             let mut link = self.link();
             link.frames = None;
@@ -3812,6 +3816,7 @@ pub fn reopen<R: Runtime>(app: &AppHandle<R>, has_visible_windows: bool) -> bool
 pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: RunEvent) {
     if let RunEvent::Exit = event {
         let hive = app.state::<Hive>();
+        hive.end_checks();
         if let Ok(remotes) = hive.remotes() {
             remotes.end();
         }
@@ -3857,6 +3862,8 @@ pub mod commands {
     pub fn check_update<R: Runtime>(app: AppHandle<R>, manual: Option<bool>) {
         use tauri_plugin_updater::UpdaterExt;
         let manual = manual == Some(true);
+        // The slot as it is, also while a check runs (a page that reloads).
+        app.state::<Hive>().show_update_again();
         tauri::async_runtime::spawn(async move {
             // Only a newer release, downloaded and signed, is offered (`update_ready`).
             app.state::<Hive>()
