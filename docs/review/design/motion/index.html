@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-page="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hive — movimento (33.23)</title>
+<style>:root{
+  --paper:#f5f3ee; --paper-2:#ece9e1; --card:#fffefb; --ink:#19181a; --ink-2:#4a4850; --ink-3:#6d6a73;
+  --line:#dcd8cd; --line-2:#c9c4b6; --mark:#b26a00; --mark-bg:#fbe9b8; --ok:#2e7d4f; --ok-bg:#dcefe0; --wip:#8a5a00; --wip-bg:#f8e7bd;
+  --shadow:0 1px 2px rgba(20,18,10,.06),0 8px 28px rgba(20,18,10,.08);
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --serif: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: light;
+}
+html[data-page="dark"]{
+  --paper:#131214; --paper-2:#1a191c; --card:#1e1d21; --ink:#f1efe9; --ink-2:#c2bfb8; --ink-3:#9a968f;
+  --line:#2f2d33; --line-2:#403d45; --mark:#f2b53c; --mark-bg:#3a2c0a; --ok:#7fd29b; --ok-bg:#16301f; --wip:#f0c060; --wip-bg:#3a2d0c;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 30px rgba(0,0,0,.45);
+  color-scheme: dark;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:inherit;text-underline-offset:3px;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:2px solid var(--mark);outline-offset:2px;border-radius:3px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+.wide{max-width:1480px;margin:0 auto;padding:0 28px}
+
+/* top bar */
+.top{position:sticky;top:0;z-index:50;background:color-mix(in srgb,var(--paper) 88%,transparent);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);border-bottom:1px solid var(--line)}
+.top .wide{display:flex;align-items:center;gap:18px;height:52px}
+.top .brand{font:600 14px/1 var(--sans);letter-spacing:.01em;white-space:nowrap;display:flex;align-items:center;gap:8px;text-decoration:none}
+.top nav{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;flex:1}
+.top nav a{font:500 13px/1 var(--sans);padding:8px 10px;border-radius:6px;text-decoration:none;color:var(--ink-2);white-space:nowrap}
+.top nav a:hover{background:var(--paper-2);color:var(--ink)}
+.top nav a[aria-current="true"]{background:var(--ink);color:var(--paper)}
+.top button.pg{font:500 12px/1 var(--sans);padding:7px 10px;border-radius:6px;border:1px solid var(--line-2);background:transparent;color:var(--ink-2);cursor:pointer;white-space:nowrap}
+.top button.pg:hover{background:var(--paper-2);color:var(--ink)}
+
+/* hero */
+.hero{padding:72px 0 36px}
+.eyebrow{font:600 12px/1 var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);margin:0 0 16px}
+h1{font:500 clamp(40px,6vw,76px)/1.02 var(--serif);letter-spacing:-.022em;margin:0 0 20px;text-wrap:balance}
+h1 em{font-style:italic}
+.lede{font:400 20px/1.5 var(--sans);color:var(--ink-2);max-width:62ch;margin:0 0 22px;text-wrap:pretty}
+.meta{display:flex;flex-wrap:wrap;gap:8px 18px;font:13px/1.4 var(--sans);color:var(--ink-3)}
+.progress{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:28px 0 0;padding:0;list-style:none}
+.progress li{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--card);font:500 13px/1.3 var(--sans)}
+.progress li a{text-decoration:none;display:block}
+.progress li small{display:block;margin-top:6px}
+
+/* sections */
+section.block{padding:64px 0 24px;border-top:1px solid var(--line);margin-top:48px}
+section.block>.wrap>header,section.block>.wide>header{margin-bottom:28px}
+.num{font:600 12px/1 var(--mono);letter-spacing:.08em;color:var(--ink-3);display:block;margin-bottom:12px}
+h2{font:500 clamp(30px,3.6vw,46px)/1.08 var(--serif);letter-spacing:-.018em;margin:0 0 14px;text-wrap:balance}
+h3{font:600 20px/1.3 var(--sans);letter-spacing:-.005em;margin:44px 0 10px}
+h4{font:600 13px/1.3 var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);margin:30px 0 10px}
+p{margin:0 0 14px;max-width:72ch;text-wrap:pretty}
+p.sub{font-size:18px;color:var(--ink-2);max-width:66ch}
+ul,ol{max-width:72ch;padding-left:22px;margin:0 0 14px}
+li{margin:4px 0}
+small,.small{font-size:13px;color:var(--ink-3)}
+code,kbd{font:12.5px/1 var(--mono);background:var(--paper-2);border:1px solid var(--line);border-radius:4px;padding:2px 5px}
+.gloss{border-bottom:1px dotted var(--ink-3);cursor:help}
+hr{border:0;border-top:1px solid var(--line);margin:36px 0}
+
+.chip{display:inline-flex;align-items:center;gap:6px;font:600 11px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;padding:5px 8px;border-radius:99px}
+.chip.wip{background:var(--wip-bg);color:var(--wip)}
+.chip.ok{background:var(--ok-bg);color:var(--ok)}
+.chip.wip::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.chip.wip::before{animation:none}}
+.pending{border:1px dashed var(--line-2);border-radius:12px;padding:22px;color:var(--ink-3);font-style:italic;background:color-mix(in srgb,var(--card) 50%,transparent)}
+
+/* layout helpers */
+.grid{display:grid;gap:20px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.g5{grid-template-columns:repeat(5,minmax(0,1fr))}
+.g6{grid-template-columns:repeat(6,minmax(0,1fr))}
+@media (max-width:980px){.g3,.g4,.g5,.g6{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:640px){.g2,.g3,.g4,.g5,.g6{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;box-shadow:var(--shadow)}
+.card h3:first-child,.card h4:first-child{margin-top:0}
+.card.flat{box-shadow:none}
+.note{border-left:3px solid var(--mark);background:var(--mark-bg);padding:12px 16px;border-radius:0 10px 10px 0;max-width:76ch;margin:18px 0;color:var(--ink)}
+.note p:last-child{margin-bottom:0}
+.kicker{font:600 12px/1.2 var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--mark);margin:0 0 6px}
+
+/* tables */
+.tablewrap{overflow-x:auto;margin:14px 0 22px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+table{border-collapse:collapse;width:100%;font:14px/1.45 var(--sans)}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child>td{border-bottom:0}
+th{font:600 12px/1.3 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);background:var(--paper-2);position:sticky;top:0}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+td.bad{color:#c0392b;font-weight:600} html[data-page="dark"] td.bad{color:#ff8f80}
+td.good{color:var(--ok)}
+
+/* figures, zoom */
+figure{margin:0}
+figure.shot{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card);box-shadow:var(--shadow)}
+figure.shot img{display:block;width:100%;height:auto;cursor:zoom-in}
+figure.shot figcaption,figure.plain figcaption{font:13px/1.45 var(--sans);color:var(--ink-3);padding:10px 14px;border-top:1px solid var(--line)}
+figure.plain figcaption{border:0;padding:8px 2px}
+img[data-zoom]{cursor:zoom-in}
+.lightbox{position:fixed;inset:0;z-index:100;background:rgba(10,10,12,.92);display:none;overflow:auto;cursor:zoom-out;padding:24px;text-align:center}
+.lightbox.on{display:block}
+.lightbox img{max-width:none;border-radius:6px;box-shadow:0 10px 60px rgba(0,0,0,.6);background:#222}
+.lightbox.fit img{max-width:100%;max-height:calc(100vh - 80px)}
+.lightbox .cap{position:fixed;left:0;right:0;bottom:0;padding:10px 16px;font:13px/1.4 var(--sans);color:#e8e6e1;background:linear-gradient(transparent,rgba(0,0,0,.8));pointer-events:none}
+
+/* before / after slider */
+.ba{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#111;box-shadow:var(--shadow);user-select:none;-webkit-user-select:none;--p:50%}
+.ba img{display:block;width:100%;height:auto;pointer-events:none}
+.ba .ba-top{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--p)) 0 0)}
+.ba .ba-top img{height:100%;object-fit:cover;object-position:left top}
+.ba .ba-line{position:absolute;top:0;bottom:0;left:var(--p);width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.35);pointer-events:none}
+.ba .ba-knob{position:absolute;top:50%;left:var(--p);width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;background:#fff;color:#111;box-shadow:0 2px 10px rgba(0,0,0,.45);display:grid;place-items:center;font:700 13px/1 var(--sans);pointer-events:none}
+.ba input[type=range]{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
+.ba .ba-tag{position:absolute;top:10px;font:600 11px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;padding:6px 8px;border-radius:6px;background:rgba(0,0,0,.72);color:#fff;pointer-events:none}
+.ba .ba-tag.l{left:10px}.ba .ba-tag.r{right:10px}
+.ba:focus-within{outline:2px solid var(--mark);outline-offset:2px}
+.ba-cap{font:13px/1.45 var(--sans);color:var(--ink-3);padding:8px 2px 0;display:flex;justify-content:space-between;gap:12px}
+.ba-cap a{white-space:nowrap}
+
+/* segmented switch */
+.seg{display:inline-flex;border:1px solid var(--line-2);border-radius:8px;padding:2px;background:var(--paper-2);gap:2px}
+.seg button{font:500 13px/1 var(--sans);padding:7px 12px;border:0;border-radius:6px;background:transparent;color:var(--ink-2);cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.14)}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:14px 0}
+.toolbar .lbl{font:600 12px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+
+/* swatches */
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px;margin:10px 0 18px}
+.sw{border-radius:10px;border:1px solid var(--line);overflow:hidden;background:var(--card);font:11.5px/1.35 var(--mono)}
+.sw i{display:block;height:46px}
+.sw b{display:block;font:600 12px/1.3 var(--sans);padding:7px 9px 0}
+.sw span{display:block;padding:1px 9px 8px;color:var(--ink-3)}
+
+/* direction header */
+.dirhead{display:grid;grid-template-columns:auto 1fr;gap:22px;align-items:center;margin-bottom:8px}
+.dirhead .letter{font:500 96px/0.9 var(--serif);letter-spacing:-.04em}
+.dirhead h2{margin:0}
+.dirhead p{margin:6px 0 0}
+
+/* macOS strips: a menu bar and a Dock, for the logo and the state icons */
+.menubar{display:flex;align-items:center;justify-content:flex-end;gap:16px;height:28px;padding:0 14px;border-radius:8px;font:500 13px/1 var(--sans);overflow:hidden}
+.menubar.light{background:linear-gradient(#e9e7ee,#dedce6);color:#1b1b1f}
+.menubar.dark{background:linear-gradient(#2a2733,#201e29);color:#f2f1f6}
+.menubar .mb-left{margin-right:auto;display:flex;gap:16px;align-items:center;font-weight:600}
+.menubar .mb-left span+span{font-weight:400}
+.menubar svg{display:block}
+.menubar .mb-x{opacity:.85;display:flex;align-items:center}
+.menubar .mb-clock{font-variant-numeric:tabular-nums}
+.dock{display:inline-flex;align-items:flex-end;gap:10px;padding:8px 10px;border-radius:22px;background:rgba(255,255,255,.22);border:1px solid rgba(255,255,255,.28);box-shadow:0 8px 30px rgba(0,0,0,.25);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+.dock .ico{width:56px;height:56px;border-radius:13px;display:block}
+.dockwrap{border-radius:14px;padding:26px 18px 14px;display:flex;justify-content:center;background:linear-gradient(140deg,#35507a,#7a4f86 55%,#c8765f)}
+.dockwrap.dark{background:linear-gradient(140deg,#10131c,#1d1830 55%,#2c1d24)}
+.dock .dot{display:block;width:4px;height:4px;border-radius:50%;background:rgba(255,255,255,.85);margin:3px auto 0}
+.dock>span{display:block}
+
+/* 33.23 — the page's live specimens: small pieces of Hive drawn in HTML, today's look (One Dark / One
+   Light) beside the proposed one (33.2's R, Hive Dark / Hive Light). Every duration is multiplied by
+   --s (the slow-motion switch: 1 or 5); [data-rm="1"] on <html> is the reduced-motion switch and
+   [data-blur="1"] takes "Hive" out of focus. The look's variables are written by build.py. */
+@font-face{font-family:"Atkinson Hyperlegible Next";src:url("../identity/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2") format("woff2");font-weight:200 800;font-display:swap}
+@font-face{font-family:"Hive Mono";src:url("../identity/fonts/HiveMono-Regular.woff2") format("woff2");font-weight:400;font-display:swap}
+:root{--s:1;--ease-out:cubic-bezier(.2,0,0,1)}
+html[data-slow="1"]{--s:5}
+
+/* the switches in the top bar */
+.top .switches{display:flex;gap:6px;align-items:center;flex:none}
+.top .switches label{display:inline-flex;align-items:center;gap:6px;font:500 12px/1 var(--sans);padding:6px 9px;border:1px solid var(--line-2);border-radius:6px;color:var(--ink-2);cursor:pointer;white-space:nowrap;user-select:none}
+.top .switches label:has(input:checked){background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.top .switches input{margin:0;accent-color:var(--mark)}
+
+/* a moment: its controls, then today and proposed side by side */
+.moment{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:20px 22px 22px;margin:22px 0}
+.moment h3{margin:0 0 6px}
+.moment .why{font-size:14.5px;color:var(--ink-2);margin:0 0 14px;max-width:90ch}
+.ctl{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
+.ctl button{font:500 13px/1 var(--sans);padding:8px 11px;border-radius:7px;border:1px solid var(--line-2);background:var(--paper);color:var(--ink);cursor:pointer}
+.ctl button:hover{background:var(--paper-2)}
+.ctl button.go{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.panes{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start}
+.pane>.lbl{font:600 12px/1 var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.pane>.lbl b{color:var(--ink)}
+.pane>.cap{font-size:13px;color:var(--ink-3);margin:8px 0 0;max-width:none}
+.facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;font-size:13.5px;margin:14px 0 0;color:var(--ink-2)}
+.facts dt{font-weight:600;color:var(--ink)}
+.facts dd{margin:0}
+
+/* the window piece */
+.win{background:var(--bg);color:var(--text);border:1px solid var(--line-2);border-radius:10px;overflow:hidden;font:13px/18px var(--ui);position:relative;-webkit-font-smoothing:antialiased}
+.win[data-look="today"]{--ui:-apple-system,BlinkMacSystemFont,"IBM Plex Sans",system-ui,sans-serif}
+.win[data-look="r"]{--ui:"Atkinson Hyperlegible Next",-apple-system,system-ui,sans-serif}
+.w-title{height:30px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;background:var(--frame);font-weight:600;font-size:12.5px}
+.bell{position:relative;display:inline-flex;align-items:center;gap:4px;color:var(--text-2)}
+.bell svg{width:15px;height:15px}
+.bell .count{min-width:16px;height:16px;padding:0 4px;border-radius:8px;font:600 11px/16px var(--ui);text-align:center;background:var(--you);color:var(--on-you)}
+.win[data-look="today"] .bell .count{background:var(--accent);color:var(--bg)}
+.w-body{display:grid;grid-template-columns:200px 1fr;min-height:0}
+.w-tree{background:var(--frame);padding:4px 0 8px}
+.w-main{background:var(--frame);padding:0 8px 8px 0;display:flex;flex-direction:column}
+.w-tabs{display:flex;gap:2px;height:30px;align-items:flex-end;padding:0 2px}
+.w-pane{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:6px;min-height:120px;padding:10px;color:var(--text-3);font:12px/17px var(--mono,ui-monospace),monospace}
+.win[data-look="today"] .w-body{grid-template-columns:200px 1fr}
+.win[data-look="today"] .w-tree,.win[data-look="today"] .w-main{background:var(--panel)}
+.win[data-look="today"] .w-main{padding:0}
+.win[data-look="today"] .w-pane{border:0;border-radius:0;border-top:1px solid var(--border)}
+.tab{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:6px 6px 0 0;color:var(--text-3);white-space:nowrap;font-size:12.5px;user-select:none}
+.tab.on{background:var(--bg);color:var(--text)}
+.win[data-look="today"] .tab{border-radius:0;height:30px;border-right:1px solid var(--border)}
+.win[data-look="today"] .tab.on{background:var(--bg)}
+.row{display:grid;grid-template-columns:16px 1fr auto;column-gap:6px;padding:4px 10px 4px 12px;align-items:start}
+.row .t{font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .sl{grid-column:2;color:var(--text-3);font-size:12px;line-height:16px}
+.row .tm{grid-row:1/3;grid-column:3;align-self:end;color:var(--text-3);font-size:12px;font-variant-numeric:tabular-nums}
+.row[data-urgent="1"] .t{color:var(--text)}
+.row[data-urgent="1"] .sl{color:var(--text-2)}
+
+/* the state icon / cell */
+.ic{position:relative;display:inline-flex;width:14px;height:14px;flex:none;margin-top:2px;color:var(--c,var(--text-3))}
+.ic svg{width:14px;height:14px;display:block;overflow:visible}
+.ic>.core{position:absolute;inset:0;display:flex;transform-origin:50% 50%}
+.ic[data-st="working"]{--c:var(--working)}
+.ic[data-st="with_subagents"]{--c:var(--subagents)}
+.ic[data-st="idle"]{--c:var(--idle)}
+.ic[data-st="ended"]{--c:var(--ended)}
+.ic[data-st^="waiting_"]{--c:var(--permission)}
+.ic[data-st="waiting_you"]{--c:var(--you)}
+.ic[data-st="error"]{--c:var(--error)}
+.win[data-look="r"] .ic{--r-fill:var(--amber);--r-edge:var(--amber-edge);--r-ink:var(--amber-ink);--bar:var(--frame)}
+.tab .ic{margin-top:0}
+
+/* today: the working icon spins (3 s); proposed: the core breathes (2.8 s) on its own HTML box */
+.win[data-look="today"] .ic[data-st="working"] svg{animation:t-spin calc(3s * var(--s)) linear infinite}
+@keyframes t-spin{to{transform:rotate(360deg)}}
+.win[data-look="r"] .ic>.core{animation:r-breathe calc(2.8s * var(--s)) ease-in-out infinite}
+.win[data-look="r"] .ic>.core.c2{animation-delay:calc(-.93s * var(--s))}
+.win[data-look="r"] .ic>.core.c3{animation-delay:calc(-1.87s * var(--s))}
+@keyframes r-breathe{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(.8)}}
+html[data-rm="1"] .win[data-look] .ic[data-st] svg,html[data-rm="1"] .win[data-look] .ic[data-st]>.core{animation:none}
+html[data-blur="1"] .win[data-look] .ic[data-st] svg,html[data-blur="1"] .win[data-look] .ic[data-st]>.core{animation-play-state:paused}
+
+/* toasts */
+.stage{height:250px;background:var(--frame)}
+.win[data-look="today"].stage{background:var(--panel)}
+.stage .sb{position:absolute;left:0;right:0;bottom:0;height:22px;background:var(--frame);border-top:1px solid var(--border-subtle,var(--border));font-size:11.5px;color:var(--text-3);display:flex;align-items:center;padding:0 10px}
+.win[data-look="today"].stage .sb{background:var(--panel);border-top-color:var(--border)}
+.tstack{position:absolute;right:10px;bottom:30px;display:flex;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none}
+.toast{pointer-events:auto;width:300px;display:flex;gap:8px;align-items:flex-start;box-sizing:border-box;font-size:12.5px;line-height:17px}
+.toast .tx{flex:1;min-width:0;overflow-wrap:anywhere}
+.toast .x{flex:none;width:20px;height:20px;border:0;border-radius:4px;background:transparent;color:var(--text-2);font:15px/1 var(--ui);cursor:pointer;padding:0}
+.toast .x:hover{background:var(--hover);color:var(--text)}
+.win[data-look="today"] .toast{background:var(--panel);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:6px;padding:7px 6px 7px 10px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.win[data-look="today"] .toast[data-kind="error"]{border-left-color:var(--error)}
+.win[data-look="today"] .toast[data-kind="info"]{animation:t-fade calc(300ms * var(--s)) ease-in calc(4000ms - 300ms * var(--s)) forwards}
+@keyframes t-fade{to{opacity:0}}
+.win[data-look="r"] .toast{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:7px 5px 7px 11px;box-shadow:0 6px 20px rgba(0,0,0,.28);
+  transition:opacity calc(140ms * var(--s)) var(--ease-out),translate calc(140ms * var(--s)) var(--ease-out)}
+html[data-page="light"] .win[data-look="r"] .toast{box-shadow:0 4px 16px rgba(0,0,0,.10)}
+@starting-style{.win[data-look="r"] .toast{opacity:0;translate:0 4px}}
+.win[data-look="r"] .toast[data-kind="error"] .tx b{display:block;font-weight:600}
+.win[data-look="r"] .toast .tx i{display:block;font:12px/16px var(--mono-ui,"Hive Mono",ui-monospace,monospace);font-style:normal;color:var(--text-2);margin-top:2px}
+.win[data-look="today"] .toast .tx b{font-weight:400}
+.win[data-look="today"] .toast .tx i{font-style:normal}
+.win[data-look="today"] .toast .tx i::before{content:": "}
+.win[data-look="r"] .toast[data-kind="info"]{animation:r-out calc(120ms * var(--s)) var(--ease-out) calc(4000ms - 120ms * var(--s)) forwards}
+@keyframes r-out{to{opacity:0}}
+html[data-rm="1"] .win[data-look="r"] .toast{transition:opacity calc(140ms * var(--s)) var(--ease-out)}
+@starting-style{html[data-rm="1"] .win[data-look="r"] .toast{opacity:0;translate:none}}
+.ghost{position:absolute;margin:0;pointer-events:none}
+
+/* progress on a tab */
+.ptab{display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;background:var(--bg);font-size:12.5px}
+.pbar{position:relative;width:48px;height:4px;border-radius:2px;overflow:hidden;background:var(--border)}
+.win[data-look="today"] .pbar{background:linear-gradient(to right,var(--working) var(--p,0%),var(--border) var(--p,0%))}
+.win[data-look="r"] .pbar>.fill{position:absolute;inset:0;background:var(--text-2);transform-origin:0 50%;transform:scaleX(var(--f,0));
+  transition:transform calc(120ms * var(--s)) var(--ease-out)}
+html[data-rm="1"] .win[data-look="r"] .pbar>.fill{transition:none}
+.pbar[data-busy="1"]>.fill{display:none}
+.pbar[data-busy="1"]{background:var(--border)}
+.pbar[data-busy="1"]::after{content:"";position:absolute;top:0;bottom:0;left:-200%;width:400%;
+  background:linear-gradient(to right,var(--border),var(--sweep),var(--border));background-size:50% 100%;
+  animation:busy calc(1.2s * var(--s)) linear infinite}
+.win[data-look="today"] .pbar{--sweep:var(--working)}
+.win[data-look="r"] .pbar{--sweep:var(--text-2)}
+@keyframes busy{to{transform:translateX(50%)}}
+html[data-rm="1"] .pbar[data-busy="1"]::after{animation:none}
+html[data-blur="1"] .pbar[data-busy="1"]::after{animation-play-state:paused}
+
+/* a dialog that grows while open */
+.dstage{height:300px;background:var(--frame)}
+.win[data-look="today"].dstage{background:var(--panel)}
+.dstage .open{position:absolute;left:12px;top:12px}
+.dlg{position:absolute;left:50%;top:50%;width:260px;margin-left:-130px;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.3);padding:10px 12px;font-size:12.5px}
+.win[data-look="r"] .dlg{background:var(--bg)}
+.dlg[hidden]{display:none}
+.dlg .rows div{padding:3px 0;border-bottom:1px solid var(--border);color:var(--text-2)}
+.dlg .foot{display:flex;gap:6px;justify-content:flex-end;margin-top:8px}
+.win[data-look="today"] .dlg{margin-top:var(--off,0px);transition:margin-top calc(120ms * var(--s)) ease-out}
+.win[data-look="r"] .dlg{translate:0 var(--off,0px);transition:translate calc(120ms * var(--s)) var(--ease-out)}
+.dlg:not([data-placed]){transition:none}
+html[data-rm="1"] .win .dlg{transition:none}
+.wbtn{font:500 12.5px/1 var(--ui);height:24px;padding:0 9px;border-radius:5px;border:1px solid var(--border);background:transparent;color:var(--text);cursor:pointer}
+
+/* hover and press */
+.hlist{padding:6px;background:var(--frame);display:flex;flex-direction:column;gap:1px}
+.win[data-look="today"] .hlist{background:var(--panel)}
+.hlist .hr{padding:5px 10px;border-radius:5px;color:var(--text-2);cursor:default}
+.hlist .hr:hover{background:var(--hover);color:var(--text)}
+.hlist .btns{display:flex;gap:6px;padding:8px 4px 2px}
+.hlist .wbtn:hover{background:var(--hover)}
+.hlist .wbtn:active{background:var(--selected)}
+.win.alt .hlist .hr,.win.alt .hlist .wbtn{transition:background-color calc(120ms * var(--s)) ease,color calc(120ms * var(--s)) ease}
+html[data-rm="1"] .win.alt .hlist .hr,html[data-rm="1"] .win.alt .hlist .wbtn{transition:none}
+
+/* what you open */
+.ostage{height:270px;display:grid;grid-template-columns:150px 1fr auto;background:var(--frame)}
+.win[data-look="today"].ostage{background:var(--panel)}
+.otree{padding:6px 0;font-size:12.5px}
+.otree .n{padding:3px 8px;cursor:pointer;user-select:none;color:var(--text-2)}
+.otree .n::before{content:"▸";display:inline-block;width:12px;color:var(--text-3)}
+.otree .n[aria-expanded="true"]::before{content:"▾"}
+.otree .kids{padding-left:16px}
+.otree .kids div{padding:3px 8px;color:var(--text-3)}
+.omain{display:flex;flex-direction:column;min-width:0}
+.otabs{display:flex;align-items:flex-end;height:30px;gap:2px;padding:0 2px;overflow:hidden}
+.otabs .tab{cursor:grab;position:relative}
+.otabs .tab .tx{cursor:pointer;color:inherit;opacity:.7}
+.otabs .tab[data-drop="before"]::after{content:"";position:absolute;left:-2px;top:4px;bottom:0;width:2px;background:var(--text)}
+.otabs .tab[data-drop="after"]::after{content:"";position:absolute;right:-2px;top:4px;bottom:0;width:2px;background:var(--text)}
+.otabs .add{border:0;background:transparent;color:var(--text-3);font-size:15px;cursor:pointer;height:26px}
+.opane{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:6px;margin:0 6px 6px 0;position:relative;padding:8px}
+.win[data-look="today"] .opane{border-radius:0;margin:0}
+.oside{width:150px;background:var(--panel);border-left:1px solid var(--border);padding:8px;font-size:12.5px}
+.oside[hidden]{display:none}
+.oside b{display:block;margin-bottom:6px}
+.omenu{position:absolute;top:34px;left:8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.28);padding:4px;min-width:150px;z-index:2}
+.win[data-look="today"] .omenu{background:var(--panel)}
+.omenu[hidden]{display:none}
+.omenu div{padding:4px 8px;border-radius:4px;color:var(--text)}
+.omenu div:hover{background:var(--hover)}
+.win.alt .omenu:not([hidden]),.win.alt .oside:not([hidden]),.win.alt .otabs .tab.new{animation:alt-in calc(140ms * var(--s)) var(--ease-out)}
+@keyframes alt-in{from{opacity:0}}
+html[data-rm="1"] .win.alt .omenu,html[data-rm="1"] .win.alt .oside,html[data-rm="1"] .win.alt .tab.new{animation:none}
+
+/* the tooltip */
+.tstage{padding:18px 14px 46px;background:var(--frame);display:flex;gap:6px;position:relative}
+.win[data-look="today"].tstage{background:var(--panel)}
+.tip{position:absolute;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;box-shadow:0 4px 12px rgba(0,0,0,.22);padding:3px 7px;font-size:12px;line-height:16px;white-space:nowrap;pointer-events:none;z-index:3}
+.tip kbd{font:11px/1 var(--ui);color:var(--text-3);margin-left:6px;background:none;border:1px solid var(--border);border-radius:3px;padding:1px 4px}
+.tip[hidden]{display:none}
+
+/* recordings */
+.clips{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;align-items:start}
+.clips figure{margin:0}
+.clips video{display:block;max-width:100%;border-radius:8px;border:1px solid var(--line);background:#000}
+.clips figcaption{font-size:13px;color:var(--ink-3);margin-top:6px}
+
+/* page details */
+.card .kicker+h3{margin-top:6px}
+td:first-child code{white-space:nowrap}
+
+html[data-page="dark"] .win[data-look="today"]{--bg:#282c33;--panel:#2f343e;--frame:#2f343e;--text:#dce0e5;--text-2:#a9afbc;--text-3:#9a9eab;--border:#464b57;--hover:#363c46;--selected:#454a56;--accent:#74ade8;--working:#74ade8;--subagents:#b477cf;--idle:#a1c181;--ended:#878a98;--permission:#dec184;--you:#e08a5a;--error:#d07277;--on-you:#282c33}
+html[data-page="dark"] .win[data-look="r"]{--bg:#282829;--panel:#323233;--frame:#1b1c1c;--text:#eff0f1;--text-2:#c0c1c3;--text-3:#a7a8aa;--border:#ffffff21;--border-subtle:#ffffff14;--hover:#373738;--selected:#3d3d3e;--working:#dcdddf;--subagents:#dcdddf;--idle:#939496;--ended:#939496;--permission:#f9b434;--you:#f9b434;--error:#f66c6d;--amber:#f9b434;--amber-edge:#f9b434;--amber-ink:#161617;--on-you:#161617}
+html[data-page="light"] .win[data-look="today"]{--bg:#f0f0ee;--panel:#e6e6e3;--frame:#e6e6e3;--text:#2e3036;--text-2:#55575c;--text-3:#626469;--border:#cfcfcb;--hover:#dcdcd9;--selected:#d2d2ce;--accent:#3d5bcc;--working:#4c6adf;--subagents:#a449ab;--idle:#527e47;--ended:#717379;--permission:#887215;--you:#a06622;--error:#cb4633;--on-you:#f0f0ee}
+html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame:#f0f0f1;--text:#19191b;--text-2:#474849;--text-3:#616263;--border:#0000001f;--border-subtle:#00000012;--hover:#e7e7e8;--selected:#ddddde;--working:#333436;--subagents:#333436;--idle:#66676a;--ended:#6e6f72;--permission:#a36a00;--you:#a36a00;--error:#cc323e;--amber:#f5af20;--amber-edge:#a36a00;--amber-ink:#14161b;--on-you:#14161b}</style>
+</head>
+<body>
+<div class="top"><div class="wide">
+  <a class="brand" href="#topo">Hive · movimento</a>
+  <nav aria-label="Seções"><a href="#resumo">Resumo</a><a href="#hoje">Hoje</a><a href="#linguagem">Linguagem</a><a href="#momentos">Momentos</a><a href="#gravacoes">Gravações</a><a href="#custo">Custo</a><a href="#perguntas">Perguntas</a></nav>
+  <div class="switches" role="group" aria-label="Como os exemplos se movem">
+    <label title="Simula o “Reduzir movimento” do macOS. Começa como o seu sistema está."><input type="checkbox" id="sw-rm"> Movimento reduzido</label>
+    <label title="Tudo cinco vezes mais devagar, para ver cada movimento."><input type="checkbox" id="sw-slow"> Câmera lenta ×5</label>
+    <label title="Como se o Hive estivesse atrás de outra janela: o que se move sem parar pausa (D19.8)."><input type="checkbox" id="sw-blur"> Hive fora de foco</label>
+  </div>
+  <button class="pg" type="button" title="Alterna o tema desta página e dos exemplos">Clara / escura</button>
+</div></div>
+
+<header class="hero" id="topo"><div class="wrap">
+  <p class="eyebrow">Etapa 33 · tarefa 33.23 · proposta para você aprovar</p>
+  <h1>Como o Hive <em>se move</em></h1>
+  <p class="lede">Uma linguagem de movimento só, para todas as passadas das etapas 34 a 37 aplicarem. Cada momento do app está aqui ao vivo: como é hoje e como fica, lado a lado. Use os botões no alto para ver em câmera lenta, com movimento reduzido ou com o Hive fora de foco. Nada aqui mexe no código do produto.</p>
+  <div class="meta"><span>Gerada em 21/12/2026, 13:50 (-03)</span><span>O registro em inglês é <code>docs/review/design/motion.md</code>.</span><span>“Hoje” usa o One Dark / One Light; “Proposto”, o Hive Dark / Hive Light da 33.2.</span></div>
+</div></header>
+
+<main>
+<section class="block" id="resumo"><div class="wrap">
+<header><span class="num">0</span><h2>Em uma página</h2></header>
+<p class="sub">Hoje o Hive quase não se move. A proposta continua contida: três regras, quatro durações e uma curva.</p>
+<div class="grid g3">
+  <div class="card"><p class="kicker">Regra 1</p><h3>O que o app traz até você chega, uma vez</h3><p>Um estado que passa a pedir você (permissão, plano, resposta, esperando você, erro) e um aviso chegam em 140 ms e depois ficam parados. Nada se repete, pisca, pulsa ou treme.</p></div>
+  <div class="card"><p class="kicker">Regra 2</p><h3>O que você faz acontece na hora</h3><p>Abrir, fechar, trocar, expandir, passar o ponteiro, apertar, focar, rolar, arrastar, redimensionar: nenhuma animação fica entre a sua ação e o resultado.</p></div>
+  <div class="card"><p class="kicker">Regra 3</p><h3>Só o trabalho se move sem parar</h3><p>O miolo da célula de um agente trabalhando respira (2,8 s) e a barra de um programa ocupado corre (1,2 s). Os dois pausam com o Hive fora de foco e param com movimento reduzido.</p></div>
+</div>
+<p style="margin-top:18px">Sair é mais rápido que chegar (120 ms) e nunca atrapalha. Uma mudança <b>para longe de você</b> (você respondeu, o agente encerrou) é na hora: o movimento marca só o que ficou mais urgente. Todo movimento com fim usa uma curva só, que sai rápido e pousa devagar.</p>
+<div class="tablewrap"><table>
+<tr><th>Token</th><th class="n">Valor</th><th>Para quê</th><th>No lugar de</th></tr>
+<tr><td><code>--duration-arrive</code></td><td class="n">140 ms</td><td>Algo chega: o chamado de um agente, um aviso, o número do sino</td><td>novo (os exemplares da 33.2)</td></tr>
+<tr><td><code>--duration-quick</code></td><td class="n">120 ms</td><td>Algo sai; um deslocamento curto (a pilha de avisos fechando o espaço, o diálogo que sobe, um passo da barra de progresso)</td><td>mantido; o <code>--duration-fade</code> (300 ms) entra nele</td></tr>
+<tr><td><code>--duration-breath</code></td><td class="n">2,8 s</td><td>A respiração do miolo de “trabalhando”, um ciclo inteiro</td><td><code>--duration-spin</code> (3 s), o giro de hoje</td></tr>
+<tr><td><code>--duration-busy</code></td><td class="n">1,2 s</td><td>A barra de “ocupado” de um programa</td><td>mantido</td></tr>
+<tr><td><code>--ease-out</code></td><td class="n">cubic-bezier(.2, 0, 0, 1)</td><td>Todo movimento com fim: entrar, sair e deslocar</td><td><code>ease-out</code> e <code>ease-in</code> de hoje</td></tr>
+</table></div>
+<p class="small">A respiração mantém <code>ease-in-out</code> (ela é simétrica) e a barra ocupada mantém <code>linear</code> (movimento constante). Sem mola, sem quique, sem entrada em cascata: uma cascata atrasaria o chamado do segundo agente atrás do primeiro, e vários chamados ao mesmo tempo é justamente o que o Hive existe para mostrar.</p>
+</div></section>
+
+<section class="block" id="hoje"><div class="wrap">
+<header><span class="num">1</span><h2>O movimento de hoje, medido</h2></header>
+<p class="sub">Medido no app rodando no transporte simulado, no WebKit (o motor do app), com <code>document.getAnimations()</code>: com foco, fora de foco e com “reduzir movimento”. E lido no código.</p>
+<div class="tablewrap"><table>
+<tr><th>O quê</th><th>Propriedade</th><th class="n">Duração</th><th>Curva</th><th>Reduzir movimento</th><th>Fora de foco</th></tr>
+<tr><td>O ícone de “trabalhando” gira</td><td><code>transform: rotate</code> no <code>&lt;svg&gt;</code></td><td class="n">3 s, sem fim</td><td>linear</td><td>para (medido: 0 animações)</td><td>pausa (medido)</td></tr>
+<tr><td>A barra de “ocupado” de um programa na aba (OSC 9;4)</td><td><code>transform: translateX</code></td><td class="n">1,2 s, sem fim</td><td>linear</td><td>para</td><td>pausa</td></tr>
+<tr><td>O progresso com valor, na aba</td><td>nenhuma: o preenchimento pula</td><td class="n">—</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td>Um diálogo que cresce aberto sobe para o lugar</td><td><code>margin-top</code> (refaz o layout)</td><td class="n">120 ms</td><td>ease-out</td><td>na hora</td><td>—</td></tr>
+<tr><td>Um aviso de confirmação some no fim da vida</td><td><code>opacity</code></td><td class="n">300 ms, depois de 3,7 s</td><td><b>ease-in</b></td><td>continua (só opacidade)</td><td>continua</td></tr>
+<tr><td>Um aviso aparece, um aviso de erro, o ×</td><td>nenhuma: surge do nada e some na hora</td><td class="n">—</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td>O cursor do editor pisca (CodeMirror)</td><td><code>opacity</code></td><td class="n">1,2 s, em degraus</td><td>—</td><td>continua</td><td>para (o editor perde o foco)</td></tr>
+<tr><td>O cursor do terminal</td><td colspan="5">pisca só se você ligar <code>terminal.cursor_blink</code> (desligado por padrão)</td></tr>
+<tr><td>O ícone do Dock pula uma vez</td><td colspan="5">o do sistema, quando um agente pede uma ação e o Hive não está em foco (17.16, ajuste <code>notifications.bounce</code>)</td></tr>
+<tr><td>Todo o resto</td><td colspan="5">menus, popovers, o seletor, a paleta, a lista do sino, o painel lateral, a troca de vista, abas, árvore, divisões, arrastar e soltar, passar o ponteiro, apertar, o anel de foco, rolagem, troca de tema, o ícone da barra de menus: <b>nada se move</b> (medido: nenhum elemento da janela tem transição em repouso)</td></tr>
+<tr><td>Dicas (tooltips)</td><td colspan="5">o <code>title</code> nativo: atraso e esmaecimento do sistema</td></tr>
+</table></div>
+<p>Toda duração já é um token da 33.1, mas três dos cinco movimentos falham o critério: o giro é enfeite num estado que não está mudando (a 33.2 já o tirou), a subida do diálogo anima uma propriedade de layout, e o aviso some com <code>ease-in</code> (começa devagar, justo quando você está olhando). E o movimento que teria sentido não existe: um chamado muda no lugar, e um aviso surge do nada.</p>
+<h3>Quanto custa o que se move sem parar</h3>
+<p class="small">Rastro do Chromium sem janela, três agentes trabalhando, 3 s em cada variante. O WKWebView não pode ser rastreado sem janela: isto é uma primeira leitura, e a 37.1 grava o WebView de verdade.</p>
+<div class="tablewrap"><table>
+<tr><th>Variante</th><th class="n">Quadros/s</th><th class="n">Layouts/s</th><th class="n">Recálculos de estilo/s</th><th class="n">Thread principal por quadro</th></tr>
+<tr><td>Hoje: o ícone gira</td><td class="n">60</td><td class="n">1</td><td class="n">61</td><td class="n">≈0,15 ms</td></tr>
+<tr><td>A respiração como a folha da 33.2 escreveu: no <code>&lt;path&gt;</code> dentro da célula</td><td class="n">60</td><td class="n bad">62</td><td class="n">61</td><td class="n">≈0,28 ms</td></tr>
+<tr><td>Proposto: o miolo numa caixa HTML própria</td><td class="n">60</td><td class="n">1</td><td class="n">61</td><td class="n">≈0,19 ms</td></tr>
+<tr><td>Parado (reduzido ou fora de foco)</td><td class="n">60</td><td class="n">1</td><td class="n">1</td><td class="n">≈0</td></tr>
+</table></div>
+<p>Animar uma peça de dentro de um SVG refaz o layout do SVG a cada quadro; animar a caixa em volta dele, não. É pouco perto dos 8,3 ms de um quadro a 120 Hz, cresce com o número de agentes trabalhando e some fora de foco. Por isso a proposta desenha o miolo numa caixa própria, com a mesma aparência.</p>
+</div></section>
+
+<section class="block" id="linguagem"><div class="wrap">
+<header><span class="num">2</span><h2>A linguagem</h2></header>
+<p class="sub">Do princípio 6 da 33.2 (“só se move o que mudou de estado, ou o que você acionou”) e dos exemplares que ela já fixou: a respiração da célula trabalhando, o chamado de uma célula que precisa de você, a parede do logo acendendo uma vez em 140 ms e o aviso que entra em 140 ms e sai em 120 ms.</p>
+<div class="grid g2">
+<div class="card flat"><h3>O que nunca se move</h3><ul>
+<li>O terminal e o texto dele; o texto do editor e do diff; a rolagem (sem rolagem suave: um salto cai na linha, e a linha ativa a marca).</li>
+<li>Tudo o que você abre ou fecha, e o anel de foco.</li>
+<li>Layout: largura de painel, tamanho de divisão, largura de aba, as linhas da árvore. Abrir o painel lateral não é animado: cada quadro reajustaria os terminais ao lado, o que custa e ainda estica a imagem.</li>
+<li>Números e palavras: sem contagem subindo, sem texto se digitando.</li>
+<li>O tema: trocar de claro para escuro repinta na hora.</li>
+<li>O logo (nunca gira) e o ícone da barra de menus (uma imagem do sistema; troca na hora, só a cor, como manda a 18.5). A legenda dos estados na tela vazia: as células dela não são agentes, nenhuma respira.</li>
+<li>Nada com o Hive escondido; nada sem fim com o Hive fora de foco.</li>
+</ul></div>
+<div class="card flat"><h3>Entrar e sair</h3>
+<div class="tablewrap"><table><tr><th></th><th>Entra</th><th>Sai</th></tr>
+<tr><td>Um chamado (a célula)</td><td>140 ms: opacidade e escala de 60% a 100%, a partir do centro</td><td>nada: o estado seguinte entra na hora</td></tr>
+<tr><td>Um aviso</td><td>140 ms: opacidade e sobe 4 px</td><td>120 ms: só a opacidade, no lugar; os que ficam descem em 120 ms</td></tr>
+<tr><td>O número do sino</td><td>140 ms como o chamado, só de nenhum para algum</td><td>na hora</td></tr>
+<tr><td>Tudo o que você abre</td><td>na hora</td><td>na hora</td></tr>
+</table></div>
+<h3>Interrupção</h3>
+<p>Um chamado é uma animação de uma vez só na célula nova: se o estado muda de novo no meio, o novo entra na hora ou começa o próprio chamado, nunca uma fila. Um aviso entra por transição (fechado no meio da entrada, sai de onde está). O × tira o aviso na hora; só uma imagem dele, que não recebe clique, some em 120 ms. Os deslocamentos são transições que partem de onde estão.</p></div>
+<div class="card flat"><h3>Movimento reduzido</h3><p>Menos e mais suave, não zero: uma chegada vira só opacidade, nos mesmos 140 ms; a saída do aviso já é opacidade; deslocamentos (a pilha, o diálogo, o passo do progresso) acontecem na hora; a respiração para com o miolo cheio (a célula continua se lendo pela forma); a barra ocupada fica parada, como hoje.</p></div>
+<div class="card flat"><h3>Fora de foco e escondido</h3><p>O que se move sem fim pausa com o Hive fora de foco (D19.8, mantido). <b>Um chamado não pausa:</b> a janela ao lado do editor é exatamente onde ele precisa aparecer, e um chamado pausado ficaria no primeiro quadro, invisível. Com o Hive escondido o WebKit não desenha nada; um chamado que aconteceu nesse tempo já terminou quando a janela volta (são 140 ms), e a célula aparece parada.</p></div>
+</div>
+<div class="note"><p><b>O teste “parece feito por IA?”</b> Ficaram de fora de propósito: mola e quique, painéis deslizando, listas entrando em cascata, brilho correndo em “carregando”, botão que encolhe ao apertar, esmaecimento em toda linha ao passar o ponteiro, selo pulsando, brilho, tremida de erro, contador subindo, gradiente correndo, transição de página. O que é do Hive aqui: o único laço é o trabalho do agente, e a única chegada é o agente pedindo você — os mesmos dois sentidos que a família de estados aprovada carrega.</p></div>
+</div></section>
+
+<section class="block" id="momentos"><div class="wide">
+<header><span class="num">3</span><h2>Cada momento do app</h2></header>
+<p class="sub">Os botões de cada exemplo agem nos dois lados ao mesmo tempo. Ligue a câmera lenta para ver cada movimento; ligue “Hive fora de foco” para ver o que pausa.</p>
+
+<article class="moment spec-states" id="m-estados">
+<h3>Um agente muda de estado: na árvore, nas abas e no sino</h3>
+<p class="why">Trabalhando → precisa de você → erro → encerrado. Hoje o ícone gira e um chamado troca no lugar. Proposto: o miolo respira; o que passa a pedir você chega uma vez (140 ms) e fica parado; o número do sino chega igual; o que volta a ficar calmo muda na hora.</p>
+<div class="ctl">
+  <button class="go" type="button" data-set="play">▶ Tocar a sequência</button>
+  <button type="button" data-set="a:waiting_permission">fix-login pede permissão</button>
+  <button type="button" data-set="c:error">api falha</button>
+  <button type="button" data-set="b:waiting_you">feat-checkout espera você</button>
+  <button type="button" data-set="a:working">Você responde fix-login</button>
+  <button type="button" data-set="d:ended">refactor-auth encerra</button>
+  <button type="button" data-set="reset">Recomeçar</button>
+</div>
+<div class="panes">
+<div class="pane"><p class="lbl"><b>Hoje</b> One Dark / One Light</p><div class="win" data-look="today"><div class="w-title"><span>Hive</span><span class="bell"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216Z"></path></svg><span class="count" hidden>0</span></span></div><div class="w-body"><div class="w-tree"><div class="row" data-agent="a"><span class="ic"></span><span class="t">fix-login</span><span class="sl"></span><span class="tm">42s</span></div><div class="row" data-agent="b"><span class="ic"></span><span class="t">feat-checkout</span><span class="sl"></span><span class="tm">3m</span></div><div class="row" data-agent="c"><span class="ic"></span><span class="t">api</span><span class="sl"></span><span class="tm">1m</span></div><div class="row" data-agent="d"><span class="ic"></span><span class="t">refactor-auth</span><span class="sl"></span><span class="tm">11m</span></div></div><div class="w-main"><div class="w-tabs"><span class="tab on" data-agent="a"><span class="ic"></span>fix-login</span><span class="tab" data-agent="c"><span class="ic"></span>api</span><span class="tab">zsh</span></div><div class="w-pane">$ bun test src/auth</div></div></div></div></div><div class="pane"><p class="lbl"><b>Proposto</b> Hive Dark / Hive Light</p><div class="win" data-look="r"><div class="w-title"><span>Hive</span><span class="bell"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216Z"></path></svg><span class="count" hidden>0</span></span></div><div class="w-body"><div class="w-tree"><div class="row" data-agent="a"><span class="ic"></span><span class="t">fix-login</span><span class="sl"></span><span class="tm">42s</span></div><div class="row" data-agent="b"><span class="ic"></span><span class="t">feat-checkout</span><span class="sl"></span><span class="tm">3m</span></div><div class="row" data-agent="c"><span class="ic"></span><span class="t">api</span><span class="sl"></span><span class="tm">1m</span></div><div class="row" data-agent="d"><span class="ic"></span><span class="t">refactor-auth</span><span class="sl"></span><span class="tm">11m</span></div></div><div class="w-main"><div class="w-tabs"><span class="tab on" data-agent="a"><span class="ic"></span>fix-login</span><span class="tab" data-agent="c"><span class="ic"></span>api</span><span class="tab">zsh</span></div><div class="w-pane">$ bun test src/auth</div></div></div></div></div>
+</div>
+<dl class="facts"><dt>Reduzido</dt><dd>a chegada vira só opacidade (140 ms); a respiração para com o miolo cheio.</dd><dt>Fora de foco</dt><dd>a respiração pausa; um chamado não pausa.</dd><dt>Passadas</dt><dd>34.1 (árvore, sino, com a célula da 33.20), 34.2 (abas), 36.1 (lista do sino).</dd></dl>
+</article>
+
+<article class="moment spec-toasts" id="m-avisos">
+<h3>Avisos: chegar, empilhar e sair</h3>
+<p class="why">Hoje um aviso surge do nada, o × o tira na hora e os outros pulam para o lugar; a confirmação some em 300 ms com <code>ease-in</code> no fim dos 4 s. Proposto: entra em 140 ms (opacidade e 4 px), sai em 120 ms só com opacidade, e os que ficam descem em 120 ms. O aviso é o redesenhado da 33.2.</p>
+<div class="ctl"><button type="button" data-toast="error1">Erro</button><button type="button" data-toast="info">Confirmação (vive 4 s)</button><button type="button" data-toast="error2">Outro erro</button><button type="button" data-toast="close">Fechar o de baixo (×)</button></div>
+<div class="panes">
+  <div class="pane"><p class="lbl"><b>Hoje</b></p><div class="win stage" data-look="today"><div class="tstack"></div><div class="sb">connected</div></div></div>
+  <div class="pane"><p class="lbl"><b>Proposto</b></p><div class="win stage" data-look="r"><div class="tstack"></div><div class="sb">connected</div></div></div>
+</div>
+<dl class="facts"><dt>Reduzido</dt><dd>entra só com opacidade; sai igual; os que ficam vão para o lugar na hora.</dd><dt>Nunca atrasa</dt><dd>o × funciona no primeiro clique; a imagem que some não recebe clique nem é lida pelo leitor de tela.</dd><dt>Passada</dt><dd>36.1.</dd></dl>
+</article>
+
+<article class="moment spec-progress" id="m-progresso">
+<h3>O progresso de um programa na aba</h3>
+<p class="why">Hoje o preenchimento pula de valor em valor. Proposto: ele anda até o valor em 120 ms, por <code>transform</code> num elemento próprio (não pela cor do gradiente), e cada passo novo parte de onde está. A barra de “ocupado” continua como é (já roda no compositor).</p>
+<div class="ctl"><button type="button" data-p="+">+17%</button><button type="button" data-p="-">−25%</button><button type="button" data-p="1">100%</button><button type="button" data-p="0">0%</button><button type="button" data-p="busy">Ocupado (sem valor)</button></div>
+<div class="panes">
+  <div class="pane"><p class="lbl"><b>Hoje</b></p><div class="win" data-look="today"><div class="ptab">bun test <span class="pbar"></span><span class="pv"></span></div></div></div>
+  <div class="pane"><p class="lbl"><b>Proposto</b></p><div class="win" data-look="r"><div class="ptab">bun test <span class="pbar"><span class="fill"></span></span><span class="pv"></span></div></div></div>
+</div>
+<dl class="facts"><dt>Reduzido</dt><dd>o preenchimento pula, como hoje; a barra ocupada fica parada.</dd><dt>Passada</dt><dd>34.2.</dd></dl>
+</article>
+
+<article class="moment spec-dialog" id="m-dialogo">
+<h3>Um diálogo abre, cresce e fecha</h3>
+<p class="why">Abrir e fechar: na hora, hoje e na proposta. Quando ele cresce aberto (uma lista filtrada, uma linha nova), sobe para ficar no lugar (23.9), só para cima. Hoje isso anima <code>margin-top</code>; proposto, o mesmo movimento por <code>translate</code>, que não refaz o layout. À vista, iguais.</p>
+<div class="ctl"><button type="button" data-d="open">Abrir</button><button type="button" data-d="grow">Mais uma linha</button><button type="button" data-d="close">Fechar (Esc)</button></div>
+<div class="panes">
+  <div class="pane"><p class="lbl"><b>Hoje</b></p><div class="win dstage" data-look="today"><div class="dlg" hidden><b>New worktree</b><div class="rows"></div><div class="foot"><button class="wbtn" type="button" data-d="close">Cancel</button><button class="wbtn" type="button" data-d="close">Create</button></div></div></div></div>
+  <div class="pane"><p class="lbl"><b>Proposto</b></p><div class="win dstage" data-look="r"><div class="dlg" hidden><b>New worktree</b><div class="rows"></div><div class="foot"><button class="wbtn" type="button" data-d="close">Cancel</button><button class="wbtn" type="button" data-d="close">Create</button></div></div></div></div>
+</div>
+<dl class="facts"><dt>Reduzido</dt><dd>sobe na hora.</dd><dt>Passada</dt><dd>36.1.</dd></dl>
+</article>
+
+<article class="moment spec-hover" id="m-ponteiro">
+<h3>Passar o ponteiro e apertar</h3>
+<p class="why">Hoje e na proposta: na hora. A folha R da 33.2 trazia 120 ms de esmaecimento no fundo de linhas, abas e botões; as capturas eram paradas, então isso nunca foi visto se mexendo. Passe o ponteiro depressa pela lista do terceiro quadro e veja o rastro que fica. Apertar escurece na hora, sem encolher. (Pergunta 3.)</p>
+<div class="panes">
+  <div class="pane"><p class="lbl"><b>Hoje</b></p><div class="win" data-look="today"><div class="hlist"><div class="hr">shop</div><div class="hr">main</div><div class="hr">fix-login</div><div class="hr">feat-checkout</div><div class="hr">api</div><div class="btns"><button class="wbtn" type="button">Cancel</button><button class="wbtn" type="button">Create worktree</button></div></div></div></div>
+  <div class="pane"><p class="lbl"><b>Proposto</b> na hora</p><div class="win" data-look="r"><div class="hlist"><div class="hr">shop</div><div class="hr">main</div><div class="hr">fix-login</div><div class="hr">feat-checkout</div><div class="hr">api</div><div class="btns"><button class="wbtn" type="button">Cancel</button><button class="wbtn" type="button">Create worktree</button></div></div></div></div>
+  <div class="pane"><p class="lbl">Alternativa, não recomendada: 120 ms</p><div class="win alt" data-look="r"><div class="hlist"><div class="hr">shop</div><div class="hr">main</div><div class="hr">fix-login</div><div class="hr">feat-checkout</div><div class="hr">api</div><div class="btns"><button class="wbtn" type="button">Cancel</button><button class="wbtn" type="button">Create worktree</button></div></div></div></div>
+</div>
+<dl class="facts"><dt>Por quê</dt><dd>acontece dezenas de vezes por minuto; um esmaecimento deixa um rastro atrás do ponteiro. Um controle de app de mesa não encolhe ao ser apertado.</dd><dt>Passadas</dt><dd>todas.</dd></dl>
+</article>
+
+<article class="moment spec-open" id="m-abrir">
+<h3>O que você abre: abas, menus, o painel lateral, a árvore</h3>
+<p class="why">Hoje e na proposta: na hora. Clique no +, no × de uma aba, arraste uma aba para trocar de lugar, abra o menu, abra e feche o painel, expanda a árvore. O quadro da direita mostra a alternativa comum em apps de Mac (um esmaecimento de 140 ms), para você sentir a diferença. (Pergunta 4.)</p>
+<div class="panes">
+  <div class="pane"><p class="lbl"><b>Hoje e proposto</b> na hora</p><div class="win ostage" data-look="r"><div class="otree"><div class="n" aria-expanded="true">shop</div><div class="kids"><div>main</div><div>fix-login</div></div><div class="n" aria-expanded="false">api</div><div class="kids" hidden><div>main</div><div>refactor-auth</div></div></div><div class="omain"><div class="otabs"><span class="tab on" draggable="true">fix-login <span class="tx">×</span></span><span class="tab" draggable="true">zsh <span class="tx">×</span></span><span class="tab" draggable="true">README.md <span class="tx">×</span></span><button class="add" type="button" aria-label="New tab">+</button></div><div class="opane"><button class="wbtn" type="button" data-o="menu">Menu ▾</button> <button class="wbtn" type="button" data-o="side">Panel</button><div class="omenu" hidden><div>New terminal</div><div>Split right</div><div>Copy path</div><div>Close tab</div></div></div></div><div class="oside" hidden><b>Files</b>src/<br>README.md<br>package.json</div></div></div>
+  <div class="pane"><p class="lbl">Alternativa, não recomendada: esmaece em 140 ms</p><div class="win ostage alt" data-look="r"><div class="otree"><div class="n" aria-expanded="true">shop</div><div class="kids"><div>main</div><div>fix-login</div></div><div class="n" aria-expanded="false">api</div><div class="kids" hidden><div>main</div><div>refactor-auth</div></div></div><div class="omain"><div class="otabs"><span class="tab on" draggable="true">fix-login <span class="tx">×</span></span><span class="tab" draggable="true">zsh <span class="tx">×</span></span><span class="tab" draggable="true">README.md <span class="tx">×</span></span><button class="add" type="button" aria-label="New tab">+</button></div><div class="opane"><button class="wbtn" type="button" data-o="menu">Menu ▾</button> <button class="wbtn" type="button" data-o="side">Panel</button><div class="omenu" hidden><div>New terminal</div><div>Split right</div><div>Copy path</div><div>Close tab</div></div></div></div><div class="oside" hidden><b>Files</b>src/<br>README.md<br>package.json</div></div></div>
+</div>
+<dl class="facts"><dt>Por quê</dt><dd>o que você mais abre e troca tem tecla (#35), e uma ação do teclado nunca anima; a mesma ação pelo ponteiro também não, para ser um comportamento só. ⌘T, ⌘W e as setas da árvore se usam dezenas de vezes por dia.</dd><dt>Arrastar</dt><dd>o ponteiro é o movimento: a linha de soltar aparece na hora e a aba cai na hora.</dd><dt>Passadas</dt><dd>34.1, 34.2, 35.2, 36.1.</dd></dl>
+</article>
+
+<article class="moment spec-tip" id="m-dica">
+<h3>A dica (tooltip)</h3>
+<p class="why">Hoje é o <code>title</code> nativo, com o atraso do sistema. A dica nova da 33.2 (componente em teste, pergunta 9 item 10 da 33.2) aparece depois de 500 ms parado sobre um controle, já inteira, sem esmaecer; depois que uma apareceu, a próxima aparece na hora enquanto o ponteiro passa de um controle para outro (por 300 ms); some na hora. É um atraso, não uma animação.</p>
+<div class="panes">
+  <div class="pane"><p class="lbl"><b>Hoje</b> o title nativo</p><div class="win tstage" data-look="today"><button class="wbtn" type="button" title="New terminal in this worktree (⌘T)">+</button><button class="wbtn" type="button" title="Notifications">Bell</button><button class="wbtn" type="button" title="Show or hide the side panel's view (⇧⌘B)">Panel</button><button class="wbtn" type="button" title="Open settings (⌘,)">Settings</button></div></div>
+  <div class="pane"><p class="lbl"><b>Proposto</b></p><div class="win tstage" data-look="r" data-tips><button class="wbtn" type="button" data-tip="New terminal in this worktree" data-key="⌘T">+</button><button class="wbtn" type="button" data-tip="Notifications">Bell</button><button class="wbtn" type="button" data-tip="Show or hide the side panel's view" data-key="⇧⌘B">Panel</button><button class="wbtn" type="button" data-tip="Open settings" data-key="⌘,">Settings</button><div class="tip" hidden></div></div></div>
+</div>
+<dl class="facts"><dt>Passada</dt><dd>36.1, só se a dica entrar (a 37.3 decide).</dd></dl>
+</article>
+
+<h3 id="m-tabela">Todos os momentos</h3>
+<div class="tablewrap"><table>
+<tr><th>Momento</th><th>Hoje</th><th>Proposto</th><th>Reduzido</th><th>Por quê</th><th>Passada</th></tr>
+<tr><td><b>Um agente começa a trabalhar</b> (árvore, aba)</td><td>o ícone gira, 3 s</td><td>o miolo respira, 2,8 s, numa caixa própria; pausa fora de foco</td><td>parado, miolo cheio</td><td>o único laço: trabalho em andamento</td><td>34.1, 34.2</td></tr>
+<tr><td><b>Com subagentes</b></td><td>gira</td><td>os três miolos respiram em sequência</td><td>parados</td><td>o mesmo, três</td><td>34.1</td></tr>
+<tr><td><b>Passa a precisar de você</b> (permissão, plano, resposta, esperando você)</td><td>troca no lugar</td><td>a célula âmbar chega uma vez: 140 ms, opacidade e escala de 60% a 100%; as palavras da linha mudam na hora</td><td>opacidade</td><td>o chamado: o olho vai aonde mudou</td><td>34.1, 34.2</td></tr>
+<tr><td><b>Erro</b></td><td>troca no lugar</td><td>chega como um chamado; sem tremer, sem piscar vermelho</td><td>opacidade</td><td>também pede você</td><td>34.1, 34.2</td></tr>
+<tr><td><b>Volta a trabalhar</b> (você respondeu), <b>parado</b>, <b>encerrado</b></td><td>troca</td><td>na hora</td><td>na hora</td><td>uma mudança para longe de você não pede o olho</td><td>34.1, 34.2</td></tr>
+<tr><td><b>O número do sino</b></td><td>aparece</td><td>de nenhum para algum, chega como o chamado; um número que muda só muda</td><td>opacidade</td><td>é o chamado somado</td><td>34.1</td></tr>
+<tr><td><b>A lista do sino</b></td><td>na hora</td><td>abre e fecha na hora; uma linha que chega com ela aberta traz o chamado da célula</td><td>opacidade</td><td>regra 2; regra 1</td><td>34.1, 36.1</td></tr>
+<tr><td><b>A barra de status</b></td><td colspan="5">não mostra estado de agente, e nenhum é acrescentado (33.2)</td></tr>
+<tr><td><b>O ícone da barra de menus</b></td><td>troca de imagem, só a cor (18.5)</td><td>igual: na hora</td><td>—</td><td>o sistema desenha; animar seria uma sequência de imagens</td><td>34.1</td></tr>
+<tr><td><b>O Dock</b></td><td>pula uma vez (17.16)</td><td>igual</td><td>o do sistema</td><td>já é uma vez só</td><td>—</td></tr>
+<tr><td><b>Abas: abrir, fechar</b></td><td>na hora</td><td>na hora; as vizinhas ocupam o espaço na hora</td><td>—</td><td>regra 2</td><td>34.2</td></tr>
+<tr><td><b>Abas: reordenar</b> (arrastar)</td><td>a linha de soltar aparece na hora</td><td>igual</td><td>—</td><td>o ponteiro é o movimento</td><td>34.2</td></tr>
+<tr><td><b>Abas: encolher com muitas</b> (33.2, item 4 em teste)</td><td>a faixa rola</td><td>as larguras mudam na hora</td><td>—</td><td>layout nunca anima</td><td>34.2</td></tr>
+<tr><td><b>Progresso de um programa</b></td><td>pula; ocupado corre</td><td>anda até o valor em 120 ms por <code>transform</code>; ocupado igual</td><td>pula; parado</td><td>os passos se leem como progresso</td><td>34.2</td></tr>
+<tr><td><b>Painel embutido e divisões: foco</b></td><td>o contorno na hora</td><td>igual</td><td>—</td><td>regra 2</td><td>34.2</td></tr>
+<tr><td><b>Divisões e painéis: redimensionar</b></td><td>segue o ponteiro</td><td>igual, 1:1, sem curva</td><td>—</td><td>o ponteiro é o movimento</td><td>34.2</td></tr>
+<tr><td><b>Painel lateral: abrir, fechar, trocar de vista</b></td><td>na hora</td><td>na hora</td><td>—</td><td>regra 2; animar a largura reajustaria os terminais a cada quadro</td><td>35.2</td></tr>
+<tr><td><b>Árvore: expandir, recolher</b></td><td>na hora</td><td>na hora</td><td>—</td><td>regra 2 (setas, dezenas de vezes por dia)</td><td>34.1</td></tr>
+<tr><td><b>Diálogos: abrir, fechar</b></td><td>na hora</td><td>na hora</td><td>—</td><td>regra 2</td><td>36.1</td></tr>
+<tr><td><b>Um diálogo que cresce</b> (23.9)</td><td><code>margin-top</code>, 120 ms</td><td>o mesmo por <code>translate</code>, 120 ms</td><td>na hora</td><td>não pula, e roda no compositor</td><td>36.1</td></tr>
+<tr><td><b>Menus, popovers, o seletor, a paleta</b></td><td>na hora</td><td>na hora</td><td>—</td><td>regra 2 (a paleta é aberta pelo teclado, ⇧⌘P)</td><td>36.1</td></tr>
+<tr><td><b>A dica</b> (em teste)</td><td><code>title</code> nativo</td><td>500 ms de espera, depois na hora; 300 ms “quente”</td><td>igual</td><td>um atraso que tira a dica do caminho do ponteiro</td><td>36.1</td></tr>
+<tr><td><b>Avisos: chegar</b></td><td>surge</td><td>140 ms, opacidade e 4 px, por transição</td><td>opacidade</td><td>chega (exemplar da 33.2)</td><td>36.1</td></tr>
+<tr><td><b>Avisos: sair</b> (× ou fim dos 4 s)</td><td>× na hora; confirmação 300 ms <code>ease-in</code></td><td>120 ms de opacidade no lugar</td><td>igual</td><td>sair é mais rápido que chegar</td><td>36.1</td></tr>
+<tr><td><b>Avisos: empilhar</b> (até três)</td><td>os outros pulam</td><td>os outros vão para o lugar em 120 ms</td><td>na hora</td><td>sem isso, a pilha pula embaixo do ponteiro</td><td>36.1</td></tr>
+<tr><td><b>Arrastar e soltar</b> (abas, agentes, arquivos)</td><td>o alvo aparece na hora; a imagem de arrasto é do sistema</td><td>igual</td><td>—</td><td>o ponteiro é o movimento</td><td>34.2, 35.2</td></tr>
+<tr><td><b>Passar o ponteiro</b></td><td>na hora</td><td>na hora</td><td>—</td><td>dezenas de vezes por minuto (pergunta 3)</td><td>todas</td></tr>
+<tr><td><b>Apertar</b></td><td>a cor na hora</td><td>igual, sem encolher</td><td>—</td><td>um controle de app de mesa não encolhe</td><td>todas</td></tr>
+<tr><td><b>O anel de foco</b></td><td>na hora</td><td>na hora</td><td>—</td><td>é do teclado</td><td>todas</td></tr>
+<tr><td><b>Carregando</b> (uma vista, um arquivo, um diff)</td><td>uma linha de texto</td><td>igual; sem spinner, sem brilho correndo</td><td>—</td><td>os únicos laços são a respiração e a barra ocupada</td><td>35.1, 35.2</td></tr>
+<tr><td><b>A atualização</b> (33.17)</td><td>o botão aparece; a contagem muda</td><td>na hora</td><td>—</td><td>não é sobre um agente; nada urgente</td><td>34.1</td></tr>
+<tr><td><b>O diff e um arquivo abrindo</b></td><td>na hora</td><td>na hora; um salto para uma linha cai na hora</td><td>—</td><td>rolagem suave atrasa a leitura</td><td>35.1</td></tr>
+<tr><td><b>A tela vazia</b></td><td>nada se move</td><td>nada se move; as células da legenda ficam paradas</td><td>—</td><td>nada está mudando</td><td>34.1</td></tr>
+<tr><td><b>O cursor do editor</b></td><td>pisca (CodeMirror)</td><td>igual</td><td>o do editor</td><td>convenção de cursor de texto</td><td>35.1</td></tr>
+<tr><td><b>O cursor do terminal</b></td><td>o seu ajuste (desligado)</td><td>igual</td><td>—</td><td>o terminal nunca anima por conta do Hive</td><td>—</td></tr>
+<tr><td><b>O logo</b></td><td>sai da janela na 33.20</td><td>o único movimento dele continua o da 33.2: a sexta parede acende uma vez, 140 ms, onde o Hive desenhar a marca numa janela (hoje, em lugar nenhum)</td><td>na hora</td><td>—</td><td>—</td></tr>
+</table></div>
+</div></section>
+
+<section class="block" id="gravacoes"><div class="wide">
+<header><span class="num">4</span><h2>Gravações do app</h2></header>
+<p class="sub">O app de verdade no transporte simulado, gravado sem janela no Chromium quadro a quadro: o relógio da página e cada animação avançam 40 ms por quadro, então uma máquina ocupada não pula nem estica nenhum quadro. “Hoje” é o app como está; “Proposto” é o visual R da 33.2 com a folha de movimento desta tarefa por cima; “Proposto, 4× mais lento” é o mesmo, devagar. Os vídeos repetem sozinhos (com “Movimento reduzido” ligado, esperam você dar play).</p>
+<h3>Estados na árvore</h3>
+<p class="small">fix-login pede permissão, api falha, você responde fix-login, um agente encerra. Na versão lenta: o chamado e o erro.</p>
+<div class="clips">
+<figure><video src="media/states-today.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Hoje: o ícone gira; o chamado troca no lugar.</figcaption></figure>
+<figure><video src="media/states-proposed.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Proposto: o miolo respira; o chamado e o erro chegam uma vez; o resto muda na hora.</figcaption></figure>
+<figure><video src="media/states-proposed-slow.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Proposto, 4× mais lento: a chegada de 140 ms vira 560 ms.</figcaption></figure>
+</div>
+<h3>Avisos</h3>
+<p class="small">Um erro, uma confirmação, outro erro; o de baixo fechado no ×; a confirmação some no fim dos 4 s. Na versão lenta: dois erros e o de baixo fechado.</p>
+<div class="clips">
+<figure><video src="media/toasts-today.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Hoje: surge, some na hora, os outros pulam.</figcaption></figure>
+<figure><video src="media/toasts-proposed.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Proposto: entra em 140 ms, sai em 120 ms, os outros descem em 120 ms.</figcaption></figure>
+<figure><video src="media/toasts-proposed-slow.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Proposto, 4× mais lento.</figcaption></figure>
+</div>
+<p class="small">O vídeo grava 25 quadros por segundo: 140 ms são três ou quatro quadros. Para sentir o tempo real, use os exemplos ao vivo da seção 3.</p>
+</div></section>
+
+<section class="block" id="custo"><div class="wrap">
+<header><span class="num">5</span><h2>Custo e segurança</h2></header>
+<div class="grid g2">
+<div class="card flat"><h3>Só no compositor</h3><p>Todo movimento proposto anima só <code>opacity</code> ou <code>transform</code> (a subida do aviso pela propriedade <code>translate</code>, o progresso por <code>scaleX</code>). Duas coisas de hoje saem do layout: a subida do diálogo (<code>margin-top</code> → <code>translate</code>) e o progresso com valor (a cor do gradiente → um elemento com <code>scaleX</code>).</p></div>
+<div class="card flat"><h3>O orçamento do quadro</h3><p>A 120 Hz um quadro tem 8,3 ms. Os movimentos com fim são de 120–140 ms em poucas caixas pequenas. Os sem fim são a respiração (uma caixa pequena por agente trabalhando, medida na seção 1) e a barra ocupada (já no compositor). O miolo vai numa caixa HTML própria sobre a célula: sem layout a cada quadro. Nunca dirigido por uma variável CSS no pai, nunca por <code>setState</code>.</p></div>
+<div class="card flat"><h3>Nada se move escondido</h3><p>A regra da D19.8 continua e passa a cobrir a caixa da respiração. Chamados não pausam (seção 2).</p></div>
+<div class="card flat"><h3>Nada atrasa uma ação</h3><p>Diálogos, menus e painéis abrem e fecham na hora; o foco vai na hora; o × tira o aviso na hora, e a imagem que some não recebe clique nem é lida (<code>aria-hidden</code>); um chamado não atrasa as palavras da linha, o número do sino, o Dock nem a notificação.</p></div>
+</div>
+<h3>Testes que as passadas acrescentam</h3>
+<p>Em <code>e2e/animations.e2e.ts</code>, no Chromium e no WebKit: a respiração anima <code>opacity</code>/<code>transform</code> de um elemento HTML e pausa fora de foco; um chamado roda uma vez e não pausa fora de foco; com movimento reduzido nada sem fim roda e as chegadas animam só opacidade; aviso e pilha animam só <code>opacity</code>/<code>transform</code>; abrir um diálogo, um menu e o painel lateral não começa animação nenhuma; a subida do diálogo é uma transição de <code>translate</code>. O <code>src/tokens.test.ts</code> mantém toda duração nos quatro tokens e na curva.</p>
+<h3>O que não foi verificado</h3>
+<p>O WKWebView de verdade (a 37.1 grava no Web Inspector do Safari, numa tela de 120 Hz); o custo com muitos agentes trabalhando; a espera da dica no uso; o chamado nas abas e na lista do sino no app de verdade (desenhado aqui, não gravado); o tema claro nas gravações (os exemplos ao vivo têm os dois).</p>
+</div></section>
+
+<section class="block" id="perguntas"><div class="wrap">
+<header><span class="num">6</span><h2>O que você precisa decidir</h2></header>
+<ol class="qs">
+<li><p><b>A linguagem: as três regras, as quatro durações e a curva (seções 0 e 2)?</b></p><p class="small"><b>Recomendo:</b> sim. É o princípio 6 da 33.2 escrito como regra, com os exemplares que você já viu.</p></li>
+<li><p><b>Os momentos que mudam:</b> a chegada do chamado na árvore, nas abas e no número do sino; a respiração no lugar do giro; avisos que chegam, saem e fecham o espaço; o progresso que anda; a subida do diálogo por <code>translate</code>; a espera da dica.</p><p class="small"><b>Recomendo:</b> aprovar todos; a espera da dica só se a dica entrar na 37.3 (item 10 da pergunta 9 da 33.2).</p></li>
+<li><p><b>Passar o ponteiro continua na hora?</b> A folha R da 33.2 trazia 120 ms de esmaecimento nos fundos de linhas, abas e botões; ninguém viu isso se mexendo, porque as capturas eram paradas.</p><p class="small"><b>Recomendo:</b> na hora, como hoje. Acontece dezenas de vezes por minuto e o esmaecimento deixa um rastro atrás do ponteiro. Compare no exemplo “Passar o ponteiro e apertar”.</p></li>
+<li><p><b>O que você abre continua na hora: diálogos, menus, a paleta, a lista do sino, o painel lateral, a árvore, as abas?</b> Um esmaecimento curto (120–140 ms) é comum em apps de Mac.</p><p class="small"><b>Recomendo:</b> na hora, como hoje. O que você mais abre tem tecla, e uma ação do teclado nunca anima; a mesma ação pelo ponteiro também não, para ser um comportamento só. Compare no exemplo “O que você abre”.</p></li>
+<li><p><b>Uma mudança para longe de você é na hora, sem esmaecer?</b> (Você respondeu e o âmbar volta a “trabalhando”; um agente encerrou.)</p><p class="small"><b>Recomendo:</b> sim. Só o que fica mais urgente se move.</p></li>
+</ol>
+</div></section>
+</main>
+<footer class="wrap" style="padding:60px 28px 90px;color:var(--ink-3);font-size:13px">
+  <p>Como esta página foi feita: <code>docs/review/design/motion/src/README.md</code>. Os exemplos são HTML desenhado à mão com as cores dos temas e as células aprovadas; as gravações são o app no transporte simulado.</p>
+</footer>
+<div class="lightbox" role="dialog" aria-label="Imagem ampliada"><img alt=""><div class="cap"></div></div>
+<script type="application/json" id="icons">{"today":{"with_subagents":"<svg xmlns=\"http://www.w3.org/2000/svg\" fill=\"currentColor\" viewBox=\"0 0 256 256\"><title>running subagents<\/title><path d=\"M176,76a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,76Zm-48,24a24,24,0,1,1,24-24A24,24,0,0,1,128,100Zm60,24a48,48,0,1,0,48,48A48.05,48.05,0,0,0,188,124Zm0,72a24,24,0,1,1,24-24A24,24,0,0,1,188,196ZM68,124a48,48,0,1,0,48,48A48.05,48.05,0,0,0,68,124Zm0,72a24,24,0,1,1,24-24A24,24,0,0,1,68,196Z\"><\/path><\/svg>","waiting_permission":"<svg xmlns=\"http://www.w3.org/2000/svg\" fill=\"currentColor\" viewBox=\"0 0 256 256\"><title>waiting for permission<\/title><path d=\"M116,132V96a12,12,0,0,1,24,0v36a12,12,0,0,1-24,0Zm12,56a16,16,0,1,0-16-16A16,16,0,0,0,128,188ZM228,56v56c0,54.29-26.32,87.22-48.4,105.29-23.71,19.39-47.44,26-48.44,26.29a12.1,12.1,0,0,1-6.32,0c-1-.28-24.73-6.9-48.44-26.29C54.32,199.22,28,166.29,28,112V56A20,20,0,0,1,48,36H208A20,20,0,0,1,228,56Zm-24,4H52v52c0,35.71,13.09,64.69,38.91,86.15A126.14,126.14,0,0,0,128,219.38a126.28,126.28,0,0,0,37.09-21.23C190.91,176.69,204,147.71,204,112Z\"><\/path><\/svg>","waiting_you":"<svg xmlns=\"http://www.w3.org/2000/svg\" fill=\"currentColor\" viewBox=\"0 0 256 256\"><title>waiting for you<\/title><path d=\"M120,128a16,16,0,1,1-16-16A16,16,0,0,1,120,128Zm32-16a16,16,0,1,0,16,16A16,16,0,0,0,152,112Zm84,16A108,108,0,0,1,78.77,224.15L46.34,235A20,20,0,0,1,21,209.66l10.81-32.43A108,108,0,1,1,236,128Zm-24,0A84,84,0,1,0,55.27,170.06a12,12,0,0,1,1,9.81l-9.93,29.79,29.79-9.93a12.1,12.1,0,0,1,3.8-.62,12,12,0,0,1,6,1.62A84,84,0,0,0,212,128Z\"><\/path><\/svg>","error":"<svg xmlns=\"http://www.w3.org/2000/svg\" fill=\"currentColor\" viewBox=\"0 0 256 256\"><title>error<\/title><path d=\"M168.49,104.49,145,128l23.52,23.51a12,12,0,0,1-17,17L128,145l-23.51,23.52a12,12,0,0,1-17-17L111,128,87.51,104.49a12,12,0,0,1,17-17L128,111l23.51-23.52a12,12,0,0,1,17,17ZM236,128A108,108,0,1,1,128,20,108.12,108.12,0,0,1,236,128Zm-24,0a84,84,0,1,0-84,84A84.09,84.09,0,0,0,212,128Z\"><\/path><\/svg>","ended":"<svg xmlns=\"http://www.w3.org/2000/svg\" fill=\"currentColor\" viewBox=\"0 0 256 256\"><title>ended<\/title><path d=\"M128,20A108,108,0,1,0,236,128,108.12,108.12,0,0,0,128,20Zm0,192a84,84,0,1,1,84-84A84.09,84.09,0,0,1,128,212Zm40-112v56a12,12,0,0,1-12,12H100a12,12,0,0,1-12-12V100a12,12,0,0,1,12-12h56A12,12,0,0,1,168,100Z\"><\/path><\/svg>","working":"<svg xmlns=\"http://www.w3.org/2000/svg\" fill=\"currentColor\" viewBox=\"0 0 256 256\"><title>working<\/title><path d=\"M92.38,38.05A12,12,0,0,1,101,23.42a108,108,0,0,1,54,0,12,12,0,1,1-6,23.23,84.11,84.11,0,0,0-42,0A12,12,0,0,1,92.38,38.05ZM50.94,52.34a108.1,108.1,0,0,0-27,46.76,12,12,0,0,0,8.37,14.77,12.2,12.2,0,0,0,3.2.43,12,12,0,0,0,11.56-8.8,84,84,0,0,1,21-36.35A12,12,0,1,0,50.94,52.34Zm-3.88,98.14a12,12,0,0,0-23.12,6.42,108,108,0,0,0,27,46.78A12,12,0,0,0,68,186.85,84,84,0,0,1,47.06,150.48ZM149,209.35a84,84,0,0,1-42,0,12,12,0,1,0-6,23.23,108,108,0,0,0,54,0,12,12,0,1,0-6-23.23Zm74.72-67.22A12,12,0,0,0,209,150.5a84,84,0,0,1-21,36.35,12,12,0,0,0,17.12,16.82,108.19,108.19,0,0,0,27-46.77A12,12,0,0,0,223.71,142.13Zm-14.77-36.61a12,12,0,0,0,23.12-6.42,108,108,0,0,0-27-46.78A12,12,0,1,0,188,69.15,84,84,0,0,1,208.94,105.52Z\"><\/path><\/svg>","idle":"<svg xmlns=\"http://www.w3.org/2000/svg\" fill=\"currentColor\" viewBox=\"0 0 256 256\"><title>idle<\/title><path d=\"M176.49,95.51a12,12,0,0,1,0,17l-56,56a12,12,0,0,1-17,0l-24-24a12,12,0,1,1,17-17L112,143l47.51-47.52A12,12,0,0,1,176.49,95.51ZM236,128A108,108,0,1,1,128,20,108.12,108.12,0,0,1,236,128Zm-24,0a84,84,0,1,0-84,84A84.09,84.09,0,0,0,212,128Z\"><\/path><\/svg>","bell":"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" fill=\"currentColor\" viewBox=\"0 0 256 256\" aria-hidden=\"true\"><path d=\"M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216Z\"><\/path><\/svg>","waiting_plan":"<svg xmlns=\"http://www.w3.org/2000/svg\" fill=\"currentColor\" viewBox=\"0 0 256 256\"><title>waiting for plan approval<\/title><path d=\"M228,128a12,12,0,0,1-12,12H128a12,12,0,0,1,0-24h88A12,12,0,0,1,228,128ZM128,76h88a12,12,0,0,0,0-24H128a12,12,0,0,0,0,24Zm88,104H128a12,12,0,0,0,0,24h88a12,12,0,0,0,0-24ZM79.51,39.51,56,63l-7.51-7.52a12,12,0,0,0-17,17l16,16a12,12,0,0,0,17,0l32-32a12,12,0,0,0-17-17Zm0,64L56,127l-7.51-7.52a12,12,0,1,0-17,17l16,16a12,12,0,0,0,17,0l32-32a12,12,0,0,0-17-17Zm0,64L56,191l-7.51-7.52a12,12,0,1,0-17,17l16,16a12,12,0,0,0,17,0l32-32a12,12,0,0,0-17-17Z\"><\/path><\/svg>","waiting_answer":"<svg xmlns=\"http://www.w3.org/2000/svg\" fill=\"currentColor\" viewBox=\"0 0 256 256\"><title>waiting for your answer<\/title><path d=\"M144,180a16,16,0,1,1-16-16A16,16,0,0,1,144,180Zm92-52A108,108,0,1,1,128,20,108.12,108.12,0,0,1,236,128Zm-24,0a84,84,0,1,0-84,84A84.09,84.09,0,0,0,212,128ZM128,64c-24.26,0-44,17.94-44,40v4a12,12,0,0,0,24,0v-4c0-8.82,9-16,20-16s20,7.18,20,16-9,16-20,16a12,12,0,0,0-12,12v8a12,12,0,0,0,23.73,2.56C158.31,137.88,172,122.37,172,104,172,81.94,152.26,64,128,64Z\"><\/path><\/svg>"},"r":{"idle":"<path d=\"M7.50,1.94A1.00,1.00 0 0 1 8.50,1.94L13.00,4.54A1.00,1.00 0 0 1 13.50,5.40L13.50,10.60A1.00,1.00 0 0 1 13.00,11.46L8.50,14.06A1.00,1.00 0 0 1 7.50,14.06L3.00,11.46A1.00,1.00 0 0 1 2.50,10.60L2.50,5.40A1.00,1.00 0 0 1 3.00,4.54Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"var(--r-sw-thin,1.3)\" stroke-linejoin=\"round\" />","working":"<path d=\"M7.50,1.94A1.00,1.00 0 0 1 8.50,1.94L13.00,4.54A1.00,1.00 0 0 1 13.50,5.40L13.50,10.60A1.00,1.00 0 0 1 13.00,11.46L8.50,14.06A1.00,1.00 0 0 1 7.50,14.06L3.00,11.46A1.00,1.00 0 0 1 2.50,10.60L2.50,5.40A1.00,1.00 0 0 1 3.00,4.54Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"var(--r-sw,1.5)\" stroke-linejoin=\"round\" /><path class=\"r-core\" d=\"M7.72,5.06A0.55,0.55 0 0 1 8.28,5.06L10.41,6.29A0.55,0.55 0 0 1 10.68,6.77L10.68,9.23A0.55,0.55 0 0 1 10.41,9.71L8.28,10.94A0.55,0.55 0 0 1 7.72,10.94L5.59,9.71A0.55,0.55 0 0 1 5.32,9.23L5.32,6.77A0.55,0.55 0 0 1 5.59,6.29Z\" fill=\"currentColor\"/>","with_subagents":"<path d=\"M7.50,1.94A1.00,1.00 0 0 1 8.50,1.94L13.00,4.54A1.00,1.00 0 0 1 13.50,5.40L13.50,10.60A1.00,1.00 0 0 1 13.00,11.46L8.50,14.06A1.00,1.00 0 0 1 7.50,14.06L3.00,11.46A1.00,1.00 0 0 1 2.50,10.60L2.50,5.40A1.00,1.00 0 0 1 3.00,4.54Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"var(--r-sw,1.5)\" stroke-linejoin=\"round\" /><path class=\"r-core\" d=\"M7.83,4.00A0.35,0.35 0 0 1 8.18,4.00L9.38,4.70A0.35,0.35 0 0 1 9.56,5.00L9.56,6.40A0.35,0.35 0 0 1 9.38,6.70L8.18,7.40A0.35,0.35 0 0 1 7.83,7.40L6.62,6.70A0.35,0.35 0 0 1 6.44,6.40L6.44,5.00A0.35,0.35 0 0 1 6.62,4.70Z\" fill=\"currentColor\"/><path class=\"r-core\" d=\"M9.82,7.45A0.35,0.35 0 0 1 10.17,7.45L11.38,8.15A0.35,0.35 0 0 1 11.55,8.45L11.55,9.85A0.35,0.35 0 0 1 11.38,10.15L10.17,10.85A0.35,0.35 0 0 1 9.82,10.85L8.61,10.15A0.35,0.35 0 0 1 8.43,9.85L8.43,8.45A0.35,0.35 0 0 1 8.61,8.15Z\" fill=\"currentColor\"/><path class=\"r-core\" d=\"M5.83,7.45A0.35,0.35 0 0 1 6.18,7.45L7.39,8.15A0.35,0.35 0 0 1 7.57,8.45L7.57,9.85A0.35,0.35 0 0 1 7.39,10.15L6.18,10.85A0.35,0.35 0 0 1 5.83,10.85L4.62,10.15A0.35,0.35 0 0 1 4.45,9.85L4.45,8.45A0.35,0.35 0 0 1 4.62,8.15Z\" fill=\"currentColor\"/>","waiting_you":"<path d=\"M2.50,8.35H13.50V11.18L8.00,14.35L2.50,11.18Z\" fill=\"var(--r-fill,currentColor)\"/><path d=\"M7.50,1.94A1.00,1.00 0 0 1 8.50,1.94L13.00,4.54A1.00,1.00 0 0 1 13.50,5.40L13.50,10.60A1.00,1.00 0 0 1 13.00,11.46L8.50,14.06A1.00,1.00 0 0 1 7.50,14.06L3.00,11.46A1.00,1.00 0 0 1 2.50,10.60L2.50,5.40A1.00,1.00 0 0 1 3.00,4.54Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"var(--r-sw,1.5)\" stroke-linejoin=\"round\" />","waiting_permission":"<path d=\"M7.42,1.48A1.15,1.15 0 0 1 8.57,1.48L13.36,4.24A1.15,1.15 0 0 1 13.93,5.24L13.93,10.76A1.15,1.15 0 0 1 13.36,11.76L8.57,14.52A1.15,1.15 0 0 1 7.42,14.52L2.64,11.76A1.15,1.15 0 0 1 2.07,10.76L2.07,5.24A1.15,1.15 0 0 1 2.64,4.24Z\" fill=\"var(--r-fill,currentColor)\" stroke=\"var(--r-edge,currentColor)\" stroke-width=\"1\" stroke-linejoin=\"round\"/><rect x=\"4.55\" y=\"6.95\" width=\"6.9\" height=\"2.1\" rx=\".5\" fill=\"var(--r-ink,var(--bar))\"/>","waiting_plan":"<path d=\"M7.42,1.48A1.15,1.15 0 0 1 8.57,1.48L13.36,4.24A1.15,1.15 0 0 1 13.93,5.24L13.93,10.76A1.15,1.15 0 0 1 13.36,11.76L8.57,14.52A1.15,1.15 0 0 1 7.42,14.52L2.64,11.76A1.15,1.15 0 0 1 2.07,10.76L2.07,5.24A1.15,1.15 0 0 1 2.64,4.24Z\" fill=\"var(--r-fill,currentColor)\" stroke=\"var(--r-edge,currentColor)\" stroke-width=\"1\" stroke-linejoin=\"round\"/><rect x=\"4.7\" y=\"5.25\" width=\"6.6\" height=\"1.9\" rx=\".45\" fill=\"var(--r-ink,var(--bar))\"/><rect x=\"4.7\" y=\"8.85\" width=\"4.1\" height=\"1.9\" rx=\".45\" fill=\"var(--r-ink,var(--bar))\"/>","waiting_answer":"<path d=\"M7.42,1.48A1.15,1.15 0 0 1 8.57,1.48L13.36,4.24A1.15,1.15 0 0 1 13.93,5.24L13.93,10.76A1.15,1.15 0 0 1 13.36,11.76L8.57,14.52A1.15,1.15 0 0 1 7.42,14.52L2.64,11.76A1.15,1.15 0 0 1 2.07,10.76L2.07,5.24A1.15,1.15 0 0 1 2.64,4.24Z\" fill=\"var(--r-fill,currentColor)\" stroke=\"var(--r-edge,currentColor)\" stroke-width=\"1\" stroke-linejoin=\"round\"/><path d=\"M6.05,6.3a1.95,1.95 0 1 1 2.95,1.68c-.68.4-1,.78-1,1.42\" fill=\"none\" stroke=\"var(--r-ink,var(--bar))\" stroke-width=\"1.75\" stroke-linecap=\"round\"/><circle cx=\"8\" cy=\"11.75\" r=\"1.05\" fill=\"var(--r-ink,var(--bar))\"/>","error":"<path d=\"M7.65,0.95A0.70,0.70 0 0 1 8.35,0.95L10.86,2.40A0.70,0.70 0 0 1 11.01,3.51L8.49,6.02A0.70,0.70 0 0 1 7.51,6.02L4.99,3.51A0.70,0.70 0 0 1 5.14,2.40Z\" fill=\"currentColor\"/><path d=\"M6.02,7.51A0.70,0.70 0 0 1 6.02,8.49L2.76,11.75A0.56,0.56 0 0 1 2.09,11.84L2.07,11.83A0.70,0.70 0 0 1 1.72,11.22L1.72,4.78A0.70,0.70 0 0 1 2.07,4.17L2.09,4.16A0.56,0.56 0 0 1 2.76,4.25Z\" fill=\"currentColor\"/><path d=\"M13.24,4.25A0.56,0.56 0 0 1 13.91,4.16L13.93,4.17A0.70,0.70 0 0 1 14.28,4.78L14.28,11.22A0.70,0.70 0 0 1 13.93,11.83L13.91,11.84A0.56,0.56 0 0 1 13.24,11.75L9.98,8.49A0.70,0.70 0 0 1 9.98,7.51Z\" fill=\"currentColor\"/><path d=\"M11.01,12.49A0.70,0.70 0 0 1 10.86,13.60L8.35,15.05A0.70,0.70 0 0 1 7.65,15.05L5.14,13.60A0.70,0.70 0 0 1 4.99,12.49L7.51,9.98A0.70,0.70 0 0 1 8.49,9.98Z\" fill=\"currentColor\"/>","ended":"<path d=\"M4.4,8H11.6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"var(--r-sw-dash,1.8)\" stroke-linecap=\"round\"/>"}}</script>
+<script>(() => {
+  const root = document.documentElement;
+  // page theme
+  const saved = localStorage.getItem("hive-identity-page");
+  const sys = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  root.dataset.page = saved || sys;
+  document.addEventListener("click", (e) => {
+    const pg = e.target.closest("button.pg");
+    if (pg) {
+      root.dataset.page = root.dataset.page === "dark" ? "light" : "dark";
+      localStorage.setItem("hive-identity-page", root.dataset.page);
+      return;
+    }
+    // segmented switches: <div class="seg" data-target="#id" data-attr="mode"><button data-value="dark">
+    const sb = e.target.closest(".seg button");
+    if (sb) {
+      const seg = sb.closest(".seg");
+      seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === sb)));
+      const attr = seg.dataset.attr || "mode";
+      document.querySelectorAll(seg.dataset.target).forEach((t) => {
+        t.dataset[attr] = sb.dataset.value;
+        // images with per-value sources: <img data-src-dark data-src-light>
+        t.querySelectorAll("img").forEach((img) => {
+          const v = img.dataset["src" + sb.dataset.value[0].toUpperCase() + sb.dataset.value.slice(1)];
+          if (v) img.src = v;
+        });
+      });
+      return;
+    }
+    // zoom
+    const lb = document.querySelector(".lightbox");
+    if (e.target.closest(".lightbox")) { lb.classList.remove("on"); return; }
+    const img = e.target.closest("figure.shot img, img[data-zoom]");
+    if (img) {
+      lb.querySelector("img").src = img.currentSrc || img.src;
+      const cap = img.closest("figure")?.querySelector("figcaption")?.textContent || img.alt || "";
+      lb.querySelector(".cap").textContent = cap + "  ·  clique ou Esc para fechar";
+      lb.classList.toggle("fit", img.naturalWidth > innerWidth * 1.6 === false ? false : true);
+      lb.classList.add("on");
+      lb.scrollTop = 0;
+    }
+    const z = e.target.closest("a[data-zoom-href]");
+    if (z) { e.preventDefault(); lb.querySelector("img").src = z.dataset.zoomHref; lb.querySelector(".cap").textContent = z.dataset.cap || ""; lb.classList.remove("fit"); lb.classList.add("on"); }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelector(".lightbox")?.classList.remove("on"); });
+  // before/after
+  const wire = (ba) => {
+    const r = ba.querySelector("input[type=range]");
+    if (!r || r.dataset.wired) return; r.dataset.wired = "1";
+    const set = () => ba.style.setProperty("--p", r.value + "%");
+    r.addEventListener("input", set); set();
+  };
+  const all = () => document.querySelectorAll(".ba").forEach(wire);
+  all(); new MutationObserver(all).observe(document.body, { childList: true, subtree: true });
+  // nav highlight
+  const links = [...document.querySelectorAll(".top nav a")];
+  const secs = links.map((a) => document.querySelector(a.getAttribute("href"))).filter(Boolean);
+  const io = new IntersectionObserver((es) => {
+    es.forEach((en) => { if (en.isIntersecting) links.forEach((a) => a.setAttribute("aria-current", String(a.getAttribute("href") === "#" + en.target.id))); });
+  }, { rootMargin: "-20% 0px -70% 0px" });
+  secs.forEach((s) => io.observe(s));
+  // missing reference images (not kept in the repository): show the source link instead
+  document.querySelectorAll("img[data-ref-src]").forEach((img) => {
+    img.addEventListener("error", () => {
+      const p = document.createElement("p"); p.className = "pending";
+      p.innerHTML = 'Imagem de referência não incluída nesta cópia. Fonte: <a href="' + img.dataset.refSrc + '">' + img.dataset.refSrc + "</a>";
+      (img.closest("figure") || img).replaceWith(p);
+    });
+  });
+})();
+</script>
+<script>// 33.23 — the page's live specimens. Each control acts on today's piece and the proposed one at once;
+// the switches in the top bar set <html data-rm|data-slow|data-blur>. Durations in JavaScript follow
+// the same slow factor as the style sheet's --s. A toast's life (4 s) and the tooltip's delay are
+// times, not motion, and are not slowed.
+(() => {
+  const root = document.documentElement;
+  const ICONS = JSON.parse(document.getElementById("icons").textContent);
+  const S = () => (root.dataset.slow === "1" ? 5 : 1);
+  const RM = () => root.dataset.rm === "1";
+  const EASE = "cubic-bezier(.2,0,0,1)";
+  const URGENT = /^(waiting_|error)/;
+  const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+
+  // ── the switches
+  const sw = (id, key, on) => {
+    const box = document.getElementById(id);
+    box.checked = on;
+    root.dataset[key] = on ? "1" : "0";
+    box.addEventListener("change", () => {
+      root.dataset[key] = box.checked ? "1" : "0";
+      if (key === "rm") videos();
+    });
+  };
+  sw("sw-rm", "rm", matchMedia("(prefers-reduced-motion: reduce)").matches);
+  sw("sw-slow", "slow", false);
+  sw("sw-blur", "blur", false);
+  // The recordings loop on their own, except under reduced motion (then they wait for play).
+  const videos = () => $$("video").forEach((v) => (RM() ? v.pause() : v.play().catch(() => {})));
+
+  // ── the state icon: today's Phosphor icon, or the approved cell with its core(s) in boxes of their own
+  const svg = (inner) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">${inner}</svg>`;
+  const draw = (look, st) => {
+    if (look === "today") return ICONS.today[st] || "";
+    const g = ICONS.r[st];
+    if (!g) return "";
+    const cores = [];
+    const cell = g.replace(/<path class="r-core"([^>]*)\/>/g, (_, rest) => {
+      cores.push(`<path${rest}/>`);
+      return "";
+    });
+    return svg(cell) + cores.map((c, i) => `<span class="core c${i + 1}">${svg(c)}</span>`).join("");
+  };
+  const arrive = (el) =>
+    el.animate(
+      RM() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "scale(1)" }],
+      { duration: 140 * S(), easing: EASE },
+    );
+  const setIcon = (ic, st) => {
+    const look = ic.closest(".win").dataset.look;
+    const was = ic.dataset.st;
+    if (was === st && ic.innerHTML) return;
+    ic.dataset.st = st;
+    ic.innerHTML = draw(look, st);
+    ic.setAttribute("role", "img");
+    ic.setAttribute("aria-label", LABEL[st]);
+    if (look === "r" && was && URGENT.test(st) && !URGENT.test(was)) arrive(ic);
+  };
+  const LABEL = {
+    working: "working",
+    with_subagents: "running subagents",
+    idle: "idle",
+    ended: "ended",
+    waiting_permission: "waiting for permission",
+    waiting_plan: "waiting for plan approval",
+    waiting_answer: "waiting for your answer",
+    waiting_you: "waiting for you",
+    error: "error",
+  };
+
+  // ── A. states: four agents in the tree, two of them in tabs, and the bell
+  const START = { a: "working", b: "with_subagents", c: "working", d: "idle" };
+  let states = { ...START };
+  const render = () => {
+    for (const win of $$(".spec-states .win")) {
+      for (const [id, st] of Object.entries(states)) {
+        $$(`[data-agent="${id}"] .ic, .ic[data-agent="${id}"]`, win).forEach((ic) => setIcon(ic, st));
+        $$(`.row[data-agent="${id}"]`, win).forEach((row) => {
+          row.querySelector(".sl").textContent = LABEL[st];
+          row.dataset.urgent = URGENT.test(st) ? "1" : "0";
+        });
+      }
+      const n = Object.values(states).filter((st) => URGENT.test(st)).length;
+      const count = win.querySelector(".bell .count");
+      const had = !count.hidden;
+      count.hidden = n === 0;
+      count.textContent = String(n);
+      if (win.dataset.look === "r" && n > 0 && !had) arrive(count);
+    }
+  };
+  let timers = [];
+  const clear = () => {
+    timers.forEach(clearTimeout);
+    timers = [];
+  };
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest(".spec-states [data-set]");
+    if (!b) return;
+    if (b.dataset.set === "reset") {
+      clear();
+      states = { ...START };
+      $$(".spec-states .ic").forEach((ic) => delete ic.dataset.st);
+      render();
+      return;
+    }
+    if (b.dataset.set === "play") {
+      clear();
+      states = { ...START };
+      render();
+      const k = S();
+      const steps = [
+        [700, "a", "waiting_permission"],
+        [1700, "c", "error"],
+        [2900, "a", "working"],
+        [3700, "d", "ended"],
+        [4600, "b", "waiting_you"],
+      ];
+      for (const [t, id, st] of steps) timers.push(setTimeout(() => ((states[id] = st), render()), t * (k > 1 ? 2 : 1)));
+      return;
+    }
+    const [id, st] = b.dataset.set.split(":");
+    states[id] = st;
+    render();
+  });
+  render();
+
+  // ── B. toasts
+  const TOASTS = {
+    error1: ["error", "Could not remove shop", "close its terminals first."],
+    info: ["info", "", "Copied the path."],
+    error2: ["error", "git push failed", "the remote has commits you do not have."],
+  };
+  const boxes = (stack) => new Map($$(".toast", stack).map((t) => [t, t.getBoundingClientRect()]));
+  const leave = (toast) => {
+    if (!toast.isConnected) return;
+    const win = toast.closest(".win");
+    const stack = toast.parentElement;
+    if (win.dataset.look === "today") return void toast.remove();
+    const before = boxes(stack);
+    const box = before.get(toast);
+    const base = win.getBoundingClientRect();
+    const ghost = toast.cloneNode(true);
+    ghost.classList.add("ghost");
+    ghost.setAttribute("aria-hidden", "true");
+    const opacity = getComputedStyle(toast).opacity;
+    Object.assign(ghost.style, {
+      left: `${box.left - base.left}px`,
+      top: `${box.top - base.top}px`,
+      width: `${box.width}px`,
+      animation: "none",
+      transition: "none",
+      opacity,
+    });
+    toast.remove();
+    win.appendChild(ghost);
+    ghost.animate([{ opacity }, { opacity: 0 }], { duration: 120 * S(), easing: EASE, fill: "forwards" }).finished.then(() => ghost.remove());
+    if (RM()) return;
+    for (const t of $$(".toast", stack)) {
+      const dy = before.get(t).top - t.getBoundingClientRect().top;
+      if (Math.abs(dy) > 0.5) t.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 120 * S(), easing: EASE });
+    }
+  };
+  const add = (key) => {
+    const [kind, title, reason] = TOASTS[key];
+    for (const stack of $$(".spec-toasts .tstack")) {
+      const t = document.createElement("div");
+      t.className = "toast";
+      t.dataset.kind = kind;
+      t.innerHTML = `<span class="tx">${title ? `<b>${title}</b><i>${reason}</i>` : reason}</span><button class="x" type="button" aria-label="Dismiss">×</button>`;
+      stack.appendChild(t);
+      const all = $$(".toast", stack);
+      if (all.length > 3) leave(all[0]);
+      if (kind === "info") setTimeout(() => leave(t), 4000);
+    }
+  };
+  document.addEventListener("click", (e) => {
+    const x = e.target.closest(".spec-toasts .toast .x");
+    if (x) return void leave(x.closest(".toast"));
+    const b = e.target.closest(".spec-toasts [data-toast]");
+    if (!b) return;
+    if (b.dataset.toast === "close") {
+      for (const stack of $$(".spec-toasts .tstack")) {
+        const last = $$(".toast", stack).pop();
+        if (last) leave(last);
+      }
+    } else add(b.dataset.toast);
+  });
+
+  // ── C. progress
+  let p = 0.3;
+  const progress = (busy) => {
+    for (const bar of $$(".spec-progress .pbar")) {
+      bar.dataset.busy = busy ? "1" : "0";
+      bar.style.setProperty("--p", `${Math.round(p * 100)}%`);
+      bar.style.setProperty("--f", String(p));
+    }
+    $$(".spec-progress .pv").forEach((v) => (v.textContent = busy ? "busy" : `${Math.round(p * 100)}%`));
+  };
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest(".spec-progress [data-p]");
+    if (!b) return;
+    const v = b.dataset.p;
+    if (v === "busy") return void progress(true);
+    p = v === "+" ? Math.min(1, p + 0.17) : v === "-" ? Math.max(0, p - 0.25) : Number(v);
+    progress(false);
+  });
+  progress(false);
+
+  // ── D. a dialog that grows while open: it only ever moves up (23.9), by its tallest height
+  const place = (dlg) => {
+    const tallest = Math.max(Number(dlg.dataset.tallest || 0), dlg.offsetHeight);
+    dlg.dataset.tallest = String(tallest);
+    dlg.style.setProperty("--off", `${-tallest / 2}px`);
+  };
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest(".spec-dialog [data-d]");
+    if (!b) return;
+    for (const dlg of $$(".spec-dialog .dlg")) {
+      const what = b.dataset.d;
+      if (what === "open") {
+        dlg.hidden = false;
+        delete dlg.dataset.placed;
+        delete dlg.dataset.tallest;
+        dlg.querySelector(".rows").innerHTML = "<div>Branch · fix-login-2</div><div>Folder · .claude/worktrees/fix-login-2</div>";
+        place(dlg);
+        requestAnimationFrame(() => (dlg.dataset.placed = ""));
+      } else if (what === "grow" && !dlg.hidden) {
+        const row = document.createElement("div");
+        row.textContent = ["Base · main", "Setup · bun install", "Copy · .env.local", "Account · Default"][dlg.querySelectorAll(".rows div").length % 4];
+        dlg.querySelector(".rows").appendChild(row);
+        place(dlg);
+      } else if (what === "close") dlg.hidden = true;
+    }
+  });
+
+  // ── F. what you open: tabs (open, close, drag), a menu, the side panel, the tree
+  let tabN = 3;
+  document.addEventListener("click", (e) => {
+    const win = e.target.closest(".spec-open .win");
+    if (!win) return;
+    const t = e.target;
+    if (t.closest(".add")) {
+      const tab = document.createElement("span");
+      tab.className = "tab new";
+      tab.draggable = true;
+      tab.innerHTML = `terminal ${tabN} <span class="tx">×</span>`;
+      if (win === $$(".spec-open .win").pop()) tabN += 1;
+      $$(".tab", win).forEach((x) => x.classList.remove("on"));
+      tab.classList.add("on");
+      t.closest(".otabs").insertBefore(tab, t.closest(".add"));
+      return;
+    }
+    if (t.closest(".tab .tx")) return void t.closest(".tab").remove();
+    if (t.closest(".tab")) {
+      $$(".tab", win).forEach((x) => x.classList.toggle("on", x === t.closest(".tab")));
+      return;
+    }
+    const menu = win.querySelector(".omenu");
+    if (t.closest("[data-o=menu]")) return void (menu.hidden = !menu.hidden);
+    if (t.closest(".omenu div")) return void (menu.hidden = true);
+    if (t.closest("[data-o=side]")) {
+      const side = win.querySelector(".oside");
+      side.hidden = !side.hidden;
+      return;
+    }
+    const n = t.closest(".otree .n");
+    if (n) {
+      const open = n.getAttribute("aria-expanded") !== "true";
+      n.setAttribute("aria-expanded", String(open));
+      n.nextElementSibling.hidden = !open;
+    }
+    if (!t.closest(".omenu")) menu.hidden = true;
+  });
+  let dragged = null;
+  document.addEventListener("dragstart", (e) => {
+    const tab = e.target.closest?.(".spec-open .tab");
+    if (!tab) return;
+    dragged = tab;
+    e.dataTransfer.effectAllowed = "move";
+  });
+  document.addEventListener("dragover", (e) => {
+    const tab = e.target.closest?.(".spec-open .tab");
+    $$(".spec-open .tab[data-drop]").forEach((x) => x !== tab && delete x.dataset.drop);
+    if (!tab || !dragged || tab === dragged || tab.parentElement !== dragged.parentElement) return;
+    e.preventDefault();
+    const r = tab.getBoundingClientRect();
+    tab.dataset.drop = e.clientX < r.left + r.width / 2 ? "before" : "after";
+  });
+  document.addEventListener("drop", (e) => {
+    const tab = e.target.closest?.(".spec-open .tab");
+    if (!tab || !dragged) return;
+    e.preventDefault();
+    tab.parentElement.insertBefore(dragged, tab.dataset.drop === "before" ? tab : tab.nextSibling);
+    delete tab.dataset.drop;
+  });
+  document.addEventListener("dragend", () => {
+    dragged = null;
+    $$(".spec-open .tab[data-drop]").forEach((x) => delete x.dataset.drop);
+  });
+
+  // ── G. the tooltip: after 500 ms of rest; at once while "warm" (300 ms after one hid); hides at once
+  let warmUntil = 0;
+  let wait = 0;
+  for (const stage of $$(".spec-tip .tstage[data-tips]")) {
+    const tip = stage.querySelector(".tip");
+    const show = (el) => {
+      tip.innerHTML = `${el.dataset.tip}${el.dataset.key ? `<kbd>${el.dataset.key}</kbd>` : ""}`;
+      tip.hidden = false;
+      const s = stage.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      tip.style.left = `${r.left - s.left}px`;
+      tip.style.top = `${r.bottom - s.top + 6}px`;
+    };
+    stage.addEventListener("pointerover", (e) => {
+      const el = e.target.closest("[data-tip]");
+      if (!el) return;
+      clearTimeout(wait);
+      if (Date.now() < warmUntil || !tip.hidden) show(el);
+      else wait = setTimeout(() => show(el), 500);
+    });
+    stage.addEventListener("pointerout", (e) => {
+      const el = e.target.closest("[data-tip]");
+      if (!el || el.contains(e.relatedTarget)) return;
+      clearTimeout(wait);
+      if (!tip.hidden) warmUntil = Date.now() + 300;
+      tip.hidden = true;
+    });
+  }
+
+  videos();
+})();
+</script>
+</body>
+</html>

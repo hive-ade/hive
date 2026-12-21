@@ -1,0 +1,158 @@
+{
+ "browser": "webkit",
+ "rows": [
+  {
+   "scene": "states, focused",
+   "target": "svg.state-icon[data-state=working]",
+   "kind": "CSSAnimation",
+   "name": "hive-spin",
+   "duration": 3000,
+   "delay": 0,
+   "easing": "linear",
+   "iterations": "infinite",
+   "properties": [
+    "transform"
+   ],
+   "playState": "running"
+  },
+  {
+   "scene": "states, focused",
+   "target": "svg.state-icon[data-state=working]",
+   "kind": "CSSAnimation",
+   "name": "hive-spin",
+   "duration": 3000,
+   "delay": 0,
+   "easing": "linear",
+   "iterations": "infinite",
+   "properties": [
+    "transform"
+   ],
+   "playState": "running"
+  },
+  {
+   "scene": "states, focused",
+   "target": "svg.state-icon[data-state=working]",
+   "kind": "CSSAnimation",
+   "name": "hive-spin",
+   "duration": 3000,
+   "delay": 0,
+   "easing": "linear",
+   "iterations": "infinite",
+   "properties": [
+    "transform"
+   ],
+   "playState": "running"
+  },
+  {
+   "scene": "states, out of focus",
+   "target": "svg.state-icon[data-state=working]",
+   "kind": "CSSAnimation",
+   "name": "hive-spin",
+   "duration": 3000,
+   "delay": 0,
+   "easing": "linear",
+   "iterations": "infinite",
+   "properties": [
+    "transform"
+   ],
+   "playState": "paused"
+  },
+  {
+   "scene": "states, out of focus",
+   "target": "svg.state-icon[data-state=working]",
+   "kind": "CSSAnimation",
+   "name": "hive-spin",
+   "duration": 3000,
+   "delay": 0,
+   "easing": "linear",
+   "iterations": "infinite",
+   "properties": [
+    "transform"
+   ],
+   "playState": "paused"
+  },
+  {
+   "scene": "states, out of focus",
+   "target": "svg.state-icon[data-state=working]",
+   "kind": "CSSAnimation",
+   "name": "hive-spin",
+   "duration": 3000,
+   "delay": 0,
+   "easing": "linear",
+   "iterations": "infinite",
+   "properties": [
+    "transform"
+   ],
+   "playState": "paused"
+  },
+  {
+   "scene": "busy tab bar",
+   "target": "span.tab-progress[data-state=indeterminate]::after",
+   "kind": "CSSAnimation",
+   "name": "hive-busy",
+   "duration": 1200,
+   "delay": 0,
+   "easing": "linear",
+   "iterations": "infinite",
+   "properties": [
+    "transform"
+   ],
+   "playState": "running"
+  },
+  {
+   "scene": "two toasts",
+   "target": "div.toast",
+   "kind": "CSSAnimation",
+   "name": "toast-fade",
+   "duration": 300,
+   "delay": 3700,
+   "easing": "linear",
+   "iterations": 1,
+   "properties": [
+    "opacity"
+   ],
+   "playState": "running"
+  },
+  {
+   "scene": "editor focused",
+   "target": "div.cm-layer.cm-layer-above",
+   "kind": "CSSAnimation",
+   "name": "cm-blink2",
+   "duration": 1200,
+   "delay": 0,
+   "easing": "linear",
+   "iterations": "infinite",
+   "properties": [
+    "opacity"
+   ],
+   "playState": "running"
+  },
+  {
+   "scene": "editor focused",
+   "target": "div.toast",
+   "kind": "CSSAnimation",
+   "name": "toast-fade",
+   "duration": 300,
+   "delay": 3700,
+   "easing": "linear",
+   "iterations": 1,
+   "properties": [
+    "opacity"
+   ],
+   "playState": "running"
+  }
+ ],
+ "notes": {
+  "transitionsAtRest": {},
+  "determinate": {
+   "style": "--progress: 40%;",
+   "background": "linear-gradient(to right, rgb(116, 173, 232) 40%, rgb(70, 75, 87) 40%)",
+   "transition": "all"
+  },
+  "dialog": {
+   "transition": "all",
+   "placed": false,
+   "backdrop": "all"
+  }
+ }
+}

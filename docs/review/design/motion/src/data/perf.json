@@ -1,0 +1,40 @@
+{
+ "seconds": 3,
+ "browser": "chromium",
+ "today": {
+  "framesPerSecond": 60,
+  "paintsPerSecond": 8,
+  "paintMs": 1,
+  "layoutsPerSecond": 1,
+  "styleRecalcsPerSecond": 61,
+  "layoutMs": 2,
+  "styleRecalcMs": 26
+ },
+ "breath-inner": {
+  "framesPerSecond": 60,
+  "paintsPerSecond": 9,
+  "paintMs": 2,
+  "layoutsPerSecond": 62,
+  "styleRecalcsPerSecond": 61,
+  "layoutMs": 30,
+  "styleRecalcMs": 20
+ },
+ "breath-layer": {
+  "framesPerSecond": 60,
+  "paintsPerSecond": 12,
+  "paintMs": 2,
+  "layoutsPerSecond": 2,
+  "styleRecalcsPerSecond": 61,
+  "layoutMs": 2,
+  "styleRecalcMs": 34
+ },
+ "still": {
+  "framesPerSecond": 60,
+  "paintsPerSecond": 9,
+  "paintMs": 2,
+  "layoutsPerSecond": 2,
+  "styleRecalcsPerSecond": 1,
+  "layoutMs": 1,
+  "styleRecalcMs": 1
+ }
+}

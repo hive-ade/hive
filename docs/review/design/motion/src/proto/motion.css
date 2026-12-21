@@ -1,0 +1,38 @@
+/* 33.23 — the motion language as a prototype sheet, laid over the app on the mock transport (and over
+   the 33.2 R sheet). Not product code: the passes write the real rules in src/styles.css with these
+   tokens. `--m` slows every duration down (1 = real time; the recordings' slow takes use 4). */
+:root{
+  --m:1;
+  --duration-arrive:calc(140ms * var(--m));   /* something the app brings to you: the call, a toast */
+  --duration-quick:calc(120ms * var(--m));    /* leaving, and a short move (a gap closing, a glide) */
+  --duration-breath:calc(2.8s * var(--m));    /* the working core: the only endless motion */
+  --duration-busy:calc(1.2s * var(--m));      /* the indeterminate bar, kept */
+  --ease-out:cubic-bezier(.2,0,0,1);          /* every finite motion: fast start, soft landing */
+}
+
+/* The working core breathes (33.2's specimen, 10-states.css), here only re-timed. In the product it
+   breathes on an HTML box of its own, not on the <path> inside the cell (section 4 of motion.md); the
+   look is the same, so these recordings keep the sheet's way. */
+.state-icon .r-core{animation-duration:var(--duration-breath)}
+.state-icon[data-state="with_subagents"] .r-core:nth-child(3){animation-delay:calc(-.93s * var(--m))}
+.state-icon[data-state="with_subagents"] .r-core:nth-child(4){animation-delay:calc(-1.87s * var(--m))}
+
+/* Toasts: in by a transition from @starting-style (interruptible), the confirmation's end fade at the
+   end of its life; the × and the stack's gap are motion.js's (a ghost that fades, the rest moving). */
+.toasts .toast[data-kind]{animation:none;
+  transition:opacity var(--duration-arrive) var(--ease-out),translate var(--duration-arrive) var(--ease-out)}
+@starting-style{.toasts .toast[data-kind]{opacity:0;translate:0 4px}}
+.toasts .toast[data-kind="info"]{
+  animation:m-out var(--duration-quick) var(--ease-out) calc(var(--toast-life) - var(--duration-quick)) forwards}
+@keyframes m-out{to{opacity:0}}
+.m-ghost{position:fixed;margin:0;pointer-events:none;z-index:1000}
+
+/* The busy bar keeps its compositor sweep. (The dialog's glide is unchanged in look: the pass moves it
+   from margin-top to a transform; nothing to show here.) */
+.tab-progress[data-state="indeterminate"]::after{animation-duration:var(--duration-busy)}
+
+/* Reduced motion: what moves becomes a fade or nothing; nothing endless runs. */
+@media (prefers-reduced-motion:reduce){
+  .toasts .toast[data-kind]{transition:opacity var(--duration-arrive) var(--ease-out)}
+  @starting-style{.toasts .toast[data-kind]{opacity:0;translate:none}}
+}
