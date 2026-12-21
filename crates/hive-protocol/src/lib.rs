@@ -2093,7 +2093,9 @@ pub enum Control {
         /// Why the folder could not be made or read, or its `.mcp.json` was not understood.
         error: Option<String>,
         /// Whether each account (the settings' accounts, in their order, but one whose folder is
-        /// `~/.claude` itself) reads the user's `~/.claude/CLAUDE.md` (33.22).
+        /// `~/.claude` itself) reads the user's `~/.claude/CLAUDE.md` (33.22). The answer to
+        /// `import_instructions` for a folder left out (no account has it, or it is `~/.claude`
+        /// itself) ends with one `Unreadable` entry for that folder, its `error` saying why.
         #[serde(default)]
         instructions: Vec<AccountInstructions>,
     },

@@ -154,23 +154,23 @@ impl Store {
 
     /// Adds the import to the `CLAUDE.md` of the account whose folder is `dir` (33.22, on the
     /// user's click: [`instructions::add`]), whatever `claude.share_instructions` says. Each
-    /// account's state then, that account's `error` saying why it was not done. A folder no
-    /// account has (one removed meanwhile) gets an unreadable entry of its own saying so, for
-    /// the row clicked.
+    /// account's state then, that account's `error` saying why it was not done. A folder the
+    /// states leave out (one no account has, removed meanwhile, or `~/.claude` itself) gets an
+    /// unreadable entry of its own saying why, for the row clicked.
     pub fn import_instructions(&self, dir: &str) -> Vec<AccountInstructions> {
-        if !self.account_dirs().iter().any(|d| d == dir) {
-            let mut states = self.instructions();
-            states.push(AccountInstructions {
+        let failed = if self.account_dirs().iter().any(|d| d == dir) {
+            instructions::add(Path::new(dir), self.home.as_deref()).err()
+        } else {
+            Some(format!("No Claude account has the folder {dir}"))
+        };
+        let mut states = self.instructions();
+        match states.iter_mut().find(|s| s.config_dir == dir) {
+            Some(state) => state.error = failed.or(state.error.take()),
+            None => states.push(AccountInstructions {
                 config_dir: dir.to_owned(),
                 state: InstructionsState::Unreadable,
-                error: Some(format!("No Claude account has the folder {dir}")),
-            });
-            return states;
-        }
-        let failed = instructions::add(Path::new(dir), self.home.as_deref()).err();
-        let mut states = self.instructions();
-        if let Some(state) = states.iter_mut().find(|s| s.config_dir == dir) {
-            state.error = failed.or(state.error.take());
+                error: failed,
+            }),
         }
         states
     }
@@ -2828,7 +2828,13 @@ mod tests {
         store.set(with).unwrap();
         let states = store.import_instructions(&global);
         let dirs: Vec<_> = states.iter().map(|s| s.config_dir.as_str()).collect();
-        assert_eq!(dirs, [a.as_str()]);
+        assert_eq!(dirs, [a.as_str(), global.as_str()]);
+        assert_eq!(states[1].state, InstructionsState::Unreadable);
+        let why = format!("{global} is ~/.claude itself");
+        assert_eq!(states[1].error, Some(why));
+        // Listed without it otherwise.
+        let dirs = store.instructions().into_iter().map(|s| s.config_dir);
+        assert_eq!(dirs.collect::<Vec<_>>(), [a.as_str()]);
         assert!(!Path::new(&global).join("CLAUDE.md").exists());
     }
 }

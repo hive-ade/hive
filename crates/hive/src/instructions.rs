@@ -128,14 +128,43 @@ pub fn add(dir: &Path, home: Option<&Path>) -> Result<(), String> {
 /// Whether `text`, the `CLAUDE.md` of the account folder `dir`, has a line that imports the
 /// user's own `CLAUDE.md` (`home`'s), blanks around it aside: [`LINE`], or `@` and another path
 /// naming that file, as Claude Code reads one: from the home folder (`~/`), absolute, or from
-/// `dir`, a space written `\ `. An import inside a longer line does not count.
+/// `dir`, a space written `\ `. An import inside a longer line, or inside a fenced code block
+/// (` ``` ` or `~~~`, which Claude Code skips), does not count.
 pub fn imports(text: &[u8], dir: &Path, home: Option<&Path>) -> bool {
-    text.split(|&b| b == b'\n')
-        .any(|line| names_global(line.trim_ascii(), dir, home))
+    // The file's identity, read once, for a line naming it by another path.
+    let global = home.and_then(|home| file_id(&home.join(".claude").join(FILE)));
+    let same = |named: &Path| {
+        global
+            .as_ref()
+            .is_some_and(|id| file_id(named).as_ref() == Some(id))
+    };
+    let mut fence = None;
+    text.split(|&b| b == b'\n').any(|line| {
+        let line = line.trim_ascii();
+        match (fence, fence_of(line)) {
+            (None, Some(opened)) => fence = Some(opened),
+            (Some(opened), Some(closed)) if opened == closed => fence = None,
+            (None, None) => return names_global(line, dir, home, &same),
+            (Some(_), _) => {}
+        }
+        false
+    })
 }
 
-/// Whether the import `line` names `home`'s `.claude/CLAUDE.md`.
-fn names_global(line: &[u8], dir: &Path, home: Option<&Path>) -> bool {
+/// The fence `line` opens or closes a code block with: its character (`` ` `` or `~`).
+fn fence_of(line: &[u8]) -> Option<u8> {
+    b"`~".iter().copied().find(|&c| line.starts_with(&[c; 3]))
+}
+
+/// Whether the import `line` names `home`'s `.claude/CLAUDE.md`: by its path, or by another
+/// path to a file named `CLAUDE.md` (any case) that is that file (`same`); a file of `@`
+/// lines costs no lookup each.
+fn names_global(
+    line: &[u8],
+    dir: &Path,
+    home: Option<&Path>,
+    same: &dyn Fn(&Path) -> bool,
+) -> bool {
     if line == LINE.as_bytes() {
         return true;
     }
@@ -147,13 +176,14 @@ fn names_global(line: &[u8], dir: &Path, home: Option<&Path>) -> bool {
         return false;
     }
     let path = path.replace("\\ ", " ");
-    let named = match path.strip_prefix("~/") {
+    let named = lexical(&match path.strip_prefix("~/") {
         Some(inside) => home.join(inside),
         // An absolute path replaces `dir`.
         None => dir.join(path),
-    };
-    let global = home.join(".claude").join(FILE);
-    lexical(&named) == lexical(&global) || same_file(&named, &global)
+    });
+    let named_so = |name: &std::ffi::OsStr| name.eq_ignore_ascii_case(FILE);
+    named == lexical(&home.join(".claude").join(FILE))
+        || named.file_name().is_some_and(named_so) && same(&named)
 }
 
 /// `path` with its `..` resolved by name alone (`components` drops a `.` inside it).
@@ -172,20 +202,20 @@ fn lexical(path: &Path) -> PathBuf {
 /// Whether `file` is the user's own `CLAUDE.md` (`home`'s), by any path or link to it, or a
 /// hard link.
 fn is_global_file(file: &Path, home: Option<&Path>) -> bool {
-    home.is_some_and(|home| same_file(file, &home.join(".claude").join(FILE)))
+    let global = |home: &Path| file_id(&home.join(".claude").join(FILE));
+    file_id(file).is_some_and(|id| home.and_then(global) == Some(id))
 }
 
-/// Whether `a` and `b` are one file, links followed: the same (device, inode); Windows has
-/// its own ([`crate::windows::same_file`]).
+/// A file's identity, links followed: its (device, inode); Windows has its own
+/// ([`crate::windows::file_id`]).
 #[cfg(unix)]
-fn same_file(a: &Path, b: &Path) -> bool {
+fn file_id(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
-    let id = |path: &Path| std::fs::metadata(path).map(|m| (m.dev(), m.ino())).ok();
-    id(a).is_some_and(|a| id(b) == Some(a))
+    std::fs::metadata(path).map(|m| (m.dev(), m.ino())).ok()
 }
 
 #[cfg(windows)]
-use crate::windows::same_file;
+use crate::windows::file_id;
 
 /// The permission bits and bytes of the regular file `file`, at most [`READ_LIMIT`]: never
 /// waiting on a FIFO, nor through a link unless `follow`.
@@ -516,6 +546,29 @@ mod tests {
         assert!(!imports(b"@/home/me/.claude/CLAUDE.md", dir, None));
     }
 
+    #[test]
+    fn an_import_inside_a_fenced_code_block_does_not_count() {
+        let dir = Path::new("/home/me/.claude-work");
+        let counts = |text: &str| imports(text.as_bytes(), dir, Some(Path::new("/home/me")));
+        for text in [
+            "```\n@~/.claude/CLAUDE.md\n```\n",
+            "  ~~~ md\n@~/.claude/CLAUDE.md\n",
+            // A fence of the other kind closes nothing.
+            "```\n~~~\n@~/.claude/CLAUDE.md\n~~~\n```\n",
+            "~~~\n```\n@~/.claude/CLAUDE.md\n",
+        ] {
+            assert!(!counts(text), "{text:?}");
+        }
+        for text in [
+            "```\ncode\n```\n@~/.claude/CLAUDE.md\n",
+            "~~~\n~~~\n@~/.claude/CLAUDE.md",
+            // Two backticks are no fence.
+            "``\n@~/.claude/CLAUDE.md\n",
+        ] {
+            assert!(counts(text), "{text:?}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_path_through_a_link_to_the_users_file_counts() {
@@ -531,6 +584,20 @@ mod tests {
         let other = format!("@{}", alias.join("other.md").display());
         std::fs::write(alias.join("other.md"), "").unwrap();
         assert!(!imports(other.as_bytes(), &dir, Some(&home)));
+        // A link to it named `CLAUDE.md` in any case counts; by another name it does not (the
+        // button then adds the line, read twice, which does no harm).
+        let links = dir.join("links");
+        std::fs::create_dir(&links).unwrap();
+        let link = |name: &str| {
+            std::os::unix::fs::symlink(home.join(".claude").join(FILE), links.join(name)).unwrap();
+        };
+        link("claude.md");
+        assert!(imports(b"@links/claude.md", &dir, Some(&home)));
+        link("mine.md");
+        assert!(!imports(b"@links/mine.md", &dir, Some(&home)));
+        // Nor does one when the user's file is not there to compare with.
+        std::fs::remove_file(home.join(".claude").join(FILE)).unwrap();
+        assert!(!imports(line.as_bytes(), &dir, Some(&home)));
     }
 
     #[cfg(unix)]
