@@ -578,10 +578,10 @@ pub fn first_start(file: &Path, fresh: bool) {
 /// a later version's defaults still apply to it), and only where nothing is: not a file, not a
 /// link, even a dangling one. `Ok(false)`: something was there.
 pub fn write_new_install(file: &Path) -> io::Result<bool> {
-    match std::fs::symlink_metadata(file) {
-        Ok(_) => return Ok(false),
-        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
-        Err(_) => {}
+    // Not followed, so a dangling link counts. A name it cannot look at is tried all the same:
+    // writing it says why it cannot.
+    if std::fs::symlink_metadata(file).is_ok() {
+        return Ok(false);
     }
     let appearance = new_install().appearance;
     let json = serde_json::to_vec_pretty(&serde_json::json!({ "appearance": {
@@ -1142,8 +1142,15 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode));
         let file = dir.join("settings.json");
-        // A folder it cannot write in: no file, nothing aside, and the start goes on.
+        // A folder it cannot write in: no file, nothing aside, and the start goes on; a file
+        // already there is left as it is, with nothing to write.
         mode(0o500).unwrap();
+        let there = tmp.path().join("there");
+        std::fs::create_dir(&there).unwrap();
+        std::fs::write(there.join("settings.json"), "{}").unwrap();
+        std::fs::set_permissions(&there, std::fs::Permissions::from_mode(0o500)).unwrap();
+        assert!(!write_new_install(&there.join("settings.json")).unwrap());
+        std::fs::set_permissions(&there, std::fs::Permissions::from_mode(0o700)).unwrap();
         let err = write_new_install(&file).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
         first_start(&file, true);
