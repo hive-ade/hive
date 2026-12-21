@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import type { AgentState } from "../protocol";
 import { ICON } from "./icons";
 
@@ -103,35 +103,18 @@ const DRAWING: Record<AgentState, ReactNode> = {
   ended: <path className="cell-dash" d="M4.4,8H11.6" />,
 };
 
-/** The states that call you (amber): their cell arrives once when an agent enters one. */
-const CALLS: ReadonlySet<AgentState> = new Set([
-  "waiting_permission",
-  "waiting_plan",
-  "waiting_answer",
-  "waiting_you",
-]);
-
-/**
- * Whether the cell plays its call: from the moment it enters a calling state (not when it is
- * first drawn: a row shown again, or the app opening, calls nobody) until the call has played.
- */
-function useCall(calls: boolean): [boolean, () => void] {
-  const [before, setBefore] = useState(calls);
-  const [calling, setCalling] = useState(false);
-  if (calls !== before) {
-    setBefore(calls);
-    setCalling(calls);
-  }
-  return [calling, () => setCalling(false)];
-}
+/** What a state the app does not know draws and is named: the idle cell, neutral (#37: the
+ * service names the states; an unknown one from a newer or broken service shows as nothing). */
+const UNKNOWN = { drawing: walls(true), label: "Unknown state" };
 
 /**
  * An agent's state as its cell, named for screen readers. A `muted` one (a waiting for you
- * already seen, 15.6) is drawn in the muted text colour, named so, and does not call.
+ * already seen, 15.6) is drawn in the muted text colour and named so.
  */
 export function StateCell({ state, muted }: { state: AgentState; muted?: boolean }) {
-  const label = muted ? `${STATE_LABEL[state]}, seen` : STATE_LABEL[state];
-  const [calling, called] = useCall(CALLS.has(state) && !muted);
+  const known = Object.hasOwn(DRAWING, state);
+  const name = known ? STATE_LABEL[state] : UNKNOWN.label;
+  const label = muted ? `${name}, seen` : name;
   return (
     <svg
       className="state-icon"
@@ -141,15 +124,11 @@ export function StateCell({ state, muted }: { state: AgentState; muted?: boolean
       fill="none"
       role="img"
       aria-label={label}
-      data-state={state}
+      data-state={known ? state : "unknown"}
       data-muted={muted || undefined}
-      data-call={calling || undefined}
-      onAnimationEnd={(event) => {
-        if (event.target === event.currentTarget) called();
-      }}
     >
       <title>{label}</title>
-      {DRAWING[state]}
+      {known ? DRAWING[state] : UNKNOWN.drawing}
     </svg>
   );
 }

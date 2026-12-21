@@ -261,12 +261,11 @@
   --elevation-bar: 0 4px 12px var(--shadow-toast);
 
   /* Motion: a dialog gliding to its place, a confirmation toast fading at the end of its life, the
-     indeterminate progress bar's sweep, the working cell's breath, a cell's call. */
+     indeterminate progress bar's sweep, the working cell's breath. */
   --duration-quick: 120ms;
   --duration-fade: 300ms;
   --duration-busy: 1.2s;
   --duration-breathe: 2.8s;
-  --duration-call: 140ms;
 
   --page-bg: #fff; /* a web page's own white, whatever the theme (24.4) */
 }
@@ -2551,6 +2550,10 @@ button.chevron:hover {
 .state-icon[data-state="ended"] {
   color: var(--state-ended);
 }
+/* A state the app does not know (`StateCell`'s fallback): the idle cell in the muted text. */
+.state-icon[data-state="unknown"] {
+  color: var(--text-3);
+}
 /* A waiting for you already seen (15.6): its cell, title and state name step back to the muted
    text, its half filled in the same colour. */
 .state-icon[data-state][data-muted] {
@@ -2559,10 +2562,9 @@ button.chevron:hover {
   --cell-edge: currentColor;
 }
 
-/* Motion (identity.md principle 6; 33.23 designs the rest): only these two. A working cell's core
-   breathes (with subagents, its three cores a third of a breath apart); a cell that starts to call
-   you arrives once (`data-call`, set by `StateCell` when the agent enters the state, cleared when
-   the call has played). Neither moves under reduced motion. */
+/* Motion (identity.md principle 6, the frozen `10-states.css`: only working moves; 33.23 designs
+   the rest): a working cell's core breathes (with subagents, its three cores a third of a breath
+   apart). It does not move under reduced motion. */
 .state-icon .cell-core {
   transform-box: fill-box;
   transform-origin: center;
@@ -2574,9 +2576,6 @@ button.chevron:hover {
 .state-icon .cell-core:nth-of-type(4) {
   animation-delay: calc(var(--duration-breathe) / -1.5);
 }
-.state-icon[data-call] {
-  animation: cell-call var(--duration-call) ease-out;
-}
 
 @keyframes cell-breathe {
   50% {
@@ -2585,28 +2584,16 @@ button.chevron:hover {
   }
 }
 
-@keyframes cell-call {
-  from {
-    opacity: 0;
-    transform: scale(0.6);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .state-icon .cell-core,
-  .state-icon[data-call] {
+  .state-icon .cell-core {
     animation: none;
   }
 }
 
-/* Out of focus the endless animations rest (D19.8): WebKit's display link stops with them. A call
-   waits for Hive to be in front, and arrives then. */
+/* Out of focus the endless animations rest (D19.8): WebKit's display link stops with them. */
 :root:not([data-focused]) .state-icon .cell-core,
 :root:not([data-focused]) .tab-progress::after {
   animation-play-state: paused;
-}
-:root:not([data-focused]) .state-icon[data-call] {
-  animation: none;
 }
 
 .agent-lines {

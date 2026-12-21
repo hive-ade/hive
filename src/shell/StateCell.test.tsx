@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import type { AgentState } from "../protocol";
 import { STATE_LABEL, StateCell, StateLegend } from "./StateCell";
 
@@ -61,51 +61,18 @@ test("a waiting for you already seen is named so and drawn muted", () => {
   expect(cell.querySelector("title")?.textContent).toBe("waiting for you, seen");
 });
 
-test("a cell calls once when its agent starts to wait for you, not when it is first drawn", () => {
-  const { rerender } = render(<StateCell state="waiting_permission" />);
-  const cell = () => screen.getByRole("img");
-  // Drawn already waiting (the app opening, a row shown again): no call.
-  expect(cell().hasAttribute("data-call")).toBe(false);
-  rerender(<StateCell state="working" />);
-  expect(cell().hasAttribute("data-call")).toBe(false);
-  // Working → waiting for permission: it calls until the call has played.
-  rerender(<StateCell state="waiting_permission" />);
-  expect(cell().getAttribute("data-call")).toBe("true");
-  // From one request to another it is already calling: nothing starts again.
-  rerender(<StateCell state="waiting_plan" />);
-  expect(cell().getAttribute("data-call")).toBe("true");
-  // A child's animation (the working core's breath) does not end the call; its own does.
-  fireEvent.animationEnd(cell().querySelector("rect") as Element);
-  expect(cell().getAttribute("data-call")).toBe("true");
-  fireEvent.animationEnd(cell());
-  expect(cell().hasAttribute("data-call")).toBe(false);
-  // It stays quiet while the agent keeps waiting.
-  rerender(<StateCell state="waiting_answer" />);
-  expect(cell().hasAttribute("data-call")).toBe(false);
-});
-
-test("leaving the calling states ends a call that has not played yet", () => {
-  const { rerender } = render(<StateCell state="error" />);
-  const cell = () => screen.getByRole("img");
-  // Error is red, not a call (amber is you).
-  rerender(<StateCell state="waiting_you" />);
-  expect(cell().getAttribute("data-call")).toBe("true");
-  rerender(<StateCell state="working" />);
-  expect(cell().hasAttribute("data-call")).toBe(false);
-  rerender(<StateCell state="error" />);
-  expect(cell().hasAttribute("data-call")).toBe(false);
-});
-
-test("a waiting for you that is seen does not call, and one seen while calling stops", () => {
-  const { rerender } = render(<StateCell state="working" />);
-  const cell = () => screen.getByRole("img");
-  rerender(<StateCell state="waiting_you" muted />);
-  expect(cell().hasAttribute("data-call")).toBe(false);
-  rerender(<StateCell state="working" />);
-  rerender(<StateCell state="waiting_you" />);
-  expect(cell().getAttribute("data-call")).toBe("true");
-  rerender(<StateCell state="waiting_you" muted />);
-  expect(cell().hasAttribute("data-call")).toBe(false);
+test("a state the app does not know is the idle cell, named as unknown, with no motion", () => {
+  // The service names the states (#37); one from a newer or broken service is never blank.
+  for (const state of ["paused", "toString", "__proto__"]) {
+    const { unmount } = render(<StateCell state={state as AgentState} />);
+    const cell = screen.getByRole("img", { name: "Unknown state" });
+    expect(cell.getAttribute("data-state")).toBe("unknown");
+    expect(cell.querySelector("title")?.textContent).toBe("Unknown state");
+    expect(parts(cell)).toEqual(DRAWN.idle);
+    unmount();
+  }
+  render(<StateCell state={"paused" as AgentState} muted />);
+  expect(screen.getByRole("img", { name: "Unknown state, seen" })).toBeTruthy();
 });
 
 test("the legend lists the nine states in their groups, each cell beside its name", () => {

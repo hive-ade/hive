@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
+import { mod } from "./host";
 import { pickTheme } from "./theme";
 
 // 33.20 (`docs/review/design/identity.md` §5.1): the approved state cell, Hive's own drawing,
@@ -180,7 +181,7 @@ const animations = (el: Locator) =>
 
 const focus = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")));
 
-test("state cells: only working breathes, and a cell that starts to call you arrives once", async ({
+test("state cells: only working breathes; a cell that starts to wait for you stays still", async ({
   page,
 }) => {
   await page.goto("/?mock=states");
@@ -188,7 +189,8 @@ test("state cells: only working breathes, and a cell that starts to call you arr
   const tree = page.getByRole("navigation", { name: "Projects" });
   const rows = tree.locator(".tree-row.agent");
   await expect(rows).toHaveCount(7);
-  // Working's core breathes; with subagents, its three cores. Nothing else moves.
+  // Working's core breathes; with subagents, its three cores. Nothing else moves (P6, the frozen
+  // `10-states.css`); the call keyed on the service's alert is 34.1's.
   const working = rows.locator(".state-icon[data-state=working]").first();
   await expect.poll(() => animations(working)).toEqual(["cell-breathe"]);
   const subagents = rows.locator(".state-icon[data-state=with_subagents]").first();
@@ -199,9 +201,10 @@ test("state cells: only working breathes, and a cell that starts to call you arr
     const cell = rows.locator(`.state-icon[data-state=${state}]`).first();
     expect(await animations(cell), state).toEqual([]);
   }
-  // The working agent (the mock's sixth) starts to wait for permission: its cell calls, once.
+  // The working agent (the mock's sixth) starts to wait for permission: its cell changes, still.
   const row = rows.nth(5);
-  await expect(row.locator(".state-icon")).toHaveAttribute("data-state", "working");
+  const cell = row.locator(".state-icon");
+  await expect(cell).toHaveAttribute("data-state", "working");
   const toState = (state: string) =>
     page.evaluate(async (state) => {
       const [reduce, mock] = ["/src/reduce.ts", "/src/transport/mock.ts"];
@@ -209,19 +212,37 @@ test("state cells: only working breathes, and a cell that starts to call you arr
       const { agentStatus } = await import(/* @vite-ignore */ mock);
       apply({ type: "agent_state", id: "mock-state-6", ...agentStatus(state), subagents: [] });
     }, state);
-  const cell = row.locator(".state-icon");
   await toState("waiting_permission");
   await expect(cell).toHaveAttribute("data-state", "waiting_permission");
-  await expect(cell).toHaveCSS("animation-name", /cell-call|none/);
-  // Once played, it stays still.
-  await expect(cell).not.toHaveAttribute("data-call");
+  expect(await animations(cell)).toEqual([]);
   await expect(cell).toHaveCSS("animation-name", "none");
 
-  // Under reduced motion nothing moves: no breath, no call.
+  // Under reduced motion the breath stops too.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await toState("working");
+  await expect(cell).toHaveAttribute("data-state", "working");
   await expect.poll(() => animations(cell)).toEqual([]);
-  await toState("waiting_answer");
-  await expect(cell).toHaveAttribute("data-call", "true");
-  await expect(cell).toHaveCSS("animation-name", "none");
+});
+
+test("state cells: a split pair's left tab is the one plain tab with something before its name", async ({
+  page,
+}) => {
+  await page.goto("/?mock=states");
+  const tree = page.getByRole("navigation", { name: "Projects" });
+  await tree.getByRole("button", { name: "fix-login", exact: true }).first().click();
+  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  for (let i = 1; i <= 2; i++) {
+    await terminal(page);
+    await expect(tabs.getByRole("tab")).toHaveCount(i);
+  }
+  const [left, right] = [tabs.getByRole("tab").nth(0), tabs.getByRole("tab").nth(1)];
+  await expect(tabs.getByRole("tab").locator("svg")).toHaveCount(0);
+  // Paired, the left half shows the split mark (the pair's own sign, 20.5) and no state cell;
+  // the right half stays bare.
+  await left.click();
+  await page.keyboard.press(`${mod}+Shift+D`);
+  await expect(left.locator("svg")).toHaveCount(1);
+  await expect(left.locator("svg.tab-split")).toHaveCount(1);
+  await expect(left.locator(".state-icon")).toHaveCount(0);
+  await expect(right.locator("svg")).toHaveCount(0);
 });
