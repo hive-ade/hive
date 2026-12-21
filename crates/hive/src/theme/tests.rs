@@ -70,11 +70,13 @@ fn css(selector: &str) -> BTreeMap<String, String> {
 }
 
 #[test]
-fn the_built_ins_have_no_problem_no_hint_and_only_their_accepted_warnings() {
+fn the_built_ins_have_no_problem_only_the_identitys_hint_and_only_their_accepted_warnings() {
     let catalog = Catalog::default();
-    for (id, name, appearance) in [
-        (ONE_DARK, "One Dark", Appearance::Dark),
-        (ONE_LIGHT, "One Light", Appearance::Light),
+    for (id, name, appearance, hive) in [
+        (ONE_DARK, "One Dark", Appearance::Dark, false),
+        (ONE_LIGHT, "One Light", Appearance::Light, false),
+        (HIVE_DARK, "Hive Dark", Appearance::Dark, true),
+        (HIVE_LIGHT, "Hive Light", Appearance::Light, true),
     ] {
         let theme = resolve(&catalog, id);
         assert_eq!(
@@ -83,18 +85,18 @@ fn the_built_ins_have_no_problem_no_hint_and_only_their_accepted_warnings() {
         );
         assert!(!theme.fallback);
         assert_eq!(theme.problems, Vec::<String>::new(), "{id}");
-        assert_eq!(theme.hints, Vec::<String>::new(), "{id}");
+        // Under One Dark and One Light, the hint that Hive's own colours are its pair's (Q8).
+        let hints: &[&str] = if hive { &[] } else { &[IDENTITY_HINT] };
+        assert_eq!(theme.hints, hints, "{id}");
         assert_eq!(theme.warnings, Vec::new(), "{id}");
-        // Every key but the optional colour-blind ones and the linked ones is set by the file.
+        // Every key but the optional colour-blind ones and the linked ones is set by the file;
+        // One Dark and One Light set no linked key, Hive's pair those whose colour is its own.
         let values = builtin_values(id);
         for key in keys::all().filter(|key| !matches!(key.out, Out::Colorblind(_))) {
             if !matches!(key.kind, Kind::Flag(_)) {
-                assert_eq!(
-                    values.contains_key(key.path),
-                    key.link.is_none(),
-                    "{id} {}",
-                    key.path
-                );
+                let set = values.contains_key(key.path);
+                let expected = key.link.is_none() || hive && set;
+                assert_eq!(set, expected, "{id} {}", key.path);
             }
         }
     }
@@ -160,6 +162,23 @@ fn the_built_ins_keep_the_floors_33_19_set() {
             ),
             Vec::<String>::new()
         );
+        // The state cell (33.20): the amber edge a mark on every surface, each ink 3:1 on its
+        // cell, at rest and under the pointer.
+        assert_eq!(under(&on_every("--amber-edge"), 3.0), Vec::<String>::new());
+        let inks = [
+            ("--amber-ink", "--amber"),
+            ("--amber-ink", "--amber-hover"),
+            ("--error-ink", "--state-error"),
+        ];
+        assert_eq!(under(&inks, 3.0), Vec::<String>::new());
+        // The identity's surfaces are the theme's own three in every built-in.
+        for (name, surface) in [
+            ("--window", "--bar"),
+            ("--pane", "--bg"),
+            ("--raised", "--panel"),
+        ] {
+            assert_eq!(theme.vars[name], theme.vars[surface], "{id} {name}");
+        }
     }
     // #3: One Light's state and git colours, drawn as icons, are 3:1 on every surface; Hive
     // Dark's and Hive Light's too (33.20).
@@ -328,10 +347,10 @@ fn the_ones_stay_the_roots_and_a_hive_theme_is_a_parent_only_by_name() {
 }
 
 /// The drift guard of §8: `src/styles.css`'s `:root`, the look before the service answers, is
-/// One Dark's, every variable of it.
+/// Hive Dark's, a new install's (33.20), every variable of it.
 #[test]
-fn the_style_sheets_root_is_one_dark() {
-    let dark = resolve(&Catalog::default(), ONE_DARK);
+fn the_style_sheets_root_is_hive_dark() {
+    let dark = resolve(&Catalog::default(), HIVE_DARK);
     let root = css(":root");
     let mut compared = 0;
     for (name, value) in &dark.vars {
@@ -389,7 +408,8 @@ fn the_mock_transports_themes_are_written_by_the_service() {
     });
     let dusk = &fixture["dark"]["dusk"];
     assert_eq!(dusk["fallback"], false);
-    assert_eq!(dusk["hints"].as_array().map(Vec::len), Some(1));
+    // Its unknown key, and the identity's hint (33.20).
+    assert_eq!(dusk["hints"].as_array().map(Vec::len), Some(2));
     // Its focus ring follows its gold accent (33.19), which passes on its background.
     assert_eq!(dusk["warnings"].as_array().map(Vec::len), Some(3));
     assert_eq!(fixture["light"]["broken"]["name"], "Broken");
@@ -433,7 +453,7 @@ fn a_built_in_is_written_out_through_the_fixed_table() {
     );
     assert_eq!(
         var("--font-sans"),
-        Some(r#""IBM Plex Sans", system-ui, sans-serif"#)
+        Some(r#""Atkinson Hyperlegible Next", system-ui, sans-serif"#)
     );
     // One variable per key, but the terminal's and the colour-blind ones.
     let vars = keys::all()
@@ -484,7 +504,8 @@ fn a_theme_sets_only_what_it_changes_and_the_rest_is_its_parents() {
     let theme = resolve(&catalog, "dusk");
     assert_eq!((theme.name.as_str(), theme.fallback), ("Dusk", false));
     assert_eq!(theme.problems, Vec::<String>::new());
-    assert_eq!(theme.hints, Vec::<String>::new());
+    // Only the identity's: it is on One Dark (33.20).
+    assert_eq!(theme.hints, [IDENTITY_HINT]);
     let var = |name: &str| theme.vars[name].as_str();
     assert_eq!(var("--bg"), "#1e2127");
     assert_eq!(var("--accent"), "#aabbcc");
@@ -608,7 +629,8 @@ fn a_theme_that_cannot_be_used_shows_the_built_in_of_its_appearance_with_the_rea
         assert!(theme.fallback, "{id}");
         assert_eq!(theme.id, id);
         assert_eq!(theme.problems.len(), 1, "{id}");
-        assert_eq!(theme.hints, Vec::<String>::new());
+        // What is shown is One Dark or One Light: the identity's hint.
+        assert_eq!(theme.hints, [IDENTITY_HINT]);
         assert_eq!(theme.warnings, Vec::new());
         (
             theme.problems[0].clone(),
@@ -780,6 +802,7 @@ fn a_bad_value_keeps_its_parents_and_the_rest_of_the_theme_applies() {
             "dusk.json: colours is not a theme key",
             "dusk.json: fonts.nope is not a theme key",
             "dusk.json: syntax.comment.underline is not a theme key",
+            IDENTITY_HINT,
         ]
     );
     // The list counts errors only.
@@ -808,7 +831,9 @@ fn problems_and_hints_of_a_file_stop_at_their_limit() {
     bad["radius"] = json!(many);
     let (_dir, catalog) = dusk(bad);
     let theme = resolve(&catalog, "dusk");
-    assert_eq!(theme.hints.len(), NOTE_LIMIT);
+    // The file's, and the identity's (it is on One Dark).
+    assert_eq!(theme.hints.len(), NOTE_LIMIT + 1);
+    assert_eq!(theme.hints[NOTE_LIMIT], IDENTITY_HINT);
     assert_eq!(theme.problems.len(), NOTE_LIMIT);
     // In the file's key order: k0, k1, k10 to k19, k2, k20 and so on.
     assert_eq!(
@@ -819,7 +844,7 @@ fn problems_and_hints_of_a_file_stop_at_their_limit() {
     let (_dir, catalog) = dusk(json!({"appearance": "dark", "x": many}));
     assert_eq!(
         resolve(&catalog, "dusk").hints,
-        ["dusk.json: x is not a theme key"]
+        ["dusk.json: x is not a theme key", IDENTITY_HINT]
     );
 }
 
@@ -1474,7 +1499,8 @@ fn the_themes_doc_names_every_key_and_no_other() {
     assert_eq!(documented_keys(fake), ["colors.gone"]);
 }
 
-/// The doc's worked example is a theme with no problem and no hint.
+/// The doc's worked example is a theme with no problem and no hint of its own (only the
+/// identity's: it is on One Dark).
 #[test]
 fn the_themes_docs_worked_example_applies_cleanly() {
     let doc = include_str!("../../../../docs/themes.md");
@@ -1484,7 +1510,8 @@ fn the_themes_docs_worked_example_applies_cleanly() {
     let (_dir, catalog) = dusk(serde_json::from_str(json).unwrap());
     let theme = resolve(&catalog, "dusk");
     assert_eq!((theme.name.as_str(), theme.fallback), ("Dusk", false));
-    assert_eq!((theme.problems, theme.hints), (vec![], vec![]));
+    assert_eq!(theme.problems, Vec::<String>::new());
+    assert_eq!(theme.hints, [IDENTITY_HINT]);
     assert_eq!(theme.vars["--accent"], "#e5c07b");
     assert_eq!(theme.terminal.colors["background"], "#1e2127");
     assert_eq!(theme.warnings, vec![]);

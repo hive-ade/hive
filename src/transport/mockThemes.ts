@@ -17,6 +17,9 @@ const THEMES = fixture as unknown as Fixture;
 /** The built-ins as the service resolves them, for the tests that read their colours. */
 export const ONE_DARK = THEMES.dark["one-dark"] as ResolvedTheme;
 export const ONE_LIGHT = THEMES.light["one-light"] as ResolvedTheme;
+/** Hive's own pair (33.20), a new install's themes. */
+export const HIVE_DARK = THEMES.dark["hive-dark"] as ResolvedTheme;
+export const HIVE_LIGHT = THEMES.light["hive-light"] as ResolvedTheme;
 
 /** A themes folder of the mock service: what it lists and resolves, and what it may write. */
 export function mockThemes() {

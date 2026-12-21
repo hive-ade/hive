@@ -87,6 +87,9 @@ Each key sets one CSS variable of the app (`colors.bg` sets `--bg`), or a field 
 | `colors.bg` | `--bg` | Terminal and editor background, the active tab, text fields, the window behind the page |
 | `colors.panel` | `--panel` | Sidebar, tab bar, right panel, dialogs |
 | `colors.bar` | `--bar` | Title bar, status bar |
+| `colors.window` | `--window` | Hive's frame (the title bar, the sidebar, the status bar), in Hive's own look. Unset in the whole chain: `colors.bar` |
+| `colors.pane` | `--pane` | The pane where the work is (terminals, editor, the side panel's views), in Hive's own look. Unset in the whole chain: `colors.bg` |
+| `colors.raised` | `--raised` | What floats over the pane (menus, dialogs, toasts, tooltips), in Hive's own look. Unset in the whole chain: `colors.panel` |
 | `colors.hover` | `--hover` | Rows and buttons under the pointer |
 | `colors.selected` | `--selected` | The selected row, an active icon button, scrollbar thumbs |
 | `colors.selected-hover` | `--selected-hover` | A selected-colored button under the pointer; a scrollbar thumb under the pointer |
@@ -129,12 +132,17 @@ The editor's cursor takes `colors.accent`.
 | `states.subagents` | `--state-subagents` | An agent whose subagents are working |
 | `states.idle` | `--state-idle` | An agent done and waiting |
 | `states.ended` | `--state-ended` | An agent whose session ended |
+| `states.amber` | `--amber` | The state cell's fill when an agent needs you (permission, plan, question, waiting for you). Unset in the whole chain: `states.permission` |
+| `states.amber-edge` | `--amber-edge` | That cell's edge, and an amber mark on a surface. Unset in the whole chain: `states.permission` |
+| `states.amber-hover` | `--amber-hover` | That fill under the pointer. Unset in the whole chain: `states.permission` |
+| `states.amber-ink` | `--amber-ink` | What is drawn on the amber cell (the dash, the lines, the "?"). Unset in the whole chain: `presence.ink` |
+| `states.error-ink` | `--error-ink` | What is drawn on the error cell. Unset in the whole chain: `presence.ink` |
 | `git.modified` | `--git-modified` | Git's modified status (the file lists and the editor's gutter use `diff.modified`) |
 | `git.added` | `--git-added` | Git's added status; a pull request's passing checks |
 | `git.deleted` | `--git-deleted` | Git's deleted status; a pull request's failing checks |
 | `git.renamed` | `--git-renamed` | Git's renamed status (the file lists use `diff.renamed`) |
 
-The state colors are the icons and dots of the agents everywhere but the menu bar, whose icon keeps fixed colors.
+The state colors are the icons and dots of the agents everywhere but the menu bar, whose icon keeps fixed colors. Hive Dark and Hive Light draw the states in three colors (neutral, amber when an agent needs you, red when one failed); a theme on One Dark or One Light, or on none, shows them in its own colors, and Settings says so under the Theme select in one line, a hint.
 
 ### `diff`
 
@@ -153,7 +161,7 @@ The state colors are the icons and dots of the agents everywhere but the menu ba
 
 ### `colorblind`
 
-Used in place of the `diff` and `git` keys when Settings → Appearance → Diff colors is **Color-blind**. A key left unset keeps the standard one's value. Both built-ins set the `colorblind.diff` keys (blue for added, orange for removed) and leave `colorblind.git` unset, so a theme that changes `diff.added` and wants its own color-blind palette sets `colorblind.diff.added` too.
+Used in place of the `diff` and `git` keys when Settings → Appearance → Diff colors is **Color-blind**. A key left unset keeps the standard one's value. Every built-in sets the `colorblind.diff` keys (blue for added, orange for removed) and leave `colorblind.git` unset, so a theme that changes `diff.added` and wants its own color-blind palette sets `colorblind.diff.added` too.
 
 | Key | Replaces |
 |---|---|
@@ -341,6 +349,8 @@ That happens when the file is not JSON or not an object, is larger than 64 KiB, 
 
 > dusk.json: colors.bgg is not a theme key
 
+A theme that is not on Hive Dark or Hive Light (One Dark, One Light, or one of yours on them) also gets one hint, never a refusal: Hive's own colors come with its pair, and this theme shows the states in its own.
+
 Settings lists at most 32 problems and 32 hints of a file, and quotes at most 80 characters of it.
 
 ## Contrast checks
@@ -350,7 +360,7 @@ Hive checks the theme's colors against WCAG 2 AA and lists what falls short unde
 | Needs | Pairs |
 |---|---|
 | 4.5:1 | `colors.text` and `colors.text-2` on `colors.bg`, `colors.panel`, `colors.bar`, `colors.hover` and `colors.selected`; `colors.on-accent` on `colors.accent`; `terminal.foreground` on `terminal.background`; `colors.text` on each diff line background and on its changed words (over `colors.bg`); `diff.added`, `diff.modified`, `diff.removed` and `diff.renamed` on `colors.bg`, `colors.panel`, `colors.hover` and `colors.selected`; the same diff pairs with the `colorblind` colors; each `syntax` color on `colors.bg`; `presence.ink` on each `presence` color |
-| 3:1 | `colors.text-3` on `colors.bg` and `colors.panel`; each `states` and `git` color on `colors.panel`; `diff.hunk-text` on `diff.hunk` (over `colors.bg`); `colors.focus` on `colors.bg` |
+| 3:1 | `colors.text-3` on `colors.bg` and `colors.panel`; each `states` color (not the state cell's `amber`, `amber-hover` and inks) and each `git` color on `colors.panel`; `states.amber-edge` on `colors.panel`; `states.amber-ink` on `states.amber` and `states.amber-hover`; `states.error-ink` on `states.error`; `diff.hunk-text` on `diff.hunk` (over `colors.bg`); `colors.focus` on `colors.bg` |
 
 Not checked: `colors.text-4` (separators and line numbers), borders and lines, the terminal's 16 ANSI colors (programs choose them). Translucent text is laid over its surface first. A translucent surface can't be judged without what is under it: a pair on one (other than the diff's line backgrounds and `diff.hunk`, which are laid over `colors.bg`) gets a warning shown as "translucent". The ratio shown is rounded down, so a failing pair never reads as passing.
 

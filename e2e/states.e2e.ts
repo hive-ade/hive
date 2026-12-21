@@ -3,6 +3,8 @@ import { pickTheme } from "./theme";
 
 test("states: every agent and subagent shows the state cell the service sent", async ({ page }) => {
   await page.goto("/?mock=states");
+  // One Dark's state tokens (a new install shows Hive Dark, 33.20).
+  await pickTheme(page, "one-dark");
   const tree = page.getByRole("navigation", { name: "Projects" });
   const rows = tree.locator(".tree-row.agent, .subagent-line");
   await expect(rows).toHaveCount(12);
@@ -89,6 +91,7 @@ test("states: collapsed nodes show the most urgent state inside; F8 walks the pe
   page,
 }) => {
   await page.goto("/?mock=states");
+  await pickTheme(page, "one-dark");
   const tree = page.getByRole("navigation", { name: "Projects" });
   const chip = page.getByRole("button", { name: "3 pending: notifications" });
   await expect(chip).toBeVisible();

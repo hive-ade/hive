@@ -67,6 +67,17 @@ const BUILTINS: [(&str, &str); 4] = [
     (HIVE_LIGHT, include_str!("../themes/hive-light.json")),
 ];
 
+/// The hint of a theme that is not on Hive Dark or Hive Light (33.20, the human's Q8 of
+/// `docs/review/design/identity.md` §7: a hint, never a refusal). Shown under the theme select.
+const IDENTITY_HINT: &str = "Hive's own colors (neutral states, amber when an agent \
+    needs you, red when one fails) come with Hive Dark and Hive Light; this theme shows the \
+    states in its own colors.";
+
+/// Whether the built-in `id` is Hive Dark or Hive Light, the identity's own pair.
+fn is_hive(id: &str) -> bool {
+    matches!(id, HIVE_DARK | HIVE_LIGHT)
+}
+
 /// A checked value.
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
@@ -449,7 +460,10 @@ impl Catalog {
             terminal,
             fallback: false,
             problems: all().flat_map(|layer| layer.problems.clone()).collect(),
-            hints: all().flat_map(|layer| layer.hints.clone()).collect(),
+            hints: all()
+                .flat_map(|layer| layer.hints.clone())
+                .chain((!is_hive(&base.id)).then(|| IDENTITY_HINT.to_owned()))
+                .collect(),
             warnings: warnings(&values, &base.id, &base.values),
         }
     }

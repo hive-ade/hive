@@ -43,7 +43,7 @@ The prototype's own steps off this scale (1, 3, 5, 7 and 14px, `--proto-*` after
 | `--fs-h1`, `--fs-h2`, `--fs-h3` | 20, 16, 14 | A Markdown document's headings (Preview) |
 | `--fs-code` / `--lh-code` | 12 / 18 | The editor |
 
-Weights: 400, 500 and 600, the ones IBM Plex Sans and Mono ship bundled; `bold` only for Hive Mono in code (the syntax tokens, the completion list's matched letters). Two rules asked for 700: the bell's count, in IBM Plex Sans, which the browser drew as a synthesized bold of 600, now asks for 600; the completion list's matched letters, in Hive Mono, which has a bold, ask for `bold`.
+Weights: 400, 500 and 600, the ones IBM Plex Sans and Mono ship bundled (since 33.20 the UI face is Atkinson Hyperlegible Next, bundled with the same three); `bold` only for Hive Mono in code (the syntax tokens, the completion list's matched letters). Two rules asked for 700: the bell's count, in IBM Plex Sans, which the browser drew as a synthesized bold of 600, now asks for 600; the completion list's matched letters, in Hive Mono, which has a bold, ask for `bold`.
 
 ### Colours and their contrast
 

@@ -6,6 +6,9 @@ import { cssVar, ONE_LIGHT, pickTheme, THEMES } from "./theme";
 // service's: the built-ins (every variable as the service writes it), a theme of yours, one
 // that can't be used, a live edit of a theme's file, and "Theme: Select…" in the palette.
 
+/** A new install's theme, Hive Dark (33.20): what the mock service shows first. */
+const NEW_INSTALL_BG = THEMES["hive-dark"]?.vars["--bg"];
+
 /** Terminal 1's colours, line height and font, read from the page's own terminal manager. */
 function terminal(page: Page) {
   return page.evaluate(async () => {
@@ -23,7 +26,7 @@ async function appearance(page: Page) {
   await tree.getByRole("button", { name: "fix-login" }).click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
-  await expect.poll(async () => (await terminal(page)).background).toBe("#282c33");
+  await expect.poll(async () => (await terminal(page)).background).toBe(NEW_INSTALL_BG);
   await page.keyboard.press(`${mod}+Comma`);
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("button", { name: "Appearance" }).click();
@@ -69,6 +72,8 @@ test("a theme of yours applies whole: the page, the terminal, its hints and warn
   expect((await terminal(page)).lineHeight).toBe(1.2);
   // Its file's own text, as text.
   await expect(dialog.getByText("dusk.json: colors.bgg is not a theme key")).toBeVisible();
+  // On One Dark, not Hive's pair: the identity's hint, a line, never a refusal (33.20).
+  await expect(dialog.getByText(/^Hive's own colors .* come with Hive Dark and Hive Light/)).toBeVisible();
   const warnings = dialog.getByText("3 contrast warnings");
   await warnings.click();
   await expect(dialog.getByText("colors.text-3 on colors.panel: 1.59:1, needs 3:1")).toBeVisible();
@@ -124,7 +129,7 @@ test("Theme: Select… previews each theme the arrows reach, and Esc goes back",
   await picker.screenshot({ path: "target/30.5d/palette-one-light.png" });
   await page.keyboard.press("Escape");
   await expect(picker).toBeHidden();
-  await expect.poll(() => cssVar(page, "--bg")).toBe("#282c33");
+  await expect.poll(() => cssVar(page, "--bg")).toBe(NEW_INSTALL_BG);
   // Enter keeps the one reached.
   await page.keyboard.press(`${mod}+Shift+P`);
   await page.keyboard.type("Theme: Select");

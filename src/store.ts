@@ -304,7 +304,10 @@ export const NO_SCRIPTS: ProjectScripts = { setup: null, run: [], archive: null 
 export const scriptsOf = (settings: Settings, id: string | undefined): ProjectScripts =>
   (id !== undefined && settings.projects[id]?.scripts) || NO_SCRIPTS;
 
-/** The service's defaults, used until its `settings` arrive. */
+/**
+ * The service's settings with no settings file, a new install's (`settings::new_install`: the
+ * defaults on Hive Dark and Hive Light, 33.20), used until its `settings` arrive.
+ */
 export const DEFAULT_SETTINGS: Settings = {
   terminal: {
     font_family: null,
@@ -318,9 +321,9 @@ export const DEFAULT_SETTINGS: Settings = {
     shell: "default",
   },
   appearance: {
-    theme: "one-dark",
-    dark_theme: "one-dark",
-    light_theme: "one-light",
+    theme: "hive-dark",
+    dark_theme: "hive-dark",
+    light_theme: "hive-light",
     diff_colors: "standard",
   },
   notifications: { volume: 100, bounce: true, menu_bar: true, command_secs: 10 },

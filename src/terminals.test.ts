@@ -29,7 +29,7 @@ import { shownTerminals } from "./tabs";
 import { transport } from "./transport";
 import { agentStatus } from "./transport/mock";
 import { MOCK_SHARED_TERMINALS } from "./transport/mockShared";
-import { mockThemes, ONE_DARK, ONE_LIGHT } from "./transport/mockThemes";
+import { HIVE_DARK, HIVE_LIGHT, mockThemes, ONE_DARK, ONE_LIGHT } from "./transport/mockThemes";
 
 detachAfterAll();
 
@@ -252,12 +252,13 @@ test("new settings apply at once to open terminals, and the shown one refits", a
   expect(fit).toHaveBeenCalledTimes(2);
   theme({ theme: "one-dark" });
   expect(term.options.theme?.background).toBe("#282c33");
-  // System: the terminals follow the system's appearance as it changes (18.33).
+  // System: the terminals follow the system's appearance as it changes (18.33), here between
+  // a new install's Hive Dark and Hive Light (33.20).
   theme({ theme: "system" });
   setSystemAppearance("light");
-  expect(term.options.theme?.background).toBe("#f0f0ee");
+  expect(term.options.theme?.background).toBe(HIVE_LIGHT.terminal.colors.background as string);
   setSystemAppearance("dark");
-  expect(term.options.theme?.background).toBe("#282c33");
+  expect(term.options.theme?.background).toBe(HIVE_DARK.terminal.colors.background as string);
   fit.mockRestore();
   // No terminal shown: nothing to refit. No font set: the theme's (Q4).
   showTerminal(null);

@@ -42,7 +42,7 @@ followSessionFocus();
 watchColorScheme(setSystemAppearance);
 placeDialogs(document.body);
 // Before the first render: the last run's look (18.33, checked by `savedLook`; else the style
-// sheet's One Dark), then the service's theme as it comes; and macOS' own scrollbars and cursor.
+// sheet's Hive Dark), then the service's theme as it comes; and macOS' own scrollbars and cursor.
 showSavedLook();
 export const stopTheme = followTheme();
 if (isMac()) document.documentElement.dataset.mac = "";

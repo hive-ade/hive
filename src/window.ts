@@ -150,7 +150,7 @@ type Appearance = "dark" | "light";
  * controls) in the theme's `appearance`, and its `--bg` (`background`) behind the page, so a
  * resize or full screen shows no other colour. The `theme` setting "system" leaves the
  * appearance to the system (a forced one would also be what `prefers-color-scheme` reports).
- * The config starts on One Dark's, the default theme, so the launch shows no white. Outside
+ * The config starts on Hive Dark's, a new install's theme, so the launch shows no white. Outside
  * Tauri nothing.
  */
 export function nativeTheme(theme: string, appearance: Appearance, background?: string): void {

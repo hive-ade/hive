@@ -17,7 +17,7 @@ import {
   shownTheme,
   showSavedLook,
 } from "./theme";
-import { mockThemes, ONE_DARK, ONE_LIGHT } from "./transport/mockThemes";
+import { HIVE_DARK, mockThemes, ONE_DARK, ONE_LIGHT } from "./transport/mockThemes";
 import { watchColorScheme } from "./window";
 
 // 30.5d: the theme the service resolved, applied in one <style>, kept for the launch (§8).
@@ -272,8 +272,9 @@ test("the system's appearance is followed live (prefers-color-scheme)", () => {
 });
 
 // The drift guard (§8): the style sheet's `:root`, the look before the service answers, is
-// One Dark's as the service resolves it (also checked in Rust, `hive::theme`'s tests).
-test("styles.css's :root is One Dark's every variable", () => {
+// Hive Dark's, a new install's (33.20), as the service resolves it (also checked in Rust,
+// `hive::theme`'s tests).
+test("styles.css's :root is Hive Dark's every variable", () => {
   const css = readFileSync(join(import.meta.dir, "styles.css"), "utf8");
   const root = css.slice(
     css.indexOf("\n:root {\n"),
@@ -288,8 +289,8 @@ test("styles.css's :root is One Dark's every variable", () => {
     const [r, g, b, a] = rgba.slice(1).map(Number) as [number, number, number, number];
     return `#${[r, g, b, Math.round(a * 255)].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
   };
-  for (const [name, value] of Object.entries(ONE_DARK.vars)) {
+  for (const [name, value] of Object.entries(HIVE_DARK.vars)) {
     expect(hex(declared.get(name) ?? "missing"), name).toBe(value);
   }
-  expect(declared.size).toBe(Object.keys(ONE_DARK.vars).length);
+  expect(declared.size).toBe(Object.keys(HIVE_DARK.vars).length);
 });
