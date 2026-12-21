@@ -52,14 +52,13 @@ pub struct Store {
 static ASIDE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Store {
-    /// Loads `file`. A missing file is the defaults; an unreadable or invalid one is the
-    /// defaults too, with a warning for the app, and stays untouched until the user saves.
+    /// Loads `file`. A missing file is a new install's settings ([`new_install`]); an
+    /// unreadable or invalid one is the defaults, with a warning for the app, and stays
+    /// untouched until the user saves.
     pub fn load(file: PathBuf) -> Self {
         let (current, selected) = match read(&file) {
             Ok((settings, selected)) => ((settings, None), selected),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                ((Settings::default(), None), None)
-            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => ((new_install(), None), None),
             Err(err) => {
                 let warning = format!(
                     "Ignoring {}: {err}. Using the defaults until the settings are saved.",
@@ -506,6 +505,17 @@ const OLD_FONT_DEFAULTS: [&str; 2] = [
 ];
 /// The terminal font size Hive shipped before themes; a file holding it gets the theme's.
 const OLD_FONT_SIZE_DEFAULT: u32 = 13;
+
+/// The settings of a new install, one with no settings file (33.20): the defaults, on Hive Dark
+/// and Hive Light. A file that is there keeps its theme: the keys it does not name are the
+/// defaults', One Dark and One Light.
+pub fn new_install() -> Settings {
+    let mut settings = Settings::default();
+    settings.appearance.theme = hive_protocol::theme::HIVE_DARK.into();
+    settings.appearance.dark_theme = hive_protocol::theme::HIVE_DARK.into();
+    settings.appearance.light_theme = hive_protocol::theme::HIVE_LIGHT.into();
+    settings
+}
 
 /// The settings in `file`, and its `claude.account` when it has one (the account selected
 /// before 22.5; `Some(None)`: the default one, or a folder no account has).
@@ -977,9 +987,17 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_is_the_defaults_without_a_warning() {
+    fn a_missing_file_is_a_new_installs_settings_without_a_warning() {
         let (_tmp, store) = store();
-        assert_eq!(store.get(), (Settings::default(), None));
+        assert_eq!(store.get(), (new_install(), None));
+        // A new install starts on Hive Dark and Hive Light (33.20), and differs from the
+        // defaults in nothing else.
+        let mut expected = Settings::default();
+        expected.appearance.theme = "hive-dark".into();
+        expected.appearance.dark_theme = "hive-dark".into();
+        expected.appearance.light_theme = "hive-light".into();
+        assert_eq!(new_install(), expected);
+        assert_eq!(check(&new_install()), Ok(()));
         assert_eq!(store.silence(), Duration::from_secs(5));
         assert!(store.keep_awake());
     }
@@ -1213,7 +1231,8 @@ mod tests {
         let file = tmp.path().join("hive/settings.json");
         assert_eq!(store.file(), file);
         assert_eq!(store.ensure_file().unwrap(), file);
-        assert_eq!(Store::load(file.clone()).get(), (Settings::default(), None));
+        // The file written is the new install's: it names Hive Dark, and keeps it.
+        assert_eq!(Store::load(file.clone()).get(), (new_install(), None));
         std::fs::write(&file, "{").unwrap();
         assert_eq!(store.ensure_file().unwrap(), file);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{");
@@ -1505,7 +1524,7 @@ mod tests {
             store.set(settings),
             Err("notifications.volume must be between 0 and 100 (got 101)".into())
         );
-        assert_eq!(store.get(), (Settings::default(), None));
+        assert_eq!(store.get(), (new_install(), None));
         assert!(!tmp.path().join("hive").exists());
     }
 
@@ -1522,7 +1541,7 @@ mod tests {
             err.ends_with("the settings are larger than 262144 bytes"),
             "{err}"
         );
-        assert_eq!(store.get().0, Settings::default());
+        assert_eq!(store.get().0, new_install());
     }
 
     #[test]

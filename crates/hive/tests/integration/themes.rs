@@ -96,14 +96,16 @@ async fn the_themes_follow_their_folder_and_the_settings() {
     let start = [
         ("one-dark", 0),
         ("one-light", 0),
+        ("hive-dark", 0),
+        ("hive-light", 0),
         ("broken", 1),
         ("dusk", 0),
     ];
     assert_eq!(listed(app.theme_control().await), ids(&start));
-    assert_eq!(shown_dark(app.theme_control().await).id, "one-dark");
+    assert_eq!(shown_dark(app.theme_control().await).id, "hive-dark");
 
     // A theme that is not there is refused, nothing saved; one that is, shown.
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.appearance.theme = "dawn".into();
     let refused = Control::SettingsFailed {
         message: "No theme dawn in ~/.hive/themes".into(),
@@ -135,7 +137,13 @@ async fn the_themes_follow_their_folder_and_the_settings() {
     // The theme in use deleted: the list without it, and its fallback with the problem; the
     // setting is kept, so saving another one is not refused.
     std::fs::remove_file(&dusk).unwrap();
-    let start_gone = [("one-dark", 0), ("one-light", 0), ("broken", 1)];
+    let start_gone = [
+        ("one-dark", 0),
+        ("one-light", 0),
+        ("hive-dark", 0),
+        ("hive-light", 0),
+        ("broken", 1),
+    ];
     assert_eq!(listed(app.theme_control().await), ids(&start_gone));
     let fallback = shown_dark(app.theme_control().await);
     assert_eq!((fallback.id.as_str(), fallback.fallback), ("dusk", true));
@@ -169,6 +177,8 @@ async fn the_themes_follow_their_folder_and_the_settings() {
     let made = [
         ("one-dark", 0),
         ("one-light", 0),
+        ("hive-dark", 0),
+        ("hive-light", 0),
         ("broken", 1),
         ("dawn", 0),
     ];
@@ -246,9 +256,14 @@ async fn a_themes_folder_that_cannot_be_made_or_watched_leaves_the_built_ins() {
     std::os::unix::fs::symlink(env.path("nowhere"), &dir).unwrap();
     let mut daemon = env.daemon();
     let mut app = env.connect(Role::App).await;
-    let built_ins = [("one-dark", 0), ("one-light", 0)];
+    let built_ins = [
+        ("one-dark", 0),
+        ("one-light", 0),
+        ("hive-dark", 0),
+        ("hive-light", 0),
+    ];
     assert_eq!(listed(app.theme_control().await), ids(&built_ins));
-    assert_eq!(shown_dark(app.theme_control().await).id, "one-dark");
+    assert_eq!(shown_dark(app.theme_control().await).id, "hive-dark");
     let (path, at, error) = target(&mut app, Control::OpenThemesFolder).await;
     assert_eq!((path.as_str(), at), ("themes", None));
     assert!(error.is_some());
@@ -270,10 +285,15 @@ async fn a_remote_service_has_no_themes() {
     let mut app = env.connect(Role::App).await;
     // No `themes` nor `theme` after the settings; the list asked for is the built-ins'.
     app.send(0, Control::ListThemes).await;
-    let built_ins = [("one-dark", 0), ("one-light", 0)];
+    let built_ins = [
+        ("one-dark", 0),
+        ("one-light", 0),
+        ("hive-dark", 0),
+        ("hive-light", 0),
+    ];
     assert_eq!(listed(app.theme_control().await), ids(&built_ins));
     // Its theme settings are not checked, and no theme follows them.
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.appearance.theme = "dawn".into();
     assert!(matches!(
         save(&mut app, settings).await,

@@ -26,8 +26,8 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use hive_protocol::theme::{
-    Appearance, ContrastWarning, ONE_DARK, ONE_LIGHT, ResolvedTheme, SYSTEM, Shown, ThemeInfo,
-    ThemePlugin, ThemeTerminal,
+    Appearance, ContrastWarning, HIVE_DARK, HIVE_LIGHT, ONE_DARK, ONE_LIGHT, ResolvedTheme, SYSTEM,
+    Shown, ThemeInfo, ThemePlugin, ThemeTerminal,
 };
 use hive_protocol::{AppearanceSettings, Control};
 use serde_json::Value as Json;
@@ -57,10 +57,14 @@ pub const NOTE_LIMIT: usize = 32;
 /// [`THEME_LIMIT`] + [`NOTE_LIMIT`], written out: a mutated sum would keep more unseen.
 const KEPT_IDS: usize = 96;
 
-/// The built-ins (#23), the roots of every chain.
-const BUILTINS: [(&str, &str); 2] = [
+/// The built-ins (#23), the roots of every chain. One Dark and One Light come first, at their
+/// appearance's index: they are what a theme with no `extends` is on top of, and what a theme
+/// that cannot be used falls back to. Hive Dark and Hive Light (33.20) set every key themselves.
+const BUILTINS: [(&str, &str); 4] = [
     (ONE_DARK, include_str!("../themes/one-dark.json")),
     (ONE_LIGHT, include_str!("../themes/one-light.json")),
+    (HIVE_DARK, include_str!("../themes/hive-dark.json")),
+    (HIVE_LIGHT, include_str!("../themes/hive-light.json")),
 ];
 
 /// A checked value.
@@ -103,7 +107,7 @@ struct Unusable {
 /// Every theme: the built-ins, the folder's files and the plugins', each parsed once.
 #[derive(Debug, Clone)]
 pub struct Catalog {
-    builtins: [Layer; 2],
+    builtins: [Layer; BUILTINS.len()],
     files: BTreeMap<String, Result<Layer, Unusable>>,
     /// The plugins' themes, by id, with their plugin.
     owners: BTreeMap<String, ThemePlugin>,
@@ -523,7 +527,7 @@ impl Layer {
     }
 }
 
-/// The built-in `id`'s index (its appearance's), if it is one.
+/// The built-in `id`'s index in [`BUILTINS`], if it is one.
 fn builtin(id: &str) -> Option<usize> {
     BUILTINS.iter().position(|(builtin, _)| *builtin == id)
 }

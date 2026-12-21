@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use hive_protocol::{
     CodeChange, CodeRange, CodeServerSetting, CodeSource, CodeState, CompletionItem, Control,
-    DefinitionLocation, DiffBase, ProjectSettings, ReferenceFile, ReferenceMatch, Settings,
+    DefinitionLocation, DiffBase, ProjectSettings, ReferenceFile, ReferenceMatch,
 };
 use serde_json::{Value, json};
 
@@ -97,7 +97,7 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
     let refused = format!("{root} is not a worktree of a followed project");
     assert_eq!(app.control().await.1, Control::Error { message: refused });
     follow(&mut app, &root).await;
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.code.servers = vec![CodeServerSetting {
         language: "fake".into(),
         files: vec!["*.fk".into()],
@@ -249,7 +249,7 @@ async fn an_apps_files_are_closed_at_their_server_when_it_drops() {
     let mut daemon = repo.env.daemon();
     let mut app = repo.env.app().await;
     follow(&mut app, &root).await;
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.code.servers = vec![CodeServerSetting {
         language: "fake".into(),
         files: vec!["*.fk".into()],
@@ -281,7 +281,7 @@ async fn an_open_files_outline_is_its_servers_symbols() {
     let mut daemon = repo.env.daemon();
     let mut app = repo.env.app().await;
     follow(&mut app, &root).await;
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.code.servers = vec![CodeServerSetting {
         language: "fake".into(),
         files: vec!["*.fk".into()],
@@ -362,7 +362,7 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
             (name.starts_with("typescript-") && path.join("lib/tsc").is_file()).then_some(path)
         })
     });
-    let settings = Settings::default();
+    let settings = hive::settings::new_install();
     let empty = std::ffi::OsStr::new("");
     let Some(installed) = installed else {
         // Not installed: no server is found in a project without it either.
@@ -389,7 +389,7 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     let running = manager.clone();
     let driving = tokio::spawn(async move { running.run(driver).await });
     let worktree = root.to_string_lossy().into_owned();
-    let mut allowed = Settings::default();
+    let mut allowed = hive::settings::new_install();
     allowed.projects.insert(
         worktree.clone(),
         ProjectSettings {
@@ -479,7 +479,7 @@ async fn a_hover_is_answered_with_the_servers_markdown_or_nothing() {
     let mut daemon = repo.env.daemon();
     let mut app = repo.env.app().await;
     follow(&mut app, &root).await;
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.code.servers = vec![CodeServerSetting {
         language: "fake".into(),
         files: vec!["*.fk".into()],
@@ -543,7 +543,7 @@ async fn completions_and_an_items_docs_are_answered_from_the_server() {
     let mut daemon = repo.env.daemon();
     let mut app = repo.env.app().await;
     follow(&mut app, &root).await;
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.code.servers = vec![CodeServerSetting {
         language: "fake".into(),
         files: vec!["*.fk".into()],
@@ -685,7 +685,7 @@ async fn occurrences_are_asked_of_the_server_and_cancelled_by_their_id() {
     let daemon = repo.env.daemon();
     let mut app = repo.env.app().await;
     follow(&mut app, &root).await;
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.code.servers = vec![CodeServerSetting {
         language: "fake".into(),
         files: vec!["*.fk".into()],
@@ -762,7 +762,7 @@ async fn references_and_definitions_come_from_the_server_or_the_worktrees_text()
     let daemon = repo.env.daemon();
     let mut app = repo.env.app().await;
     follow(&mut app, &root).await;
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.code.servers = vec![CodeServerSetting {
         language: "fake".into(),
         files: vec!["*.fk".into()],

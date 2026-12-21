@@ -11,7 +11,7 @@ use hive_protocol::plugin::{
     PluginSource,
 };
 use hive_protocol::theme::{Appearance, Shown};
-use hive_protocol::{CodeState, Control, Role, Settings};
+use hive_protocol::{CodeState, Control, Role};
 use serde_json::json;
 
 use crate::code::{fake_server, follow, open, reaches, wait_logged};
@@ -81,7 +81,7 @@ async fn a_plugins_theme_is_listed_and_shown_and_its_server_runs_in_an_allowed_p
     );
     assert_eq!(shown.vars["--accent"], "#a626a4");
     // Set again, it is a theme too (back to One Dark first).
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     app.send(
         0,
         Control::SetSettings {
@@ -410,7 +410,7 @@ async fn a_remote_service_has_no_plugins() {
     let mut app = env.connect(Role::App).await;
     // Nothing of the plugins before the answer to a request sent after connecting, nor a layout
     // for saved settings that change it (31.2e).
-    let mut settings = hive_protocol::Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.layout.0 = json!([{"hide": "titlebar.update"}]);
     app.send(0, Control::SetSettings { settings }).await;
     app.send(0, Control::ListThemes).await;
@@ -536,7 +536,7 @@ async fn the_layout_merges_the_plugins_then_the_settings() {
     );
     assert_eq!(problems, ["layout[2].hide: no plugin in use has nowhere.x"]);
     // A saved `layout` sends it again: the plugin's alone.
-    let settings = hive_protocol::Settings::default();
+    let settings = hive::settings::new_install();
     app.send(0, Control::SetSettings { settings }).await;
     // An app that connected while the plugins were read may get the merged one twice (on
     // connecting, and as what changed).
@@ -569,7 +569,7 @@ async fn saved_settings_that_leave_the_layout_as_it_was_send_no_layout() {
     let mut app = env.connect(Role::App).await;
     assert_eq!(layout(app.layout_control().await), (vec![], vec![]));
     // Another setting saved: its answer, and no layout before the answer to a later request.
-    let mut settings = hive_protocol::Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.agents.silence_secs = 9;
     app.send(0, Control::SetSettings { settings }).await;
     app.send(0, Control::ListThemes).await;
@@ -582,7 +582,7 @@ async fn saved_settings_that_leave_the_layout_as_it_was_send_no_layout() {
         }
     }
     // The layout changed: it is sent.
-    let mut settings = hive_protocol::Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.layout.0 = json!([{"hide": "titlebar.update"}]);
     app.send(0, Control::SetSettings { settings }).await;
     let (changes, _) = layout(app.layout_control().await);

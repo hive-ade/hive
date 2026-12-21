@@ -57,7 +57,7 @@ async fn terminals_get_their_projects_space_account_and_every_accounts_sessions_
     app.input(1, echo).await;
     app.output_until(1, "[]").await;
 
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.claude.accounts.push(Account {
         name: "Work".into(),
         config_dir: work.clone(),
@@ -107,7 +107,7 @@ async fn terminals_get_their_projects_space_account_and_every_accounts_sessions_
 
     // An account a space uses cannot be removed, naming the space.
     let removed = Control::SetSettings {
-        settings: Settings::default(),
+        settings: hive::settings::new_install(),
     };
     let refused = Control::SettingsFailed {
         message: "Work is the Claude account of the space Work: choose another one for it first"
@@ -200,7 +200,7 @@ async fn the_spaces_claude_folders_become_accounts_once() {
         {"id": "space-2", "name": "Work too", "env": {"claude_config_dir": work}},
     ]});
     std::fs::write(&file, spaces.to_string()).unwrap();
-    let mut expected = Settings::default();
+    let mut expected = hive::settings::new_install();
     expected.claude.accounts.push(Account {
         name: "Work".into(),
         config_dir: work.clone(),
@@ -406,7 +406,7 @@ async fn each_account_says_whether_it_logged_in() {
     std::fs::create_dir_all(&tools).unwrap();
     let mut daemon = repo.env.daemon_on_path(&tools);
     let mut app = repo.env.connect(Role::App).await;
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.claude.accounts.push(Account {
         name: "Work".into(),
         config_dir: work.clone(),
@@ -463,7 +463,7 @@ async fn a_session_moves_into_another_accounts_folder() {
     let mut app = repo.env.connect(Role::App).await;
     let added = request(&mut app, Control::AddProject { path: root.clone() }).await;
     assert!(matches!(added, Control::ProjectAdded { .. }), "{added:?}");
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.claude.accounts.push(Account {
         name: "Work".into(),
         config_dir: work.clone(),
@@ -807,7 +807,7 @@ async fn resume(
 /// Settings with the account `Work` (its folder `work`), sessions shared or not, saved; and
 /// the space's account made that one.
 async fn work_account(app: &mut Conn, work: &str, share_sessions: bool) {
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.claude.accounts.push(Account {
         name: "Work".into(),
         config_dir: work.into(),

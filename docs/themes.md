@@ -1,6 +1,6 @@
 # Themes
 
-Hive ships two themes, **One Dark** and **One Light**. You can make your own: a theme is a small JSON file that names a theme to start from and sets only what it changes. Colors, the terminal's palette, fonts, text sizes, spacing, row heights, radii and border widths are all theme keys. Hive applies a theme file as soon as you save it.
+Hive ships four themes: **Hive Dark** and **Hive Light**, its own, which a new install starts on, and **One Dark** and **One Light**. An install that already has a settings file keeps the theme it shows. You can make your own: a theme is a small JSON file that names a theme to start from and sets only what it changes. Colors, the terminal's palette, fonts, text sizes, spacing, row heights, radii and border widths are all theme keys. Hive applies a theme file as soon as you save it.
 
 ## Where themes live
 
@@ -14,7 +14,7 @@ The service makes the folder when it starts. Themes belong to this computer, lik
 A theme's **id** is its file name without `.json`: lower case letters, digits, `.`, `_` and `-`, starting with a letter or a digit, at most 64 characters (`dusk.json` is the theme `dusk`). Other files in the folder are not themes:
 
 - a `.json` file whose name is not an id (`Dusk.json`) is listed as a problem under the Theme setting;
-- `one-dark.json` and `one-light.json` are refused: those ids are the built-ins';
+- `one-dark.json`, `one-light.json`, `hive-dark.json` and `hive-light.json` are refused: those ids are the built-ins';
 - hidden files and files not ending in `.json` are ignored;
 - only the first 64 themes, by id, are read; the rest are named in a problem.
 
@@ -53,7 +53,7 @@ A theme file is one JSON object (no comments, no trailing commas), at most 64 Ki
 |---|---|---|
 | `name` | text, 1–64 characters, no control characters | Shown in Settings and the palette. Default: the id |
 | `appearance` | `"dark"` or `"light"` | Required without `extends`; inherited from the parent otherwise. Sets the native controls and scrollbars, the window's look, the font smoothing, the editor's dark or light mode, and which built-in is shown when the theme can't be used |
-| `extends` | a theme id | The theme this one starts from: a built-in (`one-dark`, `one-light`) or another of your files. Unset: the built-in of `appearance` |
+| `extends` | a theme id | The theme this one starts from: a built-in (`one-dark`, `one-light`, `hive-dark`, `hive-light`) or another of your files. Unset: One Dark or One Light, as `appearance` says |
 | `$schema` | anything | Ignored, for editors that read it |
 
 Every other top-level key is a section (`colors`, `syntax`, `terminal`, …), an object of keys. A theme sets only the keys it changes; every other key is its parent's, key by key (a section is merged, never replaced), down to a built-in. So every theme is complete, and this is a whole theme:
@@ -78,7 +78,7 @@ No references and no arithmetic: a value is always a literal, never another key'
 
 ## Every key
 
-Each key sets one CSS variable of the app (`colors.bg` sets `--bg`), or a field of the terminal. Their values in the built-ins are in [One Dark's file](../crates/hive/themes/one-dark.json) and [One Light's](../crates/hive/themes/one-light.json); the [UI reference](ui-reference.md) shows where each variable is used.
+Each key sets one CSS variable of the app (`colors.bg` sets `--bg`), or a field of the terminal. Their values in the built-ins are in [One Dark's file](../crates/hive/themes/one-dark.json), [One Light's](../crates/hive/themes/one-light.json), [Hive Dark's](../crates/hive/themes/hive-dark.json) and [Hive Light's](../crates/hive/themes/hive-light.json); the [UI reference](ui-reference.md) shows where each variable is used.
 
 ### `colors`
 
@@ -354,7 +354,7 @@ Hive checks the theme's colors against WCAG 2 AA and lists what falls short unde
 
 Not checked: `colors.text-4` (separators and line numbers), borders and lines, the terminal's 16 ANSI colors (programs choose them). Translucent text is laid over its surface first. A translucent surface can't be judged without what is under it: a pair on one (other than the diff's line backgrounds and `diff.hunk`, which are laid over `colors.bg`) gets a warning shown as "translucent". The ratio shown is rounded down, so a failing pair never reads as passing.
 
-One Light passes every check. One Dark keeps three pairs as they are, its look being Hive's reference, and they give no warning while both colors are still One Dark's: `colors.text-2` on `colors.selected`, and `syntax.name` and `syntax.comment` on `colors.bg`.
+One Light, Hive Dark and Hive Light pass every check. One Dark keeps three pairs as they are, its look being Hive's reference, and they give no warning while both colors are still One Dark's: `colors.text-2` on `colors.selected`, and `syntax.name` and `syntax.comment` on `colors.bg`.
 
 ## Live reload
 

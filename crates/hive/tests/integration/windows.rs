@@ -11,7 +11,7 @@ use futures_util::{SinkExt, StreamExt};
 use hive::paths::Paths;
 use hive_protocol::{
     AgentState, Control, Frame, FrameCodec, FrameType, ProjectScripts, ProjectSettings, Role,
-    SessionWindow, Settings, TerminalShell,
+    SessionWindow, TerminalShell,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
@@ -236,7 +236,7 @@ async fn the_service_serves_the_app_over_its_pipe_and_ends_with_it() {
     };
     app.wait_for(0, welcome).await;
     let settings = Control::Settings {
-        settings: Default::default(),
+        settings: hive::settings::new_install(),
         problems: Vec::new(),
     };
     app.wait_for(0, settings).await;
@@ -312,7 +312,7 @@ async fn the_service_serves_the_app_over_its_pipe_and_ends_with_it() {
         (TerminalShell::Default, "echo back", "back"),
     ];
     for (channel, (shell, line, shown)) in (2..).zip(chosen) {
-        let mut settings = Settings::default();
+        let mut settings = hive::settings::new_install();
         settings.terminal.shell = shell;
         let set = Control::SetSettings {
             settings: settings.clone(),
@@ -508,7 +508,7 @@ async fn with_worktree(env: &Env, shell: TerminalShell, archive: String) -> (Chi
     let Some(Control::ProjectAdded { project }) = app.until(0, "the project", added).await else {
         unreachable!()
     };
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.terminal.shell = shell;
     let scripts = ProjectScripts {
         archive: Some(archive),

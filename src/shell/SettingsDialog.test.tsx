@@ -228,6 +228,8 @@ test("the Theme select: System, the built-ins, your themes, then each plugin's (
       options: [
         { value: "one-dark", label: "One Dark" },
         { value: "one-light", label: "One Light" },
+        { value: "hive-dark", label: "Hive Dark" },
+        { value: "hive-light", label: "Hive Light" },
       ],
     },
     {
@@ -253,7 +255,7 @@ test("the Theme select: System, the built-ins, your themes, then each plugin's (
   fireEvent.mouseDown(screen.getByRole("combobox", { name: "Theme" }));
   const groups = screen.getAllByRole("group").map((g) => g.textContent);
   expect(groups).toEqual([
-    "Built-inOne DarkOne Light",
+    "Built-inOne DarkOne LightHive DarkHive Light",
     "Your themesBroken (dark, 1 problem)Dusk (dark)",
     "Dusk Pack (dusk-pack)Dawn (light)",
   ]);
@@ -312,8 +314,13 @@ test("System shows a Dark theme and a Light theme select, each of its appearance
     fireEvent.keyDown(screen.getByRole("combobox", { name }), { key: "Escape" });
     return shown;
   };
-  expect(options("Dark theme")).toEqual(["One Dark", "Broken (dark, 1 problem)", "Dusk (dark)"]);
-  expect(options("Light theme")).toEqual(["One Light", "Dawn (light)"]);
+  expect(options("Dark theme")).toEqual([
+    "One Dark",
+    "Hive Dark",
+    "Broken (dark, 1 problem)",
+    "Dusk (dark)",
+  ]);
+  expect(options("Light theme")).toEqual(["One Light", "Hive Light", "Dawn (light)"]);
   fireEvent.mouseDown(screen.getByRole("combobox", { name: "Dark theme" }));
   fireEvent.click(screen.getByRole("option", { name: "Dusk (dark)" }));
   await waitFor(() => expect(settings().appearance.dark_theme).toBe("dusk"));

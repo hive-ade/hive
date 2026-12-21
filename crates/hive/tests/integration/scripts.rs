@@ -1,5 +1,5 @@
 use hive_protocol::{
-    Control, DiffBase, ProjectScripts, ProjectSettings, Role, RunScript, ScriptSource, Settings,
+    Control, DiffBase, ProjectScripts, ProjectSettings, Role, RunScript, ScriptSource,
 };
 
 use crate::common::Conn;
@@ -91,7 +91,7 @@ async fn the_archive_script_runs_before_a_removal_and_can_cancel_it() {
          if [ -e stop ]; then echo refused; exit 4; fi",
         log.display()
     );
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     let scripts = ProjectScripts {
         archive: Some(archive),
         ..Default::default()
@@ -196,7 +196,7 @@ async fn git_and_scripts_get_the_users_login_path_once_it_is_known() {
         "hive-login-tool >> '{}' || echo missing >> '{0}'",
         log.display()
     );
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     let scripts = ProjectScripts {
         archive: Some(archive),
         ..Default::default()
@@ -306,7 +306,7 @@ async fn a_worktrees_scripts_come_from_the_settings_then_its_repository_and_foll
 
     // A settings script comes first and replaces the repository's of the same name; the app,
     // which has this worktree's scripts, gets them again.
-    let mut settings = hive_protocol::Settings::default();
+    let mut settings = hive::settings::new_install();
     let scripts = ProjectScripts {
         run: vec![RunScript {
             name: "dev".into(),

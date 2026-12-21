@@ -123,7 +123,7 @@ fn the_built_ins_have_no_problem_no_hint_and_only_their_accepted_warnings() {
 fn the_built_ins_keep_the_floors_33_19_set() {
     const SURFACES: [&str; 5] = ["--bg", "--panel", "--bar", "--hover", "--selected"];
     let catalog = Catalog::default();
-    for id in [ONE_DARK, ONE_LIGHT] {
+    for id in [ONE_DARK, ONE_LIGHT, HIVE_DARK, HIVE_LIGHT] {
         let theme = resolve(&catalog, id);
         let ratio = |text: &str, on: &str| {
             let colour = |var: &str| contrast::parse_hex(&theme.vars[var]).unwrap();
@@ -161,23 +161,27 @@ fn the_built_ins_keep_the_floors_33_19_set() {
             Vec::<String>::new()
         );
     }
-    // #3: One Light's state and git colours, drawn as icons, are 3:1 on every surface.
-    let light = resolve(&catalog, ONE_LIGHT);
-    let marks = light
-        .vars
-        .keys()
-        .filter(|var| var.starts_with("--state-") || var.starts_with("--git-"));
+    // #3: One Light's state and git colours, drawn as icons, are 3:1 on every surface; Hive
+    // Dark's and Hive Light's too (33.20).
     let mut under = Vec::new();
-    for mark in marks {
-        for on in SURFACES {
-            let colour = |var: &str| contrast::parse_hex(&light.vars[var]).unwrap();
-            let ratio = contrast::ratio(colour(mark), colour(on)).unwrap();
-            if ratio < 3.0 {
-                under.push(format!("{mark} on {on} {ratio:.2}"));
+    for id in [ONE_LIGHT, HIVE_DARK, HIVE_LIGHT] {
+        let theme = resolve(&catalog, id);
+        let marks = theme
+            .vars
+            .keys()
+            .filter(|var| var.starts_with("--state-") || var.starts_with("--git-"));
+        for mark in marks {
+            for on in SURFACES {
+                let colour = |var: &str| contrast::parse_hex(&theme.vars[var]).unwrap();
+                let ratio = contrast::ratio(colour(mark), colour(on)).unwrap();
+                if ratio < 3.0 {
+                    under.push(format!("{id}: {mark} on {on} {ratio:.2}"));
+                }
             }
         }
     }
     assert_eq!(under, Vec::<String>::new());
+    let light = resolve(&catalog, ONE_LIGHT);
     // The colours the human approved, as the app is given them.
     let dark = resolve(&catalog, ONE_DARK);
     assert_eq!(dark.vars["--text-3"], "#9a9eab");
@@ -198,6 +202,128 @@ fn the_built_ins_keep_the_floors_33_19_set() {
     assert_eq!(
         approved.map(|(var, _)| (var, light.vars[var].as_str())),
         approved
+    );
+}
+
+/// Hive Dark and Hive Light (33.20, `docs/review/design/identity.md` §5): built-ins that set
+/// every key themselves, with no pair under its floor, no problem and no hint; the colours are
+/// the R sheet's, three state colours (neutral, amber, red) and a frame without an accent.
+#[test]
+fn hive_dark_and_hive_light_are_whole_built_ins_at_the_floors() {
+    let catalog = Catalog::default();
+    let one = resolve(&catalog, ONE_DARK);
+    for (id, name, appearance) in [
+        (HIVE_DARK, "Hive Dark", Appearance::Dark),
+        (HIVE_LIGHT, "Hive Light", Appearance::Light),
+    ] {
+        let theme = catalog.resolve(id, Appearance::Dark);
+        assert_eq!(
+            (theme.id.as_str(), theme.name.as_str(), theme.appearance),
+            (id, name, appearance)
+        );
+        assert!(!theme.fallback, "{id}");
+        assert_eq!(theme.problems, Vec::<String>::new(), "{id}");
+        assert_eq!(theme.hints, Vec::<String>::new(), "{id}");
+        assert_eq!(theme.warnings, Vec::<ContrastWarning>::new(), "{id}");
+        // Every key of the table is its own: nothing is taken from One Dark.
+        let own = builtin_values(id);
+        let missing: Vec<&str> = builtin_values(ONE_DARK)
+            .into_keys()
+            .filter(|path| !own.contains_key(path))
+            .collect();
+        assert_eq!(missing, Vec::<&str>::new(), "{id}");
+        assert_eq!(
+            theme.vars.keys().collect::<Vec<_>>(),
+            one.vars.keys().collect::<Vec<_>>(),
+            "{id}"
+        );
+        assert_eq!(
+            theme.terminal.colors.keys().collect::<Vec<_>>(),
+            one.terminal.colors.keys().collect::<Vec<_>>(),
+            "{id}"
+        );
+        // The colour rule: "permission" and "your turn" are the one amber, "working" and "with
+        // subagents" the one neutral, and the frame has no accent colour (it is the text's).
+        assert_eq!(theme.vars["--state-permission"], theme.vars["--state-you"]);
+        assert_eq!(
+            theme.vars["--state-working"],
+            theme.vars["--state-subagents"]
+        );
+        assert_eq!(theme.vars["--accent"], theme.vars["--text"], "{id}");
+        assert_eq!(theme.vars["--syn-comment-style"], "normal", "{id}");
+    }
+    let dark = resolve(&catalog, HIVE_DARK);
+    let light = resolve(&catalog, HIVE_LIGHT);
+    let of = |theme: &ResolvedTheme, vars: [&str; 6]| vars.map(|var| theme.vars[var].clone());
+    let vars = [
+        "--bg",
+        "--bar",
+        "--state-permission",
+        "--state-error",
+        "--state-working",
+        "--state-idle",
+    ];
+    assert_eq!(
+        of(&dark, vars),
+        [
+            "#282829", "#1b1c1c", "#f9b434", "#f66c6d", "#dcdddf", "#939496"
+        ]
+    );
+    assert_eq!(
+        of(&light, vars),
+        [
+            "#fdfdfe", "#f0f0f1", "#a36a00", "#cc323e", "#333436", "#66676a"
+        ]
+    );
+    assert_eq!(dark.terminal.colors["foreground"], "#e7e8e9");
+    assert_eq!(dark.terminal.colors["background"], "#282829");
+    assert_eq!(light.terminal.colors["blue"], "#2765a5");
+}
+
+/// One Dark and One Light stay the roots of the user's themes (33.20): a theme with no
+/// `extends` is on top of the One of its appearance, one that can't be used shows it, and a
+/// Hive theme is a parent only when a theme names it.
+#[test]
+fn the_ones_stay_the_roots_and_a_hive_theme_is_a_parent_only_by_name() {
+    let dir = folder(&[
+        ("bare.json", json!({"appearance": "light"}).to_string()),
+        (
+            "ember.json",
+            json!({"name": "Ember", "extends": "hive-dark", "colors": {"bg": "#101010"}})
+                .to_string(),
+        ),
+        (
+            "lost.json",
+            json!({"appearance": "light", "extends": "nowhere"}).to_string(),
+        ),
+        ("hive-light.json", json!({"name": "Mine"}).to_string()),
+    ]);
+    let catalog = Catalog::read(dir.path());
+    let one_light = resolve(&catalog, ONE_LIGHT);
+    assert_eq!(resolve(&catalog, "bare").vars, one_light.vars);
+    let lost = resolve(&catalog, "lost");
+    assert!(lost.fallback);
+    assert_eq!(lost.vars, one_light.vars);
+    assert_eq!(
+        catalog.resolve("gone", Appearance::Dark).vars,
+        resolve(&catalog, ONE_DARK).vars
+    );
+    let ember = resolve(&catalog, "ember");
+    let hive = resolve(&catalog, HIVE_DARK);
+    assert_eq!(ember.vars["--bg"], "#101010");
+    assert_eq!(ember.vars["--bar"], hive.vars["--bar"]);
+    assert_eq!(ember.vars["--state-you"], hive.vars["--state-you"]);
+    assert_eq!(ember.terminal.colors["red"], hive.terminal.colors["red"]);
+    // A file with a built-in's name is not read, Hive's as One's.
+    assert_eq!(resolve(&catalog, HIVE_LIGHT).name, "Hive Light");
+    let Control::Themes { problems, .. } = catalog.list() else {
+        panic!()
+    };
+    assert_eq!(
+        problems,
+        [
+            "hive-light is a built-in theme: name yours otherwise and set \"extends\": \"hive-light\""
+        ]
     );
 }
 
@@ -239,7 +365,15 @@ fn the_mock_transports_themes_are_written_by_the_service() {
     let (_pack, dusk_pack) = pack("dusk-pack", "Dusk Pack", &[("dawn.json", dawn.to_string())]);
     let plugins = in_use(&[dusk_pack]);
     let catalog = Catalog::read_with(dir.path(), &plugins);
-    let ids = [ONE_DARK, ONE_LIGHT, "dusk", "broken", "dusk-pack.dawn"];
+    let ids = [
+        ONE_DARK,
+        ONE_LIGHT,
+        HIVE_DARK,
+        HIVE_LIGHT,
+        "dusk",
+        "broken",
+        "dusk-pack.dawn",
+    ];
     let slot = |appearance: Appearance| -> BTreeMap<&str, ResolvedTheme> {
         ids.iter()
             .map(|id| (*id, catalog.resolve(id, appearance)))
@@ -262,7 +396,7 @@ fn the_mock_transports_themes_are_written_by_the_service() {
     assert_eq!(fixture["light"]["broken"]["appearance"], "light");
     assert_ne!(fixture["edited"]["vars"], dusk["vars"]);
     assert_eq!(fixture["dark"]["dusk-pack.dawn"]["appearance"], "light");
-    assert_eq!(fixture["themes"]["themes"][4]["plugin"]["id"], "dusk-pack");
+    assert_eq!(fixture["themes"]["themes"][6]["plugin"]["id"], "dusk-pack");
 
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -653,7 +787,7 @@ fn a_bad_value_keeps_its_parents_and_the_rest_of_the_theme_applies() {
         panic!()
     };
     assert_eq!(problems, Vec::<String>::new());
-    assert_eq!(themes[2].problems, 7);
+    assert_eq!(themes[BUILTINS.len()].problems, 7);
 }
 
 #[test]
@@ -1025,6 +1159,8 @@ fn the_folder_reads_json_files_named_as_ids_and_lists_the_rest_as_problems() {
         [
             ("one-dark", "One Dark", Appearance::Dark, true, 0),
             ("one-light", "One Light", Appearance::Light, true, 0),
+            ("hive-dark", "Hive Dark", Appearance::Dark, true, 0),
+            ("hive-light", "Hive Light", Appearance::Light, true, 0),
             ("alpha", "alpha", Appearance::Light, false, 0),
             ("folder", "folder", Appearance::Dark, false, 1),
             ("zeta", "Zeta", Appearance::Dark, false, 0),
@@ -1054,13 +1190,13 @@ fn a_missing_folder_has_only_the_built_ins_and_an_unreadable_one_says_why() {
     let Control::Themes { themes, problems } = missing.list() else {
         panic!()
     };
-    assert_eq!((themes.len(), problems.len()), (2, 0));
+    assert_eq!((themes.len(), problems.len()), (BUILTINS.len(), 0));
     let file = dir.path().join("file");
     std::fs::write(&file, "").unwrap();
     let Control::Themes { themes, problems } = Catalog::read(&file).list() else {
         panic!()
     };
-    assert_eq!(themes.len(), 2);
+    assert_eq!(themes.len(), BUILTINS.len());
     assert_eq!(problems.len(), 1);
     assert!(problems[0].starts_with(&format!("Can't read {}: ", file.display())));
     // The default: the built-ins alone, nothing read.
@@ -1069,7 +1205,7 @@ fn a_missing_folder_has_only_the_built_ins_and_an_unreadable_one_says_why() {
     let Control::Themes { themes, problems } = builtins.list() else {
         panic!()
     };
-    assert_eq!((themes.len(), problems.len()), (2, 0));
+    assert_eq!((themes.len(), problems.len()), (BUILTINS.len(), 0));
 }
 
 #[test]
@@ -1138,7 +1274,7 @@ fn only_the_first_64_themes_are_read() {
     let Control::Themes { themes, problems } = catalog.list() else {
         panic!()
     };
-    assert_eq!(themes.len(), 2 + THEME_LIMIT);
+    assert_eq!(themes.len(), BUILTINS.len() + THEME_LIMIT);
     assert_eq!(themes.last().unwrap().id, "t63");
     assert_eq!(problems, ["Only 64 themes are read: t64 ignored"]);
     assert!(!catalog.has("t64"));
@@ -1428,6 +1564,8 @@ fn a_plugins_themes_are_listed_after_yours_by_plugin_and_resolve_as_files_do() {
         [
             ("one-dark", None, 0),
             ("one-light", None, 0),
+            ("hive-dark", None, 0),
+            ("hive-light", None, 0),
             ("alpha", None, 0),
             ("zeta", None, 0),
             ("a-pack.one", of("a-pack", "A Pack"), 0),
@@ -1509,7 +1647,7 @@ fn a_file_of_yours_with_a_plugin_themes_id_wins_and_the_plugins_is_left_out() {
         (dawn.name.as_str(), dawn.plugin.as_ref()),
         ("My Dawn", None)
     );
-    assert_eq!(themes.len(), 3);
+    assert_eq!(themes.len(), BUILTINS.len() + 1);
     assert_eq!(catalog.plugin("dusk-pack.dawn"), None);
 }
 
@@ -1565,7 +1703,7 @@ fn only_the_first_64_plugins_themes_are_read_and_a_file_not_a_theme_is_skipped()
     let Control::Themes { themes, problems } = catalog.list() else {
         panic!()
     };
-    assert_eq!(themes.len(), 2 + THEME_LIMIT);
+    assert_eq!(themes.len(), BUILTINS.len() + THEME_LIMIT);
     assert_eq!(
         problems,
         ["Only 64 plugins' themes are read: p.t64 ignored"]

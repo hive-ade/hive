@@ -10,6 +10,11 @@ use serde::{Deserialize, Serialize};
 pub const ONE_DARK: &str = "one-dark";
 /// The built-in light theme, the default of `appearance.light_theme`.
 pub const ONE_LIGHT: &str = "one-light";
+/// Hive's own dark theme (33.20, the identity of `docs/review/design/identity.md` §5): a
+/// built-in beside One Dark, which stays the root of the user's themes.
+pub const HIVE_DARK: &str = "hive-dark";
+/// Hive's own light theme (33.20), beside One Light.
+pub const HIVE_LIGHT: &str = "hive-light";
 /// The `appearance.theme` that follows the system's dark or light appearance (D18.10 b), with
 /// `dark_theme` and `light_theme` naming the theme of each.
 pub const SYSTEM: &str = "system";

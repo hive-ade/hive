@@ -481,7 +481,7 @@ async fn zsh_marks_its_commands_unless_the_user_config_does() {
         let mut daemon = crate::common::Daemon(child);
         wait_until(|| std::os::unix::net::UnixStream::connect(env.socket()).is_ok());
         let mut app = env.connect(Role::App).await;
-        let mut settings = hive_protocol::Settings::default();
+        let mut settings = hive::settings::new_install();
         settings.notifications.command_secs = 1;
         let set = Control::SetSettings {
             settings: settings.clone(),
@@ -659,7 +659,7 @@ async fn shell_marks_progress_and_notifications_reach_the_app() {
     let repo = Repo::new();
     let mut daemon = repo.env.daemon();
     let mut app = repo.env.connect(Role::App).await;
-    let mut settings = hive_protocol::Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.notifications.command_secs = 1;
     let set = Control::SetSettings {
         settings: settings.clone(),

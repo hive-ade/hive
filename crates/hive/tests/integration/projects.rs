@@ -1138,7 +1138,7 @@ async fn a_git_without_ahead_behind_reads_each_worktree() {
 
 #[tokio::test]
 async fn a_removed_project_takes_its_settings_and_ports_along_and_leaves_its_files() {
-    use hive_protocol::{ProjectScripts, ProjectSettings, Settings, SpaceEnv};
+    use hive_protocol::{ProjectScripts, ProjectSettings, SpaceEnv};
     let repo = Repo::new();
     assert!(repo.hive(&["create", "a"]).status.success());
     let root = repo.root.display().to_string();
@@ -1172,7 +1172,7 @@ async fn a_removed_project_takes_its_settings_and_ports_along_and_leaves_its_fil
     ];
     for round in 0..2 {
         added(&mut app, &root).await;
-        let mut settings = Settings::default();
+        let mut settings = hive::settings::new_install();
         let project = ProjectSettings {
             scripts: ProjectScripts {
                 setup: Some("make".into()),
@@ -1225,7 +1225,7 @@ async fn a_removed_project_takes_its_settings_and_ports_along_and_leaves_its_fil
             }
         } else {
             let settings_gone = Control::Settings {
-                settings: Settings::default(),
+                settings: hive::settings::new_install(),
                 problems: Vec::new(),
             };
             assert_eq!(settings, settings_gone);

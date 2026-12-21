@@ -1,0 +1,190 @@
+{
+  "name": "Hive Dark",
+  "appearance": "dark",
+  "colors": {
+    "bg": "#282829",
+    "panel": "#323233",
+    "bar": "#1b1c1c",
+    "hover": "#373738",
+    "selected": "#3d3d3e",
+    "selected-hover": "#444445",
+    "border": "#ffffff21",
+    "border-subtle": "#ffffff14",
+    "tree-line": "#4d4d4e",
+    "accent": "#eff0f1",
+    "accent-hover": "#ffffff",
+    "accent-disabled": "#474848",
+    "on-accent": "#1b1c1c",
+    "on-accent-border": "#1b1c1c59",
+    "text": "#eff0f1",
+    "text-2": "#c0c1c3",
+    "text-3": "#a7a8aa",
+    "text-4": "#747475",
+    "close-hover": "#c42b1c",
+    "on-close-hover": "#ffffff",
+    "danger-hover": "#ff8785",
+    "warning-surface": "#ffffff0d",
+    "warning-border": "#ffffff29",
+    "match": "#8ec2fd4d",
+    "active-line": "#ffffff0a",
+    "editor-selection": "#3a4e68",
+    "backdrop": "#00000073",
+    "shadow": "#00000059",
+    "shadow-picker": "#00000059",
+    "shadow-toast": "#00000040"
+  },
+  "states": {
+    "permission": "#f9b434",
+    "error": "#f66c6d",
+    "you": "#f9b434",
+    "working": "#dcdddf",
+    "subagents": "#dcdddf",
+    "idle": "#939496",
+    "ended": "#939496"
+  },
+  "git": {
+    "modified": "#82b5ef",
+    "added": "#79c68a",
+    "deleted": "#f98e8f",
+    "renamed": "#6ac1cb"
+  },
+  "diff": {
+    "added": "#7fcc90",
+    "modified": "#88bcf6",
+    "removed": "#ff9495",
+    "renamed": "#71c7d1",
+    "added-line": "#79c68a1c",
+    "added-text": "#79c68a3d",
+    "removed-line": "#f98e8f1c",
+    "removed-text": "#f98e8f3d",
+    "hunk": "#82b5ef12",
+    "hunk-text": "#88bcf6"
+  },
+  "colorblind": {
+    "diff": {
+      "added": "#85beff",
+      "modified": "#e5c890",
+      "removed": "#f7ad6e",
+      "renamed": "#b4bac6",
+      "added-line": "#85beff1f",
+      "added-text": "#85beff40",
+      "removed-line": "#f7ad6e1f",
+      "removed-text": "#f7ad6e40"
+    }
+  },
+  "syntax": {
+    "keyword": "#c6b2ed",
+    "name": "#a9c0db",
+    "function": "#8ec2fd",
+    "constant": "#f2a7a1",
+    "type": "#81cdd1",
+    "operator": "#babec6",
+    "comment": {
+      "color": "#8d8f93",
+      "italic": false
+    },
+    "string": "#91cf9d",
+    "plain": "#dddedf",
+    "invalid": "#ff8981"
+  },
+  "presence": {
+    "0": "#f09da3",
+    "1": "#eca57d",
+    "2": "#cbb76a",
+    "3": "#88ca95",
+    "4": "#60ccc5",
+    "5": "#85bcf5",
+    "6": "#c1a9ee",
+    "7": "#e69dc6",
+    "ink": "#1b1c1c"
+  },
+  "terminal": {
+    "foreground": "#e7e8e9",
+    "cursor": "#eff0f1",
+    "selection": "#3a4e68",
+    "scrollbar": "#ffffff1f",
+    "scrollbar-hover": "#ffffff38",
+    "black": "#3d3d3e",
+    "red": "#f97676",
+    "green": "#76cf8a",
+    "yellow": "#e3c566",
+    "blue": "#70aff4",
+    "magenta": "#c89bea",
+    "cyan": "#71d0d5",
+    "white": "#bcbec0",
+    "bright-black": "#8d8f93",
+    "bright-red": "#ff8d8b",
+    "bright-green": "#8ce6a0",
+    "bright-yellow": "#f7d979",
+    "bright-blue": "#8cc5ff",
+    "bright-magenta": "#ddb3fd",
+    "bright-cyan": "#93e5e9",
+    "bright-white": "#ffffff",
+    "search-match": "#344f6d",
+    "search-match-active": "#3b6695",
+    "search-match-border": "#70aff4",
+    "search-ruler": "#70aff4",
+    "search-ruler-active": "#8cc5ff",
+    "line-height": 1.2
+  },
+  "fonts": {
+    "ui": {
+      "family": "\"IBM Plex Sans\", system-ui, sans-serif"
+    },
+    "ui-mono": {
+      "family": "\"IBM Plex Mono\", monospace"
+    },
+    "code": {
+      "family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+      "size": 12,
+      "line-height": 18
+    },
+    "terminal": {
+      "family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+      "size": 13
+    }
+  },
+  "text": {
+    "title": 15,
+    "body": 13,
+    "small": 12,
+    "mono": 12.5,
+    "meta": 11,
+    "kbd": 10.5,
+    "button-small": 11.5,
+    "body-line-height": 18
+  },
+  "space": {
+    "1": 2,
+    "2": 4,
+    "3": 6,
+    "4": 8,
+    "5": 10,
+    "6": 12,
+    "7": 16,
+    "8": 24
+  },
+  "sizes": {
+    "bar": 34,
+    "status": 24,
+    "row-project": 26,
+    "row-worktree": 24,
+    "row-file": 22,
+    "row-picker": 30,
+    "row-branch": 24,
+    "row-subagent": 18,
+    "button": 28,
+    "button-ghost": 24,
+    "field": 28
+  },
+  "radius": {
+    "sm": 3,
+    "base": 4,
+    "md": 6,
+    "lg": 10
+  },
+  "borders": {
+    "width": 1,
+    "focus-width": 2
+  }
+}

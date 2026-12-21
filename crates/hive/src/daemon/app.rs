@@ -2482,12 +2482,14 @@ mod tests {
             assert_eq!(got[at(&usage).unwrap()].0, 4);
         };
         // The settings come first.
+        // No settings file: a new install's, on Hive Dark (33.20).
         let settings = Control::Settings {
-            settings: Default::default(),
+            settings: crate::settings::new_install(),
             problems: Vec::new(),
         };
         assert_eq!(got[0], (0, settings.clone()));
-        // Then the themes and the theme shown (30.5c).
+        // Then the themes and the theme shown (30.5c): the ones last read, here never (the
+        // service reads the folder with the settings in use as it starts).
         let built_ins = crate::theme::folder::Sent::default();
         let [list, theme] = built_ins.messages().map(|m| (0, m.clone()));
         // Then the plugins, their problems (31.2a), their grammars (31.2b) and the layout

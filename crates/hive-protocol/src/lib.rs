@@ -2530,7 +2530,7 @@ pub enum CursorStyle {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppearanceSettings {
-    /// A theme's id (`one-dark`, `one-light`, or a file of `~/.hive/themes`, 30.5), or
+    /// A theme's id (a built-in, e.g. `one-dark`, or a file of `~/.hive/themes`, 30.5), or
     /// `system`: follows the system's dark or light appearance, live (D18.10 b), showing
     /// `dark_theme` or `light_theme`. A theme that is gone shows its fallback; the setting stays.
     pub theme: String,

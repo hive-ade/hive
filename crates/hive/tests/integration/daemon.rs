@@ -338,7 +338,7 @@ async fn settings_are_read_checked_and_saved_by_the_service() {
     let file = env.path("data/hive/settings.json");
     std::fs::write(&file, "{").unwrap();
     let mut daemon = env.daemon();
-    // An invalid file: the defaults, then why, and the file is left alone.
+    // An invalid file: the defaults (not a new install's: One Dark, 33.20), then why, and the file is left alone.
     let mut app = env.handshake(Role::App).await;
     let defaults = Control::Settings {
         settings: Settings::default(),
@@ -574,7 +574,7 @@ async fn the_settings_file_is_written_to_be_opened_and_diagnostics_name_it() {
     };
     assert_eq!(app.control().await, (0, target));
     let written: Settings = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(written, Settings::default());
+    assert_eq!(written, hive::settings::new_install());
     app.send(0, Control::GetDiagnostics).await;
     let diagnostics = Control::Diagnostics {
         settings_file: file.display().to_string(),

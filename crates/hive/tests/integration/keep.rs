@@ -33,7 +33,7 @@ async fn kept_app(
 ) -> (Conn, Vec<KeptTerminal>) {
     let mut app = welcomed(env, keep_secs, app_id).await;
     let settings = Control::Settings {
-        settings: Default::default(),
+        settings: hive::settings::new_install(),
         problems: Vec::new(),
     };
     let (kept, first) = match app.control().await {
@@ -177,7 +177,7 @@ async fn the_same_app_takes_over_a_stale_connection_and_another_is_refused() {
     closes(&mut stale).await;
     taken.send(0, Control::GetSettings).await;
     let settings = Control::Settings {
-        settings: Default::default(),
+        settings: hive::settings::new_install(),
         problems: Vec::new(),
     };
     assert_eq!(taken.control().await, (0, settings.clone()));

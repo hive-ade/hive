@@ -323,7 +323,7 @@ impl Env {
         let mut conn = self.handshake(role).await;
         if role == Role::App {
             let settings = Control::Settings {
-                settings: Default::default(),
+                settings: hive::settings::new_install(),
                 problems: Vec::new(),
             };
             assert_eq!(conn.control().await, (0, settings));

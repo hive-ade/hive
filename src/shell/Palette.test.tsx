@@ -604,7 +604,10 @@ test("Theme: Select… previews each theme the arrows reach; Esc puts the one be
   key("Enter");
   const dialog = screen.getByRole("dialog", { name: "Select a theme" }) as HTMLDialogElement;
   expect(groups()).toEqual([
-    ["Themes", ["System", "One Dark", "One Light", "Broken", "Dusk", "Dawn"]],
+    [
+      "Themes",
+      ["System", "One Dark", "One Light", "Hive Dark", "Hive Light", "Broken", "Dusk", "Dawn"],
+    ],
   ]);
   // A plugin's theme says whose it is (31.2c).
   const dawn = themeItems(useHive.getState()).find((t) => t.label === "Dawn");

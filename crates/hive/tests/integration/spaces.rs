@@ -388,7 +388,7 @@ async fn each_space_gives_its_terminals_its_own_github_account() {
         panic!("expected spaces")
     };
     assert_eq!(spaces[0].env, space("octo-personal"));
-    let mut settings = hive_protocol::Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.gh.config_dirs.push(format!("{folder}/"));
     let saved = ask(&mut app, Control::SetSettings { settings }).await;
     assert!(matches!(saved, Control::Settings { .. }), "{saved:?}");

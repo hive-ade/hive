@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use hive_protocol::{Account, Control, SessionWindow, Settings, UsageWindow};
+use hive_protocol::{Account, Control, SessionWindow, UsageWindow};
 use serde_json::{Value, json};
 
 use crate::common::{Env, wait_until};
@@ -98,7 +98,7 @@ async fn the_session_window_reaches_the_app_and_the_users_statusline_prints_unch
     let out = statusline(&env, &hive, Some(&work), &input(7.0, now + 3600));
     assert_eq!(out.stdout, b"work");
     let config_dir = work.to_string_lossy().into_owned();
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.claude.accounts.push(Account {
         name: "Work".into(),
         config_dir: config_dir.clone(),
@@ -377,7 +377,7 @@ async fn a_terminal_of_another_accounts_space_shows_that_accounts_usage() {
     let work = env.path("data/hive/accounts/work");
     user_statusline(&work, "printf mine");
     let config_dir = work.to_string_lossy().into_owned();
-    let mut settings = Settings::default();
+    let mut settings = hive::settings::new_install();
     settings.claude.accounts.push(Account {
         name: "Work".into(),
         config_dir: config_dir.clone(),
