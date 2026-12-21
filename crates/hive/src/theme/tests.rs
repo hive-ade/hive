@@ -333,6 +333,9 @@ fn the_ones_stay_the_roots_and_a_hive_theme_is_a_parent_only_by_name() {
     assert_eq!(ember.vars["--bar"], hive.vars["--bar"]);
     assert_eq!(ember.vars["--state-you"], hive.vars["--state-you"]);
     assert_eq!(ember.terminal.colors["red"], hive.terminal.colors["red"]);
+    // On Hive's pair, as Hive Dark itself: no identity hint; on One's, the hint (33.20).
+    assert_eq!(ember.hints, Vec::<String>::new());
+    assert_eq!(one_light.hints, [IDENTITY_HINT]);
     // A file with a built-in's name is not read, Hive's as One's.
     assert_eq!(resolve(&catalog, HIVE_LIGHT).name, "Hive Light");
     let Control::Themes { problems, .. } = catalog.list() else {

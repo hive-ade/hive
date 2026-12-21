@@ -14,10 +14,19 @@ test("app shell renders with bundled fonts and toggles the right panel", async (
   // The app version sits at the right end of the same line (7.8).
   await expect(page.getByRole("contentinfo")).toContainText(/v\d+\.\d+\.\d+$/);
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
-  // Fonts load lazily, so wait for it rather than checking once.
+  // Fonts load lazily, so wait for it rather than checking once. `check()` is true for a family
+  // nobody declares, so this asks for the bundled face itself (33.20): declared, and loaded.
   await expect
-    .poll(() => page.evaluate(() => document.fonts.check("13px 'IBM Plex Sans'")))
-    .toBe(true);
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.fonts]
+          .filter((face) => face.family.replace(/["']/g, "") === "Atkinson Hyperlegible Next")
+          .filter((face) => face.status === "loaded")
+          .map((face) => face.weight)
+          .sort(),
+      ),
+    )
+    .toContain("400");
   // The side panel starts open (4.21).
   await expect(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
   await page.screenshot({ path: "target/e2e/shell-right-panel.png" });

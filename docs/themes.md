@@ -87,9 +87,9 @@ Each key sets one CSS variable of the app (`colors.bg` sets `--bg`), or a field 
 | `colors.bg` | `--bg` | Terminal and editor background, the active tab, text fields, the window behind the page |
 | `colors.panel` | `--panel` | Sidebar, tab bar, right panel, dialogs |
 | `colors.bar` | `--bar` | Title bar, status bar |
-| `colors.window` | `--window` | Hive's frame (the title bar, the sidebar, the status bar), in Hive's own look. Unset in the whole chain: `colors.bar` |
-| `colors.pane` | `--pane` | The pane where the work is (terminals, editor, the side panel's views), in Hive's own look. Unset in the whole chain: `colors.bg` |
-| `colors.raised` | `--raised` | What floats over the pane (menus, dialogs, toasts, tooltips), in Hive's own look. Unset in the whole chain: `colors.panel` |
+| `colors.window` | `--window` | Hive's frame (the title bar, the sidebar, the status bar), in Hive's own look; nothing reads it yet (the Stage 34–37 passes will). Unset in the whole chain: `colors.bar` |
+| `colors.pane` | `--pane` | The pane where the work is (terminals, editor, the side panel's views), in Hive's own look; nothing reads it yet (the Stage 34–37 passes will). Unset in the whole chain: `colors.bg` |
+| `colors.raised` | `--raised` | What floats over the pane (menus, dialogs, toasts, tooltips), in Hive's own look; nothing reads it yet (the Stage 34–37 passes will). Unset in the whole chain: `colors.panel` |
 | `colors.hover` | `--hover` | Rows and buttons under the pointer |
 | `colors.selected` | `--selected` | The selected row, an active icon button, scrollbar thumbs |
 | `colors.selected-hover` | `--selected-hover` | A selected-colored button under the pointer; a scrollbar thumb under the pointer |
@@ -111,6 +111,12 @@ Each key sets one CSS variable of the app (`colors.bg` sets `--bg`), or a field 
 | `colors.danger-hover` | `--danger-hover` | A danger button under the pointer |
 | `colors.warning-surface` | `--warning-surface` | The editor's conflict banner |
 | `colors.warning-border` | `--warning-border` | Its border |
+| `colors.warning` | `--warning` | A warning that is not about an agent: its text, icon, the usage ring's warning, a settings badge, an editor diagnostic's warning. Unset in the whole chain: `git.modified` |
+| `colors.pending` | `--pending` | A wait that is not an agent's: the connection's dot while connecting, a pull request's checks running, a paused progress. Unset in the whole chain: `git.modified` |
+| `colors.progress` | `--progress` | A program's progress on its terminal's tab. Unset in the whole chain: `git.renamed` |
+| `colors.connected` | `--connected` | The connection's dot while connected. Unset in the whole chain: `git.added` |
+| `colors.error` | `--error` | A refused value: a field's error, its invalid field, a menu's danger item. Unset in the whole chain: `git.deleted` |
+| `colors.merged` | `--merged` | A merged pull request. Unset in the whole chain: `states.subagents` |
 | `colors.match` | `--match` | Search matches highlighted in lists |
 | `colors.active-line` | `--active-line` | The editor's cursor line (keep it translucent, so a selection under it shows) |
 | `colors.editor-selection` | `--editor-selection` | Selected text in the editor and the viewers |
@@ -137,12 +143,12 @@ The editor's cursor takes `colors.accent`.
 | `states.amber-hover` | `--amber-hover` | That fill under the pointer. Unset in the whole chain: `states.permission` |
 | `states.amber-ink` | `--amber-ink` | What is drawn on the amber cell (the dash, the lines, the "?"). Unset in the whole chain: `presence.ink` |
 | `states.error-ink` | `--error-ink` | What is drawn on the error cell. Unset in the whole chain: `presence.ink` |
-| `git.modified` | `--git-modified` | Git's modified status (the file lists and the editor's gutter use `diff.modified`) |
-| `git.added` | `--git-added` | Git's added status; a pull request's passing checks |
-| `git.deleted` | `--git-deleted` | Git's deleted status; a pull request's failing checks |
-| `git.renamed` | `--git-renamed` | Git's renamed status (the file lists use `diff.renamed`) |
+| `git.modified` | `--git-modified` | Git's modified status (the file lists and the editor's gutter use `diff.modified`); search matches in the editor and in tables |
+| `git.added` | `--git-added` | Git's added status; a pull request's passing checks, an open pull request, a command that succeeded, a running script, a copied code block |
+| `git.deleted` | `--git-deleted` | Git's deleted status; a pull request's failing checks, a closed pull request, a command or a progress that failed, an error that is not an agent's (a toast, a list's, a plugin's, the lost connection, an editor diagnostic), a danger button |
+| `git.renamed` | `--git-renamed` | Git's renamed status (the file lists use `diff.renamed`); a file changed since seen, an editor diagnostic's information |
 
-The state colors are the icons and dots of the agents everywhere but the menu bar, whose icon keeps fixed colors. Hive Dark and Hive Light draw the states in three colors (neutral, amber when an agent needs you, red when one failed); a theme on One Dark or One Light, or on none, shows them in its own colors, and Settings says so under the Theme select in one line, a hint.
+The state colors are the icons and dots of the agents everywhere but the menu bar, whose icon keeps fixed colors, and nothing else: what is not about an agent takes the `colors` keys above (`warning`, `pending`, `progress`, `connected`, `error`, `merged`) or the `git` colors (a command or a check that passed or failed, an open or closed pull request, a file changed since seen, search matches, an editor diagnostic), so amber means only an agent that needs you (33.20). The state cell's keys (`states.amber`, `amber-edge`, `amber-hover`, `amber-ink`, `error-ink`) are for the state cell Hive's pair draws; until it is drawn nothing reads them, and a theme can set them ahead. Hive Dark and Hive Light draw the states in three colors (neutral, amber when an agent needs you, red when one failed); a theme on One Dark or One Light, or on none, shows them in its own colors, and Settings says so under the Theme select in one line, a hint.
 
 ### `diff`
 
@@ -360,7 +366,7 @@ Hive checks the theme's colors against WCAG 2 AA and lists what falls short unde
 | Needs | Pairs |
 |---|---|
 | 4.5:1 | `colors.text` and `colors.text-2` on `colors.bg`, `colors.panel`, `colors.bar`, `colors.hover` and `colors.selected`; `colors.on-accent` on `colors.accent`; `terminal.foreground` on `terminal.background`; `colors.text` on each diff line background and on its changed words (over `colors.bg`); `diff.added`, `diff.modified`, `diff.removed` and `diff.renamed` on `colors.bg`, `colors.panel`, `colors.hover` and `colors.selected`; the same diff pairs with the `colorblind` colors; each `syntax` color on `colors.bg`; `presence.ink` on each `presence` color |
-| 3:1 | `colors.text-3` on `colors.bg` and `colors.panel`; each `states` color (not the state cell's `amber`, `amber-hover` and inks) and each `git` color on `colors.panel`; `states.amber-edge` on `colors.panel`; `states.amber-ink` on `states.amber` and `states.amber-hover`; `states.error-ink` on `states.error`; `diff.hunk-text` on `diff.hunk` (over `colors.bg`); `colors.focus` on `colors.bg` |
+| 3:1 | `colors.text-3` on `colors.bg` and `colors.panel`; each `states` color (not the state cell's `amber`, `amber-hover` and inks) and each `git` color on `colors.panel`; `states.amber-edge` on `colors.panel`; `states.amber-ink` on `states.amber` and `states.amber-hover`; `states.error-ink` on `states.error`; `diff.hunk-text` on `diff.hunk` (over `colors.bg`); `colors.focus` on `colors.bg`; `colors.warning`, `colors.pending`, `colors.progress`, `colors.connected`, `colors.error` and `colors.merged` on `colors.panel` |
 
 Not checked: `colors.text-4` (separators and line numbers), borders and lines, the terminal's 16 ANSI colors (programs choose them). Translucent text is laid over its surface first. A translucent surface can't be judged without what is under it: a pair on one (other than the diff's line backgrounds and `diff.hunk`, which are laid over `colors.bg`) gets a warning shown as "translucent". The ratio shown is rounded down, so a failing pair never reads as passing.
 
@@ -381,6 +387,8 @@ The settings file is not watched: choose a theme in Settings or the palette.
 - `theme`: the theme shown, or `"system"` to follow the system's appearance (default `one-dark`);
 - `dark_theme`: the theme shown with System while the system is dark (default `one-dark`);
 - `light_theme`: the theme shown with System while the system is light (default `one-light`).
+
+A new install, where Hive has never run, starts on `hive-dark`, `hive-dark` and `hive-light`, and Hive writes a settings file naming just those three, so they stay. An install that has run keeps what its file says, and with no settings file the defaults above.
 
 With System, Hive switches between the two as soon as the system's appearance changes. Settings saves only an id that names a theme (a built-in or one of your files, usable or not).
 

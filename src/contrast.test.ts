@@ -165,8 +165,7 @@ test("the standard diff colours keep the git colours' hues: green, yellow, red, 
     const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
     return (h * 60 + 360) % 360;
   };
-  // One Dark's and One Light's (Hive's own pair has its own diff colours, 33.20).
-  for (const t of [STANDARD["one-dark"], STANDARD["one-light"]]) {
+  for (const [id, t] of Object.entries(STANDARD)) {
     for (const [diff, git] of [
       ["--diff-added", "--git-added"],
       ["--diff-modified", "--git-modified"],
@@ -175,12 +174,15 @@ test("the standard diff colours keep the git colours' hues: green, yellow, red, 
     ]) {
       // Within a few degrees of the git colour: rounding to bytes moves the hue a little.
       const off = Math.abs(hue(t[diff]) - hue(t[git]));
-      expect({ diff, near: Math.min(off, 360 - off) < 6 }).toEqual({ diff, near: true });
+      expect({ id, diff, near: Math.min(off, 360 - off) < 6 }).toEqual({ id, diff, near: true });
     }
-    // Every one passes now, which the git colours alone did not (the 28.6 ledger row).
-    expect(
-      passesAA(t["--git-added"], t["--panel"]) && passesAA(t["--git-deleted"], t["--panel"]),
-    ).toBe(false);
+    // In One Dark and One Light every one passes now, which the git colours alone did not (the
+    // 28.6 ledger row); Hive's pair was drawn after it.
+    if (id.startsWith("one-")) {
+      expect(
+        passesAA(t["--git-added"], t["--panel"]) && passesAA(t["--git-deleted"], t["--panel"]),
+      ).toBe(false);
+    }
   }
 });
 
