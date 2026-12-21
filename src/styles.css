@@ -2439,7 +2439,7 @@ button.chevron:hover {
   overflow: visible;
   --cell-fill: currentColor;
   --cell-edge: currentColor;
-  --cell-ink: var(--presence-ink);
+  --cell-ink: var(--amber-ink);
 }
 
 /* The empty screen's legend centres its cells on their rows. */
@@ -2475,7 +2475,7 @@ button.chevron:hover {
 
 /* An agent's state cell (33.20, `StateCell.tsx`; `docs/review/design/identity.md` §5.1, frozen):
    its walls, cores and shards in the state's colour; the three requests and waiting for you fill
-   with `--cell-fill`, edged with `--cell-edge`, and cut out in `--cell-ink`. */
+   with `--cell-fill`, edged with `--cell-edge`, and cut out in `--cell-ink` (the theme's amber). */
 .state-icon .cell-walls {
   stroke: currentColor;
   stroke-width: 1.5;
@@ -2531,6 +2531,13 @@ button.chevron:hover {
 }
 .state-icon[data-state="waiting_you"] {
   color: var(--state-you);
+}
+/* The four amber cells: the theme's amber fill, edge and ink (each follows `states.permission` or
+   `presence.ink` when a theme leaves it out). */
+.state-icon[data-state^="waiting_"] {
+  --cell-fill: var(--amber);
+  --cell-edge: var(--amber-edge);
+  --cell-ink: var(--amber-ink);
 }
 .state-icon[data-state="working"] {
   color: var(--state-working);

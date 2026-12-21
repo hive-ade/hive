@@ -33,31 +33,43 @@ const colourOf = (page: Page, name: string) =>
     return colour;
   }, name);
 
-/** Each cell in `where`: its state, its colour, and its fill and cut-out where it has them. */
+/** Each cell in `where`: its state, its colour, and its fill, edge and cut-out where it has them. */
 const drawn = (where: Locator) =>
   where.locator(".state-icon").evaluateAll((cells) =>
     cells.map((cell) => {
       const fill = cell.querySelector(".cell-solid, .cell-fill");
+      const solid = cell.querySelector(".cell-solid");
       const ink = cell.querySelector(".cell-ink, .cell-ink-line");
       return {
         state: cell.getAttribute("data-state") ?? "",
         colour: getComputedStyle(cell).color,
         fill: fill && getComputedStyle(fill).fill,
+        edge: solid && getComputedStyle(solid).stroke,
         ink: ink && getComputedStyle(ink)[ink.matches(".cell-ink") ? "fill" : "stroke"],
       };
     }),
   );
 
-/** Expects every cell in `where` in its state's colour, amber fills in it, cut-outs in ink. */
+/** Expects every cell in `where` in its state's colour, the amber ones filled, edged and cut out
+ * in the theme's amber (`--amber`, `--amber-edge`, `--amber-ink`). */
 async function expectStateColours(page: Page, where: Locator) {
-  const ink = await colourOf(page, "--presence-ink");
+  const [fill, edge, ink] = await Promise.all(
+    ["--amber", "--amber-edge", "--amber-ink"].map((name) => colourOf(page, name)),
+  );
   for (const cell of await drawn(where)) {
     const colour = await colourOf(page, COLOUR[cell.state] ?? "");
     expect(cell.colour, cell.state).toBe(colour);
-    if (cell.fill !== null) expect(cell.fill, cell.state).toBe(colour);
+    if (cell.fill !== null) expect(cell.fill, cell.state).toBe(fill);
+    if (cell.edge !== null) expect(cell.edge, cell.state).toBe(edge);
     if (cell.ink !== null) expect(cell.ink, cell.state).toBe(ink);
   }
 }
+
+/** The frozen pictures' amber (identity.md §5.1): fill, edge and cut-out, per Hive theme. */
+const FROZEN_AMBER: Record<string, [string, string, string]> = {
+  "hive-dark": ["rgb(249, 180, 52)", "rgb(249, 180, 52)", "rgb(22, 22, 23)"],
+  "hive-light": ["rgb(245, 175, 32)", "rgb(163, 106, 0)", "rgb(20, 22, 27)"],
+};
 
 test("state cells: the empty screen's legend draws the nine, in each theme's colours", async ({
   page,
@@ -92,8 +104,11 @@ test("state cells: the empty screen's legend draws the nine, in each theme's col
       ),
     );
     expect([you, subagents], theme).toEqual([permission, working]);
-    const colours = new Set((await drawn(legend)).map((cell) => cell.colour));
+    const cells = await drawn(legend);
+    const colours = new Set(cells.map((cell) => cell.colour));
     expect(colours, theme).toEqual(new Set([permission, error, working, idle, ended]));
+    const plan = cells.find((cell) => cell.state === "waiting_plan");
+    expect([plan?.fill, plan?.edge, plan?.ink], theme).toEqual(FROZEN_AMBER[theme]);
   }
 });
 
