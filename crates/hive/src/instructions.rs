@@ -119,10 +119,8 @@ pub fn imports(text: &[u8]) -> bool {
 /// waiting on a FIFO, nor through a link unless `follow`.
 fn read(file: &Path, follow: bool) -> io::Result<(u32, Vec<u8>)> {
     let mut opened = open(file, follow)?;
-    let meta = opened.metadata()?;
-    if !meta.is_file() {
-        return Err(io::Error::other("not a regular file"));
-    }
+    let regular = opened.metadata().ok().filter(std::fs::Metadata::is_file);
+    let meta = regular.ok_or_else(|| io::Error::other("not a regular file"))?;
     let bytes = crate::git::read_limited(&mut opened, READ_LIMIT)?;
     Ok((crate::mode::of(&meta) & 0o7777, bytes))
 }
@@ -148,14 +146,14 @@ fn open(file: &Path, follow: bool) -> io::Result<File> {
 /// Makes `file` with `bytes` and `mode` (less the umask), never over anything there nor
 /// through a link (a new file only); none is left when the write fails.
 fn create(file: &Path, bytes: &[u8], mode: u32) -> io::Result<File> {
-    create_with(file, mode, |made| made.write_all(bytes))
+    create_with(file, mode, &|made| made.write_all(bytes))
 }
 
 /// [`create`], `write` writing it.
 fn create_with(
     file: &Path,
     mode: u32,
-    write: impl FnOnce(&mut File) -> io::Result<()>,
+    write: &dyn Fn(&mut File) -> io::Result<()>,
 ) -> io::Result<File> {
     let mut options = OpenOptions::new();
     let options = crate::mode::create(options.write(true).create_new(true), mode);
@@ -327,7 +325,7 @@ mod tests {
         let alias = tmp.path().join("alias");
         std::os::unix::fs::symlink(&global, &alias).unwrap();
         for dir in [&global, &alias] {
-            assert!(is_global(dir, Some(&home)), "{}", dir.display());
+            assert!(is_global(dir, Some(&home)));
             assert!(!ensure(dir, Some(&home)).unwrap());
             assert_eq!(state(dir.to_str().unwrap(), Some(&home)), None);
             let refused = add(dir, Some(&home)).unwrap_err();
@@ -374,6 +372,23 @@ mod tests {
         std::fs::write(&file, "").unwrap();
         add(&dir, Some(&home)).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), CONTENT);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_replaced_is_left_as_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_tmp, dir, home) = account();
+        let file = dir.join(FILE);
+        std::fs::write(&file, "# Mine\n").unwrap();
+        // A folder nothing new can be made in.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let refused = add(&dir, Some(&home)).unwrap_err();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let why = format!("Cannot write {}: ", file.display());
+        assert!(refused.starts_with(&why), "{refused}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Mine\n");
+        assert_eq!(names(&dir), [FILE]);
     }
 
     #[test]
@@ -447,7 +462,7 @@ mod tests {
     fn a_failed_write_leaves_nothing_behind() {
         let (_tmp, dir, _) = account();
         let file = dir.join(FILE);
-        let failed = create_with(&file, 0o600, |_| Err(io::Error::other("full")));
+        let failed = create_with(&file, 0o600, &|_| Err(io::Error::other("full")));
         assert_eq!(failed.unwrap_err().to_string(), "full");
         assert!(!file.exists());
         // A replace whose rename fails (a folder with something in it is there).
