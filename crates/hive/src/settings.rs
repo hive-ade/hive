@@ -1567,11 +1567,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("hive"), "").unwrap();
         let store = Store::load(tmp.path().join("hive/settings.json"));
+        // A file in a path through a file: unreadable on Unix (the defaults), missing on
+        // Windows (a new install's, 33.20); either way the failed write changes nothing.
+        let before = store.get().0;
         let mut settings = Settings::default();
         settings.agents.confirm_close = false;
         let err = store.set(settings).unwrap_err();
         assert!(err.starts_with("Cannot save "), "{err}");
-        assert_eq!(store.get().0, Settings::default());
+        assert_eq!(store.get().0, before);
+        assert!(before.agents.confirm_close);
     }
 
     #[test]
