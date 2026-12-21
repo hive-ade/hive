@@ -6,7 +6,7 @@ import { ContextMenu } from "../shell/WorktreeMenu";
 import { useHive } from "../store";
 import { agentLabel, agentsIn, NO_AGENT, savedPick, savePick } from "./target";
 
-/** One agent of the picker: its state's icon, its tab's title, its state and activity. */
+/** One agent of the picker: its state's cell, its tab's title, its state and activity. */
 function AgentItem({ agent, onPick }: { agent: Agent; onPick: () => void }) {
   const label = useHive((s) => agentLabel(s, agent));
   const status = useHive((s) => s.agentStates[agent.id]);

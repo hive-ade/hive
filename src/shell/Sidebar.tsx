@@ -612,7 +612,7 @@ function AgentRow({
 }
 
 /**
- * A live subagent (9.35): one quiet line under its agent with its state's icon, its teammate
+ * A live subagent (9.35): one quiet line under its agent with its state's cell, its teammate
  * name or else its type, what it is doing and the time in its state. Nothing to click, select or focus. Its own worktree has
  * no row (the service's `subagent_worktrees`); its path is the line's tooltip.
  */
