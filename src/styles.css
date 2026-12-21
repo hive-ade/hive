@@ -230,11 +230,12 @@
   --elevation-bar: 0 4px 12px var(--shadow-toast);
 
   /* Motion: a dialog gliding to its place, a confirmation toast fading at the end of its life, the
-     indeterminate progress bar's sweep, the working state's spin. */
+     indeterminate progress bar's sweep, the working cell's breath, a cell's call. */
   --duration-quick: 120ms;
   --duration-fade: 300ms;
   --duration-busy: 1.2s;
-  --duration-spin: 3s;
+  --duration-breathe: 2.8s;
+  --duration-call: 140ms;
 
   --page-bg: #fff; /* a web page's own white, whatever the theme (24.4) */
 }
@@ -2401,6 +2402,15 @@ button.chevron:hover {
 .state-icon {
   flex: none;
   margin-top: var(--space-1);
+  overflow: visible;
+  --cell-fill: currentColor;
+  --cell-edge: currentColor;
+  --cell-ink: var(--presence-ink);
+}
+
+/* The empty screen's legend centres its cells on their rows. */
+.state-legend-cell .state-icon {
+  margin-top: 0;
 }
 
 /* An agent's background command (28.8); ended, for the 10 s it stays: struck, red when it failed. */
@@ -2429,6 +2439,54 @@ button.chevron:hover {
   margin-right: var(--space-3);
 }
 
+/* An agent's state cell (33.20, `StateCell.tsx`; `docs/review/design/identity.md` §5.1, frozen):
+   its walls, cores and shards in the state's colour; the three requests and waiting for you fill
+   with `--cell-fill`, edged with `--cell-edge`, and cut out in `--cell-ink`. */
+.state-icon .cell-walls {
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.state-icon .cell-thin {
+  stroke-width: 1.3;
+}
+.state-icon .cell-core,
+.state-icon .cell-shard {
+  fill: currentColor;
+}
+.state-icon .cell-fill {
+  fill: var(--cell-fill);
+}
+.state-icon .cell-solid {
+  fill: var(--cell-fill);
+  stroke: var(--cell-edge);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+.state-icon .cell-ink {
+  fill: var(--cell-ink);
+}
+.state-icon .cell-ink-line {
+  stroke: var(--cell-ink);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+.state-icon .cell-dash {
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+/* A subagent's 11px cell: heavier strokes, so they stay above one pixel. */
+.subagent-line .state-icon .cell-walls {
+  stroke-width: 1.9;
+}
+.subagent-line .state-icon .cell-thin {
+  stroke-width: 1.7;
+}
+.subagent-line .state-icon .cell-dash {
+  stroke-width: 2.3;
+}
+
 .state-icon[data-state="waiting_permission"],
 .state-icon[data-state="waiting_plan"],
 .state-icon[data-state="waiting_answer"] {
@@ -2440,13 +2498,8 @@ button.chevron:hover {
 .state-icon[data-state="waiting_you"] {
   color: var(--state-you);
 }
-/* A 🟠 already seen (15.6): its icon, title and state name step back to the muted text. */
-.state-icon[data-state][data-muted] {
-  color: var(--text-3);
-}
 .state-icon[data-state="working"] {
   color: var(--state-working);
-  animation: hive-spin var(--duration-spin) linear infinite;
 }
 .state-icon[data-state="with_subagents"] {
   color: var(--state-subagents);
@@ -2457,23 +2510,62 @@ button.chevron:hover {
 .state-icon[data-state="ended"] {
   color: var(--state-ended);
 }
+/* A waiting for you already seen (15.6): its cell, title and state name step back to the muted
+   text, its half filled in the same colour. */
+.state-icon[data-state][data-muted] {
+  color: var(--text-3);
+  --cell-fill: currentColor;
+  --cell-edge: currentColor;
+}
 
-@keyframes hive-spin {
-  to {
-    transform: rotate(360deg);
+/* Motion (identity.md principle 6; 33.23 designs the rest): only these two. A working cell's core
+   breathes (with subagents, its three cores a third of a breath apart); a cell that starts to call
+   you arrives once (`data-call`, set by `StateCell` when the agent enters the state, cleared when
+   the call has played). Neither moves under reduced motion. */
+.state-icon .cell-core {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cell-breathe var(--duration-breathe) ease-in-out infinite;
+}
+.state-icon .cell-core:nth-of-type(3) {
+  animation-delay: calc(var(--duration-breathe) / -3);
+}
+.state-icon .cell-core:nth-of-type(4) {
+  animation-delay: calc(var(--duration-breathe) / -1.5);
+}
+.state-icon[data-call] {
+  animation: cell-call var(--duration-call) ease-out;
+}
+
+@keyframes cell-breathe {
+  50% {
+    opacity: 0.5;
+    transform: scale(0.8);
+  }
+}
+
+@keyframes cell-call {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .state-icon[data-state="working"] {
+  .state-icon .cell-core,
+  .state-icon[data-call] {
     animation: none;
   }
 }
 
-/* Out of focus the endless animations rest (D19.8): WebKit's display link stops with them. */
-:root:not([data-focused]) .state-icon,
+/* Out of focus the endless animations rest (D19.8): WebKit's display link stops with them. A call
+   waits for Hive to be in front, and arrives then. */
+:root:not([data-focused]) .state-icon .cell-core,
 :root:not([data-focused]) .tab-progress::after {
   animation-play-state: paused;
+}
+:root:not([data-focused]) .state-icon[data-call] {
+  animation: none;
 }
 
 .agent-lines {
@@ -2669,6 +2761,52 @@ button.chevron:hover {
   font-family: var(--font-mono);
   font-size: var(--fs-mono);
   color: var(--text);
+}
+
+/* The nine states' legend under the empty screen's action (33.20, identity.md §5.3): each cell,
+   name and meaning in one row, the groups a little apart. */
+.state-legend {
+  align-self: stretch;
+  font-size: var(--fs-small);
+}
+
+.state-legend h3 {
+  margin: 0;
+  padding-bottom: var(--space-3);
+  border-bottom: var(--border-w) solid var(--border-subtle);
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.state-legend ul {
+  margin: 0;
+  padding: var(--space-3) 0 0;
+  list-style: none;
+}
+
+.state-legend-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: 22px;
+}
+
+.state-legend-cell {
+  display: flex;
+}
+
+.state-legend-name {
+  flex: none;
+  width: 170px;
+  color: var(--text);
+}
+
+.state-legend-meaning {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Dialogs (screens 1c/1d) */

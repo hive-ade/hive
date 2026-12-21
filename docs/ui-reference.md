@@ -41,17 +41,21 @@ The tokens live as CSS custom properties in `src/styles.css`, with One Dark's va
 
 Since 30.5a no colour outside these tokens is written in `src/styles.css`; a web page's white under the Preview is the token `--page-bg` (33.1). Other values seen: canvas behind the prototype `#1B1E23` (not used in the app), dialog shadow `0 16px 40px`, picker shadow `0 12px 32px`, pending chip `rgba(222,193,132,0.10)` background (`0.18` hover) and `0.28` border, sidebar resize hover `rgba(71,103,158,0.6)`.
 
-### Agent states (color + Phosphor icon, TODO 7.6)
+### Agent states (color + state cell, TODO 7.6, 33.20)
 
-| Token | Color | Icon (Phosphor, `weight="bold"`, 14 px) | Urgency |
+Each state is drawn as its **state cell** (`StateCell` in `src/shell/StateCell.tsx`, 33.20; the family the human approved on 2026-12-20, `docs/review/design/identity.md` §5.1): the logo's six-sided cell, with mass as the variable, 14 px (11 px on a subagent's line, heavier strokes), in its state's colour token. It leads an agent's row in the tree, an agent's tab (only an agent's tab has something in front of its name), the bell's list, the send picker, the sessions list and the empty screen's legend of the nine states. Amber cells fill with the state colour and cut out in `--presence-ink`. Motion: the working cell's core breathes (`--duration-breathe`), a cell that starts to call you arrives once (`--duration-call`); out of focus the breath rests and the call waits; nothing moves under reduced motion.
+
+| Token | Color | Cell | Urgency |
 |---|---|---|---|
-| `--state-permission` | `#DEC184` | `ShieldWarningIcon` (waiting for permission) · `ListChecksIcon` (waiting for plan approval) · `QuestionIcon` (waiting for your answer) | high · alert (bell) |
-| `--state-error` | `#D07277` | `XCircleIcon` | high · alert (bell) |
-| `--state-you` | `#E08A5A` | `ChatCircleDotsIcon` | medium (an interrupt: no alert) |
-| `--state-working` | `#74ADE8` | `CircleDashedIcon`, spinning | low |
-| `--state-subagents` | `#B477CF` | `CirclesThreeIcon` | low |
-| `--state-idle` | `#A1C181` | `CheckCircleIcon` | none |
-| `--state-ended` | `#878A98` | `StopCircleIcon` | none |
+| `--state-permission` | `#DEC184` | solid with a bar (waiting for permission) · two lines (waiting for plan approval) · "?" (waiting for your answer) | high · alert (bell) |
+| `--state-error` | `#D07277` | broken in four by a cross | high · alert (bell) |
+| `--state-you` | `#E08A5A` | its lower half filled | medium (an interrupt: no alert) |
+| `--state-working` | `#74ADE8` | a solid core, breathing | low |
+| `--state-subagents` | `#B477CF` | three small cores | low |
+| `--state-idle` | `#A1C181` | empty, thin | none |
+| `--state-ended` | `#878A98` | a dash | none |
+
+Hive Dark and Hive Light use three colours: neutral (working, with subagents, idle, ended), amber (the three requests and waiting for you) and red (error).
 
 One Light's state colours (33.19, changes #3), each 3:1 or more as an icon on `--bg`, `--panel`, `--bar`, `--hover` and `--selected`: permission `#887215`, error `#CB4633`, you `#A06622`, working `#4C6ADF`, subagents `#A449AB`, idle `#527E47`, ended `#717379`; its git colours are the same ones (modified, deleted, renamed, added).
 
@@ -110,13 +114,13 @@ IBM Plex Sans and IBM Plex Mono, weights 400/500/600, bundled with `@fontsource/
 | `--border-w` / `--focus-w` | 1px / 2px | Every border / the focus ring's thickness (2px since 33.19, changes #4) |
 | `--border-w-thick` / `--ring-gap` | 2px / 2px | A selection, drop or toast stripe, an attention outline / the gap before a button's outer focus ring (33.1) |
 | `--elevation-popover`, `--elevation-dialog`, `--elevation-picker`, `--elevation-bar` | `0 8px 24px`, `0 16px 40px`, `0 12px 32px`, `0 4px 12px` | Shadows with their colour token: menus, popovers and toasts / dialogs / the picker / the terminal's search bar (33.1) |
-| `--duration-quick`, `--duration-fade`, `--duration-busy`, `--duration-spin` | 120ms, 300ms, 1.2s, 3s | A dialog gliding into place, a toast fading, the indeterminate progress bar, the working spin (33.1) |
+| `--duration-quick`, `--duration-fade`, `--duration-busy`, `--duration-breathe`, `--duration-call` | 120ms, 300ms, 1.2s, 2.8s, 140ms | A dialog gliding into place, a toast fading, the indeterminate progress bar (33.1), the working cell's breath, a cell's call (33.20) |
 | `--sidebar-w` | 264px | Sidebar width (resizable 200–440 in the prototype) |
 | `--right-w` | 380px | Right panel width (resizable 280–640), a 36px rail of view icons included (25.3). With the view closed only the rail shows, 36px wide, no icon selected (26.12). Tab order: the rail, then the X, then the view; closed, the rail alone |
 
 Row heights: project 26px, worktree 24px, subagent line 18px, file row 22px, picker row 30px, branch row 24px. Indents: project 6px, worktree 20px, agent 40px, subagent 56px. Buttons: primary/secondary 28px high (empty-state primary 30px), ghost 24px, icon 26×24, window buttons 46px wide. Text fields 30px. Dialog 520px wide, 120px from the top; picker 560px wide, 44px from the top.
 
-Icons (7.7): Phosphor only (`@phosphor-icons/react`), regular weight at 14px (`ICON` in `src/shell/icons.tsx`), `currentColor`, `aria-hidden` when decorative, and an accessible name (`title` or `aria-label`) on icon-only buttons. Exceptions: chevrons and stepper carets 10px bold, inline plus/check beside text 12px, the dialogs' close cross 14px bold, the title bar's update and bell 16px bold, the window buttons light, empty-state icons 28px light (the prototype's). The scale is 10, 12, 14, 16 and 28 (33.1, `src/tokens.test.ts`). Agent states use their own Phosphor set (above). Files and folders in the file tree use `@react-symbols/icons`; the Hive logo is the only hand-drawn SVG. Leading icons go on context-menu items (muted `--text-2`, danger items in their color), settings sections and palette group headings; not on every button.
+Icons (7.7): Phosphor only (`@phosphor-icons/react`), regular weight at 14px (`ICON` in `src/shell/icons.tsx`), `currentColor`, `aria-hidden` when decorative, and an accessible name (`title` or `aria-label`) on icon-only buttons. Exceptions: chevrons and stepper carets 10px bold, inline plus/check beside text 12px, the dialogs' close cross 14px bold, the title bar's update and bell 16px bold, the window buttons light, empty-state icons 28px light (the prototype's). The scale is 10, 12, 14, 16 and 28 (33.1, `src/tokens.test.ts`). Agent states are Hive's own drawings, the state cells (above, 33.20). Files and folders in the file tree use `@react-symbols/icons`; the logo is not drawn inside the window (33.20). Leading icons go on context-menu items (muted `--text-2`, danger items in their color), settings sections and palette group headings; not on every button.
 
 ## Glossary (PT → EN)
 

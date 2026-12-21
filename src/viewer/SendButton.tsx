@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Agent } from "../protocol";
-import { STATE_LABEL, StateIcon } from "../shell/icons";
+import { STATE_LABEL, StateCell } from "../shell/StateCell";
 import { ContextMenu } from "../shell/WorktreeMenu";
 import { useHive } from "../store";
 import { agentLabel, agentsIn, NO_AGENT, savedPick, savePick } from "./target";
@@ -14,7 +14,7 @@ function AgentItem({ agent, onPick }: { agent: Agent; onPick: () => void }) {
   const meta = [STATE_LABEL[state], status?.activity].filter(Boolean).join(" · ");
   return (
     <button type="button" role="menuitem" onClick={onPick}>
-      <StateIcon state={state} />
+      <StateCell state={state} />
       <span className="label">{label}</span>
       <span className="inbox-meta">{meta}</span>
     </button>

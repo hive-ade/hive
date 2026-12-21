@@ -30,19 +30,11 @@ import {
 } from "../store";
 import { transport } from "../transport";
 import { isMac, titleBarDoubleClick, watchFullscreen, windowAction } from "../window";
-import {
-  HiveIcon,
-  ICON,
-  MaximizeIcon,
-  MinimizeIcon,
-  STATE_LABEL,
-  StateIcon,
-  TerminalIcon,
-  WindowCloseIcon,
-} from "./icons";
+import { ICON, MaximizeIcon, MinimizeIcon, TerminalIcon, WindowCloseIcon } from "./icons";
 import { LayoutSlot } from "./LayoutSlot";
 import { TitlePresence } from "./Presence";
 import { useElapsed } from "./Sidebar";
+import { STATE_LABEL, StateCell } from "./StateCell";
 import { UpdateSlot } from "./UpdateSlot";
 import { ContextMenu } from "./WorktreeMenu";
 
@@ -71,7 +63,6 @@ export function TitleBar() {
       data-tauri-drag-region
     >
       <div className="titlebar-brand" data-tauri-drag-region="deep">
-        <HiveIcon />
         <span>Hive</span>
       </div>
       <LayoutSlot slot="titlebar.left" items={TITLE_ITEMS} />
@@ -202,7 +193,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
         const state = states[a.id]?.state ?? "idle";
         return (
           <button key={a.id} type="button" role="menuitem" onClick={go(a)}>
-            <StateIcon state={state} />
+            <StateCell state={state} />
             <span className="label">{titles[a.id] ?? "Claude"}</span>
             <span className="inbox-meta">
               {[spaces[i], STATE_LABEL[state]].filter(Boolean).join(" · ")}
@@ -244,7 +235,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
                 showHost(item.host ?? null);
               }}
             >
-              <StateIcon state="waiting_you" />
+              <StateCell state="waiting_you" />
               <span className="label">{item.text}</span>
               <span className="inbox-meta">
                 <Ago at={item.at} />
@@ -297,7 +288,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
                 aria-label="Usage"
               />
             ) : (
-              <StateIcon state={item.state} />
+              <StateCell state={item.state} />
             )}
             <span className="label">{item.text}</span>
             <span className="inbox-meta">

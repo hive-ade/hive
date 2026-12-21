@@ -16,8 +16,9 @@ import { transport } from "../transport";
 import { agentStatus, MOCK_FOLDER, MOCK_GROUP, MOCK_REPOS } from "../transport/mock";
 import { MOCK_SHARED_TERMINALS } from "../transport/mockShared";
 import * as icons from "./icons";
-import { STATE_LABEL } from "./icons";
 import { elapsed, sharedIn } from "./Sidebar";
+import * as cells from "./StateCell";
+import { STATE_LABEL } from "./StateCell";
 
 afterEach(() => {
   cleanup();
@@ -889,9 +890,9 @@ test("a hook event re-renders only its own agent's row, not other worktrees' row
     apply({ type: "agent_detected", channel: 2, id: "s2", ...at(main) });
     apply({ type: "agent_detected", channel: 3, id: "s3", ...at(main) });
   });
-  // Each worktree row draws one branch icon and each agent row one state icon per render.
+  // Each worktree row draws one branch icon and each agent row one state cell per render.
   const branch = spyOn(icons, "BranchIcon");
-  const state = spyOn(icons, "StateIcon");
+  const state = spyOn(cells, "StateCell");
   try {
     act(() => apply({ type: "agent_state", id: "s1", ...agentStatus("working"), subagents: [] }));
     expect(branch).not.toHaveBeenCalled();

@@ -42,10 +42,11 @@ import { cursorAsk } from "../viewer/lineAuthor";
 import { commentsTarget, openComments, sendOpenComments } from "../viewer/review";
 import { composing, isMac, keyText } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
-import { ICON, SearchIcon, STATE_LABEL } from "./icons";
+import { ICON, SearchIcon } from "./icons";
 import { checkUpdates } from "./PluginsSettings";
 import { leaveFile, markSeen, panelViews, SEARCH_DELAY_MS, unseenFiles } from "./RightPanel";
 import { openSettings, saveSettings } from "./SettingsDialog";
+import { STATE_LABEL } from "./StateCell";
 
 // The command palette (Ctrl+Shift+P, 6.3): one filtered list of commands, agents and worktrees,
 // and the lines of the selected worktree's files holding the typed text.

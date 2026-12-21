@@ -38,10 +38,11 @@ import {
   useHive,
 } from "../store";
 import { transport } from "../transport";
-import { ICON, RefreshIcon, StateIcon } from "./icons";
+import { ICON, RefreshIcon } from "./icons";
 import { useKept, useKeptScroll, viewKey } from "./panelPlace";
 import { leaveFile, TreeFileIcon } from "./RightPanel";
 import { SearchField } from "./SearchField";
+import { StateCell } from "./StateCell";
 import { Submenu } from "./TerminalArea";
 import { ContextMenu } from "./WorktreeMenu";
 
@@ -264,7 +265,7 @@ function SessionRow({ session: x, live, worktree, index, measure, top }: RowProp
         onContextMenu={menu}
       >
         <span className="session-title">
-          <StateIcon state={state} />
+          <StateCell state={state} />
           <span className="label">{x.title ?? "Untitled session"}</span>
         </span>
         {x.last_text && (

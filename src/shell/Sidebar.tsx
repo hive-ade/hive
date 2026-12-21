@@ -54,8 +54,6 @@ import {
   PlainFolderIcon,
   PlusIcon,
   RefreshIcon,
-  STATE_LABEL,
-  StateIcon,
 } from "./icons";
 import { TerminalPresence, WorktreePresence } from "./Presence";
 import { PullBadge, usePullBadges } from "./PullsView";
@@ -63,6 +61,7 @@ import { Counts } from "./RightPanel";
 import { RunBadge, useRunBadges } from "./RunsView";
 import { ResizeHandle } from "./resize";
 import { SpaceSwitcher } from "./SpaceSwitcher";
+import { STATE_LABEL, StateCell } from "./StateCell";
 
 /**
  * Arrow keys in the tree (#35): up/down move between rows, left/right collapse and expand a
@@ -89,7 +88,7 @@ function moveInTree(event: KeyboardEvent<HTMLElement>): void {
 /** A collapsed node's most urgent state inside (rule 1), by the service's urgency. */
 function Rollup({ agents }: { agents: (a: Agent) => boolean }) {
   const top = useHive((s) => mostUrgent(s, Object.values(s.agents).filter(agents)));
-  return top && <StateIcon state={top.state} muted={muted(top)} />;
+  return top && <StateCell state={top.state} muted={muted(top)} />;
 }
 
 // ponytail: plain list, add TanStack Virtual when trees get long.
@@ -504,7 +503,7 @@ function StateLines({
 }) {
   return (
     <>
-      <StateIcon state={state} muted={quiet} />
+      <StateCell state={state} muted={quiet} />
       <span className="agent-lines">
         <span className="label" data-muted={quiet || undefined}>
           {title}
@@ -621,7 +620,7 @@ function SubagentLine({ sub }: { sub: Subagent }) {
   const time = useElapsed(sub.since_ms);
   return (
     <li className="subagent-line" title={sub.worktree ?? undefined}>
-      <StateIcon state={sub.state} />
+      <StateCell state={sub.state} />
       <span className="subagent-type">{sub.teammate_name ?? sub.agent_type ?? "subagent"}</span>
       {sub.activity && <span className="subagent-activity">{sub.activity}</span>}
       <span className="subagent-time">{time}</span>

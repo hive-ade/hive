@@ -88,20 +88,13 @@ import {
 import { isDirty, isFor } from "../viewer/buffer";
 import { isMac } from "../window";
 import { HostOverlay } from "./Hosts";
-import {
-  AddFolderIcon,
-  CloseIcon,
-  FileIcon,
-  ICON,
-  PlusIcon,
-  StateIcon,
-  TerminalIcon,
-} from "./icons";
+import { AddFolderIcon, CloseIcon, FileIcon, ICON, PlusIcon, TerminalIcon } from "./icons";
 import { PluginView } from "./PluginView";
 import { FilePresence, TerminalPresence } from "./Presence";
 import { PluginIcon } from "./pluginIcons";
 import { closeFile, FileView } from "./RightPanel";
 import { ResizeHandle } from "./resize";
+import { StateCell, StateLegend } from "./StateCell";
 import { TerminalSearch } from "./TerminalSearch";
 import { ContextMenu } from "./WorktreeMenu";
 
@@ -125,6 +118,7 @@ function EmptyState() {
           <span>A project is a folder{mac ? "" : " inside WSL"}, for example:</span>
           <code>{mac ? "/Users/you" : "/home/user"}/projects/shop</code>
         </div>
+        <StateLegend />
       </div>
     </div>
   );
@@ -262,7 +256,7 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
       onClose={() => closeTerminal(tab.id)}
     >
       {pair?.side === "left" && <SquareSplitHorizontalIcon className="tab-split" {...ICON} />}
-      {agentState ? <StateIcon state={agentState} muted={seen} /> : <TerminalIcon />}
+      {agentState && <StateCell state={agentState} muted={seen} />}
       <span className="tab-name" data-agent={title ? true : undefined}>
         {label}
       </span>
@@ -351,7 +345,6 @@ function FileTab(props: { file: FileTabData; onMenu: (menu: TabMenu) => void; dr
       dirty={dirty}
     >
       {pair?.side === "left" && <SquareSplitHorizontalIcon className="tab-split" {...ICON} />}
-      <FileIcon />
       <span className="tab-name" data-preview={preview || undefined}>
         {name}
       </span>
