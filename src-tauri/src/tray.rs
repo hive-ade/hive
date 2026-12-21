@@ -289,10 +289,13 @@ fn side(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> f64 {
 
 /// Whether the point `p` is inside `polygon`: the polygon winds around it (its winding number,
 /// the edges crossing the ray to the right of `p` upwards less those crossing it downwards, is
-/// not zero).
+/// not zero). Nothing is inside an empty polygon.
 fn inside(polygon: &[(f64, f64)], p: (f64, f64)) -> bool {
+    let Some(&last) = polygon.last() else {
+        return false;
+    };
     let mut winding = 0_i32;
-    let mut a = polygon[polygon.len() - 1];
+    let mut a = last;
     for &b in polygon {
         if a.1 <= p.1 {
             if b.1 > p.1 && side(a, b, p) > 0.0 {

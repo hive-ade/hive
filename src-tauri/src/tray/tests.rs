@@ -229,6 +229,8 @@ fn a_point_on_an_edge_is_inside_on_the_left_outside_on_the_right() {
     let arrow = [(0.0, 0.0), (2.0, 1.0), (0.0, 2.0)];
     assert!(!inside(&arrow, (-1.0, 1.0)));
     assert!(inside(&arrow, (0.5, 1.0)));
+    // No polygon, nothing inside (and no panic).
+    assert!(!inside(&[], (0.0, 0.0)));
 }
 
 #[test]
