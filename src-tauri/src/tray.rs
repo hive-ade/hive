@@ -56,8 +56,8 @@ fn note(name: &str, text: String) -> Entry {
     }
 }
 
-/// The icon: `SIZE`×`SIZE` RGBA pixels of a hexagon outline, drawn as a template (the menu
-/// bar's own colour) or in the colour of the most urgent state.
+/// The icon: `SIZE`×`SIZE` RGBA pixels of the Anel, drawn as a template (the menu bar's own
+/// colour) or in the colour of the most urgent state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Icon {
     pub rgba: Vec<u8>,
@@ -233,57 +233,97 @@ pub fn entries(agents: &[Agent], usage: &[String]) -> Vec<Entry> {
     entries
 }
 
-/// The colour of a state on the icon (the One Light state tokens, which read on a light and a
-/// dark menu bar), or `None` for a state drawn as a template: idle, ended, and waiting for you
-/// once seen (not pending, drawn muted in the sidebar, 15.6).
+/// The amber of an agent that needs you and the red of one that failed, Hive Light's state
+/// colours (`crates/hive/themes/hive-light.json`), which read on a light and a dark menu bar alike
+/// (about 3.5:1 on each).
+const AMBER: [u8; 3] = [0xa3, 0x6a, 0x00];
+const RED: [u8; 3] = [0xcc, 0x32, 0x3e];
+
+/// The colour of a state on the icon, or `None` for a state drawn as a template, in the menu
+/// bar's own colour (33.20, identity.md §5.1): amber when an agent needs you (a request, or
+/// waiting for you while pending), red on error; neutral while agents only work, are idle or
+/// ended, and for a waiting for you once seen (drawn muted in the sidebar, 15.6).
 pub fn tint(state: AgentState, pending: bool) -> Option<[u8; 3]> {
     match state {
         AgentState::WaitingPermission | AgentState::WaitingPlan | AgentState::WaitingAnswer => {
-            Some([0xa4, 0x88, 0x19])
+            Some(AMBER)
         }
-        AgentState::Error => Some([0xd3, 0x61, 0x51]),
-        AgentState::WaitingYou if pending => Some([0xad, 0x6e, 0x25]),
-        AgentState::Working => Some([0x5c, 0x78, 0xe2]),
-        AgentState::WithSubagents => Some([0xa4, 0x49, 0xab]),
-        AgentState::WaitingYou | AgentState::Idle | AgentState::Ended => None,
+        AgentState::WaitingYou if pending => Some(AMBER),
+        AgentState::Error => Some(RED),
+        AgentState::WaitingYou
+        | AgentState::Working
+        | AgentState::WithSubagents
+        | AgentState::Idle
+        | AgentState::Ended => None,
     }
 }
 
-/// How much of the pixel at (`x`, `y`) a hexagon outline covers, in 0..=255, from 4×4
-/// samples: inside the hexagon of `radius` (centre to corner, pointy top) centred on the icon
-/// and outside the one of `inner`.
-fn coverage(x: u32, y: u32, radius: f64, inner: f64) -> u8 {
-    let centre = f64::from(SIZE) / 2.0;
-    let inside = |px: f64, py: f64, r: f64| {
-        let (dx, dy) = ((px - centre).abs(), (py - centre).abs());
-        // A pointy-top hexagon: within the flat sides (|dx| ≤ r·√3/2) and the slanted ones.
-        let half = r * 3f64.sqrt() / 2.0;
-        dx <= half && dx / 3f64.sqrt() + dy <= r
+/// The Anel, the logo's menu bar cut (33.20; `docs/review/design/identity.md` §3, drawn in
+/// `identity/img/logo/anel/menubar.svg`): five walls of a cell joined into one piece, and the
+/// sixth, at the upper right, apart. Corners on the drawing's 96-unit grid; its view box starts
+/// at [`ORIGIN`] and spans [`SPAN`] units across the icon's [`SIZE`] pixels. The drawing's
+/// corners are rounded by 1.5 units, half a pixel here, which the samples cannot tell.
+const BODY: [(f64, f64); 12] = [
+    (86.66, 38.12),
+    (86.66, 70.32),
+    (48.0, 92.64),
+    (9.34, 70.32),
+    (9.34, 25.68),
+    (37.23, 9.58),
+    (42.98, 19.54),
+    (20.84, 32.32),
+    (20.84, 63.68),
+    (48.0, 79.36),
+    (75.16, 63.68),
+    (75.16, 38.12),
+];
+/// The sixth wall.
+const WALL: [(f64, f64); 4] = [(55.15, 7.49), (79.51, 21.55), (73.76, 31.51), (49.4, 17.45)];
+const ORIGIN: f64 = -3.5;
+const SPAN: f64 = 103.0;
+
+/// Whether the point (`x`, `y`) is inside `polygon` (even-odd: a ray to the right crosses its
+/// edges an odd number of times).
+fn inside(polygon: &[(f64, f64)], x: f64, y: f64) -> bool {
+    let mut odd = false;
+    let mut previous = polygon[polygon.len() - 1];
+    for &(xi, yi) in polygon {
+        let (xj, yj) = previous;
+        if (yi > y) != (yj > y) && x < xi + (y - yi) * (xj - xi) / (yj - yi) {
+            odd = !odd;
+        }
+        previous = (xi, yi);
+    }
+    odd
+}
+
+/// How much of the pixel at (`x`, `y`) the Anel covers, in 0..=255, from 4×4 samples.
+fn coverage(x: u32, y: u32) -> u8 {
+    let unit = |pixel: u32, sample: u32| {
+        ORIGIN + (f64::from(pixel) + (f64::from(sample) + 0.5) / 4.0) * SPAN / f64::from(SIZE)
     };
     let mut hits = 0_u32;
     for sy in 0..4 {
         for sx in 0..4 {
-            let px = f64::from(x) + (f64::from(sx) + 0.5) / 4.0;
-            let py = f64::from(y) + (f64::from(sy) + 0.5) / 4.0;
-            hits += u32::from(inside(px, py, radius) && !inside(px, py, inner));
+            let (u, v) = (unit(x, sx), unit(y, sy));
+            hits += u32::from(inside(&BODY, u, v) || inside(&WALL, u, v));
         }
     }
     u8::try_from(hits * 255 / 16).unwrap_or(u8::MAX)
 }
 
-/// The icon for the most urgent state (`None`: no agent): always the same hexagon outline, as
-/// a template when calm (the menu bar's own colour) or in the state's [`tint`] otherwise; only
-/// its colour changes (18.5).
+/// The icon for the most urgent state (`None`: no agent): always the Anel, as a template when
+/// calm (the menu bar's own colour) or in the state's [`tint`] otherwise; only its colour changes
+/// (18.5). One bitmap of [`SIZE`] pixels, which the menu bar shows at 18 points: sharp at 2x,
+/// scaled down by macOS at 1x (Tauri's tray takes one image).
 pub fn icon(urgent: Option<(AgentState, bool)>) -> Icon {
     let tint = urgent.and_then(|(state, pending)| tint(state, pending));
-    let radius = f64::from(SIZE) / 2.0 - 2.0;
-    let inner = radius - 4.0;
     let colour = tint.unwrap_or([0, 0, 0]);
     let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
     for y in 0..SIZE {
         for x in 0..SIZE {
             rgba.extend_from_slice(&colour);
-            rgba.push(coverage(x, y, radius, inner));
+            rgba.push(coverage(x, y));
         }
     }
     Icon {

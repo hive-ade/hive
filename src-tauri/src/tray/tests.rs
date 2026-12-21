@@ -132,27 +132,34 @@ fn each_state_reads_as_the_sidebar_says_it() {
     }
 }
 
+const AMBER: [u8; 3] = [0xa3, 0x6a, 0x00];
+const RED: [u8; 3] = [0xcc, 0x32, 0x3e];
+
 #[test]
-fn the_icon_is_tinted_by_the_most_urgent_state_or_a_template_when_calm() {
-    let yellow = Some([0xa4, 0x88, 0x19]);
+fn the_icon_is_amber_when_an_agent_needs_you_red_on_error_else_a_template() {
+    // 33.20 (identity.md §5.1, the human's Q2): Hive Light's amber and red; neutral while
+    // agents only work.
     for state in [
         AgentState::WaitingPermission,
         AgentState::WaitingPlan,
         AgentState::WaitingAnswer,
     ] {
-        assert_eq!(tint(state, true), yellow);
+        assert_eq!(tint(state, true), Some(AMBER));
+        assert_eq!(tint(state, false), Some(AMBER));
     }
-    assert_eq!(tint(AgentState::Error, true), Some([0xd3, 0x61, 0x51]));
-    assert_eq!(tint(AgentState::WaitingYou, true), Some([0xad, 0x6e, 0x25]));
-    assert_eq!(tint(AgentState::Working, false), Some([0x5c, 0x78, 0xe2]));
-    assert_eq!(
-        tint(AgentState::WithSubagents, false),
-        Some([0xa4, 0x49, 0xab])
-    );
-    // A seen 🟠 is drawn muted (15.6), so calm; idle and ended too.
+    assert_eq!(tint(AgentState::WaitingYou, true), Some(AMBER));
+    assert_eq!(tint(AgentState::Error, true), Some(RED));
+    // Working, with subagents, idle and ended are calm; so is a seen 🟠, drawn muted (15.6).
+    for state in [
+        AgentState::Working,
+        AgentState::WithSubagents,
+        AgentState::Idle,
+        AgentState::Ended,
+    ] {
+        assert_eq!(tint(state, true), None, "{state:?}");
+        assert_eq!(tint(state, false), None, "{state:?}");
+    }
     assert_eq!(tint(AgentState::WaitingYou, false), None);
-    assert_eq!(tint(AgentState::Idle, false), None);
-    assert_eq!(tint(AgentState::Ended, false), None);
 }
 
 /// The alpha of the pixel at (`x`, `y`).
@@ -169,25 +176,51 @@ fn total_alpha(icon: &Icon) -> u64 {
         .sum()
 }
 
+/// The pixel at (`x`, `y`) of the icon shown on a 1x screen, at half its size: the average of
+/// its 2×2 pixels.
+fn alpha_1x(icon: &Icon, x: u32, y: u32) -> u32 {
+    let (x, y) = (x * 2, y * 2);
+    [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)]
+        .into_iter()
+        .map(|(x, y)| u32::from(alpha(icon, x, y)))
+        .sum::<u32>()
+        / 4
+}
+
 #[test]
-fn a_calm_icon_is_a_template_hexagon_outline() {
-    for calm in [None, Some((AgentState::Idle, false))] {
+fn a_calm_icon_is_the_anel_as_a_template() {
+    for calm in [None, Some((AgentState::Idle, false)), Some((AgentState::Working, true))] {
         let icon = icon(calm);
         assert!(icon.template);
         assert_eq!(icon.rgba.len(), (SIZE * SIZE * 4) as usize);
         assert!(icon.rgba.chunks(4).all(|p| p[..3] == [0, 0, 0]));
-        // Hollow in the middle, solid on its outline, empty at the corners.
+        // Five walls in one piece: the left and right walls and the bottom corner.
+        assert_eq!(alpha(&icon, 5, 18), 255, "the left wall");
+        assert_eq!(alpha(&icon, 29, 18), 255, "the right wall");
+        assert_eq!(alpha(&icon, 17, 30), 255, "the bottom corner");
+        assert_eq!(alpha(&icon, 6, 26), 239, "an edge, anti-aliased");
+        // The sixth wall at the upper right, apart: open on both of its sides.
+        assert_eq!(alpha(&icon, 22, 6), 255, "the sixth wall");
+        assert_eq!(alpha(&icon, 17, 7), 0, "the opening before it");
+        assert_eq!(alpha(&icon, 28, 12), 0, "the opening after it");
+        // Hollow in the middle, empty at the corners.
         assert_eq!(alpha(&icon, SIZE / 2, SIZE / 2), 0);
-        assert_eq!(alpha(&icon, SIZE / 2, 3), 255, "the top corner's outline");
-        assert_eq!(alpha(&icon, 5, SIZE / 2), 255, "the left side");
         assert_eq!(alpha(&icon, 0, 0), 0);
         assert_eq!(alpha(&icon, SIZE - 1, SIZE - 1), 0);
-        // Left-right and top-bottom symmetric.
-        for (x, y) in [(5, 10), (8, 4), (16, 2), (2, 18)] {
-            assert_eq!(alpha(&icon, x, y), alpha(&icon, SIZE - 1 - x, y));
-            assert_eq!(alpha(&icon, x, y), alpha(&icon, x, SIZE - 1 - y));
-        }
-        assert_eq!(total_alpha(&icon), 72_600, "the outline's area");
+        assert_eq!(total_alpha(&icon), 71_432, "the Anel's area");
+    }
+}
+
+#[test]
+fn at_1x_the_sixth_wall_stays_apart() {
+    // A 1x screen shows the icon at half its pixels: the walls stay solid and both openings
+    // stay open (identity.md §3: the mark is never used below 16 px; here it is 18).
+    let icon = icon(None);
+    for (x, y) in [(3, 8), (14, 9), (11, 3), (8, 15)] {
+        assert!(alpha_1x(&icon, x, y) >= 250, "a wall at ({x}, {y})");
+    }
+    for (x, y) in [(8, 3), (13, 6)] {
+        assert!(alpha_1x(&icon, x, y) < 16, "an opening at ({x}, {y})");
     }
 }
 
@@ -197,16 +230,14 @@ fn mask(icon: &Icon) -> Vec<u8> {
 }
 
 #[test]
-fn an_urgent_icon_is_the_same_outline_only_in_its_colour() {
+fn an_urgent_icon_is_the_same_anel_only_in_its_colour() {
     let calm = icon(None);
     let urgent = [
-        (AgentState::WaitingPermission, true, [0xa4, 0x88, 0x19]),
-        (AgentState::WaitingPlan, true, [0xa4, 0x88, 0x19]),
-        (AgentState::WaitingAnswer, true, [0xa4, 0x88, 0x19]),
-        (AgentState::Error, true, [0xd3, 0x61, 0x51]),
-        (AgentState::WaitingYou, true, [0xad, 0x6e, 0x25]),
-        (AgentState::Working, false, [0x5c, 0x78, 0xe2]),
-        (AgentState::WithSubagents, false, [0xa4, 0x49, 0xab]),
+        (AgentState::WaitingPermission, true, AMBER),
+        (AgentState::WaitingPlan, true, AMBER),
+        (AgentState::WaitingAnswer, true, AMBER),
+        (AgentState::WaitingYou, true, AMBER),
+        (AgentState::Error, true, RED),
     ];
     for (state, pending, colour) in urgent {
         let icon = icon(Some((state, pending)));
@@ -216,8 +247,7 @@ fn an_urgent_icon_is_the_same_outline_only_in_its_colour() {
         // The same shape as the calm template, so never filled.
         assert_eq!(mask(&icon), mask(&calm), "{state:?}");
         assert_eq!(alpha(&icon, SIZE / 2, SIZE / 2), 0, "{state:?} is hollow");
-        assert_eq!(alpha(&icon, SIZE / 2, 3), 255);
-        assert_eq!(total_alpha(&icon), 72_600);
+        assert_eq!(total_alpha(&icon), 71_432);
     }
 }
 
