@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { mod } from "./host";
+import { pickTheme } from "./theme";
 
 /** The colour `token` resolves to, as the browser computes a background with it. */
 const color = (page: Page, token: string) =>
@@ -58,6 +59,8 @@ test("the diff colours follow the setting, Standard or Color-blind, in One Dark 
   page,
 }) => {
   await page.goto("/");
+  // A new install shows Hive Dark (33.20): this checks One Dark's.
+  await pickTheme(page, "one-dark");
   await page
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login" })

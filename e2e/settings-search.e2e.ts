@@ -68,7 +68,8 @@ for (const theme of ["one-dark", "one-light"]) {
     const settings = page.getByRole("dialog", { name: "Settings" });
     await settings.getByRole("button", { name: "Worktrees", exact: true }).click();
     const input = await box(settings.getByLabel("Default base branch"));
-    expect(input.height).toBe(30);
+    // `sizes.field`, 28px in every built-in since 33.20 (Q8: the identity's heights).
+    expect(input.height).toBe(28);
 
     const nav = settings.getByRole("searchbox", { name: "Search settings" });
     expect(await box(nav)).toEqual(input);

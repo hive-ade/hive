@@ -35,7 +35,8 @@ test("settings: Ctrl+, opens them; font size and theme apply live", async ({ pag
   // Bigger cells: the terminal refits to fewer columns.
   expect((await terminal(page)).cols).toBeLessThan(before.cols);
 
-  expect(await cssVar(page, "--bg")).toBe("#282c33");
+  // A new install's Hive Dark (33.20).
+  expect(await cssVar(page, "--bg")).toBe("#282829");
   await dialog.getByRole("button", { name: "Appearance" }).click();
   await dialog.getByRole("combobox", { name: "Theme" }).click();
   await page.getByRole("option", { name: "One Light" }).click();

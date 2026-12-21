@@ -84,7 +84,8 @@ test("the page launches in the last run's theme, before the service's settings",
   await page.addInitScript((bad) => localStorage.setItem("hive.theme.vars", bad), bad);
   await page.goto("/?mock=disconnected");
   await expect(page.getByRole("alertdialog")).toBeVisible();
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(40, 44, 51)");
+  // The style sheet's own look: Hive Dark's, a new install's (33.20).
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(40, 40, 41)");
   expect(await page.locator("style#theme").count()).toBe(0);
 });
 

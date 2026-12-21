@@ -20,6 +20,8 @@ test("the editor marks added, modified and deleted lines in its gutter, in dark 
   page,
 }) => {
   await page.goto("/");
+  // A new install shows Hive Dark (33.20): this checks One Dark's and One Light's.
+  await pickTheme(page, "one-dark");
   const tree = page.getByRole("navigation", { name: "Projects" });
   await tree.getByRole("button", { name: "fix-login" }).click();
   const panel = page.getByRole("complementary", { name: "Side panel" });
