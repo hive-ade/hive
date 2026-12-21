@@ -134,8 +134,10 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     if let Some(dir) = &plugins_dir {
         crate::plugins::install::sweep(dir);
     }
-    // Whether Hive ever ran here, asked before this start writes its hooks file (33.20).
+    // Whether Hive ever ran here, asked before this start writes its hooks file; a new install's
+    // themes are written before that file, so a start that stops early still leaves them (33.20).
     let fresh = !paths.used();
+    settings::first_start(&paths.settings(), fresh);
     wrapper::install(paths, &std::env::current_exe()?)?;
     // Handle SIGTERM before anyone can connect, so an early one still cleans up.
     #[cfg(unix)]

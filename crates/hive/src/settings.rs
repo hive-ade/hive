@@ -60,19 +60,13 @@ impl Store {
 
     /// Loads `file` as [`Store::load`] does, except that a missing file is a new install's
     /// settings ([`new_install`]) when `fresh`: Hive has never run here
-    /// ([`crate::paths::Paths::used`]). An install that has run but never saved its settings
-    /// keeps the defaults, One Dark and One Light (33.20, Q8). A new install's themes are written
-    /// at once, as a file naming only them, so the next start, no longer fresh, keeps them.
+    /// ([`crate::paths::Paths::used`]; [`first_start`] wrote them, or could not). An install
+    /// that has run but never saved its settings keeps the defaults, One Dark and One Light
+    /// (33.20, Q8).
     pub fn open(file: PathBuf, fresh: bool) -> Self {
         let (current, selected) = match read(&file) {
             Ok((settings, selected)) => ((settings, None), selected),
             Err(err) if err.kind() == io::ErrorKind::NotFound && fresh => {
-                if let Err(err) = save_themes(&file) {
-                    eprintln!(
-                        "hive: warning: cannot write a new install's themes to {}: {err}",
-                        file.display()
-                    );
-                }
                 ((new_install(), None), None)
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -568,9 +562,27 @@ fn read(file: &Path) -> io::Result<(Settings, Option<Option<String>>)> {
     Ok((settings, selected))
 }
 
-/// A settings file naming only a new install's themes (the rest stays the defaults', so a later
-/// version's defaults still apply to it).
-fn save_themes(file: &Path) -> io::Result<()> {
+/// A new install's first start (33.20), before it writes anything else: when `fresh`, its
+/// themes go to `file` ([`write_new_install`]), so a start that stops early never leaves an
+/// install that has run with no settings. A failure is only logged: the start goes on, on them.
+pub fn first_start(file: &Path, fresh: bool) {
+    if let Err(err) = fresh.then(|| write_new_install(file)).transpose() {
+        eprintln!(
+            "hive: warning: cannot write a new install's themes to {}: {err}",
+            file.display()
+        );
+    }
+}
+
+/// Writes a settings file naming only a new install's themes (the rest stays the defaults', so
+/// a later version's defaults still apply to it), and only where nothing is: not a file, not a
+/// link, even a dangling one. `Ok(false)`: something was there.
+pub fn write_new_install(file: &Path) -> io::Result<bool> {
+    match std::fs::symlink_metadata(file) {
+        Ok(_) => return Ok(false),
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        Err(_) => {}
+    }
     let appearance = new_install().appearance;
     let json = serde_json::to_vec_pretty(&serde_json::json!({ "appearance": {
         "theme": appearance.theme,
@@ -578,7 +590,25 @@ fn save_themes(file: &Path) -> io::Result<()> {
         "light_theme": appearance.light_theme,
     }}))?;
     file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
-    write_atomic(file, &json, 0o600)
+    let aside = file.with_extension("new");
+    // A leftover could have looser permissions; a new file never shows the contents to others.
+    let _ = std::fs::remove_file(&aside);
+    let written = crate::mode::create(std::fs::File::options().write(true).create_new(true), 0o600)
+        .open(&aside)
+        .and_then(|mut out| io::Write::write_all(&mut out, &json));
+    let published = written.and_then(|()| publish(&aside, file));
+    let _ = std::fs::remove_file(&aside);
+    published
+}
+
+/// `aside` becomes `file` in one step that never replaces one made meanwhile (a hard link fails
+/// on an existing name, where a rename would replace it). `Ok(false)`: one was made.
+fn publish(aside: &Path, file: &Path) -> io::Result<bool> {
+    match std::fs::hard_link(aside, file) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(err) => Err(err),
+    }
 }
 
 fn save(file: &Path, settings: &Settings) -> io::Result<()> {
@@ -1032,17 +1062,21 @@ mod tests {
         assert_eq!(check(&new_install()), Ok(()));
         // Used before, with no settings file: the defaults, One Dark and One Light (Q8), and
         // nothing is written.
+        first_start(&file, false);
+        assert!(!file.exists());
         assert_eq!(
             Store::open(file.clone(), false).get(),
             (Settings::default(), None)
         );
-        assert!(!file.exists());
-        // Fresh: a new install's, and its themes written at once, alone, privately; the next
-        // start, no longer fresh, reads them.
+        // Fresh, its themes unwritten (the first start could not): a new install's all the same.
         assert_eq!(
             Store::open(file.clone(), true).get(),
             (expected.clone(), None)
         );
+        assert!(!file.exists());
+        // The first start writes the themes alone, privately, and leaves nothing aside; the next
+        // start, no longer fresh, reads them.
+        first_start(&file, true);
         let written: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         let themes = serde_json::json!({"appearance": {
@@ -1055,13 +1089,48 @@ mod tests {
             let mode = std::fs::metadata(&file).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+        let names = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
+        assert_eq!(names, 1);
         assert_eq!(Store::open(file.clone(), false).get(), (expected, None));
-        // A file there keeps what it says, fresh or not.
-        std::fs::write(&file, r#"{"agents": {"confirm_close": false}}"#).unwrap();
+        // A file there keeps what it says, fresh or not, and is never written over.
+        let mine = r#"{"agents": {"confirm_close": false}}"#;
+        std::fs::write(&file, mine).unwrap();
+        assert!(!write_new_install(&file).unwrap());
+        first_start(&file, true);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), mine);
         let (read, warning) = Store::open(file, true).get();
         assert_eq!(warning, None);
         assert_eq!(read.appearance.theme, "one-dark");
         assert!(!read.agents.confirm_close);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_installs_themes_never_replace_a_link_even_a_dangling_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.json");
+        std::os::unix::fs::symlink(tmp.path().join("nowhere.json"), &file).unwrap();
+        assert!(!write_new_install(&file).unwrap());
+        assert!(std::fs::symlink_metadata(&file).unwrap().is_symlink());
+        assert!(!tmp.path().join("nowhere.json").exists());
+    }
+
+    #[test]
+    fn a_new_installs_themes_are_published_only_where_nothing_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (aside, file) = (tmp.path().join("aside"), tmp.path().join("file"));
+        std::fs::write(&aside, "new").unwrap();
+        // Made meanwhile: kept, and the answer says so.
+        std::fs::write(&file, "mine").unwrap();
+        assert!(!publish(&aside, &file).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+        std::fs::remove_file(&file).unwrap();
+        assert!(publish(&aside, &file).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        // Any other failure is one.
+        let gone = tmp.path().join("gone");
+        let err = publish(&gone, &tmp.path().join("other")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 
     #[cfg(unix)]
@@ -1071,12 +1140,20 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("hive");
         std::fs::create_dir(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode));
         let file = dir.join("settings.json");
-        let store = Store::open(file.clone(), true);
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(store.get(), (new_install(), None));
-        assert!(!file.exists());
+        // A folder it cannot write in: no file, nothing aside, and the start goes on.
+        mode(0o500).unwrap();
+        let err = write_new_install(&file).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        first_start(&file, true);
+        // A folder it cannot even look in.
+        mode(0o000).unwrap();
+        let err = write_new_install(&file).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        mode(0o700).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        assert_eq!(Store::open(file, true).get(), (new_install(), None));
     }
 
     #[test]
