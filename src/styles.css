@@ -713,8 +713,8 @@ button.presence-chip:focus-visible {
   border-radius: var(--radius-sm);
   background: linear-gradient(
     to right,
-    var(--fill) var(--progress, 0%),
-    var(--border) var(--progress, 0%)
+    var(--fill) var(--progress-value, 0%),
+    var(--border) var(--progress-value, 0%)
   );
 }
 
