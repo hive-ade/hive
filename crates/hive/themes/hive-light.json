@@ -25,6 +25,12 @@
     "danger-hover": "#b00a1d",
     "warning-surface": "#0000000a",
     "warning-border": "#00000024",
+    "warning": "#19191b",
+    "pending": "#474849",
+    "progress": "#474849",
+    "connected": "#616263",
+    "error": "#19191b",
+    "merged": "#784d96",
     "match": "#2f74bb4d",
     "active-line": "#0000000a",
     "editor-selection": "#c6d9f2",
@@ -52,7 +58,7 @@
     "renamed": "#008590"
   },
   "diff": {
-    "added": "#067132",
+    "added": "#256f3b",
     "modified": "#1c63a9",
     "removed": "#af2938",
     "renamed": "#006b77",

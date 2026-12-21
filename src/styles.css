@@ -81,6 +81,15 @@
   --danger-hover: #ff8785;
   --warning-surface: #ffffff0d; /* the editor's conflict banner */
   --warning-border: #ffffff29;
+  /* What is not about an agent (33.20): amber is only an agent that needs you, so a warning, a
+     wait, a program's progress, the connected dot and a refused value are inks of their own;
+     unset in a theme, the git colours (One Dark's and One Light's state colours). */
+  --warning: #eff0f1;
+  --pending: #c0c1c3;
+  --progress: #c0c1c3;
+  --connected: #a7a8aa;
+  --error: #eff0f1;
+  --merged: #c89bea; /* a merged pull request */
   --match: #8ec2fd4d; /* search result highlights in lists */
   --backdrop: #00000073; /* behind a modal dialog */
   --shadow: #00000059; /* shadow colours; their geometry is the rule's */
@@ -124,7 +133,7 @@
 
   /* The diff's colours (28.6), set by `appearance.diff_colors`: the diff view, the editor's
      gutter markers and the files and Diff panels. Standard is the git status colours' hues,
-     lightened in One Dark and darkened in One Light until each passes WCAG AA as text on
+     lightened in a dark theme and darkened in a light one until each passes WCAG AA as text on
      --bg, --panel, --hover and --selected (28.24, src/contrast.test.ts reads these blocks); the
      line tints stay the git colours'. */
   --diff-added: #7fcc90;
@@ -139,7 +148,7 @@
   --diff-hunk-text: #88bcf6;
 
   /* The code's colours in the editor, the diff and the Markdown preview (14.6, 30.5a): the
-     `tok-*` classes of `codeHighlighter` (src/viewer/languages.ts), One Dark's groups. Each group
+     `tok-*` classes of `codeHighlighter` (src/viewer/languages.ts), in One Dark's groups. Each group
      has a colour, a font style (italic or normal) and a weight (bold or normal). */
   --syn-keyword: #c6b2ed;
   --syn-name: #a9c0db;
@@ -672,7 +681,7 @@ button.presence-chip:focus-visible {
 .usage-alert-icon {
   flex: none;
   margin-top: var(--space-1);
-  color: var(--state-permission);
+  color: var(--warning);
 }
 
 /* A terminal's inbox item (17.25): its command failed. */
@@ -682,7 +691,7 @@ button.presence-chip:focus-visible {
 }
 
 .inbox-terminal[data-failed] {
-  color: var(--state-error);
+  color: var(--git-deleted);
 }
 
 /* A mention of the user (29.17): unread ones in the text colour, read ones muted. */
@@ -697,7 +706,7 @@ button.presence-chip:focus-visible {
 
 /* A program's OSC 9;4 progress on its terminal's tab (17.25). */
 .tab-progress {
-  --fill: var(--state-working);
+  --fill: var(--progress);
   flex: none;
   width: 24px;
   height: 4px;
@@ -710,11 +719,11 @@ button.presence-chip:focus-visible {
 }
 
 .tab-progress[data-state="error"] {
-  --fill: var(--state-error);
+  --fill: var(--git-deleted);
 }
 
 .tab-progress[data-state="paused"] {
-  --fill: var(--state-permission);
+  --fill: var(--pending);
 }
 
 .tab-progress[data-state="indeterminate"] {
@@ -756,11 +765,11 @@ button.presence-chip:focus-visible {
 }
 
 .shell-mark[data-status="ok"] {
-  border-left-color: var(--state-idle);
+  border-left-color: var(--git-added);
 }
 
 .shell-mark[data-status="failed"] {
-  border-left-color: var(--state-error);
+  border-left-color: var(--git-deleted);
 }
 
 .window-controls button {
@@ -1022,8 +1031,8 @@ button.presence-chip:focus-visible {
 }
 
 .tab-badge.warn {
-  border-color: var(--state-permission);
-  color: var(--state-permission);
+  border-color: var(--warning);
+  color: var(--warning);
 }
 
 .tab-close {
@@ -1320,7 +1329,7 @@ button.presence-chip:focus-visible {
 
 .files-error {
   font-size: var(--fs-small);
-  color: var(--state-error);
+  color: var(--git-deleted);
   overflow-wrap: anywhere;
 }
 
@@ -1541,7 +1550,7 @@ button.presence-chip:focus-visible {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--state-working);
+  background: var(--git-renamed);
 }
 
 .seen-label {
@@ -1774,12 +1783,12 @@ div.media-view {
 
 /* The find bar's matches (24.12), in the editor's colours (`.cm-searchMatch`). */
 .table-cell.table-match {
-  background: color-mix(in srgb, var(--state-permission) 25%, transparent);
+  background: color-mix(in srgb, var(--git-modified) 25%, transparent);
 }
 
 .table-cell.table-match-current {
-  background: color-mix(in srgb, var(--state-permission) 50%, transparent);
-  outline: var(--border-w) solid var(--state-permission);
+  background: color-mix(in srgb, var(--git-modified) 50%, transparent);
+  outline: var(--border-w) solid var(--git-modified);
   outline-offset: calc(-1 * var(--border-w));
 }
 
@@ -1880,7 +1889,7 @@ div.media-view {
   border-bottom: var(--border-w) solid var(--warning-border);
   background: var(--warning-surface);
   font-size: var(--fs-small);
-  color: var(--state-permission);
+  color: var(--warning);
 }
 
 .conflict-text {
@@ -1948,12 +1957,12 @@ div.media-view {
 }
 
 .connection[data-status="connected"] .connection-dot {
-  background: var(--state-idle);
+  background: var(--connected);
 }
 
 .connection[data-status="version_mismatch"] .connection-dot,
 .connection[data-status="disconnected"] .connection-dot {
-  background: var(--state-error);
+  background: var(--git-deleted);
 }
 
 .connection-state,
@@ -1977,7 +1986,7 @@ div.media-view {
 .connection[data-status="connecting"] .connection-dot,
 .connection[data-status="installing"] .connection-dot,
 .connection[data-status="reconnecting"] .connection-dot {
-  background: var(--state-permission);
+  background: var(--pending);
 }
 
 .host-action {
@@ -1989,7 +1998,7 @@ div.media-view {
 /* The service still uses the folders of Hive before 22.1. */
 .folder-warning {
   margin-left: var(--space-6);
-  color: var(--state-permission);
+  color: var(--warning);
 }
 
 /* The status bar's two slots (31.2e): by default the connection on the left; on the right the
@@ -2039,7 +2048,7 @@ div.media-view {
 }
 
 .session-usage[data-warning] .usage-arc {
-  stroke: var(--state-permission);
+  stroke: var(--warning);
 }
 
 /* No window yet (21.8): the track alone, dimmed. */
@@ -2566,7 +2575,7 @@ button.chevron:hover {
 .tree-error {
   padding: var(--space-1) var(--space-4) var(--space-2) var(--indent-agent);
   font-size: var(--fs-small);
-  color: var(--state-error);
+  color: var(--git-deleted);
   overflow-wrap: anywhere;
 }
 
@@ -2793,8 +2802,8 @@ button.chevron:hover {
 }
 
 .field input[aria-invalid="true"] {
-  border-color: var(--state-error);
-  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--state-error);
+  border-color: var(--error);
+  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--error);
 }
 
 /* Number stepper (src/ui/NumberInput.tsx): the native spin buttons give way to two carets */
@@ -2850,7 +2859,7 @@ button.chevron:hover {
 }
 
 .field-error {
-  color: var(--state-error);
+  color: var(--error);
   overflow-wrap: anywhere;
 }
 
@@ -2869,7 +2878,7 @@ button.chevron:hover {
 .field-warning {
   margin: 0;
   font-size: var(--fs-small);
-  color: var(--state-permission);
+  color: var(--warning);
   overflow-wrap: anywhere;
 }
 
@@ -3292,7 +3301,7 @@ button.chevron:hover {
 }
 
 .statusbar .hosts-item[data-warning] {
-  color: var(--state-permission);
+  color: var(--warning);
 }
 
 .hosts-popover {
@@ -3592,11 +3601,11 @@ button.chevron:hover {
   display: flex;
   height: 20px;
   padding: 0 var(--space-2);
-  color: var(--state-permission);
+  color: var(--warning);
 }
 
 .statusbar .not-logged-in-mark:hover:not(:disabled) {
-  color: var(--state-permission);
+  color: var(--warning);
 }
 
 /* Select (src/ui/Select.tsx): a trigger like a field, a list like the context menu */
@@ -3934,7 +3943,7 @@ button.chevron:hover {
 .notes {
   margin: 0;
   padding-left: var(--list-indent);
-  color: var(--state-permission);
+  color: var(--warning);
   font-size: var(--fs-small);
 }
 
@@ -4128,7 +4137,7 @@ button.chevron:hover {
 }
 
 .context-menu .danger:not(:disabled) {
-  color: var(--state-error);
+  color: var(--error);
 }
 
 .context-menu [role="menuitem"] kbd {
@@ -4173,7 +4182,7 @@ button.chevron:hover {
 
 /* Disabled, a danger button is a disabled `.primary` (16.1). */
 .primary.danger:not(:disabled) {
-  background: var(--state-error);
+  background: var(--git-deleted);
 }
 
 .primary.danger:not(:disabled):hover {
@@ -4256,7 +4265,7 @@ button.chevron:hover {
 }
 
 .toast[data-kind="error"] {
-  border-left-color: var(--state-error);
+  border-left-color: var(--git-deleted);
 }
 
 /* A confirmation fades out over the last `--duration-fade` of its life, `INFO_MS` (Toasts.tsx). */
@@ -5569,7 +5578,7 @@ fieldset.new-account {
 
 .pulls-error {
   margin: var(--space-4) var(--space-6);
-  color: var(--state-error);
+  color: var(--git-deleted);
   font-size: var(--fs-small);
   overflow-wrap: anywhere;
 }
@@ -5612,7 +5621,7 @@ fieldset.new-account {
   font-weight: 600;
   line-height: 16px;
   color: var(--on-accent);
-  background: var(--state-idle);
+  background: var(--git-added);
 }
 
 .pull-state[data-state="draft"] {
@@ -5620,11 +5629,11 @@ fieldset.new-account {
 }
 
 .pull-state[data-state="merged"] {
-  background: var(--state-subagents);
+  background: var(--merged);
 }
 
 .pull-state[data-state="closed"] {
-  background: var(--state-error);
+  background: var(--git-deleted);
 }
 
 .pull-checks {
@@ -5641,7 +5650,7 @@ fieldset.new-account {
 }
 
 .pull-checks[data-state="running"] {
-  color: var(--state-permission);
+  color: var(--pending);
 }
 
 .pull-checks[data-state="skipped"] {
@@ -5691,7 +5700,7 @@ fieldset.new-account {
 }
 
 .pull-actions .secondary.danger {
-  color: var(--state-error);
+  color: var(--git-deleted);
 }
 
 .pull-merge .select {
@@ -5738,7 +5747,7 @@ button.link:hover {
   flex: none;
   margin-right: var(--space-2);
   font-size: var(--fs-meta);
-  color: var(--state-idle);
+  color: var(--git-added);
 }
 
 .pull-badge[data-state="draft"] {
@@ -5746,11 +5755,11 @@ button.link:hover {
 }
 
 .pull-badge[data-state="merged"] {
-  color: var(--state-subagents);
+  color: var(--merged);
 }
 
 .pull-badge[data-state="closed"] {
-  color: var(--state-error);
+  color: var(--git-deleted);
 }
 
 .pull-badge:hover {
@@ -5998,7 +6007,7 @@ button.link:hover {
 }
 
 .md-code-copy[data-copied] {
-  color: var(--state-idle);
+  color: var(--git-added);
 }
 
 .markdown-doc table {
@@ -6240,7 +6249,7 @@ button.link:hover {
 }
 
 .script-main:hover .script-play {
-  color: var(--state-idle);
+  color: var(--git-added);
 }
 
 .script-name {
@@ -6274,13 +6283,13 @@ button.link:hover {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--state-idle);
+  background: var(--git-added);
 }
 
 .scripts-problem {
   margin: var(--space-4) var(--space-6) 0;
   font-size: var(--fs-meta);
-  color: var(--state-permission);
+  color: var(--warning);
 }
 
 .scripts-empty {
@@ -6390,7 +6399,7 @@ button.link:hover {
 
 /* A regexp that does not compile (24.12): the field in the error colour, and said beside it. */
 :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-field:has([aria-invalid="true"]) {
-  border-color: var(--state-error);
+  border-color: var(--git-deleted);
 }
 
 :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-status {
@@ -6573,7 +6582,7 @@ button.link:hover {
 
 .code-status[data-state="stopped"],
 .code-status[data-state="crashed"] {
-  color: var(--state-permission);
+  color: var(--warning);
 }
 
 /* A plugin grammar stopped (31.2b): why its file shows plain text, above the text. */
@@ -6583,7 +6592,7 @@ button.link:hover {
   background: var(--panel);
   font-family: var(--font-sans);
   font-size: var(--fs-small);
-  color: var(--state-permission);
+  color: var(--warning);
   overflow-wrap: anywhere;
 }
 
@@ -6606,11 +6615,11 @@ button.link:hover {
 }
 
 .code-status-count[data-worst="error"]::before {
-  background: var(--state-error);
+  background: var(--git-deleted);
 }
 
 .code-status-count[data-worst="warning"]::before {
-  background: var(--state-permission);
+  background: var(--warning);
 }
 
 .code-log-text {
@@ -6755,7 +6764,7 @@ button.link:hover {
 }
 
 .plugin .badge-error {
-  color: var(--state-error);
+  color: var(--git-deleted);
 }
 
 .plugin-description {
@@ -6781,7 +6790,7 @@ button.link:hover {
 }
 
 .plugin-problems li {
-  color: var(--state-error);
+  color: var(--git-deleted);
   overflow-wrap: anywhere;
 }
 
@@ -7111,7 +7120,7 @@ button.link:hover {
   flex: none;
   display: inline-flex;
   margin-top: var(--space-1);
-  color: var(--state-permission);
+  color: var(--warning);
 }
 
 /* A plugin's tab view: its pane over the terminal area's body. */

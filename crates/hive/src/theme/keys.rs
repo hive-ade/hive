@@ -103,7 +103,7 @@ const SYNTAX: [Key; 30] = syntax!(
     "invalid",
 );
 
-const COLORS: [Key; 34] = [
+const COLORS: [Key; 40] = [
     color("colors.bg", "--bg"),
     color("colors.panel", "--panel"),
     color("colors.bar", "--bar"),
@@ -133,6 +133,17 @@ const COLORS: [Key; 34] = [
     color("colors.danger-hover", "--danger-hover"),
     color("colors.warning-surface", "--warning-surface"),
     color("colors.warning-border", "--warning-border"),
+    // What is not about an agent (33.20, the identity's §2 rule 3: amber is only an agent that
+    // needs you): a warning's ink, a wait (connecting, checks running, a paused progress), a
+    // program's progress, the connected dot, a refused value's ink, a merged pull request.
+    // Unset, the colour the state key gave before (the git colours are the same in One Dark and
+    // One Light; a merged pull request has no git colour); Hive's pair sets the neutral inks.
+    follows("colors.warning", "--warning", "git.modified"),
+    follows("colors.pending", "--pending", "git.modified"),
+    follows("colors.progress", "--progress", "git.renamed"),
+    follows("colors.connected", "--connected", "git.added"),
+    follows("colors.error", "--error", "git.deleted"),
+    follows("colors.merged", "--merged", "states.subagents"),
     color("colors.match", "--match"),
     color("colors.active-line", "--active-line"),
     color("colors.editor-selection", "--editor-selection"),
@@ -423,6 +434,16 @@ pub fn pairs() -> Vec<Pair> {
     pairs.push(pair("states.amber-ink", &["states.amber"], true));
     pairs.push(pair("states.amber-ink", &["states.amber-hover"], true));
     pairs.push(pair("states.error-ink", &["states.error"], true));
+    for key in [
+        "colors.warning",
+        "colors.pending",
+        "colors.progress",
+        "colors.connected",
+        "colors.error",
+        "colors.merged",
+    ] {
+        pairs.push(pair(key, &["colors.panel"], true));
+    }
     pairs.push(pair("diff.hunk-text", &["colors.bg", "diff.hunk"], true));
     pairs.push(pair("colors.focus", &["colors.bg"], true));
     pairs
@@ -478,7 +499,7 @@ mod tests {
         for var in &blind {
             assert!(vars.contains(var), "{var}");
         }
-        assert_eq!((vars.len(), blind.len(), fields.len()), (137, 14, 29));
+        assert_eq!((vars.len(), blind.len(), fields.len()), (143, 14, 29));
     }
 
     #[test]
@@ -523,7 +544,7 @@ mod tests {
         // Text: 10 surfaces, on-accent, the terminal, 2 × (4 tints + 16 diff colours), 10
         // syntax groups, 8 avatars. Large: text-3 twice, 7 states, 4 git, the cell's edge and
         // its three inks, the hunk, focus.
-        assert_eq!((count(false), count(true)), (70, 19));
+        assert_eq!((count(false), count(true)), (70, 25));
         for pair in &pairs {
             assert!(find(&pair.text).is_some(), "{}", pair.text);
             assert!(pair.on.iter().all(|on| find(on).is_some()), "{:?}", pair.on);
