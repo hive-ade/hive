@@ -115,7 +115,8 @@ test("every font size is a step of the type scale", () => {
 });
 
 test("every font weight is one the bundled fonts have", () => {
-  // IBM Plex Sans and Mono ship 400, 500 and 600; `bold` is Hive Mono's, in code only: the syntax
+  // Atkinson Hyperlegible Next and IBM Plex Mono ship 400, 500 and 600 (`src/styles.css`'s
+  // `@font-face`s, `@fontsource/ibm-plex-mono`); `bold` is Hive Mono's, in code only: the syntax
   // tokens and the completion list's matched letters.
   const code = /^\.tok-|\.cm-completionMatchedText$/;
   const off = rules.filter(
