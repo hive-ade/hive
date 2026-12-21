@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { pickTheme } from "./theme";
 
-test("states: every agent and subagent shows the state icon the service sent", async ({ page }) => {
+test("states: every agent and subagent shows the state cell the service sent", async ({ page }) => {
   await page.goto("/?mock=states");
   const tree = page.getByRole("navigation", { name: "Projects" });
   const rows = tree.locator(".tree-row.agent, .subagent-line");
@@ -9,7 +9,7 @@ test("states: every agent and subagent shows the state icon the service sent", a
   const shown = await rows.evaluateAll((els) =>
     els.map((el) => {
       const icon = el.querySelector(".state-icon") as SVGElement;
-      // The layout box: working spins, so its bounding box grows mid-rotation.
+      // The layout box, whatever its drawing's motion.
       const box = getComputedStyle(icon);
       return [
         el.className,
@@ -39,12 +39,12 @@ test("states: every agent and subagent shows the state icon the service sent", a
   await expect(permission).toHaveCSS("color", "rgb(222, 193, 132)");
   const working = tree.locator(".tree-row.agent .state-label[data-state=working]");
   await expect(working).toHaveCSS("color", "rgb(169, 175, 188)");
-  // Working spins, in its state's color, on a subagent's line too.
-  const spinning = tree.locator(".tree-row.agent .state-icon[data-state=working]");
-  await expect(spinning).toHaveCSS("animation-name", "hive-spin");
-  await expect(spinning).toHaveCSS("color", "rgb(116, 173, 232)");
-  const subSpinning = tree.locator(".subagent-line .state-icon[data-state=working]").first();
-  await expect(subSpinning).toHaveCSS("color", "rgb(116, 173, 232)");
+  // Working's core breathes, in its state's color, on a subagent's line too.
+  const breathing = tree.locator(".tree-row.agent .state-icon[data-state=working]");
+  await expect(breathing.locator(".cell-core")).toHaveCSS("animation-name", "cell-breathe");
+  await expect(breathing).toHaveCSS("color", "rgb(116, 173, 232)");
+  const subWorking = tree.locator(".subagent-line .state-icon[data-state=working]").first();
+  await expect(subWorking).toHaveCSS("color", "rgb(116, 173, 232)");
   // After the state's name: the time in it and what the agent is doing, muted, on one line.
   const meta = permission.locator("xpath=..").locator(".state-meta");
   await expect(meta).toHaveText(/^\d+m · Editing src\/auth\/login\.ts$/);
@@ -182,11 +182,11 @@ test("states: a seen and an unseen agent waiting for you side by side, dark and 
   };
   for (const [theme, [you, text, text2, text3]] of Object.entries(themes)) {
     await pickTheme(page, theme === "light" ? "one-light" : "one-dark");
-    // Unseen: today's orange icon, highlighted title, the usual state name.
+    // Unseen: its state's colour, highlighted title, the usual state name.
     await expect(unseen.locator(".state-icon")).toHaveCSS("color", you);
     await expect(unseen.locator(".label")).toHaveCSS("color", text);
     await expect(unseen.locator(".state-label")).toHaveCSS("color", text2);
-    // Seen: icon and "waiting for you" in the muted text color, the title not highlighted.
+    // Seen: cell and "waiting for you" in the muted text color, the title not highlighted.
     await expect(seen.locator(".state-icon")).toHaveCSS("color", text3);
     await expect(seen.locator(".label")).toHaveCSS("color", text2);
     await expect(seen.locator(".state-label")).toHaveCSS("color", text3);

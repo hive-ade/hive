@@ -10,7 +10,7 @@ const playState = (el: Locator) =>
 const focus = (page: Page, event: "focus" | "blur") =>
   page.evaluate((type) => window.dispatchEvent(new Event(type)), event);
 
-test("animations: the working icon spins only while Hive is focused", async ({ page }) => {
+test("animations: the working cell breathes only while Hive is focused", async ({ page }) => {
   await page.goto("/?mock=states");
   const icon = page.locator(".tree-row.agent .state-icon[data-state=working]");
   await focus(page, "focus");
