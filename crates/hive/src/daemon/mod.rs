@@ -134,6 +134,8 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     if let Some(dir) = &plugins_dir {
         crate::plugins::install::sweep(dir);
     }
+    // Whether Hive ever ran here, asked before this start writes its hooks file (33.20).
+    let fresh = !paths.used();
     wrapper::install(paths, &std::env::current_exe()?)?;
     // Handle SIGTERM before anyone can connect, so an early one still cleans up.
     #[cfg(unix)]
@@ -164,7 +166,8 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     let (home, own) = protected(paths, |key| std::env::var_os(key));
     let projects = Projects::load(paths.spaces(), &paths.projects()).protect(home, own);
     let sessions = Sessions::new(sessions::root(|key| std::env::var_os(key)));
-    let settings = settings::Store::load(paths.settings()).with_accounts(paths.accounts_dir());
+    let settings =
+        settings::Store::open(paths.settings(), fresh).with_accounts(paths.accounts_dir());
     projects.migrate_accounts(&mut |legacy, gh| settings.migrate(legacy, gh));
     // The account selected before 22.5 becomes every space's.
     settings.migrate_account(&mut |dir| {

@@ -52,13 +52,32 @@ pub struct Store {
 static ASIDE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Store {
-    /// Loads `file`. A missing file is a new install's settings ([`new_install`]); an
-    /// unreadable or invalid one is the defaults, with a warning for the app, and stays
-    /// untouched until the user saves.
+    /// Loads `file`. A missing file is the defaults; an unreadable or invalid one is the
+    /// defaults too, with a warning for the app, and stays untouched until the user saves.
     pub fn load(file: PathBuf) -> Self {
+        Self::open(file, false)
+    }
+
+    /// Loads `file` as [`Store::load`] does, except that a missing file is a new install's
+    /// settings ([`new_install`]) when `fresh`: Hive has never run here
+    /// ([`crate::paths::Paths::used`]). An install that has run but never saved its settings
+    /// keeps the defaults, One Dark and One Light (33.20, Q8). A new install's themes are written
+    /// at once, as a file naming only them, so the next start, no longer fresh, keeps them.
+    pub fn open(file: PathBuf, fresh: bool) -> Self {
         let (current, selected) = match read(&file) {
             Ok((settings, selected)) => ((settings, None), selected),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => ((new_install(), None), None),
+            Err(err) if err.kind() == io::ErrorKind::NotFound && fresh => {
+                if let Err(err) = save_themes(&file) {
+                    eprintln!(
+                        "hive: warning: cannot write a new install's themes to {}: {err}",
+                        file.display()
+                    );
+                }
+                ((new_install(), None), None)
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                ((Settings::default(), None), None)
+            }
             Err(err) => {
                 let warning = format!(
                     "Ignoring {}: {err}. Using the defaults until the settings are saved.",
@@ -506,9 +525,9 @@ const OLD_FONT_DEFAULTS: [&str; 2] = [
 /// The terminal font size Hive shipped before themes; a file holding it gets the theme's.
 const OLD_FONT_SIZE_DEFAULT: u32 = 13;
 
-/// The settings of a new install, one with no settings file (33.20): the defaults, on Hive Dark
-/// and Hive Light. A file that is there keeps its theme: the keys it does not name are the
-/// defaults', One Dark and One Light.
+/// The settings of a new install (33.20): the defaults, on Hive Dark and Hive Light. A file that
+/// is there keeps its theme: the keys it does not name are the defaults', One Dark and One Light;
+/// so does an install that has been used with no settings file ([`Store::open`]).
 pub fn new_install() -> Settings {
     let mut settings = Settings::default();
     settings.appearance.theme = hive_protocol::theme::HIVE_DARK.into();
@@ -547,6 +566,19 @@ fn read(file: &Path) -> io::Result<(Settings, Option<Option<String>>)> {
         terminal.font_size = None;
     }
     Ok((settings, selected))
+}
+
+/// A settings file naming only a new install's themes (the rest stays the defaults', so a later
+/// version's defaults still apply to it).
+fn save_themes(file: &Path) -> io::Result<()> {
+    let appearance = new_install().appearance;
+    let json = serde_json::to_vec_pretty(&serde_json::json!({ "appearance": {
+        "theme": appearance.theme,
+        "dark_theme": appearance.dark_theme,
+        "light_theme": appearance.light_theme,
+    }}))?;
+    file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+    write_atomic(file, &json, 0o600)
 }
 
 fn save(file: &Path, settings: &Settings) -> io::Result<()> {
@@ -987,9 +1019,9 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_is_a_new_installs_settings_without_a_warning() {
-        let (_tmp, store) = store();
-        assert_eq!(store.get(), (new_install(), None));
+    fn a_missing_file_is_a_new_installs_settings_only_where_hive_never_ran() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("hive/settings.json");
         // A new install starts on Hive Dark and Hive Light (33.20), and differs from the
         // defaults in nothing else.
         let mut expected = Settings::default();
@@ -998,6 +1030,59 @@ mod tests {
         expected.appearance.light_theme = "hive-light".into();
         assert_eq!(new_install(), expected);
         assert_eq!(check(&new_install()), Ok(()));
+        // Used before, with no settings file: the defaults, One Dark and One Light (Q8), and
+        // nothing is written.
+        assert_eq!(
+            Store::open(file.clone(), false).get(),
+            (Settings::default(), None)
+        );
+        assert!(!file.exists());
+        // Fresh: a new install's, and its themes written at once, alone, privately; the next
+        // start, no longer fresh, reads them.
+        assert_eq!(
+            Store::open(file.clone(), true).get(),
+            (expected.clone(), None)
+        );
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let themes = serde_json::json!({"appearance": {
+            "theme": "hive-dark", "dark_theme": "hive-dark", "light_theme": "hive-light"
+        }});
+        assert_eq!(written, themes);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert_eq!(Store::open(file.clone(), false).get(), (expected, None));
+        // A file there keeps what it says, fresh or not.
+        std::fs::write(&file, r#"{"agents": {"confirm_close": false}}"#).unwrap();
+        let (read, warning) = Store::open(file, true).get();
+        assert_eq!(warning, None);
+        assert_eq!(read.appearance.theme, "one-dark");
+        assert!(!read.agents.confirm_close);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_installs_themes_that_cannot_be_written_are_still_shown() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("hive");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let file = dir.join("settings.json");
+        let store = Store::open(file.clone(), true);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(store.get(), (new_install(), None));
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_missing_file_is_the_defaults_without_a_warning() {
+        let (_tmp, store) = store();
+        assert_eq!(store.get(), (Settings::default(), None));
         assert_eq!(store.silence(), Duration::from_secs(5));
         assert!(store.keep_awake());
     }
@@ -1231,8 +1316,7 @@ mod tests {
         let file = tmp.path().join("hive/settings.json");
         assert_eq!(store.file(), file);
         assert_eq!(store.ensure_file().unwrap(), file);
-        // The file written is the new install's: it names Hive Dark, and keeps it.
-        assert_eq!(Store::load(file.clone()).get(), (new_install(), None));
+        assert_eq!(Store::load(file.clone()).get(), (Settings::default(), None));
         std::fs::write(&file, "{").unwrap();
         assert_eq!(store.ensure_file().unwrap(), file);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{");
@@ -1524,7 +1608,7 @@ mod tests {
             store.set(settings),
             Err("notifications.volume must be between 0 and 100 (got 101)".into())
         );
-        assert_eq!(store.get(), (new_install(), None));
+        assert_eq!(store.get(), (Settings::default(), None));
         assert!(!tmp.path().join("hive").exists());
     }
 
@@ -1541,7 +1625,7 @@ mod tests {
             err.ends_with("the settings are larger than 262144 bytes"),
             "{err}"
         );
-        assert_eq!(store.get().0, new_install());
+        assert_eq!(store.get().0, Settings::default());
     }
 
     #[test]
@@ -1567,15 +1651,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("hive"), "").unwrap();
         let store = Store::load(tmp.path().join("hive/settings.json"));
-        // A file in a path through a file: unreadable on Unix (the defaults), missing on
-        // Windows (a new install's, 33.20); either way the failed write changes nothing.
-        let before = store.get().0;
         let mut settings = Settings::default();
         settings.agents.confirm_close = false;
         let err = store.set(settings).unwrap_err();
         assert!(err.starts_with("Cannot save "), "{err}");
-        assert_eq!(store.get().0, before);
-        assert!(before.agents.confirm_close);
+        assert_eq!(store.get().0, Settings::default());
     }
 
     #[test]
