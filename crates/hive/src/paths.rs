@@ -156,6 +156,15 @@ impl Paths {
         self.data.join("projects.json")
     }
 
+    /// Whether Hive has run here before (33.20: a new install starts on Hive Dark, one that has
+    /// run keeps One Dark): the hooks file every start of the service writes, or the spaces or
+    /// projects file. Asked before this start writes the hooks file.
+    pub fn used(&self) -> bool {
+        [self.hooks_settings(), self.spaces(), self.projects()]
+            .iter()
+            .any(|file| file.exists())
+    }
+
     /// The spaces and the projects the app follows (`hive::projects`).
     pub fn spaces(&self) -> PathBuf {
         self.data.join("spaces.json")
@@ -582,6 +591,23 @@ mod tests {
             runtime: dir.join("run"),
             data: dir.join("data"),
             config: dir.join("config"),
+        }
+    }
+
+    #[test]
+    fn hive_has_run_where_its_hooks_spaces_or_projects_file_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        // Nothing yet, or another file of Hive's only: never ran.
+        assert!(!paths.used());
+        std::fs::create_dir_all(&paths.data).unwrap();
+        std::fs::write(paths.ports(), "{}").unwrap();
+        assert!(!paths.used());
+        for file in [paths.hooks_settings(), paths.spaces(), paths.projects()] {
+            std::fs::write(&file, "{}").unwrap();
+            assert!(paths.used(), "{}", file.display());
+            std::fs::remove_file(&file).unwrap();
+            assert!(!paths.used());
         }
     }
 

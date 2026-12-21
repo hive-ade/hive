@@ -225,7 +225,7 @@ test("the focus ring is the accent's, and a field's is as thick as a button's (c
       (d) =>
         d.selector === ring.selector && d.line < ring.line && /^border(-color)?$/.test(d.property),
     );
-    expect(`${ring.selector}: ${border?.value}`).toMatch(/var\(--(focus|state-error)\)$/);
+    expect(`${ring.selector}: ${border?.value}`).toMatch(/var\(--(focus|error)\)$/);
   }
 });
 

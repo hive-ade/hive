@@ -200,7 +200,8 @@ async fn the_spaces_claude_folders_become_accounts_once() {
         {"id": "space-2", "name": "Work too", "env": {"claude_config_dir": work}},
     ]});
     std::fs::write(&file, spaces.to_string()).unwrap();
-    let mut expected = hive::settings::new_install();
+    // Hive ran here (its spaces file is there): no settings file is the defaults (33.20).
+    let mut expected = Settings::default();
     expected.claude.accounts.push(Account {
         name: "Work".into(),
         config_dir: work.clone(),

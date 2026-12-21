@@ -47,7 +47,10 @@ export function mockThemes() {
     /** Writes theme `id`, a copy of `extends_` named `name`, as `create_theme` does. */
     create(id: string, name: string, extends_: string) {
       const parent = resolve(extends_, "dark");
-      const theme = { ...parent, id, name, fallback: false, problems: [], hints: [], warnings: [] };
+      // A new file has no hint of its own; on One's pair it gets the identity's, as One's do
+      // (33.20), and on Hive's none.
+      const hints = parent.hints.filter((hint) => ONE_DARK.hints.includes(hint));
+      const theme = { ...parent, id, name, fallback: false, problems: [], hints, warnings: [] };
       slots.dark[id] = theme;
       slots.light[id] = theme;
       const info = {

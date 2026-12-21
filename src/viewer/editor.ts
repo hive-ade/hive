@@ -107,12 +107,12 @@ const theme = Prec.highest(
       "&:active": { backgroundColor: "var(--selected)", backgroundImage: "none" },
     },
     ".cm-searchMatch": {
-      backgroundColor: "color-mix(in srgb, var(--state-permission) 25%, transparent)",
+      backgroundColor: "color-mix(in srgb, var(--git-modified) 25%, transparent)",
       outline: "none",
     },
     ".cm-searchMatch.cm-searchMatch-selected": {
-      backgroundColor: "color-mix(in srgb, var(--state-permission) 50%, transparent)",
-      outline: "var(--border-w) solid var(--state-permission)",
+      backgroundColor: "color-mix(in srgb, var(--git-modified) 50%, transparent)",
+      outline: "var(--border-w) solid var(--git-modified)",
     },
   }),
 );

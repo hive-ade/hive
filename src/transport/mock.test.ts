@@ -55,7 +55,7 @@ import {
 } from "./mock";
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
-import { mockThemes } from "./mockThemes";
+import { HIVE_DARK, mockThemes, ONE_DARK } from "./mockThemes";
 import { DOWNLOAD_STEP_MS } from "./mockUpdate";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -2825,4 +2825,19 @@ test("the example plugin installed adds its grammar, theme and layout, gone once
     grammars: MOCK_GRAMMARS,
   });
   expect(off.find((m) => m.type === "layout") as ServiceMessage).toEqual(mockLayout(false));
+});
+
+test("a theme the mock writes has the identity's hint on One's pair only, as the service's (33.20)", () => {
+  const themes = mockThemes();
+  const shown = (id: string) => {
+    const appearance = { theme: id, dark_theme: id, light_theme: "one-light" };
+    const message = themes.theme({ ...appearance, diff_colors: "standard" });
+    return message.type === "theme" ? message.dark?.hints : undefined;
+  };
+  expect(ONE_DARK.hints.length).toBe(1);
+  expect(HIVE_DARK.hints).toEqual([]);
+  themes.create("dawn", "Dawn", "one-dark");
+  expect(shown("dawn")).toEqual(ONE_DARK.hints);
+  themes.create("ember", "Ember", "hive-dark");
+  expect(shown("ember")).toEqual([]);
 });

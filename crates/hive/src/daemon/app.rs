@@ -2482,9 +2482,8 @@ mod tests {
             assert_eq!(got[at(&usage).unwrap()].0, 4);
         };
         // The settings come first.
-        // No settings file: a new install's, on Hive Dark (33.20).
         let settings = Control::Settings {
-            settings: crate::settings::new_install(),
+            settings: Default::default(),
             problems: Vec::new(),
         };
         assert_eq!(got[0], (0, settings.clone()));

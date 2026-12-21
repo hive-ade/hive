@@ -375,6 +375,50 @@ async fn settings_are_read_checked_and_saved_by_the_service() {
 }
 
 #[tokio::test]
+async fn a_new_install_starts_on_hive_dark_and_one_that_ran_keeps_one_dark() {
+    fn themes(settings: &Settings) -> [&str; 3] {
+        let appearance = &settings.appearance;
+        [
+            &appearance.theme,
+            &appearance.dark_theme,
+            &appearance.light_theme,
+        ]
+        .map(String::as_str)
+    }
+    // Hive never ran here: a new install's themes (33.20), written at once for the next start.
+    let env = Env::new();
+    let file = env.path("data/hive/settings.json");
+    let mut daemon = env.daemon();
+    let mut app = env.handshake(Role::App).await;
+    let (_, sent) = app.control().await;
+    let Control::Settings { settings, .. } = sent else {
+        panic!("{sent:?}")
+    };
+    assert_eq!(themes(&settings), ["hive-dark", "hive-dark", "hive-light"]);
+    let written: Settings = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(written, settings);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+    // It ran before (its hooks file is there) and never saved settings: One Dark, as it had
+    // (Q8), and nothing is written.
+    let env = Env::new();
+    let file = env.path("data/hive/settings.json");
+    std::fs::create_dir_all(env.path("data/hive")).unwrap();
+    std::fs::write(env.path("data/hive/hive-hooks.json"), "{}").unwrap();
+    let mut daemon = env.daemon();
+    let mut app = env.handshake(Role::App).await;
+    let (_, sent) = app.control().await;
+    let Control::Settings { settings, .. } = sent else {
+        panic!("{sent:?}")
+    };
+    assert_eq!(themes(&settings), ["one-dark", "one-dark", "one-light"]);
+    assert_eq!(settings, Settings::default());
+    assert!(!file.exists());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+#[tokio::test]
 async fn a_bad_keymap_is_listed_with_the_settings_and_never_refuses_a_save() {
     let env = Env::new();
     std::fs::create_dir_all(env.path("data/hive")).unwrap();

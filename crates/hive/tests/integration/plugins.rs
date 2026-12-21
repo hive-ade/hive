@@ -80,7 +80,7 @@ async fn a_plugins_theme_is_listed_and_shown_and_its_server_runs_in_an_allowed_p
         ("dusk-pack.dawn", false)
     );
     assert_eq!(shown.vars["--accent"], "#a626a4");
-    // Set again, it is a theme too (back to One Dark first).
+    // Set again, it is a theme too (back to a new install's Hive Dark first).
     let mut settings = hive::settings::new_install();
     app.send(
         0,

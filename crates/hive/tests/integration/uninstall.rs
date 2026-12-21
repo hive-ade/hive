@@ -138,6 +138,8 @@ fn expected(data: bool, accounts: bool) -> Vec<(&'static str, UninstallKind)> {
         items.extend([
             (".hive/plugins", Data),
             (".hive/ports.json", Data),
+            // A new install's themes, written as it first starts (33.20).
+            (".hive/settings.json", Data),
             (".hive/shared", Data),
             (".hive/themes", Data),
             (".local/share/hive", Data),

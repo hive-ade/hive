@@ -191,11 +191,11 @@ export function goToDiagnostic(step: 1 | -1): void {
   if (view) stepDiagnostic(view, step);
 }
 
-/** Each severity's colour, a theme token (state colours, as the agents' states use). */
+/** Each severity's colour, a theme token: never a state's, which mean agents (33.20). */
 const COLORS: Record<CodeSeverity, string> = {
-  error: "var(--state-error)",
-  warning: "var(--state-permission)",
-  info: "var(--state-working)",
+  error: "var(--git-deleted)",
+  warning: "var(--warning)",
+  info: "var(--git-renamed)",
   hint: "var(--text-3)",
 };
 
