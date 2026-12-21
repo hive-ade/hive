@@ -34,7 +34,7 @@ async function appearance(page: Page) {
   return { dialog, pick };
 }
 
-for (const id of ["one-dark", "one-light"]) {
+for (const id of ["one-dark", "one-light", "hive-dark", "hive-light"]) {
   test(`${id}: every variable is the service's, the terminal and the window follow (30.5)`, async ({
     page,
   }) => {
