@@ -310,7 +310,7 @@ function ProgressHint({ state, value }: { state: ProgressState; value: number })
       aria-valuenow={busy ? undefined : value}
       title={label}
       data-state={state}
-      style={{ "--progress": `${value}%` } as CSSProperties}
+      style={{ "--progress-value": `${value}%` } as CSSProperties}
     />
   );
 }
