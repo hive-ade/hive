@@ -420,7 +420,11 @@ async fn every_account_imports_the_users_instructions_and_the_button_adds_them()
     let settings = json!({"claude": {"accounts": accounts}});
     std::fs::write(&settings_file, settings.to_string()).unwrap();
     let mut daemon = env.daemon();
-    let mut app = env.connect(Role::App).await;
+    let mut app = env.handshake(Role::App).await;
+    let Control::Settings { settings, .. } = app.control().await.1 else {
+        panic!("no settings");
+    };
+    assert_eq!(settings.claude.accounts.len(), 4);
     // Made at the start where there was none, and only there.
     let read = |dir: &Path| std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap();
     assert_eq!(read(&plain), "@~/.claude/CLAUDE.md\n");
