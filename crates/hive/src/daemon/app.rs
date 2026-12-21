@@ -844,7 +844,21 @@ pub(super) async fn app_frame(
             });
         }
         Ok(Control::GetShared) => {
-            let shared = tokio::task::block_in_place(|| crate::shared::list(&state.shared_dir()));
+            let shared = tokio::task::block_in_place(|| {
+                let instructions = state.settings.instructions();
+                crate::shared::list(&state.shared_dir(), instructions, None)
+            });
+            state.reply(session, 0, &shared);
+        }
+        Ok(Control::ImportInstructions { config_dir }) => {
+            let shared = tokio::task::block_in_place(|| {
+                let (instructions, refused) = match state.settings.import_instructions(&config_dir)
+                {
+                    Ok(instructions) => (instructions, None),
+                    Err(why) => (state.settings.instructions(), Some(why)),
+                };
+                crate::shared::list(&state.shared_dir(), instructions, refused)
+            });
             state.reply(session, 0, &shared);
         }
         Ok(Control::OpenShared) => {

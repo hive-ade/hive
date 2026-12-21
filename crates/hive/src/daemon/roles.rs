@@ -244,6 +244,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::GetDiagnostics
         | Control::GetShared
         | Control::OpenShared
+        | Control::ImportInstructions { .. }
         // Themes are the owner's, as the settings (30.5c).
         | Control::ListThemes
         | Control::CreateTheme { .. }
@@ -535,6 +536,7 @@ tables! {
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing
             | SetSharing | OpenSettingsFile | GetDiagnostics | GetShared | OpenShared
+            | ImportInstructions
             | ListThemes | CreateTheme | OpenTheme | OpenThemesFolder | RunPluginCommand
             | ShowPluginViews | PluginAction | PluginView | PluginActionFailed
             | PluginInstall | PluginDev | PluginReview | PluginConfirm | PluginCancel

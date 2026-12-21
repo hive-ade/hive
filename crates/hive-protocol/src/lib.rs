@@ -2090,12 +2090,24 @@ pub enum Control {
         agents: Vec<String>,
         commands: Vec<String>,
         mcp_servers: Vec<String>,
-        /// Why the folder could not be made or read, or its `.mcp.json` was not understood.
+        /// Why the folder could not be made or read, or its `.mcp.json` was not understood; or
+        /// why `import_instructions` was refused for an account no longer there.
         error: Option<String>,
+        /// Whether each account (the settings' accounts, in their order, but one whose folder is
+        /// `~/.claude` itself) reads the user's `~/.claude/CLAUDE.md` (33.22).
+        #[serde(default)]
+        instructions: Vec<AccountInstructions>,
     },
     /// App → service: open the shared folder in the file manager, made when missing.
     /// Answered by `EditorTarget` with an empty `worktree` and the `path` `shared`.
     OpenShared,
+    /// App → service (33.22): add the line `@~/.claude/CLAUDE.md` at the top of the `CLAUDE.md`
+    /// of the account whose folder is `config_dir`, or make that file with it when there is
+    /// none: the only write Hive makes to an account's existing `CLAUDE.md`, on the user's
+    /// click. Answered by `Shared`, the account's `error` saying why it was not done.
+    ImportInstructions {
+        config_dir: String,
+    },
     /// App → service (23.5, D22.17): what uninstalling Hive would remove. `keep_data` keeps the
     /// settings, spaces and accounts (only the app, the service's program files, the shortcut,
     /// caches and logs go); `accounts` also takes the Claude account folders Hive made (22.3),
@@ -2382,6 +2394,11 @@ pub struct ClaudeSettings {
     /// runs as the account of its project's space (22.5), its log moved into that account's folder. Off: as the
     /// account it ran as.
     pub share_sessions: bool,
+    /// Every account's `CLAUDE.md` imports the user's `~/.claude/CLAUDE.md` (33.22): the
+    /// service makes `<account>/CLAUDE.md` with the line `@~/.claude/CLAUDE.md` where there is
+    /// none, when it makes an account's folder, at its start and when this is turned on. Off,
+    /// nothing is written; the accounts' state is still shown. On by default.
+    pub share_instructions: bool,
 }
 
 /// The default Claude account's name unless renamed (12.2, 21.4).
@@ -2393,6 +2410,7 @@ impl Default for ClaudeSettings {
             accounts: Vec::new(),
             default_name: DEFAULT_ACCOUNT.to_owned(),
             share_sessions: false,
+            share_instructions: true,
         }
     }
 }
@@ -2406,6 +2424,34 @@ pub struct Account {
     /// may delete. Set by the service from `config_dir`, never taken from the file or the app.
     #[serde(default)]
     pub hive_folder: bool,
+}
+
+/// Whether a Claude account reads the user's `~/.claude/CLAUDE.md` (33.22): with
+/// `CLAUDE_CONFIG_DIR` set, Claude Code reads the account's own `CLAUDE.md` instead, which must
+/// import it (`@~/.claude/CLAUDE.md`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountInstructions {
+    pub config_dir: String,
+    pub state: InstructionsState,
+    /// Why its `CLAUDE.md` could not be read, or the import could not be added.
+    pub error: Option<String>,
+}
+
+/// What an account's `CLAUDE.md` is (33.22).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstructionsState {
+    /// It has a line that is exactly `@~/.claude/CLAUDE.md` (spaces around it aside).
+    Imported,
+    /// The account has no `CLAUDE.md`.
+    Missing,
+    /// Its `CLAUDE.md` does not import it: `import_instructions` adds the line at its top.
+    Without,
+    /// Its `CLAUDE.md` is a link, and the file it leads to does not import it: Hive never
+    /// writes through a link.
+    Link,
+    /// Its `CLAUDE.md` is no regular file, is too large, or could not be read (`error`).
+    Unreadable,
 }
 
 /// Whether the Claude account whose folder is `config_dir` (`None`: the default account) has
@@ -6088,7 +6134,7 @@ mod tests {
         };
         assert_eq!(
             &Frame::control(0, &settings).payload[..],
-            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
+            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
         );
         let partial: Control = serde_json::from_str(
             r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"dusk","light_theme":"paper","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,
@@ -6218,10 +6264,37 @@ mod tests {
             commands: vec!["about".into()],
             mcp_servers: vec!["db".into()],
             error: None,
+            instructions: vec![AccountInstructions {
+                config_dir: "/w".into(),
+                state: InstructionsState::Without,
+                error: Some("e".into()),
+            }],
         };
         assert_eq!(
             &Frame::control(0, &shared).payload[..],
-            br#"{"type":"shared","folder":"/d/shared","plugin":"hive-shared","skills":["review"],"agents":[],"commands":["about"],"mcp_servers":["db"],"error":null}"#
+            br#"{"type":"shared","folder":"/d/shared","plugin":"hive-shared","skills":["review"],"agents":[],"commands":["about"],"mcp_servers":["db"],"error":null,"instructions":[{"config_dir":"/w","state":"without","error":"e"}]}"#
+        );
+        for (state, json) in [
+            (InstructionsState::Imported, "imported"),
+            (InstructionsState::Missing, "missing"),
+            (InstructionsState::Without, "without"),
+            (InstructionsState::Link, "link"),
+            (InstructionsState::Unreadable, "unreadable"),
+        ] {
+            assert_eq!(serde_json::to_value(state).unwrap(), json);
+        }
+        // A service before 33.22 sends no `instructions`.
+        let old = r#"{"type":"shared","folder":"/d","plugin":"p","skills":[],"agents":[],"commands":[],"mcp_servers":[],"error":null}"#;
+        let Control::Shared { instructions, .. } = serde_json::from_str(old).unwrap() else {
+            panic!("not shared");
+        };
+        assert_eq!(instructions, []);
+        let import = Control::ImportInstructions {
+            config_dir: "/w".into(),
+        };
+        assert_eq!(
+            &Frame::control(0, &import).payload[..],
+            br#"{"type":"import_instructions","config_dir":"/w"}"#
         );
         let underline: CursorStyle = serde_json::from_str(r#""underline""#).unwrap();
         assert_eq!(underline, CursorStyle::Underline);

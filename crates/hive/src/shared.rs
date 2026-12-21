@@ -1,13 +1,14 @@
 //! The folder every Claude account shares (21.9, D22.4): `<data>/hive/shared`, laid out as a
 //! Claude Code plugin. The `claude` wrapper passes it with `--plugin-dir` to every `claude` of
 //! Hive's terminals, whatever their account (`CLAUDE_CONFIG_DIR`), so its skills, agents,
-//! commands and MCP servers (`.mcp.json`) are in each one. Nothing else is shared: an
-//! account's login stays in its own folder, which Hive never reads.
+//! commands and MCP servers (`.mcp.json`) are in each one. Besides it, each account's
+//! `CLAUDE.md` imports the user's `~/.claude/CLAUDE.md` (33.22, `crate::instructions`). Nothing
+//! else is shared: an account's login stays in its own folder, which Hive never reads.
 
 use std::io;
 use std::path::Path;
 
-use hive_protocol::Control;
+use hive_protocol::{AccountInstructions, Control};
 use serde_json::{Value, json};
 
 /// The shared folder's name, in Hive's data folder.
@@ -54,8 +55,14 @@ pub fn ensure(dir: &Path) -> io::Result<()> {
     crate::wrapper::write_atomic(&file, format!("{text:#}\n").as_bytes(), 0o644)
 }
 
-/// The `shared` answer: what the shared folder `dir` holds, made first when missing.
-pub fn list(dir: &Path) -> Control {
+/// The `shared` answer: what the shared folder `dir` holds, made first when missing, with
+/// whether each account reads the user's instructions (`instructions`, 33.22) and why a request
+/// for it was `refused`, if it was.
+pub fn list(
+    dir: &Path,
+    instructions: Vec<AccountInstructions>,
+    refused: Option<String>,
+) -> Control {
     let made = ensure(dir).map_err(|err| format!("Cannot make {}: {err}", dir.display()));
     let (mcp_servers, mcp) = mcp_servers(&dir.join(".mcp.json"));
     Control::Shared {
@@ -65,7 +72,8 @@ pub fn list(dir: &Path) -> Control {
         agents: names(&dir.join("agents"), markdown, SCAN),
         commands: names(&dir.join("commands"), markdown, SCAN),
         mcp_servers,
-        error: made.err().or(mcp),
+        error: refused.or(made.err()).or(mcp),
+        instructions,
     }
 }
 
@@ -154,7 +162,7 @@ mod tests {
 
     fn shared(dir: &Path) -> Listed {
         // Read as JSON, so the helper has no branch for another message.
-        let answer = serde_json::to_value(list(dir)).unwrap();
+        let answer = serde_json::to_value(list(dir, Vec::new(), None)).unwrap();
         assert_eq!(answer["type"], "shared");
         assert_eq!(answer["folder"], dir.display().to_string());
         assert_eq!(answer["plugin"], "hive-shared");

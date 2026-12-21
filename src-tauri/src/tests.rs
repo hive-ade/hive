@@ -2013,6 +2013,11 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     assert_eq!(service.control().await, (0, Control::GetDiagnostics));
     hive.get_shared().unwrap();
     assert_eq!(service.control().await, (0, Control::GetShared));
+    hive.import_instructions("/w".into()).unwrap();
+    let import = Control::ImportInstructions {
+        config_dir: "/w".into(),
+    };
+    assert_eq!(service.control().await, (0, import));
     hive.open_shared().unwrap();
     assert_eq!(service.control().await, (0, Control::OpenShared));
     hive.list_themes().unwrap();
@@ -3144,6 +3149,7 @@ fn commands_reach_the_managed_hive() {
             open_settings_file,
             get_diagnostics,
             get_shared,
+            import_instructions,
             open_shared,
             list_themes,
             create_theme,
@@ -3411,6 +3417,7 @@ fn commands_reach_the_managed_hive() {
         ("open_settings_file", &json!({})),
         ("get_diagnostics", &json!({})),
         ("get_shared", &json!({})),
+        ("import_instructions", &json!({"configDir": "/w"})),
         ("open_shared", &json!({})),
         ("list_themes", &json!({})),
         (

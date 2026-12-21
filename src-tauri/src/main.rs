@@ -352,6 +352,7 @@ fn main() {
             commands::open_settings_file,
             commands::get_diagnostics,
             commands::get_shared,
+            commands::import_instructions,
             commands::open_shared,
             commands::list_themes,
             commands::create_theme,
