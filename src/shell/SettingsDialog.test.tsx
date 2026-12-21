@@ -1534,7 +1534,7 @@ test("an account that does not read ~/.claude/CLAUDE.md says so on its row, with
     "Does not read ~/.claude/CLAUDE.md: it has no CLAUDE.md.Add import",
     "Does not read ~/.claude/CLAUDE.md: its CLAUDE.md does not import it.Add import",
     "Its CLAUDE.md is a link: add @~/.claude/CLAUDE.md to the file it leads to.",
-    "Does not read ~/.claude/CLAUDE.md: its CLAUDE.md cannot be read.not a regular file",
+    "Does not read ~/.claude/CLAUDE.md:not a regular file",
   ]);
   // Each under its own row, in the accounts' grid.
   const group = screen.getByRole("region", { name: "Claude accounts" });

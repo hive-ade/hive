@@ -56,13 +56,8 @@ pub fn ensure(dir: &Path) -> io::Result<()> {
 }
 
 /// The `shared` answer: what the shared folder `dir` holds, made first when missing, with
-/// whether each account reads the user's instructions (`instructions`, 33.22) and why a request
-/// for it was `refused`, if it was.
-pub fn list(
-    dir: &Path,
-    instructions: Vec<AccountInstructions>,
-    refused: Option<String>,
-) -> Control {
+/// whether each account reads the user's instructions (`instructions`, 33.22).
+pub fn list(dir: &Path, instructions: Vec<AccountInstructions>) -> Control {
     let made = ensure(dir).map_err(|err| format!("Cannot make {}: {err}", dir.display()));
     let (mcp_servers, mcp) = mcp_servers(&dir.join(".mcp.json"));
     Control::Shared {
@@ -72,7 +67,7 @@ pub fn list(
         agents: names(&dir.join("agents"), markdown, SCAN),
         commands: names(&dir.join("commands"), markdown, SCAN),
         mcp_servers,
-        error: refused.or(made.err()).or(mcp),
+        error: made.err().or(mcp),
         instructions,
     }
 }
@@ -162,7 +157,7 @@ mod tests {
 
     fn shared(dir: &Path) -> Listed {
         // Read as JSON, so the helper has no branch for another message.
-        let answer = serde_json::to_value(list(dir, Vec::new(), None)).unwrap();
+        let answer = serde_json::to_value(list(dir, Vec::new())).unwrap();
         assert_eq!(answer["type"], "shared");
         assert_eq!(answer["folder"], dir.display().to_string());
         assert_eq!(answer["plugin"], "hive-shared");

@@ -50,14 +50,22 @@ pub fn ensure(dir: &Path, home: Option<&Path>) -> io::Result<bool> {
 }
 
 /// What the `CLAUDE.md` of the account whose folder is `dir` is; `None` for the user's own
-/// `~/.claude`. A link is followed to read it only (as Claude Code reads it).
+/// `~/.claude`. A link is followed to read it only (as Claude Code reads it). One that is the
+/// user's own `CLAUDE.md` (a link to it, or a hard link) is read by that account already; a
+/// folder gone is unreadable (no file can be made in it).
 pub fn state(dir: &str, home: Option<&Path>) -> Option<AccountInstructions> {
     let folder = Path::new(dir);
     if is_global(folder, home) {
         return None;
     }
     let file = folder.join(FILE);
+    let imports = |text: &[u8]| imports(text, folder, home);
     let (state, error) = match file.symlink_metadata() {
+        _ if is_global_file(&file, home) => (InstructionsState::Imported, None),
+        Err(err) if err.kind() == io::ErrorKind::NotFound && !folder.exists() => {
+            let gone = "the folder is gone".to_owned();
+            (InstructionsState::Unreadable, Some(gone))
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => (InstructionsState::Missing, None),
         Ok(meta) if meta.file_type().is_symlink() => match read(&file, true) {
             Ok((_, text)) if imports(&text) => (InstructionsState::Imported, None),
@@ -81,12 +89,20 @@ pub fn state(dir: &str, home: Option<&Path>) -> Option<AccountInstructions> {
 /// Adds the import at the top of `<dir>/CLAUDE.md`, or makes that file with it when there is
 /// none (33.22's button, the user's click): the only write Hive makes to an existing one.
 /// Never through a link; the file replaced in one step, keeping its mode. Nothing when it
-/// imports already. Refused for the user's own `~/.claude`.
+/// imports already, or is the user's own `CLAUDE.md` (a link or a hard link to it). Refused for
+/// the user's own `~/.claude`.
+///
+/// The file is read, then the new one renamed over it: an edit saved in between (by an editor,
+/// in that instant after the click) is lost. Only the click opens that window, so nothing
+/// locks the file.
 pub fn add(dir: &Path, home: Option<&Path>) -> Result<(), String> {
     let file = dir.join(FILE);
     let shown = file.display();
     if is_global(dir, home) {
         return Err(format!("{} is ~/.claude itself", dir.display()));
+    }
+    if is_global_file(&file, home) {
+        return Ok(());
     }
     let (mode, text) = match file.symlink_metadata() {
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -102,18 +118,74 @@ pub fn add(dir: &Path, home: Option<&Path>) -> Result<(), String> {
         }
         _ => read(&file, false).map_err(|err| format!("Cannot read {shown}: {err}"))?,
     };
-    if imports(&text) {
+    if imports(&text, dir, home) {
         return Ok(());
     }
     let bytes = [CONTENT, &text].concat();
     replace(&file, &bytes, mode).map_err(|err| format!("Cannot write {shown}: {err}"))
 }
 
-/// Whether `text` has a line that is exactly [`LINE`], blanks around it aside.
-pub fn imports(text: &[u8]) -> bool {
+/// Whether `text`, the `CLAUDE.md` of the account folder `dir`, has a line that imports the
+/// user's own `CLAUDE.md` (`home`'s), blanks around it aside: [`LINE`], or `@` and another path
+/// naming that file, as Claude Code reads one: from the home folder (`~/`), absolute, or from
+/// `dir`, a space written `\ `. An import inside a longer line does not count.
+pub fn imports(text: &[u8], dir: &Path, home: Option<&Path>) -> bool {
     text.split(|&b| b == b'\n')
-        .any(|line| line.trim_ascii() == LINE.as_bytes())
+        .any(|line| names_global(line.trim_ascii(), dir, home))
 }
+
+/// Whether the import `line` names `home`'s `.claude/CLAUDE.md`.
+fn names_global(line: &[u8], dir: &Path, home: Option<&Path>) -> bool {
+    if line == LINE.as_bytes() {
+        return true;
+    }
+    let (Some(home), Some(Ok(path))) = (home, line.strip_prefix(b"@").map(std::str::from_utf8))
+    else {
+        return false;
+    };
+    if path.replace("\\ ", "").contains(char::is_whitespace) {
+        return false;
+    }
+    let path = path.replace("\\ ", " ");
+    let named = match path.strip_prefix("~/") {
+        Some(inside) => home.join(inside),
+        // An absolute path replaces `dir`.
+        None => dir.join(path),
+    };
+    let global = home.join(".claude").join(FILE);
+    lexical(&named) == lexical(&global) || same_file(&named, &global)
+}
+
+/// `path` with its `..` resolved by name alone (`components` drops a `.` inside it).
+fn lexical(path: &Path) -> PathBuf {
+    let mut resolved = PathBuf::new();
+    for part in path.components() {
+        if part == std::path::Component::ParentDir {
+            resolved.pop();
+        } else {
+            resolved.push(part);
+        }
+    }
+    resolved
+}
+
+/// Whether `file` is the user's own `CLAUDE.md` (`home`'s), by any path or link to it, or a
+/// hard link.
+fn is_global_file(file: &Path, home: Option<&Path>) -> bool {
+    home.is_some_and(|home| same_file(file, &home.join(".claude").join(FILE)))
+}
+
+/// Whether `a` and `b` are one file, links followed: the same (device, inode); Windows has
+/// its own ([`crate::windows::same_file`]).
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |path: &Path| std::fs::metadata(path).map(|m| (m.dev(), m.ino())).ok();
+    id(a).is_some_and(|a| id(b) == Some(a))
+}
+
+#[cfg(windows)]
+use crate::windows::same_file;
 
 /// The permission bits and bytes of the regular file `file`, at most [`READ_LIMIT`]: never
 /// waiting on a FIFO, nor through a link unless `follow`.
@@ -381,34 +453,112 @@ mod tests {
         let (_tmp, dir, home) = account();
         let file = dir.join(FILE);
         std::fs::write(&file, "# Mine\n").unwrap();
-        // A folder nothing new can be made in.
+        // A folder nothing new can be made in, but by root, which writes anywhere.
+        let root = nix::unistd::geteuid().is_root();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let refused = add(&dir, Some(&home)).unwrap_err();
+        let refused = add(&dir, Some(&home));
+        // Writable again before anything can fail, so the folder can be removed.
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(refused.is_ok(), root);
         let why = format!("Cannot write {}: ", file.display());
-        assert!(refused.starts_with(&why), "{refused}");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Mine\n");
+        assert!(
+            refused
+                .err()
+                .is_none_or(|refused| refused.starts_with(&why))
+        );
+        let added: &[u8] = if root { CONTENT } else { &[] };
+        let left = [added, b"# Mine\n"].concat();
+        assert_eq!(std::fs::read(&file).unwrap(), left);
         assert_eq!(names(&dir), [FILE]);
     }
 
     #[test]
-    fn only_the_exact_line_imports() {
+    fn a_line_that_imports_the_users_file_by_any_path_counts() {
+        let home = Path::new("/home/me");
+        let dir = Path::new("/home/me/.claude-work");
+        let counts = |text: &str| imports(text.as_bytes(), dir, Some(home));
         for text in [
             "@~/.claude/CLAUDE.md",
             "  @~/.claude/CLAUDE.md \r\n",
             "# Mine\n\t@~/.claude/CLAUDE.md\nmore",
+            // Absolute, from the account's folder, or through `.` and `..`.
+            "@/home/me/.claude/CLAUDE.md",
+            "@../.claude/CLAUDE.md",
+            "@~/./.claude/x/../CLAUDE.md",
         ] {
-            assert!(imports(text.as_bytes()), "{text:?}");
+            assert!(counts(text), "{text:?}");
         }
         for text in [
             "",
+            "@",
             "see @~/.claude/CLAUDE.md",
+            "@~/.claude/CLAUDE.md and more",
             "@~/.claude/CLAUDE.md.bak",
-            "@~/.claude/claude.md",
-            "@/home/me/.claude/CLAUDE.md",
+            "@/home/other/.claude/CLAUDE.md",
+            "@.claude/CLAUDE.md",
+            // Claude Code expands no variable.
+            "@$HOME/.claude/CLAUDE.md",
+            "~/.claude/CLAUDE.md",
         ] {
-            assert!(!imports(text.as_bytes()), "{text:?}");
+            assert!(!counts(text), "{text:?}");
         }
+        // A space in the path is written `\ `.
+        let spaced = Path::new("/Users/me too");
+        let named = "@/Users/me\\ too/.claude/CLAUDE.md";
+        assert!(imports(named.as_bytes(), dir, Some(spaced)));
+        assert!(!imports(
+            b"@/Users/me too/.claude/CLAUDE.md",
+            dir,
+            Some(spaced)
+        ));
+        // Without a home folder, the line alone.
+        assert!(imports(LINE.as_bytes(), dir, None));
+        assert!(!imports(b"@/home/me/.claude/CLAUDE.md", dir, None));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_through_a_link_to_the_users_file_counts() {
+        let (tmp, dir, home) = account();
+        std::fs::write(home.join(".claude").join(FILE), "# Everywhere\n").unwrap();
+        let alias = tmp.path().join("alias");
+        std::os::unix::fs::symlink(home.join(".claude"), &alias).unwrap();
+        let line = format!("@{}", alias.join(FILE).display());
+        assert!(imports(line.as_bytes(), &dir, Some(&home)));
+        std::fs::write(dir.join(FILE), format!("# Mine\n{line}\n")).unwrap();
+        assert_eq!(state_of(&dir, &home), (InstructionsState::Imported, None));
+        // Another file by such a path does not.
+        let other = format!("@{}", alias.join("other.md").display());
+        std::fs::write(alias.join("other.md"), "").unwrap();
+        assert!(!imports(other.as_bytes(), &dir, Some(&home)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_claude_md_that_is_the_users_own_file_reads_it_already() {
+        use std::os::unix::fs::MetadataExt;
+        let (_tmp, dir, home) = account();
+        let global = home.join(".claude").join(FILE);
+        std::fs::write(&global, "# Everywhere\n").unwrap();
+        let file = dir.join(FILE);
+        // A link to it: never told to import it into itself.
+        std::os::unix::fs::symlink(&global, &file).unwrap();
+        assert_eq!(state_of(&dir, &home), (InstructionsState::Imported, None));
+        add(&dir, Some(&home)).unwrap();
+        assert!(file.symlink_metadata().unwrap().file_type().is_symlink());
+        // A hard link to it: the click leaves it one file.
+        let (_other, dir, _) = account();
+        let file = dir.join(FILE);
+        std::fs::hard_link(&global, &file).unwrap();
+        assert_eq!(state_of(&dir, &home), (InstructionsState::Imported, None));
+        add(&dir, Some(&home)).unwrap();
+        let ino = |path: &Path| std::fs::metadata(path).unwrap().ino();
+        assert_eq!(ino(&file), ino(&global));
+        assert_eq!(std::fs::read_to_string(&global).unwrap(), "# Everywhere\n");
+        // A copy of it is a file of its own.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::copy(&global, &file).unwrap();
+        assert_eq!(state_of(&dir, &home), (InstructionsState::Without, None));
     }
 
     #[test]
@@ -438,6 +588,11 @@ mod tests {
         let missing = tmp.path().join("missing");
         let err = ensure(&missing, Some(&home)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        let gone = (
+            InstructionsState::Unreadable,
+            Some("the folder is gone".to_owned()),
+        );
+        assert_eq!(state_of(&missing, &home), gone);
         let refused = add(&missing, Some(&home)).unwrap_err();
         let file = missing.join(FILE);
         assert!(

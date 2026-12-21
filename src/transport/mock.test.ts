@@ -465,7 +465,13 @@ test("each account's CLAUDE.md imports the user's, as the service makes it (33.2
   await transport.getShared();
   expect((await shared())?.instructions?.[2]).toEqual(state(home, "imported"));
   await transport.importInstructions("/nope");
-  expect((await shared())?.error).toBe("No Claude account has the folder /nope");
+  const refused = await shared();
+  expect(refused?.error).toBeNull();
+  expect(refused?.instructions?.at(-1)).toEqual({
+    config_dir: "/nope",
+    state: "unreadable",
+    error: "No Claude account has the folder /nope",
+  });
 });
 
 test("terminals get their project's space's Claude account, or the one asked for", async () => {

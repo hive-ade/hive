@@ -2059,7 +2059,7 @@ const INSTRUCTIONS_WHY: Record<AccountInstructions["state"], string> = {
   missing: "Does not read ~/.claude/CLAUDE.md: it has no CLAUDE.md.",
   without: "Does not read ~/.claude/CLAUDE.md: its CLAUDE.md does not import it.",
   link: "Its CLAUDE.md is a link: add @~/.claude/CLAUDE.md to the file it leads to.",
-  unreadable: "Does not read ~/.claude/CLAUDE.md: its CLAUDE.md cannot be read.",
+  unreadable: "Does not read ~/.claude/CLAUDE.md:",
 };
 
 /**

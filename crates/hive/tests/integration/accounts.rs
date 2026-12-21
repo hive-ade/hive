@@ -474,13 +474,16 @@ async fn every_account_imports_the_users_instructions_and_the_button_adds_them()
         state(&dirs[2], InstructionsState::Link, Some(why))
     );
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "theirs\n");
-    // A folder no account has: refused, nothing made.
+    // A folder no account has: refused on that row, the shared folder's error left alone.
     let stranger = home.join(".claude-stranger");
     std::fs::create_dir(&stranger).unwrap();
     let stranger = stranger.display().to_string();
-    let (_, error) = instructions(request(&mut app, import(&stranger)).await);
+    let (listed, error) = instructions(request(&mut app, import(&stranger)).await);
     let why = format!("No Claude account has the folder {stranger}");
-    assert_eq!(error, Some(why));
+    let refused = state(&stranger, InstructionsState::Unreadable, Some(why));
+    assert_eq!(listed.last(), Some(&refused));
+    assert_eq!(listed.len(), 4);
+    assert_eq!(error, None);
     assert!(!Path::new(&stranger).join("CLAUDE.md").exists());
     // A folder Hive makes gets it too.
     let create = Control::CreateAccount {

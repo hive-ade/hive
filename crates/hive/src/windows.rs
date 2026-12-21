@@ -1735,6 +1735,13 @@ pub fn open_nonblocking(path: &Path) -> io::Result<File> {
     File::open(path)
 }
 
+/// `instructions::same_file` (33.22): the same resolved path, links followed; a hard link is
+/// another file here (its identity needs an API Rust has not stabilised).
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    real(a).is_some_and(|a| real(b) == Some(a))
+}
+
 /// `files::same` (15.2): Windows has no `openat`, so the path is checked (no link in any part,
 /// nor a network or device path: [`crate::paths::canonical`]) and then used, and a link swapped
 /// in between still wins here. A folder has no identity to compare.

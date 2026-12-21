@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use hive_protocol::{
     Account, AccountDir, AccountInstructions, ClaudeSettings, Control, DEFAULT_ACCOUNT, GhSettings,
-    HOST_LIMIT, ProjectScripts, RemoteSettings, Settings, check_host, check_login, keymap,
+    HOST_LIMIT, InstructionsState, ProjectScripts, RemoteSettings, Settings, check_host,
+    check_login, keymap,
 };
 
 use crate::git::read_limited;
@@ -153,18 +154,25 @@ impl Store {
 
     /// Adds the import to the `CLAUDE.md` of the account whose folder is `dir` (33.22, on the
     /// user's click: [`instructions::add`]), whatever `claude.share_instructions` says. Each
-    /// account's state then, that account's `error` saying why it was not done; `Err` for a
-    /// folder no account has.
-    pub fn import_instructions(&self, dir: &str) -> Result<Vec<AccountInstructions>, String> {
+    /// account's state then, that account's `error` saying why it was not done. A folder no
+    /// account has (one removed meanwhile) gets an unreadable entry of its own saying so, for
+    /// the row clicked.
+    pub fn import_instructions(&self, dir: &str) -> Vec<AccountInstructions> {
         if !self.account_dirs().iter().any(|d| d == dir) {
-            return Err(format!("No Claude account has the folder {dir}"));
+            let mut states = self.instructions();
+            states.push(AccountInstructions {
+                config_dir: dir.to_owned(),
+                state: InstructionsState::Unreadable,
+                error: Some(format!("No Claude account has the folder {dir}")),
+            });
+            return states;
         }
         let failed = instructions::add(Path::new(dir), self.home.as_deref()).err();
         let mut states = self.instructions();
         if let Some(state) = states.iter_mut().find(|s| s.config_dir == dir) {
             state.error = failed.or(state.error.take());
         }
-        Ok(states)
+        states
     }
 
     fn current(&self) -> MutexGuard<'_, (Settings, Option<String>)> {
@@ -2769,11 +2777,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_button_adds_the_import_to_a_known_account_only_and_says_why_not() {
-        use hive_protocol::InstructionsState;
         let (tmp, store, [a, b]) = store_with_instructions();
         let file = Path::new(&a).join("CLAUDE.md");
         std::fs::write(&file, "# Mine\n").unwrap();
-        let states = store.import_instructions(&a).unwrap();
+        let states = store.import_instructions(&a);
         assert_eq!(states.len(), 1);
         assert_eq!(states[0].state, InstructionsState::Imported);
         assert_eq!(states[0].error, None);
@@ -2781,17 +2788,20 @@ mod tests {
             std::fs::read_to_string(&file).unwrap(),
             "@~/.claude/CLAUDE.md\n# Mine\n"
         );
-        // Whatever the switch says (it is off here), but never for a folder no account has.
+        // Whatever the switch says (it is off here), but never for a folder no account has:
+        // why, on an entry for that folder.
         let unknown = store.import_instructions(&b);
-        assert_eq!(
-            unknown,
-            Err(format!("No Claude account has the folder {b}"))
-        );
+        let refused = AccountInstructions {
+            config_dir: b.clone(),
+            state: InstructionsState::Unreadable,
+            error: Some(format!("No Claude account has the folder {b}")),
+        };
+        assert_eq!(unknown, [states[0].clone(), refused]);
         assert!(!has_file(&b));
         // A link: why, on its account.
         std::fs::remove_file(&file).unwrap();
         std::os::unix::fs::symlink(tmp.path().join("elsewhere"), &file).unwrap();
-        let states = store.import_instructions(&a).unwrap();
+        let states = store.import_instructions(&a);
         assert_eq!(states[0].state, InstructionsState::Link);
         let why = format!(
             "{} is a link: add @~/.claude/CLAUDE.md to the file it leads to",
@@ -2801,7 +2811,7 @@ mod tests {
         // An unreadable one keeps its own reason when the add fails the same way.
         std::fs::remove_file(&file).unwrap();
         nix::unistd::mkfifo(&file, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
-        let states = store.import_instructions(&a).unwrap();
+        let states = store.import_instructions(&a);
         assert_eq!(states[0].state, InstructionsState::Unreadable);
         let why = format!("Cannot read {}: not a regular file", file.display());
         assert_eq!(states[0].error, Some(why));
@@ -2816,7 +2826,7 @@ mod tests {
             hive_folder: false,
         });
         store.set(with).unwrap();
-        let states = store.import_instructions(&global).unwrap();
+        let states = store.import_instructions(&global);
         let dirs: Vec<_> = states.iter().map(|s| s.config_dir.as_str()).collect();
         assert_eq!(dirs, [a.as_str()]);
         assert!(!Path::new(&global).join("CLAUDE.md").exists());

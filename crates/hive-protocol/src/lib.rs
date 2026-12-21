@@ -2090,8 +2090,7 @@ pub enum Control {
         agents: Vec<String>,
         commands: Vec<String>,
         mcp_servers: Vec<String>,
-        /// Why the folder could not be made or read, or its `.mcp.json` was not understood; or
-        /// why `import_instructions` was refused for an account no longer there.
+        /// Why the folder could not be made or read, or its `.mcp.json` was not understood.
         error: Option<String>,
         /// Whether each account (the settings' accounts, in their order, but one whose folder is
         /// `~/.claude` itself) reads the user's `~/.claude/CLAUDE.md` (33.22).
@@ -2441,16 +2440,19 @@ pub struct AccountInstructions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InstructionsState {
-    /// It has a line that is exactly `@~/.claude/CLAUDE.md` (spaces around it aside).
+    /// It has a line that imports the user's `CLAUDE.md`: `@~/.claude/CLAUDE.md`, or `@` and
+    /// another path naming it (spaces around it aside); or it is that file (a link to it, or a
+    /// hard link).
     Imported,
-    /// The account has no `CLAUDE.md`.
+    /// The account's folder has no `CLAUDE.md`.
     Missing,
     /// Its `CLAUDE.md` does not import it: `import_instructions` adds the line at its top.
     Without,
     /// Its `CLAUDE.md` is a link, and the file it leads to does not import it: Hive never
     /// writes through a link.
     Link,
-    /// Its `CLAUDE.md` is no regular file, is too large, or could not be read (`error`).
+    /// Its `CLAUDE.md` is no regular file, is too large, or could not be read; or its folder is
+    /// gone, or no account has it (`error` says which).
     Unreadable,
 }
 

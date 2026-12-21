@@ -2185,11 +2185,16 @@ export function createMockTransport(
       later({ type: "shared", ...MOCK_SHARED, instructions: instructionsOf() });
     },
     async importInstructions(configDir) {
-      // As the service (33.22): only an account's, whatever the switch says.
+      // As the service (33.22): only an account's, whatever the switch says; another folder
+      // gets an entry saying why, for the row clicked.
       const known = settings.claude.accounts.some((a) => a.config_dir === configDir);
       if (known) imported.add(configDir);
-      const error = known ? null : `No Claude account has the folder ${configDir}`;
-      later({ type: "shared", ...MOCK_SHARED, error, instructions: instructionsOf() });
+      const error = `No Claude account has the folder ${configDir}`;
+      const refused: AccountInstructions[] = known
+        ? []
+        : [{ config_dir: configDir, state: "unreadable", error }];
+      const instructions = [...instructionsOf(), ...refused];
+      later({ type: "shared", ...MOCK_SHARED, instructions });
     },
     async listUninstall(keepData, accounts) {
       later({ type: "uninstall_list", ...mockUninstall(keepData, accounts) });
