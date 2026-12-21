@@ -53,7 +53,9 @@
     ic.innerHTML = draw(look, st);
     ic.setAttribute("role", "img");
     ic.setAttribute("aria-label", LABEL[st]);
-    if (look === "r" && was && URGENT.test(st) && !URGENT.test(was)) arrive(ic);
+    // A stand-in for the service's `alert` (the page has no service): every change into a state that
+    // asks for you, from calm or from another such state, arrives. The app tests `alert`, never a name.
+    if (look === "r" && was && URGENT.test(st)) arrive(ic);
   };
   const LABEL = {
     working: "working",
@@ -166,7 +168,14 @@
       t.className = "toast";
       t.dataset.kind = kind;
       t.innerHTML = `<span class="tx">${title ? `<b>${title}</b><i>${reason}</i>` : reason}</span><button class="x" type="button" aria-label="Dismiss">×</button>`;
+      const before = boxes(stack);
       stack.appendChild(t);
+      // The older toasts move up to their new place in 120 ms (proposed only; at once under reduced motion).
+      if (stack.closest(".win").dataset.look === "r" && !RM())
+        for (const [o, box] of before) {
+          const dy = box.top - o.getBoundingClientRect().top;
+          if (Math.abs(dy) > 0.5) o.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 120 * S(), easing: EASE });
+        }
       const all = $$(".toast", stack);
       if (all.length > 3) leave(all[0]);
       if (kind === "info") setTimeout(() => leave(t), 4000);

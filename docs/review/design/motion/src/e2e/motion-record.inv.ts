@@ -11,8 +11,8 @@ import fixture from "../../src/transport/mockThemes.json" with { type: "json" };
 // Stepped, not filmed: the page's clock (Playwright's `page.clock`, for the app's timers) and every
 // running animation (paused and seeked with the Web Animations API) advance by one frame at a time,
 // and each frame is a picture. A loaded machine cannot drop or stretch a frame, so the clip shows the
-// motion exactly as timed: 25 frames a second, one frame = 40 ms of the page (real time), or 10 ms
-// (the "-slow" take: four times slower). Playwright's own ffmpeg (the one it records video with)
+// motion exactly as timed: 25 frames a second, one frame = 40 ms of the page (real time), or 8 ms
+// (the "-slow" take: five times slower, as the page's slow-motion switch; a shorter excerpt). Playwright's own ffmpeg (the one it records video with)
 // joins the frames into VP9 WebM: MOTION_OUT/<scene>-<take>.webm.
 //   MOTION_SRC  this folder (motion/src)        R_DIR  the R look: theme.json, style.css, patch.js
 const SRC = resolve(process.env.MOTION_SRC ?? ".");
@@ -33,7 +33,7 @@ type Take = { name: "today" | "proposed" | "proposed-slow"; ms: number; slow: bo
 const TAKES: Take[] = [
   { name: "today", ms: 40, slow: false },
   { name: "proposed", ms: 40, slow: false },
-  { name: "proposed-slow", ms: 10, slow: true },
+  { name: "proposed-slow", ms: 8, slow: true },
 ];
 
 const read = (path: string) => readFileSync(path, "utf8");
@@ -151,9 +151,9 @@ const SCENES: Scene[] = [
       if (take.slow) {
         await at(0.2);
         await state(page, "mock-state-2", "waiting_permission");
-        await at(0.8);
+        await at(0.6);
         await state(page, "mock-state-4", "error");
-        await at(1.4);
+        await at(0.9);
         return;
       }
       await at(0.6);
@@ -185,11 +185,11 @@ const SCENES: Scene[] = [
       if (take.slow) {
         await at(0.1);
         await notice(page, "error", "Could not remove shop: close its terminals first.");
-        await at(0.5);
+        await at(0.4);
         await notice(page, "error", "git push failed: the remote has commits you do not have.");
-        await at(0.9);
+        await at(0.7);
         await close();
-        await at(1.4);
+        await at(0.95);
         return;
       }
       await at(0.3);

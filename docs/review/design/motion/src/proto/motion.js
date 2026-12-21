@@ -4,8 +4,9 @@
 //   patch  the 33.2 R sheet's DOM patch (a function body), run again whenever the app re-renders, so the
 //          approved cells follow the state live
 // What it shows: the call (a state that asks for you arrives once, 140 ms, then holds still), the bell's
-// count arriving the same way, and a toast that leaves: a ghost fades in 120 ms while the toasts left
-// close the gap in 120 ms. Everything else changes at once.
+// count arriving the same way, the older toasts moving up in 120 ms when one arrives, and a toast that
+// leaves: a ghost fades in 120 ms while the toasts left close the gap in 120 ms. Everything else changes
+// at once.
 const M = opts.m || 1;
 const reduce = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const EASE = "cubic-bezier(.2,0,0,1)";
@@ -28,7 +29,9 @@ const cells = () => {
     const was = seen.get(row);
     const now = svg.dataset.state;
     seen.set(row, now);
-    if (was !== undefined && was !== now && URGENT.test(now) && !URGENT.test(was)) arrive(svg);
+    // A stand-in for the service's `alert`, which this prototype cannot read from the DOM: every change
+    // into a state that asks for you arrives. The product tests `alert`, never a state name (#37).
+    if (was !== undefined && was !== now && URGENT.test(now)) arrive(svg);
   }
 };
 

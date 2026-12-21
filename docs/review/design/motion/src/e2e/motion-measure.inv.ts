@@ -6,6 +6,11 @@ import { expect, type Page, test } from "@playwright/test";
 // app on the mock transport. Every animation and transition the page has at a few moments, read
 // with `document.getAnimations()` (what really runs, not what the style sheet says), focused,
 // out of focus and under `prefers-reduced-motion`. Writes MOTION_OUT/measure-<browser>.json.
+// `getAnimations()` sees only what runs at the moment it is called, and the computed transitions
+// "at rest" only what an element has before any event: a transition declared on a class that an
+// event adds (xterm's scrollbar, `.visible` / `.invisible.fade`) escapes both. So the spec also reads
+// every rule of every style sheet the page loads (its own, xterm's, CodeMirror's injected ones) for a
+// transition or an animation (`declared`), and scrolls a terminal to catch the scrollbar's fade.
 const OUT = resolve(process.env.MOTION_OUT ?? "target/motion");
 
 type Row = {
@@ -156,6 +161,61 @@ test("motion: today's animations, measured", async ({ page, browserName }) => {
   await view.locator(".cm-line").first().click();
   await page.waitForTimeout(200);
   rows.push(...(await inventory(page, "editor focused")));
+
+  // 7. A terminal scrolled: xterm's scrollbar fades in, then out 500 ms after the last scroll.
+  await page.getByRole("tab", { name: /^fix-login/ }).first().click();
+  const term = page.locator(".xterm").last();
+  await term.click();
+  for (let i = 0; i < 80; i++) await page.keyboard.press("Enter");
+  await term.hover();
+  await page.mouse.wheel(0, -400);
+  await page.waitForTimeout(160);
+  rows.push(...(await inventory(page, "terminal scrolled")));
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(700);
+  rows.push(...(await inventory(page, "terminal, 700 ms after the scroll")));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForTimeout(1000);
+  await term.hover();
+  await page.mouse.wheel(0, 300);
+  await page.waitForTimeout(160);
+  rows.push(...(await inventory(page, "terminal, reduced motion, scrolled")));
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(700);
+  rows.push(...(await inventory(page, "terminal, reduced motion, 700 ms after the scroll")));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+
+  // 8. Every rule that declares motion, in every style sheet the page has loaded by now.
+  notes.declared = await page.evaluate(() => {
+    const out: string[] = [];
+    const walk = (rules: CSSRuleList, media: string) => {
+      for (const rule of rules) {
+        if (rule instanceof CSSKeyframesRule) {
+          out.push(`@keyframes ${rule.name}${media ? ` (${media})` : ""}`);
+          continue;
+        }
+        if (rule instanceof CSSStyleRule) {
+          // The declarations as written: a shorthand with a var() has no longhands to read.
+          const motion = rule.style.cssText
+            .split(";")
+            .map((d) => d.trim())
+            .filter((d) => /^(transition|animation)[a-z-]*:/.test(d) && !/:\s*(none|0s)$/.test(d));
+          if (motion.length) out.push(`${rule.selectorText}${media ? ` (${media})` : ""}: ${motion.join("; ")}`);
+        }
+        // Nested rules (CSS nesting, @media, @supports, @layer).
+        const inner = (rule as CSSGroupingRule).cssRules;
+        if (inner) walk(inner, rule instanceof CSSMediaRule ? rule.conditionText : media);
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      try {
+        walk(sheet.cssRules, "");
+      } catch {
+        out.push(`(unreadable sheet ${sheet.href})`);
+      }
+    }
+    return out;
+  });
 
   mkdirSync(OUT, { recursive: true });
   writeFileSync(

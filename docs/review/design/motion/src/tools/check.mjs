@@ -59,6 +59,15 @@ for (const [name, engine] of [["webkit", webkit], ["chromium", chromium]]) {
       document.getAnimations().every((x) => x.constructor !== Animation || x.playState !== "running"),
     );
     await states.screenshot({ path: `${out}/states-${name}-${scheme}.png` });
+    // One pending state to another (permission → plan) is a new alert: the cell arrives again.
+    await page.locator("#sw-slow").check();
+    await states.getByRole("button", { name: "fix-login pede o plano" }).click();
+    a = await anims();
+    await page.locator("#sw-slow").uncheck();
+    ok(a.some((x) => x.startsWith("r:waapi")), `${name}: permission → plan arrives again`);
+    await page.waitForFunction(() =>
+      document.getAnimations().every((x) => x.constructor !== Animation || x.playState !== "running"),
+    );
     await states.getByRole("button", { name: "Você responde fix-login" }).click();
     a = await anims();
     ok(!a.some((x) => x.startsWith("r:waapi")), `${name}: a calm change does not animate`);
@@ -87,8 +96,20 @@ for (const [name, engine] of [["webkit", webkit], ["chromium", chromium]]) {
     // B. toasts: three, close the bottom one; proposed leaves a ghost and moves the rest.
     const toasts = page.locator(".spec-toasts");
     await toasts.scrollIntoViewIfNeeded();
-    for (const b of ["Erro", "Confirmação (vive 4 s)", "Outro erro"]) await toasts.getByRole("button", { name: b, exact: true }).click();
+    await toasts.getByRole("button", { name: "Erro", exact: true }).click();
     await page.waitForTimeout(300);
+    // A toast arriving moves the older one up (proposed only), slowed so a loaded machine reads it.
+    await page.locator("#sw-slow").check();
+    await toasts.getByRole("button", { name: "Confirmação (vive 4 s)", exact: true }).click();
+    const moved = await page.evaluate(() =>
+      document.getAnimations().filter((x) => x.effect?.target?.matches?.(".spec-toasts .toast:first-child")).map(
+        (x) => `${x.effect.target.closest(".win").dataset.look}:${x.effect.getKeyframes().flatMap((k) => Object.keys(k)).includes("transform")}`,
+      ),
+    );
+    await page.locator("#sw-slow").uncheck();
+    ok(moved.includes("r:true") && !moved.some((x) => x.startsWith("today:")), `${name}: an arrival moves the older toast up (proposed only)`);
+    await toasts.getByRole("button", { name: "Outro erro", exact: true }).click();
+    await page.waitForTimeout(800);
     await toasts.screenshot({ path: `${out}/toasts-${name}-${scheme}.png` });
     ok((await toasts.locator('.win[data-look="r"] .tstack .toast').count()) === 3, `${name}: three toasts`);
     await toasts.getByRole("button", { name: "Fechar o de baixo (×)" }).click();

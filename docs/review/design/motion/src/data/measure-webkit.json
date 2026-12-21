@@ -140,6 +140,62 @@
     "opacity"
    ],
    "playState": "running"
+  },
+  {
+   "scene": "terminal scrolled",
+   "target": "div.toast",
+   "kind": "CSSAnimation",
+   "name": "toast-fade",
+   "duration": 300,
+   "delay": 3700,
+   "easing": "linear",
+   "iterations": 1,
+   "properties": [
+    "opacity"
+   ],
+   "playState": "running"
+  },
+  {
+   "scene": "terminal, 700 ms after the scroll",
+   "target": "div.invisible.scrollbar",
+   "kind": "CSSTransition",
+   "name": "opacity",
+   "duration": 800,
+   "delay": 0,
+   "easing": "linear",
+   "iterations": 1,
+   "properties": [
+    "opacity"
+   ],
+   "playState": "running"
+  },
+  {
+   "scene": "terminal, 700 ms after the scroll",
+   "target": "div.toast",
+   "kind": "CSSAnimation",
+   "name": "toast-fade",
+   "duration": 300,
+   "delay": 3700,
+   "easing": "linear",
+   "iterations": 1,
+   "properties": [
+    "opacity"
+   ],
+   "playState": "running"
+  },
+  {
+   "scene": "terminal, reduced motion, 700 ms after the scroll",
+   "target": "div.invisible.scrollbar",
+   "kind": "CSSTransition",
+   "name": "opacity",
+   "duration": 800,
+   "delay": 0,
+   "easing": "linear",
+   "iterations": 1,
+   "properties": [
+    "opacity"
+   ],
+   "playState": "running"
   }
  ],
  "notes": {
@@ -150,9 +206,26 @@
    "transition": "all"
   },
   "dialog": {
-   "transition": "all",
-   "placed": false,
+   "transition": "margin-top 0.12s ease-out",
+   "placed": true,
    "backdrop": "all"
-  }
+  },
+  "declared": [
+   ".ͼ1.cm-focused > .cm-scroller > .cm-cursorLayer: animation: 1.2s steps(1) infinite cm-blink",
+   "@keyframes cm-blink",
+   "@keyframes cm-blink2",
+   ".xterm .xterm-scrollable-element > .visible: transition: opacity 100ms linear",
+   ".xterm .xterm-scrollable-element > .invisible.fade: transition: opacity 800ms linear",
+   ".tab-progress[data-state=\"indeterminate\"]::after: animation: hive-busy var(--duration-busy) linear infinite",
+   "@keyframes hive-busy",
+   ".tab-progress[data-state=\"indeterminate\"]::after ((prefers-reduced-motion: reduce)): animation: auto",
+   ".state-icon[data-state=\"working\"]: animation: hive-spin var(--duration-spin) linear infinite",
+   "@keyframes hive-spin",
+   ".state-icon[data-state=\"working\"] ((prefers-reduced-motion: reduce)): animation: auto",
+   ":root:not([data-focused]) .state-icon, :root:not([data-focused]) .tab-progress::after: animation-play-state: paused",
+   ".dialog[data-placed]: transition: margin-top var(--duration-quick) ease-out",
+   ".toast[data-kind=\"info\"]: animation: toast-fade var(--duration-fade) ease-in calc(var(--toast-life) - var(--duration-fade))\n    forwards",
+   "@keyframes toast-fade"
+  ]
  }
 }

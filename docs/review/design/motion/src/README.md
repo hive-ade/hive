@@ -17,10 +17,10 @@ measurement specs run only when copied into `e2e/`, and are never committed ther
 | `today-icons.json` | Today's state icons and the bell, as the app draws them; written by `e2e/motion-icons.inv.ts` |
 | `proto/motion.css`, `proto/motion.js` | The motion language as a prototype sheet over the app on the mock transport (with the R sheet under it), for the recordings |
 | `e2e/motion.config.ts` | The Playwright config the specs run with (headless; WebKit, or `MOTION_BROWSER=chromium`) |
-| `e2e/motion-measure.inv.ts` | Today's motion, measured: every running animation and transition at a few moments, focused, out of focus, under reduced motion (section 1) |
+| `e2e/motion-measure.inv.ts` | Today's motion, measured: every running animation and transition at a few moments (a terminal scrolled among them), focused, out of focus, under reduced motion, and every rule of every loaded style sheet that declares a transition or an animation (section 1) |
 | `e2e/motion-perf.inv.ts` | What the endless "working" motion costs a frame, in Chromium's trace (section 1) |
 | `e2e/motion-icons.inv.ts` | Today's icons for the page |
-| `e2e/motion-record.inv.ts` | The recordings in `../media/`: the app today and with the R sheet and `proto/`, real time and 4× slower, stepped a frame at a time; Playwright's own ffmpeg joins the frames into VP9 WebM |
+| `e2e/motion-record.inv.ts` | The recordings in `../media/`: the app today and with the R sheet and `proto/`, real time and 5× slower (a shorter excerpt, as the page's slow-motion switch), stepped a frame at a time; Playwright's own ffmpeg joins the frames into VP9 WebM |
 | `data/measure-webkit.json`, `data/perf.json` | The measurements section 1 of the page and of `motion.md` states (outputs of `motion-measure` and `motion-perf`) |
 | `tools/check.mjs` | Checks the built page headless in WebKit and Chromium: every local file loads, no script error, and each specimen does what the page says |
 
@@ -49,6 +49,6 @@ rm e2e/motion.config.ts e2e/inventory/motion-*.inv.ts                   # never 
 
 `MOTION_SCENE=states|toasts` records one scene only. The recordings are stepped, not filmed: the page's
 clock (`page.clock`) and every running animation (paused and seeked with the Web Animations API) advance
-40 ms a frame (10 ms in the slow take) and each frame is a cropped screenshot, joined at 25 frames a second.
+40 ms a frame (8 ms in the slow take) and each frame is a cropped screenshot, joined at 25 frames a second.
 A loaded machine therefore cannot drop or stretch a frame. Pictures are Chromium's; the motion is the same
 CSS and WAAPI in WebKit, where the measurements are taken.

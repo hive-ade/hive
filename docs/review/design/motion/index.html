@@ -390,7 +390,7 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
   <p class="eyebrow">Etapa 33 · tarefa 33.23 · proposta para você aprovar</p>
   <h1>Como o Hive <em>se move</em></h1>
   <p class="lede">Uma linguagem de movimento só, para todas as passadas das etapas 34 a 37 aplicarem. Cada momento do app está aqui ao vivo: como é hoje e como fica, lado a lado. Use os botões no alto para ver em câmera lenta, com movimento reduzido ou com o Hive fora de foco. Nada aqui mexe no código do produto.</p>
-  <div class="meta"><span>Gerada em 21/12/2026, 13:50 (-03)</span><span>O registro em inglês é <code>docs/review/design/motion.md</code>.</span><span>“Hoje” usa o One Dark / One Light; “Proposto”, o Hive Dark / Hive Light da 33.2.</span></div>
+  <div class="meta"><span>Gerada em 21/12/2026, 14:22 (-03)</span><span>O registro em inglês é <code>docs/review/design/motion.md</code>.</span><span>“Hoje” usa o One Dark / One Light; “Proposto”, o Hive Dark / Hive Light da 33.2.</span></div>
 </div></header>
 
 <main>
@@ -400,13 +400,13 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 <div class="grid g3">
   <div class="card"><p class="kicker">Regra 1</p><h3>O que o app traz até você chega, uma vez</h3><p>Um estado que passa a pedir você (permissão, plano, resposta, esperando você, erro) e um aviso chegam em 140 ms e depois ficam parados. Nada se repete, pisca, pulsa ou treme.</p></div>
   <div class="card"><p class="kicker">Regra 2</p><h3>O que você faz acontece na hora</h3><p>Abrir, fechar, trocar, expandir, passar o ponteiro, apertar, focar, rolar, arrastar, redimensionar: nenhuma animação fica entre a sua ação e o resultado.</p></div>
-  <div class="card"><p class="kicker">Regra 3</p><h3>Só o trabalho se move sem parar</h3><p>O miolo da célula de um agente trabalhando respira (2,8 s) e a barra de um programa ocupado corre (1,2 s). Os dois pausam com o Hive fora de foco e param com movimento reduzido.</p></div>
+  <div class="card"><p class="kicker">Regra 3</p><h3>Só o trabalho se move sem parar</h3><p>O miolo da célula de um agente trabalhando respira (2,8 s) e a barra de um programa ocupado corre (1,2 s). Os dois pausam com o Hive fora de foco e param com movimento reduzido. Uma exceção com nome: o cursor de texto pisca onde você digita (pergunta 9).</p></div>
 </div>
 <p style="margin-top:18px">Sair é mais rápido que chegar (120 ms) e nunca atrapalha. Uma mudança <b>para longe de você</b> (você respondeu, o agente encerrou) é na hora: o movimento marca só o que ficou mais urgente. Todo movimento com fim usa uma curva só, que sai rápido e pousa devagar.</p>
 <div class="tablewrap"><table>
 <tr><th>Token</th><th class="n">Valor</th><th>Para quê</th><th>No lugar de</th></tr>
 <tr><td><code>--duration-arrive</code></td><td class="n">140 ms</td><td>Algo chega: o chamado de um agente, um aviso, o número do sino</td><td>novo (os exemplares da 33.2)</td></tr>
-<tr><td><code>--duration-quick</code></td><td class="n">120 ms</td><td>Algo sai; um deslocamento curto (a pilha de avisos fechando o espaço, o diálogo que sobe, um passo da barra de progresso)</td><td>mantido; o <code>--duration-fade</code> (300 ms) entra nele</td></tr>
+<tr><td><code>--duration-quick</code></td><td class="n">120 ms</td><td>Algo sai; um deslocamento curto (a pilha de avisos subindo ou descendo, o diálogo que sobe, um passo da barra de progresso)</td><td>mantido; o <code>--duration-fade</code> (300 ms) entra nele</td></tr>
 <tr><td><code>--duration-breath</code></td><td class="n">2,8 s</td><td>A respiração do miolo de “trabalhando”, um ciclo inteiro</td><td><code>--duration-spin</code> (3 s), o giro de hoje</td></tr>
 <tr><td><code>--duration-busy</code></td><td class="n">1,2 s</td><td>A barra de “ocupado” de um programa</td><td>mantido</td></tr>
 <tr><td><code>--ease-out</code></td><td class="n">cubic-bezier(.2, 0, 0, 1)</td><td>Todo movimento com fim: entrar, sair e deslocar</td><td><code>ease-out</code> e <code>ease-in</code> de hoje</td></tr>
@@ -416,7 +416,7 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 
 <section class="block" id="hoje"><div class="wrap">
 <header><span class="num">1</span><h2>O movimento de hoje, medido</h2></header>
-<p class="sub">Medido no app rodando no transporte simulado, no WebKit (o motor do app), com <code>document.getAnimations()</code>: com foco, fora de foco e com “reduzir movimento”. E lido no código.</p>
+<p class="sub">Medido no app rodando no transporte simulado, no WebKit (o motor do app), com <code>document.getAnimations()</code>: com foco, fora de foco e com “reduzir movimento”; lendo regra por regra toda folha de estilo que a página carrega (a do Hive, a do xterm e as que o CodeMirror injeta); e lido no código.</p>
 <div class="tablewrap"><table>
 <tr><th>O quê</th><th>Propriedade</th><th class="n">Duração</th><th>Curva</th><th>Reduzir movimento</th><th>Fora de foco</th></tr>
 <tr><td>O ícone de “trabalhando” gira</td><td><code>transform: rotate</code> no <code>&lt;svg&gt;</code></td><td class="n">3 s, sem fim</td><td>linear</td><td>para (medido: 0 animações)</td><td>pausa (medido)</td></tr>
@@ -427,19 +427,21 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 <tr><td>Um aviso aparece, um aviso de erro, o ×</td><td>nenhuma: surge do nada e some na hora</td><td class="n">—</td><td>—</td><td>—</td><td>—</td></tr>
 <tr><td>O cursor do editor pisca (CodeMirror)</td><td><code>opacity</code></td><td class="n">1,2 s, em degraus</td><td>—</td><td>continua</td><td>para (o editor perde o foco)</td></tr>
 <tr><td>O cursor do terminal</td><td colspan="5">pisca só se você ligar <code>terminal.cursor_blink</code> (desligado por padrão)</td></tr>
+<tr><td>A barra de rolagem do terminal esmaece (xterm)</td><td><code>opacity</code></td><td class="n">entra em 100 ms; sai em 800 ms, 500 ms depois da última rolagem</td><td>linear</td><td><b>continua</b> (medido; nada a desliga)</td><td>continua</td></tr>
 <tr><td>O ícone do Dock pula uma vez</td><td colspan="5">o do sistema, quando um agente pede uma ação e o Hive não está em foco (17.16, ajuste <code>notifications.bounce</code>)</td></tr>
-<tr><td>Todo o resto</td><td colspan="5">menus, popovers, o seletor, a paleta, a lista do sino, o painel lateral, a troca de vista, abas, árvore, divisões, arrastar e soltar, passar o ponteiro, apertar, o anel de foco, rolagem, troca de tema, o ícone da barra de menus: <b>nada se move</b> (medido: nenhum elemento da janela tem transição em repouso)</td></tr>
+<tr><td>Todo o resto</td><td colspan="5">menus, popovers, o seletor, a paleta, a lista do sino, o painel lateral, a troca de vista, abas, árvore, divisões, arrastar e soltar, passar o ponteiro, apertar, o anel de foco, rolagem, troca de tema, o ícone da barra de menus: <b>nada se move</b> (medido: nenhuma regra das folhas carregadas declara movimento para eles)</td></tr>
 <tr><td>Dicas (tooltips)</td><td colspan="5">o <code>title</code> nativo: atraso e esmaecimento do sistema</td></tr>
 </table></div>
-<p>Toda duração já é um token da 33.1, mas três dos cinco movimentos falham o critério: o giro é enfeite num estado que não está mudando (a 33.2 já o tirou), a subida do diálogo anima uma propriedade de layout, e o aviso some com <code>ease-in</code> (começa devagar, justo quando você está olhando). E o movimento que teria sentido não existe: um chamado muda no lugar, e um aviso surge do nada.</p>
+<div class="note"><p><b>Como a barra de rolagem do terminal escapou da primeira medida.</b> A primeira medida procurou transições em cada elemento <i>em repouso</i>, e <code>getAnimations()</code> só vê o que roda naquele instante. O xterm declara o esmaecimento em classes que uma rolagem acrescenta (<code>.visible</code>, <code>.invisible.fade</code>, <code>xterm.css:243,252</code>), e nenhuma rolagem foi feita. Agora a medida lê toda regra de toda folha carregada e rola um terminal. O que as folhas declaram é exatamente esta tabela: o giro, a barra ocupada, o <code>margin-top</code> do diálogo, o esmaecimento do aviso, o cursor do CodeMirror e as duas transições da barra de rolagem. Nada no código anima de outro jeito (nenhum <code>element.animate</code>, nenhuma rolagem suave).</p></div>
+<p>Toda duração do próprio Hive já é um token da 33.1 (a do xterm não), mas três dos cinco movimentos do Hive falham o critério: o giro é enfeite num estado que não está mudando (a 33.2 já o tirou), a subida do diálogo anima uma propriedade de layout, e o aviso some com <code>ease-in</code> (começa devagar, justo quando você está olhando). E o movimento que teria sentido não existe: um chamado muda no lugar, e um aviso surge do nada.</p>
 <h3>Quanto custa o que se move sem parar</h3>
-<p class="small">Rastro do Chromium sem janela, três agentes trabalhando, 3 s em cada variante. O WKWebView não pode ser rastreado sem janela: isto é uma primeira leitura, e a 37.1 grava o WebView de verdade.</p>
+<p class="small">Rastro do Chromium sem janela, três agentes trabalhando, 3 s em cada variante. “Por quadro” é (layout + estilo + pintura) ÷ quadros, de <code>src/data/perf.json</code>. O WKWebView não pode ser rastreado sem janela: isto é uma primeira leitura, e a 37.1 grava o WebView de verdade.</p>
 <div class="tablewrap"><table>
 <tr><th>Variante</th><th class="n">Quadros/s</th><th class="n">Layouts/s</th><th class="n">Recálculos de estilo/s</th><th class="n">Thread principal por quadro</th></tr>
-<tr><td>Hoje: o ícone gira</td><td class="n">60</td><td class="n">1</td><td class="n">61</td><td class="n">≈0,15 ms</td></tr>
-<tr><td>A respiração como a folha da 33.2 escreveu: no <code>&lt;path&gt;</code> dentro da célula</td><td class="n">60</td><td class="n bad">62</td><td class="n">61</td><td class="n">≈0,28 ms</td></tr>
-<tr><td>Proposto: o miolo numa caixa HTML própria</td><td class="n">60</td><td class="n">1</td><td class="n">61</td><td class="n">≈0,19 ms</td></tr>
-<tr><td>Parado (reduzido ou fora de foco)</td><td class="n">60</td><td class="n">1</td><td class="n">1</td><td class="n">≈0</td></tr>
+<tr><td>Hoje: o ícone gira</td><td class="n">60</td><td class="n">1</td><td class="n">61</td><td class="n">≈0,16 ms</td></tr>
+<tr><td>A respiração como a folha da 33.2 escreveu: no <code>&lt;path&gt;</code> dentro da célula</td><td class="n">60</td><td class="n bad">62</td><td class="n">61</td><td class="n">≈0,29 ms</td></tr>
+<tr><td>Proposto: o miolo numa caixa HTML própria</td><td class="n">60</td><td class="n">2</td><td class="n">61</td><td class="n">≈0,21 ms</td></tr>
+<tr><td>Parado (reduzido ou fora de foco)</td><td class="n">60</td><td class="n">2</td><td class="n">1</td><td class="n">≈0,02 ms</td></tr>
 </table></div>
 <p>Animar uma peça de dentro de um SVG refaz o layout do SVG a cada quadro; animar a caixa em volta dele, não. É pouco perto dos 8,3 ms de um quadro a 120 Hz, cresce com o número de agentes trabalhando e some fora de foco. Por isso a proposta desenha o miolo numa caixa própria, com a mesma aparência.</p>
 </div></section>
@@ -449,7 +451,7 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 <p class="sub">Do princípio 6 da 33.2 (“só se move o que mudou de estado, ou o que você acionou”) e dos exemplares que ela já fixou: a respiração da célula trabalhando, o chamado de uma célula que precisa de você, a parede do logo acendendo uma vez em 140 ms e o aviso que entra em 140 ms e sai em 120 ms.</p>
 <div class="grid g2">
 <div class="card flat"><h3>O que nunca se move</h3><ul>
-<li>O terminal e o texto dele; o texto do editor e do diff; a rolagem (sem rolagem suave: um salto cai na linha, e a linha ativa a marca).</li>
+<li>O terminal e o texto dele; o texto do editor e do diff; a rolagem (sem rolagem suave: um salto cai na linha, e a linha ativa a marca). A barra de rolagem do terminal aparece na hora numa rolagem e some na hora 500 ms depois, no lugar do esmaecimento do xterm (pergunta 8): as outras barras do Hive nunca esmaecem.</li>
 <li>Tudo o que você abre ou fecha, e o anel de foco.</li>
 <li>Layout: largura de painel, tamanho de divisão, largura de aba, as linhas da árvore. Abrir o painel lateral não é animado: cada quadro reajustaria os terminais ao lado, o que custa e ainda estica a imagem.</li>
 <li>Números e palavras: sem contagem subindo, sem texto se digitando.</li>
@@ -460,13 +462,21 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 <div class="card flat"><h3>Entrar e sair</h3>
 <div class="tablewrap"><table><tr><th></th><th>Entra</th><th>Sai</th></tr>
 <tr><td>Um chamado (a célula)</td><td>140 ms: opacidade e escala de 60% a 100%, a partir do centro</td><td>nada: o estado seguinte entra na hora</td></tr>
-<tr><td>Um aviso</td><td>140 ms: opacidade e sobe 4 px</td><td>120 ms: só a opacidade, no lugar; os que ficam descem em 120 ms</td></tr>
+<tr><td>Um aviso</td><td>140 ms: opacidade e sobe 4 px; os mais antigos sobem para o lugar em 120 ms</td><td>120 ms: só a opacidade, no lugar; os que ficam descem em 120 ms</td></tr>
 <tr><td>O número do sino</td><td>140 ms como o chamado, só de nenhum para algum</td><td>na hora</td></tr>
 <tr><td>Tudo o que você abre</td><td>na hora</td><td>na hora</td></tr>
 </table></div>
 <h3>Interrupção</h3>
-<p>Um chamado é uma animação de uma vez só na célula nova: se o estado muda de novo no meio, o novo entra na hora ou começa o próprio chamado, nunca uma fila. Um aviso entra por transição (fechado no meio da entrada, sai de onde está). O × tira o aviso na hora; só uma imagem dele, que não recebe clique, some em 120 ms. Os deslocamentos são transições que partem de onde estão.</p></div>
-<div class="card flat"><h3>Movimento reduzido</h3><p>Menos e mais suave, não zero: uma chegada vira só opacidade, nos mesmos 140 ms; a saída do aviso já é opacidade; deslocamentos (a pilha, o diálogo, o passo do progresso) acontecem na hora; a respiração para com o miolo cheio (a célula continua se lendo pela forma); a barra ocupada fica parada, como hoje.</p></div>
+<p class="small">A entrada por <code>@starting-style</code> pede o WebKit 17.5; num Mac com WebKit mais antigo (o Hive roda desde o macOS 12) o aviso só aparece na hora, e a saída e a pilha (Web Animations) seguem iguais.</p>
+<p>Um chamado é uma animação de uma vez só na célula nova: se o estado muda de novo no meio, o novo entra na hora (sem alerta) ou começa o próprio chamado (um alerta novo), nunca uma fila. Um aviso entra por transição (fechado no meio da entrada, sai de onde está). O × tira o aviso na hora; só uma imagem dele, que não recebe clique, some em 120 ms. Os deslocamentos são transições que partem de onde estão.</p></div>
+<div class="card flat"><h3>O que dispara um chamado</h3><p>O serviço decide (#37: o app não guarda tabela de estados). Uma célula chega quando, e só quando, a mensagem <code>agent_state</code> daquele agente traz <code>alert</code> (<code>action</code>, <code>waiting</code> ou <code>finished</code>). O serviço só põe <code>alert</code> na mensagem cujo estado mudou para um que pede você; nunca no primeiro estado de um agente, nunca no retrato depois do <code>welcome</code>, nunca quando você interrompeu o agente (<code>interrupted: true</code>). O app testa esse campo, nunca o nome do estado.</p><ul>
+<li><b>Nunca é chegada:</b> a primeira pintura, um componente montando, o retrato de uma reconexão, expandir a árvore, abrir a lista do sino, a paleta, uma aba ou o menu de uma aba.</li>
+<li><b>Âmbar → erro, permissão → plano:</b> o serviço manda um alerta novo, então a célula chega de novo: agora pede outra coisa.</li>
+<li><b>Interrompido</b> (você apertou Esc): sem alerta, na hora (regra 2: foi você).</li>
+<li><b>A célula somada de um nó recolhido:</b> chega quando o estado de um agente com alerta vira o que ela mostra; se ela já mostra esse ou um mais urgente, nada se move.</li>
+<li><b>O número do sino:</b> chega quando uma mensagem com alerta o leva de nenhum para algum; qualquer outra mudança é na hora.</li></ul></div>
+<div class="card flat"><h3>Movimento reduzido</h3><p>Menos e mais suave, não zero: uma chegada vira só opacidade, nos mesmos 140 ms; a saída do aviso já é opacidade; deslocamentos (a pilha, o diálogo, o passo do progresso) acontecem na hora; a respiração para com o miolo cheio (a célula continua se lendo pela forma); a barra ocupada fica parada, como hoje. <b>A exceção com nome:</b> o cursor do editor continua piscando, como o dos campos de texto do sistema (pergunta 9).</p></div>
+<div class="card flat"><h3>Onde a célula respira</h3><p>Onde ela mostra um agente trabalhando: a árvore (e a célula somada de um nó recolhido), as abas, as linhas de agente da paleta e o cabeçalho do menu de uma aba de agente (a 33.2 leva a célula para lá sem mudar: uma célula, um comportamento). A lista do sino só tem agentes que pedem você, então não tem nenhuma; a legenda da tela vazia não é agente e fica parada.</p></div>
 <div class="card flat"><h3>Fora de foco e escondido</h3><p>O que se move sem fim pausa com o Hive fora de foco (D19.8, mantido). <b>Um chamado não pausa:</b> a janela ao lado do editor é exatamente onde ele precisa aparecer, e um chamado pausado ficaria no primeiro quadro, invisível. Com o Hive escondido o WebKit não desenha nada; um chamado que aconteceu nesse tempo já terminou quando a janela volta (são 140 ms), e a célula aparece parada.</p></div>
 </div>
 <div class="note"><p><b>O teste “parece feito por IA?”</b> Ficaram de fora de propósito: mola e quique, painéis deslizando, listas entrando em cascata, brilho correndo em “carregando”, botão que encolhe ao apertar, esmaecimento em toda linha ao passar o ponteiro, selo pulsando, brilho, tremida de erro, contador subindo, gradiente correndo, transição de página. O que é do Hive aqui: o único laço é o trabalho do agente, e a única chegada é o agente pedindo você — os mesmos dois sentidos que a família de estados aprovada carrega.</p></div>
@@ -478,10 +488,12 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 
 <article class="moment spec-states" id="m-estados">
 <h3>Um agente muda de estado: na árvore, nas abas e no sino</h3>
-<p class="why">Trabalhando → precisa de você → erro → encerrado. Hoje o ícone gira e um chamado troca no lugar. Proposto: o miolo respira; o que passa a pedir você chega uma vez (140 ms) e fica parado; o número do sino chega igual; o que volta a ficar calmo muda na hora.</p>
+<p class="why">Trabalhando → precisa de você → erro → encerrado. Hoje o ícone gira e um chamado troca no lugar. Proposto: o miolo respira; o que passa a pedir você chega uma vez (140 ms) e fica parado; o número do sino chega igual; o que volta a ficar calmo muda na hora. Aqui não há serviço: o exemplo trata como alerta toda mudança para um estado que pede você; no app, quem decide é o campo <code>alert</code>.</p>
+<p class="small"><b>Muda o <code>docs/hive.md</code></b> (D33.4, pergunta 3): lá “trabalhando” é um “ponto pulsando 2,4 s” (o protótipo desenha um anel que cresce a partir do ponto); aqui é o miolo da célula aprovada respirando em 2,8 s.</p>
 <div class="ctl">
   <button class="go" type="button" data-set="play">▶ Tocar a sequência</button>
   <button type="button" data-set="a:waiting_permission">fix-login pede permissão</button>
+  <button type="button" data-set="a:waiting_plan">fix-login pede o plano</button>
   <button type="button" data-set="c:error">api falha</button>
   <button type="button" data-set="b:waiting_you">feat-checkout espera você</button>
   <button type="button" data-set="a:working">Você responde fix-login</button>
@@ -491,18 +503,18 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 <div class="panes">
 <div class="pane"><p class="lbl"><b>Hoje</b> One Dark / One Light</p><div class="win" data-look="today"><div class="w-title"><span>Hive</span><span class="bell"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216Z"></path></svg><span class="count" hidden>0</span></span></div><div class="w-body"><div class="w-tree"><div class="row" data-agent="a"><span class="ic"></span><span class="t">fix-login</span><span class="sl"></span><span class="tm">42s</span></div><div class="row" data-agent="b"><span class="ic"></span><span class="t">feat-checkout</span><span class="sl"></span><span class="tm">3m</span></div><div class="row" data-agent="c"><span class="ic"></span><span class="t">api</span><span class="sl"></span><span class="tm">1m</span></div><div class="row" data-agent="d"><span class="ic"></span><span class="t">refactor-auth</span><span class="sl"></span><span class="tm">11m</span></div></div><div class="w-main"><div class="w-tabs"><span class="tab on" data-agent="a"><span class="ic"></span>fix-login</span><span class="tab" data-agent="c"><span class="ic"></span>api</span><span class="tab">zsh</span></div><div class="w-pane">$ bun test src/auth</div></div></div></div></div><div class="pane"><p class="lbl"><b>Proposto</b> Hive Dark / Hive Light</p><div class="win" data-look="r"><div class="w-title"><span>Hive</span><span class="bell"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 256 256" aria-hidden="true"><path d="M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216Z"></path></svg><span class="count" hidden>0</span></span></div><div class="w-body"><div class="w-tree"><div class="row" data-agent="a"><span class="ic"></span><span class="t">fix-login</span><span class="sl"></span><span class="tm">42s</span></div><div class="row" data-agent="b"><span class="ic"></span><span class="t">feat-checkout</span><span class="sl"></span><span class="tm">3m</span></div><div class="row" data-agent="c"><span class="ic"></span><span class="t">api</span><span class="sl"></span><span class="tm">1m</span></div><div class="row" data-agent="d"><span class="ic"></span><span class="t">refactor-auth</span><span class="sl"></span><span class="tm">11m</span></div></div><div class="w-main"><div class="w-tabs"><span class="tab on" data-agent="a"><span class="ic"></span>fix-login</span><span class="tab" data-agent="c"><span class="ic"></span>api</span><span class="tab">zsh</span></div><div class="w-pane">$ bun test src/auth</div></div></div></div></div>
 </div>
-<dl class="facts"><dt>Reduzido</dt><dd>a chegada vira só opacidade (140 ms); a respiração para com o miolo cheio.</dd><dt>Fora de foco</dt><dd>a respiração pausa; um chamado não pausa.</dd><dt>Passadas</dt><dd>34.1 (árvore, sino, com a célula da 33.20), 34.2 (abas), 36.1 (lista do sino).</dd></dl>
+<dl class="facts"><dt>Reduzido</dt><dd>a chegada vira só opacidade (140 ms); a respiração para com o miolo cheio.</dd><dt>Fora de foco</dt><dd>a respiração pausa; um chamado não pausa.</dd><dt>De novo</dt><dd>“fix-login pede o plano” depois da permissão: um alerta novo, a célula chega de novo.</dd><dt>Passadas</dt><dd>34.1 (árvore, sino, com a célula da 33.20), 34.2 (abas), 36.1 (lista do sino).</dd></dl>
 </article>
 
 <article class="moment spec-toasts" id="m-avisos">
 <h3>Avisos: chegar, empilhar e sair</h3>
-<p class="why">Hoje um aviso surge do nada, o × o tira na hora e os outros pulam para o lugar; a confirmação some em 300 ms com <code>ease-in</code> no fim dos 4 s. Proposto: entra em 140 ms (opacidade e 4 px), sai em 120 ms só com opacidade, e os que ficam descem em 120 ms. O aviso é o redesenhado da 33.2.</p>
+<p class="why">Hoje um aviso surge do nada e empurra os outros para cima de uma vez, o × o tira na hora e os outros pulam para o lugar; a confirmação some em 300 ms com <code>ease-in</code> no fim dos 4 s. Proposto: entra em 140 ms (opacidade e 4 px) enquanto os mais antigos sobem em 120 ms (pergunta 4), sai em 120 ms só com opacidade, e os que ficam descem em 120 ms. O aviso é o redesenhado da 33.2.</p>
 <div class="ctl"><button type="button" data-toast="error1">Erro</button><button type="button" data-toast="info">Confirmação (vive 4 s)</button><button type="button" data-toast="error2">Outro erro</button><button type="button" data-toast="close">Fechar o de baixo (×)</button></div>
 <div class="panes">
   <div class="pane"><p class="lbl"><b>Hoje</b></p><div class="win stage" data-look="today"><div class="tstack"></div><div class="sb">connected</div></div></div>
   <div class="pane"><p class="lbl"><b>Proposto</b></p><div class="win stage" data-look="r"><div class="tstack"></div><div class="sb">connected</div></div></div>
 </div>
-<dl class="facts"><dt>Reduzido</dt><dd>entra só com opacidade; sai igual; os que ficam vão para o lugar na hora.</dd><dt>Nunca atrasa</dt><dd>o × funciona no primeiro clique; a imagem que some não recebe clique nem é lida pelo leitor de tela.</dd><dt>Passada</dt><dd>36.1.</dd></dl>
+<dl class="facts"><dt>Reduzido</dt><dd>entra só com opacidade; sai igual; os outros vão para o lugar na hora.</dd><dt>Nunca atrasa</dt><dd>o × funciona no primeiro clique; a imagem que some não recebe clique nem é lida pelo leitor de tela.</dd><dt>Passada</dt><dd>36.1.</dd></dl>
 </article>
 
 <article class="moment spec-progress" id="m-progresso">
@@ -518,7 +530,7 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 
 <article class="moment spec-dialog" id="m-dialogo">
 <h3>Um diálogo abre, cresce e fecha</h3>
-<p class="why">Abrir e fechar: na hora, hoje e na proposta. Quando ele cresce aberto (uma lista filtrada, uma linha nova), sobe para ficar no lugar (23.9), só para cima. Hoje isso anima <code>margin-top</code>; proposto, o mesmo movimento por <code>translate</code>, que não refaz o layout. À vista, iguais.</p>
+<p class="why">Abrir e fechar: na hora, hoje e na proposta. Quando ele cresce aberto (uma lista filtrada, uma linha nova), sobe para ficar no lugar (23.9), só para cima. Hoje isso anima <code>margin-top</code>; proposto, o mesmo movimento por <code>translate</code>, que não refaz o layout. À vista, iguais. A regra: o <code>margin-top</code> fica fixo em <code>--dialog-top</code> e a mesma fórmula de hoje vai para <code>translate: 0 calc(max(--space-8, min(--dialog-top, (100vh − --dialog-height) / 2)) − --dialog-top)</code>; o <code>placeDialogs</code> não muda. O ganho é pequeno (o diálogo fica na camada de cima: o <code>margin-top</code> só refaz o layout dele); se a 36.1 achar que o <code>translate</code> briga com a altura máxima no WebView, manter o de hoje é aceitável.</p>
 <div class="ctl"><button type="button" data-d="open">Abrir</button><button type="button" data-d="grow">Mais uma linha</button><button type="button" data-d="close">Fechar (Esc)</button></div>
 <div class="panes">
   <div class="pane"><p class="lbl"><b>Hoje</b></p><div class="win dstage" data-look="today"><div class="dlg" hidden><b>New worktree</b><div class="rows"></div><div class="foot"><button class="wbtn" type="button" data-d="close">Cancel</button><button class="wbtn" type="button" data-d="close">Create</button></div></div></div></div>
@@ -529,7 +541,7 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 
 <article class="moment spec-hover" id="m-ponteiro">
 <h3>Passar o ponteiro e apertar</h3>
-<p class="why">Hoje e na proposta: na hora. A folha R da 33.2 trazia 120 ms de esmaecimento no fundo de linhas, abas e botões; as capturas eram paradas, então isso nunca foi visto se mexendo. Passe o ponteiro depressa pela lista do terceiro quadro e veja o rastro que fica. Apertar escurece na hora, sem encolher. (Pergunta 3.)</p>
+<p class="why">Hoje e na proposta: na hora. A folha R da 33.2 trazia 120 ms de esmaecimento no fundo de linhas, abas e botões; as capturas eram paradas, então isso nunca foi visto se mexendo. Passe o ponteiro depressa pela lista do terceiro quadro e veja o rastro que fica. Apertar escurece na hora, sem encolher. (Pergunta 5.)</p>
 <div class="panes">
   <div class="pane"><p class="lbl"><b>Hoje</b></p><div class="win" data-look="today"><div class="hlist"><div class="hr">shop</div><div class="hr">main</div><div class="hr">fix-login</div><div class="hr">feat-checkout</div><div class="hr">api</div><div class="btns"><button class="wbtn" type="button">Cancel</button><button class="wbtn" type="button">Create worktree</button></div></div></div></div>
   <div class="pane"><p class="lbl"><b>Proposto</b> na hora</p><div class="win" data-look="r"><div class="hlist"><div class="hr">shop</div><div class="hr">main</div><div class="hr">fix-login</div><div class="hr">feat-checkout</div><div class="hr">api</div><div class="btns"><button class="wbtn" type="button">Cancel</button><button class="wbtn" type="button">Create worktree</button></div></div></div></div>
@@ -540,7 +552,7 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 
 <article class="moment spec-open" id="m-abrir">
 <h3>O que você abre: abas, menus, o painel lateral, a árvore</h3>
-<p class="why">Hoje e na proposta: na hora. Clique no +, no × de uma aba, arraste uma aba para trocar de lugar, abra o menu, abra e feche o painel, expanda a árvore. O quadro da direita mostra a alternativa comum em apps de Mac (um esmaecimento de 140 ms), para você sentir a diferença. (Pergunta 4.)</p>
+<p class="why">Hoje e na proposta: na hora. Clique no +, no × de uma aba, arraste uma aba para trocar de lugar, abra o menu, abra e feche o painel, expanda a árvore. O quadro da direita mostra a alternativa comum em apps de Mac (um esmaecimento de 140 ms), para você sentir a diferença. (Pergunta 6.)</p>
 <div class="panes">
   <div class="pane"><p class="lbl"><b>Hoje e proposto</b> na hora</p><div class="win ostage" data-look="r"><div class="otree"><div class="n" aria-expanded="true">shop</div><div class="kids"><div>main</div><div>fix-login</div></div><div class="n" aria-expanded="false">api</div><div class="kids" hidden><div>main</div><div>refactor-auth</div></div></div><div class="omain"><div class="otabs"><span class="tab on" draggable="true">fix-login <span class="tx">×</span></span><span class="tab" draggable="true">zsh <span class="tx">×</span></span><span class="tab" draggable="true">README.md <span class="tx">×</span></span><button class="add" type="button" aria-label="New tab">+</button></div><div class="opane"><button class="wbtn" type="button" data-o="menu">Menu ▾</button> <button class="wbtn" type="button" data-o="side">Panel</button><div class="omenu" hidden><div>New terminal</div><div>Split right</div><div>Copy path</div><div>Close tab</div></div></div></div><div class="oside" hidden><b>Files</b>src/<br>README.md<br>package.json</div></div></div>
   <div class="pane"><p class="lbl">Alternativa, não recomendada: esmaece em 140 ms</p><div class="win ostage alt" data-look="r"><div class="otree"><div class="n" aria-expanded="true">shop</div><div class="kids"><div>main</div><div>fix-login</div></div><div class="n" aria-expanded="false">api</div><div class="kids" hidden><div>main</div><div>refactor-auth</div></div></div><div class="omain"><div class="otabs"><span class="tab on" draggable="true">fix-login <span class="tx">×</span></span><span class="tab" draggable="true">zsh <span class="tx">×</span></span><span class="tab" draggable="true">README.md <span class="tx">×</span></span><button class="add" type="button" aria-label="New tab">+</button></div><div class="opane"><button class="wbtn" type="button" data-o="menu">Menu ▾</button> <button class="wbtn" type="button" data-o="side">Panel</button><div class="omenu" hidden><div>New terminal</div><div>Split right</div><div>Copy path</div><div>Close tab</div></div></div></div><div class="oside" hidden><b>Files</b>src/<br>README.md<br>package.json</div></div></div>
@@ -561,10 +573,14 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 <h3 id="m-tabela">Todos os momentos</h3>
 <div class="tablewrap"><table>
 <tr><th>Momento</th><th>Hoje</th><th>Proposto</th><th>Reduzido</th><th>Por quê</th><th>Passada</th></tr>
-<tr><td><b>Um agente começa a trabalhar</b> (árvore, aba)</td><td>o ícone gira, 3 s</td><td>o miolo respira, 2,8 s, numa caixa própria; pausa fora de foco</td><td>parado, miolo cheio</td><td>o único laço: trabalho em andamento</td><td>34.1, 34.2</td></tr>
+<tr><td><b>Um agente começa a trabalhar</b> (árvore, aba, paleta, menu da aba)</td><td>o ícone gira, 3 s</td><td>o miolo respira, 2,8 s, numa caixa própria; pausa fora de foco. <b>Muda o <code>docs/hive.md</code></b> (“ponto pulsando 2,4 s”, pergunta 3)</td><td>parado, miolo cheio</td><td>o único laço: trabalho em andamento</td><td>34.1, 34.2</td></tr>
 <tr><td><b>Com subagentes</b></td><td>gira</td><td>os três miolos respiram em sequência</td><td>parados</td><td>o mesmo, três</td><td>34.1</td></tr>
-<tr><td><b>Passa a precisar de você</b> (permissão, plano, resposta, esperando você)</td><td>troca no lugar</td><td>a célula âmbar chega uma vez: 140 ms, opacidade e escala de 60% a 100%; as palavras da linha mudam na hora</td><td>opacidade</td><td>o chamado: o olho vai aonde mudou</td><td>34.1, 34.2</td></tr>
+<tr><td><b>Passa a precisar de você</b> (permissão, plano, resposta, esperando você)</td><td>troca no lugar</td><td>quando a mensagem traz <code>alert</code>: a célula âmbar chega uma vez, 140 ms, opacidade e escala de 60% a 100%; as palavras da linha mudam na hora</td><td>opacidade</td><td>o chamado: o olho vai aonde mudou</td><td>34.1, 34.2</td></tr>
 <tr><td><b>Erro</b></td><td>troca no lugar</td><td>chega como um chamado; sem tremer, sem piscar vermelho</td><td>opacidade</td><td>também pede você</td><td>34.1, 34.2</td></tr>
+<tr><td><b>De um pedido para outro</b> (âmbar → erro, permissão → plano)</td><td>troca</td><td>chega de novo (alerta novo)</td><td>opacidade</td><td>pede outra coisa</td><td>34.1, 34.2</td></tr>
+<tr><td><b>Interrompido</b> (você apertou Esc)</td><td>troca</td><td>na hora (sem alerta)</td><td>na hora</td><td>regra 2: foi você</td><td>34.1, 34.2</td></tr>
+<tr><td><b>A célula somada de um nó recolhido</b></td><td>troca</td><td>chega quando o estado de um agente com alerta vira o que ela mostra; senão, na hora</td><td>opacidade</td><td>o chamado, somado</td><td>34.1</td></tr>
+<tr><td><b>Primeira pintura, reconexão, expandir a árvore, abrir a lista do sino, a paleta ou uma aba</b></td><td>desenha</td><td>desenha parado: nunca é chegada (sem alerta)</td><td>—</td><td>nada mudou; foi você que abriu</td><td>34.1, 34.2, 36.1</td></tr>
 <tr><td><b>Volta a trabalhar</b> (você respondeu), <b>parado</b>, <b>encerrado</b></td><td>troca</td><td>na hora</td><td>na hora</td><td>uma mudança para longe de você não pede o olho</td><td>34.1, 34.2</td></tr>
 <tr><td><b>O número do sino</b></td><td>aparece</td><td>de nenhum para algum, chega como o chamado; um número que muda só muda</td><td>opacidade</td><td>é o chamado somado</td><td>34.1</td></tr>
 <tr><td><b>A lista do sino</b></td><td>na hora</td><td>abre e fecha na hora; uma linha que chega com ela aberta traz o chamado da célula</td><td>opacidade</td><td>regra 2; regra 1</td><td>34.1, 36.1</td></tr>
@@ -583,39 +599,41 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 <tr><td><b>Um diálogo que cresce</b> (23.9)</td><td><code>margin-top</code>, 120 ms</td><td>o mesmo por <code>translate</code>, 120 ms</td><td>na hora</td><td>não pula, e roda no compositor</td><td>36.1</td></tr>
 <tr><td><b>Menus, popovers, o seletor, a paleta</b></td><td>na hora</td><td>na hora</td><td>—</td><td>regra 2 (a paleta é aberta pelo teclado, ⇧⌘P)</td><td>36.1</td></tr>
 <tr><td><b>A dica</b> (em teste)</td><td><code>title</code> nativo</td><td>500 ms de espera, depois na hora; 300 ms “quente”</td><td>igual</td><td>um atraso que tira a dica do caminho do ponteiro</td><td>36.1</td></tr>
-<tr><td><b>Avisos: chegar</b></td><td>surge</td><td>140 ms, opacidade e 4 px, por transição</td><td>opacidade</td><td>chega (exemplar da 33.2)</td><td>36.1</td></tr>
+<tr><td><b>Avisos: chegar</b></td><td>surge; os outros pulam para cima</td><td>140 ms, opacidade e 4 px, por transição; os mais antigos sobem em 120 ms</td><td>opacidade; os outros na hora</td><td>chega (exemplar da 33.2); a pilha não pula (pergunta 4)</td><td>36.1</td></tr>
 <tr><td><b>Avisos: sair</b> (× ou fim dos 4 s)</td><td>× na hora; confirmação 300 ms <code>ease-in</code></td><td>120 ms de opacidade no lugar</td><td>igual</td><td>sair é mais rápido que chegar</td><td>36.1</td></tr>
-<tr><td><b>Avisos: empilhar</b> (até três)</td><td>os outros pulam</td><td>os outros vão para o lugar em 120 ms</td><td>na hora</td><td>sem isso, a pilha pula embaixo do ponteiro</td><td>36.1</td></tr>
+<tr><td><b>Avisos: empilhar</b> (até três)</td><td>os outros pulam</td><td>os outros descem para o lugar em 120 ms</td><td>na hora</td><td>sem isso, a pilha pula embaixo do ponteiro</td><td>36.1</td></tr>
 <tr><td><b>Arrastar e soltar</b> (abas, agentes, arquivos)</td><td>o alvo aparece na hora; a imagem de arrasto é do sistema</td><td>igual</td><td>—</td><td>o ponteiro é o movimento</td><td>34.2, 35.2</td></tr>
-<tr><td><b>Passar o ponteiro</b></td><td>na hora</td><td>na hora</td><td>—</td><td>dezenas de vezes por minuto (pergunta 3)</td><td>todas</td></tr>
+<tr><td><b>Passar o ponteiro</b></td><td>na hora</td><td>na hora</td><td>—</td><td>dezenas de vezes por minuto (pergunta 5)</td><td>todas</td></tr>
 <tr><td><b>Apertar</b></td><td>a cor na hora</td><td>igual, sem encolher</td><td>—</td><td>um controle de app de mesa não encolhe</td><td>todas</td></tr>
 <tr><td><b>O anel de foco</b></td><td>na hora</td><td>na hora</td><td>—</td><td>é do teclado</td><td>todas</td></tr>
 <tr><td><b>Carregando</b> (uma vista, um arquivo, um diff)</td><td>uma linha de texto</td><td>igual; sem spinner, sem brilho correndo</td><td>—</td><td>os únicos laços são a respiração e a barra ocupada</td><td>35.1, 35.2</td></tr>
 <tr><td><b>A atualização</b> (33.17)</td><td>o botão aparece; a contagem muda</td><td>na hora</td><td>—</td><td>não é sobre um agente; nada urgente</td><td>34.1</td></tr>
 <tr><td><b>O diff e um arquivo abrindo</b></td><td>na hora</td><td>na hora; um salto para uma linha cai na hora</td><td>—</td><td>rolagem suave atrasa a leitura</td><td>35.1</td></tr>
 <tr><td><b>A tela vazia</b></td><td>nada se move</td><td>nada se move; as células da legenda ficam paradas</td><td>—</td><td>nada está mudando</td><td>34.1</td></tr>
-<tr><td><b>O cursor do editor</b></td><td>pisca (CodeMirror)</td><td>igual</td><td>o do editor</td><td>convenção de cursor de texto</td><td>35.1</td></tr>
+<tr><td><b>O cursor do editor</b></td><td>pisca (CodeMirror)</td><td>igual: a exceção com nome da regra 3</td><td>continua piscando</td><td>convenção de cursor de texto (pergunta 9)</td><td>35.1</td></tr>
 <tr><td><b>O cursor do terminal</b></td><td>o seu ajuste (desligado)</td><td>igual</td><td>—</td><td>o terminal nunca anima por conta do Hive</td><td>—</td></tr>
+<tr><td><b>A barra de rolagem do terminal</b></td><td>o esmaecimento do xterm: entra em 100 ms, sai em 800 ms linear, também com movimento reduzido</td><td>aparece na hora numa rolagem, some na hora 500 ms depois</td><td>na hora</td><td>o terminal nunca anima por conta do Hive; as outras barras não esmaecem (pergunta 8)</td><td>34.2</td></tr>
 <tr><td><b>O logo</b></td><td>sai da janela na 33.20</td><td>o único movimento dele continua o da 33.2: a sexta parede acende uma vez, 140 ms, onde o Hive desenhar a marca numa janela (hoje, em lugar nenhum)</td><td>na hora</td><td>—</td><td>—</td></tr>
 </table></div>
+<p class="small">Sem exemplo ao vivo, porque não mudam e são na hora hoje e na proposta (não há o que comparar): divisões, a paleta, o seletor, a lista do sino, o anel de foco, “carregando”, a atualização, o diff e um arquivo abrindo, a tela vazia, o ícone da barra de menus e a barra de rolagem do terminal.</p>
 </div></section>
 
 <section class="block" id="gravacoes"><div class="wide">
 <header><span class="num">4</span><h2>Gravações do app</h2></header>
-<p class="sub">O app de verdade no transporte simulado, gravado sem janela no Chromium quadro a quadro: o relógio da página e cada animação avançam 40 ms por quadro, então uma máquina ocupada não pula nem estica nenhum quadro. “Hoje” é o app como está; “Proposto” é o visual R da 33.2 com a folha de movimento desta tarefa por cima; “Proposto, 4× mais lento” é o mesmo, devagar. Os vídeos repetem sozinhos (com “Movimento reduzido” ligado, esperam você dar play).</p>
+<p class="sub">O app de verdade no transporte simulado, gravado sem janela no Chromium quadro a quadro: o relógio da página e cada animação avançam 40 ms por quadro, então uma máquina ocupada não pula nem estica nenhum quadro. “Hoje” é o app como está; “Proposto” é o visual R da 33.2 com a folha de movimento desta tarefa por cima; “Proposto, 5× mais lento” é um trecho mais curto do mesmo, na velocidade da câmera lenta desta página. Os vídeos repetem sozinhos (com “Movimento reduzido” ligado, esperam você dar play).</p>
 <h3>Estados na árvore</h3>
 <p class="small">fix-login pede permissão, api falha, você responde fix-login, um agente encerra. Na versão lenta: o chamado e o erro.</p>
 <div class="clips">
 <figure><video src="media/states-today.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Hoje: o ícone gira; o chamado troca no lugar.</figcaption></figure>
 <figure><video src="media/states-proposed.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Proposto: o miolo respira; o chamado e o erro chegam uma vez; o resto muda na hora.</figcaption></figure>
-<figure><video src="media/states-proposed-slow.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Proposto, 4× mais lento: a chegada de 140 ms vira 560 ms.</figcaption></figure>
+<figure><video src="media/states-proposed-slow.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Proposto, 5× mais lento: a chegada de 140 ms vira 700 ms.</figcaption></figure>
 </div>
 <h3>Avisos</h3>
 <p class="small">Um erro, uma confirmação, outro erro; o de baixo fechado no ×; a confirmação some no fim dos 4 s. Na versão lenta: dois erros e o de baixo fechado.</p>
 <div class="clips">
 <figure><video src="media/toasts-today.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Hoje: surge, some na hora, os outros pulam.</figcaption></figure>
-<figure><video src="media/toasts-proposed.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Proposto: entra em 140 ms, sai em 120 ms, os outros descem em 120 ms.</figcaption></figure>
-<figure><video src="media/toasts-proposed-slow.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Proposto, 4× mais lento.</figcaption></figure>
+<figure><video src="media/toasts-proposed.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Proposto: entra em 140 ms enquanto os outros sobem em 120 ms; sai em 120 ms, os outros descem em 120 ms.</figcaption></figure>
+<figure><video src="media/toasts-proposed-slow.webm" muted loop playsinline controls preload="metadata"></video><figcaption>Proposto, 5× mais lento.</figcaption></figure>
 </div>
 <p class="small">O vídeo grava 25 quadros por segundo: 140 ms são três ou quatro quadros. Para sentir o tempo real, use os exemplos ao vivo da seção 3.</p>
 </div></section>
@@ -629,7 +647,7 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 <div class="card flat"><h3>Nada atrasa uma ação</h3><p>Diálogos, menus e painéis abrem e fecham na hora; o foco vai na hora; o × tira o aviso na hora, e a imagem que some não recebe clique nem é lida (<code>aria-hidden</code>); um chamado não atrasa as palavras da linha, o número do sino, o Dock nem a notificação.</p></div>
 </div>
 <h3>Testes que as passadas acrescentam</h3>
-<p>Em <code>e2e/animations.e2e.ts</code>, no Chromium e no WebKit: a respiração anima <code>opacity</code>/<code>transform</code> de um elemento HTML e pausa fora de foco; um chamado roda uma vez e não pausa fora de foco; com movimento reduzido nada sem fim roda e as chegadas animam só opacidade; aviso e pilha animam só <code>opacity</code>/<code>transform</code>; abrir um diálogo, um menu e o painel lateral não começa animação nenhuma; a subida do diálogo é uma transição de <code>translate</code>. O <code>src/tokens.test.ts</code> mantém toda duração nos quatro tokens e na curva.</p>
+<p>Em <code>e2e/animations.e2e.ts</code>, no Chromium e no WebKit: a respiração anima <code>opacity</code>/<code>transform</code> de um elemento HTML e pausa fora de foco; um chamado roda uma vez, só para uma mensagem com <code>alert</code> (nenhum depois do retrato de uma reconexão, nenhum para um agente interrompido), e não pausa fora de foco; com movimento reduzido nada sem fim roda além do cursor do editor (a exceção da regra 3) e as chegadas animam só opacidade; a barra de rolagem do terminal não tem transição; aviso e pilha animam só <code>opacity</code>/<code>transform</code>; abrir um diálogo, um menu e o painel lateral não começa animação nenhuma; a subida do diálogo é uma transição de <code>translate</code>. O <code>src/tokens.test.ts</code> mantém toda duração nos quatro tokens e na curva.</p>
 <h3>O que não foi verificado</h3>
 <p>O WKWebView de verdade (a 37.1 grava no Web Inspector do Safari, numa tela de 120 Hz); o custo com muitos agentes trabalhando; a espera da dica no uso; o chamado nas abas e na lista do sino no app de verdade (desenhado aqui, não gravado); o tema claro nas gravações (os exemplos ao vivo têm os dois).</p>
 </div></section>
@@ -638,10 +656,14 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
 <header><span class="num">6</span><h2>O que você precisa decidir</h2></header>
 <ol class="qs">
 <li><p><b>A linguagem: as três regras, as quatro durações e a curva (seções 0 e 2)?</b></p><p class="small"><b>Recomendo:</b> sim. É o princípio 6 da 33.2 escrito como regra, com os exemplares que você já viu.</p></li>
-<li><p><b>Os momentos que mudam:</b> a chegada do chamado na árvore, nas abas e no número do sino; a respiração no lugar do giro; avisos que chegam, saem e fecham o espaço; o progresso que anda; a subida do diálogo por <code>translate</code>; a espera da dica.</p><p class="small"><b>Recomendo:</b> aprovar todos; a espera da dica só se a dica entrar na 37.3 (item 10 da pergunta 9 da 33.2).</p></li>
-<li><p><b>Passar o ponteiro continua na hora?</b> A folha R da 33.2 trazia 120 ms de esmaecimento nos fundos de linhas, abas e botões; ninguém viu isso se mexendo, porque as capturas eram paradas.</p><p class="small"><b>Recomendo:</b> na hora, como hoje. Acontece dezenas de vezes por minuto e o esmaecimento deixa um rastro atrás do ponteiro. Compare no exemplo “Passar o ponteiro e apertar”.</p></li>
+<li><p><b>Os momentos que mudam:</b> o chamado na árvore, nas abas e no número do sino, disparado pelo <code>alert</code> do serviço; a respiração no lugar do giro; avisos que chegam, saem e se movem na pilha; o progresso que anda; a subida do diálogo por <code>translate</code>; a espera da dica.</p><p class="small"><b>Recomendo:</b> aprovar todos; a espera da dica só se a dica entrar na 37.3 (item 10 da pergunta 9 da 33.2).</p></li>
+<li><p><b>“Trabalhando”: o “ponto pulsando 2,4 s” vira “o miolo respira, 2,8 s”?</b> Muda o <code>docs/hive.md</code> (seção Protótipo, linha 137).</p><p class="small"><b>Recomendo:</b> sim. O anel do protótipo cresce até 2,3× o ponto, sai da célula de 14 px e invade a linha: parece um chamado, que é a única coisa que deve puxar o olho. A célula aprovada não tem um ponto separado para o anel. E 2,8 s é o exemplar que você aprovou na 33.2, mais calmo. Se preferir o ritmo do protótipo, 2,4 s muda só o <code>--duration-breath</code>.</p></li>
+<li><p><b>A pilha de avisos também se move quando um chega?</b> Os mais antigos sobem em 120 ms em vez de pular.</p><p class="small"><b>Recomendo:</b> sim. É o mesmo movimento de 120 ms de quando um sai, e a pilha nunca pula embaixo do ponteiro. As gravações mostram.</p></li>
+<li><p><b>Passar o ponteiro continua na hora?</b> A folha R da 33.2 traz transições de 120 ms nas cores de passar o ponteiro e apertar (linhas da árvore, abas, botões, linhas de seleção, seções dos ajustes, abas do painel, itens de menu, botões segmentados) e na caixa de seleção; ninguém viu isso se mexendo, porque as capturas eram paradas.</p><p class="small"><b>Recomendo:</b> na hora, como hoje, e as passadas tiram todas. Acontece dezenas de vezes por minuto e o esmaecimento deixa um rastro atrás do ponteiro. Compare no exemplo “Passar o ponteiro e apertar”.</p></li>
 <li><p><b>O que você abre continua na hora: diálogos, menus, a paleta, a lista do sino, o painel lateral, a árvore, as abas?</b> Um esmaecimento curto (120–140 ms) é comum em apps de Mac.</p><p class="small"><b>Recomendo:</b> na hora, como hoje. O que você mais abre tem tecla, e uma ação do teclado nunca anima; a mesma ação pelo ponteiro também não, para ser um comportamento só. Compare no exemplo “O que você abre”.</p></li>
 <li><p><b>Uma mudança para longe de você é na hora, sem esmaecer?</b> (Você respondeu e o âmbar volta a “trabalhando”; um agente encerrou.)</p><p class="small"><b>Recomendo:</b> sim. Só o que fica mais urgente se move.</p></li>
+<li><p><b>A barra de rolagem do terminal: o esmaecimento do próprio xterm (entra em 100 ms, sai em 800 ms linear, também com movimento reduzido) ou na hora?</b></p><p class="small"><b>Recomendo:</b> na hora (aparece numa rolagem, some 500 ms depois). O terminal nunca anima por conta do Hive, e as outras barras de rolagem do Hive nunca esmaecem.</p></li>
+<li><p><b>O cursor do editor com movimento reduzido: continua piscando (uma exceção com nome na regra 3) ou fica fixo?</b></p><p class="small"><b>Recomendo:</b> continua piscando, como exceção com nome. É a convenção de um campo de texto; o cursor dos campos do próprio sistema no Hive (a paleta, os diálogos) pisca de qualquer jeito, e um cursor fixo só no editor seria um segundo comportamento.</p></li>
 </ol>
 </div></section>
 </main>
@@ -776,7 +798,9 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
     ic.innerHTML = draw(look, st);
     ic.setAttribute("role", "img");
     ic.setAttribute("aria-label", LABEL[st]);
-    if (look === "r" && was && URGENT.test(st) && !URGENT.test(was)) arrive(ic);
+    // A stand-in for the service's `alert` (the page has no service): every change into a state that
+    // asks for you, from calm or from another such state, arrives. The app tests `alert`, never a name.
+    if (look === "r" && was && URGENT.test(st)) arrive(ic);
   };
   const LABEL = {
     working: "working",
@@ -889,7 +913,14 @@ html[data-page="light"] .win[data-look="r"]{--bg:#fdfdfe;--panel:#ffffff;--frame
       t.className = "toast";
       t.dataset.kind = kind;
       t.innerHTML = `<span class="tx">${title ? `<b>${title}</b><i>${reason}</i>` : reason}</span><button class="x" type="button" aria-label="Dismiss">×</button>`;
+      const before = boxes(stack);
       stack.appendChild(t);
+      // The older toasts move up to their new place in 120 ms (proposed only; at once under reduced motion).
+      if (stack.closest(".win").dataset.look === "r" && !RM())
+        for (const [o, box] of before) {
+          const dy = box.top - o.getBoundingClientRect().top;
+          if (Math.abs(dy) > 0.5) o.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 120 * S(), easing: EASE });
+        }
       const all = $$(".toast", stack);
       if (all.length > 3) leave(all[0]);
       if (kind === "info") setTimeout(() => leave(t), 4000);
