@@ -78,7 +78,7 @@
   --text-4: #747475; /* separators, line numbers, kbd borders */
   --close-hover: #c42b1c;
   --on-close-hover: #ffffff;
-  --danger-hover: #ff8785;
+  --danger-hover: #fcb4b4;
   --warning-surface: #ffffff0d; /* the editor's conflict banner */
   --warning-border: #ffffff29;
   /* What is not about an agent (33.20): amber is only an agent that needs you, so a warning, a
@@ -5621,7 +5621,9 @@ fieldset.new-account {
   font-weight: 600;
   line-height: 16px;
   color: var(--on-accent);
-  background: var(--git-added);
+  /* The diff's colours, drawn to pass AA, so the label on them does too in every built-in
+     (33.20; the git colours left it under AA in One Light and Hive Light). */
+  background: var(--diff-added);
 }
 
 .pull-state[data-state="draft"] {
@@ -5633,7 +5635,7 @@ fieldset.new-account {
 }
 
 .pull-state[data-state="closed"] {
-  background: var(--git-deleted);
+  background: var(--diff-removed);
 }
 
 .pull-checks {
