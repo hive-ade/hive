@@ -73,7 +73,9 @@ test("a theme of yours applies whole: the page, the terminal, its hints and warn
   // Its file's own text, as text.
   await expect(dialog.getByText("dusk.json: colors.bgg is not a theme key")).toBeVisible();
   // On One Dark, not Hive's pair: the identity's hint, a line, never a refusal (33.20).
-  await expect(dialog.getByText(/^Hive's own colors .* come with Hive Dark and Hive Light/)).toBeVisible();
+  await expect(
+    dialog.getByText(/^Hive's own colors .* come with Hive Dark and Hive Light/),
+  ).toBeVisible();
   const warnings = dialog.getByText("3 contrast warnings");
   await warnings.click();
   await expect(dialog.getByText("colors.text-3 on colors.panel: 1.59:1, needs 3:1")).toBeVisible();
