@@ -6285,10 +6285,17 @@ mod tests {
         }
         // A service before 33.22 sends no `instructions`.
         let old = r#"{"type":"shared","folder":"/d","plugin":"p","skills":[],"agents":[],"commands":[],"mcp_servers":[],"error":null}"#;
-        let Control::Shared { instructions, .. } = serde_json::from_str(old).unwrap() else {
-            panic!("not shared");
+        let before = Control::Shared {
+            folder: "/d".into(),
+            plugin: "p".into(),
+            skills: vec![],
+            agents: vec![],
+            commands: vec![],
+            mcp_servers: vec![],
+            error: None,
+            instructions: vec![],
         };
-        assert_eq!(instructions, []);
+        assert_eq!(serde_json::from_str::<Control>(old).unwrap(), before);
         let import = Control::ImportInstructions {
             config_dir: "/w".into(),
         };

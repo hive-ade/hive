@@ -2641,6 +2641,7 @@ mod tests {
         (tmp, store, dirs)
     }
 
+    #[cfg(unix)]
     fn has_file(dir: &str) -> bool {
         Path::new(dir).join("CLAUDE.md").exists()
     }
@@ -2804,5 +2805,20 @@ mod tests {
         assert_eq!(states[0].state, InstructionsState::Unreadable);
         let why = format!("Cannot read {}: not a regular file", file.display());
         assert_eq!(states[0].error, Some(why));
+        // The account that is `~/.claude` itself: refused, and listed without it.
+        let global = tmp.path().join("home/.claude");
+        std::fs::create_dir_all(&global).unwrap();
+        let global = global.display().to_string();
+        let mut with = store.get().0;
+        with.claude.accounts.push(Account {
+            name: "Home".into(),
+            config_dir: global.clone(),
+            hive_folder: false,
+        });
+        store.set(with).unwrap();
+        let states = store.import_instructions(&global).unwrap();
+        let dirs: Vec<_> = states.iter().map(|s| s.config_dir.as_str()).collect();
+        assert_eq!(dirs, [a.as_str()]);
+        assert!(!Path::new(&global).join("CLAUDE.md").exists());
     }
 }
