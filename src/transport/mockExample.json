@@ -441,7 +441,9 @@
         "--diff-renamed": "#b4bac6"
       },
       "fallback": false,
-      "hints": [],
+      "hints": [
+        "Hive's own colors (neutral states, amber when an agent needs you, red when one fails) come with Hive Dark and Hive Light; this theme shows the states in its own colors."
+      ],
       "id": "prisma-dusk.dusk",
       "name": "Dusk",
       "problems": [],
@@ -486,6 +488,10 @@
         "--accent-disabled": "#3e4a5c",
         "--accent-hover": "#f0b994",
         "--active-line": "#ffffff08",
+        "--amber": "#dec184",
+        "--amber-edge": "#dec184",
+        "--amber-hover": "#dec184",
+        "--amber-ink": "#1f2329",
         "--backdrop": "#1214188c",
         "--bar": "#1b1924",
         "--bar-h": "34px",
@@ -508,12 +514,13 @@
         "--diff-removed-text": "#d0727740",
         "--diff-renamed": "#8fbded",
         "--editor-selection": "#4a4260",
-        "--field-h": "30px",
+        "--error-ink": "#1f2329",
+        "--field-h": "28px",
         "--focus": "#e8a87c",
         "--focus-w": "2px",
         "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
-        "--font-sans": "\"IBM Plex Sans\", system-ui, sans-serif",
+        "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
         "--fs-button-small": "11.5px",
         "--fs-code": "12px",
@@ -533,6 +540,7 @@
         "--on-accent": "#24212e",
         "--on-accent-border": "#1f232959",
         "--on-close-hover": "#ffffff",
+        "--pane": "#24212e",
         "--panel": "#1f1c28",
         "--presence-0": "#e06c75",
         "--presence-1": "#d19a66",
@@ -544,9 +552,10 @@
         "--presence-7": "#f0a6ca",
         "--presence-ink": "#1f2329",
         "--radius": "4px",
-        "--radius-lg": "8px",
+        "--radius-lg": "10px",
         "--radius-md": "6px",
         "--radius-sm": "3px",
+        "--raised": "#1f1c28",
         "--row-branch-h": "24px",
         "--row-file-h": "22px",
         "--row-picker-h": "30px",
@@ -610,7 +619,8 @@
         "--text-4": "#5d636f",
         "--tree-line": "#4a505c",
         "--warning-border": "#dec18447",
-        "--warning-surface": "#dec1841a"
+        "--warning-surface": "#dec1841a",
+        "--window": "#1b1924"
       },
       "warnings": []
     }
