@@ -4,7 +4,7 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { asMac } from "../test/mac";
 import { TitleBar } from "./shell/TitleBar";
-import { ONE_DARK } from "./transport/mockThemes";
+import { HIVE_DARK } from "./transport/mockThemes";
 import {
   bounceDock,
   closeWindow,
@@ -328,11 +328,11 @@ test("outside Tauri the theme stays in the page", () => {
   expect(calls).toEqual([]);
 });
 
-test("the window starts on One Dark's --bg, the default theme's", async () => {
+test("the window starts on Hive Dark's --bg, a new install's theme's (33.20)", async () => {
   for (const config of ["tauri.conf.json", "tauri.macos.conf.json"]) {
     const file = Bun.file(new URL(`../src-tauri/${config}`, import.meta.url));
     const window = (await file.json()).app.windows[0];
-    expect(window.backgroundColor).toBe(ONE_DARK.vars["--bg"] as string);
+    expect(window.backgroundColor).toBe(HIVE_DARK.vars["--bg"] as string);
   }
 });
 

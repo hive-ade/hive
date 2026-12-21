@@ -329,7 +329,7 @@ test("System resolves both slots, and an unknown id shows its slot's built-in", 
     type: "theme",
     shown: "system",
     dark: { id: "dusk" },
-    light: { id: "one-light" },
+    light: { id: "hive-light" },
   });
   const gone = { ...appearance, theme: "gone" };
   expect(folder.theme(gone)).toMatchObject({ shown: "dark", dark: { id: "one-dark" } });

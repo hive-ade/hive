@@ -279,7 +279,7 @@ test("a setting naming a theme not listed shows it as missing, in each select", 
   // Before `themes` comes, and with no theme shown, Create says it waits for one.
   act(() => useHive.setState({ themes: { themes: [], problems: [] }, theme: null }));
   const select = (name: string) => screen.getByRole("combobox", { name });
-  expect(select("Theme").textContent).toContain("one-dark (missing)");
+  expect(select("Theme").textContent).toContain("hive-dark (missing)");
   fireEvent.click(screen.getByRole("button", { name: "New theme…" }));
   fireEvent.change(input("New theme's name"), { target: { value: "Dawn" } });
   const create = screen.getByRole("button", { name: "Create" }) as HTMLButtonElement;
@@ -292,7 +292,7 @@ test("a setting naming a theme not listed shows it as missing, in each select", 
   act(() => apply(mockThemes().themes()));
   expect(select("Theme").textContent).toContain("System");
   expect(select("Dark theme").textContent).toContain("gone (missing)");
-  expect(select("Light theme").textContent).toContain("One Light");
+  expect(select("Light theme").textContent).toContain("Hive Light");
   // A hand-edited slot naming a theme of the other appearance is that theme, not missing.
   const other = structuredClone(settings);
   other.appearance.light_theme = "dusk";
@@ -328,6 +328,27 @@ test("System shows a Dark theme and a Light theme select, each of its appearance
   fireEvent.click(screen.getByRole("option", { name: "One Light" }));
   await waitFor(() => expect(settings().appearance.light_theme).toBe("one-light"));
   expect(settings().appearance.theme).toBe("system");
+});
+
+test("under a theme that is not Hive's own pair, one line says so; never a refusal (33.20, Q8)", () => {
+  open();
+  section("Appearance");
+  const hint = /^Hive's own colors .* come with Hive Dark and Hive Light/;
+  const shown = (theme: string) => {
+    act(() => apply(mockThemes().theme({ ...DEFAULT_SETTINGS.appearance, theme })));
+  };
+  shown("hive-dark");
+  expect(screen.queryByText(hint)).toBeNull();
+  shown("one-light");
+  expect(screen.getByText(hint).className).toBe("field-help");
+  shown("hive-light");
+  expect(screen.queryByText(hint)).toBeNull();
+  // A theme of yours on One Dark gets it too, after its own hints.
+  shown("dusk");
+  const help = [...document.querySelectorAll(".field-help")].map((p) => p.textContent);
+  const own = help.indexOf("dusk.json: colors.bgg is not a theme key");
+  const identity = help.findIndex((t) => hint.test(t ?? ""));
+  expect({ own: own >= 0, after: identity > own }).toEqual({ own: true, after: true });
 });
 
 test("the theme shown's problems, hints and contrast warnings show as text under the select", () => {
@@ -380,7 +401,8 @@ test("New theme… writes one extending the theme shown; Edit theme opens a file
   expect(screen.queryByText(why)).toBeNull();
   expect(createButton().getAttribute("aria-describedby")).toBeNull();
   fireEvent.click(createButton());
-  expect(create).toHaveBeenLastCalledWith("my-dusk", "My Dusk!", "one-dark");
+  // On a new install's Hive Dark (33.20).
+  expect(create).toHaveBeenLastCalledWith("my-dusk", "My Dusk!", "hive-dark");
   expect(screen.queryByRole("textbox", { name: "New theme's name" })).toBeNull();
   // Its file is asked for and listed; the app shows nothing for the mock's path.
   await waitFor(() =>
@@ -424,7 +446,7 @@ test("the diff colors are saved, Standard by default (28.6)", async () => {
   fireEvent.click(screen.getByRole("option", { name: "Color-blind (blue and orange)" }));
   await waitFor(() => expect(settings().appearance.diff_colors).toBe("color-blind"));
   // The theme is left alone.
-  expect(settings().appearance.theme).toBe("one-dark");
+  expect(settings().appearance.theme).toBe("hive-dark");
   fireEvent.mouseDown(select());
   fireEvent.click(screen.getByRole("option", { name: "Standard" }));
   await waitFor(() => expect(settings().appearance.diff_colors).toBe("standard"));

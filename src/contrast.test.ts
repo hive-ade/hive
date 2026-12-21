@@ -11,7 +11,7 @@ import {
   passesAA,
   toHex,
 } from "./contrast";
-import { ONE_DARK, ONE_LIGHT } from "./transport/mockThemes";
+import { HIVE_DARK, HIVE_LIGHT, ONE_DARK, ONE_LIGHT } from "./transport/mockThemes";
 
 test("hex colours parse in their three forms and nothing else", () => {
   expect(parseHex("#fff")).toEqual({ rgb: [255, 255, 255], alpha: 1 });
@@ -97,11 +97,16 @@ test("the vectors shared with the service's contrast check give these answers", 
 
 // 28.6 and 28.24: both diff palettes pass AA in both themes, as the service resolves the
 // built-ins (30.5: `crates/hive/themes/*.json`, through `mockThemes.json`).
-const STANDARD = { "one-dark": ONE_DARK.vars, "one-light": ONE_LIGHT.vars };
-const THEMES = {
-  "one-dark": { ...ONE_DARK.vars, ...ONE_DARK.colorblind_vars },
-  "one-light": { ...ONE_LIGHT.vars, ...ONE_LIGHT.colorblind_vars },
+const BUILT_INS = {
+  "one-dark": ONE_DARK,
+  "one-light": ONE_LIGHT,
+  "hive-dark": HIVE_DARK,
+  "hive-light": HIVE_LIGHT,
 };
+const STANDARD = Object.fromEntries(Object.entries(BUILT_INS).map(([id, t]) => [id, t.vars]));
+const THEMES = Object.fromEntries(
+  Object.entries(BUILT_INS).map(([id, t]) => [id, { ...t.vars, ...t.colorblind_vars }]),
+);
 const PALETTES = { standard: STANDARD, "colour-blind": THEMES };
 const SURFACES = ["--bg", "--panel", "--hover", "--selected"];
 const COLORS = ["--diff-added", "--diff-modified", "--diff-removed", "--diff-renamed"];
@@ -160,7 +165,8 @@ test("the standard diff colours keep the git colours' hues: green, yellow, red, 
     const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
     return (h * 60 + 360) % 360;
   };
-  for (const t of Object.values(STANDARD)) {
+  // One Dark's and One Light's (Hive's own pair has its own diff colours, 33.20).
+  for (const t of [STANDARD["one-dark"], STANDARD["one-light"]]) {
     for (const [diff, git] of [
       ["--diff-added", "--git-added"],
       ["--diff-modified", "--git-modified"],

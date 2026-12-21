@@ -626,8 +626,9 @@ test("Theme: Select… previews each theme the arrows reach; Esc puts the one be
   // The mouse only moves the highlight.
   fireEvent.mouseEnter(screen.getByRole("button", { name: /^Dusk/ }));
   expect(theme()).toBe("one-light");
+  // Back to a new install's Hive Dark (33.20).
   act(() => dialog.close());
-  await waitFor(() => expect(theme()).toBe("one-dark"));
+  await waitFor(() => expect(theme()).toBe("hive-dark"));
   expect(useHive.getState().modal).toBeNull();
   // Enter keeps the theme reached; typing filters the list.
   act(() => openModal("themes"));

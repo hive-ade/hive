@@ -40,7 +40,10 @@
     "working": "#dcdddf",
     "subagents": "#dcdddf",
     "idle": "#939496",
-    "ended": "#939496"
+    "ended": "#939496",
+    "amber-hover": "#f8c95f",
+    "amber-ink": "#161617",
+    "error-ink": "#161617"
   },
   "git": {
     "modified": "#82b5ef",
@@ -129,7 +132,7 @@
   },
   "fonts": {
     "ui": {
-      "family": "\"IBM Plex Sans\", system-ui, sans-serif"
+      "family": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif"
     },
     "ui-mono": {
       "family": "\"IBM Plex Mono\", monospace"

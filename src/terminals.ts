@@ -56,7 +56,7 @@ type ThemeState = Pick<HiveState, "settings" | "theme" | "systemAppearance">;
 
 /**
  * The terminal's font (Q4, 30.5): the settings' family and size where set, else the theme's;
- * One Dark's until the service sends a theme.
+ * Hive Mono at 13, every built-in's, until the service sends a theme.
  */
 function font(s: ThemeState) {
   const { font_family, font_size } = s.settings.terminal;

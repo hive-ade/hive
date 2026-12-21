@@ -76,7 +76,7 @@ Code in the editor, the diff and the Markdown preview (14.6, 28.25, 30.5a): `cod
 
 ### Typography
 
-IBM Plex Sans and IBM Plex Mono, weights 400/500/600, bundled with `@fontsource/*` (no Google Fonts), for the UI. The terminal and the editor use **Hive Mono** (IBM Plex Mono with Fira Code ligatures, renamed for the OFL; regular and bold) with **Symbols Nerd Font** as the fallback for Nerd Font icons, both in `src/assets/fonts/` (built by `scripts/build-terminal-font.sh`, licences next to them); the editor via `--font-code`.
+The UI's face is **Atkinson Hyperlegible Next** (33.20, the human's Q6 of `docs/review/design/identity.md`; OFL), weights 400/500/600, the official webfonts of `googlefonts/atkinson-hyperlegible-next` at commit `7925f50f`, unchanged, in `src/assets/fonts/` with their licence; the UI's mono is IBM Plex Mono, 400/500/600, bundled with `@fontsource/ibm-plex-mono` (no Google Fonts). Atkinson's figures are proportional: counts and times are set in tabular figures (`font-variant-numeric: tabular-nums`). The terminal and the editor use **Hive Mono** (IBM Plex Mono with Fira Code ligatures, renamed for the OFL; regular and bold) with **Symbols Nerd Font** as the fallback for Nerd Font icons, both in `src/assets/fonts/` (built by `scripts/build-terminal-font.sh`, licences next to them); the editor via `--font-code`.
 
 | Token | Size | Use |
 |---|---|---|

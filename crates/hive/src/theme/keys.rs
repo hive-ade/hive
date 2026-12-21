@@ -79,7 +79,7 @@ const fn linked(path: &'static str, fields: &'static [&'static str], to: &'stati
 }
 
 /// A colour that follows another one while no theme in the chain sets it (33.19: the focus ring
-/// is the accent's).
+/// is the accent's; 33.20: the identity's colours are the theme's own).
 const fn follows(path: &'static str, var: &'static str, to: &'static str) -> Key {
     Key {
         link: Some(to),
@@ -103,10 +103,15 @@ const SYNTAX: [Key; 30] = syntax!(
     "invalid",
 );
 
-const COLORS: [Key; 31] = [
+const COLORS: [Key; 34] = [
     color("colors.bg", "--bg"),
     color("colors.panel", "--panel"),
     color("colors.bar", "--bar"),
+    // The identity's names for the three surfaces (33.20, `docs/review/design/identity.md` §5:
+    // the frame, the pane where the work is, what floats); each is its surface's unless set.
+    follows("colors.window", "--window", "colors.bar"),
+    follows("colors.pane", "--pane", "colors.bg"),
+    follows("colors.raised", "--raised", "colors.panel"),
     color("colors.hover", "--hover"),
     color("colors.selected", "--selected"),
     color("colors.selected-hover", "--selected-hover"),
@@ -149,6 +154,18 @@ const STATES: [Key; 11] = [
     color("git.added", "--git-added"),
     color("git.deleted", "--git-deleted"),
     color("git.renamed", "--git-renamed"),
+];
+
+/// The state cell's colours (33.20, `docs/review/design/identity.md` §5.1): amber, "an agent
+/// needs you", as a fill, its edge and its fill under the pointer, the ink drawn on it, and the
+/// ink on the error cell. Unset, the theme's own permission colour and its avatars' ink: the
+/// identity's cells in another theme's colours (§5.5).
+const CELL: [Key; 5] = [
+    follows("states.amber", "--amber", "states.permission"),
+    follows("states.amber-edge", "--amber-edge", "states.permission"),
+    follows("states.amber-hover", "--amber-hover", "states.permission"),
+    follows("states.amber-ink", "--amber-ink", "presence.ink"),
+    follows("states.error-ink", "--error-ink", "presence.ink"),
 ];
 
 const DIFF: [Key; 24] = [
@@ -308,8 +325,8 @@ const METRICS: [Key; 33] = [
 ];
 
 /// Every theme key, in the order its output is written.
-pub const KEYS: [&[Key]; 8] = [
-    &COLORS, &STATES, &DIFF, &SYNTAX, &PRESENCE, &TERMINAL, &FONTS, &METRICS,
+pub const KEYS: [&[Key]; 9] = [
+    &COLORS, &STATES, &CELL, &DIFF, &SYNTAX, &PRESENCE, &TERMINAL, &FONTS, &METRICS,
 ];
 
 /// Every key, one by one.
@@ -401,6 +418,11 @@ pub fn pairs() -> Vec<Pair> {
     for key in STATES {
         pairs.push(pair(key.path, &["colors.panel"], true));
     }
+    // The state cell's marks (33.20): its edge on the panel, each ink on its cell.
+    pairs.push(pair("states.amber-edge", &["colors.panel"], true));
+    pairs.push(pair("states.amber-ink", &["states.amber"], true));
+    pairs.push(pair("states.amber-ink", &["states.amber-hover"], true));
+    pairs.push(pair("states.error-ink", &["states.error"], true));
     pairs.push(pair("diff.hunk-text", &["colors.bg", "diff.hunk"], true));
     pairs.push(pair("colors.focus", &["colors.bg"], true));
     pairs
@@ -456,7 +478,7 @@ mod tests {
         for var in &blind {
             assert!(vars.contains(var), "{var}");
         }
-        assert_eq!((vars.len(), blind.len(), fields.len()), (129, 14, 29));
+        assert_eq!((vars.len(), blind.len(), fields.len()), (137, 14, 29));
     }
 
     #[test]
@@ -499,8 +521,9 @@ mod tests {
         let pairs = pairs();
         let count = |large: bool| pairs.iter().filter(|p| p.large == large).count();
         // Text: 10 surfaces, on-accent, the terminal, 2 × (4 tints + 16 diff colours), 10
-        // syntax groups, 8 avatars. Large: text-3 twice, 7 states, 4 git, the hunk, focus.
-        assert_eq!((count(false), count(true)), (70, 15));
+        // syntax groups, 8 avatars. Large: text-3 twice, 7 states, 4 git, the cell's edge and
+        // its three inks, the hunk, focus.
+        assert_eq!((count(false), count(true)), (70, 19));
         for pair in &pairs {
             assert!(find(&pair.text).is_some(), "{}", pair.text);
             assert!(pair.on.iter().all(|on| find(on).is_some()), "{:?}", pair.on);

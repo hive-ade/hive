@@ -235,9 +235,10 @@ fn a_new_theme_extends_the_one_asked_for_and_sets_nothing_yet() {
         (dawn.name.as_str(), dawn.appearance),
         ("Dawn \"1\"", Appearance::Light)
     );
+    // Its hints are its parent's: the identity's only, both being on One Light (33.20).
     assert_eq!(
         (dawn.vars, dawn.problems, dawn.hints),
-        (dusk.vars, vec![], vec![])
+        (dusk.vars, vec![], dusk.hints)
     );
     // A missing folder is made.
     let gone = dir.join("made");
