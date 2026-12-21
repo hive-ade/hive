@@ -128,24 +128,21 @@ fn read(file: &Path, follow: bool) -> io::Result<(u32, Vec<u8>)> {
 }
 
 /// `file` opened to read without waiting (a FIFO opens at once), and through a link only when
-/// `follow`.
-#[cfg(unix)]
+/// `follow` ([`crate::changes::open_nonblocking`] otherwise).
 fn open(file: &Path, follow: bool) -> io::Result<File> {
-    use nix::fcntl::OFlag;
-    use std::os::unix::fs::OpenOptionsExt;
-    let flags = match follow {
-        true => OFlag::O_NONBLOCK,
-        false => OFlag::O_NONBLOCK.union(OFlag::O_NOFOLLOW),
-    };
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(flags.bits())
-        .open(file)
-}
-
-#[cfg(windows)]
-fn open(file: &Path, _: bool) -> io::Result<File> {
-    crate::windows::open_nonblocking(file)
+    #[cfg(unix)]
+    if follow {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut options = OpenOptions::new();
+        return options
+            .read(true)
+            .custom_flags(nix::libc::O_NONBLOCK)
+            .open(file);
+    }
+    // Windows has no FIFO to wait on; a link is followed there.
+    #[cfg(windows)]
+    let _ = follow;
+    crate::changes::open_nonblocking(file)
 }
 
 /// Makes `file` with `bytes` and `mode` (less the umask), never over anything there nor
@@ -403,7 +400,9 @@ mod tests {
     fn a_file_too_large_is_unreadable_and_left_alone() {
         let (_tmp, dir, home) = account();
         let file = dir.join(FILE);
-        let most = usize::try_from(READ_LIMIT).unwrap();
+        // 1 MiB.
+        let most = 1024 * 1024;
+        assert_eq!(READ_LIMIT, most as u64);
         std::fs::write(&file, "x".repeat(most)).unwrap();
         assert_eq!(state_of(&dir, &home), (InstructionsState::Without, None));
         std::fs::write(&file, "x".repeat(most + 1)).unwrap();
@@ -436,6 +435,12 @@ mod tests {
         let (state, why) = state_of(&plain, &home);
         assert_eq!(state, InstructionsState::Unreadable);
         assert!(why.is_some());
+        let refused = add(&plain, Some(&home)).unwrap_err();
+        let file = plain.join(FILE);
+        assert!(
+            refused.starts_with(&format!("Cannot read {}: ", file.display())),
+            "{refused}"
+        );
     }
 
     #[test]
