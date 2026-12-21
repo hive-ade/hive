@@ -327,7 +327,12 @@ test("with accounts, a row names its account and the menu continues it in anothe
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
   const accounts = [{ name: "Work", config_dir: "/w" }];
-  const claude = { accounts, default_name: "Default", share_sessions: false };
+  const claude = {
+    accounts,
+    default_name: "Default",
+    share_sessions: false,
+    share_instructions: true,
+  };
   act(() => useHive.setState({ settings: { ...initialState.settings, claude } }));
   expect(meta()).toContain("Default");
   const worked = MOCK_SESSIONS.map((s) => (s === checkout ? { ...s, config_dir: "/w" } : s));
@@ -374,7 +379,12 @@ test("a remote space's sessions: its running agent is live, and nothing opens it
   act(() => {
     // With accounts, this Mac's sessions could continue in another; a remote's never do.
     const accounts = [{ name: "Work", config_dir: "/w" }];
-    const claude = { accounts, default_name: "Default", share_sessions: false };
+    const claude = {
+      accounts,
+      default_name: "Default",
+      share_sessions: false,
+      share_instructions: true,
+    };
     useHive.setState({ settings: { ...initialState.settings, claude } });
     onMessage({ type: "host_link", host, state: "connected" });
     onMessage({ type: "projects", projects: [shop, api], host });

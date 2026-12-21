@@ -33,6 +33,7 @@ import {
 import { changeText, elementName } from "../layout";
 import {
   type Account,
+  type AccountInstructions,
   type AppMode,
   type ClaudeLogin,
   type ProjectScripts,
@@ -295,6 +296,8 @@ type Field = {
   mac?: boolean;
   /** Shown only where the app links to remote hosts (26.18): not where it offers WSL. */
   hosts?: boolean;
+  /** In the Accounts section's Shared group (33.22), not its Sessions group. */
+  shared?: boolean;
   control: (id: string, label: string) => ReactNode;
 };
 
@@ -405,6 +408,28 @@ const FIELDS: Field[] = [
         get={(s) => s.claude.share_sessions}
         set={(s, on) => {
           s.claude.share_sessions = on;
+        }}
+      />
+    ),
+  },
+  {
+    section: "Accounts",
+    label: "Use ~/.claude/CLAUDE.md in every account",
+    check: true,
+    shared: true,
+    help: "Each account's CLAUDE.md imports it. ~/.claude/rules cannot be imported: it is a folder.",
+    tip:
+      "An account with a folder of its own (CLAUDE_CONFIG_DIR) reads that folder's CLAUDE.md, " +
+      "not ~/.claude/CLAUDE.md. On, Hive makes a CLAUDE.md holding @~/.claude/CLAUDE.md in each " +
+      "account that has none, and never changes one an account has. Off, Hive writes nothing. " +
+      "~/.claude/rules is a folder, which cannot be imported: what it holds goes in " +
+      "~/.claude/CLAUDE.md, or in each account's own rules folder.",
+    control: () => (
+      <Toggle
+        label="Use ~/.claude/CLAUDE.md in every account"
+        get={(s) => s.claude.share_instructions}
+        set={(s, on) => {
+          s.claude.share_instructions = on;
         }}
       />
     ),
@@ -1756,6 +1781,7 @@ function Accounts() {
                 <CloseIcon />
               </button>
             </div>
+            <AccountInstructionsNote account={a} />
             {removing === a.config_dir && (
               <fieldset className="new-account account-wide" aria-label={`Remove ${a.name}`}>
                 <p className="field-help">
@@ -1998,14 +2024,57 @@ function GhAccountsPart() {
 }
 
 /**
- * The folder every account shares (21.9), a titled group (22.6): its path, a button that opens
- * it in the file manager, and what the service found in it on one line, asked when the section
- * opens.
+ * Under an account's row (33.22): why it does not read `~/.claude/CLAUDE.md`, as the service
+ * found its `CLAUDE.md`, with a button that adds the import when Hive may (no file, or one
+ * without it); nothing when it reads it.
  */
-function SharedPlugin() {
+function AccountInstructionsNote({ account }: { account: Account }) {
+  const found = useHive((s) =>
+    s.shared?.instructions.find((i) => i.config_dir === account.config_dir),
+  );
+  if (!found || found.state === "imported") return null;
+  const addable = found.state === "missing" || found.state === "without";
+  return (
+    <div className="account-wide account-note">
+      <p className="field-help">{INSTRUCTIONS_WHY[found.state]}</p>
+      {addable && (
+        <button
+          type="button"
+          className="secondary"
+          aria-label={`Add import to ${account.name}`}
+          title="Adds @~/.claude/CLAUDE.md at the top of its CLAUDE.md, made when missing"
+          onClick={() => void transport.importInstructions(account.config_dir)}
+        >
+          Add import
+        </button>
+      )}
+      {found.error && <p className="field-error">{found.error}</p>}
+    </div>
+  );
+}
+
+/** Why an account does not read `~/.claude/CLAUDE.md` (33.22), by its `CLAUDE.md`'s state. */
+const INSTRUCTIONS_WHY: Record<AccountInstructions["state"], string> = {
+  imported: "",
+  missing: "Does not read ~/.claude/CLAUDE.md: it has no CLAUDE.md.",
+  without: "Does not read ~/.claude/CLAUDE.md: its CLAUDE.md does not import it.",
+  link: "Its CLAUDE.md is a link: add @~/.claude/CLAUDE.md to the file it leads to.",
+  unreadable: "Does not read ~/.claude/CLAUDE.md: its CLAUDE.md cannot be read.",
+};
+
+/**
+ * The folder every account shares (21.9), a titled group (22.6): its path, a button that opens
+ * it in the file manager, what the service found in it on one line, and `fields`, the group's
+ * settings (33.22). Asked when the section opens and whenever the accounts or the instructions'
+ * switch change (the service may have made an account's `CLAUDE.md`, 33.22).
+ */
+function SharedPlugin({ fields }: { fields: Field[] }) {
   const shared = useHive((s) => s.shared);
   const remote = useHive(onRemote);
-  useEffect(() => void transport.getShared(), []);
+  const accounts = useHive((s) => s.settings.claude.accounts);
+  const on = useHive((s) => s.settings.claude.share_instructions);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: they say when to ask again.
+  useEffect(() => void transport.getShared(), [accounts, on]);
   const named = (names: string[]) => names.map((n) => `/${shared?.plugin}:${n}`);
   const held = shared
     ? (
@@ -2046,6 +2115,7 @@ function SharedPlugin() {
             : "Skills, commands, agents and MCP servers: none"}
         </p>
       )}
+      <Fields fields={fields} />
     </section>
   );
 }
@@ -2344,7 +2414,8 @@ function Content({ section, query }: { section: Section; query: string }) {
       </>
     );
   }
-  const shown = <Fields fields={fields.filter((f) => f.section === section)} />;
+  const ofSection = fields.filter((f) => f.section === section);
+  const shown = <Fields fields={ofSection.filter((f) => !f.shared)} />;
   if (section === "Hosts") {
     return (
       <>
@@ -2362,7 +2433,7 @@ function Content({ section, query }: { section: Section; query: string }) {
           <h3 id="sessions-title">Sessions</h3>
           {shown}
         </section>
-        <SharedPlugin />
+        <SharedPlugin fields={ofSection.filter((f) => f.shared)} />
       </>
     );
   }

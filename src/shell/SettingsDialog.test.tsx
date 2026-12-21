@@ -6,6 +6,7 @@ import { pluginInfo } from "../../test/plugins";
 import { expectClearButton } from "../../test/searchClear";
 import { detachAfterAll } from "../../test/transport";
 import { App } from "../App";
+import type { AccountInstructions } from "../protocol";
 import { apply } from "../reduce";
 import { COMMANDS } from "../shortcuts";
 import { DEFAULT_SETTINGS, initialState, useHive } from "../store";
@@ -953,6 +954,7 @@ test("an emptied default account name stays empty while a new one is typed (22.4
     accounts: [{ name: "Work", config_dir: "/w" }],
     default_name: "Personal",
     share_sessions: false,
+    share_instructions: true,
   };
   await transport.setSettings({ ...DEFAULT_SETTINGS, claude });
   open();
@@ -1013,6 +1015,7 @@ test("the accounts section marks an account that never logged in (21.6)", async 
     accounts: [{ name: "Work", config_dir: "/w" }],
     default_name: "Default",
     share_sessions: false,
+    share_instructions: true,
   };
   await transport.setSettings({ ...DEFAULT_SETTINGS, claude });
   open();
@@ -1497,6 +1500,78 @@ test("Accounts lists what the shared folder holds and opens it (21.9)", async ()
   expect(held()).toBe("Skills, commands, agents and MCP servers: none");
   ask.mockRestore();
   openIt.mockRestore();
+});
+
+test("an account that does not read ~/.claude/CLAUDE.md says so on its row, with a button (33.22)", async () => {
+  const ask = spyOn(transport, "getShared");
+  const add = spyOn(transport, "importInstructions").mockResolvedValue();
+  open();
+  const names = ["Plain", "Own", "Linked", "Odd", "Done"];
+  const accounts = names.map((name) => ({ name, config_dir: `/${name.toLowerCase()}` }));
+  await act(() =>
+    transport.setSettings({
+      ...DEFAULT_SETTINGS,
+      claude: { ...DEFAULT_SETTINGS.claude, accounts },
+    }),
+  );
+  section("Accounts");
+  await waitFor(() => expect(claudeRows()).toHaveLength(6));
+  const instruction = (dir: string, state: AccountInstructions["state"], error = null) => ({
+    config_dir: dir,
+    state,
+    error,
+  });
+  const instructions: AccountInstructions[] = [
+    instruction("/plain", "missing"),
+    instruction("/own", "without"),
+    instruction("/linked", "link"),
+    { ...instruction("/odd", "unreadable"), error: "not a regular file" },
+    instruction("/done", "imported"),
+  ];
+  act(() => apply({ type: "shared", ...MOCK_SHARED, instructions }));
+  const notes = () => [...document.querySelectorAll(".account-note")].map((n) => n.textContent);
+  expect(notes()).toEqual([
+    "Does not read ~/.claude/CLAUDE.md: it has no CLAUDE.md.Add import",
+    "Does not read ~/.claude/CLAUDE.md: its CLAUDE.md does not import it.Add import",
+    "Its CLAUDE.md is a link: add @~/.claude/CLAUDE.md to the file it leads to.",
+    "Does not read ~/.claude/CLAUDE.md: its CLAUDE.md cannot be read.not a regular file",
+  ]);
+  // Each under its own row, in the accounts' grid.
+  const group = screen.getByRole("region", { name: "Claude accounts" });
+  expect(group.querySelectorAll(".accounts > .account-note")).toHaveLength(4);
+  // The button: only where Hive may add it; the service answers with the state.
+  expect(screen.queryByRole("button", { name: "Add import to Linked" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add import to Odd" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Add import to Plain" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add import to Own" }));
+  expect(add.mock.calls).toEqual([["/plain"], ["/own"]]);
+  const failed = { ...instruction("/own", "without"), error: "Cannot write /own/CLAUDE.md: full" };
+  act(() => apply({ type: "shared", ...MOCK_SHARED, instructions: [failed] }));
+  expect(notes()).toEqual([
+    "Does not read ~/.claude/CLAUDE.md: its CLAUDE.md does not import it.Add importCannot write /own/CLAUDE.md: full",
+  ]);
+  expect(document.querySelector(".account-note .field-error")?.textContent).toContain("full");
+  // The switch, in the Shared group: on by default; off is saved, and the state asked again.
+  const shared = within(screen.getByRole("region", { name: "Shared" }));
+  const toggle = shared.getByLabelText(
+    "Use ~/.claude/CLAUDE.md in every account",
+  ) as HTMLInputElement;
+  expect(toggle.checked).toBe(true);
+  expect(shared.getByText(/~\/\.claude\/rules cannot be imported/)).toBeDefined();
+  const sessions = screen.getByRole("region", { name: "Sessions" });
+  expect(sessions.textContent).not.toContain("CLAUDE.md");
+  const asked = ask.mock.calls.length;
+  fireEvent.click(toggle);
+  await waitFor(() => expect(settings().claude.share_instructions).toBe(false));
+  await waitFor(() => expect(ask.mock.calls.length).toBeGreaterThan(asked));
+  ask.mockRestore();
+  add.mockRestore();
+});
+
+test("the instructions' switch is found by the search (33.22)", () => {
+  open();
+  search("CLAUDE.md");
+  expect(input("Use ~/.claude/CLAUDE.md in every account").checked).toBe(true);
 });
 
 test("Open settings file asks the service, whose answer opens it", async () => {

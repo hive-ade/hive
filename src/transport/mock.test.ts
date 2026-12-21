@@ -1,6 +1,7 @@
 import { expect, jest, test } from "bun:test";
 import { pluginInfo } from "../../test/plugins";
 import type {
+  AccountInstructions,
   AgentState,
   Dirs,
   Project,
@@ -415,6 +416,58 @@ test("makes an account's folder by its name and deletes only its own (22.3)", as
   expect(accounts()).toEqual([mine]);
 });
 
+test("each account's CLAUDE.md imports the user's, as the service makes it (33.22)", async () => {
+  const { transport, messages } = await connected();
+  const shared = async () => {
+    await tick();
+    const m = messages.at(-1);
+    return m?.type === "shared" ? { instructions: m.instructions, error: m.error } : null;
+  };
+  const state = (config_dir: string, state: AccountInstructions["state"]) => ({
+    config_dir,
+    state,
+    error: null,
+  });
+  const work = `${MOCK_ACCOUNTS_DIR}/work`;
+  const mine = "/home/user/.claude-mine";
+  await transport.createAccount("Work");
+  await tick();
+  const made = messages.at(-1);
+  const accounts = made?.type === "settings" ? made.settings.claude.accounts : [];
+  const claude = {
+    ...DEFAULT_SETTINGS.claude,
+    accounts: [...accounts, { name: "Mine", config_dir: mine }],
+  };
+  await transport.setSettings({ ...DEFAULT_SETTINGS, claude });
+  // Hive made Work's with the import; the folder the user chose has its own without it.
+  await transport.getShared();
+  expect(await shared()).toEqual({
+    instructions: [state(work, "imported"), state(mine, "without")],
+    error: null,
+  });
+  // Off: a folder Hive makes then gets none.
+  const off = { ...claude, share_instructions: false };
+  await transport.setSettings({ ...DEFAULT_SETTINGS, claude: off });
+  await transport.createAccount("Home");
+  const home = `${MOCK_ACCOUNTS_DIR}/home`;
+  await transport.getShared();
+  expect((await shared())?.instructions).toEqual([
+    state(work, "imported"),
+    state(mine, "without"),
+    state(home, "missing"),
+  ]);
+  // The button, whatever the switch: only an account's.
+  await transport.importInstructions(mine);
+  expect((await shared())?.instructions?.[1]).toEqual(state(mine, "imported"));
+  // Turned on again: every folder Hive made gets it.
+  const all = [...claude.accounts, { name: "Home", config_dir: home, hive_folder: true }];
+  await transport.setSettings({ ...DEFAULT_SETTINGS, claude: { ...claude, accounts: all } });
+  await transport.getShared();
+  expect((await shared())?.instructions?.[2]).toEqual(state(home, "imported"));
+  await transport.importInstructions("/nope");
+  expect((await shared())?.error).toBe("No Claude account has the folder /nope");
+});
+
 test("terminals get their project's space's Claude account, or the one asked for", async () => {
   const { transport, messages } = await connected();
   const work = { name: "Work", config_dir: "/w/.claude" };
@@ -454,7 +507,7 @@ test("terminals get their project's space's Claude account, or the one asked for
   // An account a space uses is not removed, naming the space.
   const removed = {
     ...settings,
-    claude: { accounts: [], default_name: "", share_sessions: false },
+    claude: { accounts: [], default_name: "", share_sessions: false, share_instructions: true },
   };
   await transport.setSettings(removed);
   await tick();
@@ -475,6 +528,7 @@ test("terminals get their project's space's Claude account, or the one asked for
     accounts: [],
     default_name: "Default",
     share_sessions: false,
+    share_instructions: true,
   });
 });
 
@@ -1917,6 +1971,7 @@ test("sessions: resumed as the service resumes them (32.8q)", async () => {
       accounts: [{ name: "Work", config_dir: "/w" }],
       default_name: "Default",
       share_sessions: true,
+      share_instructions: true,
     };
     await transport.setSettings({ ...DEFAULT_SETTINGS, claude });
     const env = { git_name: null, git_email: null, gh_account: null, claude_account: "/w" };
