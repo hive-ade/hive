@@ -282,19 +282,28 @@ const WALL: [(f64, f64); 4] = [(55.15, 7.49), (79.51, 21.55), (73.76, 31.51), (4
 const ORIGIN: f64 = -3.5;
 const SPAN: f64 = 103.0;
 
-/// Whether the point (`x`, `y`) is inside `polygon` (even-odd: a ray to the right crosses its
-/// edges an odd number of times).
-fn inside(polygon: &[(f64, f64)], x: f64, y: f64) -> bool {
-    let mut odd = false;
-    let mut previous = polygon[polygon.len() - 1];
-    for &(xi, yi) in polygon {
-        let (xj, yj) = previous;
-        if (yi > y) != (yj > y) && x < xi + (y - yi) * (xj - xi) / (yj - yi) {
-            odd = !odd;
+/// Which side of the line from `a` to `b` the point `p` is on: positive on its left.
+fn side(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> f64 {
+    (b.0 - a.0) * (p.1 - a.1) - (p.0 - a.0) * (b.1 - a.1)
+}
+
+/// Whether the point `p` is inside `polygon`: the polygon winds around it (its winding number,
+/// the edges crossing the ray to the right of `p` upwards less those crossing it downwards, is
+/// not zero).
+fn inside(polygon: &[(f64, f64)], p: (f64, f64)) -> bool {
+    let mut winding = 0_i32;
+    let mut a = polygon[polygon.len() - 1];
+    for &b in polygon {
+        if a.1 <= p.1 {
+            if b.1 > p.1 && side(a, b, p) > 0.0 {
+                winding += 1;
+            }
+        } else if b.1 <= p.1 && side(a, b, p) < 0.0 {
+            winding -= 1;
         }
-        previous = (xi, yi);
+        a = b;
     }
-    odd
+    winding != 0
 }
 
 /// How much of the pixel at (`x`, `y`) the Anel covers, in 0..=255, from 4×4 samples.
@@ -305,8 +314,8 @@ fn coverage(x: u32, y: u32) -> u8 {
     let mut hits = 0_u32;
     for sy in 0..4 {
         for sx in 0..4 {
-            let (u, v) = (unit(x, sx), unit(y, sy));
-            hits += u32::from(inside(&BODY, u, v) || inside(&WALL, u, v));
+            let p = (unit(x, sx), unit(y, sy));
+            hits += u32::from(inside(&BODY, p) || inside(&WALL, p));
         }
     }
     u8::try_from(hits * 255 / 16).unwrap_or(u8::MAX)

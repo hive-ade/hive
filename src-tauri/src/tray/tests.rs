@@ -189,7 +189,11 @@ fn alpha_1x(icon: &Icon, x: u32, y: u32) -> u32 {
 
 #[test]
 fn a_calm_icon_is_the_anel_as_a_template() {
-    for calm in [None, Some((AgentState::Idle, false)), Some((AgentState::Working, true))] {
+    for calm in [
+        None,
+        Some((AgentState::Idle, false)),
+        Some((AgentState::Working, true)),
+    ] {
         let icon = icon(calm);
         assert!(icon.template);
         assert_eq!(icon.rgba.len(), (SIZE * SIZE * 4) as usize);
