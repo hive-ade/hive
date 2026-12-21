@@ -1,0 +1,25 @@
+/* K2's part of section "A recomendada": menus, toasts, empty screens, the lost service */
+.rk2-top{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;flex-wrap:wrap;margin:44px 0 0}
+.rk2-top h3{margin:0}
+.rk2-intro{max-width:76ch;margin:10px 0 0}
+.rk2-three{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:18px 0 0}
+.rk2-three div{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:14px 16px}
+.rk2-three b{display:block;margin-bottom:4px}
+.rk2-three span{color:var(--ink-2);font-size:14.5px;line-height:1.5}
+.rk2-piece{margin:38px 0 0;padding-top:28px;border-top:1px solid var(--line)}
+.rk2-piece h4,.rk2-end h4{font:600 18px/1.3 var(--sans);letter-spacing:0;text-transform:none;color:var(--ink)}
+.rk2-piece h4{margin:0 0 8px}
+.rk2-piece > p{max-width:76ch;margin:0 0 10px}
+.rk2-pair{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:18px 0}
+.rk2-pair figure,.rk2-crops figure{margin:0}
+.rk2-crops{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:18px 0}
+.rk2-crops{overflow-x:auto}
+.rk2-crops figure.shot{width:min-content}
+.rk2-crops figure.shot img{width:auto;max-width:none}
+.rk2-why{display:grid;grid-template-columns:230px minmax(0,1fr);gap:10px 22px;margin:16px 0 0;max-width:1000px}
+.rk2-why dt{font:600 14.5px/1.5 var(--sans);color:var(--ink)}
+.rk2-why dd{margin:0;color:var(--ink-2);line-height:1.55}
+.rk2-end h4{margin:30px 0 8px}
+.rk2-end li{margin:5px 0;max-width:86ch}
+.rk2-end code,.rk2-piece code{font-size:.92em}
+@media (max-width:900px){.rk2-pair,.rk2-three{grid-template-columns:1fr}.rk2-why{grid-template-columns:1fr;gap:2px 0}.rk2-why dd{margin-bottom:10px}}

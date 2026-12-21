@@ -1,0 +1,11 @@
+/* R, the director's fix (the human, 2026-12-20): "a tab aberta e o fundo (atrás da tab) são da mesma cor, não tem
+   destaque; isso é algo que já foi resolvido no Hive atual". Today the strip is one surface (--panel) and the active
+   tab another (--bg, the terminal's own), so the open tab reads as the top of what is below it. The same here, on
+   this construction: the strip, the inactive tabs and the gaps between panes are the frame (--bar); the active tab
+   is the pane (--bg) and joins it; its edge is the stronger hairline. Without this layer the strip was the pane's
+   colour and only a hairline marked the active tab. */
+.main{background:var(--bar)}
+.terminals > .bar{background:var(--bar)}
+.tab{color:var(--text-3)}
+.tab[data-active="true"],.tab[data-pair][data-active="true"],.tab[data-split="view"]{background:var(--bg);border-color:var(--border);color:var(--text)}
+.right-panel > .bar{background:var(--bg);border-color:var(--border)}

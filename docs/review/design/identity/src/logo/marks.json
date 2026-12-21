@@ -1,0 +1,82 @@
+{
+ "hoje": {
+  "name": "Favo de sete (hoje)",
+  "note": "Sete células, uma acesa. É o ícone atual.",
+  "svg": "<path d=\"M32.86,9.99A2.40,2.40 0 0 1 35.26,9.99L45.50,15.91A2.40,2.40 0 0 1 46.70,17.99L46.70,29.81A2.40,2.40 0 0 1 45.50,31.89L35.26,37.81A2.40,2.40 0 0 1 32.86,37.81L22.61,31.89A2.40,2.40 0 0 1 21.41,29.81L21.41,17.99A2.40,2.40 0 0 1 22.61,15.91Z\" opacity=\".78\"/><path d=\"M60.74,9.99A2.40,2.40 0 0 1 63.14,9.99L73.39,15.91A2.40,2.40 0 0 1 74.59,17.99L74.59,29.81A2.40,2.40 0 0 1 73.39,31.89L63.14,37.81A2.40,2.40 0 0 1 60.74,37.81L50.50,31.89A2.40,2.40 0 0 1 49.30,29.81L49.30,17.99A2.40,2.40 0 0 1 50.50,15.91Z\" fill=\"var(--hl)\"/><path d=\"M18.91,34.09A2.40,2.40 0 0 1 21.31,34.09L31.56,40.01A2.40,2.40 0 0 1 32.76,42.09L32.76,53.91A2.40,2.40 0 0 1 31.56,55.99L21.31,61.91A2.40,2.40 0 0 1 18.91,61.91L8.67,55.99A2.40,2.40 0 0 1 7.47,53.91L7.47,42.09A2.40,2.40 0 0 1 8.67,40.01Z\" opacity=\".78\"/><path d=\"M46.80,34.09A2.40,2.40 0 0 1 49.20,34.09L59.44,40.01A2.40,2.40 0 0 1 60.64,42.09L60.64,53.91A2.40,2.40 0 0 1 59.44,55.99L49.20,61.91A2.40,2.40 0 0 1 46.80,61.91L36.56,55.99A2.40,2.40 0 0 1 35.36,53.91L35.36,42.09A2.40,2.40 0 0 1 36.56,40.01Z\" opacity=\".78\"/><path d=\"M74.69,34.09A2.40,2.40 0 0 1 77.09,34.09L87.33,40.01A2.40,2.40 0 0 1 88.53,42.09L88.53,53.91A2.40,2.40 0 0 1 87.33,55.99L77.09,61.91A2.40,2.40 0 0 1 74.69,61.91L64.44,55.99A2.40,2.40 0 0 1 63.24,53.91L63.24,42.09A2.40,2.40 0 0 1 64.44,40.01Z\" opacity=\".78\"/><path d=\"M32.86,58.19A2.40,2.40 0 0 1 35.26,58.19L45.50,64.11A2.40,2.40 0 0 1 46.70,66.19L46.70,78.01A2.40,2.40 0 0 1 45.50,80.09L35.26,86.01A2.40,2.40 0 0 1 32.86,86.01L22.61,80.09A2.40,2.40 0 0 1 21.41,78.01L21.41,66.19A2.40,2.40 0 0 1 22.61,64.11Z\" opacity=\".78\"/><path d=\"M60.74,58.19A2.40,2.40 0 0 1 63.14,58.19L73.39,64.11A2.40,2.40 0 0 1 74.59,66.19L74.59,78.01A2.40,2.40 0 0 1 73.39,80.09L63.14,86.01A2.40,2.40 0 0 1 60.74,86.01L50.50,80.09A2.40,2.40 0 0 1 49.30,78.01L49.30,66.19A2.40,2.40 0 0 1 50.50,64.11Z\" opacity=\".78\"/>"
+ },
+ "trio": {
+  "name": "Trio",
+  "note": "O favo reduzido a três células: aguenta melhor em 16 px.",
+  "svg": "<path d=\"M26.85,14.48A3.40,3.40 0 0 1 30.25,14.48L44.60,22.77A3.40,3.40 0 0 1 46.30,25.71L46.30,42.29A3.40,3.40 0 0 1 44.60,45.23L30.25,53.52A3.40,3.40 0 0 1 26.85,53.52L12.49,45.23A3.40,3.40 0 0 1 10.79,42.29L10.79,25.71A3.40,3.40 0 0 1 12.49,22.77Z\" /><path d=\"M65.75,14.48A3.40,3.40 0 0 1 69.15,14.48L83.51,22.77A3.40,3.40 0 0 1 85.21,25.71L85.21,42.29A3.40,3.40 0 0 1 83.51,45.23L69.15,53.52A3.40,3.40 0 0 1 65.75,53.52L51.40,45.23A3.40,3.40 0 0 1 49.70,42.29L49.70,25.71A3.40,3.40 0 0 1 51.40,22.77Z\" fill=\"var(--hl)\"/><path d=\"M46.30,48.23A3.40,3.40 0 0 1 49.70,48.23L64.05,56.52A3.40,3.40 0 0 1 65.75,59.46L65.75,76.04A3.40,3.40 0 0 1 64.05,78.98L49.70,87.27A3.40,3.40 0 0 1 46.30,87.27L31.95,78.98A3.40,3.40 0 0 1 30.25,76.04L30.25,59.46A3.40,3.40 0 0 1 31.95,56.52Z\" />"
+ },
+ "habitada": {
+  "name": "Célula habitada",
+  "note": "Uma célula com alguém dentro: o agente no seu worktree.",
+  "svg": "<path fill-rule=\"evenodd\" d=\"M45.00,9.73A6.00,6.00 0 0 1 51.00,9.73L79.64,26.27A6.00,6.00 0 0 1 82.64,31.46L82.64,64.54A6.00,6.00 0 0 1 79.64,69.73L51.00,86.27A6.00,6.00 0 0 1 45.00,86.27L16.36,69.73A6.00,6.00 0 0 1 13.36,64.54L13.36,31.46A6.00,6.00 0 0 1 16.36,26.27ZM46.25,20.51A3.50,3.50 0 0 1 49.75,20.51L70.93,32.74A3.50,3.50 0 0 1 72.68,35.77L72.68,60.23A3.50,3.50 0 0 1 70.93,63.26L49.75,75.49A3.50,3.50 0 0 1 46.25,75.49L25.07,63.26A3.50,3.50 0 0 1 23.32,60.23L23.32,35.77A3.50,3.50 0 0 1 25.07,32.74Z\"/><path d=\"M46.50,35.87A3.00,3.00 0 0 1 49.50,35.87L57.76,40.63A3.00,3.00 0 0 1 59.26,43.23L59.26,52.77A3.00,3.00 0 0 1 57.76,55.37L49.50,60.13A3.00,3.00 0 0 1 46.50,60.13L38.24,55.37A3.00,3.00 0 0 1 36.74,52.77L36.74,43.23A3.00,3.00 0 0 1 38.24,40.63Z\" fill=\"var(--hl)\"/>"
+ },
+ "anel": {
+  "name": "Anel de seis",
+  "note": "Seis paredes, seis agentes à sua volta; a que acende é a que precisa de você.",
+  "svg": "<path d=\"M54.24,15.60L72.94,26.40\" stroke=\"var(--hl)\" stroke-width=\"11\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M79.18,37.20L79.18,58.80\" stroke=\"currentColor\" stroke-width=\"11\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M72.94,69.60L54.24,80.40\" stroke=\"currentColor\" stroke-width=\"11\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M41.76,80.40L23.06,69.60\" stroke=\"currentColor\" stroke-width=\"11\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M16.82,58.80L16.82,37.20\" stroke=\"currentColor\" stroke-width=\"11\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M23.06,26.40L41.76,15.60\" stroke=\"currentColor\" stroke-width=\"11\" stroke-linecap=\"round\" fill=\"none\"/>"
+ },
+ "hsinal": {
+  "name": "H‑sinal",
+  "note": "As duas paredes de uma célula e, no lugar da barra do H, o sinal do agente. A marca muda com o estado.",
+  "svg": "<path d=\"M12.49,29.35A3.20,3.20 0 0 1 14.09,26.58L22.69,21.61A3.20,3.20 0 0 1 27.49,24.38L27.49,71.62A3.20,3.20 0 0 1 22.69,74.39L14.09,69.42A3.20,3.20 0 0 1 12.49,66.65Z\"/><path d=\"M83.51,66.65A3.20,3.20 0 0 1 81.91,69.42L73.31,74.39A3.20,3.20 0 0 1 68.51,71.62L68.51,24.38A3.20,3.20 0 0 1 73.31,21.61L81.91,26.58A3.20,3.20 0 0 1 83.51,29.35Z\"/><circle cx=\"48\" cy=\"48\" r=\"9.5\" fill=\"var(--hl)\"/>"
+ },
+ "hcaixas": {
+  "name": "H de caixas",
+  "note": "Sete caixas formam o H: caixas de apiário, worktrees lado a lado, painéis da janela. Uma está acesa.",
+  "svg": "<g ><rect x=\"6.00\" y=\"6.00\" width=\"24.00\" height=\"24.00\" rx=\"5.5\"/></g><g ><rect x=\"66.00\" y=\"6.00\" width=\"24.00\" height=\"24.00\" rx=\"5.5\"/></g><g ><rect x=\"6.00\" y=\"36.00\" width=\"24.00\" height=\"24.00\" rx=\"5.5\"/></g><g fill=\"var(--hl)\"><rect x=\"36.00\" y=\"36.00\" width=\"24.00\" height=\"24.00\" rx=\"5.5\"/></g><g ><rect x=\"66.00\" y=\"36.00\" width=\"24.00\" height=\"24.00\" rx=\"5.5\"/></g><g ><rect x=\"6.00\" y=\"66.00\" width=\"24.00\" height=\"24.00\" rx=\"5.5\"/></g><g ><rect x=\"66.00\" y=\"66.00\" width=\"24.00\" height=\"24.00\" rx=\"5.5\"/></g>"
+ },
+ "hneg": {
+  "name": "H no hexágono",
+  "note": "O caminho óbvio. Mostrado para descartar: é o desenho de HackerRank, HashiCorp e dezenas de outros.",
+  "svg": "<path fill-rule=\"evenodd\" d=\"M45.00,7.73A6.00,6.00 0 0 1 51.00,7.73L81.37,25.27A6.00,6.00 0 0 1 84.37,30.46L84.37,65.54A6.00,6.00 0 0 1 81.37,70.73L51.00,88.27A6.00,6.00 0 0 1 45.00,88.27L14.63,70.73A6.00,6.00 0 0 1 11.63,65.54L11.63,30.46A6.00,6.00 0 0 1 14.63,25.27ZM33,28h9v15.5h12V28h9v40h-9V52.5H42V68h-9Z\"/>"
+ },
+ "entrada": {
+  "name": "A entrada",
+  "note": "Uma célula aberta e alguém do lado de fora chamando: o aviso de pendência vira a própria marca.",
+  "svg": "<path d=\"M79.18,32.00L79.18,68.00L48.00,86.00L16.82,68.00L16.82,32.00L48.00,14.00\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"10\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/><circle cx=\"69.59\" cy=\"14.00\" r=\"10\" fill=\"var(--hl)\"/>"
+ },
+ "danca": {
+  "name": "A dança",
+  "note": "A dança em oito com que a abelha diz às outras onde olhar. É o que o Hive faz: aponta quem precisa de você.",
+  "svg": "<g transform=\"rotate(-30 48 48)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M48,20 A21,28 0 1 0 48,76\"/><path d=\"M48,20 A21,28 0 1 1 48,76\"/></g><g transform=\"rotate(-30 48 48)\" fill=\"none\" stroke=\"var(--hl)\" stroke-width=\"9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M48,25 l-6,7.6 12,7.6 -12,7.6 12,7.6 -12,7.6 6,7.6\"/></g>"
+ },
+ "enxame": {
+  "name": "Enxame",
+  "note": "Muitos pontos, um chama. Diz “vários agentes ao mesmo tempo”, mas não tem silhueta própria.",
+  "svg": "<circle cx=\"48\" cy=\"48\" r=\"11\" fill=\"var(--hl)\"/><circle cx=\"22\" cy=\"30\" r=\"6.5\" /><circle cx=\"70\" cy=\"22\" r=\"5\" /><circle cx=\"80\" cy=\"50\" r=\"7\" /><circle cx=\"64\" cy=\"76\" r=\"5.5\" /><circle cx=\"30\" cy=\"70\" r=\"7.5\" /><circle cx=\"12\" cy=\"54\" r=\"4\" /><circle cx=\"44\" cy=\"16\" r=\"4.5\" /><circle cx=\"84\" cy=\"78\" r=\"3.5\" /><circle cx=\"50\" cy=\"86\" r=\"3.2\" />"
+ },
+ "vigia": {
+  "name": "O vigia",
+  "note": "O telhado e o chão da célula, sem as paredes, e o ponto no meio: um olho. Observar sem controlar.",
+  "svg": "<path d=\"M12.49,27.50L48.00,7.00L83.51,27.50M12.49,68.50L48.00,89.00L83.51,68.50\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"11\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/><circle cx=\"48\" cy=\"48\" r=\"11\" fill=\"var(--hl)\"/>"
+ },
+ "ramos": {
+  "name": "Ramos",
+  "note": "Um repositório, três worktrees, três agentes: o desenho do produto. Lembra demais um ícone de git.",
+  "svg": "<g fill=\"none\" stroke=\"currentColor\" stroke-width=\"9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M48,86V34\"/><path d=\"M48,66 C48,52 22,56 22,36\"/><path d=\"M48,66 C48,52 74,56 74,36\"/></g><circle cx=\"48\" cy=\"20\" r=\"9\"/><circle cx=\"22\" cy=\"22\" r=\"9\"/><circle cx=\"74\" cy=\"22\" r=\"9\" fill=\"var(--hl)\"/>"
+ },
+ "caixa": {
+  "name": "A caixa",
+  "note": "A colmeia de verdade do apicultor: caixas empilhadas, uma pintada. Literal; perto do logo do beehiiv.",
+  "svg": "<rect x=\"14.00\" y=\"12.00\" width=\"68.00\" height=\"11.00\" rx=\"4\"/><rect x=\"20.00\" y=\"27.00\" width=\"56.00\" height=\"17.00\" rx=\"3.5\"/><g fill=\"var(--hl)\"><rect x=\"20.00\" y=\"48.00\" width=\"56.00\" height=\"17.00\" rx=\"3.5\"/></g><path fill-rule=\"evenodd\" d=\"M23.5,69h49a3.5,3.5 0 0 1 3.5,3.5v10a3.5,3.5 0 0 1-3.5,3.5h-49a3.5,3.5 0 0 1-3.5-3.5v-10a3.5,3.5 0 0 1 3.5-3.5ZM39,79h18a2,2 0 0 1 0,4h-18a2,2 0 0 1 0-4Z\"/>"
+ },
+ "enchendo": {
+  "name": "Célula enchendo",
+  "note": "O trabalho como mel subindo na célula: vazia, enchendo, cheia. A marca é também uma medida.",
+  "svg": "<path fill-rule=\"evenodd\" d=\"M45.00,8.73A6.00,6.00 0 0 1 51.00,8.73L80.51,25.77A6.00,6.00 0 0 1 83.51,30.96L83.51,65.04A6.00,6.00 0 0 1 80.51,70.23L51.00,87.27A6.00,6.00 0 0 1 45.00,87.27L15.49,70.23A6.00,6.00 0 0 1 12.49,65.04L12.49,30.96A6.00,6.00 0 0 1 15.49,25.77ZM46.25,18.51A3.50,3.50 0 0 1 49.75,18.51L72.66,31.74A3.50,3.50 0 0 1 74.41,34.77L74.41,61.23A3.50,3.50 0 0 1 72.66,64.26L49.75,77.49A3.50,3.50 0 0 1 46.25,77.49L23.34,64.26A3.50,3.50 0 0 1 21.59,61.23L21.59,34.77A3.50,3.50 0 0 1 23.34,31.74Z\"/><path d=\"M26.78,46 Q48,53 69.22,46 L69.22,60.25 L48.00,72.50 L26.78,60.25Z\" fill=\"var(--hl)\" stroke=\"var(--hl)\" stroke-width=\"4\" stroke-linejoin=\"round\"/>"
+ },
+ "hmin": {
+  "name": "h com sinal",
+  "note": "Um h minúsculo com o ombro em ângulo de favo e o pingo do i como sinal. Marca tipográfica.",
+  "svg": "<path d=\"M22,10h13v30.5l15-8.7a10,10 0 0 1 10,0l9,5.2a10,10 0 0 1 5,8.7V86H61V50.5l-6-3.5-20,11.5V86H22Z\"/><circle cx=\"67.5\" cy=\"17\" r=\"8.5\" fill=\"var(--hl)\"/>"
+ },
+ "sete": {
+  "name": "Sete estados",
+  "note": "O favo de hoje, mas cada célula é um estado de agente. Rico como ilustração; some em tamanho pequeno.",
+  "svg": "<circle cx=\"33.75\" cy=\"23.3\" r=\"7.999999999999999\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"4.4\" stroke-dasharray=\"6.5 5.2\" stroke-linecap=\"round\"/><circle cx=\"62.25\" cy=\"23.3\" r=\"10.2\" fill=\"var(--hl)\"/><circle cx=\"19.5\" cy=\"48\" r=\"7.999999999999999\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"4.4\"/><circle cx=\"48\" cy=\"48\" r=\"7.999999999999999\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"4.4\"/><circle cx=\"48\" cy=\"48\" r=\"3.4\"/><path d=\"M66.30,40.80A3.00,3.00 0 0 1 69.30,37.80L83.70,37.80A3.00,3.00 0 0 1 86.70,40.80L86.70,55.20A3.00,3.00 0 0 1 83.70,58.20L69.30,58.20A3.00,3.00 0 0 1 66.30,55.20Z\"/><path d=\"M31.48,65.53A2.60,2.60 0 0 1 36.02,65.53L42.77,77.52A2.60,2.60 0 0 1 40.50,81.40L27.00,81.40A2.60,2.60 0 0 1 24.73,77.52Z\"/><circle cx=\"62.25\" cy=\"72.7\" r=\"7.999999999999999\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"4.4\" opacity=\".5\"/>"
+ }
+}

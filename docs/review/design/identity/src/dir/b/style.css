@@ -1,0 +1,67 @@
+@font-face{font-family:"Instrument Sans";src:url("../../../fonts/instrument-sans-latin-wdth-normal.woff2")/*@embed*/ format("woff2");font-weight:400 700;font-stretch:90%;font-style:normal;font-display:block}
+/* Direction B — "Sinal": the prototype's style sheet, injected over the app for the pictures only.
+   Two ideas (the row of agent states in the title bar, the state line on agent tabs), the state icons, no accent colour. */
+:root:root {
+  --elevation-popover: 0 2px 6px var(--shadow);
+  --elevation-dialog: 0 6px 18px var(--shadow);
+  --elevation-picker: 0 6px 18px var(--shadow-picker);
+  --elevation-bar: 0 2px 6px var(--shadow-toast);
+  --firm: var(--tree-line);
+  --duration-spin: 1.6s;
+}
+
+/* ── no accent colour: selection is a neutral fill and a 1 px rail in the text colour ── */
+.tree-row[data-selected="true"] { box-shadow: inset 1px 0 0 var(--text); }
+.secondary { background: transparent; box-shadow: inset 0 0 0 1px var(--firm); }
+.secondary:hover { background: var(--hover); }
+.primary { font-weight: 600; }
+.primary:focus-visible, .secondary:focus-visible { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--focus); }
+a { text-decoration: underline; text-underline-offset: 2px; color: var(--text); }
+.connection[data-status="connected"] .connection-dot { background: var(--text-3); }
+/* amber is the person's turn only: checks still running take the blue of "modified" */
+.pull-checks[data-state="running"] { color: var(--git-modified); }
+
+/* ── shape: what floats has a firm 1 px border and a short shadow ── */
+.dialog, .select-list, .context-menu, .toast, .connection-block [role="alertdialog"] { border-color: var(--firm); }
+.dialog header { border-bottom-color: var(--border); }
+
+/* ── the state line of an agent: the label is never cut and the numbers on the right are never clipped ── */
+.state-line { align-items: baseline; gap: 5px; font-size: 11.5px; }
+.state-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.state-meta { flex: 1 1 0; }
+.state-ctx { flex: none; }
+.state-label[data-state^="waiting_"], .state-label[data-state="error"] { font-weight: 600; }
+.state-label[data-state="waiting_permission"], .state-label[data-state="waiting_plan"], .state-label[data-state="waiting_answer"] { color: var(--state-permission); }
+.state-label[data-state="waiting_you"] { color: var(--state-you); }
+.state-label[data-state="error"] { color: var(--state-error); }
+
+/* ── the state icons ── */
+.state-icon { overflow: visible; }
+.state-icon[data-state="working"] { animation: none; }
+.state-icon[data-state="working"] .lamp-arc { transform-origin: 8px 8px; animation: hive-spin var(--duration-spin) linear infinite; }
+:root:not([data-focused]) .state-icon .lamp-arc { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .state-icon .lamp-arc { animation: none; } }
+
+/* ── new: the state line on an agent's tab (2 px). It appears only when that tab's agent calls you (amber, orange) or failed (red).
+   A line on a tab never means "active": the active tab is the one in the pane's colour. ── */
+.tab[data-rule="waiting_permission"], .tab[data-rule="waiting_plan"], .tab[data-rule="waiting_answer"] { --rule: var(--state-permission); }
+.tab[data-rule="waiting_you"] { --rule: var(--state-you); }
+.tab[data-rule="error"] { --rule: var(--state-error); }
+.tab[data-rule^="waiting_"], .tab[data-rule="error"] { box-shadow: inset 0 2px 0 var(--rule); }
+.tab { border-right-color: var(--border); }
+
+/* the version is a literal: mono, so its dots keep a cell each at any size */
+.app-version { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0; }
+
+/* ── new: the row of agent states in the title bar (one icon per agent of the space, the most urgent first) ── */
+.titlebar-space { display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; }
+.pulse { display: flex; align-items: center; }
+.pulse-cell { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 2px; }
+.pulse-cell > svg { width: 12px; height: 12px; }
+.pulse-sep { width: 1px; height: 12px; margin: 0 5px; background: var(--tree-line); }
+
+/* ── the empty window: one line and one action ── */
+.empty-state-content:not(.centered) > svg, .empty-state-content:not(.centered) p, .empty-state-content:not(.centered) .empty-state-example { display: none; }
+
+/* the logo rule (section 3): the mark is not decoration inside the window */
+.titlebar-brand > svg,.empty-state-content > svg{display:none !important}

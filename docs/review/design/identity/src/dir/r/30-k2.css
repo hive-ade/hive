@@ -1,0 +1,115 @@
+/* ── K2 (33.2, round 2): context menus, the bell's list, toasts, the empty screens, the lost service.
+   Three details only: the plain line (.r-fact), frame and pane (.r-strip), the state cell leads. ── */
+
+/* 1 · Context menu: a small pane, text only. It starts by naming what was clicked. */
+.context-menu{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);padding:4px;min-width:212px;max-width:320px;box-shadow:var(--elevation-popover)}
+.context-menu:not(.inbox) [role="menuitem"] > svg:not(.state-icon){display:none}
+.context-menu [role="menuitem"],.context-menu [role="menuitemcheckbox"]{height:26px;padding:0 10px;gap:8px;border-radius:var(--radius-sm);font-size:13px;color:var(--text)}
+.context-menu [role="menuitemcheckbox"] > svg{order:2;margin-left:auto;color:var(--text-2)}
+.context-menu .danger:not(:disabled),.context-menu .danger:not(:disabled) > svg{color:var(--text)}
+.context-menu [role="menuitem"]:disabled{color:var(--text-4)}
+.context-menu hr{margin:4px 6px;border-top-color:var(--border-subtle)}
+.context-menu kbd{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;margin-left:auto;padding:0 4px;border:1px solid var(--border);border-radius:3px;background:transparent;font:400 11px/1 var(--font-sans);color:var(--text-3)}
+.context-menu > .k2-subject{margin:-4px -4px 4px;padding:7px 14px 8px;border-bottom:1px solid var(--border-subtle);border-radius:5px 5px 0 0;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:7px;row-gap:1px;align-items:center}
+.k2-subject .k2-name{grid-column:2;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 13px/18px var(--font-sans);color:var(--text)}
+.k2-subject .k2-name:first-child{grid-column:1/-1}
+.k2-subject .k2-name[data-kind="worktree"]{font:500 12.5px/18px var(--font-mono);letter-spacing:0}
+.k2-subject .r-fact{grid-column:1/-1;direction:rtl;text-align:left}
+.k2-subject .state-icon{flex:none}
+.k2-run{display:inline-flex;align-items:baseline;gap:7px}
+.k2-verb{color:var(--text-2)}
+.k2-lit{font:400 12px/1 var(--font-mono);color:var(--text);letter-spacing:0}
+
+/* 2 · The bell's list: what is pending now, in the tree row's grammar, then the log of what called. */
+.context-menu.inbox{width:400px;max-width:calc(100vw - 16px)}
+.inbox > .k2-subject{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.inbox > .k2-subject .k2-next{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-3);white-space:nowrap}
+.inbox [role="menuitem"]{height:28px}
+.inbox [role="menuitem"] .label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inbox .inbox-meta{margin-left:auto;padding-left:10px;font-size:12px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.inbox .k2-since{flex:none;min-width:22px;text-align:right;font-size:12px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.inbox [data-k2="pending"] .label{font-weight:500}
+.inbox [data-k2="pending"] .inbox-meta{color:var(--text-2)}
+.inbox [data-k2="log"] .label{color:var(--text-2)}
+.inbox .inbox-mention,.inbox .inbox-terminal,.inbox .usage-alert-icon{color:var(--text-3)}
+
+/* 3 · Toast, redone (the human, 2026-12-20: "quero que o toast seja melhorado também, sem cara de IA, ficou ruim
+   da forma atual"; the block attached to the status bar is dropped).
+   Where 10.3 puts it: the bottom-right corner, above the status bar, detached; the newest at the bottom, at most
+   three, today's lifetimes. Each one is the same object as a menu: the pane's surface, one hairline, the family's
+   small radius, the menu's shadow, the interface's 13 px.
+   One grammar: [the state cell, only when the notice is about an agent] the message / the literal on its own line
+   (a reason the system gave, a path: mono, quieter, wraps, selectable) [an action] [x].
+   The kind is carried without colour: an error's message is set in 600 and it stays; a confirmation is regular
+   and leaves by itself. No stripe, no icon, no tint, no time stamp. */
+.toasts{right:12px;bottom:calc(var(--status-h) + 8px);gap:6px;align-items:flex-end;width:auto;padding:0;background:none;border:0;border-radius:0;overflow:visible}
+.toasts .toast,.toasts .toast[data-kind]{box-sizing:border-box;width:360px;max-width:calc(100vw - 24px);display:grid;grid-template-columns:minmax(0,1fr) auto auto;column-gap:8px;align-items:start;padding:8px 6px 8px 12px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:var(--elevation-popover);font-size:13px;line-height:18px;color:var(--text);text-align:left}
+.toasts .toast:has(> .state-icon){grid-template-columns:auto minmax(0,1fr) auto auto}
+.toasts .toast > .state-icon{margin-top:4px}
+.toasts .toast-text{min-width:0;padding-top:2px;overflow-wrap:anywhere}
+.toasts .ov-msg{display:block}
+.toasts .toast[data-kind="error"] .ov-msg{font-weight:600}
+.toasts .ov-lit{display:block;margin-top:2px;font:400 12px/17px var(--font-mono);letter-spacing:0;color:var(--text-2);overflow-wrap:break-word}
+.toasts .ov-more{display:block;margin-top:2px;color:var(--text-2)}
+.toasts .toast[data-kind="info"] .ov-lit{display:inline;margin:0}
+.toasts .toast-close{width:22px;height:22px;border-radius:var(--radius-sm);color:var(--text-2)}
+.toasts .toast-close:hover{background:var(--hover);color:var(--text)}
+.toasts .toast-action{height:22px;padding:0 8px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:12.5px;font-weight:500;color:var(--text);text-decoration:none}
+.toasts .toast-action:hover{background:var(--hover)}
+.toasts .toast[data-kind="update"]{padding-right:8px}
+.toasts .toast[data-kind="update"] .toast-text{font-variant-numeric:tabular-nums}
+@keyframes ov-in{from{opacity:0;transform:translateY(4px)}}
+@keyframes ov-out{to{opacity:0}}
+.toasts .toast[data-kind]{animation:ov-in 140ms cubic-bezier(.2,0,0,1)}
+.toasts .toast[data-kind="info"]{animation:ov-in 140ms cubic-bezier(.2,0,0,1),ov-out 120ms ease-in calc(var(--toast-life) - 120ms) forwards}
+@media (prefers-reduced-motion:reduce){.toasts .toast[data-kind]{animation-name:ov-still}.toasts .toast[data-kind="info"]{animation-name:ov-still,ov-out}}
+@keyframes ov-still{from{opacity:0}}
+
+/* 4 · Empty screens: at the pane's reading position, no mark, facts in rows. */
+.empty-state{align-items:flex-start;justify-content:flex-start;padding:44px 48px;overflow:auto}
+.empty-state-content,.empty-state-content.centered{width:540px;max-width:100%;align-items:flex-start;text-align:left;gap:14px}
+.empty-state-content > svg{display:none}
+.empty-state h2,.empty-state .k2-title{margin:0 0 4px;font:600 17px/24px var(--font-sans);letter-spacing:-.01em;color:var(--text)}
+.empty-state p{font-size:13px;line-height:19px;color:var(--text-2)}
+.empty-state-example{display:flex;flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:6px;padding-top:0;border-top:0;font-size:12px;color:var(--text-3)}
+.empty-state-example code{font-size:11.5px;color:var(--text-2)}
+.k2-rows{align-self:stretch;margin:6px 0 0;display:grid;grid-template-columns:132px minmax(0,1fr);border-top:1px solid var(--border-subtle)}
+.k2-rows dt,.k2-rows dd{margin:0;min-height:28px;box-sizing:border-box;padding:5px 0;border-bottom:1px solid var(--border-subtle);font-size:13px;line-height:18px}
+.k2-rows dt{color:var(--text-3)}
+.k2-rows dd{min-width:0;color:var(--text)}
+.k2-rows dd.r-fact{font-size:12px;line-height:18px;color:var(--text);white-space:nowrap}
+.k2-rows dd small{font-size:inherit;color:var(--text-3)}
+.k2-rows .k2-add{color:var(--diff-added)}
+.k2-rows .k2-del{color:var(--diff-removed)}
+.k2-legend{align-self:stretch;margin-top:14px}
+.k2-legend h3{margin:0;padding-bottom:7px;border-bottom:1px solid var(--border-subtle);font:500 13px/18px var(--font-sans);color:var(--text-2)}
+.k2-legend ul{margin:0;padding:6px 0 0;list-style:none}
+.k2-legend li{display:grid;grid-template-columns:14px 190px minmax(0,1fr);column-gap:10px;align-items:center;height:24px;font-size:13px}
+.k2-legend li.k2-gap{margin-top:8px}
+.k2-legend li span{color:var(--text)}
+.k2-legend li small{font-size:12.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 5 · The lost service: the scrim is the frame's colour, the alert a small pane; the reason is the plain line. */
+.connection-block{padding-top:96px;background:color-mix(in srgb,var(--bar) 84%,transparent)}
+.connection-block [role="alertdialog"]{width:540px;padding:0;overflow:hidden;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:var(--elevation-dialog);color:var(--text-2)}
+.connection-block h2{margin:0;padding:14px 16px 12px;font:600 14px/20px var(--font-sans);color:var(--text)}
+.connection-block dl,.connection-block dl.k2-rows{margin:0 16px;display:grid;grid-template-columns:132px minmax(0,1fr);gap:0;border-top:1px solid var(--border-subtle)}
+.connection-block dl dt,.connection-block dl dd{margin:0;min-height:28px;box-sizing:border-box;padding:5px 0;border-bottom:1px solid var(--border-subtle);font:400 13px/18px var(--font-sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.connection-block dl dt{color:var(--text-3)}
+.connection-block dl dd{color:var(--text)}
+.connection-block dl dd.r-fact,.connection-block dl dd code{font:400 12px/18px var(--font-mono);letter-spacing:0;color:var(--text)}
+.connection-block dl dd small{font-size:inherit;color:var(--text-3)}
+.connection-block p{margin:0;padding:12px 16px 0;font-size:13px;line-height:19px}
+.connection-block p:last-of-type{padding-bottom:14px}
+.connection-block pre{margin:10px 16px 0}
+.connection-block .actions{margin:0;padding:8px 10px 8px 16px;display:flex;align-items:center;justify-content:space-between;gap:16px;background:var(--bar);border-top:1px solid var(--border-subtle)}
+.connection-block .actions .r-fact{min-width:0}
+.connection-block .actions .primary{margin-left:auto}
+.connection-block .actions kbd{margin-left:8px}
+
+/* the status bar says it with shape and words, not with red or amber: filled is connected, hollow is not */
+.connection-dot{box-sizing:border-box}
+.connection[data-status="connected"] .connection-dot{background:var(--text-3)}
+.connection[data-status="connecting"] .connection-dot,.connection[data-status="installing"] .connection-dot,.connection[data-status="reconnecting"] .connection-dot{background:transparent;border:1.5px solid var(--text-2)}
+.connection[data-status="version_mismatch"] .connection-dot,.connection[data-status="disconnected"] .connection-dot{background:transparent;border:1.5px solid var(--text)}
+.connection[data-status="version_mismatch"] .connection-state,.connection[data-status="disconnected"] .connection-state{color:var(--text);font-weight:600}

@@ -1,0 +1,148 @@
+@font-face{font-family:"Inter";src:url("../../../fonts/inter-latin-wght-normal.woff2")/*@embed*/ format("woff2");font-weight:100 900;font-style:normal;font-display:block}
+@font-face{font-family:"Geist Mono";src:url("../../../fonts/geist-mono-latin-wght-normal.woff2")/*@embed*/ format("woff2");font-weight:100 900;font-style:normal;font-display:block}
+:root{--d-check:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M3.6%2C8.4l2.9%2C2.9%205.9-6.6%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E")}
+/* Direction D — Moderna: the prototype skin on today's layout. One structural idea: the working area is an inset pane. */
+:root:root{--ring-gap:2px;--duration-quick:140ms;--ease:cubic-bezier(.25,.46,.45,.94);
+  --elevation-popover:0 1px 2px var(--shadow-toast),0 8px 24px var(--shadow);
+  --elevation-dialog:0 2px 6px var(--shadow-toast),0 20px 56px var(--shadow);
+  --elevation-picker:0 2px 6px var(--shadow-toast),0 20px 56px var(--shadow);
+  --elevation-bar:0 1px 2px var(--shadow-toast),0 8px 24px var(--shadow);
+  --bar-h:36px;--row-project-h:28px;--row-worktree-h:24px;--row-subagent-h:20px;
+  --indent-project:2px;--indent-worktree:16px;--indent-agent:36px;--indent-subagent:52px}
+body{font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;letter-spacing:0}
+
+/* the window: title bar, sidebar and status bar are one surface, with no rules between them */
+.titlebar{background:var(--bar);border-bottom:0}
+.titlebar-brand{gap:7px;color:var(--text);font-size:13px;font-weight:600;letter-spacing:-.005em}
+.titlebar-brand svg{width:16px;height:16px;color:var(--text-3)}
+.titlebar:has(.pending-bell[data-pending="true"]) .titlebar-brand svg{--hl:var(--amber-edge)}
+.statusbar{background:var(--bar);border-top:0;color:var(--text-3)}
+.sidebar{background:var(--bar);border-right:0}
+.sidebar > .bar{border-bottom:0}
+.main{padding-right:8px}
+
+/* the working area: one inset pane, one level only */
+.terminals{background:var(--bg);border:1px solid var(--border-subtle);border-radius:var(--radius-lg);overflow:hidden}
+.main > .terminals:not(:last-child){border-right:0;border-radius:var(--radius-lg) 0 0 var(--radius-lg)}
+.right-panel{background:var(--bg);border:1px solid var(--border-subtle);border-radius:0 var(--radius-lg) var(--radius-lg) 0}
+.right-panel.view-closed{border-left:0}
+.right-panel > .bar{border-bottom-color:var(--border-subtle);color:var(--text);font-size:13px;font-weight:500}
+.panel-rail{border-left-color:var(--border-subtle);align-items:center;padding-top:3px;gap:2px}
+.panel-rail [role="tab"]{width:28px;height:28px;border:0;border-radius:var(--radius);color:var(--text-3)}
+.panel-rail [role="tab"][aria-selected="true"]{background:var(--selected);color:var(--text);border:0}
+
+/* tabs: quiet rounded tabs inside the pane; the active one is a neutral fill */
+.terminals > .bar{background:transparent;border-bottom:1px solid var(--border-subtle);padding:0 4px}
+.tabs{align-items:center;gap:2px}
+.tab{height:28px;border-right:0;border-radius:var(--radius);padding:0 4px 0 9px;color:var(--text-3)}
+.tab:hover{background:var(--hover);color:var(--text-2)}
+.tab[data-active="true"]{background:var(--selected);color:var(--text)}
+.tabs > .ghost{width:28px;height:28px;border-radius:var(--radius)}
+.tab-close{width:20px;height:20px;border-radius:var(--radius-sm)}
+.tab-close:hover{background:var(--selected-hover)}
+
+/* the tree: rows inset 4 px with today's text positions; three levels of type: project quiet, worktree mono, agent first */
+.sidebar-tree{padding:0 4px 4px;overflow-x:hidden}
+.sidebar,.titlebar,.statusbar,.tab,.right-panel > .bar,.dialog,.context-menu,.select-list,.toast{letter-spacing:-.01em}
+.tree-row{border-radius:var(--radius)}
+.tree-row.project{padding:0 2px 0 var(--indent-project)}
+.tree-row.worktree{padding-right:2px}
+.tree-row.agent{padding:4px 2px 4px var(--indent-agent)}
+.agent .row-main{gap:6px}
+.state-line{gap:5px}
+.agent-lines{gap:2px}
+.project .label{color:var(--text-2);font-size:12px;font-weight:500}
+.worktree .label{color:var(--text-2);font-weight:400}
+.agent .label{color:var(--text);font-weight:500}
+.agent .state-label[data-state]{color:var(--text-3)}
+.agent .state-label[data-state^="waiting"],.agent .state-label[data-state="error"]{color:var(--text)}
+.agent .state-label[data-state][data-muted]{color:var(--text-3)}
+
+/* the state glyphs: 1:1 at 14 px. Neutral rings; amber when it is your turn; red on error. Never by colour alone */
+.state-icon{overflow:visible;--g-base:var(--state-ended);--g-lit:var(--text);--g-fill:var(--amber);--g-edge:var(--amber-edge);--g-ink:var(--error-ink)}
+.state-icon[data-state="working"]{animation:none}
+.state-icon[data-state="error"]{--g-fill:var(--state-error);--g-edge:var(--state-error)}
+.state-icon[data-state][data-muted]{--g-fill:var(--text-3);--g-edge:var(--text-3);--g-lit:var(--text-3)}
+.state-icon .d-seg{animation:d-chase 1.5s linear infinite}
+.state-icon .d-seg:nth-child(2){animation-delay:-1.25s}.state-icon .d-seg:nth-child(3){animation-delay:-1s}.state-icon .d-seg:nth-child(4){animation-delay:-.75s}
+.state-icon .d-seg:nth-child(5){animation-delay:-.5s}.state-icon .d-seg:nth-child(6){animation-delay:-.25s}
+@keyframes d-chase{0%{stroke:var(--g-lit)}45%,100%{stroke:var(--g-base)}}
+:root:not([data-focused]) .state-icon .d-seg{animation-play-state:paused}
+@media (prefers-reduced-motion:reduce){.state-icon .d-seg{animation:none}.state-icon .d-seg:first-child{stroke:var(--g-lit)}}
+
+/* the pending count: the number itself, in amber; no badge */
+.pending-bell{width:auto;padding:0 7px;gap:5px}
+.pending-bell[data-pending="true"]{color:var(--text-2)}
+.pending-bell:not(:disabled):hover{background:var(--hover)}
+.pending-count{position:static;min-width:0;height:auto;padding:0;border-radius:0;box-shadow:none;background:none;color:var(--amber-edge);font:600 12px/1 var(--font-sans)}
+
+/* buttons: neutral inverse, hairline, ghost */
+.primary{font-weight:500}
+.primary kbd{background:transparent;color:inherit}
+.secondary{background:transparent;box-shadow:inset 0 0 0 1px var(--border)}
+.secondary:hover{background:var(--hover)}
+.primary:focus-visible{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--focus)}
+.secondary:focus-visible{box-shadow:inset 0 0 0 1px var(--border),0 0 0 2px var(--panel),0 0 0 4px var(--focus)}
+.empty-state .primary:focus-visible{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--focus)}
+.empty-state .primary{height:28px}
+kbd{font-family:var(--font-sans);font-size:11px;line-height:16px;padding:0 4px;border:0;border-radius:var(--radius-sm);background:var(--hover);color:var(--text-2)}
+.picker-hints kbd{color:var(--text-2)}
+/* a shortcut at the end of a row is plain text; the key cap stays where the key is the subject (hints, tooltips) */
+.palette .picker-row kbd,.context-menu kbd{background:transparent;padding:0;color:var(--text-3)}
+
+/* fields */
+.field input,.select-trigger,.files-search-field,.settings-body .field textarea,.dialog-body .field textarea{border-color:var(--border);font-family:var(--font-sans);font-size:13px}
+.field input:focus,.select-trigger:focus-visible,.select-trigger[aria-expanded="true"],.files-search-field:focus-within,.settings-body .field textarea:focus,.dialog-body .field textarea:focus{border-color:var(--text-3);box-shadow:0 0 0 1px var(--text-3)}
+.space-select .select-trigger[aria-expanded="true"],.pulls-bar .select-trigger[aria-expanded="true"]{border-color:transparent;box-shadow:none;background:var(--selected)}
+.select-list,.context-menu{border-color:var(--border)}
+.select-list [role="option"][data-active="true"]{background:var(--selected)}
+.segmented{height:26px;padding:2px;gap:2px;border:0;border-radius:var(--radius);background:var(--hover);overflow:visible}
+.files-search .segmented{height:26px;padding:2px}
+.segmented button{border-radius:var(--radius-sm);color:var(--text-3)}
+.segmented button + button{border-left:0}
+.segmented button[aria-pressed="true"]{background:var(--bg);color:var(--text)}
+
+/* checkboxes: ours, neutral */
+:root input[type="checkbox"]{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:14px;height:14px;min-width:0;padding:0;box-shadow:none;margin:0;flex:none;border-radius:4px;border:1px solid var(--text-4);background:transparent;display:inline-grid;place-content:center;vertical-align:-2px;transition:background-color 120ms var(--ease),border-color 120ms var(--ease)}
+:root input[type="checkbox"]::after{content:"";width:12px;height:12px;background:var(--on-accent);-webkit-mask:var(--d-check) center/contain no-repeat;mask:var(--d-check) center/contain no-repeat;opacity:0;transition:opacity 120ms var(--ease)}
+:root input[type="checkbox"]:checked{background:var(--accent);border-color:var(--accent)}
+:root input[type="checkbox"]:checked::after{opacity:1}
+:root input[type="checkbox"]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+/* headings in sentence case, never uppercase */
+.settings-group h3,.scripts-group h3,.comments-title,.pulls-head,.terminal-permission-state{text-transform:none;letter-spacing:0;font-size:12px;font-weight:600;color:var(--text-2)}
+
+/* dialogs, menus, toasts: the only things that float, one shadow recipe */
+.dialog{border-color:var(--border)}
+.dialog header{border-bottom:0;height:44px}
+.dialog h2{font-size:14px;font-weight:600;letter-spacing:-.006em}
+.dialog footer{border-top-color:var(--border-subtle)}
+.picker-search{border-bottom-color:var(--border-subtle);height:42px}
+.picker-name{font-family:var(--font-sans);font-size:13px}
+.picker-heading{color:var(--text-3)}
+.context-menu [role="menuitem"]:hover:not(:disabled),.context-menu [role="menuitemcheckbox"]:hover{background:var(--selected)}
+.toast,.toast[data-kind]{border:1px solid var(--border);border-radius:var(--radius-md)}
+.toast-action{color:var(--text);font-weight:500}
+
+/* the empty state: one line, one action, the small mark in one colour */
+.empty-state-content > svg{width:24px;height:24px;color:var(--text-4)}
+.empty-state-example{display:none}
+.empty-state-content{gap:12px}
+.empty-state h2{font-size:15px;font-weight:600;letter-spacing:-.01em}
+
+/* amber means one thing; what is merely a warning or in progress is neutral */
+.connection[data-status="connected"] .connection-dot{background:var(--text-3)}
+.pull-checks[data-state="running"]{color:var(--text-2)}
+.connection[data-status="reconnecting"] .connection-dot,.connection[data-status="connecting"] .connection-dot{background:var(--text-2)}
+.tab-progress,.tab-progress[data-state="paused"]{--fill:var(--text-2)}
+.conflict-banner,.folder-warning,.field-warning,.usage-alert-icon,.notes,.scripts-problem,.code-status[data-state="crashed"],.grammar-stopped,.plugin-view-error-icon,.statusbar .hosts-item[data-warning],.statusbar .not-logged-in-mark,.statusbar .not-logged-in-mark:hover:not(:disabled),.tab-badge.warn{color:var(--text)}
+.tab-badge.warn{border-color:var(--text-3)}
+.session-usage[data-warning] .usage-arc{stroke:var(--text)}
+.markdown a,button.link,.comment-where,.drive-action,.update-button,.inbox-mention{text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+
+/* motion: 140 ms ease-out on hover and press; nothing loops but a working agent */
+.tree-row,.tab,.ghost,.primary,.secondary,.picker-row,.settings-section,.panel-rail [role="tab"],.context-menu [role="menuitem"],.segmented button{transition:background-color var(--duration-quick) var(--ease),color var(--duration-quick) var(--ease)}
+@media (prefers-reduced-motion:reduce){.tree-row,.tab,.ghost,.primary,.secondary,.picker-row,.settings-section,.panel-rail [role="tab"],.context-menu [role="menuitem"],.segmented button,:root input[type="checkbox"],:root input[type="checkbox"]::after{transition:none}}
+:root[data-appearance="dark"] .titlebar,:root[data-appearance="dark"] .sidebar,:root[data-appearance="dark"] .statusbar{--hover:#242425;--selected:#2c2d2e;--selected-hover:#343536}
+:root[data-appearance="dark"] .terminals,:root[data-appearance="dark"] .right-panel{--hover:#303132;--selected:#383839;--selected-hover:#404041}
+:root[data-appearance="light"] .terminals,:root[data-appearance="light"] .right-panel{--hover:#f0f1f2;--selected:#e7e7e8;--selected-hover:#dddedf}

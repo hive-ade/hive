@@ -1,0 +1,26 @@
+{
+  "name": "Tide",
+  "appearance": "dark",
+  "colors": {
+    "bg": "#0f2a33", "panel": "#143540", "bar": "#0b2027", "hover": "#1a3f4b", "selected": "#214c5a",
+    "selected-hover": "#275868", "border": "#2c5a69", "border-subtle": "#1d4552", "tree-line": "#2f6171",
+    "focus": "#ff8f70", "accent": "#ff8f70", "accent-hover": "#ffa58b", "accent-disabled": "#3a4d52",
+    "on-accent": "#0b2027", "on-accent-border": "#0b202759",
+    "text": "#e6f1f2", "text-2": "#b5cdd1", "text-3": "#8fb0b6", "text-4": "#5f858c",
+    "match": "#ff8f704d", "backdrop": "#0612168c", "editor-selection": "#214c5a"
+  },
+  "states": {
+    "permission": "#ff7ab8", "you": "#c9a0ff", "error": "#ff5f56", "working": "#5ad1e6",
+    "subagents": "#7aa2ff", "idle": "#7fd69b", "ended": "#7d9aa0"
+  },
+  "git": { "modified": "#e8c66a", "added": "#7fd69b", "deleted": "#ff7a70", "renamed": "#5ad1e6" },
+  "terminal": {
+    "cursor": "#ff8f70", "selection": "#214c5a",
+    "black": "#0b2027", "red": "#ff7a70", "green": "#7fd69b", "yellow": "#e8c66a", "blue": "#7aa2ff",
+    "magenta": "#ff7ab8", "cyan": "#5ad1e6", "white": "#b5cdd1",
+    "bright-black": "#6f949b", "bright-red": "#ff9a92", "bright-green": "#a3e6b8", "bright-yellow": "#f2d98f",
+    "bright-blue": "#a3bdff", "bright-magenta": "#ffa3cf", "bright-cyan": "#8fe1f0", "bright-white": "#e6f1f2"
+  },
+  "fonts": { "ui": { "family": "\"Avenir Next\", system-ui, sans-serif" } },
+  "radius": { "sm": 0, "base": 0, "md": 0, "lg": 0 }
+}

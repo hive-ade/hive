@@ -1,0 +1,27 @@
+// Dumps the DOM of the main scene's chrome (direction B's exploration; headless).
+import { createRequire } from "node:module";
+import { writeFileSync } from "node:fs";
+const require = createRequire("@WT@/package.json");
+const { webkit } = require("@playwright/test");
+const browser = await webkit.launch({ headless: true });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+await page.goto("http://localhost:1875/?mock=states");
+await page.waitForSelector(".tree-row.agent");
+await page.waitForTimeout(500);
+const trim = (h) => h.replace(/ d="[^"]{60,}"/g, ' d="…"').replace(/<path[^>]*>(<\/path>)?/g, "<path/>");
+const grab = async (sel) => trim(await page.locator(sel).first().evaluate((e) => e.outerHTML));
+let out = "";
+for (const sel of ["header.titlebar", "nav .bar", ".sidebar-tree > ul > li:first-child", "footer.statusbar"]) out += `\n\n===== ${sel}\n` + (await grab(sel).catch((e) => String(e)));
+await page.goto("http://localhost:1875/");
+await page.waitForSelector(".tree-row.worktree");
+await page.getByRole("navigation", { name: "Projects" }).getByRole("button", { name: "fix-login", exact: true }).first().click();
+await page.getByTitle("New terminal or file").click();
+await page.getByRole("menuitem", { name: "Terminal" }).click();
+await page.waitForTimeout(400);
+await page.keyboard.type("claude"); await page.keyboard.press("Enter");
+await page.keyboard.type("state waiting_permission"); await page.keyboard.press("Enter");
+await page.waitForTimeout(500);
+for (const sel of [".terminals > .bar", ".terminals", "aside"]) out += `\n\n===== ${sel}\n` + (await grab(sel).catch((e) => String(e))).slice(0, 6000);
+writeFileSync("@ROOT@/identity-src/dir/b/dom.txt", out);
+await browser.close();
+console.log("ok", out.length);

@@ -1,0 +1,177 @@
+{
+ "plex": {
+  "kind": "sans",
+  "name": "IBM Plex Sans",
+  "family": "T Plex Sans",
+  "css": "",
+  "note": "hoje"
+ },
+ "inter": {
+  "kind": "sans",
+  "name": "Inter",
+  "family": "T Inter",
+  "css": "",
+  "note": ""
+ },
+ "atkinson": {
+  "kind": "sans",
+  "name": "Atkinson Hyperlegible Next",
+  "family": "T Atkinson",
+  "css": "",
+  "note": ""
+ },
+ "instrument": {
+  "kind": "sans",
+  "name": "Instrument Sans",
+  "family": "T Instrument",
+  "css": "",
+  "note": ""
+ },
+ "instrument90": {
+  "kind": "sans",
+  "name": "Instrument Sans, largura 90",
+  "family": "T Instrument",
+  "css": "font-stretch:90%",
+  "note": ""
+ },
+ "geist": {
+  "kind": "sans",
+  "name": "Geist",
+  "family": "T Geist",
+  "css": "",
+  "note": ""
+ },
+ "mona": {
+  "kind": "sans",
+  "name": "Mona Sans",
+  "family": "T Mona",
+  "css": "",
+  "note": ""
+ },
+ "hubot": {
+  "kind": "sans",
+  "name": "Hubot Sans",
+  "family": "T Hubot",
+  "css": "",
+  "note": ""
+ },
+ "recursive": {
+  "kind": "sans",
+  "name": "Recursive Sans",
+  "family": "T Recursive",
+  "css": "font-variation-settings:'MONO' 0,'CASL' 0,'CRSV' 0",
+  "note": ""
+ },
+ "public": {
+  "kind": "sans",
+  "name": "Public Sans",
+  "family": "T Public",
+  "css": "",
+  "note": ""
+ },
+ "redhat": {
+  "kind": "sans",
+  "name": "Red Hat Text",
+  "family": "T RedHat",
+  "css": "",
+  "note": ""
+ },
+ "hanken": {
+  "kind": "sans",
+  "name": "Hanken Grotesk",
+  "family": "T Hanken",
+  "css": "",
+  "note": ""
+ },
+ "figtree": {
+  "kind": "sans",
+  "name": "Figtree",
+  "family": "T Figtree",
+  "css": "",
+  "note": ""
+ },
+ "albert": {
+  "kind": "sans",
+  "name": "Albert Sans",
+  "family": "T Albert",
+  "css": "",
+  "note": ""
+ },
+ "schibsted": {
+  "kind": "sans",
+  "name": "Schibsted Grotesk",
+  "family": "T Schibsted",
+  "css": "",
+  "note": ""
+ },
+ "familjen": {
+  "kind": "sans",
+  "name": "Familjen Grotesk",
+  "family": "T Familjen",
+  "css": "",
+  "note": ""
+ },
+ "suse": {
+  "kind": "sans",
+  "name": "SUSE",
+  "family": "T SUSE",
+  "css": "",
+  "note": ""
+ },
+ "onest": {
+  "kind": "sans",
+  "name": "Onest",
+  "family": "T Onest",
+  "css": "",
+  "note": ""
+ },
+ "funnel": {
+  "kind": "sans",
+  "name": "Funnel Sans",
+  "family": "T Funnel",
+  "css": "",
+  "note": ""
+ },
+ "host": {
+  "kind": "sans",
+  "name": "Host Grotesk",
+  "family": "T Host",
+  "css": "",
+  "note": ""
+ },
+ "rethink": {
+  "kind": "sans",
+  "name": "Rethink Sans",
+  "family": "T Rethink",
+  "css": "",
+  "note": ""
+ },
+ "hivemono": {
+  "kind": "mono",
+  "name": "Hive Mono",
+  "family": "T Hive Mono",
+  "css": "",
+  "note": "hoje, terminal e c\u00f3digo"
+ },
+ "plexmono": {
+  "kind": "mono",
+  "name": "IBM Plex Mono",
+  "family": "T Plex Mono",
+  "css": "",
+  "note": "hoje, nomes de branch na interface"
+ },
+ "geistmono": {
+  "kind": "mono",
+  "name": "Geist Mono",
+  "family": "T Geist Mono",
+  "css": "",
+  "note": ""
+ },
+ "atkinsonmono": {
+  "kind": "mono",
+  "name": "Atkinson Hyperlegible Mono",
+  "family": "T Atkinson Mono",
+  "css": "",
+  "note": ""
+ }
+}

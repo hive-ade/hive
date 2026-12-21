@@ -1,0 +1,90 @@
+<!-- status: ok -->
+<h3 id="r-temas">Sob outro tema: o que é da identidade e o que é do tema</h3>
+<p class="rt-lead">A página dizia que “um arquivo de tema continua podendo trocar tudo”, e nunca mostrou. A revisão cobrou. Aqui estão a recomendada e a direção D sob o One Dark, sob o One Light e sob um tema de usuário, com a mesma folha de estilo e nenhum ajuste por tema.</p>
+<div class="note"><p><b>O que se vê.</b> A construção, as formas das células e a estrutura dos componentes passam por qualquer tema. As cores não: sob o One Dark os estados voltam a ter as sete cores do One Dark, o amarelo volta a aparecer no git e nos avisos, e a letra volta a ser a IBM Plex Sans. “Três cores” e “âmbar só quando um agente precisa de você” são propriedades do par <b>Hive Dark / Hive Light</b>, não da identidade.</p></div>
+
+<h4>A recomendada: a janela principal sob quatro temas</h4>
+<div class="grid g2"><figure class="shot"><img src="img/r/t-own-main-dark.webp" alt="A recomendada no tema Hive Dark" loading="lazy"><figcaption><b>Hive Dark</b>, o tema da própria direção. Três cores de estado; âmbar só em quem precisa de você.</figcaption></figure><figure class="shot"><img src="img/r/t-one-main-dark.webp" alt="A recomendada sob One Dark" loading="lazy"><figcaption><b>One Dark</b>, o escuro de fábrica de hoje. A construção e as formas ficam; as cores, a letra e os raios são os do One Dark.</figcaption></figure><figure class="shot"><img src="img/r/t-one-main-light.webp" alt="A recomendada sob One Light" loading="lazy"><figcaption><b>One Light</b>, o claro de fábrica de hoje.</figcaption></figure><figure class="shot"><img src="img/r/t-user-main-dark.webp" alt="A recomendada sob o tema de exemplo Tide" loading="lazy"><figcaption><b>Tide</b>, um arquivo de tema de usuário feito para este teste: outras cores em tudo, outra letra, cantos retos.</figcaption></figure></div>
+<p class="rt-cap">Quatro capturas da mesma tela, com a mesma folha de estilo. Capturas feitas com todas as camadas da recomendada. No One Dark a moldura é mais clara que o painel, o contrário do Hive Dark: a relação de tons é do tema.</p>
+<h4>A recomendada: os nove estados sob os quatro temas</h4>
+<div class="rt-strip"><figure class="shot rt-face"><img src="img/r/t-own-states-dark.webp" alt="A recomendada: os nove estados, Hive Dark" loading="lazy"><figcaption><b>Hive Dark</b></figcaption></figure><figure class="shot rt-face"><img src="img/r/t-one-states-dark.webp" alt="A recomendada: os nove estados, One Dark" loading="lazy"><figcaption><b>One Dark</b></figcaption></figure><figure class="shot rt-face"><img src="img/r/t-one-states-light.webp" alt="A recomendada: os nove estados, One Light" loading="lazy"><figcaption><b>One Light</b></figcaption></figure><figure class="shot rt-face"><img src="img/r/t-user-states-dark.webp" alt="A recomendada: os nove estados, Tide" loading="lazy"><figcaption><b>Tide</b></figcaption></figure></div>
+<p class="rt-cap">Quatro recortes da árvore, em tamanho real, cada um com os nove estados. As formas são as mesmas nos quatro. No One Dark e no One Light cada estado tem a cor que a decisão de hoje dá (verde, azul, amarelo, laranja, vermelho, roxo, cinza); no Tide, permissão é rosa e “aguardando você” é lilás. É por isso que a forma tem de bastar sozinha: num tema que você não escreveu, a cor não garante nada.</p>
+
+<h4>A direção D: as mesmas duas provas</h4>
+<div class="grid g2"><figure class="shot"><img src="img/d/t-own-main-dark.webp" alt="A direção D no tema Hive Dark" loading="lazy"><figcaption><b>Hive Dark</b>, o tema da própria direção. Três cores de estado; âmbar só em quem precisa de você.</figcaption></figure><figure class="shot"><img src="img/d/t-one-main-dark.webp" alt="A direção D sob One Dark" loading="lazy"><figcaption><b>One Dark</b>, o escuro de fábrica de hoje. A construção e as formas ficam; as cores, a letra e os raios são os do One Dark.</figcaption></figure><figure class="shot"><img src="img/d/t-one-main-light.webp" alt="A direção D sob One Light" loading="lazy"><figcaption><b>One Light</b>, o claro de fábrica de hoje.</figcaption></figure><figure class="shot"><img src="img/d/t-user-main-dark.webp" alt="A direção D sob o tema de exemplo Tide" loading="lazy"><figcaption><b>Tide</b>, um arquivo de tema de usuário feito para este teste: outras cores em tudo, outra letra, cantos retos.</figcaption></figure></div>
+<div class="rt-strip"><figure class="shot rt-face"><img src="img/d/t-own-states-dark.webp" alt="A direção D: os nove estados, Hive Dark" loading="lazy"><figcaption><b>Hive Dark</b></figcaption></figure><figure class="shot rt-face"><img src="img/d/t-one-states-dark.webp" alt="A direção D: os nove estados, One Dark" loading="lazy"><figcaption><b>One Dark</b></figcaption></figure><figure class="shot rt-face"><img src="img/d/t-one-states-light.webp" alt="A direção D: os nove estados, One Light" loading="lazy"><figcaption><b>One Light</b></figcaption></figure><figure class="shot rt-face"><img src="img/d/t-user-states-dark.webp" alt="A direção D: os nove estados, Tide" loading="lazy"><figcaption><b>Tide</b></figcaption></figure></div>
+<p class="rt-cap">A direção D sob os mesmos quatro temas: quatro janelas e quatro árvores com os nove estados. No D puro, permissão, plano e pergunta são o mesmo disco, em qualquer tema: só o texto os separa.</p>
+
+<h4>O que quebrou, e o conserto</h4>
+<p>A folha da recomendada usa três variáveis que só o tema do Hive define (<code>--amber</code>, <code>--amber-edge</code>, <code>--error-ink</code>). Sob o One Dark elas não existem. Capturei sem e com conserto. Sem: as células continuam aparecendo, porque o navegador cai na cor do próprio estado, mas o recorte dentro das células cheias perde a tinta escura e fica claro sobre amarelo. O conserto é uma regra só (<code>45-fallback.css</code>): na falta da variável, vale a cor de estado do tema. No produto a regra é mais simples: <b>as células só usam as cores de estado que todo tema já tem</b> (<code>states.*</code>), mais uma tinta para o recorte.</p>
+
+<h4>O que é fixo e o que um tema troca</h4>
+<div class="tablewrap"><table>
+<tr><th style="width:50%">Identidade: igual sob qualquer tema</th><th>Do tema: um arquivo troca (a tabela de chaves da 28.16)</th></tr>
+<tr><td>A construção: moldura e painel embutido, onde ficam as abas, a barra de status, o painel direito</td><td>Todas as cores da interface (31 chaves), do git (4), do diff (10, mais a versão para daltônicos), da sintaxe (10) e da presença (9)</td></tr>
+<tr><td>As nove formas das células de estado, o tamanho e o movimento delas</td><td><b>As sete cores dos estados</b> (<code>states.permission</code>, <code>you</code>, <code>error</code>, <code>working</code>, <code>subagents</code>, <code>idle</code>, <code>ended</code>)</td></tr>
+<tr><td>A estrutura dos componentes: a linha de fato, as linhas de chave e valor, a tecla ao lado de cada ação, a célula na frente de tudo que fala de um agente</td><td>As 26 cores do terminal, incluindo as 16 ANSI</td></tr>
+<tr><td>A marca e onde ela aparece</td><td>As famílias de letra (interface, monoespaçada da interface, código, terminal) e os tamanhos de texto (8)</td></tr>
+<tr><td>As palavras e a ordem das coisas</td><td>A escala de espaços (8), as alturas de barras, linhas, botões e campos (11), os quatro raios e as duas larguras de borda</td></tr>
+</table></div>
+<p>Ou seja: a letra, os raios e as alturas da recomendada entram como <b>valores de fábrica</b>, e um arquivo de tema pode trocá-los, como a 28.16 decidiu. O Tide das capturas troca a letra e zera os raios de propósito, para isso ficar à vista. Uma ressalva: nestas capturas as alturas das linhas são as da folha do protótipo, que passa por cima do tema; no produto elas seriam chaves do tema como as outras.</p>
+<details class="rt-file"><summary>O arquivo de tema usado no teste (<code>tide.json</code>, no formato da 28.16)</summary><pre><code>{
+  "name": "Tide",
+  "appearance": "dark",
+  "colors": {
+    "bg": "#0f2a33", "panel": "#143540", "bar": "#0b2027", "hover": "#1a3f4b", "selected": "#214c5a",
+    "selected-hover": "#275868", "border": "#2c5a69", "border-subtle": "#1d4552", "tree-line": "#2f6171",
+    "focus": "#ff8f70", "accent": "#ff8f70", "accent-hover": "#ffa58b", "accent-disabled": "#3a4d52",
+    "on-accent": "#0b2027", "on-accent-border": "#0b202759",
+    "text": "#e6f1f2", "text-2": "#b5cdd1", "text-3": "#8fb0b6", "text-4": "#5f858c",
+    "match": "#ff8f704d", "backdrop": "#0612168c", "editor-selection": "#214c5a"
+  },
+  "states": {
+    "permission": "#ff7ab8", "you": "#c9a0ff", "error": "#ff5f56", "working": "#5ad1e6",
+    "subagents": "#7aa2ff", "idle": "#7fd69b", "ended": "#7d9aa0"
+  },
+  "git": { "modified": "#e8c66a", "added": "#7fd69b", "deleted": "#ff7a70", "renamed": "#5ad1e6" },
+  "terminal": {
+    "cursor": "#ff8f70", "selection": "#214c5a",
+    "black": "#0b2027", "red": "#ff7a70", "green": "#7fd69b", "yellow": "#e8c66a", "blue": "#7aa2ff",
+    "magenta": "#ff7ab8", "cyan": "#5ad1e6", "white": "#b5cdd1",
+    "bright-black": "#6f949b", "bright-red": "#ff9a92", "bright-green": "#a3e6b8", "bright-yellow": "#f2d98f",
+    "bright-blue": "#a3bdff", "bright-magenta": "#ffa3cf", "bright-cyan": "#8fe1f0", "bright-white": "#e6f1f2"
+  },
+  "fonts": { "ui": { "family": "\"Avenir Next\", system-ui, sans-serif" } },
+  "radius": { "sm": 0, "base": 0, "md": 0, "lg": 0 }
+}
+</code></pre><p class="small">Resolvido como o serviço faz: as chaves do arquivo por cima do One Dark, pela mesma tabela de chaves (<code>crates/hive/src/theme/keys.rs</code>). As 38 variáveis e as 21 cores de terminal que ele gera foram enviadas ao app pelo transporte de teste.</p></details>
+
+<h4>O que isso quer dizer para quem já usa o Hive</h4>
+<p>Uma instalação que fica no One Dark recebe a construção nova, as células novas e os componentes novos, com as cores do One Dark. Nela o mapeamento de cores dos estados da decisão de hoje continua inteiro: sete cores, laranja separado do amarelo. O que ela <b>não</b> recebe é a regra do âmbar: no One Dark o amarelo de “permissão” é o mesmo do “modificado” do git e dos avisos.</p>
+<p>Um tema de usuário sem <code>extends</code> herda do tema de fábrica da sua aparência, que hoje é o One Dark ou o One Light. Se a raiz mudasse para o Hive Dark, todo arquivo de usuário que só troca algumas cores mudaria de cara sem ninguém tocar nele.</p>
+
+<h4>As perguntas que isto deixa, com a minha recomendação</h4>
+<ol>
+<li><b>Quem já está no One Dark muda sozinho para o Hive Dark?</b> Recomendo que não. Instalação nova começa no Hive Dark e no Hive Light. Instalação que já existe fica com o tema que tem e vê o par novo em primeiro lugar na lista de Ajustes. Trocar as cores de alguém sem ele pedir não combina com o Hive.</li>
+<li><b>A raiz dos temas de usuário continua sendo o One Dark e o One Light?</b> Recomendo que sim. O Hive Dark e o Hive Light entram como mais dois temas de fábrica, escritos no mesmo formato; quem quiser partir deles escreve <code>"extends": "hive-dark"</code>.</li>
+<li><b>A letra nova vale para todos os temas de fábrica, ou só para o par Hive?</b> Recomendo para todos: letra, raios e alturas são da identidade e mudam também no One Dark e no One Light; só as cores ficam diferentes. Nas capturas acima o One Dark ainda está com a Plex, que é o que o arquivo dele diz hoje.</li>
+<li><b>“Âmbar só para você” tem de valer num tema de usuário?</b> Não dá para obrigar: o arquivo escolhe as cores. Recomendo que valha no par Hive e que o serviço, que já avisa de contraste baixo, dê uma dica quando a cor de <code>states.permission</code> for igual a outra cor do mesmo tema. Dica, nunca recusa.</li>
+</ol>
+
+<h4>O que muda</h4>
+<ul>
+<li><b>muda #23</b> (<code>docs/hive.md</code>, linha 233: “Tema escuro inicial, linguagem visual do Zed (One Dark como referência); tema claro One Light opcional”): o tema inicial de uma instalação nova passa a ser o Hive Dark, com o Hive Light como claro.</li>
+<li><b>muda o padrão de <code>appearance.theme</code>, <code>dark_theme</code> e <code>light_theme</code></b> (hoje <code>one-dark</code>, <code>one-dark</code> e <code>one-light</code>, em <code>hive-protocol</code>), só para um arquivo de ajustes novo.</li>
+<li><b>28.16 e 30.5b, a tabela de chaves:</b> nenhuma chave some. Pode entrar uma: a tinta do recorte dentro de uma célula cheia. No teste peguei emprestada a <code>presence.ink</code>.</li>
+<li><b>Não muda</b> o mapeamento de estados para quem fica no One Dark ou no One Light.</li>
+</ul>
+<h4>Custo</h4>
+<div class="tablewrap"><table><tr><th>Passada</th><th>Peça</th><th class="n">Pontos</th></tr>
+<tr><td class="n">33.3</td><td>Hive Dark e Hive Light como dois arquivos de tema de fábrica no formato da 28.16 (os dois arquivos, a lista de fábrica do serviço, os vetores de contraste e os testes); padrão novo só para instalação nova; as células usando só <code>states.*</code> e a tinta do recorte</td><td class="n">3</td></tr>
+<tr><td class="n">33.7</td><td>A lista de temas em Ajustes com quatro temas de fábrica, o par Hive primeiro</td><td class="n">0,5</td></tr>
+<tr><td class="n">33.9</td><td>A referência de chaves para quem escreve tema; a dica de “mesma cor que permissão”, se você quiser</td><td class="n">1</td></tr>
+<tr><td></td><td><b>Total dos temas</b></td><td class="n"><b>4,5</b></td></tr></table></div>
+<h4>Não verificado</h4>
+<ul>
+<li>O tema de usuário foi resolvido por um script meu que segue a tabela de chaves do serviço, não pelo serviço. O exemplo <code>dusk</code>, que o próprio serviço resolve nos testes, só troca três cores e não servia para a prova.</li>
+<li>Não rodei a checagem de contraste do serviço no Tide: ele é um exemplo para as capturas, não um tema proposto.</li>
+<li>Não sei se o arquivo de ajustes de uma instalação que nunca trocou de tema guarda <code>one-dark</code> escrito ou deixa a chave de fora. Disso depende como separar “escolheu o One Dark” de “nunca escolheu”.</li>
+<li>Só as telas principal e de estados. Diálogos, Ajustes, menus e avisos não foram capturados sob outros temas.</li>
+</ul>

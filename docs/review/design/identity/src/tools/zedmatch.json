@@ -1,0 +1,1914 @@
+{
+ "dark": {
+  "hive": "One Dark",
+  "zed": "One Dark",
+  "counts": {
+   "file": [
+    104,
+    60
+   ],
+   "ui": [
+    57,
+    38
+   ],
+   "groups": {
+    "colors": [
+     31,
+     14
+    ],
+    "states": [
+     7,
+     6
+    ],
+    "git": [
+     4,
+     4
+    ],
+    "diff": [
+     10,
+     2
+    ],
+    "colorblind": [
+     8,
+     0
+    ],
+    "syntax": [
+     10,
+     7
+    ],
+    "presence": [
+     9,
+     6
+    ],
+    "terminal": [
+     25,
+     21
+    ]
+   }
+  },
+  "paint": {
+   "background": "#3b414dff",
+   "title_bar.background": "#3b414dff",
+   "status_bar.background": "#3b414dff",
+   "tab_bar.background": "#2f343eff",
+   "tab.active_background": "#282c33ff",
+   "tab.inactive_background": "#2f343eff",
+   "panel.background": "#2f343eff",
+   "border": "#464b57ff",
+   "border.variant": "#363c46ff",
+   "border.focused": "#47679eff",
+   "element.hover": "#363c46ff",
+   "element.selected": "#454a56ff",
+   "element.background": "#2e343eff",
+   "text": "#dce0e5ff",
+   "text.muted": "#a9afbcff",
+   "text.placeholder": "#878a98ff",
+   "text.accent": "#74ade8ff",
+   "text.disabled": "#878a98ff",
+   "icon": "#dce0e5ff",
+   "icon.muted": "#a9afbcff",
+   "icon.accent": "#74ade8ff",
+   "editor.background": "#282c33ff",
+   "editor.foreground": "#acb2beff",
+   "editor.line_number": "#4e5a5f",
+   "editor.active_line_number": "#d0d4da",
+   "editor.active_line.background": "#2f343ebf",
+   "toolbar.background": "#282c33ff",
+   "terminal.background": "#282c34ff",
+   "terminal.foreground": "#abb2bfff",
+   "terminal.ansi.green": "#98c379ff",
+   "terminal.ansi.red": "#e06c75ff",
+   "terminal.ansi.blue": "#61afefff",
+   "terminal.ansi.magenta": "#c678ddff",
+   "modified": "#dec184ff",
+   "created": "#a1c181ff",
+   "deleted": "#d07277ff",
+   "syntax.keyword": "#b477cfff",
+   "syntax.string": "#a1c181ff",
+   "syntax.function": "#73ade9ff",
+   "syntax.property": "#d07277ff",
+   "syntax.type": "#6eb4bfff",
+   "syntax.comment": "#5d636fff",
+   "syntax.variable": "#acb2beff",
+   "syntax.punctuation": "#acb2beff",
+   "syntax.number": "#bf956aff",
+   "syntax.operator": "#6eb4bfff",
+   "syntax.constant": "#dfc184ff"
+  },
+  "rows": [
+   {
+    "group": "colors",
+    "key": "bg",
+    "value": "#282c33",
+    "zed": [
+     "toolbar.background",
+     "tab.active_background",
+     "editor.background",
+     "editor.gutter.background"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "panel",
+    "value": "#2f343e",
+    "zed": [
+     "elevated_surface.background",
+     "surface.background",
+     "tab_bar.background",
+     "tab.inactive_background",
+     "panel.background",
+     "editor.subheader.background",
+     "editor.highlighted_line.background"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "bar",
+    "value": "#3b414d",
+    "zed": [
+     "background",
+     "status_bar.background",
+     "title_bar.background"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "hover",
+    "value": "#363c46",
+    "zed": [
+     "border.variant",
+     "element.hover",
+     "ghost_element.hover",
+     "scrollbar.thumb.hover_background",
+     "scrollbar.thumb.border"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "selected",
+    "value": "#454a56",
+    "zed": [
+     "element.active",
+     "element.selected",
+     "ghost_element.active",
+     "ghost_element.selected"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "selected-hover",
+    "value": "#4f5563",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "border",
+    "value": "#464b57",
+    "zed": [
+     "border",
+     "ignored.border",
+     "unreachable.border"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "border-subtle",
+    "value": "#363c46",
+    "zed": [
+     "border.variant",
+     "element.hover",
+     "ghost_element.hover",
+     "scrollbar.thumb.hover_background",
+     "scrollbar.thumb.border"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "tree-line",
+    "value": "#4a505c",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "focus",
+    "value": "#47679e",
+    "zed": [
+     "border.focused"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "accent",
+    "value": "#74ade8",
+    "zed": [
+     "text.accent",
+     "icon.accent",
+     "link_text.hover",
+     "info",
+     "renamed",
+     "players[0].cursor",
+     "players[0].background",
+     "syntax.attribute.color",
+     "syntax.emphasis.color",
+     "syntax.label.color",
+     "syntax.selector.pseudo.color",
+     "syntax.tag.color"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "accent-hover",
+    "value": "#8bbbee",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "accent-disabled",
+    "value": "#3e4a5c",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "on-accent",
+    "value": "#1f2329",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "on-accent-border",
+    "value": "#1f232959",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "text",
+    "value": "#dce0e5",
+    "zed": [
+     "text",
+     "icon",
+     "terminal.bright_foreground",
+     "syntax.embedded.color",
+     "syntax.namespace.color"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "text-2",
+    "value": "#a9afbc",
+    "zed": [
+     "text.muted",
+     "icon.muted",
+     "icon.placeholder",
+     "unreachable"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "text-3",
+    "value": "#878a98",
+    "zed": [
+     "text.placeholder",
+     "text.disabled",
+     "icon.disabled",
+     "hidden",
+     "ignored"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "text-4",
+    "value": "#5d636f",
+    "zed": [
+     "syntax.comment.color"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "close-hover",
+    "value": "#c42b1c",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "on-close-hover",
+    "value": "#ffffff",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "danger-hover",
+    "value": "#db8a8e",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "warning-surface",
+    "value": "#dec1841a",
+    "zed": [
+     "conflict.background",
+     "modified.background",
+     "warning.background"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "warning-border",
+    "value": "#dec18447",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "match",
+    "value": "#dec1844d",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "active-line",
+    "value": "#ffffff0a",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "editor-selection",
+    "value": "#3e4451",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "backdrop",
+    "value": "#1214188c",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "shadow",
+    "value": "#00000073",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "shadow-picker",
+    "value": "#00000066",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "shadow-toast",
+    "value": "#0000004d",
+    "zed": []
+   },
+   {
+    "group": "states",
+    "key": "permission",
+    "value": "#dec184",
+    "zed": [
+     "conflict",
+     "modified",
+     "warning",
+     "players[6].cursor",
+     "players[6].background"
+    ]
+   },
+   {
+    "group": "states",
+    "key": "error",
+    "value": "#d07277",
+    "zed": [
+     "deleted",
+     "error",
+     "players[5].cursor",
+     "players[5].background",
+     "syntax.property.color",
+     "syntax.punctuation.list_marker.color",
+     "syntax.punctuation.markup.color",
+     "syntax.title.color",
+     "syntax.variable.parameter.color"
+    ]
+   },
+   {
+    "group": "states",
+    "key": "you",
+    "value": "#e08a5a",
+    "zed": []
+   },
+   {
+    "group": "states",
+    "key": "working",
+    "value": "#74ade8",
+    "zed": [
+     "text.accent",
+     "icon.accent",
+     "link_text.hover",
+     "info",
+     "renamed",
+     "players[0].cursor",
+     "players[0].background",
+     "syntax.attribute.color",
+     "syntax.emphasis.color",
+     "syntax.label.color",
+     "syntax.selector.pseudo.color",
+     "syntax.tag.color"
+    ]
+   },
+   {
+    "group": "states",
+    "key": "subagents",
+    "value": "#b477cf",
+    "zed": [
+     "players[3].cursor",
+     "players[3].background",
+     "syntax.keyword.color",
+     "syntax.preproc.color"
+    ]
+   },
+   {
+    "group": "states",
+    "key": "idle",
+    "value": "#a1c181",
+    "zed": [
+     "created",
+     "success",
+     "players[7].cursor",
+     "players[7].background",
+     "syntax.string.color",
+     "syntax.text.literal.color"
+    ]
+   },
+   {
+    "group": "states",
+    "key": "ended",
+    "value": "#878a98",
+    "zed": [
+     "text.placeholder",
+     "text.disabled",
+     "icon.disabled",
+     "hidden",
+     "ignored"
+    ]
+   },
+   {
+    "group": "git",
+    "key": "modified",
+    "value": "#dec184",
+    "zed": [
+     "conflict",
+     "modified",
+     "warning",
+     "players[6].cursor",
+     "players[6].background"
+    ]
+   },
+   {
+    "group": "git",
+    "key": "added",
+    "value": "#a1c181",
+    "zed": [
+     "created",
+     "success",
+     "players[7].cursor",
+     "players[7].background",
+     "syntax.string.color",
+     "syntax.text.literal.color"
+    ]
+   },
+   {
+    "group": "git",
+    "key": "deleted",
+    "value": "#d07277",
+    "zed": [
+     "deleted",
+     "error",
+     "players[5].cursor",
+     "players[5].background",
+     "syntax.property.color",
+     "syntax.punctuation.list_marker.color",
+     "syntax.punctuation.markup.color",
+     "syntax.title.color",
+     "syntax.variable.parameter.color"
+    ]
+   },
+   {
+    "group": "git",
+    "key": "renamed",
+    "value": "#74ade8",
+    "zed": [
+     "text.accent",
+     "icon.accent",
+     "link_text.hover",
+     "info",
+     "renamed",
+     "players[0].cursor",
+     "players[0].background",
+     "syntax.attribute.color",
+     "syntax.emphasis.color",
+     "syntax.label.color",
+     "syntax.selector.pseudo.color",
+     "syntax.tag.color"
+    ]
+   },
+   {
+    "group": "diff",
+    "key": "added",
+    "value": "#a4c384",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "modified",
+    "value": "#dec184",
+    "zed": [
+     "conflict",
+     "modified",
+     "warning",
+     "players[6].cursor",
+     "players[6].background"
+    ]
+   },
+   {
+    "group": "diff",
+    "key": "removed",
+    "value": "#f5a3a7",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "renamed",
+    "value": "#8fbded",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "added-line",
+    "value": "#a1c1811f",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "added-text",
+    "value": "#a1c18140",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "removed-line",
+    "value": "#d072771f",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "removed-text",
+    "value": "#d0727740",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "hunk",
+    "value": "#74ade814",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "hunk-text",
+    "value": "#74ade8",
+    "zed": [
+     "text.accent",
+     "icon.accent",
+     "link_text.hover",
+     "info",
+     "renamed",
+     "players[0].cursor",
+     "players[0].background",
+     "syntax.attribute.color",
+     "syntax.emphasis.color",
+     "syntax.label.color",
+     "syntax.selector.pseudo.color",
+     "syntax.tag.color"
+    ]
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.added",
+    "value": "#85beff",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.modified",
+    "value": "#e5c890",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.removed",
+    "value": "#f7ad6e",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.renamed",
+    "value": "#b4bac6",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.added-line",
+    "value": "#85beff1f",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.added-text",
+    "value": "#85beff40",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.removed-line",
+    "value": "#f7ad6e1f",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.removed-text",
+    "value": "#f7ad6e40",
+    "zed": []
+   },
+   {
+    "group": "syntax",
+    "key": "keyword",
+    "value": "#c678dd",
+    "zed": [
+     "terminal.ansi.magenta"
+    ]
+   },
+   {
+    "group": "syntax",
+    "key": "name",
+    "value": "#e06c75",
+    "zed": [
+     "terminal.ansi.red",
+     "syntax.diff.minus.color"
+    ]
+   },
+   {
+    "group": "syntax",
+    "key": "function",
+    "value": "#61afef",
+    "zed": [
+     "terminal.ansi.blue"
+    ]
+   },
+   {
+    "group": "syntax",
+    "key": "constant",
+    "value": "#d19a66",
+    "zed": []
+   },
+   {
+    "group": "syntax",
+    "key": "type",
+    "value": "#e5c07b",
+    "zed": [
+     "terminal.ansi.yellow"
+    ]
+   },
+   {
+    "group": "syntax",
+    "key": "operator",
+    "value": "#56b6c2",
+    "zed": [
+     "terminal.ansi.cyan"
+    ]
+   },
+   {
+    "group": "syntax",
+    "key": "comment.color",
+    "value": "#7f848e",
+    "zed": []
+   },
+   {
+    "group": "syntax",
+    "key": "string",
+    "value": "#98c379",
+    "zed": [
+     "terminal.ansi.green",
+     "syntax.diff.plus.color"
+    ]
+   },
+   {
+    "group": "syntax",
+    "key": "plain",
+    "value": "#abb2bf",
+    "zed": [
+     "terminal.foreground",
+     "terminal.ansi.white"
+    ]
+   },
+   {
+    "group": "syntax",
+    "key": "invalid",
+    "value": "#ffffff",
+    "zed": []
+   },
+   {
+    "group": "presence",
+    "key": "0",
+    "value": "#e06c75",
+    "zed": [
+     "terminal.ansi.red",
+     "syntax.diff.minus.color"
+    ]
+   },
+   {
+    "group": "presence",
+    "key": "1",
+    "value": "#d19a66",
+    "zed": []
+   },
+   {
+    "group": "presence",
+    "key": "2",
+    "value": "#e5c07b",
+    "zed": [
+     "terminal.ansi.yellow"
+    ]
+   },
+   {
+    "group": "presence",
+    "key": "3",
+    "value": "#98c379",
+    "zed": [
+     "terminal.ansi.green",
+     "syntax.diff.plus.color"
+    ]
+   },
+   {
+    "group": "presence",
+    "key": "4",
+    "value": "#56b6c2",
+    "zed": [
+     "terminal.ansi.cyan"
+    ]
+   },
+   {
+    "group": "presence",
+    "key": "5",
+    "value": "#61afef",
+    "zed": [
+     "terminal.ansi.blue"
+    ]
+   },
+   {
+    "group": "presence",
+    "key": "6",
+    "value": "#c678dd",
+    "zed": [
+     "terminal.ansi.magenta"
+    ]
+   },
+   {
+    "group": "presence",
+    "key": "7",
+    "value": "#f0a6ca",
+    "zed": []
+   },
+   {
+    "group": "presence",
+    "key": "ink",
+    "value": "#1f2329",
+    "zed": []
+   },
+   {
+    "group": "terminal",
+    "key": "cursor",
+    "value": "#dce0e5",
+    "zed": [
+     "text",
+     "icon",
+     "terminal.bright_foreground",
+     "syntax.embedded.color",
+     "syntax.namespace.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "selection",
+    "value": "#454a56",
+    "zed": [
+     "element.active",
+     "element.selected",
+     "ghost_element.active",
+     "ghost_element.selected"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "scrollbar",
+    "value": "#454a56",
+    "zed": [
+     "element.active",
+     "element.selected",
+     "ghost_element.active",
+     "ghost_element.selected"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "scrollbar-hover",
+    "value": "#4f5563",
+    "zed": []
+   },
+   {
+    "group": "terminal",
+    "key": "black",
+    "value": "#3b414d",
+    "zed": [
+     "background",
+     "status_bar.background",
+     "title_bar.background"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "red",
+    "value": "#d07277",
+    "zed": [
+     "deleted",
+     "error",
+     "players[5].cursor",
+     "players[5].background",
+     "syntax.property.color",
+     "syntax.punctuation.list_marker.color",
+     "syntax.punctuation.markup.color",
+     "syntax.title.color",
+     "syntax.variable.parameter.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "green",
+    "value": "#a1c181",
+    "zed": [
+     "created",
+     "success",
+     "players[7].cursor",
+     "players[7].background",
+     "syntax.string.color",
+     "syntax.text.literal.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "yellow",
+    "value": "#dec184",
+    "zed": [
+     "conflict",
+     "modified",
+     "warning",
+     "players[6].cursor",
+     "players[6].background"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "blue",
+    "value": "#74ade8",
+    "zed": [
+     "text.accent",
+     "icon.accent",
+     "link_text.hover",
+     "info",
+     "renamed",
+     "players[0].cursor",
+     "players[0].background",
+     "syntax.attribute.color",
+     "syntax.emphasis.color",
+     "syntax.label.color",
+     "syntax.selector.pseudo.color",
+     "syntax.tag.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "magenta",
+    "value": "#b477cf",
+    "zed": [
+     "players[3].cursor",
+     "players[3].background",
+     "syntax.keyword.color",
+     "syntax.preproc.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "cyan",
+    "value": "#6eb4bf",
+    "zed": [
+     "players[4].cursor",
+     "players[4].background",
+     "syntax.enum.color",
+     "syntax.link_uri.color",
+     "syntax.operator.color",
+     "syntax.type.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "white",
+    "value": "#a9afbc",
+    "zed": [
+     "text.muted",
+     "icon.muted",
+     "icon.placeholder",
+     "unreachable"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-black",
+    "value": "#5d636f",
+    "zed": [
+     "syntax.comment.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-red",
+    "value": "#d07277",
+    "zed": [
+     "deleted",
+     "error",
+     "players[5].cursor",
+     "players[5].background",
+     "syntax.property.color",
+     "syntax.punctuation.list_marker.color",
+     "syntax.punctuation.markup.color",
+     "syntax.title.color",
+     "syntax.variable.parameter.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-green",
+    "value": "#a1c181",
+    "zed": [
+     "created",
+     "success",
+     "players[7].cursor",
+     "players[7].background",
+     "syntax.string.color",
+     "syntax.text.literal.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-yellow",
+    "value": "#dec184",
+    "zed": [
+     "conflict",
+     "modified",
+     "warning",
+     "players[6].cursor",
+     "players[6].background"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-blue",
+    "value": "#74ade8",
+    "zed": [
+     "text.accent",
+     "icon.accent",
+     "link_text.hover",
+     "info",
+     "renamed",
+     "players[0].cursor",
+     "players[0].background",
+     "syntax.attribute.color",
+     "syntax.emphasis.color",
+     "syntax.label.color",
+     "syntax.selector.pseudo.color",
+     "syntax.tag.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-magenta",
+    "value": "#b477cf",
+    "zed": [
+     "players[3].cursor",
+     "players[3].background",
+     "syntax.keyword.color",
+     "syntax.preproc.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-cyan",
+    "value": "#6eb4bf",
+    "zed": [
+     "players[4].cursor",
+     "players[4].background",
+     "syntax.enum.color",
+     "syntax.link_uri.color",
+     "syntax.operator.color",
+     "syntax.type.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-white",
+    "value": "#dce0e5",
+    "zed": [
+     "text",
+     "icon",
+     "terminal.bright_foreground",
+     "syntax.embedded.color",
+     "syntax.namespace.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "search-match",
+    "value": "#5f594b",
+    "zed": []
+   },
+   {
+    "group": "terminal",
+    "key": "search-match-active",
+    "value": "#958564",
+    "zed": []
+   },
+   {
+    "group": "terminal",
+    "key": "search-match-border",
+    "value": "#dec184",
+    "zed": [
+     "conflict",
+     "modified",
+     "warning",
+     "players[6].cursor",
+     "players[6].background"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "search-ruler",
+    "value": "#dec184",
+    "zed": [
+     "conflict",
+     "modified",
+     "warning",
+     "players[6].cursor",
+     "players[6].background"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "search-ruler-active",
+    "value": "#e08a5a",
+    "zed": []
+   }
+  ]
+ },
+ "light": {
+  "hive": "One Light",
+  "zed": "One Light",
+  "counts": {
+   "file": [
+    104,
+    25
+   ],
+   "ui": [
+    56,
+    7
+   ],
+   "groups": {
+    "colors": [
+     31,
+     2
+    ],
+    "states": [
+     7,
+     4
+    ],
+    "git": [
+     4,
+     1
+    ],
+    "diff": [
+     10,
+     1
+    ],
+    "colorblind": [
+     8,
+     0
+    ],
+    "syntax": [
+     10,
+     0
+    ],
+    "presence": [
+     9,
+     0
+    ],
+    "terminal": [
+     25,
+     17
+    ]
+   }
+  },
+  "paint": {
+   "background": "#dcdcddff",
+   "title_bar.background": "#dcdcddff",
+   "status_bar.background": "#dcdcddff",
+   "tab_bar.background": "#ebebecff",
+   "tab.active_background": "#fafafaff",
+   "tab.inactive_background": "#ebebecff",
+   "panel.background": "#ebebecff",
+   "border": "#c9c9caff",
+   "border.variant": "#dfdfe0ff",
+   "border.focused": "#7d82e8ff",
+   "element.hover": "#dfdfe0ff",
+   "element.selected": "#cacacaff",
+   "element.background": "#ebebecff",
+   "text": "#242529ff",
+   "text.muted": "#58585aff",
+   "text.placeholder": "#7e8086ff",
+   "text.accent": "#5c78e2ff",
+   "text.disabled": "#7e8086ff",
+   "icon": "#242529ff",
+   "icon.muted": "#58585aff",
+   "icon.accent": "#5c78e2ff",
+   "editor.background": "#fafafaff",
+   "editor.foreground": "#242529ff",
+   "editor.line_number": "#b4b4bb",
+   "editor.active_line_number": "#44454b",
+   "editor.active_line.background": "#ebebecbf",
+   "toolbar.background": "#fafafaff",
+   "terminal.background": "#fafafaff",
+   "terminal.foreground": "#2a2c33ff",
+   "terminal.ansi.green": "#3f953aff",
+   "terminal.ansi.red": "#de3e35ff",
+   "terminal.ansi.blue": "#2f5af3ff",
+   "terminal.ansi.magenta": "#950095ff",
+   "modified": "#a48819ff",
+   "created": "#669f59ff",
+   "deleted": "#d36151ff",
+   "syntax.keyword": "#a449abff",
+   "syntax.string": "#649f57ff",
+   "syntax.function": "#5b79e3ff",
+   "syntax.property": "#d3604fff",
+   "syntax.type": "#3882b7ff",
+   "syntax.comment": "#a2a3a7ff",
+   "syntax.variable": "#242529ff",
+   "syntax.punctuation": "#242529ff",
+   "syntax.number": "#ad6e25ff",
+   "syntax.operator": "#3882b7ff",
+   "syntax.constant": "#c18401ff"
+  },
+  "rows": [
+   {
+    "group": "colors",
+    "key": "bg",
+    "value": "#f0f0ee",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "panel",
+    "value": "#e6e6e3",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "bar",
+    "value": "#dbdbd8",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "hover",
+    "value": "#dcdcd9",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "selected",
+    "value": "#d2d2ce",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "selected-hover",
+    "value": "#c8c8c4",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "border",
+    "value": "#cfcfcb",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "border-subtle",
+    "value": "#dcdcd9",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "tree-line",
+    "value": "#cfcfcb",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "focus",
+    "value": "#7b80e8",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "accent",
+    "value": "#3d5bcc",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "accent-hover",
+    "value": "#3350bf",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "accent-disabled",
+    "value": "#cdd3e8",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "on-accent",
+    "value": "#f7f7f5",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "on-accent-border",
+    "value": "#f7f7f559",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "text",
+    "value": "#2e3036",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "text-2",
+    "value": "#55575c",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "text-3",
+    "value": "#74767c",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "text-4",
+    "value": "#aaacb1",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "close-hover",
+    "value": "#c42b1c",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "on-close-hover",
+    "value": "#ffffff",
+    "zed": [
+     "terminal.ansi.bright_white"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "danger-hover",
+    "value": "#db8a8e",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "warning-surface",
+    "value": "#dec1841a",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "warning-border",
+    "value": "#dec18447",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "match",
+    "value": "#dec1844d",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "active-line",
+    "value": "#0000000a",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "editor-selection",
+    "value": "#5c78e23d",
+    "zed": [
+     "players[0].selection"
+    ]
+   },
+   {
+    "group": "colors",
+    "key": "backdrop",
+    "value": "#1214188c",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "shadow",
+    "value": "#00000073",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "shadow-picker",
+    "value": "#00000066",
+    "zed": []
+   },
+   {
+    "group": "colors",
+    "key": "shadow-toast",
+    "value": "#0000004d",
+    "zed": []
+   },
+   {
+    "group": "states",
+    "key": "permission",
+    "value": "#9b8118",
+    "zed": []
+   },
+   {
+    "group": "states",
+    "key": "error",
+    "value": "#d36050",
+    "zed": []
+   },
+   {
+    "group": "states",
+    "key": "you",
+    "value": "#ad6e25",
+    "zed": [
+     "syntax.boolean.color",
+     "syntax.emphasis.strong.color",
+     "syntax.number.color",
+     "syntax.variable.special.color"
+    ]
+   },
+   {
+    "group": "states",
+    "key": "working",
+    "value": "#5c78e2",
+    "zed": [
+     "text.accent",
+     "icon.accent",
+     "link_text.hover",
+     "info",
+     "renamed",
+     "players[0].cursor",
+     "players[0].background",
+     "syntax.attribute.color",
+     "syntax.constructor.color",
+     "syntax.emphasis.color",
+     "syntax.label.color",
+     "syntax.selector.pseudo.color",
+     "syntax.tag.color"
+    ]
+   },
+   {
+    "group": "states",
+    "key": "subagents",
+    "value": "#a449ab",
+    "zed": [
+     "syntax.keyword.color",
+     "syntax.preproc.color"
+    ]
+   },
+   {
+    "group": "states",
+    "key": "idle",
+    "value": "#5d9051",
+    "zed": []
+   },
+   {
+    "group": "states",
+    "key": "ended",
+    "value": "#7e8086",
+    "zed": [
+     "text.placeholder",
+     "text.disabled",
+     "icon.disabled",
+     "hidden",
+     "ignored"
+    ]
+   },
+   {
+    "group": "git",
+    "key": "modified",
+    "value": "#9b8118",
+    "zed": []
+   },
+   {
+    "group": "git",
+    "key": "added",
+    "value": "#5d9051",
+    "zed": []
+   },
+   {
+    "group": "git",
+    "key": "deleted",
+    "value": "#d36050",
+    "zed": []
+   },
+   {
+    "group": "git",
+    "key": "renamed",
+    "value": "#5c78e2",
+    "zed": [
+     "text.accent",
+     "icon.accent",
+     "link_text.hover",
+     "info",
+     "renamed",
+     "players[0].cursor",
+     "players[0].background",
+     "syntax.attribute.color",
+     "syntax.constructor.color",
+     "syntax.emphasis.color",
+     "syntax.label.color",
+     "syntax.selector.pseudo.color",
+     "syntax.tag.color"
+    ]
+   },
+   {
+    "group": "diff",
+    "key": "added",
+    "value": "#406338",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "modified",
+    "value": "#6c5910",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "removed",
+    "value": "#a03728",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "renamed",
+    "value": "#264bd7",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "added-line",
+    "value": "#a1c1811f",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "added-text",
+    "value": "#a1c18140",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "removed-line",
+    "value": "#d072771f",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "removed-text",
+    "value": "#d0727740",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "hunk",
+    "value": "#74ade814",
+    "zed": []
+   },
+   {
+    "group": "diff",
+    "key": "hunk-text",
+    "value": "#5c78e2",
+    "zed": [
+     "text.accent",
+     "icon.accent",
+     "link_text.hover",
+     "info",
+     "renamed",
+     "players[0].cursor",
+     "players[0].background",
+     "syntax.attribute.color",
+     "syntax.constructor.color",
+     "syntax.emphasis.color",
+     "syntax.label.color",
+     "syntax.selector.pseudo.color",
+     "syntax.tag.color"
+    ]
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.added",
+    "value": "#0b56b5",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.modified",
+    "value": "#6b5800",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.removed",
+    "value": "#943f00",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.renamed",
+    "value": "#55575c",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.added-line",
+    "value": "#0b56b51f",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.added-text",
+    "value": "#0b56b540",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.removed-line",
+    "value": "#943f001f",
+    "zed": []
+   },
+   {
+    "group": "colorblind",
+    "key": "diff.removed-text",
+    "value": "#943f0040",
+    "zed": []
+   },
+   {
+    "group": "syntax",
+    "key": "keyword",
+    "value": "#a626a4",
+    "zed": []
+   },
+   {
+    "group": "syntax",
+    "key": "name",
+    "value": "#cf2d1f",
+    "zed": []
+   },
+   {
+    "group": "syntax",
+    "key": "function",
+    "value": "#2162f0",
+    "zed": []
+   },
+   {
+    "group": "syntax",
+    "key": "constant",
+    "value": "#a05a00",
+    "zed": []
+   },
+   {
+    "group": "syntax",
+    "key": "type",
+    "value": "#856800",
+    "zed": []
+   },
+   {
+    "group": "syntax",
+    "key": "operator",
+    "value": "#0174a5",
+    "zed": []
+   },
+   {
+    "group": "syntax",
+    "key": "comment.color",
+    "value": "#6c6d75",
+    "zed": []
+   },
+   {
+    "group": "syntax",
+    "key": "string",
+    "value": "#3c7a3c",
+    "zed": []
+   },
+   {
+    "group": "syntax",
+    "key": "plain",
+    "value": "#383a42",
+    "zed": []
+   },
+   {
+    "group": "syntax",
+    "key": "invalid",
+    "value": "#383a42",
+    "zed": []
+   },
+   {
+    "group": "presence",
+    "key": "0",
+    "value": "#c0392b",
+    "zed": []
+   },
+   {
+    "group": "presence",
+    "key": "1",
+    "value": "#a65c16",
+    "zed": []
+   },
+   {
+    "group": "presence",
+    "key": "2",
+    "value": "#855a00",
+    "zed": []
+   },
+   {
+    "group": "presence",
+    "key": "3",
+    "value": "#3d7a3c",
+    "zed": []
+   },
+   {
+    "group": "presence",
+    "key": "4",
+    "value": "#0b6e99",
+    "zed": []
+   },
+   {
+    "group": "presence",
+    "key": "5",
+    "value": "#2f5fd0",
+    "zed": []
+   },
+   {
+    "group": "presence",
+    "key": "6",
+    "value": "#a626a4",
+    "zed": []
+   },
+   {
+    "group": "presence",
+    "key": "7",
+    "value": "#5a5ea8",
+    "zed": []
+   },
+   {
+    "group": "presence",
+    "key": "ink",
+    "value": "#f7f7f5",
+    "zed": []
+   },
+   {
+    "group": "terminal",
+    "key": "cursor",
+    "value": "#5c78e2",
+    "zed": [
+     "text.accent",
+     "icon.accent",
+     "link_text.hover",
+     "info",
+     "renamed",
+     "players[0].cursor",
+     "players[0].background",
+     "syntax.attribute.color",
+     "syntax.constructor.color",
+     "syntax.emphasis.color",
+     "syntax.label.color",
+     "syntax.selector.pseudo.color",
+     "syntax.tag.color"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "selection",
+    "value": "#5c78e23d",
+    "zed": [
+     "players[0].selection"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "scrollbar",
+    "value": "#383a414c",
+    "zed": [
+     "scrollbar.thumb.background"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "scrollbar-hover",
+    "value": "#383a4180",
+    "zed": []
+   },
+   {
+    "group": "terminal",
+    "key": "black",
+    "value": "#383a42",
+    "zed": []
+   },
+   {
+    "group": "terminal",
+    "key": "red",
+    "value": "#de3e35",
+    "zed": [
+     "terminal.ansi.red",
+     "terminal.ansi.bright_red"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "green",
+    "value": "#3f953a",
+    "zed": [
+     "terminal.ansi.green",
+     "terminal.ansi.bright_green"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "yellow",
+    "value": "#d2b67c",
+    "zed": [
+     "terminal.ansi.yellow",
+     "terminal.ansi.bright_yellow"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "blue",
+    "value": "#2f5af3",
+    "zed": [
+     "terminal.ansi.blue",
+     "terminal.ansi.bright_blue"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "magenta",
+    "value": "#950095",
+    "zed": [
+     "terminal.ansi.magenta"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "cyan",
+    "value": "#0997b3",
+    "zed": [
+     "terminal.ansi.cyan"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "white",
+    "value": "#bbbbbb",
+    "zed": [
+     "terminal.dim_foreground",
+     "terminal.ansi.white"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-black",
+    "value": "#696c77",
+    "zed": []
+   },
+   {
+    "group": "terminal",
+    "key": "bright-red",
+    "value": "#de3e35",
+    "zed": [
+     "terminal.ansi.red",
+     "terminal.ansi.bright_red"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-green",
+    "value": "#3f953a",
+    "zed": [
+     "terminal.ansi.green",
+     "terminal.ansi.bright_green"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-yellow",
+    "value": "#d2b67c",
+    "zed": [
+     "terminal.ansi.yellow",
+     "terminal.ansi.bright_yellow"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-blue",
+    "value": "#2f5af3",
+    "zed": [
+     "terminal.ansi.blue",
+     "terminal.ansi.bright_blue"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-magenta",
+    "value": "#a00095",
+    "zed": [
+     "terminal.ansi.bright_magenta"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-cyan",
+    "value": "#0bbcd6",
+    "zed": [
+     "terminal.ansi.bright_cyan"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "bright-white",
+    "value": "#f7f7f5",
+    "zed": []
+   },
+   {
+    "group": "terminal",
+    "key": "search-match",
+    "value": "#e4d9c2",
+    "zed": []
+   },
+   {
+    "group": "terminal",
+    "key": "search-match-active",
+    "value": "#d6c091",
+    "zed": []
+   },
+   {
+    "group": "terminal",
+    "key": "search-match-border",
+    "value": "#b08d45",
+    "zed": []
+   },
+   {
+    "group": "terminal",
+    "key": "search-ruler",
+    "value": "#d2b67c",
+    "zed": [
+     "terminal.ansi.yellow",
+     "terminal.ansi.bright_yellow"
+    ]
+   },
+   {
+    "group": "terminal",
+    "key": "search-ruler-active",
+    "value": "#e08a5a",
+    "zed": []
+   }
+  ]
+ }
+}

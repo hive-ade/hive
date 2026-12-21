@@ -1,0 +1,18 @@
+{
+ "dark": {
+  "vars": {
+   "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
+   "--font-mono": "\"IBM Plex Mono\", monospace",
+   "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace"
+  },
+  "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace"
+ },
+ "light": {
+  "vars": {
+   "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
+   "--font-mono": "\"IBM Plex Mono\", monospace",
+   "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace"
+  },
+  "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace"
+ }
+}

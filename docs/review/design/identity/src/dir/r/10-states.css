@@ -1,0 +1,28 @@
+/* R — the state family: the cell of the Anel's geometry, with mass as the variable (the more ink, the more it is
+   blocked on you). Drawn by 10-states.js. Stroke and plain fills are the theme's state colour (currentColor); the amber
+   solids take --r-fill / --r-edge / --r-ink and fall back to currentColor and the frame under a theme without them. */
+.state-icon{overflow:visible;--r-fill:var(--amber);--r-edge:var(--amber-edge);--r-ink:var(--amber-ink)}
+.state-icon[data-state="working"]{animation:none}
+.state-icon[data-state][data-muted]{--r-fill:var(--text-3);--r-edge:var(--text-3)}
+/* the 11 px cell of a subagent line: heavier strokes, so they stay above one pixel */
+.subagent-line .state-icon{--r-sw:1.9;--r-sw-thin:1.7;--r-sw-dash:2.3}
+/* motion (P6): only "working" moves; its core breathes. It rests out of focus and stops under reduced motion */
+.state-icon .r-core{transform-box:fill-box;transform-origin:center;animation:r-breathe 2.8s ease-in-out infinite}
+.state-icon[data-state="with_subagents"] .r-core:nth-child(3){animation-delay:-.93s}
+.state-icon[data-state="with_subagents"] .r-core:nth-child(4){animation-delay:-1.87s}
+@keyframes r-breathe{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(.8)}}
+:root:not([data-focused]) .state-icon .r-core{animation-play-state:paused}
+@media (prefers-reduced-motion:reduce){.state-icon .r-core{animation:none}}
+
+/* the agent row (P5): line 1 is who (title, context used); line 2 is the state (name, activity, for how long).
+   The time is the last thing on the state's line, right-aligned in one column with the subagents' times, and it
+   never shrinks: the activity gives way first, then the title. */
+.tree-row.agent .agent-lines{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;row-gap:var(--proto-1)}
+.tree-row.agent .agent-lines > .label{grid-column:1;grid-row:1;min-width:0}
+.tree-row.agent .agent-lines > .r-ctx{grid-column:2;grid-row:1;align-self:center;font-size:var(--fs-small);line-height:15px;color:var(--text-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tree-row.agent .agent-lines > .state-line{grid-column:1 / -1;grid-row:2}
+.tree-row.agent .state-line > .state-meta,.tree-row.agent .state-line > .state-ctx{display:none}
+.tree-row.agent .state-line > .r-act{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--text-3)}
+.tree-row.agent .state-line > .r-time{flex:none;margin-left:auto;padding-left:4px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.tree-row.agent .state-line > .state-label[data-state^="waiting"]:not([data-muted]) ~ .r-time,
+.tree-row.agent .state-line > .state-label[data-state="error"] ~ .r-time{color:var(--text-2)}

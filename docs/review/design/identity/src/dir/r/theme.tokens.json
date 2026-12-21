@@ -1,0 +1,2 @@
+{"dark": {"vars": {"--radius-sm": "3px", "--radius": "4px", "--radius-md": "6px", "--radius-lg": "10px"}},
+ "light": {"vars": {"--radius-sm": "3px", "--radius": "4px", "--radius-md": "6px", "--radius-lg": "10px"}}}

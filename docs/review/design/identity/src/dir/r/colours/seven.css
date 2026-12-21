@@ -1,0 +1,4 @@
+/* Rule (a), written by colours/make7.py: the seven colours reach an agent's state icon and its state phrase only. */
+body{--state-idle:var(--rc-r-idle);--state-working:var(--rc-r-working);--state-subagents:var(--rc-r-subagents);--state-you:var(--rc-r-you)}
+.state-icon,.state-label{--state-idle:var(--rc-a-idle);--state-working:var(--rc-a-working);--state-subagents:var(--rc-a-subagents);--state-you:var(--rc-a-you)}
+.state-icon[data-state="waiting_you"]:not([data-muted]){--r-fill:var(--rc-you-fill);--r-edge:var(--state-you)}

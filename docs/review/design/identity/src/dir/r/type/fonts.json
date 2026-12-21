@@ -1,0 +1,31 @@
+{
+ "sans": [
+  {"id": "plex", "name": "IBM Plex Sans", "family": "T Plex Sans", "files": [["400", "NM/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2"], ["500", "NM/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2"], ["600", "NM/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2"]], "note": "hoje"},
+  {"id": "inter", "name": "Inter", "family": "T Inter", "files": [["100 900", "DL/_fontsource-variable_inter/package/files/inter-latin-wght-normal.woff2"]]},
+  {"id": "atkinson", "name": "Atkinson Hyperlegible Next", "family": "T Atkinson", "files": [["200 800", "DL/_fontsource-variable_atkinson-hyperlegible-next/package/files/atkinson-hyperlegible-next-latin-wght-normal.woff2"]]},
+  {"id": "instrument", "name": "Instrument Sans", "family": "T Instrument", "files": [["400 700", "DL/_fontsource-variable_instrument-sans/package/files/instrument-sans-latin-standard-normal.woff2"]], "stretch": "75% 100%"},
+  {"id": "instrument90", "name": "Instrument Sans, largura 90", "family": "T Instrument", "css": "font-stretch:90%", "files": []},
+  {"id": "geist", "name": "Geist", "family": "T Geist", "files": [["100 900", "DL/_fontsource-variable_geist/package/files/geist-latin-wght-normal.woff2"]]},
+  {"id": "mona", "name": "Mona Sans", "family": "T Mona", "files": [["200 900", "DL/_fontsource-variable_mona-sans/package/files/mona-sans-latin-standard-normal.woff2"]], "stretch": "75% 125%"},
+  {"id": "hubot", "name": "Hubot Sans", "family": "T Hubot", "files": [["200 900", "DL/_fontsource-variable_hubot-sans/package/files/hubot-sans-latin-standard-normal.woff2"]], "stretch": "75% 125%"},
+  {"id": "recursive", "name": "Recursive Sans", "family": "T Recursive", "files": [["300 1000", "DL/_fontsource-variable_recursive/package/files/recursive-latin-full-normal.woff2"]], "css": "font-variation-settings:'MONO' 0,'CASL' 0,'CRSV' 0"},
+  {"id": "public", "name": "Public Sans", "family": "T Public", "files": [["100 900", "DL/_fontsource-variable_public-sans/package/files/public-sans-latin-wght-normal.woff2"]]},
+  {"id": "redhat", "name": "Red Hat Text", "family": "T RedHat", "files": [["300 700", "DL/_fontsource-variable_red-hat-text/package/files/red-hat-text-latin-wght-normal.woff2"]]},
+  {"id": "hanken", "name": "Hanken Grotesk", "family": "T Hanken", "files": [["100 900", "DL/_fontsource-variable_hanken-grotesk/package/files/hanken-grotesk-latin-wght-normal.woff2"]]},
+  {"id": "figtree", "name": "Figtree", "family": "T Figtree", "files": [["300 900", "DL/_fontsource-variable_figtree/package/files/figtree-latin-wght-normal.woff2"]]},
+  {"id": "albert", "name": "Albert Sans", "family": "T Albert", "files": [["100 900", "DL/_fontsource-variable_albert-sans/package/files/albert-sans-latin-wght-normal.woff2"]]},
+  {"id": "schibsted", "name": "Schibsted Grotesk", "family": "T Schibsted", "files": [["400 900", "DL/_fontsource-variable_schibsted-grotesk/package/files/schibsted-grotesk-latin-wght-normal.woff2"]]},
+  {"id": "familjen", "name": "Familjen Grotesk", "family": "T Familjen", "files": [["400 700", "DL/_fontsource-variable_familjen-grotesk/package/files/familjen-grotesk-latin-wght-normal.woff2"]]},
+  {"id": "suse", "name": "SUSE", "family": "T SUSE", "files": [["100 800", "DL/_fontsource-variable_suse/package/files/suse-latin-wght-normal.woff2"]]},
+  {"id": "onest", "name": "Onest", "family": "T Onest", "files": [["100 900", "DL/_fontsource-variable_onest/package/files/onest-latin-wght-normal.woff2"]]},
+  {"id": "funnel", "name": "Funnel Sans", "family": "T Funnel", "files": [["300 800", "DL/_fontsource-variable_funnel-sans/package/files/funnel-sans-latin-wght-normal.woff2"]]},
+  {"id": "host", "name": "Host Grotesk", "family": "T Host", "files": [["300 800", "DL/_fontsource-variable_host-grotesk/package/files/host-grotesk-latin-wght-normal.woff2"]]},
+  {"id": "rethink", "name": "Rethink Sans", "family": "T Rethink", "files": [["400 800", "DL/_fontsource-variable_rethink-sans/package/files/rethink-sans-latin-wght-normal.woff2"]]}
+ ],
+ "mono": [
+  {"id": "hivemono", "name": "Hive Mono", "family": "T Hive Mono", "files": [["400", "WT/src/assets/fonts/HiveMono-Regular.woff2"], ["700", "WT/src/assets/fonts/HiveMono-Bold.woff2"]], "note": "hoje, terminal e código"},
+  {"id": "plexmono", "name": "IBM Plex Mono", "family": "T Plex Mono", "files": [["400", "NM/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2"], ["500", "NM/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2"], ["600", "NM/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2"]], "note": "hoje, nomes de branch na interface"},
+  {"id": "geistmono", "name": "Geist Mono", "family": "T Geist Mono", "files": [["100 900", "DL/_fontsource-variable_geist-mono/package/files/geist-mono-latin-wght-normal.woff2"]]},
+  {"id": "atkinsonmono", "name": "Atkinson Hyperlegible Mono", "family": "T Atkinson Mono", "files": [["200 800", "DL/_fontsource-variable_atkinson-hyperlegible-mono/package/files/atkinson-hyperlegible-mono-latin-wght-normal.woff2"]]}
+ ]
+}

@@ -1,0 +1,53 @@
+/* Section 6, "Avisos, dica e lista do sino" (parts/r/35-overlays.html, fork OV).
+   .ovl-* is the live specimen: the same values as dir/r/30-k2.css's toast, scoped so the page's own look is untouched. */
+.ov-cmp{display:grid;gap:14px;margin:14px 0 6px}
+.ov-cmp.c3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ov-cmp.c2{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (max-width:1000px){.ov-cmp.c3,.ov-cmp.c2{grid-template-columns:1fr}}
+.ov-cmp figure{margin:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card,#fff)}
+.ov-cmp figure > div{display:flex;justify-content:center;align-items:flex-end;background:#8a8a8a14;min-height:120px}
+.ov-cmp img{display:block;max-width:100%;height:auto}
+.ov-cmp figcaption{padding:9px 12px;font-size:13.5px;line-height:1.45;border-top:1px solid var(--line)}
+.ov-cmp figcaption b{font-weight:600}
+.ov-tag{display:inline-block;margin-right:6px;padding:1px 7px;border:1px solid var(--line);border-radius:4px;font-size:11.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.ov-tag.no{text-decoration:line-through;opacity:.75}
+#r-ov table td code{white-space:nowrap}
+.ov-draw{font-size:12px;letter-spacing:.04em;text-transform:uppercase;opacity:.7;margin:0 0 6px}
+
+/* the live specimen */
+.ovl{position:relative;margin:12px 0 4px;border:1px solid var(--line);border-radius:10px;overflow:hidden;height:470px;
+  font-family:"Atkinson Hyperlegible Next",system-ui,sans-serif;letter-spacing:-.01em}
+#r-ov[data-mode="dark"] .ovl{--o-bg:#282829;--o-bar:#1b1c1c;--o-text:#eff0f1;--o-text2:#c0c1c3;--o-text3:#a7a8aa;--o-border:#ffffff21;--o-hover:#373738;
+  --o-s1:#00000040;--o-s2:#00000059;--o-fill:#f9b434;--o-edge:#f9b434;--o-ink:#161617}
+#r-ov[data-mode="light"] .ovl{--o-bg:#fdfdfe;--o-bar:#f0f0f1;--o-text:#19191b;--o-text2:#474849;--o-text3:#616263;--o-border:#0000001f;--o-hover:#e7e7e8;
+  --o-s1:#1a1b1e1f;--o-s2:#1a1b1e29;--o-fill:#f5af20;--o-edge:#a36a00;--o-ink:#14161b}
+.ovl{background:var(--o-bar);color:var(--o-text)}
+.ovl-pane{position:absolute;left:10px;right:10px;top:10px;bottom:26px;background:var(--o-bg);border:1px solid var(--o-border);border-radius:10px;
+  padding:14px 16px;font:400 12.5px/19px "Hive Mono",monospace;color:var(--o-text3);white-space:pre-wrap;overflow:hidden}
+.ovl-status{position:absolute;left:0;right:0;bottom:0;height:26px;display:flex;align-items:center;justify-content:flex-end;padding:0 14px;font:400 11.5px/1 "Hive Mono",monospace;color:var(--o-text3)}
+.ovl-stack{position:absolute;right:12px;bottom:34px;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.ovl-toast{box-sizing:border-box;width:360px;max-width:calc(100vw - 80px);display:grid;grid-template-columns:minmax(0,1fr) auto auto;column-gap:8px;align-items:start;
+  padding:8px 6px 8px 12px;background:var(--o-bg);border:1px solid var(--o-border);border-radius:6px;box-shadow:0 1px 2px var(--o-s1),0 8px 24px var(--o-s2);
+  font-size:13px;line-height:18px;color:var(--o-text);text-align:left;animation:ovl-in 140ms cubic-bezier(.2,0,0,1)}
+.ovl-toast.cell{grid-template-columns:auto minmax(0,1fr) auto auto}
+.ovl-toast > svg{width:14px;height:14px;margin-top:4px;--r-fill:var(--o-fill);--r-edge:var(--o-edge);--r-ink:var(--o-ink)}
+.ovl-toast.leaving{animation:ovl-out 120ms ease-in forwards}
+.ovl-text{min-width:0;padding-top:2px;overflow-wrap:anywhere}
+.ovl-msg{display:block}
+.ovl-toast[data-kind="error"] .ovl-msg{font-weight:600}
+.ovl-lit{display:block;margin-top:2px;font:400 12px/17px "Hive Mono",monospace;letter-spacing:0;color:var(--o-text2);overflow-wrap:break-word}
+.ovl-toast[data-kind="info"] .ovl-lit{display:inline;margin:0}
+.ovl-more{display:block;margin-top:2px;color:var(--o-text2)}
+.ovl-x{all:unset;box-sizing:border-box;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border-radius:3px;color:var(--o-text2);cursor:pointer}
+.ovl-x:hover{background:var(--o-hover);color:var(--o-text)}
+.ovl-x:focus-visible,.ovl-act:focus-visible{outline:2px solid var(--o-text);outline-offset:1px}
+.ovl-act{all:unset;box-sizing:border-box;height:22px;padding:0 8px;border:1px solid var(--o-border);border-radius:3px;font-size:12.5px;font-weight:500;line-height:20px;color:var(--o-text);cursor:pointer}
+.ovl-act:hover{background:var(--o-hover)}
+.ovl-toast[data-kind="update"]{padding-right:8px;font-variant-numeric:tabular-nums}
+@keyframes ovl-in{from{opacity:0;transform:translateY(4px)}}
+@keyframes ovl-out{to{opacity:0}}
+@media (prefers-reduced-motion:reduce){.ovl-toast{animation-name:ovl-still}}
+@keyframes ovl-still{from{opacity:0}}
+.ovl-buttons{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
+.ovl-buttons button{font:inherit;font-size:14px;padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:inherit;cursor:pointer}
+.ovl-buttons button:hover{background:#8a8a8a1f}

@@ -1,0 +1,33 @@
+/* R, the state family (fork S). Every class starts with rs-. */
+#rs .rs-stage{--bar:#1b1c1c;--bg:#282829;--hover:#373738;--selected:#3d3d3e;--border-subtle:#ffffff14;--text:#eff0f1;--text-2:#c0c1c3;--text-3:#a7a8aa;--amber:#f9b434;--amber-edge:#f9b434;--amber-ink:#161617;--state-idle:#939496;--state-working:#dcdddf;--state-subagents:#dcdddf;--state-you:#f9b434;--state-permission:#f9b434;--state-error:#f66c6d;--state-ended:#939496;background:var(--bar);color:var(--text);border-radius:12px;padding:18px 20px;font-family:var(--sans)}
+#rs[data-mode="light"] .rs-stage{--bar:#f0f0f1;--bg:#fdfdfe;--hover:#e7e7e8;--selected:#ddddde;--border-subtle:#00000012;--text:#19191b;--text-2:#474849;--text-3:#616263;--amber:#f5af20;--amber-edge:#a36a00;--amber-ink:#14161b;--state-idle:#66676a;--state-working:#333436;--state-subagents:#333436;--state-you:#a36a00;--state-permission:#a36a00;--state-error:#cc323e;--state-ended:#6e6f72;border:1px solid var(--border-subtle)}
+#rs .rs-g{overflow:visible;flex:none;--r-fill:var(--amber);--r-edge:var(--amber-edge);--r-ink:var(--amber-ink)}
+#rs .rs-nine{display:flex;flex-wrap:wrap;gap:10px}
+#rs .rs-group{flex:1 1 auto;background:var(--bg);border-radius:8px;padding:12px 14px 14px}
+#rs .rs-group>b{display:block;font:600 12px/1.2 var(--sans);color:var(--text-2);margin-bottom:12px}
+#rs .rs-group>div{display:flex;gap:18px}
+#rs .rs-one{width:118px}
+#rs .rs-one .rs-sizes{display:flex;align-items:center;gap:12px;height:44px}
+#rs .rs-one code{display:block;font:500 12px/1.3 var(--sans);color:var(--text);background:none;border:0;padding:0;margin:8px 0 3px}
+#rs .rs-stack figure{margin:0 0 14px}
+#rs figure.rs-nat img{width:auto;max-width:100%}
+#rs .rs-one span{display:block;font:400 12px/1.35 var(--sans);color:var(--text-3)}
+#rs .rs-trees{display:flex;gap:14px;overflow-x:auto;align-items:flex-start;padding-bottom:4px}
+#rs .rs-trees figure{margin:0;flex:none;width:264px}
+#rs .rs-trees img{display:block;width:264px;height:auto;border-radius:8px;border:1px solid var(--line);cursor:zoom-in}
+#rs .rs-trees figcaption{font-size:12.5px;line-height:1.4;margin-top:8px}
+#rs .rs-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start}
+#rs .rs-pair figure{margin:0}
+#rs .rs-line{display:flex;align-items:center;gap:8px;background:var(--bg);border-radius:6px;padding:7px 12px;font:400 13px/18px var(--sans);color:var(--text-2);max-width:640px}
+#rs .rs-line b{font-weight:500;color:var(--text)}
+#rs .rs-line i{font:400 11.5px/16px ui-monospace,Menlo,monospace;font-style:normal;color:var(--text-3);margin-left:auto;white-space:nowrap}
+#rs .rs-motion{display:flex;gap:28px;align-items:center;flex-wrap:wrap}
+#rs .rs-motion div{display:flex;align-items:center;gap:10px;font:400 13px/1.3 var(--sans);color:var(--text-2)}
+#rs .rs-motion .r-core{transform-box:fill-box;transform-origin:center;animation:rs-breathe 2.8s ease-in-out infinite}
+#rs .rs-motion [data-state="with_subagents"] .r-core:nth-child(3){animation-delay:-.93s}
+#rs .rs-motion [data-state="with_subagents"] .r-core:nth-child(4){animation-delay:-1.87s}
+#rs .rs-motion .rs-call{animation:rs-call 4s ease-out infinite}
+@keyframes rs-breathe{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(.8)}}
+@keyframes rs-call{0%{opacity:0;transform:scale(.6)}4%,100%{opacity:1;transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){#rs .rs-motion .r-core,#rs .rs-motion .rs-call{animation:none}}
+#rs .rs-list li{margin:6px 0}

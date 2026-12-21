@@ -1,0 +1,169 @@
+<!-- status: ok -->
+<div id="r-ov" data-mode="dark">
+<h3 id="r-avisos">Avisos, dica e lista do sino: refeitos como uma família só</h3>
+<p class="rt-lead">Você disse: <b>“quero que o toast seja melhorado também, sem cara de IA, ficou ruim da forma atual.”</b> O aviso que estava nesta página (um bloco colado na barra de status) saiu. Este é outro desenho, feito a partir do que um aviso precisa fazer no Hive. A dica e a lista do sino passaram pela mesma conferência, para as quatro peças pequenas que flutuam (menu, lista do sino, aviso, dica) serem o mesmo objeto.</p>
+
+<div class="note"><p><b>O que estava errado no anterior, sem rodeios.</b> Ele trocava o lugar e a forma que você já tinha decidido (10.3) por uma ideia: “a moldura falando”. Colado na barra de status, parecia parte da barra. Ganhou uma hora (“15:00”) que ninguém pediu, um link sublinhado no lugar do botão e um caminho cortado pela esquerda, que não dava para conferir. Era desenho demais para uma peça que só precisa dizer uma frase e sair.</p></div>
+
+<h4>O que um aviso precisa fazer no Hive</h4>
+<p>Li o código de hoje (<code>src/shell/Toasts.tsx</code>, <code>src/store.ts</code>, <code>src/reduce.ts</code>, <code>src/shell/UpdateSlot.tsx</code>) e as capturas da 33.1. Hoje um aviso é <b>um texto só</b> e existe em três tipos:</p>
+<div class="tablewrap"><table>
+<tr><th>Tipo</th><th>Quando aparece</th><th>Exemplos reais</th><th>Quanto tempo fica</th></tr>
+<tr><td><b>Erro</b></td><td>Algo que você pediu falhou. Nunca é engolido em silêncio.</td><td><code>Cannot open a terminal: in use by fish (1485): close its terminals first</code><br><code>git worktree add failed: fatal: '…' already exists and is not an empty directory</code><br><code>This Hive does not allow …</code></td><td>Até você fechar</td></tr>
+<tr><td><b>Confirmação</b></td><td>Algo que você pediu deu certo e não deixa outro sinal na tela.</td><td><code>Copied /home/user/projects/shop/.claude/worktrees/fix-login</code><br><code>Pushed fix-login to origin</code><br><code>Hive is up to date.</code></td><td>4 segundos, e some</td></tr>
+<tr><td><b>Atualização</b></td><td>O Hive vai reiniciar sozinho para atualizar.</td><td><code>Restarting to update to v0.38.0 in 8 s</code>, com o botão <code>Not now</code></td><td>Enquanto a contagem durar</td></tr>
+</table></div>
+<ul>
+<li>Aparecem no canto de baixo, à direita, acima da barra de status. No máximo três; o mais novo fica embaixo.</li>
+<li>O texto mais longo que achei é o erro do git com um caminho comprido dentro (é a amostra longa da 33.1). Não há limite de tamanho: o motivo vem do sistema.</li>
+<li><b>Nenhum aviso de hoje fala de um agente.</b> Agente que precisa de você vai para o sino e para a notificação do macOS. Por isso nenhum aviso abaixo tem a célula de estado. Não inventei um.</li>
+</ul>
+
+<h4>A estrutura</h4>
+<ul>
+<li><b>Onde:</b> onde a decisão 10.3 já põe. Canto de baixo à direita, 12 px da borda, 8 px acima da barra de status, solto. Cada aviso é uma peça; 6 px entre eles.</li>
+<li><b>O que ele é:</b> o mesmo objeto de um menu. A 10.3 já dizia “com a aparência dos menus”. Mesma superfície do painel, um fio de 1 px, canto de 6 px, a mesma sombra do menu, letra da interface em 13 px, texto à esquerda. Largura de 360 px: dá umas 48 letras por linha.</li>
+<li><b>Uma gramática só:</b> a mensagem; embaixo dela, quando existe, o que o sistema respondeu ao pé da letra (o motivo de um erro, um caminho), em letra de terminal e mais apagado, com quebra depois de cada barra e podendo ser selecionado. À direita, a ação (se houver) e o X de hoje.</li>
+<li><b>O tipo, sem cor:</b> um erro tem a mensagem em negrito, o motivo numa segunda linha, e fica. Uma confirmação é um parágrafo só, em peso normal, e some. Não há faixa colorida, ícone, fundo tingido nem hora.</li>
+<li><b>A ação</b> é um botão pequeno com contorno, como os outros botões secundários. Sem tecla ao lado, porque “Not now” não tem atalho hoje.</li>
+<li><b>Movimento:</b> entra em 140 ms (aparece e sobe 4 px), sai em 120 ms (só some). Sem quique. Com “reduzir movimento” não sobe: só aparece.</li>
+</ul>
+
+<div class="toolbar"><span class="lab">Tema das figuras desta parte</span><div class="seg" data-target="#r-ov" data-attr="mode" role="group" aria-label="Tema"><button type="button" data-value="dark" aria-pressed="true">Escuro</button><button type="button" data-value="light" aria-pressed="false">Claro</button></div></div>
+
+<h4>Um erro e uma confirmação: hoje, o recusado e o novo</h4>
+<div class="ov-cmp c3">
+<figure><div><img src="img/r/ov-today-toasts-crop-dark.webp" data-src-dark="img/r/ov-today-toasts-crop-dark.webp" data-src-light="img/r/ov-today-toasts-crop-light.webp" alt="Hoje: dois avisos, cada um com uma faixa colorida à esquerda." loading="lazy"></div><figcaption><span class="ov-tag">Hoje</span>O tipo é dito só pela cor da faixa: vermelha no erro, azul na confirmação.</figcaption></figure>
+<figure><div><img src="img/r/ov-rejected-toasts-crop-dark.webp" data-src-dark="img/r/ov-rejected-toasts-crop-dark.webp" data-src-light="img/r/ov-rejected-toasts-crop-light.webp" alt="O desenho recusado: um bloco colado na barra de status." loading="lazy"></div><figcaption><span class="ov-tag no">Recusado</span>O bloco colado na barra de status, com hora.</figcaption></figure>
+<figure><div><img src="img/r/k2-toasts-crop-dark.webp" data-src-dark="img/r/k2-toasts-crop-dark.webp" data-src-light="img/r/k2-toasts-crop-light.webp" alt="O novo: dois avisos soltos, no canto, com a aparência de um menu." loading="lazy"></div><figcaption><span class="ov-tag">Novo</span>No lugar de hoje. O erro tem título e motivo; a confirmação é uma linha.</figcaption></figure>
+</div>
+
+<h4>Três empilhados</h4>
+<div class="ov-cmp c3">
+<figure><div><img src="img/r/ov-today-toasts3-crop-dark.webp" data-src-dark="img/r/ov-today-toasts3-crop-dark.webp" data-src-light="img/r/ov-today-toasts3-crop-light.webp" alt="Hoje: três avisos empilhados." loading="lazy"></div><figcaption><span class="ov-tag">Hoje</span></figcaption></figure>
+<figure><div><img src="img/r/ov-rejected-toasts3-crop-dark.webp" data-src-dark="img/r/ov-rejected-toasts3-crop-dark.webp" data-src-light="img/r/ov-rejected-toasts3-crop-light.webp" alt="O recusado: três linhas num bloco, com o caminho cortado pela esquerda." loading="lazy"></div><figcaption><span class="ov-tag no">Recusado</span>O caminho copiado era cortado.</figcaption></figure>
+<figure><div><img src="img/r/k2-toasts3-crop-dark.webp" data-src-dark="img/r/k2-toasts3-crop-dark.webp" data-src-light="img/r/k2-toasts3-crop-light.webp" alt="O novo: três avisos empilhados; o caminho copiado aparece inteiro." loading="lazy"></div><figcaption><span class="ov-tag">Novo</span>O caminho copiado aparece inteiro, na mesma frase.</figcaption></figure>
+</div>
+
+<h4>As mensagens mais longas</h4>
+<p>As três amostras longas da 33.1, empilhadas. O recusado não foi capturado com elas.</p>
+<div class="ov-cmp c2">
+<figure><div><img src="img/r/ov-today-toasts-long-crop-dark.webp" data-src-dark="img/r/ov-today-toasts-long-crop-dark.webp" data-src-light="img/r/ov-today-toasts-long-crop-light.webp" alt="Hoje: três avisos longos empilhados." loading="lazy"></div><figcaption><span class="ov-tag">Hoje</span>Tudo no mesmo peso: o que falhou e o motivo se misturam.</figcaption></figure>
+<figure><div><img src="img/r/k2-toasts-long-crop-dark.webp" data-src-dark="img/r/k2-toasts-long-crop-dark.webp" data-src-light="img/r/k2-toasts-long-crop-light.webp" alt="O novo: três avisos longos empilhados." loading="lazy"></div><figcaption><span class="ov-tag">Novo</span>Primeiro o que falhou; depois o motivo. O que o git escreveu fica em letra de terminal; o que o Hive escreveu, na letra da interface.</figcaption></figure>
+</div>
+
+<h4>Cada tipo sozinho</h4>
+<div class="ov-cmp c2">
+<figure><div><img src="img/r/ov-today-toast-info-crop-dark.webp" data-src-dark="img/r/ov-today-toast-info-crop-dark.webp" data-src-light="img/r/ov-today-toast-info-crop-light.webp" alt="Hoje: uma confirmação." loading="lazy"></div><figcaption><span class="ov-tag">Hoje</span>Uma confirmação.</figcaption></figure>
+<figure><div><img src="img/r/k2-toast-info-crop-dark.webp" data-src-dark="img/r/k2-toast-info-crop-dark.webp" data-src-light="img/r/k2-toast-info-crop-light.webp" alt="O novo: uma confirmação." loading="lazy"></div><figcaption><span class="ov-tag">Novo</span>Uma confirmação.</figcaption></figure>
+<figure><div><img src="img/r/ov-today-toast-long-crop-dark.webp" data-src-dark="img/r/ov-today-toast-long-crop-dark.webp" data-src-light="img/r/ov-today-toast-long-crop-light.webp" alt="Hoje: o erro mais longo." loading="lazy"></div><figcaption><span class="ov-tag">Hoje</span>O erro mais longo.</figcaption></figure>
+<figure><div><img src="img/r/k2-toast-long-crop-dark.webp" data-src-dark="img/r/k2-toast-long-crop-dark.webp" data-src-light="img/r/k2-toast-long-crop-light.webp" alt="O novo: o erro mais longo; o caminho quebra depois das barras." loading="lazy"></div><figcaption><span class="ov-tag">Novo</span>O erro mais longo. O caminho quebra depois de uma barra, não no meio de um nome.</figcaption></figure>
+<figure><div><img src="img/r/ov-today-toast-update-crop-dark.webp" data-src-dark="img/r/ov-today-toast-update-crop-dark.webp" data-src-light="img/r/ov-today-toast-update-crop-light.webp" alt="Hoje: a contagem da atualização, com a ação em azul." loading="lazy"></div><figcaption><span class="ov-tag">Hoje</span>A atualização, com a ação em texto azul.</figcaption></figure>
+<figure><div><img src="img/r/k2-toast-update-crop-dark.webp" data-src-dark="img/r/k2-toast-update-crop-dark.webp" data-src-light="img/r/k2-toast-update-crop-light.webp" alt="O novo: a contagem da atualização, com um botão de contorno." loading="lazy"></div><figcaption><span class="ov-tag">Novo</span>A atualização. Não tem X, como hoje: sai sozinha ou pelo botão. Os números têm largura fixa, para a frase não tremer a cada segundo.</figcaption></figure>
+</div>
+
+<h4>Na janela inteira</h4>
+<div class="grid g2">
+<figure class="shot"><img src="img/r/k2-toasts-dark.webp" data-src-dark="img/r/k2-toasts-dark.webp" data-src-light="img/r/k2-toasts-light.webp" alt="A janela principal com dois avisos no canto." loading="lazy"><figcaption>Dois avisos.</figcaption></figure>
+<figure class="shot"><img src="img/r/k2-toasts-long-dark.webp" data-src-dark="img/r/k2-toasts-long-dark.webp" data-src-light="img/r/k2-toasts-long-light.webp" alt="A janela principal com três avisos longos no canto." loading="lazy"><figcaption>Três avisos longos: o pior caso de hoje.</figcaption></figure>
+</div>
+
+<h4>Experimente</h4>
+<p>Isto não é captura: é o aviso novo montado nesta página, com as mesmas medidas, para você ver a entrada e a saída. A confirmação some em 4 segundos; o erro fica até você clicar no X; o quarto aviso tira o mais antigo. Segue o botão Escuro / Claro acima.</p>
+<div class="ovl" id="ov-live" aria-label="Amostra viva do aviso">
+<div class="ovl-pane">~/projects/shop/.claude/worktrees/fix-login ❯ claude
+
+● Read(src/auth/session.ts)
+  ⎿ Read 118 lines</div>
+<div class="ovl-status">v0.37.1</div>
+<div class="ovl-stack" role="status" aria-live="polite"></div>
+</div>
+<div class="ovl-buttons"><button type="button" data-ov="info">Confirmação</button><button type="button" data-ov="copy">Confirmação com caminho</button><button type="button" data-ov="error">Erro</button><button type="button" data-ov="long">Erro longo</button><button type="button" data-ov="update">Atualização</button><button type="button" data-ov="three">Três de uma vez</button><button type="button" data-ov="clear">Limpar</button></div>
+
+<h4>Dá para separar um erro de uma confirmação num relance?</h4>
+<p>Com os dois na tela, sim: o erro tem duas alturas (título em negrito e motivo) e a confirmação tem uma. Sozinho, de longe, um erro não “grita”: não há vermelho. É de propósito, porque na recomendada vermelho quer dizer “um agente falhou”, e um aviso destes fala de uma ação sua. O que segura o erro é que <b>ele não some</b>.</p>
+<p>Se você achar pouco, o menor conserto honesto é pôr só o <b>título</b> do erro na cor de erro do tema, que é o que a faixa de hoje já faz. O custo é abrir uma exceção na regra de cor (“vermelho é só de agente”). Não é o padrão desta proposta; pode ser visto no app antes de decidir.</p>
+
+<h4>Se um dia um aviso falar de um agente</h4>
+<p class="ov-draw">Desenho, não captura. Esse aviso não existe hoje.</p>
+<div class="ovl" style="height:96px" aria-hidden="true"><div class="ovl-stack" style="bottom:22px;right:auto;left:16px"><div class="ovl-toast cell" data-kind="error" style="animation:none"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.42,1.48A1.15,1.15 0 0 1 8.57,1.48L13.36,4.24A1.15,1.15 0 0 1 13.93,5.24L13.93,10.76A1.15,1.15 0 0 1 13.36,11.76L8.57,14.52A1.15,1.15 0 0 1 7.42,14.52L2.64,11.76A1.15,1.15 0 0 1 2.07,10.76L2.07,5.24A1.15,1.15 0 0 1 2.64,4.24Z" fill="var(--r-fill,currentColor)" stroke="var(--r-edge,currentColor)" stroke-width="1" stroke-linejoin="round"/><rect x="4.55" y="6.95" width="6.9" height="2.1" rx=".5" fill="var(--r-ink,var(--bar))"/></svg><span class="ovl-text"><span class="ovl-msg">Rate-limit the login endpoint</span><span class="ovl-more">waiting for permission</span></span><span></span><button type="button" class="ovl-x" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div></div>
+<p class="small">A célula de estado aprovada entra na frente, no mesmo lugar em que fica na árvore, nas abas e na lista do sino. É a única coisa que pode ocupar esse lugar: nenhum outro aviso ganha ícone.</p>
+
+<h4>A dica: o que mudou</h4>
+<p>A dica era da cor da moldura (mais escura que o menu no tema escuro, cinza no claro) e só tinha sombra no tema claro. Eram duas regras para a mesma peça. Agora ela tem a superfície do painel, o mesmo fio dos menus e a mesma sombra curta nos dois temas. O conteúdo não mudou: o nome e a tecla; na aba de um agente, o estado e a pasta.</p>
+<div class="ov-cmp c2">
+<figure><div><img src="img/r/ov-before-tip-key-crop-dark.webp" data-src-dark="img/r/ov-before-tip-key-crop-dark.webp" data-src-light="img/r/ov-before-tip-key-crop-light.webp" alt="Antes: a dica na cor da moldura." loading="lazy"></div><figcaption><span class="ov-tag">Antes</span>Na cor da moldura.</figcaption></figure>
+<figure><div><img src="img/r/k1-tip-key-crop-dark.webp" data-src-dark="img/r/k1-tip-key-crop-dark.webp" data-src-light="img/r/k1-tip-key-crop-light.webp" alt="Depois: a dica na superfície do painel, como um menu pequeno." loading="lazy"></div><figcaption><span class="ov-tag">Depois</span>Na superfície do painel, como um menu pequeno.</figcaption></figure>
+<figure><div><img src="img/r/ov-before-tip-tab-crop-dark.webp" data-src-dark="img/r/ov-before-tip-tab-crop-dark.webp" data-src-light="img/r/ov-before-tip-tab-crop-light.webp" alt="Antes: a dica da aba de um agente." loading="lazy"></div><figcaption><span class="ov-tag">Antes</span>A dica da aba de um agente.</figcaption></figure>
+<figure><div><img src="img/r/k1-tip-tab-crop-dark.webp" data-src-dark="img/r/k1-tip-tab-crop-dark.webp" data-src-light="img/r/k1-tip-tab-crop-light.webp" alt="Depois: a dica da aba de um agente." loading="lazy"></div><figcaption><span class="ov-tag">Depois</span>O estado na frente, a pasta embaixo.</figcaption></figure>
+</div>
+
+<h4>A lista do sino: conferida, sem mudança</h4>
+<p>Ela já era um menu: mesma superfície, mesmo fio, mesmo canto, com a faixa do topo dizendo quantos esperam e a tecla que leva ao próximo. Passei as mesmas perguntas do aviso (faixa colorida, ícone em círculo, sombra pesada, texto centralizado, canto grande) e não achei nenhuma. Não mexi. Um ponto fraco fica dito: as linhas de baixo (o histórico) repetem a célula de estado <i>atual</i> do agente, não a do momento em que ele chamou.</p>
+<figure class="shot" style="max-width:456px"><img src="img/r/k2-inbox-crop-dark.webp" data-src-dark="img/r/k2-inbox-crop-dark.webp" data-src-light="img/r/k2-inbox-crop-light.webp" alt="A lista do sino da recomendada." loading="lazy"><figcaption>A lista do sino, como estava.</figcaption></figure>
+
+<h4>As quatro peças, uma família</h4>
+<div class="tablewrap"><table>
+<tr><th>Peça</th><th>Superfície</th><th>Borda</th><th>Canto</th><th>Sombra</th><th>Letra</th><th>Largura</th></tr>
+<tr><td>Menu</td><td>a do painel</td><td>1 px</td><td>6 px</td><td>a do menu</td><td>13 px</td><td>212 a 320 px</td></tr>
+<tr><td>Lista do sino</td><td>a do painel</td><td>1 px</td><td>6 px</td><td>a do menu</td><td>13 px</td><td>400 px</td></tr>
+<tr><td>Aviso</td><td>a do painel</td><td>1 px</td><td>6 px</td><td>a do menu</td><td>13 px; 12 px de terminal no que é literal</td><td>360 px</td></tr>
+<tr><td>Dica</td><td>a do painel</td><td>1 px</td><td>4 px</td><td>só o primeiro degrau da sombra do menu</td><td>12 px</td><td>a do texto</td></tr>
+</table></div>
+<p class="small">“A sombra do menu” é <code>0 1px 2px</code> mais <code>0 8px 24px</code>, a 25% e 35% de preto no tema escuro e a 12% e 16% no claro: é a que a recomendada já usava nos menus. Em todas, o que diz de quem é a peça (um agente) é a célula de estado na frente; nenhuma tem outro ícone, faixa, cor de estado ou texto centralizado.</p>
+<p class="small">Contraste do aviso: texto 12,9:1 no escuro e 17,3:1 no claro; o motivo e o X (mais apagados) 8,2:1 e 9,0:1. O fio da borda tem 1,5:1 e 1,3:1 contra o painel: quem separa o aviso do que está atrás, no tema claro, é a sombra; no escuro, só o fio. É o mesmo que acontece com os menus.</p>
+
+<h4>O que muda</h4>
+<ul>
+<li><b>muda 10.3 só na aparência.</b> Fica tudo o que a decisão diz de comportamento: o canto de baixo à direita, acima da barra de status, no máximo três, o mais novo embaixo, erro até fechar, confirmação por 4 segundos, o X, o “Not now” da atualização, “com a aparência dos menus”. Sai a faixa colorida à esquerda: o tipo passa a ser dito pelo peso e pela estrutura. A ação deixa de ser texto na cor de destaque e vira um botão de contorno.</li>
+<li><b>A ideia de colar o aviso na barra de status foi retirada.</b> Ela é que mexia na 10.3 de verdade.</li>
+<li>Para o erro ter título e motivo separados, o aviso precisa guardar as duas partes (hoje é um texto só). Quem já tem as duas (“o que falhou” e o erro que veio do sistema) passa as duas; o resto continua um texto só. É mudança no front-end; o serviço e o protocolo não mudam.</li>
+<li>Dica: não muda decisão nenhuma além do que a parte das abas e diálogos já lista. Lista do sino: nada.</li>
+</ul>
+
+<h4>Custo</h4>
+<ul>
+<li><b>33.7: 1,5 ponto para o aviso</b>: a folha de estilo (0,5), guardar mensagem e motivo separados e ajustar quem chama (0,5), testes e imagens de referência (0,5). Entra no lugar do aviso antigo dentro dos 4 pontos de “menus, lista do sino e avisos”: a soma não muda.</li>
+<li>Dica e lista do sino: sem custo novo (a dica já estava contada na parte das abas e diálogos).</li>
+</ul>
+
+<h4>Não verificado</h4>
+<ul>
+<li>O movimento no app de verdade: as capturas são paradas, e a amostra viva é desta página, não do app.</li>
+<li>Nas capturas, a separação entre mensagem e motivo é cortada do texto no primeiro “: ” por um script. No app ela tem de vir de quem cria o aviso; um texto que não tem as duas partes fica inteiro.</li>
+<li>O aviso “Restarting to update…” (sem ação), o X sob o cursor, leitor de tela, janela mais estreita que 384 px, e os avisos sob One Dark, One Light ou um tema seu.</li>
+<li>Um motivo de vinte linhas faz um aviso muito alto. Hoje também; não propus limite de altura.</li>
+<li>O recusado não foi capturado com as mensagens longas nem com a atualização: só existem dele as figuras que já estavam na página.</li>
+</ul>
+</div>
+<script>
+(function(){
+  var box=document.getElementById('ov-live'); if(!box) return;
+  var stack=box.querySelector('.ovl-stack'), n=0;
+  var X='<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+  var esc=function(s){return s.replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})};
+  var lit=function(s){return esc(s).replace(/\//g,'/<wbr>')};
+  function leave(t){ if(!t.parentNode||t.classList.contains('leaving')) return; t.classList.add('leaving'); setTimeout(function(){t.remove()},140); }
+  function add(kind, html, action){
+    var t=document.createElement('div'); t.className='ovl-toast'; t.dataset.kind=kind;
+    t.innerHTML='<span class="ovl-text">'+html+'</span>'+(action?'<button type="button" class="ovl-act">'+action+'</button>':'<span></span>')+(kind==='update'?'':'<button type="button" class="ovl-x" aria-label="Dismiss">'+X+'</button>');
+    stack.appendChild(t);
+    var all=[].filter.call(stack.children,function(c){return !c.classList.contains('leaving')&&c.dataset.kind!=='update'});
+    while(all.length>3) all.shift().remove();
+    [].forEach.call(t.querySelectorAll('button'),function(b){b.addEventListener('click',function(){leave(t)})});
+    if(kind==='info') setTimeout(function(){leave(t)},4000);
+    if(kind==='update'){ var s=8, el=t.querySelector('.ovl-text'), id=setInterval(function(){ s--; if(s<1||!t.parentNode){clearInterval(id);leave(t);return} el.textContent='Restarting to update to v0.38.0 in '+s+' s' },1000); }
+    return t;
+  }
+  var make={
+    info:function(){add('info','Pushed fix-login to origin')},
+    copy:function(){add('info','Copied <span class="ovl-lit">'+lit('/home/user/projects/shop/.claude/worktrees/fix-login')+'</span>')},
+    error:function(){add('error','<span class="ovl-msg">Cannot open a terminal</span><span class="ovl-lit">in use by fish (1485): close its terminals first</span>')},
+    long:function(){add('error','<span class="ovl-msg">git worktree add failed</span><span class="ovl-lit">'+lit("fatal: '/home/user/projects/shop/.claude/worktrees/a-very-long-worktree-name-that-goes-on-and-on-without-a-single-space-to-break-at' already exists and is not an empty directory")+'</span>')},
+    update:function(){ if(!stack.querySelector('[data-kind="update"]')) stack.insertBefore(add('update','Restarting to update to v0.38.0 in 8 s','Not now'),stack.firstChild) },
+    three:function(){make.error();setTimeout(make.info,180);setTimeout(make.copy,360)},
+    clear:function(){[].slice.call(stack.children).forEach(leave)}
+  };
+  [].forEach.call(document.querySelectorAll('.ovl-buttons [data-ov]'),function(b){b.addEventListener('click',function(){make[b.dataset.ov]()})});
+})();
+</script>

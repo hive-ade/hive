@@ -1,0 +1,20 @@
+// Headless picture of a local page or SVG: node shot.mjs <file-or-url> <out.png> [width] [height] [selector|full] [scale] [dark|light]
+import { createRequire } from "node:module";
+const require = createRequire("@WT@/package.json");
+const { chromium } = require("@playwright/test");
+const [, , src, out, w = "1280", h = "800", sel = "", scale = "2", scheme = "light"] = process.argv;
+const url = /^(https?|file):/.test(src) ? src : "file://" + src;
+const browser = await chromium.launch({ headless: true });
+const ctx = await browser.newContext({ viewport: { width: +w, height: +h }, deviceScaleFactor: +scale, colorScheme: scheme });
+const page = await ctx.newPage();
+page.on("console", (m) => { if (m.type() === "error") console.error("console:", m.text()); });
+page.on("pageerror", (e) => console.error("pageerror:", e.message));
+page.on("requestfailed", (r) => console.error("failed:", r.url()));
+await page.goto(url);
+await page.evaluate(() => document.fonts.ready);
+await page.waitForTimeout(250);
+if (sel === "full") await page.screenshot({ path: out, fullPage: true });
+else if (sel) await page.locator(sel).first().screenshot({ path: out });
+else await page.screenshot({ path: out });
+await browser.close();
+console.log("wrote", out);

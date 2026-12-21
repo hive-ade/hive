@@ -1,0 +1,167 @@
+/* R, layer K1: tab bar, dialog, buttons, form rows, select, Settings, tooltip.
+   Three details recur (ROUND2.md): the plain line (.r-fact), frame and pane, the state cell leads. */
+
+/* ── 1. The tab bar: a tab is the pane's ear ───────────────────────────────────────────────────
+   The strip sits on the frame. The active tab has the pane's surface and joins the pane.
+   Inactive tabs are text on the frame. No pill, no underline, no state line. */
+.terminals,.main > .terminals:not(:last-child){background:transparent;border:0;border-radius:0;overflow:visible}
+.terminals > .bar{background:transparent;border-bottom:0;padding:0 0 0 10px;align-items:flex-end}
+.terminal-body{background:var(--bg);border:1px solid var(--border-subtle);border-radius:var(--radius-lg);overflow:hidden;isolation:isolate}
+.tabs{flex:1 1 auto;align-items:flex-end;gap:0;height:100%;min-width:0}
+.tab{box-sizing:border-box;flex:0 1 auto;height:30px;min-width:64px;border:1px solid transparent;border-bottom:0;border-radius:7px 7px 0 0;padding:0 4px 0 10px;gap:6px;color:var(--text-3);background:transparent}
+.tab:hover{background:transparent;color:var(--text)}
+.tab[data-active="true"]{flex-shrink:0;position:relative;z-index:1;height:31px;margin-bottom:-1px;background:var(--bg);border-color:var(--border-subtle);color:var(--text)}
+.tab-label{flex:1 1 auto;gap:7px;min-width:0;overflow:hidden}
+.tab-label > .state-icon{flex:none}
+.tab-label > svg:not(.state-icon){display:none}            /* only an agent's state cell leads a tab */
+.tab-name,.tab-name[data-agent]{flex:0 1 auto;min-width:0;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tab-name:not([data-agent]){font-family:var(--font-mono);font-size:12px}
+.tab-close{flex:none;width:18px;height:18px;border-radius:var(--radius-sm);color:var(--text-3)}
+.tab-close:hover{background:var(--selected);color:var(--text)}
+/* a split is one pane with two halves: its two tabs are one ear with a hairline between (the app's own pairing) */
+.tab[data-pair]{background:transparent;box-shadow:none;border-color:var(--border-subtle)}
+.tab[data-pair="left"]{border-radius:7px 0 0 0;border-right-color:transparent}
+.tab[data-pair="right"]{border-radius:0 7px 0 0}
+.tab[data-pair][data-active="true"],.tab[data-split="view"]{position:relative;z-index:1;height:31px;margin-bottom:-1px;background:var(--bg);border-color:var(--border-subtle)}
+.tab[data-pair="left"]:is([data-active="true"],[data-split="view"]){border-right-color:transparent}
+.tab[data-split="view"]{color:var(--text-2)}
+.tabs > .ghost{flex:none;width:26px;height:26px;margin:0 0 2px 4px;border-radius:var(--radius);color:var(--text-3)}
+.tabs > .ghost:hover{color:var(--text)}
+/* the side panel is a pane too: its ear names the view it shows */
+.right-panel,.right-panel.view-closed{background:transparent;border:0;border-radius:0;margin-left:6px}
+.right-panel > .bar{box-sizing:border-box;align-self:end;justify-self:start;height:31px;margin:0 0 -1px 10px;padding:0 4px 0 10px;gap:8px;background:var(--bg);border:1px solid var(--border-subtle);border-bottom:0;border-radius:7px 7px 0 0;position:relative;z-index:1;color:var(--text);font-size:13px;font-weight:400}
+.right-panel > .bar .ghost{width:18px;height:18px;border-radius:var(--radius-sm);color:var(--text-3)}
+.right-panel > .bar ~ *:not(.panel-rail):not(.resize-handle){background:var(--bg)}
+.right-panel > .rk1-view,.right-panel > [style*="grid-area: view"]{border:1px solid var(--border-subtle);border-radius:var(--radius-lg)}
+.panel-rail{border-left:0}
+
+/* ── 2. The dialog: a small pane; the scrim is the frame ───────────────────────────────────────── */
+:root:root{--dialog-top:88px;--dialog-top-picker:88px;--dialog-top-settings:0px;
+  --elevation-dialog:0 1px 0 var(--border-subtle);--k1-label:136px}
+.dialog::backdrop,.dialog.picker::backdrop{background:color-mix(in srgb,var(--bar) 78%,transparent)}
+.dialog,.dialog.picker{width:600px}
+.dialog{background:var(--bg);border:1px solid var(--border-subtle);border-radius:var(--radius-md);box-shadow:none;overflow:hidden}
+.dialog.picker{background:var(--bg);box-shadow:none;border-radius:var(--radius-md)}
+.dialog header{height:40px;padding:0 14px;border-bottom:0}
+.dialog h2{font-size:13px;font-weight:600;letter-spacing:0;display:flex;align-items:baseline;gap:8px}
+.rk1-subject{font-family:var(--font-mono);font-size:12px;font-weight:400;color:var(--text-3)}
+.dialog:has(footer [data-cancel]) > header .ghost,.dialog:has(footer [data-cancel]) > form > header .ghost{display:none}  /* Esc and the foot close it: no second way out in the corner */
+.dialog-body,.dialog-body.wide{gap:0;padding:0 14px 6px}
+
+/* forms are key-value rows: the name at the left, the value at the right, a hairline between rows */
+.dialog-body:not(.settings-body) > .field,.dialog-body > label.checkbox,.dialog-body > .segmented.new-worktree-from{box-sizing:border-box;width:100%;min-height:38px;margin:0;padding:6px 0;border:0;border-top:1px solid var(--border-subtle);border-radius:0;background:none}
+.dialog-body > :first-child{border-top-color:transparent}
+.dialog-body:not(.settings-body) > .field{display:grid;grid-template-columns:var(--k1-label) minmax(0,1fr);align-items:center;column-gap:12px;row-gap:4px}
+.dialog-body:not(.settings-body) > .field > label,.dialog-body:not(.settings-body) > .field > span:first-child{grid-column:1;align-self:start;line-height:26px;color:var(--text-2);font-size:13px}
+.dialog-body:not(.settings-body) > .field > :not(label):not(span:first-child){grid-column:2;min-width:0}
+.dialog-body > label.checkbox{display:flex;flex-direction:row-reverse;justify-content:space-between;align-items:center;align-self:stretch;color:var(--text-2);font-size:13px}
+.dialog-body > .segmented.new-worktree-from{display:grid;grid-template-columns:var(--k1-label) max-content max-content;align-items:center;column-gap:0;height:auto;overflow:visible}
+.dialog-body > .segmented.new-worktree-from::before{content:"Start from";padding-right:12px;color:var(--text-2);font-size:13px;letter-spacing:-.01em}
+.dialog-body > .plan{display:none}                          /* the same words, moved to the foot's plain line */
+.field input,.dialog-body .field textarea,.settings-body .field textarea{height:26px;border-radius:var(--radius-sm);background:transparent;border:1px solid var(--border)}
+.field input[name="name"],.field input[name="issue"],.field .branch-filter{font-family:var(--font-mono);font-size:12px}
+.field input:focus,.files-search-field:focus-within,.settings-body .field textarea:focus,.dialog-body .field textarea:focus{border-color:var(--text-2);box-shadow:0 0 0 1px var(--text-2)}
+.branch-picker{border-radius:var(--radius-sm)}
+.field .field-help,.field .field-error{margin:0}
+/* a refused value is Hive's own message, not an agent's error: ink, said in words; red stays with agents */
+.field .field-error,.field-error{color:var(--text);font-weight:500}
+.field input[aria-invalid="true"]{border-color:var(--text);box-shadow:none}
+
+/* a fixed choice of up to four: every option on show */
+.segmented,.files-search .segmented{height:24px;padding:0;gap:0;border:0;border-radius:0;background:none;overflow:visible}
+.segmented button{box-sizing:border-box;height:24px;padding:0 10px;border:1px solid var(--border);border-radius:0;background:transparent;color:var(--text-2);font-size:12px}
+.segmented button + button{border-left:0}
+.segmented button:first-of-type{border-radius:var(--radius-sm) 0 0 var(--radius-sm)}
+.segmented button:last-of-type{border-radius:0 var(--radius-sm) var(--radius-sm) 0}
+.segmented button[aria-pressed="true"]{background:var(--selected);color:var(--text);font-weight:600}
+.segmented button:hover:not([aria-pressed="true"]){color:var(--text);background:var(--hover)}
+
+/* the foot: the frame's strip; the plain line at the left, the actions with their keys at the right */
+.dialog footer{align-items:center;gap:6px;padding:9px 10px 9px 14px;border-top:0;background:var(--bar)}
+.dialog footer > .r-fact{margin-right:auto;min-width:0;display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:8px;white-space:normal}
+.dialog footer > .r-fact > span{color:var(--text-3)}
+.dialog footer > .r-fact > b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dialog footer > .r-fact > b > i{font-style:normal;font-weight:400;color:var(--text-3)}
+
+/* ── 3. Buttons: weight, outline and the key carry the order; no inverted white, no amber, no hue ── */
+.primary,.secondary{box-sizing:border-box;height:26px;padding:0 10px;display:inline-flex;align-items:center;gap:8px;border-radius:var(--radius-sm);font-size:13px;letter-spacing:-.01em;white-space:nowrap}
+.primary,.primary.danger,.empty-state .primary{background:transparent;color:var(--text);border:0;box-shadow:inset 0 0 0 1px var(--text-3);font-weight:600;height:26px}
+.primary.danger:not(:disabled){background:transparent}
+.primary:hover:not(:disabled),.primary.danger:not(:disabled):hover{background:var(--selected);box-shadow:inset 0 0 0 1px var(--text)}
+.primary:active:not(:disabled){background:var(--selected-hover)}
+.primary:disabled{background:transparent;color:var(--text-4);box-shadow:inset 0 0 0 1px var(--border)}
+.secondary{background:transparent;color:var(--text-2);box-shadow:inset 0 0 0 1px var(--border);font-weight:400}
+.secondary:hover{background:var(--hover);color:var(--text)}
+.secondary[data-cancel]{box-shadow:none;padding:0 8px}       /* the way out: words and its key, no box */
+.primary:focus-visible,.secondary:focus-visible,.empty-state .primary:focus-visible{outline:2px solid var(--focus);outline-offset:2px;box-shadow:inset 0 0 0 1px var(--text-3)}
+.primary .r-key,.secondary .r-key,.primary kbd{background:transparent;border:1px solid var(--border);border-radius:3px;color:var(--text-3);font-size:11px;font-weight:400;padding:0 4px;height:16px;line-height:14px;margin-right:-3px}
+.primary .r-key{border-color:var(--text-3);color:var(--text-2)}
+.primary:disabled .r-key{border-color:var(--border);color:var(--text-4)}
+.dialog footer .primary,.dialog footer .secondary{flex:none}
+
+/* ── 4. Select: the value at the right of its row with the Mac's up-down mark; the list is a small pane ── */
+.field .select{justify-content:flex-end;min-width:0}
+.select-trigger{height:26px;gap:6px;background:transparent;border:1px solid transparent;border-radius:var(--radius-sm);font-size:13px;color:var(--text)}
+.field .select-trigger{flex:0 1 auto;max-width:100%;padding:0 4px 0 8px}
+.select-trigger:hover{background:var(--hover)}
+.select-trigger:focus-visible,.select-trigger[aria-expanded="true"]{border-color:transparent;background:var(--selected);box-shadow:none}
+.select-trigger:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.field .select-value{flex:0 1 auto;text-align:right}
+.select-caret,.select-trigger > svg:last-child{width:14px;height:14px;color:var(--text-3)}
+.select-trigger > svg:last-child > *{display:none}
+.select-trigger > svg:last-child{background:currentColor;-webkit-mask:var(--k1-updown) center/14px no-repeat;mask:var(--k1-updown) center/14px no-repeat}
+:root{--k1-updown:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.3 5.4 7 2.8l2.7 2.6M4.3 8.6 7 11.2l2.7-2.6'/%3E%3C/svg%3E")}
+.select-list{padding:3px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:0 6px 18px var(--shadow)}
+.select-list [role="option"]{height:24px;padding:0 8px;border-radius:var(--radius-sm);gap:12px;justify-content:space-between}
+.select-list [role="option"][data-active="true"]{background:var(--selected)}
+.select-check{color:var(--text);order:2}
+.select-group{padding:6px 8px 2px;font-size:12px;color:var(--text-3)}
+
+
+/* ── 5. Settings: the window's own two surfaces, not a card over a scrim ────────────────────────── */
+.dialog.settings{position:fixed;inset:var(--titlebar-h,36px) 0 var(--statusbar-h,24px) 0;width:auto;max-width:none;height:auto;max-height:none;margin:0;border:0;border-radius:0;background:var(--bar);
+  display:grid;grid-template:"nav ear" var(--bar-h) "nav body" minmax(0,1fr) "nav foot" auto / var(--sidebar-w,264px) minmax(0,1fr);padding:0 8px 0 0;overflow:visible}
+.dialog.settings[open]:not(.picker){display:grid}
+.dialog.settings::backdrop{background:transparent}
+.dialog.settings > header{grid-area:ear;align-self:end;justify-self:start;box-sizing:border-box;height:31px;margin:0 0 -1px 10px;padding:0 12px;background:var(--bg);border:1px solid var(--border-subtle);border-bottom:0;border-radius:7px 7px 0 0;position:relative;z-index:1}
+.dialog.settings > header h2{font-size:13px;font-weight:400}
+.dialog.settings > .settings-main{display:contents}
+.settings-nav{grid-area:nav;width:auto;padding:4px 4px 8px;gap:0;border-right:0;overflow-y:auto}
+.settings-nav > .files-search-field{height:26px;margin:1px 4px 9px;border:1px solid var(--border);border-radius:var(--radius-sm);background:transparent}
+.settings-section{height:24px;padding:0 10px;gap:0;border-radius:var(--radius);color:var(--text-2);font-size:13px}
+.settings-section > svg{display:none}
+.settings-section:hover{background:var(--hover);color:var(--text)}
+.settings-section[aria-current="page"]{background:var(--selected);color:var(--text);font-weight:500}
+.dialog.settings .settings-body{grid-area:body;box-sizing:border-box;height:auto;padding:14px 28px 20px;gap:0;background:var(--bg);border:1px solid var(--border-subtle);border-bottom:0;border-radius:var(--radius-lg) var(--radius-lg) 0 0;overflow-y:auto}
+.dialog.settings > footer .r-fact{margin-right:0}
+.dialog.settings > footer .settings-file{margin:0 auto 0 8px}
+.dialog.settings > footer{grid-area:foot;border:1px solid var(--border-subtle);border-top:0;border-radius:0 0 var(--radius-lg) var(--radius-lg);padding:9px 10px 9px 28px}
+.rk1-sec{margin:0 0 6px;font-size:15px;font-weight:600;letter-spacing:-.01em;color:var(--text)}
+.settings-body > .field{box-sizing:border-box;max-width:720px;margin:0;padding:9px 0;border-top:1px solid var(--border-subtle);display:grid;grid-template-columns:minmax(0,1fr) max-content;column-gap:28px;row-gap:2px;align-items:start}
+.settings-body > .rk1-sec + .field{border-top-color:transparent}
+.settings-body > .field > *{grid-column:1;min-width:0}
+.settings-body > .field > label:not(.checkbox),.settings-body > .field > span:first-child{line-height:26px;color:var(--text);font-size:13px}
+.settings-body > .field > .select,.settings-body > .field > .stepper,.settings-body > .field > input,.settings-body > .field > .rk1-seg{grid-column:2;grid-row:1 / span 4;align-self:start;justify-self:end}
+.settings-body > .field > input[type="text"]{width:280px;font-family:var(--font-mono);font-size:12px}
+.settings-body > .field > label.checkbox{grid-column:1 / -1;display:flex;flex-direction:row-reverse;justify-content:space-between;align-items:center;min-height:26px;color:var(--text);font-size:13px}
+.settings-body > .field > .field-help{max-width:520px;margin:0;color:var(--text-3);font-size:12px;line-height:17px}
+.settings-body > .field > .r-fact{margin-top:-4px}
+.settings-body > .field > .theme-actions{margin-top:6px}
+.settings-body > .field.rk1-short > .select{display:none}
+.stepper input{width:72px;text-align:right;font-family:var(--font-mono);font-size:12px}
+.settings-body > section.settings-group{display:block;padding-top:14px}
+.settings-body > section.settings-group > *{margin-bottom:6px}
+.settings-group h3,.settings-body .settings-group h3{font-size:13px;font-weight:600;color:var(--text)}
+
+/* ── 6. Tooltip: the smallest of the family of the menu, the bell's list and the toast (the pane's surface, one
+   hairline, the menu's first shadow step in both themes); a name and its key; no arrow ── */
+.rk1-tip{position:fixed;z-index:60;box-sizing:border-box;max-width:520px;padding:5px 8px;display:grid;grid-template-columns:minmax(0,1fr) max-content;column-gap:10px;row-gap:1px;align-items:center;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 1px 2px var(--shadow-toast);color:var(--text);font-size:12px;line-height:16px;letter-spacing:-.01em;pointer-events:none}
+.rk1-tip > .rk1-tip-name{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.rk1-tip .state-icon{flex:none;width:14px;height:14px}
+.rk1-tip > .r-fact{grid-column:1 / -1}
+.rk1-tip .r-key{font-size:10.5px}
+
+/* the palette and the pickers ask from the same place as a dialog: same top, same width, same scrim, same foot */
+.picker-heading > svg{display:none}
+.picker-hints{background:var(--bar)}
+.picker-hints kbd{background:transparent;border:1px solid var(--border);border-radius:3px;color:var(--text-3);line-height:14px}

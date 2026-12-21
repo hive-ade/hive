@@ -1,0 +1,116 @@
+@font-face{font-family:"Atkinson Hyperlegible Next";src:url("../../../fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2")/*@embed*/ format("woff2");font-weight:200 800;font-style:normal;font-display:block}
+@font-face{font-family:"Atkinson Hyperlegible Mono";src:url("../../../fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2")/*@embed*/ format("woff2");font-weight:200 800;font-style:normal;font-display:block}
+/* Direction A — Favo: the prototype skin on today's layout (nothing structural). Every colour is a theme variable. */
+:root:root{--ring-gap:2px;--duration-quick:180ms;--elevation-popover:0 10px 28px var(--shadow);--elevation-dialog:0 20px 48px var(--shadow)}
+.health,.state-ctx,.state-meta,.subagent-time,.tab-badge,.badge,.app-version{font-variant-numeric:tabular-nums}
+
+/* chrome: hairlines quieter than the surfaces they divide */
+.titlebar{border-bottom-color:var(--border-subtle)}
+.titlebar-brand{color:var(--text);font-weight:600;gap:7px}
+.titlebar-brand svg{color:var(--text-2);--hl:currentColor}
+.sidebar{border-right-color:var(--border-subtle)}
+.statusbar{border-top-color:var(--border-subtle)}
+.right-panel,.panel-rail{border-color:var(--border-subtle)}
+
+/* the tree: selection is a quiet fill and a 2px neutral rail */
+.tree-row.project .label{font-weight:600;color:var(--text)}
+.tree-row[data-selected="true"]{box-shadow:inset 2px 0 0 var(--text-2)}
+.state-icon{overflow:visible}
+.state-icon[data-state="working"]{animation:none}
+.state-icon .a-dash{animation:a-travel 2.4s linear infinite}
+@keyframes a-travel{to{stroke-dashoffset:-60}}
+@media (prefers-reduced-motion:reduce){.state-icon .a-dash{animation:none}}
+.state-icon[data-state="waiting_permission"],.state-icon[data-state="waiting_plan"],.state-icon[data-state="waiting_answer"]{color:var(--amber-edge)}
+.state-icon[data-state][data-muted]{--amber:var(--text-3);--amber-edge:var(--text-3)}
+
+/* tabs: no dividers; the active one takes the pane's colour */
+.terminals > .bar{border-bottom:0;box-shadow:inset 0 -1px 0 var(--border-subtle);padding-left:var(--space-3)}
+.tabs{align-items:flex-end}
+.tab{height:calc(100% - 5px);border-right:0;border-radius:6px 6px 0 0;margin-right:2px;padding:0 var(--space-3) 0 var(--space-5);color:var(--text-3)}
+.tab:hover{color:var(--text-2)}
+.tab[data-active="true"]{background:var(--bg);color:var(--text);box-shadow:inset 0 1px 0 var(--border),inset 1px 0 0 var(--border-subtle),inset -1px 0 0 var(--border-subtle)}
+.tabs > .ghost{height:calc(100% - 5px);border-radius:6px 6px 0 0}
+.tab-close{border-radius:var(--radius-sm)}
+
+/* the panel's rail, the settings nav, the palette: the same neutral rail as the tree's */
+.panel-rail [role="tab"][aria-selected="true"]{background:var(--selected);border-left-color:var(--text-2)}
+.settings-section[aria-current="page"]{box-shadow:inset 2px 0 0 var(--text-2);border-radius:0 var(--radius) var(--radius) 0}
+.picker-row[aria-pressed="true"]{box-shadow:inset 2px 0 0 var(--text-2)}
+.session[data-focused],.pull[data-here="true"]{box-shadow:inset 2px 0 0 var(--text-2)}
+
+/* buttons: one order, no colour. The one primary action is a filled ground with a firm edge and a heavier word; then outline; then ghost.
+   Amber is not a button colour: it means an agent waits for you. */
+.primary{background:var(--selected);color:var(--text);font-weight:600;box-shadow:inset 0 0 0 1px var(--text-2)}
+.primary:hover{background:var(--selected-hover);box-shadow:inset 0 0 0 1px var(--text)}
+.primary kbd{background:transparent;border-color:var(--text-4);color:inherit}
+.primary:disabled{background:transparent;color:var(--text-3);box-shadow:inset 0 0 0 1px var(--tree-line)}
+.secondary{background:transparent;box-shadow:inset 0 0 0 1px var(--tree-line)}
+.secondary:hover{background:var(--hover);box-shadow:inset 0 0 0 1px var(--text-4)}
+.primary:focus-visible{box-shadow:inset 0 0 0 1px var(--text-2),0 0 0 2px var(--panel),0 0 0 4px var(--focus)}
+.secondary:focus-visible{box-shadow:inset 0 0 0 1px var(--tree-line),0 0 0 2px var(--panel),0 0 0 4px var(--focus)}
+.empty-state .primary:focus-visible{box-shadow:inset 0 0 0 1px var(--text-2),0 0 0 2px var(--bg),0 0 0 4px var(--focus)}
+.ghost{border-radius:var(--radius)}
+kbd{border-radius:4px;border-color:var(--tree-line);color:var(--text-2);background:var(--bg)}
+
+/* fields */
+.field input,.select-trigger,.files-search-field,.settings-body .field textarea,.dialog-body .field textarea{border-color:var(--tree-line)}
+.select-check{color:var(--text)}
+.select-list,.context-menu{border-color:var(--border);border-radius:var(--radius-md)}
+.select-list [role="option"]{border-radius:var(--radius-sm)}
+.select-list [role="option"][data-active="true"]{background:var(--selected)}
+.segmented button[aria-pressed="true"]{background:var(--selected);color:var(--text)}
+
+/* checkboxes: ours, in ink */
+:root input[type="checkbox"]{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:15px;height:15px;min-width:0;padding:0;box-shadow:none;margin:0;flex:none;border-radius:4px;border:1.5px solid var(--text-3);background:var(--bg);display:inline-grid;place-content:center;vertical-align:-2px}
+:root input[type="checkbox"]::after{content:"";width:8px;height:4.5px;border-left:2px solid var(--bg);border-bottom:2px solid var(--bg);transform:translateY(-1px) rotate(-45deg) scale(0);transition:transform 120ms ease-out}
+:root input[type="checkbox"]:checked{background:var(--text);border-color:var(--text)}
+:root input[type="checkbox"]:checked::after{transform:translateY(-1px) rotate(-45deg) scale(1)}
+:root input[type="checkbox"]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){:root input[type="checkbox"]::after{transition:none}}
+
+/* dialogs: a title that reads as a title, the actions on a quieter band */
+.dialog{border-color:var(--border)}
+.dialog header{border-bottom:0;height:46px;padding-top:2px}
+.dialog h2{font-size:14px}
+.dialog footer{background:var(--bg);border-top-color:var(--border-subtle);border-radius:0 0 var(--radius-lg) var(--radius-lg)}
+
+/* menus */
+.context-menu{padding:var(--space-2)}
+.context-menu [role="menuitem"],.context-menu [role="menuitemcheckbox"]{border-radius:var(--radius-sm)}
+
+/* toasts: today's card; the edge is neutral, and the error's colour for an error */
+.toast{border-left-color:var(--text-3)}
+.toast[data-kind="error"]{border-left-color:var(--state-error)}
+
+/* empty state: one line and one action, centred */
+.empty-state-content{width:auto;align-items:center;text-align:center}
+.empty-state-content > svg,.empty-state-content p,.empty-state-example{display:none}
+.empty-state h2{margin:0;font-size:15px;font-weight:600}
+
+/* the pending count: today's bell, neutral, with a plain amber count */
+.pending-bell[data-pending="true"]{color:var(--text-2)}
+.pending-bell[data-pending="true"] .pending-count{background:var(--amber);color:var(--amber-ink);box-shadow:0 0 0 1px var(--amber-edge)}
+
+/* amber only where an agent waits for you: what is merely in progress is the working blue; links and marks are ink */
+.pull-checks[data-state="running"]{color:var(--state-working)}
+.connection[data-status="reconnecting"] .connection-dot,.connection[data-status="connecting"] .connection-dot{background:var(--state-working)}
+.tab-progress[data-state="paused"]{--fill:var(--state-working)}
+.markdown a,button.link,.toast-action,.comment-where,.drive-action,.update-button,.inbox-mention{text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+.table-cell.table-cursor{outline-color:var(--focus)}
+.table-cell-input,.md-block-editor{border-color:var(--focus)}
+.conflict-banner,.folder-warning,.field-warning,.usage-alert-icon,.notes,.scripts-problem,.code-status[data-state="crashed"],.grammar-stopped,.plugin-view-error-icon,.statusbar .hosts-item[data-warning],.statusbar .not-logged-in-mark,.tab-badge.warn{color:var(--state-you)}
+.tab-badge.warn{border-color:var(--state-you)}
+.session-usage[data-warning] .usage-arc{stroke:var(--state-you)}
+
+/* the state line (P5): the state's name and the time are never cut. The context figure comes next; the activity takes what is left and is cut first.
+   With no room for the three (the longest names, in this wide face), the context figure leaves the line and the activity uses its place. */
+.state-line{flex-wrap:wrap;gap:0;height:15px;overflow:hidden}
+.state-label{margin-right:6px}
+.state-meta{display:contents}
+.a-time{flex:none;margin-right:6px;color:var(--text-3)}
+.a-act{flex:1 1 0;width:0;min-width:0;overflow:hidden;container-type:inline-size;color:var(--text-3)}
+.a-act > span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:6px}
+@container (max-width:44px){.a-act > span{display:none}}
+
+/* the logo rule (section 3): the mark is not decoration inside the window */
+.titlebar-brand > svg,.empty-state-content > svg{display:none !important}

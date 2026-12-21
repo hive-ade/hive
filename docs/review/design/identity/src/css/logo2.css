@@ -1,0 +1,21 @@
+/* Section 3, round 2: the Anel fixed (fork L). */
+.lg2-ba{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:12px 0}
+.lg2-ba figure{margin:0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.lg2-ba figcaption{grid-column:1/-1;font:13px/1.45 var(--sans);color:var(--ink-2);padding-top:2px}
+.lg2-ba figure.now .stage{outline:2px solid #f0a72a;outline-offset:-2px}
+.lg2-trials{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:10px 0 6px}
+@media (max-width:1000px){.lg2-trials{grid-template-columns:repeat(2,minmax(0,1fr))}.lg2-ba{grid-template-columns:1fr}}
+.lg2-trial{margin:0}
+.lg2-trial figcaption{font:12.5px/1.45 var(--sans);color:var(--ink-3);padding-top:6px}
+.lg2-trial figcaption b{display:block;color:var(--ink);font-weight:600}
+.lg2-trial.ok .stage{outline:2px solid #f0a72a;outline-offset:-2px}
+.lg2-rule{border-left:3px solid #f0a72a;padding:4px 0 4px 16px;margin:10px 0 14px}
+.lg2-rule p{font:500 18px/1.5 var(--sans);color:var(--ink);max-width:70ch;margin:0}
+.lg2-dock{display:flex;align-items:flex-end;justify-content:center;padding:14px 10px;border-radius:14px;background:linear-gradient(140deg,#35507a,#7a4f86 55%,#c8765f)}
+.lg2-dock.dkk{background:linear-gradient(140deg,#10131c,#1d1830 55%,#2c1d24)}
+.lg2-dock svg{display:block;flex:none}
+.lg2-mbs{margin:12px 0 4px}
+.lg2-mbs span svg{flex:none}
+.lg2-door{animation:lg2-on 5s linear infinite}
+@keyframes lg2-on{0%,20%{fill:currentColor}22.8%,88%{fill:#f0a72a}92%,100%{fill:currentColor}}
+@media (prefers-reduced-motion:reduce){.lg2-door{animation:none;fill:#f0a72a}}

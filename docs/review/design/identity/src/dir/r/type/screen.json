@@ -1,0 +1,570 @@
+{
+ "plex": {
+  "name": "IBM Plex Sans",
+  "kind": "sans",
+  "pxPerChar": 6.025,
+  "per100": 16.6,
+  "tnumDefault": true,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.878,
+   "l1": 0.902,
+   "I1": 0.782,
+   "l|": 0.319,
+   "O0": 0.586,
+   "rnm": 0.58
+  },
+  "dot": {
+   "max": 255,
+   "area": 1.82
+  },
+  "v": 37.8,
+  "w600": 1.04
+ },
+ "inter": {
+  "name": "Inter",
+  "kind": "sans",
+  "pxPerChar": 6.263,
+  "per100": 16,
+  "tnumDefault": false,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.083,
+   "l1": 0.934,
+   "I1": 0.931,
+   "l|": 0.424,
+   "O0": 0.613,
+   "rnm": 0.66
+  },
+  "dot": {
+   "max": 247,
+   "area": 1.84
+  },
+  "v": 34.06,
+  "w600": 1.024
+ },
+ "atkinson": {
+  "name": "Atkinson Hyperlegible Next",
+  "kind": "sans",
+  "pxPerChar": 5.848,
+  "per100": 17.1,
+  "tnumDefault": false,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.87,
+   "l1": 0.949,
+   "I1": 0.789,
+   "l|": 0.395,
+   "O0": 0.589,
+   "rnm": 0.528
+  },
+  "dot": {
+   "max": 213,
+   "area": 1.85
+  },
+  "v": 32.59,
+  "w600": 1.048
+ },
+ "instrument": {
+  "name": "Instrument Sans",
+  "kind": "sans",
+  "pxPerChar": 6.037,
+  "per100": 16.6,
+  "tnumDefault": false,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.09,
+   "l1": 0.944,
+   "I1": 0.948,
+   "l|": 0.332,
+   "O0": 0.604,
+   "rnm": 0.428
+  },
+  "dot": {
+   "max": 255,
+   "area": 1.58
+  },
+  "v": 31.16,
+  "w600": 1.029
+ },
+ "instrument90": {
+  "name": "Instrument Sans, largura 90",
+  "kind": "sans",
+  "pxPerChar": 5.365,
+  "per100": 18.6,
+  "tnumDefault": false,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.09,
+   "l1": 0.944,
+   "I1": 0.948,
+   "l|": 0.332,
+   "O0": 0.604,
+   "rnm": 0.428
+  },
+  "dot": {
+   "max": 255,
+   "area": 1.58
+  },
+  "v": 27.91,
+  "w600": 1.042
+ },
+ "geist": {
+  "name": "Geist",
+  "kind": "sans",
+  "pxPerChar": 6.08,
+  "per100": 16.4,
+  "tnumDefault": false,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.111,
+   "l1": 0.937,
+   "I1": 0.945,
+   "l|": 0.314,
+   "O0": 0.511,
+   "rnm": 0.333
+  },
+  "dot": {
+   "max": 202,
+   "area": 1.86
+  },
+  "v": 32.16,
+  "w600": 1.055
+ },
+ "mona": {
+  "name": "Mona Sans",
+  "kind": "sans",
+  "pxPerChar": 6.119,
+  "per100": 16.3,
+  "tnumDefault": false,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.091,
+   "l1": 0.959,
+   "I1": 0.956,
+   "l|": 0.168,
+   "O0": 0.7,
+   "rnm": 0.178
+  },
+  "dot": {
+   "max": 137,
+   "area": 1.04
+  },
+  "v": 31.34,
+  "w600": 1.05
+ },
+ "hubot": {
+  "name": "Hubot Sans",
+  "kind": "sans",
+  "pxPerChar": 6.024,
+  "per100": 16.6,
+  "tnumDefault": false,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.919,
+   "l1": 0.945,
+   "I1": 0.684,
+   "l|": 0.16,
+   "O0": 0.632,
+   "rnm": 0.358
+  },
+  "dot": {
+   "max": 180,
+   "area": 1.73
+  },
+  "v": 33.33,
+  "w600": 1.071
+ },
+ "recursive": {
+  "name": "Recursive Sans",
+  "kind": "sans",
+  "pxPerChar": 6.721,
+  "per100": 14.9,
+  "tnumDefault": true,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": null,
+  "dot": {
+   "max": 223,
+   "area": 2.59
+  },
+  "v": 40.7,
+  "w600": 1
+ },
+ "public": {
+  "name": "Public Sans",
+  "kind": "sans",
+  "pxPerChar": 6.16,
+  "per100": 16.2,
+  "tnumDefault": false,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.196,
+   "l1": 0.939,
+   "I1": 0.954,
+   "l|": 0.429,
+   "O0": 0.57,
+   "rnm": 0.643
+  },
+  "dot": {
+   "max": 225,
+   "area": 1.91
+  },
+  "v": 33.72,
+  "w600": 1.018
+ },
+ "redhat": {
+  "name": "Red Hat Text",
+  "kind": "sans",
+  "pxPerChar": 5.897,
+  "per100": 17,
+  "tnumDefault": false,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.131,
+   "l1": 0.95,
+   "I1": 0.946,
+   "l|": 0.251,
+   "O0": 0.666,
+   "rnm": 0.534
+  },
+  "dot": {
+   "max": 237,
+   "area": 1.29
+  },
+  "v": 32.38,
+  "w600": 1.073
+ },
+ "hanken": {
+  "name": "Hanken Grotesk",
+  "kind": "sans",
+  "pxPerChar": 5.92,
+  "per100": 16.9,
+  "tnumDefault": true,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.124,
+   "l1": 0.949,
+   "I1": 0.947,
+   "l|": 0.458,
+   "O0": 0.655,
+   "rnm": 0.691
+  },
+  "dot": {
+   "max": 238,
+   "area": 1.75
+  },
+  "v": 35.66,
+  "w600": 1.013
+ },
+ "figtree": {
+  "name": "Figtree",
+  "kind": "sans",
+  "pxPerChar": 5.957,
+  "per100": 16.8,
+  "tnumDefault": false,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.091,
+   "l1": 0.942,
+   "I1": 0.938,
+   "l|": 0.349,
+   "O0": 0.613,
+   "rnm": 0.325
+  },
+  "dot": {
+   "max": 188,
+   "area": 1.37
+  },
+  "v": 33.78,
+  "w600": 1.026
+ },
+ "albert": {
+  "name": "Albert Sans",
+  "kind": "sans",
+  "pxPerChar": 6.09,
+  "per100": 16.4,
+  "tnumDefault": false,
+  "tnumAsked": false,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.022,
+   "l1": 0.948,
+   "I1": 0.948,
+   "l|": 0.203,
+   "O0": 0.705,
+   "rnm": 0.329
+  },
+  "dot": {
+   "max": 219,
+   "area": 1.34
+  },
+  "v": 33.97,
+  "w600": 1.01
+ },
+ "schibsted": {
+  "name": "Schibsted Grotesk",
+  "kind": "sans",
+  "pxPerChar": 6.105,
+  "per100": 16.4,
+  "tnumDefault": false,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.88,
+   "l1": 0.93,
+   "I1": 0.676,
+   "l|": 0.34,
+   "O0": 0.668,
+   "rnm": 0.596
+  },
+  "dot": {
+   "max": 254,
+   "area": 2.31
+  },
+  "v": 31.92,
+  "w600": 1.041
+ },
+ "familjen": {
+  "name": "Familjen Grotesk",
+  "kind": "sans",
+  "pxPerChar": 5.594,
+  "per100": 17.9,
+  "tnumDefault": true,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.135,
+   "l1": 0.907,
+   "I1": 0.907,
+   "l|": 0.302,
+   "O0": 0.574,
+   "rnm": 0.556
+  },
+  "dot": {
+   "max": 187,
+   "area": 1.61
+  },
+  "v": 34.56,
+  "w600": 1.048
+ },
+ "suse": {
+  "name": "SUSE",
+  "kind": "sans",
+  "pxPerChar": 5.866,
+  "per100": 17,
+  "tnumDefault": true,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.607,
+   "l1": 0.849,
+   "I1": 0.548,
+   "l|": 0.956,
+   "O0": 0.629,
+   "rnm": 0.351
+  },
+  "dot": {
+   "max": 204,
+   "area": 1.62
+  },
+  "v": 36.59,
+  "w600": 1.028
+ },
+ "onest": {
+  "name": "Onest",
+  "kind": "sans",
+  "pxPerChar": 6.197,
+  "per100": 16.1,
+  "tnumDefault": false,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0,
+   "l1": 0.952,
+   "I1": 0.952,
+   "l|": 0.274,
+   "O0": 0.611,
+   "rnm": 0.65
+  },
+  "dot": {
+   "max": 249,
+   "area": 1.6
+  },
+  "v": 33.52,
+  "w600": 1.017
+ },
+ "funnel": {
+  "name": "Funnel Sans",
+  "kind": "sans",
+  "pxPerChar": 5.954,
+  "per100": 16.8,
+  "tnumDefault": true,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.113,
+   "l1": 0.886,
+   "I1": 0.891,
+   "l|": 0.292,
+   "O0": 0.671,
+   "rnm": 0.59
+  },
+  "dot": {
+   "max": 233,
+   "area": 1.9
+  },
+  "v": 34.58,
+  "w600": 1.015
+ },
+ "host": {
+  "name": "Host Grotesk",
+  "kind": "sans",
+  "pxPerChar": 6.17,
+  "per100": 16.2,
+  "tnumDefault": true,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.103,
+   "l1": 0.927,
+   "I1": 0.921,
+   "l|": 0.194,
+   "O0": 0.62,
+   "rnm": 0.406
+  },
+  "dot": {
+   "max": 247,
+   "area": 2.14
+  },
+  "v": 39.61,
+  "w600": 1
+ },
+ "rethink": {
+  "name": "Rethink Sans",
+  "kind": "sans",
+  "pxPerChar": 6.183,
+  "per100": 16.2,
+  "tnumDefault": true,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.09,
+   "l1": 0.921,
+   "I1": 0.927,
+   "l|": 0.209,
+   "O0": 0.649,
+   "rnm": 0.324
+  },
+  "dot": {
+   "max": 171,
+   "area": 1.45
+  },
+  "v": 36.42,
+  "w600": 0.978
+ },
+ "hivemono": {
+  "name": "Hive Mono",
+  "kind": "mono",
+  "pxPerChar": 7.8,
+  "per100": 12.8,
+  "tnumDefault": true,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.324,
+   "l1": 0.643,
+   "I1": 0.653,
+   "l|": 0.929,
+   "O0": 0.104,
+   "rnm": 0.814
+  },
+  "dot": {
+   "max": 252,
+   "area": 2.35
+  },
+  "v": 46.2,
+  "w600": 1
+ },
+ "plexmono": {
+  "name": "IBM Plex Mono",
+  "kind": "mono",
+  "pxPerChar": 7.8,
+  "per100": 12.8,
+  "tnumDefault": true,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.324,
+   "l1": 0.643,
+   "I1": 0.653,
+   "l|": 0.929,
+   "O0": 0.104,
+   "rnm": 0.811
+  },
+  "dot": {
+   "max": 252,
+   "area": 2.35
+  },
+  "v": 46.2,
+  "w600": 1
+ },
+ "geistmono": {
+  "name": "Geist Mono",
+  "kind": "mono",
+  "pxPerChar": 7.8,
+  "per100": 12.8,
+  "tnumDefault": true,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.405,
+   "l1": 0.418,
+   "I1": 0.555,
+   "l|": 0.93,
+   "O0": 0.357,
+   "rnm": 0.851
+  },
+  "dot": {
+   "max": 255,
+   "area": 2.17
+  },
+  "v": 46.2,
+  "w600": 1
+ },
+ "atkinsonmono": {
+  "name": "Atkinson Hyperlegible Mono",
+  "kind": "mono",
+  "pxPerChar": 8.216,
+  "per100": 12.2,
+  "tnumDefault": true,
+  "tnumAsked": true,
+  "zeroSlashOrDot": null,
+  "pairs": {
+   "Il": 0.534,
+   "l1": 0.711,
+   "I1": 0.525,
+   "l|": 0.963,
+   "O0": 0.353,
+   "rnm": 0.783
+  },
+  "dot": {
+   "max": 255,
+   "area": 2.21
+  },
+  "v": 48.67,
+  "w600": 1
+ }
+}

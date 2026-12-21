@@ -1,0 +1,4 @@
+/* Under a theme that is not Hive's own pair (One Dark, One Light, a user's file) the three variables the state
+   cells need beyond the theme's table take the theme's own state colours. :where() keeps this below any theme. */
+:where(:root){--amber:var(--state-permission);--amber-edge:var(--state-permission);--amber-hover:var(--state-permission);
+  --amber-ink:var(--presence-ink);--error-ink:var(--presence-ink);--window:var(--bar);--pane:var(--bg);--raised:var(--panel)}

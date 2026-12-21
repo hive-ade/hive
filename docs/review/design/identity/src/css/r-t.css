@@ -1,0 +1,20 @@
+/* fork T: the letter and the themes (section 6) */
+.rt-lead{font-size:17px;line-height:1.5;color:var(--ink-2);max-width:76ch}
+.rt-cap{font-size:13px;color:var(--ink-3);max-width:96ch;margin:6px 0 24px}
+.rt-strip{display:flex;gap:12px;overflow-x:auto;padding:4px 2px 10px;margin:14px 0 6px}
+.rt-face{flex:none;width:264px;margin:0}
+.rt-face img{display:block;width:264px;max-width:none;height:auto}
+.rt-face .rt-crop{height:432px;overflow:hidden}
+.rt-face figcaption{font-size:12.5px}
+figure.rt-pick{outline:2px solid var(--mark);outline-offset:2px}
+tr.rt-pick td{background:var(--mark-bg)}
+.rt-pxrow{display:flex;flex-wrap:wrap;gap:14px;margin:14px 0 6px}
+.rt-px{margin:0}
+.rt-px div{width:384px;height:96px;overflow:hidden;border-radius:8px;border:1px solid var(--line)}
+.rt-px img{display:block;width:384px;height:auto;image-rendering:pixelated}
+.rt-terms{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.rt-term{margin:0}
+.rt-term .rt-crop{height:300px;overflow:hidden}
+figure.shot.rt-term img{display:block;width:auto;max-width:none}
+.rt-file pre{max-height:340px;overflow:auto;font-size:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.rt-file summary{cursor:pointer;margin:14px 0 8px}

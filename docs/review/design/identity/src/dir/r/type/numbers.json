@@ -1,0 +1,262 @@
+{
+ "sans.plex.dark": {
+  "avg": 30.4,
+  "mn": 28,
+  "namesW": 5257.1,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 679,
+  "room": 198
+ },
+ "sans.inter.dark": {
+  "avg": 28.6,
+  "mn": 25,
+  "namesW": 5619.6,
+  "time": 6,
+  "cut": [
+   "waiting for permission",
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 716,
+  "room": 198
+ },
+ "sans.atkinson.dark": {
+  "avg": 31.4,
+  "mn": 29,
+  "namesW": 5167.9,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 661,
+  "room": 198
+ },
+ "sans.instrument.dark": {
+  "avg": 30.2,
+  "mn": 27,
+  "namesW": 5350.9,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 694,
+  "room": 198
+ },
+ "sans.instrument90.dark": {
+  "avg": 34.0,
+  "mn": 30,
+  "namesW": 4776.7,
+  "time": 9,
+  "cut": [],
+  "labels": 619,
+  "room": 198
+ },
+ "sans.hubot.dark": {
+  "avg": 30.3,
+  "mn": 27,
+  "namesW": 5385.3,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 684,
+  "room": 198
+ },
+ "sans.schibsted.dark": {
+  "avg": 29.6,
+  "mn": 27,
+  "namesW": 5448.4,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 703,
+  "room": 198
+ },
+ "sans.plex.light": {
+  "avg": 30.4,
+  "mn": 28,
+  "namesW": 5257.1,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 679,
+  "room": 198
+ },
+ "sans.inter.light": {
+  "avg": 28.6,
+  "mn": 25,
+  "namesW": 5619.6,
+  "time": 6,
+  "cut": [
+   "waiting for permission",
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 716,
+  "room": 198
+ },
+ "sans.atkinson.light": {
+  "avg": 31.4,
+  "mn": 29,
+  "namesW": 5167.9,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 661,
+  "room": 198
+ },
+ "sans.instrument.light": {
+  "avg": 30.2,
+  "mn": 27,
+  "namesW": 5350.9,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 694,
+  "room": 198
+ },
+ "sans.instrument90.light": {
+  "avg": 34.0,
+  "mn": 30,
+  "namesW": 4776.7,
+  "time": 9,
+  "cut": [],
+  "labels": 619,
+  "room": 198
+ },
+ "sans.hubot.light": {
+  "avg": 30.3,
+  "mn": 27,
+  "namesW": 5385.3,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 684,
+  "room": 198
+ },
+ "sans.schibsted.light": {
+  "avg": 29.6,
+  "mn": 27,
+  "namesW": 5448.4,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 703,
+  "room": 198
+ },
+ "mono.plexmono.dark": {
+  "avg": 18.0,
+  "mn": 18,
+  "namesW": 6480,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 661,
+  "room": 146
+ },
+ "mono.hivemono.dark": {
+  "avg": 18.0,
+  "mn": 18,
+  "namesW": 6480,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 661,
+  "room": 146
+ },
+ "mono.geistmono.dark": {
+  "avg": 18.0,
+  "mn": 18,
+  "namesW": 6480,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 661,
+  "room": 146
+ },
+ "mono.atkinsonmono.dark": {
+  "avg": 17.0,
+  "mn": 17,
+  "namesW": 6825.6,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 661,
+  "room": 146
+ },
+ "mono.plexmono.light": {
+  "avg": 18.0,
+  "mn": 18,
+  "namesW": 6480,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 661,
+  "room": 146
+ },
+ "mono.hivemono.light": {
+  "avg": 18.0,
+  "mn": 18,
+  "namesW": 6480,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 661,
+  "room": 146
+ },
+ "mono.geistmono.light": {
+  "avg": 18.0,
+  "mn": 18,
+  "namesW": 6480,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 661,
+  "room": 146
+ },
+ "mono.atkinsonmono.light": {
+  "avg": 17.0,
+  "mn": 17,
+  "namesW": 6825.6,
+  "time": 7,
+  "cut": [
+   "waiting for plan approval",
+   "waiting for your answer"
+  ],
+  "labels": 661,
+  "room": 146
+ }
+}

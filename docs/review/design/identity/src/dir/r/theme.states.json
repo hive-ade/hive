@@ -1,0 +1,18 @@
+{
+ "dark": {
+  "vars": {
+   "--state-working": "#dcdddf",
+   "--state-subagents": "#dcdddf",
+   "--state-idle": "#939496",
+   "--state-ended": "#939496"
+  }
+ },
+ "light": {
+  "vars": {
+   "--state-working": "#333436",
+   "--state-subagents": "#333436",
+   "--state-idle": "#66676a",
+   "--state-ended": "#6e6f72"
+  }
+ }
+}

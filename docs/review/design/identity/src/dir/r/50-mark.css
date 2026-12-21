@@ -1,0 +1,6 @@
+/* The mark's rule (section 3.3): inside the window the mark does not appear. The Dock and the menu bar are its
+   places; amber in the window belongs to agents. The title bar keeps the word only. */
+.titlebar-brand svg{display:none}
+.titlebar-brand{gap:0}
+/* nothing in the window uses the mark as decoration: the old mark the base layer drew on the empty screen goes */
+.empty-state-content > svg[data-d="1"]{display:none}

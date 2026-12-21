@@ -1,0 +1,46 @@
+{
+ "a": {
+  "cost": "18 pontos (12 a 20)"
+ },
+ "b": {
+  "cost": "cerca de 24 pontos"
+ },
+ "d": {
+  "cost": "22 pontos (16 a 24)",
+  "identity": [
+   3,
+   "Pelo acabamento, pelo painel recuado e pelo âmbar raro. É a mais discreta: sem um agente esperando, pode ser confundida com outro bom app de hoje."
+  ],
+  "zed": [
+   4,
+   "Muda a construção, não só a tinta: painel recuado, cantos, hierarquia da barra lateral, aba em pílula. É a que menos lembra o Zed na forma."
+  ],
+  "reading": [
+   5,
+   "Fundo neutro na luminosidade a que você está acostumado. Propõe trocar a letra do terminal (Geist Mono); isso é opcional."
+  ],
+  "a11y": [
+   5,
+   "Nenhum par abaixo do piso. Só três cores de estado, e o tipo de espera vem escrito ao lado, não desenhado em miniatura."
+  ],
+  "risk": "Baixo a médio. Ficar anônima, perto do Linear ou do Cursor. Por isso os estados e a marca precisam ser exatos.",
+  "piece_frame": "Painel de trabalho recuado na janela, com linha fina e cantos de 10 px",
+  "piece_states": "Discos e anéis sem desenho dentro, tirados do Anel",
+  "piece_color": "Âmbar só quando um agente precisa de você. Os estados usam três cores: neutro, âmbar, vermelho",
+  "piece_type": "Inter",
+  "piece_new": "Nenhuma",
+  "piece_light": "A de hoje (0,28), de propósito"
+ },
+ "pick_frame": "A da D",
+ "pick_states": "As células da A, nas três cores da D",
+ "pick_color": "A da D",
+ "pick_type": "Atkinson Hyperlegible Next (a Inter é a letra de quase todo app novo)",
+ "pick_new": "Nenhuma agora. A fileira de estados da B é a primeira que eu testaria depois",
+ "pick_light": "A da D",
+ "mix_caption": "A combinação que eu recomendo: a construção, a luminosidade e a regra de cor da direção D, com as células e a letra da direção A. Captura do app com as duas folhas de estilo de protótipo somadas.",
+ "recommendation": "<h3>Minha recomendação: a construção da D, com as células e a letra da A</h3>\n<p>Você gostou da A e pediu algo mais moderno. As duas coisas cabem juntas, porque mexem em camadas diferentes: a A é uma <b>assinatura</b> (a célula como forma dos agentes, a letra), a D é uma <b>construção</b> (o painel recuado, os cantos, a hierarquia, a luminosidade). Eu juntaria as duas:</p>\n<ol>\n  <li><b>A construção e a luminosidade da D.</b> É ela que tira do Hive a forma do Zed, e não só a tinta. E fica na luminosidade do tema que você usa hoje: a minha leitura é que parte do seu incômodo com a primeira A era o escuro, não só o verde.</li>\n  <li><b>As células da A como família de estados</b>, na regra de três cores da D: neutro quando o agente segue sozinho, âmbar quando é a sua vez, vermelho no erro. A célula é a única forma desta página que só o Hive tem, e é a mesma do logo que você escolheu. Os discos da D são mais limpos, mas qualquer app tem um ponto âmbar.</li>\n  <li><b>A letra da A</b> (Atkinson Hyperlegible Next) na interface. A Inter é correta, e é por isso que está em quase todo produto novo: com ela o Hive fica mais anônimo. A letra do terminal e do código eu não trocaria agora.</li>\n  <li><b>A regra de cor da D</b>, que é a da A levada ao fim: o âmbar só aparece quando um agente precisa de você. O botão principal fica neutro. Assim, se há âmbar na tela, é para você olhar.</li>\n  <li><b>O Anel</b> como marca, com a parede acesa.</li>\n</ol>\n<p><b>Custo:</b> o da D, cerca de 22 pontos (16 a 24) somados às passadas 33.3 a 33.9. As células custam o mesmo que os discos: é um componente só, usado em todos os lugares.</p>\n<p><b>O que eu não levaria agora:</b> as duas peças novas da B. A fileira de estados na barra de título é uma boa ideia, a melhor resposta desta página para “quem precisa de mim?” numa olhada, mas é uma peça a mais e repete o sino. Eu a testaria depois, no app de verdade, com a identidade já no lugar. A direção B inteira continua sendo uma escolha válida se você quiser a interface mais seca.</p>",
+ "summary_rec": "<p>A <b>construção da D</b> (painel recuado, luminosidade de hoje, âmbar só quando um agente precisa de você) com a <b>assinatura da A</b> (as células como estados, a letra) e o <b>Anel</b>. Cerca de 22 pontos.</p>",
+ "q_direction": "a construção da D com as células e a letra da A (as figuras estão na seção 5). Se quiser uma direção pura: a D.",
+ "q_tone": "neutro, na luminosidade de hoje, como na D. Se preferir o tom levemente quente da A, ele cabe na mesma construção: é só o matiz dos neutros.",
+ "q_font": "na interface, sim: Atkinson Hyperlegible Next (a Inter como segunda opção). No terminal e no código, ficar com a Hive Mono por enquanto: é a mudança que mais se sente, e dá para decidir depois de usar a interface nova por uns dias."
+}

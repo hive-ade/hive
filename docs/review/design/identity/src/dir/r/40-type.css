@@ -1,0 +1,5 @@
+/* R, type (fork T). Interface: Atkinson Hyperlegible Next (OFL), embedded here. Terminal, code and the interface's
+   mono stay as today (Hive Mono, IBM Plex Mono: the app already bundles them), set in theme.type.json. */
+@font-face{font-family:"Atkinson Hyperlegible Next";src:url("../../../fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2")/*@embed*/ format("woff2");font-weight:200 800;font-style:normal;font-display:block}
+/* figures line up in every counter and time; Atkinson is proportional unless asked */
+body{font-variant-numeric:tabular-nums}

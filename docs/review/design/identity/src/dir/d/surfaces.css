@@ -1,0 +1,3 @@
+:root[data-appearance="dark"] .titlebar,:root[data-appearance="dark"] .sidebar,:root[data-appearance="dark"] .statusbar{--hover:#242425;--selected:#2c2d2e;--selected-hover:#343536}
+:root[data-appearance="dark"] .terminals,:root[data-appearance="dark"] .right-panel{--hover:#303132;--selected:#383839;--selected-hover:#404041}
+:root[data-appearance="light"] .terminals,:root[data-appearance="light"] .right-panel{--hover:#f0f1f2;--selected:#e7e7e8;--selected-hover:#dddedf}

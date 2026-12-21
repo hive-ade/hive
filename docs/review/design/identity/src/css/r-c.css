@@ -1,0 +1,41 @@
+/* Part 6 · the state colours under two rules (fork C7). Every class starts with rc-. */
+.rc-rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:18px 0 6px}
+.rc-rule{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:14px 16px}
+.rc-rule b{display:block;margin-bottom:4px;color:var(--ink)}
+.rc-rule p{margin:0;font-size:15px;line-height:1.5;color:var(--ink-2);max-width:none}
+.rc-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start;margin:10px 0 0}
+.rc-trees{display:grid;grid-template-columns:264px 264px minmax(0,1fr);gap:22px;align-items:start;margin:10px 0 0}
+.rc-fig{margin:0;min-width:0}
+.rc-tag{font:600 13px/1.3 var(--sans);color:var(--ink);margin:0 0 8px}
+.rc-tag i{font-style:normal;font-weight:400;color:var(--ink-3);margin-left:6px}
+.rc-frame{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
+.rc-frame img{display:block;max-width:none}
+.rc-tree .rc-frame{width:264px;height:736px;box-sizing:content-box}
+.rc-tree .rc-frame img{width:264px;height:840px}
+.rc-fig.shot{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
+.rc-fig.shot .rc-tag{padding:10px 14px;margin:0;border-bottom:1px solid var(--line)}
+.rc-tabs .rc-frame{height:36px;max-width:520px;border-radius:6px}
+.rc-tabs .rc-frame img{width:782px;height:36px}
+.rc-status{display:flex;gap:8px;align-items:center;margin-top:10px;color:var(--ink-3);font:13px/1 var(--sans)}
+.rc-status .rc-frame{height:28px;flex:none;border-radius:6px}
+.rc-status .rc-frame img{width:1440px;height:900px;margin-top:-872px}
+.rc-status .rc-l{width:250px}
+.rc-status .rc-r{width:120px}
+.rc-status .rc-r img{margin-left:-1320px}
+.rc-mb .rc-frame{max-width:484px}
+.rc-mb .rc-frame img{width:100%;max-width:100%;height:auto}
+.rc-reads{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:12px 0 0}
+.rc-reads p,.rc-side p{margin:0 0 10px;font-size:15px;line-height:1.5;color:var(--ink-2);max-width:none}
+.rc-reads p b,.rc-side p b{color:var(--ink)}
+.rc-cap{font:13px/1.45 var(--sans);color:var(--ink-3);margin:10px 0 30px;max-width:92ch}
+.rc-side .rc-cap{margin-bottom:0}
+.rc-sw{display:inline-block;width:11px;height:11px;border-radius:3px;vertical-align:-1px;margin-right:6px;border:1px solid rgba(128,128,128,.4)}
+.rc-table td,.rc-table th{white-space:nowrap}
+.rc-table code{font-size:12.5px}
+@media (max-width:900px){.rc-pair,.rc-reads,.rc-rules{grid-template-columns:1fr}.rc-trees{grid-template-columns:264px 264px}.rc-side{grid-column:1 / -1}}
+.rc-zooms{display:flex;flex-wrap:wrap;gap:10px}
+.rc-zoom{margin:0;width:90px}
+.rc-zoom>div{width:90px;height:90px;overflow:hidden;border-radius:8px;border:1px solid var(--line)}
+.rc-zoom img{display:block;width:1320px;height:4200px;max-width:none;image-rendering:pixelated;margin-left:calc(var(--x)*-5px);margin-top:calc(var(--y)*-5px)}
+.rc-zoom figcaption{font:12px/1.3 var(--sans);color:var(--ink-3);padding-top:5px}
+.rc-four{display:grid;grid-template-columns:repeat(4,264px);gap:14px;overflow-x:auto;padding:2px 2px 8px;margin:10px 0 0}

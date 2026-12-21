@@ -1,0 +1,22 @@
+/* R, the director's fix (the human, 2026-12-20, on the side panel's "Files ×" ear): "Isso para mim não faz sentido,
+   a tab para a sidebar." A form must mean what it means elsewhere in the app. The ear is the tab's form: one of
+   several open things in a strip, and its × closes that one. The side panel is not that: it shows one view at a
+   time, chosen on the rail (25.3). Settings as a view is not that either. So both lose the ear and get what today's
+   app already has: a title at the left of a header on the panel's own surface, the close control at the right end
+   (the side panel), and the content below. The header is the top of the pane, as high as the tabs beside it, so the
+   pane's top edge lines up with theirs. This layer only undoes the two ears of 20-k1.css; the work area's tabs are
+   untouched. Without this layer you get what the human rejected. */
+
+/* the side panel: one pane, header and view */
+.right-panel > .bar{align-self:end;justify-self:stretch;height:31px;margin:0;padding:0 var(--space-3) 0 var(--space-6);gap:var(--space-4);
+  position:static;z-index:auto;background:var(--bg);border:1px solid var(--border-subtle);border-bottom:0;
+  border-radius:var(--radius-lg) var(--radius-lg) 0 0;color:var(--text);font-size:13px;font-weight:600}
+.right-panel > .bar .ghost{width:24px;height:24px;border-radius:var(--radius);color:var(--text-2)}
+.right-panel > .bar .ghost:hover{color:var(--text)}
+.right-panel > .rk1-view,.right-panel > [style*="grid-area: view"]{border-top:0;border-radius:0 0 var(--radius-lg) var(--radius-lg)}
+
+/* Settings as a view: the same header, with no close control (Esc and the foot leave it) */
+.dialog.settings > header{align-self:end;justify-self:stretch;height:31px;margin:0;padding:0 28px;position:static;z-index:auto;
+  background:var(--bg);border:1px solid var(--border-subtle);border-bottom:0;border-radius:var(--radius-lg) var(--radius-lg) 0 0}
+.dialog.settings > header h2{font-size:13px;font-weight:600}
+.dialog.settings .settings-body{border-top:0;border-radius:0}
