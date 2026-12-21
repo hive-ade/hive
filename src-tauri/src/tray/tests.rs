@@ -216,6 +216,22 @@ fn a_calm_icon_is_the_anel_as_a_template() {
 }
 
 #[test]
+fn a_point_on_an_edge_is_inside_on_the_left_outside_on_the_right() {
+    // Half-open, as a pixel's samples between two shapes count once: a square's left edge is its
+    // own, its right edge is not; inside is inside, beyond is not.
+    let square = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
+    assert!(inside(&square, (0.0, 1.0)));
+    assert!(!inside(&square, (2.0, 1.0)));
+    assert!(inside(&square, (1.0, 1.0)));
+    assert!(!inside(&square, (3.0, 1.0)));
+    assert!(!inside(&square, (-1.0, 1.0)));
+    // A corner level with the point is crossed once: left of a triangle's tip is outside it.
+    let arrow = [(0.0, 0.0), (2.0, 1.0), (0.0, 2.0)];
+    assert!(!inside(&arrow, (-1.0, 1.0)));
+    assert!(inside(&arrow, (0.5, 1.0)));
+}
+
+#[test]
 fn at_1x_the_sixth_wall_stays_apart() {
     // A 1x screen shows the icon at half its pixels: the walls stay solid and both openings
     // stay open (identity.md §3: the mark is never used below 16 px; here it is 18).
