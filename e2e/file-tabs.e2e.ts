@@ -165,13 +165,13 @@ test("tab drag: one accent line shows where the tab lands, and goes away after",
   const edge = { left: readme.x + readme.width - 1, width: 2, height: `${readme.height}px` };
   await expect.poll(line).toEqual({ ...edge, color: accent });
   // Onto README.md's name (still its right half), then over the border onto package.json's
-  // padding, icon and name (its left half): the same line stays at every step, once.
+  // padding and name (its left half): the same line stays at every step, once.
   const pkg = await box("package.json");
   const steps: [number, number][] = [
     [readme.x + readme.width - 40, cy],
     [pkg.x + 4, cy],
     [pkg.x + 4, cy + 1],
-    [(await at("package.json", ".tab-label > svg"))[0], cy],
+    [pkg.x + 16, cy],
     [pkg.x + 40, cy],
   ];
   for (const [x, y] of steps) {
