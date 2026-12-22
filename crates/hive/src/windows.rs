@@ -1735,6 +1735,15 @@ pub fn open_nonblocking(path: &Path) -> io::Result<File> {
     File::open(path)
 }
 
+/// `instructions::file_id` (33.22): a file's resolved path, links followed; a hard link is
+/// another file here (its identity needs an API Rust has not stabilised). None for a network or
+/// device path, or one a link leads there from ([`local`], [`local_links`]): resolving it would
+/// contact that host, sending the user's credentials, or connect to a pipe.
+pub fn file_id(path: &Path) -> Option<PathBuf> {
+    local(path).and_then(|()| local_links(path)).ok()?;
+    std::fs::canonicalize(path).ok()
+}
+
 /// `files::same` (15.2): Windows has no `openat`, so the path is checked (no link in any part,
 /// nor a network or device path: [`crate::paths::canonical`]) and then used, and a link swapped
 /// in between still wins here. A folder has no identity to compare.
@@ -2313,6 +2322,28 @@ mod tests {
 
     fn resolve(vars: &[(&str, &str)]) -> Paths {
         paths(|key| vars.iter().find(|(k, _)| *k == key).map(|(_, v)| v.into()))
+    }
+
+    #[test]
+    fn a_files_identity_is_its_resolved_local_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        let id = file_id(&a);
+        assert!(id.is_some());
+        assert_eq!(file_id(&dir.path().join("sub").join("..").join("a")), id);
+        assert_ne!(file_id(&b), id);
+        assert_eq!(file_id(&dir.path().join("missing")), None);
+        // Never resolved: a network or device path.
+        for remote in [
+            r"\\host\share\CLAUDE.md",
+            r"\\.\pipe\hive",
+            r"\\?\UNC\host\share\x",
+        ] {
+            assert_eq!(file_id(Path::new(remote)), None, "{remote}");
+        }
     }
 
     #[test]

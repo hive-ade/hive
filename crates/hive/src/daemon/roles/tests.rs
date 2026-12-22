@@ -549,6 +549,12 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         (Control::GetDiagnostics, Owner),
         (Control::GetShared, Owner),
         (Control::OpenShared, Owner),
+        (
+            Control::ImportInstructions {
+                config_dir: "/h/.claude-work".into(),
+            },
+            Owner,
+        ),
         (Control::ListThemes, Owner),
         (
             Control::CreateTheme {

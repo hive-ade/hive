@@ -400,6 +400,7 @@ pub fn pairs() -> Vec<Pair> {
         }
     }
     pairs.push(pair("colors.on-accent", &["colors.accent"], false));
+    pairs.push(pair("colors.on-accent", &["colors.merged"], false));
     pairs.push(pair("terminal.foreground", &["terminal.background"], false));
     for palette in ["", "colorblind."] {
         let diff = |key: &str| format!("{palette}diff.{key}");
@@ -415,6 +416,10 @@ pub fn pairs() -> Vec<Pair> {
             for on in DIFF_SURFACES {
                 pairs.push(pair(&diff(color), &[on], false));
             }
+        }
+        // A pull request's open and closed labels (33.20).
+        for fill in ["added", "removed"] {
+            pairs.push(pair("colors.on-accent", &[&diff(fill)], false));
         }
     }
     for key in SYNTAX.iter().filter(|key| key.kind == Kind::Color) {
@@ -541,10 +546,11 @@ mod tests {
     fn the_pairs_are_the_spikes_with_the_diff_and_the_avatars() {
         let pairs = pairs();
         let count = |large: bool| pairs.iter().filter(|p| p.large == large).count();
-        // Text: 10 surfaces, on-accent, the terminal, 2 × (4 tints + 16 diff colours), 10
-        // syntax groups, 8 avatars. Large: text-3 twice, 7 states, 4 git, the cell's edge and
-        // its three inks, the hunk, focus.
-        assert_eq!((count(false), count(true)), (70, 25));
+        // Text: 10 surfaces, on-accent on the accent and on merged, the terminal, 2 × (4 tints
+        // + 16 diff colours + on-accent on 2 diff fills), 10 syntax groups, 8 avatars (75).
+        // Large: text-3 twice, 7 states, 4 git, the cell's edge and its three inks, the hunk,
+        // focus, the 6 keys of what is not an agent's (25).
+        assert_eq!((count(false), count(true)), (75, 25));
         for pair in &pairs {
             assert!(find(&pair.text).is_some(), "{}", pair.text);
             assert!(pair.on.iter().all(|on| find(on).is_some()), "{:?}", pair.on);

@@ -203,6 +203,7 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.openSettingsFile();
   await tauriTransport.getDiagnostics();
   await tauriTransport.getShared();
+  await tauriTransport.importInstructions("/w");
   await tauriTransport.openShared();
   await tauriTransport.listThemes();
   await tauriTransport.createTheme("dawn", "Dawn", "one-light");
@@ -331,6 +332,7 @@ test("terminal and project actions call their commands", async () => {
     ["open_settings_file", {}],
     ["get_diagnostics", {}],
     ["get_shared", {}],
+    ["import_instructions", { configDir: "/w" }],
     ["open_shared", {}],
     ["list_themes", {}],
     ["create_theme", { id: "dawn", name: "Dawn", extends: "one-light" }],

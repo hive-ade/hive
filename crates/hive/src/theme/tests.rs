@@ -171,6 +171,23 @@ fn the_built_ins_keep_the_floors_33_19_set() {
             ("--error-ink", "--state-error"),
         ];
         assert_eq!(under(&inks, 3.0), Vec::<String>::new());
+        // What is not an agent's (33.20): the marks 3:1 on every surface; a pull request's
+        // labels AA on their fills; a danger button's hover as far from its rest as before.
+        // One Dark's merged purple is its subagents' colour, 2.73:1 on --selected, as it was
+        // (the #3 check below leaves One Dark's state colours out too).
+        let marks = on_every("--merged")
+            .into_iter()
+            .chain(on_every("--connected"))
+            .filter(|pair| id != ONE_DARK || *pair != ("--merged", "--selected"))
+            .collect::<Vec<_>>();
+        assert_eq!(under(&marks, 3.0), Vec::<String>::new());
+        let labels = [
+            ("--on-accent", "--diff-added"),
+            ("--on-accent", "--diff-removed"),
+            ("--on-accent", "--merged"),
+        ];
+        assert_eq!(under(&labels, 4.5), Vec::<String>::new());
+        assert!(ratio("--git-deleted", "--danger-hover") >= 1.24, "{id}");
         // The identity's surfaces are the theme's own three in every built-in.
         for (name, surface) in [
             ("--window", "--bar"),
@@ -178,6 +195,21 @@ fn the_built_ins_keep_the_floors_33_19_set() {
             ("--raised", "--panel"),
         ] {
             assert_eq!(theme.vars[name], theme.vars[surface], "{id} {name}");
+        }
+    }
+    // Unset in One Dark and One Light, the keys of what is not an agent's are the state colours
+    // those sites showed (33.20).
+    for id in [ONE_DARK, ONE_LIGHT] {
+        let theme = resolve(&catalog, id);
+        for (key, was) in [
+            ("--warning", "--state-permission"),
+            ("--pending", "--state-permission"),
+            ("--progress", "--state-working"),
+            ("--connected", "--state-idle"),
+            ("--error", "--state-error"),
+            ("--merged", "--state-subagents"),
+        ] {
+            assert_eq!(theme.vars[key], theme.vars[was], "{id} {key}");
         }
     }
     // #3: One Light's state and git colours, drawn as icons, are 3:1 on every surface; Hive

@@ -258,7 +258,7 @@ test("every token the rules use is defined, and every token defined is used", ()
     "--chip",
     "--tail",
     "--toast-life",
-    "--progress",
+    "--progress-value",
     "--drop",
     "--split",
     "--dialog-height",
@@ -272,6 +272,16 @@ test("every token the rules use is defined, and every token defined is used", ()
   const themeKeys = new Set(Object.keys(fixture.dark["one-dark"].vars));
   const unused = [...defined].filter((name) => !themeKeys.has(name) && !used.has(name));
   expect(unused).toEqual([]);
+  // A property set from code never shares a theme variable's name: on its element it would hide
+  // the theme's value (33.20: `--progress`, a theme colour, and the tab's percentage). Only names
+  // written as literals are seen: one built at run time is not.
+  expect(fromCode.filter((name) => themeKeys.has(name))).toEqual([]);
+  const setInCode = sources().flatMap((text) =>
+    [...text.matchAll(/"(--[a-z0-9-]+)":|setProperty\(\s*"(--[a-z0-9-]+)"/g)].map(
+      (m) => (m[1] ?? m[2]) as string,
+    ),
+  );
+  expect(setInCode.filter((name) => themeKeys.has(name))).toEqual([]);
 });
 
 /** The text of every component and module of the app, tests left out. */

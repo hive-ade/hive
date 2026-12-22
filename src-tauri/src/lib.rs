@@ -3094,6 +3094,12 @@ impl Host {
         self.link().send(0, &Control::GetShared)
     }
 
+    /// The answer arrives as `shared` (33.22).
+    pub fn import_instructions(&self, config_dir: String) -> Result<(), String> {
+        self.link()
+            .send(0, &Control::ImportInstructions { config_dir })
+    }
+
     /// The answer arrives as `editor_target` with an empty `worktree` and the `path` `shared`.
     pub fn open_shared(&self) -> Result<(), String> {
         self.opens()?.send(0, &Control::OpenShared)
@@ -5164,6 +5170,15 @@ pub mod commands {
     #[tauri::command]
     pub fn get_shared(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
         hive.on(host.as_deref())?.get_shared()
+    }
+
+    #[tauri::command]
+    pub fn import_instructions(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        config_dir: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.import_instructions(config_dir)
     }
 
     #[tauri::command]

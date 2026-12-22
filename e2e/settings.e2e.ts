@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
 import { mod } from "./host";
 
 /** Terminal 1's font size and columns, read from the page's own terminal manager. */
@@ -121,8 +122,9 @@ test("settings: Accounts fits the dialog narrow and wide, no button clipped (22.
   ]) {
     await page.setViewportSize({ width, height });
     const box = await group.boundingBox();
+    // Work's own folder does not import ~/.claude/CLAUDE.md (33.22): its row has "Add import".
     const buttons = group.getByRole("button");
-    expect(await buttons.count()).toBe(6);
+    expect(await buttons.count()).toBe(7);
     for (const button of await buttons.all()) {
       const own = await button.boundingBox();
       expect(own && box && own.x >= box.x && own.x + own.width <= box.x + box.width + 0.5).toBe(
@@ -146,6 +148,66 @@ test("settings: Accounts fits the dialog narrow and wide, no button clipped (22.
     });
     expect(Math.abs(chars - Math.round(chars))).toBeLessThan(0.05);
   }
+});
+
+test("settings: an account that does not read ~/.claude/CLAUDE.md gets the import on a click (33.22)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Projects" })
+    .getByRole("button", { name: "fix-login" })
+    .click();
+  await page.keyboard.press(`${mod}+Comma`);
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Accounts" }).click();
+  const group = dialog.getByRole("region", { name: "Claude accounts" });
+  // A folder Hive makes gets the import: nothing to say on its row.
+  await dialog.getByRole("button", { name: "New account" }).click();
+  await dialog.getByLabel("New account name").fill("Personal");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(group.getByTitle("/home/mock/.hive/accounts/personal")).toBeVisible();
+  // A folder the user chose has a CLAUDE.md of its own without it: said on its row.
+  await dialog.getByRole("button", { name: "New account" }).click();
+  await dialog.getByLabel("Use an existing folder").check();
+  await dialog.getByLabel("New account folder").fill("/home/user/.claude-work");
+  await dialog.getByLabel("New account name").fill("Work");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  const note = group.locator(".account-note");
+  await expect(note).toHaveCount(1);
+  await expect(note).toContainText(
+    "Does not read ~/.claude/CLAUDE.md: its CLAUDE.md does not import it.",
+  );
+  // The switch is in the Shared group, on; its help names ~/.claude/rules.
+  const shared = dialog.getByRole("region", { name: "Shared" });
+  const toggle = shared.getByLabel("Use ~/.claude/CLAUDE.md in every account");
+  await expect(toggle).toBeChecked();
+  await expect(shared.getByText(/~\/\.claude\/rules cannot be imported/)).toBeVisible();
+  for (const [width, height] of [
+    [640, 600],
+    [1440, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const add = group.getByRole("button", { name: "Add import to Work" });
+    const [own, box] = [await add.boundingBox(), await group.boundingBox()];
+    expect(own && box && own.x + own.width <= box.x + box.width + 0.5).toBe(true);
+    expect(await add.evaluate((b) => b.scrollWidth <= b.clientWidth)).toBe(true);
+  }
+  await expectNoAxeViolations(page, [".accounts", '[aria-labelledby="shared-title"]']);
+  await group.getByRole("button", { name: "Add import to Work" }).click();
+  await expect(note).toHaveCount(0);
+  // Off: a folder Hive makes then has none, and says so; the others keep theirs.
+  // Checked once the service has saved it.
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await dialog.getByRole("button", { name: "New account" }).click();
+  await dialog.getByLabel("Use an existing folder").uncheck();
+  await dialog.getByLabel("New account name").fill("Home");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(note).toHaveCount(1);
+  await expect(note).toContainText("Does not read ~/.claude/CLAUDE.md: it has no CLAUDE.md.");
+  await expect(group.getByRole("button", { name: "Add import to Home" })).toBeVisible();
+  await expectNoAxeViolations(page, [".accounts", '[aria-labelledby="shared-title"]']);
 });
 
 // 28.18: with two spaces, Settings → Projects groups the projects by space, the current first.

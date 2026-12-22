@@ -78,7 +78,7 @@
   --text-4: #747475; /* separators, line numbers, kbd borders */
   --close-hover: #c42b1c;
   --on-close-hover: #ffffff;
-  --danger-hover: #ff8785;
+  --danger-hover: #fcb4b4;
   --warning-surface: #ffffff0d; /* the editor's conflict banner */
   --warning-border: #ffffff29;
   /* What is not about an agent (33.20): amber is only an agent that needs you, so a warning, a
@@ -713,8 +713,8 @@ button.presence-chip:focus-visible {
   border-radius: var(--radius-sm);
   background: linear-gradient(
     to right,
-    var(--fill) var(--progress, 0%),
-    var(--border) var(--progress, 0%)
+    var(--fill) var(--progress-value, 0%),
+    var(--border) var(--progress-value, 0%)
   );
 }
 
@@ -3663,6 +3663,24 @@ button.chevron:hover {
   padding: var(--space-4) 0 var(--space-2);
 }
 
+/* Under an account's row (33.22): why it does not read ~/.claude/CLAUDE.md, and its button. */
+.account-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  padding: 0 0 var(--space-2);
+}
+
+.account-note .field-help {
+  flex: 1 1 16em;
+  overflow-wrap: anywhere;
+}
+
+.account-note .field-error {
+  flex-basis: 100%;
+}
+
 /* A path cut from its start, so its last segment stays readable; the whole one in the tooltip. */
 .folder-cell {
   display: flex;
@@ -5753,7 +5771,9 @@ fieldset.new-account {
   font-weight: 600;
   line-height: 16px;
   color: var(--on-accent);
-  background: var(--git-added);
+  /* The diff's colours, drawn to pass AA, so the label on them does too in every built-in
+     (33.20; the git colours left it under AA in One Light and Hive Light). */
+  background: var(--diff-added);
 }
 
 .pull-state[data-state="draft"] {
@@ -5765,7 +5785,7 @@ fieldset.new-account {
 }
 
 .pull-state[data-state="closed"] {
-  background: var(--git-deleted);
+  background: var(--diff-removed);
 }
 
 .pull-checks {

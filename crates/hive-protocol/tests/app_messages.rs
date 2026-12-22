@@ -141,6 +141,7 @@ sort! {
         | GetDiagnostics
         | GetShared
         | OpenShared
+        | ImportInstructions
         | ListThemes
         | CreateTheme
         | OpenTheme
@@ -1452,6 +1453,11 @@ fn samples() -> Vec<Control> {
             commands: vec![s("about")],
             mcp_servers: vec![s("db")],
             error: Some(m()),
+            instructions: vec![AccountInstructions {
+                config_dir: s("/h/.claude-work"),
+                state: InstructionsState::Without,
+                error: Some(m()),
+            }],
         },
         UninstallList {
             keep_data: false,

@@ -36,6 +36,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     commands: true,
     mcp_servers: true,
     error: true,
+    instructions: true,
   },
   uninstall_list: { keep_data: true, accounts: true, items: true, account_folders: true },
   uninstalled: { failed: true },

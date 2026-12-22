@@ -238,7 +238,7 @@ test("a program's progress shows on its tab until it clears or the terminal exit
       hint.getAttribute("aria-label"),
       hint.getAttribute("aria-valuenow"),
       hint.dataset.state ?? null,
-      hint.style.getPropertyValue("--progress"),
+      hint.style.getPropertyValue("--progress-value"),
     ]);
   }
   expect(seen).toEqual([

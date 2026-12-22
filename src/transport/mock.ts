@@ -1,6 +1,7 @@
 import { keymapProblems, platform } from "../keymap";
 import { DEFAULT_LAYOUT } from "../layout";
 import type {
+  AccountInstructions,
   AgentState,
   Alert,
   AppMode,
@@ -109,6 +110,7 @@ export const MOCK_SHARED = {
   commands: [],
   mcp_servers: ["db"],
   error: null,
+  instructions: [] as AccountInstructions[],
 };
 
 const WELCOME: ServiceMessage = { type: "welcome", version: "mock", distro: "Ubuntu" };
@@ -1518,6 +1520,23 @@ export function createMockTransport(
   let copied = "";
   // Kept in memory; the real service checks the ranges and saves them.
   let settings: Settings = options.settings ?? DEFAULT_SETTINGS;
+  /** The account folders whose `CLAUDE.md` imports `~/.claude/CLAUDE.md` (33.22). */
+  const imported = new Set<string>();
+  /**
+   * Each account's `CLAUDE.md` (33.22), as the service sends it: one imported has the import; a
+   * folder Hive made has none yet; a folder the user chose has its own without it.
+   */
+  const instructionsOf = (): AccountInstructions[] =>
+    settings.claude.accounts.map((a) => {
+      const made = imported.has(a.config_dir);
+      const state = made ? "imported" : a.hive_folder ? "missing" : "without";
+      return { config_dir: a.config_dir, state, error: null };
+    });
+  /** As the service while the switch is on (33.22): a folder Hive made gets the import. */
+  const importIntoMade = () => {
+    if (!settings.claude.share_instructions) return;
+    for (const a of settings.claude.accounts) if (a.hive_folder) imported.add(a.config_dir);
+  };
   /** The plugins in use (31.2d): enabled, usable and not stopped (31.2f), as the service's
    * `Catalog::enabled`. */
   const pluginsInUse = (options.plugins ?? []).filter(
@@ -2026,6 +2045,7 @@ export function createMockTransport(
       const claude = { ...next.claude, accounts: kept, default_name: default_name || "Default" };
       const before = settings;
       settings = { ...next, claude, gh: { config_dirs: dirs } };
+      importIntoMade();
       later(settingsMessage());
       if (changed.length > 0) later(themes.theme(settings.appearance));
       // As the service: diagnostics turned off are taken away (30.4b).
@@ -2054,6 +2074,7 @@ export function createMockTransport(
       }
       const account = { name, config_dir, hive_folder: true };
       settings = { ...settings, claude: { ...settings.claude, accounts: [...accounts, account] } };
+      importIntoMade();
       later(settingsMessage());
     },
     async removeAccount(configDir, deleteFolder) {
@@ -2161,7 +2182,19 @@ export function createMockTransport(
       later({ type: "diagnostics", ...MOCK_DIAGNOSTICS });
     },
     async getShared() {
-      later({ type: "shared", ...MOCK_SHARED });
+      later({ type: "shared", ...MOCK_SHARED, instructions: instructionsOf() });
+    },
+    async importInstructions(configDir) {
+      // As the service (33.22): only an account's, whatever the switch says; another folder
+      // gets an entry saying why, for the row clicked.
+      const known = settings.claude.accounts.some((a) => a.config_dir === configDir);
+      if (known) imported.add(configDir);
+      const error = `No Claude account has the folder ${configDir}`;
+      const refused: AccountInstructions[] = known
+        ? []
+        : [{ config_dir: configDir, state: "unreadable", error }];
+      const instructions = [...instructionsOf(), ...refused];
+      later({ type: "shared", ...MOCK_SHARED, instructions });
     },
     async listUninstall(keepData, accounts) {
       later({ type: "uninstall_list", ...mockUninstall(keepData, accounts) });

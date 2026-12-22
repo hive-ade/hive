@@ -10,11 +10,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use hive_protocol::{
-    Account, AccountDir, ClaudeSettings, Control, DEFAULT_ACCOUNT, GhSettings, HOST_LIMIT,
-    ProjectScripts, RemoteSettings, Settings, check_host, check_login, keymap,
+    Account, AccountDir, AccountInstructions, ClaudeSettings, Control, DEFAULT_ACCOUNT, GhSettings,
+    HOST_LIMIT, InstructionsState, ProjectScripts, RemoteSettings, Settings, check_host,
+    check_login, keymap,
 };
 
 use crate::git::read_limited;
+use crate::instructions;
 use crate::spaces;
 use crate::theme;
 use crate::wrapper::write_atomic;
@@ -46,6 +48,9 @@ pub struct Store {
     /// aside ([`Store::set_aside`]), so their names are free, but never an account's again
     /// until the delete ends. Each with where it was set aside, a name of its own.
     deleting: Mutex<Vec<(PathBuf, PathBuf)>>,
+    /// The user's home folder, whose `.claude` is no account's own to make a `CLAUDE.md` in
+    /// (33.22); none until [`Store::with_home`].
+    home: Option<PathBuf>,
 }
 
 /// The folders set aside so far, so each has a name of its own.
@@ -60,19 +65,13 @@ impl Store {
 
     /// Loads `file` as [`Store::load`] does, except that a missing file is a new install's
     /// settings ([`new_install`]) when `fresh`: Hive has never run here
-    /// ([`crate::paths::Paths::used`]). An install that has run but never saved its settings
-    /// keeps the defaults, One Dark and One Light (33.20, Q8). A new install's themes are written
-    /// at once, as a file naming only them, so the next start, no longer fresh, keeps them.
+    /// ([`crate::paths::Paths::used`]; [`first_start`] wrote them, or could not). An install
+    /// that has run but never saved its settings keeps the defaults, One Dark and One Light
+    /// (33.20, Q8).
     pub fn open(file: PathBuf, fresh: bool) -> Self {
         let (current, selected) = match read(&file) {
             Ok((settings, selected)) => ((settings, None), selected),
             Err(err) if err.kind() == io::ErrorKind::NotFound && fresh => {
-                if let Err(err) = save_themes(&file) {
-                    eprintln!(
-                        "hive: warning: cannot write a new install's themes to {}: {err}",
-                        file.display()
-                    );
-                }
                 ((new_install(), None), None)
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -94,6 +93,7 @@ impl Store {
             selected: Mutex::new(selected),
             plugin_commands: Mutex::default(),
             deleting: Mutex::default(),
+            home: None,
         }
     }
 
@@ -123,6 +123,68 @@ impl Store {
         mark(&mut self.current().0, &accounts);
         self.accounts = accounts;
         self
+    }
+
+    /// The store, with the user's home folder `home` (33.22).
+    pub fn with_home(mut self, home: Option<PathBuf>) -> Self {
+        self.home = home;
+        self
+    }
+
+    /// Makes each account's `CLAUDE.md` import the user's `~/.claude/CLAUDE.md` where it has
+    /// none (33.22), while `claude.share_instructions` is on; at the service's start.
+    pub fn ensure_instructions(&self) {
+        let current = self.current();
+        let claude = &current.0.claude;
+        if claude.share_instructions {
+            let dirs = claude.accounts.iter().map(|a| a.config_dir.as_str());
+            self.ensure_in(dirs);
+        }
+    }
+
+    /// [`instructions::ensure`] for each of `dirs`, a failure logged (never stopping anything).
+    fn ensure_in<'a>(&self, dirs: impl Iterator<Item = &'a str>) {
+        for dir in dirs {
+            if let Err(err) = instructions::ensure(Path::new(dir), self.home.as_deref()) {
+                eprintln!(
+                    "hive: warning: cannot make {}: {err}",
+                    Path::new(dir).join(instructions::FILE).display()
+                );
+            }
+        }
+    }
+
+    /// Whether each account reads the user's `~/.claude/CLAUDE.md` (33.22), in the accounts'
+    /// order (none whose folder is `~/.claude` itself).
+    pub fn instructions(&self) -> Vec<AccountInstructions> {
+        let home = self.home.as_deref();
+        let dirs = self.account_dirs();
+        dirs.iter()
+            .filter_map(|dir| instructions::state(dir, home))
+            .collect()
+    }
+
+    /// Adds the import to the `CLAUDE.md` of the account whose folder is `dir` (33.22, on the
+    /// user's click: [`instructions::add`]), whatever `claude.share_instructions` says. Each
+    /// account's state then, that account's `error` saying why it was not done. A folder the
+    /// states leave out (one no account has, removed meanwhile, or `~/.claude` itself) gets an
+    /// unreadable entry of its own saying why, for the row clicked.
+    pub fn import_instructions(&self, dir: &str) -> Vec<AccountInstructions> {
+        let failed = if self.account_dirs().iter().any(|d| d == dir) {
+            instructions::add(Path::new(dir), self.home.as_deref()).err()
+        } else {
+            Some(format!("No Claude account has the folder {dir}"))
+        };
+        let mut states = self.instructions();
+        match states.iter_mut().find(|s| s.config_dir == dir) {
+            Some(state) => state.error = failed.or(state.error.take()),
+            None => states.push(AccountInstructions {
+                config_dir: dir.to_owned(),
+                state: InstructionsState::Unreadable,
+                error: failed,
+            }),
+        }
+        states
     }
 
     fn current(&self) -> MutexGuard<'_, (Settings, Option<String>)> {
@@ -221,7 +283,19 @@ impl Store {
         }
         settle(&mut settings);
         mark(&mut settings, &self.accounts);
-        self.save_in(current, settings)
+        let before = current.0.claude.clone();
+        let saved = self.save_in(current, settings)?;
+        // Turned on, every account; else the accounts new here (33.22).
+        let claude = &saved.claude;
+        if claude.share_instructions {
+            let new = |a: &&Account| {
+                !before.share_instructions
+                    || before.accounts.iter().all(|b| b.config_dir != a.config_dir)
+            };
+            let dirs = claude.accounts.iter().filter(new);
+            self.ensure_in(dirs.map(|a| a.config_dir.as_str()));
+        }
+        Ok(saved)
     }
 
     /// Adds the Claude account `name` (22.3, D22.1) with a new folder of its own, made private
@@ -257,10 +331,15 @@ impl Store {
             _ => format!("Cannot make {}: {err}", dir.display()),
         })?;
         settle(&mut settings);
-        self.save_in(&mut current, settings).inspect_err(|_| {
+        let saved = self.save_in(&mut current, settings).inspect_err(|_| {
             // Saved nothing: the empty folder just made goes too.
             let _ = std::fs::remove_dir(&dir);
-        })
+        })?;
+        // Its `CLAUDE.md` imports the user's (33.22).
+        if saved.claude.share_instructions {
+            self.ensure_in(dir.to_str().into_iter());
+        }
+        Ok(saved)
     }
 
     /// Keeps whether the followed project `project`'s language servers may run (30.2a, Q4); the
@@ -568,9 +647,27 @@ fn read(file: &Path) -> io::Result<(Settings, Option<Option<String>>)> {
     Ok((settings, selected))
 }
 
-/// A settings file naming only a new install's themes (the rest stays the defaults', so a later
-/// version's defaults still apply to it).
-fn save_themes(file: &Path) -> io::Result<()> {
+/// A new install's first start (33.20), before it writes anything else: when `fresh`, its
+/// themes go to `file` ([`write_new_install`]), so a start that stops early never leaves an
+/// install that has run with no settings. A failure is only logged: the start goes on, on them.
+pub fn first_start(file: &Path, fresh: bool) {
+    if let Err(err) = fresh.then(|| write_new_install(file)).transpose() {
+        eprintln!(
+            "hive: warning: cannot write a new install's themes to {}: {err}",
+            file.display()
+        );
+    }
+}
+
+/// Writes a settings file naming only a new install's themes (the rest stays the defaults', so
+/// a later version's defaults still apply to it), and only where nothing is: not a file, not a
+/// link, even a dangling one. `Ok(false)`: something was there.
+pub fn write_new_install(file: &Path) -> io::Result<bool> {
+    // Not followed, so a dangling link counts. A name it cannot look at is tried all the same:
+    // writing it says why it cannot.
+    if std::fs::symlink_metadata(file).is_ok() {
+        return Ok(false);
+    }
     let appearance = new_install().appearance;
     let json = serde_json::to_vec_pretty(&serde_json::json!({ "appearance": {
         "theme": appearance.theme,
@@ -578,7 +675,56 @@ fn save_themes(file: &Path) -> io::Result<()> {
         "light_theme": appearance.light_theme,
     }}))?;
     file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
-    write_atomic(file, &json, 0o600)
+    let aside = file.with_extension("new");
+    // A leftover could have looser permissions; a new file never shows the contents to others.
+    let _ = std::fs::remove_file(&aside);
+    let written = crate::mode::create(std::fs::File::options().write(true).create_new(true), 0o600)
+        .open(&aside)
+        .and_then(|mut out| io::Write::write_all(&mut out, &json));
+    let published = written.and_then(|()| publish(&aside, file));
+    let _ = std::fs::remove_file(&aside);
+    published
+}
+
+/// `aside` becomes `file` in one step that never replaces one made meanwhile (a hard link fails
+/// on an existing name, where a rename would replace it). `Ok(false)`: one was made. Where the
+/// file system has no hard links (FAT, exFAT, some network mounts), `file` is created only if
+/// absent and written in place: never over another, though a stop midway can leave it short.
+fn publish(aside: &Path, file: &Path) -> io::Result<bool> {
+    publish_with(aside, file, |from, to| std::fs::hard_link(from, to))
+}
+
+fn publish_with(
+    aside: &Path,
+    file: &Path,
+    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<bool> {
+    let exists = |err: &io::Error| err.kind() == io::ErrorKind::AlreadyExists;
+    match link(aside, file) {
+        Ok(()) => Ok(true),
+        Err(err) if exists(&err) => Ok(false),
+        Err(err) if !no_links(&err) => Err(err),
+        Err(_) => {
+            let contents = std::fs::read(aside)?;
+            let created =
+                crate::mode::create(std::fs::File::options().write(true).create_new(true), 0o600)
+                    .open(file);
+            match created {
+                Ok(mut out) => io::Write::write_all(&mut out, &contents).map(|()| true),
+                Err(err) if exists(&err) => Ok(false),
+                Err(err) => Err(err),
+            }
+        }
+    }
+}
+
+/// Whether a hard link failed because the file system has none: `Unsupported`, or a refusal
+/// (EPERM on FAT and exFAT, some network mounts).
+fn no_links(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied
+    )
 }
 
 fn save(file: &Path, settings: &Settings) -> io::Result<()> {
@@ -1032,17 +1178,21 @@ mod tests {
         assert_eq!(check(&new_install()), Ok(()));
         // Used before, with no settings file: the defaults, One Dark and One Light (Q8), and
         // nothing is written.
+        first_start(&file, false);
+        assert!(!file.exists());
         assert_eq!(
             Store::open(file.clone(), false).get(),
             (Settings::default(), None)
         );
-        assert!(!file.exists());
-        // Fresh: a new install's, and its themes written at once, alone, privately; the next
-        // start, no longer fresh, reads them.
+        // Fresh, its themes unwritten (the first start could not): a new install's all the same.
         assert_eq!(
             Store::open(file.clone(), true).get(),
             (expected.clone(), None)
         );
+        assert!(!file.exists());
+        // The first start writes the themes alone, privately, and leaves nothing aside; the next
+        // start, no longer fresh, reads them.
+        first_start(&file, true);
         let written: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         let themes = serde_json::json!({"appearance": {
@@ -1055,13 +1205,82 @@ mod tests {
             let mode = std::fs::metadata(&file).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+        let names = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
+        assert_eq!(names, 1);
         assert_eq!(Store::open(file.clone(), false).get(), (expected, None));
-        // A file there keeps what it says, fresh or not.
-        std::fs::write(&file, r#"{"agents": {"confirm_close": false}}"#).unwrap();
+        // A file there keeps what it says, fresh or not, and is never written over.
+        let mine = r#"{"agents": {"confirm_close": false}}"#;
+        std::fs::write(&file, mine).unwrap();
+        assert!(!write_new_install(&file).unwrap());
+        first_start(&file, true);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), mine);
         let (read, warning) = Store::open(file, true).get();
         assert_eq!(warning, None);
         assert_eq!(read.appearance.theme, "one-dark");
         assert!(!read.agents.confirm_close);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_installs_themes_never_replace_a_link_even_a_dangling_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.json");
+        std::os::unix::fs::symlink(tmp.path().join("nowhere.json"), &file).unwrap();
+        assert!(!write_new_install(&file).unwrap());
+        assert!(std::fs::symlink_metadata(&file).unwrap().is_symlink());
+        assert!(!tmp.path().join("nowhere.json").exists());
+    }
+
+    #[test]
+    fn a_new_installs_themes_are_published_only_where_nothing_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (aside, file) = (tmp.path().join("aside"), tmp.path().join("file"));
+        std::fs::write(&aside, "new").unwrap();
+        // Made meanwhile: kept, and the answer says so.
+        std::fs::write(&file, "mine").unwrap();
+        assert!(!publish(&aside, &file).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+        std::fs::remove_file(&file).unwrap();
+        assert!(publish(&aside, &file).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        // Any other failure is one.
+        let gone = tmp.path().join("gone");
+        let err = publish(&gone, &tmp.path().join("other")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn where_there_are_no_hard_links_the_file_is_still_made_only_where_nothing_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (aside, file) = (tmp.path().join("aside"), tmp.path().join("file"));
+        std::fs::write(&aside, "new").unwrap();
+        for kind in [io::ErrorKind::Unsupported, io::ErrorKind::PermissionDenied] {
+            let _ = std::fs::remove_file(&file);
+            let refused = |_: &Path, _: &Path| Err(io::Error::from(kind));
+            assert!(publish_with(&aside, &file, refused).unwrap(), "{kind:?}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o600);
+            }
+            // Made meanwhile: kept.
+            std::fs::write(&file, "mine").unwrap();
+            assert!(!publish_with(&aside, &file, refused).unwrap());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+        }
+        // Another failure of the link is one; so is one of the fallback.
+        let other = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::InvalidInput));
+        let err = publish_with(&aside, &tmp.path().join("x"), other).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(!tmp.path().join("x").exists());
+        let refused = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::Unsupported));
+        let gone = tmp.path().join("gone");
+        let err = publish_with(&gone, &tmp.path().join("y"), refused).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        let err = publish_with(&aside, &tmp.path().join("no/such/z"), refused).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 
     #[cfg(unix)]
@@ -1071,12 +1290,27 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("hive");
         std::fs::create_dir(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode));
         let file = dir.join("settings.json");
-        let store = Store::open(file.clone(), true);
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(store.get(), (new_install(), None));
-        assert!(!file.exists());
+        // A folder it cannot write in: no file, nothing aside, and the start goes on; a file
+        // already there is left as it is, with nothing to write.
+        mode(0o500).unwrap();
+        let there = tmp.path().join("there");
+        std::fs::create_dir(&there).unwrap();
+        std::fs::write(there.join("settings.json"), "{}").unwrap();
+        std::fs::set_permissions(&there, std::fs::Permissions::from_mode(0o500)).unwrap();
+        assert!(!write_new_install(&there.join("settings.json")).unwrap());
+        std::fs::set_permissions(&there, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let err = write_new_install(&file).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        first_start(&file, true);
+        // A folder it cannot even look in.
+        mode(0o000).unwrap();
+        let err = write_new_install(&file).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        mode(0o700).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        assert_eq!(Store::open(file, true).get(), (new_install(), None));
     }
 
     #[test]
@@ -1905,7 +2139,7 @@ mod tests {
         assert_eq!(store.account_name(Some("/other")), DEFAULT_ACCOUNT);
 
         // A known folder may be gone since; a new one must exist.
-        std::fs::remove_dir(&work).unwrap();
+        std::fs::remove_dir_all(&work).unwrap();
         settings.agents.silence_secs = 9;
         assert_eq!(store.set(settings.clone()), Ok(settings.clone()));
         let missing = tmp.path().join("new").display().to_string();
@@ -2559,7 +2793,7 @@ mod tests {
         );
         // Gone already: removed, and the reason said.
         let kept = accounts.join("kept").display().to_string();
-        std::fs::remove_dir(&kept).unwrap();
+        std::fs::remove_dir_all(&kept).unwrap();
         let (settings, why) = store.remove_account(&kept, true, &|_| None).unwrap();
         assert!(settings.claude.accounts.is_empty());
         assert!(why.unwrap().starts_with(&format!("Cannot delete {kept}: ")));
@@ -2643,5 +2877,216 @@ mod tests {
         let left = format!("(what is left is in {})", aside.display());
         assert!(why.ends_with(&left), "{why}");
         assert!(!store.deleting());
+    }
+
+    /// A store with the home folder `home/` and two existing account folders, `a/` and `b/`,
+    /// neither with a `CLAUDE.md`, and the settings listing `a/` (33.22).
+    #[cfg(unix)]
+    fn store_with_instructions() -> (tempfile::TempDir, Store, [String; 2]) {
+        let (tmp, store, _) = store_with_accounts();
+        let store = store.with_home(Some(tmp.path().join("home")));
+        let dirs = ["a", "b"].map(|name| {
+            let dir = tmp.path().join(name);
+            std::fs::create_dir(&dir).unwrap();
+            dir.display().to_string()
+        });
+        let mut settings = Settings::default();
+        settings.claude.share_instructions = false;
+        settings.claude.accounts.push(Account {
+            name: "A".into(),
+            config_dir: dirs[0].clone(),
+            hive_folder: false,
+        });
+        store.set(settings).unwrap();
+        (tmp, store, dirs)
+    }
+
+    #[cfg(unix)]
+    fn has_file(dir: &str) -> bool {
+        Path::new(dir).join("CLAUDE.md").exists()
+    }
+
+    #[test]
+    fn every_account_imports_the_users_instructions_by_default_and_a_file_can_say_not() {
+        assert!(Settings::default().claude.share_instructions);
+        let (tmp, store) = store();
+        let file = tmp.path().join("hive/settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // A file from before 33.22.
+        std::fs::write(
+            &file,
+            r#"{"claude": {"accounts": [], "share_sessions": true}}"#,
+        )
+        .unwrap();
+        assert!(Store::load(file.clone()).get().0.claude.share_instructions);
+        let mut off = Settings::default();
+        off.claude.share_instructions = false;
+        store.set(off).unwrap();
+        assert!(!Store::load(file).get().0.claude.share_instructions);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn turned_on_every_account_gets_the_import_and_off_nothing_is_written() {
+        let (_tmp, store, [a, b]) = store_with_instructions();
+        // Off: neither the start nor a new account writes.
+        store.ensure_instructions();
+        let mut settings = store.get().0;
+        settings.claude.accounts.push(Account {
+            name: "B".into(),
+            config_dir: b.clone(),
+            hive_folder: false,
+        });
+        let settings = store.set(settings).unwrap();
+        assert!(!has_file(&a) && !has_file(&b));
+        // Turned on: every account.
+        let mut on = settings;
+        on.claude.share_instructions = true;
+        let on = store.set(on).unwrap();
+        assert!(has_file(&a) && has_file(&b));
+        // On already: a save of something else makes none again (the user took it away).
+        std::fs::remove_file(Path::new(&a).join("CLAUDE.md")).unwrap();
+        let mut other = on.clone();
+        other.agents.silence_secs = 9;
+        store.set(other).unwrap();
+        assert!(!has_file(&a));
+        // But the service's start does.
+        store.ensure_instructions();
+        assert!(has_file(&a));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_account_gets_the_import_while_it_is_on() {
+        let (tmp, store, [a, b]) = store_with_instructions();
+        let mut on = store.get().0;
+        on.claude.share_instructions = true;
+        let on = store.set(on).unwrap();
+        std::fs::remove_file(Path::new(&a).join("CLAUDE.md")).unwrap();
+        // An existing folder added.
+        let mut added = on;
+        added.claude.accounts.push(Account {
+            name: "B".into(),
+            config_dir: b.clone(),
+            hive_folder: false,
+        });
+        store.set(added).unwrap();
+        assert!(has_file(&b) && !has_file(&a));
+        // A folder Hive makes.
+        store.create_account("Work").unwrap();
+        let work = tmp.path().join("hive/accounts/work");
+        assert_eq!(
+            std::fs::read(work.join("CLAUDE.md")).unwrap(),
+            b"@~/.claude/CLAUDE.md\n"
+        );
+        // Off: none.
+        let mut off = store.get().0;
+        off.claude.share_instructions = false;
+        store.set(off).unwrap();
+        store.create_account("Home").unwrap();
+        assert!(!tmp.path().join("hive/accounts/home/CLAUDE.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_users_own_claude_folder_never_gets_one_and_a_failure_stops_nothing() {
+        let (tmp, store, [a, _]) = store_with_instructions();
+        let global = tmp.path().join("home/.claude");
+        std::fs::create_dir_all(&global).unwrap();
+        let mut on = store.get().0;
+        on.claude.share_instructions = true;
+        let gone = tmp.path().join("gone").display().to_string();
+        std::fs::create_dir(&gone).unwrap();
+        for (name, dir) in [
+            ("Home", global.display().to_string()),
+            ("Gone", gone.clone()),
+        ] {
+            on.claude.accounts.push(Account {
+                name: name.into(),
+                config_dir: dir,
+                hive_folder: false,
+            });
+        }
+        std::fs::remove_dir(&gone).unwrap();
+        // The folder gone: refused as a new account's, so saved before it went.
+        std::fs::create_dir(&gone).unwrap();
+        store.set(on).unwrap();
+        assert!(!global.join("CLAUDE.md").exists());
+        assert!(has_file(&a));
+        // One whose folder is gone is logged; the others still get theirs.
+        std::fs::remove_file(Path::new(&a).join("CLAUDE.md")).unwrap();
+        std::fs::remove_file(Path::new(&gone).join("CLAUDE.md")).unwrap();
+        std::fs::remove_dir(&gone).unwrap();
+        store.ensure_instructions();
+        assert!(has_file(&a));
+        // Listed in the accounts' order, but `~/.claude` itself.
+        let listed = store.instructions();
+        let dirs: Vec<_> = listed.iter().map(|i| i.config_dir.as_str()).collect();
+        assert_eq!(dirs, [a.as_str(), gone.as_str()]);
+        assert_eq!(listed[0].state, hive_protocol::InstructionsState::Imported);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_button_adds_the_import_to_a_known_account_only_and_says_why_not() {
+        let (tmp, store, [a, b]) = store_with_instructions();
+        let file = Path::new(&a).join("CLAUDE.md");
+        std::fs::write(&file, "# Mine\n").unwrap();
+        let states = store.import_instructions(&a);
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].state, InstructionsState::Imported);
+        assert_eq!(states[0].error, None);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "@~/.claude/CLAUDE.md\n# Mine\n"
+        );
+        // Whatever the switch says (it is off here), but never for a folder no account has:
+        // why, on an entry for that folder.
+        let unknown = store.import_instructions(&b);
+        let refused = AccountInstructions {
+            config_dir: b.clone(),
+            state: InstructionsState::Unreadable,
+            error: Some(format!("No Claude account has the folder {b}")),
+        };
+        assert_eq!(unknown, [states[0].clone(), refused]);
+        assert!(!has_file(&b));
+        // A link: why, on its account.
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("elsewhere"), &file).unwrap();
+        let states = store.import_instructions(&a);
+        assert_eq!(states[0].state, InstructionsState::Link);
+        let why = format!(
+            "{} is a link: add @~/.claude/CLAUDE.md to the file it leads to",
+            file.display()
+        );
+        assert_eq!(states[0].error, Some(why));
+        // An unreadable one keeps its own reason when the add fails the same way.
+        std::fs::remove_file(&file).unwrap();
+        nix::unistd::mkfifo(&file, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+        let states = store.import_instructions(&a);
+        assert_eq!(states[0].state, InstructionsState::Unreadable);
+        let why = format!("Cannot read {}: not a regular file", file.display());
+        assert_eq!(states[0].error, Some(why));
+        // The account that is `~/.claude` itself: refused, and listed without it.
+        let global = tmp.path().join("home/.claude");
+        std::fs::create_dir_all(&global).unwrap();
+        let global = global.display().to_string();
+        let mut with = store.get().0;
+        with.claude.accounts.push(Account {
+            name: "Home".into(),
+            config_dir: global.clone(),
+            hive_folder: false,
+        });
+        store.set(with).unwrap();
+        let states = store.import_instructions(&global);
+        let dirs: Vec<_> = states.iter().map(|s| s.config_dir.as_str()).collect();
+        assert_eq!(dirs, [a.as_str(), global.as_str()]);
+        assert_eq!(states[1].state, InstructionsState::Unreadable);
+        let why = format!("{global} is ~/.claude itself");
+        assert_eq!(states[1].error, Some(why));
+        // Listed without it otherwise.
+        let dirs = store.instructions().into_iter().map(|s| s.config_dir);
+        assert_eq!(dirs.collect::<Vec<_>>(), [a.as_str()]);
+        assert!(!Path::new(&global).join("CLAUDE.md").exists());
     }
 }

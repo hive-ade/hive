@@ -555,6 +555,11 @@ export interface Transport {
   /** What the folder every Claude account shares holds (21.9); answered by `shared`. */
   getShared(): Promise<void>;
   /**
+   * Adds `@~/.claude/CLAUDE.md` at the top of the `CLAUDE.md` of the account whose folder is
+   * `configDir`, or makes it with that line (33.22, the user's click); answered by `shared`.
+   */
+  importInstructions(configDir: string): Promise<void>;
+  /**
    * What uninstalling Hive would remove (23.5): `keepData` keeps the settings, spaces and
    * accounts, `accounts` also takes the account folders Hive made. Answered by `uninstall_list`.
    */
