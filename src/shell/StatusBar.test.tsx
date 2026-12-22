@@ -208,6 +208,7 @@ const WORK_ACCOUNT = {
   accounts: [{ name: "Work account", config_dir: "/w" }],
   default_name: "Default",
   share_sessions: false,
+  share_instructions: true,
 };
 
 test("with an account besides the default one, the current space's account is shown (22.5)", () => {
@@ -320,6 +321,7 @@ const MAC_ACCOUNT = {
   accounts: [{ name: "Ai1 - Visus", config_dir: "/w" }],
   default_name: "Default",
   share_sessions: false,
+  share_instructions: true,
 };
 
 /** This Mac with an account, and `visus-vps` linked and shown, its "Work" space current. */

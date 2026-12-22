@@ -352,6 +352,7 @@ async fn every_claude_in_a_terminal_gets_the_shared_plugin_which_settings_list_a
         commands: vec![],
         mcp_servers: vec!["db".into()],
         error: None,
+        instructions: vec![],
     };
     assert_eq!(request(&mut app, Control::GetShared).await, listed);
 
@@ -388,6 +389,112 @@ async fn every_claude_in_a_terminal_gets_the_shared_plugin_which_settings_list_a
     };
     assert_eq!(windows_path, None);
     assert!(error.is_some());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+// Unix: a link at an account's `CLAUDE.md`.
+#[cfg(unix)]
+#[tokio::test]
+async fn every_account_imports_the_users_instructions_and_the_button_adds_them() {
+    use hive_protocol::{AccountInstructions, InstructionsState};
+    let env = crate::common::Env::new();
+    // Before the start: an account with no `CLAUDE.md`, one with its own, one whose
+    // `CLAUDE.md` is a link, and one that is `~/.claude` itself.
+    let home = env.path("home");
+    let names = ["plain", "own", "linked"];
+    let [plain, own, linked] = names.map(|name| home.join(format!(".claude-{name}")));
+    let global = home.join(".claude");
+    for dir in [&plain, &own, &linked, &global] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(own.join("CLAUDE.md"), "# Mine\n").unwrap();
+    let target = home.join("target.md");
+    std::fs::write(&target, "theirs\n").unwrap();
+    std::os::unix::fs::symlink(&target, linked.join("CLAUDE.md")).unwrap();
+    let dirs = [&plain, &own, &linked, &global].map(|dir| dir.display().to_string());
+    let accounts: Vec<_> = (dirs.iter().zip(["Plain", "Own", "Linked", "Home"]))
+        .map(|(dir, name)| json!({"name": name, "config_dir": dir}))
+        .collect();
+    let settings_file = env.path("data/hive/settings.json");
+    std::fs::create_dir_all(settings_file.parent().unwrap()).unwrap();
+    let settings = json!({"claude": {"accounts": accounts}});
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    let mut daemon = env.daemon();
+    let mut app = env.handshake(Role::App).await;
+    let Control::Settings { settings, .. } = app.control().await.1 else {
+        panic!("no settings");
+    };
+    assert_eq!(settings.claude.accounts.len(), 4);
+    // Made at the start where there was none, and only there.
+    let read = |dir: &Path| std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap();
+    assert_eq!(read(&plain), "@~/.claude/CLAUDE.md\n");
+    assert_eq!(read(&own), "# Mine\n");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "theirs\n");
+    assert!(!global.join("CLAUDE.md").exists());
+    let state = |dir: &str, state, error: Option<String>| AccountInstructions {
+        config_dir: dir.to_owned(),
+        state,
+        error,
+    };
+    let instructions = |answer: Control| match answer {
+        Control::Shared {
+            instructions,
+            error,
+            ..
+        } => (instructions, error),
+        other => panic!("not shared: {other:?}"),
+    };
+    let (listed, _) = instructions(request(&mut app, Control::GetShared).await);
+    assert_eq!(
+        listed,
+        [
+            state(&dirs[0], InstructionsState::Imported, None),
+            state(&dirs[1], InstructionsState::Without, None),
+            state(&dirs[2], InstructionsState::Link, None),
+        ]
+    );
+    // The button: the line at the top of its own; a link refused, on its row.
+    let import = |dir: &str| Control::ImportInstructions {
+        config_dir: dir.to_owned(),
+    };
+    let (listed, error) = instructions(request(&mut app, import(&dirs[1])).await);
+    assert_eq!(read(&own), "@~/.claude/CLAUDE.md\n# Mine\n");
+    assert_eq!(
+        listed[1],
+        state(&dirs[1], InstructionsState::Imported, None)
+    );
+    assert_eq!(error, None);
+    let (listed, _) = instructions(request(&mut app, import(&dirs[2])).await);
+    let why = format!(
+        "{}/CLAUDE.md is a link: add @~/.claude/CLAUDE.md to the file it leads to",
+        dirs[2]
+    );
+    assert_eq!(
+        listed[2],
+        state(&dirs[2], InstructionsState::Link, Some(why))
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "theirs\n");
+    // A folder no account has: refused on that row, the shared folder's error left alone.
+    let stranger = home.join(".claude-stranger");
+    std::fs::create_dir(&stranger).unwrap();
+    let stranger = stranger.display().to_string();
+    let (listed, error) = instructions(request(&mut app, import(&stranger)).await);
+    let why = format!("No Claude account has the folder {stranger}");
+    let refused = state(&stranger, InstructionsState::Unreadable, Some(why));
+    assert_eq!(listed.last(), Some(&refused));
+    assert_eq!(listed.len(), 4);
+    assert_eq!(error, None);
+    assert!(!Path::new(&stranger).join("CLAUDE.md").exists());
+    // A folder Hive makes gets it too.
+    let create = Control::CreateAccount {
+        name: "Work".into(),
+    };
+    request(&mut app, create).await;
+    assert_eq!(
+        read(&env.path("data/hive/accounts/work")),
+        "@~/.claude/CLAUDE.md\n"
+    );
     drop(app);
     assert!(daemon.wait_exit().success());
 }

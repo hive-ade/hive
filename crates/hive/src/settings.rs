@@ -10,11 +10,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use hive_protocol::{
-    Account, AccountDir, ClaudeSettings, Control, DEFAULT_ACCOUNT, GhSettings, HOST_LIMIT,
-    ProjectScripts, RemoteSettings, Settings, check_host, check_login, keymap,
+    Account, AccountDir, AccountInstructions, ClaudeSettings, Control, DEFAULT_ACCOUNT, GhSettings,
+    HOST_LIMIT, InstructionsState, ProjectScripts, RemoteSettings, Settings, check_host,
+    check_login, keymap,
 };
 
 use crate::git::read_limited;
+use crate::instructions;
 use crate::spaces;
 use crate::theme;
 use crate::wrapper::write_atomic;
@@ -46,6 +48,9 @@ pub struct Store {
     /// aside ([`Store::set_aside`]), so their names are free, but never an account's again
     /// until the delete ends. Each with where it was set aside, a name of its own.
     deleting: Mutex<Vec<(PathBuf, PathBuf)>>,
+    /// The user's home folder, whose `.claude` is no account's own to make a `CLAUDE.md` in
+    /// (33.22); none until [`Store::with_home`].
+    home: Option<PathBuf>,
 }
 
 /// The folders set aside so far, so each has a name of its own.
@@ -88,6 +93,7 @@ impl Store {
             selected: Mutex::new(selected),
             plugin_commands: Mutex::default(),
             deleting: Mutex::default(),
+            home: None,
         }
     }
 
@@ -117,6 +123,68 @@ impl Store {
         mark(&mut self.current().0, &accounts);
         self.accounts = accounts;
         self
+    }
+
+    /// The store, with the user's home folder `home` (33.22).
+    pub fn with_home(mut self, home: Option<PathBuf>) -> Self {
+        self.home = home;
+        self
+    }
+
+    /// Makes each account's `CLAUDE.md` import the user's `~/.claude/CLAUDE.md` where it has
+    /// none (33.22), while `claude.share_instructions` is on; at the service's start.
+    pub fn ensure_instructions(&self) {
+        let current = self.current();
+        let claude = &current.0.claude;
+        if claude.share_instructions {
+            let dirs = claude.accounts.iter().map(|a| a.config_dir.as_str());
+            self.ensure_in(dirs);
+        }
+    }
+
+    /// [`instructions::ensure`] for each of `dirs`, a failure logged (never stopping anything).
+    fn ensure_in<'a>(&self, dirs: impl Iterator<Item = &'a str>) {
+        for dir in dirs {
+            if let Err(err) = instructions::ensure(Path::new(dir), self.home.as_deref()) {
+                eprintln!(
+                    "hive: warning: cannot make {}: {err}",
+                    Path::new(dir).join(instructions::FILE).display()
+                );
+            }
+        }
+    }
+
+    /// Whether each account reads the user's `~/.claude/CLAUDE.md` (33.22), in the accounts'
+    /// order (none whose folder is `~/.claude` itself).
+    pub fn instructions(&self) -> Vec<AccountInstructions> {
+        let home = self.home.as_deref();
+        let dirs = self.account_dirs();
+        dirs.iter()
+            .filter_map(|dir| instructions::state(dir, home))
+            .collect()
+    }
+
+    /// Adds the import to the `CLAUDE.md` of the account whose folder is `dir` (33.22, on the
+    /// user's click: [`instructions::add`]), whatever `claude.share_instructions` says. Each
+    /// account's state then, that account's `error` saying why it was not done. A folder the
+    /// states leave out (one no account has, removed meanwhile, or `~/.claude` itself) gets an
+    /// unreadable entry of its own saying why, for the row clicked.
+    pub fn import_instructions(&self, dir: &str) -> Vec<AccountInstructions> {
+        let failed = if self.account_dirs().iter().any(|d| d == dir) {
+            instructions::add(Path::new(dir), self.home.as_deref()).err()
+        } else {
+            Some(format!("No Claude account has the folder {dir}"))
+        };
+        let mut states = self.instructions();
+        match states.iter_mut().find(|s| s.config_dir == dir) {
+            Some(state) => state.error = failed.or(state.error.take()),
+            None => states.push(AccountInstructions {
+                config_dir: dir.to_owned(),
+                state: InstructionsState::Unreadable,
+                error: failed,
+            }),
+        }
+        states
     }
 
     fn current(&self) -> MutexGuard<'_, (Settings, Option<String>)> {
@@ -215,7 +283,19 @@ impl Store {
         }
         settle(&mut settings);
         mark(&mut settings, &self.accounts);
-        self.save_in(current, settings)
+        let before = current.0.claude.clone();
+        let saved = self.save_in(current, settings)?;
+        // Turned on, every account; else the accounts new here (33.22).
+        let claude = &saved.claude;
+        if claude.share_instructions {
+            let new = |a: &&Account| {
+                !before.share_instructions
+                    || before.accounts.iter().all(|b| b.config_dir != a.config_dir)
+            };
+            let dirs = claude.accounts.iter().filter(new);
+            self.ensure_in(dirs.map(|a| a.config_dir.as_str()));
+        }
+        Ok(saved)
     }
 
     /// Adds the Claude account `name` (22.3, D22.1) with a new folder of its own, made private
@@ -251,10 +331,15 @@ impl Store {
             _ => format!("Cannot make {}: {err}", dir.display()),
         })?;
         settle(&mut settings);
-        self.save_in(&mut current, settings).inspect_err(|_| {
+        let saved = self.save_in(&mut current, settings).inspect_err(|_| {
             // Saved nothing: the empty folder just made goes too.
             let _ = std::fs::remove_dir(&dir);
-        })
+        })?;
+        // Its `CLAUDE.md` imports the user's (33.22).
+        if saved.claude.share_instructions {
+            self.ensure_in(dir.to_str().into_iter());
+        }
+        Ok(saved)
     }
 
     /// Keeps whether the followed project `project`'s language servers may run (30.2a, Q4); the
@@ -1989,7 +2074,7 @@ mod tests {
         assert_eq!(store.account_name(Some("/other")), DEFAULT_ACCOUNT);
 
         // A known folder may be gone since; a new one must exist.
-        std::fs::remove_dir(&work).unwrap();
+        std::fs::remove_dir_all(&work).unwrap();
         settings.agents.silence_secs = 9;
         assert_eq!(store.set(settings.clone()), Ok(settings.clone()));
         let missing = tmp.path().join("new").display().to_string();
@@ -2643,7 +2728,7 @@ mod tests {
         );
         // Gone already: removed, and the reason said.
         let kept = accounts.join("kept").display().to_string();
-        std::fs::remove_dir(&kept).unwrap();
+        std::fs::remove_dir_all(&kept).unwrap();
         let (settings, why) = store.remove_account(&kept, true, &|_| None).unwrap();
         assert!(settings.claude.accounts.is_empty());
         assert!(why.unwrap().starts_with(&format!("Cannot delete {kept}: ")));
@@ -2727,5 +2812,216 @@ mod tests {
         let left = format!("(what is left is in {})", aside.display());
         assert!(why.ends_with(&left), "{why}");
         assert!(!store.deleting());
+    }
+
+    /// A store with the home folder `home/` and two existing account folders, `a/` and `b/`,
+    /// neither with a `CLAUDE.md`, and the settings listing `a/` (33.22).
+    #[cfg(unix)]
+    fn store_with_instructions() -> (tempfile::TempDir, Store, [String; 2]) {
+        let (tmp, store, _) = store_with_accounts();
+        let store = store.with_home(Some(tmp.path().join("home")));
+        let dirs = ["a", "b"].map(|name| {
+            let dir = tmp.path().join(name);
+            std::fs::create_dir(&dir).unwrap();
+            dir.display().to_string()
+        });
+        let mut settings = Settings::default();
+        settings.claude.share_instructions = false;
+        settings.claude.accounts.push(Account {
+            name: "A".into(),
+            config_dir: dirs[0].clone(),
+            hive_folder: false,
+        });
+        store.set(settings).unwrap();
+        (tmp, store, dirs)
+    }
+
+    #[cfg(unix)]
+    fn has_file(dir: &str) -> bool {
+        Path::new(dir).join("CLAUDE.md").exists()
+    }
+
+    #[test]
+    fn every_account_imports_the_users_instructions_by_default_and_a_file_can_say_not() {
+        assert!(Settings::default().claude.share_instructions);
+        let (tmp, store) = store();
+        let file = tmp.path().join("hive/settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // A file from before 33.22.
+        std::fs::write(
+            &file,
+            r#"{"claude": {"accounts": [], "share_sessions": true}}"#,
+        )
+        .unwrap();
+        assert!(Store::load(file.clone()).get().0.claude.share_instructions);
+        let mut off = Settings::default();
+        off.claude.share_instructions = false;
+        store.set(off).unwrap();
+        assert!(!Store::load(file).get().0.claude.share_instructions);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn turned_on_every_account_gets_the_import_and_off_nothing_is_written() {
+        let (_tmp, store, [a, b]) = store_with_instructions();
+        // Off: neither the start nor a new account writes.
+        store.ensure_instructions();
+        let mut settings = store.get().0;
+        settings.claude.accounts.push(Account {
+            name: "B".into(),
+            config_dir: b.clone(),
+            hive_folder: false,
+        });
+        let settings = store.set(settings).unwrap();
+        assert!(!has_file(&a) && !has_file(&b));
+        // Turned on: every account.
+        let mut on = settings;
+        on.claude.share_instructions = true;
+        let on = store.set(on).unwrap();
+        assert!(has_file(&a) && has_file(&b));
+        // On already: a save of something else makes none again (the user took it away).
+        std::fs::remove_file(Path::new(&a).join("CLAUDE.md")).unwrap();
+        let mut other = on.clone();
+        other.agents.silence_secs = 9;
+        store.set(other).unwrap();
+        assert!(!has_file(&a));
+        // But the service's start does.
+        store.ensure_instructions();
+        assert!(has_file(&a));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_account_gets_the_import_while_it_is_on() {
+        let (tmp, store, [a, b]) = store_with_instructions();
+        let mut on = store.get().0;
+        on.claude.share_instructions = true;
+        let on = store.set(on).unwrap();
+        std::fs::remove_file(Path::new(&a).join("CLAUDE.md")).unwrap();
+        // An existing folder added.
+        let mut added = on;
+        added.claude.accounts.push(Account {
+            name: "B".into(),
+            config_dir: b.clone(),
+            hive_folder: false,
+        });
+        store.set(added).unwrap();
+        assert!(has_file(&b) && !has_file(&a));
+        // A folder Hive makes.
+        store.create_account("Work").unwrap();
+        let work = tmp.path().join("hive/accounts/work");
+        assert_eq!(
+            std::fs::read(work.join("CLAUDE.md")).unwrap(),
+            b"@~/.claude/CLAUDE.md\n"
+        );
+        // Off: none.
+        let mut off = store.get().0;
+        off.claude.share_instructions = false;
+        store.set(off).unwrap();
+        store.create_account("Home").unwrap();
+        assert!(!tmp.path().join("hive/accounts/home/CLAUDE.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_users_own_claude_folder_never_gets_one_and_a_failure_stops_nothing() {
+        let (tmp, store, [a, _]) = store_with_instructions();
+        let global = tmp.path().join("home/.claude");
+        std::fs::create_dir_all(&global).unwrap();
+        let mut on = store.get().0;
+        on.claude.share_instructions = true;
+        let gone = tmp.path().join("gone").display().to_string();
+        std::fs::create_dir(&gone).unwrap();
+        for (name, dir) in [
+            ("Home", global.display().to_string()),
+            ("Gone", gone.clone()),
+        ] {
+            on.claude.accounts.push(Account {
+                name: name.into(),
+                config_dir: dir,
+                hive_folder: false,
+            });
+        }
+        std::fs::remove_dir(&gone).unwrap();
+        // The folder gone: refused as a new account's, so saved before it went.
+        std::fs::create_dir(&gone).unwrap();
+        store.set(on).unwrap();
+        assert!(!global.join("CLAUDE.md").exists());
+        assert!(has_file(&a));
+        // One whose folder is gone is logged; the others still get theirs.
+        std::fs::remove_file(Path::new(&a).join("CLAUDE.md")).unwrap();
+        std::fs::remove_file(Path::new(&gone).join("CLAUDE.md")).unwrap();
+        std::fs::remove_dir(&gone).unwrap();
+        store.ensure_instructions();
+        assert!(has_file(&a));
+        // Listed in the accounts' order, but `~/.claude` itself.
+        let listed = store.instructions();
+        let dirs: Vec<_> = listed.iter().map(|i| i.config_dir.as_str()).collect();
+        assert_eq!(dirs, [a.as_str(), gone.as_str()]);
+        assert_eq!(listed[0].state, hive_protocol::InstructionsState::Imported);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_button_adds_the_import_to_a_known_account_only_and_says_why_not() {
+        let (tmp, store, [a, b]) = store_with_instructions();
+        let file = Path::new(&a).join("CLAUDE.md");
+        std::fs::write(&file, "# Mine\n").unwrap();
+        let states = store.import_instructions(&a);
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].state, InstructionsState::Imported);
+        assert_eq!(states[0].error, None);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "@~/.claude/CLAUDE.md\n# Mine\n"
+        );
+        // Whatever the switch says (it is off here), but never for a folder no account has:
+        // why, on an entry for that folder.
+        let unknown = store.import_instructions(&b);
+        let refused = AccountInstructions {
+            config_dir: b.clone(),
+            state: InstructionsState::Unreadable,
+            error: Some(format!("No Claude account has the folder {b}")),
+        };
+        assert_eq!(unknown, [states[0].clone(), refused]);
+        assert!(!has_file(&b));
+        // A link: why, on its account.
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("elsewhere"), &file).unwrap();
+        let states = store.import_instructions(&a);
+        assert_eq!(states[0].state, InstructionsState::Link);
+        let why = format!(
+            "{} is a link: add @~/.claude/CLAUDE.md to the file it leads to",
+            file.display()
+        );
+        assert_eq!(states[0].error, Some(why));
+        // An unreadable one keeps its own reason when the add fails the same way.
+        std::fs::remove_file(&file).unwrap();
+        nix::unistd::mkfifo(&file, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+        let states = store.import_instructions(&a);
+        assert_eq!(states[0].state, InstructionsState::Unreadable);
+        let why = format!("Cannot read {}: not a regular file", file.display());
+        assert_eq!(states[0].error, Some(why));
+        // The account that is `~/.claude` itself: refused, and listed without it.
+        let global = tmp.path().join("home/.claude");
+        std::fs::create_dir_all(&global).unwrap();
+        let global = global.display().to_string();
+        let mut with = store.get().0;
+        with.claude.accounts.push(Account {
+            name: "Home".into(),
+            config_dir: global.clone(),
+            hive_folder: false,
+        });
+        store.set(with).unwrap();
+        let states = store.import_instructions(&global);
+        let dirs: Vec<_> = states.iter().map(|s| s.config_dir.as_str()).collect();
+        assert_eq!(dirs, [a.as_str(), global.as_str()]);
+        assert_eq!(states[1].state, InstructionsState::Unreadable);
+        let why = format!("{global} is ~/.claude itself");
+        assert_eq!(states[1].error, Some(why));
+        // Listed without it otherwise.
+        let dirs = store.instructions().into_iter().map(|s| s.config_dir);
+        assert_eq!(dirs.collect::<Vec<_>>(), [a.as_str()]);
+        assert!(!Path::new(&global).join("CLAUDE.md").exists());
     }
 }

@@ -3531,6 +3531,24 @@ button.chevron:hover {
   padding: var(--space-4) 0 var(--space-2);
 }
 
+/* Under an account's row (33.22): why it does not read ~/.claude/CLAUDE.md, and its button. */
+.account-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  padding: 0 0 var(--space-2);
+}
+
+.account-note .field-help {
+  flex: 1 1 16em;
+  overflow-wrap: anywhere;
+}
+
+.account-note .field-error {
+  flex-basis: 100%;
+}
+
 /* A path cut from its start, so its last segment stays readable; the whole one in the tooltip. */
 .folder-cell {
   display: flex;

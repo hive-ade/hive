@@ -166,10 +166,11 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     // The git to run (D18.3), resolved once now, in the background: `xcrun` may be slow.
     std::thread::spawn(crate::git::resolved);
     let (home, own) = protected(paths, |key| std::env::var_os(key));
-    let projects = Projects::load(paths.spaces(), &paths.projects()).protect(home, own);
+    let projects = Projects::load(paths.spaces(), &paths.projects()).protect(home.clone(), own);
     let sessions = Sessions::new(sessions::root(|key| std::env::var_os(key)));
-    let settings =
-        settings::Store::open(paths.settings(), fresh).with_accounts(paths.accounts_dir());
+    let settings = settings::Store::open(paths.settings(), fresh)
+        .with_accounts(paths.accounts_dir())
+        .with_home(home);
     projects.migrate_accounts(&mut |legacy, gh| settings.migrate(legacy, gh));
     // The account selected before 22.5 becomes every space's.
     settings.migrate_account(&mut |dir| {
@@ -178,6 +179,8 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
             Ok(())
         })
     });
+    // Each account's `CLAUDE.md` imports the user's (33.22); a failure is logged.
+    settings.ensure_instructions();
     let ports = Ports::new(paths.ports());
     let restore = Restore {
         file: paths.open_sessions(),

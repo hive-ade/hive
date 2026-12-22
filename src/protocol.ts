@@ -1200,11 +1200,14 @@ export type Settings = {
    * (21.4), "Default" unless renamed; the service turns an empty one back into "Default".
    * `share_sessions` (21.10, D22.5): a session resumed from the history runs as its project's
    * space's account, its log moved into that account's folder; off, as the account it ran as.
+   * `share_instructions` (33.22): every account's `CLAUDE.md` imports `~/.claude/CLAUDE.md`
+   * (the service makes one with the import where there is none); off, nothing is written.
    */
   claude: {
     accounts: Account[];
     default_name: string;
     share_sessions: boolean;
+    share_instructions: boolean;
   };
   /** The gh config folders (24.13) besides `gh`'s own, whose accounts a space may pick. */
   gh: { config_dirs: string[] };
@@ -1492,7 +1495,27 @@ export type Shared = {
   agents: string[];
   commands: string[];
   mcp_servers: string[];
-  /** Why the folder could not be made or read, or its `.mcp.json` was not understood. */
+  /**
+   * Why the folder could not be made or read, or its `.mcp.json` was not understood; or why
+   * `import_instructions` was refused for an account no longer there.
+   */
+  error: string | null;
+  /**
+   * Whether each account reads `~/.claude/CLAUDE.md` (33.22), in the accounts' order, none
+   * whose folder is `~/.claude` itself.
+   */
+  instructions: AccountInstructions[];
+};
+
+/**
+ * Whether a Claude account reads the user's `~/.claude/CLAUDE.md` (33.22): its own `CLAUDE.md`
+ * `imported` it, has none (`missing`), has one `without` the import (the button adds it), is a
+ * `link` whose file does not import it, or is `unreadable` (`error` says why). `error` also says
+ * why the button's import was not done. Mirrors `hive_protocol::AccountInstructions`.
+ */
+export type AccountInstructions = {
+  config_dir: string;
+  state: "imported" | "missing" | "without" | "link" | "unreadable";
   error: string | null;
 };
 

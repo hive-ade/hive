@@ -1261,7 +1261,8 @@
       "claude": {
         "accounts": [],
         "default_name": "Default",
-        "share_sessions": false
+        "share_sessions": false,
+        "share_instructions": true
       },
       "gh": {
         "config_dirs": []
@@ -1748,7 +1749,14 @@
     "mcp_servers": [
       "db"
     ],
-    "error": "m"
+    "error": "m",
+    "instructions": [
+      {
+        "config_dir": "/h/.claude-work",
+        "state": "without",
+        "error": "m"
+      }
+    ]
   },
   {
     "type": "uninstall_list",

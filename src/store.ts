@@ -330,7 +330,12 @@ export const DEFAULT_SETTINGS: Settings = {
   agents: { silence_secs: 5, confirm_close: true, keep_awake: true },
   worktrees: { default_base: null },
   projects: {},
-  claude: { accounts: [], default_name: "Default", share_sessions: false },
+  claude: {
+    accounts: [],
+    default_name: "Default",
+    share_sessions: false,
+    share_instructions: true,
+  },
   gh: { config_dirs: [] },
   remote: { hosts: [], keep_minutes: 1440, joined: [] },
   keymap: {},
