@@ -546,9 +546,10 @@ mod tests {
     fn the_pairs_are_the_spikes_with_the_diff_and_the_avatars() {
         let pairs = pairs();
         let count = |large: bool| pairs.iter().filter(|p| p.large == large).count();
-        // Text: 10 surfaces, on-accent, the terminal, 2 × (4 tints + 16 diff colours), 10
-        // syntax groups, 8 avatars. Large: text-3 twice, 7 states, 4 git, the cell's edge and
-        // its three inks, the hunk, focus.
+        // Text: 10 surfaces, on-accent on the accent and on merged, the terminal, 2 × (4 tints
+        // + 16 diff colours + on-accent on 2 diff fills), 10 syntax groups, 8 avatars (75).
+        // Large: text-3 twice, 7 states, 4 git, the cell's edge and its three inks, the hunk,
+        // focus, the 6 keys of what is not an agent's (25).
         assert_eq!((count(false), count(true)), (75, 25));
         for pair in &pairs {
             assert!(find(&pair.text).is_some(), "{}", pair.text);

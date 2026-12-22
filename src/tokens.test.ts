@@ -273,7 +273,8 @@ test("every token the rules use is defined, and every token defined is used", ()
   const unused = [...defined].filter((name) => !themeKeys.has(name) && !used.has(name));
   expect(unused).toEqual([]);
   // A property set from code never shares a theme variable's name: on its element it would hide
-  // the theme's value (33.20: `--progress`, a theme colour, and the tab's percentage).
+  // the theme's value (33.20: `--progress`, a theme colour, and the tab's percentage). Only names
+  // written as literals are seen: one built at run time is not.
   expect(fromCode.filter((name) => themeKeys.has(name))).toEqual([]);
   const setInCode = sources().flatMap((text) =>
     [...text.matchAll(/"(--[a-z0-9-]+)":|setProperty\(\s*"(--[a-z0-9-]+)"/g)].map(

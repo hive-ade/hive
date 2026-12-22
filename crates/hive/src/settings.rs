@@ -687,13 +687,44 @@ pub fn write_new_install(file: &Path) -> io::Result<bool> {
 }
 
 /// `aside` becomes `file` in one step that never replaces one made meanwhile (a hard link fails
-/// on an existing name, where a rename would replace it). `Ok(false)`: one was made.
+/// on an existing name, where a rename would replace it). `Ok(false)`: one was made. Where the
+/// file system has no hard links (FAT, exFAT, some network mounts), `file` is created only if
+/// absent and written in place: never over another, though a stop midway can leave it short.
 fn publish(aside: &Path, file: &Path) -> io::Result<bool> {
-    match std::fs::hard_link(aside, file) {
+    publish_with(aside, file, |from, to| std::fs::hard_link(from, to))
+}
+
+fn publish_with(
+    aside: &Path,
+    file: &Path,
+    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<bool> {
+    let exists = |err: &io::Error| err.kind() == io::ErrorKind::AlreadyExists;
+    match link(aside, file) {
         Ok(()) => Ok(true),
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-        Err(err) => Err(err),
+        Err(err) if exists(&err) => Ok(false),
+        Err(err) if !no_links(&err) => Err(err),
+        Err(_) => {
+            let contents = std::fs::read(aside)?;
+            let created =
+                crate::mode::create(std::fs::File::options().write(true).create_new(true), 0o600)
+                    .open(file);
+            match created {
+                Ok(mut out) => io::Write::write_all(&mut out, &contents).map(|()| true),
+                Err(err) if exists(&err) => Ok(false),
+                Err(err) => Err(err),
+            }
+        }
     }
+}
+
+/// Whether a hard link failed because the file system has none: `Unsupported`, or a refusal
+/// (EPERM on FAT and exFAT, some network mounts).
+fn no_links(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied
+    )
 }
 
 fn save(file: &Path, settings: &Settings) -> io::Result<()> {
@@ -1215,6 +1246,40 @@ mod tests {
         // Any other failure is one.
         let gone = tmp.path().join("gone");
         let err = publish(&gone, &tmp.path().join("other")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn where_there_are_no_hard_links_the_file_is_still_made_only_where_nothing_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (aside, file) = (tmp.path().join("aside"), tmp.path().join("file"));
+        std::fs::write(&aside, "new").unwrap();
+        for kind in [io::ErrorKind::Unsupported, io::ErrorKind::PermissionDenied] {
+            let _ = std::fs::remove_file(&file);
+            let refused = |_: &Path, _: &Path| Err(io::Error::from(kind));
+            assert!(publish_with(&aside, &file, refused).unwrap(), "{kind:?}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o600);
+            }
+            // Made meanwhile: kept.
+            std::fs::write(&file, "mine").unwrap();
+            assert!(!publish_with(&aside, &file, refused).unwrap());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+        }
+        // Another failure of the link is one; so is one of the fallback.
+        let other = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::InvalidInput));
+        let err = publish_with(&aside, &tmp.path().join("x"), other).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(!tmp.path().join("x").exists());
+        let refused = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::Unsupported));
+        let gone = tmp.path().join("gone");
+        let err = publish_with(&gone, &tmp.path().join("y"), refused).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        let err = publish_with(&aside, &tmp.path().join("no/such/z"), refused).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 
