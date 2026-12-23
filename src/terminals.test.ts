@@ -101,6 +101,7 @@ const {
   interceptKeys,
   ligatureRanges,
   mountTerminals,
+  onExited,
   openTerminal,
   showAsk,
   showTerminal,
@@ -388,6 +389,19 @@ test("input goes to the service until the shell exits; size changes resize the P
   expect(write).toHaveBeenCalledTimes(1);
   write.mockRestore();
   resize.mockRestore();
+});
+
+test("an exited terminal keeps its buffer and loses its cursor; an unknown one is ignored", async () => {
+  const { id, term } = await open();
+  term.write("done\r\n");
+  const core = (term as unknown as { _core: { coreService: { isCursorHidden: boolean } } })._core;
+  await written(term);
+  expect(core.coreService.isCursorHidden).toBe(false);
+  onExited(id);
+  await written(term);
+  expect(core.coreService.isCursorHidden).toBe(true);
+  expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("done");
+  expect(() => onExited(id + 1000)).not.toThrow();
 });
 
 test("the bundled fonts load when the terminals mount, and the rendered ones measure again", async () => {

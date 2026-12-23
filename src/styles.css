@@ -253,6 +253,8 @@
   --icon: 14px; /* the icon scale's base (`ICON`, src/shell/icons.tsx) */
   --scrollbar-w: 10px;
   --scrollbar-inset: 3px; /* the thumb's transparent edge */
+  --tab-h: 30px; /* a tab of the bar; the open one a border taller, over the pane's edge */
+  --tab-min-w: 96px; /* how far a tab shrinks before the strip scrolls */
 
   /* Type off the UI's scale: a badge's count or initials, a Markdown document's headings. */
   --fs-badge: 10px;
@@ -269,12 +271,16 @@
   --elevation-picker: 0 12px 32px var(--shadow-picker);
   --elevation-bar: 0 4px 12px var(--shadow-toast);
 
-  /* Motion: a dialog gliding to its place, a confirmation toast fading at the end of its life, the
-     indeterminate progress bar's sweep, the working cell's breath. */
+  /* Motion (33.23, docs/review/design/motion.md): what arrives once (a call, a toast), what
+     leaves or steps (a dialog gliding to its place, a progress fill), a confirmation toast fading
+     at the end of its life, the indeterminate progress bar's sweep, the working cell's breath; one
+     curve for everything finite. */
+  --duration-arrive: 140ms;
   --duration-quick: 120ms;
   --duration-fade: 300ms;
   --duration-busy: 1.2s;
   --duration-breathe: 2.8s;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
 
   --page-bg: #fff; /* a web page's own white, whatever the theme (24.4) */
 }
@@ -704,18 +710,31 @@ button.presence-chip:focus-visible {
   font-weight: 600;
 }
 
-/* A program's OSC 9;4 progress on its terminal's tab (17.25). */
+/* A program's OSC 9;4 progress on its terminal's tab (17.25): a track and its fill, which moves
+   to a new value in a short step by a transform (33.23: on the compositor, retargeting). */
 .tab-progress {
   --fill: var(--progress);
+  position: relative;
   flex: none;
   width: 24px;
   height: 4px;
+  overflow: hidden;
   border-radius: var(--radius-sm);
-  background: linear-gradient(
-    to right,
-    var(--fill) var(--progress-value, 0%),
-    var(--border) var(--progress-value, 0%)
-  );
+  background: var(--border);
+}
+
+.tab-progress-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--fill);
+  transform-origin: left;
+  transition: transform var(--duration-quick) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-progress-fill {
+    transition: none;
+  }
 }
 
 .tab-progress[data-state="error"] {
@@ -726,9 +745,8 @@ button.presence-chip:focus-visible {
   --fill: var(--pending);
 }
 
-.tab-progress[data-state="indeterminate"] {
-  position: relative;
-  overflow: hidden;
+.tab-progress[data-state="indeterminate"] > .tab-progress-fill {
+  display: none;
 }
 
 /* The busy sweep: 48px tiles slid one tile right per turn by the compositor (D19.8), the look
@@ -758,8 +776,9 @@ button.presence-chip:focus-visible {
 }
 
 /* A prompt the shell marked (OSC 133, 17.25): a bar at the left of its line, coloured by how
-   its command ended. */
+   its command ended; in the pane's margin, clear of the prompt's first letter (34.2). */
 .shell-mark {
+  margin-left: calc(-1 * var(--space-3));
   pointer-events: none;
   border-left: var(--border-w-thick) solid var(--text-4);
 }
@@ -926,21 +945,31 @@ button.presence-chip:focus-visible {
   color: var(--text-2);
 }
 
-/* Terminal area */
+/* Terminal area (34.2, identity.md §5.2, the combination R): the strip of tabs, the gaps beside
+   the pane and under it are the window's frame; the terminals and files are one inset pane, and
+   the active tab is a piece of that pane — on its surface, joined to it — so the open tab reads as
+   the top of what is below it. Inactive tabs are quiet text on the frame: no fill, no dividers. */
 .terminals {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  background: var(--window);
 }
 
+/* Over the pane's top edge by its border, so the active tab covers that edge and joins the pane. */
 .terminals > .bar {
-  background: var(--panel);
-  border-bottom: var(--border-w) solid var(--border);
+  position: relative;
+  z-index: 1;
+  margin-bottom: calc(-1 * var(--border-w));
+  padding-left: var(--space-5);
 }
 
+/* The tabs sit on the pane; with more than fit, the others shrink first (33.2 Q9 item 4, on
+   probation until 37.3) and the strip scrolls only past their least width. */
 .tabs {
   display: flex;
+  align-items: flex-end;
   min-width: 0;
   flex: 1;
   height: 100%;
@@ -949,47 +978,85 @@ button.presence-chip:focus-visible {
   scrollbar-width: none;
 }
 
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* "+": a quiet square after the last tab, pressed while its menu is open. */
 .tabs > .ghost {
-  width: 34px;
-  height: 100%;
   flex: none;
-  border-radius: 0;
+  width: var(--button-h);
+  height: var(--button-ghost-h);
+  margin: 0 0 var(--space-1) var(--space-2);
+  color: var(--text-3);
+}
+
+.tabs > .ghost[aria-expanded="true"] {
+  background: var(--selected);
+  color: var(--text);
 }
 
 .tab {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: var(--tab-min-w);
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  height: 100%;
-  padding: 0 var(--space-3) 0 var(--space-6);
-  border-right: var(--border-w) solid var(--border-subtle);
+  height: var(--tab-h);
+  padding: 0 var(--space-2) 0 var(--space-6);
+  border: var(--border-w) solid transparent;
+  border-bottom: 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
   color: var(--text-2);
   user-select: none;
 }
 
 .tab:hover {
-  background: var(--hover);
-}
-
-.tab[data-active="true"] {
-  background: var(--bg);
   color: var(--text);
 }
 
+/* The open tab: the pane's surface and its hairline, a pixel taller, over the pane's edge. It
+   keeps its whole name under load. */
+.tab[data-active="true"] {
+  flex-shrink: 0;
+  height: calc(var(--tab-h) + var(--border-w));
+  background: var(--pane);
+  border-color: var(--border-subtle);
+  color: var(--text);
+}
+
+/* The keyboard's focus on a tab's label rings the whole tab, as the ×'s ring is inside the ×. */
+.tab:has(> .tab-label:focus-visible) {
+  box-shadow: inset 0 0 0 var(--focus-w) var(--focus);
+}
+
+.tab-label:focus-visible {
+  box-shadow: none;
+}
+
 .tab-label {
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  min-width: 0;
   height: 100%;
+  overflow: hidden;
   color: inherit;
 }
 
 .tab-label > svg {
+  flex: none;
   color: var(--text-3);
 }
 
+/* A worktree's or a file's name: a literal fact, in the mono face; cut when the tab shrinks. */
 .tab-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: var(--fs-mono);
 }
@@ -1002,14 +1069,13 @@ button.presence-chip:focus-visible {
 /* A session's name, not a path: prose, cut when long. */
 .tab-name[data-agent] {
   max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-family: var(--font-sans);
   font-size: var(--fs-body);
 }
 
+/* `hive badge`: the user's own label, the one chip of a tab. */
 .tab-badge {
+  flex: none;
   padding: 0 var(--space-3);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-sm);
@@ -1017,9 +1083,22 @@ button.presence-chip:focus-visible {
   color: var(--text-3);
 }
 
+/* What the tab's terminal is doing that is not a label: "exited", "Alice is typing". Words, not a
+   chip, so the user's label stays the only chip. */
+.tab-note {
+  flex: none;
+  font-size: var(--fs-small);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+/* On the strip, the label chip's words take the tab's quieter ink: AA on the frame too. */
+.tab .tab-badge {
+  color: var(--text-2);
+}
+
 /* `hive badge`: the user's label for a terminal, on its tab and its agent's row. */
 .tab-badge.label-badge {
-  flex: none;
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1036,13 +1115,14 @@ button.presence-chip:focus-visible {
 }
 
 .tab-close {
+  flex: none;
   width: 22px;
   height: 22px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: var(--radius);
-  color: var(--text-2);
+  color: var(--text-3);
   opacity: 0;
 }
 
@@ -1053,7 +1133,7 @@ button.presence-chip:focus-visible {
 }
 
 .tab-close:hover {
-  background: var(--selected);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -1069,11 +1149,18 @@ button.presence-chip:focus-visible {
   color: var(--text-3);
 }
 
+/* The inset pane: the frame shows on its right and under it; its left edge meets the sidebar.
+   Its own stacking context, so xterm's layers stay under the tab bar (and its menus) above it. */
 .terminal-body {
   flex: 1;
   min-height: 0;
   position: relative;
-  background: var(--bg);
+  isolation: isolate;
+  margin: 0 var(--space-3) var(--space-1) 0;
+  background: var(--pane);
+  border: var(--border-w) solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
 }
 
 .terminal-host {
@@ -1092,6 +1179,22 @@ button.presence-chip:focus-visible {
   height: 100%;
 }
 
+/* xterm's own scrollbar (VS Code's, 14px wide) drawn as the app's (D20.5): a thin rounded thumb
+   at the same 3px from the edge, the theme's `terminal.scrollbar` colours, no track. It shows at
+   once on a scroll and hides at once after it, as Hive's other scrollbars: xterm's fade (100ms
+   in, 800ms out, even under reduced motion) is taken away (33.23 Q8, motion.md §2.3). */
+.terminal-pane .xterm .xterm-scrollable-element > .scrollbar,
+.terminal-pane .xterm .xterm-scrollable-element > .scrollbar.fade {
+  transition: none;
+}
+
+.terminal-pane .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  border: var(--scrollbar-inset) solid transparent;
+  border-left-width: calc(var(--scrollbar-w) - var(--scrollbar-inset));
+  border-radius: var(--radius-md);
+  background-clip: padding-box;
+}
+
 /* The terminal's search bar (17.21), at the top right of the pane it searches. */
 .terminal-search {
   position: absolute;
@@ -1103,7 +1206,7 @@ button.presence-chip:focus-visible {
   gap: var(--space-1);
   height: 32px;
   padding: 0 var(--space-2) 0 var(--space-4);
-  background: var(--panel);
+  background: var(--raised);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--elevation-bar);
@@ -1125,8 +1228,10 @@ button.presence-chip:focus-visible {
   font-size: var(--fs-small);
 }
 
+/* As wide as its longest text ("1000+ matches"), so the bar keeps its width as the count
+   changes (34.2). */
 .terminal-search-count {
-  min-width: 64px;
+  min-width: 84px;
   padding: 0 var(--space-2);
   white-space: nowrap;
   text-align: right;
@@ -1142,15 +1247,16 @@ button.presence-chip:focus-visible {
   color: var(--text-4);
 }
 
-/* Split terminals (6.11): the left pane ends 6px before the divider at --split (a 0-1 share
-   of the terminal body), the right one starts 6px after it. */
+/* Split terminals (6.11): the left pane ends 12px before the divider at --split (a 0-1 share
+   of the terminal body), the right one starts 12px after it, so the text beside the divider has
+   room as at the pane's outer edges (34.2). */
 .terminal-host[data-split] {
   display: flex;
-  gap: var(--space-6);
+  gap: var(--space-8);
 }
 
 .terminal-host[data-split] > .terminal-pane[data-pane="left"] {
-  flex: 0 0 calc((100% + 32px) * var(--split) - 22px);
+  flex: 0 0 calc((100% + 32px) * var(--split) - 28px);
   min-width: 0;
 }
 
@@ -1160,7 +1266,7 @@ button.presence-chip:focus-visible {
 .terminal-host[data-split] > .terminal-pane[data-attention],
 .terminal-host[data-half] > .terminal-pane[data-attention] {
   outline: var(--border-w-thick) solid var(--state-permission);
-  outline-offset: var(--border-w-thick);
+  outline-offset: var(--space-2);
   border-radius: var(--radius-md);
 }
 
@@ -2596,6 +2702,33 @@ button.chevron:hover {
 @media (prefers-reduced-motion: reduce) {
   .state-icon .cell-core {
     animation: none;
+  }
+}
+
+/* A call (33.23, motion.md §2.4): a cell whose agent now needs you, or failed, arrives once —
+   it grows in from its centre in 140 ms, then holds still; only its fade under reduced motion. Not
+   paused out of focus: the window beside the editor is where a call must show. */
+.state-icon[data-arrive] {
+  transform-origin: center;
+  animation: cell-arrive var(--duration-arrive) var(--ease-out);
+}
+
+@keyframes cell-arrive {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes cell-arrive-reduced {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .state-icon[data-arrive] {
+    animation-name: cell-arrive-reduced;
   }
 }
 
@@ -5081,6 +5214,14 @@ button.result-file:hover,
   background: linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat;
 }
 
+/* The keyboard's focus on the split's divider (←/→ move it): the focus colour, whole, so it is
+   told from the pointer's hover (34.2). */
+.resize-handle[data-side="split"]:focus-visible {
+  background-image: linear-gradient(var(--focus), var(--focus));
+  background-size: var(--focus-w) 100%;
+  opacity: 1;
+}
+
 /* A 2px line in the middle of the 6px hit area, softer than --focus; only the dragged edge. */
 .resize-handle:hover,
 .resize-handle:focus-visible,
@@ -5397,7 +5538,7 @@ fieldset.new-account {
   content: "";
   position: absolute;
   z-index: 1;
-  top: 0;
+  top: calc(-1 * var(--border-w));
   bottom: 0;
   width: 2px;
   background: var(--accent);
@@ -5420,28 +5561,32 @@ fieldset.new-account {
   opacity: 0.5;
 }
 
-/* 20.5: a pair's two tabs, side by side, drawn as one group: one outline around both, the left
-   tab's border the thin divider between them, a split icon on the first. The pair shown sits on
-   the terminals' background (its unfocused tab "in view"), a hidden one on --hover. */
+/* 20.5: a pair's two tabs are one ear with two names (identity.md §5.2: a split is one pane):
+   one outline around both, a hairline between them, a split mark on the first. Shown, the ear is
+   the pane's and the half without the focus has the quieter name; hidden, only its outline. */
 .tab[data-pair] {
-  background: var(--hover);
+  border-color: var(--border-subtle);
 }
 
 .tab[data-pair="left"] {
-  box-shadow:
-    inset var(--border-w) var(--border-w) 0 var(--border),
-    inset 0 calc(-1 * var(--border-w)) 0 var(--border);
+  border-right-color: transparent;
+  border-radius: var(--radius-md) 0 0 0;
 }
 
 .tab[data-pair="right"] {
-  box-shadow:
-    inset calc(-1 * var(--border-w)) var(--border-w) 0 var(--border),
-    inset 0 calc(-1 * var(--border-w)) 0 var(--border);
+  border-radius: 0 var(--radius-md) 0 0;
+  box-shadow: inset var(--border-w) 0 0 var(--border-subtle);
 }
 
 .tab[data-pair][data-active="true"],
 .tab[data-split="view"] {
-  background: var(--bg);
+  flex-shrink: 0;
+  height: calc(var(--tab-h) + var(--border-w));
+  background: var(--pane);
+}
+
+.tab[data-split="view"] {
+  color: var(--text-2);
 }
 
 .tab-label > svg.tab-split {
@@ -5463,30 +5608,33 @@ fieldset.new-account {
 
 .host-overlay-text {
   padding: var(--space-4) var(--space-7);
-  background: var(--panel);
+  background: var(--raised);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
+  box-shadow: var(--elevation-bar);
 }
 
+/* Inside the pane by a small step, so its corners never meet the pane's rounder ones; a quiet
+   tint under the focus colour's outline (34.2). */
 .pane-drop {
   position: absolute;
   z-index: 2;
-  top: 0;
-  bottom: 0;
-  border: var(--border-w-thick) solid var(--accent);
+  top: var(--space-2);
+  bottom: var(--space-2);
+  border: var(--border-w-thick) solid var(--focus);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  background: color-mix(in srgb, var(--focus) 6%, transparent);
   pointer-events: none;
 }
 
 .pane-drop[data-side="left"] {
-  left: 0;
-  width: calc(var(--drop) * 100%);
+  left: var(--space-2);
+  width: calc(var(--drop) * 100% - 2 * var(--space-2));
 }
 
 .pane-drop[data-side="right"] {
-  right: 0;
-  width: calc((1 - var(--drop)) * 100%);
+  right: var(--space-2);
+  width: calc((1 - var(--drop)) * 100% - 2 * var(--space-2));
 }
 
 /* "Replace with ▸" (20.5): its submenu beside the menu, on its left without room on its right. */
@@ -6656,23 +6804,26 @@ button.link:hover {
    is scaled in `src/terminals.ts`. */
 /* Who drives a shared terminal (29.14b): a watcher's quiet note on a key, and the driver's
    ask from a teammate, one line in the pane's top-right corner. */
+/* The bars inside a pane (34.2) are one small floating pane each, as the search bar: the raised
+   surface, a hairline, the pane's corner and a short shadow; clear of xterm's scrollbar. */
 .drive-note,
 .drive-ask {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: var(--space-3);
+  right: var(--space-7);
   z-index: 2;
   display: flex;
   gap: var(--space-4);
   align-items: center;
-  max-width: calc(100% - 12px);
+  max-width: calc(100% - 2 * var(--space-7));
   padding: var(--space-1) var(--space-3);
   color: var(--text-2);
   font-size: var(--fs-small);
   white-space: nowrap;
-  background: var(--panel);
+  background: var(--raised);
   border: var(--border-w) solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elevation-bar);
 }
 
 /* Under the note when both show (the driver's "Give back" and an ask). */
@@ -6697,9 +6848,9 @@ button.link:hover {
 
 .watched-label {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
-  max-width: calc(100% - 12px);
+  right: var(--space-7);
+  bottom: var(--space-3);
+  max-width: calc(100% - 2 * var(--space-7));
   overflow: hidden;
   padding: var(--space-1) var(--space-3);
   color: var(--text-2);
@@ -6707,9 +6858,10 @@ button.link:hover {
   font-size: var(--fs-small);
   text-overflow: ellipsis;
   white-space: nowrap;
-  background: var(--panel);
+  background: var(--raised);
   border: var(--border-w) solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elevation-bar);
   pointer-events: none;
 }
 

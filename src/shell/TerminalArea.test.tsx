@@ -12,7 +12,7 @@ import {
 import type { Terminal } from "@xterm/xterm";
 import { asMac } from "../../test/mac";
 import { App } from "../App";
-import type { Agent, ProgressState } from "../protocol";
+import type { Agent, AgentState, Alert, ProgressState } from "../protocol";
 import { apply } from "../reduce";
 import { goToAgent } from "../shortcuts";
 import {
@@ -238,14 +238,15 @@ test("a program's progress shows on its tab until it clears or the terminal exit
       hint.getAttribute("aria-label"),
       hint.getAttribute("aria-valuenow"),
       hint.dataset.state ?? null,
-      hint.style.getPropertyValue("--progress-value"),
+      // The fill, scaled to the value (a transform, so a new value moves on the compositor).
+      (hint.querySelector(".tab-progress-fill") as HTMLElement).style.transform,
     ]);
   }
   expect(seen).toEqual([
-    ["Progress 40%", "40", "normal", "40%"],
-    ["Failed at 70%", "70", "error", "70%"],
-    ["Paused at 10%", "10", "paused", "10%"],
-    ["Busy", null, "indeterminate", "0%"],
+    ["Progress 40%", "40", "normal", "scaleX(0.4)"],
+    ["Failed at 70%", "70", "error", "scaleX(0.7)"],
+    ["Paused at 10%", "10", "paused", "scaleX(0.1)"],
+    ["Busy", null, "indeterminate", "scaleX(0)"],
   ]);
   progress("none");
   expect(bar1()).toBeNull();
@@ -299,6 +300,39 @@ test("a tab running Claude shows the agent's state and its session's name", () =
   act(() => apply({ type: "agent_removed", channel: 4, id: "s" }));
   expect(tab().querySelector(".tab-name")?.textContent).toBe("fix-login");
   expect(useHive.getState().agentTitles).toEqual({});
+});
+
+test("an agent's cell on its tab arrives only for a status with the service's alert (33.23)", () => {
+  const state = (s: AgentState, alert: Alert | null = null, extra = {}) =>
+    act(() =>
+      apply({
+        type: "agent_state",
+        id: "a",
+        ...agentStatus(s, null, 0, alert),
+        subagents: [],
+        ...extra,
+      }),
+    );
+  const cell = () => bar().getByRole("tab").querySelector(".state-icon") as Element;
+  // A status that already carries an alert when the tab is first drawn does not arrive.
+  act(() => addTab(5, fixLogin.path));
+  const agent = { type: "agent_detected", channel: 5, id: "a", project: shop.id } as const;
+  act(() => apply({ ...agent, worktree: fixLogin.id, cwd: fixLogin.path }));
+  state("waiting_permission", "action");
+  show();
+  expect(cell().hasAttribute("data-arrive")).toBe(false);
+  // Working again: at once. Asking again, with an alert: a new cell, which arrives.
+  state("working");
+  expect(cell().hasAttribute("data-arrive")).toBe(false);
+  state("error", "action");
+  const called = cell();
+  expect([called.getAttribute("data-state"), called.hasAttribute("data-arrive")]).toEqual([
+    "error",
+    true,
+  ]);
+  // An interrupted wait carries no alert: at once.
+  state("waiting_you", null, { interrupted: true });
+  expect(cell().hasAttribute("data-arrive")).toBe(false);
 });
 
 test("the close button ends the terminal and removes its tab", () => {

@@ -110,3 +110,11 @@ test("the legend lists the nine states in their groups, each cell beside its nam
     expect(cell.getAttribute("aria-hidden")).toBe("true");
   }
 });
+
+test("a cell that arrives says so for its one-shot animation; others do not", () => {
+  render(<StateCell state="waiting_plan" arrive />);
+  render(<StateCell state="working" />);
+  const [called, still] = screen.getAllByRole("img");
+  expect(called?.getAttribute("data-arrive")).toBe("true");
+  expect(still?.hasAttribute("data-arrive")).toBe(false);
+});

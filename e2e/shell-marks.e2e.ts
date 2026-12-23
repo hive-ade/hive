@@ -38,21 +38,25 @@ test("shell marks: each prompt's bar, a program's progress and notification", as
   await run(page, "progress normal 40");
   const progress = tab.getByRole("progressbar");
   await expect(progress).toHaveAccessibleName("Progress 40%");
-  // Drawn: the theme's progress colour up to 40%, the track after it (33.20: a theme variable
-  // of the same name as the tab's percentage once left the bar empty), and the busy sweep.
+  // Drawn: the theme's progress colour over 40% of the track (33.20: a theme variable of the
+  // same name as the tab's percentage once left the bar empty; 34.2: a fill scaled to the value,
+  // over the track's colour), and the busy sweep.
   const drawn = (pseudo: string | null) =>
     progress.evaluate((bar, pseudo) => {
       const rgb = (hex: string) =>
         `rgb(${[1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
       const theme = getComputedStyle(document.documentElement);
+      const fill = bar.querySelector(".tab-progress-fill") as HTMLElement;
       return {
         image: getComputedStyle(bar, pseudo).backgroundImage,
         fill: rgb(theme.getPropertyValue("--progress").trim()),
+        drawn: getComputedStyle(fill).backgroundColor,
+        shown: fill.getBoundingClientRect().width / bar.getBoundingClientRect().width,
       };
     }, pseudo);
   const bar = await drawn(null);
-  expect(bar.image).toContain(`${bar.fill} 40%`);
-  expect(bar.image).toMatch(/^linear-gradient\(/);
+  expect(bar.drawn).toBe(bar.fill);
+  expect(bar.shown).toBeCloseTo(0.4, 2);
   await run(page, "progress indeterminate 0");
   await expect(progress).toHaveAttribute("data-state", "indeterminate");
   const sweep = await drawn("::after");

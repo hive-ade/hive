@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import type { AgentState } from "../protocol";
+import { type ReactNode, useState } from "react";
+import type { AgentState, AgentStatus } from "../protocol";
 import { ICON } from "./icons";
 
 /** Row labels for each state (docs/ui-reference.md glossary). */
@@ -108,10 +108,30 @@ const DRAWING: Record<AgentState, ReactNode> = {
 const UNKNOWN = { drawing: walls(true), label: "Unknown state" };
 
 /**
- * An agent's state as its cell, named for screen readers. A `muted` one (a waiting for you
- * already seen, 15.6) is drawn in the muted text colour and named so.
+ * Whether an agent's cell arrives now (33.23, `docs/review/design/motion.md` §2.5): only for a
+ * status that carries the service's `alert` and came after the cell was first drawn — never on a
+ * first render, a mount or a reconnect's snapshot (#37: the service decides, never a state name).
+ * The cell is keyed on its state, so each alerted change draws a new cell that arrives once.
  */
-export function StateCell({ state, muted }: { state: AgentState; muted?: boolean }) {
+export function useArrival(status: AgentStatus | null | undefined): boolean {
+  const [first] = useState(status);
+  return !!status && status !== first && status.alert !== null;
+}
+
+/**
+ * An agent's state as its cell, named for screen readers. A `muted` one (a waiting for you
+ * already seen, 15.6) is drawn in the muted text colour and named so; one that `arrive`s (a call,
+ * `useArrival`) grows in once.
+ */
+export function StateCell({
+  state,
+  muted,
+  arrive,
+}: {
+  state: AgentState;
+  muted?: boolean;
+  arrive?: boolean;
+}) {
   const known = Object.hasOwn(DRAWING, state);
   const name = known ? STATE_LABEL[state] : UNKNOWN.label;
   const label = muted ? `${name}, seen` : name;
@@ -126,6 +146,7 @@ export function StateCell({ state, muted }: { state: AgentState; muted?: boolean
       aria-label={label}
       data-state={known ? state : "unknown"}
       data-muted={muted || undefined}
+      data-arrive={arrive || undefined}
     >
       <title>{label}</title>
       {known ? DRAWING[state] : UNKNOWN.drawing}

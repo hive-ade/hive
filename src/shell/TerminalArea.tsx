@@ -94,7 +94,7 @@ import { FilePresence, TerminalPresence } from "./Presence";
 import { PluginIcon } from "./pluginIcons";
 import { closeFile, FileView } from "./RightPanel";
 import { ResizeHandle } from "./resize";
-import { StateCell, StateLegend } from "./StateCell";
+import { StateCell, StateLegend, useArrival } from "./StateCell";
 import { TerminalSearch } from "./TerminalSearch";
 import { ContextMenu } from "./WorktreeMenu";
 
@@ -230,7 +230,9 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
   const state = useTerminal(tab.id);
   const name = useHive((s) => worktreeAt(s, tab.cwd)?.worktree.name ?? tab.cwd);
   const agent = useHive((s) => Object.values(s.agents).find((a) => a.terminal === tab.id)?.id);
-  const agentState = useHive((s) => (agent ? (s.agentStates[agent]?.state ?? "idle") : null));
+  const status = useHive((s) => (agent ? s.agentStates[agent] : undefined));
+  const agentState = agent ? (status?.state ?? "idle") : null;
+  const arrive = useArrival(status);
   const seen = useHive((s) => muted(agent ? s.agentStates[agent] : null));
   const title = useHive((s) => (agent ? s.agentTitles[agent] : undefined));
   const label = title ?? name;
@@ -256,7 +258,7 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
       onClose={() => closeTerminal(tab.id)}
     >
       {pair?.side === "left" && <SquareSplitHorizontalIcon className="tab-split" {...ICON} />}
-      {agentState && <StateCell state={agentState} muted={seen} />}
+      {agentState && <StateCell key={agentState} state={agentState} muted={seen} arrive={arrive} />}
       <span className="tab-name" data-agent={title ? true : undefined}>
         {label}
       </span>
@@ -268,12 +270,12 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
       {state?.progress && <ProgressHint {...state.progress} />}
       <TerminalPresence id={state?.shared} />
       {state?.driving && !state.driving.you && (
-        <span className="tab-badge" title={`${state.driving.name} is driving this terminal`}>
+        <span className="tab-note" title={`${state.driving.name} is driving this terminal`}>
           {state.driving.name} is typing
         </span>
       )}
       {state?.exited && (
-        <span className="tab-badge" title={`Exit code: ${state.code ?? "none (killed)"}`}>
+        <span className="tab-note" title={`Exit code: ${state.code ?? "none (killed)"}`}>
           exited
         </span>
       )}
@@ -304,8 +306,12 @@ function ProgressHint({ state, value }: { state: ProgressState; value: number })
       aria-valuenow={busy ? undefined : value}
       title={label}
       data-state={state}
-      style={{ "--progress-value": `${value}%` } as CSSProperties}
-    />
+    >
+      <span
+        className="tab-progress-fill"
+        style={{ transform: `scaleX(${busy ? 0 : value / 100})` }}
+      />
+    </span>
   );
 }
 

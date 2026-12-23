@@ -296,6 +296,14 @@ function settle(id: number, why: string | null): boolean {
 }
 
 /**
+ * Terminal `id`'s program ended (`terminal_exited`): its buffer stays to be read and its tab says
+ * "exited"; its cursor goes (DECTCEM off), so the pane no longer looks like it waits for input.
+ */
+export function onExited(id: number): void {
+  entries.get(id)?.term.write("\x1b[?25l");
+}
+
+/**
  * What settles a waiting resume (32.8q), so none waits for ever (its xterm and the app side's
  * channel kept, a launch's restore stuck): the service's answer, its terminal's end, the
  * service refusing the request (a teammate's, `not_allowed`), its host's link going down.

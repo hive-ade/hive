@@ -12,6 +12,7 @@ import {
   applyDriving,
   dropFiles,
   followWatched,
+  onExited,
   onResumed,
   reattachTerminal,
   redrawTerminal,
@@ -37,6 +38,7 @@ export function onMessage(received: HostMessage): void {
   apply(message);
   if (message.type === "session_located") void openLocated(message);
   // What settles a waiting resume (32.8q).
+  if (message.type === "terminal_exited") onExited(message.channel);
   switch (message.type) {
     case "terminal_opened":
     case "resume_session_failed":
