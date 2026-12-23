@@ -101,8 +101,8 @@ for (const reduced of [false, true]) {
   }) => {
     if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
     await oneTerminal(page);
-    await page.evaluate(async () => {
-      const { apply } = await import(/* @vite-ignore */ "/src/reduce.ts");
+    await page.evaluate(async (reduce) => {
+      const { apply } = await import(/* @vite-ignore */ reduce);
       apply({
         type: "agent_detected",
         channel: 1,
@@ -111,7 +111,7 @@ for (const reduced of [false, true]) {
         worktree: null,
         cwd: null,
       });
-    });
+    }, "/src/reduce.ts");
     const cell = page.getByRole("tablist").locator(".state-icon");
     // The first state, and one that changes with no alert: drawn at once.
     await status(page, "working", null);
@@ -162,11 +162,11 @@ test("animations: a program's progress fill steps by a transform; the terminal's
     }),
   ).toEqual(["transform", "0.12s", "cubic-bezier(0.2, 0, 0, 1)"]);
   // The scrollbar xterm shows after a scroll: no transition either way (33.23 Q8).
-  await page.evaluate(async () => {
-    const { terminal } = await import(/* @vite-ignore */ "/src/terminals.ts");
+  await page.evaluate(async (url) => {
+    const { terminal } = await import(/* @vite-ignore */ url);
     const lines = Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\r\n");
     await new Promise<void>((done) => terminal(1).write(lines, done));
-  });
+  }, "/src/terminals.ts");
   const bar = page.locator(
     ".terminal-pane:visible .xterm-scrollable-element > .scrollbar.vertical",
   );

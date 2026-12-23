@@ -971,7 +971,7 @@ button.presence-chip:focus-visible {
   display: flex;
   align-items: flex-end;
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   height: 100%;
   overflow-x: auto;
   overflow-y: hidden;
@@ -983,15 +983,17 @@ button.presence-chip:focus-visible {
 }
 
 /* "+": a quiet square after the last tab, pressed while its menu is open. */
-.tabs > .ghost {
+.new-tab {
   flex: none;
+  align-self: flex-end;
   width: var(--button-h);
   height: var(--button-ghost-h);
   margin: 0 0 var(--space-1) var(--space-2);
   color: var(--text-3);
 }
 
-.tabs > .ghost[aria-expanded="true"] {
+.new-tab[aria-expanded="true"],
+.new-tab[aria-expanded="true"]:hover {
   background: var(--selected);
   color: var(--text);
 }
@@ -1201,6 +1203,7 @@ button.presence-chip:focus-visible {
   top: 0;
   right: 0;
   z-index: 10;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -1217,7 +1220,9 @@ button.presence-chip:focus-visible {
   border-color: var(--focus);
 }
 
+/* The field gives up its width first in a narrow pane (a split's half). */
 .terminal-search input {
+  flex: 0 1 180px;
   width: 180px;
   min-width: 0;
   background: transparent;
@@ -1240,6 +1245,7 @@ button.presence-chip:focus-visible {
 }
 
 .terminal-search .ghost {
+  flex: none;
   width: 24px;
 }
 
@@ -5214,11 +5220,12 @@ button.result-file:hover,
   background: linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat;
 }
 
-/* The keyboard's focus on the split's divider (←/→ move it): the focus colour, whole, so it is
-   told from the pointer's hover (34.2). */
+/* The keyboard's focus on the split's divider (←/→ move it): a ring around it, as every other
+   control's, so it is told from the pointer's hover (34.2). */
 .resize-handle[data-side="split"]:focus-visible {
-  background-image: linear-gradient(var(--focus), var(--focus));
-  background-size: var(--focus-w) 100%;
+  background: linear-gradient(var(--border), var(--border)) center / var(--border-w) 100% no-repeat;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 var(--focus-w) var(--focus);
   opacity: 1;
 }
 
@@ -5563,9 +5570,16 @@ fieldset.new-account {
 
 /* 20.5: a pair's two tabs are one ear with two names (identity.md §5.2: a split is one pane):
    one outline around both, a hairline between them, a split mark on the first. Shown, the ear is
-   the pane's and the half without the focus has the quieter name; hidden, only its outline. */
+   the pane's and the half without the focus has the quieter name; hidden, only its outline, in the
+   stronger hairline (the subtle one vanishes on One Light's frame). */
 .tab[data-pair] {
-  border-color: var(--border-subtle);
+  --pair-line: var(--border);
+  border-color: var(--pair-line);
+}
+
+.tab[data-pair][data-active="true"],
+.tab[data-split="view"] {
+  --pair-line: var(--border-subtle);
 }
 
 .tab[data-pair="left"] {
@@ -5575,7 +5589,7 @@ fieldset.new-account {
 
 .tab[data-pair="right"] {
   border-radius: 0 var(--radius-md) 0 0;
-  box-shadow: inset var(--border-w) 0 0 var(--border-subtle);
+  box-shadow: inset var(--border-w) 0 0 var(--pair-line);
 }
 
 .tab[data-pair][data-active="true"],

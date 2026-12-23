@@ -803,7 +803,7 @@ function NewTabButton({ worktree }: { worktree: string | null }) {
       <button
         ref={setPlus}
         type="button"
-        className="ghost"
+        className="ghost new-tab"
         title="New terminal or file"
         aria-label="New terminal or file"
         aria-haspopup="menu"
@@ -892,13 +892,10 @@ export function TerminalArea() {
       onPointerDownCapture={endRestore}
       onKeyDownCapture={endRestore}
     >
-      <div className="bar">
-        <div
-          className="tabs"
-          role="tablist"
-          aria-label="Open terminals and files"
-          {...drag.end(keys.at(-1))}
-        >
+      {/* A drop on the bar's empty part, past the last tab, moves a tab to the end. Only the tabs
+          are the tablist's (WAI-ARIA): "+" follows it, and stays in view while the tabs scroll. */}
+      <div className="bar" {...drag.end(keys.at(-1))}>
+        <div className="tabs" role="tablist" aria-label="Open terminals and files">
           {items.map((item, i) => {
             const key = keys[i] as string;
             return "path" in item ? (
@@ -910,8 +907,8 @@ export function TerminalArea() {
           {viewTabs.map((tab) => (
             <PluginTab key={viewTabKey(tab)} tab={tab} />
           ))}
-          <NewTabButton worktree={selected} />
         </div>
+        <NewTabButton worktree={selected} />
       </div>
       {menu &&
         (typeof menu.tab === "number" ? (
