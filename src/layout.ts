@@ -14,11 +14,7 @@ export type Layout = {
 
 /** The places an element may go. */
 export type Slot =
-  | "titlebar.left"
-  | "titlebar.right"
-  | "statusbar.left"
-  | "statusbar.right"
-  | "panel.rail";
+  "titlebar.left" | "titlebar.right" | "statusbar.left" | "statusbar.right" | "panel.rail";
 
 /**
  * Every element in its own slot, as the service sends it with no change (`hive::plugins::layout`'s

@@ -13,10 +13,7 @@ export const MAX_PROMPTS = 1000;
 
 /** What an OSC 133 payload (after `133;`) marks: a prompt, a command's start or its end. */
 export type Mark =
-  | { kind: "prompt" }
-  | { kind: "start" }
-  | { kind: "end"; exit: number | null }
-  | null;
+  { kind: "prompt" } | { kind: "start" } | { kind: "end"; exit: number | null } | null;
 
 /** `A` starts a prompt, `C` a command, `D[;<exit>]` ends it; anything else marks nothing. */
 export function parseMark(data: string): Mark {

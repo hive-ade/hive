@@ -434,15 +434,7 @@ export type AppMode = "wsl" | "native";
  * `ssh` (32.8f): this Mac's `ssh` cannot run.
  */
 export type HostFailure =
-  | "host_key"
-  | "auth"
-  | "platform"
-  | "install"
-  | "version"
-  | "limit"
-  | "denied"
-  | "network"
-  | "ssh";
+  "host_key" | "auth" | "platform" | "install" | "version" | "limit" | "denied" | "network" | "ssh";
 
 /**
  * A remote host's link (26.17, `host_link`), as the app side tells it: `connecting`;
@@ -718,8 +710,7 @@ export type GhAccounts = {
  * `gh_identity_failed` (`message`).
  */
 export type GhIdentity =
-  | { account: GhAccount; name: string; email: string }
-  | { account: GhAccount; message: string };
+  { account: GhAccount; name: string; email: string } | { account: GhAccount; message: string };
 
 /** Mirrors `hive_protocol::Space` (6.14): its projects' ids and its terminals' environment. */
 /** `groups` (14.1): which of `projects` are groups; sent only when there are some. */
@@ -835,10 +826,7 @@ export type SeenMark = "seen" | "changed";
  * started (the service's snapshot), or a commit picked by its full id.
  */
 export type DiffBase =
-  | "head"
-  | "branch"
-  | { turn: { session: string } }
-  | { commit: { id: string } };
+  "head" | "branch" | { turn: { session: string } } | { commit: { id: string } };
 
 /** Mirrors `hive_protocol::TurnBase`: an agent whose last turn the worktree can be compared with. */
 export type TurnBase = {
@@ -1670,8 +1658,7 @@ export type PluginAsk = {
 
 /** Where a plugin is installed from (31.2i): a folder, or an `https://` Git URL at a tag. */
 export type PluginFrom =
-  | { kind: "folder"; path: string }
-  | { kind: "git"; url: string; ref: string | null };
+  { kind: "folder"; path: string } | { kind: "git"; url: string; ref: string | null };
 
 /** One permission kind, as Settings → Plugins switches it (31.2i). */
 export type PluginPermission = "files" | "network" | "process" | "agents" | "notify";
