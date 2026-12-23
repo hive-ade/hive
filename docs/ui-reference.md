@@ -114,7 +114,9 @@ The UI's face is **Atkinson Hyperlegible Next** (33.20, the human's Q6 of `docs/
 | `--border-w` / `--focus-w` | 1px / 2px | Every border / the focus ring's thickness (2px since 33.19, changes #4) |
 | `--border-w-thick` / `--ring-gap` | 2px / 2px | A selection, drop or toast stripe, an attention outline / the gap before a button's outer focus ring (33.1) |
 | `--elevation-popover`, `--elevation-dialog`, `--elevation-picker`, `--elevation-bar` | `0 8px 24px`, `0 16px 40px`, `0 12px 32px`, `0 4px 12px` | Shadows with their colour token: menus, popovers and toasts / dialogs / the picker / the terminal's search bar (33.1) |
-| `--duration-quick`, `--duration-fade`, `--duration-busy`, `--duration-breathe` | 120ms, 300ms, 1.2s, 2.8s | A dialog gliding into place, a toast fading, the indeterminate progress bar (33.1), the working cell's breath (33.20) |
+| `--duration-quick`, `--duration-fade`, `--duration-busy`, `--duration-breathe` | 120ms, 300ms, 1.2s, 2.8s | A dialog gliding into place (and anything leaving, 33.23), a toast fading, the indeterminate progress bar (33.1), the working cell's breath (33.20) |
+| `--duration-arrive`, `--ease-out` | 140ms, `cubic-bezier(0.2, 0, 0, 1)` | An arrival: a tab's state cell when the service flags a status with its alert, and a program's progress fill stepping (34.2, `docs/review/design/motion.md`) |
+| `--tab-h` / `--tab-min-w` | 30px / 96px | A tab's height on the strip (the open one is a pixel taller, joined to the pane) / the least width a tab shrinks to under load before the strip scrolls (34.2) |
 | `--sidebar-w` | 264px | Sidebar width (resizable 200–440 in the prototype) |
 | `--right-w` | 380px | Right panel width (resizable 280–640), a 36px rail of view icons included (25.3). With the view closed only the rail shows, 36px wide, no icon selected (26.12). Tab order: the rail, then the X, then the view; closed, the rail alone |
 
