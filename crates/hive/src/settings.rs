@@ -669,18 +669,21 @@ pub fn write_new_install(file: &Path) -> io::Result<bool> {
         return Ok(false);
     }
     let appearance = new_install().appearance;
-    let json = serde_json::to_vec_pretty(&serde_json::json!({ "appearance": {
-        "theme": appearance.theme,
-        "dark_theme": appearance.dark_theme,
-        "light_theme": appearance.light_theme,
-    }}))?;
+    let json = format!(
+        "{:#}",
+        serde_json::json!({ "appearance": {
+            "theme": appearance.theme,
+            "dark_theme": appearance.dark_theme,
+            "light_theme": appearance.light_theme,
+        }})
+    );
     file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
     let aside = file.with_extension("new");
     // A leftover could have looser permissions; a new file never shows the contents to others.
     let _ = std::fs::remove_file(&aside);
     let written = crate::mode::create(std::fs::File::options().write(true).create_new(true), 0o600)
         .open(&aside)
-        .and_then(|mut out| io::Write::write_all(&mut out, &json));
+        .and_then(|mut out| io::Write::write_all(&mut out, json.as_bytes()));
     let published = written.and_then(|()| publish(&aside, file));
     let _ = std::fs::remove_file(&aside);
     published
@@ -691,13 +694,15 @@ pub fn write_new_install(file: &Path) -> io::Result<bool> {
 /// file system has no hard links (FAT, exFAT, some network mounts), `file` is created only if
 /// absent and written in place: never over another, though a stop midway can leave it short.
 fn publish(aside: &Path, file: &Path) -> io::Result<bool> {
-    publish_with(aside, file, |from, to| std::fs::hard_link(from, to))
+    publish_with(aside, file, &|from, to| std::fs::hard_link(from, to))
 }
 
+/// [`publish`] with its link step given, one function for every caller (a generic one would be
+/// one copy per caller, each covered alone).
 fn publish_with(
     aside: &Path,
     file: &Path,
-    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    link: &dyn Fn(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<bool> {
     let exists = |err: &io::Error| err.kind() == io::ErrorKind::AlreadyExists;
     match link(aside, file) {
@@ -1243,6 +1248,11 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         assert!(publish(&aside, &file).unwrap());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        // A folder that cannot be made (a file has its name): nothing is written.
+        let blocked = tmp.path().join("blocked");
+        std::fs::write(&blocked, "").unwrap();
+        assert!(write_new_install(&blocked.join("settings.json")).is_err());
+        assert_eq!(std::fs::read_to_string(&blocked).unwrap(), "");
         // Any other failure is one.
         let gone = tmp.path().join("gone");
         let err = publish(&gone, &tmp.path().join("other")).unwrap_err();
@@ -1257,7 +1267,7 @@ mod tests {
         for kind in [io::ErrorKind::Unsupported, io::ErrorKind::PermissionDenied] {
             let _ = std::fs::remove_file(&file);
             let refused = |_: &Path, _: &Path| Err(io::Error::from(kind));
-            assert!(publish_with(&aside, &file, refused).unwrap(), "{kind:?}");
+            assert!(publish_with(&aside, &file, &refused).unwrap(), "{kind:?}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
             #[cfg(unix)]
             {
@@ -1267,19 +1277,19 @@ mod tests {
             }
             // Made meanwhile: kept.
             std::fs::write(&file, "mine").unwrap();
-            assert!(!publish_with(&aside, &file, refused).unwrap());
+            assert!(!publish_with(&aside, &file, &refused).unwrap());
             assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
         }
         // Another failure of the link is one; so is one of the fallback.
         let other = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::InvalidInput));
-        let err = publish_with(&aside, &tmp.path().join("x"), other).unwrap_err();
+        let err = publish_with(&aside, &tmp.path().join("x"), &other).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         assert!(!tmp.path().join("x").exists());
         let refused = |_: &Path, _: &Path| Err(io::Error::from(io::ErrorKind::Unsupported));
         let gone = tmp.path().join("gone");
-        let err = publish_with(&gone, &tmp.path().join("y"), refused).unwrap_err();
+        let err = publish_with(&gone, &tmp.path().join("y"), &refused).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
-        let err = publish_with(&aside, &tmp.path().join("no/such/z"), refused).unwrap_err();
+        let err = publish_with(&aside, &tmp.path().join("no/such/z"), &refused).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 
