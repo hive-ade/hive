@@ -377,7 +377,7 @@ E2E runs natively on macOS and on Linux (CI). The specs press the host's keys an
 
 ```sh
 docker volume create hive-e2e-bun && docker volume create hive-e2e-nm
-docker run --rm -v hive-e2e-bun:/opt/bun --entrypoint cp oven/bun:1.4.3 /usr/local/bin/bun /opt/bun/bun
+docker run --rm -v hive-e2e-bun:/opt/bun --entrypoint cp oven/bun:1.5.0 /usr/local/bin/bun /opt/bun/bun
 docker run --rm --ipc=host -v "$PWD":/work -v hive-e2e-nm:/work/node_modules -v hive-e2e-bun:/opt/bun \
   -w /work -e E2E_PORT=1777 mcr.microsoft.com/playwright:v1.63.0-noble \
   bash -c 'export PATH=/opt/bun:$PATH; bun install --frozen-lockfile && xvfb-run -a bun run e2e --project ui --project webkit'
