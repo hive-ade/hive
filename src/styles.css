@@ -5377,8 +5377,10 @@ button.result-file:hover,
   touch-action: none;
 }
 
+/* 2px over the panes, as when the sidebar had its 1px border (34.1): a tab's first pixels stay
+   its own. */
 .resize-handle[data-side="sidebar"] {
-  right: -3px;
+  right: -2px;
 }
 
 .resize-handle[data-side="panel"] {

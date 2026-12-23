@@ -626,7 +626,7 @@
         "--warning": "#dec184",
         "--warning-border": "#dec18447",
         "--warning-surface": "#dec1841a",
-        "--window": "#1b1924"
+        "--window": "#1f1c28"
       },
       "warnings": []
     }

@@ -35,6 +35,8 @@ retaken with the other areas', as 33.19's ledger row says.
   scrolls sideways. The indents move 4 px in to match (`--indent-worktree` 16, `--indent-agent` 36,
   `--indent-subagent` 52, R's values), so the text stays where it was.
 - The title bar's "Hive" is the body size, 600, in ink.
+- The sidebar's resize handle reaches 2 px over the panes, as it did with the sidebar's border: a tab's
+  first pixels stay its own.
 
 Pictures: `window-default` (Hive's pair and One's), `tree-agent-selected`.
 
