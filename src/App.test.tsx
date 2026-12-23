@@ -15,7 +15,10 @@ afterEach(() => {
 test("renders the shell regions", () => {
   render(<App />);
   expect(screen.getByRole("banner").textContent).toBe("Hive");
-  expect(screen.getByRole("navigation", { name: "Projects" }).textContent).toContain("No projects");
+  // Before the service connects, the tree says what it waits for (34.1).
+  expect(screen.getByRole("navigation", { name: "Projects" }).textContent).toContain(
+    "Projects show once the service connects",
+  );
   expect(screen.getByRole("region", { name: "Terminals" })).toBeDefined();
   expect(screen.getByRole("contentinfo").textContent).toBe(`WSLconnectingv${version}`);
   // The side panel starts open.

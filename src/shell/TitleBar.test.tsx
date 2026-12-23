@@ -156,14 +156,15 @@ test("the bell's inbox: pending agents, then the alerts; going to an agent", () 
     apply({ type: "agent_state", id: "a", ...agentStatus("waiting_permission"), subagents: [] });
     apply({ type: "agent_state", id: "b", ...agentStatus("working"), subagents: [] });
   });
-  // Seen once the bell opens: no badge; the empty inbox says so. (Item texts start with the icon's name.)
+  // Seen once the bell opens: no count; the empty inbox says so, in a note that is no item.
   act(() => useHive.setState({ agentStates: {} }));
   fireEvent.click(bell());
   expect(dot()).toBeNull();
   expect(bell().getAttribute("aria-expanded")).toBe("true");
-  expect(items().map((i) => [i.textContent, (i as HTMLButtonElement).disabled])).toEqual([
-    ["No notifications", true],
-  ]);
+  expect(screen.queryAllByRole("menuitem")).toEqual([]);
+  const empty = screen.getByRole("menu", { name: "Notifications" });
+  expect(empty.querySelector(".inbox-head")?.textContent).toBe("Nothing pendingnext pending F8");
+  expect(empty.querySelector(".menu-note")?.textContent).toBe("No notifications");
   // A second click closes it.
   fireEvent.pointerDown(bell());
   fireEvent.click(bell());
@@ -171,7 +172,8 @@ test("the bell's inbox: pending agents, then the alerts; going to an agent", () 
 
   const now = Date.now();
   act(() => {
-    apply({ type: "agent_state", id: "a", ...agentStatus("waiting_permission"), subagents: [] });
+    const status = agentStatus("waiting_permission", null, now - 3_000);
+    apply({ type: "agent_state", id: "a", ...status, subagents: [] });
     addToInbox({ agent: "gone", state: "error", at: now - 120_000, text: "old failed" });
     addToInbox({ agent: "b", state: "waiting_you", at: now - 5_000, text: "Claude finished" });
   });
@@ -179,10 +181,17 @@ test("the bell's inbox: pending agents, then the alerts; going to an agent", () 
   fireEvent.click(bell());
   expect(dot()).toBeNull();
   const menu = screen.getByRole("menu", { name: "Notifications" });
+  // The head counts what is pending; a pending row says since when, as the tree does.
+  expect(menu.querySelector(".inbox-head")?.textContent).toBe("1 pendingnext pending F8");
   expect(items().map((i) => [i.textContent, (i as HTMLButtonElement).disabled])).toEqual([
-    ["waiting for permissionfix loginwaiting for permission", false],
-    ["waiting for youClaude finished5s ago", false],
-    ["errorold failed2m ago", true],
+    ["fix loginwaiting for permission3s", false],
+    ["Claude finished5s ago", false],
+    ["old failed2m ago", true],
+  ]);
+  expect(items().map((i) => i.querySelector(".state-icon")?.getAttribute("aria-label"))).toEqual([
+    "waiting for permission",
+    "waiting for you",
+    "error",
   ]);
   expect(menu.querySelector("hr")).not.toBeNull();
   // Focus starts on the first item; arrows move; scrolling inside keeps it open.
@@ -271,6 +280,8 @@ test("the badge counts pending agents not seen yet; opening the bell clears it (
     "true",
     "2 pending: notifications (F8: next pending)",
   ]);
+  // Agents wait: the bell is amber.
+  expect(bell().dataset.waiting).toBe("true");
   // Opening marks them seen: no badge, a plain bell; no navigation.
   open();
   expect([badge(), filled(), bell().title]).toEqual([
@@ -400,7 +411,7 @@ test("a host's summary after a reattach shows that host's spaces; its offer, its
   const remove = screen.getByRole("menuitem", { name: /#3 merged/ }) as HTMLButtonElement;
   expect(remove.disabled).toBe(false);
   const summary = screen.getByRole("menuitem", { name: /2 agents waiting on gpu-box/ });
-  expect(summary.textContent).toBe("waiting for you2 agents waiting on gpu-box5s ago");
+  expect(summary.textContent).toBe("2 agents waiting on gpu-box5s ago");
   fireEvent.click(summary);
   expect(screen.queryByRole("menu")).toBeNull();
   expect(useHive.getState().host).toBe(host);
@@ -430,8 +441,10 @@ test("the user's mentions are in the inbox: counted, read on opening, a click go
     apply({ type: "mentions", items: [mention("4", Date.now() - 60_000, true)], host: "gpu" });
   });
   const bell = document.querySelector(".pending-bell") as HTMLButtonElement;
-  // One unread: the badge counts it.
+  // One unread: the count says it, but no agent waits, so the bell is not amber (33.2 §5.1).
   expect(bell.getAttribute("aria-label")).toBe("1 pending: notifications");
+  expect(bell.dataset.pending).toBe("true");
+  expect(bell.dataset.waiting).toBeUndefined();
   fireEvent.click(bell);
   // Opening the inbox reads the unread ones, on their host.
   expect(read.mock.calls).toEqual([["1", null]]);
@@ -535,6 +548,8 @@ test("on a shared Hive the bell's menu switches alerts for every shared agent (2
   fireEvent.click(bell);
   const item = setting() as HTMLButtonElement;
   expect(item.getAttribute("aria-checked")).toBe("false");
+  // Said in words at its end, so it reads as a choice when off too.
+  expect(item.querySelector(".inbox-meta")?.textContent).toBe("off");
   // The keys reach it as any item.
   fireEvent.keyDown(item, { key: "ArrowDown" });
   expect(document.activeElement).toBe(item);
@@ -542,6 +557,55 @@ test("on a shared Hive the bell's menu switches alerts for every shared agent (2
   fireEvent.click(item);
   expect(useHive.getState().alertEvery).toBe(true);
   expect(setting()?.getAttribute("aria-checked")).toBe("true");
+  expect(setting()?.querySelector(".inbox-meta")?.textContent).toBe("on");
   fireEvent.click(setting() as HTMLButtonElement);
   expect(useHive.getState().alertEvery).toBe(false);
+});
+
+test("the bell's count arrives when a call takes it from none; the list's new rows too (33.23)", () => {
+  render(<App />);
+  const bell = () => document.querySelector(".pending-bell") as HTMLButtonElement;
+  const count = () => bell().querySelector(".pending-count") as HTMLElement | null;
+  const send = (id: string, ...status: Parameters<typeof agentStatus>) =>
+    act(() => apply({ type: "agent_state", id, ...agentStatus(...status), subagents: [] }));
+  act(() => {
+    apply({ type: "welcome", version: "0.1.0", distro: null });
+    for (const [channel, id] of [
+      [1, "a"],
+      [2, "b"],
+      [3, "c"],
+    ] as const) {
+      apply({ type: "agent_detected", channel, id, project: null, worktree: null, cwd: null });
+    }
+  });
+  // A snapshot's pending agent (no alert): the count is drawn still.
+  send("a", "waiting_you");
+  expect(count()?.dataset.arrive).toBeUndefined();
+  fireEvent.click(bell());
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  expect(count()).toBeNull();
+  // A call from none to some: it arrives.
+  send("b", "waiting_permission", null, 0, "action");
+  expect(count()?.textContent).toBe("1");
+  expect(count()?.dataset.arrive).toBe("true");
+  // A second call only changes the number, in the same element.
+  const first = count();
+  send("c", "error", null, 0, "action");
+  expect(count()?.textContent).toBe("2");
+  expect(count()).toBe(first);
+  // Opened, the list draws its rows still; a row whose call comes while it is open arrives.
+  fireEvent.click(bell());
+  const cell = (name: string) =>
+    screen
+      .getAllByRole("menuitem")
+      .find((i) => i.querySelector(".label")?.textContent === name)
+      ?.querySelector(".state-icon") as HTMLElement;
+  const rows = document.querySelectorAll(".inbox-pending .state-icon");
+  expect(rows).toHaveLength(3);
+  for (const row of rows) {
+    expect((row as HTMLElement).dataset.arrive).toBeUndefined();
+  }
+  act(() => apply({ type: "agent_title", channel: 1, id: "a", title: "late" }));
+  send("a", "waiting_answer", null, 0, "action");
+  expect(cell("late").dataset.arrive).toBe("true");
 });

@@ -43,7 +43,7 @@ function agents() {
 const inTree = (name: RegExp) =>
   within(screen.getByRole("navigation", { name: "Projects" })).getByRole("button", { name });
 const rowTitles = () =>
-  [...document.querySelectorAll(".tree-row.agent")].map((r) => r.textContent?.slice(4, 6));
+  [...document.querySelectorAll(".tree-row.agent .label")].map((r) => r.textContent);
 
 test("moveNextTo places an item before or after another, and ignores a missing one", () => {
   expect(moveNextTo(["a", "b", "c"], "a", "c", true)).toEqual(["b", "c", "a"]);

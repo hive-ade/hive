@@ -90,12 +90,12 @@ test("one section per host, this Mac first, with its link; one New space… (27.
   expect(select).toHaveBeenCalledWith("w");
   expect(picker().textContent).toBe("Home · gpu-box");
   expect(screen.queryByRole("listbox")).toBeNull();
-  // A host without spaces says why.
+  // A host without spaces says why, in its header only when that says all of it (34.1).
   act(() => apply({ type: "host_link", host: "new", state: "connecting" } as ServiceMessage));
   open();
-  expect(document.querySelector(".space-section:last-of-type .space-hint")?.textContent).toBe(
-    "connecting",
-  );
+  const last = document.querySelector(".space-section:last-of-type");
+  expect(last?.querySelector(".space-host-state")?.textContent).toBe("connecting");
+  expect(last?.querySelector(".space-hint")).toBeNull();
   // "Edit space…" and "New space…" open their dialogs, on the host shown.
   fireEvent.click(option("Edit space…"));
   expect(useHive.getState().modal).toBe("edit-space");
@@ -252,6 +252,10 @@ test("many hosts: a filter, the shown host first and the others collapsed until 
   open();
   const filter = screen.getByRole("combobox", { name: "Filter spaces" });
   expect(document.activeElement).toBe(filter);
+  // This Mac's header has no caret but keeps its room, so its dot lines up with the others'.
+  const first = document.querySelector(".space-host");
+  expect(first?.firstElementChild?.className).toBe("space-host-caret space-host-caret-room");
+  expect(first?.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
   expect(options()).toEqual([
     "Home",
     "Work",
@@ -405,4 +409,29 @@ test("one New space… asks where: this Mac or a host, picked in the dialog (27.
   act(() => useHive.setState({ modal: "edit-space" }));
   expect(screen.queryByRole("listbox", { name: "Where" })).toBeNull();
   create.mockRestore();
+});
+
+test("this Mac alone needs no heading; the pointer's pick leaves the trigger without a ring (34.1)", () => {
+  spyOn(transport, "selectSpace").mockResolvedValue();
+  show();
+  open();
+  // Its spaces only, the group still named.
+  expect(document.querySelector(".space-host")).toBeNull();
+  expect(list().querySelector("fieldset")?.getAttribute("aria-label")).toBe("This Mac");
+  expect(list().querySelector("fieldset")?.hasAttribute("aria-labelledby")).toBe(false);
+  // Opened and picked with the pointer: marked, so the focus given back draws no ring.
+  expect(picker().dataset.pointer).toBe("true");
+  fireEvent.click(option("Work"));
+  expect(document.activeElement).toBe(picker());
+  expect(picker().dataset.pointer).toBe("true");
+  // A key draws it again.
+  fireEvent.keyDown(picker(), { key: "ArrowDown" });
+  expect(picker().dataset.pointer).toBeUndefined();
+  // With a host, every host has its heading again, this Mac's with no caret room (none to open).
+  fireEvent.keyDown(picker(), { key: "Escape" });
+  host("gpu-box");
+  open();
+  expect(headers()).toEqual(["connected This Mac", "connected gpu-box"]);
+  expect(document.querySelector(".space-host-caret-room")).toBeNull();
+  expect(list().querySelector("fieldset")?.getAttribute("aria-labelledby")).not.toBeNull();
 });

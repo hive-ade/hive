@@ -17,7 +17,7 @@ Tokens live in two `:root` blocks of `src/styles.css`: the first holds the keys 
 | Token | px | Use |
 |---|---|---|
 | `--space-1` … `--space-8` | 2, 4, 6, 8, 10, 12, 16, 24 | Every padding, margin and gap (theme keys) |
-| `--indent-project`, `--indent-worktree`, `--indent-agent`, `--indent-subagent`, `--indent-step` | 6, 20, 40, 56, 14 | The tree's indents (prototype); a group's repositories and a review's worktrees add `--indent-step` (before: ten raw lengths, 20 to 84px) |
+| `--indent-project`, `--indent-worktree`, `--indent-agent`, `--indent-subagent`, `--indent-step` | 6, 16, 36, 52, 14 (34.1: inside the tree's 4px inset, so the text stays where it was) | The tree's indents (prototype); a group's repositories and a review's worktrees add `--indent-step` (before: ten raw lengths, 20 to 84px) |
 | `--list-indent` | 20 | A list's items past their marker: Markdown, the dialogs' steps, a run's steps, release notes (before: 20px four times and 18px once) |
 | `--traffic-lights-w` | 70 | Room for macOS' window buttons |
 | `--icon` | 14 | The icon scale's base, for a measure that lines up under an icon (`calc(var(--space-4) + var(--icon) + var(--space-3))`) |
@@ -155,10 +155,12 @@ Phosphor, regular at 14px (`ICON`), on a scale of 10 (carets), 12 (beside text),
 
 | Token | Value | Use |
 |---|---|---|
+| `--duration-arrive` | 140ms | What the app brings arriving once: a call's state cell, the bell's count (33.23, 34.1) |
 | `--duration-quick` | 120ms | A dialog gliding to its place |
 | `--duration-fade` | 300ms | A confirmation toast fading out |
 | `--duration-busy` | 1.2s | The indeterminate progress bar's sweep |
-| `--duration-breathe` | 2.8s | The working state cell's breath (33.20; was `--duration-spin`, 3s, the Phosphor icon's spin) |
+| `--duration-breath` | 2.8s | The working state cell's breath (33.20, renamed in 34.1 after 33.23; was `--duration-spin`, 3s, the Phosphor icon's spin) |
+| `--ease-out` | `cubic-bezier(0.2, 0, 0, 1)` | The curve of every finite motion (33.23) |
 
 A confirmation toast's life was written twice, `INFO_MS = 4000` in `Toasts.tsx` and `300ms … 3700ms` in the style sheet; the toast now passes `INFO_MS` to its rule (`--toast-life`), which fades it over its last `--duration-fade`. The endless animations and the dialog's glide stop under `prefers-reduced-motion`, and the endless ones rest while the window is unfocused (D19.8), as before.
 

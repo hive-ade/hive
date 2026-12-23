@@ -137,6 +137,9 @@ export function SpaceSwitcher() {
   // The hosts opened stay open the next time it opens, for this run (28.27).
   const [opened, setOpened] = useKept<string[]>("space-switcher-hosts", NONE);
   const [active, setActive] = useState(0);
+  // Opened or picked with the pointer: the focus the list gives back to the trigger draws no
+  // ring (34.1); a key on the trigger draws it again.
+  const [pointer, setPointer] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -217,6 +220,7 @@ export function SpaceSwitcher() {
   }, [open]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>, inField: boolean) => {
+    setPointer(false);
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     const item = items[activeAt];
     if (!open) {
@@ -252,11 +256,12 @@ export function SpaceSwitcher() {
   };
   const rows = (x: SwitcherSection) => {
     const down = linkDown({ links }, x.host);
-    if (x.spaces.length === 0) {
-      const why = x.host !== null && links[x.host] ? linkText(links[x.host]) : "no spaces";
-      return <div className="space-hint">{down ? why : "No spaces"}</div>;
-    }
     const said = linkSaid(x.host);
+    if (x.spaces.length === 0) {
+      // A down host's whole sentence, unless its header already says all of it (34.1).
+      if (!down || !said) return <div className="space-hint">No spaces</div>;
+      return said.short !== said.full && <div className="space-hint">{said.full}</div>;
+    }
     const hint = said && said.short !== said.full && <div className="space-hint">{said.full}</div>;
     const spaces = x.spaces.map((space) => {
       const item: Item = { kind: "space", host: x.host, id: space.id };
@@ -276,7 +281,11 @@ export function SpaceSwitcher() {
           data-dimmed={down || undefined}
           title={down && x.host !== null ? `${x.host} is not connected` : undefined}
           onMouseMove={() => n >= 0 && setActive(n)}
-          onClick={() => n >= 0 && choose(item)}
+          onClick={() => {
+            if (n < 0) return;
+            setPointer(true);
+            choose(item);
+          }}
         >
           <span className="select-value">{space.name}</span>
           {selected && (
@@ -294,17 +303,24 @@ export function SpaceSwitcher() {
       </>
     );
   };
+  // With a host to open or close, every header keeps the caret's room, so the dots line up.
+  const carets = sections.some((x) => x.collapsible);
+  // Only this Mac, with no host added: its spaces need no heading.
+  const lone = sections.length === 1 && sections[0]?.host === null && hosts.length === 1;
   const header = (x: SwitcherSection) => {
     const status = hostStatus({ connection, links }, x.host);
     const said = linkSaid(x.host);
     const body = (
       <>
-        {x.collapsible &&
-          (x.open ? (
+        {x.collapsible ? (
+          x.open ? (
             <CaretDownIcon className="space-host-caret" size={10} aria-hidden="true" />
           ) : (
             <CaretRightIcon className="space-host-caret" size={10} aria-hidden="true" />
-          ))}
+          )
+        ) : (
+          carets && <span className="space-host-caret space-host-caret-room" aria-hidden="true" />
+        )}
         <HostDot status={status} />
         <span className="select-value">{hostName(x.host)}</span>
         {said && <span className="space-host-state">{said.short}</span>}
@@ -374,9 +390,11 @@ export function SpaceSwitcher() {
         aria-expanded={open}
         aria-controls={listId}
         aria-activedescendant={open && !many ? `${id}-${activeAt}` : undefined}
+        data-pointer={pointer || undefined}
         onMouseDown={(e) => {
           if (e.button !== 0) return;
           e.preventDefault();
+          setPointer(true);
           trigger.current?.focus();
           if (open) hide(false);
           else show();
@@ -408,11 +426,12 @@ export function SpaceSwitcher() {
             {sections.map((x) => (
               <fieldset
                 key={hostKey(x.host)}
-                aria-labelledby={x.collapsible ? undefined : `${id}-h-${hostKey(x.host)}`}
-                aria-label={x.collapsible ? hostName(x.host) : undefined}
+                aria-labelledby={x.collapsible || lone ? undefined : `${id}-h-${hostKey(x.host)}`}
+                aria-label={x.collapsible || lone ? hostName(x.host) : undefined}
                 className="space-section"
               >
-                {header(x)}
+                {/* This Mac alone needs no heading (34.1). */}
+                {!lone && header(x)}
                 {x.open && rows(x)}
               </fieldset>
             ))}
