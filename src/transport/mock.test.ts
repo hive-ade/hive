@@ -832,9 +832,10 @@ test("typed stand-ins start and end an agent's background commands (28.8)", asyn
       ["b2", "completed", 3, "failed", true],
       ["b3", "unknown", null, "quiet", false],
     ]);
-    // Ended ones leave after 10 s.
+    // Ended ones leave after 10 s. The state they send then is a zero timer set inside that
+    // timer, which bun runs 1 ms later.
     jest.advanceTimersByTime(10_000);
-    jest.advanceTimersByTime(0);
+    jest.advanceTimersByTime(1);
     expect(states().at(-1)?.background).toBeUndefined();
   } finally {
     jest.useRealTimers();
@@ -2080,7 +2081,8 @@ test("?mock=update offers 9.9.9 and waits for its agents; otherwise none is offe
     });
     await update.writeTerminal(id, "state waiting_you\r");
     jest.advanceTimersByTime(0);
-    jest.advanceTimersByTime(0);
+    // The countdown is sent by a zero timer set inside the one above, which bun runs 1 ms later.
+    jest.advanceTimersByTime(1);
     expect(waits().at(-1)).toMatchObject({ agents: 0, seconds: 10 });
     // A file with unsaved edits holds it (33.18).
     await update.unsavedEdits(1);
