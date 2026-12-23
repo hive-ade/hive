@@ -188,9 +188,15 @@ fn the_built_ins_keep_the_floors_33_19_set() {
         ];
         assert_eq!(under(&labels, 4.5), Vec::<String>::new());
         assert!(ratio("--git-deleted", "--danger-hover") >= 1.24, "{id}");
-        // The identity's surfaces are the theme's own three in every built-in.
+        // The identity's surfaces are the theme's own three in every built-in: the frame is
+        // the bars' surface in Hive's pair, and One's sidebar surface where it is unset (34.1).
+        let frame = if id == HIVE_DARK || id == HIVE_LIGHT {
+            "--bar"
+        } else {
+            "--panel"
+        };
         for (name, surface) in [
-            ("--window", "--bar"),
+            ("--window", frame),
             ("--pane", "--bg"),
             ("--raised", "--panel"),
         ] {

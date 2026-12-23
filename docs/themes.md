@@ -87,7 +87,7 @@ Each key sets one CSS variable of the app (`colors.bg` sets `--bg`), or a field 
 | `colors.bg` | `--bg` | Terminal and editor background, the active tab, text fields, the window behind the page |
 | `colors.panel` | `--panel` | Sidebar, tab bar, right panel, dialogs |
 | `colors.bar` | `--bar` | Title bar, status bar |
-| `colors.window` | `--window` | Hive's frame (the title bar, the sidebar, the status bar), in Hive's own look; nothing reads it yet (the Stage 34–37 passes will). Unset in the whole chain: `colors.bar` |
+| `colors.window` | `--window` | Hive's frame in Hive's own look: the sidebar and the window behind the panes (34.1); the title bar and the status bar stay `colors.bar`, the same colour in Hive's pair. Unset in the whole chain: `colors.panel` (the sidebar's surface, as before) |
 | `colors.pane` | `--pane` | The pane where the work is (terminals, editor, the side panel's views), in Hive's own look; nothing reads it yet (the Stage 34–37 passes will). Unset in the whole chain: `colors.bg` |
 | `colors.raised` | `--raised` | What floats over the pane (menus, dialogs, toasts, tooltips), in Hive's own look; nothing reads it yet (the Stage 34–37 passes will). Unset in the whole chain: `colors.panel` |
 | `colors.hover` | `--hover` | Rows and buttons under the pointer |

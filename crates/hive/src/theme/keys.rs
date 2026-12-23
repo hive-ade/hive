@@ -108,8 +108,9 @@ const COLORS: [Key; 40] = [
     color("colors.panel", "--panel"),
     color("colors.bar", "--bar"),
     // The identity's names for the three surfaces (33.20, `docs/review/design/identity.md` §5:
-    // the frame, the pane where the work is, what floats); each is its surface's unless set.
-    follows("colors.window", "--window", "colors.bar"),
+    // the frame, the pane where the work is, what floats); each is its surface's unless set. The
+    // frame holds the sidebar's tree (34.1), so unset it is the sidebar's surface, the panel.
+    follows("colors.window", "--window", "colors.panel"),
     follows("colors.pane", "--pane", "colors.bg"),
     follows("colors.raised", "--raised", "colors.panel"),
     color("colors.hover", "--hover"),
