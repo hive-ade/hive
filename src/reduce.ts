@@ -313,12 +313,22 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const { [m.id]: ___, ...agentTitles } = s.agentTitles;
       const { [m.id]: ____, ...agentUsage } = s.agentUsage;
       const { [m.id]: _____, ...pendingSeen } = s.pendingSeen;
+      const { [m.id]: ______, ...agentCalls } = s.agentCalls;
       // A selected agent (the inbox, the palette) that ends, e.g. on `/clear` (20.3), leaves the
       // place it showed selected, so its terminal stays shown.
       const selection = s.selection === m.id ? tabsPlace(s) : s.selection;
       // A pinned chat stays pinned by its channel for the run, not by its ended session (29.2).
       const pinnedTabs = sessionLeft(s.pinnedTabs, m.id, m.channel);
-      return { agents, agentStates, agentTitles, agentUsage, pendingSeen, selection, pinnedTabs };
+      return {
+        agents,
+        agentStates,
+        agentTitles,
+        agentUsage,
+        pendingSeen,
+        agentCalls,
+        selection,
+        pinnedTabs,
+      };
     }
     case "agent_title":
       return { agentTitles: { ...s.agentTitles, [m.id]: m.title } };
@@ -337,9 +347,13 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "agent_state": {
       const { type: _, id, ...status } = m;
       const agentStates = { ...s.agentStates, [id]: status };
-      if (status.pending && s.pendingSeen[id] === status.state) return { agentStates };
+      // The service's call (33.23): the next number, so a state cell arrives once for it.
+      const call = status.alert
+        ? { callSeq: s.callSeq + 1, agentCalls: { ...s.agentCalls, [id]: s.callSeq + 1 } }
+        : {};
+      if (status.pending && s.pendingSeen[id] === status.state) return { agentStates, ...call };
       const { [id]: __, ...pendingSeen } = s.pendingSeen;
-      return { agentStates, pendingSeen };
+      return { agentStates, pendingSeen, ...call };
     }
     case "projects": {
       // What did not change keeps its object, so only the changed rows render (R32.4.6).
@@ -1086,6 +1100,9 @@ const SHARED_FIELDS = [
   "terminals",
   "notices",
   "pendingSeen",
+  // The calls (33.23): one sequence for every host, so a cell compares any host's calls.
+  "callSeq",
+  "agentCalls",
   "claudeLogins",
   "sharing",
   "mentions",
