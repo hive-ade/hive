@@ -4498,6 +4498,18 @@ button.chevron:hover {
   width: 560px;
 }
 
+/* On One Light's dialog the warning colour (3.8:1) and the danger button's (4.4:1) miss WCAG AA's
+   4.5:1, as the plugins' and the close question's did (33.18): here the warning is drawn a quarter
+   of the way to the text's ink (4.8:1), and Uninstall's red at rest a tenth (4.9:1); unchanged
+   under Hive's themes, where the warning is the ink already. 36.1 settles every dialog's (34.2). */
+.uninstall .field-warning {
+  color: color-mix(in srgb, var(--warning) 75%, var(--text));
+}
+
+.uninstall .primary.danger:not(:disabled, :hover) {
+  background: color-mix(in srgb, var(--git-deleted) 90%, var(--text));
+}
+
 .uninstall-kind {
   margin: var(--space-2) 0 var(--space-1);
   font-size: var(--fs-small);

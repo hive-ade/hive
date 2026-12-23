@@ -100,6 +100,14 @@ theme's own pair. The states take the theme's seven colours (33.20).
   `--tab-h` and `--tab-min-w`; `docs/ui-reference.md` and `design-system.md` list them.
 - `.tab-badge` gets `flex: none`; `.terminal-search` sits on `--raised`; the split's
   `.resize-handle[data-side="split"]` has its own focus.
+- **The Uninstall dialog (36.1's area), One Light only.** Isolating the terminal's layers let axe
+  measure the dialogs drawn over a terminal (before, it gave up: "overlapped by another element"), and
+  `e2e/dialog-focus.e2e.ts` found two real misses on One Light's dialog: the warning line (`--warning`
+  on `--panel`, 3.76:1) and Uninstall's red at rest (4.39:1). As 33.18 did for the plugins' and the
+  close question's, the fix is the dialog's own: the warning a quarter of the way to `--text` (4.83:1),
+  the red a tenth (4.91:1); Hive's themes and One Dark are unchanged or darker. Every other dialog's
+  warning and danger button (Add project, spaces, Settings, worktree removal) has the same colours and
+  is left to 36.1, with the danger button's hover (`--danger-hover` under `--on-accent`).
 - **Overlap with 34.1:** §5.6 puts "inset pane" in 33.3's row and 34.1 owns the frame around the
   sidebar. Here only the terminal area is on the frame with its pane inset; where the pane meets the
   sidebar the sidebar's own `border-right` still draws the line, so until 34.1 puts the sidebar on the
