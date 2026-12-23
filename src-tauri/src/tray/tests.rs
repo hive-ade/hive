@@ -432,13 +432,10 @@ impl Host for FakeHost {
         self.call(format!("separator {menu}"))
     }
 
-    fn set_icon(&self, shown: &u8, rgba: Vec<u8>) -> Result<(), String> {
-        let tinted = rgba.chunks(4).any(|pixel| pixel[..3] != [0, 0, 0]);
-        self.call(format!("icon {shown} {} {tinted}", rgba.len()))
-    }
-
-    fn set_template(&self, shown: &u8, template: bool) -> Result<(), String> {
-        self.call(format!("template {shown} {template}"))
+    fn set_icon(&self, shown: &u8, icon: Icon) -> Result<(), String> {
+        let tinted = icon.rgba.chunks(4).any(|pixel| pixel[..3] != [0, 0, 0]);
+        let (size, template) = (icon.rgba.len(), icon.template);
+        self.call(format!("icon {shown} {size} {tinted} {template}"))
     }
 
     fn set_tooltip(&self, shown: &u8, tooltip: String) -> Result<(), String> {
@@ -490,11 +487,8 @@ fn a_view_updates_the_tray_found_or_creates_one() {
         ..calm.clone()
     };
     assert_eq!(place(&tray, tinted.clone()), Ok(()));
-    assert_eq!(
-        tray.calls()[7..9],
-        [format!("icon 7 {bytes} true"), "template 7 false".into()]
-    );
-    assert_eq!(tray.calls().len(), 11);
+    assert_eq!(tray.calls()[7..8], [format!("icon 7 {bytes} true false")]);
+    assert_eq!(tray.calls().len(), 10);
     // None found: a new one with the icon, the tooltip and the menu.
     let tray = FakeHost::default();
     assert_eq!(place(&tray, tinted), Ok(()));
@@ -539,9 +533,8 @@ fn a_tray_call_that_fails_stops_the_view_there() {
         ("item 0 agent", 3),
         ("separator", 4),
         ("icon", 8),
-        ("template", 9),
-        ("tooltip", 10),
-        ("menu of", 11),
+        ("tooltip", 9),
+        ("menu of", 10),
     ] {
         let (result, last, calls) = failing(Some(7), fail);
         assert_eq!(result, Err(format!("refused {last}")), "{fail}");

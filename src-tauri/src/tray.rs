@@ -106,10 +106,9 @@ pub trait Host {
     /// Adds an item to `menu`: `enabled`, it can be chosen.
     fn item(&self, menu: &Self::Menu, id: &str, text: &str, enabled: bool) -> Result<(), String>;
     fn separator(&self, menu: &Self::Menu) -> Result<(), String>;
-    /// Sets the icon's pixels ([`Icon::rgba`], [`SIZE`]×[`SIZE`]).
-    fn set_icon(&self, shown: &Self::Shown, rgba: Vec<u8>) -> Result<(), String>;
-    /// Whether the icon is drawn as a template ([`Icon::template`]).
-    fn set_template(&self, shown: &Self::Shown, template: bool) -> Result<(), String>;
+    /// Sets the icon: its pixels ([`Icon::rgba`], [`SIZE`]×[`SIZE`]), drawn as a template when
+    /// [`Icon::template`].
+    fn set_icon(&self, shown: &Self::Shown, icon: Icon) -> Result<(), String>;
     fn set_tooltip(&self, shown: &Self::Shown, tooltip: String) -> Result<(), String>;
     fn set_menu(&self, shown: &Self::Shown, menu: Self::Menu) -> Result<(), String>;
     /// Shows a new tray [`TRAY`] with `icon`, `tooltip` and `menu`, which opens on a left click
@@ -143,8 +142,7 @@ pub fn place<H: Host>(host: &H, view: View) -> Result<(), String> {
         (Some(shown), icon) => {
             let menu = menu(host, &entries)?;
             if let Some(icon) = icon {
-                host.set_icon(&shown, icon.rgba)?;
-                host.set_template(&shown, icon.template)?;
+                host.set_icon(&shown, icon)?;
             }
             host.set_tooltip(&shown, tooltip)?;
             host.set_menu(&shown, menu)

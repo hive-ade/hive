@@ -341,11 +341,11 @@ mod tests {
             let origin = ops.find(|op| op.as_path().ends_with("projects"));
             match origin {
                 None => Ok(()),
-                origin => Err(Box::new(UpdatePathsError {
-                    source: notify::Error::generic("refused"),
+                origin => Err(Box::new(UpdatePathsError::new(
+                    notify::Error::generic("refused"),
                     origin,
-                    remaining: ops.collect(),
-                })),
+                    ops.collect(),
+                ))),
             }
         };
         let roots = [projects.clone()];
@@ -359,11 +359,11 @@ mod tests {
         assert_eq!(watched, BTreeMap::from([(records.clone(), Kind::Records)]));
         // A watcher that fails as a whole: nothing is known to have failed.
         let mut broken = |_| {
-            Err(Box::new(UpdatePathsError {
-                source: notify::Error::generic("no stream"),
-                origin: None,
-                remaining: Vec::new(),
-            }))
+            Err(Box::new(UpdatePathsError::new(
+                notify::Error::generic("no stream"),
+                None,
+                Vec::new(),
+            )))
         };
         follow(
             &mut watched,

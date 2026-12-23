@@ -611,7 +611,7 @@ impl Watcher {
         let ops = unwatch.chain(watch).collect();
         let keys = |watcher: &RecommendedWatcher| -> io::Result<BTreeSet<PathBuf>> {
             let paths = watcher.watched_paths().map_err(io::Error::other)?;
-            Ok(paths.into_iter().map(|(path, _)| path).collect())
+            Ok(paths.into_iter().map(|watched| watched.path).collect())
         };
         // Only an open folder watched anew is checked below.
         let fresh = opened.iter().any(|(folder, _)| !self.own.contains(*folder));
@@ -903,7 +903,7 @@ pub(crate) mod tests {
             let paths = watcher.watcher.watched_paths().unwrap();
             paths
                 .into_iter()
-                .map(|(path, _)| path)
+                .map(|watched| watched.path)
                 .collect::<BTreeSet<_>>()
         };
 
@@ -995,7 +995,7 @@ pub(crate) mod tests {
         // The folder it is in keeps its watch; the link and the folder past it have none.
         assert_eq!(watched(&watcher), ["", "deps"]);
         let paths = watcher.watcher.watched_paths().unwrap();
-        let keys: BTreeSet<PathBuf> = paths.into_iter().map(|(path, _)| path).collect();
+        let keys: BTreeSet<PathBuf> = paths.into_iter().map(|watched| watched.path).collect();
         let want = [root.clone(), root.join(".git"), root.join("deps")];
         assert_eq!(keys, BTreeSet::from(want));
     }
@@ -1076,7 +1076,7 @@ pub(crate) mod tests {
             .watched_paths()
             .unwrap()
             .into_iter()
-            .map(|(path, _)| path)
+            .map(|watched| watched.path)
             .collect();
         watched.sort();
         assert_eq!(watched, [path("a"), path("b")]);
@@ -1085,11 +1085,11 @@ pub(crate) mod tests {
     #[test]
     fn a_watcher_that_fails_itself_is_an_error() {
         let broken = |_| {
-            Err(Box::new(notify::UpdatePathsError {
-                source: notify::Error::generic("no stream"),
-                origin: None,
-                remaining: Vec::new(),
-            }))
+            Err(Box::new(notify::UpdatePathsError::new(
+                notify::Error::generic("no stream"),
+                None,
+                Vec::new(),
+            )))
         };
         let ops = vec![PathOp::watch_non_recursive("a")];
         let err = update(broken, ops).unwrap_err();
@@ -1715,7 +1715,10 @@ pub(crate) mod tests {
             watcher.list().unwrap();
             let keys = watcher.watcher.watched_paths().unwrap();
             let ignored = root.join("ignored");
-            assert!(keys.iter().any(|(path, _)| *path == ignored), "{keys:?}");
+            assert!(
+                keys.iter().any(|watched| watched.path == ignored),
+                "{keys:?}"
+            );
             watcher.open([]);
             watcher.list().unwrap();
             assert!(!watcher.own.contains("ignored"), "{strategy:?}");

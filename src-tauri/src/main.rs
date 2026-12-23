@@ -678,13 +678,13 @@ impl tray::Host for AppTray {
         menu.append(&item).map_err(text)
     }
 
-    fn set_icon(&self, shown: &TrayIcon, rgba: Vec<u8>) -> Result<(), String> {
-        let icon = Image::new_owned(rgba, tray::SIZE, tray::SIZE);
-        shown.set_icon(Some(icon)).map_err(text)
-    }
-
-    fn set_template(&self, shown: &TrayIcon, template: bool) -> Result<(), String> {
-        shown.set_icon_as_template(template).map_err(text)
+    fn set_icon(&self, shown: &TrayIcon, icon: tray::Icon) -> Result<(), String> {
+        let image = Image::new_owned(icon.rgba, tray::SIZE, tray::SIZE);
+        match icon.template {
+            true => shown.set_icon_templated(Some(image)),
+            false => shown.set_icon(Some(image)),
+        }
+        .map_err(text)
     }
 
     fn set_tooltip(&self, shown: &TrayIcon, tooltip: String) -> Result<(), String> {
@@ -696,9 +696,13 @@ impl tray::Host for AppTray {
     }
 
     fn create(&self, icon: tray::Icon, tooltip: String, menu: Self::Menu) -> Result<(), String> {
-        TrayIconBuilder::with_id(tray::TRAY)
-            .icon(Image::new_owned(icon.rgba, tray::SIZE, tray::SIZE))
-            .icon_as_template(icon.template)
+        let image = Image::new_owned(icon.rgba, tray::SIZE, tray::SIZE);
+        let builder = TrayIconBuilder::with_id(tray::TRAY);
+        let builder = match icon.template {
+            true => builder.icon_templated(image),
+            false => builder.icon(image),
+        };
+        builder
             .tooltip(tooltip)
             .menu(&menu)
             .show_menu_on_left_click(true)
