@@ -90,8 +90,10 @@ test("the space's Claude account shows in the status bar and is changed in its d
   await dialog.getByRole("button", { name: /^Save/ }).click();
   await expect(dialog).toHaveCount(0);
   await expect(bar.getByRole("button", { name: "Work", exact: true })).toBeVisible();
-  // The usage follows the space's account: none yet for this one.
-  await expect(bar.getByRole("button", { name: /^No usage yet/ })).toBeVisible();
+  // The usage follows the space's account: this one never logged in, so no ring, its mark
+  // instead (34.1).
+  await expect(bar.locator(".session-usage")).toHaveCount(0);
+  await expect(bar.getByRole("button", { name: /^Work is not logged in/ })).toBeVisible();
 });
 
 test("switching space shows the place last selected there, with its tabs", async ({ page }) => {

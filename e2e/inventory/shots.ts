@@ -10,11 +10,21 @@ import { pickTheme } from "../theme";
 // lossless WebP, a quarter of the browser's PNG with the same pixels (the repository keeps them),
 // written by the host's `cwebp` (libwebp; `brew install webp`).
 
-/** The two themes every state is kept in, and the suffix of its pictures. */
-export const THEMES = [
-  { id: "one-dark", suffix: "dark" },
-  { id: "one-light", suffix: "light" },
-] as const;
+/**
+ * The two themes every state is kept in, and the suffix of its pictures: One Dark and One Light,
+ * or Hive Dark and Hive Light with `INVENTORY_THEMES=hive` (the identity's pair, 33.20).
+ */
+const PAIRS = {
+  one: [
+    { id: "one-dark", suffix: "dark" },
+    { id: "one-light", suffix: "light" },
+  ],
+  hive: [
+    { id: "hive-dark", suffix: "dark" },
+    { id: "hive-light", suffix: "light" },
+  ],
+} as const;
+export const THEMES = PAIRS[process.env.INVENTORY_THEMES === "hive" ? "hive" : "one"];
 type Theme = (typeof THEMES)[number];
 
 const OUT = resolve(process.env.INVENTORY_OUT ?? "docs/review/design/inventory");
@@ -24,8 +34,8 @@ type Target = Locator | null;
 /** Keeps the picture `<area>/<name>-<theme>.webp` of `target` (the whole window when left out). */
 export type Shot = (name: string, target?: Target, pad?: number) => Promise<void>;
 
-/** One Light as the last run's look, for a page whose service never sends a theme. */
-const LIGHT_LOOK = JSON.stringify({ appearance: "light", vars: fixture.light["one-light"].vars });
+/** The pair's light theme as the last run's look, for a page whose service never sends a theme. */
+const LIGHT_LOOK = JSON.stringify({ appearance: "light", vars: fixture.light[THEMES[1].id].vars });
 
 /**
  * Opens `url` in `theme`: once the service's projects are in, as the Theme select picks it; a
@@ -33,7 +43,7 @@ const LIGHT_LOOK = JSON.stringify({ appearance: "light", vars: fixture.light["on
  * in the look the last run kept instead.
  */
 export async function open(page: Page, url: string, theme: Theme, connected = true) {
-  if (theme.id === "one-light")
+  if (theme.suffix === "light")
     await page.addInitScript((look) => localStorage.setItem("hive.theme.vars", look), LIGHT_LOOK);
   await page.goto(url);
   if (!connected) return;

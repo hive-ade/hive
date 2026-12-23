@@ -144,7 +144,8 @@ test("each key typed reaches the PTY once: text, accents, a composition; after a
   await page.keyboard.type("\r");
   await page.keyboard.type("drop-link\r");
   const item = page.locator(".hosts-item");
-  await expect(item).toHaveAttribute("data-status", "disconnected");
+  // Down and still reconnecting: the dot its popover row shows (34.1).
+  await expect(item).toHaveAttribute("data-status", "reconnecting");
   await item.click();
   await page
     .getByRole("dialog", { name: "Hosts" })
