@@ -502,8 +502,8 @@ function PanelRail(props: { views: PanelViewEntry[]; view: PanelView; open: bool
 }
 
 /**
- * The open view: its bar, whose X closes it, and its content. Mounted only while it is open, so a
- * closed view asks the service for nothing.
+ * The open view: its bar, whose X closes it, and its content, in one inset pane (34.5, identity
+ * §5.2). Mounted only while it is open, so a closed view asks the service for nothing.
  */
 function OpenView({ shown }: { shown: PanelViewEntry }) {
   // Its tooltips name the keymap's chords (28.7).
@@ -511,7 +511,7 @@ function OpenView({ shown }: { shown: PanelViewEntry }) {
   const target = useShownWorktree();
   const view = shown.view;
   return (
-    <>
+    <div className="right-panel-pane">
       <div className="bar">
         <span className="panel-title">{shown.label}</span>
         <button
@@ -550,7 +550,7 @@ function OpenView({ shown }: { shown: PanelViewEntry }) {
       ) : (
         <div className="right-panel-empty">{NOTHING_SHOWN}</div>
       )}
-    </>
+    </div>
   );
 }
 
