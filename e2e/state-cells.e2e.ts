@@ -234,6 +234,17 @@ test("state cells: only working breathes; a cell that starts to wait for you sta
   await toState("working");
   await expect(cell).toHaveAttribute("data-state", "working");
   await expect.poll(() => animations(cell)).toEqual([]);
+  // And a call arrives as a fade, with no scale (motion.md §2.5).
+  await page.evaluate(async () => {
+    const [reduce, mock] = ["/src/reduce.ts", "/src/transport/mock.ts"];
+    const { apply } = await import(/* @vite-ignore */ reduce);
+    const { agentStatus } = await import(/* @vite-ignore */ mock);
+    const status = agentStatus("waiting_permission", null, 0, "action");
+    apply({ type: "agent_state", id: "mock-state-6", ...status, subagents: [] });
+  });
+  await expect(cell).toHaveAttribute("data-state", "waiting_permission");
+  await expect(cell).toHaveAttribute("data-arrive", "true");
+  await expect(cell).toHaveCSS("animation-name", "arrive-still");
 });
 
 test("state cells: a split pair's left tab is the one plain tab with something before its name", async ({
