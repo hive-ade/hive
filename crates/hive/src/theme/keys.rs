@@ -381,10 +381,11 @@ fn pair(text: &str, on: &[&str], large: bool) -> Pair {
 /// The pairs checked: §5.3's table, 28.24's diff colours on the surfaces and the text on the
 /// diff's line tints (both palettes), and 29.15's initials on the avatar colours.
 pub fn pairs() -> Vec<Pair> {
-    const SURFACES: [&str; 5] = [
+    const SURFACES: [&str; 6] = [
         "colors.bg",
         "colors.panel",
         "colors.bar",
+        "colors.window",
         "colors.hover",
         "colors.selected",
     ];
@@ -429,14 +430,17 @@ pub fn pairs() -> Vec<Pair> {
     for chip in 0..8 {
         pairs.push(pair("presence.ink", &[&format!("presence.{chip}")], false));
     }
-    for on in ["colors.bg", "colors.panel"] {
+    // The frame (34.1) holds the tree: its quiet text, the states and the cell's edge on it too.
+    for on in ["colors.bg", "colors.panel", "colors.window"] {
         pairs.push(pair("colors.text-3", &[on], true));
     }
-    for key in STATES {
-        pairs.push(pair(key.path, &["colors.panel"], true));
+    for on in ["colors.panel", "colors.window"] {
+        for key in STATES {
+            pairs.push(pair(key.path, &[on], true));
+        }
+        // The state cell's marks (33.20): its edge on the surface, each ink on its cell.
+        pairs.push(pair("states.amber-edge", &[on], true));
     }
-    // The state cell's marks (33.20): its edge on the panel, each ink on its cell.
-    pairs.push(pair("states.amber-edge", &["colors.panel"], true));
     pairs.push(pair("states.amber-ink", &["states.amber"], true));
     pairs.push(pair("states.amber-ink", &["states.amber-hover"], true));
     pairs.push(pair("states.error-ink", &["states.error"], true));
@@ -547,11 +551,12 @@ mod tests {
     fn the_pairs_are_the_spikes_with_the_diff_and_the_avatars() {
         let pairs = pairs();
         let count = |large: bool| pairs.iter().filter(|p| p.large == large).count();
-        // Text: 10 surfaces, on-accent on the accent and on merged, the terminal, 2 × (4 tints
-        // + 16 diff colours + on-accent on 2 diff fills), 10 syntax groups, 8 avatars (75).
-        // Large: text-3 twice, 7 states, 4 git, the cell's edge and its three inks, the hunk,
-        // focus, the 6 keys of what is not an agent's (25).
-        assert_eq!((count(false), count(true)), (75, 25));
+        // Text: 12 surfaces (the frame's 2 since 34.1), on-accent on the accent and on merged,
+        // the terminal, 2 × (4 tints + 16 diff colours + on-accent on 2 diff fills), 10 syntax
+        // groups, 8 avatars (77). Large: text-3 three times, 7 states and 4 git and the cell's
+        // edge on the panel and on the frame, the cell's three inks, the hunk, focus, the 6 keys
+        // of what is not an agent's (38).
+        assert_eq!((count(false), count(true)), (77, 38));
         for pair in &pairs {
             assert!(find(&pair.text).is_some(), "{}", pair.text);
             assert!(pair.on.iter().all(|on| find(on).is_some()), "{:?}", pair.on);

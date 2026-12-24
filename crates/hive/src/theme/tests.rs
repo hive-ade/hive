@@ -1114,6 +1114,43 @@ fn contrast_warnings_name_the_pair_its_ratio_and_threshold() {
 }
 
 #[test]
+fn the_frame_is_checked_once_it_is_not_the_panel() {
+    let frame = |theme: serde_json::Value| -> Vec<(String, Option<f64>)> {
+        let (_dir, catalog) = dusk(theme);
+        resolve(&catalog, "dusk")
+            .warnings
+            .into_iter()
+            .filter(|w| w.background == "colors.window")
+            .map(|w| (w.text, w.ratio))
+            .collect()
+    };
+    // Unset, or set to the panel's colour: the frame is the panel, checked there (34.1).
+    let quiet = json!({"extends": "one-dark", "colors": {"text-3": "#444444"}});
+    assert_eq!(frame(quiet), []);
+    let same = json!({"extends": "one-dark", "colors": {"text-3": "#444444", "window": "#2f343e"}});
+    assert_eq!(frame(same), []);
+    // Its own colour: what is drawn on it is checked on it.
+    let own = json!({"extends": "one-dark", "colors": {"window": "#9a9eab"}});
+    let found = frame(own);
+    assert!(
+        found.contains(&("colors.text-3".into(), Some(1.0))),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|(text, _)| text == "colors.text"),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|(text, _)| text == "states.working"),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|(text, _)| text == "states.amber-edge"),
+        "{found:?}"
+    );
+}
+
+#[test]
 fn a_ratio_is_shown_rounded_down_so_a_failing_pair_never_shows_as_passing() {
     // 4.4998 against One Dark's background: 4.50 rounded, 4.49 shown.
     let (_dir, catalog) = dusk(json!({"extends": "one-dark", "syntax": {"name": "#1da2a2"}}));

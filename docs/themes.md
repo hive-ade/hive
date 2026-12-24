@@ -85,13 +85,13 @@ Each key sets one CSS variable of the app (`colors.bg` sets `--bg`), or a field 
 | Key | CSS variable | Colors |
 |---|---|---|
 | `colors.bg` | `--bg` | Terminal and editor background, the active tab, text fields, the window behind the page |
-| `colors.panel` | `--panel` | Sidebar, tab bar, right panel, dialogs |
+| `colors.panel` | `--panel` | Tab bar, right panel, dialogs; the sidebar too while `colors.window` is unset |
 | `colors.bar` | `--bar` | Title bar, status bar |
-| `colors.window` | `--window` | Hive's frame in Hive's own look: the sidebar and the window behind the panes (34.1); the title bar and the status bar stay `colors.bar`, the same colour in Hive's pair. Unset in the whole chain: `colors.panel` (the sidebar's surface, as before) |
+| `colors.window` | `--window` | The frame: the sidebar and the window behind the panes (34.1); the title bar and the status bar stay `colors.bar`, the same colour in Hive's pair. Unset in the whole chain: `colors.panel` (the sidebar's surface, as before). A theme that extends Hive Dark or Hive Light inherits theirs (their bar's colour): one that sets `colors.bar` or `colors.panel` sets `colors.window` too to move the frame with them |
 | `colors.pane` | `--pane` | The pane where the work is (terminals, editor, the side panel's views), in Hive's own look; nothing reads it yet (the Stage 34–37 passes will). Unset in the whole chain: `colors.bg` |
 | `colors.raised` | `--raised` | What floats over the pane (menus, dialogs, toasts, tooltips), in Hive's own look; nothing reads it yet (the Stage 34–37 passes will). Unset in the whole chain: `colors.panel` |
-| `colors.hover` | `--hover` | Rows and buttons under the pointer |
-| `colors.selected` | `--selected` | The selected row, an active icon button, scrollbar thumbs |
+| `colors.hover` | `--hover` | Rows and buttons under the pointer, outside the frame. In the title bar, the sidebar and the status bar (their rows and buttons, not what opens from them), hover and selection are steps of `colors.text` over the frame, 4 %, 8 % and 12 %, in every theme (34.1) |
+| `colors.selected` | `--selected` | The selected row and an active icon button outside the frame, scrollbar thumbs |
 | `colors.selected-hover` | `--selected-hover` | A selected-colored button under the pointer; a scrollbar thumb under the pointer |
 | `colors.border` | `--border` | Borders |
 | `colors.border-subtle` | `--border-subtle` | Inner separators |
@@ -365,8 +365,10 @@ Hive checks the theme's colors against WCAG 2 AA and lists what falls short unde
 
 | Needs | Pairs |
 |---|---|
-| 4.5:1 | `colors.text` and `colors.text-2` on `colors.bg`, `colors.panel`, `colors.bar`, `colors.hover` and `colors.selected`; `colors.on-accent` on `colors.accent`, on `colors.merged` and on `diff.added` and `diff.removed` (a pull request's labels); `terminal.foreground` on `terminal.background`; `colors.text` on each diff line background and on its changed words (over `colors.bg`); `diff.added`, `diff.modified`, `diff.removed` and `diff.renamed` on `colors.bg`, `colors.panel`, `colors.hover` and `colors.selected`; the same diff pairs with the `colorblind` colors; each `syntax` color on `colors.bg`; `presence.ink` on each `presence` color |
-| 3:1 | `colors.text-3` on `colors.bg` and `colors.panel`; each `states` color (not the state cell's `amber`, `amber-hover` and inks) and each `git` color on `colors.panel`; `states.amber-edge` on `colors.panel`; `states.amber-ink` on `states.amber` and `states.amber-hover`; `states.error-ink` on `states.error`; `diff.hunk-text` on `diff.hunk` (over `colors.bg`); `colors.focus` on `colors.bg`; `colors.warning`, `colors.pending`, `colors.progress`, `colors.connected`, `colors.error` and `colors.merged` on `colors.panel` |
+| 4.5:1 | `colors.text` and `colors.text-2` on `colors.bg`, `colors.panel`, `colors.bar`, `colors.window`, `colors.hover` and `colors.selected`; `colors.on-accent` on `colors.accent`, on `colors.merged` and on `diff.added` and `diff.removed` (a pull request's labels); `terminal.foreground` on `terminal.background`; `colors.text` on each diff line background and on its changed words (over `colors.bg`); `diff.added`, `diff.modified`, `diff.removed` and `diff.renamed` on `colors.bg`, `colors.panel`, `colors.hover` and `colors.selected`; the same diff pairs with the `colorblind` colors; each `syntax` color on `colors.bg`; `presence.ink` on each `presence` color |
+| 3:1 | `colors.text-3` on `colors.bg`, `colors.panel` and `colors.window`; each `states` color (not the state cell's `amber`, `amber-hover` and inks) and each `git` color on `colors.panel` and `colors.window`; `states.amber-edge` on `colors.panel` and `colors.window`; `states.amber-ink` on `states.amber` and `states.amber-hover`; `states.error-ink` on `states.error`; `diff.hunk-text` on `diff.hunk` (over `colors.bg`); `colors.focus` on `colors.bg`; `colors.warning`, `colors.pending`, `colors.progress`, `colors.connected`, `colors.error` and `colors.merged` on `colors.panel` |
+
+The pairs on `colors.window` are checked only when it is not `colors.panel`'s color (unset, it is): the panel's pairs already say it.
 
 Not checked: `colors.text-4` (separators and line numbers), borders and lines, the terminal's 16 ANSI colors (programs choose them). Translucent text is laid over its surface first. A translucent surface can't be judged without what is under it: a pair on one (other than the diff's line backgrounds and `diff.hunk`, which are laid over `colors.bg`) gets a warning shown as "translucent". The ratio shown is rounded down, so a failing pair never reads as passing.
 
