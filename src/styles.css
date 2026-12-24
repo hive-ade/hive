@@ -458,8 +458,8 @@ label:has(> input[type="checkbox"]:disabled) {
   --frame-selected-hover: color-mix(in srgb, var(--text) 12%, var(--bar));
 }
 
-.sidebar,
-.panel-rail {
+.panel-rail,
+.sidebar {
   --frame-hover: color-mix(in srgb, var(--text) 4%, var(--window));
   --frame-selected: color-mix(in srgb, var(--text) 8%, var(--window));
   --frame-selected-hover: color-mix(in srgb, var(--text) 12%, var(--window));
@@ -953,11 +953,12 @@ button.presence-chip:focus-visible {
 }
 
 /* The panel's view switcher (25.3): icons on its outer edge, the same at every width, on the
-   frame (34.5), so its selection is the frame's step. */
+   frame (34.5), so its selection is the frame's step; its old border's pixel stays, unpainted. */
 .panel-rail {
   grid-area: rail;
   display: flex;
   flex-direction: column;
+  border-left: var(--border-w) solid transparent;
 }
 
 .panel-rail [role="tab"] {
@@ -996,6 +997,7 @@ button.presence-chip:focus-visible {
 }
 
 .panel-view {
+  grid-area: view;
   min-width: 0;
   flex: 1;
   min-height: 0;
@@ -1456,37 +1458,61 @@ button.presence-chip:focus-visible {
 }
 
 /* Right panel: on the frame (34.5, identity §5.2), the open view an inset pane as the terminals'
-   (34.2): the same surface, hairline and radius, as far above the status bar, `--space-3` from
-   the rail, and its top level with the open tab's. */
+   (34.2): the same surface, hairline and radius, as far above the status bar, and its top level
+   with the open tab's. The bar is the pane's top and the view its body; the hairline is drawn
+   over both by `::before`, so the views keep the width they had beside the old border. */
 .right-panel {
   position: relative;
   flex: none;
   display: grid;
-  grid-template: "pane rail" minmax(0, 1fr) / minmax(0, 1fr) 36px;
-  column-gap: var(--space-3);
+  grid-template:
+    "bar rail" auto
+    "view rail" minmax(0, 1fr) / minmax(0, 1fr) 36px;
+  column-gap: var(--border-w);
   background: var(--window);
 }
 
 /* The view closed (26.12): only the rail. */
 .right-panel.view-closed {
   width: 36px;
+  column-gap: 0;
   grid-template: "rail" minmax(0, 1fr) / 36px;
 }
 
-.right-panel-pane {
-  grid-area: pane;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  margin: calc(var(--bar-h) - var(--tab-h) - var(--border-w)) 0 var(--space-1);
+.right-panel > :is(.bar, .panel-view, .right-panel-empty) {
   background: var(--pane);
-  border: var(--border-w) solid var(--border-subtle);
-  border-radius: var(--radius-lg);
+}
+
+.right-panel > .bar,
+.right-panel:not(.view-closed)::before {
+  margin-top: calc(var(--bar-h) - var(--tab-h) - var(--border-w));
+}
+
+.right-panel > .bar {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.right-panel > :is(.panel-view, .right-panel-empty),
+.right-panel:not(.view-closed)::before {
+  margin-bottom: var(--space-1);
+}
+
+.right-panel > :is(.panel-view, .right-panel-empty) {
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   overflow: hidden;
 }
 
-.right-panel-pane > .bar {
+.right-panel:not(.view-closed)::before {
+  content: "";
+  grid-area: bar-start / bar-start / view-end / bar-end;
+  z-index: 1;
+  border: var(--border-w) solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  pointer-events: none;
+}
+
+.right-panel > .bar {
+  grid-area: bar;
   gap: var(--space-4);
   padding: 0 var(--space-3) 0 var(--space-6);
   border-bottom: var(--border-w) solid var(--border);
@@ -1494,7 +1520,7 @@ button.presence-chip:focus-visible {
   color: var(--text-2);
 }
 
-.right-panel-pane > .bar > span {
+.right-panel > .bar > span {
   flex: 1;
 }
 
@@ -2194,7 +2220,7 @@ div.media-view {
 }
 
 .right-panel-empty {
-  flex: 1;
+  grid-area: view;
   display: flex;
   align-items: center;
   justify-content: center;
