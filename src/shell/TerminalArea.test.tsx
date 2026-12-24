@@ -791,3 +791,42 @@ test("a tab dragged onto the terminals highlights the pane it would take and tak
   drag("drop", host, 150);
   expect(useHive.getState().splits).toEqual([{ left: 3, right: 1 }]);
 });
+
+test("a tab dropped on the bar past the last tab, or on +, goes to the end (34.2)", () => {
+  show();
+  act(() => {
+    for (const id of [1, 2, 3]) addTab(id, fixLogin.path);
+  });
+  const order = () => {
+    const s = useHive.getState();
+    return tabsModule.barItems(s).map((item) => tabsModule.barKey(s, item));
+  };
+  const [one, two, three] = order();
+  const data = { setData() {}, effectAllowed: "", dropEffect: "" };
+  const drag = (type: "dragStart" | "dragOver" | "drop", el: HTMLElement) => {
+    const event = createEvent[type](el);
+    Object.assign(event, { dataTransfer: data });
+    fireEvent(el, event);
+    return event;
+  };
+  const tab = (i: number) => bar().getAllByRole("tab")[i]?.closest(".tab") as HTMLElement;
+  const plus = screen.getByRole("button", { name: "New terminal or file" });
+  const strip = plus.parentElement as HTMLElement;
+  // "+" sits on the bar, outside the tablist.
+  expect(bar().queryByRole("button", { name: "New terminal or file" })).toBeNull();
+  drag("dragStart", tab(0));
+  expect(drag("dragOver", plus).defaultPrevented).toBe(true);
+  drag("drop", plus);
+  expect(order()).toEqual([two, three, one]);
+  fireEvent.dragEnd(tab(2));
+  drag("dragStart", tab(0));
+  expect(drag("dragOver", strip).defaultPrevented).toBe(true);
+  drag("drop", strip);
+  expect(order()).toEqual([three, one, two]);
+  fireEvent.dragEnd(tab(2));
+  // On a tab, the tab's own drop decides (here before it), not the bar's beneath it.
+  drag("dragStart", tab(2));
+  drag("drop", tab(0));
+  expect(order()).toEqual([two, three, one]);
+  fireEvent.dragEnd(tab(0));
+});

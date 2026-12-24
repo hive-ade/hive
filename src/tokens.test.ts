@@ -335,7 +335,10 @@ test("a tab's words are AA on the strip and on the pane, in every built-in theme
   ];
   for (const theme of themes) {
     const vars: Record<string, string> = theme.vars;
-    const rgb = (name: string) => parseHex(vars[name] ?? "")?.rgb ?? [0, 0, 0];
+    // Every colour is the theme's own, an opaque hex: none missing, none read as black.
+    const used = [...new Set([...words, open, "--window", "--pane"])];
+    expect(used.filter((name) => !parseHex(vars[name] ?? ""))).toEqual([]);
+    const rgb = (name: string) => parseHex(vars[name] as string)?.rgb as [number, number, number];
     for (const [text, surface] of [
       ...words.flatMap((w) => [
         [w, "--window"],
