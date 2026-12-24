@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import { connect } from "../connect";
 import { useHive } from "../store";
 import { transport } from "../transport";
-import { isMac } from "../window";
+import { isMac, keyText } from "../window";
 
 // The installed app brings its own service (4.18), so a mismatch is an old service still
 // waiting for an app: a refused handshake does not stop it. Only development builds (`bundled`
@@ -17,25 +17,70 @@ function reconnect() {
   void connect();
 }
 
-function Dialog({ title, children }: { title: string; children: ReactNode }) {
+/**
+ * The block's alert (33.2 §5.4, R k2): a small pane, its facts in rows, the reason the system gave
+ * as the plain line in its foot beside the one action, which shows its key (it has the focus).
+ */
+function Dialog({
+  title,
+  reason,
+  children,
+}: {
+  title: string;
+  reason?: string;
+  children: ReactNode;
+}) {
   return (
     <div className="connection-block">
       <div role="alertdialog" aria-modal="true" aria-labelledby="connection-title">
         <h2 id="connection-title">{title}</h2>
         {children}
         <div className="actions">
+          {reason && <span className="connection-reason">{reason}</span>}
           <button
             type="button"
             className="primary"
+            aria-label="Reconnect"
             onClick={reconnect}
             // Focus leaves the inert workspace for the one available action.
             ref={(button) => button?.focus()}
           >
             Reconnect
+            <kbd>{keyText("Enter")}</kbd>
           </button>
         </div>
       </div>
     </div>
+  );
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * What a lost service means, in rows (R k2): which service, since when (the moment the app first
+ * saw it go, kept through failed Reconnects; this block's first render if the store has none),
+ * the terminals and the conversations.
+ */
+function Lost({ place }: { place: string }) {
+  const [shown] = useState(() => Date.now());
+  const since = new Date(useHive((s) => s.serviceLostAt) ?? shown);
+  return (
+    <dl>
+      <dt>Service</dt>
+      <dd>
+        {place} <small>· not answering</small>
+      </dd>
+      <dt>Since</dt>
+      <dd className="connection-fact">
+        {two(since.getHours())}:{two(since.getMinutes())}:{two(since.getSeconds())}
+      </dd>
+      <dt>Terminals</dt>
+      <dd>back when it answers, if it still runs</dd>
+      <dt>Conversations</dt>
+      <dd>
+        kept by Claude Code <small>·</small> <code>claude --resume</code>
+      </dd>
+    </dl>
   );
 }
 
@@ -90,16 +135,18 @@ export function ConnectionBlock() {
   // On macOS, or in native mode on Windows (12.5.4), the service does not run in WSL.
   const where = isMac() || mode === "native" ? "" : " in WSL";
   const stop = mode === "native" ? STOP_WINDOWS : STOP;
+  // Where the service runs, as the status bar names it.
+  const place = isMac() ? "This Mac" : mode === "native" ? "Windows" : "WSL";
   if (c.status === "version_mismatch") {
     return (
-      <Dialog title="The app and the hive service versions differ">
+      <Dialog title="The app and the Hive service versions differ">
         <dl>
           <dt>App</dt>
-          <dd>
+          <dd className="connection-fact">
             {c.app_version} (protocol {c.app_protocol})
           </dd>
           <dt>Service</dt>
-          <dd>
+          <dd className="connection-fact">
             {c.version} (protocol {c.protocol})
           </dd>
         </dl>
@@ -119,8 +166,8 @@ export function ConnectionBlock() {
   }
   if (c.status === "disconnected") {
     return (
-      <Dialog title="Lost the connection to the hive service">
-        <pre>{c.reason}</pre>
+      <Dialog title="Lost the connection to the Hive service" reason={c.reason}>
+        <Lost place={place} />
         {c.bundled ? (
           <p>Reconnect, or restart Hive. If it keeps failing, reinstall Hive.</p>
         ) : (

@@ -676,6 +676,13 @@ export type HiveState = {
    * that state, so a new alert counts again.
    */
   pendingSeen: Record<string, AgentState>;
+  /**
+   * The calls (33.23): every `agent_state` that carried the service's `alert` takes the next
+   * number of `callSeq`, kept by agent (every host's, by their keys). A state cell arrives only
+   * for a call newer than any it saw (`useArrival`); nothing else in the app reads them.
+   */
+  callSeq: number;
+  agentCalls: Record<string, number>;
   /** Whether the app window has the focus (`watchFocus` in `src/window.ts`). */
   focused: boolean;
   /** The system's appearance (`watchColorScheme` in `src/window.ts`), for a System theme. */
@@ -711,6 +718,11 @@ export type HiveState = {
   links: Record<string, LinkState>;
   // Service data
   connection: Connection;
+  /**
+   * When this Mac's service was first lost (ms since the epoch), kept through every failed
+   * Reconnect until it answers again (34.1): the connection block's "Since".
+   */
+  serviceLostAt: number | null;
   /**
    * Where the service runs, WSL or Windows (12.5.4; `mode` null until chosen), and whether WSL
    * is there to choose; null where the app offers no choice (macOS, or not offered yet).
@@ -964,6 +976,8 @@ export const initialState: HiveState = {
   inbox: [],
   inboxSeen: 0,
   pendingSeen: {},
+  callSeq: 0,
+  agentCalls: {},
   focused: false,
   systemAppearance: "dark",
   themes: { themes: [], problems: [] },
@@ -976,6 +990,7 @@ export const initialState: HiveState = {
   stash: {},
   links: {},
   connection: { status: "connecting" },
+  serviceLostAt: null,
   appMode: null,
   sessionUsage: null,
   weekUsage: null,
@@ -2515,7 +2530,6 @@ export function pendingAgents(s: HiveState): Agent[] {
   const all = everyHost(s);
   return treeAgents(all).filter((a) => all.agentStates[a.id]?.pending);
 }
-/** Pending agents not seen since the bell was last opened: the bell's badge (8.5). */
 /** Every host's mentions of the user (29.17), the newest first, each with its host. */
 export function everyMention(
   s: Pick<HiveState, "mentions">,
@@ -2530,6 +2544,7 @@ export function everyMention(
 export const unreadMentions = (s: HiveState): number =>
   Object.values(s.mentions).reduce((n, items) => n + items.filter((m) => !m.read).length, 0);
 
+/** Pending agents not seen since the bell was last opened: the bell's count (8.5). */
 export function unseenPending(s: HiveState): number {
   const states = everyHost(s).agentStates;
   return pendingAgents(s).filter((a) => s.pendingSeen[a.id] !== states[a.id]?.state).length;

@@ -39,7 +39,12 @@ test("the status bar's summary for each mix of states (27.8)", () => {
   const text = (links: Record<string, ReturnType<typeof at>>, local = "connected" as const) =>
     hostsSummary(local, links);
   expect(text({ a: connected })).toEqual({ text: "1 host", status: "connected", warning: false });
-  expect(text({ a: reconnecting }).text).toBe("1 host down");
+  // Down but still reconnecting: its dot is the reconnecting one, as in the popover's row.
+  expect(text({ a: reconnecting })).toEqual({
+    text: "1 host down",
+    status: "reconnecting",
+    warning: true,
+  });
   expect(text({ a: at({ state: "connecting" }) }).text).toBe("1 host connecting");
   expect(text({ a: connected, b: connected, c: connected }).text).toBe("3 hosts");
   expect(text({ a: connected, b: refused, c: connected })).toEqual({
@@ -47,7 +52,12 @@ test("the status bar's summary for each mix of states (27.8)", () => {
     status: "disconnected",
     warning: true,
   });
-  expect(text({ a: mismatched, b: reconnecting, c: connected }).text).toBe("2 of 3 hosts down");
+  // One gave up: the worst link's dot.
+  expect(text({ a: mismatched, b: reconnecting, c: connected })).toEqual({
+    text: "2 of 3 hosts down",
+    status: "disconnected",
+    warning: true,
+  });
   expect(text({ a: installing, b: connected, c: connected })).toEqual({
     text: "1 of 3 hosts connecting",
     status: "connecting",
@@ -360,6 +370,9 @@ test("while the shown host is down, the sidebar and its terminals say so", () =>
   link("gpu-box", { state: "reconnecting", reason: "gone", retry_secs: 1 });
   const notes = screen.getAllByRole("status").map((n) => n.textContent);
   expect(notes).toEqual(["Reconnecting to gpu-box…Reconnect", "Reconnecting to gpu-box…"]);
+  // The sidebar's note leads with a glyph the screen reader skips (34.1).
+  const glyph = screen.getAllByRole("status")[0]?.firstElementChild;
+  expect([glyph?.tagName, glyph?.getAttribute("aria-hidden")]).toEqual(["svg", "true"]);
   fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
   expect(reconnect).toHaveBeenCalledWith("gpu-box");
   // This Mac's spaces are never down.

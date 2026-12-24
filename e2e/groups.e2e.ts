@@ -47,7 +47,7 @@ test("a folder of repositories is a group: its agents, then its projects one lev
   await page.keyboard.press("Enter");
   await expect(tree.locator(".tree-row.agent")).toHaveCount(1);
   expect((await rows()).slice(-6)[0]).toBe("work");
-  expect((await rows()).slice(-6)[1]).toMatch(/^idleClaudeidle\ds$/);
+  expect((await rows()).slice(-6)[1]).toMatch(/^Claudeidle\ds$/);
 
   // Collapsed, the group shows the most urgent state inside it.
   await page.keyboard.type("state waiting_permission");

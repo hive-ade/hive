@@ -258,7 +258,6 @@ test("every token the rules use is defined, and every token defined is used", ()
     "--chip",
     "--tail",
     "--toast-life",
-    "--progress-value",
     "--drop",
     "--split",
     "--dialog-height",
@@ -307,4 +306,49 @@ test("every icon is drawn at a size of the icon scale", () => {
   );
   expect(sizes.length).toBeGreaterThan(20);
   expect([...new Set(sizes)].sort((a, b) => a - b)).toEqual([10, 12, 14, 16, 28]);
+});
+
+test("a tab's words are AA on the strip and on the pane, in every built-in theme (34.2)", () => {
+  /** The token the rule `selector` sets for `property`. */
+  const token = (selector: string, property: string) => {
+    const value = rules.find((d) => d.selector === selector && d.property === property)?.value;
+    return /^var\((--[a-z0-9-]+)\)$/.exec(value ?? "")?.[1] ?? `${selector} ${property}: ${value}`;
+  };
+  // Inactive tabs (and their notes and label chip) are words on the frame; the open one is on
+  // the pane, its notes too.
+  const words = [
+    token(".tab", "color"),
+    token(".tab-note", "color"),
+    token(".tab .tab-badge", "color"),
+  ];
+  const open = token('.tab[data-active="true"]', "color");
+  expect([...words, open]).toEqual(["--text-2", "--text-2", "--text-2", "--text"]);
+  expect([
+    token(".terminals", "background"),
+    token('.tab[data-active="true"]', "background"),
+  ]).toEqual(["--window", "--pane"]);
+  const themes = [
+    fixture.dark["hive-dark"],
+    fixture.light["hive-light"],
+    fixture.dark["one-dark"],
+    fixture.light["one-light"],
+  ];
+  for (const theme of themes) {
+    const vars: Record<string, string> = theme.vars;
+    // Every colour is the theme's own, an opaque hex: none missing, none read as black.
+    const used = [...new Set([...words, open, "--window", "--pane"])];
+    expect(used.filter((name) => !parseHex(vars[name] ?? ""))).toEqual([]);
+    const rgb = (name: string) => parseHex(vars[name] as string)?.rgb as [number, number, number];
+    for (const [text, surface] of [
+      ...words.flatMap((w) => [
+        [w, "--window"],
+        [w, "--pane"],
+      ]),
+      [open, "--pane"],
+    ] as [string, string][]) {
+      expect(`${text} on ${surface}: ${contrast(rgb(text), rgb(surface)) >= AA_TEXT}`).toBe(
+        `${text} on ${surface}: true`,
+      );
+    }
+  }
 });

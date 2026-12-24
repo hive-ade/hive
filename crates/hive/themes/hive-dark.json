@@ -5,6 +5,7 @@
     "bg": "#282829",
     "panel": "#323233",
     "bar": "#1b1c1c",
+    "window": "#1b1c1c",
     "hover": "#373738",
     "selected": "#3d3d3e",
     "selected-hover": "#444445",

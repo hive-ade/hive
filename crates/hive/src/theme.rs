@@ -857,7 +857,17 @@ fn warnings(
         _ => None,
     };
     let mut warnings = Vec::new();
+    // The frame's pairs (34.1) say nothing new while `colors.window` is the panel's colour (as
+    // when it is unset): the panel's pairs already said it.
+    let frame_is_panel = colour("colors.window") == colour("colors.panel");
     for pair in keys::pairs() {
+        if frame_is_panel && pair.on.iter().any(|on| on == "colors.window") {
+            continue;
+        }
+        let layers: Option<Vec<(Rgb, f64)>> = pair.on.iter().map(|p| colour(p)).collect();
+        let (Some(text), Some(layers)) = (colour(&pair.text), layers) else {
+            continue;
+        };
         let accepted = keys::ACCEPTED
             .iter()
             .any(|(id, text, on)| *id == root && *text == pair.text && [*on] == pair.on[..]);
@@ -865,10 +875,6 @@ fn warnings(
         if accepted && own(&pair.text) && pair.on.iter().all(own) {
             continue;
         }
-        let layers: Option<Vec<(Rgb, f64)>> = pair.on.iter().map(|p| colour(p)).collect();
-        let (Some(text), Some(layers)) = (colour(&pair.text), layers) else {
-            continue;
-        };
         let (base, tints) = layers.split_first().unwrap_or((&([0, 0, 0], 1.0), &[]));
         let under = tints.iter().fold(base.0, |under, (rgb, alpha)| {
             contrast::over(*rgb, *alpha, under)

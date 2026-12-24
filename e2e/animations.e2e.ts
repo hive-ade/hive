@@ -52,3 +52,127 @@ test("animations: the busy tab bar slides on the compositor and rests out of foc
   await focus(page, "focus");
   await expect.poll(() => playState(bar)).toBe("running");
 });
+
+// 34.2: the motion of 33.23 (docs/review/design/motion.md) in the tabs and the terminals.
+
+/** fix-login selected and a terminal open in it, its tab returned. */
+async function oneTerminal(page: Page) {
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Projects" })
+    .getByRole("button", { name: "fix-login" })
+    .click();
+  await page.getByTitle("New terminal or file").click();
+  await page.getByRole("menuitem", { name: "Terminal" }).click();
+  const tab = page.getByRole("tablist").getByRole("tab", { name: "fix-login" });
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  return tab;
+}
+
+/** What the service would say: agent `id` in terminal 1, in `state`, with `alert` or none. */
+const status = (page: Page, state: string, alert: string | null) =>
+  page.evaluate(
+    async ({ state, alert }) => {
+      const [reduce, mock] = ["/src/reduce.ts", "/src/transport/mock.ts"];
+      const { apply } = await import(/* @vite-ignore */ reduce);
+      const { agentStatus } = await import(/* @vite-ignore */ mock);
+      apply({ type: "agent_state", id: "a", ...agentStatus(state, null, 0, alert), subagents: [] });
+    },
+    { state, alert },
+  );
+
+/** The properties the animations running on `el` change, by animation name. */
+const animated = (el: Locator) =>
+  el.evaluate((node) =>
+    node.getAnimations().map((a) => ({
+      name: (a as CSSAnimation).animationName,
+      props: ((a.effect as KeyframeEffect).getKeyframes() ?? []).flatMap((f) =>
+        Object.keys(f).filter(
+          (k) => !["offset", "easing", "composite", "computedOffset"].includes(k),
+        ),
+      ),
+      state: a.playState,
+    })),
+  );
+
+for (const reduced of [false, true]) {
+  test(`animations: a tab's cell arrives once, only for a status with an alert${reduced ? ", by its opacity under reduced motion" : ""}`, async ({
+    page,
+  }) => {
+    if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
+    await oneTerminal(page);
+    await page.evaluate(async (reduce) => {
+      const { apply } = await import(/* @vite-ignore */ reduce);
+      apply({
+        type: "agent_detected",
+        channel: 1,
+        id: "a",
+        project: null,
+        worktree: null,
+        cwd: null,
+      });
+    }, "/src/reduce.ts");
+    const cell = page.getByRole("tablist").locator(".state-icon");
+    // The first state, and one that changes with no alert: drawn at once.
+    await status(page, "working", null);
+    await expect(cell).toHaveAttribute("data-state", "working");
+    await expect(cell).not.toHaveAttribute("data-arrive");
+    // Out of focus too, a call arrives: 140 ms of `--ease-out`, scale and opacity (opacity only
+    // reduced), then still.
+    await focus(page, "blur");
+    await status(page, "waiting_permission", "action");
+    await expect(cell).toHaveAttribute("data-arrive", "true");
+    const style = await cell.evaluate((node) => {
+      const s = getComputedStyle(node);
+      return [
+        s.animationName,
+        s.animationDuration,
+        s.animationTimingFunction,
+        s.animationIterationCount,
+      ];
+    });
+    expect(style).toEqual([
+      reduced ? "arrive-still" : "arrive",
+      "0.14s",
+      "cubic-bezier(0.2, 0, 0, 1)",
+      "1",
+    ]);
+    const props = [...new Set((await animated(cell)).flatMap((a) => a.props))].sort();
+    expect(props).toEqual(reduced ? ["opacity"] : ["opacity", "scale"]);
+    await expect.poll(async () => (await animated(cell)).length).toBe(0);
+    // Answered: at once, nothing moves.
+    await focus(page, "focus");
+    await status(page, "working", null);
+    await expect(cell).toHaveAttribute("data-state", "working");
+    expect(await animated(cell)).toEqual([]);
+  });
+}
+
+test("animations: a program's progress fill steps by a transform; the terminal's scrollbar never fades", async ({
+  page,
+}) => {
+  const tab = await oneTerminal(page);
+  await page.keyboard.type("progress normal 20");
+  await page.keyboard.press("Enter");
+  const fill = tab.locator(".tab-progress-fill");
+  await expect(fill).toHaveCSS("transform", "matrix(0.2, 0, 0, 1, 0, 0)");
+  expect(
+    await fill.evaluate((node) => {
+      const s = getComputedStyle(node);
+      return [s.transitionProperty, s.transitionDuration, s.transitionTimingFunction];
+    }),
+  ).toEqual(["transform", "0.12s", "cubic-bezier(0.2, 0, 0, 1)"]);
+  // The scrollbar xterm shows after a scroll: no transition either way (33.23 Q8).
+  await page.evaluate(async (url) => {
+    const { terminal } = await import(/* @vite-ignore */ url);
+    const lines = Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\r\n");
+    await new Promise<void>((done) => terminal(1).write(lines, done));
+  }, "/src/terminals.ts");
+  const bar = page.locator(
+    ".terminal-pane:visible .xterm-scrollable-element > .scrollbar.vertical",
+  );
+  await expect(bar).toHaveCount(1);
+  await expect(bar).toHaveCSS("transition-duration", "0s");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(fill).toHaveCSS("transition-duration", "0s");
+});

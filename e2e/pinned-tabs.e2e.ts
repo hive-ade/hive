@@ -17,8 +17,8 @@ async function palette(page: Page, name: string) {
 }
 
 // Where the axe checks look: the pinned tabs and the open tab menu. Not the whole tab bar: its
-// tablist has held the tabs' × buttons and the New tab button since stage 1 (axe's
-// aria-required-children), which is not 29.2's.
+// tablist has held the tabs' × buttons since stage 1 (axe's aria-required-children; the New tab
+// button left it in 34.2), which is not 29.2's.
 const AXE_PINNED = ".tab[data-pinned]";
 const AXE_MENU = '[role="menu"]';
 

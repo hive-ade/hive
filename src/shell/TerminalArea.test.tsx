@@ -12,7 +12,7 @@ import {
 import type { Terminal } from "@xterm/xterm";
 import { asMac } from "../../test/mac";
 import { App } from "../App";
-import type { Agent, ProgressState } from "../protocol";
+import type { Agent, AgentState, Alert, ProgressState } from "../protocol";
 import { apply } from "../reduce";
 import { goToAgent } from "../shortcuts";
 import {
@@ -238,14 +238,15 @@ test("a program's progress shows on its tab until it clears or the terminal exit
       hint.getAttribute("aria-label"),
       hint.getAttribute("aria-valuenow"),
       hint.dataset.state ?? null,
-      hint.style.getPropertyValue("--progress-value"),
+      // The fill, scaled to the value (a transform, so a new value moves on the compositor).
+      (hint.querySelector(".tab-progress-fill") as HTMLElement).style.transform,
     ]);
   }
   expect(seen).toEqual([
-    ["Progress 40%", "40", "normal", "40%"],
-    ["Failed at 70%", "70", "error", "70%"],
-    ["Paused at 10%", "10", "paused", "10%"],
-    ["Busy", null, "indeterminate", "0%"],
+    ["Progress 40%", "40", "normal", "scaleX(0.4)"],
+    ["Failed at 70%", "70", "error", "scaleX(0.7)"],
+    ["Paused at 10%", "10", "paused", "scaleX(0.1)"],
+    ["Busy", null, "indeterminate", "scaleX(0)"],
   ]);
   progress("none");
   expect(bar1()).toBeNull();
@@ -299,6 +300,43 @@ test("a tab running Claude shows the agent's state and its session's name", () =
   act(() => apply({ type: "agent_removed", channel: 4, id: "s" }));
   expect(tab().querySelector(".tab-name")?.textContent).toBe("fix-login");
   expect(useHive.getState().agentTitles).toEqual({});
+});
+
+test("an agent's cell on its tab arrives only for a status with the service's alert (33.23)", () => {
+  const state = (s: AgentState, alert: Alert | null = null, extra = {}) =>
+    act(() =>
+      apply({
+        type: "agent_state",
+        id: "a",
+        ...agentStatus(s, null, 0, alert),
+        subagents: [],
+        ...extra,
+      }),
+    );
+  const cell = () => bar().getByRole("tab").querySelector(".state-icon") as Element;
+  // A status that already carries an alert when the tab is first drawn does not arrive.
+  act(() => addTab(5, fixLogin.path));
+  const agent = { type: "agent_detected", channel: 5, id: "a", project: shop.id } as const;
+  act(() => apply({ ...agent, worktree: fixLogin.id, cwd: fixLogin.path }));
+  state("waiting_permission", "action");
+  show();
+  expect(cell().hasAttribute("data-arrive")).toBe(false);
+  // Working again: at once. Asking again, with an alert: a new cell, which arrives.
+  state("working");
+  expect(cell().hasAttribute("data-arrive")).toBe(false);
+  state("error", "action");
+  const called = cell();
+  expect([called.getAttribute("data-state"), called.hasAttribute("data-arrive")]).toEqual([
+    "error",
+    true,
+  ]);
+  // An interrupted wait carries no alert: at once, the same cell redrawn (no new arrival).
+  state("waiting_you", null, { interrupted: true });
+  expect([cell(), cell().getAttribute("data-state")]).toEqual([called, "waiting_you"]);
+  // A second call is a new cell, which arrives again.
+  state("waiting_permission", "action");
+  expect(cell()).not.toBe(called);
+  expect(cell().hasAttribute("data-arrive")).toBe(true);
 });
 
 test("the close button ends the terminal and removes its tab", () => {
@@ -756,4 +794,43 @@ test("a tab dragged onto the terminals highlights the pane it would take and tak
   // A drop with nothing dragged does nothing.
   drag("drop", host, 150);
   expect(useHive.getState().splits).toEqual([{ left: 3, right: 1 }]);
+});
+
+test("a tab dropped on the bar past the last tab, or on +, goes to the end (34.2)", () => {
+  show();
+  act(() => {
+    for (const id of [1, 2, 3]) addTab(id, fixLogin.path);
+  });
+  const order = () => {
+    const s = useHive.getState();
+    return tabsModule.barItems(s).map((item) => tabsModule.barKey(s, item));
+  };
+  const [one, two, three] = order();
+  const data = { setData() {}, effectAllowed: "", dropEffect: "" };
+  const drag = (type: "dragStart" | "dragOver" | "drop", el: HTMLElement) => {
+    const event = createEvent[type](el);
+    Object.assign(event, { dataTransfer: data });
+    fireEvent(el, event);
+    return event;
+  };
+  const tab = (i: number) => bar().getAllByRole("tab")[i]?.closest(".tab") as HTMLElement;
+  const plus = screen.getByRole("button", { name: "New terminal or file" });
+  const strip = plus.parentElement as HTMLElement;
+  // "+" sits on the bar, outside the tablist.
+  expect(bar().queryByRole("button", { name: "New terminal or file" })).toBeNull();
+  drag("dragStart", tab(0));
+  expect(drag("dragOver", plus).defaultPrevented).toBe(true);
+  drag("drop", plus);
+  expect(order()).toEqual([two, three, one]);
+  fireEvent.dragEnd(tab(2));
+  drag("dragStart", tab(0));
+  expect(drag("dragOver", strip).defaultPrevented).toBe(true);
+  drag("drop", strip);
+  expect(order()).toEqual([three, one, two]);
+  fireEvent.dragEnd(tab(2));
+  // On a tab, the tab's own drop decides (here before it), not the bar's beneath it.
+  drag("dragStart", tab(2));
+  drag("drop", tab(0));
+  expect(order()).toEqual([two, three, one]);
+  fireEvent.dragEnd(tab(0));
 });

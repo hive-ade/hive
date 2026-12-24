@@ -36,21 +36,24 @@ test("states: every agent and subagent shows the state cell the service sent", a
     ["tree-row agent", "working", "Claude", "14px", "14px"],
     ["tree-row agent", "idle", "Claude", "14px", "14px"],
   ]);
-  // Colors come from the state tokens; only alerting states color the agent's state name.
+  // The cells take the state tokens; the names do not (R, 34.1): a state that needs the user
+  // names itself in the text's ink, the others in the quiet one.
   const permission = tree.locator(".tree-row.agent .state-label[data-state=waiting_permission]");
-  await expect(permission).toHaveCSS("color", "rgb(222, 193, 132)");
+  await expect(permission).toHaveCSS("color", "rgb(220, 224, 229)");
   const working = tree.locator(".tree-row.agent .state-label[data-state=working]");
-  await expect(working).toHaveCSS("color", "rgb(169, 175, 188)");
+  await expect(working).toHaveCSS("color", "rgb(154, 158, 171)");
   // Working's core breathes, in its state's color, on a subagent's line too.
   const breathing = tree.locator(".tree-row.agent .state-icon[data-state=working]");
-  await expect(breathing.locator(".cell-core")).toHaveCSS("animation-name", "cell-breathe");
+  await expect(breathing.locator(".cell-breath")).toHaveCSS("animation-name", "cell-breath");
   await expect(breathing).toHaveCSS("color", "rgb(116, 173, 232)");
   const subWorking = tree.locator(".subagent-line .state-icon[data-state=working]").first();
   await expect(subWorking).toHaveCSS("color", "rgb(116, 173, 232)");
-  // After the state's name: the time in it and what the agent is doing, muted, on one line.
-  const meta = permission.locator("xpath=..").locator(".state-meta");
-  await expect(meta).toHaveText(/^\d+m · Editing src\/auth\/login\.ts$/);
-  await expect(meta).toHaveCSS("white-space", "nowrap");
+  // After the state's name: what the agent is doing, then the time in it at the right, on one
+  // line (the row's second, 34.1).
+  const line = permission.locator("xpath=..");
+  await expect(line.locator(".state-activity")).toHaveText("Editing src/auth/login.ts");
+  await expect(line.locator(".state-activity")).toHaveCSS("white-space", "nowrap");
+  await expect(line.locator(".state-time")).toHaveText(/^\d+m$/);
 });
 
 test("states: a subagent is one quiet line under its agent that does nothing when clicked", async ({
@@ -70,7 +73,7 @@ test("states: a subagent is one quiet line under its agent that does nothing whe
   expect(lineBox?.height).toBe(18);
   expect(agentBox?.height).toBeGreaterThan(18);
   await expect(line).toHaveCSS("font-size", "11px");
-  const muted = await agent.locator(".state-meta").evaluate((el) => getComputedStyle(el).color);
+  const muted = await agent.locator(".state-activity").evaluate((el) => getComputedStyle(el).color);
   await expect(line).toHaveCSS("color", muted);
   // No hover state, nothing to focus, and a click or a right-click changes nothing.
   const current = page.locator("[aria-current=true]");
@@ -95,7 +98,9 @@ test("states: collapsed nodes show the most urgent state inside; F8 walks the pe
   const tree = page.getByRole("navigation", { name: "Projects" });
   const chip = page.getByRole("button", { name: "3 pending: notifications" });
   await expect(chip).toBeVisible();
-  await expect(chip).toHaveCSS("color", "rgb(222, 193, 132)");
+  // Agents wait: the bell in amber (One Dark's permission colour), its count in ink (34.1).
+  await expect(chip.locator("svg")).toHaveCSS("color", "rgb(222, 193, 132)");
+  await expect(chip.locator(".pending-count")).toHaveCSS("color", "rgb(220, 224, 229)");
 
   // Collapsed: the project shows waiting for permission (a subagent's, via its agent).
   await tree.getByRole("button", { name: "Collapse shop" }).click();
@@ -139,12 +144,13 @@ test("states: a subagent's own worktree has no row; its path is the line's toolt
     .evaluateAll((els) =>
       els.map((el) => [getComputedStyle(el).paddingLeft, getComputedStyle(el, "::before").height]),
     );
+  // 52px inside the tree's 4px inset (34.1): the text where it was.
   expect(lines).toEqual([
-    ["56px", "18px"],
-    ["56px", "9px"],
-    ["56px", "18px"],
-    ["56px", "9px"],
-    ["56px", "9px"],
+    ["52px", "18px"],
+    ["52px", "9px"],
+    ["52px", "18px"],
+    ["52px", "9px"],
+    ["52px", "9px"],
   ]);
 });
 
@@ -185,10 +191,10 @@ test("states: a seen and an unseen agent waiting for you side by side, dark and 
   };
   for (const [theme, [you, text, text2, text3]] of Object.entries(themes)) {
     await pickTheme(page, theme === "light" ? "one-light" : "one-dark");
-    // Unseen: its state's colour, highlighted title, the usual state name.
+    // Unseen: its state's colour, highlighted title, the state's name in ink (it waits, 34.1).
     await expect(unseen.locator(".state-icon")).toHaveCSS("color", you);
     await expect(unseen.locator(".label")).toHaveCSS("color", text);
-    await expect(unseen.locator(".state-label")).toHaveCSS("color", text2);
+    await expect(unseen.locator(".state-label")).toHaveCSS("color", text);
     // Seen: cell and "waiting for you" in the muted text color, the title not highlighted.
     await expect(seen.locator(".state-icon")).toHaveCSS("color", text3);
     await expect(seen.locator(".label")).toHaveCSS("color", text2);

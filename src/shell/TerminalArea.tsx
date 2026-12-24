@@ -94,7 +94,7 @@ import { FilePresence, TerminalPresence } from "./Presence";
 import { PluginIcon } from "./pluginIcons";
 import { closeFile, FileView } from "./RightPanel";
 import { ResizeHandle } from "./resize";
-import { StateCell, StateLegend } from "./StateCell";
+import { StateCell, StateLegend, useArrival } from "./StateCell";
 import { TerminalSearch } from "./TerminalSearch";
 import { ContextMenu } from "./WorktreeMenu";
 
@@ -231,6 +231,9 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
   const name = useHive((s) => worktreeAt(s, tab.cwd)?.worktree.name ?? tab.cwd);
   const agent = useHive((s) => Object.values(s.agents).find((a) => a.terminal === tab.id)?.id);
   const agentState = useHive((s) => (agent ? (s.agentStates[agent]?.state ?? "idle") : null));
+  // Its cell arrives on each of the service's calls (33.23).
+  const call = useHive((s) => (agent ? s.agentCalls[agent] : undefined));
+  const calls = useArrival(agentState ?? undefined, call);
   const seen = useHive((s) => muted(agent ? s.agentStates[agent] : null));
   const title = useHive((s) => (agent ? s.agentTitles[agent] : undefined));
   const label = title ?? name;
@@ -256,7 +259,7 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
       onClose={() => closeTerminal(tab.id)}
     >
       {pair?.side === "left" && <SquareSplitHorizontalIcon className="tab-split" {...ICON} />}
-      {agentState && <StateCell state={agentState} muted={seen} />}
+      {agentState && <StateCell key={calls} state={agentState} muted={seen} arrive={calls > 0} />}
       <span className="tab-name" data-agent={title ? true : undefined}>
         {label}
       </span>
@@ -268,12 +271,12 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
       {state?.progress && <ProgressHint {...state.progress} />}
       <TerminalPresence id={state?.shared} />
       {state?.driving && !state.driving.you && (
-        <span className="tab-badge" title={`${state.driving.name} is driving this terminal`}>
+        <span className="tab-note" title={`${state.driving.name} is driving this terminal`}>
           {state.driving.name} is typing
         </span>
       )}
       {state?.exited && (
-        <span className="tab-badge" title={`Exit code: ${state.code ?? "none (killed)"}`}>
+        <span className="tab-note" title={`Exit code: ${state.code ?? "none (killed)"}`}>
           exited
         </span>
       )}
@@ -304,8 +307,12 @@ function ProgressHint({ state, value }: { state: ProgressState; value: number })
       aria-valuenow={busy ? undefined : value}
       title={label}
       data-state={state}
-      style={{ "--progress-value": `${value}%` } as CSSProperties}
-    />
+    >
+      <span
+        className="tab-progress-fill"
+        style={{ transform: `scaleX(${busy ? 0 : value / 100})` }}
+      />
+    </span>
   );
 }
 
@@ -797,7 +804,7 @@ function NewTabButton({ worktree }: { worktree: string | null }) {
       <button
         ref={setPlus}
         type="button"
-        className="ghost"
+        className="ghost new-tab"
         title="New terminal or file"
         aria-label="New terminal or file"
         aria-haspopup="menu"
@@ -886,13 +893,10 @@ export function TerminalArea() {
       onPointerDownCapture={endRestore}
       onKeyDownCapture={endRestore}
     >
-      <div className="bar">
-        <div
-          className="tabs"
-          role="tablist"
-          aria-label="Open terminals and files"
-          {...drag.end(keys.at(-1))}
-        >
+      {/* A drop on the bar's empty part, past the last tab, moves a tab to the end. Only the tabs
+          are the tablist's (WAI-ARIA): "+" follows it, and stays in view while the tabs scroll. */}
+      <div className="bar" {...drag.end(keys.at(-1))}>
+        <div className="tabs" role="tablist" aria-label="Open terminals and files">
           {items.map((item, i) => {
             const key = keys[i] as string;
             return "path" in item ? (
@@ -904,8 +908,8 @@ export function TerminalArea() {
           {viewTabs.map((tab) => (
             <PluginTab key={viewTabKey(tab)} tab={tab} />
           ))}
-          <NewTabButton worktree={selected} />
         </div>
+        <NewTabButton worktree={selected} />
       </div>
       {menu &&
         (typeof menu.tab === "number" ? (

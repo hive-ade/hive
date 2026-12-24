@@ -1,3 +1,4 @@
+import { WifiSlashIcon } from "@phosphor-icons/react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { joinedName } from "../protocol";
 import {
@@ -98,8 +99,9 @@ export const hostStatus = (
 
 /**
  * The status bar's one host item, once a host is added (27.8): "3 hosts", or how many are down
- * ("1 of 3 hosts down", in the warning colour) or still connecting; this Mac's service's state
- * instead while it is not connected. Its dot is the worst link's.
+ * ("1 of 3 hosts down", a warning) or still connecting; this Mac's service's state instead while
+ * it is not connected. Its dot is the worst link's, drawn as that link's row draws it in the
+ * popover: a host that gave up (disconnected) over one still reconnecting.
  */
 export function hostsSummary(
   local: Connection["status"],
@@ -112,8 +114,12 @@ export function hostsSummary(
   const all = Object.values(links);
   const n = all.length;
   const of = (count: number) => (n === 1 ? "1 host" : `${count} of ${n} hosts`);
-  const down = all.filter(hostProblem).length;
-  if (down > 0) return { text: `${of(down)} down`, status: "disconnected", warning: true };
+  const down = all.filter(hostProblem);
+  if (down.length > 0) {
+    const gone = down.some((link) => link.state === "disconnected");
+    const status = gone ? "disconnected" : "reconnecting";
+    return { text: `${of(down.length)} down`, status, warning: true };
+  }
   const up = all.filter(comingUp).length;
   if (up > 0) return { text: `${of(up)} connecting`, status: "connecting", warning: false };
   return { text: n === 1 ? "1 host" : `${n} hosts`, status: "connected", warning: false };
@@ -408,7 +414,8 @@ export function HostDown() {
   if (host === null) return null;
   return (
     <div className="host-down" role="status">
-      <span>Reconnecting to {host}…</span>
+      <WifiSlashIcon size={14} aria-hidden="true" />
+      <span className="host-down-text">Reconnecting to {host}…</span>
       <button
         type="button"
         className="ghost host-action"

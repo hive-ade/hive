@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, spyOn, test } from "bun:test";
 import { renderHook } from "@testing-library/react";
 import { notice, noticeKind } from "../test/notice";
 import type { AgentState, FileText, ServiceMessage, ShareRole, WorktreeStatus } from "./protocol";
@@ -107,6 +107,43 @@ test("disconnected keeps the reason; unknown messages change nothing", () => {
   });
   apply({ type: "agent" } as unknown as ServiceMessage);
   expect(useHive.getState()).toEqual(before);
+});
+
+test("a call (33.23) numbers each alerted state, kept by agent until it goes", () => {
+  const send = (id: string, ...status: Parameters<typeof agentStatus>) =>
+    apply({ type: "agent_state", id, ...agentStatus(...status), subagents: [] });
+  const calls = () => {
+    const { callSeq, agentCalls } = useHive.getState();
+    return { callSeq, agentCalls };
+  };
+  expect(calls()).toEqual({ callSeq: 0, agentCalls: {} });
+  send("a", "waiting_permission", null, 0, "action");
+  expect(calls()).toEqual({ callSeq: 1, agentCalls: { a: 1 } });
+  // No alert: no call.
+  send("b", "working");
+  send("a", "working");
+  expect(calls()).toEqual({ callSeq: 1, agentCalls: { a: 1 } });
+  send("b", "waiting_you", null, 0, "finished");
+  send("a", "error", null, 0, "action");
+  expect(calls()).toEqual({ callSeq: 3, agentCalls: { a: 3, b: 2 } });
+  // An agent that goes takes its call with it; the count goes on.
+  apply({ type: "agent_removed", channel: 1, id: "a" });
+  expect(calls()).toEqual({ callSeq: 3, agentCalls: { b: 2 } });
+  send("c", "waiting_answer", null, 0, "action");
+  expect(calls()).toEqual({ callSeq: 4, agentCalls: { b: 2, c: 4 } });
+});
+
+test("the service's loss keeps its first moment until it answers again (34.1)", () => {
+  const now = spyOn(Date, "now").mockReturnValue(1000);
+  apply({ type: "disconnected", reason: "gone", bundled: true });
+  now.mockReturnValue(5000);
+  apply({ type: "disconnected", reason: "gone", bundled: true });
+  expect(useHive.getState().serviceLostAt).toBe(1000);
+  apply({ type: "welcome", version: "0.1.0", distro: null });
+  expect(useHive.getState().serviceLostAt).toBeNull();
+  apply({ type: "disconnected", reason: "gone", bundled: true });
+  expect(useHive.getState().serviceLostAt).toBe(5000);
+  now.mockRestore();
 });
 
 test("terminal messages update only their terminal", () => {

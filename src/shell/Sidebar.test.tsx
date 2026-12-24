@@ -94,6 +94,31 @@ test("a project whose worktrees cannot be listed says why", () => {
   expect(tree().querySelector(".tree-error")?.textContent).toBe(error);
 });
 
+test("with no project the tree says how to add one; with no service, what it waits for (34.1)", () => {
+  render(<App />);
+  const empty = () => tree().querySelector(".hint");
+  expect(empty()?.textContent).toBe("Projects show once the service connects");
+  act(() => {
+    apply({ type: "welcome", version: "0.1.0", distro: null });
+    apply({ type: "projects", projects: [] });
+  });
+  expect(empty()?.className).toBe("hint tree-empty");
+  expect(
+    [...(empty()?.children ?? [])].map((c) => [c.textContent, c.querySelector("kbd")?.textContent]),
+  ).toEqual([
+    ["No projects", undefined],
+    ["Add a repository with ProjectCtrl+Shift+O", "Ctrl+Shift+O"],
+  ]);
+  // A Viewer of a teammate's Hive adds none: only what it is.
+  act(() => {
+    useHive.setState({
+      host: "alice",
+      links: { alice: { state: "connected", since: 0, owner: "alice", you: { role: "viewer" } } },
+    } as never);
+  });
+  expect(empty()?.textContent).toBe("No projects");
+});
+
 test("refresh asks the service for the projects again", () => {
   const list = spyOn(transport, "listProjects");
   render(<App />);
@@ -132,14 +157,14 @@ test("an agent shows under the worktree it was placed in and shows its tab when 
     ["tree-row project", "shop"],
     ["tree-row worktree", "main"],
     ["tree-row worktree", "fix-login↑3↓1+4−1"],
-    ["tree-row agent", "idleClaudeidle"],
-    ["tree-row agent", "idleClaudeidle"],
+    ["tree-row agent", "Claudeidle"],
+    ["tree-row agent", "Claudeidle"],
     ["tree-row worktree", "feat-checkout↑1+48−2"],
   ]);
   const [agent, orphan] = screen.getAllByRole("button", { name: "idle Claude" });
   // Just the state and the name: no provider icon before the title.
   expect(agent.querySelectorAll("svg")).toHaveLength(1);
-  expect(agent.querySelector("svg")?.classList.contains("state-icon")).toBe(true);
+  expect(agent.querySelector("svg")?.parentElement?.classList.contains("state-icon")).toBe(true);
   expect(agent.parentElement?.getAttribute("title")).toBe(`${fixLogin.path}/src`);
   expect(agent.getAttribute("aria-current")).toBe("false");
   fireEvent.click(agent);
@@ -341,13 +366,21 @@ test("rows show the time in the state and the activity, all ticking on one timer
         ],
       });
     });
-    const meta = () => [...tree().querySelectorAll(".state-meta")].map((m) => m.textContent);
+    // After the state's name: what it is doing, then the time in the state.
+    const meta = () =>
+      [...tree().querySelectorAll(".state-line")].map((line) =>
+        [...line.querySelectorAll(".state-activity, .state-time")]
+          .map((m) => m.textContent)
+          .join(" · "),
+      );
     // A subagent's line: its type, its activity (none while idle), then its time.
     const lines = () =>
       [...tree().querySelectorAll(".subagent-line")].map((l) =>
-        [...l.querySelectorAll("span")].map((s) => `${s.className}=${s.textContent}`),
+        [...l.querySelectorAll(":scope > span:not(.state-icon)")].map(
+          (s) => `${s.className}=${s.textContent}`,
+        ),
       );
-    expect(meta()).toEqual(["2m · Editing src/x.ts"]);
+    expect(meta()).toEqual(["Editing src/x.ts · 2m"]);
     expect(lines()).toEqual([
       ["subagent-type=Explore", "subagent-activity=Reading src/y.ts", "subagent-time=5s"],
       ["subagent-type=Plan", "subagent-time=1m"],
@@ -355,7 +388,7 @@ test("rows show the time in the state and the activity, all ticking on one timer
     expect(ticks()).toHaveLength(1);
     clock.mockReturnValue(now + 3_600_000);
     act(() => (ticks()[0][0] as () => void)());
-    expect(meta()).toEqual(["1h · Editing src/x.ts"]);
+    expect(meta()).toEqual(["Editing src/x.ts · 1h"]);
     expect(lines().map((l) => l.at(-1))).toEqual(["subagent-time=1h", "subagent-time=1h"]);
     // Hidden, the timer stops (D18.11); shown again, the rows catch up at once on a new one.
     act(() => setVisible(false));
@@ -364,7 +397,7 @@ test("rows show the time in the state and the activity, all ticking on one timer
     expect(ticks()).toHaveLength(1);
     clock.mockReturnValue(now + 7_200_000);
     act(() => setVisible(true));
-    expect(meta()).toEqual(["2h · Editing src/x.ts"]);
+    expect(meta()).toEqual(["Editing src/x.ts · 2h"]);
     expect(ticks()).toHaveLength(2);
     // The context used shows once the service sent it, on the agent's row only.
     const ctx = () => [...tree().querySelectorAll(".state-ctx")].map((m) => m.textContent);
@@ -424,7 +457,7 @@ test("a tick renders only the rows whose time text changed (19.15)", () => {
       state(300_000, 300_000);
     });
     const times = () =>
-      [...tree().querySelectorAll(".state-meta, .subagent-time")].map((m) => m.textContent);
+      [...tree().querySelectorAll(".state-time, .subagent-time")].map((m) => m.textContent);
     // Both at 5 minutes: 30 ticks change no text, so nothing renders.
     commits = 0;
     for (let i = 0; i < 30; i++) act(() => jest.advanceTimersByTime(1000));
@@ -707,19 +740,20 @@ test("an agent's background commands are quiet lines after its subagents until t
       l.querySelector(".subagent-activity")?.textContent,
       l.querySelector(".subagent-time")?.textContent,
       l.title,
-      l.hasAttribute("data-ended"),
+      l.dataset.ended ?? null,
       l.hasAttribute("data-failed"),
     ]);
   expect(lines()).toEqual([
-    [null, "Start the dev server", "2m", "dev --watch", false, false],
-    ["Explore", "tests --watch", "2m", "tests --watch", false, false],
-    ["subagent", "Background command", "2m", "", false, false],
-    [null, "Monitor", "2m", "", false, false],
-    [null, "ok --watch", "done", "ok --watch", true, false],
-    [null, "stop --watch", "stopped", "stop --watch", true, false],
-    [null, "left --watch", "ended", "left --watch", true, false],
-    [null, "bad --watch", "exit 3", "bad --watch", true, true],
-    [null, "err --watch", "failed", "err --watch", true, true],
+    [null, "Start the dev server", "2m", "dev --watch", null, false],
+    ["Explore", "tests --watch", "2m", "tests --watch", null, false],
+    ["subagent", "Background command", "2m", "", null, false],
+    [null, "Monitor", "2m", "", null, false],
+    // How it ended, for the style: only a stopped one is struck (34.1).
+    [null, "ok --watch", "done", "ok --watch", "completed", false],
+    [null, "stop --watch", "stopped", "stop --watch", "stopped", false],
+    [null, "left --watch", "ended", "left --watch", "unknown", false],
+    [null, "bad --watch", "exit 3", "bad --watch", "completed", true],
+    [null, "err --watch", "failed", "err --watch", "failed", true],
   ]);
   // After the subagent's line, in the same list; nothing in it takes the focus.
   const all = [...tree().querySelectorAll(".subagent-line")];
@@ -897,7 +931,7 @@ test("a hook event re-renders only its own agent's row, not other worktrees' row
     act(() => apply({ type: "agent_state", id: "s1", ...agentStatus("working"), subagents: [] }));
     expect(branch).not.toHaveBeenCalled();
     expect(state).toHaveBeenCalledTimes(1);
-    expect(state.mock.calls[0]?.[0]).toEqual({ state: "working", muted: false });
+    expect(state.mock.calls[0]?.[0]).toEqual({ state: "working", muted: false, arrive: false });
     // A status for one worktree re-renders that row only.
     const status = {
       changes: 1,
@@ -1022,4 +1056,114 @@ test("a shared service's terminals show under their worktree, tagged with their 
   // Only a worktree's own.
   expect(sharedIn(MOCK_SHARED_TERMINALS.slice(), main)).toEqual([]);
   closeTerminal(42);
+});
+
+test("an agent's cell arrives once on each of the service's calls, and only then (33.23)", () => {
+  render(<App />);
+  const [main, fixLogin] = shop.worktrees;
+  const at = (w: typeof main) => ({ project: shop.id, worktree: w.id, cwd: w.path });
+  const send = (id: string, ...status: Parameters<typeof agentStatus>) =>
+    act(() => apply({ type: "agent_state", id, ...agentStatus(...status), subagents: [] }));
+  act(() => {
+    apply({ type: "projects", projects: [shop] });
+    apply({ type: "agent_detected", channel: 1, id: "s1", ...at(fixLogin) });
+    apply({ type: "agent_detected", channel: 2, id: "s2", ...at(fixLogin) });
+  });
+  const cell = (id: string) =>
+    [...tree().querySelectorAll(".tree-row.agent")][id === "s1" ? 0 : 1]?.querySelector(
+      ".state-icon",
+    ) as HTMLElement;
+  // A first state, with no alert, is drawn still.
+  send("s1", "working");
+  send("s2", "waiting_you");
+  expect(cell("s1").dataset.arrive).toBeUndefined();
+  expect(cell("s2").dataset.arrive).toBeUndefined();
+  // The service's call: the cell is a new one, marked to arrive.
+  const before = cell("s1");
+  send("s1", "waiting_permission", null, 0, "action");
+  expect(cell("s1").dataset.arrive).toBe("true");
+  expect(cell("s1")).not.toBe(before);
+  // Another agent's call moves nothing here; a later message without an alert keeps the cell.
+  const arrived = cell("s1");
+  send("s2", "error", null, 0, "action");
+  expect(cell("s1")).toBe(arrived);
+  expect(cell("s2").dataset.arrive).toBe("true");
+  send("s1", "waiting_permission", "Bash");
+  expect(cell("s1")).toBe(arrived);
+  // From one pending state to another, a new call: it arrives again.
+  send("s1", "error", null, 0, "action");
+  expect(cell("s1")).not.toBe(arrived);
+  expect(cell("s1").dataset.arrive).toBe("true");
+  // A change away from the user (answered) and an interrupt carry no alert: at once.
+  const last = cell("s1");
+  send("s1", "working");
+  expect(cell("s1")).toBe(last);
+  send("s1", "waiting_you");
+  expect(cell("s1")).toBe(last);
+  expect(useHive.getState().agentCalls).toEqual({ s1: 3, s2: 2 });
+  expect(useHive.getState().callSeq).toBe(3);
+  // Collapsed and opened again, the rows mount anew: nothing arrives.
+  fireEvent.click(screen.getByRole("button", { name: "Collapse fix-login" }));
+  fireEvent.click(screen.getByRole("button", { name: "Expand fix-login" }));
+  expect(cell("s1").dataset.arrive).toBeUndefined();
+  expect(cell("s2").dataset.arrive).toBeUndefined();
+  // An agent that leaves takes its calls with it.
+  act(() => apply({ type: "agent_removed", id: "s2", channel: 2 }));
+  expect(useHive.getState().agentCalls).toEqual({ s1: 3 });
+});
+
+test("a collapsed node's cell arrives only when a call changes what it shows (33.23)", () => {
+  render(<App />);
+  const [main, fixLogin] = shop.worktrees;
+  const at = (w: typeof main) => ({ project: shop.id, worktree: w.id, cwd: w.path });
+  const send = (id: string, ...status: Parameters<typeof agentStatus>) =>
+    act(() => apply({ type: "agent_state", id, ...agentStatus(...status), subagents: [] }));
+  act(() => {
+    apply({ type: "projects", projects: [shop] });
+    apply({ type: "agent_detected", channel: 1, id: "s1", ...at(fixLogin) });
+    apply({ type: "agent_detected", channel: 2, id: "s2", ...at(fixLogin) });
+  });
+  send("s1", "waiting_permission", null, 0, "action");
+  send("s2", "working");
+  fireEvent.click(screen.getByRole("button", { name: "Collapse fix-login" }));
+  const rollup = () =>
+    screen
+      .getByRole("button", { name: /^fix-login/ })
+      .closest(".tree-row")
+      ?.querySelector(".state-icon") as HTMLElement;
+  // Collapsing draws it still, though its agent's call was the last.
+  expect(rollup().dataset.state).toBe("waiting_permission");
+  expect(rollup().dataset.arrive).toBeUndefined();
+  // A call behind the one it shows (less urgent) moves nothing.
+  const still = rollup();
+  send("s2", "waiting_you", null, 0, "finished");
+  expect(rollup()).toBe(still);
+  expect(rollup().dataset.state).toBe("waiting_permission");
+  // The agent it shows is answered: the other one shows now, with no new call, at once.
+  send("s1", "working");
+  expect(rollup().dataset.state).toBe("waiting_you");
+  expect(rollup()).toBe(still);
+  expect(rollup().dataset.arrive).toBeUndefined();
+  // A call that makes it show another state: it arrives.
+  send("s1", "error", null, 0, "action");
+  expect(rollup().dataset.state).toBe("error");
+  expect(rollup().dataset.arrive).toBe("true");
+});
+
+test("a row keeps its new chat button shown while the focus goes to it, and lets it go (34.1)", () => {
+  render(<App />);
+  act(() => apply({ type: "projects", projects: MOCK_REPOS }));
+  const plus = screen.getByRole("button", { name: "New chat in fix-login" });
+  const row = plus.closest(".tree-row") as HTMLElement;
+  const main = row.querySelector(".row-main") as HTMLElement;
+  fireEvent.focusOut(main, { relatedTarget: plus });
+  expect(row.hasAttribute("data-plus")).toBe(true);
+  fireEvent.focusOut(plus, { relatedTarget: document.body });
+  expect(row.hasAttribute("data-plus")).toBe(false);
+  // Another row's button is not this row's.
+  const other = screen.getAllByRole("button", { name: "New chat in main" })[0];
+  fireEvent.focusOut(main, { relatedTarget: other });
+  expect(row.hasAttribute("data-plus")).toBe(false);
+  fireEvent.focusOut(main, { relatedTarget: null });
+  expect(row.hasAttribute("data-plus")).toBe(false);
 });

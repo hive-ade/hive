@@ -1,12 +1,11 @@
 import {
   AtIcon,
   BellIcon,
-  CheckIcon,
   GaugeIcon,
   GitMergeIcon,
   GitPullRequestIcon,
 } from "@phosphor-icons/react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useShortcut } from "../keymap";
 import { goToMention, mentionText, spaceName } from "../notify";
@@ -34,7 +33,7 @@ import { ICON, MaximizeIcon, MinimizeIcon, TerminalIcon, WindowCloseIcon } from 
 import { LayoutSlot } from "./LayoutSlot";
 import { TitlePresence } from "./Presence";
 import { useElapsed } from "./Sidebar";
-import { STATE_LABEL, StateCell } from "./StateCell";
+import { STATE_LABEL, StateCell, useArrival } from "./StateCell";
 import { UpdateSlot } from "./UpdateSlot";
 import { ContextMenu } from "./WorktreeMenu";
 
@@ -109,13 +108,18 @@ function WindowControls() {
 }
 
 /**
- * The bell, with the number of pending agents not seen yet (8.5). A click opens the inbox (6.5)
- * and marks every alert read and the pending agents seen, clearing the badge; an agent counts
- * again on a new alert. F8 (⇧⌘J on macOS) still goes to the next pending agent.
+ * The bell, with the number of pending agents not seen yet (8.5) and unread mentions (29.17). A
+ * click opens the inbox (6.5) and marks every alert read and the pending agents seen, clearing
+ * the count; an agent counts again on a new alert. F8 (⇧⌘J on macOS) still goes to the next
+ * pending agent. The bell is amber only while an agent waits (33.2 §5.1: amber is an agent that
+ * needs you, not a mention); the count arrives, as a call, when a call takes it from none
+ * (33.23).
  */
 function PendingBell() {
-  // The pending agents not seen yet and the unread mentions (29.17).
-  const count = useHive((s) => unseenPending(s) + unreadMentions(s));
+  const agents = useHive(unseenPending);
+  const count = agents + useHive(unreadMentions);
+  const seq = useHive((s) => s.callSeq);
+  const calls = useArrival(count > 0 ? "some" : "none", seq);
   // The bell itself, once rendered: the inbox hangs under it.
   const [bell, setBell] = useState<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
@@ -136,6 +140,7 @@ function PendingBell() {
         type="button"
         className="pending-bell"
         data-pending={count > 0}
+        data-waiting={agents > 0 || undefined}
         title={next ? `${label} (${next}: next pending)` : label}
         aria-label={label}
         aria-haspopup="menu"
@@ -143,7 +148,11 @@ function PendingBell() {
         onClick={toggle}
       >
         <BellIcon size={16} weight={count > 0 ? "fill" : "regular"} aria-hidden="true" />
-        {count > 0 && <span className="pending-count">{count}</span>}
+        {count > 0 && (
+          <span key={calls} className="pending-count" data-arrive={calls > 0 || undefined}>
+            {count}
+          </span>
+        )}
       </button>
       {open && bell && <Inbox bell={bell} onClose={close} />}
     </>
@@ -187,17 +196,49 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
     Object.values(s.links).some((link) => link.state === "connected" && link.shared),
   );
   const every = useHive((s) => s.alertEvery);
+  const next = useShortcut("next-pending");
+  // A row that comes while the list is open comes with its call: its cell arrives (33.23).
+  const calls = useHive((s) => s.agentCalls);
+  const [opened] = useState(() => useHive.getState().callSeq);
+  // Not items, so read with the menu: what is pending and the key, or that there is nothing.
+  const id = useId();
+  const empty = pending.length === 0 && mentions.length === 0 && inbox.length === 0;
   return (
-    <ContextMenu at={at} label="Notifications" onClose={onClose} anchor={bell} className="inbox">
+    <ContextMenu
+      at={at}
+      label="Notifications"
+      onClose={onClose}
+      anchor={bell}
+      className="inbox"
+      describedBy={empty ? `${id}-head ${id}-note` : `${id}-head`}
+    >
+      {/* What is pending now, and the key that goes to the next one (33.2 §5.3). */}
+      <div className="inbox-head" id={`${id}-head`}>
+        <span>{pending.length > 0 ? `${pending.length} pending` : "Nothing pending"}</span>
+        {next && (
+          <span className="inbox-next">
+            next pending <kbd>{next}</kbd>
+          </span>
+        )}
+      </div>
       {pending.map((a, i) => {
-        const state = states[a.id]?.state ?? "idle";
+        const status = states[a.id];
+        const state = status?.state ?? "idle";
+        const call = calls[a.id] ?? 0;
         return (
-          <button key={a.id} type="button" role="menuitem" onClick={go(a)}>
-            <StateCell state={state} />
+          <button
+            key={a.id}
+            type="button"
+            role="menuitem"
+            className="inbox-pending"
+            onClick={go(a)}
+          >
+            <StateCell key={call} state={state} arrive={call > opened} />
             <span className="label">{titles[a.id] ?? "Claude"}</span>
             <span className="inbox-meta">
               {[spaces[i], STATE_LABEL[state]].filter(Boolean).join(" · ")}
             </span>
+            {status && <Since at={status.since_ms} />}
           </button>
         );
       })}
@@ -298,10 +339,10 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
           </button>
         );
       })}
-      {pending.length === 0 && mentions.length === 0 && inbox.length === 0 && (
-        <button type="button" role="menuitem" disabled>
+      {empty && (
+        <p className="menu-note" id={`${id}-note`}>
           No notifications
-        </button>
+        </p>
       )}
       {shared && (
         <>
@@ -313,8 +354,11 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
             title="Off: only the agents of the terminals you drive, and of the person you follow"
             onClick={() => useHive.setState({ alertEvery: !every })}
           >
-            <CheckIcon size={14} weight="bold" aria-hidden="true" />
             <span className="label">Alert me for every shared agent</span>
+            {/* Said in words, so it reads as a choice when off too. */}
+            <span className="inbox-meta" aria-hidden="true">
+              {every ? "on" : "off"}
+            </span>
           </button>
         </>
       )}
@@ -325,6 +369,11 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
 /** How long ago an inbox item came: only this text renders on a tick, not the whole inbox. */
 function Ago({ at }: { at: number }) {
   return <>{`${useElapsed(at)} ago`}</>;
+}
+
+/** How long a pending agent has waited, as its row in the tree says it. */
+function Since({ at }: { at: number }) {
+  return <span className="inbox-since">{useElapsed(at)}</span>;
 }
 
 /**

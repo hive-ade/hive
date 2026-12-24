@@ -48,7 +48,10 @@ test("says when the service still uses the old folders, with why as its title (2
   render(<StatusBar />);
   const why = "cannot move Hive's files into /h/.hive (File exists)";
   act(() => apply({ type: "welcome", version: "0.1.0", distro: null, warning: why }));
-  expect(screen.getByText("Old folders in use").getAttribute("title")).toBe(why);
+  const note = screen.getByText("Old folders in use");
+  expect(note.getAttribute("title")).toBe(why);
+  // A warning glyph says it is one; the words stay in ink (34.1).
+  expect(note.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   act(() => apply({ type: "welcome", version: "0.1.0", distro: null, warning: null }));
   expect(screen.queryByText("Old folders in use")).toBeNull();
 });
@@ -277,7 +280,10 @@ test("the space's account that never logged in carries one mark, whose click log
     { config_dir: null, name: "Default", logged_in: def },
     { config_dir: "/w", name: "Work account", logged_in: work },
   ];
+  // A ring while it is logged in; none while it is not: it has no window to show (34.1).
+  expect(document.querySelector(".session-usage")).not.toBeNull();
   act(() => apply({ type: "claude_logins", logins: logins(false), claude: true }));
+  expect(document.querySelector(".session-usage")).toBeNull();
   // One mark right after the account's name, no text or "Log in…" button besides.
   expect(mark()?.getAttribute("aria-label")).toBe("Work account is not logged in: click to log in");
   expect(mark()?.previousElementSibling?.textContent).toBe("Work account");
@@ -310,6 +316,10 @@ test("the space's account that never logged in carries one mark, whose click log
     apply({ type: "claude_logins", logins: logins(true, false), claude: true });
   });
   expect(mark()?.getAttribute("aria-label")).toBe("Default is not logged in: click to log in");
+  // With no account set up there is no name and no mark to say why: the ring stays (34.1).
+  act(() => apply({ type: "settings", settings: DEFAULT_SETTINGS }));
+  expect(mark()).toBeNull();
+  expect(document.querySelector(".session-usage")).not.toBeNull();
   ask.mockRestore();
 });
 
