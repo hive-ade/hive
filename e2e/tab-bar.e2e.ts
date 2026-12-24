@@ -63,13 +63,14 @@ for (const theme of ["hive-dark", "hive-light", "one-dark", "one-light"]) {
   });
 }
 
-test("tab bar: under load the other tabs shrink, the open one keeps its name, then the strip scrolls", async ({
+test("tab bar: under load the other tabs shrink by their names only, the open one keeps its name, then the strip scrolls", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 600 });
   await page.goto("/");
   await terminals(page, 3);
   const strip = page.locator(".tabs");
+  const all = tabs(page).getByRole("tab");
   const widths = () =>
     page
       .locator(".tab")
@@ -77,12 +78,27 @@ test("tab bar: under load the other tabs shrink, the open one keeps its name, th
   const roomy = await widths();
   // Room for all: each as wide as its name.
   expect(new Set(roomy).size).toBe(1);
-  // Seven more: the inactive ones shrink to their least width before anything scrolls, while
+  // The first gets a label and a program's progress, the second ends (an exit clears a label):
+  // words that must stay whole however narrow their tabs get.
+  for (const [i, lines] of [
+    [0, ["hive badge deploy", "progress normal 40"]],
+    [1, ["exit"]],
+  ] as const) {
+    await all.nth(i).click();
+    for (const line of lines) {
+      await page.keyboard.type(line);
+      await page.keyboard.press("Enter");
+    }
+  }
+  await expect(all.nth(0)).toHaveAccessibleName("fix-login deploy 40");
+  await expect(all.nth(1)).toHaveAccessibleName("fix-login exited");
+  await all.nth(2).click();
+  // Nine more: the inactive ones shrink to their least width before anything scrolls, while
   // the open tab keeps its full width; "+" stays in view, outside the tablist.
   for (let i = 4; i <= 12; i++) {
     await plus(page).click();
     await page.getByRole("menuitem", { name: "Terminal" }).click();
-    await expect(tabs(page).getByRole("tab")).toHaveCount(i);
+    await expect(all).toHaveCount(i);
   }
   await expect(tabs(page).getByRole("button", { name: "New terminal or file" })).toHaveCount(0);
   const least = await page.evaluate(() =>
@@ -92,11 +108,44 @@ test("tab bar: under load the other tabs shrink, the open one keeps its name, th
   const active = await page
     .locator(".tab")
     .evaluateAll((els) => els.findIndex((el) => el.getAttribute("data-active") === "true"));
+  expect(active).toBe(11);
   expect(crowded[active]).toBe(roomy[0] as number);
-  for (const [i, width] of crowded.entries()) if (i !== active) expect(width).toBe(least);
+  for (const [i, width] of crowded.entries()) if (i > 1 && i !== active) expect(width).toBe(least);
+  // The labelled and the ended tab at their least: the name is cut, the chip, the progress and
+  // the note are whole, so those tabs are wider by them.
+  const parts = await page.locator(".tab").evaluateAll((all) =>
+    all.slice(0, 2).map((tab) => {
+      const label = tab.querySelector(".tab-label") as HTMLElement;
+      const name = tab.querySelector(".tab-name") as HTMLElement;
+      const edge = label.getBoundingClientRect().right;
+      const whole = [".label-badge", ".tab-progress", ".tab-note"].flatMap((sel) => {
+        const el = tab.querySelector(sel) as HTMLElement | null;
+        return el
+          ? [el.getBoundingClientRect().right <= edge && el.scrollWidth <= el.clientWidth]
+          : [];
+      });
+      return { cut: name.scrollHeight > name.clientHeight, whole };
+    }),
+  );
+  expect(parts).toEqual([
+    { cut: true, whole: [true, true] },
+    { cut: true, whole: [true] },
+  ]);
+  expect(crowded[0]).toBeGreaterThan(least);
+  expect(crowded[1]).toBeGreaterThan(least);
   const [scroll, client] = await strip.evaluate((el) => [el.scrollWidth, el.clientWidth]);
   expect(scroll).toBeGreaterThan(client);
   await expect(plus(page)).toBeInViewport();
+  // Its menu, by the side panel's edge, is above everything there (the panel's resize handle).
+  await plus(page).click();
+  for (const item of await page.getByRole("menuitem").all()) {
+    const box = await item.boundingBox();
+    const hit = await page.evaluate(
+      ({ x, y }) => document.elementFromPoint(x, y)?.closest('[role="menuitem"]')?.textContent,
+      { x: (box?.x ?? 0) + (box?.width ?? 0) - 2, y: (box?.y ?? 0) + (box?.height ?? 0) / 2 },
+    );
+    expect(hit).toBe(await item.textContent());
+  }
 });
 
 test('tab bar: "+" looks pressed while its menu is open', async ({ page }) => {

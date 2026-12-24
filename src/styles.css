@@ -957,10 +957,10 @@ button.presence-chip:focus-visible {
   background: var(--window);
 }
 
-/* Over the pane's top edge by its border, so the active tab covers that edge and joins the pane. */
+/* Over the pane's top edge by its border, so the active tab covers that edge and joins the pane.
+   Only the open tab (and a shown pair's) is raised over the pane: the bar is no stacking context,
+   so the "+" menu stays above the side panel's resize handle. */
 .terminals > .bar {
-  position: relative;
-  z-index: 1;
   margin-bottom: calc(-1 * var(--border-w));
   padding-left: var(--space-5);
 }
@@ -998,9 +998,10 @@ button.presence-chip:focus-visible {
   color: var(--text);
 }
 
+/* Under load a tab shrinks only by its name (`.tab-name`'s least width): its state cell, label
+   chip, progress and notes keep their size, so the content's own least width is the tab's. */
 .tab {
   flex: 0 1 auto;
-  min-width: var(--tab-min-w);
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -1020,6 +1021,7 @@ button.presence-chip:focus-visible {
 /* The open tab: the pane's surface and its hairline, a pixel taller, over the pane's edge. It
    keeps its whole name under load. */
 .tab[data-active="true"] {
+  z-index: 1;
   flex-shrink: 0;
   height: calc(var(--tab-h) + var(--border-w));
   background: var(--pane);
@@ -1043,6 +1045,7 @@ button.presence-chip:focus-visible {
   gap: var(--space-3);
   min-width: 0;
   height: 100%;
+  padding: 0 var(--space-3); /* the button's own, written out: the name's least width counts it */
   overflow: hidden;
   color: inherit;
 }
@@ -1052,13 +1055,27 @@ button.presence-chip:focus-visible {
   color: var(--text-3);
 }
 
-/* A worktree's or a file's name: a literal fact, in the mono face; cut when the tab shrinks. */
+/* A worktree's or a file's name: a literal fact, in the mono face; cut when the tab shrinks. It is
+   the only part that gives way: one line, cut with an ellipsis, breakable anywhere so its least
+   width is its `min-width` (a plain tab is `--tab-min-w` wide there: the name's room plus the
+   tab's and the label's padding, the gap, the × and the borders) and not the whole name's. */
 .tab-name {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: calc(
+    var(--tab-min-w) -
+    var(--space-6) -
+    var(--space-2) -
+    3 *
+    var(--space-3) -
+    22px -
+    2 *
+    var(--border-w)
+  );
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-all;
   font-family: var(--font-mono);
   font-size: var(--fs-mono);
 }
@@ -5606,6 +5623,7 @@ fieldset.new-account {
 
 .tab[data-pair][data-active="true"],
 .tab[data-split="view"] {
+  z-index: 1;
   flex-shrink: 0;
   height: calc(var(--tab-h) + var(--border-w));
   background: var(--pane);
