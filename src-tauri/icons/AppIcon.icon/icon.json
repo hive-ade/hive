@@ -1,22 +1,22 @@
 {
   "fill": {
     "linear-gradient": [
-      "extended-srgb:0.21176,0.23137,0.27451,1.00000",
-      "extended-srgb:0.10588,0.11765,0.14118,1.00000"
+      "extended-srgb:0.20392,0.19608,0.18431,1.00000",
+      "extended-srgb:0.07843,0.07451,0.07059,1.00000"
     ]
   },
   "groups": [
     {
-      "name": "Lit cell",
+      "name": "Sixth wall",
       "layers": [
         {
-          "name": "Lit cell",
+          "name": "Sixth wall",
           "image-name": "lit.svg",
           "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "extended-srgb:0.96863,0.72549,0.27059,1.00000"
+                "solid": "extended-srgb:0.96863,0.70196,0.23529,1.00000"
               }
             },
             {
@@ -40,16 +40,16 @@
       }
     },
     {
-      "name": "Cells",
+      "name": "Body",
       "layers": [
         {
-          "name": "Cells",
-          "image-name": "cells.svg",
+          "name": "Body",
+          "image-name": "body.svg",
           "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "extended-srgb:0.90196,0.91373,0.93725,1.00000"
+                "solid": "extended-srgb:0.91373,0.89804,0.85882,1.00000"
               }
             },
             {
