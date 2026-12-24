@@ -188,9 +188,15 @@ fn the_built_ins_keep_the_floors_33_19_set() {
         ];
         assert_eq!(under(&labels, 4.5), Vec::<String>::new());
         assert!(ratio("--git-deleted", "--danger-hover") >= 1.24, "{id}");
-        // The identity's surfaces are the theme's own three in every built-in.
+        // The identity's surfaces are the theme's own three in every built-in: the frame is
+        // the bars' surface in Hive's pair, and One's sidebar surface where it is unset (34.1).
+        let frame = if id == HIVE_DARK || id == HIVE_LIGHT {
+            "--bar"
+        } else {
+            "--panel"
+        };
         for (name, surface) in [
-            ("--window", "--bar"),
+            ("--window", frame),
             ("--pane", "--bg"),
             ("--raised", "--panel"),
         ] {
@@ -1104,6 +1110,43 @@ fn contrast_warnings_name_the_pair_its_ratio_and_threshold() {
             ("colors.text-3", "colors.panel", Some(1.28), 3.0),
             ("diff.hunk-text", "colors.bg + diff.hunk", Some(1.0), 3.0),
         ]
+    );
+}
+
+#[test]
+fn the_frame_is_checked_once_it_is_not_the_panel() {
+    let frame = |theme: serde_json::Value| -> Vec<(String, Option<f64>)> {
+        let (_dir, catalog) = dusk(theme);
+        resolve(&catalog, "dusk")
+            .warnings
+            .into_iter()
+            .filter(|w| w.background == "colors.window")
+            .map(|w| (w.text, w.ratio))
+            .collect()
+    };
+    // Unset, or set to the panel's colour: the frame is the panel, checked there (34.1).
+    let quiet = json!({"extends": "one-dark", "colors": {"text-3": "#444444"}});
+    assert_eq!(frame(quiet), []);
+    let same = json!({"extends": "one-dark", "colors": {"text-3": "#444444", "window": "#2f343e"}});
+    assert_eq!(frame(same), []);
+    // Its own colour: what is drawn on it is checked on it.
+    let own = json!({"extends": "one-dark", "colors": {"window": "#9a9eab"}});
+    let found = frame(own);
+    assert!(
+        found.contains(&("colors.text-3".into(), Some(1.0))),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|(text, _)| text == "colors.text"),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|(text, _)| text == "states.working"),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|(text, _)| text == "states.amber-edge"),
+        "{found:?}"
     );
 }
 

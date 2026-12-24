@@ -23,15 +23,19 @@ async function terminals(page: Page, count: number) {
 }
 
 /** The computed colour of CSS variable `name` (`rgb(…)`). */
-const colourOf = (page: Page, name: string) =>
-  page.evaluate((name) => {
-    const probe = document.createElement("i");
-    probe.style.color = `var(${name})`;
-    document.body.append(probe);
-    const colour = getComputedStyle(probe).color;
-    probe.remove();
-    return colour;
-  }, name);
+/** The colour `value` resolves to, inside `within` (the page by default). */
+const colourOf = (page: Page, value: string, within = "body") =>
+  page.evaluate(
+    ([value, within]) => {
+      const probe = document.createElement("i");
+      probe.style.color = value.startsWith("--") ? `var(${value})` : value;
+      document.querySelector(within)?.append(probe);
+      const colour = getComputedStyle(probe).color;
+      probe.remove();
+      return colour;
+    },
+    [value, within] as const,
+  );
 
 for (const theme of ["hive-dark", "hive-light", "one-dark", "one-light"]) {
   test(`tab bar: the open tab is the pane's ear, the strip the frame, in ${theme}`, async ({
@@ -148,13 +152,23 @@ test("tab bar: under load the other tabs shrink by their names only, the open on
   }
 });
 
-test('tab bar: "+" looks pressed while its menu is open', async ({ page }) => {
+test("tab bar: \"+\" looks pressed while its menu is open, in the frame's step; its menu in the theme's", async ({
+  page,
+}) => {
   await page.goto("/");
   await terminals(page, 1);
   const rest = await plus(page).evaluate((el) => getComputedStyle(el).backgroundColor);
+  // On the frame (34.1): 8 % of the text's ink over the window, not the theme's `--selected`.
+  const step = (share: number) =>
+    colourOf(page, `color-mix(in srgb, var(--text) ${share}%, var(--window))`, ".terminals");
+  await plus(page).hover();
+  await expect(plus(page)).toHaveCSS("background-color", await step(4));
   await plus(page).click();
   await expect(plus(page)).toHaveAttribute("aria-expanded", "true");
-  await expect(plus(page)).toHaveCSS("background-color", await colourOf(page, "--selected"));
+  await expect(plus(page)).toHaveCSS("background-color", await step(8));
+  const item = page.getByRole("menuitem").first();
+  await item.hover();
+  await expect(item).toHaveCSS("background-color", await colourOf(page, "--hover"));
   await page.keyboard.press("Escape");
   await expect(plus(page)).toHaveAttribute("aria-expanded", "false");
   await expect(plus(page)).toBeFocused();

@@ -200,7 +200,7 @@
         "--warning": "#dec184",
         "--warning-border": "#dec18447",
         "--warning-surface": "#dec1841a",
-        "--window": "#3b414d"
+        "--window": "#2f343e"
       },
       "warnings": []
     },
@@ -403,7 +403,7 @@
         "--warning": "#dec184",
         "--warning-border": "#dec18447",
         "--warning-surface": "#dec1841a",
-        "--window": "#3b414d"
+        "--window": "#2f343e"
       },
       "warnings": [
         {
@@ -624,7 +624,7 @@
         "--warning": "#887215",
         "--warning-border": "#dec18447",
         "--warning-surface": "#dec1841a",
-        "--window": "#dbdbd8"
+        "--window": "#e6e6e3"
       },
       "warnings": []
     },
@@ -1226,7 +1226,7 @@
         "--warning": "#dec184",
         "--warning-border": "#dec18447",
         "--warning-surface": "#dec1841a",
-        "--window": "#3b414d"
+        "--window": "#2f343e"
       },
       "warnings": []
     },
@@ -1428,7 +1428,7 @@
         "--warning": "#887215",
         "--warning-border": "#dec18447",
         "--warning-surface": "#dec1841a",
-        "--window": "#dbdbd8"
+        "--window": "#e6e6e3"
       },
       "warnings": []
     }
@@ -1632,7 +1632,7 @@
       "--warning": "#dec184",
       "--warning-border": "#dec18447",
       "--warning-surface": "#dec1841a",
-      "--window": "#3b414d"
+      "--window": "#2f343e"
     },
     "warnings": [
       {
@@ -1856,7 +1856,7 @@
         "--warning": "#887215",
         "--warning-border": "#dec18447",
         "--warning-surface": "#dec1841a",
-        "--window": "#dbdbd8"
+        "--window": "#e6e6e3"
       },
       "warnings": []
     },
@@ -2059,7 +2059,7 @@
         "--warning": "#dec184",
         "--warning-border": "#dec18447",
         "--warning-surface": "#dec1841a",
-        "--window": "#3b414d"
+        "--window": "#2f343e"
       },
       "warnings": [
         {
@@ -2280,7 +2280,7 @@
         "--warning": "#887215",
         "--warning-border": "#dec18447",
         "--warning-surface": "#dec1841a",
-        "--window": "#dbdbd8"
+        "--window": "#e6e6e3"
       },
       "warnings": []
     },
@@ -2882,7 +2882,7 @@
         "--warning": "#dec184",
         "--warning-border": "#dec18447",
         "--warning-surface": "#dec1841a",
-        "--window": "#3b414d"
+        "--window": "#2f343e"
       },
       "warnings": []
     },
@@ -3084,7 +3084,7 @@
         "--warning": "#887215",
         "--warning-border": "#dec18447",
         "--warning-surface": "#dec1841a",
-        "--window": "#dbdbd8"
+        "--window": "#e6e6e3"
       },
       "warnings": []
     }

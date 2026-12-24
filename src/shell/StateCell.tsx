@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
-import type { AgentState, AgentStatus } from "../protocol";
-import { ICON } from "./icons";
+import type { AgentState } from "../protocol";
+import { useHive } from "../store";
 
 /** Row labels for each state (docs/ui-reference.md glossary). */
 export const STATE_LABEL: Record<AgentState, string> = {
@@ -50,23 +50,11 @@ const walls = (thin?: boolean) => (
 );
 const solid = <path className="cell-solid" d={SOLID} />;
 
-/** Each state's drawing. */
+/** Each state's still drawing: the cores that breathe are drawn apart (`BREATH`). */
 const DRAWING: Record<AgentState, ReactNode> = {
   idle: walls(true),
-  working: (
-    <>
-      {walls()}
-      <path className="cell-core" d={CORE} />
-    </>
-  ),
-  with_subagents: (
-    <>
-      {walls()}
-      {CORES.map((d) => (
-        <path key={d} className="cell-core" d={d} />
-      ))}
-    </>
-  ),
+  working: walls(),
+  with_subagents: walls(),
   waiting_you: (
     <>
       <path className="cell-fill" d={HALF} />
@@ -103,25 +91,29 @@ const DRAWING: Record<AgentState, ReactNode> = {
   ended: <path className="cell-dash" d="M4.4,8H11.6" />,
 };
 
+/**
+ * The cores that breathe (33.23, `docs/review/design/motion.md` §4): each in an HTML box of its
+ * own over the cell, so the animation's target is a box the compositor can take, never a path;
+ * each box scales about its core's centre (in the cell's 16 units, as a share of the box).
+ */
+const BREATH: Partial<Record<AgentState, { d: string; at: string }[]>> = {
+  working: [{ d: CORE, at: "50% 50%" }],
+  with_subagents: [
+    { d: CORES[0], at: "50% 35.6%" },
+    { d: CORES[1], at: "62.5% 57.2%" },
+    { d: CORES[2], at: "37.5% 57.2%" },
+  ],
+};
+
 /** What a state the app does not know draws and is named: the idle cell, neutral (#37: the
  * service names the states; an unknown one from a newer or broken service shows as nothing). */
 const UNKNOWN = { drawing: walls(true), label: "Unknown state" };
 
 /**
- * Whether an agent's cell arrives now (33.23, `docs/review/design/motion.md` §2.5): only for a
- * status that carries the service's `alert` and came after the cell was first drawn — never on a
- * first render, a mount or a reconnect's snapshot (#37: the service decides, never a state name).
- * The cell is keyed on its state, so each alerted change draws a new cell that arrives once.
- */
-export function useArrival(status: AgentStatus | null | undefined): boolean {
-  const [first] = useState(status);
-  return !!status && status !== first && status.alert !== null;
-}
-
-/**
  * An agent's state as its cell, named for screen readers. A `muted` one (a waiting for you
- * already seen, 15.6) is drawn in the muted text colour and named so; one that `arrive`s (a call,
- * `useArrival`) grows in once.
+ * already seen, 15.6) is drawn in the muted text colour and named so. An `arrive` one is a call
+ * (33.23): it arrives once as it mounts, so its parent mounts a new cell for each call
+ * (`useArrival`, keyed); any other cell is drawn still.
  */
 export function StateCell({
   state,
@@ -136,22 +128,46 @@ export function StateCell({
   const name = known ? STATE_LABEL[state] : UNKNOWN.label;
   const label = muted ? `${name}, seen` : name;
   return (
-    <svg
+    <span
       className="state-icon"
-      width={ICON.size}
-      height={ICON.size}
-      viewBox="0 0 16 16"
-      fill="none"
       role="img"
       aria-label={label}
+      title={label}
       data-state={known ? state : "unknown"}
       data-muted={muted || undefined}
       data-arrive={arrive || undefined}
     >
-      <title>{label}</title>
-      {known ? DRAWING[state] : UNKNOWN.drawing}
-    </svg>
+      <svg className="cell-drawing" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        {known ? DRAWING[state] : UNKNOWN.drawing}
+      </svg>
+      {known &&
+        BREATH[state]?.map(({ d, at }) => (
+          <span key={d} className="cell-breath" style={{ transformOrigin: at }}>
+            <svg className="cell-drawing" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path className="cell-core" d={d} />
+            </svg>
+          </span>
+        ))}
+    </span>
   );
+}
+
+/**
+ * The calls of a cell (33.23 §2.5): a number that grows each time the service's `alert` came
+ * (`call`, the alert's place in `callSeq`, newer than any this cell saw) and the state it shows
+ * changed with it. Never on a first render, a mount, a snapshot after `welcome` (no alert), an
+ * interrupt (no alert), or a change away from the user (the state changes, no new alert). A
+ * collapsed node's summed cell passes its most urgent agent's call: one that becomes the top
+ * without a new alert does not arrive. Key the cell on it and pass `arrive` while it is above 0.
+ */
+export function useArrival(state: string | undefined, call: number | undefined): number {
+  const seq = useHive((s) => s.callSeq);
+  const [seen, setSeen] = useState({ state, seq, calls: 0 });
+  if (seen.state === state && seen.seq === seq) return seen.calls;
+  const fresh = call !== undefined && call > seen.seq && state !== seen.state;
+  const calls = fresh ? seen.calls + 1 : seen.calls;
+  setSeen({ state, seq, calls });
+  return calls;
 }
 
 /** The empty screen's legend (33.20, identity.md §5.3): each state's cell, name and meaning, in

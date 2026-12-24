@@ -38,30 +38,72 @@ test("a version mismatch in a development build blocks the workspace with both v
   );
   const block = dialog() as HTMLElement;
   expect(block.getAttribute("aria-modal")).toBe("true");
-  expect(block.textContent).toContain("The app and the hive service versions differ");
+  expect(block.textContent).toContain("The app and the Hive service versions differ");
   expect(block.textContent).toContain("App0.1.0 (protocol 1)Service0.2.0 (protocol 2)");
   expect(block.querySelector("pre")?.textContent).toBe("pkill -f 'hive daemon'");
   expect(block.querySelector("code")?.textContent).toBe("cargo install --path crates/hive");
   expect(workspace().inert).toBe(true);
   // The title bar stays usable so the window can be closed.
   expect(screen.getByTitle("Close").closest("[inert]")).toBeNull();
-  expect(document.activeElement?.textContent).toBe("Reconnect");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Reconnect");
 });
 
 test("a disconnect shows the reason, and reconnect connects again", async () => {
   render(<App />);
   act(() => apply({ type: "disconnected", reason: "wsl.exe: distro not found", bundled: false }));
   const block = dialog() as HTMLElement;
-  expect(block.textContent).toContain("Lost the connection to the hive service");
-  expect(block.querySelector("pre")?.textContent).toBe("wsl.exe: distro not found");
+  expect(block.textContent).toContain("Lost the connection to the Hive service");
+  // What it means in rows (R k2), the reason as the foot's plain line beside the action.
+  const rows = [...block.querySelectorAll("dt")].map((dt) => [
+    dt.textContent,
+    dt.nextElementSibling?.textContent,
+  ]);
+  expect(rows.map(([name]) => name)).toEqual(["Service", "Since", "Terminals", "Conversations"]);
+  expect(rows[0]?.[1]).toBe("WSL · not answering");
+  expect(rows[1]?.[1]).toMatch(/^\d\d:\d\d:\d\d$/);
+  expect(rows[2]?.[1]).toBe("back when it answers, if it still runs");
+  expect(rows[3]?.[1]).toBe("kept by Claude Code · claude --resume");
+  const foot = block.querySelector(".actions") as HTMLElement;
+  expect(foot.querySelector(".connection-reason")?.textContent).toBe("wsl.exe: distro not found");
+  expect(block.querySelector("pre")).toBeNull();
+  // The action shows the key its focus takes.
+  expect(within(foot).getByRole("button", { name: "Reconnect" }).textContent).toBe(
+    "ReconnectEnter",
+  );
   expect(workspace().inert).toBe(true);
 
-  fireEvent.click(screen.getByText("Reconnect"));
+  fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
   expect(useHive.getState().connection.status).toBe("connecting");
   expect(dialog()).toBeNull();
   // Tests run outside Tauri, so the mock transport answers with `welcome`.
   await waitFor(() => expect(useHive.getState().connection.status).toBe("connected"));
   expect(workspace().inert).toBe(false);
+});
+
+test("Since is when the service was first lost, through failed Reconnects, until it answers (34.1)", () => {
+  render(<App />);
+  const since = () =>
+    [...(dialog() as HTMLElement).querySelectorAll("dt")].find((dt) => dt.textContent === "Since")
+      ?.nextElementSibling?.textContent;
+  const at = (h: number, m: number, sec: number) => new Date(2026, 11, 23, h, m, sec).getTime();
+  const now = spyOn(Date, "now").mockReturnValue(at(9, 5, 7));
+  act(() => apply({ type: "disconnected", reason: "gone", bundled: true }));
+  expect(useHive.getState().serviceLostAt).toBe(at(9, 5, 7));
+  expect(since()).toBe("09:05:07");
+  // Reconnect fails a minute later: still the first moment.
+  now.mockReturnValue(at(9, 6, 30));
+  act(() => {
+    useHive.setState({ connection: { status: "connecting" } });
+    apply({ type: "disconnected", reason: "gone again", bundled: true });
+  });
+  expect(since()).toBe("09:05:07");
+  // It answers: lost again later, the new moment.
+  act(() => apply({ type: "welcome", version: "0.1.0", distro: null }));
+  expect(useHive.getState().serviceLostAt).toBeNull();
+  now.mockReturnValue(at(10, 0, 0));
+  act(() => apply({ type: "disconnected", reason: "gone", bundled: true }));
+  expect(since()).toBe("10:00:00");
+  now.mockRestore();
 });
 
 test("an installed app shows only fixes its user can apply, never cargo", () => {
@@ -83,12 +125,12 @@ test("an installed app shows only fixes its user can apply, never cargo", () => 
   expect(mismatch.textContent).not.toContain("cargo");
   act(() => apply({ type: "disconnected", reason: "wsl.exe: distro not found", bundled: true }));
   const lost = dialog() as HTMLElement;
-  expect(lost.querySelector("pre")?.textContent).toBe("wsl.exe: distro not found");
+  expect(lost.querySelector(".connection-reason")?.textContent).toBe("wsl.exe: distro not found");
   expect(lost.textContent).toContain(
     "Reconnect, or restart Hive. If it keeps failing, reinstall Hive.",
   );
   expect(lost.textContent).not.toContain("cargo");
-  expect(screen.getByText("Reconnect")).toBeDefined();
+  expect(screen.getByRole("button", { name: "Reconnect" })).toBeDefined();
 });
 
 test("a disconnect in a development build points at cargo install", () => {
@@ -117,6 +159,7 @@ test("on macOS the fixes do not mention WSL", () => {
   act(() => apply({ type: "disconnected", reason: "gone", bundled: false }));
   expect(dialog()?.textContent).toContain("check that hive is installed: cargo install");
   expect(dialog()?.textContent).not.toContain("WSL");
+  expect(dialog()?.querySelector("dd")?.textContent).toBe("This Mac · not answering");
 });
 
 test("the first run with WSL asks where the service runs, and the choice goes to the app (12.5.4)", () => {
@@ -182,12 +225,13 @@ test("on Windows itself the fixes stop hive.exe and do not mention WSL (12.5.4)"
   act(() => apply({ type: "disconnected", reason: "gone", bundled: false }));
   expect(dialog()?.textContent).toContain("check that hive is installed: cargo install");
   expect(dialog()?.textContent).not.toContain("WSL");
+  expect(dialog()?.querySelector("dd")?.textContent).toBe("Windows · not answering");
 });
 
 test("after a reconnect, messages reach the same handler as at startup", async () => {
   render(<App />);
   act(() => apply({ type: "disconnected", reason: "gone", bundled: false }));
-  fireEvent.click(screen.getByText("Reconnect"));
+  fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
   await waitFor(() => expect(useHive.getState().connection.status).toBe("connected"));
   // `editor_target` is handled outside the store: only the full handler shows the notice.
   const [shop] = MOCK_REPOS;

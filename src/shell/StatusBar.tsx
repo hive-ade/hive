@@ -147,6 +147,12 @@ export function StatusBar() {
       <StatusSlot slot="statusbar.left" />
       {warning ? (
         <span className="folder-warning" title={warning}>
+          <WarningCircleIcon
+            className="folder-warning-icon"
+            size={12}
+            weight="fill"
+            aria-hidden="true"
+          />
           Old folders in use
         </span>
       ) : null}
@@ -240,7 +246,8 @@ const NO_USAGE = "No usage yet: it appears once an agent of this account answers
  * (on hover and keyboard focus) and accessible name, each followed by its pace when the service
  * forecasts a limit before the reset (17.23, `usageLines`, the menu bar icon's too). With none
  * (none came yet, or it reset), a dim empty ring that says so while the service is connected
- * (21.8). In a remote space (27.11), only for an account of that host's that logged in.
+ * (21.8). Only for an account that logged in: not beside this Mac's space's account marked as
+ * never logged in (34.1), and in a remote space (27.11) for that host's logged-in account.
  */
 function SessionUsage() {
   const usage = useHive((s) => s.sessionUsage);
@@ -249,7 +256,16 @@ function SessionUsage() {
   const connected = useHive((s) => s.connection.status === "connected");
   const remote = useHive((s) => s.host !== null);
   const account = useHive(remoteAccount);
+  // This Mac's space's account that never logged in has no window: its mark says so (22.6).
+  // With no account set up there is no name and no mark (`LocalAccount`): the ring stays.
+  const marked = useHive(
+    (s) =>
+      s.settings.claude.accounts.length > 0 &&
+      !!currentSpace(s) &&
+      !loggedIn(s.claudeLogins, spaceAccount(s, currentSpace(s))),
+  );
   if (remote && (account === null || account === "no-claude" || !account.logged_in)) return null;
+  if (!remote && marked) return null;
   const shown = usage ?? week;
   if (!shown && !connected) return null;
   const lines = shown ? usageLines(usage, week, limits) : [NO_USAGE];

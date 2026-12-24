@@ -9,7 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { useKeymap, withKeys } from "../keymap";
+import { useKeymap, useShortcut, withKeys } from "../keymap";
 import type {
   Agent,
   AgentState,
@@ -61,7 +61,7 @@ import { Counts } from "./RightPanel";
 import { RunBadge, useRunBadges } from "./RunsView";
 import { ResizeHandle } from "./resize";
 import { SpaceSwitcher } from "./SpaceSwitcher";
-import { STATE_LABEL, StateCell } from "./StateCell";
+import { STATE_LABEL, StateCell, useArrival } from "./StateCell";
 
 /**
  * Arrow keys in the tree (#35): up/down move between rows, left/right collapse and expand a
@@ -85,10 +85,47 @@ function moveInTree(event: KeyboardEvent<HTMLElement>): void {
   event.preventDefault();
 }
 
-/** A collapsed node's most urgent state inside (rule 1), by the service's urgency. */
+/**
+ * A row's "+" shows on keyboard focus (7.13) by CSS, which hides it the moment the row's last
+ * badge lets the focus go: a Tab onto it then fell to the page (34.1). The row (this ref) keeps
+ * it shown (`data-plus`) while the focus goes to it, and lets it go when the focus leaves it.
+ */
+function keepPlus(row: HTMLDivElement | null) {
+  if (!row) return;
+  const left = (e: globalThis.FocusEvent) => {
+    const to = e.relatedTarget;
+    const plus = to instanceof HTMLElement && to.matches(".new-chat") && row.contains(to);
+    row.toggleAttribute("data-plus", plus);
+  };
+  row.addEventListener("focusout", left);
+  return () => row.removeEventListener("focusout", left);
+}
+
+/**
+ * A collapsed node's most urgent state inside (rule 1), by the service's urgency. It arrives
+ * (33.23) when a call makes it show another state, never when an agent already behind it calls.
+ */
 function Rollup({ agents }: { agents: (a: Agent) => boolean }) {
-  const top = useHive((s) => mostUrgent(s, Object.values(s.agents).filter(agents)));
-  return top && <StateCell state={top.state} muted={muted(top)} />;
+  const top = useHive(
+    useShallow((s) => {
+      const inside = Object.values(s.agents).filter(agents);
+      const status = mostUrgent(s, inside);
+      // The agent whose state it shows: its call is the one that may make it arrive.
+      const agent = inside.find((a) => s.agentStates[a.id] === status);
+      return { status, call: agent && s.agentCalls[agent.id] };
+    }),
+  );
+  const calls = useArrival(top.status?.state, top.call);
+  return (
+    top.status && (
+      <StateCell
+        key={calls}
+        state={top.status.state}
+        muted={muted(top.status)}
+        arrive={calls > 0}
+      />
+    )
+  );
 }
 
 // ponytail: plain list, add TanStack Virtual when trees get long.
@@ -108,6 +145,8 @@ export function Sidebar() {
   const inside = (group: Project) => all.filter((p) => p.parent === group.id);
   // Projects are the owner's to add (29.13c, spike §3's role table).
   const own = useHive(mayOwn);
+  // With no service the tree says what it waits for (34.1).
+  const connected = useHive((s) => s.connection.status === "connected");
   return (
     <nav className="sidebar" aria-label="Projects" onKeyDown={moveInTree} style={{ width }}>
       <ResizeHandle side="sidebar" />
@@ -138,7 +177,7 @@ export function Sidebar() {
       <HostDown />
       <div className="sidebar-tree" data-dimmed={dimmed || undefined}>
         {list.length === 0 ? (
-          <div className="hint">No projects</div>
+          <EmptyTree connected={connected} own={own} />
         ) : (
           <ul>
             {list.map((p) => (
@@ -148,6 +187,21 @@ export function Sidebar() {
         )}
       </div>
     </nav>
+  );
+}
+
+/**
+ * The tree with no project (34.1): what to do about it, the key of the header's "+ Project" for
+ * the owner; with no service, that the projects come with it.
+ */
+function EmptyTree({ connected, own }: { connected: boolean; own: boolean }) {
+  const key = useShortcut("add-project");
+  if (!connected) return <div className="hint">Projects show once the service connects</div>;
+  return (
+    <div className="hint tree-empty">
+      <span className="tree-empty-title">No projects</span>
+      {own && <span>Add a repository with Project{key && <kbd>{key}</kbd>}</span>}
+    </div>
   );
 }
 
@@ -179,6 +233,7 @@ function ProjectNode({
   return (
     <li className={inGroup ? "in-group" : undefined}>
       <div
+        ref={keepPlus}
         className={
           project.folder
             ? "tree-row project group folder"
@@ -224,7 +279,11 @@ function ProjectNode({
       </div>
       {open && (
         <ul>
-          {project.error && <li className="tree-error">{project.error}</li>}
+          {project.error && (
+            <li className="tree-error" title={project.error}>
+              {project.error}
+            </li>
+          )}
           {project.group ? (
             <>
               <AgentRows place={project.id} />
@@ -333,7 +392,7 @@ const WorktreeNode = memo(function WorktreeNode({
   const change = useHive(mayChange);
   return (
     <li className={reviewed ? "in-review" : undefined}>
-      <div className="tree-row worktree" title={w.path} data-selected={selected}>
+      <div ref={keepPlus} className="tree-row worktree" title={w.path} data-selected={selected}>
         {/* One fixed box with or without agents, so every worktree's icon lines up (7.13). */}
         <span className="chevron-box">
           {agents.length + reviews.length + shared.length > 0 && (
@@ -414,13 +473,13 @@ function SharedTerminalRow({ terminal: t }: { terminal: SharedTerminal }) {
   return (
     <li>
       <div className="tree-row shared-terminal" title={t.cwd}>
-        <span className="chevron-box" />
         <button
           type="button"
           className="row-main"
           title={`Watch terminal ${t.id}, opened by ${t.opener}, read-only`}
           onClick={() => showOpenFailure(watchTerminal(t))}
         >
+          <TerminalWindowIcon className="shared-terminal-icon" size={14} aria-hidden="true" />
           <span className="label">Terminal {t.id}</span>{" "}
           <span className="badge opener-badge">{t.opener}</span>
         </button>
@@ -476,17 +535,16 @@ function onTick(row: () => void) {
 export const useElapsed = (since: number) =>
   useSyncExternalStore(onTick, () => elapsed(since, clock.now));
 
-/** The time in the state and what it is doing (muted, after the state's name). */
-function Meta({ doing }: { doing: Doing }) {
-  const time = useElapsed(doing.since_ms);
-  return (
-    <span className="state-meta">{doing.activity ? `${time} · ${doing.activity}` : time}</span>
-  );
+/** The time in the state: the last thing on the state's line, never cut (#52, 33.2 §5.1). */
+function Since({ since }: { since: number }) {
+  return <span className="state-time">{useElapsed(since)}</span>;
 }
 
 /**
- * The icon and the state's name under the row's title; the icon names it for screen readers.
- * Once the service sent it, the time in the state and the activity follow the name.
+ * An agent's two lines beside its cell (33.2 §5.1, approved with the tree): who it is (the title,
+ * then the share of its context used), and its state (the name, what it is doing, for how long).
+ * The time and the context share never shrink: the activity gives way first, then the title. The
+ * cell names the state for screen readers; it arrives on a call (`arrive`, keyed by its parent).
  */
 function StateLines({
   state,
@@ -494,20 +552,27 @@ function StateLines({
   usage,
   title,
   quiet,
+  calls,
 }: {
   state: AgentState;
   doing?: Doing;
   usage?: AgentUsage;
   title: ReactNode;
   quiet?: boolean;
+  calls: number;
 }) {
   return (
     <>
-      <StateCell state={state} muted={quiet} />
+      <StateCell key={calls} state={state} muted={quiet} arrive={calls > 0} />
       <span className="agent-lines">
         <span className="label" data-muted={quiet || undefined}>
           {title}
         </span>
+        {usage && (
+          <span className="state-ctx" title={`${usage.context_tokens} context tokens`}>
+            ctx {Math.floor((usage.context_tokens * 100) / usage.context_limit)}%
+          </span>
+        )}
         <span className="state-line">
           <span
             className="state-label"
@@ -517,12 +582,8 @@ function StateLines({
           >
             {STATE_LABEL[state]}
           </span>
-          {doing && <Meta doing={doing} />}
-          {usage && (
-            <span className="state-ctx" title={`${usage.context_tokens} context tokens`}>
-              ctx {Math.floor((usage.context_tokens * 100) / usage.context_limit)}%
-            </span>
-          )}
+          {doing?.activity && <span className="state-activity">{doing.activity}</span>}
+          {doing && <Since since={doing.since_ms} />}
         </span>
       </span>
     </>
@@ -546,6 +607,9 @@ function AgentRow({
   const shown = useHive((s) => s.activeTab === agent.terminal) || picked;
   const status = useHive((s) => s.agentStates[agent.id]);
   const usage = useHive((s) => s.agentUsage[agent.id]);
+  // Its cell arrives on each of the service's calls (33.23).
+  const call = useHive((s) => s.agentCalls[agent.id]);
+  const calls = useArrival(status?.state, call);
   // The session's name, as on its tab; until it has one, "Claude".
   const name = useHive((s) => s.agentTitles[agent.id] ?? "Claude");
   const badge = useHive((s) => s.terminals[agent.terminal]?.badge);
@@ -588,6 +652,7 @@ function AgentRow({
             usage={usage}
             title={name}
             quiet={muted(status)}
+            calls={calls}
           />
           {badge && (
             <span className="tab-badge label-badge" title="Set with hive badge">
@@ -633,7 +698,8 @@ function SubagentLine({ sub }: { sub: Subagent }) {
  * icon, the subagent that started it (its teammate name or type, "subagent" once it left), the
  * command's description (else its command line, else its kind) and how long it has run; the full
  * command line is its tooltip. Ended, it stays 10 s (the service's) with its result, red when the
- * service says it failed. Nothing to click: Hive only observes, the user stops it in Claude Code.
+ * service says it failed, struck only when it was stopped (a finished command is no cancelled one,
+ * 34.1). Nothing to click: Hive only observes, the user stops it in Claude Code.
  */
 function BackgroundLine({
   command,
@@ -651,7 +717,7 @@ function BackgroundLine({
     <li
       className="subagent-line background-line"
       title={command.command || undefined}
-      data-ended={ended ? true : undefined}
+      data-ended={ended?.status}
       data-failed={ended?.alert === "failed" || undefined}
     >
       <TerminalWindowIcon className="background-icon" size={12} aria-hidden="true" />

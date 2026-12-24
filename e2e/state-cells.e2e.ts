@@ -192,11 +192,11 @@ test("state cells: only working breathes; a cell that starts to wait for you sta
   // Working's core breathes; with subagents, its three cores. Nothing else moves (P6, the frozen
   // `10-states.css`); the call keyed on the service's alert is 34.1's.
   const working = rows.locator(".state-icon[data-state=working]").first();
-  await expect.poll(() => animations(working)).toEqual(["cell-breathe"]);
+  await expect.poll(() => animations(working)).toEqual(["cell-breath"]);
   const subagents = rows.locator(".state-icon[data-state=with_subagents]").first();
   await expect
     .poll(() => animations(subagents))
-    .toEqual(["cell-breathe", "cell-breathe", "cell-breathe"]);
+    .toEqual(["cell-breath", "cell-breath", "cell-breath"]);
   for (const state of ["idle", "ended", "error", "waiting_permission", "waiting_you"]) {
     const cell = rows.locator(`.state-icon[data-state=${state}]`).first();
     expect(await animations(cell), state).toEqual([]);
@@ -217,11 +217,34 @@ test("state cells: only working breathes; a cell that starts to wait for you sta
   expect(await animations(cell)).toEqual([]);
   await expect(cell).toHaveCSS("animation-name", "none");
 
+  // A call from the service (its `alert`) makes the cell arrive, once (33.23).
+  await page.evaluate(async () => {
+    const [reduce, mock] = ["/src/reduce.ts", "/src/transport/mock.ts"];
+    const { apply } = await import(/* @vite-ignore */ reduce);
+    const { agentStatus } = await import(/* @vite-ignore */ mock);
+    const status = agentStatus("waiting_answer", null, 0, "action");
+    apply({ type: "agent_state", id: "mock-state-6", ...status, subagents: [] });
+  });
+  await expect(cell).toHaveAttribute("data-arrive", "true");
+  await expect(cell).toHaveCSS("animation-name", "arrive");
+  await expect(cell).toHaveCSS("animation-duration", "0.14s");
+
   // Under reduced motion the breath stops too.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await toState("working");
   await expect(cell).toHaveAttribute("data-state", "working");
   await expect.poll(() => animations(cell)).toEqual([]);
+  // And a call arrives as a fade, with no scale (motion.md §2.5).
+  await page.evaluate(async () => {
+    const [reduce, mock] = ["/src/reduce.ts", "/src/transport/mock.ts"];
+    const { apply } = await import(/* @vite-ignore */ reduce);
+    const { agentStatus } = await import(/* @vite-ignore */ mock);
+    const status = agentStatus("waiting_permission", null, 0, "action");
+    apply({ type: "agent_state", id: "mock-state-6", ...status, subagents: [] });
+  });
+  await expect(cell).toHaveAttribute("data-state", "waiting_permission");
+  await expect(cell).toHaveAttribute("data-arrive", "true");
+  await expect(cell).toHaveCSS("animation-name", "arrive-still");
 });
 
 test("state cells: a split pair's left tab is the one plain tab with something before its name", async ({

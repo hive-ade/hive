@@ -238,9 +238,9 @@
   /* The tree's indents (prototype): project, worktree, agent and subagent rows; a group's
      repositories and a review's worktrees go one step further in. */
   --indent-project: 6px;
-  --indent-worktree: 20px;
-  --indent-agent: 40px;
-  --indent-subagent: 56px;
+  --indent-worktree: 16px; /* each inside the tree's 4px inset (34.1): the text where it was */
+  --indent-agent: 36px;
+  --indent-subagent: 52px;
   --indent-step: 14px;
   --list-indent: 20px; /* a list's items past their marker */
   --traffic-lights-w: 70px; /* macOS' window buttons, left of the title bar */
@@ -271,15 +271,15 @@
   --elevation-picker: 0 12px 32px var(--shadow-picker);
   --elevation-bar: 0 4px 12px var(--shadow-toast);
 
-  /* Motion (33.23, docs/review/design/motion.md): what arrives once (a call, a toast), what
-     leaves or steps (a dialog gliding to its place, a progress fill), a confirmation toast fading
-     at the end of its life, the indeterminate progress bar's sweep, the working cell's breath; one
-     curve for everything finite. */
+  /* Motion (33.23, docs/review/design/motion.md): what the app brings to you arrives (a call, the
+     bell's count); what leaves, or a short move, is quicker; only work moves without end (the
+     working cell's breath, the busy bar's sweep); every finite motion on one curve. The
+     confirmation toast's end-of-life fade keeps its own until the toasts' pass (36.1). */
   --duration-arrive: 140ms;
   --duration-quick: 120ms;
   --duration-fade: 300ms;
   --duration-busy: 1.2s;
-  --duration-breathe: 2.8s;
+  --duration-breath: 2.8s;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
 
   --page-bg: #fff; /* a web page's own white, whatever the theme (24.4) */
@@ -441,8 +441,40 @@ label:has(> input[type="checkbox"]:disabled) {
   display: flex;
   align-items: center;
   background: var(--bar);
-  border-bottom: var(--border-w) solid var(--border);
   user-select: none;
+}
+
+/* The frame (33.2 §5, 34.1): the title bar, the sidebar and the status bar, with no rules
+   between them; the work sits on it as panes. In Hive's pair it is one surface (`--window` is
+   the bars'); a theme that leaves `colors.window` unset keeps its sidebar on its panel. On the
+   frame, hover and selection are steps of the text's ink over it, so they read on any frame
+   (every theme: identity §5.5). They are the frame's own tokens, used only by its rows and
+   buttons: a menu, a popover or a list that opens from the frame keeps the theme's `--hover`
+   and `--selected`. */
+.titlebar,
+.statusbar {
+  --frame-hover: color-mix(in srgb, var(--text) 4%, var(--bar));
+  --frame-selected: color-mix(in srgb, var(--text) 8%, var(--bar));
+  --frame-selected-hover: color-mix(in srgb, var(--text) 12%, var(--bar));
+}
+
+.sidebar {
+  --frame-hover: color-mix(in srgb, var(--text) 4%, var(--window));
+  --frame-selected: color-mix(in srgb, var(--text) 8%, var(--window));
+  --frame-selected-hover: color-mix(in srgb, var(--text) 12%, var(--window));
+}
+
+/* The frame's own buttons take its step as their hover; nothing opens inside them. */
+:where(
+  .sidebar-actions > .ghost,
+  .statusbar :is(.space-account, .not-logged-in-mark, .hosts-item, button.plugin-status),
+  .space-select .select-trigger
+) {
+  --hover: var(--frame-hover);
+}
+
+:where(.space-select .select-trigger):hover {
+  background: var(--hover);
 }
 
 /* macOS: room for the native traffic lights on the left, none needed on the right; full
@@ -461,9 +493,9 @@ label:has(> input[type="checkbox"]:disabled) {
   align-items: center;
   gap: var(--space-4);
   padding: 0 var(--space-6);
-  font-size: var(--fs-small);
-  font-weight: 500;
-  color: var(--text-2);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text);
 }
 
 /* The empty part between the two slots (31.2e): it drags the window, as the bar does. */
@@ -628,59 +660,116 @@ button.presence-chip:focus-visible {
   white-space: nowrap;
 }
 
+/* The bell and its count (33.2 §5.1): the number itself beside the bell, no bubble; the bell is
+   amber only while an agent waits (a mention alone counts in ink). The count is ink: amber text
+   on Hive Light's bar is under 4.5:1, so the amber is the bell's, a mark (3:1). */
 .pending-bell {
-  position: relative;
-  width: 32px;
+  min-width: 32px;
   height: 26px;
   margin-right: var(--space-3);
+  padding: 0 var(--space-4);
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: var(--space-2);
   border-radius: var(--radius);
   color: var(--text-3);
 }
 
 .pending-bell[data-pending="true"] {
-  color: var(--state-permission);
+  color: var(--text-2);
+}
+
+.pending-bell:where([data-waiting]) > svg {
+  color: var(--amber-edge);
 }
 
 .pending-bell:not(:disabled):hover {
-  background: var(--border);
+  background: var(--frame-hover);
 }
 
 .pending-count {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-lg);
-  /* A ring of the bar's color and a warmer tone set it apart from the bell. */
-  box-shadow: 0 0 0 var(--border-w-thick) var(--bar);
-  background: var(--state-you);
-  color: var(--on-accent);
-  font-size: var(--fs-badge);
+  color: var(--text);
+  font-size: var(--fs-small);
   font-weight: 600;
-  line-height: 15px;
-  text-align: center;
-}
-
-.inbox {
-  width: 340px;
-  max-height: 60vh;
-  overflow-y: auto;
-}
-
-/* The agents a comment or a reference can go to (28.21). */
-.send-menu {
-  max-width: 340px;
+  font-variant-numeric: tabular-nums;
 }
 
 .inbox-meta {
   color: var(--text-3);
   font-size: var(--fs-meta);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The bell's list (33.2 §5.3): what is pending now and the key to the next one, then the pending
+   agents in the tree row's grammar, then the log of what called. */
+.inbox {
+  width: 400px;
+  max-width: calc(100vw - var(--space-7));
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.inbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  padding: var(--space-2) var(--space-5) var(--space-3);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.inbox-next {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--fs-small);
+  font-weight: 400;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.inbox [role="menuitem"] {
+  height: 28px;
+}
+
+:where(.inbox-pending) .label {
+  font-weight: 500;
+}
+
+/* When the row is tight the meta gives way before the item's own text. */
+:where(.inbox) .inbox-meta {
+  flex: 0 4 auto;
+  min-width: 0;
+  margin-left: auto;
+  padding-left: var(--space-4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inbox-pending .inbox-meta {
+  color: var(--text-2);
+}
+
+/* The choice's state, said in words, in ink: it reads on the item's hover and focus fill. */
+:where(.inbox) [role="menuitemcheckbox"] > .inbox-meta {
+  color: var(--text);
+}
+
+.inbox-since {
+  flex: none;
+  min-width: 22px;
+  text-align: right;
+  font-size: var(--fs-meta);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The agents a comment or a reference can go to (28.21). */
+.send-menu {
+  max-width: 340px;
 }
 
 /* A usage alert's item (17.23): the ring's warning colour. */
@@ -696,8 +785,9 @@ button.presence-chip:focus-visible {
   color: var(--text-2);
 }
 
+/* Not an agent's failure: the theme's error ink, not the red of an agent's state (33.20). */
 .inbox-terminal[data-failed] {
-  color: var(--git-deleted);
+  color: var(--error);
 }
 
 /* A mention of the user (29.17): unread ones in the text colour, read ones muted. */
@@ -809,11 +899,12 @@ button.presence-chip:focus-visible {
   color: var(--on-close-hover);
 }
 
-/* Main row */
+/* Main row: the sidebar on the frame, then the work. */
 .main {
   flex: 1;
   display: flex;
   min-height: 0;
+  background: var(--window);
 }
 
 .bar {
@@ -856,8 +947,7 @@ button.presence-chip:focus-visible {
   flex: none;
   display: flex;
   flex-direction: column;
-  background: var(--panel);
-  border-right: var(--border-w) solid var(--border);
+  background: var(--window);
   min-width: 0;
 }
 
@@ -917,17 +1007,35 @@ button.presence-chip:focus-visible {
   justify-content: flex-end;
   gap: var(--space-3);
   padding: 0 var(--space-3) 0 var(--space-4);
-  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .sidebar .ghost {
   padding: 0 var(--space-4) 0 var(--space-3);
 }
 
+/* The rows sit 4px in from the frame's edges, each its own rounded step when hovered or
+   selected; the tree never scrolls sideways (a row cuts its name, never the window). */
 .sidebar-tree {
   flex: 1;
-  overflow: auto;
-  padding: var(--space-2) 0;
+  overflow: hidden auto;
+  padding: var(--space-2);
+}
+
+/* No project yet (34.1): what it is, then how to add one, with its key. */
+.tree-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-4);
+}
+
+.tree-empty-title {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+:where(.tree-empty) kbd {
+  margin-left: var(--space-3);
 }
 
 /* The shown host's link is down (26.18): its last tree, dimmed, under a note with Reconnect. */
@@ -935,14 +1043,29 @@ button.presence-chip:focus-visible {
   opacity: 0.5;
 }
 
+/* A down host's note over its tree (26.18): a glyph, the words wrapping (a long host name
+   never pushes Reconnect out), the action at the end. */
 .host-down {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-4);
-  padding: var(--space-3) var(--space-6);
-  border-bottom: var(--border-w) solid var(--border-subtle);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
   color: var(--text-2);
+}
+
+.host-down > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.host-down-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+:where(.host-down) .host-action {
+  flex: none;
 }
 
 /* Terminal area (34.2, identity.md §5.2, the combination R): the strip of tabs, the gaps beside
@@ -980,6 +1103,19 @@ button.presence-chip:focus-visible {
 
 .tabs::-webkit-scrollbar {
   display: none;
+}
+
+/* The strip is on the frame (34.1's steps): "+" and an inactive tab's × hover and press in the
+   frame's ink steps over `--window`. The open tab and a shown pair are on the pane, and the "+"
+   menu is a popover: those keep the theme's `--hover` and `--selected`. */
+.terminals > .bar {
+  --frame-hover: color-mix(in srgb, var(--text) 4%, var(--window));
+  --frame-selected: color-mix(in srgb, var(--text) 8%, var(--window));
+}
+
+:where(.new-tab, .tab:not([data-active="true"], [data-split="view"]) .tab-close) {
+  --hover: var(--frame-hover);
+  --selected: var(--frame-selected);
 }
 
 /* "+": a quiet square after the last tab, pressed while its menu is open. */
@@ -2066,7 +2202,6 @@ div.media-view {
   justify-content: space-between;
   padding: 0 var(--space-5);
   background: var(--bar);
-  border-top: var(--border-w) solid var(--border);
   font-size: var(--fs-small);
   color: var(--text-2);
   user-select: none;
@@ -2089,14 +2224,23 @@ div.media-view {
   background: var(--connected);
 }
 
+/* Down (33.2 §5.4, R k2): a hollow ring in the theme's error ink, not an agent's red, and the
+   state said in ink; a colour alone never says it. */
 .connection[data-status="version_mismatch"] .connection-dot,
 .connection[data-status="disconnected"] .connection-dot {
-  background: var(--git-deleted);
+  background: none;
+  box-shadow: inset 0 0 0 var(--border-w-thick) var(--error);
 }
 
 .connection-state,
 .app-version {
   color: var(--text-3);
+}
+
+.connection:where([data-status="version_mismatch"], [data-status="disconnected"])
+  .connection-state {
+  color: var(--text);
+  font-weight: 600;
 }
 
 /* A remote host's link (26.18): its name, its state and, while it is down, its action. */
@@ -2112,10 +2256,12 @@ div.media-view {
   max-width: 320px;
 }
 
+/* Not connected yet: hollow too (R k2: filled is connected, hollow is not), in the pending ink. */
 .connection[data-status="connecting"] .connection-dot,
 .connection[data-status="installing"] .connection-dot,
 .connection[data-status="reconnecting"] .connection-dot {
-  background: var(--pending);
+  background: none;
+  box-shadow: inset 0 0 0 var(--border-w-thick) var(--pending);
 }
 
 .host-action {
@@ -2124,9 +2270,17 @@ div.media-view {
   font-size: inherit;
 }
 
-/* The service still uses the folders of Hive before 22.1. */
+/* The service still uses the folders of Hive before 22.1: a warning glyph, the words in ink
+   (the warning colour as text is under 4.5:1 on some bars). */
 .folder-warning {
   margin-left: var(--space-6);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text);
+}
+
+.folder-warning-icon {
   color: var(--warning);
 }
 
@@ -2218,6 +2372,9 @@ div.media-view {
   min-height: 0;
 }
 
+/* No usable service (#29; 33.2 §5.4, R k2): the frame's colour over the workspace, and the alert
+   a small pane: its title, its facts in rows, its text, then a foot on the frame's surface with
+   the reason as the plain line and the action with its key. */
 .connection-block {
   position: absolute;
   inset: 0;
@@ -2225,71 +2382,115 @@ div.media-view {
   justify-content: center;
   align-items: flex-start;
   padding-top: var(--dialog-top);
-  background: var(--backdrop);
+  background: color-mix(in srgb, var(--bar) 84%, transparent);
 }
 
 .connection-block [role="alertdialog"] {
-  width: 520px;
+  width: 540px;
   max-width: calc(100% - 32px);
-  padding: var(--space-7);
-  background: var(--panel);
+  overflow: hidden;
+  background: var(--bg);
   border: var(--border-w) solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   box-shadow: var(--elevation-dialog);
   color: var(--text-2);
 }
 
 .connection-block h2 {
-  margin: 0 0 var(--space-6);
+  margin: 0;
+  padding: var(--space-6) var(--space-7) var(--space-5);
   font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text);
 }
 
 .connection-block p {
-  margin: var(--space-6) 0 0;
+  margin: 0;
+  padding: var(--space-5) var(--space-7) 0;
+}
+
+.connection-block p:last-of-type {
+  padding-bottom: var(--space-6);
 }
 
 .connection-block dl {
   display: grid;
-  grid-template-columns: auto 1fr;
-  gap: var(--space-2) var(--space-6);
+  grid-template-columns: 132px minmax(0, 1fr);
+  margin: 0 var(--space-7);
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+
+.connection-block dt,
+.connection-block dd {
+  min-height: 28px;
   margin: 0;
+  padding: var(--space-2) 0;
+  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .connection-block dt {
   color: var(--text-3);
+  white-space: nowrap;
 }
 
+/* A fact is never cut: a long version or place wraps. */
 .connection-block dd {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--fs-mono);
   color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.connection-block dd small {
+  font-size: inherit;
+  color: var(--text-3);
 }
 
 .connection-block pre,
-.connection-block code {
+.connection-block code,
+.connection-block .connection-fact,
+.connection-block .connection-reason {
   font-family: var(--font-mono);
   font-size: var(--fs-mono);
   color: var(--text);
 }
 
 .connection-block pre {
-  margin: var(--space-4) 0 0;
+  margin: var(--space-4) var(--space-7) 0;
   padding: var(--space-4) var(--space-5);
   max-height: 200px;
   overflow: auto;
   white-space: pre-wrap;
-  background: var(--bg);
+  background: var(--panel);
   border: var(--border-w) solid var(--border-subtle);
   border-radius: var(--radius);
 }
 
 .connection-block .actions {
   display: flex;
-  justify-content: flex-end;
-  margin-top: var(--space-7);
+  align-items: center;
+  gap: var(--space-7);
+  padding: var(--space-4) var(--space-5) var(--space-4) var(--space-7);
+  background: var(--bar);
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+
+/* The system's reason, whole: it wraps (a long one scrolls) rather than push the action out. */
+.connection-block .connection-reason {
+  flex: 1;
+  min-width: 0;
+  max-height: 120px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--text-2);
+}
+
+:where(.connection-block .actions) .primary {
+  flex: none;
+  margin-left: auto;
+}
+
+:where(.connection-block .actions) kbd {
+  margin-left: var(--space-4);
 }
 
 .primary {
@@ -2375,23 +2576,34 @@ kbd {
 }
 
 .tree-row {
+  --row-bg: transparent;
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--row-bg);
   color: var(--text-3);
 }
 
 .tree-row:hover {
-  background: var(--hover);
+  --row-bg: var(--frame-hover);
 }
 
+/* Selected: a step the eye tells from hover (on the frame 8% of ink, hover 4%; the same under
+   the pointer, where a further step would take the quiet text under 4.5:1 in Hive Light), and
+   the name in full ink even when it is quiet. */
 .tree-row[data-selected="true"] {
-  background: var(--selected);
+  --row-bg: var(--frame-selected);
+}
+
+:where(.tree-row[data-selected="true"]) .label[data-muted] {
+  color: var(--text);
 }
 
 .tree-row.project {
   height: var(--row-project-h);
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-3) 0 var(--space-1);
 }
 
 .tree-row.worktree {
@@ -2437,6 +2649,12 @@ button.chevron:hover {
   color: var(--text-2);
 }
 
+/* The name keeps room against its badges (34.1): the health marks give way and clip first
+   (`.health`). */
+.worktree > .row-main {
+  min-width: 72px;
+}
+
 .label {
   flex: 1;
   min-width: 0;
@@ -2459,12 +2677,15 @@ button.chevron:hover {
   font-size: var(--fs-mono);
 }
 
-/* A worktree's status from the service: ↑ahead ↓behind +added −removed, "merged". */
+/* A worktree's status from the service: ↑ahead ↓behind +added −removed, "merged". It gives way
+   to the worktree's name, clipped (34.1). */
 .health {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   gap: var(--space-3);
-  margin: 0 var(--space-3);
+  margin-right: var(--space-3); /* the row's gap stands before it */
   font-size: var(--fs-small);
   color: var(--text-3);
   white-space: nowrap;
@@ -2522,7 +2743,7 @@ button.chevron:hover {
   align-items: center;
   gap: var(--space-3);
   height: var(--row-subagent-h);
-  padding: 0 var(--space-4) 0 var(--indent-subagent);
+  padding: 0 var(--space-3) 0 var(--indent-subagent);
   font-size: var(--fs-meta);
   color: var(--text-3);
   white-space: nowrap;
@@ -2570,13 +2791,30 @@ button.chevron:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* The state cell (`StateCell`): a box of the icon's size holding the still drawing, and over it
+   the cores that breathe, each in a box of its own (33.23). */
 .state-icon {
+  position: relative;
   flex: none;
+  display: inline-block;
+  width: var(--icon);
+  height: var(--icon);
   margin-top: var(--space-1);
-  overflow: visible;
   --cell-fill: currentColor;
   --cell-edge: currentColor;
   --cell-ink: var(--amber-ink);
+}
+
+.cell-drawing {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.cell-breath {
+  position: absolute;
+  inset: 0;
 }
 
 /* The empty screen's legend centres its cells on their rows. */
@@ -2584,16 +2822,22 @@ button.chevron:hover {
   margin-top: 0;
 }
 
-/* An agent's background command (28.8); ended, for the 10 s it stays: struck, red when it failed. */
+/* An agent's background command (28.8); ended, for the 10 s it stays: its result in ink, red
+   when it failed, struck only when it was stopped (34.1: "done" is no cancelled command). */
 .background-icon {
   flex: none;
 }
 
-.background-line[data-ended] .subagent-activity {
+.background-line[data-ended] .subagent-time {
+  color: var(--text-2);
+}
+
+.background-line[data-ended="stopped"] .subagent-activity {
   text-decoration: line-through;
 }
 
-.background-line[data-failed] {
+.background-line[data-failed],
+.background-line[data-failed] .subagent-time {
   color: var(--state-error);
 }
 
@@ -2700,76 +2944,96 @@ button.chevron:hover {
   --cell-edge: currentColor;
 }
 
-/* Motion (identity.md principle 6, the frozen `10-states.css`: only working moves; 33.23 designs
-   the rest): a working cell's core breathes (with subagents, its three cores a third of a breath
-   apart). It does not move under reduced motion. */
-.state-icon .cell-core {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: cell-breathe var(--duration-breathe) ease-in-out infinite;
+/* Motion (33.23, docs/review/design/motion.md): only work moves without end. A working cell's
+   core breathes, an HTML box of its own (with subagents, its three cores a third of a breath
+   apart); under reduced motion the core stays full. */
+.cell-breath {
+  animation: cell-breath var(--duration-breath) ease-in-out infinite;
 }
-.state-icon .cell-core:nth-of-type(3) {
-  animation-delay: calc(var(--duration-breathe) / -3);
+.cell-breath:nth-of-type(2) {
+  animation-delay: calc(var(--duration-breath) / -3);
 }
-.state-icon .cell-core:nth-of-type(4) {
-  animation-delay: calc(var(--duration-breathe) / -1.5);
+.cell-breath:nth-of-type(3) {
+  animation-delay: calc(var(--duration-breath) / -1.5);
 }
 
-@keyframes cell-breathe {
+@keyframes cell-breath {
   50% {
     opacity: 0.5;
     transform: scale(0.8);
   }
 }
 
+/* A call (the service's `alert`, `useArrival`): the cell arrives once, from its centre, then
+   holds still; a change away from the user is at once. Never paused out of focus: a call beside
+   the editor is exactly where it must show (motion.md §2.7). Under reduced motion, a fade. */
+.state-icon[data-arrive],
+.pending-count[data-arrive] {
+  animation: arrive var(--duration-arrive) var(--ease-out);
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+
+@keyframes arrive-still {
+  from {
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .state-icon .cell-core {
+  .cell-breath {
     animation: none;
   }
-}
-
-/* A call (33.23, motion.md §2.4): a cell whose agent now needs you, or failed, arrives once —
-   it grows in from its centre in 140 ms, then holds still; only its fade under reduced motion. Not
-   paused out of focus: the window beside the editor is where a call must show. */
-.state-icon[data-arrive] {
-  transform-origin: center;
-  animation: cell-arrive var(--duration-arrive) var(--ease-out);
-}
-
-@keyframes cell-arrive {
-  from {
-    opacity: 0;
-    transform: scale(0.6);
-  }
-}
-
-@keyframes cell-arrive-reduced {
-  from {
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .state-icon[data-arrive] {
-    animation-name: cell-arrive-reduced;
+  .state-icon[data-arrive],
+  .pending-count[data-arrive] {
+    animation-name: arrive-still;
   }
 }
 
 /* Out of focus the endless animations rest (D19.8): WebKit's display link stops with them. */
-:root:not([data-focused]) .state-icon .cell-core,
+:root:not([data-focused]) .cell-breath,
 :root:not([data-focused]) .tab-progress::after {
   animation-play-state: paused;
 }
 
+/* An agent's two lines (33.2 §5.1, approved with the tree): the title with its context share at
+   the right, then the state's line. */
 .agent-lines {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1); /* the two lines' approved 2px (changes #1) */
+  column-gap: var(--space-4);
 }
 
+.agent-lines > .label {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+/* The context used: discreet, on the title's line, never cut. */
+.state-ctx {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  font-size: var(--fs-small);
+  line-height: 15px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The state's name, what it is doing, and for how long: the time is the last thing, right-aligned
+   in one column with the subagents' times, and never cut; the activity gives way first. */
 .state-line {
+  grid-column: 1 / -1;
+  grid-row: 2;
   display: flex;
   gap: var(--space-3);
   min-width: 0;
@@ -2779,46 +3043,59 @@ button.chevron:hover {
 }
 
 .state-label {
-  flex-shrink: 0;
-  color: var(--text-2);
-}
-
-.state-label[data-muted] {
-  color: var(--text-3);
-}
-
-/* The time in the state and the activity: muted, cut with an ellipsis. */
-.state-meta {
+  flex: 0 1 auto;
   min-width: 0;
-  color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--text-3);
 }
 
-/* The context used, discreet, after the time and activity. */
-.state-ctx {
-  flex-shrink: 0;
+.state-activity {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+}
+
+.state-time {
+  flex: none;
   margin-left: auto;
+  padding-left: var(--space-2);
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
 
-/* Only the alerting states color their name (prototype); subagent names stay neutral. */
-.agent .state-label[data-state="waiting_permission"],
-.agent .state-label[data-state="waiting_plan"],
-.agent .state-label[data-state="waiting_answer"] {
-  color: var(--state-permission);
-}
-
+/* What waits for the user, or failed, reads in the text's ink: the cell carries its colour
+   (amber is an agent that needs you, red one that failed; the words stay neutral, 33.2 §5.1). */
+.agent .state-label[data-state^="waiting_"],
 .agent .state-label[data-state="error"] {
-  color: var(--state-error);
+  color: var(--text);
 }
 
+.agent .state-label[data-state^="waiting_"] ~ .state-time,
+.agent .state-label[data-state="error"] ~ .state-time {
+  color: var(--text-2);
+}
+
+.agent .state-label[data-state][data-muted],
+.agent .state-label[data-state][data-muted] ~ .state-time {
+  color: var(--text-3);
+}
+
+/* A project the service could not read: its message in the theme's error ink (not an agent's
+   red), whole words, two lines at most; the whole message is its tooltip (34.1). */
 .tree-error {
-  padding: var(--space-1) var(--space-4) var(--space-2) var(--indent-agent);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  margin: var(--space-1) 0 var(--space-2);
+  padding: 0 var(--space-4) 0 var(--indent-agent);
   font-size: var(--fs-small);
-  color: var(--git-deleted);
-  overflow-wrap: anywhere;
+  color: var(--error);
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 /* A group's repositories (14.1), and all under them, one level in. */
@@ -2875,10 +3152,28 @@ button.chevron:hover {
   flex: none;
 }
 
-/* A shared service's terminal under its worktree (29.14a): a target of at least 24 px, its
-   opener legible in both themes. */
+/* A shared service's terminal under its worktree (29.14a): at an agent's indent with a terminal
+   glyph, a target of at least 24 px, its opener legible in both themes and off the edge. */
+.tree-row.shared-terminal {
+  padding: 0 var(--space-3) 0 var(--indent-agent);
+}
+
+.in-group .tree-row.shared-terminal,
+.in-review .tree-row.shared-terminal {
+  padding-left: calc(var(--indent-agent) + var(--indent-step));
+}
+
+.in-group .in-review .tree-row.shared-terminal {
+  padding-left: calc(var(--indent-agent) + 2 * var(--indent-step));
+}
+
 .shared-terminal .row-main {
   min-height: 24px;
+}
+
+.shared-terminal-icon {
+  flex: none;
+  color: var(--text-3);
 }
 
 .tree-row .badge.opener-badge {
@@ -3209,7 +3504,9 @@ button.chevron:hover {
   flex-shrink: 0;
 }
 
-/* A worktree row's "+": a new chat (a terminal running claude), shown on hover. */
+/* A worktree row's "+": a new chat (a terminal running claude), shown on hover. It takes its
+   place in the row (34.1 kept it so: over the row's end it would cover the pull request's and the
+   run's badges, which are buttons); the health marks give way to it first. */
 .new-chat {
   display: none;
   flex: none;
@@ -3223,8 +3520,13 @@ button.chevron:hover {
 }
 
 .new-chat:hover {
-  background: var(--selected-hover);
+  background: var(--frame-selected-hover);
   color: var(--text);
+}
+
+/* While the focus goes from the row's last badge to it, the row keeps it shown (34.1). */
+.tree-row[data-plus] .new-chat {
+  display: flex;
 }
 
 /* Keyboard focus shows the "+" too; a mouse click on the chevron does not (7.13). */
@@ -3588,8 +3890,9 @@ button.chevron:hover {
   font-size: inherit;
 }
 
+/* Some host is down: said in ink beside its dot (the dot says which way, 27.8). */
 .statusbar .hosts-item[data-warning] {
-  color: var(--warning);
+  color: var(--text);
 }
 
 .hosts-popover {
@@ -4041,6 +4344,16 @@ button.chevron:hover {
   color: var(--text-3);
 }
 
+/* A header with no caret keeps its room when another has one (34.1). */
+.space-host-caret-room {
+  width: 10px;
+}
+
+/* Opened or picked with the pointer, the trigger the focus comes back to draws no ring. */
+.space-select .select-trigger[data-pointer]:focus-visible {
+  outline: none;
+}
+
 /* A host's name stays whole (31.6): it gives way only when it alone is wider than the line; its
    short state takes what is left after it, ending in an ellipsis, never over the name. */
 .space-host > .select-value {
@@ -4108,7 +4421,6 @@ button.chevron:hover {
   font-size: var(--fs-small);
 }
 
-.space-select .select-trigger:hover,
 .pulls-bar .select-trigger:hover {
   background: var(--hover);
 }
@@ -4415,6 +4727,11 @@ button.chevron:hover {
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--elevation-popover);
+}
+
+/* With no item the menu itself holds the focus (34.1): it is the open menu, not a control. */
+.context-menu:focus {
+  outline: none;
 }
 
 .context-menu [role="menuitem"],
@@ -5235,8 +5552,10 @@ button.result-file:hover,
   touch-action: none;
 }
 
+/* 2px over the panes, as when the sidebar had its 1px border (34.1): a tab's first pixels stay
+   its own. */
 .resize-handle[data-side="sidebar"] {
-  right: -3px;
+  right: -2px;
 }
 
 .resize-handle[data-side="panel"] {

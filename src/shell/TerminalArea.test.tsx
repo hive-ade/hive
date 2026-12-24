@@ -330,9 +330,13 @@ test("an agent's cell on its tab arrives only for a status with the service's al
     "error",
     true,
   ]);
-  // An interrupted wait carries no alert: at once.
+  // An interrupted wait carries no alert: at once, the same cell redrawn (no new arrival).
   state("waiting_you", null, { interrupted: true });
-  expect(cell().hasAttribute("data-arrive")).toBe(false);
+  expect([cell(), cell().getAttribute("data-state")]).toEqual([called, "waiting_you"]);
+  // A second call is a new cell, which arrives again.
+  state("waiting_permission", "action");
+  expect(cell()).not.toBe(called);
+  expect(cell().hasAttribute("data-arrive")).toBe(true);
 });
 
 test("the close button ends the terminal and removes its tab", () => {

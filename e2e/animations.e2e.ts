@@ -132,18 +132,19 @@ for (const reduced of [false, true]) {
       ];
     });
     expect(style).toEqual([
-      reduced ? "cell-arrive-reduced" : "cell-arrive",
+      reduced ? "arrive-still" : "arrive",
       "0.14s",
       "cubic-bezier(0.2, 0, 0, 1)",
       "1",
     ]);
     const props = [...new Set((await animated(cell)).flatMap((a) => a.props))].sort();
-    expect(props).toEqual(reduced ? ["opacity"] : ["opacity", "transform"]);
+    expect(props).toEqual(reduced ? ["opacity"] : ["opacity", "scale"]);
     await expect.poll(async () => (await animated(cell)).length).toBe(0);
-    // Answered: at once.
+    // Answered: at once, nothing moves.
     await focus(page, "focus");
     await status(page, "working", null);
-    await expect(cell).not.toHaveAttribute("data-arrive");
+    await expect(cell).toHaveAttribute("data-state", "working");
+    expect(await animated(cell)).toEqual([]);
   });
 }
 

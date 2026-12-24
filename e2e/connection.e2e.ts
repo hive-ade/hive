@@ -4,7 +4,7 @@ import { CONNECTION, keyLabel, PLACE } from "./host";
 test("a version mismatch blocks the workspace", async ({ page }) => {
   await page.goto("/?mock=mismatch");
   const block = page.getByRole("alertdialog");
-  await expect(block).toContainText("The app and the hive service versions differ");
+  await expect(block).toContainText("The app and the Hive service versions differ");
   // The mock runs as an installed app: only fixes its user can apply, never `cargo` (12.4).
   await expect(block).toContainText("pkill -f 'hive daemon'");
   await expect(block).toContainText("reinstall Hive");

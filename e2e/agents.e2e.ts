@@ -27,8 +27,8 @@ test("agents: placed by their cwd, clicking one shows its terminal, exiting remo
     "main✓",
     // Its pull request (9.31) after the health badges, then its run.
     "fix-login↑3↓1+4−1#12✗",
-    // The icon's name, the title, the state's name and the time in it.
-    expect.stringMatching(/^idleClaudeidle\ds$/),
+    // The title, then the state's name and the time in it (the cell is named by its label).
+    expect.stringMatching(/^Claudeidle\ds$/),
     "feat-checkout↑1+48−2●",
   ]);
   // A worktree with agents (chevron) and one without line up their branch icons (7.13).

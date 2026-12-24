@@ -983,7 +983,7 @@ flow(
   "/?mock=mismatch",
   async (page, walk) => {
     const block = page.getByRole("alertdialog");
-    await expect(block).toContainText("The app and the hive service versions differ");
+    await expect(block).toContainText("The app and the Hive service versions differ");
     await walk("version-mismatch");
   },
   { connected: false },

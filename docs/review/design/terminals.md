@@ -50,17 +50,18 @@ folder keeps the ones that changed in a way worth seeing.
 
 ## 3. Motion (33.23, approved)
 
-- **A tab's state cell arrives** (`.state-icon[data-arrive]`, `cell-arrive`): 140 ms (`--duration-arrive`,
-  new) on `--ease-out` (new, `cubic-bezier(0.2, 0, 0, 1)`), from 60 % and transparent; under reduced
-  motion opacity only; out of focus too (it ends; D19.8 pauses only endless animations). It runs only
-  when a status the service sent carries an `alert` (#37: keyed on the service's field, never on a state
-  name), and not for the status the tab mounted with: `useArrival` in `StateCell.tsx`. A change away
-  from you (no alert) is instant (Q7).
+- **A tab's state cell arrives** as the tree's does, with 34.1's mechanism (merged here): the store
+  counts the service's calls (`callSeq`, `agentCalls`, keyed on its `alert`, #37), and the tab keys its
+  cell on `useArrival(state, call)` and passes `arrive`: `.state-icon[data-arrive]`, 140 ms
+  (`--duration-arrive`) on `--ease-out`, from 60 % and transparent; opacity only under reduced motion;
+  out of focus too (D19.8 pauses only endless animations). Never for the status the tab mounted with,
+  and a change away from you (no alert) is instant (Q7). This pass first built its own hook keyed on
+  the status object; it gave way to 34.1's when the two met.
 - **The progress fill** steps by a transform over `--duration-quick` on `--ease-out`; none under
   reduced motion.
 - **The terminal's scrollbar** no longer fades (Q8).
 - Hover, press and what the user opens stay instant (Q5, Q6). The working cell's breath is 33.20's
-  (`--duration-breathe`; motion.md calls it `--duration-breath`: the name on `main` is kept).
+  (`--duration-breath`, 34.1's name).
 
 ## 4. Under other themes (§5.5)
 
@@ -95,11 +96,8 @@ theme's own pair. The states take the theme's seven colours (33.20).
 
 ## 6. Shared primitives changed (minimal)
 
-- `StateCell` (`src/shell/StateCell.tsx`): an `arrive` prop (`data-arrive`) and the `useArrival(status)`
-  hook. Used here by the tab; the tree and the bell's count (motion.md's other carriers of the call) are
-  34.1's and 36.1's to wire.
-- Motion tokens `--duration-arrive` and `--ease-out` (second `:root`), and the layout measures
-  `--tab-h` and `--tab-min-w`; `docs/ui-reference.md` and `design-system.md` list them.
+- `StateCell` and the motion tokens (`--duration-arrive`, `--ease-out`) are 34.1's, reused; this pass
+  adds the layout measures `--tab-h` and `--tab-min-w` (`docs/ui-reference.md` lists them).
 - `.tab-badge` gets `flex: none`; `.terminal-search` sits on `--raised`; the split's
   `.resize-handle[data-side="split"]` has its own focus.
 - **The Uninstall dialog (36.1's area), One Light only.** Isolating the terminal's layers let axe
@@ -110,10 +108,15 @@ theme's own pair. The states take the theme's seven colours (33.20).
   the red a tenth (4.91:1); Hive's themes and One Dark are unchanged or darker. Every other dialog's
   warning and danger button (Add project, spaces, Settings, worktree removal) has the same colours and
   is left to 36.1, with the danger button's hover (`--danger-hover` under `--on-accent`).
-- **Overlap with 34.1:** §5.6 puts "inset pane" in 33.3's row and 34.1 owns the frame around the
-  sidebar. Here only the terminal area is on the frame with its pane inset; where the pane meets the
-  sidebar the sidebar's own `border-right` still draws the line, so until 34.1 puts the sidebar on the
-  frame that edge is a hairline next to the pane's (seen at 2x, `terminal-window-after-*`).
+- **Beside 34.1:** 34.1 put `.main` (the sidebar and the window behind the panes) on `--window` and
+  left the inset panes to this pass and the right panel's (its ledger row); the terminal area's frame
+  and pane here sit on it, and the sidebar has no border of its own any more.
+- **Hover and selection on the strip (34.1's frame tokens):** the strip is frame, so what sits on it
+  takes the frame's ink steps: `.terminals > .bar` defines `--frame-hover` (4 %) and `--frame-selected`
+  (8 % of `--text` over `--window`), and "+" and an inactive tab's × use them (hover, and "+" pressed
+  while its menu is open). An inactive tab's own hover stays ink only (no fill). On the pane, the open
+  tab's and a shown pair's ×, and in the "+" menu (a popover), the theme's `--hover` and `--selected`
+  stay. `e2e/tab-bar.e2e.ts` checks "+" at 4 % and 8 % and the menu item at `--hover`.
 
 ## 7. On probation for 37.3 (identity Q9)
 

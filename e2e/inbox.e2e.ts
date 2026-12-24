@@ -41,8 +41,9 @@ test("inbox: the bell lists pending agents and past alerts; an item goes to its 
   await expect(bell).toHaveAccessibleName("Notifications");
   const items = menu.getByRole("menuitem");
   await expect(items).toHaveText([
-    /Claude\s*waiting for permission$/,
-    /Claude\s*waiting for you$/,
+    // A pending agent says since when, as its row in the tree does (34.1).
+    /Claude\s*waiting for permission\d+s$/,
+    /Claude\s*waiting for you\d+s$/,
     /Claude finished\s*\d+s ago$/,
     /Claude is waiting for permission\s*\d+s ago$/,
   ]);

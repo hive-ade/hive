@@ -112,7 +112,8 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(overlay.first()).toBeVisible();
     const item = page.locator(".hosts-item");
     await expect(item).toHaveText("1 host down");
-    await expect(item).toHaveAttribute("data-status", "disconnected");
+    // Down and still reconnecting: the dot its popover row shows (34.1).
+    await expect(item).toHaveAttribute("data-status", "reconnecting");
     // Its buffer stays; what is typed goes nowhere.
     await page.keyboard.type("lost");
     await page.waitForTimeout(300);
