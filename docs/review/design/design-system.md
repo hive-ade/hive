@@ -159,8 +159,8 @@ Phosphor, regular at 14px (`ICON`), on a scale of 10 (carets), 12 (beside text),
 | `--duration-fade` | 300ms | A confirmation toast fading out |
 | `--duration-busy` | 1.2s | The indeterminate progress bar's sweep |
 | `--duration-breathe` | 2.8s | The working state cell's breath (33.20; was `--duration-spin`, 3s, the Phosphor icon's spin) |
-| `--duration-arrive` | 140ms | An arrival (34.2, motion.md): a tab's state cell, a progress fill's step |
-| `--ease-out` | `cubic-bezier(0.2, 0, 0, 1)` | The curve of an arrival and of the progress fill (34.2) |
+| `--duration-arrive` | 140ms | An arrival (34.2, motion.md): a tab's state cell when the service calls |
+| `--ease-out` | `cubic-bezier(0.2, 0, 0, 1)` | The curve of an arrival and of the progress fill's step (which takes `--duration-quick`, 34.2) |
 
 A confirmation toast's life was written twice, `INFO_MS = 4000` in `Toasts.tsx` and `300ms … 3700ms` in the style sheet; the toast now passes `INFO_MS` to its rule (`--toast-life`), which fades it over its last `--duration-fade`. The endless animations and the dialog's glide stop under `prefers-reduced-motion`, and the endless ones rest while the window is unfocused (D19.8), as before.
 
