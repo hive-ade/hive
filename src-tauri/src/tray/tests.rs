@@ -501,9 +501,13 @@ fn a_view_updates_the_tray_found_or_creates_one() {
         icon: Some(icon(None)),
         ..calm.clone()
     };
-    assert_eq!(place(&tray, template), Ok(()));
+    assert_eq!(place(&tray, template.clone()), Ok(()));
     let created = format!("create {bytes} true Hive — 1 agent needs you 0");
     assert_eq!(tray.calls().last(), Some(&created));
+    // Back to calm on the tray found: the icon is set again, drawn as a template.
+    let tray = FakeHost::found(7);
+    assert_eq!(place(&tray, template), Ok(()));
+    assert_eq!(tray.calls()[7..8], [format!("icon 7 {bytes} false true")]);
     // No new tray without an icon: nothing made.
     let tray = FakeHost::default();
     let gone = Err("the menu bar icon is gone".into());

@@ -8,7 +8,7 @@
 
 ## What changed
 
-- `SKILL.md` rewritten (no `allowed-tools`; the upstream line pre-approved a package runner that Hive blocks): the repository's own `playwright cli` (Playwright 1.65), run from a scratch folder so `.playwright-cli/` artifacts stay out of the repository; only the dev server on the mock transport with its own `E2E_PORT`; `bun run e2e` for the specs.
+- `SKILL.md` rewritten (no `allowed-tools`; the upstream line pre-approved a package runner that Hive blocks): the repository's own `playwright cli` (Playwright 1.66.1), run from a scratch folder so `.playwright-cli/` artifacts stay out of the repository; only the dev server on the mock transport with its own `E2E_PORT`; `bun run e2e` for the specs.
 - Dropped: `attach --extension` / `--cdp`, persistent profiles, storage-state and cookie commands, WebMCP, video, PR attachments (`gh`), global installs and `npx`, and the references for them (`pr-attachments`, `session-management`, `storage-state`, `video-recording`, `running-code`, `request-mocking`, `tracing`, `playwright-tests`).
 - `references/test-generation.md` adapted: plan from the `TODO.md` task (written to the scratchpad), specs in `e2e/*.e2e.ts`, no `npm init playwright`, and `test.fixme` replaced by asking the human (rule 6). `references/element-attributes.md` kept with `pw` in its commands.
 - Apache-2.0: the license text is in `LICENSE.txt` next to this file; this is a modified version.

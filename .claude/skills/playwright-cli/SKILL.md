@@ -5,7 +5,7 @@ description: Drive Hive's frontend in a browser against the mock transport with 
 
 # Browser automation with the Playwright CLI (Hive)
 
-The CLI ships with the repository's own `@playwright/test` (1.65; `playwright cli`), so nothing is
+The CLI ships with the repository's own `@playwright/test` (1.66.1; `playwright cli`), so nothing is
 installed globally. Every action prints the equivalent Playwright TypeScript, which is the raw
 material for an e2e spec.
 

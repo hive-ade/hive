@@ -135,7 +135,7 @@ function expectInOrder(found: [string, string][], expected: [string, string][]) 
   }
 }
 
-test("YAML: keys, plain values and block scalars as content, numbers, comments (30.1)", async () => {
+test("YAML: keys, plain values and block scalars as content; numbers, booleans and null; comments (30.1)", async () => {
   const found = await tokens("ci.yml", fixture("ci.yml"));
   expectInOrder(found, [
     ["# The checks of every push.", "comment"],
@@ -143,8 +143,11 @@ test("YAML: keys, plain values and block scalars as content, numbers, comments (
     ["ci", "content"],
     ["main", "content"],
     ["ubuntu-latest", "content"],
-    // A number is one since @codemirror/lang-yaml 6.1.4 (its core schema), no longer content.
+    // Numbers, booleans and null are their own since @codemirror/lang-yaml 6.1.4 (its core
+    // schema), no longer content.
     ["30", "number"],
+    ["false", "bool"],
+    ["null", "null"],
     ["actions/checkout@v4", "content"],
     ['"Install"', "string"],
     ["|", "special(string)"],
