@@ -17,6 +17,7 @@ The tokens live as CSS custom properties in `src/styles.css`, with Hive Dark's v
 | `--hover` | `#363C46` | Hover ("Hover"); also the subtle border |
 | `--selected` | `#454A56` | Selected row, active icon button, scrollbar thumb ("Selecionado"): the prototype's 10 px scrollbars on every platform, macOS too (D20.5); the thumb is `--selected-hover` on hover, no track, a transparent corner |
 | `--selected-hover` | `#4F5563` | Hover on a selected-colored button ("New worktree" chip) |
+| `--frame-hover`, `--frame-selected`, `--frame-selected-hover` | `color-mix()` | The frame's own steps (34.1): `--text` at 4 %, 8 % and 12 % over `--bar` (title bar, status bar) or `--window` (sidebar), set on `.titlebar`, `.statusbar` and `.sidebar` and used only by their rows and buttons (tree rows, the bell, the sidebar's and status bar's buttons, the space select's trigger); a list or popover that opens from the frame keeps `--hover` and `--selected` |
 | `--border` | `#464B57` | Borders ("Borda") |
 | `--border-subtle` | `#363C46` | Inner separators ("sutil") |
 | `--tree-line` | `#4A505C` | Subagent tree lines, Claude Code box border |

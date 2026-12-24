@@ -1149,3 +1149,21 @@ test("a collapsed node's cell arrives only when a call changes what it shows (33
   expect(rollup().dataset.state).toBe("error");
   expect(rollup().dataset.arrive).toBe("true");
 });
+
+test("a row keeps its new chat button shown while the focus goes to it, and lets it go (34.1)", () => {
+  render(<App />);
+  act(() => apply({ type: "projects", projects: MOCK_REPOS }));
+  const plus = screen.getByRole("button", { name: "New chat in fix-login" });
+  const row = plus.closest(".tree-row") as HTMLElement;
+  const main = row.querySelector(".row-main") as HTMLElement;
+  fireEvent.focusOut(main, { relatedTarget: plus });
+  expect(row.hasAttribute("data-plus")).toBe(true);
+  fireEvent.focusOut(plus, { relatedTarget: document.body });
+  expect(row.hasAttribute("data-plus")).toBe(false);
+  // Another row's button is not this row's.
+  const other = screen.getAllByRole("button", { name: "New chat in main" })[0];
+  fireEvent.focusOut(main, { relatedTarget: other });
+  expect(row.hasAttribute("data-plus")).toBe(false);
+  fireEvent.focusOut(main, { relatedTarget: null });
+  expect(row.hasAttribute("data-plus")).toBe(false);
+});

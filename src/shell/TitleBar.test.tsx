@@ -165,6 +165,12 @@ test("the bell's inbox: pending agents, then the alerts; going to an agent", () 
   const empty = screen.getByRole("menu", { name: "Notifications" });
   expect(empty.querySelector(".inbox-head")?.textContent).toBe("Nothing pendingnext pending F8");
   expect(empty.querySelector(".menu-note")?.textContent).toBe("No notifications");
+  // Not items, so read with the menu, which holds the focus with no item to take it (34.1).
+  const said = (empty.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent);
+  expect(said).toEqual(["Nothing pendingnext pending F8", "No notifications"]);
+  expect(document.activeElement).toBe(empty);
   // A second click closes it.
   fireEvent.pointerDown(bell());
   fireEvent.click(bell());
@@ -183,6 +189,9 @@ test("the bell's inbox: pending agents, then the alerts; going to an agent", () 
   const menu = screen.getByRole("menu", { name: "Notifications" });
   // The head counts what is pending; a pending row says since when, as the tree does.
   expect(menu.querySelector(".inbox-head")?.textContent).toBe("1 pendingnext pending F8");
+  // Its head is read with it; with items there is no note.
+  const head = menu.getAttribute("aria-describedby") ?? "";
+  expect(document.getElementById(head)?.textContent).toBe("1 pendingnext pending F8");
   expect(items().map((i) => [i.textContent, (i as HTMLButtonElement).disabled])).toEqual([
     ["fix loginwaiting for permission3s", false],
     ["Claude finished5s ago", false],

@@ -1,5 +1,13 @@
 import { CaretDownIcon, CaretRightIcon } from "@phosphor-icons/react";
-import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useShallow } from "zustand/react/shallow";
 import { spaceLabel } from "../hosts";
 import {
@@ -138,8 +146,17 @@ export function SpaceSwitcher() {
   const [opened, setOpened] = useKept<string[]>("space-switcher-hosts", NONE);
   const [active, setActive] = useState(0);
   // Opened or picked with the pointer: the focus the list gives back to the trigger draws no
-  // ring (34.1); a key on the trigger draws it again.
+  // ring (34.1); a key on the trigger, or the focus leaving the switcher, draws it again.
   const [pointer, setPointer] = useState(false);
+  // The switcher, as a ref: the focus leaving it lets the mark go.
+  const box = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const left = (e: FocusEvent) => {
+      if (!el.contains(e.relatedTarget as Node | null)) setPointer(false);
+    };
+    el.addEventListener("focusout", left);
+    return () => el.removeEventListener("focusout", left);
+  }, []);
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -379,7 +396,7 @@ export function SpaceSwitcher() {
     );
   };
   return (
-    <div className="select space-select">
+    <div ref={box} className="select space-select">
       <button
         ref={trigger}
         type="button"

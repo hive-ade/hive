@@ -5,7 +5,7 @@ import {
   GitMergeIcon,
   GitPullRequestIcon,
 } from "@phosphor-icons/react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useShortcut } from "../keymap";
 import { goToMention, mentionText, spaceName } from "../notify";
@@ -200,10 +200,20 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
   // A row that comes while the list is open comes with its call: its cell arrives (33.23).
   const calls = useHive((s) => s.agentCalls);
   const [opened] = useState(() => useHive.getState().callSeq);
+  // Not items, so read with the menu: what is pending and the key, or that there is nothing.
+  const id = useId();
+  const empty = pending.length === 0 && mentions.length === 0 && inbox.length === 0;
   return (
-    <ContextMenu at={at} label="Notifications" onClose={onClose} anchor={bell} className="inbox">
+    <ContextMenu
+      at={at}
+      label="Notifications"
+      onClose={onClose}
+      anchor={bell}
+      className="inbox"
+      describedBy={empty ? `${id}-head ${id}-note` : `${id}-head`}
+    >
       {/* What is pending now, and the key that goes to the next one (33.2 §5.3). */}
-      <div className="inbox-head">
+      <div className="inbox-head" id={`${id}-head`}>
         <span>{pending.length > 0 ? `${pending.length} pending` : "Nothing pending"}</span>
         {next && (
           <span className="inbox-next">
@@ -329,8 +339,10 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
           </button>
         );
       })}
-      {pending.length === 0 && mentions.length === 0 && inbox.length === 0 && (
-        <p className="menu-note">No notifications</p>
+      {empty && (
+        <p className="menu-note" id={`${id}-note`}>
+          No notifications
+        </p>
       )}
       {shared && (
         <>

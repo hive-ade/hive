@@ -316,6 +316,10 @@ test("the space's account that never logged in carries one mark, whose click log
     apply({ type: "claude_logins", logins: logins(true, false), claude: true });
   });
   expect(mark()?.getAttribute("aria-label")).toBe("Default is not logged in: click to log in");
+  // With no account set up there is no name and no mark to say why: the ring stays (34.1).
+  act(() => apply({ type: "settings", settings: DEFAULT_SETTINGS }));
+  expect(mark()).toBeNull();
+  expect(document.querySelector(".session-usage")).not.toBeNull();
   ask.mockRestore();
 });
 

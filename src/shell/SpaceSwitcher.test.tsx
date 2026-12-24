@@ -427,6 +427,19 @@ test("this Mac alone needs no heading; the pointer's pick leaves the trigger wit
   // A key draws it again.
   fireEvent.keyDown(picker(), { key: "ArrowDown" });
   expect(picker().dataset.pointer).toBeUndefined();
+  fireEvent.keyDown(picker(), { key: "Escape" });
+  // Picked with the pointer, left with Tab and come back to with Shift+Tab: the ring is back.
+  open();
+  fireEvent.click(option("Work"));
+  expect(picker().dataset.pointer).toBe("true");
+  const away = document.body.appendChild(document.createElement("button"));
+  fireEvent.focusOut(picker(), { relatedTarget: away });
+  expect(picker().dataset.pointer).toBeUndefined();
+  away.remove();
+  // Focus moving inside the switcher (to its filter, its list) keeps the mark.
+  open();
+  fireEvent.focusOut(picker(), { relatedTarget: list() });
+  expect(picker().dataset.pointer).toBe("true");
   // With a host, every host has its heading again, this Mac's with no caret room (none to open).
   fireEvent.keyDown(picker(), { key: "Escape" });
   host("gpu-box");

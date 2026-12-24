@@ -719,6 +719,11 @@ export type HiveState = {
   // Service data
   connection: Connection;
   /**
+   * When this Mac's service was first lost (ms since the epoch), kept through every failed
+   * Reconnect until it answers again (34.1): the connection block's "Since".
+   */
+  serviceLostAt: number | null;
+  /**
    * Where the service runs, WSL or Windows (12.5.4; `mode` null until chosen), and whether WSL
    * is there to choose; null where the app offers no choice (macOS, or not offered yet).
    */
@@ -985,6 +990,7 @@ export const initialState: HiveState = {
   stash: {},
   links: {},
   connection: { status: "connecting" },
+  serviceLostAt: null,
   appMode: null,
   sessionUsage: null,
   weekUsage: null,

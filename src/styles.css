@@ -445,18 +445,34 @@ label:has(> input[type="checkbox"]:disabled) {
 /* The frame (33.2 §5, 34.1): the title bar, the sidebar and the status bar, with no rules
    between them; the work sits on it as panes. In Hive's pair it is one surface (`--window` is
    the bars'); a theme that leaves `colors.window` unset keeps its sidebar on its panel. On the
-   frame, hover and selection are steps of the text's ink over it, so they read on any frame. */
+   frame, hover and selection are steps of the text's ink over it, so they read on any frame
+   (every theme: identity §5.5). They are the frame's own tokens, used only by its rows and
+   buttons: a menu, a popover or a list that opens from the frame keeps the theme's `--hover`
+   and `--selected`. */
 .titlebar,
 .statusbar {
-  --hover: color-mix(in srgb, var(--text) 4%, var(--bar));
-  --selected: color-mix(in srgb, var(--text) 8%, var(--bar));
-  --selected-hover: color-mix(in srgb, var(--text) 12%, var(--bar));
+  --frame-hover: color-mix(in srgb, var(--text) 4%, var(--bar));
+  --frame-selected: color-mix(in srgb, var(--text) 8%, var(--bar));
+  --frame-selected-hover: color-mix(in srgb, var(--text) 12%, var(--bar));
 }
 
 .sidebar {
-  --hover: color-mix(in srgb, var(--text) 4%, var(--window));
-  --selected: color-mix(in srgb, var(--text) 8%, var(--window));
-  --selected-hover: color-mix(in srgb, var(--text) 12%, var(--window));
+  --frame-hover: color-mix(in srgb, var(--text) 4%, var(--window));
+  --frame-selected: color-mix(in srgb, var(--text) 8%, var(--window));
+  --frame-selected-hover: color-mix(in srgb, var(--text) 12%, var(--window));
+}
+
+/* The frame's own buttons take its step as their hover; nothing opens inside them. */
+:where(
+  .sidebar-actions > .ghost,
+  .statusbar :is(.space-account, .not-logged-in-mark, .hosts-item, button.plugin-status),
+  .space-select .select-trigger
+) {
+  --hover: var(--frame-hover);
+}
+
+:where(.space-select .select-trigger):hover {
+  background: var(--hover);
 }
 
 /* macOS: room for the native traffic lights on the left, none needed on the right; full
@@ -667,7 +683,7 @@ button.presence-chip:focus-visible {
 }
 
 .pending-bell:not(:disabled):hover {
-  background: var(--hover);
+  background: var(--frame-hover);
 }
 
 .pending-count {
@@ -2272,17 +2288,17 @@ div.media-view {
   margin: 0;
   padding: var(--space-2) 0;
   border-bottom: var(--border-w) solid var(--border-subtle);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .connection-block dt {
   color: var(--text-3);
+  white-space: nowrap;
 }
 
+/* A fact is never cut: a long version or place wraps. */
 .connection-block dd {
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .connection-block dd small {
@@ -2433,14 +2449,14 @@ kbd {
 }
 
 .tree-row:hover {
-  --row-bg: var(--hover);
+  --row-bg: var(--frame-hover);
 }
 
 /* Selected: a step the eye tells from hover (on the frame 8% of ink, hover 4%; the same under
    the pointer, where a further step would take the quiet text under 4.5:1 in Hive Light), and
    the name in full ink even when it is quiet. */
 .tree-row[data-selected="true"] {
-  --row-bg: var(--selected);
+  --row-bg: var(--frame-selected);
 }
 
 :where(.tree-row[data-selected="true"]) .label[data-muted] {
@@ -3366,8 +3382,13 @@ button.chevron:hover {
 }
 
 .new-chat:hover {
-  background: var(--selected-hover);
+  background: var(--frame-selected-hover);
   color: var(--text);
+}
+
+/* While the focus goes from the row's last badge to it, the row keeps it shown (34.1). */
+.tree-row[data-plus] .new-chat {
+  display: flex;
 }
 
 /* Keyboard focus shows the "+" too; a mouse click on the chevron does not (7.13). */
@@ -4262,7 +4283,6 @@ button.chevron:hover {
   font-size: var(--fs-small);
 }
 
-.space-select .select-trigger:hover,
 .pulls-bar .select-trigger:hover {
   background: var(--hover);
 }
@@ -4569,6 +4589,11 @@ button.chevron:hover {
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--elevation-popover);
+}
+
+/* With no item the menu itself holds the focus (34.1): it is the open menu, not a control. */
+.context-menu:focus {
+  outline: none;
 }
 
 .context-menu [role="menuitem"],

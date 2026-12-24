@@ -80,6 +80,32 @@ test("a disconnect shows the reason, and reconnect connects again", async () => 
   expect(workspace().inert).toBe(false);
 });
 
+test("Since is when the service was first lost, through failed Reconnects, until it answers (34.1)", () => {
+  render(<App />);
+  const since = () =>
+    [...(dialog() as HTMLElement).querySelectorAll("dt")].find((dt) => dt.textContent === "Since")
+      ?.nextElementSibling?.textContent;
+  const at = (h: number, m: number, sec: number) => new Date(2026, 11, 23, h, m, sec).getTime();
+  const now = spyOn(Date, "now").mockReturnValue(at(9, 5, 7));
+  act(() => apply({ type: "disconnected", reason: "gone", bundled: true }));
+  expect(useHive.getState().serviceLostAt).toBe(at(9, 5, 7));
+  expect(since()).toBe("09:05:07");
+  // Reconnect fails a minute later: still the first moment.
+  now.mockReturnValue(at(9, 6, 30));
+  act(() => {
+    useHive.setState({ connection: { status: "connecting" } });
+    apply({ type: "disconnected", reason: "gone again", bundled: true });
+  });
+  expect(since()).toBe("09:05:07");
+  // It answers: lost again later, the new moment.
+  act(() => apply({ type: "welcome", version: "0.1.0", distro: null }));
+  expect(useHive.getState().serviceLostAt).toBeNull();
+  now.mockReturnValue(at(10, 0, 0));
+  act(() => apply({ type: "disconnected", reason: "gone", bundled: true }));
+  expect(since()).toBe("10:00:00");
+  now.mockRestore();
+});
+
 test("an installed app shows only fixes its user can apply, never cargo", () => {
   render(<App />);
   act(() =>

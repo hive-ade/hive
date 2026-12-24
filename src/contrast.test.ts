@@ -9,6 +9,7 @@ import {
   over,
   parseHex,
   passesAA,
+  type Rgb,
   toHex,
 } from "./contrast";
 import { HIVE_DARK, HIVE_LIGHT, ONE_DARK, ONE_LIGHT } from "./transport/mockThemes";
@@ -196,4 +197,43 @@ test("the colour-blind diff colours use neither red nor green (28.6)", () => {
     expect(rr).toBeGreaterThan(rg);
     expect(rg).toBeGreaterThan(rb);
   }
+});
+
+test("the frame's steps (34.1): the quiet text reads on hover and selection, not one step more", () => {
+  // The sidebar's steps as styles.css mixes them: the text's ink over the frame, in percent.
+  const css = readFileSync(join(import.meta.dir, "styles.css"), "utf8");
+  const sidebar = css.slice(
+    css.indexOf("\n.sidebar {"),
+    css.indexOf("}", css.indexOf("\n.sidebar {")),
+  );
+  const step = (name: string) => {
+    const found = sidebar.match(
+      new RegExp(
+        `--frame-${name}: color-mix\\(in srgb, var\\(--text\\) (\\d+)%, var\\(--window\\)\\)`,
+      ),
+    );
+    return Number(found?.[1]) / 100;
+  };
+  const [hover, selected, selectedHover] = [
+    step("hover"),
+    step("selected"),
+    step("selected-hover"),
+  ];
+  expect([hover, selected, selectedHover]).toEqual([0.04, 0.08, 0.12]);
+  const vars = HIVE_LIGHT.vars;
+  const hex = (name: string) => parseHex(vars[name] as string)?.rgb as Rgb;
+  const on = (alpha: number) =>
+    contrast(hex("--text-3"), over(hex("--text"), alpha, hex("--window")));
+  // Hive Light, the lightest frame: the quiet text passes AA on the row hovered and selected
+  // (4.58), and would not on the step a selected row under the pointer would take (4.22): that
+  // row keeps its selection's step.
+  expect(on(hover)).toBeGreaterThanOrEqual(AA_TEXT);
+  expect(on(selected)).toBeGreaterThanOrEqual(AA_TEXT);
+  expect(on(selected)).toBeCloseTo(4.58, 1);
+  expect(on(selectedHover)).toBeLessThan(AA_TEXT);
+  expect(on(selectedHover)).toBeCloseTo(4.22, 1);
+  // No rule gives a selected tree row the further step.
+  expect(css).not.toMatch(
+    /\.tree-row\[data-selected="true"\]:hover[^{]*\{[^}]*frame-selected-hover/,
+  );
 });

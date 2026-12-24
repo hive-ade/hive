@@ -57,11 +57,13 @@ function Dialog({
 const two = (n: number) => String(n).padStart(2, "0");
 
 /**
- * What a lost service means, in rows (R k2): which service, since when (the time this block came,
- * the moment the app saw it go), the terminals and the conversations.
+ * What a lost service means, in rows (R k2): which service, since when (the moment the app first
+ * saw it go, kept through failed Reconnects; this block's first render if the store has none),
+ * the terminals and the conversations.
  */
 function Lost({ place }: { place: string }) {
-  const [since] = useState(() => new Date());
+  const [shown] = useState(() => Date.now());
+  const since = new Date(useHive((s) => s.serviceLostAt) ?? shown);
   return (
     <dl>
       <dt>Service</dt>
@@ -140,11 +142,11 @@ export function ConnectionBlock() {
       <Dialog title="The app and the Hive service versions differ">
         <dl>
           <dt>App</dt>
-          <dd>
+          <dd className="connection-fact">
             {c.app_version} (protocol {c.app_protocol})
           </dd>
           <dt>Service</dt>
-          <dd>
+          <dd className="connection-fact">
             {c.version} (protocol {c.protocol})
           </dd>
         </dl>

@@ -86,6 +86,22 @@ function moveInTree(event: KeyboardEvent<HTMLElement>): void {
 }
 
 /**
+ * A row's "+" shows on keyboard focus (7.13) by CSS, which hides it the moment the row's last
+ * badge lets the focus go: a Tab onto it then fell to the page (34.1). The row (this ref) keeps
+ * it shown (`data-plus`) while the focus goes to it, and lets it go when the focus leaves it.
+ */
+function keepPlus(row: HTMLDivElement | null) {
+  if (!row) return;
+  const left = (e: globalThis.FocusEvent) => {
+    const to = e.relatedTarget;
+    const plus = to instanceof HTMLElement && to.matches(".new-chat") && row.contains(to);
+    row.toggleAttribute("data-plus", plus);
+  };
+  row.addEventListener("focusout", left);
+  return () => row.removeEventListener("focusout", left);
+}
+
+/**
  * A collapsed node's most urgent state inside (rule 1), by the service's urgency. It arrives
  * (33.23) when a call makes it show another state, never when an agent already behind it calls.
  */
@@ -217,6 +233,7 @@ function ProjectNode({
   return (
     <li className={inGroup ? "in-group" : undefined}>
       <div
+        ref={keepPlus}
         className={
           project.folder
             ? "tree-row project group folder"
@@ -375,7 +392,7 @@ const WorktreeNode = memo(function WorktreeNode({
   const change = useHive(mayChange);
   return (
     <li className={reviewed ? "in-review" : undefined}>
-      <div className="tree-row worktree" title={w.path} data-selected={selected}>
+      <div ref={keepPlus} className="tree-row worktree" title={w.path} data-selected={selected}>
         {/* One fixed box with or without agents, so every worktree's icon lines up (7.13). */}
         <span className="chevron-box">
           {agents.length + reviews.length + shared.length > 0 && (

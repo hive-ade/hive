@@ -192,6 +192,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
           distro: m.distro,
           warning: m.warning,
         },
+        serviceLostAt: null,
       };
     case "app_mode":
       // First on every connect (12.5.4): a new connection is on its way, once there is a mode.
@@ -814,6 +815,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       // The service is gone, and every agent and the watches with it.
       return {
         connection: { status: "disconnected", reason: m.reason, bundled: m.bundled },
+        serviceLostAt: s.serviceLostAt ?? Date.now(),
         sessionUsage: null,
         weekUsage: null,
         usageLimits: { session: null, week: null },
