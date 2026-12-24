@@ -298,6 +298,8 @@ function settle(id: number, why: string | null): boolean {
 /**
  * Terminal `id`'s program ended (`terminal_exited`): its buffer stays to be read and its tab says
  * "exited"; its cursor goes (DECTCEM off), so the pane no longer looks like it waits for input.
+ * Output comes on its own channel and may land after this: an exited terminal ignores a request to
+ * show the cursor again (`startTerminal`'s CSI handler).
  */
 export function onExited(id: number): void {
   entries.get(id)?.term.write("\x1b[?25l");
@@ -442,6 +444,14 @@ async function startTerminal(
   // 0 until the service answers (terminal channels start at 1): output can come first.
   let id = 0;
   let unacked = 0;
+  // An exited terminal keeps its cursor hidden (`onExited`), whatever output arrives after the
+  // exit: `CSI ? 25 h` alone is dropped; among other modes, the cursor is hidden again after it.
+  term.parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) => {
+    if (!params.includes(25) || !useHive.getState().terminals[id]?.exited) return false;
+    if (params.length === 1) return true;
+    term.write("\x1b[?25l");
+    return false;
+  });
   // Hidden terminals parse their output too, so they keep acknowledging it.
   const written = (bytes: number) => {
     unacked += bytes;

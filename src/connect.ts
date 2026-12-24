@@ -37,8 +37,9 @@ export function onMessage(received: HostMessage): void {
   bounceFor(message);
   apply(message);
   if (message.type === "session_located") void openLocated(message);
-  // What settles a waiting resume (32.8q).
+  // An ended program's pane loses its cursor (34.2).
   if (message.type === "terminal_exited") onExited(message.channel);
+  // What settles a waiting resume (32.8q).
   switch (message.type) {
     case "terminal_opened":
     case "resume_session_failed":

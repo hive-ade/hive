@@ -391,15 +391,29 @@ test("input goes to the service until the shell exits; size changes resize the P
   resize.mockRestore();
 });
 
-test("an exited terminal keeps its buffer and loses its cursor; an unknown one is ignored", async () => {
+test("an exited terminal keeps its buffer and loses its cursor for good; an unknown one is ignored", async () => {
   const { id, term } = await open();
-  term.write("done\r\n");
   const core = (term as unknown as { _core: { coreService: { isCursorHidden: boolean } } })._core;
-  await written(term);
-  expect(core.coreService.isCursorHidden).toBe(false);
+  const hidden = async (bytes: string) => {
+    term.write(bytes);
+    await written(term);
+    return core.coreService.isCursorHidden;
+  };
+  // Running, a program hides and shows its cursor as it likes.
+  expect([await hidden("done\r\n\x1b[?25l"), await hidden("\x1b[?25h")]).toEqual([true, false]);
+  // The service says it exited (the app's message handler: `exited.test.ts`).
+  apply({ type: "terminal_exited", channel: id, code: 0 });
   onExited(id);
   await written(term);
   expect(core.coreService.isCursorHidden).toBe(true);
+  // Output that lands after the exit cannot bring it back, alone or among other modes.
+  // The other modes still apply: autowrap, off then on, alone and beside the cursor's.
+  const wraps = () => term.modes.wraparoundMode;
+  expect(await hidden("\x1b[?25h")).toBe(true);
+  expect([await hidden("\x1b[?7l"), wraps()]).toEqual([true, false]);
+  expect([await hidden("\x1b[?7;25h"), wraps()]).toEqual([true, true]);
+  await hidden("\x1b[?7l");
+  expect([await hidden("\x1b[?7h"), wraps()]).toEqual([true, true]);
   expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("done");
   expect(() => onExited(id + 1000)).not.toThrow();
 });
