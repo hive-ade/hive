@@ -6002,7 +6002,7 @@ fieldset.new-account {
 }
 
 /* A step above the comment's own hover, which had the same colour and hid it (35.1). */
-.comment-item .ghost:hover:not(:disabled) {
+:where(.comment-item) .ghost:hover:not(:disabled) {
   background: var(--selected);
 }
 
