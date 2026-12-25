@@ -77,7 +77,7 @@ olive "modified" stays the theme file's colour (28.16), as the inventory noted.
 
 - Same behaviour, every test kept. Moved assertions: the trees' indents (`--depth` per row, the
   staging rows' `data-staging`), headings' names ("Open 2", "Files 1…"), the meta of a run's details
-  read from `.pull-meta`, a note's class. New: `panelParts.test.tsx`, the folder project's mark, an
+  read from `.pull-meta`, a note's class. New: the shared parts' tests (in `RightPanel.test.tsx`: a new test file shifts `bun test`'s order and makes `grammarHighlight.test.ts`'s 250 ms watchdog test time out, see §9), the folder project's mark, an
   empty listing, "Waiting for GitHub…", the not-on-GitHub note in PRs and Actions, a pull request's
   refusal as `.panel-error`, the conflicts line, the preview's note, the scripts' headings, `runs.ts`'s
   days and `sessions.ts`'s dates.
