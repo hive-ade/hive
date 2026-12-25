@@ -420,3 +420,21 @@ test("a folder project's rail has its two icons", async ({ page }) => {
   await expect(panel.locator(".panel-title")).toHaveText("Sessions");
   expect(await sideways(page)).toBe(0);
 });
+
+test("in a narrow window the panel fits, and its edge moves from the width shown", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 600, height: 700 });
+  await openAt(page, 380);
+  const panel = rightPanel(page);
+  const handle = panel.getByRole("separator", { name: "Resize the side panel" });
+  const box = async () => (await panel.boundingBox()) as { x: number; width: number };
+  const before = await box();
+  expect(before.width).toBeLessThan(380);
+  expect(before.x + before.width).toBe(600);
+  await expect(handle).toHaveAttribute("aria-valuenow", String(Math.round(before.width)));
+  await handle.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => (await box()).width).toBe(before.width - 16);
+  await expect(handle).toHaveAttribute("aria-valuenow", String(Math.round(before.width - 16)));
+});

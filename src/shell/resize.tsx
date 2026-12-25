@@ -1,4 +1,4 @@
-import type { KeyboardEvent, PointerEvent } from "react";
+import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
 import { LIMITS, PANEL_CLOSE_AT, type Side, saveWidths, widthKey } from "../persist";
 import { setRightPanel, setWidth, useHive } from "../store";
 
@@ -10,15 +10,27 @@ const LABEL = {
   split: "Resize the split terminals",
 };
 
+const widthOf = (panel: HTMLElement) => Math.round(panel.getBoundingClientRect().width);
+
 /**
  * The draggable edge of the left sidebar (its right edge), of the right panel (its left edge)
  * or the divider of split terminals (in percent of its parent). Dragging sizes it within its
  * limits; dragging the right panel much narrower than its minimum closes it. ←/→ move the edge
- * from the keyboard.
+ * from the keyboard, the right panel's from the width it shows: a narrow window squeezes it below
+ * the one it keeps.
  */
 export function ResizeHandle({ side }: { side: Side }) {
   const width = useHive((s) => s[widthKey(side)]);
   const label = LABEL[side];
+  const edge = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    const panel = edge.current?.parentElement;
+    if (side !== "panel" || !panel) return;
+    const observer = new ResizeObserver(() => setShown(widthOf(panel)));
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [side]);
   const drag = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const handle = event.currentTarget;
@@ -56,17 +68,20 @@ export function ResizeHandle({ side }: { side: Side }) {
     if (!step) return;
     event.preventDefault();
     // The right panel's edge is its left one: moving it right makes it narrower.
-    setWidth(side, width + (side === "panel" ? -step : step));
+    const panel = side === "panel" && event.currentTarget.parentElement;
+    const from = (panel && widthOf(panel)) || width;
+    setWidth(side, from + (side === "panel" ? -step : step));
   };
   return (
     // biome-ignore lint/a11y/useSemanticElements: a focusable, movable separator has no element.
     <div
+      ref={edge}
       className="resize-handle"
       data-side={side}
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
-      aria-valuenow={width}
+      aria-valuenow={shown || width}
       aria-valuemin={LIMITS[side].min}
       aria-valuemax={LIMITS[side].max}
       tabIndex={0}
