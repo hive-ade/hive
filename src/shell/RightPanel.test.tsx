@@ -27,6 +27,7 @@ import { apply } from "../reduce";
 import { initialState, select, setOpenFile, setPanelView, setRightPanel, useHive } from "../store";
 import { transport } from "../transport";
 import { MOCK_CHANGES, MOCK_FOLDER, MOCK_FOLDER_FILES, MOCK_REPOS } from "../transport/mock";
+import { BranchIcon, PlainFolderIcon } from "./icons";
 import * as RightPanelModule from "./RightPanel";
 import {
   allFiles,
@@ -1068,11 +1069,16 @@ test("a folder project's panel has its files and sessions only, and asks for no 
   });
   expect(rows().map(([name]) => name)).toEqual(["ideas.md", "todo.md"]);
   expect(asked).not.toHaveBeenCalled();
+  // Its mark is the sidebar's folder, not a branch it does not have (35.2).
+  const mark = () => document.querySelector(".files-worktree svg")?.outerHTML;
+  expect(mark()).toBe(renderToStaticMarkup(<PlainFolderIcon />));
   // Sessions still show; back on a repository, every view does.
   fireEvent.click(screen.getByRole("tab", { name: "Sessions" }));
   expect(screen.getByRole("region", { name: "Sessions" })).toBeDefined();
   act(() => select(shop.id));
   expect(screen.getAllByRole("tab")).toHaveLength(8);
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  expect(mark()).toBe(renderToStaticMarkup(<BranchIcon />));
   expect(asked).toHaveBeenCalledWith(shop.path, "head");
 });
 
@@ -1225,6 +1231,13 @@ test("Files shows the watched worktree's files, the Changes panel only the chang
   diff.unmount();
   render(<FilesView worktree={fixLogin.path} />);
   expect(rows().map(([name]) => name)).toEqual(["lib", "x.ts", "src", "auth", "session.ts+1M"]);
+  expect(screen.queryByText("No files in this worktree.")).toBeNull();
+  // Nothing listed and nothing changed: said once, as a note (35.2: the tree was blank).
+  act(() => apply({ type: "changes", ...changes(fixLogin.path, []) }));
+  act(() =>
+    apply({ type: "files", path: fixLogin.path, files: [], ignored: [], truncated: false }),
+  );
+  expect(screen.getByText("No files in this worktree.").className).toBe("hint");
 });
 
 function filesView() {
