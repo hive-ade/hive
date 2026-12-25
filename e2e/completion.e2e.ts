@@ -417,13 +417,21 @@ for (const theme of ["one-dark", "one-light"]) {
     await page.mouse.move(word.x, word.y);
     const hover = page.locator(".cm-tooltip-hover");
     await expect(hover.locator(".hover-info")).toBeVisible();
-    const [shown, editor] = await Promise.all([
-      hover.boundingBox(),
-      view.locator(".cm-editor").boundingBox(),
-    ]);
-    if (!shown || !editor) throw new Error("no hover");
-    expect(shown.x).toBeGreaterThanOrEqual(editor.x - 0.5);
-    expect(shown.x + shown.width).toBeLessThanOrEqual(editor.x + editor.width + 0.5);
+    // CodeMirror adds a tooltip at left 0 and top -10000px (shown to Playwright, off the
+    // screen), then places it in its next measure: within the editor once placed.
+    const misplaced = async () => {
+      const [shown, editor] = await Promise.all([
+        hover.boundingBox(),
+        view.locator(".cm-editor").boundingBox(),
+      ]);
+      if (!shown || !editor) return "no hover";
+      if (shown.x < editor.x - 0.5) return `left ${shown.x} < ${editor.x}`;
+      if (shown.x + shown.width > editor.x + editor.width + 0.5) {
+        return `right ${shown.x + shown.width} > ${editor.x + editor.width}`;
+      }
+      return null;
+    };
+    await expect.poll(misplaced).toBeNull();
     await expectNoAxeViolations(page, [".cm-tooltip-hover"]);
   });
 }
