@@ -1096,10 +1096,10 @@ button.presence-chip:focus-visible {
 
 /* Over the pane's top edge by its border, so the active tab covers that edge and joins the pane.
    Only the open tab (and a shown pair's) is raised over the pane: the bar is no stacking context,
-   so the "+" menu stays above the side panel's resize handle. */
+   so the "+" menu stays above the side panel's resize handle. The first tab starts at the pane's
+   left edge (35.5), so its side and the pane's are one line. */
 .terminals > .bar {
   margin-bottom: calc(-1 * var(--border-w));
-  padding-left: var(--space-5);
 }
 
 /* The tabs sit on the pane; with more than fit, the others shrink first (33.2 Q9 item 4, on
@@ -1132,13 +1132,14 @@ button.presence-chip:focus-visible {
   --selected: var(--frame-selected);
 }
 
-/* "+": a quiet square after the last tab, pressed while its menu is open. */
+/* "+": a quiet square after the last tab, pressed while its menu is open. It floats centred on
+   the tabs' height, on their labels' axis (35.5), not on the bar's bottom. */
 .new-tab {
   flex: none;
   align-self: flex-end;
   width: var(--button-h);
   height: var(--button-ghost-h);
-  margin: 0 0 var(--space-1) var(--space-2);
+  margin: 0 0 calc((var(--tab-h) - var(--button-ghost-h)) / 2) var(--space-2);
   color: var(--text-3);
 }
 
@@ -1330,6 +1331,15 @@ button.presence-chip:focus-visible {
   border: var(--border-w) solid var(--border-subtle);
   border-radius: var(--radius-lg);
   overflow: hidden;
+}
+
+/* While the first tab is the open one or half of a pair, its outline's left side and the pane's
+   are one straight line: the pane's top-left corner is square under it (35.5). A hidden pair counts
+   too: it keeps its outline, which would hang over a curve. Under any other first tab, which has no
+   outline, the corner keeps its curve. */
+.terminals:has(> .bar > .tabs > .tab:first-child:is([data-active="true"], [data-pair]))
+  > .terminal-body {
+  border-top-left-radius: 0;
 }
 
 .terminal-host {

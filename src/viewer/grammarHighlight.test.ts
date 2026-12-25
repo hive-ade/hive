@@ -124,6 +124,15 @@ function fakeWorkers(): FakeWorker[] {
   return started;
 }
 
+/**
+ * Rules that together take seconds on a line of a's, far past the watchdog: the engine itself gives
+ * up on one backtracking pattern after a fixed amount of work (about 250 ms here, as long as the
+ * watchdog waits: a fast run answered the line as plain before it fired), so there are twenty,
+ * each ending in a letter of its own and so given up on by itself.
+ */
+const slowRules = (pattern: (end: string) => string): GrammarRule[] =>
+  [..."ABCDEFGHIJKLMNOPQRST"].map((end) => ({ match: pattern(end), token: "string" }));
+
 const settle = () => new Promise((r) => setTimeout(r, 10));
 
 test("the worker's tokens of the fixture are painted as the theme's classes", async () => {
@@ -159,12 +168,9 @@ test("the worker's tokens of the fixture are painted as the theme's classes", as
 });
 
 test("a slow pattern is terminated at 250 ms: the file is plain, and says why", async () => {
-  // `(a+)+b` backtracks exponentially on a's without a b (the service refuses it; the
+  // `(a+)+A` backtracks exponentially on a's without an A (the service refuses it; the
   // watchdog is the guarantee for what its checks miss).
-  const slow = of("Slow", [
-    { match: "x", token: "keyword" },
-    { match: "(a+)+b", token: "string" },
-  ]);
+  const slow = of("Slow", [{ match: "x", token: "keyword" }, ...slowRules((end) => `(a+)+${end}`)]);
   const started = Date.now();
   const view = open(`x\n${"a".repeat(40)}c\nx`, grammarHighlight(slow));
   const message = "Slow highlighting stopped: too slow on line 2";
@@ -320,8 +326,11 @@ test("a file name's plugin language comes after every built-in", () => {
 });
 
 test("a slow alternation the service's simplified form would hide is stopped too", async () => {
-  // `(a|a)+$`: `regex-syntax` reads it as `a+$`; JavaScript tries both branches at each a.
-  const slow = of("Twice", [{ match: "(a|a)+$", token: "string" }]);
+  // `(a|a)+A?$`: `regex-syntax` reads it as `a+A?$`; JavaScript tries both branches at each a.
+  const slow = of(
+    "Twice",
+    slowRules((end) => `(a|a)+${end}?$`),
+  );
   const view = open(`${"a".repeat(40)}c`, grammarHighlight(slow));
   await until(() => note(view) !== null, 5000);
   expect(note(view)).toBe("Twice highlighting stopped: too slow on line 1");
