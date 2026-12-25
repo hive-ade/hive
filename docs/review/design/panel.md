@@ -128,3 +128,8 @@ None. What this pass would change beyond its area is listed in §9 for its owner
 - An idle session's green check is the approved state cell's (33.20).
 - The Linux baseline `e2e/mac-look.e2e.ts-snapshots/pulls-scrolled-webkit-linux.png` comes from CI's
   actual picture (the darwin one is refreshed here).
+- **Found, not this area's:** `src/viewer/grammarHighlight.test.ts`'s "a slow pattern is terminated at
+  250 ms" times out (5 s) in a full `bun test` on this Mac whenever one more test file runs before it
+  (this pass's `panelParts.test.tsx`, or `MediaView.test.tsx` moved ahead of it), and passes alone and
+  on `main`'s order. The shared parts' tests therefore live in `RightPanel.test.tsx`; the watchdog test's
+  dependence on what ran before it is the editor's (35.1) or a follow-up's to find.
