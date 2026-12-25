@@ -7067,6 +7067,7 @@ button.link:hover {
    6px from the right edge, as the file header's actions above it. `.cm-editor` outweighs
    CodeMirror's base theme for the panel. The table view's bar (24.12) is the same. */
 :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
@@ -7081,7 +7082,8 @@ button.link:hover {
 }
 
 :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-field {
-  flex: 0 1 280px;
+  /* Gives its room up before the count does. */
+  flex: 0 1000 280px;
   min-width: 120px;
   display: flex;
   align-items: center;
@@ -7165,12 +7167,41 @@ button.link:hover {
   border-color: var(--git-deleted);
 }
 
-:is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-status {
-  flex: none;
+/* As wide as its longest count, so the buttons after it keep their place as it changes, as the
+   terminal's bar (34.2); a longer note takes the field's room. */
+:is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-count {
+  flex: 0 1 auto;
+  min-width: 84px;
+  overflow: hidden;
   padding: 0 var(--space-2);
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--fs-meta);
   color: var(--text-3);
+}
+
+/* A narrow pane (a split's half, the smallest window, 35.1): the field on its own line, the
+   count and the buttons under it, so none of them ends outside the pane. */
+@container (max-width: 360px) {
+  :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-row {
+    flex-wrap: wrap;
+    height: auto;
+  }
+
+  :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-field {
+    flex: 0 0 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-count {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-gap {
+    display: none;
+  }
 }
 
 /* The table view's find bar (24.12): the editor's panel surfaces (`.cm-panels`, `.cm-search`). */

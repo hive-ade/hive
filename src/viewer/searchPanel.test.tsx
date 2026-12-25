@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   getSearchQuery,
   openSearchPanel,
@@ -6,12 +6,12 @@ import {
   search,
   searchPanelOpen,
 } from "@codemirror/search";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { asMac } from "../../test/mac";
 import { editorSearchKeymap } from "./editor";
-import { COUNT_LIMIT, createSearchPanel, findStatus } from "./searchPanel";
+import { COUNT_LIMIT, createSearchPanel, findMatches, findStatus } from "./searchPanel";
 
 let view: EditorView | null = null;
 afterEach(async () => {
@@ -25,7 +25,7 @@ afterEach(async () => {
 });
 
 /** A view of `doc` with the find bar open (as ⌘F opens it), the cursor at the start. */
-function opened(doc: string, readOnly = false) {
+function opened(doc: string, readOnly = false, extra: Extension = []) {
   view = new EditorView({
     parent: document.body,
     state: EditorState.create({
@@ -34,6 +34,7 @@ function opened(doc: string, readOnly = false) {
         keymap.of(editorSearchKeymap),
         search({ top: true, createPanel: createSearchPanel }),
         EditorState.readOnly.of(readOnly),
+        extra,
       ],
     }),
   });
@@ -204,13 +205,75 @@ test("the count: one match, a cap, nothing for an empty or invalid query", () =>
   expect(findStatus(state("a b"), q("a"))).toBe("1 match");
   expect(findStatus(state("a b"), q(""))).toBeUndefined();
   expect(findStatus(state("a b"), q("(", true))).toBeUndefined();
-  expect(findStatus(state("x".repeat(COUNT_LIMIT)), q("x"))).toBe("1,000 matches");
+  expect(findStatus(state("x".repeat(COUNT_LIMIT)), q("x"))).toBe("1000 matches");
   expect(findStatus(state("x".repeat(COUNT_LIMIT + 5)), q("x"))).toBe("1000+ matches");
   const at = EditorState.create({
     doc: "x".repeat(COUNT_LIMIT + 5),
     selection: { anchor: 2, head: 3 },
   });
   expect(findStatus(at, q("x"))).toBe("3 of 1000+");
+});
+
+test("the matches are searched again only for another text or query (35.1)", () => {
+  const state = EditorState.create({ doc: "a b a" });
+  const query = new SearchQuery({ search: "a" });
+  const found = findMatches(state, query);
+  expect(found.ranges).toEqual([
+    { from: 0, to: 1 },
+    { from: 4, to: 5 },
+  ]);
+  // The cursor moved, or an equal query: the same answer, not a new search.
+  const moved = state.update({ selection: { anchor: 3 } }).state;
+  expect(findMatches(moved, new SearchQuery({ search: "a" }), found)).toBe(found);
+  expect(findMatches(state, new SearchQuery({ search: "b" }), found).ranges).toHaveLength(1);
+  const typed = state.update({ changes: { from: 0, insert: "a" } }).state;
+  expect(findMatches(typed, query, found).ranges).toHaveLength(3);
+});
+
+test("the search for the count stops one match past the cap (35.1)", () => {
+  const state = EditorState.create({ doc: "x".repeat(COUNT_LIMIT * 3) });
+  const query = new SearchQuery({ search: "x" });
+  const cursor = query.getCursor(state);
+  let steps = 0;
+  spyOn(query, "getCursor").mockReturnValue({
+    next: () => {
+      steps += 1;
+      return cursor.next();
+    },
+  } as unknown as typeof cursor);
+  expect(findMatches(state, query).ranges).toHaveLength(COUNT_LIMIT + 1);
+  expect(steps).toBe(COUNT_LIMIT + 1);
+});
+
+test("the count is read aloud after a search, not as the cursor moves (35.1)", () => {
+  const v = opened("foo\nbar foo\n");
+  const live = () => document.querySelector(".find-count")?.getAttribute("aria-live");
+  type("Find", "foo");
+  expect(live()).toBe("polite");
+  click("Next match");
+  expect([document.querySelector(".find-status")?.textContent, live()]).toEqual([
+    "1 of 2",
+    "polite",
+  ]);
+  act(() => v.dispatch({ selection: { anchor: 5 } }));
+  expect([document.querySelector(".find-status")?.textContent, live()]).toEqual([
+    "2 matches",
+    "off",
+  ]);
+  click("Next match");
+  expect(live()).toBe("polite");
+});
+
+test("another language is searched again: its word characters may differ", () => {
+  const words = new Compartment();
+  const v = opened("$foo foo\n", false, words.of([]));
+  type("Find", "foo");
+  click("Match whole word");
+  const status = () => document.querySelector(".find-status")?.textContent;
+  expect(status()).toBe("2 matches");
+  const dollar = EditorState.languageData.of(() => [{ wordChars: "$" }]);
+  act(() => v.dispatch({ effects: words.reconfigure(dollar) }));
+  expect(status()).toBe("1 match");
 });
 
 test("replace replaces the current match, by button or Enter in its field; replace all, every one", () => {
