@@ -469,6 +469,26 @@ const changed = (page: Page, path: string, patch: object) =>
     [path, patch] as const,
   );
 
+/** Changes in every worktree asked about so far, so the Diff has rows and their boxes. */
+const someChanges = async (page: Page) => {
+  const paths = await page.evaluate(async () => {
+    const url = "/src/store.ts";
+    const { useHive } = await import(/* @vite-ignore */ url);
+    return Object.keys(useHive.getState().changes);
+  });
+  const file = (path: string, added: number, removed: number) => ({
+    path,
+    status: "modified",
+    old_path: null,
+    added,
+    removed,
+    staged: "no",
+  });
+  const two = [file("README.md", 4, 1), file("package.json", 1, 1)];
+  for (const path of paths) await changed(page, path, { files: two, added: 5, removed: 2 });
+  await expect(files(page).getByRole("treeitem")).toHaveCount(2);
+};
+
 const summary = (page: Page) => side(page).locator(".files-summary");
 const commitBox = (page: Page) => side(page).getByRole("region", { name: "Commit" });
 /** A row of the Diff tree by its file's name. */
@@ -1691,6 +1711,8 @@ panel("a joined Hive, as a Viewer", "/?mock=guest", async (page, shot) => {
   // No commit box and no staging boxes: a Viewer changes nothing.
   await rail(page).getByRole("tab", { name: "Diff" }).click();
   await expect(summary(page)).toBeVisible();
+  await someChanges(page);
+  await expect(side(page).locator(".stage-box")).toHaveCount(0);
   await shot("viewer-diff", side(page), 0);
   // The owner's comment: read, sent nowhere, not edited or deleted.
   await rail(page).getByRole("tab", { name: "Comments" }).click();
@@ -1709,6 +1731,8 @@ panel("a joined Hive, as a Collaborator", "/?mock=guest&role=collaborator", asyn
   // A commit box without "Push…".
   await show(page, "main", "Diff");
   await expect(commitBox(page)).toBeVisible();
+  await someChanges(page);
+  await expect(side(page).locator(".stage-box")).toHaveCount(2);
   await shot("collaborator-diff", side(page), 0);
 });
 
