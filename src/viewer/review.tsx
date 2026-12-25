@@ -5,6 +5,7 @@ import { ago } from "../sessions";
 import { CloseIcon } from "../shell/icons";
 import { PanelHead } from "../shell/panelParts";
 import { useKeptScroll, viewKey } from "../shell/panelPlace";
+import { Scroller } from "../shell/Scroller";
 import { type HiveState, panelWorktree, setOpenFile, useHive } from "../store";
 import { pasteToTerminal, terminal } from "../terminals";
 import { transport } from "../transport";
@@ -209,7 +210,15 @@ function CommentItem({ worktree, comment: c }: { worktree: string; comment: Revi
           )}
         </span>
       </div>
-      {c.code.length > 0 && <pre className="comment-code hive-scroll">{c.code.join("\n")}</pre>}
+      {c.code.length > 0 && (
+        <Scroller
+          as="pre"
+          className="comment-code hive-scroll"
+          label={`Code of ${c.file}:${lines(c)}`}
+        >
+          {c.code.join("\n")}
+        </Scroller>
+      )}
       {editing ? (
         <>
           <TextField

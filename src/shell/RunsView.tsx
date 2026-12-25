@@ -26,6 +26,7 @@ import { ExternalIcon, RefreshIcon } from "./icons";
 import { openLink } from "./Markdown";
 import { Meta, PanelHead } from "./panelParts";
 import { useKept, viewKey } from "./panelPlace";
+import { Scroller } from "./Scroller";
 
 /** A run's, job's or step's state as one mark, as the pull requests' checks show it. */
 const MARK: Record<CheckState, string> = { passing: "✓", failing: "✗", running: "●", skipped: "–" };
@@ -338,15 +339,10 @@ function Job({ project, job }: { project: string; job: RunJob }) {
               </p>
             )}
             {log && !log.error && (
-              <pre
-                className="run-log"
-                // The failure is at the end: show it first.
-                ref={(pre) => {
-                  if (pre) pre.scrollTop = pre.scrollHeight;
-                }}
-              >
+              // The failure is at the end: show it first.
+              <Scroller as="pre" className="run-log" label="The end of the log" atEnd>
                 {log.log ?? "Loading the log…"}
-              </pre>
+              </Scroller>
             )}
           </>
         )}

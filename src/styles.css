@@ -5493,7 +5493,8 @@ button.result-file:hover,
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: calc(-1 * var(--space-2)) var(--space-4) var(--space-3);
+  min-height: 24px;
+  margin: calc(-1 * var(--space-2)) var(--space-4) var(--space-2);
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
   font-size: var(--fs-meta);
@@ -6245,6 +6246,13 @@ fieldset.new-account {
   overflow-x: auto;
 }
 
+/* A box the keyboard can scroll (`Scroller`): the ring inside it, since a panel would cut one
+   outside. */
+.scroller:focus-visible {
+  outline: var(--focus-w) solid var(--focus);
+  outline-offset: calc(-1 * var(--focus-w));
+}
+
 .markdown table {
   max-width: 100%;
   border-collapse: collapse;
@@ -6516,13 +6524,6 @@ fieldset.new-account {
   position: absolute;
 }
 
-/* A table in a description or a comment scrolls inside the panel (35.2: it ran past its edge). */
-.pull-body table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-}
-
 .pull-actions,
 .pull-merge {
   display: flex;
@@ -6602,7 +6603,7 @@ button.link:hover {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: var(--row-file-h);
+  min-height: 24px;
   margin: 0 calc(-1 * var(--space-2));
   padding: 0 var(--space-2);
   border-radius: var(--radius);
@@ -7107,7 +7108,7 @@ button.link:hover {
   display: flex;
   align-items: baseline;
   gap: var(--space-4);
-  min-height: var(--row-file-h);
+  min-height: 24px; /* WCAG 2.2's least target: rows of buttons with nothing between them */
   padding: var(--space-1) var(--space-4);
   text-align: left;
 }
