@@ -6501,6 +6501,11 @@ fieldset.new-account {
   color: var(--text-2);
 }
 
+/* Kept mounted to be announced; out of the column (its gap too) while it says nothing. */
+.pull-busy:empty {
+  position: absolute;
+}
+
 /* A table in a description or a comment scrolls inside the panel (35.2: it ran past its edge). */
 .pull-body table {
   display: block;

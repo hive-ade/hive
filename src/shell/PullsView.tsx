@@ -350,11 +350,10 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
             </button>
           )}
         </div>
-        {busy && (
-          <p className="pull-busy" role="status">
-            Waiting for GitHub…
-          </p>
-        )}
+        {/* Always here, empty until busy: a status added with its text is not announced. */}
+        <p className="pull-busy" role="status">
+          {busy && "Waiting for GitHub…"}
+        </p>
         {failed && (
           <p className="panel-error" role="alert">
             {failed}

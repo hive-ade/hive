@@ -228,7 +228,10 @@ test("details: merging and closing ask first; a refusal shows gh's message", () 
   fireEvent.click(within(body).getByRole("button", { name: "Open on GitHub" }));
   expect(notice()).toContain(mine[0]?.url);
 
-  // Merge: the repository's default method, asked first.
+  // Merge: the repository's default method, asked first. The busy line is there before it has
+  // words, so that a screen reader announces them.
+  const status = within(body).getByRole("status");
+  expect(status.textContent).toBe("");
   fireEvent.click(within(body).getByRole("button", { name: "Merge" }));
   const confirm = screen.getByRole("dialog", { name: "Merge pull request?" });
   expect(confirm.textContent).toContain(
@@ -244,14 +247,15 @@ test("details: merging and closing ask first; a refusal shows gh's message", () 
   const buttons = () => within(body).getAllByRole("button", { name: /^(Merge|Close)$/ });
   expect(buttons().every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
   // Busy says so, as the commit box does (35.2).
-  expect(within(body).getByRole("status").textContent).toBe("Waiting for GitHub…");
+  expect(within(body).getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("Waiting for GitHub…");
   const message = "gh pr merge failed: GraphQL: Pull request is not mergeable";
   act(() => apply({ type: "pull_failed", project: shop.id, number: 7, message: "not this" }));
   expect(within(body).queryByRole("alert")).toBeNull();
   act(() => apply({ type: "pull_failed", project: shop.id, number: 12, message }));
   expect(within(body).getByRole("alert").textContent).toBe(message);
   expect(buttons().some((b) => (b as HTMLButtonElement).disabled)).toBe(false);
-  expect(within(body).queryByRole("status")).toBeNull();
+  expect(status.textContent).toBe("");
   // Another method, picked.
   fireEvent.mouseDown(within(body).getByRole("combobox", { name: "Merge method" }));
   fireEvent.click(screen.getByRole("option", { name: "Create a merge commit" }));

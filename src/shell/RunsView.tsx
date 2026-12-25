@@ -256,11 +256,10 @@ function RunDetails({ open, branch }: { open: OpenRun; branch: string | null }) 
             </>
           )}
         </div>
-        {busy && (
-          <p className="pull-busy" role="status">
-            Waiting for GitHub…
-          </p>
-        )}
+        {/* Always here, empty until busy: a status added with its text is not announced. */}
+        <p className="pull-busy" role="status">
+          {busy && "Waiting for GitHub…"}
+        </p>
         {failed && (
           <p className="panel-error" role="alert">
             {failed}

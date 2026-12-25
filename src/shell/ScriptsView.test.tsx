@@ -134,8 +134,8 @@ test("Preview shows the dev server at a port of the block in a sandboxed frame, 
     "allow-scripts allow-same-origin allow-forms",
   ]);
   expect(frame()?.getAttribute("title")).toBe("Dev server at localhost:20010");
-  // The frame cannot tell nothing listening from a blank page: the bar says what it waits for.
-  expect(within(view()).getByText("Blank until a server answers on this port.")).toBeTruthy();
+  // The frame cannot tell nothing listening from a blank page: the bar's words are true of both.
+  expect(within(view()).getByText("Blank if no server answers on this port.")).toBeTruthy();
   // The scripts give way to the page.
   expect(within(view()).queryByRole("region", { name: "Settings" })).toBeNull();
   // Another port of the block, then a reload: a new frame at the same port.
