@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
 
 /** The text of terminal 1's buffer, read from the page's own terminal manager. */
 function screen(page: Page): Promise<string> {
@@ -34,11 +35,14 @@ test("scripts: listed by source, run in a terminal, stopped; none points to Sett
     "Makefile: 1 script left out (a name Hive cannot type as one word)",
   );
 
+  await expectNoAxeViolations(page, [".right-panel"]);
+
   await view.getByTitle("Run in a new terminal: task db:up").click();
   // Typed into a new terminal (the fake shell echoes it).
   await expect.poll(() => screen(page)).toContain("task db:up");
   const running = view.getByRole("region", { name: "Running" });
   await expect(running.locator(".script")).toHaveText(["db:uptask db:up"]);
+  await expectNoAxeViolations(page, [".right-panel"]);
   await running.getByTitle("Stop db:up (sends Ctrl+C)").click();
   await expect(running).toHaveCount(0);
 

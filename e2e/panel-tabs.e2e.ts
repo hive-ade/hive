@@ -1,4 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
 import { keyLabel, mac, mod } from "./host";
 import { pickTheme } from "./theme";
 
@@ -437,4 +438,134 @@ test("in a narrow window the panel fits, and its edge moves from the width shown
   await page.keyboard.press("ArrowRight");
   await expect.poll(async () => (await box()).width).toBe(before.width - 16);
   await expect(handle).toHaveAttribute("aria-valuenow", String(Math.round(before.width - 16)));
+});
+
+/** Each row of the shown tree: its file or folder, and where its name and its staging box start. */
+const treeBoxes = (page: Page) =>
+  rightPanel(page)
+    .getByRole("treeitem")
+    .evaluateAll((rows) =>
+      rows.map((row) => {
+        const name = row.querySelector(".name") as HTMLElement;
+        const box = row.querySelector(".stage-box");
+        const start = row.getBoundingClientRect().left;
+        return {
+          name: name.textContent as string,
+          x: name.getBoundingClientRect().left - start,
+          box: box && box.getBoundingClientRect().left - start,
+        };
+      }),
+    );
+
+// 35.2: the Diff tree's boxes are one column under the commit box's; a name's indent follows its
+// depth, not whether its row has a box. The Files tree has no box, the same steps.
+test("the trees indent a step per depth; the staging boxes stay in one column", async ({
+  page,
+}) => {
+  await openAt(page, 380, "refactor-auth");
+  const panel = rightPanel(page);
+  const step = await page.evaluate(() =>
+    Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--indent-step")),
+  );
+  expect(step).toBeGreaterThan(8);
+  const depths: Record<string, number> = {
+    ...{ assets: 0, "logo.png": 1, src: 0, auth: 1, "token.ts": 2, legacy: 1, "jwt.ts": 2 },
+    ...{ middleware: 1, "auth.ts": 2, "package.json": 0 },
+  };
+  for (const view of ["Diff", "Files"]) {
+    await panel.getByRole("tab", { name: view }).click();
+    for (const folder of ["assets", "src", "auth", "legacy", "middleware"]) {
+      const row = panel
+        .getByRole("treeitem")
+        .filter({ has: page.locator(".name", { hasText: new RegExp(`^${folder}$`) }) });
+      if ((await row.getAttribute("aria-expanded")) === "false") await row.click();
+    }
+    const rows = (await treeBoxes(page)).filter((r) => r.name in depths);
+    expect(rows.map((r) => r.name).sort()).toEqual(Object.keys(depths).sort());
+    const root = rows.find((r) => r.name === "package.json") as (typeof rows)[number];
+    for (const { name, x, box } of rows) {
+      expect(x - root.x, `${name}'s name in ${view}`).toBeCloseTo((depths[name] ?? 0) * step, 1);
+      if (view === "Files" || !name.includes(".")) expect(box).toBeNull();
+      else expect(box, `${name}'s box`).toBeCloseTo(root.box as number, 1);
+    }
+  }
+});
+
+test("a comment's long code and a pull request's wide table are the keyboard's to scroll", async ({
+  page,
+}) => {
+  await openAt(page, 380);
+  const panel = rightPanel(page);
+  await panel.getByRole("tab", { name: "Comments" }).click();
+  await page.evaluate(async () => {
+    const urls = ["/src/store.ts", "/src/reduce.ts"];
+    const [{ useHive }, { apply }] = await Promise.all(
+      urls.map((url) => import(/* @vite-ignore */ url)),
+    );
+    const path = Object.keys(useHive.getState().changes).find((p) => p.endsWith("fix-login"));
+    const comment = (id: number, code: string) => ({
+      ...{ id, file: "src/auth/session.ts", from: id, to: id, body: "why?", code: [code] },
+      ...{ before: [], after: [], author: "you", ms: Date.now(), resolved: false, outdated: false },
+    });
+    const comments = [comment(1, `const ttl = ${"longName + ".repeat(20)}1;`), comment(2, "ok();")];
+    apply({ type: "comments", path, comments });
+  });
+  // The key held, as a person does: WebKit scrolls while it is down.
+  const scrolls = async (box: Locator) => {
+    await box.focus();
+    await page.keyboard.down("ArrowRight");
+    await expect.poll(() => box.evaluate((e) => e.scrollLeft)).toBeGreaterThan(0);
+    await page.keyboard.up("ArrowRight");
+  };
+  const codes = panel.locator(".comment-code");
+  await expect(codes).toHaveCount(2);
+  const code = panel.getByRole("group", { name: "Code of src/auth/session.ts:1" });
+  // The one that fits is no stop.
+  await expect(codes.nth(1)).not.toHaveAttribute("tabindex");
+  await expectNoAxeViolations(page, [".right-panel"]);
+  await scrolls(code);
+
+  await panel.getByRole("tab", { name: "PRs" }).click();
+  await panel.getByRole("button", { name: /Fix the login redirect/ }).click();
+  await expect(panel.locator(".pull-heading")).toBeVisible();
+  await page.evaluate(async () => {
+    const url = "/src/store.ts";
+    const { useHive } = await import(/* @vite-ignore */ url);
+    const open = useHive.getState().openPull;
+    const row = `|${"averylongheadcell|".repeat(9)}`;
+    const body = [row, `|${"-|".repeat(9)}`, row].join("\n");
+    useHive.setState({ openPull: { ...open, detail: { ...open.detail, body } } });
+  });
+  const table = panel.getByRole("group", { name: "Table" });
+  await expect(table).toBeVisible();
+  // It scrolls in its box, which ends inside the panel.
+  const right = async (box: Locator) => {
+    const b = (await box.boundingBox()) as { x: number; width: number };
+    return b.x + b.width;
+  };
+  expect(await right(table)).toBeLessThanOrEqual(await right(panel.locator(".pull-body")));
+  await expectNoAxeViolations(page, [".right-panel"]);
+  await scrolls(table);
+});
+
+test("every view passes axe's WCAG A and AA rules", async ({ page }) => {
+  await openAt(page, 380);
+  const panel = rightPanel(page);
+  // What a view shows once it has its data; a run's details are its tab's second look.
+  const shown: [string, string][] = [
+    ["Files", ".file-row"],
+    ["Diff", ".file-row[data-staging]"],
+    ["PRs", ".pull"],
+    ["Actions", ".run"],
+    ["Sessions", ".session-files-toggle"],
+  ];
+  for (const [view, row] of shown) {
+    await panel.getByRole("tab", { name: view }).click();
+    await expect(panel.locator(row).first()).toBeVisible();
+    await expectNoAxeViolations(page, [".right-panel"]);
+  }
+  await panel.getByRole("tab", { name: "Actions" }).click();
+  await panel.locator(".run .session-main").first().click();
+  await expect(panel.locator(".run-job-summary")).toHaveCount(2);
+  await expectNoAxeViolations(page, [".right-panel"]);
 });
