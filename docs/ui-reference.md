@@ -60,7 +60,7 @@ Hive Dark and Hive Light use three colours: neutral (working, with subagents, id
 
 One Light's state colours (33.19, changes #3), each 3:1 or more as an icon on `--bg`, `--panel`, `--bar`, `--hover` and `--selected`: permission `#887215`, error `#CB4633`, you `#A06622`, working `#4C6ADF`, subagents `#A449AB`, idle `#527E47`, ended `#717379`; its git colours are the same ones (modified, deleted, renamed, added).
 
-Git status colors in the files panel: modified `#DEC184`, added `#A1C181`, deleted `#D07277` (strikethrough). Diff backgrounds: added `rgba(161,193,129,0.12)`, removed `rgba(208,114,119,0.12)`, hunk header (collapsed lines) `--diff-hunk` `rgba(116,173,232,0.08)` with `--diff-hunk-text` (`#74ADE8`, One Light `#5C78E2`) text.
+Git status colors in the files panel: modified `#DEC184`, added `#A1C181`, deleted `#D07277` (strikethrough). Diff backgrounds: added `rgba(161,193,129,0.12)`, removed `rgba(208,114,119,0.12)`, hunk header (collapsed lines) `--diff-hunk` `rgba(116,173,232,0.08)` with `--diff-hunk-text` (`#74ADE8`, One Light `#3350BF`) text.
 
 Diff colors (28.6, the `appearance.diff_colors` setting, "Diff colors" in Settings → Appearance), the theme's `colorblind_vars` in place of the standard ones when Color-blind (30.5d), used by the diff view, the editor's gutter markers (14.4) and the files and Diff panels (status letters, names, `+a −d` counts):
 
