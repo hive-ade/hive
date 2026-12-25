@@ -48,7 +48,8 @@ and looked at; the folder keeps the ones that changed in a way worth seeing.
 | PR and run rows: bold titles, hairlines; meta wrapping with "·" first; a run's mark alone on its line | Titles 500; no rules (§1); `Meta`; in details the state pill or the run's mark leads the facts beside them however they wrap | [PRs](panel/pulls-list-before-dark.webp) → [after](panel/pulls-list-after-dark.webp) · [run](panel/run-log-before-dark.webp) → [after](panel/run-log-after-dark.webp) |
 | "Conflicts with the base" is grey meta text | A line of its own in `--text`, 600 | [conflicts](panel/pull-conflicts-empty-before-dark.webp) → [after](panel/pull-conflicts-empty-after-dark.webp) |
 | Busy says itself in the commit box, a pull request's or run's busy actions are only disabled | "Waiting for GitHub…" under the actions (`role="status"`) while one is under way; the element is always there, empty, so that a screen reader announces the words | — |
-| A table in a pull request's comment runs past the panel's edge | It scrolls inside the panel | — |
+| A pull request's wide table and a run's log scroll in their boxes, but not by keyboard | `Scroller` (§6): a box that overflows is a stop of Tab's, with a name and a ring; one that fits is not. The same for a comment's code. (A table never ran past the edge, as this record first said: `.md-table`, 20.1) | — |
+| Targets under WCAG 2.2's 24 px: a session's "5 files" (as before this pass); this pass's first script and job rows (22 px) | All 24 px high; axe runs on every view (`e2e/panel-tabs.e2e.ts`, `scripts-tab.e2e.ts`) | — |
 | Inside details an error is inset 24 px | The details' headings, notes, failures and busy line take the details' inset only | — |
 | Jobs have no disclosure mark and no hover; the log's buttons are in line with nothing | A caret that turns when open, a rounded hover step, a focus ring; steps and the log's buttons in one column under the job's mark | [log](panel/run-log-before-light.webp) → [after](panel/run-log-after-light.webp) |
 | Durations stay in hours past a day ("1997h 59m"); old dates follow the machine's locale ("9/27/2026") | Past a day "83d 6h"; older than 30 days "Sep 27", with the year when it is not this one ("Dec 1, 2025"), in English (rule 2), for sessions, pull requests and runs alike | [runs](panel/runs-all-before-dark.webp) → [after](panel/runs-all-after-dark.webp) |
@@ -106,6 +107,8 @@ olive "modified" stays the theme file's colour (28.16), as the inventory noted.
   376 px of the default 380; it ran 4 px past the edge). The terminals give way first, to nothing.
 - `ResizeHandle`: the side panel's edge tells and moves from the width it shows, not the one it keeps,
   so in a squeezed panel the first ← / → already moves it.
+- New `src/shell/Scroller.tsx`, used by a comment's code, a run's log and every rendered Markdown's
+  table (`Markdown.tsx`): keyboard reach only while it overflows.
 - `.search-results mark` (was `.result-line mark`), so the name search's marks share the contents'.
 
 ## 7. On probation for 37.3 (identity Q9)
