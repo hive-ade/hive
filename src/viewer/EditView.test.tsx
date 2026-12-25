@@ -190,6 +190,10 @@ test("the header shows no badge for a working agent and opens the file elsewhere
   expect(opened.mock.calls).toEqual([[worktree, "a.ts", false]]);
   act(() => useHive.setState({ editorNotice: "Only the Hive app opens an external editor" }));
   expect(screen.getByText("Only the Hive app opens an external editor")).toBeDefined();
+  // The notice is put away by its × (35.1).
+  fireEvent.click(button("Dismiss"));
+  expect(useHive.getState().editorNotice).toBeNull();
+  expect(screen.queryByText("Only the Hive app opens an external editor")).toBeNull();
 });
 
 test("F12 and Shift+F12 ask of a repository's file, never of a folder project's (30.3)", () => {

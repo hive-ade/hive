@@ -1913,12 +1913,16 @@ textarea.comment-text {
   opacity: 0.6;
 }
 
+/* A file in the inset pane (35.1, identity §5.2): its header and its text on the pane's surface,
+   so the open tab's ear, the header and the text are one piece, as the right panel's bar and
+   view are (34.5). The lines under the header (the language server, a conflict, a comment, a
+   notice) are strips of the same surface, one hairline apart. */
 .file-view {
   position: absolute;
   inset: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: var(--pane);
 }
 
 .file-view-bar {
@@ -1928,18 +1932,28 @@ textarea.comment-text {
   align-items: center;
   gap: var(--space-4);
   padding: 0 var(--space-3) 0 var(--space-6);
-  border-bottom: var(--border-w) solid var(--border-subtle);
-  background: var(--panel);
+  border-bottom: var(--border-w) solid var(--border);
+  background: var(--pane);
 }
 
+/* Cut from its start so the file's name stays (`direction: rtl`); the text inside is an isolate
+   (`bdi`), so a leading slash stays at the start (35.1: `/usr/…` read `usr/…/`). */
 .file-view-bar .path {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   direction: rtl;
   text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: var(--fs-small);
   color: var(--text);
+}
+
+/* A renamed file's old path before its new one (35.1). */
+.file-view-bar .path-from {
+  color: var(--text-2);
 }
 
 .file-view-bar .ghost {
@@ -2013,8 +2027,15 @@ div.media-view {
   color: var(--text-2);
 }
 
+/* The sheet shown: pressed, as a segment of a choice (35.1): one of a workbook's views, not a tab
+   of the work area (identity §5.2). */
+.table-sheet:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
 .table-sheet[aria-selected="true"] {
-  background: var(--panel);
+  background: var(--selected);
   color: var(--text);
 }
 
@@ -2109,12 +2130,12 @@ div.media-view {
   overflow: visible;
 }
 
+/* As wide as its cell (35.1: wider, it covered the next cells); a longer value scrolls in it. */
 .table-cell-input {
   position: absolute;
   top: 0;
   left: 0;
-  min-width: 100%;
-  width: 24ch;
+  width: 100%;
   padding: 0 var(--space-4);
   border: var(--border-w) solid var(--accent);
   background: var(--panel);
@@ -2147,7 +2168,10 @@ div.media-view {
   padding: 0 var(--space-3);
 }
 
+/* Disabled, an action reads as there but dimmed (35.1): the quietest ink, without the half
+   fade of other buttons, which left it nearly invisible. */
 .file-view-bar .ghost:disabled {
+  opacity: 1;
   color: var(--text-4);
 }
 
@@ -2176,7 +2200,28 @@ div.media-view {
   display: block;
 }
 
-.file-view > .files-error,
+/* A notice under the header (a save the service refused, "Open in external editor"): the
+   system's reason in the theme's error ink, and × to put it away (35.1). */
+.file-notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
+  border-bottom: var(--border-w) solid var(--border-subtle);
+}
+
+.file-notice > .files-error {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Not an agent's failure: the theme's error ink (33.20), as the panel's other errors do under
+   Hive's themes (ink there, git's red under One). */
+.file-view .files-error {
+  color: var(--error);
+}
+
 .file-view-body > .files-error {
   padding: var(--space-2) var(--space-6);
   border-bottom: var(--border-w) solid var(--border-subtle);
@@ -2187,7 +2232,8 @@ div.media-view {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4) var(--space-3) var(--space-6);
+  min-height: 30px;
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
   border-bottom: var(--border-w) solid var(--warning-border);
   background: var(--warning-surface);
   font-size: var(--fs-small);
@@ -2198,17 +2244,23 @@ div.media-view {
   flex: 1;
 }
 
+/* A strip's choices (Reload, Keep mine, View diff; Allow, Restart…) are the header's own text
+   buttons in the text's ink (35.1): the same family as Save and Diff above them, not boxes of
+   their own. */
 .conflict-choice {
+  flex: none;
   height: 22px;
-  padding: 0 var(--space-4);
-  border: var(--border-w) solid var(--border);
+  padding: 0 var(--space-3);
   border-radius: var(--radius);
-  background: var(--panel);
   color: var(--text);
-  font-size: var(--fs-button-small);
+  font-size: var(--fs-small);
+  white-space: nowrap;
 }
 
-.conflict-choice:hover,
+.conflict-choice:hover {
+  background: var(--hover);
+}
+
 .conflict-choice[aria-pressed="true"] {
   background: var(--selected);
 }
@@ -2217,6 +2269,18 @@ div.media-view {
   padding: var(--space-5) var(--space-6);
   font-size: var(--fs-small);
   color: var(--text-3);
+}
+
+/* Why a file shows no text (binary, too large, unreadable; loading): one line in the middle of
+   the view, as the panel's empty views (35.1). */
+.file-view-body > .file-why {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-8);
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 .right-panel-empty {
@@ -5558,7 +5622,7 @@ button.result-file:hover,
   gap: var(--space-3);
   font-size: var(--fs-small);
   color: var(--text);
-  background: var(--panel);
+  background: var(--raised);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--elevation-popover);
@@ -5760,9 +5824,8 @@ fieldset.new-account {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-3) var(--space-6);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-6);
   border-bottom: var(--border-w) solid var(--border-subtle);
-  background: var(--panel);
   font-size: var(--fs-small);
   color: var(--text-2);
 }
@@ -6661,7 +6724,7 @@ button.link:hover {
    leaves it less room (CodeMirror sets its height, 32.18): the box scrolls. */
 .cm-tooltip.cm-tooltip-hover {
   overflow: auto;
-  background: var(--panel);
+  background: var(--raised);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--elevation-popover);
@@ -7025,7 +7088,7 @@ button.link:hover {
   gap: var(--space-1);
   height: 24px;
   padding: 0 var(--space-1) 0 var(--space-4);
-  background: var(--bg);
+  background: var(--pane);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius);
 }
@@ -7113,9 +7176,9 @@ button.link:hover {
 /* The table view's find bar (24.12): the editor's panel surfaces (`.cm-panels`, `.cm-search`). */
 .table-find {
   flex: none;
-  background: var(--panel);
+  background: var(--pane);
   color: var(--text);
-  border-bottom: var(--border-w) solid var(--border);
+  border-bottom: var(--border-w) solid var(--border-subtle);
   font-family: var(--font-sans);
   font-size: var(--fs-small);
 }
@@ -7271,11 +7334,18 @@ button.link:hover {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-6);
+  min-height: 30px;
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
   border-bottom: var(--border-w) solid var(--border-subtle);
-  background: var(--panel);
   font-size: var(--fs-small);
   color: var(--text-2);
+}
+
+/* The count and the server's line, one fact each, apart (35.1: they ran together). */
+.code-status-count + .code-status-text:not(:empty)::before {
+  content: "·";
+  margin-right: var(--space-3);
+  color: var(--text-3);
 }
 
 .code-status-text {
@@ -7293,7 +7363,6 @@ button.link:hover {
 .grammar-stopped {
   padding: var(--space-2) var(--space-4) var(--space-2) var(--space-6);
   border-bottom: var(--border-w) solid var(--border-subtle);
-  background: var(--panel);
   font-family: var(--font-sans);
   font-size: var(--fs-small);
   color: var(--warning);
@@ -7558,7 +7627,7 @@ button.link:hover {
    (`placeDocs`). The base theme's colours (its blue selection) never win. */
 .cm-editor .cm-tooltip.cm-tooltip-autocomplete.completion-popup {
   width: max-content;
-  background: var(--panel);
+  background: var(--raised);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--elevation-popover);
@@ -7624,7 +7693,7 @@ button.link:hover {
   overflow: auto;
   padding: var(--space-3) var(--space-4);
   white-space: normal;
-  background: var(--panel);
+  background: var(--raised);
   color: var(--text);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);

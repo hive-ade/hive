@@ -147,6 +147,15 @@ test("occurrences: text matches without a server, the server's once allowed, F7 
   };
   await onServer();
   await expect(count).toHaveText("400 text matches");
+  // A small pane at the bottom right of the text, clear of the first lines and the scrollbar
+  // (35.1).
+  const editorBox = await view.locator(".cm-editor").boundingBox();
+  const countBox = await count.boundingBox();
+  expect(editorBox && countBox).toBeTruthy();
+  if (editorBox && countBox) {
+    expect(editorBox.y + editorBox.height - (countBox.y + countBox.height)).toBeCloseTo(6, 0);
+    expect(editorBox.x + editorBox.width - (countBox.x + countBox.width)).toBeCloseTo(16, 0);
+  }
   await expect(view.locator(".cm-occurrence").first()).toBeVisible();
   await expectNoAxeViolations(page, [".cm-occurrence-count"]);
   // Off any word (after "//", before its space): nothing painted or counted, also once the
@@ -169,11 +178,11 @@ test("occurrences: text matches without a server, the server's once allowed, F7 
   await page.keyboard.press("Shift+F7");
   await expect(active).toHaveText("// server line 400");
   await expect(count).toHaveText("400 occurrences");
-  // Under the find bar while it is open.
+  // Clear of the find bar while it is open: the bar at the top, the count at the bottom.
   await page.keyboard.press(`${mod}+f`);
   const bar = view.locator(".cm-search");
   await expect(bar).toBeVisible();
   const barBox = await bar.boundingBox();
-  const countBox = await count.boundingBox();
-  expect(countBox && barBox && countBox.y >= barBox.y + barBox.height - 1).toBe(true);
+  const below = await count.boundingBox();
+  expect(below && barBox && below.y >= barBox.y + barBox.height - 1).toBe(true);
 });

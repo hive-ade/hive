@@ -33,6 +33,14 @@ test("the question shows in the app, Cancel focused, with no key hints", () => {
   native.mockRestore();
 });
 
+test("a destructive action is red; one that loses nothing is the primary (35.1)", () => {
+  asking();
+  expect(button("Discard").className).toBe("primary danger");
+  act(() => ask({ title: "Commit?", text: "t", action: "Commit", run: () => {}, safe: true }));
+  expect(button("Commit").className).toBe("primary");
+  expect(document.activeElement).toBe(button("Cancel"));
+});
+
 test("the action runs once and closes the dialog", () => {
   const run = asking();
   fireEvent.click(button("Discard"));

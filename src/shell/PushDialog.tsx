@@ -19,14 +19,14 @@ export function PushDialog() {
     <Dialog
       focus="button.primary"
       onSubmit={() => {
-        if (target?.branch && target.at) {
+        if (target?.branch && target.at && ahead !== 0) {
           push({ ...target, branch: target.branch, at: target.at });
         }
       }}
     >
       <Dialog.Header>Push</Dialog.Header>
       <Dialog.Body>
-        {!target && <p className="hint">Looking for where {w.branch ?? "it"} goes…</p>}
+        {!target && <p className="field-help">Looking for where {w.branch ?? "it"} goes…</p>}
         {target?.error && (
           <span className="field-error" role="alert">
             {target.error}
@@ -41,7 +41,7 @@ export function PushDialog() {
           </p>
         )}
         {target && !target.error && (
-          <p className="hint">
+          <p className="field-help">
             The repository's hooks run as git runs them; credentials are git's own.
           </p>
         )}
@@ -56,7 +56,8 @@ export function PushDialog() {
         <button
           type="submit"
           className="primary"
-          disabled={busy || !target || target.error !== null}
+          // Nothing to send (35.1): a push would only say "Everything up-to-date".
+          disabled={busy || !target || target.error !== null || ahead === 0}
         >
           {busy ? "Pushing…" : "Push"}
         </button>

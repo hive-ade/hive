@@ -1,11 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
-import { getSearchQuery, openSearchPanel, search, searchPanelOpen } from "@codemirror/search";
+import {
+  getSearchQuery,
+  openSearchPanel,
+  SearchQuery,
+  search,
+  searchPanelOpen,
+} from "@codemirror/search";
 import { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { asMac } from "../../test/mac";
 import { editorSearchKeymap } from "./editor";
-import { createSearchPanel } from "./searchPanel";
+import { COUNT_LIMIT, createSearchPanel, findStatus } from "./searchPanel";
 
 let view: EditorView | null = null;
 afterEach(async () => {
@@ -130,13 +136,13 @@ test("a regexp that does not compile marks the field and says so (24.12)", () =>
   opened("foo\n");
   const status = () => document.querySelector(".find-status")?.textContent ?? null;
   type("Find", "fo(");
-  // Plain text: "(" is only a character.
-  expect([field("Find").getAttribute("aria-invalid"), status()]).toEqual(["false", null]);
+  // Plain text: "(" is only a character, matched nowhere.
+  expect([field("Find").getAttribute("aria-invalid"), status()]).toEqual(["false", "No results"]);
   click("Use regular expression");
   expect(field("Find").getAttribute("aria-invalid")).toBe("true");
   expect(status()).toBe("Invalid regular expression");
   type("Find", "fo+");
-  expect([field("Find").getAttribute("aria-invalid"), status()]).toEqual(["false", null]);
+  expect([field("Find").getAttribute("aria-invalid"), status()]).toEqual(["false", "1 match"]);
 });
 
 test("a query set elsewhere shows in the bar", () => {
@@ -173,6 +179,38 @@ test("next and previous run CodeMirror's commands, by button and by key", () => 
   // Another key in the field is just typing.
   key("Find", { key: "a" });
   expect(selected(v)).toEqual([8, 11]);
+});
+
+test("the bar counts the matches and says which one is selected (35.1)", () => {
+  const v = opened("foo\nbar foo\nfoo\n");
+  const status = () => document.querySelector(".find-status")?.textContent ?? null;
+  expect(status()).toBeNull();
+  type("Find", "foo");
+  expect(status()).toBe("3 matches");
+  click("Next match");
+  expect(status()).toBe("1 of 3");
+  click("Next match");
+  expect(status()).toBe("2 of 3");
+  // The text changed: the count follows it.
+  act(() => v.dispatch({ changes: { from: 0, insert: "foo " } }));
+  expect(status()).toBe("3 of 4");
+  type("Find", "nothing like it");
+  expect(status()).toBe("No results");
+});
+
+test("the count: one match, a cap, nothing for an empty or invalid query", () => {
+  const state = (doc: string) => EditorState.create({ doc });
+  const q = (search: string, regexp = false) => new SearchQuery({ search, regexp });
+  expect(findStatus(state("a b"), q("a"))).toBe("1 match");
+  expect(findStatus(state("a b"), q(""))).toBeUndefined();
+  expect(findStatus(state("a b"), q("(", true))).toBeUndefined();
+  expect(findStatus(state("x".repeat(COUNT_LIMIT)), q("x"))).toBe("1,000 matches");
+  expect(findStatus(state("x".repeat(COUNT_LIMIT + 5)), q("x"))).toBe("1000+ matches");
+  const at = EditorState.create({
+    doc: "x".repeat(COUNT_LIMIT + 5),
+    selection: { anchor: 2, head: 3 },
+  });
+  expect(findStatus(at, q("x"))).toBe("3 of 1000+");
 });
 
 test("replace replaces the current match, by button or Enter in its field; replace all, every one", () => {

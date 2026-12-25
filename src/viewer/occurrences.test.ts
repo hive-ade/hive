@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { openSearchPanel, search } from "@codemirror/search";
+import { search } from "@codemirror/search";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
 import type { CodeRange } from "../protocol";
@@ -227,21 +227,6 @@ test("moving on cancels the query and clears what the cursor left; typing clears
   e.view.destroy();
   expect(e.cancelled.at(-1)).toBe(e.id(4));
   expect(e.count()).toBeNull();
-});
-
-test("the count sits under the find bar when it is open", async () => {
-  const e = editor("ab ab", 0);
-  await wait(OCCURRENCE_DELAY_MS + 50);
-  e.answer(1, [{ from: 0, to: 2 }]);
-  await wait(20);
-  expect(e.count()?.style.top).toBe("0px");
-  openSearchPanel(e.view);
-  // happy-dom lays nothing out: the bar's height as a browser would give it.
-  const panels = e.view.dom.querySelector(".cm-panels-top") as HTMLElement;
-  Object.defineProperty(panels, "offsetHeight", { value: 31 });
-  e.view.dispatch({});
-  await wait(20);
-  expect(e.count()?.style.top).toBe("31px");
 });
 
 test("next and previous go round the occurrences", async () => {

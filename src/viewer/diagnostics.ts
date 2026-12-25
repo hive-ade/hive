@@ -209,9 +209,10 @@ const look = EditorView.theme({
     verticalAlign: "middle",
   },
   ".cm-diagnostic": { textDecorationSkipInk: "none", textUnderlineOffset: "3px" },
+  // The hover card's padding (35.1): the editor's popups are one family.
   ".cm-diagnostic-tooltip": {
     maxWidth: "min(560px, 80vw)",
-    padding: "var(--space-1) var(--space-2)",
+    padding: "var(--space-3) var(--space-4)",
     fontFamily: "var(--font-sans)",
     fontSize: "var(--fs-small)",
     color: "var(--text)",
@@ -222,12 +223,27 @@ const look = EditorView.theme({
   ".cm-tooltip.cm-diagnostic-tooltip": {
     // Shorter than its text when the editor's box leaves less room (32.18): it scrolls.
     overflow: "auto",
-    backgroundColor: "var(--panel)",
+    backgroundColor: "var(--raised)",
     border: "var(--border-w) solid var(--border)",
     borderRadius: "var(--radius-md)",
+    boxShadow: "var(--elevation-popover)",
   },
-  ".cm-diagnostic-message": { borderLeft: "2px solid", paddingLeft: "var(--space-2)" },
-  ".cm-diagnostic-message + .cm-diagnostic-message": { marginTop: "var(--space-1)" },
+  // Each message led by its severity's dot, as its line's mark in the gutter (35.1: a stripe
+  // of CodeMirror's stock look before).
+  ".cm-diagnostic-message": {
+    display: "grid",
+    gridTemplateColumns: "6px 1fr",
+    columnGap: "var(--space-3)",
+    alignItems: "baseline",
+  },
+  ".cm-diagnostic-message::before": {
+    content: '""',
+    width: "6px",
+    height: "6px",
+    borderRadius: "50%",
+    transform: "translateY(-1px)",
+  },
+  ".cm-diagnostic-message + .cm-diagnostic-message": { marginTop: "var(--space-2)" },
   ...Object.fromEntries(
     SEVERITIES.flatMap((s) => [
       [`.cm-diagnostic-dot.cm-diagnostic-${s}`, { background: COLORS[s] }],
@@ -235,7 +251,7 @@ const look = EditorView.theme({
         `.cm-diagnostic.cm-diagnostic-${s}`,
         { textDecoration: `underline ${s === "hint" ? "dotted" : "wavy"} ${COLORS[s]}` },
       ],
-      [`.cm-diagnostic-message.cm-diagnostic-${s}`, { borderLeftColor: COLORS[s] }],
+      [`.cm-diagnostic-message.cm-diagnostic-${s}::before`, { background: COLORS[s] }],
     ]),
   ),
 });

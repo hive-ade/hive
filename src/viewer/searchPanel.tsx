@@ -8,6 +8,7 @@ import {
   SearchQuery,
   setSearchQuery,
 } from "@codemirror/search";
+import type { EditorState } from "@codemirror/state";
 import { type EditorView, type Panel, runScopeHandlers, type ViewUpdate } from "@codemirror/view";
 import { ArrowDownIcon, ArrowUpIcon, XIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
@@ -164,11 +165,38 @@ export function FindBar(props: FindBarProps) {
   );
 }
 
+/** The most matches counted; past it the bar says "1000+" (a count, never a full scan). */
+export const COUNT_LIMIT = 1000;
+
+const counted = (n: number) => (n > COUNT_LIMIT ? `${COUNT_LIMIT}+` : n.toLocaleString("en-US"));
+
+/**
+ * What the editor's bar says after its field (35.1, as the table's bar, 24.12): "3 of 41" when
+ * the selection is a match, "41 matches" before, "No results"; nothing for an empty or invalid
+ * query. Counting stops past {@link COUNT_LIMIT}.
+ */
+export function findStatus(state: EditorState, query: SearchQuery): string | undefined {
+  if (!query.search || !query.valid) return undefined;
+  const { from, to } = state.selection.main;
+  const cursor = query.getCursor(state);
+  let total = 0;
+  let current = -1;
+  for (let next = cursor.next(); !next.done && total <= COUNT_LIMIT; next = cursor.next()) {
+    if (next.value.from === from && next.value.to === to) current = total;
+    total += 1;
+  }
+  if (total === 0) return "No results";
+  if (current >= 0) return `${current + 1} of ${counted(total)}`;
+  return `${counted(total)} ${total === 1 ? "match" : "matches"}`;
+}
+
 /** The editor's bar for `view` showing `query`; the replace row only when the text can change. */
-function EditorFindBar({ view, query }: { view: EditorView; query: SearchQuery }) {
+function EditorFindBar(props: { view: EditorView; query: SearchQuery; status?: string }) {
+  const { view, query, status } = props;
   return (
     <FindBar
       query={query}
+      status={status}
       onQuery={(next) => view.dispatch({ effects: setSearchQuery.of(next) })}
       onNext={() => findNext(view)}
       onPrevious={() => findPrevious(view)}
@@ -194,13 +222,14 @@ export function createSearchPanel(view: EditorView): Panel {
   dom.setAttribute("role", "search");
   dom.setAttribute("aria-label", "Find in the file");
   const root = createRoot(dom);
-  let shown: { query: SearchQuery; readOnly: boolean } | null = null;
+  let shown: { query: SearchQuery; readOnly: boolean; status?: string } | null = null;
   const draw = () => {
     const query = getSearchQuery(view.state);
     const readOnly = view.state.readOnly;
-    if (shown?.query.eq(query) && shown.readOnly === readOnly) return;
-    shown = { query, readOnly };
-    root.render(<EditorFindBar view={view} query={query} />);
+    const status = findStatus(view.state, query);
+    if (shown?.query.eq(query) && shown.readOnly === readOnly && shown.status === status) return;
+    shown = { query, readOnly, status };
+    root.render(<EditorFindBar view={view} query={query} status={status} />);
   };
   // Drawn at once: CodeMirror gives its field the keyboard right after creating the panel.
   flushSync(draw);
@@ -220,8 +249,9 @@ export function createSearchPanel(view: EditorView): Panel {
       field?.focus();
       field?.select();
     },
-    update(_: ViewUpdate) {
-      draw();
+    // The count follows the text and the selection (a match found is the selection).
+    update(u: ViewUpdate) {
+      if (u.transactions.length > 0) draw();
     },
     // Later: the bar may close from one of its own buttons, while React handles the click.
     destroy() {

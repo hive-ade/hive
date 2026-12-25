@@ -84,7 +84,8 @@ test("a right click on a line number opens the menu there; the text keeps its na
     provenance: { ...file, line: 1, side: "worktree", x: 0, y: 0, origin: null },
   });
   expect(rightClick(gutter, 20)).toBe(true);
-  expect(useHive.getState().lineMenu).toEqual({ ...file, line: 2, side: "worktree", x: 7, y: 20 });
+  // At the pointer's x, under the line's block (top 14, 14 high): never over the line (35.1).
+  expect(useHive.getState().lineMenu).toEqual({ ...file, line: 2, side: "worktree", x: 7, y: 28 });
   // A new question replaces the last answer.
   expect(useHive.getState().provenance).toBeNull();
 

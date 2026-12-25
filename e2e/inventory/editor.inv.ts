@@ -337,7 +337,8 @@ for (const [name, why, text] of [
     const shown = await openText(page, "src/auth/login.ts");
     await expect(shown.locator(".file-view-body")).toContainText(text);
     await park(page);
-    await shot(`notice-${name}`, await part(page, shown, { height: 160 }), 0);
+    // The whole view: why it shows no text sits in its middle (35.1).
+    await shot(`notice-${name}`, shown, 0);
   });
 }
 

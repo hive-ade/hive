@@ -403,7 +403,7 @@ function SheetGrid(props: SheetGridProps) {
       </div>
       {(note || readOnly) && (
         <div className="table-note">
-          {[note, readOnly ?? (note && props.onEdit && NOT_WHOLE)].filter(Boolean).join(" ")}
+          {[note, readOnly ?? (note && props.onEdit && NOT_WHOLE)].filter(Boolean).join(" · ")}
         </div>
       )}
       {menu &&

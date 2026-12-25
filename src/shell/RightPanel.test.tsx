@@ -371,7 +371,7 @@ test("clicking a file opens it in a tab; folders collapse; the tab's close close
   expect(screen.getByRole("tab", { name: "token.ts" }).getAttribute("aria-selected")).toBe("true");
   const view = screen.getByRole("region", { name: "src/auth/token.ts" });
   expect(view.querySelector(".file-view-bar")?.textContent).toBe(
-    "Rsrc/auth/token.ts+2−1EditCommentSeen",
+    "Rsrc/auth/jwt-token.ts → src/auth/token.ts+2−1EditCommentSeen",
   );
   expect(view.textContent).not.toContain("No changes in this file.");
   // Nothing selected yet: the reference cannot be sent, and the button says why.
@@ -433,7 +433,22 @@ test("a file without changes says so", () => {
   act(() => select(refactor.id));
   act(() => setOpenFile({ worktree: refactor.path, path: "README.md" }));
   const view = screen.getByRole("region", { name: "README.md" });
+  // A line of text until the service answers (35.1, motion.md), then the text under the note.
+  expect(view.querySelector(".file-why")?.textContent).toBe("Loading…");
+  expect(view.textContent).not.toContain("No changes in this file.");
+  const answer: FileText = {
+    worktree: refactor.path,
+    path: "README.md",
+    content: "x\n",
+    base: "x\n",
+    version: "v1",
+    binary: false,
+    too_large: false,
+    error: null,
+  };
+  act(() => apply({ type: "file", ...answer }));
   expect(view.textContent).toContain("No changes in this file.");
+  expect(view.querySelector(".file-why")).toBeNull();
 });
 
 test("the open file's text shows as a diff when changed, else as is, or why not", () => {
@@ -480,7 +495,9 @@ test("the open file's text shows as a diff when changed, else as is, or why not"
     [{ error: "README.md does not exist" }, "README.md does not exist"],
   ] as const) {
     act(() => apply({ type: "file", ...text("README.md", patch) }));
-    expect(body().textContent).toBe(`No changes in this file.${why}`);
+    // Only why: no note about changes over a file that shows no text (35.1).
+    expect(body().textContent).toBe(why);
+    expect(body().querySelector(".file-why")?.textContent).toBe(why);
     expect(editor()).toBeNull();
   }
 
@@ -488,7 +505,7 @@ test("the open file's text shows as a diff when changed, else as is, or why not"
   const url = "hive-file://localhost/t/README.md?v=1-0";
   const media = { mime: "image/svg+xml", token: "t", version: "1-0", url };
   act(() => apply({ type: "file", ...text("README.md", { binary: true, media }) }));
-  expect(body().textContent).toBe("No changes in this file.");
+  expect(body().textContent).toBe("");
   expect(body().querySelector(".media-view img")?.getAttribute("src")).toBe(url);
   expect(editor()).toBeNull();
   act(() => setOpenFile({ worktree: refactor.path, path: "src/legacy/jwt.ts" }));
@@ -603,6 +620,10 @@ test("a Viewer of a joined Hive reads a file, never edits it, and stages nothing
   );
   const body = () => document.querySelector(".file-view-body") as HTMLElement;
   expect(body().textContent).toContain("new");
+  // Said in words above the text, as the table says it (35.1).
+  expect(body().querySelector(".hint")?.textContent).toBe(
+    "Read-only: a Viewer of this Hive edits nothing.",
+  );
   // Its text read-only, as a file with no changes shows: no editor, no Save.
   const editor = body().querySelector(".cm-editor") as HTMLElement;
   expect(EditorView.findFromDOM(editor)?.state.readOnly).toBe(true);

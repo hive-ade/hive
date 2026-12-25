@@ -49,6 +49,10 @@ test("says where the branch goes, then pushes once asked", () => {
   expect(dialog.textContent).toContain("? 1 commit to send.");
   act(() => apply({ type: "push_target", ...target({ ahead: 0 }) }));
   expect(dialog.textContent).toContain("? It has no commit to send.");
+  // Nothing to send: Push is off, and Enter sends nothing either (35.1).
+  expect(submit.disabled).toBe(true);
+  fireEvent.submit(submit.closest("form") as HTMLFormElement);
+  expect(push).not.toHaveBeenCalled();
   act(() => apply({ type: "push_target", ...target({ set_upstream: true, ahead: null }) }));
   expect(dialog.textContent).toContain(", and make it its upstream?");
   fireEvent.click(submit);

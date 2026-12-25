@@ -47,10 +47,13 @@ export function lineMenu(f: OpenFile, oldSide: boolean): Extension {
     const open = (event: MouseEvent) => {
       const target = event.target as Element;
       if (!target.closest(".cm-gutters")) return;
-      const at = lineAtHeight(view, event.clientY - view.documentTop, oldSide);
+      const height = event.clientY - view.documentTop;
+      const at = lineAtHeight(view, height, oldSide);
       if (!at) return;
       event.preventDefault();
-      const ask: LineAsk = { ...f, ...at, x: event.clientX, y: event.clientY };
+      // Under the line asked about (35.1): the answer opens there and never covers that line.
+      const under = view.lineBlockAtHeight(height).bottom + view.documentTop;
+      const ask: LineAsk = { ...f, ...at, x: event.clientX, y: under };
       useHive.setState({ lineMenu: ask, provenance: null });
     };
     view.dom.addEventListener("contextmenu", open);

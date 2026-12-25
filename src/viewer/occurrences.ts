@@ -140,8 +140,6 @@ class Asker implements PluginValue {
     if (u.docChanged || u.selectionSet) this.schedule();
     const shown = u.state.field(shownOccurrences);
     if (shown !== u.startState.field(shownOccurrences)) this.draw(shown);
-    // A find bar opened or closed above it.
-    else if (!this.count.hidden) this.place();
   }
 
   /** Shows the count of `shown`, or hides it. */
@@ -149,18 +147,6 @@ class Asker implements PluginValue {
     const text = countText(shown);
     this.count.textContent = text;
     this.count.hidden = text === "";
-    this.place();
-  }
-
-  /** Puts the count under the top panels (the find bar) when one is open. */
-  place() {
-    this.view.requestMeasure({
-      key: this,
-      read: (view) => view.dom.querySelector<HTMLElement>(".cm-panels-top")?.offsetHeight ?? 0,
-      write: (top) => {
-        this.count.style.top = `${top}px`;
-      },
-    });
   }
 
   /** The cursor moved or the text changed: what was asked is no longer wanted. */
@@ -207,13 +193,19 @@ class Asker implements PluginValue {
 
 const theme = EditorView.theme({
   ".cm-occurrence": { backgroundColor: "color-mix(in srgb, var(--text) 16%, transparent)" },
+  // A small pane at the bottom right of the text, clear of its scrollbar (35.1, as the in-pane
+  // bars of 34.2): at the top it covered the first lines, the conflict banner's edge and a
+  // completion beside them.
   ".cm-occurrence-count": {
     position: "absolute",
-    right: "var(--space-6)",
+    right: "var(--space-7)",
+    bottom: "var(--space-3)",
     zIndex: "300",
     padding: "0 var(--space-3)",
-    borderRadius: "0 0 var(--radius) var(--radius)",
-    background: "var(--panel)",
+    border: "var(--border-w) solid var(--border-subtle)",
+    borderRadius: "var(--radius-md)",
+    background: "var(--raised)",
+    boxShadow: "var(--elevation-bar)",
     color: "var(--text-2)",
     fontFamily: "var(--font-sans)",
     fontSize: "var(--fs-meta)",

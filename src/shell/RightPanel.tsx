@@ -65,6 +65,7 @@ import {
   renderedShown,
   setDiffBase,
   setEditing,
+  setEditorNotice,
   setOpenFile,
   setRendered,
   setRightPanel,
@@ -1506,7 +1507,15 @@ export function FileView(props: {
         <span className="status-letter" data-status={file && STATUS[file.status].letter}>
           {file && STATUS[file.status].letter}
         </span>
-        <span className="path">{openFile.path}</span>
+        <span
+          className="path"
+          title={file?.old_path ? `${file.old_path} → ${openFile.path}` : openFile.path}
+        >
+          <bdi>
+            {file?.old_path && <span className="path-from">{`${file.old_path} → `}</span>}
+            {openFile.path}
+          </bdi>
+        </span>
         {file && <Counts added={file.added} removed={file.removed} />}
         {edit && change && (
           <button
@@ -1616,7 +1625,22 @@ export function FileView(props: {
       {edit && change && !asTable && !rendered && (
         <CodeStatusLine worktree={worktree} path={openFile.path} />
       )}
-      {editorNotice && <div className="files-error">{editorNotice}</div>}
+      {editorNotice && (
+        <div className="file-notice">
+          <div className="files-error" role="alert">
+            {editorNotice}
+          </div>
+          <button
+            type="button"
+            className="ghost"
+            aria-label="Dismiss"
+            title="Dismiss"
+            onClick={() => setEditorNotice(null)}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+      )}
       <div className="file-view-body">
         {edit && (asTable || (rendered && !page)) && <BufferNotes edit={edit} />}
         {asTable ? (
@@ -1634,7 +1658,7 @@ export function FileView(props: {
           <PagePreview media={page} path={openFile.path} />
         ) : rendered ? (
           why ? (
-            <div className="hint">{why}</div>
+            <div className="hint file-why">{why}</div>
           ) : (
             // Once there is text to render, so its kept scroll fits in it (21.3).
             (edit || text) && (
@@ -1647,26 +1671,30 @@ export function FileView(props: {
         ) : edit && change ? (
           <EditView key={`${worktree}\n${openFile.path}`} edit={edit} />
         ) : edit ? (
-          text && <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={false} />
-        ) : (
+          // A Viewer of a joined Hive (29.13c): its text, said to be read-only as the table is.
+          text && (
+            <>
+              <div className="hint">{VIEWER_READ_ONLY}</div>
+              <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={false} />
+            </>
+          )
+        ) : text?.media && !page ? (
+          // An image or a PDF (24.2, 24.3) shows as itself, not as its text or diff.
+          <MediaView media={text.media} path={openFile.path} />
+        ) : why ? (
+          <div className="hint file-why">{why}</div>
+        ) : text ? (
           <>
             {external ? (
               <div className="hint">Read-only: outside the worktree.</div>
             ) : (
               !file && <div className="hint">No changes in this file.</div>
             )}
-            {text?.media && !page ? (
-              // An image or a PDF (24.2, 24.3) shows as itself, not as its text or diff.
-              <MediaView media={text.media} path={openFile.path} />
-            ) : (
-              <>
-                {why && <div className="hint">{why}</div>}
-                {text && !why && (
-                  <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={!!file} />
-                )}
-              </>
-            )}
+            <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={!!file} />
           </>
+        ) : (
+          // Until the service answers (motion.md: loading is a line of text, at once).
+          <div className="hint file-why">Loading…</div>
         )}
       </div>
     </section>
