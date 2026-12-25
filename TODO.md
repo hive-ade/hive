@@ -1522,10 +1522,11 @@ Before the split, the last stage and the largest; it also gives Hive a visual id
 
 ## Stage 35 — The work: editor, diff and the right panel
 
-*From the split of Stage 33 (2026-12-21). D33.1–D33.6 hold. Needs Stage 34.* ≈ 44 pts.
+*From the split of Stage 33 (2026-12-21). D33.1–D33.6 hold. Needs Stage 34.* ≈ 46 pts.
 
 - [ ] **35.1 Pass: the editor, the diff and reviews.** · 21 pts reserved *(Was 33.5.)* `task/35.1-design-editor` — The editor and its gutter, Markdown and previews, tables, the diff and its bases, seen marks, comments, "Who wrote this line?", commit and push.
 - [ ] **35.2 Pass: the right panel's views.** · 21 pts reserved *(Was 33.6.)* `task/35.2-design-panel` — Files, Diff, Comments, Scripts, Pull requests, Actions, Sessions and every other view: density, rows, headers, empty states, filters, long paths.
+- [ ] **35.5 The tab bar: the first tab flush with the pane, the "+" centred.** · 2 pts `task/35.5-tab-bar-edges` — Added 2026-12-24 by the human, from a screenshot of v0.39.1. (1) The terminal pane's top-left corner curves, and the first tab starts after that curve. The first tab should start at the pane's left edge instead, so its left side continues the pane's side with no curve between them. (2) The "+" (`.new-tab`) sits fixed at the bottom of the tab bar. It should float, centred on the tabs' height. Both themes; with one tab, many tabs, crowded tabs (34.2's shrinking), a split, and the side panel open and closed. Check the e2e tab-bar surface specs; refresh a visual baseline only where the new look is intended. Before/after picture in `docs/review/design/terminals.md`.
 - [ ] **35.4 Packages up to date.** · 2 pts `task/35.4-packages` — Added 2026-12-23 (D33.7). Right before 35.3: every compatible update (`bun update`, `cargo update`, each through the CLI, rule 3), every gate and CI green; the major versions behind are listed for the human with what each changes, and none moves without the human's yes.
 - [ ] **35.3 Release v0.40.0.** · 2 pts `main` — Added 2026-12-21 (the split). Needs 35.1 and 35.2 merged. `/release 0.40.0` from the main checkout once CI is green on `main`; the human installs it and looks at the editor, the diff, reviews and the right panel's views in the real app. ⏸ Checkpoint.
 
