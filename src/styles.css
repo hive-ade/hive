@@ -1321,10 +1321,11 @@ button.presence-chip:focus-visible {
   overflow: hidden;
 }
 
-/* While the first tab is the open one (or the shown half of a pair), its ear's left side and the
-   pane's are one straight line: the pane's top-left corner is square under it (35.5). Under an
-   inactive first tab the corner keeps its curve. */
-.terminals:has(> .bar > .tabs > .tab:first-child:is([data-active="true"], [data-split="view"]))
+/* While the first tab is the open one or half of a pair, its outline's left side and the pane's
+   are one straight line: the pane's top-left corner is square under it (35.5). A hidden pair counts
+   too: it keeps its outline, which would hang over a curve. Under any other first tab, which has no
+   outline, the corner keeps its curve. */
+.terminals:has(> .bar > .tabs > .tab:first-child:is([data-active="true"], [data-pair]))
   > .terminal-body {
   border-top-left-radius: 0;
 }

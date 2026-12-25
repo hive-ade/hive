@@ -83,10 +83,11 @@ const offAxis = (page: Page) =>
     return Math.abs(centre(plus) - centre(tab));
   });
 
-// 35.5: the first tab starts at the pane's left edge; while it is the open one (or a shown half
-// of a pair) the pane's top-left corner is square, so the ear's side and the pane's are one line.
+// 35.5: the first tab starts at the pane's left edge; while it has an outline (it is the open one,
+// or half of a pair, shown or hidden) the pane's top-left corner is square, so the outline's side
+// and the pane's are one line.
 for (const theme of ["hive-dark", "one-light"]) {
-  test(`tab bar: the first tab is flush with the pane, its corner square only while open, in ${theme}`, async ({
+  test(`tab bar: the first tab is flush with the pane, its corner square under an open tab or a pair, in ${theme}`, async ({
     page,
   }) => {
     await page.goto("/");
@@ -95,6 +96,8 @@ for (const theme of ["hive-dark", "one-light"]) {
     const body = page.locator(".terminal-body");
     const first = page.locator(".tab").first();
     const [tab, pane] = await Promise.all([first.boundingBox(), body.boundingBox()]);
+    expect(tab).not.toBeNull();
+    expect(pane).not.toBeNull();
     expect(tab?.x).toBe(pane?.x);
     await expect.poll(() => corner(page)).toBe("0px");
     await plus(page).click();
@@ -114,11 +117,12 @@ for (const theme of ["hive-dark", "one-light"]) {
     await page.locator(".tab").nth(1).click();
     await expect(first).toHaveAttribute("data-split", "view");
     await expect.poll(() => corner(page)).toBe("0px");
-    // A third tab open hides the pair: the curve is back.
+    // A third tab open hides the pair, which keeps its outline: still square under it.
     await plus(page).click();
     await page.getByRole("menuitem", { name: "Terminal" }).click();
     await expect(tabs(page).getByRole("tab")).toHaveCount(3);
-    await expect.poll(() => corner(page)).toBe(radius);
+    await expect(first).toHaveAttribute("data-split", "paired");
+    await expect.poll(() => corner(page)).toBe("0px");
   });
 }
 
