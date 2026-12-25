@@ -76,7 +76,7 @@ test("every node is drawn with the app's own elements", () => {
   expect(screen.queryByRole("status")).toBeNull();
   const section = screen.getByRole("region", { name: "Compose" });
   expect(section.querySelector("h3")?.textContent).toBe("Compose");
-  const items = section.querySelectorAll(".plugin-list > li");
+  const items = section.querySelectorAll(".plugin-view-list > li");
   expect([...items].map((li) => li.querySelector(".plugin-row-label")?.textContent)).toEqual([
     "web",
     "db",

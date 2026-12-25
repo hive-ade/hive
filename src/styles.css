@@ -337,7 +337,6 @@ code,
 .tree-error,
 .field-error,
 .field-warning,
-.pulls-error,
 .picker-path,
 .folder-path,
 .path {
@@ -1537,6 +1536,47 @@ button.presence-chip:focus-visible {
   flex: 1;
 }
 
+/* The views' one grammar (35.2, `panelParts.tsx`): a group's heading in sentence case with its
+   count as a quieter figure; a row's facts each kept whole; a failure's reason as the identity's
+   plain line (§5.3: an error's reason in mono), in the theme's error ink, inset as the notes. A
+   note (empty, loading) is the app's `.hint`, at its own inset in every view. */
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-6) var(--space-6) var(--space-2);
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.panel-count {
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.meta-item {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.panel-error {
+  margin: 0;
+  padding: var(--space-4) var(--space-6);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--error);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .right-panel .ghost {
   width: 24px;
 }
@@ -1634,6 +1674,11 @@ button.presence-chip:focus-visible {
   white-space: nowrap;
 }
 
+/* Inside the worktree's block, git's reason takes the block's inset, not its own. */
+.files-info .panel-error {
+  padding: 0;
+}
+
 .files-summary {
   display: flex;
   align-items: center;
@@ -1677,12 +1722,6 @@ button.presence-chip:focus-visible {
 /* It fills the panel, so a right click below the rows opens the menu for the root. */
 .files-tree [role="tree"] {
   flex: 1 0 auto;
-}
-
-.files-tree .hint {
-  padding: var(--space-5) var(--space-6) 0;
-  font-size: var(--fs-small);
-  color: var(--text-3);
 }
 
 .files-tree [role="tree"]:focus-visible {
@@ -1783,7 +1822,8 @@ button.presence-chip:focus-visible {
 
 /* A row's name, letter and dot take its git status color (screen 1g). */
 .file-row,
-.file-view-bar {
+.file-view-bar,
+.result-file {
   --git: var(--text);
 }
 [data-status="M"] {
@@ -5145,6 +5185,13 @@ button.chevron:hover {
   min-width: 0;
 }
 
+/* As in the approved side panel at the usual widths, but no wider than a field's worth
+   (35.2: 586 px of two grey tabs at 640). */
+.files-search .segmented {
+  width: 100%;
+  max-width: 320px;
+}
+
 .files-search .segmented button {
   flex: 1;
 }
@@ -5165,21 +5212,18 @@ button.chevron:hover {
   list-style: none;
 }
 
-.search-results .hint,
-.search-hint {
-  padding: var(--space-4) var(--space-6);
-  color: var(--text-3);
-}
-
+/* A result: a rounded step inset from the pane's edges, its text at the views' 12 px. */
 .result-file,
 .result-line {
-  width: 100%;
+  width: calc(100% - 2 * var(--space-2));
   display: flex;
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
-  height: 22px;
+  height: var(--row-file-h);
+  margin: 0 var(--space-2);
   padding: 0 var(--space-4);
+  border-radius: var(--radius);
   text-align: left;
   color: var(--text-2);
   white-space: nowrap;
@@ -5191,7 +5235,7 @@ button.result-file:hover,
 }
 
 .result-name {
-  color: var(--text);
+  color: var(--git);
 }
 
 .result-folder {
@@ -5202,12 +5246,12 @@ button.result-file:hover,
   color: var(--text-3);
 }
 
+/* A file's count of lines found: a figure, as a group's count, not a pill. */
 .result-count {
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--selected);
-  color: var(--text-2);
+  flex: none;
+  font-family: var(--font-mono);
   font-size: var(--fs-meta);
+  color: var(--text-3);
 }
 
 .result-line {
@@ -5216,10 +5260,11 @@ button.result-file:hover,
   font-size: var(--fs-meta);
 }
 
+/* A line's number is read, not decoration: the quiet ink, not `--text-4` (2.3:1). */
 .result-line .line-number {
   flex: none;
   min-width: 24px;
-  color: var(--text-4);
+  color: var(--text-3);
   text-align: right;
 }
 
@@ -5228,7 +5273,7 @@ button.result-file:hover,
   text-overflow: ellipsis;
 }
 
-.result-line mark {
+.search-results mark {
   background: var(--match);
   color: var(--text);
   border-radius: var(--radius-sm);
@@ -5240,7 +5285,7 @@ button.result-file:hover,
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-6);
   border-bottom: var(--border-w) solid var(--border);
   font-size: var(--fs-small);
 }
@@ -5254,15 +5299,12 @@ button.result-file:hover,
   color: var(--text);
 }
 
-/* `--text-3` is 3.6:1 on the panel (axe): the counts and folders take `--text-2`. */
-.references-count,
-.references-list .result-folder {
-  color: var(--text-2);
-}
-
+/* `--text-3` is AA on the pane since 33.19 (it was 3.6:1): the count as quiet as the Files
+   search's folders, which the references' folders now are too (35.2). */
 .references-count {
   flex: none;
   font-size: var(--fs-meta);
+  color: var(--text-3);
 }
 
 /* The sidebar's Sessions (Claude Code's logs of the followed projects) */
@@ -5298,15 +5340,13 @@ button.result-file:hover,
   list-style: none;
 }
 
-.sessions .hint {
-  padding: var(--space-4) var(--space-6);
-  font-size: var(--fs-small);
-  color: var(--text-3);
-}
-
+/* A row of the Sessions, Pull requests and Actions lists: a rounded step inset from the pane's
+   edges, as the sidebar's rows (34.1), no rule between rows (identity §5.8: divisions are surface
+   steps); its text where it was. */
 .session {
   position: relative;
-  border-bottom: var(--border-w) solid var(--border-subtle);
+  margin: 0 var(--space-2);
+  border-radius: var(--radius);
   container: session / inline-size;
 }
 
@@ -5315,7 +5355,7 @@ button.result-file:hover,
   position: absolute;
   top: 0;
   left: 0;
-  width: 100%;
+  width: calc(100% - 2 * var(--space-2));
 }
 
 .session:hover {
@@ -5327,9 +5367,15 @@ button.result-file:hover,
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-4) var(--space-6);
+  padding: var(--space-4);
+  border-radius: var(--radius);
   text-align: left;
   min-width: 0;
+}
+
+.session-main:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-w) var(--focus);
 }
 
 .session-title {
@@ -5337,7 +5383,7 @@ button.result-file:hover,
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text);
 }
 
@@ -5414,8 +5460,8 @@ button.result-file:hover,
 
 .session-edit {
   display: block;
-  width: calc(100% - 16px);
-  margin: calc(-1 * var(--space-3)) var(--space-4) var(--space-3);
+  width: calc(100% - 2 * var(--space-2));
+  margin: calc(-1 * var(--space-3)) var(--space-2) var(--space-3);
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   overflow-wrap: anywhere;
@@ -5433,7 +5479,7 @@ button.result-file:hover,
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: calc(-1 * var(--space-2)) var(--space-6) var(--space-3);
+  margin: calc(-1 * var(--space-2)) var(--space-4) var(--space-3);
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
   font-size: var(--fs-meta);
@@ -5459,7 +5505,7 @@ button.result-file:hover,
   display: flex;
   flex-direction: column;
   margin: 0;
-  padding: 0 var(--space-6) var(--space-4) var(--space-8);
+  padding: 0 var(--space-4) var(--space-4) calc(var(--space-8) - var(--space-2));
   list-style: none;
 }
 
@@ -5587,15 +5633,8 @@ button.result-file:hover,
 
 .sessions-from {
   flex: none;
-  border-bottom: var(--border-w) solid var(--border);
-}
-
-.sessions-from-title {
-  margin: 0;
-  padding: var(--space-3) var(--space-6) 0;
-  font-size: var(--fs-meta);
-  font-weight: 600;
-  color: var(--text-3);
+  padding-bottom: var(--space-2);
+  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .sessions-from ul {
@@ -5872,28 +5911,26 @@ fieldset.new-account {
   color: var(--text-4);
 }
 
-.comments-title {
-  margin: 0;
-  padding: var(--space-3) var(--space-6) var(--space-1);
-  font-size: var(--fs-meta);
-  font-weight: normal;
-  color: var(--text-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
 .comments-group ul {
   margin: 0;
   padding: 0 0 var(--space-2);
   list-style: none;
 }
 
+/* A comment: a rounded step inset from the pane's edges, as every row of the panel (35.2). */
 .comment-item {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-6);
+  gap: var(--space-2);
+  margin: 0 var(--space-2);
+  padding: var(--space-3) var(--space-1) var(--space-2) var(--space-4);
+  border-radius: var(--radius);
   font-size: var(--fs-small);
+}
+
+.comment-keys {
+  font-size: var(--fs-meta);
+  color: var(--text-3);
 }
 
 .comment-item:hover {
@@ -5937,11 +5974,12 @@ fieldset.new-account {
   color: var(--text-3);
 }
 
+/* Its code scrolls, never cut at the edge with nothing said (35.2). */
 .comment-code {
   margin: 0;
   padding: var(--space-1) var(--space-3);
   max-height: 6em;
-  overflow: hidden;
+  overflow: auto;
   background: var(--bg);
   border-radius: var(--radius);
   font-family: var(--font-mono);
@@ -6284,10 +6322,6 @@ fieldset.new-account {
   list-style: none;
 }
 
-.pulls .hint {
-  padding: var(--space-2) var(--space-6) var(--space-4);
-}
-
 .pulls-bar {
   display: flex;
   align-items: center;
@@ -6331,13 +6365,6 @@ fieldset.new-account {
   text-align: right;
 }
 
-.pulls-error {
-  margin: var(--space-4) var(--space-6);
-  color: var(--git-deleted);
-  font-size: var(--fs-small);
-  overflow-wrap: anywhere;
-}
-
 /* One line at every width, in the bar's font (12.3): a long branch is cut, whole in the tooltip. */
 .pulls-create {
   flex: none;
@@ -6354,14 +6381,6 @@ fieldset.new-account {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.pulls-head {
-  margin: var(--space-6) var(--space-6) var(--space-2);
-  font-size: var(--fs-meta);
-  font-weight: 600;
-  text-transform: uppercase;
-  color: var(--text-3);
 }
 
 .pull[data-here="true"] {
@@ -6423,12 +6442,14 @@ fieldset.new-account {
   overflow-wrap: anywhere;
 }
 
-.pull-body .pulls-head {
-  margin: var(--space-4) 0 0;
+/* Inside the details' own inset: its headings, notes and failures take none of their own (35.2:
+   a failure sat 24 px in where the text around it was at 12). */
+.pull-body :is(.panel-head, .hint, .panel-error, .pull-busy) {
+  padding: 0;
 }
 
-.pull-body .hint {
-  padding: 0;
+.pull-body .panel-head {
+  margin-top: var(--space-4);
 }
 
 .pull-heading {
@@ -6442,11 +6463,35 @@ fieldset.new-account {
   color: var(--text-3);
 }
 
-.pull-body .session-meta {
+/* A pull request's or a run's state, then its facts beside it however they wrap. */
+.pull-meta {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
+  align-items: baseline;
+  gap: var(--space-3);
+  font-size: var(--fs-meta);
+  color: var(--text-3);
+}
+
+.pull-meta .session-meta {
+  min-width: 0;
+}
+
+.pull-conflicts {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pull-busy {
+  margin: 0;
+  color: var(--text-2);
+}
+
+/* A table in a description or a comment scrolls inside the panel (35.2: it ran past its edge). */
+.pull-body table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .pull-actions,
@@ -6483,7 +6528,6 @@ fieldset.new-account {
 
 .pull-note {
   padding: var(--space-3) 0;
-  border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
 .pull-note b {
@@ -6524,12 +6568,39 @@ button.link:hover {
 }
 
 /* The Actions view (9.32): a run's jobs, their steps and a failed job's log tail. */
-.run-job summary {
+/* A job's line: its disclosure caret, then its mark; a rounded step under the pointer, as a row. */
+.run-job-summary {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: 22px;
+  min-height: var(--row-file-h);
+  margin: 0 calc(-1 * var(--space-2));
+  padding: 0 var(--space-2);
+  border-radius: var(--radius);
+  list-style: none;
   cursor: pointer;
+}
+
+.run-job-summary::-webkit-details-marker {
+  display: none;
+}
+
+.run-job-summary:hover {
+  background: var(--hover);
+}
+
+.run-job-summary:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-w) var(--focus);
+}
+
+.run-job-caret {
+  flex: none;
+  color: var(--text-3);
+}
+
+.run-job details[open] > .run-job-summary .run-job-caret {
+  transform: rotate(90deg);
 }
 
 .run-job summary .label {
@@ -6537,9 +6608,10 @@ button.link:hover {
   min-width: 0;
 }
 
+/* Steps and the log's buttons in one column, under the job's mark (past its 10 px caret). */
 .run-steps {
   margin: 0;
-  padding: 0 0 var(--space-2) var(--list-indent);
+  padding: 0 0 var(--space-2) var(--space-7);
   list-style: none;
 }
 
@@ -6555,6 +6627,7 @@ button.link:hover {
 .run-log-actions {
   display: flex;
   gap: var(--space-2);
+  margin-left: var(--space-5);
 }
 
 .run-log-actions .ghost.text {
@@ -6920,18 +6993,27 @@ button.link:hover {
   list-style: none;
 }
 
+/* The worktree's ports as a plain line (identity §5.3): its facts wrap among themselves, each
+   whole, at the panel's narrowest (25.3); Preview keeps the first line's end (35.2: it fell to a
+   line of its own). */
 .scripts-ports {
   flex: none;
   display: flex;
-  /* At the panel's narrowest (25.3) its items take a second line, each whole. */
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-4);
-  min-height: 28px;
-  padding: var(--space-1) var(--space-6);
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
   border-bottom: var(--border-w) solid var(--border-subtle);
   font-size: var(--fs-meta);
   color: var(--text-3);
+}
+
+.scripts-ports-facts {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-2) 0;
   white-space: nowrap;
 }
 
@@ -6939,7 +7021,6 @@ button.link:hover {
 .scripts-ports .scripts-preview-toggle {
   flex: none;
   width: auto;
-  margin-left: auto;
 }
 
 /* The dev server's Preview (24.4): its port and reload, then the page filling the tab. */
@@ -6954,13 +7035,26 @@ button.link:hover {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-6);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-6);
   border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
+.scripts-preview-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: var(--fs-meta);
+  color: var(--text-3);
+}
+
+/* The pane's own surface until the page paints (it was a blank white frame in a dark theme). */
 .scripts-preview .page-frame {
   flex: 1;
   min-height: 0;
+  background: var(--pane);
 }
 
 .scripts-code {
@@ -6968,21 +7062,14 @@ button.link:hover {
   color: var(--text-2);
 }
 
-.scripts-group h3 {
-  margin: 0;
-  padding: var(--space-5) var(--space-6) var(--space-2);
-  font-size: var(--fs-meta);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-3);
-}
-
+/* A script: a rounded step inset from the pane's edges, one line as tall as a file's row. */
 .script {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding-right: var(--space-3);
+  margin: 0 var(--space-2);
+  padding-right: var(--space-1);
+  border-radius: var(--radius);
 }
 
 .script:hover {
@@ -6995,7 +7082,8 @@ button.link:hover {
   display: flex;
   align-items: baseline;
   gap: var(--space-4);
-  padding: var(--space-3) var(--space-6);
+  min-height: var(--row-file-h);
+  padding: var(--space-1) var(--space-4);
   text-align: left;
 }
 
@@ -7006,7 +7094,7 @@ button.link:hover {
 }
 
 .script-main:hover .script-play {
-  color: var(--git-added);
+  color: var(--text);
 }
 
 .script-name {
@@ -7015,7 +7103,7 @@ button.link:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text);
 }
 
@@ -7032,21 +7120,25 @@ button.link:hover {
 
 .script.running {
   gap: var(--space-4);
-  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
 }
 
+/* A program running: its own ink (33.20), not git's or an agent's colour. */
 .script-dot {
   flex: none;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--git-added);
+  background: var(--progress);
 }
 
+/* What the service left out, as a plain line in the quiet ink: One Light's olive warning was
+   weak on its beige (35.2). */
 .scripts-problem {
   margin: var(--space-4) var(--space-6) 0;
+  font-family: var(--font-mono);
   font-size: var(--fs-meta);
-  color: var(--warning);
+  color: var(--text-2);
 }
 
 .scripts-empty {
@@ -7711,14 +7803,18 @@ button.link:hover {
 
 /* A plugin's view (31.2h): its tree drawn with Hive's own elements and tokens, in the right
    panel or in a tab. Nothing of the plugin's styles: a state is a theme colour, an icon Hive's. */
+/* A plugin's view in the panel's grammar (35.2): its text at the views' 12 px, each node a line
+   of its own but its buttons side by side (they were stacked one per line), its sections headed
+   as every group of the panel, its failure the panel's plain line. */
 .plugin-view {
   flex: 1;
   min-height: 0;
   overflow: auto;
   display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-5) var(--space-6);
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: var(--space-4) var(--space-3);
+  padding: var(--space-4) var(--space-6) var(--space-6);
   font-size: var(--fs-body);
   line-height: var(--lh-body);
   overflow-wrap: anywhere;
@@ -7726,18 +7822,21 @@ button.link:hover {
 
 .plugin-section {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-content: flex-start;
   gap: var(--space-3);
 }
 
-.plugin-section > h3 {
-  margin: 0;
-  font-size: var(--fs-small);
-  font-weight: 600;
-  color: var(--text-2);
+:is(.plugin-view, .plugin-section) > :not(.plugin-button) {
+  flex: 1 0 100%;
+  min-width: 0;
 }
 
-.plugin-list {
+.plugin-view :is(.panel-head, .panel-error, .hint) {
+  padding: 0;
+}
+
+.plugin-view-list {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -7822,17 +7921,19 @@ button.link:hover {
   font-size: var(--fs-small);
 }
 
+/* The panel's own table: no box around it, a rule under its heads and between its rows. */
 .plugin-table th,
 .plugin-table td {
   font-variant-numeric: tabular-nums;
-  padding: var(--space-2) var(--space-4);
-  border: var(--border-w) solid var(--border-subtle);
+  padding: var(--space-2) var(--space-6) var(--space-2) 0;
+  border-bottom: var(--border-w) solid var(--border-subtle);
   text-align: left;
 }
 
 .plugin-table th {
   font-weight: 600;
   color: var(--text-2);
+  border-bottom-color: var(--border);
 }
 
 /* A table may have 2,000 rows: those out of sight are not laid out. */
@@ -7842,7 +7943,7 @@ button.link:hover {
 }
 
 .plugin-button {
-  align-self: flex-start;
+  flex: none;
 }
 
 .plugin-progress {
@@ -7853,36 +7954,29 @@ button.link:hover {
   color: var(--text-2);
 }
 
+/* A program's progress in its own ink (33.20) on a quiet track, not the native bar. */
 .plugin-progress progress {
   width: 100%;
-  height: 6px;
-  accent-color: var(--accent);
+  height: 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--hover);
+  color: var(--progress);
+  -webkit-appearance: none;
+  appearance: none;
+  overflow: hidden;
 }
 
-.plugin-view-loading {
-  margin: 0;
-  font-size: var(--fs-small);
-  color: var(--text-2);
+.plugin-progress progress::-webkit-progress-bar {
+  background: var(--hover);
 }
 
-.plugin-view-error {
-  margin: 0;
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: var(--border-w) solid var(--warning-border);
-  border-radius: var(--radius);
-  background: var(--warning-surface);
-  color: var(--text);
-  font-size: var(--fs-small);
+.plugin-progress progress::-webkit-progress-value {
+  background: var(--progress);
 }
 
-.plugin-view-error-icon {
-  flex: none;
-  display: inline-flex;
-  margin-top: var(--space-1);
-  color: var(--warning);
+.plugin-progress progress::-moz-progress-bar {
+  background: var(--progress);
 }
 
 /* A plugin's tab view: its pane over the terminal area's body. */

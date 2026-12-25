@@ -2,6 +2,7 @@ import { useKeymap, withKeys } from "../keymap";
 import type { ReferenceMatch } from "../protocol";
 import { type ReferencesShown, useHive } from "../store";
 import { openAt } from "../viewer/references";
+import { TreeFileIcon } from "./RightPanel";
 
 // 30.3: the References view of the side panel: what the last "Find all references" or a
 // definition with several answers found in the shown worktree, grouped by file with a count
@@ -46,13 +47,14 @@ export function ReferencesView({ worktree }: { worktree: string }) {
     <>
       <div className="references-title" role="status">
         <span className="references-symbol">{referencesTitle(shown)}</span>
-        {files && (
+        {/* Over the language server's error, no "0 in 0 files" (35.2). */}
+        {files && !shown.error && (
           <span className="references-count">
             {count} in {files.length} {files.length === 1 ? "file" : "files"}
           </span>
         )}
       </div>
-      {shown.error && <div className="files-error">{shown.error}</div>}
+      {shown.error && <p className="panel-error">{shown.error}</p>}
       {!files ? (
         <div className="hint search-hint">Searching…</div>
       ) : (
@@ -66,6 +68,8 @@ export function ReferencesView({ worktree }: { worktree: string }) {
             return (
               <li key={file.path}>
                 <div className="result-file" title={file.path}>
+                  {/* As the Files search's rows (35.2: these had no icon). */}
+                  <TreeFileIcon name={file.path.slice(slash + 1)} />
                   <span className="result-name">{file.path.slice(slash + 1)}</span>
                   <span className="result-folder">{file.path.slice(0, Math.max(slash, 0))}</span>
                   <span className="result-count">{file.matches.length}</span>

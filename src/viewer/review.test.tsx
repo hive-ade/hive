@@ -211,7 +211,7 @@ test("the list groups the comments and sends, resolves, reopens and deletes them
     [...group(name).querySelectorAll("li")].map(
       (li) => li.querySelector(".comment-body")?.textContent,
     );
-  expect(screen.getByText("Open (2)")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Open 2" })).toBeTruthy();
   expect(items("Open")).toEqual(["why?", "typo"]);
   expect(items("Outdated")).toEqual(["gone"]);
   expect(items("Resolved")).toEqual(["done"]);
@@ -312,6 +312,10 @@ test("only what the service allows shows: Edit for the author, Delete for the au
   fireEvent.click(within(own as HTMLElement).getByRole("button", { name: "Edit" }));
   const field = () => within(own as HTMLElement).getByRole("textbox", { name: "Edit comment" });
   expect((field() as HTMLInputElement).value).toBe("mine");
+  // Its keys are said under it.
+  expect(own?.querySelector(".comment-keys")?.textContent).toBe(
+    "Enter saves · Shift+Enter a new line · Esc cancels",
+  );
   expect(within(own as HTMLElement).queryByRole("button", { name: "Edit" })).toBeNull();
   fireEvent.keyDown(field(), { key: "Escape" });
   expect(within(own as HTMLElement).queryByRole("textbox")).toBeNull();

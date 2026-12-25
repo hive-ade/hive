@@ -28,6 +28,7 @@ import { transport } from "../transport";
 import { Select } from "../ui/Select";
 import { ExternalIcon, RefreshIcon } from "./icons";
 import { Markdown, openLink } from "./Markdown";
+import { Meta, PanelHead } from "./panelParts";
 
 const STATE: Record<PullState, string> = {
   open: "Open",
@@ -124,7 +125,7 @@ function PullList({ project, worktree }: { project: Project; worktree: Worktree 
   const acts = useHive(mayOwn);
   const section = (title: string, list: PullSummary[], by: boolean) => (
     <section aria-label={title}>
-      <h3 className="pulls-head">{title}</h3>
+      <PanelHead title={title} count={list.length} />
       {list.length === 0 ? (
         <div className="hint">None</div>
       ) : (
@@ -162,11 +163,15 @@ function PullList({ project, worktree }: { project: Project; worktree: Worktree 
           <RefreshIcon />
         </button>
       </div>
-      {pulls?.error && (
-        <p className="pulls-error" role="alert">
-          {pulls.error}
-        </p>
-      )}
+      {/* No repository on GitHub is a lasting fact, said as a note; a failure is GitHub's reason. */}
+      {pulls?.error &&
+        (pulls.repo ? (
+          <p className="panel-error" role="alert">
+            {pulls.error}
+          </p>
+        ) : (
+          <div className="hint">{pulls.error}</div>
+        ))}
       {pulls?.repo && worktree.branch && !own && acts && (
         <button
           type="button"
@@ -205,7 +210,7 @@ function PullRow(props: { project: string; pull: PullSummary; by: boolean; here:
           <span className="label">{p.title}</span>
           <Checks state={p.checks} />
         </span>
-        <span className="session-meta">{meta.filter(Boolean).join(" · ")}</span>
+        <Meta items={meta} />
       </button>
     </li>
   );
@@ -244,7 +249,7 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
       <div className="pulls">
         {bar}
         {open.error ? (
-          <p className="pulls-error" role="alert">
+          <p className="panel-error" role="alert">
             {open.error}
           </p>
         ) : (
@@ -278,13 +283,22 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
         <h3 className="pull-heading">
           {p.title} <span className="pull-number">#{number}</span>
         </h3>
-        <div className="session-meta">
-          <StateLabel state={p.state} /> {p.author} · {p.branch} → {p.base} ·{" "}
-          <span className="count-added">+{d.additions}</span>{" "}
-          <span className="count-removed">−{d.deletions}</span>
-          {p.review && ` · ${REVIEW[p.review]}`}
-          {d.conflicts && " · Conflicts with the base"}
+        <div className="pull-meta">
+          <StateLabel state={p.state} />{" "}
+          <Meta
+            items={[
+              p.author,
+              `${p.branch} → ${p.base}`,
+              <span key="lines">
+                <span className="count-added">+{d.additions}</span>{" "}
+                <span className="count-removed">−{d.deletions}</span>
+              </span>,
+              p.review && REVIEW[p.review],
+            ]}
+          />
         </div>
+        {/* A fact that stops the merge: on a line of its own, not one more grey item. */}
+        {d.conflicts && <p className="pull-conflicts">Conflicts with the base</p>}
         <div className="pull-actions">
           {p.url && (
             <button type="button" className="secondary" onClick={() => void openLink(p.url)}>
@@ -340,13 +354,18 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
             </button>
           )}
         </div>
+        {busy && (
+          <p className="pull-busy" role="status">
+            Waiting for GitHub…
+          </p>
+        )}
         {failed && (
-          <p className="pulls-error" role="alert">
+          <p className="panel-error" role="alert">
             {failed}
           </p>
         )}
         <Markdown text={d.body || "*No description.*"} />
-        <Part title={`Checks (${d.checks.length})`}>
+        <Part title="Checks">
           {d.checks.map((c) => (
             <li key={`${c.workflow}/${c.name}`} className="pull-check">
               <Checks state={c.state} />
@@ -370,7 +389,7 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
             </li>
           ))}
         </Part>
-        <Part title={`Files (${d.files.length})`}>
+        <Part title="Files">
           {d.files.map((f) => (
             <li key={f.path} className="pull-file">
               <span className="label">{f.path}</span>
@@ -379,14 +398,19 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
             </li>
           ))}
         </Part>
-        <Part title={`Reviews and comments (${d.notes.length})`}>
+        <Part title="Reviews and comments">
           {d.notes.map((n) => (
             // Notes have no id of their own: who wrote it, when, and its verdict.
             <li key={`${n.author}\n${n.at}\n${n.review}`} className="pull-note">
-              <div className="session-meta">
-                <b>{n.author}</b>
-                {n.review && ` ${VERDICT[n.review]}`} · {since(n.at)}
-              </div>
+              <Meta
+                items={[
+                  <span key="who">
+                    <b>{n.author}</b>
+                    {n.review && ` ${VERDICT[n.review]}`}
+                  </span>,
+                  since(n.at),
+                ]}
+              />
               {n.body && <Markdown text={n.body} />}
             </li>
           ))}
@@ -398,8 +422,8 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
 
 function Part({ title, children }: { title: string; children: ReactNode[] }) {
   return (
-    <section aria-label={title}>
-      <h4 className="pulls-head">{title}</h4>
+    <section aria-label={`${title} (${children.length})`}>
+      <PanelHead title={title} count={children.length} as="h4" />
       {children.length === 0 ? <div className="hint">None</div> : <ul>{children}</ul>}
     </section>
   );

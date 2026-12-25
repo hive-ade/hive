@@ -129,10 +129,18 @@ test("each pull request shows its state, checks and review; the worktree's is ma
   fireEvent.click(within(view()).getByRole("button", { name: "user/shop" }));
   expect(notice()).toBe("Only the Hive app opens links: https://github.com/user/shop");
 
-  // The service's refusal is shown as is.
+  // GitHub's refusal is shown as is, as the panel's failures are (35.2).
+  act(() => apply({ type: "pulls", ...pulls, error: "API rate limit exceeded" }));
+  const refused = within(view()).getByRole("alert");
+  expect([refused.textContent, refused.className]).toEqual([
+    "API rate limit exceeded",
+    "panel-error",
+  ]);
+  // No repository on GitHub is a lasting fact: a note, not an alert.
   const error = "No remote of this repository is on github.com";
   act(() => apply({ type: "pulls", ...pulls, repo: null, mine: [], review: [], error }));
-  expect(within(view()).getByRole("alert").textContent).toBe(error);
+  expect(within(view()).queryByRole("alert")).toBeNull();
+  expect(within(view()).getByText(error).className).toBe("hint");
   expect(within(view()).queryByRole("region", { name: "Yours" })).toBeNull();
   expect(view().querySelector(".pulls-bar")?.textContent).toContain("shop");
   act(() => apply({ type: "pulls", ...pulls, mine: [], review: [], fetched_ms: 0 }));
@@ -203,7 +211,7 @@ test("details: merging and closing ask first; a refusal shows gh's message", () 
 
   const body = view().querySelector(".pull-body") as HTMLElement;
   expect(body.querySelector(".pull-heading")?.textContent).toBe("Fix the login redirect #12");
-  expect(body.textContent).toContain("Conflicts with the base");
+  expect(body.querySelector(".pull-conflicts")?.textContent).toBe("Conflicts with the base");
   // Untrusted Markdown: no script link, no image loaded.
   const markdown = body.querySelector(".markdown") as HTMLElement;
   expect(markdown.querySelector("a")).toBeNull();
@@ -215,9 +223,9 @@ test("details: merging and closing ask first; a refusal shows gh's message", () 
   expect(notice()).toBe("Only the Hive app opens links: https://github.com/x/1");
   const notes = within(body).getByRole("region", { name: "Reviews and comments (2)" });
   expect(notes.querySelectorAll(".pull-note")[0]?.textContent).toMatch(/^octo approved · .*Nice$/);
-  expect(notes.querySelectorAll(".pull-note")[1]?.textContent).toBe("octo-2 · ");
+  expect(notes.querySelectorAll(".pull-note")[1]?.textContent).toBe("octo-2");
   expect(within(body).getByRole("region", { name: "Files (1)" }).textContent).toBe(
-    "Files (1)src/login.ts+12−3",
+    "Files 1src/login.ts+12−3",
   );
   fireEvent.click(within(body).getByRole("button", { name: "Open on GitHub" }));
   expect(notice()).toContain(mine[0]?.url);
@@ -237,12 +245,15 @@ test("details: merging and closing ask first; a refusal shows gh's message", () 
   });
   const buttons = () => within(body).getAllByRole("button", { name: /^(Merge|Close)$/ });
   expect(buttons().every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+  // Busy says so, as the commit box does (35.2).
+  expect(within(body).getByRole("status").textContent).toBe("Waiting for GitHub…");
   const message = "gh pr merge failed: GraphQL: Pull request is not mergeable";
   act(() => apply({ type: "pull_failed", project: shop.id, number: 7, message: "not this" }));
   expect(within(body).queryByRole("alert")).toBeNull();
   act(() => apply({ type: "pull_failed", project: shop.id, number: 12, message }));
   expect(within(body).getByRole("alert").textContent).toBe(message);
   expect(buttons().some((b) => (b as HTMLButtonElement).disabled)).toBe(false);
+  expect(within(body).queryByRole("status")).toBeNull();
   // Another method, picked.
   fireEvent.mouseDown(within(body).getByRole("combobox", { name: "Merge method" }));
   fireEvent.click(screen.getByRole("option", { name: "Create a merge commit" }));

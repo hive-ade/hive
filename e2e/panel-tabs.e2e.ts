@@ -113,11 +113,17 @@ for (const panelWidth of [280, 320, 380, 400, 420, 440, 460, 520, 640]) {
         close: true,
       });
 
-      // Every icon fills the rail, its own 1 px border aside.
-      const place = (await tab.boundingBox()) as { x: number; y: number; width: number };
-      expect(place.width).toBe(RAIL_WIDTH - 1);
-      expect(place.x).toBe((railBox?.x ?? 0) + 1);
-      expect(place.x + place.width).toBe((railBox?.x ?? 0) + RAIL_WIDTH);
+      // Every icon a 28 px square of the frame, centred in the rail (identity §5.2, 35.2).
+      const place = (await tab.boundingBox()) as {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+      };
+      expect([place.width, place.height]).toEqual([28, 28]);
+      expect(
+        Math.abs(place.x + place.width / 2 - ((railBox?.x ?? 0) + RAIL_WIDTH / 2)),
+      ).toBeLessThanOrEqual(1);
       places.push(place.y);
       await expect.poll(() => sideways(page), { message: label }).toBe(0);
     }

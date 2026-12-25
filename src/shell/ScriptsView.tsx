@@ -8,6 +8,7 @@ import { showOpenFailure } from "../terminals";
 import { transport } from "../transport";
 import { Select } from "../ui/Select";
 import { RefreshIcon } from "./icons";
+import { PanelHead } from "./panelParts";
 
 const ICON = { size: 14, "aria-hidden": true } as const;
 
@@ -62,11 +63,14 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
     <div className="scripts">
       {port !== null && (
         <div className="scripts-ports" title="Every terminal Hive opens in this worktree has these">
-          <span>
-            Ports {port}–{port + BLOCK - 1}
+          {/* The facts wrap among themselves; Preview keeps the first line's end. */}
+          <span className="scripts-ports-facts">
+            <span>
+              Ports {port}–{port + BLOCK - 1}
+            </span>
+            <code className="scripts-code">$PORT {port}</code>
+            <code className="scripts-code">$HIVE_PORT {port}</code>
           </span>
-          <code className="scripts-code">$PORT {port}</code>
-          <code className="scripts-code">$HIVE_PORT {port}</code>
           {!remote && (
             <button
               type="button"
@@ -92,7 +96,7 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
         <>
           {running.length > 0 && (
             <section className="scripts-group" aria-label="Running">
-              <h3>Running</h3>
+              <PanelHead title="Running" count={running.length} />
               <ul>
                 {running.map((r) => (
                   <li key={r.id} className="script running">
@@ -139,7 +143,7 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
           )}
           {groups.map((g) => (
             <section key={g.source} className="scripts-group" aria-label={g.label}>
-              <h3>{g.label}</h3>
+              <PanelHead title={g.label} count={g.scripts.length} />
               <ul>
                 {g.scripts.map((script) => (
                   <li key={script.name} className="script">
@@ -212,6 +216,8 @@ function DevServer(props: {
         >
           <RefreshIcon />
         </button>
+        {/* The frame cannot tell a page from nothing listening: say what it waits for. */}
+        <span className="scripts-preview-note">Shows once a server answers there</span>
       </div>
       <iframe
         key={props.loads}

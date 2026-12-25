@@ -220,9 +220,13 @@ test("one file, no changes, and the service's error", () => {
   expect(rows()).toEqual([["a.ts+1A", "A"]]);
   act(() => apply({ type: "changes", ...changes(fixLogin.path, []) }));
   expect(document.querySelector(".files-summary")?.textContent).toBe("No changesHEAD");
-  expect(screen.getByText("No changes in this worktree.")).toBeDefined();
+  // Said once, by the summary (35.2), not again under it by the tree.
+  expect(screen.queryByText("No changes in this worktree.")).toBeNull();
+  expect(document.querySelector(".files-tree .hint")).toBeNull();
   act(() => apply({ type: "changes", ...changes(fixLogin.path, [], "git status failed") }));
-  expect(screen.getByText("git status failed")).toBeDefined();
+  // git's reason, as the panel's failures show, instead of "No changes".
+  expect(screen.getByText("git status failed").className).toBe("panel-error");
+  expect(document.querySelector(".files-summary")?.textContent).toBe("HEAD");
 });
 
 test("the changes compare with HEAD, the main branch, a turn or a commit, as picked, or say why not", () => {

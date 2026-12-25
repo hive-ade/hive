@@ -73,7 +73,9 @@ export function duration(start: string, end: string | null, now = Date.now()): s
   if (!(s >= 0) || from < 0) return null;
   if (s < 60) return `${s}s`;
   if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
-  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  if (s < 86_400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  // Past a day, in days (35.2: "1997h 59m" read as nothing).
+  return `${Math.floor(s / 86_400)}d ${Math.floor((s % 86_400) / 3600)}h`;
 }
 
 /** GitHub's `in_progress` as "in progress". */

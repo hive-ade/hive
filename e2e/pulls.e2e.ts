@@ -40,7 +40,7 @@ test("pull requests: list, badge, details, a merge asked first and a refused one
     .getByRole("dialog", { name: "Merge pull request?" })
     .getByRole("button", { name: "Merge" })
     .click();
-  await expect(panel.locator(".pull-heading + .session-meta .pull-state")).toHaveText("Merged");
+  await expect(panel.locator(".pull-heading + .pull-meta .pull-state")).toHaveText("Merged");
   await expect(page.getByRole("status", { name: "Messages" })).toContainText(
     "Merged pull request #12",
   );

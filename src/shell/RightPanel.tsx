@@ -707,14 +707,21 @@ const TreeFolderIcon = ({ name, open }: { name: string; open: boolean }) => (
   </Suspense>
 );
 
-/** A file of the search results: its name, then its folder, then its status letter. */
-function ResultFile({ file }: { file: TreeFile }) {
+/**
+ * A file of the search results: its name in its status's colour (as the tree's), then its folder,
+ * then its status letter; `query`, when given, marked in both (a search by name, 35.2).
+ */
+function ResultFile({ file, query }: { file: TreeFile; query?: string }) {
   const slash = file.path.lastIndexOf("/");
+  const name = file.path.slice(slash + 1);
+  const folder = file.path.slice(0, Math.max(slash, 0));
   return (
     <>
-      <TreeFileIcon name={file.path.slice(slash + 1)} />
-      <span className="result-name">{file.path.slice(slash + 1)}</span>
-      <span className="result-folder">{file.path.slice(0, Math.max(slash, 0))}</span>
+      <TreeFileIcon name={name} />
+      <span className="result-name">{query ? <Marked text={name} query={query} /> : name}</span>
+      <span className="result-folder">
+        {query ? <Marked text={folder} query={query} /> : folder}
+      </span>
       {file.status && (
         <span className="status-letter" data-status={STATUS[file.status].letter}>
           {STATUS[file.status].letter}
@@ -748,7 +755,7 @@ function NameResults({ worktree, query }: { worktree: string; query: string }) {
             data-status={file.status ? STATUS[file.status].letter : undefined}
             onClick={() => leaveFile({ worktree, path: file.path }, true)}
           >
-            <ResultFile file={file} />
+            <ResultFile file={file} query={query} />
           </button>
         </li>
       ))}
@@ -792,7 +799,7 @@ function ContentResults({ worktree, query }: { worktree: string; query: string }
   const files = useTreeFiles(worktree);
   const byFile = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
   if (!results) return <div className="hint search-hint">Searching…</div>;
-  if (results.error) return <div className="files-error">{results.error}</div>;
+  if (results.error) return <p className="panel-error">{results.error}</p>;
   const byPath = new Map<string, SearchMatch[]>();
   for (const m of results.matches) byPath.set(m.path, [...(byPath.get(m.path) ?? []), m]);
   const fileOf = (path: string): TreeFile =>
@@ -811,7 +818,11 @@ function ContentResults({ worktree, query }: { worktree: string; query: string }
         const file = fileOf(path);
         return (
           <li key={path}>
-            <div className="result-file" title={path}>
+            <div
+              className="result-file"
+              title={path}
+              data-status={file.status ? STATUS[file.status].letter : undefined}
+            >
               <ResultFile file={file} />
               <span className="result-count">{matches.length}</span>
             </div>
@@ -930,7 +941,10 @@ function Summary({ worktree }: { worktree: string }) {
   return (
     <>
       <div className="files-summary">
-        <span>{n === 0 ? "No changes" : `${n} ${n === 1 ? "file" : "files"} changed`}</span>
+        {/* When git could not list them, its reason says so below, not "No changes". */}
+        {!(n === 0 && changes.error) && (
+          <span>{n === 0 ? "No changes" : `${n} ${n === 1 ? "file" : "files"} changed`}</span>
+        )}
         {n > 0 && <Counts added={changes.added} removed={changes.removed} />}
         <BaseMenu changes={changes} />
       </div>
@@ -952,7 +966,7 @@ function Summary({ worktree }: { worktree: string }) {
           </span>
         </div>
       )}
-      {changes.error && <div className="files-error">{changes.error}</div>}
+      {changes.error && <p className="panel-error">{changes.error}</p>}
     </>
   );
 }
@@ -1074,11 +1088,10 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
       data-file-drop={drag.over === ""}
       {...(changedOnly ? {} : drag.handlers)}
     >
-      {changes && rows.length === 0 && (
+      {/* The Diff's summary already says "No changes" (or git's reason): said once. */}
+      {changes && rows.length === 0 && (!changedOnly || changes.files.length > 0) && (
         <div className="hint">
-          {unseenOnly && changes.files.length > 0
-            ? "Every changed file is seen."
-            : "No changes in this worktree."}
+          {changedOnly ? "Every changed file is seen." : "No files in this worktree."}
         </div>
       )}
       {all?.truncated && <div className="hint">Too many files: the list is cut short.</div>}
