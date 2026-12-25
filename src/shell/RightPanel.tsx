@@ -1435,9 +1435,14 @@ const usePane = <T,>(own: OpenFile | undefined, read: (s: HiveState) => T) =>
 /** A file's body until the service answers (motion.md: loading is a line of text, at once). */
 const LOADING = <div className="hint file-why">Loading…</div>;
 
-/** Puts the focus in the file view `el`: its editor, or the view itself when it has none. */
-const focusFile = (el: HTMLElement | null) =>
-  (el?.querySelector<HTMLElement>(".cm-content") ?? el)?.focus();
+/**
+ * Puts the focus in the file view `el`: its editor; without one the view itself, or its first
+ * action when it is alone (only a pane of a pair takes the focus).
+ */
+function focusFile(el: HTMLElement | null) {
+  const view = el?.dataset.pane ? el : el?.querySelector<HTMLElement>("button:not([disabled])");
+  (el?.querySelector<HTMLElement>(".cm-content") ?? view)?.focus();
+}
 
 /**
  * The open file's header and, under it, its diff against HEAD when it is among the changes,
@@ -1503,7 +1508,7 @@ export function FileView(props: {
       className="file-view"
       aria-label={openFile.path}
       data-pane={pane}
-      tabIndex={-1}
+      tabIndex={pane && -1}
       onPointerDownCapture={take}
       onFocusCapture={take}
       onContextMenu={(event) => {
