@@ -8,11 +8,16 @@
 //! Each connection is answered with what `answer` makes of its request, as raw bytes, so a test
 //! can send a redirect or a huge body; after [`TRICKLE`] in them, the rest goes one byte every
 //! 300 ms.
+//!
+//! The server has aws-lc-rs as its own provider and installs none for the process, so the
+//! provider a client uses is the one `net` installs; each request keeps the key exchange its
+//! connection agreed on.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::sync::{Arc, Mutex};
 
+use rustls::NamedGroup;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
@@ -36,6 +41,8 @@ pub struct Seen {
     /// Lower-case names.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// The key exchange the connection agreed on.
+    pub group: Option<NamedGroup>,
 }
 
 /// The server: its port, and every request it read.
@@ -51,10 +58,12 @@ pub fn ca() -> reqwest::Certificate {
 
 /// A server answering each request with `answer`'s bytes, until the test ends.
 pub fn serve(answer: impl Fn(&Seen) -> Vec<u8> + Send + Sync + 'static) -> Server {
-    let _ = rustls::crypto::ring::default_provider().install_default();
     let chain = vec![CertificateDer::from_pem_slice(CERT).unwrap()];
     let key = PrivateKeyDer::from_pem_slice(KEY).unwrap();
-    let config = rustls::ServerConfig::builder()
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(chain, key)
         .unwrap();
@@ -70,9 +79,10 @@ pub fn serve(answer: impl Fn(&Seen) -> Vec<u8> + Send + Sync + 'static) -> Serve
                 let tls = rustls::ServerConnection::new(config).unwrap();
                 let mut stream = rustls::StreamOwned::new(tls, stream);
                 // A client that gives up mid-way ends only its own connection.
-                let Some(request) = read(&mut stream) else {
+                let Some(mut request) = read(&mut stream) else {
                     return;
                 };
+                request.group = (stream.conn.negotiated_key_exchange_group()).map(|g| g.name());
                 kept.lock().unwrap().push(request.clone());
                 let bytes = answer(&request);
                 let at = bytes.windows(TRICKLE.len()).position(|w| w == TRICKLE);
@@ -121,6 +131,7 @@ fn read(stream: &mut impl Read) -> Option<Seen> {
         line,
         headers,
         body,
+        group: None,
     })
 }
 
