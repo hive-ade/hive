@@ -101,6 +101,23 @@ test("a right click on a line number opens the menu there; the text keeps its na
   expect(rightClick(gutter, 20)).toBe(false);
 });
 
+test("the menu of a removed line opens under that line, not under its whole chunk", () => {
+  // Lines "b", "c", "e" removed: 42 px above the text line "d", in the same block.
+  const at = line(block(BlockType.WidgetBefore, 2, 14, 42), block(BlockType.Text, 2, 56, 14));
+  const view = diff("a\nd\n", "a\nb\nc\ne\nd\n", at);
+  const gutter = view.dom.querySelector(".cm-gutters") as Element;
+  const asked = () => useHive.getState().lineMenu;
+  expect(rightClick(gutter, 15)).toBe(true);
+  expect(asked()).toEqual({ ...file, line: 2, side: "base", x: 7, y: 28 });
+  rightClick(gutter, 30);
+  expect(asked()).toEqual({ ...file, line: 3, side: "base", x: 7, y: 42 });
+  rightClick(gutter, 55);
+  expect(asked()).toEqual({ ...file, line: 4, side: "base", x: 7, y: 56 });
+  // The text line below the chunk: its own bottom.
+  rightClick(gutter, 60);
+  expect(asked()).toEqual({ ...file, line: 2, side: "worktree", x: 7, y: 70 });
+});
+
 test("the palette asks about the cursor's line of a tracked view", () => {
   expect(cursorAsk(file)).toBeNull();
   viewer = createViewer(document.body, "a.ts");
