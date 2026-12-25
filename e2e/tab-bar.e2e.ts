@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
+import { mod } from "./host";
 import { pickTheme } from "./theme";
 
 // 34.2 (`docs/review/design/identity.md` §5.2, the combination R): the tab strip is the window's
@@ -22,7 +23,6 @@ async function terminals(page: Page, count: number) {
   }
 }
 
-/** The computed colour of CSS variable `name` (`rgb(…)`). */
 /** The colour `value` resolves to, inside `within` (the page by default). */
 const colourOf = (page: Page, value: string, within = "body") =>
   page.evaluate(
@@ -66,6 +66,77 @@ for (const theme of ["hive-dark", "hive-light", "one-dark", "one-light"]) {
     await expectNoAxeViolations(page, [".tab", ".new-tab"]);
   });
 }
+
+/** The pane's top-left corner radius (`0px` square, the theme's `--radius-lg` curved). */
+const corner = (page: Page) =>
+  page.locator(".terminal-body").evaluate((el) => getComputedStyle(el).borderTopLeftRadius);
+
+/** How far the centre of "+" is from the centre of a tab's height (`--tab-h`). */
+const offAxis = (page: Page) =>
+  page.evaluate(() => {
+    const centre = (el: Element) => {
+      const box = el.getBoundingClientRect();
+      return box.y + box.height / 2;
+    };
+    const tab = document.querySelector('.tab:not([data-active="true"])') as HTMLElement;
+    const plus = document.querySelector(".new-tab") as HTMLElement;
+    return Math.abs(centre(plus) - centre(tab));
+  });
+
+// 35.5: the first tab starts at the pane's left edge; while it has an outline (it is the open one,
+// or half of a pair, shown or hidden) the pane's top-left corner is square, so the outline's side
+// and the pane's are one line.
+for (const theme of ["hive-dark", "one-light"]) {
+  test(`tab bar: the first tab is flush with the pane, its corner square under an open tab or a pair, in ${theme}`, async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await pickTheme(page, theme);
+    await terminals(page, 1);
+    const body = page.locator(".terminal-body");
+    const first = page.locator(".tab").first();
+    const [tab, pane] = await Promise.all([first.boundingBox(), body.boundingBox()]);
+    expect(tab).not.toBeNull();
+    expect(pane).not.toBeNull();
+    expect(tab?.x).toBe(pane?.x);
+    await expect.poll(() => corner(page)).toBe("0px");
+    await plus(page).click();
+    await page.getByRole("menuitem", { name: "Terminal" }).click();
+    await expect(tabs(page).getByRole("tab")).toHaveCount(2);
+    // Another tab open: the corner keeps its curve under the inactive first tab.
+    const radius = await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue("--radius-lg").trim(),
+    );
+    await expect.poll(() => corner(page)).toBe(radius);
+    await first.click();
+    await expect.poll(() => corner(page)).toBe("0px");
+    // A pair as the first tab: square while it is shown, whichever half has the focus.
+    await page.keyboard.press(`${mod}+Shift+D`);
+    await expect(page.locator(".tab[data-pair]")).toHaveCount(2);
+    await expect.poll(() => corner(page)).toBe("0px");
+    await page.locator(".tab").nth(1).click();
+    await expect(first).toHaveAttribute("data-split", "view");
+    await expect.poll(() => corner(page)).toBe("0px");
+    // A third tab open hides the pair, which keeps its outline: still square under it.
+    await plus(page).click();
+    await page.getByRole("menuitem", { name: "Terminal" }).click();
+    await expect(tabs(page).getByRole("tab")).toHaveCount(3);
+    await expect(first).toHaveAttribute("data-split", "paired");
+    await expect.poll(() => corner(page)).toBe("0px");
+  });
+}
+
+test('tab bar: "+" floats centred on the tabs\' height, with the side panel open or closed', async ({
+  page,
+}) => {
+  await page.goto("/");
+  await terminals(page, 2);
+  expect(await offAxis(page)).toBeLessThanOrEqual(0.5);
+  const side = page.getByRole("complementary", { name: "Side panel" });
+  await side.getByTitle(/^Close/).click();
+  await expect(page.locator(".right-panel.view-closed")).toHaveCount(1);
+  expect(await offAxis(page)).toBeLessThanOrEqual(0.5);
+});
 
 test("tab bar: under load the other tabs shrink by their names only, the open one keeps its name, then the strip scrolls", async ({
   page,
@@ -140,6 +211,8 @@ test("tab bar: under load the other tabs shrink by their names only, the open on
   const [scroll, client] = await strip.evaluate((el) => [el.scrollWidth, el.clientWidth]);
   expect(scroll).toBeGreaterThan(client);
   await expect(plus(page)).toBeInViewport();
+  // Crowded, "+" still floats on the tabs' axis (35.5).
+  expect(await offAxis(page)).toBeLessThanOrEqual(0.5);
   // Its menu, by the side panel's edge, is above everything there (the panel's resize handle).
   await plus(page).click();
   for (const item of await page.getByRole("menuitem").all()) {
