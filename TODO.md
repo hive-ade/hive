@@ -1522,7 +1522,7 @@ Before the split, the last stage and the largest; it also gives Hive a visual id
 
 ## Stage 35 — The work: editor, diff and the right panel
 
-*From the split of Stage 33 (2026-12-21). D33.1–D33.6 hold. Needs Stage 34.* ≈ 46 pts.
+*From the split of Stage 33 (2026-12-21). D33.1–D33.6 hold (D33.1 waived for this stage: the human started it on Thursday 2026-12-24, `/stage 35`). Needs Stage 34.* ≈ 46 pts.
 
 - [ ] **35.1 Pass: the editor, the diff and reviews.** · 21 pts reserved *(Was 33.5.)* `task/35.1-design-editor` — The editor and its gutter, Markdown and previews, tables, the diff and its bases, seen marks, comments, "Who wrote this line?", commit and push.
 - [ ] **35.2 Pass: the right panel's views.** · 21 pts reserved *(Was 33.6.)* `task/35.2-design-panel` — Files, Diff, Comments, Scripts, Pull requests, Actions, Sessions and every other view: density, rows, headers, empty states, filters, long paths.
