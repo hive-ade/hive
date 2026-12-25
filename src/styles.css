@@ -5505,7 +5505,7 @@ button.result-file:hover,
   display: flex;
   flex-direction: column;
   margin: 0;
-  padding: 0 var(--space-4) var(--space-4) calc(var(--space-8) - var(--space-2));
+  padding: 0 var(--space-5) var(--space-4) calc(var(--space-8) - var(--space-2));
   list-style: none;
 }
 

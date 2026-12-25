@@ -24,10 +24,10 @@ test("scripts: listed by source, run in a terminal, stopped; none points to Sett
   const panel = page.getByRole("complementary", { name: "Side panel" });
   await panel.getByRole("tab", { name: "Scripts" }).click();
   const view = panel.getByRole("region", { name: "Scripts" });
-  await expect(view.locator(".scripts-group h3")).toHaveText([
-    "package.json",
-    "Taskfile",
-    "Makefile",
+  await expect(view.locator(".scripts-group .panel-head")).toHaveText([
+    "package.json 4",
+    "Taskfile 2",
+    "Makefile 1",
   ]);
   await expect(view.locator(".scripts-ports")).toContainText("Ports 20000–20009");
   await expect(view.locator(".scripts-problem")).toHaveText(
