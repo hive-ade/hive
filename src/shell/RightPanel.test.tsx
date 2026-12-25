@@ -487,6 +487,24 @@ test("a file that opens rendered or as a table says it is loading, then shows (3
   expect(why()).toBe("Loading…");
 });
 
+test("a renamed file's header names both paths, an outside file's keeps its leading slash (35.1)", () => {
+  panel();
+  act(() => select(refactor.id));
+  const all = changes(refactor.path, MOCK_CHANGES[refactor.path]);
+  const renamed = { ...(all.files[0] as ChangedFile), path: "b/new.ts", old_path: "a/old.ts" };
+  act(() => apply({ type: "changes", ...all, files: [...all.files, renamed] }));
+  act(() => setOpenFile({ worktree: refactor.path, path: "b/new.ts" }));
+  const path = () => document.querySelector<HTMLElement>(".file-view-bar .path");
+  expect(path()?.title).toBe("a/old.ts → b/new.ts");
+  expect(path()?.textContent).toBe("a/old.ts → b/new.ts");
+  // Its text runs right to left to be cut at its start: the isolate keeps "/" at the start.
+  act(() => setOpenFile({ worktree: refactor.path, path: "/usr/lib/lib.d.ts" }));
+  expect(path()?.title).toBe("/usr/lib/lib.d.ts");
+  expect([...(path()?.children ?? [])].map((e) => [e.tagName, e.textContent])).toEqual([
+    ["BDI", "/usr/lib/lib.d.ts"],
+  ]);
+});
+
 test("dismissing the notice puts the focus back in the file (35.1)", () => {
   panel();
   act(() => select(refactor.id));
@@ -494,6 +512,7 @@ test("dismissing the notice puts the focus back in the file (35.1)", () => {
   const view = screen.getByRole("region", { name: "README.md" });
   const dismiss = () => {
     act(() => useHive.setState({ editorNotice: "Not saved" }));
+    expect(within(view).getByRole("alert").textContent).toBe("Not saved");
     const close = within(view).getByRole("button", { name: "Dismiss" });
     close.focus();
     fireEvent.click(close);

@@ -391,6 +391,22 @@ test("the selection is painted with the theme's token, in the editor and the vie
   }
 });
 
+test("a new or a deleted file's lines carry one colour, a changed file's words their own (35.1)", () => {
+  viewer = createViewer(document.body, "a.txt");
+  const marks = () => [
+    viewer?.view.dom.querySelectorAll(".cm-changedLine, .cm-deletedLine").length,
+    viewer?.view.dom.querySelectorAll(".cm-changedText, .cm-deletedText").length,
+  ];
+  viewer.show({ content: "one\ntwo\n", original: "" });
+  expect(marks()).toEqual([expect.any(Number), 0]);
+  expect(marks()[0]).toBeGreaterThanOrEqual(2);
+  viewer.show({ content: "", original: "one\ntwo\n" });
+  expect(marks()[0]).toBeGreaterThanOrEqual(2);
+  expect(marks()[1]).toBe(0);
+  viewer.show({ content: "one three\n", original: "one two\n" });
+  expect(marks()).toEqual([2, 2]);
+});
+
 test("the editor's theme has no fixed colour or size: every one is a theme token (30.5a)", () => {
   const { view } = editing("one\n");
   const ours = rulesFor(view, "var(--").filter((r) => r.includes("var(--syn-plain)"));

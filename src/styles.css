@@ -1925,13 +1925,18 @@ textarea.comment-text {
   background: var(--pane);
 }
 
+/* One line; in a pane too narrow for the path beside its actions (a split's half, the smallest
+   window, 35.1) the last of them go to a line below, never out of the pane. */
 .file-view-bar {
-  height: 30px;
+  min-height: 30px;
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-4);
-  padding: 0 var(--space-3) 0 var(--space-6);
+  align-content: center;
+  justify-content: flex-end;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
   border-bottom: var(--border-w) solid var(--border);
   background: var(--pane);
 }
@@ -1939,7 +1944,7 @@ textarea.comment-text {
 /* Cut from its start so the file's name stays (`direction: rtl`); the text inside is an isolate
    (`bdi`), so a leading slash stays at the start (35.1: `/usr/…` read `usr/…/`). */
 .file-view-bar .path {
-  flex: 1;
+  flex: 1 1 100px;
   min-width: 0;
   overflow: hidden;
   direction: rtl;
@@ -2162,6 +2167,13 @@ div.media-view {
   isolation: isolate;
 }
 
+/* The diff's selected lines (35.1): the selection's colour a step brighter in a dark theme,
+   where alone it is close to an added line's (One Dark: nearly the same grey). */
+[data-appearance="dark"] .cm-merge-b :is(.cm-changedLine, .cm-deletedChunk)::selection,
+[data-appearance="dark"] .cm-merge-b :is(.cm-changedLine, .cm-deletedChunk) ::selection {
+  background: color-mix(in srgb, var(--editor-selection) 85%, var(--diff-hunk-text));
+}
+
 /* Editing (3.5): text buttons, the unsaved-edits dot, the agent badge, the conflict banner. */
 .file-view-bar .ghost.text {
   width: auto;
@@ -2232,6 +2244,8 @@ div.media-view {
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  flex-wrap: wrap;
+  justify-content: flex-end;
   min-height: 30px;
   padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
   border-bottom: var(--border-w) solid var(--warning-border);
@@ -2240,8 +2254,9 @@ div.media-view {
   color: var(--warning);
 }
 
+/* A strip's text keeps room for its words: in a narrow pane its choices go below it (35.1). */
 .conflict-text {
-  flex: 1;
+  flex: 1 1 140px;
 }
 
 /* A strip's choices (Reload, Keep mine, View diff; Allow, Restart…) are the header's own text
@@ -5974,6 +5989,11 @@ fieldset.new-account {
   height: 20px;
 }
 
+/* A step above the comment's own hover, which had the same colour and hid it (35.1). */
+.comment-item .ghost:hover:not(:disabled) {
+  background: var(--selected);
+}
+
 /* Where a dragged agent lands (8.2). */
 .tree-row[data-drop="before"] {
   box-shadow: inset 0 var(--border-w-thick) 0 var(--accent);
@@ -7365,6 +7385,8 @@ button.link:hover {
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  flex-wrap: wrap;
+  justify-content: flex-end;
   min-height: 30px;
   padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
   border-bottom: var(--border-w) solid var(--border-subtle);
@@ -7380,7 +7402,7 @@ button.link:hover {
 }
 
 .code-status-text {
-  flex: 1;
+  flex: 1 1 140px;
   min-width: 0;
   overflow-wrap: anywhere;
 }

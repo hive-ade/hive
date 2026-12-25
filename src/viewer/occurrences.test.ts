@@ -1,6 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
+import {
+  autocompletion,
+  closeCompletion,
+  completionStatus,
+  startCompletion,
+} from "@codemirror/autocomplete";
 import { search } from "@codemirror/search";
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
 import type { CodeRange } from "../protocol";
 import {
@@ -227,6 +233,33 @@ test("moving on cancels the query and clears what the cursor left; typing clears
   e.view.destroy();
   expect(e.cancelled.at(-1)).toBe(e.id(4));
   expect(e.count()).toBeNull();
+});
+
+test("while the completion's list is open nothing is marked; closed, it is asked again (35.1)", async () => {
+  const e = editor("ab cd ab", 0);
+  const list = autocompletion({
+    override: [() => ({ from: 0, options: [{ label: "abc" }, { label: "abd" }] })],
+  });
+  e.view.dispatch({ effects: StateEffect.appendConfig.of(list) });
+  await wait(OCCURRENCE_DELAY_MS + 50);
+  e.answer(1, [{ from: 0, to: 2 }]);
+  expect(e.painted()?.length).toBe(1);
+  e.move(2);
+  await wait(OCCURRENCE_DELAY_MS + 50);
+  expect(startCompletion(e.view)).toBe(true);
+  await wait(100);
+  expect(completionStatus(e.view.state)).toBe("active");
+  expect(e.painted()).toBeUndefined();
+  expect(e.count()?.hidden).toBe(true);
+  // The answer that comes while it is open marks nothing either.
+  e.answer(2, [{ from: 0, to: 2 }]);
+  expect(e.painted()).toBeUndefined();
+  expect(e.asked.length).toBe(2);
+  expect(closeCompletion(e.view)).toBe(true);
+  await wait(OCCURRENCE_DELAY_MS + 50);
+  expect(e.asked.length).toBe(3);
+  e.answer(3, [{ from: 0, to: 2 }]);
+  expect(e.painted()?.length).toBe(1);
 });
 
 test("next and previous go round the occurrences", async () => {

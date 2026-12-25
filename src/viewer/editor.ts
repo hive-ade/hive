@@ -125,19 +125,6 @@ const theme = Prec.highest(
 );
 
 /**
- * In a diff the lines' colours lie over the selection layer and hid it on added lines (35.1):
- * there it is drawn over the text, blended so the text keeps its ink (lighter in a dark theme,
- * darker in a light one). A base theme: only it tells dark from light.
- */
-const diffSelection = EditorView.baseTheme({
-  "&dark.cm-merge-b > .cm-scroller > .cm-selectionLayer": { zIndex: "1", mixBlendMode: "screen" },
-  "&light.cm-merge-b > .cm-scroller > .cm-selectionLayer": {
-    zIndex: "1",
-    mixBlendMode: "multiply",
-  },
-});
-
-/**
  * The lines the main selection covers, or null when it is empty. In a diff the document is the
  * new file (removed lines are widgets, not selectable text), so these are new-file lines. A
  * selection ending at the start of a line does not take that line.
@@ -338,6 +325,9 @@ export function createViewer(
               original,
               mergeControls: false,
               collapseUnchanged: { margin: 3, minSize: 6 },
+              // A new or deleted file is one change: its lines' colour says it, and the words'
+              // on top of it would mark nothing (35.1).
+              highlightChanges: original !== "" && content !== "",
             });
       replaceState(
         view,
@@ -348,7 +338,6 @@ export function createViewer(
             lineNumbers(),
             codeColors,
             theme,
-            diffSelection,
             language.extension(),
             diff,
             marks.of(commentMarks(marked)),

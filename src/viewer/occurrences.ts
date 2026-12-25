@@ -1,3 +1,4 @@
+import { completionStatus } from "@codemirror/autocomplete";
 import { SearchQuery } from "@codemirror/search";
 import {
   EditorSelection,
@@ -53,13 +54,18 @@ const inside = (ranges: readonly CodeRange[], pos: number) =>
 
 const mark = Decoration.mark({ class: "cm-occurrence" });
 
+/** Whether the completion's list is open. */
+const completing = (state: EditorState) => completionStatus(state) === "active";
+
 /**
  * The occurrences painted: gone once the text changes or the cursor leaves them (a new answer
- * comes after the cursor rests again).
+ * comes after the cursor rests again), and while the completion's list is open: it is about the
+ * word being written, not the one marked (35.1).
  */
 export const shownOccurrences = StateField.define<Shown | null>({
   create: () => null,
   update(value, tr) {
+    if (completing(tr.state)) return null;
     for (const e of tr.effects) if (e.is(setShown)) return e.value;
     if (!value || tr.docChanged) return null;
     const { main } = tr.state.selection;
@@ -137,7 +143,8 @@ class Asker implements PluginValue {
   }
 
   update(u: ViewUpdate) {
-    if (u.docChanged || u.selectionSet) this.schedule();
+    const closed = completing(u.startState) && !completing(u.state);
+    if (u.docChanged || u.selectionSet || closed) this.schedule();
     const shown = u.state.field(shownOccurrences);
     if (shown !== u.startState.field(shownOccurrences)) this.draw(shown);
   }
@@ -193,13 +200,13 @@ class Asker implements PluginValue {
 
 const theme = EditorView.theme({
   ".cm-occurrence": { backgroundColor: "color-mix(in srgb, var(--text) 16%, transparent)" },
-  // A small pane at the bottom right of the text, clear of its scrollbar (35.1, as the in-pane
+  // A small pane at the bottom right of the text, clear of its two scrollbars (35.1, as the in-pane
   // bars of 34.2): at the top it covered the first lines, the conflict banner's edge and a
   // completion beside them.
   ".cm-occurrence-count": {
     position: "absolute",
     right: "var(--space-7)",
-    bottom: "var(--space-3)",
+    bottom: "var(--space-7)",
     zIndex: "300",
     padding: "0 var(--space-3)",
     border: "var(--border-w) solid var(--border-subtle)",
