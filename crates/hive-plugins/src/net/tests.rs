@@ -398,6 +398,20 @@ fn a_granted_host_is_reached_at_the_checked_address() {
 }
 
 #[test]
+fn a_request_goes_out_over_a_post_quantum_key_exchange() {
+    let server = serve(|_| answer("200 OK", &[], b""));
+    let mut net = routed(&[&GLOBAL.to_string()]);
+    let response = net.request(&grant(), &get(&url(&server, "/")), LONG);
+    assert_eq!(response.map(|r| r.status), Ok(200));
+    // The provider the process installed offers it first, and the connection agreed on it.
+    let installed = rustls::crypto::CryptoProvider::get_default().unwrap();
+    let first = installed.kx_groups.first().map(|group| group.name());
+    assert_eq!(first, Some(rustls::NamedGroup::X25519MLKEM768));
+    let seen = server.seen.lock().unwrap()[0].clone();
+    assert_eq!(seen.group, Some(rustls::NamedGroup::X25519MLKEM768));
+}
+
+#[test]
 fn a_redirect_is_never_followed() {
     let server = serve(|seen| match seen.line.starts_with("GET /next") {
         true => answer("200 OK", &[], b"followed"),
