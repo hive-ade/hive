@@ -593,8 +593,8 @@ export function RightPanel() {
     <aside
       className={open ? "right-panel" : "right-panel view-closed"}
       aria-label="Side panel"
-      // In a narrow window the open view gives way first, down to its least width, so the
-      // terminals keep some room (34.2's §9).
+      // In a narrow window the terminals give way first (their basis is 0), then the open view,
+      // down to its least width, instead of running past the window's edge.
       style={open ? { width, minWidth: LIMITS.panel.min } : undefined}
     >
       {open && <ResizeHandle side="panel" />}
@@ -709,7 +709,8 @@ const TreeFolderIcon = ({ name, open }: { name: string; open: boolean }) => (
 
 /**
  * A file of the search results: its name in its status's colour (as the tree's), then its folder,
- * then its status letter; `query`, when given, marked in both (a search by name, 35.2).
+ * then its status letter; `query`, when given, marked in both where the path holds it (a search
+ * by name, 35.2): one that crosses a folder ("auth/ses") has its two parts marked.
  */
 function ResultFile({ file, query }: { file: TreeFile; query?: string }) {
   const slash = file.path.lastIndexOf("/");
@@ -718,9 +719,11 @@ function ResultFile({ file, query }: { file: TreeFile; query?: string }) {
   return (
     <>
       <TreeFileIcon name={name} />
-      <span className="result-name">{query ? <Marked text={name} query={query} /> : name}</span>
+      <span className="result-name">
+        {query ? <Marked text={name} query={query} path={file.path} at={slash + 1} /> : name}
+      </span>
       <span className="result-folder">
-        {query ? <Marked text={folder} query={query} /> : folder}
+        {query ? <Marked text={folder} query={query} path={file.path} /> : folder}
       </span>
       {file.status && (
         <span className="status-letter" data-status={STATUS[file.status].letter}>
@@ -768,17 +771,23 @@ function NameResults({ worktree, query }: { worktree: string; query: string }) {
   );
 }
 
-/** `text` with every occurrence of `query` (any case) marked. */
-function Marked({ text, query }: { text: string; query: string }) {
+/**
+ * `text` with every occurrence of `query` (any case) marked; when it is the part of `path` that
+ * starts `at`, the path's occurrences, each where it falls in it.
+ */
+function Marked(props: { text: string; query: string; path?: string; at?: number }) {
+  const { text, query, path = text, at = 0 } = props;
   const parts: ReactNode[] = [];
-  const lower = text.toLowerCase();
+  const lower = path.toLowerCase();
   const q = query.toLowerCase();
-  let at = 0;
-  for (let i = lower.indexOf(q); i >= 0; i = lower.indexOf(q, at)) {
-    parts.push(text.slice(at, i), <mark key={i}>{text.slice(i, i + q.length)}</mark>);
-    at = i + q.length;
+  let done = 0;
+  for (let i = lower.indexOf(q); i >= 0; i = lower.indexOf(q, i + q.length)) {
+    const [from, to] = [Math.max(i - at, 0), Math.min(i + q.length - at, text.length)];
+    if (to <= from) continue;
+    parts.push(text.slice(done, from), <mark key={i}>{text.slice(from, to)}</mark>);
+    done = to;
   }
-  parts.push(text.slice(at));
+  parts.push(text.slice(done));
   return <>{parts}</>;
 }
 
@@ -1089,11 +1098,11 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
       {...(changedOnly ? {} : drag.handlers)}
     >
       {/* The Diff's summary already says "No changes" (or git's reason): said once. */}
-      {changes && rows.length === 0 && (!changedOnly || changes.files.length > 0) && (
-        <div className="hint">
-          {changedOnly ? "Every changed file is seen." : "No files in this worktree."}
-        </div>
+      {changedOnly && changes && changes.files.length > 0 && rows.length === 0 && (
+        <div className="hint">Every changed file is seen.</div>
       )}
+      {/* Only once the listing is here: a folder project never gets changes to go by. */}
+      {all && rows.length === 0 && <div className="hint">No files in this worktree.</div>}
       {all?.truncated && <div className="hint">Too many files: the list is cut short.</div>}
       <div
         role="tree"

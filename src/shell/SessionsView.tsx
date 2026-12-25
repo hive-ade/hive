@@ -202,7 +202,7 @@ function FocusFrom({
   const from = useHive((s) => worktreeName(s.projects, session?.worktree ?? edit.worktree));
   return (
     <section className="sessions-from" aria-label={`From ${from}`}>
-      <PanelHead title={`From ${from}`} className="sessions-from-title" />
+      <PanelHead title={`From ${from}`} />
       <ul>
         {session ? (
           <SessionRow session={session} live={live} worktree={worktree} />

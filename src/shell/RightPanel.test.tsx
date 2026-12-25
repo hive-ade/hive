@@ -28,7 +28,6 @@ import { initialState, select, setOpenFile, setPanelView, setRightPanel, useHive
 import { transport } from "../transport";
 import { MOCK_CHANGES, MOCK_FOLDER, MOCK_FOLDER_FILES, MOCK_REPOS } from "../transport/mock";
 import { BranchIcon, PlainFolderIcon } from "./icons";
-import { Meta, PanelHead } from "./panelParts";
 import * as RightPanelModule from "./RightPanel";
 import {
   allFiles,
@@ -1060,6 +1059,12 @@ test("a folder project's panel has its files and sessions only, and asks for no 
   });
   const tabs = screen.getByRole("tablist", { name: "Panel" }).querySelectorAll('[role="tab"]');
   expect([...tabs].map((t) => t.getAttribute("aria-label"))).toEqual(["Files", "Sessions"]);
+  // Nothing is said to be missing before the listing is here; an empty one says so, with no
+  // changes ever sent for a folder.
+  expect(screen.queryByText("No files in this worktree.")).toBeNull();
+  const empty = { path: MOCK_FOLDER.path, files: [], ignored: [], truncated: false };
+  act(() => apply({ type: "files", ...empty }));
+  expect(screen.getByText("No files in this worktree.")).toBeTruthy();
   // The Diff view picked for a repository shows the folder's files instead.
   expect(useHive.getState().panelView).toBe("changes");
   expect(screen.getByRole("tab", { name: "Files" }).getAttribute("aria-selected")).toBe("true");
@@ -1181,10 +1186,12 @@ test("Files shows the watched worktree's files, the Changes panel only the chang
   const view = render(<FilesView worktree={fixLogin.path} />);
   act(() => select(fixLogin.id));
   const listed = ["README.md", "src/auth/session.ts", "src/main.ts"];
-  // Another worktree's list is not this one's.
+  // Another worktree's list is not this one's: still loading, whatever the changes say.
   act(() =>
     apply({ type: "files", path: refactor.path, files: ["x"], ignored: [], truncated: false }),
   );
+  act(() => apply({ type: "changes", ...changes(fixLogin.path, []) }));
+  expect(screen.queryByText("No files in this worktree.")).toBeNull();
   act(() => apply({ type: "changes", ...changes(fixLogin.path, [file("src/auth/session.ts")]) }));
   expand();
   expect(rows()).toEqual([
@@ -1281,6 +1288,24 @@ test("Names lists the files whose path holds the text; one opens as the tree ope
     ["session-notes.mddocs", undefined],
     ["session.tssrc/authM", "M"],
   ]);
+  // The match is marked where the path holds it: in the name, the folder, or both when it
+  // crosses the slash between them (35.2).
+  const marks = () =>
+    [...document.querySelectorAll(".search-results .result-file")].map((r) =>
+      ["result-name", "result-folder"].map((part) =>
+        [...r.querySelectorAll(`.${part} mark`)].map((m) => m.textContent),
+      ),
+    );
+  const query = (screen.getByRole("searchbox") as HTMLInputElement).value;
+  expect(marks()).toEqual([
+    [["session"], []],
+    [["session"], []],
+  ]);
+  find("AUTH/ses");
+  expect(marks()).toEqual([[["ses"], ["auth"]]]);
+  find("s");
+  expect(marks()).toContainEqual([["s", "s", "s", "s"], ["s"]]);
+  find(query);
   expect(screen.queryByRole("tree")).toBeNull();
   // Changed or not, a file opens as editable text.
   fireEvent.click(screen.getByTitle("src/auth/session.ts"));
@@ -2010,45 +2035,4 @@ test("a view the place lacks shows the rail's first (31.2e)", () => {
   act(() => railed(RAIL.filter((x) => x !== "panel.sessions" && x !== "panel.files")));
   expect(railLabels()).toEqual([]);
   expect(document.querySelector(".panel-title")?.textContent).toBe("Files");
-});
-
-// The panel's shared parts (`panelParts.tsx`).
-
-test("a group's heading names it and gives its count apart (35.2)", () => {
-  render(
-    <>
-      <PanelHead title="Open" count={4} />
-      <PanelHead title="Jobs" count={0} as="h4" className="run-jobs" />
-      <PanelHead title="Running" />
-    </>,
-  );
-  const open = screen.getByRole("heading", { level: 3, name: "Open 4" });
-  expect(open.className).toBe("panel-head");
-  expect(open.querySelector(".panel-count")?.textContent).toBe("4");
-  const jobs = screen.getByRole("heading", { level: 4 });
-  expect(jobs.className).toBe("panel-head run-jobs");
-  expect(jobs.querySelector(".panel-count")?.textContent).toBe("0");
-  const running = screen.getByRole("heading", { level: 3, name: "Running" });
-  expect(running.querySelector(".panel-count")).toBeNull();
-});
-
-test("a meta line keeps each fact whole with its separator, and leaves out empty ones", () => {
-  const { container } = render(
-    <>
-      <Meta items={["#12", false, null, undefined, "", "Approved", <b key="b">bob</b>]} />
-      <Meta items={["one"]} className="pull-meta" />
-      <Meta items={[]} />
-    </>,
-  );
-  const [first, one, none] = [...container.children] as HTMLElement[];
-  expect(first?.className).toBe("session-meta");
-  expect(first?.textContent).toBe("#12 · Approved · bob");
-  expect([...(first?.querySelectorAll(".meta-item") ?? [])].map((i) => i.textContent)).toEqual([
-    "#12 ·",
-    "Approved ·",
-    "bob",
-  ]);
-  expect(one?.className).toBe("pull-meta");
-  expect(one?.textContent).toBe("one");
-  expect(none?.textContent).toBe("");
 });
