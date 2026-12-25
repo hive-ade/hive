@@ -24,7 +24,15 @@ import { expectClearButton } from "../../test/searchClear";
 import { DEFAULT_LAYOUT } from "../layout";
 import type { ChangedFile, Changes, FileText, SearchResults } from "../protocol";
 import { apply } from "../reduce";
-import { initialState, select, setOpenFile, setPanelView, setRightPanel, useHive } from "../store";
+import {
+  initialState,
+  select,
+  setOpenFile,
+  setPanelView,
+  setRendered,
+  setRightPanel,
+  useHive,
+} from "../store";
 import { transport } from "../transport";
 import { MOCK_CHANGES, MOCK_FOLDER, MOCK_FOLDER_FILES, MOCK_REPOS } from "../transport/mock";
 import * as RightPanelModule from "./RightPanel";
@@ -449,6 +457,56 @@ test("a file without changes says so", () => {
   act(() => apply({ type: "file", ...answer }));
   expect(view.textContent).toContain("No changes in this file.");
   expect(view.querySelector(".file-why")).toBeNull();
+});
+
+test("a file that opens rendered or as a table says it is loading, then shows (35.1)", () => {
+  panel();
+  act(() => select(refactor.id));
+  const why = () => document.querySelector(".file-view-body > .file-why")?.textContent ?? null;
+  act(() => {
+    setOpenFile({ worktree: refactor.path, path: "README.md" });
+    setRendered(true);
+  });
+  expect(why()).toBe("Loading…");
+  const answer: FileText = {
+    worktree: refactor.path,
+    path: "README.md",
+    content: "# Hello\n",
+    base: null,
+    version: "v1",
+    binary: false,
+    too_large: false,
+    error: null,
+  };
+  act(() => apply({ type: "file", ...answer }));
+  expect(why()).toBeNull();
+  expect(screen.getByRole("heading", { name: "Hello" })).toBeTruthy();
+
+  // A table file opens as its table.
+  act(() => setOpenFile({ worktree: refactor.path, path: "a.csv" }));
+  expect(why()).toBe("Loading…");
+});
+
+test("dismissing the notice puts the focus back in the file (35.1)", () => {
+  panel();
+  act(() => select(refactor.id));
+  act(() => setOpenFile({ worktree: refactor.path, path: "README.md" }));
+  const view = screen.getByRole("region", { name: "README.md" });
+  const dismiss = () => {
+    act(() => useHive.setState({ editorNotice: "Not saved" }));
+    const close = within(view).getByRole("button", { name: "Dismiss" });
+    close.focus();
+    fireEvent.click(close);
+    expect(within(view).queryByRole("alert")).toBeNull();
+  };
+  // No editor yet: the view itself.
+  dismiss();
+  expect(document.activeElement).toBe(view);
+  const answer = { content: "x\n", base: null, version: "v1", binary: false, too_large: false };
+  const file = { worktree: refactor.path, path: "README.md", ...answer, error: null };
+  act(() => apply({ type: "file", ...file }));
+  dismiss();
+  expect(document.activeElement).toBe(view.querySelector(".cm-content"));
 });
 
 test("the open file's text shows as a diff when changed, else as is, or why not", () => {

@@ -1432,6 +1432,13 @@ export function closeFile(f: OpenFile): void {
 const usePane = <T,>(own: OpenFile | undefined, read: (s: HiveState) => T) =>
   useHive((s) => read(own ? paneState(s, own) : s));
 
+/** A file's body until the service answers (motion.md: loading is a line of text, at once). */
+const LOADING = <div className="hint file-why">Loading…</div>;
+
+/** Puts the focus in the file view `el`: its editor, or the view itself when it has none. */
+const focusFile = (el: HTMLElement | null) =>
+  (el?.querySelector<HTMLElement>(".cm-content") ?? el)?.focus();
+
 /**
  * The open file's header and, under it, its diff against HEAD when it is among the changes,
  * else its text (CodeMirror, `src/viewer/`), shown in the open file's tab of the terminal area
@@ -1480,7 +1487,7 @@ export function FileView(props: {
   useEffect(() => {
     const el = section.current;
     if (!focused || !el || el.contains(document.activeElement)) return;
-    (el.querySelector<HTMLElement>(".cm-content") ?? el).focus();
+    focusFile(el);
   }, [focused]);
   if (openFile?.worktree !== worktree) return null;
   const why = text && notice(text);
@@ -1496,7 +1503,7 @@ export function FileView(props: {
       className="file-view"
       aria-label={openFile.path}
       data-pane={pane}
-      tabIndex={pane && -1}
+      tabIndex={-1}
       onPointerDownCapture={take}
       onFocusCapture={take}
       onContextMenu={(event) => {
@@ -1635,7 +1642,11 @@ export function FileView(props: {
             className="ghost"
             aria-label="Dismiss"
             title="Dismiss"
-            onClick={() => setEditorNotice(null)}
+            onClick={() => {
+              setEditorNotice(null);
+              // Its button goes with it: the focus goes back to the file (35.1).
+              focusFile(section.current);
+            }}
           >
             <CloseIcon />
           </button>
@@ -1644,7 +1655,7 @@ export function FileView(props: {
       <div className="file-view-body">
         {edit && (asTable || (rendered && !page)) && <BufferNotes edit={edit} />}
         {asTable ? (
-          table && (
+          table ? (
             <EditableTable
               key={`${worktree}\n${openFile.path}`}
               table={table}
@@ -1653,20 +1664,22 @@ export function FileView(props: {
                 why ? "Read-only: this file has no text to edit." : change ? null : VIEWER_READ_ONLY
               }
             />
+          ) : (
+            LOADING
           )
         ) : rendered && page ? (
           <PagePreview media={page} path={openFile.path} />
         ) : rendered ? (
           why ? (
             <div className="hint file-why">{why}</div>
+          ) : // Once there is text to render, so its kept scroll fits in it (21.3).
+          edit || text ? (
+            <RenderedView
+              file={openFile}
+              text={edit ? edit.doc.toString() : (text?.content ?? "")}
+            />
           ) : (
-            // Once there is text to render, so its kept scroll fits in it (21.3).
-            (edit || text) && (
-              <RenderedView
-                file={openFile}
-                text={edit ? edit.doc.toString() : (text?.content ?? "")}
-              />
-            )
+            LOADING
           )
         ) : edit && change ? (
           <EditView key={`${worktree}\n${openFile.path}`} edit={edit} />
@@ -1693,8 +1706,7 @@ export function FileView(props: {
             <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={!!file} />
           </>
         ) : (
-          // Until the service answers (motion.md: loading is a line of text, at once).
-          <div className="hint file-why">Loading…</div>
+          LOADING
         )}
       </div>
     </section>
