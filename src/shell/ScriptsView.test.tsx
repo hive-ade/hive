@@ -42,6 +42,12 @@ test("the tab asks for the worktree's scripts and lists them by source with thei
   expect(list).toHaveBeenCalledWith(login.path);
   expect(within(view()).getByText("Loading…")).toBeTruthy();
   listed(scripts, ["Makefile: 1 script left out (a name Hive cannot type as one word)"]);
+  // Each group headed by its source as written, and how many it lists (35.2).
+  expect(
+    within(view())
+      .getAllByRole("heading", { level: 3 })
+      .map((h) => h.textContent),
+  ).toEqual(["Settings 1", "package.json 1", "Taskfile 1", "Makefile 1"]);
   const groups = within(view()).getAllByRole("region");
   expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
     "Settings",
@@ -128,6 +134,8 @@ test("Preview shows the dev server at a port of the block in a sandboxed frame, 
     "allow-scripts allow-same-origin allow-forms",
   ]);
   expect(frame()?.getAttribute("title")).toBe("Dev server at localhost:20010");
+  // The frame cannot tell nothing listening from a blank page: the bar says what it waits for.
+  expect(within(view()).getByText("Blank until a server answers on this port.")).toBeTruthy();
   // The scripts give way to the page.
   expect(within(view()).queryByRole("region", { name: "Settings" })).toBeNull();
   // Another port of the block, then a reload: a new frame at the same port.

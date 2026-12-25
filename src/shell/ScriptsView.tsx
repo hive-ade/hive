@@ -217,7 +217,7 @@ function DevServer(props: {
           <RefreshIcon />
         </button>
         {/* The frame cannot tell a page from nothing listening: say what it waits for. */}
-        <span className="scripts-preview-note">Shows once a server answers there</span>
+        <span className="scripts-preview-note">Blank until a server answers on this port.</span>
       </div>
       <iframe
         key={props.loads}
