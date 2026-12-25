@@ -11,6 +11,7 @@ import {
 } from "@phosphor-icons/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  type CSSProperties,
   type DragEvent,
   Fragment,
   type KeyboardEvent,
@@ -30,6 +31,7 @@ import { useShallow } from "zustand/react/shallow";
 import { stageFiles } from "../git";
 import { useKeymap, withKeys } from "../keymap";
 import { inSlot } from "../layout";
+import { LIMITS } from "../persist";
 import { inUse, isPluginView, viewId } from "../pluginViews";
 import type {
   ChangedFile,
@@ -101,6 +103,7 @@ import {
   CloseIcon,
   ExternalIcon,
   EyeIcon,
+  PlainFolderIcon,
   SeenIcon,
   TableIcon,
   TerminalIcon,
@@ -321,11 +324,12 @@ export function Counts({ added, removed }: { added: number | null; removed: numb
  * The shown worktree's name (not its project's: the panel always shows the worktree of the
  * project you are in), and under it `children` (e.g. its change totals).
  */
-function WorktreeInfo(props: { worktree: Worktree; children?: ReactNode }) {
+function WorktreeInfo(props: { worktree: Worktree; folder: boolean; children?: ReactNode }) {
   return (
     <div className="files-info">
       <div className="files-worktree">
-        <BranchIcon />
+        {/* A folder project (23.1) has no branch: its mark is the sidebar's. */}
+        {props.folder ? <PlainFolderIcon /> : <BranchIcon />}
         <span className="name">{props.worktree.name}</span>
       </div>
       {props.children}
@@ -525,7 +529,7 @@ function OpenView({ shown }: { shown: PanelViewEntry }) {
       </div>
       {target ? (
         <section className="panel-view" aria-label={shown.label}>
-          <WorktreeInfo worktree={target.worktree}>
+          <WorktreeInfo worktree={target.worktree} folder={!!target.project.folder}>
             {view === "changes" && <Summary worktree={target.worktree.path} />}
             {view === "changes" && <CommitBox worktree={target.worktree} />}
           </WorktreeInfo>
@@ -589,7 +593,9 @@ export function RightPanel() {
     <aside
       className={open ? "right-panel" : "right-panel view-closed"}
       aria-label="Side panel"
-      style={open ? { width } : undefined}
+      // In a narrow window the open view gives way first, down to its least width, so the
+      // terminals keep some room (34.2's §9).
+      style={open ? { width, minWidth: LIMITS.panel.min } : undefined}
     >
       {open && <ResizeHandle side="panel" />}
       <PanelRail views={rail} view={shown.view} open={open} />
@@ -1227,16 +1233,16 @@ const TreeRow = memo(function TreeRow(props: {
   seenMark: boolean;
 }) {
   const { row, index } = props;
-  const indent = row.depth * 14;
   const staged = row.kind === "file" ? row.file.staged : null;
-  const space = <span className="stage-space" style={{ width: 18 + indent }} />;
+  // The indent is the stylesheet's (`--depth` steps of `--indent-step`): after the box's column
+  // in the Diff tree, in the padding elsewhere.
+  const space = <span className="stage-space" />;
   const box = !props.stageable ? null : staged === null ? (
     space
   ) : (
     <input
       type="checkbox"
       className="stage-box"
-      style={{ marginRight: 6 + indent }}
       data-stage
       tabIndex={-1}
       checked={staged === "yes"}
@@ -1269,12 +1275,10 @@ const TreeRow = memo(function TreeRow(props: {
       data-ignored={(row.kind === "folder" ? row.ignored : row.file.ignored) ?? false}
       data-index={index}
       data-file-drop={props.dropTarget}
+      data-staging={props.stageable || undefined}
       draggable={props.movable && (row.kind === "folder" || status !== "deleted")}
       title={row.kind === "file" ? row.key : undefined}
-      style={{
-        transform: `translateY(${props.start}px)`,
-        paddingLeft: props.stageable ? 13 : 8 + indent,
-      }}
+      style={{ transform: `translateY(${props.start}px)`, "--depth": row.depth } as CSSProperties}
     >
       {row.kind === "folder" ? (
         <>

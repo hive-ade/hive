@@ -255,6 +255,7 @@
   --scrollbar-inset: 3px; /* the thumb's transparent edge */
   --tab-h: 30px; /* a tab of the bar; the open one a border taller, over the pane's edge */
   --tab-min-w: 96px; /* how far a tab shrinks before the strip scrolls */
+  --stage-w: 12px; /* the Diff tree's staging box, and its column */
 
   /* Type off the UI's scale: a badge's count or initials, a Markdown document's headings. */
   --fs-badge: 10px;
@@ -953,12 +954,16 @@ button.presence-chip:focus-visible {
 }
 
 /* The panel's view switcher (25.3): icons on its outer edge, the same at every width, on the
-   frame (34.5), so its selection is the frame's step; its old border's pixel stays, unpainted. */
+   frame (34.5). Each a small square of the frame (identity §5.2, the approved side panel, 35.2):
+   the selected one the frame's selection step, no edge and no colour; the first level with the
+   pane's top, each one's place the same whichever is selected. */
 .panel-rail {
   grid-area: rail;
   display: flex;
   flex-direction: column;
-  border-left: var(--border-w) solid transparent;
+  align-items: center;
+  gap: var(--space-1);
+  padding-top: calc(var(--bar-h) - var(--tab-h) - var(--border-w));
 }
 
 .panel-rail [role="tab"] {
@@ -966,34 +971,39 @@ button.presence-chip:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: var(--bar-h);
-  border-left: var(--border-w-thick) solid transparent;
-  border-right: var(--border-w-thick) solid transparent;
+  width: var(--button-h);
+  height: var(--button-h);
+  border-radius: var(--radius);
   color: var(--text-3);
 }
 
 .panel-rail [role="tab"]:hover {
   color: var(--text);
+  background: var(--frame-hover);
 }
 
 .panel-rail [role="tab"][aria-selected="true"] {
   color: var(--text);
-  border-left-color: var(--accent);
   background: var(--frame-selected);
+}
+
+.panel-rail [role="tab"][aria-selected="true"]:hover {
+  background: var(--frame-selected-hover);
 }
 
 .panel-rail-separator {
   flex: none;
-  align-self: center;
   width: 16px;
-  height: 1px;
+  height: var(--border-w);
   margin: var(--space-2) 0;
   background: var(--border);
 }
 
+/* The approved header (identity §5.2): the view's name as the pane's title. */
 .panel-title {
   color: var(--text);
-  font-weight: 500;
+  font-size: var(--fs-body);
+  font-weight: 600;
 }
 
 .panel-view {
@@ -1463,7 +1473,7 @@ button.presence-chip:focus-visible {
    over both by `::before`, so the views keep the width they had beside the old border. */
 .right-panel {
   position: relative;
-  flex: none;
+  flex: 0 1 auto;
   display: grid;
   grid-template:
     "bar rail" auto
@@ -1474,6 +1484,7 @@ button.presence-chip:focus-visible {
 
 /* The view closed (26.12): only the rail. */
 .right-panel.view-closed {
+  flex: none;
   width: 36px;
   column-gap: 0;
   grid-template: "rail" minmax(0, 1fr) / 36px;
@@ -1511,12 +1522,14 @@ button.presence-chip:focus-visible {
   pointer-events: none;
 }
 
+/* The approved header (identity §5.2, `identity/img/r/approved-side-main-*`): as tall as the open
+   tab beside it, the title inside the pane's surface with no rule under it, the × at the right
+   end; the worktree's line is the next thing down. */
 .right-panel > .bar {
   grid-area: bar;
+  height: calc(var(--tab-h) + var(--border-w));
   gap: var(--space-4);
   padding: 0 var(--space-3) 0 var(--space-6);
-  border-bottom: var(--border-w) solid var(--border);
-  font-size: var(--fs-small);
   color: var(--text-2);
 }
 
@@ -1676,18 +1689,49 @@ button.presence-chip:focus-visible {
   outline: none;
 }
 
+/* A row of the Files and Diff trees: inset from the pane's edges, a rounded step (as the
+   sidebar's tree, 34.1), its text where it was. Its indent is `--depth` steps (set by
+   `TreeRow`); the Diff tree's rows (`data-staging`) start with the staging box's column, under
+   the commit box's, the indent after it. */
 .file-row {
+  --row-start: var(--space-2);
+  --guides-x: calc(var(--row-start) + var(--tree-line-x));
   position: absolute;
   top: 0;
-  left: 0;
-  width: 100%;
+  left: var(--space-2);
+  width: calc(100% - 2 * var(--space-2));
   height: var(--row-file-h);
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding-right: var(--space-5);
+  padding-left: calc(var(--row-start) + var(--depth) * var(--indent-step));
+  padding-right: var(--space-3);
+  border-radius: var(--radius);
   color: var(--text-3);
   cursor: pointer;
+}
+
+.file-row[data-staging] {
+  --row-start: calc(var(--space-4) + var(--border-w));
+  --guides-x: calc(var(--row-start) + var(--stage-w) + var(--space-3) + var(--tree-line-x));
+  padding-left: var(--row-start);
+}
+
+/* Indent guides: one hairline under each open folder's chevron, so a deep row's parent is found
+   (an eight-level path, 35.2). */
+.file-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--guides-x);
+  width: calc(var(--depth) * var(--indent-step));
+  background: repeating-linear-gradient(
+    to right,
+    var(--tree-line) 0 var(--border-w),
+    transparent var(--border-w) var(--indent-step)
+  );
+  pointer-events: none;
 }
 
 .file-row:hover {
@@ -1698,10 +1742,15 @@ button.presence-chip:focus-visible {
   background: var(--selected);
 }
 
-/* Where a dragged file would go (8.3): a folder, or the whole tree for the root. */
-.file-row[data-file-drop="true"],
+/* Where a dragged file would go (8.3), at once (33.23): a folder takes the selection's step; the
+   whole tree, for the root, a dashed edge. Neither looks like the keyboard's active row (a ring). */
+.file-row[data-file-drop="true"] {
+  background: var(--selected);
+}
+
 .files-tree[data-file-drop="true"] {
-  box-shadow: inset 0 0 0 var(--border-w) var(--accent);
+  outline: var(--border-w) dashed var(--text-3);
+  outline-offset: calc(-1 * var(--space-2));
 }
 
 .files-tree [role="tree"]:focus-visible .file-row[data-active="true"] {
@@ -1853,6 +1902,14 @@ button.presence-chip:focus-visible {
   height: 6px;
   border-radius: 50%;
   background: var(--git-renamed);
+}
+
+/* In a Diff row the dot sits on the eye's corner, so the row's counts and letter stay in the
+   column of the others (35.2). */
+.file-row .seen-changed {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-2);
 }
 
 .seen-label {
@@ -7178,15 +7235,16 @@ button.link:hover {
 
 .stage-box {
   flex: none;
-  width: 12px;
-  height: 12px;
-  margin: 0 var(--space-3) 0 0;
+  width: var(--stage-w);
+  height: var(--stage-w);
+  margin: 0 calc(var(--space-3) + var(--depth) * var(--indent-step)) 0 0;
   accent-color: var(--accent);
 }
 
+/* A row with no box (a folder, a file with nothing to stage): the box's room and the indent. */
 .stage-space {
   flex: none;
-  width: 18px;
+  width: calc(var(--stage-w) + var(--space-3) + var(--depth) * var(--indent-step));
 }
 
 /* The Changes panel's base menu (27.2): a long base is cut. */

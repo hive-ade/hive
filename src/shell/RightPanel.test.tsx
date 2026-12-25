@@ -1815,14 +1815,20 @@ test("a Diff row's staging box and eye are two controls, the boxes in one column
       .getAllByRole("button")
       .map((b) => b.getAttribute("aria-label")),
   ).toEqual(["Seen: src/auth/deep.ts"]);
-  // Every row starts at the same place with its box (or a folder's space of one); the indent
-  // comes after it.
-  const pad = (name: string) => treeRow(name).style.paddingLeft;
-  expect(["src", "auth", "deep.ts", "top.ts"].map(pad)).toEqual(["13px", "13px", "13px", "13px"]);
+  // Every row starts at the same place with its box (or a folder's space of one): the stylesheet
+  // puts the box column first in a staging row, and the row's depth after it.
+  const depth = (name: string) => treeRow(name).style.getPropertyValue("--depth");
+  expect(["src", "auth", "deep.ts", "top.ts"].map(depth)).toEqual(["0", "1", "2", "0"]);
+  expect(["src", "auth", "deep.ts", "top.ts"].map((n) => treeRow(n).dataset.staging)).toEqual([
+    "true",
+    "true",
+    "true",
+    "true",
+  ]);
   const box = within(row).getByRole("checkbox") as HTMLElement;
-  expect(box.style.marginRight).toBe(`${6 + 2 * 14}px`);
-  const space = (name: string) => (treeRow(name).firstElementChild as HTMLElement).style.width;
-  expect([space("src"), space("auth")]).toEqual(["18px", `${18 + 14}px`]);
+  expect(box.previousElementSibling).toBeNull();
+  const first = (name: string) => treeRow(name).firstElementChild as HTMLElement;
+  expect([first("src").className, first("auth").className]).toEqual(["stage-space", "stage-space"]);
   // Each does its own thing on the same row.
   fireEvent.click(box);
   fireEvent.click(within(row).getByRole("button"));
@@ -1832,6 +1838,8 @@ test("a Diff row's staging box and eye are two controls, the boxes in one column
   // The Files tree keeps its indent in the padding, with no box and no eye.
   act(() => setPanelView("files"));
   expect(screen.queryAllByRole("button", { name: /^Seen: / })).toEqual([]);
+  expect(treeRow("src").dataset.staging).toBeUndefined();
+  expect(treeRow("src").style.getPropertyValue("--depth")).toBe("0");
 });
 
 test("the diff's header has the open file's seen box at its right end (27.1)", () => {
