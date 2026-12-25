@@ -1422,6 +1422,10 @@ test("Contents asks the service once typing pauses and opens a line where it is"
     "2",
     "1",
   ]);
+  // A changed file's name has its status' colour, as in the trees.
+  expect(
+    [...found.querySelectorAll<HTMLElement>(".result-file")].map((r) => r.dataset.status),
+  ).toEqual(["M", undefined]);
   expect(found.textContent).toContain("Too many matches: only the first 3 show.");
   // A match opens its file as editable text at the line, changed or not.
   fireEvent.click(screen.getByTitle("src/auth/session.ts:9"));

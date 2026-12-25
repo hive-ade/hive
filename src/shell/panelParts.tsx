@@ -34,7 +34,7 @@ export function Meta({ items }: { items: ReactNode[] }) {
   return (
     <span className="session-meta">
       {shown.map((item, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: a fact's place is its key
+        // biome-ignore lint/suspicious/noArrayIndexKey: two facts may read the same (a branch and an event "push"), and none moves or keeps state
         <span key={i}>
           {i > 0 && " "}
           <span className="meta-item">
