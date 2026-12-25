@@ -166,10 +166,11 @@ Asked by the human on 2026-12-24 from a screenshot of v0.39.1. Pictures: `tab-ed
 1x, the tab bar with 24 px around it); Hive Dark unless named.
 
 - **The first tab starts at the pane's left edge.** The bar's 10 px left padding is gone, so the first
-  tab's side and the pane's side are one vertical line. While the first tab is the open one, or the shown
-  half of a pair, the pane's top-left corner is square (`.terminals:has(… .tab:first-child:is([data-active="true"],
-  [data-split="view"])) > .terminal-body`), so nothing curves between the ear and the pane. With another tab
-  open, the corner keeps its curve under the inactive first tab.
+  tab's side and the pane's side are one vertical line. While the first tab is the open one, or half of a
+  pair, the pane's top-left corner is square (`.terminals:has(… .tab:first-child:is([data-active="true"],
+  [data-pair])) > .terminal-body`), so nothing curves between the tab's outline and the pane. A hidden pair
+  counts too: it keeps its outline, whose end would hang over a curved corner. Under any other first tab,
+  which has no outline, the corner keeps its curve.
 - **"+" floats centred on the tabs' height.** Its 24 px square now sits `(--tab-h − --button-ghost-h) / 2`
   = 3 px above the bar's bottom, not 2 px, so its centre is the tabs' centre (the tab's box 38–68, the "+"
   box 41–65 in the measured window; before, 42–66, 1 px low, the pressed square touching the pane's top
@@ -181,8 +182,11 @@ Asked by the human on 2026-12-24 from a screenshot of v0.39.1. Pictures: `tab-ed
 | The first tab open, Hive Light and One Light | [before](terminals/tab-edges-two-first-open-before-light.webp) → [after](terminals/tab-edges-two-first-open-after-light.webp) · [One Light](terminals/tab-edges-two-first-open-before-one-light.webp) → [after](terminals/tab-edges-two-first-open-after-one-light.webp) |
 | Another tab open: the corner keeps its curve | [before](terminals/tab-edges-two-second-open-before-dark.webp) → [after](terminals/tab-edges-two-second-open-after-dark.webp) |
 | A shown pair as the first tab, its right half focused | [before](terminals/tab-edges-pair-first-right-before-dark.webp) → [after](terminals/tab-edges-pair-first-right-after-dark.webp) |
-| Crowded (12 tabs, the last open) | [before](terminals/tab-edges-crowded-before-dark.webp) → [after](terminals/tab-edges-crowded-after-dark.webp) |
+| A hidden pair as the first tab, Hive Dark and One Light | [before](terminals/tab-edges-pair-first-hidden-before-dark.webp) → [after](terminals/tab-edges-pair-first-hidden-after-dark.webp) · [One Light](terminals/tab-edges-pair-first-hidden-before-one-light.webp) → [after](terminals/tab-edges-pair-first-hidden-after-one-light.webp) |
+| Crowded (12 tabs, a hidden pair first, the last open) | [before](terminals/tab-edges-crowded-before-dark.webp) → [after](terminals/tab-edges-crowded-after-dark.webp) |
 | "+" pressed (its menu open) | [before](terminals/tab-edges-plus-pressed-before-dark.webp) → [after](terminals/tab-edges-plus-pressed-after-dark.webp) |
 
-Left as it is: while the strip is scrolled by hand so that the open first tab is out of view, the corner
-stays square (it follows the first tab, not whatever tab is at the edge).
+Left as it is, both only while more tabs than fit are scrolled by hand (the corner follows the first tab, not
+whatever tab is at the edge; telling them apart would need JS on every scroll): with an open first tab or a
+first pair out of view, the corner stays square; and another open tab cut at the strip's left edge shows a
+small notch of frame over the curved corner.
