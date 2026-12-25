@@ -423,7 +423,7 @@ panel("files: a search in the contents", "/", async (page, shot, hover) => {
     truncated: false,
     error: "rg: regex parse error: unclosed group",
   });
-  await expect(side(page).locator(".files-error")).toBeVisible();
+  await expect(side(page).locator(".panel-error")).toBeVisible();
   await shot("files-contents-error", side(page).locator(".panel-view"), 0);
   await apply(page, {
     type: "search_results",
@@ -570,7 +570,7 @@ panel("diff: a new file", "/", async (page, shot) => {
 
 panel("diff: no changes", "/", async (page, shot) => {
   await show(page, "main", "Diff");
-  await expect(side(page).getByText("No changes in this worktree.")).toBeVisible();
+  await expect(side(page).locator(".files-summary")).toContainText("No changes");
   await shot("diff-none", side(page), 0);
 });
 
@@ -645,7 +645,7 @@ panel("diff: a base that fell back, and git's refusal", "/", async (page, shot) 
     error:
       "git status failed: fatal: not a git repository (or any of the parent directories): .git",
   });
-  await expect(side(page).locator(".files-error")).toBeVisible();
+  await expect(side(page).locator(".panel-error")).toBeVisible();
   await shot("diff-error", side(page), 0);
 });
 
@@ -750,10 +750,10 @@ const scripts = (page: Page) => region(page, "Scripts").locator(".scripts");
 
 panel("scripts: listed by source, one running", "/", async (page, shot, hover) => {
   await show(page, "fix-login", "Scripts");
-  await expect(scripts(page).locator(".scripts-group h3")).toHaveText([
-    "package.json",
-    "Taskfile",
-    "Makefile",
+  await expect(scripts(page).locator(".scripts-group .panel-head")).toHaveText([
+    /^package\.json/,
+    /^Taskfile/,
+    /^Makefile/,
   ]);
   await shot("scripts-list", side(page), 0);
   const dev = scripts(page).getByTitle("Run in a new terminal: pnpm run dev");
@@ -852,7 +852,7 @@ panel("references: nothing asked yet, then what was found", "/", async (page, sh
   await expect(side(page).getByText("None found.")).toBeVisible();
   await shot("references-none", side(page).locator(".panel-view"), 0);
   await found("references", [], { error: "typescript-language-server: request timed out" });
-  await expect(side(page).locator(".files-error")).toBeVisible();
+  await expect(side(page).locator(".panel-error")).toBeVisible();
   await shot("references-error", side(page).locator(".panel-view"), 0);
   await found(
     "definitions",
@@ -999,7 +999,9 @@ panel("pull requests: every state and mark, and none", "/", async (page, shot) =
 
 panel("pull requests: a repository that is not on GitHub", "/", async (page, shot) => {
   await show(page, "refactor-auth", "PRs");
-  await expect(pulls(page).getByRole("alert")).toBeVisible();
+  await expect(
+    pulls(page).getByText("No remote of this repository is on github.com"),
+  ).toBeVisible();
   await shot("pulls-no-repository", side(page), 0);
 });
 
@@ -1108,7 +1110,7 @@ panel(
     await expect(pulls(page).getByText("Conflicts with the base")).toBeVisible();
     await shot("pull-conflicts-empty", side(page), 0);
     await sent({ conflicts: false }, { state: "closed", review: null });
-    await expect(pulls(page).locator(".pull-heading + .session-meta .pull-state")).toHaveText(
+    await expect(pulls(page).locator(".pull-heading + .pull-meta .pull-state")).toHaveText(
       "Closed",
     );
     await shot("pull-closed", side(page), 0);
@@ -1196,7 +1198,7 @@ panel("actions: no runs, a refusal, and while the service lists them", "/", asyn
 
 panel("actions: a repository that is not on GitHub", "/", async (page, shot) => {
   await show(page, "refactor-auth", "Actions");
-  await expect(actions(page).getByRole("alert")).toBeVisible();
+  await expect(actions(page).locator(".hint, .panel-error")).toBeVisible();
   await shot("runs-no-repository", side(page), 0);
 });
 
@@ -1240,7 +1242,7 @@ panel("actions: a failed run, its jobs and its log", "/", async (page, shot, hov
     run: 301,
     message: "gh run rerun failed: run 301 cannot be rerun; its workflow file may be broken",
   });
-  await expect(actions(page).locator(".pull-body > .pulls-error")).toBeVisible();
+  await expect(actions(page).locator(".pull-body > .panel-error")).toBeVisible();
   await shot("run-action-error", side(page).locator(".panel-view"), 0);
 });
 
@@ -1504,7 +1506,7 @@ panel("sessions: every state, long texts, accounts, many", "/", async (page, sho
     },
   );
   await expect(sessions(page).locator(".sessions-count")).toHaveText("240 shown");
-  await expect(sessions(page).locator(".files-error")).toBeVisible();
+  await expect(sessions(page).locator(".panel-error")).toBeVisible();
   // Still scrolled to the end from the step before: back to the top, where the refusal is.
   await sessions(page)
     .locator(".sessions")
@@ -1586,9 +1588,9 @@ panel("a plugin's view: every kind of node", "/?views=on", async (page, shot, ho
   await still(page);
   await shot("plugin-view", side(page), 0);
   await containers(page).getByRole("button", { name: "Stop web" }).hover();
-  await hover("plugin-row-hover", containers(page).locator(".plugin-list"), 4);
+  await hover("plugin-row-hover", containers(page).locator(".plugin-view-list"), 4);
   await focusByKey(page, containers(page).getByRole("button", { name: "Stop web" }));
-  await shot("plugin-row-focus", containers(page).locator(".plugin-list"), 4);
+  await shot("plugin-row-focus", containers(page).locator(".plugin-view-list"), 4);
   await containers(page).getByRole("button", { name: "Remove stopped" }).hover();
   await hover("plugin-buttons-hover", containers(page).locator(".plugin-view"), 0);
   // An action that says what it did, then one that fails.
