@@ -287,8 +287,9 @@ impl Net {
             Some(roots) => builder.tls_certs_only(roots),
             None => builder,
         };
-        // The process's own TLS: once, and the same every time.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // The process's own TLS: once, and the same every time. rustls' default provider,
+        // aws-lc-rs, offers a post-quantum key exchange first (X25519MLKEM768); ring's has none.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         builder.build().map_err(failed)
     }
 }
