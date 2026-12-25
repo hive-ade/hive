@@ -158,3 +158,31 @@ theme's own pair. The states take the theme's seven colours (33.20).
   nothing on hover. Kept.
 - A plugin's tab view keeps the icon its plugin declares (33.20's question): the plugin's own mark is
   how the user tells one plugin's view from another's, and `docs/plugins.md` gives it the icon.
+
+## 10. 35.5 — The first tab flush with the pane, the "+" centred
+
+Asked by the human on 2026-12-24 from a screenshot of v0.39.1. Pictures: `tab-edges-<state>-before-…` is
+`main` at a16f54a5, `-after-…` the branch `task/35.5-tab-bar-edges` (mock transport, headless WebKit,
+1x, the tab bar with 24 px around it); Hive Dark unless named.
+
+- **The first tab starts at the pane's left edge.** The bar's 10 px left padding is gone, so the first
+  tab's side and the pane's side are one vertical line. While the first tab is the open one, or the shown
+  half of a pair, the pane's top-left corner is square (`.terminals:has(… .tab:first-child:is([data-active="true"],
+  [data-split="view"])) > .terminal-body`), so nothing curves between the ear and the pane. With another tab
+  open, the corner keeps its curve under the inactive first tab.
+- **"+" floats centred on the tabs' height.** Its 24 px square now sits `(--tab-h − --button-ghost-h) / 2`
+  = 3 px above the bar's bottom, not 2 px, so its centre is the tabs' centre (the tab's box 38–68, the "+"
+  box 41–65 in the measured window; before, 42–66, 1 px low, the pressed square touching the pane's top
+  edge). This holds with one tab, many, crowded and scrolling, and with the side panel open or closed.
+
+| State | Before → after |
+|---|---|
+| One tab | [before](terminals/tab-edges-one-before-dark.webp) → [after](terminals/tab-edges-one-after-dark.webp) |
+| The first tab open, Hive Light and One Light | [before](terminals/tab-edges-two-first-open-before-light.webp) → [after](terminals/tab-edges-two-first-open-after-light.webp) · [One Light](terminals/tab-edges-two-first-open-before-one-light.webp) → [after](terminals/tab-edges-two-first-open-after-one-light.webp) |
+| Another tab open: the corner keeps its curve | [before](terminals/tab-edges-two-second-open-before-dark.webp) → [after](terminals/tab-edges-two-second-open-after-dark.webp) |
+| A shown pair as the first tab, its right half focused | [before](terminals/tab-edges-pair-first-right-before-dark.webp) → [after](terminals/tab-edges-pair-first-right-after-dark.webp) |
+| Crowded (12 tabs, the last open) | [before](terminals/tab-edges-crowded-before-dark.webp) → [after](terminals/tab-edges-crowded-after-dark.webp) |
+| "+" pressed (its menu open) | [before](terminals/tab-edges-plus-pressed-before-dark.webp) → [after](terminals/tab-edges-plus-pressed-after-dark.webp) |
+
+Left as it is: while the strip is scrolled by hand so that the open first tab is out of view, the corner
+stays square (it follows the first tab, not whatever tab is at the edge).
