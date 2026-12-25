@@ -102,3 +102,57 @@ test("the diff colours follow the setting, Standard or Color-blind, in One Dark 
   await check(page, panel, view);
   await page.screenshot({ path: "target/e2e/diff-colors-standard-light.png" });
 });
+
+/** The contrast of `row`'s text on its background over the pane, as shown. */
+const contrastOf = (row: Locator) =>
+  row.evaluate((e) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext("2d") as CanvasRenderingContext2D;
+    const luminance = (...colors: string[]) => {
+      for (const color of colors) {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+      }
+      const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map((v) => {
+        const c = v / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const pane = getComputedStyle(e.closest(".cm-editor") as Element).backgroundColor;
+    const { color, backgroundColor } = getComputedStyle(e);
+    const [low, high] = [luminance(pane, backgroundColor), luminance(color)].sort((a, b) => a - b);
+    return { ratio: (high + 0.05) / (low + 0.05), backgroundColor };
+  });
+
+test("the diff's collapsed lines pass AA and react to the pointer, in every built-in theme (35.1)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Projects" })
+    .getByRole("button", { name: "fix-login" })
+    .click();
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await panel.getByRole("tablist", { name: "Panel" }).getByRole("tab", { name: "Diff" }).click();
+  for (const name of ["src", "auth"]) {
+    await panel
+      .getByRole("treeitem")
+      .filter({ has: page.getByText(name, { exact: true }) })
+      .click();
+  }
+  await panel.getByRole("treeitem", { name: /session\.ts/ }).click();
+  const row = page.locator(".file-view .cm-collapsedLines").first();
+  await expect(row).toBeVisible();
+  for (const theme of ["hive-dark", "hive-light", "one-dark", "one-light"]) {
+    await pickTheme(page, theme);
+    await page.mouse.move(700, 10);
+    const rest = await contrastOf(row);
+    await row.hover();
+    const hovered = await contrastOf(row);
+    expect(rest.ratio, `${theme}, at rest`).toBeGreaterThanOrEqual(4.5);
+    expect(hovered.ratio, `${theme}, hovered`).toBeGreaterThanOrEqual(4.5);
+    expect(hovered.backgroundColor).not.toBe(rest.backgroundColor);
+  }
+});

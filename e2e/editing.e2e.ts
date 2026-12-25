@@ -254,3 +254,41 @@ test("files: a folder opened under a drag closes when it leaves; a dragged folde
   await expect(row("docs")).toHaveAttribute("aria-expanded", "true");
   await expect(row("api.md")).toHaveAttribute("title", "src/docs/api.md");
 });
+
+test("in a narrow split's half the file's header and its strip stay in the pane, readable (35.1)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Projects" })
+    .getByRole("button", { name: "fix-login" })
+    .click();
+  const files = page.getByRole("region", { name: "Files" });
+  await files.getByRole("treeitem", { name: "src" }).click();
+  await files.getByRole("treeitem", { name: "server.ts" }).click();
+  const view = page.getByRole("region", { name: "src/server.ts" });
+  await page.getByTitle("New terminal or file").click();
+  await page.getByRole("menuitem", { name: "Terminal" }).click();
+  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  await expect(tabs.getByRole("tab")).toHaveCount(2);
+  await tabs.getByRole("tab", { name: /^server\.ts/ }).click();
+  await page.keyboard.press(`${mod}+Shift+D`);
+  await expect(view).toHaveAttribute("data-pane", /left|right/);
+  await expect(view.locator(".code-status").getByRole("button")).toHaveCount(2);
+
+  const pane = await view.boundingBox();
+  if (!pane) throw new Error("no pane");
+  for (const button of await view
+    .locator(".file-view-bar, .code-status")
+    .getByRole("button")
+    .all()) {
+    const at = await button.boundingBox();
+    if (!at) throw new Error("no button");
+    expect(at.x).toBeGreaterThanOrEqual(pane.x);
+    expect(at.x + at.width).toBeLessThanOrEqual(pane.x + pane.width);
+  }
+  // The strip's question over its choices, in the pane's width, not one letter a line.
+  const text = await view.locator(".code-status-text").boundingBox();
+  expect(text?.width).toBeGreaterThan(pane.width * 0.7);
+});

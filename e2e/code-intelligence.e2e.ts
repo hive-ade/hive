@@ -147,13 +147,13 @@ test("occurrences: text matches without a server, the server's once allowed, F7 
   };
   await onServer();
   await expect(count).toHaveText("400 text matches");
-  // A small pane at the bottom right of the text, clear of the first lines and the scrollbar
+  // A small pane at the bottom right of the text, clear of the first lines and the scrollbars
   // (35.1).
   const editorBox = await view.locator(".cm-editor").boundingBox();
   const countBox = await count.boundingBox();
   expect(editorBox && countBox).toBeTruthy();
   if (editorBox && countBox) {
-    expect(editorBox.y + editorBox.height - (countBox.y + countBox.height)).toBeCloseTo(6, 0);
+    expect(editorBox.y + editorBox.height - (countBox.y + countBox.height)).toBeCloseTo(16, 0);
     expect(editorBox.x + editorBox.width - (countBox.x + countBox.width)).toBeCloseTo(16, 0);
   }
   await expect(view.locator(".cm-occurrence").first()).toBeVisible();

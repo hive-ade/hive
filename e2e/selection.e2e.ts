@@ -126,3 +126,48 @@ for (const theme of ["one-dark", "one-light"]) {
     await page.screenshot({ path: `target/e2e/selection-${theme}.png` });
   });
 }
+
+test("the lines selected in the diff stand out from its added lines, in every built-in theme (35.1)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Projects" })
+    .getByRole("button", { name: "fix-login" })
+    .click();
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await panel.getByRole("tablist", { name: "Panel" }).getByRole("tab", { name: "Diff" }).click();
+  for (const name of ["src", "auth"]) {
+    await panel
+      .getByRole("treeitem")
+      .filter({ has: page.getByText(name, { exact: true }) })
+      .click();
+  }
+  await panel.getByRole("treeitem", { name: /session\.ts/ }).click();
+  const view = page.getByRole("region", { name: "src/auth/session.ts" });
+  const added = view.locator(".cm-changedLine").first();
+  await expect(added).toBeVisible();
+  const line = await added.boundingBox();
+  const words = await added.locator(".cm-changedText").first().boundingBox();
+  if (!line || !words) throw new Error("no added line");
+  // Above the letters: on the line's own colour, and on its changed words'.
+  const read = async () => [
+    await pixel(page, line.x + 30, line.y + 1),
+    await pixel(page, words.x + 4, line.y + 1),
+  ];
+  for (const theme of ["hive-dark", "hive-light", "one-dark", "one-light"]) {
+    await pickTheme(page, theme);
+    // WebKit paints a changed selection some frames later: read once it shows.
+    await page.evaluate(() => getSelection()?.removeAllRanges());
+    const unselected = await painted(page, ["--bg", "--diff-added-line"]);
+    await expect.poll(async () => distance((await read())[0], unselected)).toBeLessThan(8);
+    const plain = await read();
+    await added.evaluate((e) => getSelection()?.selectAllChildren(e));
+    await expect
+      .poll(async () => distance((await read())[0], plain[0]), `${theme}: the line`)
+      .toBeGreaterThan(55);
+    await expect
+      .poll(async () => distance((await read())[1], plain[1]), `${theme}: the changed words`)
+      .toBeGreaterThan(35);
+  }
+});
