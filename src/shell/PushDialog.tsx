@@ -19,7 +19,7 @@ export function PushDialog() {
     <Dialog
       focus="button.primary"
       onSubmit={() => {
-        if (target?.branch && target.at && ahead !== 0) {
+        if (target?.branch && target.at) {
           push({ ...target, branch: target.branch, at: target.at });
         }
       }}
@@ -56,8 +56,7 @@ export function PushDialog() {
         <button
           type="submit"
           className="primary"
-          // Nothing to send (35.1): a push would only say "Everything up-to-date".
-          disabled={busy || !target || target.error !== null || ahead === 0}
+          disabled={busy || !target || target.error !== null}
         >
           {busy ? "Pushing…" : "Push"}
         </button>
