@@ -5199,11 +5199,11 @@ button.chevron:hover {
   min-width: 0;
 }
 
-/* As in the approved side panel at the usual widths, but no wider than a field's worth
-   (35.2: 586 px of two grey tabs at 640). */
+/* As wide as the field above it at the usual widths (327 px in the default panel), but no wider
+   than a field's worth (35.2: 586 px of two grey tabs at 640). */
 .files-search .segmented {
   width: 100%;
-  max-width: 320px;
+  max-width: 360px;
 }
 
 .files-search .segmented button {
