@@ -120,6 +120,11 @@ test("every node is drawn with the app's own elements", () => {
   expect(pulling?.getAttribute("aria-label")).toBe("Pulling");
   expect(pulling?.getAttribute("value")).toBe("40");
   expect(waiting?.hasAttribute("value")).toBe(false);
+  // Only the one that cannot say how far sweeps: an empty track would read as 0 %.
+  expect([pulling, waiting].map((p) => p?.parentElement?.dataset.busy)).toEqual([
+    undefined,
+    "true",
+  ]);
   act_.mockRestore();
 });
 

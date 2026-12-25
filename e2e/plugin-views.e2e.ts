@@ -70,3 +70,29 @@ test("a command opens a plugin's tab view, which closes as a tab", async ({ page
   await expect(logs).toHaveCount(0);
   await expect(pane).toHaveCount(0);
 });
+
+test("a plugin's longest labels wrap inside their buttons at the panel's least width", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("hive.widths", JSON.stringify({ panelWidth: 280 })),
+  );
+  await open(page);
+  await panel(page).getByRole("tab", { name: "Containers" }).click();
+  const view = panel(page).locator(".plugin-view");
+  await expect(view.locator(".plugin-button")).toHaveCount(3);
+  const spilled = await view.evaluate((node) => {
+    const right = node.getBoundingClientRect().right;
+    const buttons = [...node.querySelectorAll<HTMLElement>("button")];
+    for (const [i, button] of buttons.entries())
+      button.textContent =
+        i % 2 ? "x".repeat(48) : "Remove every stopped container of this project!!";
+    return buttons.filter(
+      (b) =>
+        b.getBoundingClientRect().right > right ||
+        b.scrollWidth > b.clientWidth ||
+        b.scrollHeight > b.clientHeight,
+    ).length;
+  });
+  expect(spilled).toBe(0);
+});

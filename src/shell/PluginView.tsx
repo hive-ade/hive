@@ -146,13 +146,16 @@ function Node({ node, place }: { node: TreeNode; place: ShownView }) {
       return (
         <div className="plugin-progress">
           <span>{node.label}</span>
-          <progress
-            aria-label={node.label}
-            max={100}
-            {...(node.value === null ? {} : { value: node.value })}
-          >
-            {node.value === null ? "" : `${node.value}%`}
-          </progress>
+          {/* Without a value it cannot say how far: the busy sweep, never an empty track (0 %). */}
+          <span className="plugin-progress-bar" data-busy={node.value === null || undefined}>
+            <progress
+              aria-label={node.label}
+              max={100}
+              {...(node.value === null ? {} : { value: node.value })}
+            >
+              {node.value === null ? "" : `${node.value}%`}
+            </progress>
+          </span>
         </div>
       );
   }

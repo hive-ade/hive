@@ -840,9 +840,11 @@ button.presence-chip:focus-visible {
   display: none;
 }
 
-/* The busy sweep: 48px tiles slid one tile right per turn by the compositor (D19.8), the look
-   of the old `background-position` sweep without a repaint each frame. */
-.tab-progress[data-state="indeterminate"]::after {
+/* The busy sweep, a tab's and a plugin's: a tile twice the bar slid one tile right per turn by
+   the compositor (D19.8), the look of the old `background-position` sweep without a repaint each
+   frame. Still under reduced motion: a ramp over the whole bar, which no percentage draws. */
+.tab-progress[data-state="indeterminate"]::after,
+.plugin-progress-bar[data-busy]::after {
   content: "";
   position: absolute;
   top: 0;
@@ -861,7 +863,8 @@ button.presence-chip:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tab-progress[data-state="indeterminate"]::after {
+  .tab-progress[data-state="indeterminate"]::after,
+  .plugin-progress-bar[data-busy]::after {
     animation: none;
   }
 }
@@ -3131,7 +3134,8 @@ button.chevron:hover {
 
 /* Out of focus the endless animations rest (D19.8): WebKit's display link stops with them. */
 :root:not([data-focused]) .cell-breath,
-:root:not([data-focused]) .tab-progress::after {
+:root:not([data-focused]) .tab-progress::after,
+:root:not([data-focused]) .plugin-progress-bar::after {
   animation-play-state: paused;
 }
 
@@ -7901,7 +7905,8 @@ button.link:hover {
 }
 
 .plugin-row-actions > .secondary {
-  height: 24px;
+  height: auto;
+  min-height: 24px;
   padding: 0 var(--space-4);
   font-size: var(--fs-button-small);
 }
@@ -7948,8 +7953,14 @@ button.link:hover {
   contain-intrinsic-size: auto var(--button-h);
 }
 
+/* As wide as its label, up to the view: a longer one (48 characters at 280 px) takes a second
+   line inside its button. */
 .plugin-button {
   flex: none;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--button-h);
+  white-space: normal;
 }
 
 .plugin-progress {
@@ -7960,29 +7971,33 @@ button.link:hover {
   color: var(--text-2);
 }
 
-/* A program's progress in its own ink (33.20) on a quiet track, not the native bar. */
-.plugin-progress progress {
-  width: 100%;
+/* A program's progress as a tab's (33.20's ink on the tab's track), not the native bar. */
+.plugin-progress-bar {
+  --fill: var(--progress);
+  position: relative;
+  display: block;
   height: 4px;
-  border: 0;
+  overflow: hidden;
   border-radius: var(--radius-sm);
-  background: var(--hover);
-  color: var(--progress);
+  background: var(--border);
+}
+
+.plugin-progress progress {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: none;
   -webkit-appearance: none;
   appearance: none;
-  overflow: hidden;
 }
 
 .plugin-progress progress::-webkit-progress-bar {
-  background: var(--hover);
+  background: none;
 }
 
 .plugin-progress progress::-webkit-progress-value {
-  background: var(--progress);
-}
-
-.plugin-progress progress::-moz-progress-bar {
-  background: var(--progress);
+  background: var(--fill);
 }
 
 /* A plugin's tab view: its pane over the terminal area's body. */
