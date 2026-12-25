@@ -129,18 +129,16 @@ test("each pull request shows its state, checks and review; the worktree's is ma
   fireEvent.click(within(view()).getByRole("button", { name: "user/shop" }));
   expect(notice()).toBe("Only the Hive app opens links: https://github.com/user/shop");
 
-  // GitHub's refusal is shown as is, as the panel's failures are (35.2).
-  act(() => apply({ type: "pulls", ...pulls, error: "API rate limit exceeded" }));
-  const refused = within(view()).getByRole("alert");
-  expect([refused.textContent, refused.className]).toEqual([
-    "API rate limit exceeded",
-    "panel-error",
-  ]);
-  // No repository on GitHub is a lasting fact: a note, not an alert.
-  const error = "No remote of this repository is on github.com";
-  act(() => apply({ type: "pulls", ...pulls, repo: null, mine: [], review: [], error }));
-  expect(within(view()).queryByRole("alert")).toBeNull();
-  expect(within(view()).getByText(error).className).toBe("hint");
+  // Every error is an alert, shown as is: the service sends all of them without a repository
+  // or a list (`github.rs`, `failed`), so nothing here tells a lasting fact from a failure.
+  for (const error of [
+    "GitHub's rate limit: Hive asks again in 4 min. API rate limit exceeded",
+    "No remote of this repository is on github.com",
+  ]) {
+    act(() => apply({ type: "pulls", ...pulls, repo: null, mine: [], review: [], error }));
+    const refused = within(view()).getByRole("alert");
+    expect([refused.textContent, refused.className]).toEqual([error, "panel-error"]);
+  }
   expect(within(view()).queryByRole("region", { name: "Yours" })).toBeNull();
   expect(view().querySelector(".pulls-bar")?.textContent).toContain("shop");
   act(() => apply({ type: "pulls", ...pulls, mine: [], review: [], fetched_ms: 0 }));

@@ -116,17 +116,20 @@ test("each run shows its state, workflow, branch, event and time; errors and non
   const refused = within(view()).getByRole("alert");
   expect([refused.textContent, refused.className]).toEqual([error, "panel-error"]);
   expect(within(view()).queryByText("No runs")).toBeNull();
-  // Where the pull requests say the repository is not on GitHub: a lasting fact, a note (35.2).
+  // Its pull requests failing too (the service sends any error of theirs with no repository)
+  // changes nothing here.
   act(() =>
-    useHive.setState((s) => ({
-      pulls: {
-        ...s.pulls,
-        [shop.id]: { project: shop.id, repo: null, mine: [], review: [], fetched_ms: 0, error },
-      },
-    })),
+    apply({
+      type: "pulls",
+      project: shop.id,
+      repo: null,
+      mine: [],
+      review: [],
+      fetched_ms: 0,
+      error,
+    }),
   );
-  expect(within(view()).queryByRole("alert")).toBeNull();
-  expect(within(view()).getByText(error).className).toBe("hint");
+  expect(within(view()).getByRole("alert").textContent).toBe(error);
   list.mockRestore();
 });
 

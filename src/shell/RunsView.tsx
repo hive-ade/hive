@@ -73,8 +73,6 @@ function RunList(props: {
 }) {
   const { project, branch } = props;
   const list = useHive((s) => s.runs[runsKey(project.id, branch)]);
-  // A repository not on GitHub (its pull requests say so) is a lasting fact: a note.
-  const noRepo = useHive((s) => s.pulls[project.id]?.repo === null);
   // Runs and workflows go with the owner's `gh` login: the owner's only (29.13c, D29.4).
   const acts = useHive(mayOwn);
   // The shown worktree's branch first, then the project's other worktrees'.
@@ -115,14 +113,11 @@ function RunList(props: {
           </button>
         )}
       </div>
-      {list?.error &&
-        (noRepo ? (
-          <div className="hint">{list.error}</div>
-        ) : (
-          <p className="panel-error" role="alert">
-            {list.error}
-          </p>
-        ))}
+      {list?.error && (
+        <p className="panel-error" role="alert">
+          {list.error}
+        </p>
+      )}
       {!list && <div className="hint">Loading…</div>}
       {list && !list.error && list.runs.length === 0 && <div className="hint">No runs</div>}
       <ul>

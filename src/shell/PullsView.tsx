@@ -163,15 +163,11 @@ function PullList({ project, worktree }: { project: Project; worktree: Worktree 
           <RefreshIcon />
         </button>
       </div>
-      {/* No repository on GitHub is a lasting fact, said as a note; a failure is GitHub's reason. */}
-      {pulls?.error &&
-        (pulls.repo ? (
-          <p className="panel-error" role="alert">
-            {pulls.error}
-          </p>
-        ) : (
-          <div className="hint">{pulls.error}</div>
-        ))}
+      {pulls?.error && (
+        <p className="panel-error" role="alert">
+          {pulls.error}
+        </p>
+      )}
       {pulls?.repo && worktree.branch && !own && acts && (
         <button
           type="button"

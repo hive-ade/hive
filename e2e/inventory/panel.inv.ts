@@ -989,9 +989,13 @@ panel("pull requests: every state and mark, and none", "/", async (page, shot) =
   await pullsSent(page, { mine: [], review: [] });
   await expect(pulls(page).getByText("None")).toHaveCount(2);
   await shot("pulls-none", side(page), 0);
-  // GitHub's rate limit, said over the last list.
+  // GitHub's rate limit: as every error, the service sends it with no repository and no list.
   await pullsSent(page, {
-    error: "GitHub's rate limit is reached: the list is from 4 minutes ago and refreshes at 14:32",
+    repo: null,
+    mine: [],
+    review: [],
+    error:
+      "GitHub's rate limit: Hive asks again in 4 min. gh: API rate limit exceeded for user ID 1.",
   });
   await expect(pulls(page).getByRole("alert")).toBeVisible();
   await shot("pulls-list-error", side(page).locator(".panel-view"), 0);
@@ -999,9 +1003,7 @@ panel("pull requests: every state and mark, and none", "/", async (page, shot) =
 
 panel("pull requests: a repository that is not on GitHub", "/", async (page, shot) => {
   await show(page, "refactor-auth", "PRs");
-  await expect(
-    pulls(page).getByText("No remote of this repository is on github.com"),
-  ).toBeVisible();
+  await expect(pulls(page).getByRole("alert")).toBeVisible();
   await shot("pulls-no-repository", side(page), 0);
 });
 
@@ -1198,7 +1200,7 @@ panel("actions: no runs, a refusal, and while the service lists them", "/", asyn
 
 panel("actions: a repository that is not on GitHub", "/", async (page, shot) => {
   await show(page, "refactor-auth", "Actions");
-  await expect(actions(page).locator(".hint, .panel-error")).toBeVisible();
+  await expect(actions(page).getByRole("alert")).toBeVisible();
   await shot("runs-no-repository", side(page), 0);
 });
 
