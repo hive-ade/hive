@@ -292,3 +292,32 @@ test("in a narrow split's half the file's header and its strip stay in the pane,
   const text = await view.locator(".code-status-text").boundingBox();
   expect(text?.width).toBeGreaterThan(pane.width * 0.7);
 });
+
+test("dismissing the notice gives the focus back without moving the text (35.1)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Projects" })
+    .getByRole("button", { name: "fix-login" })
+    .click();
+  const files = page.getByRole("region", { name: "Files" });
+  await files.getByRole("treeitem", { name: "src" }).click();
+  await files.getByRole("treeitem", { name: "server.ts" }).click();
+  const view = page.getByRole("region", { name: "src/server.ts" });
+  // The caret on the first line, then out of view.
+  await view.locator(".cm-line").first().click();
+  const scroller = view.locator(".cm-scroller");
+  await view.getByRole("button", { name: "Open in external editor" }).click();
+  await expect(view.getByRole("alert")).toBeVisible();
+  await scroller.evaluate((e) => {
+    e.scrollTop = 400;
+  });
+  await expect(view.locator(".cm-activeLine")).not.toBeInViewport();
+  await view.getByRole("button", { name: "Dismiss" }).click();
+  await expect(view.getByRole("alert")).toHaveCount(0);
+  await expect(view.locator(".cm-content")).toBeFocused();
+  // Later too: WebKit scrolls to the caret after the focus.
+  await page.waitForTimeout(200);
+  expect(await scroller.evaluate((e) => e.scrollTop)).toBe(400);
+});

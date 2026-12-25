@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import {
   ChatTextIcon,
   ClockCounterClockwiseIcon,
@@ -1437,11 +1438,13 @@ const LOADING = <div className="hint file-why">Loading…</div>;
 
 /**
  * Puts the focus in the file view `el`: its editor; without one the view itself, or its first
- * action when it is alone (only a pane of a pair takes the focus).
+ * action when it is alone (only a pane of a pair takes the focus). By CodeMirror's own `focus`:
+ * on the element's, WebKit scrolls the text to the caret, `preventScroll` or not.
  */
-function focusFile(el: HTMLElement | null) {
-  const view = el?.dataset.pane ? el : el?.querySelector<HTMLElement>("button:not([disabled])");
-  (el?.querySelector<HTMLElement>(".cm-content") ?? view)?.focus();
+function focusFile(el: HTMLElement) {
+  const editor = EditorView.findFromDOM(el);
+  const view = el.dataset.pane ? el : el.querySelector<HTMLElement>("button:not([disabled])");
+  (editor ?? view)?.focus();
 }
 
 /**
@@ -1650,7 +1653,7 @@ export function FileView(props: {
             onClick={() => {
               setEditorNotice(null);
               // Its button goes with it: the focus goes back to the file (35.1).
-              focusFile(section.current);
+              focusFile(section.current as HTMLElement);
             }}
           >
             <CloseIcon />

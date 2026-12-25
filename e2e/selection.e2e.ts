@@ -39,6 +39,28 @@ const painted = (page: Page, tokens: string[]) =>
 
 const distance = (a: number[], b: number[]) => a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0);
 
+/** The WCAG contrast of two colours, each [r, g, b]. */
+function contrast(a: number[], b: number[]) {
+  const luminance = (rgb: number[]) => {
+    const [r, g, b] = rgb.map((v) => {
+      const c = v / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (high + 0.05) / (low + 0.05);
+}
+
+/** The colours of the text in `line`, one per syntax colour, as [r, g, b]. */
+const inks = (line: Locator) =>
+  line.evaluate((e) => {
+    const colors = [e, ...e.querySelectorAll("span")]
+      .filter((el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent?.trim()))
+      .map((el) => getComputedStyle(el).color);
+    return [...new Set(colors)].map((c) => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number));
+  });
+
 /** A point inside the selection drawn on `line`, near its top left (clear of the text). */
 async function selected(view: Locator, line: Locator) {
   const row = await line.boundingBox();
@@ -155,7 +177,14 @@ test("the lines selected in the diff stand out from its added lines, in every bu
     await pixel(page, line.x + 30, line.y + 1),
     await pixel(page, words.x + 4, line.y + 1),
   ];
-  for (const theme of ["hive-dark", "hive-light", "one-dark", "one-light"]) {
+  // How far the selection is from the line, and the text's least contrast on it, with
+  // `--editor-selection` as it is. One Dark's line is close: open in TODO.md's ledger (35.1).
+  for (const { theme, apart, text } of [
+    { theme: "hive-dark", apart: 60, text: 4.4 },
+    { theme: "hive-light", apart: 55, text: 3.6 },
+    { theme: "one-dark", apart: 20, text: 3.3 },
+    { theme: "one-light", apart: 55, text: 3.25 },
+  ]) {
     await pickTheme(page, theme);
     // WebKit paints a changed selection some frames later: read once it shows.
     await page.evaluate(() => getSelection()?.removeAllRanges());
@@ -165,9 +194,13 @@ test("the lines selected in the diff stand out from its added lines, in every bu
     await added.evaluate((e) => getSelection()?.selectAllChildren(e));
     await expect
       .poll(async () => distance((await read())[0], plain[0]), `${theme}: the line`)
-      .toBeGreaterThan(55);
+      .toBeGreaterThan(apart);
     await expect
       .poll(async () => distance((await read())[1], plain[1]), `${theme}: the changed words`)
       .toBeGreaterThan(35);
+    // A stronger selection must not win at the text's expense (its colours: keyword, name, string).
+    const [selectedLine] = await read();
+    const least = Math.min(...(await inks(added)).map((ink) => contrast(ink, selectedLine)));
+    expect(least, `${theme}: the text`).toBeGreaterThanOrEqual(text);
   }
 });

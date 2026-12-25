@@ -2177,13 +2177,6 @@ div.media-view {
   isolation: isolate;
 }
 
-/* The diff's selected lines (35.1): the selection's colour a step brighter in a dark theme,
-   where alone it is close to an added line's (One Dark: nearly the same grey). */
-[data-appearance="dark"] .cm-merge-b :is(.cm-changedLine, .cm-deletedChunk)::selection,
-[data-appearance="dark"] .cm-merge-b :is(.cm-changedLine, .cm-deletedChunk) ::selection {
-  background: color-mix(in srgb, var(--editor-selection) 85%, var(--diff-hunk-text));
-}
-
 /* Editing (3.5): text buttons, the unsaved-edits dot, the agent badge, the conflict banner. */
 .file-view-bar .ghost.text {
   width: auto;
@@ -7203,7 +7196,7 @@ button.link:hover {
    terminal's bar (34.2); a longer note takes the field's room. */
 :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-count {
   flex: 0 1 auto;
-  min-width: 84px;
+  min-width: 92px;
   overflow: hidden;
   padding: 0 var(--space-2);
   text-overflow: ellipsis;
@@ -7234,6 +7227,16 @@ button.link:hover {
 
   :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-gap {
     display: none;
+  }
+}
+
+/* Too narrow for the count beside the buttons: a line of its own, kept while empty, so a number is
+   never cut ("1 of 100…" for "1 of 1000+"). */
+@container (max-width: 180px) {
+  :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar .find-count {
+    flex: 0 0 100%;
+    height: 18px;
+    line-height: 18px;
   }
 }
 
