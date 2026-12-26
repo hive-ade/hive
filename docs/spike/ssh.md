@@ -31,7 +31,7 @@ The human picked this design: the whole service on the remote, over the stdio br
 | Q11 | The user's `$SHELL` as a login shell on a remote Linux host; WSL keeps fish. |
 | Q12 | Hive does not force `ControlMaster`. |
 
-Where the text below still discusses an alternative, these answers win. The tasks are 26.13–26.21 in `TODO.md` (section 12 lists them). Defaults the answers leave open are `pending` rows of `TODO.md`'s ledger, marked 26.1.
+Where the text below still discusses an alternative, these answers win. The tasks are 26.13–26.21 in `docs/history/stage-26.md` (section 12 lists them). Defaults the answers leave open are `pending` rows of `docs/defaults-ledger.md`, marked 26.1.
 
 ## 2. Which Orca
 
@@ -339,7 +339,7 @@ Each is phrased for the questionnaire, with the recommended answer first. **Answ
 
 ## 12. Tasks
 
-These are now in `TODO.md` (Stage 26), worded there in full; that text wins over this summary. Every `crates/hive` or `src-tauri` change gets `security-reviewer`.
+These are now in `docs/history/stage-26.md`, worded there in full; that text wins over this summary. Every `crates/hive` or `src-tauri` change gets `security-reviewer`.
 
 | Task | What | Needs |
 |---|---|---|

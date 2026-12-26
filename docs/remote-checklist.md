@@ -61,4 +61,4 @@ Needs a newer Hive release than the installed one (or two local release builds o
 ## Afterwards
 
 - [ ] Remove the test hosts from Settings → Hosts, and if wanted delete `~/.hive` on the host (after ending its service: `pkill -f 'hive daemon'` there).
-- [ ] Note the results (and the FIDO2 answer) in `TODO.md`'s 26.21 entry.
+- [ ] Note the results (and the FIDO2 answer) in `TODO.md`, under "Open items for the human" (26.21).

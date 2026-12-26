@@ -1,6 +1,6 @@
 # Hive — Stages 0–8 (history)
 
-Stages 0 to 8 of `TODO.md`, moved here word for word by task 9.27 (2026-09-28) so that `TODO.md` stays a short work plan. Nothing below this header is edited. The tasks still open here (1.12, 5.12) were copied to `TODO.md`, which is their live copy: tick them there, not here. The defaults these stages took are listed, with their review status, in `TODO.md`'s "Defaults ledger".
+Stages 0 to 8 of `TODO.md`, moved here word for word by task 9.27 (2026-09-28) so that `TODO.md` stays a short work plan. Nothing below this header is edited. The tasks still open here (1.12, 5.12) were copied to `TODO.md`, which is their live copy: tick them there, not here. The defaults these stages took are listed, with their review status, in `docs/defaults-ledger.md`.
 
 ---
 

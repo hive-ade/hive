@@ -1,6 +1,6 @@
 # Hive — Stage 13 (history)
 
-Stage 13 of `TODO.md` (v0.10.0), moved here word for word after its review (2026-10-06). Nothing below this header is edited. The defaults it took are listed, with their review status, in `TODO.md`'s "Defaults ledger".
+Stage 13 of `TODO.md` (v0.10.0), moved here word for word after its review (2026-10-06). Nothing below this header is edited. The defaults it took are listed, with their review status, in `docs/defaults-ledger.md`.
 
 ---
 
