@@ -19,7 +19,7 @@ Moved to [`docs/defaults-ledger.md`](docs/defaults-ledger.md) (2026-12-26): new 
 
 ## Earlier stages
 
-Every task, note and checkpoint of these stages is in `docs/history/` (Stages 0–8 in `stages-0-8.md`, the later ones in `stage-<N>.md`), word for word. Their open tasks follow, copied from there; this file is where they are ticked.
+Every task, note and checkpoint of these stages is in `docs/history/` (Stages 0–8 in `stages-00-08.md`, the later ones in `stage-<N>.md`), word for word. Their open tasks follow, copied from there; this file is where they are ticked.
 
 - Stage 0 — Foundation (Rust, WSL side, no UI): done; 0.12 moved to 1.12.
 - Stage 1 — Terminal + one agent (Tauri app): done; 1.12 moved to 26.2.
@@ -30,7 +30,7 @@ Every task, note and checkpoint of these stages is in `docs/history/` (Stages 0�
 - Stage 6 — Settings, browser keys and observation features (v0.2.0): done.
 - Stage 7 — Next release (v0.3.0): done.
 - Stage 8 — Next release: done.
-- Stage 9 — Next release: done; word for word in `docs/history/stage-9.md`.
+- Stage 9 — Next release: done; word for word in `docs/history/stage-09.md`.
 - Stage 10 — Next release: done; word for word in `docs/history/stage-10.md`.
 - Stage 11 — Next release (v0.7.0): done; word for word in `docs/history/stage-11.md`.
 - Stage 12 — Next release: done except 12.5 (below); word for word in `docs/history/stage-12.md`.
