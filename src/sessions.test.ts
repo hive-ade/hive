@@ -343,9 +343,10 @@ test("how long ago, in the largest unit", () => {
   expect(ago(minutes(60), now)).toBe("1h ago");
   expect(ago(minutes(60 * 24), now)).toBe("1d ago");
   expect(ago(minutes(60 * 24 * 29), now)).toBe("29d ago");
-  expect(ago(minutes(60 * 24 * 30), now)).toBe(
-    new Date(minutes(60 * 24 * 30)).toLocaleDateString(),
-  );
+  // Older: the month and day in English, the year when it is another one.
+  const at = (iso: string) => new Date(iso).getTime();
+  expect(ago(at("2026-09-27T12:00:00"), at("2026-12-19T12:00:00"))).toBe("Sep 27");
+  expect(ago(at("2025-12-01T12:00:00"), at("2026-01-15T12:00:00"))).toBe("Dec 1, 2025");
   expect(ago(Date.now())).toBe("now");
 });
 

@@ -103,4 +103,6 @@ test("searching, none found, too many, or why none could be looked for", () => {
   act(() => useHive.setState({ references: shown({ files: [], error }) }));
   expect(screen.getByText(error)).toBeDefined();
   expect(screen.queryByText("None found.")).toBeNull();
+  // No "0 in 0 files" over an error: nothing was looked for.
+  expect(screen.getByRole("status").textContent).toBe("References to “show”");
 });

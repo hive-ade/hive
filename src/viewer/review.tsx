@@ -3,7 +3,9 @@ import { useKeymap, withKeys } from "../keymap";
 import type { ReviewComment } from "../protocol";
 import { ago } from "../sessions";
 import { CloseIcon } from "../shell/icons";
+import { PanelHead } from "../shell/panelParts";
 import { useKeptScroll, viewKey } from "../shell/panelPlace";
+import { Scroller } from "../shell/Scroller";
 import { type HiveState, panelWorktree, setOpenFile, useHive } from "../store";
 import { pasteToTerminal, terminal } from "../terminals";
 import { transport } from "../transport";
@@ -208,18 +210,30 @@ function CommentItem({ worktree, comment: c }: { worktree: string; comment: Revi
           )}
         </span>
       </div>
-      {c.code.length > 0 && <pre className="comment-code">{c.code.join("\n")}</pre>}
+      {c.code.length > 0 && (
+        <Scroller
+          as="pre"
+          className="comment-code hive-scroll"
+          label={`Code of ${c.file}:${lines(c)}`}
+        >
+          {c.code.join("\n")}
+        </Scroller>
+      )}
       {editing ? (
-        <TextField
-          label="Edit comment"
-          value={drafts.get(key)}
-          onInput={(text) => drafts.set(key, text)}
-          onSave={(text) => {
-            endEdit(worktree, c, text);
-            setEditing(false);
-          }}
-          onCancel={() => setEditing(false)}
-        />
+        <>
+          <TextField
+            label="Edit comment"
+            value={drafts.get(key)}
+            onInput={(text) => drafts.set(key, text)}
+            onSave={(text) => {
+              endEdit(worktree, c, text);
+              setEditing(false);
+            }}
+            onCancel={() => setEditing(false)}
+          />
+          {/* Its keys, said (35.2: it had no Save or Cancel and said nothing). */}
+          <span className="comment-keys">Enter saves · Shift+Enter a new line · Esc cancels</span>
+        </>
       ) : (
         <p className="comment-body">{c.body}</p>
       )}
@@ -268,7 +282,7 @@ function Group(props: { title: string; worktree: string; comments: ReviewComment
   if (props.comments.length === 0) return null;
   return (
     <section className="comments-group" aria-label={props.title}>
-      <h3 className="comments-title">{`${props.title} (${props.comments.length})`}</h3>
+      <PanelHead title={props.title} count={props.comments.length} />
       <ul>
         {props.comments.map((c) => (
           <CommentItem key={c.id} worktree={props.worktree} comment={c} />

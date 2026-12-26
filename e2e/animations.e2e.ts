@@ -53,6 +53,35 @@ test("animations: the busy tab bar slides on the compositor and rests out of foc
   await expect.poll(() => playState(bar)).toBe("running");
 });
 
+test("animations: a plugin's progress with no value sweeps as a tab's; still, it is no 0 %", async ({
+  page,
+}) => {
+  await page.goto("/?views=on");
+  await page
+    .getByRole("navigation", { name: "Projects" })
+    .getByRole("button", { name: "fix-login", exact: true })
+    .click();
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await panel.getByRole("tab", { name: "Containers" }).click();
+  const bar = (name: string) =>
+    panel.locator(".plugin-progress-bar", { has: page.getByRole("progressbar", { name }) });
+  const busy = bar("Waiting for the registry");
+  await focus(page, "focus");
+  await expect.poll(() => playState(busy)).toBe("running");
+  await focus(page, "blur");
+  await expect.poll(() => playState(busy)).toBe("paused");
+  expect(await playState(bar("Pulling images"))).toBeUndefined();
+  // Reduced motion: no sweep, and what is drawn is a ramp over the bar, not the bare track.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(() => playState(busy)).toBeUndefined();
+  const drawn = await busy.evaluate((node) => {
+    const { backgroundImage, width, height } = getComputedStyle(node, "::after");
+    return { ramp: backgroundImage.startsWith("linear-gradient"), width, height };
+  });
+  const box = (await busy.boundingBox()) as { width: number };
+  expect(drawn).toEqual({ ramp: true, width: `${box.width * 4}px`, height: "4px" });
+});
+
 // 34.2: the motion of 33.23 (docs/review/design/motion.md) in the tabs and the terminals.
 
 /** fix-login selected and a terminal open in it, its tab returned. */

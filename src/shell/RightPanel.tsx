@@ -12,6 +12,7 @@ import {
 } from "@phosphor-icons/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  type CSSProperties,
   type DragEvent,
   Fragment,
   type KeyboardEvent,
@@ -31,6 +32,7 @@ import { useShallow } from "zustand/react/shallow";
 import { stageFiles } from "../git";
 import { useKeymap, withKeys } from "../keymap";
 import { inSlot } from "../layout";
+import { LIMITS } from "../persist";
 import { inUse, isPluginView, viewId } from "../pluginViews";
 import type {
   ChangedFile,
@@ -103,6 +105,7 @@ import {
   CloseIcon,
   ExternalIcon,
   EyeIcon,
+  PlainFolderIcon,
   SeenIcon,
   TableIcon,
   TerminalIcon,
@@ -323,11 +326,12 @@ export function Counts({ added, removed }: { added: number | null; removed: numb
  * The shown worktree's name (not its project's: the panel always shows the worktree of the
  * project you are in), and under it `children` (e.g. its change totals).
  */
-function WorktreeInfo(props: { worktree: Worktree; children?: ReactNode }) {
+function WorktreeInfo(props: { worktree: Worktree; folder: boolean; children?: ReactNode }) {
   return (
     <div className="files-info">
       <div className="files-worktree">
-        <BranchIcon />
+        {/* A folder project (23.1) has no branch: its mark is the sidebar's. */}
+        {props.folder ? <PlainFolderIcon /> : <BranchIcon />}
         <span className="name">{props.worktree.name}</span>
       </div>
       {props.children}
@@ -527,7 +531,7 @@ function OpenView({ shown }: { shown: PanelViewEntry }) {
       </div>
       {target ? (
         <section className="panel-view" aria-label={shown.label}>
-          <WorktreeInfo worktree={target.worktree}>
+          <WorktreeInfo worktree={target.worktree} folder={!!target.project.folder}>
             {view === "changes" && <Summary worktree={target.worktree.path} />}
             {view === "changes" && <CommitBox worktree={target.worktree} />}
           </WorktreeInfo>
@@ -591,7 +595,9 @@ export function RightPanel() {
     <aside
       className={open ? "right-panel" : "right-panel view-closed"}
       aria-label="Side panel"
-      style={open ? { width } : undefined}
+      // In a narrow window the terminals give way first (their basis is 0), then the open view,
+      // down to its least width, instead of running past the window's edge.
+      style={open ? { width, minWidth: LIMITS.panel.min } : undefined}
     >
       {open && <ResizeHandle side="panel" />}
       <PanelRail views={rail} view={shown.view} open={open} />
@@ -703,14 +709,24 @@ const TreeFolderIcon = ({ name, open }: { name: string; open: boolean }) => (
   </Suspense>
 );
 
-/** A file of the search results: its name, then its folder, then its status letter. */
-function ResultFile({ file }: { file: TreeFile }) {
+/**
+ * A file of the search results: its name in its status's colour (as the tree's), then its folder,
+ * then its status letter; `query`, when given, marked in both where the path holds it (a search
+ * by name, 35.2): one that crosses a folder ("auth/ses") has its two parts marked.
+ */
+function ResultFile({ file, query }: { file: TreeFile; query?: string }) {
   const slash = file.path.lastIndexOf("/");
+  const name = file.path.slice(slash + 1);
+  const folder = file.path.slice(0, Math.max(slash, 0));
   return (
     <>
-      <TreeFileIcon name={file.path.slice(slash + 1)} />
-      <span className="result-name">{file.path.slice(slash + 1)}</span>
-      <span className="result-folder">{file.path.slice(0, Math.max(slash, 0))}</span>
+      <TreeFileIcon name={name} />
+      <span className="result-name">
+        {query ? <Marked text={name} query={query} path={file.path} at={slash + 1} /> : name}
+      </span>
+      <span className="result-folder">
+        {query ? <Marked text={folder} query={query} path={file.path} /> : folder}
+      </span>
       {file.status && (
         <span className="status-letter" data-status={STATUS[file.status].letter}>
           {STATUS[file.status].letter}
@@ -744,7 +760,7 @@ function NameResults({ worktree, query }: { worktree: string; query: string }) {
             data-status={file.status ? STATUS[file.status].letter : undefined}
             onClick={() => leaveFile({ worktree, path: file.path }, true)}
           >
-            <ResultFile file={file} />
+            <ResultFile file={file} query={query} />
           </button>
         </li>
       ))}
@@ -757,17 +773,23 @@ function NameResults({ worktree, query }: { worktree: string; query: string }) {
   );
 }
 
-/** `text` with every occurrence of `query` (any case) marked. */
-function Marked({ text, query }: { text: string; query: string }) {
+/**
+ * `text` with every occurrence of `query` (any case) marked; when it is the part of `path` that
+ * starts `at`, the path's occurrences, each where it falls in it.
+ */
+function Marked(props: { text: string; query: string; path?: string; at?: number }) {
+  const { text, query, path = text, at = 0 } = props;
   const parts: ReactNode[] = [];
-  const lower = text.toLowerCase();
+  const lower = path.toLowerCase();
   const q = query.toLowerCase();
-  let at = 0;
-  for (let i = lower.indexOf(q); i >= 0; i = lower.indexOf(q, at)) {
-    parts.push(text.slice(at, i), <mark key={i}>{text.slice(i, i + q.length)}</mark>);
-    at = i + q.length;
+  let done = 0;
+  for (let i = lower.indexOf(q); i >= 0; i = lower.indexOf(q, i + q.length)) {
+    const [from, to] = [Math.max(i - at, 0), Math.min(i + q.length - at, text.length)];
+    if (to <= from) continue;
+    parts.push(text.slice(done, from), <mark key={i}>{text.slice(from, to)}</mark>);
+    done = to;
   }
-  parts.push(text.slice(at));
+  parts.push(text.slice(done));
   return <>{parts}</>;
 }
 
@@ -788,7 +810,7 @@ function ContentResults({ worktree, query }: { worktree: string; query: string }
   const files = useTreeFiles(worktree);
   const byFile = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
   if (!results) return <div className="hint search-hint">Searching…</div>;
-  if (results.error) return <div className="files-error">{results.error}</div>;
+  if (results.error) return <p className="panel-error">{results.error}</p>;
   const byPath = new Map<string, SearchMatch[]>();
   for (const m of results.matches) byPath.set(m.path, [...(byPath.get(m.path) ?? []), m]);
   const fileOf = (path: string): TreeFile =>
@@ -807,7 +829,11 @@ function ContentResults({ worktree, query }: { worktree: string; query: string }
         const file = fileOf(path);
         return (
           <li key={path}>
-            <div className="result-file" title={path}>
+            <div
+              className="result-file"
+              title={path}
+              data-status={file.status ? STATUS[file.status].letter : undefined}
+            >
               <ResultFile file={file} />
               <span className="result-count">{matches.length}</span>
             </div>
@@ -926,7 +952,10 @@ function Summary({ worktree }: { worktree: string }) {
   return (
     <>
       <div className="files-summary">
-        <span>{n === 0 ? "No changes" : `${n} ${n === 1 ? "file" : "files"} changed`}</span>
+        {/* When git could not list them, its reason says so below, not "No changes". */}
+        {!(n === 0 && changes.error) && (
+          <span>{n === 0 ? "No changes" : `${n} ${n === 1 ? "file" : "files"} changed`}</span>
+        )}
         {n > 0 && <Counts added={changes.added} removed={changes.removed} />}
         <BaseMenu changes={changes} />
       </div>
@@ -948,7 +977,7 @@ function Summary({ worktree }: { worktree: string }) {
           </span>
         </div>
       )}
-      {changes.error && <div className="files-error">{changes.error}</div>}
+      {changes.error && <p className="panel-error">{changes.error}</p>}
     </>
   );
 }
@@ -1070,13 +1099,12 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
       data-file-drop={drag.over === ""}
       {...(changedOnly ? {} : drag.handlers)}
     >
-      {changes && rows.length === 0 && (
-        <div className="hint">
-          {unseenOnly && changes.files.length > 0
-            ? "Every changed file is seen."
-            : "No changes in this worktree."}
-        </div>
+      {/* The Diff's summary already says "No changes" (or git's reason): said once. */}
+      {changedOnly && changes && changes.files.length > 0 && rows.length === 0 && (
+        <div className="hint">Every changed file is seen.</div>
       )}
+      {/* Only once the listing is here: a folder project never gets changes to go by. */}
+      {all && rows.length === 0 && <div className="hint">No files in this worktree.</div>}
       {all?.truncated && <div className="hint">Too many files: the list is cut short.</div>}
       <div
         role="tree"
@@ -1229,16 +1257,16 @@ const TreeRow = memo(function TreeRow(props: {
   seenMark: boolean;
 }) {
   const { row, index } = props;
-  const indent = row.depth * 14;
   const staged = row.kind === "file" ? row.file.staged : null;
-  const space = <span className="stage-space" style={{ width: 18 + indent }} />;
+  // The indent is the stylesheet's (`--depth` steps of `--indent-step`): after the box's column
+  // in the Diff tree, in the padding elsewhere.
+  const space = <span className="stage-space" />;
   const box = !props.stageable ? null : staged === null ? (
     space
   ) : (
     <input
       type="checkbox"
       className="stage-box"
-      style={{ marginRight: 6 + indent }}
       data-stage
       tabIndex={-1}
       checked={staged === "yes"}
@@ -1271,12 +1299,10 @@ const TreeRow = memo(function TreeRow(props: {
       data-ignored={(row.kind === "folder" ? row.ignored : row.file.ignored) ?? false}
       data-index={index}
       data-file-drop={props.dropTarget}
+      data-staging={props.stageable || undefined}
       draggable={props.movable && (row.kind === "folder" || status !== "deleted")}
       title={row.kind === "file" ? row.key : undefined}
-      style={{
-        transform: `translateY(${props.start}px)`,
-        paddingLeft: props.stageable ? 13 : 8 + indent,
-      }}
+      style={{ transform: `translateY(${props.start}px)`, "--depth": row.depth } as CSSProperties}
     >
       {row.kind === "folder" ? (
         <>

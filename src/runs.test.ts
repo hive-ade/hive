@@ -100,6 +100,9 @@ test("durations and GitHub's words read as people say them", () => {
   expect(duration(start, "2026-09-27T09:00:42Z")).toBe("42s");
   expect(duration(start, "2026-09-27T09:03:12Z")).toBe("3m 12s");
   expect(duration(start, "2026-09-27T10:05:30Z")).toBe("1h 5m");
+  expect(duration(start, "2026-09-28T08:59:59Z")).toBe("23h 59m");
+  expect(duration(start, "2026-09-28T09:00:00Z")).toBe("1d 0h");
+  expect(duration(start, "2026-12-19T15:00:00Z")).toBe("83d 6h");
   // Still running: until now.
   expect(duration(start, null, Date.parse("2026-09-27T09:01:00Z"))).toBe("1m 0s");
   // Not started, not finished (GitHub's zero time), or unreadable: nothing.

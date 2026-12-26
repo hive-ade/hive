@@ -7,6 +7,7 @@ import {
   FolderOpenIcon,
   FolderSimpleIcon,
   type Icon,
+  MagnifyingGlassIcon,
   PlayIcon,
   TerminalWindowIcon,
   TrashIcon,
@@ -39,6 +40,7 @@ import {
 } from "../store";
 import { transport } from "../transport";
 import { ICON, RefreshIcon } from "./icons";
+import { Meta, PanelHead } from "./panelParts";
 import { useKept, useKeptScroll, viewKey } from "./panelPlace";
 import { leaveFile, TreeFileIcon } from "./RightPanel";
 import { SearchField } from "./SearchField";
@@ -126,7 +128,10 @@ export function SessionsView({ worktree }: { worktree: string }) {
           onChange={setQuery}
           spellCheck={false}
           autoComplete="off"
-        />
+        >
+          {/* As the Files search's (35.2: it had none). */}
+          <MagnifyingGlassIcon size={14} aria-hidden="true" />
+        </SearchField>
         <span className="sessions-count">{sessions ? `${shown.length} shown` : "Loading…"}</span>
         <button
           type="button"
@@ -138,7 +143,7 @@ export function SessionsView({ worktree }: { worktree: string }) {
           <RefreshIcon />
         </button>
       </div>
-      {error && <div className="files-error">{error}</div>}
+      {error && <p className="panel-error">{error}</p>}
       {focus && !listsFocus(sessions ?? [], worktree, focus) && (
         <FocusFrom focus={focus} worktree={worktree} sessions={sessions ?? []} />
       )}
@@ -197,7 +202,7 @@ function FocusFrom({
   const from = useHive((s) => worktreeName(s.projects, session?.worktree ?? edit.worktree));
   return (
     <section className="sessions-from" aria-label={`From ${from}`}>
-      <h3 className="sessions-from-title">From {from}</h3>
+      <PanelHead title={`From ${from}`} />
       <ul>
         {session ? (
           <SessionRow session={session} live={live} worktree={worktree} />
@@ -273,11 +278,9 @@ function SessionRow({ session: x, live, worktree, index, measure, top }: RowProp
             <b>{x.last_role === "user" ? "You" : "Agent"}:</b> {x.last_text}
           </span>
         )}
-        <span className="session-meta">
-          {[`${x.messages} msgs`, sessionTokens(x), ago(x.updated_ms), x.model, account]
-            .filter(Boolean)
-            .join(" · ")}
-        </span>
+        <Meta
+          items={[`${x.messages} msgs`, sessionTokens(x), ago(x.updated_ms), x.model, account]}
+        />
       </button>
       {focus && <EditLine focus={focus} />}
       {files > 0 && (

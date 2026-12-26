@@ -113,8 +113,23 @@ test("each run shows its state, workflow, branch, event and time; errors and non
   expect(view().querySelector(".pulls-updated")?.textContent).toBe("Updated now");
   const error = "No remote of this repository is on github.com";
   act(() => apply({ type: "runs", ...runs(null, []), error }));
-  expect(within(view()).getByRole("alert").textContent).toBe(error);
+  const refused = within(view()).getByRole("alert");
+  expect([refused.textContent, refused.className]).toEqual([error, "panel-error"]);
   expect(within(view()).queryByText("No runs")).toBeNull();
+  // Its pull requests failing too (the service sends any error of theirs with no repository)
+  // changes nothing here.
+  act(() =>
+    apply({
+      type: "pulls",
+      project: shop.id,
+      repo: null,
+      mine: [],
+      review: [],
+      fetched_ms: 0,
+      error,
+    }),
+  );
+  expect(within(view()).getByRole("alert").textContent).toBe(error);
   list.mockRestore();
 });
 
@@ -155,6 +170,7 @@ test("a running run's jobs refresh every 30 s while shown; cancelling asks first
   expect(
     (within(view()).getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled,
   ).toBe(true);
+  expect(within(view()).getByRole("status").textContent).toBe("Waiting for GitHub…");
   // Refused: gh's message.
   const message = "gh run cancel failed: nope";
   act(() => apply({ type: "run_failed", project: shop.id, run: running.id, message }));
@@ -189,7 +205,7 @@ test("a failed run re-runs all or its failed jobs and shows its failed job's log
   );
   const body = view().querySelector(".pull-body") as HTMLElement;
   expect(body.querySelector(".pull-heading")?.textContent).toBe("Fix the login redirect #101");
-  expect(body.querySelector(".session-meta")?.textContent).toBe(
+  expect(body.querySelector(".pull-meta")?.textContent).toBe(
     "✗ CI · worktree-fix-login · pull_request · failure · 4m 30s",
   );
   fireEvent.click(within(body).getByRole("button", { name: "Re-run failed jobs" }));

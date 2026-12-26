@@ -5,6 +5,7 @@ import type { ShownView, TreeNode, ViewNode, ViewRow } from "../protocol";
 import { ask, useHive } from "../store";
 import { ICON } from "./icons";
 import { Markdown } from "./Markdown";
+import { PanelHead } from "./panelParts";
 import { PluginIcon, stateColor } from "./pluginIcons";
 
 // A plugin's view (31.2h, `docs/spike/plugins.md` §5.4, Q3): its tree as the service checked it,
@@ -80,13 +81,13 @@ function Node({ node, place }: { node: TreeNode; place: ShownView }) {
     case "section":
       return (
         <section className="plugin-section" aria-label={node.title}>
-          <h3>{node.title}</h3>
+          <PanelHead title={node.title} />
           {children}
         </section>
       );
     case "list":
       return (
-        <ul className="plugin-list">
+        <ul className="plugin-view-list">
           {node.children.map((child, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: nodes have no id of their own
             <li key={i} className="plugin-item">
@@ -145,26 +146,29 @@ function Node({ node, place }: { node: TreeNode; place: ShownView }) {
       return (
         <div className="plugin-progress">
           <span>{node.label}</span>
-          <progress
-            aria-label={node.label}
-            max={100}
-            {...(node.value === null ? {} : { value: node.value })}
-          >
-            {node.value === null ? "" : `${node.value}%`}
-          </progress>
+          {/* Without a value it cannot say how far: the busy sweep, never an empty track (0 %). */}
+          <span className="plugin-progress-bar" data-busy={node.value === null || undefined}>
+            <progress
+              aria-label={node.label}
+              max={100}
+              {...(node.value === null ? {} : { value: node.value })}
+            >
+              {node.value === null ? "" : `${node.value}%`}
+            </progress>
+          </span>
         </div>
       );
   }
 }
 
-/** Why a view shows nothing of its own: the plugin's error, a crash, a limit passed. */
+/**
+ * Why a view shows nothing of its own: the plugin's error, a crash, a limit passed; as every
+ * failure of the panel shows (35.2: it was a yellow box with an icon).
+ */
 export function ViewError({ message }: { message: string }) {
   return (
-    <p className="plugin-view-error" role="alert">
-      <span className="plugin-view-error-icon">
-        <WarningIcon {...ICON} />
-      </span>
-      <span>{message}</span>
+    <p className="panel-error" role="alert">
+      {message}
     </p>
   );
 }
@@ -180,7 +184,7 @@ export function PluginView({ place }: { place: ShownView }) {
     <div className="plugin-view">
       {failed && <ViewError message={failed} />}
       {content === undefined ? (
-        <p className="plugin-view-loading" role="status">
+        <p className="hint" role="status">
           Loading…
         </p>
       ) : content.kind === "error" ? (

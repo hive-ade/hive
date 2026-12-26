@@ -128,7 +128,11 @@ export function ago(ms: number, now = Date.now()): string {
   if (minutes < 60) return `${minutes}m ago`;
   if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}h ago`;
   if (minutes < 60 * 24 * 30) return `${Math.floor(minutes / (60 * 24))}d ago`;
-  return new Date(ms).toLocaleDateString();
+  // Older: the date in English whatever the machine's locale (rule 2; 35.2 saw "9/27/2026"),
+  // its year only when it is not this one.
+  const date = new Date(ms);
+  const year = date.getFullYear() === new Date(now).getFullYear() ? undefined : "numeric";
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year });
 }
 
 /**

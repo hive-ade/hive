@@ -76,7 +76,7 @@ test("every node is drawn with the app's own elements", () => {
   expect(screen.queryByRole("status")).toBeNull();
   const section = screen.getByRole("region", { name: "Compose" });
   expect(section.querySelector("h3")?.textContent).toBe("Compose");
-  const items = section.querySelectorAll(".plugin-list > li");
+  const items = section.querySelectorAll(".plugin-view-list > li");
   expect([...items].map((li) => li.querySelector(".plugin-row-label")?.textContent)).toEqual([
     "web",
     "db",
@@ -120,6 +120,11 @@ test("every node is drawn with the app's own elements", () => {
   expect(pulling?.getAttribute("aria-label")).toBe("Pulling");
   expect(pulling?.getAttribute("value")).toBe("40");
   expect(waiting?.hasAttribute("value")).toBe(false);
+  // Only the one that cannot say how far sweeps: an empty track would read as 0 %.
+  expect([pulling, waiting].map((p) => p?.parentElement?.dataset.busy)).toEqual([
+    undefined,
+    "true",
+  ]);
   act_.mockRestore();
 });
 

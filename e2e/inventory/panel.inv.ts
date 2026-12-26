@@ -423,7 +423,7 @@ panel("files: a search in the contents", "/", async (page, shot, hover) => {
     truncated: false,
     error: "rg: regex parse error: unclosed group",
   });
-  await expect(side(page).locator(".files-error")).toBeVisible();
+  await expect(side(page).locator(".panel-error")).toBeVisible();
   await shot("files-contents-error", side(page).locator(".panel-view"), 0);
   await apply(page, {
     type: "search_results",
@@ -468,6 +468,26 @@ const changed = (page: Page, path: string, patch: object) =>
     },
     [path, patch] as const,
   );
+
+/** Changes in every worktree asked about so far, so the Diff has rows and their boxes. */
+const someChanges = async (page: Page) => {
+  const paths = await page.evaluate(async () => {
+    const url = "/src/store.ts";
+    const { useHive } = await import(/* @vite-ignore */ url);
+    return Object.keys(useHive.getState().changes);
+  });
+  const file = (path: string, added: number, removed: number) => ({
+    path,
+    status: "modified",
+    old_path: null,
+    added,
+    removed,
+    staged: "no",
+  });
+  const two = [file("README.md", 4, 1), file("package.json", 1, 1)];
+  for (const path of paths) await changed(page, path, { files: two, added: 5, removed: 2 });
+  await expect(files(page).getByRole("treeitem")).toHaveCount(2);
+};
 
 const summary = (page: Page) => side(page).locator(".files-summary");
 const commitBox = (page: Page) => side(page).getByRole("region", { name: "Commit" });
@@ -570,7 +590,7 @@ panel("diff: a new file", "/", async (page, shot) => {
 
 panel("diff: no changes", "/", async (page, shot) => {
   await show(page, "main", "Diff");
-  await expect(side(page).getByText("No changes in this worktree.")).toBeVisible();
+  await expect(side(page).locator(".files-summary")).toContainText("No changes");
   await shot("diff-none", side(page), 0);
 });
 
@@ -645,7 +665,7 @@ panel("diff: a base that fell back, and git's refusal", "/", async (page, shot) 
     error:
       "git status failed: fatal: not a git repository (or any of the parent directories): .git",
   });
-  await expect(side(page).locator(".files-error")).toBeVisible();
+  await expect(side(page).locator(".panel-error")).toBeVisible();
   await shot("diff-error", side(page), 0);
 });
 
@@ -750,10 +770,10 @@ const scripts = (page: Page) => region(page, "Scripts").locator(".scripts");
 
 panel("scripts: listed by source, one running", "/", async (page, shot, hover) => {
   await show(page, "fix-login", "Scripts");
-  await expect(scripts(page).locator(".scripts-group h3")).toHaveText([
-    "package.json",
-    "Taskfile",
-    "Makefile",
+  await expect(scripts(page).locator(".scripts-group .panel-head")).toHaveText([
+    /^package\.json/,
+    /^Taskfile/,
+    /^Makefile/,
   ]);
   await shot("scripts-list", side(page), 0);
   const dev = scripts(page).getByTitle("Run in a new terminal: pnpm run dev");
@@ -852,7 +872,7 @@ panel("references: nothing asked yet, then what was found", "/", async (page, sh
   await expect(side(page).getByText("None found.")).toBeVisible();
   await shot("references-none", side(page).locator(".panel-view"), 0);
   await found("references", [], { error: "typescript-language-server: request timed out" });
-  await expect(side(page).locator(".files-error")).toBeVisible();
+  await expect(side(page).locator(".panel-error")).toBeVisible();
   await shot("references-error", side(page).locator(".panel-view"), 0);
   await found(
     "definitions",
@@ -989,9 +1009,13 @@ panel("pull requests: every state and mark, and none", "/", async (page, shot) =
   await pullsSent(page, { mine: [], review: [] });
   await expect(pulls(page).getByText("None")).toHaveCount(2);
   await shot("pulls-none", side(page), 0);
-  // GitHub's rate limit, said over the last list.
+  // GitHub's rate limit: as every error, the service sends it with no repository and no list.
   await pullsSent(page, {
-    error: "GitHub's rate limit is reached: the list is from 4 minutes ago and refreshes at 14:32",
+    repo: null,
+    mine: [],
+    review: [],
+    error:
+      "GitHub's rate limit: Hive asks again in 4 min. gh: API rate limit exceeded for user ID 1.",
   });
   await expect(pulls(page).getByRole("alert")).toBeVisible();
   await shot("pulls-list-error", side(page).locator(".panel-view"), 0);
@@ -1108,7 +1132,7 @@ panel(
     await expect(pulls(page).getByText("Conflicts with the base")).toBeVisible();
     await shot("pull-conflicts-empty", side(page), 0);
     await sent({ conflicts: false }, { state: "closed", review: null });
-    await expect(pulls(page).locator(".pull-heading + .session-meta .pull-state")).toHaveText(
+    await expect(pulls(page).locator(".pull-heading + .pull-meta .pull-state")).toHaveText(
       "Closed",
     );
     await shot("pull-closed", side(page), 0);
@@ -1240,7 +1264,7 @@ panel("actions: a failed run, its jobs and its log", "/", async (page, shot, hov
     run: 301,
     message: "gh run rerun failed: run 301 cannot be rerun; its workflow file may be broken",
   });
-  await expect(actions(page).locator(".pull-body > .pulls-error")).toBeVisible();
+  await expect(actions(page).locator(".pull-body > .panel-error")).toBeVisible();
   await shot("run-action-error", side(page).locator(".panel-view"), 0);
 });
 
@@ -1504,7 +1528,7 @@ panel("sessions: every state, long texts, accounts, many", "/", async (page, sho
     },
   );
   await expect(sessions(page).locator(".sessions-count")).toHaveText("240 shown");
-  await expect(sessions(page).locator(".files-error")).toBeVisible();
+  await expect(sessions(page).locator(".panel-error")).toBeVisible();
   // Still scrolled to the end from the step before: back to the top, where the refusal is.
   await sessions(page)
     .locator(".sessions")
@@ -1586,9 +1610,9 @@ panel("a plugin's view: every kind of node", "/?views=on", async (page, shot, ho
   await still(page);
   await shot("plugin-view", side(page), 0);
   await containers(page).getByRole("button", { name: "Stop web" }).hover();
-  await hover("plugin-row-hover", containers(page).locator(".plugin-list"), 4);
+  await hover("plugin-row-hover", containers(page).locator(".plugin-view-list"), 4);
   await focusByKey(page, containers(page).getByRole("button", { name: "Stop web" }));
-  await shot("plugin-row-focus", containers(page).locator(".plugin-list"), 4);
+  await shot("plugin-row-focus", containers(page).locator(".plugin-view-list"), 4);
   await containers(page).getByRole("button", { name: "Remove stopped" }).hover();
   await hover("plugin-buttons-hover", containers(page).locator(".plugin-view"), 0);
   // An action that says what it did, then one that fails.
@@ -1687,6 +1711,8 @@ panel("a joined Hive, as a Viewer", "/?mock=guest", async (page, shot) => {
   // No commit box and no staging boxes: a Viewer changes nothing.
   await rail(page).getByRole("tab", { name: "Diff" }).click();
   await expect(summary(page)).toBeVisible();
+  await someChanges(page);
+  await expect(side(page).locator(".stage-box")).toHaveCount(0);
   await shot("viewer-diff", side(page), 0);
   // The owner's comment: read, sent nowhere, not edited or deleted.
   await rail(page).getByRole("tab", { name: "Comments" }).click();
@@ -1705,6 +1731,8 @@ panel("a joined Hive, as a Collaborator", "/?mock=guest&role=collaborator", asyn
   // A commit box without "Push…".
   await show(page, "main", "Diff");
   await expect(commitBox(page)).toBeVisible();
+  await someChanges(page);
+  await expect(side(page).locator(".stage-box")).toHaveCount(2);
   await shot("collaborator-diff", side(page), 0);
 });
 

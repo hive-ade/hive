@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, PlayIcon } from "@phosphor-icons/react";
+import { ArrowLeftIcon, CaretRightIcon, PlayIcon } from "@phosphor-icons/react";
 import { useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { openRunWorkflow } from "../git";
@@ -24,7 +24,9 @@ import { transport } from "../transport";
 import { Select } from "../ui/Select";
 import { ExternalIcon, RefreshIcon } from "./icons";
 import { openLink } from "./Markdown";
+import { Meta, PanelHead } from "./panelParts";
 import { useKept, viewKey } from "./panelPlace";
+import { Scroller } from "./Scroller";
 
 /** A run's, job's or step's state as one mark, as the pull requests' checks show it. */
 const MARK: Record<CheckState, string> = { passing: "✓", failing: "✗", running: "●", skipped: "–" };
@@ -113,7 +115,7 @@ function RunList(props: {
         )}
       </div>
       {list?.error && (
-        <p className="pulls-error" role="alert">
+        <p className="panel-error" role="alert">
           {list.error}
         </p>
       )}
@@ -131,18 +133,16 @@ function RunList(props: {
                 <Mark state={r.state} status={r.status} />
                 <span className="label">{r.title}</span>
               </span>
-              <span className="session-meta">
-                {[
+              <Meta
+                items={[
                   `${r.workflow} #${r.number}`,
                   branch === null && r.branch,
                   r.event,
                   words(r.status),
                   duration(r.started_at, r.state === "running" ? null : r.updated_at),
                   since(r.created_at),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
+                ]}
+              />
             </button>
           </li>
         ))}
@@ -185,7 +185,7 @@ function RunDetails({ open, branch }: { open: OpenRun; branch: string | null }) 
       <div className="pulls">
         {bar}
         {open.error ? (
-          <p className="pulls-error" role="alert">
+          <p className="panel-error" role="alert">
             {open.error}
           </p>
         ) : (
@@ -210,17 +210,18 @@ function RunDetails({ open, branch }: { open: OpenRun; branch: string | null }) 
         <h3 className="pull-heading">
           {r.title} <span className="pull-number">#{r.number}</span>
         </h3>
-        <div className="session-meta">
+        {/* The mark leads its facts, beside them however they wrap (35.2). */}
+        <div className="pull-meta">
           <Mark state={r.state} status={r.status} />{" "}
-          {[
-            r.workflow,
-            r.branch,
-            r.event,
-            words(r.status),
-            duration(r.started_at, running ? null : r.updated_at),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
+          <Meta
+            items={[
+              r.workflow,
+              r.branch,
+              r.event,
+              words(r.status),
+              duration(r.started_at, running ? null : r.updated_at),
+            ]}
+          />
         </div>
         <div className="pull-actions">
           {r.url && (
@@ -256,13 +257,17 @@ function RunDetails({ open, branch }: { open: OpenRun; branch: string | null }) 
             </>
           )}
         </div>
+        {/* Always here, empty until busy: a status added with its text is not announced. */}
+        <p className="pull-busy" role="status">
+          {busy && "Waiting for GitHub…"}
+        </p>
         {failed && (
-          <p className="pulls-error" role="alert">
+          <p className="panel-error" role="alert">
             {failed}
           </p>
         )}
         <section aria-label={`Jobs (${d.jobs.length})`}>
-          <h4 className="pulls-head">Jobs ({d.jobs.length})</h4>
+          <PanelHead title="Jobs" count={d.jobs.length} as="h4" />
           {d.jobs.length === 0 ? (
             <div className="hint">None</div>
           ) : (
@@ -289,7 +294,9 @@ function Job({ project, job }: { project: string; job: RunJob }) {
   return (
     <li className="run-job">
       <details open={job.state === "failing" || running}>
-        <summary>
+        <summary className="run-job-summary">
+          {/* Open and closed told apart (35.2: they looked alike). */}
+          <CaretRightIcon className="run-job-caret" size={10} weight="bold" aria-hidden="true" />
           <Mark state={job.state} status={job.status} />
           <span className="label">{job.name}</span>
           <span className="session-meta">
@@ -327,20 +334,15 @@ function Job({ project, job }: { project: string; job: RunJob }) {
               )}
             </div>
             {log?.error && (
-              <p className="pulls-error" role="alert">
+              <p className="panel-error" role="alert">
                 {log.error}
               </p>
             )}
             {log && !log.error && (
-              <pre
-                className="run-log"
-                // The failure is at the end: show it first.
-                ref={(pre) => {
-                  if (pre) pre.scrollTop = pre.scrollHeight;
-                }}
-              >
+              // The failure is at the end: show it first.
+              <Scroller as="pre" className="run-log" label="The end of the log" atEnd>
                 {log.log ?? "Loading the log…"}
-              </pre>
+              </Scroller>
             )}
           </>
         )}

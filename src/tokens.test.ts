@@ -260,6 +260,7 @@ test("every token the rules use is defined, and every token defined is used", ()
     "--toast-life",
     "--drop",
     "--split",
+    "--depth",
     "--dialog-height",
     "--docs-width",
     "--docs-height",

@@ -35,6 +35,7 @@ import {
 } from "../store";
 import { transport } from "../transport";
 import { MOCK_CHANGES, MOCK_FOLDER, MOCK_FOLDER_FILES, MOCK_REPOS } from "../transport/mock";
+import { BranchIcon, PlainFolderIcon } from "./icons";
 import * as RightPanelModule from "./RightPanel";
 import {
   allFiles,
@@ -228,9 +229,13 @@ test("one file, no changes, and the service's error", () => {
   expect(rows()).toEqual([["a.ts+1A", "A"]]);
   act(() => apply({ type: "changes", ...changes(fixLogin.path, []) }));
   expect(document.querySelector(".files-summary")?.textContent).toBe("No changesHEAD");
-  expect(screen.getByText("No changes in this worktree.")).toBeDefined();
+  // Said once, by the summary (35.2), not again under it by the tree.
+  expect(screen.queryByText("No changes in this worktree.")).toBeNull();
+  expect(document.querySelector(".files-tree .hint")).toBeNull();
   act(() => apply({ type: "changes", ...changes(fixLogin.path, [], "git status failed") }));
-  expect(screen.getByText("git status failed")).toBeDefined();
+  // git's reason, as the panel's failures show, instead of "No changes".
+  expect(screen.getByText("git status failed").className).toBe("panel-error");
+  expect(document.querySelector(".files-summary")?.textContent).toBe("HEAD");
 });
 
 test("the changes compare with HEAD, the main branch, a turn or a commit, as picked, or say why not", () => {
@@ -1154,6 +1159,12 @@ test("a folder project's panel has its files and sessions only, and asks for no 
   });
   const tabs = screen.getByRole("tablist", { name: "Panel" }).querySelectorAll('[role="tab"]');
   expect([...tabs].map((t) => t.getAttribute("aria-label"))).toEqual(["Files", "Sessions"]);
+  // Nothing is said to be missing before the listing is here; an empty one says so, with no
+  // changes ever sent for a folder.
+  expect(screen.queryByText("No files in this worktree.")).toBeNull();
+  const empty = { path: MOCK_FOLDER.path, files: [], ignored: [], truncated: false };
+  act(() => apply({ type: "files", ...empty }));
+  expect(screen.getByText("No files in this worktree.")).toBeTruthy();
   // The Diff view picked for a repository shows the folder's files instead.
   expect(useHive.getState().panelView).toBe("changes");
   expect(screen.getByRole("tab", { name: "Files" }).getAttribute("aria-selected")).toBe("true");
@@ -1164,11 +1175,16 @@ test("a folder project's panel has its files and sessions only, and asks for no 
   });
   expect(rows().map(([name]) => name)).toEqual(["ideas.md", "todo.md"]);
   expect(asked).not.toHaveBeenCalled();
+  // Its mark is the sidebar's folder, not a branch it does not have (35.2).
+  const mark = () => document.querySelector(".files-worktree svg")?.outerHTML;
+  expect(mark()).toBe(renderToStaticMarkup(<PlainFolderIcon />));
   // Sessions still show; back on a repository, every view does.
   fireEvent.click(screen.getByRole("tab", { name: "Sessions" }));
   expect(screen.getByRole("region", { name: "Sessions" })).toBeDefined();
   act(() => select(shop.id));
   expect(screen.getAllByRole("tab")).toHaveLength(8);
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  expect(mark()).toBe(renderToStaticMarkup(<BranchIcon />));
   expect(asked).toHaveBeenCalledWith(shop.path, "head");
 });
 
@@ -1270,10 +1286,12 @@ test("Files shows the watched worktree's files, the Changes panel only the chang
   const view = render(<FilesView worktree={fixLogin.path} />);
   act(() => select(fixLogin.id));
   const listed = ["README.md", "src/auth/session.ts", "src/main.ts"];
-  // Another worktree's list is not this one's.
+  // Another worktree's list is not this one's: still loading, whatever the changes say.
   act(() =>
     apply({ type: "files", path: refactor.path, files: ["x"], ignored: [], truncated: false }),
   );
+  act(() => apply({ type: "changes", ...changes(fixLogin.path, []) }));
+  expect(screen.queryByText("No files in this worktree.")).toBeNull();
   act(() => apply({ type: "changes", ...changes(fixLogin.path, [file("src/auth/session.ts")]) }));
   expand();
   expect(rows()).toEqual([
@@ -1321,6 +1339,13 @@ test("Files shows the watched worktree's files, the Changes panel only the chang
   diff.unmount();
   render(<FilesView worktree={fixLogin.path} />);
   expect(rows().map(([name]) => name)).toEqual(["lib", "x.ts", "src", "auth", "session.ts+1M"]);
+  expect(screen.queryByText("No files in this worktree.")).toBeNull();
+  // Nothing listed and nothing changed: said once, as a note (35.2: the tree was blank).
+  act(() => apply({ type: "changes", ...changes(fixLogin.path, []) }));
+  act(() =>
+    apply({ type: "files", path: fixLogin.path, files: [], ignored: [], truncated: false }),
+  );
+  expect(screen.getByText("No files in this worktree.").className).toBe("hint");
 });
 
 function filesView() {
@@ -1363,6 +1388,24 @@ test("Names lists the files whose path holds the text; one opens as the tree ope
     ["session-notes.mddocs", undefined],
     ["session.tssrc/authM", "M"],
   ]);
+  // The match is marked where the path holds it: in the name, the folder, or both when it
+  // crosses the slash between them (35.2).
+  const marks = () =>
+    [...document.querySelectorAll(".search-results .result-file")].map((r) =>
+      ["result-name", "result-folder"].map((part) =>
+        [...r.querySelectorAll(`.${part} mark`)].map((m) => m.textContent),
+      ),
+    );
+  const query = (screen.getByRole("searchbox") as HTMLInputElement).value;
+  expect(marks()).toEqual([
+    [["session"], []],
+    [["session"], []],
+  ]);
+  find("AUTH/ses");
+  expect(marks()).toEqual([[["ses"], ["auth"]]]);
+  find("s");
+  expect(marks()).toContainEqual([["s", "s", "s", "s"], ["s"]]);
+  find(query);
   expect(screen.queryByRole("tree")).toBeNull();
   // Changed or not, a file opens as editable text.
   fireEvent.click(screen.getByTitle("src/auth/session.ts"));
@@ -1479,6 +1522,10 @@ test("Contents asks the service once typing pauses and opens a line where it is"
     "2",
     "1",
   ]);
+  // A changed file's name has its status' colour, as in the trees.
+  expect(
+    [...found.querySelectorAll<HTMLElement>(".result-file")].map((r) => r.dataset.status),
+  ).toEqual(["M", undefined]);
   expect(found.textContent).toContain("Too many matches: only the first 3 show.");
   // A match opens its file as editable text at the line, changed or not.
   fireEvent.click(screen.getByTitle("src/auth/session.ts:9"));
@@ -1915,14 +1962,20 @@ test("a Diff row's staging box and eye are two controls, the boxes in one column
       .getAllByRole("button")
       .map((b) => b.getAttribute("aria-label")),
   ).toEqual(["Seen: src/auth/deep.ts"]);
-  // Every row starts at the same place with its box (or a folder's space of one); the indent
-  // comes after it.
-  const pad = (name: string) => treeRow(name).style.paddingLeft;
-  expect(["src", "auth", "deep.ts", "top.ts"].map(pad)).toEqual(["13px", "13px", "13px", "13px"]);
+  // Every row starts at the same place with its box (or a folder's space of one): the stylesheet
+  // puts the box column first in a staging row, and the row's depth after it.
+  const depth = (name: string) => treeRow(name).style.getPropertyValue("--depth");
+  expect(["src", "auth", "deep.ts", "top.ts"].map(depth)).toEqual(["0", "1", "2", "0"]);
+  expect(["src", "auth", "deep.ts", "top.ts"].map((n) => treeRow(n).dataset.staging)).toEqual([
+    "true",
+    "true",
+    "true",
+    "true",
+  ]);
   const box = within(row).getByRole("checkbox") as HTMLElement;
-  expect(box.style.marginRight).toBe(`${6 + 2 * 14}px`);
-  const space = (name: string) => (treeRow(name).firstElementChild as HTMLElement).style.width;
-  expect([space("src"), space("auth")]).toEqual(["18px", `${18 + 14}px`]);
+  expect(box.previousElementSibling).toBeNull();
+  const first = (name: string) => treeRow(name).firstElementChild as HTMLElement;
+  expect([first("src").className, first("auth").className]).toEqual(["stage-space", "stage-space"]);
   // Each does its own thing on the same row.
   fireEvent.click(box);
   fireEvent.click(within(row).getByRole("button"));
@@ -1932,6 +1985,8 @@ test("a Diff row's staging box and eye are two controls, the boxes in one column
   // The Files tree keeps its indent in the padding, with no box and no eye.
   act(() => setPanelView("files"));
   expect(screen.queryAllByRole("button", { name: /^Seen: / })).toEqual([]);
+  expect(treeRow("src").dataset.staging).toBeUndefined();
+  expect(treeRow("src").style.getPropertyValue("--depth")).toBe("0");
 });
 
 test("the diff's header has the open file's seen box at its right end (27.1)", () => {

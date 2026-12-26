@@ -12,6 +12,7 @@ import remarkGfm from "remark-gfm";
 import { showNotice } from "../store";
 import { codeHighlighter } from "../viewer/languages";
 import { ICON } from "./icons";
+import { Scroller } from "./Scroller";
 
 /**
  * Only these links open (8.6): anything else (`javascript:`, `file:`, relative) is plain text.
@@ -265,9 +266,9 @@ const COMPONENTS: Components = {
   // A table is never wider than the message (13.1): its cells wrap long words, and one that
   // still cannot fit scrolls sideways inside its box (20.1).
   table: ({ children, ...props }) => (
-    <div className="md-table" {...linesOf(props)}>
+    <Scroller className="md-table" label="Table" {...linesOf(props)}>
       <table>{children}</table>
-    </div>
+    </Scroller>
   ),
   td: ({ node, ...props }) => <td {...props} className={oneWord(node)} />,
   th: ({ node, ...props }) => <th {...props} className={oneWord(node)} />,

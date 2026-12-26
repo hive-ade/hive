@@ -1,8 +1,9 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { App } from "../App";
 import { LIMITS, savedWidths } from "../persist";
 import { addTab, initialState, setRightPanel, setSplit, setWidth, useHive } from "../store";
+import { ResizeHandle } from "./resize";
 
 afterEach(() => {
   cleanup();
@@ -75,6 +76,40 @@ test("arrow keys move each edge, the right panel's from its left side", () => {
   expect(useHive.getState().panelWidth).toBe(396);
   fireEvent.keyDown(right, { key: "ArrowRight" });
   expect(useHive.getState().panelWidth).toBe(380);
+});
+
+test("squeezed by a narrow window, the right panel's edge tells and moves from the width shown", () => {
+  let resized = () => {};
+  const own = globalThis.ResizeObserver;
+  const disconnect = mock(() => {});
+  globalThis.ResizeObserver = class {
+    constructor(callback: () => void) {
+      resized = callback;
+    }
+    observe() {}
+    unobserve() {}
+    disconnect = disconnect;
+  } as unknown as typeof ResizeObserver;
+  try {
+    render(
+      <aside>
+        <ResizeHandle side="panel" />
+      </aside>,
+    );
+    const right = handle("Resize the side panel");
+    expect(right.getAttribute("aria-valuenow")).toBe("380");
+    const box = spyOn(right.parentElement as HTMLElement, "getBoundingClientRect");
+    box.mockReturnValue({ width: 340.2 } as DOMRect);
+    act(() => resized());
+    expect(right.getAttribute("aria-valuenow")).toBe("340");
+    // Narrower at the first press, not after the 40 px nobody sees.
+    fireEvent.keyDown(right, { key: "ArrowRight" });
+    expect(useHive.getState().panelWidth).toBe(324);
+    cleanup();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  } finally {
+    globalThis.ResizeObserver = own;
+  }
 });
 
 test("dragging sizes a panel; dragging the right one much too narrow closes it", () => {

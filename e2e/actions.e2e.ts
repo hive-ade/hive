@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
 
 test("actions: badge, a failed run's jobs and log, a re-run, a cancel asked first", async ({
   page,
@@ -131,6 +132,8 @@ test("actions: the log's buttons show whole at 280 px", async ({ page }) => {
   expect(await oneLine("Show the end of its log")).toEqual({ lines: 1, whole: true });
   await jobs.getByRole("button", { name: "Show the end of its log" }).click();
   await expect(jobs.locator(".run-log")).toContainText("##[error]");
+  await expect(jobs.getByRole("group", { name: "The end of the log" })).toBeVisible();
+  await expectNoAxeViolations(page, [".right-panel"]);
   for (const name of ["Hide the log", "Copy the log"]) {
     expect(await oneLine(name)).toEqual({ lines: 1, whole: true });
   }
