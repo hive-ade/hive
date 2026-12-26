@@ -49,6 +49,8 @@ test("says where the branch goes, then pushes once asked", () => {
   expect(dialog.textContent).toContain("? 1 commit to send.");
   act(() => apply({ type: "push_target", ...target({ ahead: 0 }) }));
   expect(dialog.textContent).toContain("? It has no commit to send.");
+  // The count only informs (it can be stale): Push stays available (35.1).
+  expect(submit.disabled).toBe(false);
   act(() => apply({ type: "push_target", ...target({ set_upstream: true, ahead: null }) }));
   expect(dialog.textContent).toContain(", and make it its upstream?");
   fireEvent.click(submit);

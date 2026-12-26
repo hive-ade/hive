@@ -461,6 +461,11 @@ export type Question = {
    * only while that host shows. Showing another host closes the question.
    */
   host?: string | null;
+  /**
+   * Its action loses nothing (35.1: a commit): the primary's look, not the danger red. Cancel
+   * still has the focus, as for every question.
+   */
+  safe?: boolean;
 };
 /** A worktree row's context menu, at the pointer. */
 export type WorktreeMenu = { worktree: string; x: number; y: number };

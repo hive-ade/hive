@@ -24,7 +24,15 @@ import { expectClearButton } from "../../test/searchClear";
 import { DEFAULT_LAYOUT } from "../layout";
 import type { ChangedFile, Changes, FileText, SearchResults } from "../protocol";
 import { apply } from "../reduce";
-import { initialState, select, setOpenFile, setPanelView, setRightPanel, useHive } from "../store";
+import {
+  initialState,
+  select,
+  setOpenFile,
+  setPanelView,
+  setRendered,
+  setRightPanel,
+  useHive,
+} from "../store";
 import { transport } from "../transport";
 import { MOCK_CHANGES, MOCK_FOLDER, MOCK_FOLDER_FILES, MOCK_REPOS } from "../transport/mock";
 import * as RightPanelModule from "./RightPanel";
@@ -371,7 +379,7 @@ test("clicking a file opens it in a tab; folders collapse; the tab's close close
   expect(screen.getByRole("tab", { name: "token.ts" }).getAttribute("aria-selected")).toBe("true");
   const view = screen.getByRole("region", { name: "src/auth/token.ts" });
   expect(view.querySelector(".file-view-bar")?.textContent).toBe(
-    "Rsrc/auth/token.ts+2−1EditCommentSeen",
+    "Rsrc/auth/jwt-token.ts → src/auth/token.ts+2−1EditCommentSeen",
   );
   expect(view.textContent).not.toContain("No changes in this file.");
   // Nothing selected yet: the reference cannot be sent, and the button says why.
@@ -433,7 +441,93 @@ test("a file without changes says so", () => {
   act(() => select(refactor.id));
   act(() => setOpenFile({ worktree: refactor.path, path: "README.md" }));
   const view = screen.getByRole("region", { name: "README.md" });
+  // A line of text until the service answers (35.1, motion.md), then the text under the note.
+  expect(view.querySelector(".file-why")?.textContent).toBe("Loading…");
+  expect(view.textContent).not.toContain("No changes in this file.");
+  const answer: FileText = {
+    worktree: refactor.path,
+    path: "README.md",
+    content: "x\n",
+    base: "x\n",
+    version: "v1",
+    binary: false,
+    too_large: false,
+    error: null,
+  };
+  act(() => apply({ type: "file", ...answer }));
   expect(view.textContent).toContain("No changes in this file.");
+  expect(view.querySelector(".file-why")).toBeNull();
+});
+
+test("a file that opens rendered or as a table says it is loading, then shows (35.1)", () => {
+  panel();
+  act(() => select(refactor.id));
+  const why = () => document.querySelector(".file-view-body > .file-why")?.textContent ?? null;
+  act(() => {
+    setOpenFile({ worktree: refactor.path, path: "README.md" });
+    setRendered(true);
+  });
+  expect(why()).toBe("Loading…");
+  const answer: FileText = {
+    worktree: refactor.path,
+    path: "README.md",
+    content: "# Hello\n",
+    base: null,
+    version: "v1",
+    binary: false,
+    too_large: false,
+    error: null,
+  };
+  act(() => apply({ type: "file", ...answer }));
+  expect(why()).toBeNull();
+  expect(screen.getByRole("heading", { name: "Hello" })).toBeTruthy();
+
+  // A table file opens as its table.
+  act(() => setOpenFile({ worktree: refactor.path, path: "a.csv" }));
+  expect(why()).toBe("Loading…");
+});
+
+test("a renamed file's header names both paths, an outside file's keeps its leading slash (35.1)", () => {
+  panel();
+  act(() => select(refactor.id));
+  const all = changes(refactor.path, MOCK_CHANGES[refactor.path]);
+  const renamed = { ...(all.files[0] as ChangedFile), path: "b/new.ts", old_path: "a/old.ts" };
+  act(() => apply({ type: "changes", ...all, files: [...all.files, renamed] }));
+  act(() => setOpenFile({ worktree: refactor.path, path: "b/new.ts" }));
+  const path = () => document.querySelector<HTMLElement>(".file-view-bar .path");
+  expect(path()?.title).toBe("a/old.ts → b/new.ts");
+  expect(path()?.textContent).toBe("a/old.ts → b/new.ts");
+  // Its text runs right to left to be cut at its start: the isolate keeps "/" at the start.
+  act(() => setOpenFile({ worktree: refactor.path, path: "/usr/lib/lib.d.ts" }));
+  expect(path()?.title).toBe("/usr/lib/lib.d.ts");
+  expect([...(path()?.children ?? [])].map((e) => [e.tagName, e.textContent])).toEqual([
+    ["BDI", "/usr/lib/lib.d.ts"],
+  ]);
+});
+
+test("dismissing the notice puts the focus back in the file (35.1)", () => {
+  panel();
+  act(() => select(refactor.id));
+  act(() => setOpenFile({ worktree: refactor.path, path: "README.md" }));
+  const view = screen.getByRole("region", { name: "README.md" });
+  const dismiss = () => {
+    act(() => useHive.setState({ editorNotice: "Not saved" }));
+    expect(within(view).getByRole("alert").textContent).toBe("Not saved");
+    const close = within(view).getByRole("button", { name: "Dismiss" });
+    close.focus();
+    fireEvent.click(close);
+    expect(within(view).queryByRole("alert")).toBeNull();
+  };
+  // No editor yet: its first action (alone, the view takes no focus of its own).
+  dismiss();
+  expect(document.activeElement).toBe(
+    within(view).getByRole("button", { name: "Show rendered Markdown" }),
+  );
+  const answer = { content: "x\n", base: null, version: "v1", binary: false, too_large: false };
+  const file = { worktree: refactor.path, path: "README.md", ...answer, error: null };
+  act(() => apply({ type: "file", ...file }));
+  dismiss();
+  expect(document.activeElement).toBe(view.querySelector(".cm-content"));
 });
 
 test("the open file's text shows as a diff when changed, else as is, or why not", () => {
@@ -480,7 +574,9 @@ test("the open file's text shows as a diff when changed, else as is, or why not"
     [{ error: "README.md does not exist" }, "README.md does not exist"],
   ] as const) {
     act(() => apply({ type: "file", ...text("README.md", patch) }));
-    expect(body().textContent).toBe(`No changes in this file.${why}`);
+    // Only why: no note about changes over a file that shows no text (35.1).
+    expect(body().textContent).toBe(why);
+    expect(body().querySelector(".file-why")?.textContent).toBe(why);
     expect(editor()).toBeNull();
   }
 
@@ -488,7 +584,7 @@ test("the open file's text shows as a diff when changed, else as is, or why not"
   const url = "hive-file://localhost/t/README.md?v=1-0";
   const media = { mime: "image/svg+xml", token: "t", version: "1-0", url };
   act(() => apply({ type: "file", ...text("README.md", { binary: true, media }) }));
-  expect(body().textContent).toBe("No changes in this file.");
+  expect(body().textContent).toBe("");
   expect(body().querySelector(".media-view img")?.getAttribute("src")).toBe(url);
   expect(editor()).toBeNull();
   act(() => setOpenFile({ worktree: refactor.path, path: "src/legacy/jwt.ts" }));
@@ -603,6 +699,10 @@ test("a Viewer of a joined Hive reads a file, never edits it, and stages nothing
   );
   const body = () => document.querySelector(".file-view-body") as HTMLElement;
   expect(body().textContent).toContain("new");
+  // Said in words above the text, as the table says it (35.1).
+  expect(body().querySelector(".hint")?.textContent).toBe(
+    "Read-only: a Viewer of this Hive edits nothing.",
+  );
   // Its text read-only, as a file with no changes shows: no editor, no Save.
   const editor = body().querySelector(".cm-editor") as HTMLElement;
   expect(EditorView.findFromDOM(editor)?.state.readOnly).toBe(true);

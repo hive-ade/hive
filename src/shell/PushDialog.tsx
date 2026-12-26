@@ -26,7 +26,7 @@ export function PushDialog() {
     >
       <Dialog.Header>Push</Dialog.Header>
       <Dialog.Body>
-        {!target && <p className="hint">Looking for where {w.branch ?? "it"} goes…</p>}
+        {!target && <p className="field-help">Looking for where {w.branch ?? "it"} goes…</p>}
         {target?.error && (
           <span className="field-error" role="alert">
             {target.error}
@@ -41,7 +41,7 @@ export function PushDialog() {
           </p>
         )}
         {target && !target.error && (
-          <p className="hint">
+          <p className="field-help">
             The repository's hooks run as git runs them; credentials are git's own.
           </p>
         )}

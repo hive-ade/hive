@@ -65,7 +65,7 @@ export function ConfirmDialog() {
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <button type="submit" className="primary danger">
+        <button type="submit" className={question.safe ? "primary" : "primary danger"}>
           {question.action}
         </button>
       </Dialog.Footer>

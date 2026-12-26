@@ -567,7 +567,7 @@ test("a table not read whole cannot be edited and says to use the text", () => {
   expect(selected()).toBeNull();
   expect(edits).toEqual([]);
   expect(document.querySelector(".table-note")?.textContent).toBe(
-    "Showing 4 of 25,000 rows Read-only: not all of the file was read. Edit it in the text.",
+    "Showing 4 of 25,000 rows · Read-only: not all of the file was read. Edit it in the text.",
   );
   cleanup();
   editing(many(1), { partial: true });

@@ -151,6 +151,20 @@ for (const [palette, themes] of Object.entries(PALETTES)) {
   }
 }
 
+for (const [palette, themes] of Object.entries(PALETTES)) {
+  for (const [theme, t] of Object.entries(themes)) {
+    test(`the ${palette} diff's collapsed row passes AA, at rest and under the pointer, in ${theme} (35.1)`, () => {
+      const ink = t["--diff-hunk-text"];
+      const rest = layered(t["--bg"], t["--diff-hunk"]);
+      // 14 % of its ink over the pane (`src/viewer/editor.ts`).
+      const hover = layered(t["--bg"], `${ink}24`);
+      for (const row of [rest, hover]) {
+        expect({ row, passes: passesAA(ink, row) }).toEqual({ row, passes: true });
+      }
+    });
+  }
+}
+
 test("the colour-blind diff's line tints are its colours' own (28.6)", () => {
   for (const t of Object.values(THEMES)) {
     expect(t["--diff-added-line"].slice(0, 7)).toBe(t["--diff-added"]);

@@ -103,7 +103,12 @@ const draw = (chunks: readonly Chunk[], doc: Text) =>
   );
 
 const look = EditorView.theme({
-  ".cm-changeGutter .cm-gutterElement": { width: "3px", padding: "0", marginRight: "3px" },
+  // Off the inset pane's edge (35.1): on it, the bar met the pane's hairline and its round corner.
+  ".cm-changeGutter .cm-gutterElement": {
+    width: "3px",
+    padding: "0",
+    margin: "0 3px 0 var(--space-2)",
+  },
   // The diff's colours (28.6), as the diff view's.
   ".cm-changeGutter .cm-change-added": { background: "var(--diff-added)" },
   ".cm-changeGutter .cm-change-modified": { background: "var(--diff-modified)" },

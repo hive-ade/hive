@@ -36,6 +36,8 @@ test("a commit is asked first, naming the files, the branch and the subject", ()
   const { question, modal } = useHive.getState();
   expect(modal).toBe("confirm");
   expect(question?.title).toBe("Commit?");
+  // A commit loses nothing: the primary's look, not the danger red (35.1).
+  expect(question?.safe).toBe(true);
   expect(question?.text).toBe(
     "Commit 2 staged files on topic as “Fix it”? The repository's hooks run as git runs them.",
   );

@@ -8,6 +8,7 @@ import {
   SearchQuery,
   setSearchQuery,
 } from "@codemirror/search";
+import type { EditorState, Text } from "@codemirror/state";
 import { type EditorView, type Panel, runScopeHandlers, type ViewUpdate } from "@codemirror/view";
 import { ArrowDownIcon, ArrowUpIcon, XIcon } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
@@ -53,6 +54,8 @@ export interface FindBarProps {
   replace?: { next: () => void; all: () => void };
   /** What the bar says after the field (the table's count), unless the regexp is bad. */
   status?: string;
+  /** The status changed by itself (the cursor moved, not a search): it is not read aloud. */
+  quiet?: boolean;
 }
 
 /**
@@ -113,11 +116,10 @@ export function FindBar(props: FindBarProps) {
             </button>
           ))}
         </div>
-        {status && (
-          <span className="find-status" aria-live="polite">
-            {status}
-          </span>
-        )}
+        {/* Kept while empty: the buttons after it stay in their place (35.1). */}
+        <span className="find-count" aria-live={props.quiet ? "off" : "polite"}>
+          {status && <span className="find-status">{status}</span>}
+        </span>
         {button(
           "Previous match",
           "Previous match (Shift+Enter)",
@@ -164,11 +166,60 @@ export function FindBar(props: FindBarProps) {
   );
 }
 
+/** The most matches counted; past it the bar says "1000+" (a count, never a full scan). */
+export const COUNT_LIMIT = 1000;
+
+const counted = (n: number) => (n > COUNT_LIMIT ? `${COUNT_LIMIT}+` : `${n}`);
+
+/** The matches of `query` in `doc`, in order: at most one past {@link COUNT_LIMIT}. */
+type Matches = { doc: Text; query: SearchQuery; ranges: { from: number; to: number }[] };
+
+/** `last` when it is still about this text and query; else the text searched again. */
+export function findMatches(state: EditorState, query: SearchQuery, last?: Matches): Matches {
+  if (last?.doc === state.doc && last.query.eq(query)) return last;
+  const ranges: Matches["ranges"] = [];
+  if (query.search && query.valid) {
+    const cursor = query.getCursor(state);
+    for (let next = cursor.next(); !next.done; next = cursor.next()) {
+      ranges.push({ from: next.value.from, to: next.value.to });
+      if (ranges.length > COUNT_LIMIT) break;
+    }
+  }
+  return { doc: state.doc, query, ranges };
+}
+
+/**
+ * What the editor's bar says after its field (35.1, as the table's bar, 24.12): "3 of 41" when
+ * the selection is a match, "41 matches" before, "No results"; nothing for an empty or invalid
+ * query. Counting stops past {@link COUNT_LIMIT}. `matches` are the query's, when known.
+ */
+export function findStatus(
+  state: EditorState,
+  query: SearchQuery,
+  matches: Matches = findMatches(state, query),
+): string | undefined {
+  if (!query.search || !query.valid) return undefined;
+  const { from, to } = state.selection.main;
+  const total = matches.ranges.length;
+  const current = matches.ranges.findIndex((m) => m.from === from && m.to === to);
+  if (total === 0) return "No results";
+  if (current >= 0) return `${current + 1} of ${counted(total)}`;
+  return `${counted(total)} ${total === 1 ? "match" : "matches"}`;
+}
+
 /** The editor's bar for `view` showing `query`; the replace row only when the text can change. */
-function EditorFindBar({ view, query }: { view: EditorView; query: SearchQuery }) {
+function EditorFindBar(props: {
+  view: EditorView;
+  query: SearchQuery;
+  status?: string;
+  quiet: boolean;
+}) {
+  const { view, query, status, quiet } = props;
   return (
     <FindBar
       query={query}
+      status={status}
+      quiet={quiet}
       onQuery={(next) => view.dispatch({ effects: setSearchQuery.of(next) })}
       onNext={() => findNext(view)}
       onPrevious={() => findPrevious(view)}
@@ -194,16 +245,19 @@ export function createSearchPanel(view: EditorView): Panel {
   dom.setAttribute("role", "search");
   dom.setAttribute("aria-label", "Find in the file");
   const root = createRoot(dom);
-  let shown: { query: SearchQuery; readOnly: boolean } | null = null;
-  const draw = () => {
+  let shown: { query: SearchQuery; readOnly: boolean; status?: string } | null = null;
+  let matches: Matches | undefined;
+  const draw = (quiet: boolean) => {
     const query = getSearchQuery(view.state);
     const readOnly = view.state.readOnly;
-    if (shown?.query.eq(query) && shown.readOnly === readOnly) return;
-    shown = { query, readOnly };
-    root.render(<EditorFindBar view={view} query={query} />);
+    matches = findMatches(view.state, query, matches);
+    const status = findStatus(view.state, query, matches);
+    if (shown?.query.eq(query) && shown.readOnly === readOnly && shown.status === status) return;
+    shown = { query, readOnly, status };
+    root.render(<EditorFindBar view={view} query={query} status={status} quiet={quiet} />);
   };
   // Drawn at once: CodeMirror gives its field the keyboard right after creating the panel.
-  flushSync(draw);
+  flushSync(() => draw(false));
   dom.addEventListener("keydown", (e) => {
     const field = (e.target as HTMLInputElement).name;
     if (runScopeHandlers(view, e, "search-panel")) e.preventDefault();
@@ -220,8 +274,17 @@ export function createSearchPanel(view: EditorView): Panel {
       field?.focus();
       field?.select();
     },
-    update(_: ViewUpdate) {
-      draw();
+    // The count follows the text and the selection (a match found is the selection); it is read
+    // aloud after a search only, not on each move of the cursor.
+    update(u: ViewUpdate) {
+      if (u.transactions.length === 0) return;
+      // Another language may have other word characters ("whole word").
+      if (u.transactions.some((tr) => tr.reconfigured)) matches = undefined;
+      const query = getSearchQuery(u.state);
+      const searched =
+        !getSearchQuery(u.startState).eq(query) ||
+        u.transactions.some((tr) => tr.isUserEvent("select.search"));
+      draw(!searched);
     },
     // Later: the bar may close from one of its own buttons, while React handles the click.
     destroy() {

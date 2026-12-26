@@ -163,3 +163,81 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(bar).toHaveCount(0);
   });
 }
+
+// The find bar in every width the window allows (35.1): 800×500 is its minimum size.
+for (const { width, height, half } of [
+  { width: 800, height: 500, half: false },
+  { width: 900, height: 600, half: false },
+  { width: 900, height: 600, half: true },
+  { width: 1440, height: 900, half: true },
+]) {
+  test(`editor find bar: the buttons stay in the pane and in place, ${width}×${height}${half ? ", a split's half" : ""} (35.1)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await page
+      .getByRole("navigation", { name: "Projects" })
+      .getByRole("button", { name: "fix-login" })
+      .click();
+    await page
+      .getByRole("region", { name: "Files" })
+      .getByRole("treeitem", { name: "README.md" })
+      .click();
+    const view = page.getByRole("region", { name: "README.md" });
+    if (half) {
+      await page.getByTitle("New terminal or file").click();
+      await page.getByRole("menuitem", { name: "Terminal" }).click();
+      const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+      await expect(tabs.getByRole("tab")).toHaveCount(2);
+      await tabs.getByRole("tab", { name: /^README\.md/ }).click();
+      await page.keyboard.press(`${mod}+Shift+D`);
+      await expect(view).toHaveAttribute("data-pane", /left|right/);
+    }
+    await view.locator(".cm-content").click();
+    await page.keyboard.press(`${mod}+f`);
+    const bar = view.getByRole("search", { name: "Find in the file" });
+    await expect(bar.getByRole("textbox", { name: "Find" })).toBeFocused();
+    const places = async () => {
+      const pane = await box(view);
+      const at: number[][] = [];
+      for (const button of await bar.getByRole("button").all()) {
+        const b = await box(button);
+        expect(b.x).toBeGreaterThanOrEqual(pane.x);
+        expect(b.x + b.width).toBeLessThanOrEqual(pane.x + pane.width);
+        at.push([b.x, b.y]);
+      }
+      return at;
+    };
+    const status = bar.locator(".find-status");
+    /** Whether the count is shown whole: cut, "1 of 1000+" would read as 100. */
+    const whole = () => bar.locator(".find-count").evaluate((e) => e.scrollWidth <= e.clientWidth);
+    const empty = await places();
+    await page.keyboard.type("e");
+    await expect(status).toHaveText(/^\d+ matches$/);
+    expect(await places()).toEqual(empty);
+    await page.keyboard.press("Enter");
+    await expect(status).toHaveText(/^1 of \d+$/);
+    expect(await places()).toEqual(empty);
+    // The longest counts, past the cap of 1000.
+    await bar.getByRole("textbox", { name: "Find" }).fill("");
+    await view.locator(".cm-content").click();
+    await page.keyboard.press(`${mod}+a`);
+    await page.keyboard.insertText("z".repeat(1001));
+    await page.keyboard.press(`${mod}+f`);
+    await bar.getByRole("textbox", { name: "Find" }).fill("z");
+    await expect(status).toHaveText("1000+ matches");
+    expect(await whole()).toBe(true);
+    expect(await places()).toEqual(empty);
+    // Back from the end, past the last one: the 1000th.
+    for (let i = 0; i < 2; i++) await page.keyboard.press("Shift+Enter");
+    await expect(status).toHaveText("1000 of 1000+");
+    expect(await whole()).toBe(true);
+    expect(await places()).toEqual(empty);
+    // A longer note takes the field's room, never the buttons' place in the pane.
+    await bar.getByRole("button", { name: "Use regular expression" }).click();
+    await bar.getByRole("textbox", { name: "Find" }).fill("fo(");
+    await expect(status).toHaveText("Invalid regular expression");
+    await places();
+  });
+}

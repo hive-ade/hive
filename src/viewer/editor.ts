@@ -47,14 +47,16 @@ const theme = Prec.highest(
     "&": {
       height: "100%",
       fontSize: "var(--fs-code)",
-      backgroundColor: "var(--bg)",
+      // The inset pane's surface (35.1): a theme that sets `colors.pane` apart from `colors.bg`
+      // gets one surface under the header and the text.
+      backgroundColor: "var(--pane)",
       color: "var(--syn-plain)",
     },
     "&.cm-focused": { outline: "none" },
     ".cm-scroller": { fontFamily: "var(--font-code)", lineHeight: "var(--lh-code)" },
     ".cm-content": { padding: "var(--space-2) 0", caretColor: "var(--accent)" },
     ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--accent)" },
-    ".cm-gutters": { backgroundColor: "var(--bg)", color: "var(--text-4)", border: "none" },
+    ".cm-gutters": { backgroundColor: "var(--pane)", color: "var(--text-4)", border: "none" },
     ".cm-lineNumbers .cm-gutterElement": {
       minWidth: "32px",
       padding: "0 var(--space-3) 0 var(--space-2)",
@@ -74,20 +76,25 @@ const theme = Prec.highest(
     ".cm-deletedLineGutter": { background: "var(--diff-removed)" },
     // Lines with a review comment (6.7): a bar on the left, over any diff color.
     ".cm-commented": { boxShadow: "inset 3px 0 0 var(--accent)" },
+    // A stretch left out of the diff: a row that opens it, so it reacts to the pointer (35.1).
     ".cm-collapsedLines": {
       color: "var(--diff-hunk-text)",
       background: "var(--diff-hunk)",
+      "&:hover": {
+        background: "color-mix(in srgb, var(--diff-hunk-text) 14%, var(--pane))",
+      },
       fontFamily: "var(--font-sans)",
       fontSize: "var(--fs-meta)",
       // The default "⦚" marks are not in IBM Plex.
       "&:before, &:after": { display: "none" },
     },
-    // The search panel (18.38): the terminal search bar's surfaces, matches in its yellow.
-    ".cm-panels": { backgroundColor: "var(--panel)", color: "var(--text)" },
-    ".cm-panels.cm-panels-top": { borderBottom: "var(--border-w) solid var(--border)" },
+    // The find bar (18.38): a strip under the header on the pane's surface, as the file's other
+    // lines (35.1), one hairline under it; matches in the modified colour.
+    ".cm-panels": { backgroundColor: "var(--pane)", color: "var(--text)" },
+    ".cm-panels.cm-panels-top": { borderBottom: "var(--border-w) solid var(--border-subtle)" },
     ".cm-search": { fontFamily: "var(--font-sans)", fontSize: "var(--fs-small)" },
     ".cm-textfield": {
-      backgroundColor: "var(--bg)",
+      backgroundColor: "var(--pane)",
       color: "var(--text)",
       border: "var(--border-w) solid var(--border)",
       borderRadius: "var(--radius)",
@@ -318,6 +325,9 @@ export function createViewer(
               original,
               mergeControls: false,
               collapseUnchanged: { margin: 3, minSize: 6 },
+              // A new or deleted file is one change: its lines' colour says it, and the words'
+              // on top of it would mark nothing (35.1).
+              highlightChanges: original !== "" && content !== "",
             });
       replaceState(
         view,

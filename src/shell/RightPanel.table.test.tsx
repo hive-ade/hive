@@ -175,7 +175,7 @@ test("a CSV file opens as its table and the button switches it to the text and b
     "2",
   ]);
   expect(body().querySelector(".table-note")?.textContent).toBe(
-    "Showing 2 of 12,000 rows Read-only: not all of the file was read. Edit it in the text.",
+    "Showing 2 of 12,000 rows · Read-only: not all of the file was read. Edit it in the text.",
   );
 
   fireEvent.click(toggle() as HTMLElement);

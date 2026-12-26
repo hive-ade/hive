@@ -12,20 +12,22 @@ import { type LineAsk, type OpenFile, useHive } from "../store";
 export type GutterLine = { line: number; side: LineSide };
 
 /**
- * The line at `height` (from the document's top) in `view`: a text line counts on the worktree
- * side; a line of a removed chunk (a unified diff's widget) on the base side, only when
- * `oldSide` (the diff's original is the base, not the disk's text). Null for anything else.
+ * The line at `height` (from the document's top) in `view`, and where it ends (`bottom`, from
+ * the same top): a text line counts on the worktree side; a line of a removed chunk (a unified
+ * diff's widget) on the base side, only when `oldSide` (the diff's original is the base, not the
+ * disk's text). Null for anything else.
  */
-export function lineAtHeight(
+function placeAtHeight(
   view: EditorView,
   height: number,
   oldSide: boolean,
-): GutterLine | null {
+): { at: GutterLine; bottom: number } | null {
   const block = view.lineBlockAtHeight(height);
   const parts: readonly BlockInfo[] = Array.isArray(block.type) ? block.type : [block];
   const part = parts.find((b) => height >= b.top && height < b.bottom) ?? parts[parts.length - 1];
   if (part.type === BlockType.Text) {
-    return { line: view.state.doc.lineAt(part.from).number, side: "worktree" };
+    const line = view.state.doc.lineAt(part.from).number;
+    return { at: { line, side: "worktree" }, bottom: part.bottom };
   }
   if (!oldSide || part.type !== BlockType.WidgetBefore) return null;
   const chunk = getChunks(view.state)?.chunks.find((c) => c.fromB === part.from && c.fromA < c.toA);
@@ -33,8 +35,21 @@ export function lineAtHeight(
   const original = getOriginalDoc(view.state);
   const first = original.lineAt(chunk.fromA).number;
   const count = original.lineAt(Math.max(chunk.fromA, chunk.endA)).number - first + 1;
-  const offset = Math.floor(((height - part.top) / part.height) * count);
-  return { line: first + Math.min(Math.max(offset, 0), count - 1), side: "base" };
+  const under = Math.floor(((height - part.top) / part.height) * count);
+  const offset = Math.min(Math.max(under, 0), count - 1);
+  return {
+    at: { line: first + offset, side: "base" },
+    bottom: part.top + ((offset + 1) / count) * part.height,
+  };
+}
+
+/** The line at `height` in `view` (see {@link placeAtHeight}). */
+export function lineAtHeight(
+  view: EditorView,
+  height: number,
+  oldSide: boolean,
+): GutterLine | null {
+  return placeAtHeight(view, height, oldSide)?.at ?? null;
 }
 
 /**
@@ -47,10 +62,12 @@ export function lineMenu(f: OpenFile, oldSide: boolean): Extension {
     const open = (event: MouseEvent) => {
       const target = event.target as Element;
       if (!target.closest(".cm-gutters")) return;
-      const at = lineAtHeight(view, event.clientY - view.documentTop, oldSide);
-      if (!at) return;
+      const place = placeAtHeight(view, event.clientY - view.documentTop, oldSide);
+      if (!place) return;
       event.preventDefault();
-      const ask: LineAsk = { ...f, ...at, x: event.clientX, y: event.clientY };
+      // Under the line asked about (35.1): the answer opens there and never covers that line.
+      const y = place.bottom + view.documentTop;
+      const ask: LineAsk = { ...f, ...place.at, x: event.clientX, y };
       useHive.setState({ lineMenu: ask, provenance: null });
     };
     view.dom.addEventListener("contextmenu", open);

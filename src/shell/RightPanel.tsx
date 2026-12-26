@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import {
   ChatTextIcon,
   ClockCounterClockwiseIcon,
@@ -65,6 +66,7 @@ import {
   renderedShown,
   setDiffBase,
   setEditing,
+  setEditorNotice,
   setOpenFile,
   setRendered,
   setRightPanel,
@@ -1431,6 +1433,20 @@ export function closeFile(f: OpenFile): void {
 const usePane = <T,>(own: OpenFile | undefined, read: (s: HiveState) => T) =>
   useHive((s) => read(own ? paneState(s, own) : s));
 
+/** A file's body until the service answers (motion.md: loading is a line of text, at once). */
+const LOADING = <div className="hint file-why">Loading…</div>;
+
+/**
+ * Puts the focus in the file view `el`: its editor; without one the view itself, or its first
+ * action when it is alone (only a pane of a pair takes the focus). By CodeMirror's own `focus`:
+ * on the element's, WebKit scrolls the text to the caret, `preventScroll` or not.
+ */
+function focusFile(el: HTMLElement) {
+  const editor = EditorView.findFromDOM(el);
+  const view = el.dataset.pane ? el : el.querySelector<HTMLElement>("button:not([disabled])");
+  (editor ?? view)?.focus();
+}
+
 /**
  * The open file's header and, under it, its diff against HEAD when it is among the changes,
  * else its text (CodeMirror, `src/viewer/`), shown in the open file's tab of the terminal area
@@ -1479,7 +1495,7 @@ export function FileView(props: {
   useEffect(() => {
     const el = section.current;
     if (!focused || !el || el.contains(document.activeElement)) return;
-    (el.querySelector<HTMLElement>(".cm-content") ?? el).focus();
+    focusFile(el);
   }, [focused]);
   if (openFile?.worktree !== worktree) return null;
   const why = text && notice(text);
@@ -1506,7 +1522,15 @@ export function FileView(props: {
         <span className="status-letter" data-status={file && STATUS[file.status].letter}>
           {file && STATUS[file.status].letter}
         </span>
-        <span className="path">{openFile.path}</span>
+        <span
+          className="path"
+          title={file?.old_path ? `${file.old_path} → ${openFile.path}` : openFile.path}
+        >
+          <bdi>
+            {file?.old_path && <span className="path-from">{`${file.old_path} → `}</span>}
+            {openFile.path}
+          </bdi>
+        </span>
         {file && <Counts added={file.added} removed={file.removed} />}
         {edit && change && (
           <button
@@ -1616,11 +1640,30 @@ export function FileView(props: {
       {edit && change && !asTable && !rendered && (
         <CodeStatusLine worktree={worktree} path={openFile.path} />
       )}
-      {editorNotice && <div className="files-error">{editorNotice}</div>}
+      {editorNotice && (
+        <div className="file-notice">
+          <div className="files-error" role="alert">
+            {editorNotice}
+          </div>
+          <button
+            type="button"
+            className="ghost"
+            aria-label="Dismiss"
+            title="Dismiss"
+            onClick={() => {
+              setEditorNotice(null);
+              // Its button goes with it: the focus goes back to the file (35.1).
+              focusFile(section.current as HTMLElement);
+            }}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+      )}
       <div className="file-view-body">
         {edit && (asTable || (rendered && !page)) && <BufferNotes edit={edit} />}
         {asTable ? (
-          table && (
+          table ? (
             <EditableTable
               key={`${worktree}\n${openFile.path}`}
               table={table}
@@ -1629,44 +1672,49 @@ export function FileView(props: {
                 why ? "Read-only: this file has no text to edit." : change ? null : VIEWER_READ_ONLY
               }
             />
+          ) : (
+            LOADING
           )
         ) : rendered && page ? (
           <PagePreview media={page} path={openFile.path} />
         ) : rendered ? (
           why ? (
-            <div className="hint">{why}</div>
+            <div className="hint file-why">{why}</div>
+          ) : // Once there is text to render, so its kept scroll fits in it (21.3).
+          edit || text ? (
+            <RenderedView
+              file={openFile}
+              text={edit ? edit.doc.toString() : (text?.content ?? "")}
+            />
           ) : (
-            // Once there is text to render, so its kept scroll fits in it (21.3).
-            (edit || text) && (
-              <RenderedView
-                file={openFile}
-                text={edit ? edit.doc.toString() : (text?.content ?? "")}
-              />
-            )
+            LOADING
           )
         ) : edit && change ? (
           <EditView key={`${worktree}\n${openFile.path}`} edit={edit} />
         ) : edit ? (
-          text && <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={false} />
-        ) : (
+          // A Viewer of a joined Hive (29.13c): its text, said to be read-only as the table is.
+          text && (
+            <>
+              <div className="hint">{VIEWER_READ_ONLY}</div>
+              <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={false} />
+            </>
+          )
+        ) : text?.media && !page ? (
+          // An image or a PDF (24.2, 24.3) shows as itself, not as its text or diff.
+          <MediaView media={text.media} path={openFile.path} />
+        ) : why ? (
+          <div className="hint file-why">{why}</div>
+        ) : text ? (
           <>
             {external ? (
               <div className="hint">Read-only: outside the worktree.</div>
             ) : (
               !file && <div className="hint">No changes in this file.</div>
             )}
-            {text?.media && !page ? (
-              // An image or a PDF (24.2, 24.3) shows as itself, not as its text or diff.
-              <MediaView media={text.media} path={openFile.path} />
-            ) : (
-              <>
-                {why && <div className="hint">{why}</div>}
-                {text && !why && (
-                  <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={!!file} />
-                )}
-              </>
-            )}
+            <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={!!file} />
           </>
+        ) : (
+          LOADING
         )}
       </div>
     </section>

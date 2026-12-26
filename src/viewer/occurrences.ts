@@ -1,3 +1,4 @@
+import { completionStatus } from "@codemirror/autocomplete";
 import { SearchQuery } from "@codemirror/search";
 import {
   EditorSelection,
@@ -53,13 +54,18 @@ const inside = (ranges: readonly CodeRange[], pos: number) =>
 
 const mark = Decoration.mark({ class: "cm-occurrence" });
 
+/** Whether the completion's list is open. */
+const completing = (state: EditorState) => completionStatus(state) === "active";
+
 /**
  * The occurrences painted: gone once the text changes or the cursor leaves them (a new answer
- * comes after the cursor rests again).
+ * comes after the cursor rests again), and while the completion's list is open: it is about the
+ * word being written, not the one marked (35.1).
  */
 export const shownOccurrences = StateField.define<Shown | null>({
   create: () => null,
   update(value, tr) {
+    if (completing(tr.state)) return null;
     for (const e of tr.effects) if (e.is(setShown)) return e.value;
     if (!value || tr.docChanged) return null;
     const { main } = tr.state.selection;
@@ -137,11 +143,10 @@ class Asker implements PluginValue {
   }
 
   update(u: ViewUpdate) {
-    if (u.docChanged || u.selectionSet) this.schedule();
+    const closed = completing(u.startState) && !completing(u.state);
+    if (u.docChanged || u.selectionSet || closed) this.schedule();
     const shown = u.state.field(shownOccurrences);
     if (shown !== u.startState.field(shownOccurrences)) this.draw(shown);
-    // A find bar opened or closed above it.
-    else if (!this.count.hidden) this.place();
   }
 
   /** Shows the count of `shown`, or hides it. */
@@ -149,18 +154,6 @@ class Asker implements PluginValue {
     const text = countText(shown);
     this.count.textContent = text;
     this.count.hidden = text === "";
-    this.place();
-  }
-
-  /** Puts the count under the top panels (the find bar) when one is open. */
-  place() {
-    this.view.requestMeasure({
-      key: this,
-      read: (view) => view.dom.querySelector<HTMLElement>(".cm-panels-top")?.offsetHeight ?? 0,
-      write: (top) => {
-        this.count.style.top = `${top}px`;
-      },
-    });
   }
 
   /** The cursor moved or the text changed: what was asked is no longer wanted. */
@@ -207,13 +200,19 @@ class Asker implements PluginValue {
 
 const theme = EditorView.theme({
   ".cm-occurrence": { backgroundColor: "color-mix(in srgb, var(--text) 16%, transparent)" },
+  // A small pane at the bottom right of the text, clear of its two scrollbars (35.1, as the in-pane
+  // bars of 34.2): at the top it covered the first lines, the conflict banner's edge and a
+  // completion beside them.
   ".cm-occurrence-count": {
     position: "absolute",
-    right: "var(--space-6)",
+    right: "var(--space-7)",
+    bottom: "var(--space-7)",
     zIndex: "300",
     padding: "0 var(--space-3)",
-    borderRadius: "0 0 var(--radius) var(--radius)",
-    background: "var(--panel)",
+    border: "var(--border-w) solid var(--border-subtle)",
+    borderRadius: "var(--radius-md)",
+    background: "var(--raised)",
+    boxShadow: "var(--elevation-bar)",
     color: "var(--text-2)",
     fontFamily: "var(--font-sans)",
     fontSize: "var(--fs-meta)",
