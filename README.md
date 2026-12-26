@@ -39,33 +39,39 @@ You run the interactive `claude` in Hive's embedded terminals, and Hive shows wh
 
 <img src="docs/images/agent-states.png" alt="The sidebar: projects, worktrees and agents, each with its state, subagents and context usage" width="300" align="right">
 
-The sidebar tree is **Project → Worktree → Agent**. Each live subagent is one small, dim line under its agent: its state, its type, what it is doing and for how long (its own worktree, if any, as the tooltip). States come from Claude Code hooks:
+The sidebar tree is **Project → Worktree → Agent**. Each live subagent is one small, dim line under its agent: its state, its type, what it is doing and for how long (its own worktree, if any, as the tooltip). An agent's background commands are listed the same way. States come from Claude Code hooks, and each has its own hexagonal cell. In Hive's own themes color means one thing: **amber** needs you, **red** failed, and the rest stays neutral (One Dark and One Light use more colors).
 
-| State | Color | Meaning |
+| State | Cell | Meaning |
 |---|---|---|
-| waiting for permission | 🟡 yellow | a permission prompt is waiting for you |
-| waiting for plan approval | 🟡 yellow | a plan is waiting for your approval (`ExitPlanMode`) |
-| waiting for your answer | 🟡 yellow | a question is waiting for your answer (`AskUserQuestion`, an MCP form) |
-| error | 🔴 red | the turn failed (`StopFailure`) |
-| waiting for you | 🟠 orange | the turn ended, or the terminal went silent for 5 s (an interrupted turn fires no hook) |
-| working | 🔵 blue | a prompt or a tool call is running |
-| running subagents | 🟣 purple | the agent has subagents running |
-| idle | 🟢 green | the session started and nothing has happened yet |
-| ended | ⚪ grey | the session ended |
+| waiting for permission | amber, a bar | a permission prompt is waiting for you |
+| waiting for plan approval | amber, two lines | a plan is waiting for your approval (`ExitPlanMode`) |
+| waiting for your answer | amber, "?" | a question is waiting for your answer (`AskUserQuestion`, an MCP form) |
+| error | red, broken by a cross | the turn failed (`StopFailure`) |
+| waiting for you | amber, half filled | the turn ended, you interrupted it, or the terminal went silent (5 s by default, in **Settings → Agents**) |
+| running subagents | neutral, three cores | the agent has subagents running |
+| working | neutral, a breathing core | a prompt or a tool call is running |
+| idle | neutral, empty | the session started and nothing has happened yet |
+| ended | a dash | the session ended |
 
 The most urgent state wins: a subagent waiting for permission puts its agent in that state. A collapsed project or worktree shows the most urgent state inside it.
 
-**Pending bell.** Waiting for permission, a plan or an answer, error and waiting for you count as pending. The bell in the title bar shows how many agents are pending; clicking it or pressing **F8** (also **⇧⌘J** on macOS) jumps to the next one.
+**Pending bell.** Waiting for permission, a plan or an answer, error and waiting for you count as pending. The bell in the title bar shows how many pending agents you have not seen yet; clicking it opens the list of pending agents and past alerts. **F8** (also **⇧⌘J** on macOS) jumps to the next pending agent.
 
-**Notifications.** A short tone when an agent enters a pending state, and an OS notification when an agent finishes its turn. Interrupting an agent yourself never alerts. No notification (and no pending count) when Hive has focus and that agent's terminal is the one you are looking at.
+**Notifications.** A short tone when an agent enters a pending state, and an OS notification when it finishes its turn or needs an answer from you. A long command that ends in a terminal alerts too. Interrupting an agent yourself never alerts. No notification (and no pending count) when Hive has focus and that agent's terminal is the one you are looking at. On macOS the Dock icon and a menu bar icon also show what is pending.
+
+**Plan usage.** A ring in the status bar shows how much of the Claude plan's 5-hour window the space's account has used; its tooltip adds the weekly one.
 
 <br clear="right">
 
 ### Terminals and worktrees
 
-**Embedded terminals.** xterm.js tabs, grouped per worktree: the tab bar shows the selected worktree's terminals. A tab running Claude shows the agent's state and the session name Claude gave it. Any number of terminals; only visible ones use WebGL. Pin a tab (its right-click menu, or **Pin the tab** in the command palette) so it is not closed by accident: a pin replaces its ×, and ⌘W, the palette and its menu leave it open until you unpin it. Pinned chats and files stay pinned after a restart.
+**Embedded terminals.** xterm.js tabs, grouped per worktree: the tab bar shows the selected worktree's terminals and open files, and two can sit side by side in a split. A tab running Claude shows the agent's state and the session name Claude gave it. Any number of terminals; only visible ones use WebGL. Pin a tab (its right-click menu, or **Pin the tab** in the command palette) so it is not closed by accident: a pin replaces its ×, and ⌘W, the palette and its menu leave it open until you unpin it. Pinned chats and files stay pinned after a restart.
 
-**Worktrees.** Create one from any local or remote branch. Hive follows Claude Code's convention (`.claude/worktrees/<name>/`, branch `worktree-<name>`, the same as `claude -w <name>`) and copies the files listed in `.worktreeinclude`. The new worktree can open a terminal with `claude` already started. Worktrees created by `claude -w` or by subagents in Hive's terminals go through Hive too, and disappear from the sidebar when Claude removes them. Right-click a worktree to rename it, delete it, open a terminal there, copy its path or open its folder.
+**Worktrees.** Create one from any local or remote branch. Hive follows Claude Code's convention (`.claude/worktrees/<name>/`, branch `worktree-<name>`, the same as `claude -w <name>`) and copies the files listed in `.worktreeinclude`. The new worktree can open a terminal with `claude` already started. Worktrees created by `claude -w` or by subagents in Hive's terminals go through Hive too, and disappear from the sidebar when Claude removes them. Right-click a worktree to open a terminal there, run a script, push it, review it in a new worktree, copy its path, open its folder, rename it or delete it.
+
+**Projects.** A project is a git repository, a folder holding several repositories (shown as a group), or a plain folder without git. Hive can also create a new one.
+
+**Scripts and ports.** The Scripts view runs the project's scripts and those of its `package.json`, `Taskfile` or `Makefile`, each in a terminal. Every worktree gets its own block of ports (`PORT` and `HIVE_PORT` in its terminals), so dev servers do not collide, and the view can preview the running server. A project can also have a setup script, run in each new worktree, and an archive script, run before one is deleted.
 
 **Jujutsu.** In a colocated jj repository (`.jj/` beside `.git`), whose main worktree jj keeps detached, worktrees are compared with the first of the `main`, `master` or `trunk` branches jj exports, and the main worktree's commit box notes that jj rewrites git's index there: commit with jj. Hive never runs `jj`.
 
@@ -75,9 +81,19 @@ The most urgent state wins: a subagent waiting for permission puts its agent in 
 
 ### Review what the agents changed
 
-**Files, diff and editor.** The side panel (Files | Diff | Comments | Scripts | PRs | Actions | Sessions) shows the worktree's files and git changes, updated live while the agent works. Files open in CodeMirror 6 with a read-only diff against `HEAD`, or against where the worktree's branch left the main branch. You can edit and save: the save is refused if the file changed on disk since you opened it, and a clean buffer reloads by itself. File search by name or content.
+**Files, diff and editor.** The side panel (Files | Diff | Comments | Scripts | References | PRs | Actions | Sessions) shows the worktree's files and git changes, updated live while the agent works. Files open in CodeMirror 6; a changed one opens as a read-only diff, and **Edit** switches it to editable text. A save is refused if the file changed on disk since you opened it, and a clean buffer reloads by itself. Search files by name or content. Markdown and HTML have a preview, images and PDFs open in the app, and CSV, TSV and Excel or OpenDocument sheets open as tables.
 
-**Code references.** Select lines in the viewer or the diff and press **Ctrl+Shift+L**: Hive types `@src/checkout/validators.ts (lines 44–46)` into an agent of that worktree (no Enter; with several agents the file view's button lets you pick one).
+**Compare with what matters.** Diff against `HEAD`, where the branch left the main branch, an agent's last turn, or any commit. Mark files as **seen** as you go: a file that changes afterwards is unseen again.
+
+**Comments for the agent.** Select lines and press **Ctrl+Shift+M** (**⇧⌘M**) to leave a review comment. Comments follow their lines as the file changes; send one, or all the open ones, to an agent of that worktree. Hive pastes them into its terminal and you press Enter. **Ctrl+Shift+L** (**⇧⌘L**) types just a reference to the lines, such as `@src/checkout/validators.ts (lines 44–46)`.
+
+**Review worktrees.** **Review in a new worktree…** opens a branch's work in a worktree of its own, where you can try and fix things without touching the original, then bring the changes back or discard them.
+
+**Who wrote this line?** Right-click a line's gutter to see which agent session wrote it, as far as Hive recorded.
+
+**Commit and push.** Stage files, commit and push from the Diff view. It happens only when you click: Hive never asks an agent to commit or push.
+
+**Code intelligence.** Hover, completion, diagnostics, go to definition, references and symbols, from the project's own language server. See [Code intelligence](#code-intelligence).
 
 ### Pull requests and GitHub Actions
 
@@ -86,19 +102,21 @@ The most urgent state wins: a subagent waiting for permission puts its agent in 
   <img src="docs/images/command-palette.png" alt="The command palette with every command and its shortcut" width="49%">
 </p>
 
-**Pull requests and Actions.** The side panel's PRs view lists your pull requests and those waiting for your review, through the GitHub CLI (`gh`) with the space's account: details, checks, reviews, ready, merge, close, check out into a new worktree, or create one from a worktree's branch. The Actions view lists the latest workflow runs, their jobs and the end of a failed job's log, and re-runs or cancels a run. The sidebar shows each worktree's pull request and latest run.
+**Pull requests and Actions.** The side panel's PRs view lists your pull requests and those waiting for your review, through the GitHub CLI (`gh`) with the space's account: details, checks, reviews, ready, merge, close, check out into a new worktree, or create one from a worktree's branch (pushing it first if needed). The Actions view lists the latest workflow runs, their jobs and the end of a failed job's log, re-runs or cancels a run, and starts a workflow that can be run by hand. The sidebar shows each worktree's pull request and latest run.
 
-**Command palette.** Every command, agent, worktree and text in files is one shortcut away (**⇧⌘P** / **Ctrl+Shift+P**).
+**Command palette.** Every command, agent, worktree and text in files is one shortcut away (**⇧⌘P** / **Ctrl+Shift+P**); `@` lists the open file's symbols.
 
 ### And more
 
-- **Spaces.** Group projects into spaces (work, personal), each with its own identity for the terminals opened in it: Claude config folder, git name and email, GitHub CLI config folder and account.
+- **Spaces.** Group projects into spaces (work, personal), each with its own identity for the terminals opened in it: Claude account, git name and email, GitHub account.
+- **Claude accounts.** Keep several accounts logged in at once and choose one per space. Every account can share your `~/.claude/CLAUDE.md`.
 - **Remote hosts.** On macOS, run agents on remote Linux machines over ssh, beside your local ones; they keep running when the link drops. See [Remote hosts](#remote-hosts).
 - **Sharing.** Share a remote host's Hive with named teammates, with Owner, Collaborator and Viewer roles. See [Sharing a remote Hive](#sharing-a-remote-hive).
 - **Add project with a folder browser.** With the service in WSL you can pick a WSL folder or a Windows one (under `/mnt/c`; slower, and without live file updates); with it on Windows, any Windows folder (`C:\...`).
-- **Auto-update.** On start Hive checks GitHub for a newer release and shows **Update to vX** in the title bar.
+- **Auto-update.** Hive finds and downloads new releases by itself, and restarts when you say so. See [Updates](#updates).
+- **Your shortcuts.** Change any of them in **Settings → Keyboard**.
 - **Themes.** Hive Dark and Hive Light, or One Dark and One Light, following the system or chosen in the settings, with a color-blind diff palette; or your own, a small JSON file applied as you save it. See [Themes](docs/themes.md).
-- **Plugins.** Add languages, themes, language servers, commands, views, status bar items and layout changes; a plugin's code is a WebAssembly component that gets only the permissions you grant it. See [Plugins](docs/plugins.md) to write one.
+- **Plugins.** Add languages, themes, language servers, commands, views, status bar items and layout changes; a plugin's code is a WebAssembly component that gets only the permissions you grant it, and runs in the macOS app only. See [Plugins](docs/plugins.md) to write one.
 
 ## Platforms and requirements
 
@@ -121,7 +139,7 @@ Download the latest release from [GitHub Releases](https://github.com/hive-ade/h
 
 ### Windows
 
-1. Run `Hive_<version>_x64-setup.exe` (releases before 0.1.2 name it `hive_<version>_x64-setup.exe`).
+1. Run `Hive_<version>_x64-setup.exe`.
 2. The installer is not signed, so SmartScreen may block it: click **More info → Run anyway**.
 3. On first launch Hive asks where its service runs if WSL is installed (see above), then starts it: in WSL it copies it to `~/.hive/bin/hive`, on Windows to `%LOCALAPPDATA%\hive\bin\hive.exe`. There is nothing to install by hand.
 
@@ -153,6 +171,10 @@ taskkill /F /IM hive.exe
 
 Hive looks for a newer release when it opens, every 30 minutes while it runs, when your Mac wakes, and from **Hive → Check for Updates…**. It downloads it at once (the title bar shows `Downloading vX… 42%`), then shows **Restart to update to vX**. Click it: Hive installs the update and restarts. If agents are running (they end with the restart) it asks first: **Update when they finish** waits until no agent is in the middle of a turn, then restarts by itself after a 10-second countdown you can stop with **Not now**; **Update now** restarts at once. Files with unsaved edits are named in that question, and in the one Hive asks before closing or quitting, so you can save them first (Hive saves nothing for you): while any is unsaved, the update waits (**Update when saved**). When another app is in front, the updated Hive opens without taking the focus; it says "Hive updated to vX" once. Quitting Hive with an update downloaded installs it on the way out. On macOS the update installs only when Hive runs from Applications (step 3 above); otherwise the button explains the move.
 
+### Uninstalling
+
+On macOS, **Hive → Uninstall Hive…** lists everything it will remove and moves it to the Trash; you can keep your settings, spaces and accounts. If the app no longer opens, `~/.hive/bin/hive uninstall` does the same from a terminal. On Windows, use the system's uninstaller, and with the service in WSL run `~/.hive/bin/hive uninstall` there too.
+
 ### Computer Use and screen recording
 
 A program in Hive's terminals, such as Claude Code's Computer Use, gets its macOS privacy permissions through Hive: macOS asks about Hive, not about the program, and only you can allow it.
@@ -167,6 +189,8 @@ A program in Hive's terminals, such as Claude Code's Computer Use, gets its macO
 
 ## Quick start
 
+The shortcuts below are Windows'; on macOS **Ctrl+Shift** is **⇧⌘**.
+
 1. **Add a project**: **Ctrl+Shift+O**, then pick the repository folder (with the service in WSL, choose `WSL` or `Windows` in the selector first).
 2. **Create a worktree**: **Ctrl+Shift+N**, give it a name (`^[a-z0-9][a-z0-9._-]*$`), pick the base branch and keep "Start claude in the terminal" ticked.
 3. **Work in the terminal** as usual. The agent appears in the sidebar under its worktree, with its state.
@@ -178,18 +202,24 @@ A program in Hive's terminals, such as Claude Code's Computer Use, gets its macO
 | Command palette | Ctrl+Shift+P | ⇧⌘P |
 | Worktree picker → new terminal | Ctrl+Shift+T | ⇧⌘T |
 | Split terminal | Ctrl+Shift+D | ⇧⌘D |
-| New worktree | Ctrl+Shift+N | ⇧⌘N |
-| Side panel's view (files, diff, sessions) | Ctrl+Shift+B | ⇧⌘B |
+| New terminal in this worktree | — | ⌘T |
+| Close the tab | — | ⌘W |
+| Search the terminal | Ctrl+Shift+F | ⌘F or ⇧⌘F |
+| New worktree | Ctrl+Shift+N | ⌘N or ⇧⌘N |
+| Show or hide the side panel's view | Ctrl+Shift+B | ⇧⌘B |
 | Add project | Ctrl+Shift+O | ⇧⌘O |
 | Send the selected lines to the terminal | Ctrl+Shift+L | ⇧⌘L |
+| Comment on the selected lines | Ctrl+Shift+M | ⇧⌘M |
+| Settings / keyboard shortcuts | Ctrl+, / Ctrl+Shift+/ | ⌘, / ⌘/ |
 | Copy / paste in the terminal | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |
 | Save (in the editor) | Ctrl+S | ⌘S |
 | Next / previous occurrence of the symbol under the cursor (in the editor) | F7 / Shift+F7 | F7 / ⇧F7 |
 | Go to definition / find all references (in the editor; or Ctrl+click / ⌘-click a name) | F12 / Shift+F12 | F12 / ⇧F12 |
+| Next / previous diagnostic (in the editor) | Alt+F8 / Alt+Shift+F8 | ⌥F8 / ⌥⇧F8 |
 | Show completions (in the editor; they also open as you type) | Ctrl+Space | ⌃Space |
 | Move in the tree | ↑ ↓ ← → Enter | ↑ ↓ ← → Enter |
 
-Every other key goes to the terminal untouched.
+These are the defaults; **Settings → Keyboard** lists every command and changes its keys. Every other key goes to the terminal untouched.
 
 ## Remote hosts
 
@@ -298,10 +328,11 @@ Windows                         WSL (or natively on Windows and macOS)
              └─ hooks ─► hive hook <event> ─────────────►└──────────────────────────────┘
 ```
 
-- One Rust binary, `hive`, is the service (`hive daemon`), the stdio relay the app runs (`hive bridge`), the hook receiver (`hive hook <event>`), a worktree CLI (`hive worktree create | list | remove`, `list --json`) and a read-only `hive agents [--json]` listing the live agents for scripts and status bars (exit code 3 when no service runs; shapes in [docs/architecture.md](docs/architecture.md#cli-output-2810)).
+- One Rust binary, `hive`, is the service (`hive daemon`), the stdio relay the app runs (`hive bridge`), the hook receiver (`hive hook <event>`), a worktree CLI (`hive worktree create | list | remove`, `list --json`), `hive badge <text>` (a label on the terminal's tab and agent), `hive plugin check | dev` for plugin authors, `hive uninstall`, and a read-only `hive agents [--json]` listing the live agents for scripts and status bars (exit code 3 when no service runs; shapes in [docs/architecture.md](docs/architecture.md#cli-output-2810)).
 - The app starts `hive bridge` (through `wsl.exe` with the service in WSL, `hive.exe` directly with it on Windows, where a named pipe replaces the Unix socket and terminals are Windows pseudoconsoles, `/bin/sh` on macOS). The bridge starts the daemon if needed; a version handshake refuses a mismatched pair. The daemon lives as long as the app connection: when the app closes, every terminal ends.
 - On macOS the app can also link to remote Linux hosts: it runs `ssh <alias>` with a fixed command that starts `~/.hive/bin/hive bridge --remote` there, one link per host, and the service on the host owns that host's terminals and agents and outlives a dropped link for the keep time (see [Remote hosts](#remote-hosts)).
 - Hive's terminals put a small `claude` wrapper first on `PATH`. It runs the real `claude` with `--settings <hive-hooks.json>`, which merges Hive's hooks with yours. Your global Claude Code settings are never touched, and `claude` outside Hive is unaffected.
+- Plugins' code runs in a second binary, `hive-plugins`, one process per plugin, never in the service or the window.
 - All domain logic is in Rust; the React frontend only renders what the service sends.
 
 Details: [`docs/architecture.md`](docs/architecture.md). Decisions: [`docs/hive.md`](docs/hive.md) (Portuguese).
@@ -315,11 +346,13 @@ Details: [`docs/architecture.md`](docs/architecture.md). Decisions: [`docs/hive.
 | `crates/hive` | The `hive` binary: daemon, bridge, hooks, terminals, worktrees, git, files, sessions |
 | `crates/hive-protocol` | Frame codec, control messages, handshake, event model; shared with the app |
 | `crates/hive-plugin` | The guest crate plugins' code is written with (see [Plugins](docs/plugins.md)) |
+| `crates/hive-plugins` | The `hive-plugins` binary: runs plugins' WebAssembly, checked against their permissions |
+| `plugins` | Example plugins |
 | `src-tauri` | The Tauri app (`hive-app`): spawns the bridge, relays frames to the UI, updater |
 | `src` | React + TypeScript UI; `src/transport/mock.ts` is an in-browser fake service |
 | `e2e` | Playwright specs against the mock transport |
-| `scripts` | `mac-dev.sh` (and its `mac-dev-runner.sh`), `gates.sh`, `ci.sh`, `release.sh`; `win-dev.sh` (Windows, frozen) |
-| `docs` | Decisions, architecture, UI reference, prototype |
+| `scripts` | `mac-dev.sh` (and its `mac-dev-runner.sh`), `gates.sh`, `ci.sh`, `release.sh`, `macos-bundle.sh`, `energy.sh` (what a running Hive costs); `win-dev.sh` (Windows, frozen) |
+| `docs` | Decisions, architecture, themes, plugins, UI reference, reviews, design spikes, history, prototype |
 
 ### Prerequisites
 
@@ -345,7 +378,7 @@ Code behind a Linux-only `cfg` is checked by [`ci.yml`](.github/workflows/ci.yml
 ### Running
 
 - **macOS app:** `scripts/mac-dev.sh` builds `target/debug/hive`, points the app's bridge at it (`HIVE_BRIDGE`) and runs `bun run tauri dev` (Vite on port 1420, hot reload); an edit under `crates/hive` rebuilds the service and restarts the app on it (`scripts/mac-dev-runner.sh`, the `--runner` of `tauri dev`). The dev service gets its own Hive folder (`~/.hive-dev`, or `HIVE_DEV_DIR`) and runtime folder (under `$TMPDIR`), through `HIVE_HOME` and `XDG_RUNTIME_DIR`, so it runs beside an installed Hive without sharing its service, settings, projects or hooks, and never takes the installed Hive's files. Its terminals inherit both variables.
-- **UI in a browser:** `bun run dev`, then open `http://localhost:1420`. Outside Tauri the mock transport stands in for the service. Scenarios: `?mock=empty`, `?mock=states` (every agent state), `?mock=mismatch`, `?mock=disconnected`, `?mock=update`, `?mock=load` (20-terminal load test).
+- **UI in a browser:** `bun run dev`, then open `http://localhost:1420`. Outside Tauri the mock transport stands in for the service. Scenarios: `?mock=empty`, `?mock=states` (every agent state), `?mock=mismatch`, `?mock=disconnected`, `?mock=remote` (a remote host), `?mock=guest` (a teammate's shared Hive), `?mock=choose` (the first run on Windows with WSL), `?mock=update`, `?mock=load` (20-terminal load test).
 - **Service only:** `cargo build -p hive` gives `target/debug/hive`.
 
 ### Windows (frozen, D17.0)
@@ -387,13 +420,13 @@ On a Linux host whose Chromium lacks `libnss3`/`libnspr4`, prefix `LD_LIBRARY_PA
 
 - 100% line coverage in Rust and in the frontend, plus mutation testing on the changed code. Excluded files are listed with their reasons in [`COVERAGE_EXCLUSIONS.md`](COVERAGE_EXCLUSIONS.md).
 - Integration tests run the real `hive` with a temporary `HOME`/`XDG_*` and a stand-in `claude`; they never touch your environment.
-- CI: [`ci.yml`](.github/workflows/ci.yml) runs every gate on each push, the diff's mutants in parallel shards ([`mutants.yml`](.github/workflows/mutants.yml)); [`mutants-full.yml`](.github/workflows/mutants-full.yml) tests every mutant of `main` weekly and opens an issue for the survivors. [`macos.yml`](.github/workflows/macos.yml) runs on every push to `main` and `task/*` branches (clippy, coverage and mutants of the macOS-only code, `bun test`, and a release bundle when the change can affect it). [`release.yml`](.github/workflows/release.yml) runs on `v*` tags.
+- CI: [`ci.yml`](.github/workflows/ci.yml) runs the gates a push needs (none for a docs-only branch), the diff's mutants in parallel shards ([`mutants.yml`](.github/workflows/mutants.yml)); [`mutants-full.yml`](.github/workflows/mutants-full.yml) tests every mutant of `main` weekly and opens an issue for the survivors. [`macos.yml`](.github/workflows/macos.yml) runs on every push to `main` and `task/*` branches (clippy, coverage and mutants of the macOS-only code, `bun test`, and a release bundle when the change can affect it). [`audit.yml`](.github/workflows/audit.yml) looks for known vulnerabilities in the dependencies weekly. [`release.yml`](.github/workflows/release.yml) runs on `v*` tags.
 
 ### Releasing
 
 ```sh
-scripts/release.sh 0.1.3          # bumps every manifest, commits and tags v0.1.3
-git push origin main v0.1.3       # starts release.yml
+scripts/release.sh 0.41.0         # bumps every manifest, commits and tags v0.41.0
+scripts/ci.sh push v0.41.0        # pushes main and the tag, which starts release.yml
 ```
 
 The release workflow first checks that the `ci` and `macos` runs of the tagged commit (or of its parent, for the version bump) are green (`scripts/ci.sh green main` checks the same before tagging; `windows` is optional). It then builds the Linux `hive` and bundles it into the Windows NSIS installer, then builds the macOS `.dmg` with the macOS `hive` inside, and beside it `hive-linux-x86_64` and `hive-linux-aarch64`, the static musl `hive` a remote Linux host runs (`.github/workflows/linux-remote.yml`: built with `cargo zigbuild`, each run by `scripts/linux-smoke.sh` in a `debian:10` container; `ci.yml` and `macos.yml` do the same on every branch), signs the updater artifacts and publishes them with `latest.json`. The release and `latest.json` carry the same notes, from `scripts/release-notes.sh`: the `feat`, `fix`, `perf` and breaking commits since the previous tag, then the first-launch link, so a commit's subject is what users read. It needs the `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) repository secrets; the matching public key is in `src-tauri/tauri.conf.json`.
