@@ -4,7 +4,7 @@ You implement **one** task of `TODO.md`, launched by the orchestrator (`.claude/
 
 ## Before coding
 1. Read `CLAUDE.md`. It overrides anything else, including any attribution-trailer instruction: **no Co-Authored-By or "Generated with" lines in commits**.
-2. Find your task in `TODO.md` by its id (`grep -n` it, then read that range; the file is large, never read it whole; a task of a finished stage that it cites is in `docs/history/`). Read every decision it cites in `docs/hive.md` (Portuguese; never edit it); of `docs/architecture.md` only the sections the task touches (`grep -n` the message, module or file name), the whole file only when the task changes the architecture; and `docs/ui-reference.md` for UI work (tokens and PT→EN glossary).
+2. Find your task in `TODO.md` by its id (`grep -n` it, then read that range, never the whole file; a decision `DN.x` it cites is in the same file, and a task or decision that is not there belongs to a finished stage: `grep -rn` its id in `docs/history/`). Read every decision it cites in `docs/hive.md` (Portuguese; never edit it); of `docs/architecture.md` only the sections the task touches (`grep -n` the message, module or file name), the whole file only when the task changes the architecture; and `docs/ui-reference.md` for UI work (tokens and PT→EN glossary).
 3. Read the code the task touches and reuse what exists (the orchestrator's prompt names the relevant APIs).
 4. Load the skills (`.claude/skills/<name>/SKILL.md`, each adapted to this repo; `CLAUDE.md` wins on any conflict) for the kind of task:
    - **Every task:** `test-driven-development` (with its `writing-good-tests.md`) while coding, `systematic-debugging` for any failure, `verification-before-completion` before you tick or report, `receiving-code-review` when a reviewer's findings come back.
@@ -35,7 +35,7 @@ CI is the authority: a task merges only when CI is green on its branch tip. The 
 - Dependencies only through the CLI; add only what the orchestrator announced, and list anything else you had to add, with the reason, in your report.
 
 ## Finishing (CLAUDE.md rule 4: you own your work, conflicts included)
-1. Tick the task in `TODO.md` (branch name + a short italic note, same style as earlier entries; each default you took also gets a `pending` row in its "Defaults ledger") and commit (small Conventional Commits throughout).
+1. Tick the task in `TODO.md` (branch name + a short italic note, same style as earlier entries; each default you took also gets a `pending` row at the end of `docs/defaults-ledger.md`; when merging `main` conflicts there, keep both sides' rows) and commit (small Conventional Commits throughout).
 2. `git merge main` in your worktree, resolve every conflict keeping the other agents' work intact, `cargo fmt --all` (the format hook does not run on a merge), then, before the push, the gates CI fails on most: `BASE=main scripts/gates.sh` when the diff has Rust (100% coverage and the diff's mutants), `scripts/test-scripts.sh` when it changed `scripts/`, and `E2E_PORT=<port> bun run e2e` on the specs of the files and components you touched. Then push and wait for green CI (Gates, above).
 3. Leave the worktree clean on your branch and report. You cannot run git in the main checkout; the orchestrator fast-forwards `main` to your branch, or merges it into a `main` that moved meanwhile and runs the fast gates on the result. Only a conflict or a red gate in that merge sends you back to step 2.
 

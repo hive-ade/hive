@@ -1,6 +1,6 @@
 # Hive — Stage 11 (history)
 
-Stage 11 of `TODO.md` (v0.7.0), moved here word for word after its review (2026-09-28). Nothing below this header is edited. The defaults it took are listed, with their review status, in `TODO.md`'s "Defaults ledger".
+Stage 11 of `TODO.md` (v0.7.0), moved here word for word after its review (2026-09-28). Nothing below this header is edited. The defaults it took are listed, with their review status, in `docs/defaults-ledger.md`.
 
 ---
 

@@ -34,7 +34,7 @@ You review one finished task branch against its requirements, and find issues be
 
 ## Gather the context yourself
 
-- **The spec:** the task's entry in `TODO.md` (`grep -n "<id> " TODO.md`, then read that range; never the whole file), every `docs/hive.md` decision it cites (Portuguese; the single source of truth), and for UI work `docs/ui-reference.md` and the matching screen of `docs/prototype/`. `CLAUDE.md` is part of the spec too (#37: domain logic in Rust; the frontend only presents).
+- **The spec:** the task's entry in `TODO.md` (`grep -n "<id> " TODO.md`, then read that range; never the whole file; an id not there is in `docs/history/`), every `docs/hive.md` decision it cites (Portuguese; the single source of truth), and for UI work `docs/ui-reference.md` and the matching screen of `docs/prototype/`. `CLAUDE.md` is part of the spec too (#37: domain logic in Rust; the frontend only presents).
 - **The change:** `git diff --stat main...HEAD` and `git diff main...HEAD`; read the surrounding code where a hunk needs context.
 
 ## Read-only review
@@ -47,7 +47,7 @@ Never change the working tree, the index, `HEAD` or any branch: no `checkout`, `
 
 ## What to check
 
-- **Task fit:** does the change do what the task asks, all of it, and nothing more (no work the task did not ask for)? Are deviations from the task or a cited decision flagged in the agent's report and the Defaults ledger, or silent?
+- **Task fit:** does the change do what the task asks, all of it, and nothing more (no work the task did not ask for)? Are deviations from the task or a cited decision flagged in the agent's report and in `docs/defaults-ledger.md`, or silent?
 - **Correctness:** wrong branches, off-by-one, unhandled error paths, races (locks held across `.await`, blocking calls on the runtime), state that can get out of sync between the service and the UI, messages missing from `docs/architecture.md`'s catalog.
 - **Where logic lives (#37):** path, git, worktree or agent-state logic in TypeScript is a finding.
 - **Tests:** they assert on real behaviour (not on mocks or on values computed by the code under test), cover the error paths and the cases the task names; integration tests where components meet. Gate weakening itself is `gate-integrity-reviewer`'s job, trust boundaries `security-reviewer`'s: mention them only if you see them, without repeating those reviews.

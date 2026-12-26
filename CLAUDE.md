@@ -10,7 +10,8 @@ Hive is a desktop companion for Claude Code agents: a Tauri app (macOS, the main
 |---|---|
 | `docs/hive.md` | Single source of truth for every decision (Portuguese). **Never edit it.** |
 | `TODO.md` | The work plan. Do the next unchecked task only; stop at every ⏸ checkpoint |
-| `docs/history/` | Finished stages of `TODO.md`, word for word (reference; open tasks stay in `TODO.md`) |
+| `docs/history/` | Finished stages of `TODO.md`, word for word (reference; open tasks stay in `TODO.md`). A task or decision id not in `TODO.md` is here: `grep -rn "<id>" docs/history/` |
+| `docs/defaults-ledger.md` | The defaults tasks took and their review status; a new one is a `pending` row at the end of its table. Large: `grep` it, never read it whole |
 | `docs/prototype/` | The human's prototype: look, layout, states, glossary. Read-only. Shortcuts follow `docs/hive.md` #35, not the prototype |
 | `COVERAGE_EXCLUSIONS.md` | Approved coverage exclusions (created when the first one is approved) |
 | `.claude/skills/stage/` | How to develop a whole stage: the orchestrator procedure (`SKILL.md`, `/stage <N>`) and the brief every task agent follows (`task-brief.md`) |
