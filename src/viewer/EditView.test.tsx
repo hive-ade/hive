@@ -146,6 +146,19 @@ test("a clean buffer follows the disk; a dirty one shows the conflict banner", (
   expect(dirty()).not.toBeNull();
 });
 
+test("only a text on disk looked at with View diff counts as shown after Keep mine (37.12)", () => {
+  editing();
+  const shown = () => useHive.getState().edit?.shown;
+  type("mine\n");
+  act(() => answer("agent\n"));
+  fireEvent.click(button("Keep mine"));
+  expect(shown()).toBe("v:one\n");
+  act(() => answer("agent 2\n"));
+  fireEvent.click(button("View diff"));
+  fireEvent.click(button("Keep mine"));
+  expect(shown()).toBeUndefined();
+});
+
 test("a changed file switches between its diff and editable text", () => {
   spyOn(transport, "saveFile").mockImplementation(async () => {});
   apply({

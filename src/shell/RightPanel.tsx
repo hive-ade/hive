@@ -1035,11 +1035,11 @@ export function markSeen(changes: Changes, paths: string[], seen: boolean, shown
 }
 
 /**
- * The version of the text on view (37.12): its buffer's, or the last answer's; empty for a file
- * shown as gone. Undefined when none is shown (not read yet, too large to be).
+ * The version of the text on view (37.12): its buffer's (after "Keep mine", not one never looked
+ * at), or the last answer's; empty for a file shown as gone. Undefined when none is shown (not read yet, too large to be).
  */
 export function shownVersion(text: FileText | null, edit: EditBuffer | null): string | undefined {
-  if (edit) return edit.version ?? "";
+  if (edit) return (edit.shown === undefined ? edit.version : edit.shown) ?? "";
   if (!text || text.error || (text.too_large && text.version === null)) return undefined;
   return text.version ?? "";
 }
