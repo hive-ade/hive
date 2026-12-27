@@ -8,9 +8,9 @@ import { ContextMenu } from "./WorktreeMenu";
 const closeMenu = () => openAgentMenu(null);
 
 /**
- * What a menu offers for an agent that waits (36.9): keep it pending (one that is already is not
- * offered it), be reminded of it, or cancel its reminder. Nothing while it works; `divided` puts a
- * line after them, for a menu with more. The service does each (#37).
+ * What a menu offers for an agent that waits (36.9): keep it pending or stop, be reminded of it,
+ * or cancel its reminder. Nothing while it works; `divided` puts a line after them, for a menu
+ * with more. The service does each (#37).
  */
 export function RemindItems(props: { agent: string; onClose: () => void; divided?: boolean }) {
   const { agent, onClose } = props;
@@ -20,20 +20,18 @@ export function RemindItems(props: { agent: string; onClose: () => void; divided
     onClose();
     markAgent(agent, mark());
   };
-  const { pending, remind_at } = status;
+  const { kept, remind_at } = status;
   return (
     <>
-      {!pending && (
-        <button
-          type="button"
-          role="menuitem"
-          title="It counts as pending until its state changes"
-          onClick={item(() => ({ kind: "keep" }))}
-        >
-          <BellRingingIcon {...ICON} />
-          Keep pending
-        </button>
-      )}
+      <button
+        type="button"
+        role="menuitem"
+        title={kept ? undefined : "It counts as pending, seen or not, until its state changes"}
+        onClick={item(() => ({ kind: kept ? "clear" : "keep" }))}
+      >
+        {kept ? <BellSlashIcon {...ICON} /> : <BellRingingIcon {...ICON} />}
+        {kept ? "Stop keeping pending" : "Keep pending"}
+      </button>
       {REMIND_CHOICES.map(({ label, at }) => (
         <button
           key={label}

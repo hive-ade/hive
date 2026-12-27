@@ -102,6 +102,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     activity: true,
     since_ms: true,
     background: true,
+    kept: true,
     remind_at: true,
   },
   background_finished: {
