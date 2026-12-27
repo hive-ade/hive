@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { openModal, scriptsOf, select, useHive } from "../store";
 import {
   openClaude,
@@ -8,7 +8,8 @@ import {
   showOpenFailure,
 } from "../terminals";
 import { transport } from "../transport";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, Fact } from "../ui/Dialog";
+import { rowId } from "../ui/Picker";
 import { Select } from "../ui/Select";
 import { BranchIcon, CheckIcon } from "./icons";
 
@@ -67,6 +68,7 @@ export function NewWorktreeDialog() {
     ...(remote.length ? [{ head: "Remote" }, ...remote.map((branch) => ({ branch }))] : []),
   ];
 
+  const listId = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const virtual = useVirtualizer({
     count: rows.length,
@@ -74,6 +76,9 @@ export function NewWorktreeDialog() {
     estimateSize: (i) => ("head" in rows[i] ? 22 : 24),
     overscan: 6,
   });
+
+  // The base's row: a branch both local and remote is its first.
+  const at = rows.findIndex((r) => "branch" in r && r.branch === base);
 
   // The service created the worktree: run the project's setup script in a terminal of its
   // own (6.8), open its terminal, select it, and close unless the service had something to
@@ -101,6 +106,23 @@ export function NewWorktreeDialog() {
     ? number !== null && !failed
     : name !== "" && check?.error === null && !failed;
 
+  // What will exist: nothing of a name the service refuses, which would never be.
+  const made = check?.folder && (name === "" || check.error === null) ? check : undefined;
+  const from = base ? `(from ${base})` : undefined;
+  const plan = fromIssue ? (
+    <>
+      <span>branch </span>
+      <span>named from the issue's number and title {from}</span>
+    </>
+  ) : (
+    <>
+      <Fact name="folder">{made ? made.folder : ""}</Fact>
+      <Fact name="branch" note={made && from}>
+        {made ? made.branch : ""}
+      </Fact>
+    </>
+  );
+
   return (
     <Dialog
       focus="input[name=name]"
@@ -111,7 +133,9 @@ export function NewWorktreeDialog() {
         else if (canCreate) void transport.createWorktree(project, name, base);
       }}
     >
-      <Dialog.Header>New worktree</Dialog.Header>
+      <Dialog.Header subject={projects.find((p) => p.id === project)?.name}>
+        New worktree
+      </Dialog.Header>
       {created ? (
         <Dialog.Body>
           <p className="created">
@@ -124,19 +148,22 @@ export function NewWorktreeDialog() {
           </ul>
         </Dialog.Body>
       ) : (
-        <Dialog.Body className="wide">
-          <fieldset className="segmented new-worktree-from" aria-label="Start from">
-            {[false, true].map((issueMode) => (
-              <button
-                type="button"
-                key={String(issueMode)}
-                aria-pressed={fromIssue === issueMode}
-                onClick={() => setFromIssue(issueMode)}
-              >
-                {issueMode ? "From issue" : "New branch"}
-              </button>
-            ))}
-          </fieldset>
+        <Dialog.Body>
+          <div className="field">
+            <span id="new-worktree-from">Start from</span>
+            <fieldset className="segmented" aria-labelledby="new-worktree-from">
+              {[false, true].map((issueMode) => (
+                <button
+                  type="button"
+                  key={String(issueMode)}
+                  aria-pressed={fromIssue === issueMode}
+                  onClick={() => setFromIssue(issueMode)}
+                >
+                  {issueMode ? "From issue" : "New branch"}
+                </button>
+              ))}
+            </fieldset>
+          </div>
           <div className="field">
             <span id="new-worktree-project">Project</span>
             <Select
@@ -193,6 +220,11 @@ export function NewWorktreeDialog() {
               <input
                 id="new-worktree-filter"
                 className="branch-filter"
+                role="combobox"
+                aria-expanded="true"
+                aria-autocomplete="list"
+                aria-controls={listId}
+                aria-activedescendant={at < 0 ? undefined : rowId(listId, at)}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -206,37 +238,54 @@ export function NewWorktreeDialog() {
                 autoComplete="off"
               />
               <kbd>↑↓</kbd>
-              <div className="branch-list" ref={scroller}>
-                {list && rows.length === 0 && (
-                  <div className="branch-empty">{list.error ?? "No branches found"}</div>
-                )}
+              {list && rows.length === 0 && (
+                <div className="branch-empty" role="status">
+                  {list.error ?? "No branches found"}
+                </div>
+              )}
+              <div
+                className="branch-list"
+                ref={scroller}
+                role="listbox"
+                id={listId}
+                aria-label="Branches"
+                hidden={list !== null && rows.length === 0}
+              >
                 <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
                   {virtual.getVirtualItems().map((item) => {
                     const row = rows[item.index];
                     const style = { transform: `translateY(${item.start}px)` };
                     if ("head" in row) {
                       return (
-                        <div key={row.head} className="branch-head" style={style}>
+                        <div
+                          key={row.head}
+                          className="branch-head"
+                          role="presentation"
+                          style={style}
+                        >
                           {row.head}
                         </div>
                       );
                     }
                     return (
-                      // Keyboard users move with ↑↓ in the filter, so rows stay out of the tab order.
-                      <button
-                        type="button"
-                        tabIndex={-1}
+                      // The filter keeps the focus and moves through them with ↑↓.
+                      // biome-ignore lint/a11y/useKeyWithClickEvents: as above.
+                      <div
                         key={row.branch}
+                        id={rowId(listId, item.index)}
+                        role="option"
+                        tabIndex={-1}
+                        aria-selected={row.branch === base}
                         className="branch-row"
-                        aria-pressed={row.branch === base}
                         style={style}
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => setPicked(row.branch)}
                       >
                         <BranchIcon />
                         <span className="branch-name">{row.branch}</span>
                         {row.branch === list?.current && <span className="badge">default</span>}
                         {row.branch === base && <CheckIcon />}
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -262,40 +311,15 @@ export function NewWorktreeDialog() {
               Start claude in the terminal
             </label>
           )}
-          <div className="plan">
-            {fromIssue ? (
-              <div>
-                <span className="plan-label">Branch: </span>
-                named from the issue's number and title
-                {base && <span className="plan-label"> (from {base})</span>}
-              </div>
-            ) : (
-              <>
-                <div>
-                  <span className="plan-label">Folder: </span>
-                  {check?.folder}
-                </div>
-                <div>
-                  <span className="plan-label">Branch: </span>
-                  {check?.branch}
-                  {base && <span className="plan-label"> (from {base})</span>}
-                </div>
-              </>
-            )}
-          </div>
         </Dialog.Body>
       )}
-      <Dialog.Footer>
+      <Dialog.Footer line={created ? undefined : plan}>
         {created ? (
-          <button type="submit" className="primary">
-            Close
-          </button>
+          <Dialog.Submit>Close</Dialog.Submit>
         ) : (
           <>
             <Dialog.Cancel />
-            <button type="submit" className="primary" disabled={!canCreate}>
-              Create worktree
-            </button>
+            <Dialog.Submit disabled={!canCreate}>Create worktree</Dialog.Submit>
           </>
         )}
       </Dialog.Footer>

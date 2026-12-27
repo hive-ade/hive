@@ -236,16 +236,16 @@ test("⋯ and a right click open a session's menu of actions", async () => {
   const name = "Checkout totals";
   actions(name);
   expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
-    "Resume in Worktree",
-    "Continue in New Session",
-    "Copy Resume Command",
-    "Open Log",
-    "Reveal Log",
-    "Open Working Directory",
+    "Resume in worktree",
+    "Continue in new session",
+    "Copy resume command",
+    "Open log",
+    "Reveal log",
+    "Open working directory",
     "Note…",
-    "Copy Session ID",
-    "Copy Log Path",
-    "Delete",
+    "Copy session ID",
+    "Copy log path",
+    "Delete…",
   ]);
   fireEvent.keyDown(menu() as HTMLElement, { key: "Escape" });
   pick("Note…", name);
@@ -254,7 +254,7 @@ test("⋯ and a right click open a session's menu of actions", async () => {
   expect(screen.getByText(`On the session ${name}`)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
-  pick("Copy Resume Command", name);
+  pick("Copy resume command", name);
   expect(writeText).toHaveBeenLastCalledWith(
     `cd '${checkout.cwd}' && claude --resume ${checkout.id}`,
   );
@@ -264,45 +264,45 @@ test("⋯ and a right click open a session's menu of actions", async () => {
   );
   act(() => apply({ type: "sessions", sessions: unquotable, error: null, truncated: false }));
   actions(name);
-  const copyItem = screen.getByRole("menuitem", { name: "Copy Resume Command" });
+  const copyItem = screen.getByRole("menuitem", { name: "Copy resume command" });
   expect(copyItem.hasAttribute("disabled")).toBe(true);
   expect(copyItem.getAttribute("title")).toBe("Command Prompt cannot quote this session's folders");
   fireEvent.keyDown(menu() as HTMLElement, { key: "Escape" });
   act(() => apply({ type: "sessions", sessions: MOCK_SESSIONS, error: null, truncated: false }));
-  pick("Copy Session ID", name);
+  pick("Copy session ID", name);
   expect(writeText).toHaveBeenLastCalledWith(checkout.id);
-  pick("Copy Log Path", name);
+  pick("Copy log path", name);
   expect(writeText).toHaveBeenLastCalledWith(checkout.log);
-  pick("Open Log", name);
-  pick("Reveal Log", name);
-  pick("Open Working Directory", name);
+  pick("Open log", name);
+  pick("Reveal log", name);
+  pick("Open working directory", name);
   expect(located.mock.calls).toEqual([
     [checkout.id, "log"],
     [checkout.id, "log"],
     [checkout.id, "folder"],
   ]);
-  pick("Delete", name);
+  pick("Delete…", name);
   expect(deleted).not.toHaveBeenCalled(); // Asked first (sessions.test.ts).
   fireEvent.click(screen.getByRole("button", { name: "Delete" })); // The Hive dialog.
   expect(deleted).toHaveBeenCalledWith(checkout.id);
 
   act(() => select(api.worktrees[1].id));
-  pick("Continue in New Session", "Refactor auth middleware");
+  pick("Continue in new session", "Refactor auth middleware");
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
   expect(open.mock.calls.at(-1)?.[0]).toEqual({ id: refactor.id, fork: true, cwd: refactor.cwd });
   act(() => select(shop.id));
-  pick("Resume in Worktree", untitled.id);
+  pick("Resume in worktree", untitled.id);
   expect(open.mock.calls.at(-1)?.[0]).toEqual({ id: untitled.id, fork: false, cwd: untitled.cwd });
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
   // Running outside Hive: neither resumed nor deleted here; a new session from it is fine.
   act(() => select(shop.worktrees[1].id));
   actions("Fix the login redirect");
-  const resumeItem = screen.getByRole("menuitem", { name: "Resume in Worktree" });
+  const resumeItem = screen.getByRole("menuitem", { name: "Resume in worktree" });
   expect([resumeItem.hasAttribute("disabled"), resumeItem.title]).toEqual([true, ""]);
-  const removeItem = screen.getByRole("menuitem", { name: "Delete" }) as HTMLButtonElement;
+  const removeItem = screen.getByRole("menuitem", { name: "Delete…" }) as HTMLButtonElement;
   expect([removeItem.disabled, removeItem.title]).toEqual([true, ""]);
-  const fork = screen.getByRole("menuitem", { name: "Continue in New Session" });
+  const fork = screen.getByRole("menuitem", { name: "Continue in new session" });
   expect(fork.hasAttribute("disabled")).toBe(false);
   fireEvent.keyDown(menu() as HTMLElement, { key: "Escape" });
 
@@ -322,8 +322,8 @@ test("⋯ and a right click open a session's menu of actions", async () => {
   const row = screen.getByText("Untitled session").closest("button") as HTMLElement;
   fireEvent.contextMenu(row, { clientX: 30, clientY: 40 });
   expect(useHive.getState().sessionMenu).toEqual({ session: untitled.id, x: 30, y: 40 });
-  expect(screen.getByRole("menuitem", { name: "Show Its Terminal" })).toBeDefined();
-  const remove = screen.getByRole("menuitem", { name: "Delete" }) as HTMLButtonElement;
+  expect(screen.getByRole("menuitem", { name: "Show its terminal" })).toBeDefined();
+  const remove = screen.getByRole("menuitem", { name: "Delete…" }) as HTMLButtonElement;
   expect([remove.disabled, remove.title]).toEqual([true, "End the session before deleting it"]);
   // The menu key has no pointer: under the row.
   fireEvent.keyDown(menu() as HTMLElement, { key: "Escape" });
@@ -432,11 +432,11 @@ test("a remote space's sessions: its running agent is live, and nothing opens it
   expect(running.dataset.live).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: `Actions for ${checkout.title}` }));
   const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
-  expect(items).not.toContain("Open Log");
-  expect(items).not.toContain("Reveal Log");
-  expect(items).not.toContain("Open Working Directory");
+  expect(items).not.toContain("Open log");
+  expect(items).not.toContain("Reveal log");
+  expect(items).not.toContain("Open working directory");
   expect(items).not.toContain("Continue in");
-  expect(items).toContain("Copy Session ID");
+  expect(items).toContain("Copy session ID");
 });
 
 const FIX_LOGIN = `${shop.id}/.claude/worktrees/fix-login`;

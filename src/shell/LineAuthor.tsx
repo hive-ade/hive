@@ -1,4 +1,3 @@
-import { UserCircleIcon } from "@phosphor-icons/react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { LineCommit, LineOrigin } from "../protocol";
 import {
@@ -11,7 +10,6 @@ import {
 } from "../provenance";
 import { ago } from "../sessions";
 import { useHive } from "../store";
-import { ICON } from "./icons";
 import { ContextMenu } from "./WorktreeMenu";
 
 // "Who wrote this line?" (27.5, spike §10): the line number menu, and the popover by the line
@@ -26,7 +24,6 @@ export function LineMenu() {
   return (
     <ContextMenu at={menu} label={`Line ${menu.line}`} onClose={closeMenu}>
       <button type="button" role="menuitem" onClick={() => whoWrote(menu)}>
-        <UserCircleIcon {...ICON} />
         Who wrote this line?
       </button>
     </ContextMenu>

@@ -61,6 +61,7 @@ export function App() {
   // The first run on Windows with WSL asks where the service runs before any starts (12.5.4).
   const asking = useHive((s) => s.appMode?.mode === null);
   const blocked = status === "version_mismatch" || status === "disconnected" || asking;
+  const inSettings = modal === "settings" && !blocked;
   return (
     <div className="app">
       <TitleBar />
@@ -82,7 +83,7 @@ export function App() {
         {under === "new-space" && !blocked && <SpaceDialog editing={false} />}
         {under === "edit-space" && !blocked && <SpaceDialog editing />}
         {modal === "silence-space" && !blocked && <SilenceDialog />}
-        {modal === "settings" && !blocked && <SettingsDialog />}
+        {inSettings && <SettingsDialog />}
         {modal === "remove-merged" && !blocked && <RemoveMergedDialog />}
         {modal === "palette" && !blocked && <Palette />}
         {modal === "themes" && !blocked && <Palette list="themes" />}
@@ -107,7 +108,8 @@ export function App() {
         {!blocked && <LinePopover />}
         <ConnectionBlock />
       </div>
-      <Toasts />
+      {/* Settings covers the window: its own shows them there (36.1). */}
+      {!inSettings && <Toasts />}
       <StatusBar />
     </div>
   );

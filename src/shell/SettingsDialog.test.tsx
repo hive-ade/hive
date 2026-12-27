@@ -67,7 +67,19 @@ const settings = () => useHive.getState().settings;
 const claudeRows = () =>
   screen.getByRole("region", { name: "Claude accounts" }).querySelectorAll(".account-row");
 const labels = () =>
-  [...document.querySelectorAll(".settings-body .field")].map((f) => f.textContent);
+  [...document.querySelectorAll(".settings-body .setting")].map((f) =>
+    ["label", ".field-help"].map((part) => f.querySelector(part)?.textContent).join(""),
+  );
+/** Each setting's key in the settings file, under its name (36.1). */
+const keys = () => [...document.querySelectorAll(".setting-key")].map((k) => k.textContent);
+/** A setting of a few fixed options (36.1): each a button, the one chosen pressed. */
+const segments = (name: string) => within(screen.getByRole("group", { name }));
+const choose = (name: string, option: string) =>
+  fireEvent.click(segments(name).getByRole("button", { name: option }));
+const chosen = (name: string) =>
+  segments(name)
+    .getAllByRole("button", { pressed: true })
+    .map((b) => b.textContent);
 
 test("Search settings has the app's clear button, which brings the section back", () => {
   open();
@@ -90,9 +102,6 @@ test("Ctrl+, opens it on the terminal section, focused on the search; Esc and Cl
   fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   const reopen = () => fireEvent.keyDown(document.body, { key: ",", ctrlKey: true });
-  reopen();
-  fireEvent.click(screen.getByTitle("Close (Esc)"));
-  expect(screen.queryByRole("dialog")).toBeNull();
   reopen();
   act(() => (screen.getByRole("dialog") as HTMLDialogElement).close());
   expect(useHive.getState().modal).toBeNull();
@@ -190,14 +199,12 @@ test("an empty default base is null: the project's current branch", async () => 
 
 test("selects save the cursor style and the theme", async () => {
   open();
-  const pick = (name: string, option: string) => {
-    fireEvent.mouseDown(screen.getByRole("combobox", { name }));
-    fireEvent.click(screen.getByRole("option", { name: option }));
-  };
-  pick("Cursor style", "Bar");
+  choose("Cursor style", "Bar");
   await waitFor(() => expect(settings().terminal.cursor_style).toBe("bar"));
+  expect(chosen("Cursor style")).toEqual(["Bar"]);
   section("Appearance");
-  pick("Theme", "One Light");
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Theme" }));
+  fireEvent.click(screen.getByRole("option", { name: "One Light" }));
   await waitFor(() => expect(settings().appearance.theme).toBe("one-light"));
   // The service then sends the theme to show.
   await waitFor(() => expect(shownTheme(useHive.getState())?.id).toBe("one-light"));
@@ -256,7 +263,10 @@ test("the Theme select: System, the built-ins, your themes, then each plugin's (
   open();
   section("Appearance");
   fireEvent.mouseDown(screen.getByRole("combobox", { name: "Theme" }));
-  const groups = screen.getAllByRole("group").map((g) => g.textContent);
+  const list = screen.getByRole("listbox", { name: "Theme" });
+  const groups = within(list)
+    .getAllByRole("group")
+    .map((g) => g.textContent);
   expect(groups).toEqual([
     "Built-inOne DarkOne LightHive DarkHive Light",
     "Your themesBroken (dark, 1 problem)Dusk (dark)",
@@ -443,15 +453,12 @@ test("a new theme's id is its name's letters and digits, lower case, joined by -
 test("the diff colors are saved, Standard by default (28.6)", async () => {
   open();
   section("Appearance");
-  const select = () => screen.getByRole("combobox", { name: "Diff colors" });
-  expect(select().textContent).toContain("Standard");
-  fireEvent.mouseDown(select());
-  fireEvent.click(screen.getByRole("option", { name: "Color-blind (blue and orange)" }));
+  expect(chosen("Diff colors")).toEqual(["Standard"]);
+  choose("Diff colors", "Color-blind");
   await waitFor(() => expect(settings().appearance.diff_colors).toBe("color-blind"));
   // The theme is left alone.
   expect(settings().appearance.theme).toBe("hive-dark");
-  fireEvent.mouseDown(select());
-  fireEvent.click(screen.getByRole("option", { name: "Standard" }));
+  choose("Diff colors", "Standard");
   await waitFor(() => expect(settings().appearance.diff_colors).toBe("standard"));
 });
 
@@ -486,17 +493,16 @@ test("the service setting shows only where WSL or Windows is offered, and asks b
 
 test("the shell is a setting only when the service runs natively on Windows", async () => {
   open();
-  expect(screen.queryByRole("combobox", { name: "Shell" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Shell" })).toBeNull();
   search("shell");
   expect(screen.getByText("No setting matches.")).toBeTruthy();
   search("");
   act(() => apply({ type: "app_mode", mode: "native", wsl: false }));
-  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Shell" }));
-  fireEvent.click(screen.getByRole("option", { name: "Git Bash" }));
+  choose("Shell", "Git Bash");
   await waitFor(() => expect(settings().terminal.shell).toBe("git_bash"));
   // Back on WSL: gone again.
   act(() => apply({ type: "app_mode", mode: "wsl", wsl: true }));
-  expect(screen.queryByRole("combobox", { name: "Shell" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Shell" })).toBeNull();
 });
 
 test("keeping the Mac awake is a setting on a Mac only, which says the lid still sleeps it (17.17)", async () => {
@@ -1131,8 +1137,9 @@ test("the service's refusal shows inline, and the typed text stays", async () =>
 test("the search lists every matching field across sections", () => {
   open();
   search("cursor");
-  expect(labels()).toEqual(["Cursor styleBlock", "Blinking cursor"]);
+  expect(labels()).toEqual(["Cursor style", "Blinking cursor"]);
   expect(screen.getByRole("button", { name: "Terminal" }).getAttribute("aria-current")).toBeNull();
+  expect(keys()).toEqual(["terminal.cursor_style", "terminal.cursor_blink"]);
   search("BRANCH");
   expect(labels()).toEqual(["Default base branchEmpty: the project's current branch."]);
   search("nothing like it");
@@ -1260,7 +1267,7 @@ test("the settings' search finds the Keyboard section by its name, or the comman
   // A field and no command: the field alone.
   search("cursor");
   expect(shown()).toEqual([]);
-  expect(labels()).toEqual(["Cursor styleBlock", "Blinking cursor"]);
+  expect(labels()).toEqual(["Cursor style", "Blinking cursor"]);
 });
 
 test("a recorded chord is added, saved as a change, and its terminal key named", async () => {
@@ -1447,16 +1454,14 @@ test("the service's problems show at the top with the settings file", () => {
 
 test("Option as Meta is a macOS setting, off by default, per Option key", async () => {
   open();
-  expect(screen.queryByRole("combobox", { name: "Option as Meta" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Option as Meta" })).toBeNull();
   cleanup();
   asMac();
   open();
-  const select = () => screen.getByRole("combobox", { name: "Option as Meta" });
-  expect(select().textContent).toContain("Off");
-  fireEvent.mouseDown(select());
-  fireEvent.click(screen.getByRole("option", { name: "Left Option" }));
+  expect(chosen("Option as Meta")).toEqual(["Off"]);
+  choose("Option as Meta", "Left Option");
   await waitFor(() => expect(settings().terminal.option_as_meta).toBe("left"));
-  expect(select().textContent).toContain("Left Option");
+  expect(chosen("Option as Meta")).toEqual(["Left Option"]);
 });
 
 test("Screen reader is off by default and turns on", async () => {

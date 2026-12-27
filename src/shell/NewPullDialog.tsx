@@ -44,11 +44,8 @@ export function NewPullDialog() {
         void transport.createPull(w.path, title, body, base, draft, to);
       }}
     >
-      <Dialog.Header>Create pull request</Dialog.Header>
+      <Dialog.Header subject={w.branch}>Create pull request</Dialog.Header>
       <Dialog.Body>
-        <p className="hint">
-          From <b>{w.branch}</b>.
-        </p>
         <div className="field">
           <label htmlFor="new-pull-title-input">Title</label>
           <input
@@ -99,9 +96,9 @@ export function NewPullDialog() {
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <button type="submit" className="primary" disabled={busy || !title.trim()}>
+        <Dialog.Submit disabled={busy || !title.trim()}>
           {busy ? "Creating…" : "Create"}
-        </button>
+        </Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );

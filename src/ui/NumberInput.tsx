@@ -3,7 +3,8 @@ import { CaretDownIcon, CaretUpIcon } from "@phosphor-icons/react";
 /**
  * A number field with increase/decrease buttons in the app's look, in place of the native spin
  * buttons (hidden in CSS). The buttons and ↑/↓ step by `step` within `min`–`max`; text that is
- * not a number steps from the nearer bound. `value` is the text, so a half-typed number stays.
+ * not a number steps from the nearer bound. `value` is the text, so a half-typed number stays;
+ * one the setting cannot be (outside the bounds, a fraction) is marked.
  */
 export function NumberInput(props: {
   id?: string;
@@ -31,6 +32,7 @@ export function NumberInput(props: {
         min={min}
         max={max}
         step={step}
+        aria-invalid={valid && !(Number.isInteger(n) && n >= min && n <= max)}
         value={value}
         spellCheck={false}
         autoComplete="off"

@@ -1,19 +1,4 @@
-import {
-  ArrowBendUpRightIcon,
-  CaretRightIcon,
-  CopyIcon,
-  DotsThreeIcon,
-  FileTextIcon,
-  FolderOpenIcon,
-  FolderSimpleIcon,
-  type Icon,
-  MagnifyingGlassIcon,
-  NoteIcon,
-  PlayIcon,
-  TerminalWindowIcon,
-  TrashIcon,
-  UserSwitchIcon,
-} from "@phosphor-icons/react";
+import { CaretRightIcon, DotsThreeIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { agentKey } from "../hosts";
@@ -457,7 +442,6 @@ function ContinueIn({ session, disabled }: { session: Session; disabled: boolean
           setOpen(true);
         }}
       >
-        <UserSwitchIcon {...ICON} />
         Continue in
         <CaretRightIcon className="submenu-caret" {...ICON} />
       </button>
@@ -495,7 +479,7 @@ export function SessionMenu() {
   if (!menu || !x) return null;
   // Running outside Hive: not resumed or deleted here, with no text.
   const outside = x.running && !live;
-  const item = (Shape: Icon, label: string, action: () => void, extra: object = {}) => (
+  const item = (label: string, action: () => void, extra: object = {}) => (
     <button
       type="button"
       role="menuitem"
@@ -505,26 +489,26 @@ export function SessionMenu() {
       }}
       {...extra}
     >
-      <Shape {...ICON} />
       {label}
     </button>
   );
   return (
-    <ContextMenu at={menu} label={`Session ${sessionName(x)}`} onClose={closeMenu}>
+    <ContextMenu
+      at={menu}
+      label={`Session ${sessionName(x)}`}
+      onClose={closeMenu}
+      subject={{ name: sessionName(x) }}
+    >
       {(live || own) &&
-        item(
-          live ? TerminalWindowIcon : PlayIcon,
-          live ? "Show Its Terminal" : "Resume in Worktree",
-          () => void resume(x),
-          { disabled: outside },
-        )}
-      {own && item(ArrowBendUpRightIcon, "Continue in New Session", () => void resume(x, true))}
+        item(live ? "Show its terminal" : "Resume in worktree", () => void resume(x), {
+          disabled: outside,
+        })}
+      {own && item("Continue in new session", () => void resume(x, true))}
       {/* A remote's log does not move to another account (26.18 review): its service is not asked. */}
       {!remote && <ContinueIn session={x} disabled={live || x.running} />}
 
       {item(
-        CopyIcon,
-        "Copy Resume Command",
+        "Copy resume command",
         () => void copy(x.resume_command ?? "", "resume command"),
         x.resume_command === null
           ? { disabled: true, title: "Command Prompt cannot quote this session's folders" }
@@ -532,18 +516,16 @@ export function SessionMenu() {
       )}
       {/* A remote's log and folder are not on this Mac (26.18). */}
       {!remote && <hr />}
-      {!remote && item(FileTextIcon, "Open Log", () => locate(x, "log", "open"))}
-      {!remote && item(FolderOpenIcon, "Reveal Log", () => locate(x, "log", "reveal"))}
-      {!remote &&
-        item(FolderSimpleIcon, "Open Working Directory", () => locate(x, "folder", "open"))}
+      {!remote && item("Open log", () => locate(x, "log", "open"))}
+      {!remote && item("Reveal log", () => locate(x, "log", "reveal"))}
+      {!remote && item("Open working directory", () => locate(x, "folder", "open"))}
       <hr />
-      {own &&
-        item(NoteIcon, "Note…", () => openNote({ kind: "session", id: x.id }, sessionName(x)))}
-      {item(CopyIcon, "Copy Session ID", () => void copy(x.id, "session id"))}
-      {item(CopyIcon, "Copy Log Path", () => void copy(x.log, "log path"))}
+      {own && item("Note…", () => openNote({ kind: "session", id: x.id }, sessionName(x)))}
+      {item("Copy session ID", () => void copy(x.id, "session id"))}
+      {item("Copy log path", () => void copy(x.log, "log path"))}
       {own && <hr />}
       {own &&
-        item(TrashIcon, "Delete", () => remove(x), {
+        item("Delete…", () => remove(x), {
           className: "danger",
           disabled: live || outside,
           title: live ? "End the session before deleting it" : undefined,

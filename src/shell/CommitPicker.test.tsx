@@ -44,12 +44,12 @@ function open() {
 
 const listed = (commits = COMMITS, truncated = false, error: string | null = null) =>
   act(() => apply({ type: "commits", path: PATH, commits, truncated, error }));
-const field = () => screen.getByRole("textbox", { name: "Filter commits" });
+const field = () => screen.getByRole("combobox", { name: "Filter commits" });
 const key = (key: string) => fireEvent.keyDown(field(), { key });
 const rows = () =>
   [...document.querySelectorAll(".commit-row")].map((r) => [
     r.querySelector(".commit-short")?.textContent,
-    r.getAttribute("aria-pressed"),
+    r.getAttribute("aria-selected"),
   ]);
 const headings = () => [...document.querySelectorAll(".picker-heading")].map((h) => h.textContent);
 
@@ -72,10 +72,10 @@ test("asks for the commits and lists them, the branch's first under their headin
   expect(document.querySelectorAll(".commit-row .picker-path")[1]?.textContent).toBe(
     "Lucas · 2026-11-01",
   );
-  expect(dialog.querySelector("footer")?.textContent).toBe("↑↓navigate");
+  expect(dialog.querySelector("footer")?.textContent).toBe("↑↓navigateEntercompareEscclose");
   // A list cut short says so.
   listed(COMMITS, true);
-  expect(dialog.querySelector("footer")?.textContent).toBe("↑↓navigateOnly the last 3 commits");
+  expect(screen.getByRole("status").textContent).toBe("Only the last 3 commits are listed");
 });
 
 test("filters by subject, short id or author; arrows move and Enter compares with it", () => {
@@ -98,7 +98,11 @@ test("filters by subject, short id or author; arrows move and Enter compares wit
   expect(rows().map((r) => r[1])).toEqual(["true", "false", "false"]);
   // Another key is the field's.
   key("a");
-  fireEvent.mouseEnter(document.querySelectorAll(".commit-row")[1]);
+  const second = document.querySelectorAll(".commit-row")[1];
+  // At rest where the list opened, the pointer picks nothing (36.16); it does as it moves.
+  fireEvent.mouseEnter(second);
+  expect(second.getAttribute("aria-selected")).toBe("false");
+  fireEvent.mouseMove(second);
   key("Enter");
   expect(onClose).toHaveBeenCalledTimes(1);
   expect(useHive.getState().diffBases[PATH]).toEqual({ commit: { id: "2".repeat(40) } });

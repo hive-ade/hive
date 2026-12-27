@@ -32,8 +32,7 @@ export function SharingSettings() {
     if (host !== null && connected) void transport.getSharing(host);
   }, [host, connected]);
   return (
-    <section className="field settings-group" aria-labelledby="sharing-title">
-      <h3 id="sharing-title">Sharing</h3>
+    <section className="field settings-group" aria-label="Sharing">
       <p className="field-help">
         Share a remote host's Hive with teammates who log in to it as their own users, in a Unix
         group you are in. They see only the spaces you share, and what they run, runs as you.
@@ -43,7 +42,7 @@ export function SharingSettings() {
       ) : (
         <>
           {hosts.length > 1 && (
-            <div className="field">
+            <div className="field sharing-choice">
               <span id="sharing-host-label">Host</span>
               <Select
                 aria-labelledby="sharing-host-label"
@@ -70,6 +69,8 @@ export function SharingSettings() {
 /** `host`'s Sharing settings as a draft, saved whole on Save. */
 export function SharingForm({ host, view }: { host: string; view: SharingView }) {
   const [draft, setDraft] = useState<Sharing>(view.sharing);
+  // The draft a refusal is about: a changed one was not refused.
+  const [sent, setSent] = useState(draft);
   const change = (next: Partial<Sharing>) => setDraft({ ...draft, ...next });
   const person = (i: number, next: Partial<Person>) =>
     change({ people: draft.people.map((p, at) => (at === i ? { ...p, ...next } : p)) });
@@ -84,6 +85,7 @@ export function SharingForm({ host, view }: { host: string; view: SharingView })
       className="sharing"
       onSubmit={(e) => {
         e.preventDefault();
+        setSent(draft);
         void transport.setSharing(host, draft);
       }}
     >
@@ -104,7 +106,7 @@ export function SharingForm({ host, view }: { host: string; view: SharingView })
         />
         Share this Hive
       </label>
-      <div className="field">
+      <div className="field sharing-choice">
         <span id="sharing-group-label">Unix group</span>
         <Select
           aria-labelledby="sharing-group-label"
@@ -198,7 +200,7 @@ export function SharingForm({ host, view }: { host: string; view: SharingView })
           Add person
         </button>
       </fieldset>
-      {view.failed !== null && (
+      {view.failed !== null && draft === sent && (
         <p className="field-error" role="alert">
           {view.failed}
         </p>

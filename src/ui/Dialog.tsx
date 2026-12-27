@@ -1,35 +1,79 @@
-import { createContext, type ReactNode, use, useEffect, useId, useRef } from "react";
-import { CloseIcon } from "../shell/icons";
+import {
+  createContext,
+  type ReactNode,
+  type RefCallback,
+  use,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { openModal } from "../store";
+import { keyText } from "../window";
 
 // One dialog shell (R32.4.2): a native modal dialog (the page behind is inert, Esc closes it)
-// with a header (its title and a "Close (Esc)" button), a body and a footer, inside a form when
-// it submits. Every dialog with a title uses it, so they open, focus and close alike.
+// with a header (its title, and what it is about), a body and a foot, inside a form when it
+// submits. Every dialog with a title uses it, so they open, focus and close alike. Its foot closes
+// it and names the key that does (36.1): there is no second way out in the corner.
 
 /** The footer's Cancel (`Dialog.Cancel`), which a destructive dialog focuses. */
 export const CANCEL = "[data-cancel]";
+/** Its submit button (`Dialog.Submit`), for a dialog that only asks to go on (Push). */
+export const SUBMIT = "button.primary";
 
-/** Opens a native modal dialog once and focuses `focus` (a selector) inside it, if given. */
-export const showModal = (focus?: string) => (dialog: HTMLDialogElement | null) => {
-  if (dialog && !dialog.open) {
+/**
+ * Opens a native modal dialog once and focuses `focus` (a selector) inside it, if given. What it
+ * returns closes the dialog as React takes it away and gives the focus back to what had it (36.1):
+ * closed by its submit, its Cancel or the service's answer, it would be left on the page's body.
+ */
+export const showModal =
+  (focus?: string): RefCallback<HTMLDialogElement> =>
+  (dialog) => {
+    if (!dialog || dialog.open) return;
+    const before = document.activeElement as HTMLElement | null;
     dialog.showModal();
     if (focus) dialog.querySelector<HTMLElement>(focus)?.focus();
-  }
-};
+    return () => {
+      // Closed by the user already (Esc): the browser gave the focus back.
+      if (!dialog.open) return;
+      // Its `close` event comes later, and is no "close" of the user's.
+      const ours = (e: Event) => e.stopImmediatePropagation();
+      dialog.addEventListener("close", ours, { capture: true, once: true });
+      dialog.close();
+      before?.focus();
+    };
+  };
+
+/** `showModal` for a dialog that is open for as long as it is there. */
+export const useModal = (focus?: string) => useState(() => showModal(focus))[0];
 
 const closeModal = () => openModal(null);
 
-type Shared = { titleId: string; close: () => void; busy: boolean };
-const DialogContext = createContext<Shared>({ titleId: "", close: closeModal, busy: false });
+type Shared = {
+  titleId: string;
+  close: () => void;
+  busy: boolean;
+  /** Opened on Cancel. */
+  careful: boolean;
+  /** Opened on its submit button. */
+  onSubmit: boolean;
+};
+const DialogContext = createContext<Shared>({
+  titleId: "",
+  close: closeModal,
+  busy: false,
+  careful: false,
+  onSubmit: false,
+});
 
 type Common = {
   /** Classes besides `dialog`, e.g. `settings`. */
   className?: string;
-  /** Closing it (its header's button, Cancel, Esc). Defaults to `openModal(null)`. */
+  /** Closing it (Cancel, Esc). Defaults to `openModal(null)`. */
   onClose?: () => void;
   /** Wraps the content in a form whose submit (Enter, the submit button) runs this. */
   onSubmit?: () => void;
-  /** Its request is running: Esc does not close it, nor can its header or Cancel. */
+  /** Its request is running: Esc does not close it, nor can Cancel. */
   busy?: boolean;
   children: ReactNode;
 };
@@ -48,19 +92,31 @@ export function Dialog(props: Common & Focus) {
   const titleId = useId();
   const node = useRef<HTMLDialogElement | null>(null);
   const focus = props.destructive ? CANCEL : props.focus;
+  const [modal] = useState(() => {
+    const open = showModal(focus);
+    return (dialog: HTMLDialogElement | null) => {
+      node.current = dialog;
+      return open(dialog);
+    };
+  });
   const refusal = props.destructive ? props.refusal : null;
   useEffect(() => {
     if (refusal) node.current?.querySelector<HTMLElement>(CANCEL)?.focus();
   }, [refusal]);
   return (
-    <DialogContext value={{ titleId, close: onClose, busy }}>
+    <DialogContext
+      value={{
+        titleId,
+        close: onClose,
+        busy,
+        careful: focus === CANCEL,
+        onSubmit: focus === SUBMIT,
+      }}
+    >
       <dialog
         className={className ? `dialog ${className}` : "dialog"}
         aria-labelledby={titleId}
-        ref={(dialog) => {
-          node.current = dialog;
-          showModal(focus)(dialog);
-        }}
+        ref={modal}
         onCancel={(e) => {
           if (busy) e.preventDefault();
         }}
@@ -83,17 +139,13 @@ export function Dialog(props: Common & Focus) {
   );
 }
 
-/** The dialog's title, and its "Close (Esc)" button unless it is busy. */
-function Header({ children }: { children: ReactNode }) {
-  const { titleId, close, busy } = use(DialogContext);
+/** The dialog's title, and what it is about (a project, a branch), in the terminal's font. */
+function Header({ children, subject }: { children: ReactNode; subject?: ReactNode }) {
+  const { titleId } = use(DialogContext);
   return (
     <header>
       <h2 id={titleId}>{children}</h2>
-      {!busy && (
-        <button type="button" className="ghost" title="Close (Esc)" onClick={close}>
-          <CloseIcon />
-        </button>
-      )}
+      {subject && <span className="dialog-subject">{subject}</span>}
     </header>
   );
 }
@@ -102,9 +154,37 @@ function Body({ className, children }: { className?: string; children: ReactNode
   return <div className={className ? `dialog-body ${className}` : "dialog-body"}>{children}</div>;
 }
 
-function Footer({ children }: { children: ReactNode }) {
-  return <footer>{children}</footer>;
+/**
+ * One name and its literal of the plain line: "folder .claude/worktrees/fix-cart/". A long literal
+ * is cut at its end and whole in its `title`.
+ */
+export function Fact(props: { name: string; children: string; note?: string }) {
+  return (
+    <>
+      <span>{props.name} </span>
+      <b title={props.children}>
+        {props.children}
+        {props.note && <i> {props.note}</i>}
+      </b>
+    </>
+  );
 }
+
+/** The dialog's foot: the plain line (`line`: what will exist, where) and the actions. */
+function Footer({ children, line }: { children: ReactNode; line?: ReactNode }) {
+  return (
+    <footer>
+      {line && <div className="fact">{line}</div>}
+      {children}
+    </footer>
+  );
+}
+
+/** The key that does what its button does, drawn by the stylesheet: the button's text and its
+ * name for a screen reader are its words alone. */
+const KeyCap = ({ keys }: { keys: string }) => (
+  <span className="key-cap" aria-hidden="true" data-key={keyText(keys)} />
+);
 
 /** The footer's button that closes the dialog ("Cancel", or e.g. "Close"); off while busy. */
 function Cancel({ children = "Cancel" }: { children?: ReactNode }) {
@@ -112,6 +192,26 @@ function Cancel({ children = "Cancel" }: { children?: ReactNode }) {
   return (
     <button type="button" className="secondary" data-cancel="" disabled={busy} onClick={close}>
       {children}
+      <KeyCap keys="Esc" />
+    </button>
+  );
+}
+
+/**
+ * The foot's button that submits, with the key that does; a dialog opened on Cancel names none,
+ * since Enter there cancels. One opened on this button while it waits for the service's answer
+ * (Push) gets the focus back from Cancel once it can be pressed.
+ */
+function Submit({ children, disabled }: { children: ReactNode; disabled?: boolean }) {
+  const { careful, onSubmit } = use(DialogContext);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (onSubmit && !disabled && document.activeElement?.matches(CANCEL)) button.current?.focus();
+  }, [onSubmit, disabled]);
+  return (
+    <button ref={button} type="submit" className="primary" disabled={disabled}>
+      {children}
+      {!careful && <KeyCap keys="Enter" />}
     </button>
   );
 }
@@ -120,3 +220,4 @@ Dialog.Header = Header;
 Dialog.Body = Body;
 Dialog.Footer = Footer;
 Dialog.Cancel = Cancel;
+Dialog.Submit = Submit;

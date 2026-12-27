@@ -486,10 +486,10 @@ test("the switcher: open and Enter go to the previous agent, again and again; it
     act(() => openModal("agents"));
     return screen.getByRole("dialog", { name: "Switch agent" });
   };
-  const field = () => screen.getByRole("textbox", { name: "Search the agents last visited" });
+  const field = () => screen.getByRole("combobox", { name: "Search the agents last visited" });
   const rows = () =>
     within(screen.getByRole("dialog"))
-      .queryAllByRole("button")
+      .queryAllByRole("option")
       .map((b) => b.textContent);
   const enter = () => {
     fireEvent.keyDown(field(), { key: "Enter" });

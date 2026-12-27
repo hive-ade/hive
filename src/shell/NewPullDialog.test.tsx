@@ -26,7 +26,7 @@ function open() {
 test("creates from the worktree's branch into the main worktree's by default", () => {
   const create = spyOn(transport, "createPull").mockResolvedValue();
   const dialog = open();
-  expect(dialog.textContent).toContain(`From ${checkout.branch}.`);
+  expect(dialog.querySelector(".dialog-subject")?.textContent).toBe(checkout.branch as string);
   // Until the service says where it would go, nothing is offered.
   expect(within(dialog).queryByLabelText(/first/)).toBeNull();
   const title = within(dialog).getByLabelText("Title") as HTMLInputElement;
@@ -76,7 +76,7 @@ test("Cancel closes; a worktree that is gone shows nothing", () => {
   act(() => newPull(shop.id, checkout.id));
   const again = screen.getByRole("dialog", { name: "Create pull request" });
   expect((within(again).getByLabelText("Into") as HTMLInputElement).value).toBe("main");
-  fireEvent.click(within(again).getByTitle("Close (Esc)"));
+  fireEvent.click(within(again).getByRole("button", { name: "Cancel" }));
   expect(useHive.getState().modal).toBeNull();
 });
 

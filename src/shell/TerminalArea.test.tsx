@@ -67,7 +67,8 @@ test("the + menu opens a new file in the selected worktree", () => {
       .getAllByRole("menuitem")
       .map((i) => i.textContent),
   ).toEqual(["Terminal", "New file…"]);
-  expect(menu.querySelectorAll("svg[aria-hidden=true]").length).toBe(2);
+  // Words alone (R's menus, 36.1).
+  expect(menu.querySelectorAll("svg").length).toBe(0);
   // "+" again closes it.
   fireEvent.click(plus());
   expect(screen.queryByRole("menu")).toBeNull();
@@ -570,7 +571,8 @@ test("a right click in a terminal opens its menu: Copy, Paste, Clear and Split, 
     "Clear",
     "Split right Ctrl+Shift+D",
   ]);
-  expect(paneMenu().querySelectorAll("svg[aria-hidden=true]").length).toBe(4);
+  // Words alone (R's menus, 36.1).
+  expect(paneMenu().querySelectorAll("svg").length).toBe(0);
   // Nothing selected: Copy is disabled.
   expect((item(/^Copy/) as HTMLButtonElement).disabled).toBe(true);
   // The focus goes to the first item that can take it, so Esc and the arrows work.
@@ -777,13 +779,25 @@ test("a paired tab's menu replaces its pane with another tab of the worktree, or
 
 test("the submenu opens on the menu's left when the window has no room on its right (20.5)", () => {
   twoPairs();
-  const rect = spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-    right: window.innerWidth + 10,
-  } as DOMRect);
+  const item = { left: 700, right: window.innerWidth - 10, top: 40 };
+  const rect = spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+    item as DOMRect,
+  );
+  const width = spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200);
   fireEvent.contextMenu(bar().getAllByRole("tab")[0] as HTMLElement);
   fireEvent.click(screen.getByRole("menuitem", { name: "Replace with" }));
-  expect(screen.getByRole("menu", { name: "Replace with" }).hasAttribute("data-flip")).toBe(true);
+  const place = () => {
+    const { left, top } = screen.getByRole("menu", { name: "Replace with" }).style;
+    return [left, top];
+  };
+  expect(place()).toEqual([`${700 - 4 - 200}px`, "36px"]);
+  // With room, on its right (36.1: fixed in the window, so its menu's scrolling cuts nothing).
+  fireEvent.click(screen.getByRole("menuitem", { name: "Replace with" }));
+  item.right = 300;
+  fireEvent.click(screen.getByRole("menuitem", { name: "Replace with" }));
+  expect(place()).toEqual(["304px", "36px"]);
   rect.mockRestore();
+  width.mockRestore();
 });
 
 test("a tab dragged onto the terminals highlights the pane it would take and takes it (20.5)", () => {

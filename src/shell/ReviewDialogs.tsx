@@ -30,7 +30,7 @@ export function ReviewWorktreeDialog() {
         else void transport.createReview(w.path);
       }}
     >
-      <Dialog.Header>Review in a new worktree</Dialog.Header>
+      <Dialog.Header subject={w.name}>Review in a new worktree</Dialog.Header>
       <Dialog.Body>
         {created ? (
           <>
@@ -63,9 +63,7 @@ export function ReviewWorktreeDialog() {
       </Dialog.Body>
       <Dialog.Footer>
         {!created && <Dialog.Cancel />}
-        <button type="submit" className="primary">
-          {created ? "Done" : "Create review"}
-        </button>
+        <Dialog.Submit>{created ? "Done" : "Create review"}</Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );
@@ -98,7 +96,7 @@ export function BringBackDialog() {
           void transport.bringBack(w.path, plan.into, plan.base, plan.tip);
       }}
     >
-      <Dialog.Header>Bring changes back</Dialog.Header>
+      <Dialog.Header subject={w.name}>Bring changes back</Dialog.Header>
       <Dialog.Body>
         {!shown && <p className="field-help">Looking at the review's commits…</p>}
         {shown?.error && (
@@ -141,9 +139,7 @@ export function BringBackDialog() {
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <button type="submit" className="primary" disabled={!plan || plan.total === 0}>
-          Bring back
-        </button>
+        <Dialog.Submit disabled={!plan || plan.total === 0}>Bring back</Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );

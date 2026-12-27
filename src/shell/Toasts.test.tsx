@@ -9,8 +9,7 @@ afterEach(() => {
   useHive.setState(initialState, true);
 });
 
-const texts = () =>
-  screen.queryAllByText(/./, { selector: ".toast-text" }).map((t) => t.textContent);
+const texts = () => [...document.querySelectorAll(".toast-text")].map((t) => t.textContent);
 
 test("the region is a polite live region, there before anything shows", () => {
   render(<Toasts />);
@@ -22,8 +21,8 @@ test("a confirmation fades after INFO_MS; an error stays until its × is clicked
   jest.useFakeTimers();
   render(<Toasts />);
   act(() => {
-    showNotice("error", "Cannot copy the path: denied");
-    showNotice("info", "Copied /w");
+    showNotice("error", "Cannot copy the path", "denied");
+    showNotice("info", "Copied", "/w");
   });
   expect(texts()).toEqual(["Cannot copy the path: denied", "Copied /w"]);
   const kinds = [...screen.getByRole("status", { name: "Messages" }).children].map((t) =>
@@ -31,7 +30,7 @@ test("a confirmation fades after INFO_MS; an error stays until its × is clicked
   );
   expect(kinds).toEqual(["error", "info"]);
   // The fade (styles.css) ends when the timer does: the toast carries the same life.
-  const info = screen.getByText("Copied /w").parentElement as HTMLElement;
+  const info = screen.getByText("Copied").closest(".toast") as HTMLElement;
   expect(info.style.getPropertyValue("--toast-life")).toBe(`${INFO_MS}ms`);
   act(() => jest.advanceTimersByTime(INFO_MS - 1));
   expect(texts()).toEqual(["Cannot copy the path: denied", "Copied /w"]);
@@ -39,7 +38,7 @@ test("a confirmation fades after INFO_MS; an error stays until its × is clicked
   expect(texts()).toEqual(["Cannot copy the path: denied"]);
   act(() => jest.advanceTimersByTime(60_000));
   expect(texts()).toEqual(["Cannot copy the path: denied"]);
-  const toast = screen.getByText("Cannot copy the path: denied").parentElement as HTMLElement;
+  const toast = screen.getByText("Cannot copy the path").closest(".toast") as HTMLElement;
   fireEvent.click(within(toast).getByRole("button", { name: "Dismiss" }));
   expect(texts()).toEqual([]);
 });

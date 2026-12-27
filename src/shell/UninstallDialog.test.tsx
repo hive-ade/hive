@@ -150,7 +150,6 @@ test("confirming sends the choices once, and nothing can be changed or cancelled
   expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
   expect(keep().disabled).toBe(true);
   expect(accounts().disabled).toBe(true);
-  expect(screen.queryByTitle("Close (Esc)")).toBeNull();
   // Esc does not close it either.
   const esc = new Event("cancel", { cancelable: true });
   act(() => void dialog().dispatchEvent(esc));

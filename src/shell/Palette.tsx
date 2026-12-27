@@ -1,12 +1,3 @@
-import {
-  FileTextIcon,
-  GitBranchIcon,
-  type Icon,
-  LightningIcon,
-  ListBulletsIcon,
-  PaletteIcon,
-  RobotIcon,
-} from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { isPlaceCommand, placeCommands, placeOf, recentAgents, whereabouts } from "../agentPlaces";
@@ -39,14 +30,14 @@ import { isPinned, shownTab } from "../tabs";
 import { showOpenFailure } from "../terminals";
 import { shownTheme } from "../theme";
 import { transport } from "../transport";
-import { showModal } from "../ui/Dialog";
+import { Picker, PickerGroup, PickerRow } from "../ui/Picker";
 import { codeSyncOf, nextQueryId } from "../viewer/codeSync";
 import { openTheme, openThemesFolder } from "../viewer/external";
 import { cursorAsk } from "../viewer/lineAuthor";
 import { commentsTarget, openComments, sendOpenComments } from "../viewer/review";
-import { composing, isMac, keyText } from "../window";
+import { isMac } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
-import { ICON, SearchIcon } from "./icons";
+import { BranchIcon } from "./icons";
 import { checkUpdates } from "./PluginsSettings";
 import { leaveFile, markSeen, panelViews, SEARCH_DELAY_MS, unseenFiles } from "./RightPanel";
 import { openSettings, saveSettings } from "./SettingsDialog";
@@ -58,7 +49,7 @@ import { STATE_LABEL, StateCell } from "./StateCell";
 /**
  * A palette row; `keys` is the shortcut hint of a command, `indent` how deep a symbol is
  * nested (30.4c); `preview` what reaching it with the arrow keys shows (a theme, 30.5); `state`
- * an agent's, its cell before its name (36.16).
+ * an agent's, its cell before its name (36.16), `worktree` one's row, under the tree's mark.
  */
 export type PaletteItem = {
   label: string;
@@ -68,8 +59,9 @@ export type PaletteItem = {
   run: () => void;
   preview?: () => void;
   state?: AgentState;
+  worktree?: boolean;
 };
-type Group = { name: string; icon: Icon; items: PaletteItem[] };
+type Group = { name: string; items: PaletteItem[] };
 
 /** Most file matches listed: the rest is the Files panel's job. */
 export const FILE_LIMIT = 50;
@@ -139,7 +131,7 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
     const listed = s.scripts[worktree.path];
     for (const script of change ? worktreeScripts(listed, s.settings, place.project.id) : []) {
       extra.push({
-        label: `Run: ${script.name}`,
+        label: `Run ${script.name}`,
         detail: worktree.name,
         run: () => showOpenFailure(runScript(worktree.path, script)),
       });
@@ -245,6 +237,7 @@ export function places(s: HiveState): PaletteItem[] {
     return {
       label: s.agentTitles[agent.id] ?? "Claude",
       detail: state ? `${STATE_LABEL[state]} · ${where}` : where,
+      state: state ?? "idle",
       run: () => goToAgent(agent),
     };
   });
@@ -252,6 +245,7 @@ export function places(s: HiveState): PaletteItem[] {
     project.worktrees.map((w) => ({
       label: w.name,
       detail: project.name,
+      worktree: true,
       run: () => {
         // A group's repository opens its group too (14.1).
         const group = project.parent ?? "";
@@ -312,21 +306,21 @@ type ListName = "themes" | "agents";
 const LISTS = {
   themes: {
     group: "Themes",
-    icon: PaletteIcon,
     items: themeItems,
     title: "Select a theme",
     placeholder: "Type a theme…",
     search: "Search themes",
     none: "No matches",
+    action: "use",
   },
   agents: {
     group: "Last visited",
-    icon: RobotIcon,
     items: recentItems,
     title: "Switch agent",
     placeholder: "Type an agent, worktree or space…",
     search: "Search the agents last visited",
     none: "No other agent visited yet",
+    action: "go",
   },
 } as const;
 
@@ -379,7 +373,7 @@ function outlineView(s: HiveState, q: string, asked: number | null) {
   // In document order, as VS Code's "@": a nested one stays under its parent, so its indent holds.
   const items = symbols.filter((symbol) => fuzzy(q, symbol.label) !== null);
   const name = `Symbols in ${file.path.split("/").at(-1)}`;
-  const groups: Group[] = items.length > 0 ? [{ name, icon: ListBulletsIcon, items }] : [];
+  const groups: Group[] = items.length > 0 ? [{ name, items }] : [];
   const note = answer.truncated
     ? "Only the first 5,000 symbols are listed"
     : answer.items.length === 0
@@ -391,9 +385,9 @@ function outlineView(s: HiveState, q: string, asked: number | null) {
 /** What the palette shows for `q`: its groups, the worktree it searches, whether it still is. */
 function paletteView(s: HiveState, q: string, list?: ListName) {
   if (list) {
-    const { group, icon, items: all } = LISTS[list];
+    const { group, items: all } = LISTS[list];
     const items = rank(all(s), q);
-    const groups: Group[] = items.length > 0 ? [{ name: group, icon, items }] : [];
+    const groups: Group[] = items.length > 0 ? [{ name: group, items }] : [];
     return { worktree: null, groups, searching: false };
   }
   const worktree = panelWorktree(s)?.worktree.path ?? null;
@@ -408,9 +402,9 @@ function paletteView(s: HiveState, q: string, list?: ListName) {
     run: () => leaveFile({ worktree: results?.worktree ?? "", path: m.path }, true, m.line),
   }));
   const groups: Group[] = [
-    { name: "Commands", icon: LightningIcon, items: rank(paletteCommands(s), q) },
-    { name: "Agents and worktrees", icon: GitBranchIcon, items: rank(places(s), q) },
-    { name: "Files", icon: FileTextIcon, items: files },
+    { name: "Commands", items: rank(paletteCommands(s), q) },
+    { name: "Agents and worktrees", items: rank(places(s), q) },
+    { name: "Files", items: files },
   ].filter((g) => g.items.length > 0);
   return { worktree, groups, searching: !!worktree && q !== "" && !results };
 }
@@ -503,109 +497,63 @@ export function Palette({ list }: { list?: ListName }) {
     restore.current();
     close();
   };
+  const search = (next: string) => {
+    // "@" typed: the open file's symbols are asked for once, then filtered as typed.
+    if (!list && !outlining && next.trim().startsWith(OUTLINE_PREFIX)) {
+      // The file shown, not one left open behind a terminal.
+      const { openFile: file, fileShown } = useHive.getState();
+      setAsked(askOutline(file && fileShown ? codeKey(file.worktree, file.path) : null));
+    }
+    setQuery(next);
+    setIndex(0);
+  };
+  const none = items.length === 0 && ((q === "" && only?.none) || "No matches");
   let n = 0;
   return (
-    // A native modal dialog: the page behind is inert and Esc closes it.
-    <dialog
-      className="dialog picker palette"
-      aria-label={only?.title ?? "Command palette"}
-      ref={showModal()}
+    <Picker
+      className="palette"
+      label={only?.title ?? "Command palette"}
+      placeholder={
+        only?.placeholder ?? "Type a command, agent, worktree or text in files… (@ for symbols)"
+      }
+      search={only?.search ?? "Search commands, agents, worktrees and files"}
+      query={query}
+      onQuery={search}
+      index={index}
+      count={items.length}
+      onMove={move}
+      onHover={setIndex}
+      onPick={run}
       onClose={closed}
-      // A click outside the palette lands on the dialog itself (its backdrop): it closes.
-      onClick={(e) => e.target === e.currentTarget && closed()}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowDown") move(Math.min(items.length - 1, index + 1));
-        else if (e.key === "ArrowUp") move(Math.max(0, index - 1));
-        else if (e.key === "Enter" && !composing(e.nativeEvent)) run(index);
-        else return;
-        e.preventDefault();
-      }}
+      action={only?.action ?? "run"}
+      note={searching ? "Searching files…" : (note ?? none)}
     >
-      <label className="picker-search">
-        <SearchIcon />
-        <input
-          value={query}
-          onChange={(e) => {
-            const next = e.target.value;
-            // "@" typed: the open file's symbols are asked for once, then filtered as typed.
-            if (!list && !outlining && next.trim().startsWith(OUTLINE_PREFIX)) {
-              // The file shown, not one left open behind a terminal.
-              const { openFile: file, fileShown } = useHive.getState();
-              const key = file && fileShown ? codeKey(file.worktree, file.path) : null;
-              setAsked(askOutline(key));
-            }
-            setQuery(next);
-            setIndex(0);
-          }}
-          placeholder={
-            only?.placeholder ?? "Type a command, agent, worktree or text in files… (@ for symbols)"
-          }
-          aria-label={only?.search ?? "Search commands, agents, worktrees and files"}
-          spellCheck={false}
-          autoComplete="off"
-        />
-      </label>
-      <div className="picker-list">
-        {groups.map((group) => (
-          <section key={group.name} aria-label={group.name}>
-            <h3 className="palette-group">
-              <group.icon {...ICON} />
-              {group.name}
-            </h3>
-            {group.items.map((item) => {
-              const i = n++;
-              return (
-                <button
-                  key={`${i}:${item.label}`}
-                  type="button"
-                  className="picker-row"
-                  data-agent={item.state && true}
-                  aria-pressed={i === index}
-                  ref={i === index ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
-                  // Not on entering: a pointer at rest where the list opens or scrolls picks nothing.
-                  onMouseMove={() => setIndex(i)}
-                  onClick={() => run(i)}
-                >
-                  {item.state && (
-                    // The row's text names the state.
-                    <span aria-hidden="true" className="picker-state">
-                      <StateCell state={item.state} />
-                    </span>
-                  )}
-                  <span
-                    className="picker-name"
-                    style={item.indent ? { paddingInlineStart: `${item.indent}em` } : undefined}
-                  >
-                    {item.label}
+      {groups.map((group) => (
+        <PickerGroup key={group.name} name={group.name}>
+          {group.items.map((item) => {
+            const i = n++;
+            return (
+              <PickerRow key={`${i}:${item.label}`} i={i} data-agent={item.state && true}>
+                {item.worktree && <BranchIcon />}
+                {item.state && (
+                  // The row's text names the state.
+                  <span aria-hidden="true" className="picker-state">
+                    <StateCell state={item.state} />
                   </span>
-                  <span className="picker-path">{item.detail}</span>
-                  {item.keys && <kbd>{item.keys}</kbd>}
-                </button>
-              );
-            })}
-          </section>
-        ))}
-        {searching && <div className="branch-empty">Searching files…</div>}
-        {note !== null && (
-          <div className="branch-empty" role="status">
-            {note}
-          </div>
-        )}
-        {items.length === 0 && !searching && note === null && (
-          <div className="branch-empty">{(q === "" && only?.none) || "No matches"}</div>
-        )}
-      </div>
-      <footer className="picker-hints">
-        <span>
-          <kbd>↑↓</kbd>navigate
-        </span>
-        <span>
-          <kbd>{keyText("Enter")}</kbd>run
-        </span>
-        <span>
-          <kbd>{keyText("Esc")}</kbd>close
-        </span>
-      </footer>
-    </dialog>
+                )}
+                <span
+                  className="picker-name"
+                  style={item.indent ? { paddingInlineStart: `${item.indent}em` } : undefined}
+                >
+                  {item.label}
+                </span>
+                <span className="picker-path">{item.detail}</span>
+                {item.keys && <kbd>{item.keys}</kbd>}
+              </PickerRow>
+            );
+          })}
+        </PickerGroup>
+      ))}
+    </Picker>
   );
 }

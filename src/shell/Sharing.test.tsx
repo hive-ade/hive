@@ -125,6 +125,9 @@ test("a draft is edited and saved whole; a refusal keeps it and says why", () =>
   act(() => apply({ type: "sharing_failed", host: "gpu-box", message: "There is no user bob" }));
   expect(screen.getByText("There is no user bob")).toBeDefined();
   expect((screen.getByLabelText("Login name 1") as HTMLInputElement).value).toBe("bob");
+  // Edited: what was refused is not what is there any more.
+  type("Display name 1", "Bobby");
+  expect(screen.queryByText("There is no user bob")).toBeNull();
   // Saved: the form shows what the service saved, nothing left to save.
   answer("gpu-box", { sharing: sent });
   expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);

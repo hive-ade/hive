@@ -1,30 +1,17 @@
 import {
-  ArrowUpIcon,
-  BinocularsIcon,
-  BroomIcon,
-  CopyIcon,
-  FolderOpenIcon,
-  GitBranchIcon,
-  GitMergeIcon,
-  NoteIcon,
-  PencilSimpleIcon,
-  PlayIcon,
-  PlusIcon,
-  TerminalWindowIcon,
-  TrashIcon,
-} from "@phosphor-icons/react";
-import {
   type KeyboardEvent,
   type ReactNode,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { openPush } from "../git";
 import { useShortcut } from "../keymap";
-import type { Worktree } from "../protocol";
+import type { AgentState, Worktree } from "../protocol";
 import { runScript, worktreeScripts } from "../scripts";
+import { ago } from "../sessions";
 import {
   findWorktree,
   mayChange,
@@ -40,15 +27,17 @@ import {
 } from "../store";
 import { openTerminal, showOpenFailure } from "../terminals";
 import { transport } from "../transport";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, Fact } from "../ui/Dialog";
 import { openInEditor } from "../viewer/external";
 import { isMac } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
-import { ICON } from "./icons";
+import { StateCell } from "./StateCell";
 
 const closeMenu = () => openMenu(null);
 
 /** A menu's enabled items: actions, and settings it switches (the bell's, 29.16). */
+/** The least room between a menu and the window's edges: `--space-4`, as its largest size leaves. */
+const MENU_MARGIN = 8;
 const ITEMS = "[role=menuitem]:not(:disabled), [role=menuitemcheckbox]:not(:disabled)";
 
 const itemsOf = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>(ITEMS)];
@@ -69,6 +58,12 @@ function moveInMenu(event: KeyboardEvent<HTMLElement>, onClose: () => void): voi
 }
 
 /**
+ * What a menu is about, its first line (36.1): its name, a `literal` (a branch, a file) in the
+ * terminal's font, after an agent's state; and the path it is at.
+ */
+type MenuSubject = { name: string; literal?: true; state?: AgentState; path?: string };
+
+/**
  * A context menu at `at` (kept inside the window), focused on its first enabled item, or on itself
  * when it has none (its label and `describedBy` then say what it holds, 34.1). It closes
  * (`onClose`, which must not change between renders) on a click outside it and its `anchor`
@@ -81,11 +76,14 @@ export function ContextMenu(props: {
   onClose: () => void;
   anchor?: HTMLElement | null;
   className?: string;
+  /** What was clicked, named atop the menu (36.1). */
+  subject?: MenuSubject | null;
   /** The ids of what in it is not an item but is read with it (a heading, a note). */
   describedBy?: string;
   children: ReactNode;
 }) {
   const { at, onClose, anchor } = props;
+  const subjectId = useId();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const outside = (e: Event) => {
@@ -115,8 +113,11 @@ export function ContextMenu(props: {
   }, []);
   useLayoutEffect(() => {
     const el = ref.current as HTMLDivElement;
-    el.style.left = `${Math.max(0, Math.min(at.x, window.innerWidth - el.offsetWidth))}px`;
-    el.style.top = `${Math.max(0, Math.min(at.y, window.innerHeight - el.offsetHeight))}px`;
+    // Clear of the window's edges, so its corners and its last item are never cut (36.1).
+    const inside = (from: number, size: number, room: number) =>
+      `${Math.max(MENU_MARGIN, Math.min(from, room - size - MENU_MARGIN))}px`;
+    el.style.left = inside(at.x, el.offsetWidth, window.innerWidth);
+    el.style.top = inside(at.y, el.offsetHeight, window.innerHeight);
     // A disabled item cannot take the focus (the terminal menu's Copy with no selection).
     (el.querySelector<HTMLElement>(ITEMS) ?? el).focus();
   }, [at]);
@@ -144,11 +145,27 @@ export function ContextMenu(props: {
       className={props.className ? `context-menu ${props.className}` : "context-menu"}
       role="menu"
       aria-label={props.label}
-      aria-describedby={props.describedBy}
+      aria-describedby={
+        [props.subject && subjectId, props.describedBy].filter(Boolean).join(" ") || undefined
+      }
       tabIndex={-1}
       onFocus={remember}
       onKeyDown={(e) => moveInMenu(e, onClose)}
     >
+      {props.subject && (
+        <div className="menu-subject" id={subjectId}>
+          {props.subject.state && <StateCell state={props.subject.state} />}
+          <span className="menu-name" data-literal={props.subject.literal}>
+            {props.subject.name}
+          </span>
+          {props.subject.path && (
+            <span className="menu-path">
+              {/* Read left to right in a line cut at its start. */}
+              <bdi>{props.subject.path}</bdi>
+            </span>
+          )}
+        </div>
+      )}
       {props.children}
     </div>
   );
@@ -185,17 +202,21 @@ export function WorktreeMenu() {
   const copy = () =>
     navigator.clipboard
       .writeText(w.path)
-      .then(() => showNotice("info", `Copied ${w.path}`))
-      .catch((error) => showNotice("error", `Cannot copy the path: ${error}`));
+      .then(() => showNotice("info", "Copied", w.path))
+      .catch((error) => showNotice("error", "Cannot copy the path", String(error)));
   return (
-    <ContextMenu at={menu} label={`Worktree ${w.name}`} onClose={closeMenu}>
+    <ContextMenu
+      at={menu}
+      label={`Worktree ${w.name}`}
+      onClose={closeMenu}
+      subject={{ name: w.name, literal: true, path: w.path }}
+    >
       {change && (
         <button
           type="button"
           role="menuitem"
           onClick={act(() => showOpenFailure(openTerminal(w.path)))}
         >
-          <TerminalWindowIcon {...ICON} />
           New terminal here
         </button>
       )}
@@ -207,18 +228,15 @@ export function WorktreeMenu() {
           title={run.command}
           onClick={act(() => showOpenFailure(runScript(w.path, run)))}
         >
-          <PlayIcon {...ICON} />
-          Run: {run.name}
+          Run <code>{run.name}</code>
         </button>
       ))}
       <button type="button" role="menuitem" onClick={act(copy)}>
-        <CopyIcon {...ICON} />
         Copy path
       </button>
       {/* A remote space's folder is not on this Mac (26.18). */}
       {!remote && (
         <button type="button" role="menuitem" onClick={act(() => openInEditor(w.path, "", true))}>
-          <FolderOpenIcon {...ICON} />
           {isMac() ? "Reveal in Finder" : "Show in Explorer"}
         </button>
       )}
@@ -231,7 +249,6 @@ export function WorktreeMenu() {
           title={w.branch ? undefined : "This worktree is on no branch"}
           onClick={act(() => openPush(project as string, w))}
         >
-          <ArrowUpIcon {...ICON} />
           Push…
         </button>
       )}
@@ -242,7 +259,6 @@ export function WorktreeMenu() {
           role="menuitem"
           onClick={act(() => openNote({ kind: "worktree", path: w.path }, w.name))}
         >
-          <NoteIcon {...ICON} />
           Note…
         </button>
       )}
@@ -274,7 +290,6 @@ function WorktreeChanges({
         title={w.branch ? undefined : "A detached worktree has no branch to review"}
         onClick={act(() => openModal("review-worktree", null, w.id))}
       >
-        <BinocularsIcon {...ICON} />
         Review in a new worktree…
       </button>
       {w.review_of && (
@@ -284,7 +299,6 @@ function WorktreeChanges({
             role="menuitem"
             onClick={act(() => openModal("bring-back", null, w.id))}
           >
-            <GitMergeIcon {...ICON} />
             Bring changes back…
           </button>
           <button
@@ -293,7 +307,6 @@ function WorktreeChanges({
             className="danger"
             onClick={act(() => openModal("discard-review", null, w.id))}
           >
-            <TrashIcon {...ICON} />
             Discard review…
           </button>
         </>
@@ -306,7 +319,6 @@ function WorktreeChanges({
         title={renameWhy}
         onClick={act(() => openModal("rename-worktree", null, w.id))}
       >
-        <PencilSimpleIcon {...ICON} />
         Rename…
       </button>
       <button
@@ -317,7 +329,6 @@ function WorktreeChanges({
         title={w.main ? "The main worktree cannot be deleted" : undefined}
         onClick={act(() => openModal("remove-worktree", null, w.id))}
       >
-        <TrashIcon {...ICON} />
         Delete…
       </button>
     </>
@@ -345,7 +356,12 @@ export function ProjectMenu() {
     openModal(modal, menu.project);
   };
   return (
-    <ContextMenu at={menu} label="Project" onClose={closeProjectMenu}>
+    <ContextMenu
+      at={menu}
+      label="Project"
+      onClose={closeProjectMenu}
+      subject={project && { name: project.name, path: project.id }}
+    >
       {folder && own && (
         <>
           <button
@@ -357,7 +373,6 @@ export function ProjectMenu() {
               void transport.initGit(menu.project);
             }}
           >
-            <GitBranchIcon {...ICON} />
             Initialize git
           </button>
           <hr />
@@ -366,11 +381,9 @@ export function ProjectMenu() {
       {!group && (
         <>
           <button type="button" role="menuitem" onClick={dialog("new-worktree")}>
-            <PlusIcon {...ICON} />
             New worktree… {newKeys && <kbd>{newKeys}</kbd>}
           </button>
           <button type="button" role="menuitem" onClick={dialog("remove-merged")}>
-            <BroomIcon {...ICON} />
             Remove merged worktrees…
           </button>
         </>
@@ -387,7 +400,6 @@ export function ProjectMenu() {
               askRemoveProject(menu.project);
             }}
           >
-            <TrashIcon {...ICON} />
             {group && !folder ? "Remove group…" : "Remove project…"}
           </button>
         </>
@@ -433,7 +445,7 @@ export function RemoveMergedDialog() {
         setSent(new Set([...sent, ...chosen.map((w) => w.path)]));
       }}
     >
-      <Dialog.Header>Remove merged worktrees</Dialog.Header>
+      <Dialog.Header subject={project?.name}>Remove merged worktrees</Dialog.Header>
       <Dialog.Body>
         {listed.length === 0 ? (
           <p>No merged worktrees without changes.</p>
@@ -455,7 +467,7 @@ export function RemoveMergedDialog() {
                     />
                     <span className="label">{w.name}</span>
                     <span className="field-help">
-                      last commit {new Date(w.status?.last_commit_ms ?? 0).toLocaleDateString()}
+                      last commit {ago(w.status?.last_commit_ms ?? 0)}
                     </span>
                   </label>
                   {sent.has(w.path) && (
@@ -471,9 +483,7 @@ export function RemoveMergedDialog() {
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel>Close</Dialog.Cancel>
-        <button type="submit" className="primary danger" disabled={chosen.length === 0}>
-          Remove ({chosen.length})
-        </button>
+        <Dialog.Submit disabled={chosen.length === 0}>Remove ({chosen.length})</Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );
@@ -508,9 +518,7 @@ export function DeleteWorktreeDialog(props: {
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <button type="submit" className="primary danger">
-          {failed ? `${verb} anyway` : verb}
-        </button>
+        <Dialog.Submit>{failed ? `${verb} anyway` : verb}</Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );
@@ -558,6 +566,8 @@ export function RenameWorktreeDialog() {
   const canRename = !same && check?.error === null && !failed;
   // The branch follows only while the worktree is still on its own `worktree-<name>`.
   const ownBranch = w.branch === `worktree-${w.name}`;
+  // What will exist: nothing of a name the service refuses, which would never be.
+  const made = check?.error === null || same ? check : null;
   return (
     <Dialog
       focus="input[name=name]"
@@ -565,7 +575,7 @@ export function RenameWorktreeDialog() {
         if (canRename) void transport.renameWorktree(w.path, name);
       }}
     >
-      <Dialog.Header>Rename worktree</Dialog.Header>
+      <Dialog.Header subject={w.name}>Rename worktree</Dialog.Header>
       <Dialog.Body>
         <div className="field">
           <label htmlFor="rename-worktree-name">New name</label>
@@ -584,22 +594,23 @@ export function RenameWorktreeDialog() {
             </span>
           )}
         </div>
-        <div className="plan">
-          <div>
-            <span className="plan-label">Folder: </span>
-            {check?.folder}
-          </div>
-          <div>
-            <span className="plan-label">Branch: </span>
-            {ownBranch ? check?.branch : `${w.branch ?? "detached"} (unchanged)`}
-          </div>
-        </div>
       </Dialog.Body>
-      <Dialog.Footer>
+      <Dialog.Footer
+        line={
+          <>
+            <Fact name="folder">{made?.folder ?? ""}</Fact>
+            {ownBranch ? (
+              <Fact name="branch">{made?.branch ?? ""}</Fact>
+            ) : (
+              <Fact name="branch" note="(unchanged)">
+                {w.branch ?? "detached"}
+              </Fact>
+            )}
+          </>
+        }
+      >
         <Dialog.Cancel />
-        <button type="submit" className="primary" disabled={!canRename}>
-          Rename
-        </button>
+        <Dialog.Submit disabled={!canRename}>Rename</Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );

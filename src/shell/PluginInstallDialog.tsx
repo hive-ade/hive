@@ -88,11 +88,7 @@ export function PluginInstallDialog() {
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel>{blocked ? "Close" : "Cancel"}</Dialog.Cancel>
-        {!blocked && (
-          <button type="submit" className="primary">
-            {verb}
-          </button>
-        )}
+        {!blocked && <Dialog.Submit>{verb}</Dialog.Submit>}
       </Dialog.Footer>
     </Dialog>
   );

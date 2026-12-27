@@ -1,19 +1,3 @@
-import {
-  BellIcon,
-  CodeIcon,
-  FolderSimpleIcon,
-  GitBranchIcon,
-  HardDrivesIcon,
-  type Icon,
-  InfoIcon,
-  KeyboardIcon,
-  PaletteIcon,
-  PuzzlePieceIcon,
-  RobotIcon,
-  TerminalWindowIcon,
-  UserCircleIcon,
-  UsersThreeIcon,
-} from "@phosphor-icons/react";
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { version as appVersion } from "../../package.json";
@@ -56,8 +40,9 @@ import {
 import { MAC_TERMINAL_KEYS, openClaude, showOpenFailure } from "../terminals";
 import { shownTheme } from "../theme";
 import { transport } from "../transport";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, Fact } from "../ui/Dialog";
 import { NumberInput } from "../ui/NumberInput";
+import { Segments } from "../ui/Segments";
 import { Select, type SelectGroup, type SelectOption } from "../ui/Select";
 import {
   openSettingsFile,
@@ -68,12 +53,13 @@ import {
 import { homeText, isMac, keyText } from "../window";
 import { FolderField, useFolderListing } from "./FolderField";
 import { HostsSettings } from "./Hosts";
-import { CloseIcon, ICON } from "./icons";
+import { CloseIcon } from "./icons";
 import { PluginsSettings } from "./PluginsSettings";
 import { useKept } from "./panelPlace";
 import { SearchField } from "./SearchField";
 import { SharingSettings } from "./Sharing";
 import { accountName, useGhAccounts } from "./SpaceDialog";
+import { Toasts } from "./Toasts";
 
 const close = () => openModal(null);
 
@@ -104,22 +90,6 @@ export function openSettings(section: Section): void {
   openModal("settings");
   useHive.setState({ settingsSection: section });
 }
-
-const SECTION_ICON: Record<Section, Icon> = {
-  Terminal: TerminalWindowIcon,
-  Appearance: PaletteIcon,
-  Notifications: BellIcon,
-  Agents: RobotIcon,
-  Accounts: UserCircleIcon,
-  Hosts: HardDrivesIcon,
-  Sharing: UsersThreeIcon,
-  Worktrees: GitBranchIcon,
-  Projects: FolderSimpleIcon,
-  "Code intelligence": CodeIcon,
-  Plugins: PuzzlePieceIcon,
-  Keyboard: KeyboardIcon,
-  About: InfoIcon,
-};
 
 /**
  * Changes made while a save waits for its answer, sent together once it arrives, and requests
@@ -275,7 +245,7 @@ function Toggle(props: {
   return (
     <label className="checkbox">
       <input type="checkbox" checked={on} onChange={() => saveSettings((s) => set(s, !on))} />
-      {props.label}
+      <span>{props.label}</span>
     </label>
   );
 }
@@ -284,6 +254,8 @@ function Toggle(props: {
 type Field = {
   section: Section;
   label: string;
+  /** Its key in the settings file; none for what the app keeps itself (the service's place). */
+  key?: string;
   help?: string;
   /** The rest of the help, in its tooltip (22.6: the help itself is one line). */
   tip?: string;
@@ -319,7 +291,7 @@ const SHELLS: SelectOption<Settings["terminal"]["shell"]>[] = [
 ];
 const DIFF_COLORS: SelectOption<Settings["appearance"]["diff_colors"]>[] = [
   { value: "standard", label: "Standard" },
-  { value: "color-blind", label: "Color-blind (blue and orange)" },
+  { value: "color-blind", label: "Color-blind" },
 ];
 
 /** Every setting, in section order; the search box filters them by label. */
@@ -334,12 +306,14 @@ const FIELDS: Field[] = [
   {
     section: "Terminal",
     label: "Font family",
+    key: "terminal.font_family",
     help: "Empty for the theme's.",
     control: (id) => <FontFamily id={id} />,
   },
   {
     section: "Terminal",
     label: "Font size",
+    key: "terminal.font_size",
     help: "8 to 32; empty for the theme's.",
     control: (id, label) => (
       <NumberSetting
@@ -360,6 +334,7 @@ const FIELDS: Field[] = [
   {
     section: "Terminal",
     label: "Scrollback lines",
+    key: "terminal.scrollback",
     help: "1000 to 100000.",
     control: (id, label) => (
       <NumberSetting
@@ -377,11 +352,13 @@ const FIELDS: Field[] = [
   {
     section: "Terminal",
     label: "Cursor style",
+    key: "terminal.cursor_style",
     control: (id) => <CursorStyle id={id} />,
   },
   {
     section: "Terminal",
     label: "Blinking cursor",
+    key: "terminal.cursor_blink",
     check: true,
     control: () => (
       <Toggle
@@ -396,6 +373,7 @@ const FIELDS: Field[] = [
   {
     section: "Accounts",
     label: "Share sessions between accounts",
+    key: "claude.share_sessions",
     check: true,
     help: "A resumed session runs as the space's account; its log moves into that account's folder.",
     tip:
@@ -415,6 +393,7 @@ const FIELDS: Field[] = [
   {
     section: "Accounts",
     label: "Use ~/.claude/CLAUDE.md in every account",
+    key: "claude.share_instructions",
     check: true,
     shared: true,
     help: "Each account's CLAUDE.md imports it. ~/.claude/rules cannot be imported: it is a folder.",
@@ -437,6 +416,7 @@ const FIELDS: Field[] = [
   {
     section: "Terminal",
     label: "Copy on select",
+    key: "terminal.copy_on_select",
     check: true,
     control: () => (
       <Toggle
@@ -451,6 +431,7 @@ const FIELDS: Field[] = [
   {
     section: "Terminal",
     label: "Option as Meta",
+    key: "terminal.option_as_meta",
     help: "This Option key + a key sends Esc and the key (Claude Code's Option+P and Option+T need it) instead of typing accents and symbols; the other Option still types them.",
     mac: true,
     control: (id) => <OptionAsMeta id={id} />,
@@ -458,6 +439,7 @@ const FIELDS: Field[] = [
   {
     section: "Terminal",
     label: "Screen reader",
+    key: "terminal.screen_reader",
     check: true,
     help: "Lets VoiceOver and other screen readers read the terminal's text.",
     control: () => (
@@ -473,6 +455,7 @@ const FIELDS: Field[] = [
   {
     section: "Terminal",
     label: "Shell",
+    key: "terminal.shell",
     help: "PowerShell is pwsh when installed, else Windows PowerShell. For new terminals.",
     windows: true,
     control: (id) => <Shell id={id} />,
@@ -480,18 +463,21 @@ const FIELDS: Field[] = [
   {
     section: "Appearance",
     label: "Theme",
+    key: "appearance.theme",
     help: "Your themes are JSON files in ~/.hive/themes, applied as they are saved.",
     control: (id) => <Theme id={id} />,
   },
   {
     section: "Appearance",
     label: "Diff colors",
-    help: "Added and removed lines in the diff, the editor's gutter and the files panels.",
+    key: "appearance.diff_colors",
+    help: "Added and removed lines in the diff, the editor's gutter and the files panels. Color-blind: blue and orange.",
     control: (id) => <DiffColors id={id} />,
   },
   {
     section: "Notifications",
     label: "Alert volume",
+    key: "notifications.volume",
     help: "0 mutes the tone.",
     control: (id, label) => (
       <NumberSetting
@@ -510,6 +496,7 @@ const FIELDS: Field[] = [
   {
     section: "Notifications",
     label: "Bounce the Dock icon when an agent needs an action",
+    key: "notifications.bounce",
     help: "Once, while Hive is not focused: permission, plan, question or error.",
     check: true,
     mac: true,
@@ -526,6 +513,7 @@ const FIELDS: Field[] = [
   {
     section: "Notifications",
     label: "Show agents in the menu bar",
+    key: "notifications.menu_bar",
     help: "An icon in the color of the most urgent state; its menu lists the agents that need you.",
     check: true,
     mac: true,
@@ -542,6 +530,7 @@ const FIELDS: Field[] = [
   {
     section: "Notifications",
     label: "Long commands (seconds)",
+    key: "notifications.command_secs",
     help:
       "0 to 3600, 0 never: a command that ran this long notifies when it ends, in a terminal " +
       "with no agent and not in view. " +
@@ -562,6 +551,7 @@ const FIELDS: Field[] = [
   {
     section: "Notifications",
     label: "While you were away (minutes)",
+    key: "notifications.away_minutes",
     help:
       "0 to 240, 0 never: once Hive has been without the focus this long, the bell's list says " +
       "which agents finished, failed or wait for you, and which pull requests ended.",
@@ -581,6 +571,7 @@ const FIELDS: Field[] = [
   {
     section: "Hosts",
     label: "Keep remote terminals (minutes)",
+    key: "remote.keep_minutes",
     help: "1 to 10080 (7 days): how long a host keeps its terminals and agents running once its link drops or Hive quits keeping them.",
     hosts: true,
     control: (id, label) => (
@@ -599,6 +590,7 @@ const FIELDS: Field[] = [
   {
     section: "Agents",
     label: "Silence before waiting for you (seconds)",
+    key: "agents.silence_secs",
     help: "2 to 60: how long a working agent's terminal stays quiet before it needs you.",
     control: (id, label) => (
       <NumberSetting
@@ -616,6 +608,7 @@ const FIELDS: Field[] = [
   {
     section: "Agents",
     label: "Confirm closing Hive with agents running",
+    key: "agents.confirm_close",
     check: true,
     control: () => (
       <Toggle
@@ -630,6 +623,7 @@ const FIELDS: Field[] = [
   {
     section: "Agents",
     label: "Keep the Mac awake while agents work",
+    key: "agents.keep_awake",
     help: "While an agent is working or has subagents at work, the Mac does not sleep when idle. The display still sleeps, and closing the lid on battery still sleeps the Mac.",
     check: true,
     mac: true,
@@ -646,12 +640,14 @@ const FIELDS: Field[] = [
   {
     section: "Worktrees",
     label: "Default base branch",
+    key: "worktrees.default_base",
     help: "Empty: the project's current branch.",
     control: (id) => <DefaultBase id={id} />,
   },
   {
     section: "Code intelligence",
     label: "Servers at once",
+    key: "code.max_servers",
     help: "1 to 16. One more stops the one used least recently.",
     control: (id, label) => (
       <NumberSetting
@@ -669,6 +665,7 @@ const FIELDS: Field[] = [
   {
     section: "Code intelligence",
     label: "Memory per server (MiB)",
+    key: "code.memory_mib",
     help: "256 to 65536. A server using more is stopped.",
     control: (id, label) => (
       <NumberSetting
@@ -686,6 +683,7 @@ const FIELDS: Field[] = [
   {
     section: "Code intelligence",
     label: "Idle minutes",
+    key: "code.idle_minutes",
     help: "1 to 1440. A server with no file of its language open stops after this long.",
     control: (id, label) => (
       <NumberSetting
@@ -765,7 +763,7 @@ function DefaultBase({ id }: { id: string }) {
 function CursorStyle({ id }: { id: string }) {
   const value = useHive((s) => s.settings.terminal.cursor_style);
   return (
-    <Select
+    <Segments
       aria-labelledby={`${id}-label`}
       value={value}
       options={CURSORS}
@@ -781,7 +779,7 @@ function CursorStyle({ id }: { id: string }) {
 function OptionAsMeta({ id }: { id: string }) {
   const value = useHive((s) => s.settings.terminal.option_as_meta);
   return (
-    <Select
+    <Segments
       aria-labelledby={`${id}-label`}
       value={value}
       options={OPTION_SIDES}
@@ -797,7 +795,7 @@ function OptionAsMeta({ id }: { id: string }) {
 function Shell({ id }: { id: string }) {
   const value = useHive((s) => s.settings.terminal.shell);
   return (
-    <Select
+    <Segments
       aria-labelledby={`${id}-label`}
       value={value}
       options={SHELLS}
@@ -1016,7 +1014,7 @@ function ThemeNotes({ theme, folder }: { theme: ResolvedTheme; folder: string[] 
 function DiffColors({ id }: { id: string }) {
   const value = useHive((s) => s.settings.appearance.diff_colors);
   return (
-    <Select
+    <Segments
       aria-labelledby={`${id}-label`}
       value={value}
       options={DIFF_COLORS}
@@ -1033,18 +1031,21 @@ function Fields({ fields }: { fields: Field[] }) {
   return fields.map((f) => {
     const id = `setting-${f.label.toLowerCase().replaceAll(/[^a-z]+/g, "-")}`;
     return (
-      <div className="field" key={f.label}>
-        {!f.check && (
+      <div className="field setting" key={f.label}>
+        {f.check ? (
+          f.control(id, f.label)
+        ) : (
           <label id={`${id}-label`} htmlFor={id}>
             {f.label}
           </label>
         )}
-        {f.control(id, f.label)}
+        {f.key && <code className="setting-key">{f.key}</code>}
         {f.help && (
           <p className="field-help" title={f.tip}>
             {f.help}
           </p>
         )}
+        {!f.check && f.control(id, f.label)}
       </div>
     );
   });
@@ -1150,7 +1151,7 @@ function Keyboard({ search }: { search?: string }) {
     <>
       {problems.length > 0 && (
         <section className="field settings-group keymap-problems" aria-labelledby="keymap-problems">
-          <h3 id="keymap-problems">Problems in the settings file</h3>
+          <h4 id="keymap-problems">Problems in the settings file</h4>
           {problems.map((p, i) => (
             // Two equal lines (two hand-typed copies) each keep a key: the text and its copy.
             <p
@@ -1322,7 +1323,7 @@ function Keyboard({ search }: { search?: string }) {
       )}
       {search === undefined && (
         <section className="field settings-group" aria-labelledby="fixed-keys">
-          <h3 id="fixed-keys">Fixed keys</h3>
+          <h4 id="fixed-keys">Fixed keys</h4>
           <table className="settings-keys">
             <tbody>
               {fixedKeys().map((row) => (
@@ -1740,7 +1741,7 @@ function Accounts() {
   };
   return (
     <section className="field settings-group" aria-labelledby="accounts-title">
-      <h3 id="accounts-title">Claude accounts</h3>
+      <h4 id="accounts-title">Claude accounts</h4>
       <p
         className="field-help"
         title={
@@ -1949,7 +1950,7 @@ function GhAccountsPart() {
     });
   return (
     <section className="field settings-group" aria-labelledby="gh-accounts-title">
-      <h3 id="gh-accounts-title">GitHub accounts</h3>
+      <h4 id="gh-accounts-title">GitHub accounts</h4>
       <p
         className="field-help"
         title={
@@ -2107,7 +2108,7 @@ function SharedPlugin({ fields }: { fields: Field[] }) {
     : [];
   return (
     <section className="field settings-group" aria-labelledby="shared-title">
-      <h3 id="shared-title">Shared</h3>
+      <h4 id="shared-title">Shared</h4>
       <p
         className="field-help"
         title={
@@ -2188,7 +2189,7 @@ function TerminalPermissions() {
   ] as const;
   return (
     <section className="field settings-group" aria-labelledby="terminal-permissions-title">
-      <h3 id="terminal-permissions-title">macOS permissions</h3>
+      <h4 id="terminal-permissions-title">macOS permissions</h4>
       <p className="field-help">
         Programs you run in Hive's terminals, such as Claude Code's Computer Use, get these through
         Hive. After granting Screen Recording, restart Hive, which closes its terminals.
@@ -2236,7 +2237,7 @@ function CodeServersPart() {
     });
   return (
     <section className="field settings-group" aria-labelledby="code-servers-title">
-      <h3 id="code-servers-title">Language servers</h3>
+      <h4 id="code-servers-title">Language servers</h4>
       <p className="field-help">
         Found on your login <code>PATH</code> or in each project; Hive never installs one. Without a
         server, the editor shows text matches.
@@ -2303,7 +2304,7 @@ function CodeProjectsPart() {
     });
   return (
     <section className="field settings-group" aria-labelledby="code-projects-title">
-      <h3 id="code-projects-title">Projects</h3>
+      <h4 id="code-projects-title">Projects</h4>
       <p className="field-help">
         A language server runs the project's build tools, so each project is asked once.
       </p>
@@ -2355,7 +2356,7 @@ function LayoutPart() {
   const { changes, problems } = layout;
   return (
     <section className="field settings-group" aria-labelledby="layout-title">
-      <h3 id="layout-title">Layout</h3>
+      <h4 id="layout-title">Layout</h4>
       <p className="field-help">
         Plugins and <code>layout</code> in the settings file hide or move parts of the window; the
         file's changes come last. A hand edit of the file applies when the service restarts, and
@@ -2427,7 +2428,7 @@ function Content({ section, query }: { section: Section; query: string }) {
         <CodeServersPart />
         <CodeProjectsPart />
         <section className="field settings-group" aria-labelledby="code-limits-title">
-          <h3 id="code-limits-title">Limits</h3>
+          <h4 id="code-limits-title">Limits</h4>
           <Fields fields={fields.filter((f) => f.section === section)} />
         </section>
       </>
@@ -2449,7 +2450,7 @@ function Content({ section, query }: { section: Section; query: string }) {
         <Accounts />
         <GhAccountsPart />
         <section className="field settings-group" aria-labelledby="sessions-title">
-          <h3 id="sessions-title">Sessions</h3>
+          <h4 id="sessions-title">Sessions</h4>
           {shown}
         </section>
         <SharedPlugin fields={ofSection.filter((f) => f.shared)} />
@@ -2501,47 +2502,51 @@ export function SettingsDialog() {
   const hosts = useHive((s) => s.appMode === null);
   // Sharing is a remote host's (29.12): only where hosts are.
   const sections = SECTIONS.filter((name) => hosts || (name !== "Hosts" && name !== "Sharing"));
+  // The file, in the foot: the path is the service's to say (a remote space's is the host's).
+  const file = useHive((s) => s.diagnostics?.settings_file);
+  useEffect(() => void transport.getDiagnostics(), []);
+  const searched = query.trim();
   return (
     <Dialog className="settings" focus="input">
+      {/* A view of the window (36.1): the title bar over it still moves the window. */}
+      <div className="settings-drag" data-tauri-drag-region />
       <Dialog.Header>Settings</Dialog.Header>
       <div className="settings-main">
-        <nav className="settings-nav">
+        <nav className="settings-nav" aria-label="Settings sections">
           <SearchField
             aria-label="Search settings"
             placeholder="Search settings"
             value={query}
             onChange={setQuery}
           />
-          {sections.map((name) => {
-            const Shape = SECTION_ICON[name];
-            return (
-              <button
-                type="button"
-                className="settings-section"
-                key={name}
-                aria-current={!query && name === section ? "page" : undefined}
-                onClick={() => {
-                  setSection(name);
-                  keepSection(name);
-                  setQuery("");
-                }}
-              >
-                <Shape {...ICON} />
-                {name}
-              </button>
-            );
-          })}
+          {sections.map((name) => (
+            <button
+              type="button"
+              className="settings-section"
+              key={name}
+              aria-current={!query && name === section ? "page" : undefined}
+              onClick={() => {
+                setSection(name);
+                keepSection(name);
+                setQuery("");
+              }}
+            >
+              {name}
+            </button>
+          ))}
         </nav>
-        <Dialog.Body className="settings-body">
+        {/* Each section from its top. */}
+        <Dialog.Body className="settings-body" key={searched ? "search" : section}>
+          <h3 className="settings-title">{searched ? "Search results" : section}</h3>
           {error && (
             <span className="field-error" role="alert">
               {error}
             </span>
           )}
-          <Content section={section} query={query.trim()} />
+          <Content section={section} query={searched} />
         </Dialog.Body>
       </div>
-      <Dialog.Footer>
+      <Dialog.Footer line={file && <Fact name="file">{file}</Fact>}>
         {/* Off in a remote space, as every open of a path (26.18). */}
         {!remote && (
           <button type="button" className="secondary settings-file" onClick={openSettingsFile}>
@@ -2550,6 +2555,8 @@ export function SettingsDialog() {
         )}
         <Dialog.Cancel>Close</Dialog.Cancel>
       </Dialog.Footer>
+      {/* This view covers the window's own: here they show, and their buttons work. */}
+      <Toasts />
     </Dialog>
   );
 }

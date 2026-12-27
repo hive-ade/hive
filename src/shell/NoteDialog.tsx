@@ -45,9 +45,7 @@ export function NoteDialog() {
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <button type="submit" className="primary">
-          Save
-        </button>
+        <Dialog.Submit>Save</Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );

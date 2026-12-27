@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { runWorkflow, type Workflow, type WorkflowInput } from "../git";
 import { findWorktree, useHive } from "../store";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, SUBMIT } from "../ui/Dialog";
 import { Select } from "../ui/Select";
 
 /** Each input's value as the form starts: its default, a choice's first option, else empty. */
@@ -55,7 +55,7 @@ function InputField(props: {
           autoComplete="off"
         />
       )}
-      {input.description && <span className="hint">{input.description}</span>}
+      {input.description && <span className="field-help">{input.description}</span>}
     </div>
   );
 }
@@ -86,23 +86,23 @@ export function RunWorkflowDialog() {
   };
   return (
     <Dialog
-      focus="button.primary"
+      focus={SUBMIT}
       onSubmit={() => {
         if (!workflow) return;
         const inputs = workflow.inputs.map((i) => ({ name: i.name, value: shown[i.name] ?? "" }));
         runWorkflow(project, workflow.file, branch.trim(), inputs);
       }}
     >
-      <Dialog.Header>Run workflow</Dialog.Header>
+      <Dialog.Header subject={w.name}>Run workflow</Dialog.Header>
       <Dialog.Body>
-        {!workflows && !listed?.error && <p className="hint">Reading the workflows…</p>}
+        {!workflows && !listed?.error && <p className="field-help">Reading the workflows…</p>}
         {listed?.error && (
           <span className="field-error" role="alert">
             {listed.error}
           </span>
         )}
-        {workflows?.length === 0 && (
-          <p className="hint">
+        {workflows?.length === 0 && !listed?.error && (
+          <p className="field-help">
             No workflow of this repository can be run by hand (workflow_dispatch).
           </p>
         )}
@@ -148,13 +148,9 @@ export function RunWorkflowDialog() {
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <button
-          type="submit"
-          className="primary"
-          disabled={busy || !workflow || !branch.trim() || missing}
-        >
+        <Dialog.Submit disabled={busy || !workflow || !branch.trim() || missing}>
           {busy ? "Starting…" : "Run"}
-        </button>
+        </Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );

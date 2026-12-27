@@ -66,13 +66,10 @@ test("with confirm_close off the app closes at once, agents or not", () => {
   expect(closed()).toBe(true);
 });
 
-test("cancel, the header button and Esc keep the app open", () => {
+test("cancel and Esc keep the app open", () => {
   closeWith(["a"]);
   expect(document.querySelector("button kbd")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(screen.queryByRole("dialog")).toBeNull();
-  fireEvent.click(screen.getByTitle("Close"));
-  fireEvent.click(screen.getByTitle("Close (Esc)"));
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(screen.getByTitle("Close"));
   act(() => dialog().close());
