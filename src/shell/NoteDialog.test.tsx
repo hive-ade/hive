@@ -20,7 +20,7 @@ test("the dialog writes, changes and deletes the note on a worktree or a session
   render(<App />);
   const tree = { kind: "worktree", path: "/r" } as const;
   act(() => openNote(tree, "fix-login"));
-  expect(screen.getByText("On the worktree fix-login")).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "Worktree note" }).textContent).toContain("fix-login");
   expect(document.activeElement).toBe(field());
   expect(field().value).toBe("");
   type("for the demo");
@@ -31,7 +31,9 @@ test("the dialog writes, changes and deletes the note on a worktree or a session
   const session = { kind: "session", id: "s" } as const;
   act(() => apply({ type: "notes", items: [{ target: session, text: "test it" }] }));
   act(() => openNote(session, "Fix the login"));
-  expect(screen.getByText("On the session Fix the login")).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "Session note" }).textContent).toContain(
+    "Fix the login",
+  );
   expect(field().value).toBe("test it");
   // Unchanged: nothing to save.
   type("test it ");

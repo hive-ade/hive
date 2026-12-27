@@ -1694,6 +1694,12 @@ button.presence-chip:focus-visible {
   border-radius: var(--radius);
   color: var(--text);
   font: inherit;
+  outline: none;
+}
+
+.resume-field input:focus {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
 /* Split terminals (6.11): the left pane ends 12px before the divider at --split (a 0-1 share
@@ -5335,6 +5341,10 @@ input[type="checkbox"]:focus-visible {
 
 /* A silenced space (36.15), in the list and on the trigger: neutral, never a state's colour; the
    name gives way to it. */
+[role="option"]:is([data-active="true"], [aria-selected="true"]) > .space-silenced {
+  color: var(--text);
+}
+
 .space-silenced {
   position: relative;
   flex: none;
@@ -5675,17 +5685,16 @@ input[type="checkbox"]:focus-visible {
 .palette .picker-row[data-agent] .picker-path {
   flex: 0 0 auto;
   max-width: 60%;
-  color: var(--text-2);
 }
 
-.palette .picker-row kbd {
+.picker-row kbd {
   flex: none;
   color: var(--text-2);
   border-color: var(--border);
 }
 
-/* The picked agent's state and keys, on the selection's surface, in the text's ink (AA). */
-.palette .picker-row[data-agent][aria-selected="true"] > :is(.picker-path, kbd) {
+/* What the picked row says besides its name, on the selection's surface, in the text's ink (AA). */
+.picker-row[aria-selected="true"] > :is(.picker-path, .picker-project, kbd) {
   color: var(--text);
 }
 
@@ -5757,6 +5766,7 @@ input[type="checkbox"]:focus-visible {
 
 /* A line that only informs (21.7: the terminal's Claude account), not an item. */
 .context-menu .menu-note {
+  margin: 0;
   padding: var(--space-2) var(--space-5);
   color: var(--text-2);
   font-size: var(--fs-small);
@@ -6101,7 +6111,7 @@ input[type="checkbox"]:focus-visible {
 .settings .files-search-field {
   flex: none;
   height: var(--field-h);
-  padding: 0 var(--space-5);
+  padding: 0 var(--space-4);
 }
 
 :is(.settings, .field) .files-search-field input,
@@ -6109,7 +6119,7 @@ input[type="checkbox"]:focus-visible {
   height: auto;
   padding: 0;
   box-shadow: none;
-  font-size: var(--fs-mono);
+  font-size: var(--fs-small);
 }
 
 .search-clear {

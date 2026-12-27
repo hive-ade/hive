@@ -61,7 +61,7 @@ test("Edit space at a short window is centred, its body scrolls, its footer show
   page,
 }) => {
   // Without its gh folder list (24.13), the dialog fits 700px: a shorter window.
-  await page.setViewportSize({ width: 1440, height: 560 });
+  await page.setViewportSize({ width: 1440, height: 440 });
   const dialog = await editSpace(page);
   await expect(dialog).toBeVisible();
   await centred(dialog);
@@ -95,14 +95,17 @@ test("a dialog that grows while open moves up, and stays there when it shrinks b
   await grow(420);
   await centred(dialog);
   const grown = await place(dialog);
-  expect(grown.above).toBeLessThan(120);
+  expect(grown.above).toBeLessThan(88);
   await grow(0);
   await page.waitForTimeout(300);
   await settled(dialog);
   expect((await place(dialog)).above).toBeCloseTo(grown.above, 0);
 });
 
-test("Settings in a short window is centred, its footer on screen", async ({ page }) => {
+test("Settings is a view of the window in the panes' place, its foot on screen (36.1)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 800, height: 500 });
   await page.goto("/");
   await page
     .getByRole("navigation", { name: "Projects" })
@@ -111,7 +114,17 @@ test("Settings in a short window is centred, its footer on screen", async ({ pag
   await page.keyboard.press(`${mod}+Comma`);
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
-  await centred(dialog);
+  const { above, buttons, shown } = await place(dialog);
+  expect(above).toBe(0);
+  expect(buttons).toBeGreaterThan(0);
+  expect(shown).toBe(true);
+  // Only its body scrolls, and nothing passes its sides.
+  const body = dialog.locator(".settings-body");
+  const box = await body.evaluate((el) => ({
+    down: el.scrollHeight > el.clientHeight,
+    across: el.scrollWidth > el.clientWidth,
+  }));
+  expect(box).toEqual({ down: true, across: false });
 });
 
 test("a short confirm dialog and the palette keep their places", async ({ page }) => {
@@ -123,7 +136,7 @@ test("a short confirm dialog and the palette keep their places", async ({ page }
   await expect(confirm).toBeVisible();
   await page.waitForTimeout(300);
   const short = await place(confirm);
-  expect(short.above).toBe(120);
+  expect(short.above).toBe(88);
   expect(short.shown).toBe(true);
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await expect(confirm).toHaveCount(0);
@@ -132,5 +145,5 @@ test("a short confirm dialog and the palette keep their places", async ({ page }
   const palette = page.locator(".dialog.palette");
   await expect(palette).toBeVisible();
   await page.waitForTimeout(300);
-  expect((await place(palette)).above).toBe(44);
+  expect((await place(palette)).above).toBe(88);
 });

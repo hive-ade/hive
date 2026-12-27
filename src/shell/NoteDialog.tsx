@@ -13,7 +13,7 @@ export function NoteDialog() {
   const [opened] = useState(note);
   const [text, setText] = useState(opened);
   if (!edited) return null;
-  const kind = edited.target.kind === "session" ? "session" : "worktree";
+  const kind = edited.target.kind === "session" ? "Session" : "Worktree";
   const save = () => {
     // Why one is refused comes as `note_failed`, a toast.
     if (text.trim() !== opened) void transport.setNote(edited.target, text, edited.host);
@@ -21,12 +21,10 @@ export function NoteDialog() {
   };
   return (
     <Dialog focus="input[name=note]" onSubmit={save}>
-      <Dialog.Header>Note</Dialog.Header>
+      <Dialog.Header subject={edited.name}>{kind} note</Dialog.Header>
       <Dialog.Body>
         <div className="field">
-          <label htmlFor="note-text">
-            On the {kind} {edited.name}
-          </label>
+          <label htmlFor="note-text">Note</label>
           <input
             id="note-text"
             name="note"

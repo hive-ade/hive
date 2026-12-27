@@ -200,6 +200,7 @@ state(AREA, "a tab closed, with its Undo", "/", async (page, shot) => {
     .last()
     .click();
   await park(page);
+  await expect(toasts.locator(".toast")).toBeVisible();
   await shot("undo-close", toasts, HANGS);
   await tabs(page).last().hover();
   await page

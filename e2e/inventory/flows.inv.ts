@@ -1144,8 +1144,10 @@ flow(
     await edit.getByRole("button", { name: /^Save/ }).click();
     await expect(edit).toHaveCount(0);
     await expect(bar.getByRole("button", { name: "Work", exact: true })).toBeVisible();
-    await expect(bar.getByRole("button", { name: /^No usage yet/ })).toBeVisible();
-    await walk("account-changed-no-usage-yet", foot);
+    // Never logged in: its mark says so, and it has no usage to show (34.1).
+    await expect(bar.getByRole("button", { name: /^Work is not logged in/ })).toBeVisible();
+    await expect(bar.locator(".session-usage")).toHaveCount(0);
+    await walk("account-changed-not-logged-in", foot);
 
     // Back to the first space: its place and its tab as they were left, and its usage.
     await space.click();

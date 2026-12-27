@@ -26,7 +26,7 @@ test("palette: Ctrl+Shift+P runs commands, goes to worktrees and opens files", a
   // A worktree: Enter selects it.
   await page.keyboard.press(`${mod}+Shift+P`);
   await page.keyboard.type("fix-login");
-  await expect(palette.getByRole("region", { name: "Agents and worktrees" })).toBeVisible();
+  await expect(palette.getByRole("group", { name: "Agents and worktrees" })).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(palette).toBeHidden();
   await expect(tree.getByRole("button", { name: "fix-login" })).toHaveAttribute(
@@ -37,9 +37,9 @@ test("palette: Ctrl+Shift+P runs commands, goes to worktrees and opens files", a
   // Text in the selected worktree's files: a click opens the file at that line.
   await page.keyboard.press(`${mod}+Shift+P`);
   await page.keyboard.type("rememberMe");
-  const files = palette.getByRole("region", { name: "Files" });
+  const files = palette.getByRole("group", { name: "Files" });
   await files
-    .getByRole("button", { name: /src\/auth\/session\.ts:\d+/ })
+    .getByRole("option", { name: /src\/auth\/session\.ts:\d+/ })
     .first()
     .click();
   await expect(palette).toBeHidden();

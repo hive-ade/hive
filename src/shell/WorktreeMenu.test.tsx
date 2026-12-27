@@ -681,3 +681,20 @@ test("Note… opens the dialog for the worktree's own note (36.12)", () => {
   expect(useHive.getState().noteDialog).toEqual({ target, host: null, name: "fix-login" });
   expect(screen.getByRole("dialog")).toBeTruthy();
 });
+
+test("a menu that grows once open (a worktree's scripts arrive) stays clear of the window's edge", () => {
+  const height = spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+  show();
+  const top = window.innerHeight - 208;
+  fireEvent.contextMenu(row(login.name), {
+    clientX: 10,
+    clientY: top,
+  });
+  const el = menu() as HTMLElement;
+  expect(el.style.top).toBe(`${top}px`);
+  height.mockReturnValue(300);
+  const scripts = [{ name: "dev", command: "vite", source: "package_json" as const }];
+  act(() => apply({ type: "scripts", path: login.path, scripts, problems: [], port: 20_000 }));
+  expect(el.style.top).toBe(`${top - 100}px`);
+  height.mockRestore();
+});

@@ -56,3 +56,54 @@ test("messages: a failure is a toast bottom-right above the status bar that stay
   await refused.getByRole("button", { name: "Dismiss" }).click();
   await expect(toasts.locator(".toast")).toHaveCount(0);
 });
+
+// 36.1: a toast taken away fades where it was, the ones above it glide down to their new place,
+// and the focus of one dismissed goes to the next, then back where it was.
+for (const still of [false, true]) {
+  test(`messages: one dismissed fades as the others ${still ? "take their place at once (reduced motion)" : "glide"}`, async ({
+    page,
+  }) => {
+    if (still) await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    const files = page.getByRole("region", { name: "Files" });
+    await page
+      .getByRole("navigation", { name: "Projects" })
+      .getByRole("button", { name: "fix-login" })
+      .click();
+    const reveal = page.getByRole("menuitem", { name: /^(Reveal in Finder|Show in Explorer)$/ });
+    // Outside the Hive app nothing is revealed: two failures, which stay.
+    for (const name of ["README.md", "package.json"]) {
+      const row = files.getByRole("treeitem", { name });
+      await row.click({ button: "right" });
+      await reveal.click();
+      await expect(page.locator(".toast", { hasText: name })).toBeVisible();
+    }
+    const [first, second] = [
+      page.locator(".toasts .toast", { hasText: "README.md" }),
+      page.locator(".toasts .toast", { hasText: "package.json" }),
+    ];
+    // Both arrived, and in their places.
+    await expect.poll(() => first.evaluate((el) => el.getAnimations().length)).toBe(0);
+    // Slow enough to be seen on the way.
+    await page.addStyleTag({ content: ":root { --duration-arrive: 2s; --duration-quick: 2s }" });
+    const before = await first.boundingBox();
+    const field = page.getByRole("searchbox", { name: "Find files" });
+    await field.focus();
+    await second.getByRole("button", { name: "Dismiss" }).focus();
+    await page.keyboard.press("Enter");
+    const picture = page.locator(".toast.leaving");
+    await expect(picture).toHaveCount(1);
+    await expect(second).toHaveCount(0);
+    const moving = await first.evaluate((el) =>
+      el.getAnimations().map((a) => (a as CSSTransition).transitionProperty),
+    );
+    // What is left of its arrival (its opacity) may still run; the glide is the transform.
+    expect(moving.includes("transform")).toBe(!still);
+    await expect(first.getByRole("button", { name: "Dismiss" })).toBeFocused();
+    await expect(picture).toHaveCount(0);
+    await expect.poll(async () => (await first.boundingBox())?.y).toBeGreaterThan(before?.y ?? 0);
+    await page.keyboard.press("Enter");
+    await expect(first).toHaveCount(0);
+    await expect(field).toBeFocused();
+  });
+}
