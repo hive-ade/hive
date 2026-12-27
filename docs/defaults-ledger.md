@@ -841,3 +841,9 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 37.11 | A file of the list opens in the editor in the marked worktree, not as a diff between the two sides. | pending |
 | 37.11 | The repository's own merge drivers and filters never run in the radar: a file of theirs is merged as text, so it may be told when the driver would have solved it. | pending |
 | 37.11 | A guest of a shared Hive is told no conflicts: they name worktrees of the owner's that may not be shared. | pending |
+| 37.20 | A design, open until the human answers its §14: the Plugins window replaces the Settings section and the install dialog for listed plugins; a plugin's page is the question, and its button names what it allows. | pending |
+| 37.20 | A program's download (`get`) is accepted only from Hive's signed list and Hive's own plugins, never from a folder or Git install; its hosts are fixed in the code (`docs/spike/plugins-languages.md` §6.1). | pending |
+| 37.20 | Servers that need Node (pyright, YAML, CSS, Prisma, Bash) are not offered; who has one on the `PATH` keeps it, and those languages keep highlighting. | pending |
+| 37.20 | In a project on a TypeScript below 7 the errors are hidden, with a line that says so; `code.servers` and `code.diagnostics_off` stay, `code.off` becomes the plugin's switch. | pending |
+| 37.20 | Permission for language servers is one answer for each project and language (`code_languages`), in Hive's own sentences; today's `code: false` stops every server, sandboxed or not, and "Not now" becomes "Don't allow", since it is stored. | pending |
+| 37.20 | Every Install and Update reads the plugin list anew and installs nothing if it cannot; only TypeScript's archive inside the app installs offline. | pending |
