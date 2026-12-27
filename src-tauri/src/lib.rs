@@ -23,8 +23,8 @@ use hive_protocol::plugin::{PluginFrom, PluginPermission};
 use hive_protocol::{
     AccountDir, AgentMark, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec,
     FrameError, FrameType, GhAccount, HunkAsk, LineSide, NoteTarget, PullAction, PullForm, PushAt,
-    Resume, Role, RunAction, SessionTarget, Settings, Silence, SpaceEnv, TableEdit, WorkflowValue,
-    MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
+    RestoreFrom, Resume, Role, RunAction, SessionTarget, Settings, Silence, SpaceEnv, TableEdit,
+    WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
 };
 use serde_json::{json, Value};
 use tauri::http::Response;
@@ -2482,6 +2482,44 @@ impl Host {
         self.link().send(0, &Control::ListCommits { path })
     }
 
+    /// The turn history of a worktree (37.13). The answer arrives as `turns`.
+    pub fn list_turns(&self, path: String) -> Result<(), String> {
+        self.link().send(0, &Control::ListTurns { path })
+    }
+
+    /// What a restore would change (37.13). The answer arrives as `restore_plan`.
+    pub fn plan_restore(
+        &self,
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+    ) -> Result<(), String> {
+        let plan = Control::PlanRestore { path, from, file };
+        self.link().send(0, &plan)
+    }
+
+    /// Restores as the plan with `token` said (37.13). The answer arrives as `restored`.
+    pub fn restore(
+        &self,
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+        token: String,
+    ) -> Result<(), String> {
+        let restore = Control::Restore {
+            path,
+            from,
+            file,
+            token,
+        };
+        self.link().send(0, &restore)
+    }
+
+    /// Puts back what a restore replaced (37.13). The answer arrives as `restored`.
+    pub fn undo_restore(&self, path: String, save: u64) -> Result<(), String> {
+        self.link().send(0, &Control::UndoRestore { path, save })
+    }
+
     /// Marks files seen in the diff, or not (27.1), at the version `shown` if given (37.12); the answer arrives as `changes`.
     pub fn mark_seen(
         &self,
@@ -3731,6 +3769,10 @@ const REMOTE_TO_UI: &[&str] = &[
     "session_files",
     // The host's own resume cards and notes (36.12), which a teammate is never sent.
     "resume_card",
+    // The host's own turn history and restores (37.13), the same.
+    "turns",
+    "restore_plan",
+    "restored",
     "notes",
     "note_failed",
     "files",
@@ -4625,6 +4667,48 @@ pub mod commands {
         path: String,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.list_commits(path)
+    }
+
+    #[tauri::command]
+    pub fn list_turns(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        path: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.list_turns(path)
+    }
+
+    #[tauri::command]
+    pub fn plan_restore(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.plan_restore(path, from, file)
+    }
+
+    #[tauri::command]
+    pub fn restore(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+        token: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.restore(path, from, file, token)
+    }
+
+    #[tauri::command]
+    pub fn undo_restore(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        path: String,
+        save: u64,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.undo_restore(path, save)
     }
 
     #[tauri::command]

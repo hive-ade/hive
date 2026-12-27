@@ -427,9 +427,11 @@ const pairKey = (key: unknown): key is string =>
 function savedBase(value: unknown): DiffBase | undefined {
   if (value === "head" || value === "branch") return value;
   if (!isObject(value)) return undefined;
-  const { turn, commit } = value;
+  const { turn, past_turn: past, commit } = value;
   if (isObject(turn) && typeof turn.session === "string")
     return { turn: { session: turn.session } };
+  if (isObject(past) && typeof past.session === "string" && typeof past.n === "number")
+    return { past_turn: { session: past.session, n: past.n } };
   if (isObject(commit) && typeof commit.id === "string") return { commit: { id: commit.id } };
   return undefined;
 }

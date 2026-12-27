@@ -618,12 +618,13 @@ fn guest_size(worktrees: &BTreeMap<String, People>, login: &str) -> u64 {
 }
 
 /// The base the marks of a listing `against` are kept under: `head`, `branch`, and since 27.2
-/// `turn:<session>` and `commit:<id>`.
+/// `turn:<session>` and `commit:<id>`, and since 37.13 `turn:<session>:<n>`.
 fn key(against: &Against) -> String {
     match &against.base {
         DiffBase::Head => "head".to_owned(),
         DiffBase::Branch => "branch".to_owned(),
         DiffBase::Turn { session } => format!("turn:{session}"),
+        DiffBase::PastTurn { session, n } => format!("turn:{session}:{n}"),
         DiffBase::Commit { id } => format!("commit:{id}"),
     }
 }

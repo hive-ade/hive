@@ -1058,6 +1058,73 @@
     "message": "m"
   },
   {
+    "type": "turns",
+    "path": "/r",
+    "turns": [
+      {
+        "session": "s",
+        "n": 2,
+        "title": "t",
+        "prompt": "p",
+        "started_ms": 1,
+        "late": true,
+        "files": {
+          "paths": [
+            "a.rs"
+          ],
+          "total": 1
+        }
+      }
+    ],
+    "saves": [
+      {
+        "id": 7,
+        "made_ms": 7,
+        "undo": false,
+        "files": {
+          "paths": [
+            "a.rs"
+          ],
+          "total": 1
+        }
+      }
+    ],
+    "error": "e"
+  },
+  {
+    "type": "restore_plan",
+    "path": "/r",
+    "from": {
+      "turn": {
+        "session": "s",
+        "n": 2
+      }
+    },
+    "file": "a.rs",
+    "files": [
+      {
+        "path": "a.rs",
+        "change": "bring_back"
+      }
+    ],
+    "kept": [
+      {
+        "path": "b.rs",
+        "why": "w"
+      }
+    ],
+    "token": "0",
+    "error": "e"
+  },
+  {
+    "type": "restored",
+    "path": "/r",
+    "files": 1,
+    "save": 7,
+    "undone": false,
+    "error": "e"
+  },
+  {
     "type": "search_results",
     "worktree": "/r",
     "query": "q",

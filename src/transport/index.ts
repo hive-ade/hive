@@ -12,6 +12,7 @@ import type {
   NoteTarget,
   PluginFrom,
   PluginPermission,
+  RestoreFrom,
   ServiceMessage,
   SessionTarget,
   Settings,
@@ -335,6 +336,23 @@ export interface Transport {
   listChanges(path: string, base: DiffBase): Promise<void>;
   /** The commits of the worktree at `path` to compare with (27.2); answered by `commits`. */
   listCommits(path: string): Promise<void>;
+  /** The turns kept of the worktree at `path` (37.13); answered by `turns`. The owner's only. */
+  listTurns(path: string): Promise<void>;
+  /**
+   * What restoring the worktree at `path`, or its one `file`, to `from` would change (37.13):
+   * nothing changes; answered by `restore_plan`. The owner's only.
+   */
+  planRestore(path: string, from: RestoreFrom, file: string | null): Promise<void>;
+  /**
+   * Restores as the plan with `token` said, unless anything in it changed since (37.13); answered
+   * by `restored`. The owner's only.
+   */
+  restore(path: string, from: RestoreFrom, file: string | null, token: string): Promise<void>;
+  /**
+   * Puts back what the restore `save` replaced in the worktree at `path` of `host` (null: this
+   * Mac's), unless it changed since (37.13); answered by `restored`. The owner's only.
+   */
+  undoRestore(path: string, save: number, host: string | null): Promise<void>;
   /**
    * Marks `files` of the worktree at `path` as seen in its diff against `base`, or not (27.1);
    * answered by `changes`, or `error` when the marks cannot be kept.

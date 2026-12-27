@@ -5712,6 +5712,78 @@ input[type="checkbox"]:focus-visible {
   font-family: inherit;
 }
 
+/* A turn (37.13): when, then its prompt over its agent and files, each cut to the dialog. */
+.turn-row {
+  height: auto;
+  padding-block: var(--space-3);
+}
+
+.turn-row .picker-project {
+  flex: none;
+  min-width: 68px;
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-row .turn-what {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.turn-row .picker-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: inherit;
+}
+
+.turn-row .picker-path {
+  flex: none;
+  text-align: left;
+}
+
+/* What a restore changes (37.13): it scrolls inside its box, so the buttons stay in sight. */
+.restore-files {
+  max-height: min(260px, 36vh);
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-5);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius);
+}
+
+.restore-files h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.restore-files section + section {
+  margin-top: var(--space-5);
+}
+
+.restore-files .restore-count {
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.restore-files ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.restore-files li {
+  padding: var(--space-1) 0;
+  overflow-wrap: anywhere;
+}
+
+.restore-files .restore-why {
+  display: block;
+  font-size: var(--fs-small);
+  color: var(--text-3);
+}
+
 .dialog footer.picker-hints {
   justify-content: flex-start;
   min-height: 0;
@@ -6138,6 +6210,12 @@ input[type="checkbox"]:focus-visible {
 
 .toast-action:hover {
   background: var(--hover);
+}
+
+/* The undo runs (37.13): it keeps the keyboard's focus, so it is not `disabled`. */
+.toast-action[aria-disabled="true"] {
+  color: var(--text-4);
+  cursor: default;
 }
 
 /* The sidebar's Files: search by name or contents */

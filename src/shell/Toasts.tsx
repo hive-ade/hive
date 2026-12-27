@@ -1,6 +1,7 @@
 import { XIcon } from "@phosphor-icons/react";
 import { type CSSProperties, Fragment, useEffect, useRef } from "react";
 import { undoable, undoClose } from "../closed";
+import { dismissRestored, filesText, undoLastRestore } from "../restore";
 import { dismissNotice, type Notice, useHive } from "../store";
 import { dismissClosed } from "../terminals";
 import { ICON } from "./icons";
@@ -88,6 +89,44 @@ function ClosedTabs() {
 }
 
 /**
+ * The last restore (37.13), until it is undone or dismissed; one that stopped says why, and so
+ * does an undo that could not be done or stopped, which can be tried again.
+ */
+function LastRestore() {
+  const last = useHive((s) => s.undoRestore);
+  if (!last) return null;
+  const { undoing } = last;
+  const wrong = undoing
+    ? null
+    : (last.failed ?? (last.error && `The restore stopped: ${last.error}`));
+  return (
+    <div className="toast" data-kind={wrong ? "error" : undefined}>
+      <span className="toast-text">
+        {wrong ? (
+          <Words kind="error" text={wrong} detail={wrong} />
+        ) : undoing ? (
+          "Undoing the restore…"
+        ) : (
+          `Restored ${filesText(last.files)}`
+        )}
+      </span>
+      {/* Not disabled: it would lose the keyboard's focus. */}
+      <button
+        type="button"
+        className="toast-action"
+        aria-disabled={undoing}
+        onClick={undoLastRestore}
+      >
+        Undo
+      </button>
+      <button type="button" className="toast-close" aria-label="Dismiss" onClick={dismissRestored}>
+        <XIcon {...ICON} />
+      </button>
+    </div>
+  );
+}
+
+/**
  * The notices (10.3) in the window's bottom-right corner, above the status bar, the newest at
  * the bottom. The region is always there, so a screen reader announces what gets added to it.
  */
@@ -101,6 +140,7 @@ export function Toasts() {
       {notices.map((n) => (
         <Toast key={n.id} notice={n} />
       ))}
+      <LastRestore />
       <ClosedTabs />
     </div>
   );

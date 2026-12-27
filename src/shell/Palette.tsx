@@ -9,6 +9,7 @@ import { people, placeText, shownName } from "../presence";
 import { type AgentState, type Changes, pluginLabel } from "../protocol";
 import { whoWrote } from "../provenance";
 import { grouped } from "../reading";
+import { openTurnHistory } from "../restore";
 import { runScript, worktreeScripts } from "../scripts";
 import { commandHolds, commandsOf, currentProject, goToAgent, jumpToAgent } from "../shortcuts";
 import {
@@ -145,6 +146,14 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         label: `Run ${script.name}`,
         detail: worktree.name,
         run: () => showOpenFailure(runScript(worktree.path, script)),
+      });
+    }
+    // Its turns, to compare with or restore (37.13): the owner's; a plain folder has none.
+    if (own && !place.project.folder) {
+      extra.push({
+        label: "Turn history…",
+        detail: worktree.name,
+        run: () => openTurnHistory(worktree.path),
       });
     }
     // Its changes not seen yet (27.1), all marked at once: by any role, as themselves (29.17).

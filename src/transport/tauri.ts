@@ -128,6 +128,10 @@ export const tauriTransport: Transport = {
   },
   listChanges: (path, base) => hosted("list_changes", { path, base }),
   listCommits: (path) => hosted("list_commits", { path }),
+  listTurns: (path) => hosted("list_turns", { path }),
+  planRestore: (path, from, file) => hosted("plan_restore", { path, from, file }),
+  restore: (path, from, file, token) => hosted("restore", { path, from, file, token }),
+  undoRestore: (path, save, host) => send("undo_restore", { path, save, host: host ?? undefined }),
   markSeen: (path, base, files, seen, shown) =>
     hosted("mark_seen", { path, base, files, seen, shown }),
   listComments: (path) => hosted("list_comments", { path }),

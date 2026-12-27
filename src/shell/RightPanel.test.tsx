@@ -24,6 +24,7 @@ import { expectClearButton } from "../../test/searchClear";
 import { DEFAULT_LAYOUT } from "../layout";
 import type { ChangedFile, Changes, FileText, SearchResults } from "../protocol";
 import { apply } from "../reduce";
+import { turnTime } from "../restore";
 import {
   initialState,
   select,
@@ -260,6 +261,7 @@ test("the changes compare with HEAD, the main branch, a turn or a commit, as pic
   open();
   expect(items()).toEqual([
     ["HEAD", null],
+    ["Turn history…", null],
     ["A commit…", null],
   ]);
   fireEvent.mouseDown(menu(), { button: 0 });
@@ -282,6 +284,7 @@ test("the changes compare with HEAD, the main branch, a turn or a commit, as pic
     ["main", null],
     ["Since claude-3's last turn", null],
     ["Since tests's last turn (may miss its first edit)", null],
+    ["Turn history…", null],
     ["A commit…", null],
   ]);
   const turnTitle = screen.getByRole("option", { name: "Since claude-3's last turn" }).title;
@@ -1617,14 +1620,15 @@ test("a right click opens the files menu for its row, below the rows for the roo
   const at = { worktree: refactor.path };
   const readme = () => screen.getByRole("treeitem", { name: /^README/ });
   fireEvent.contextMenu(readme(), { clientX: 5, clientY: 6 });
-  expect(menu()).toEqual({ ...at, folder: "", path: "README.md", x: 5, y: 6 });
+  const of = { file: "README.md" };
+  expect(menu()).toEqual({ ...at, ...of, folder: "", path: "README.md", x: 5, y: 6 });
   expect(tree().getAttribute("aria-activedescendant")).toBe(readme().id);
   fireEvent.contextMenu(tree(), { clientX: 7, clientY: 8 });
   expect(menu()).toEqual({ ...at, folder: "", path: null, x: 7, y: 8 });
   // The Menu key (no pointer) on the tree: the active row, under it.
   readme().getBoundingClientRect = () => ({ left: 10, bottom: 30 }) as DOMRect;
   fireEvent.contextMenu(tree());
-  expect(menu()).toEqual({ ...at, folder: "", path: "README.md", x: 10, y: 30 });
+  expect(menu()).toEqual({ ...at, ...of, folder: "", path: "README.md", x: 10, y: 30 });
   // On a row without the pointer: under the row itself.
   fireEvent.contextMenu(treeRow("src"));
   expect(menu()).toMatchObject({ folder: "src", path: "src", x: 0, y: 0 });
@@ -2151,4 +2155,53 @@ test("a view the place lacks shows the rail's first (31.2e)", () => {
   act(() => railed(RAIL.filter((x) => x !== "panel.sessions" && x !== "panel.files")));
   expect(railLabels()).toEqual([]);
   expect(document.querySelector(".panel-title")?.textContent).toBe("Files");
+});
+
+test("a turn of the history is a base with its name, whose files can be restored", () => {
+  const listed = spyOn(transport, "listTurns").mockResolvedValue();
+  panel();
+  act(() => select(fixLogin.id));
+  const menu = () => screen.getByRole("combobox", { name: "Compare with" });
+  const choose = (name: string) => {
+    fireEvent.mouseDown(menu(), { button: 0 });
+    fireEvent.click(screen.getByRole("option", { name }));
+  };
+  act(() => apply({ type: "changes", ...changes(fixLogin.path, [file("a.ts")]) }));
+  expect(screen.queryByRole("button", { name: "Restore…" })).toBeNull();
+  choose("Turn history…");
+  expect([useHive.getState().modal, useHive.getState().modalWorktree]).toEqual([
+    "turn-history",
+    fixLogin.path,
+  ]);
+  // One picked in an earlier run is not named until its history comes.
+  const base = { past_turn: { session: "s", n: 2 } };
+  act(() => apply({ type: "changes", ...changes(fixLogin.path, [file("a.ts")]), base }));
+  expect(menu().textContent).toBe("Since an earlier turn");
+  expect(listed.mock.calls).toEqual([[fixLogin.path]]);
+  const turn = {
+    session: "s",
+    n: 2,
+    title: "claude-3",
+    prompt: null,
+    started_ms: 0,
+    late: false,
+    files: null,
+  };
+  act(() => apply({ type: "turns", path: fixLogin.path, turns: [turn], saves: [], error: null }));
+  expect(menu().textContent).toBe(`Since ${turnTime(0)}, claude-3`);
+  expect(listed).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Restore…" }));
+  expect(useHive.getState().restoreAsked).toMatchObject({
+    path: fixLogin.path,
+    from: { turn: { session: "s", n: 2 } },
+    file: null,
+  });
+  // A teammate on another's Hive neither lists the turns nor restores.
+  const you = { name: "bob", display: "Bob", role: "collaborator" } as const;
+  const link = { state: "connected", since: 0, owner: "alice", you } as const;
+  act(() => useHive.setState({ modal: null, host: "alice@gpu", links: { "alice@gpu": link } }));
+  expect(screen.queryByRole("button", { name: "Restore…" })).toBeNull();
+  fireEvent.mouseDown(menu(), { button: 0 });
+  expect(screen.queryByRole("option", { name: "Turn history…" })).toBeNull();
+  listed.mockRestore();
 });

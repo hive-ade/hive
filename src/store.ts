@@ -78,6 +78,8 @@ import type {
   ProjectScripts,
   PromptCache,
   ReferenceFile,
+  RestoreFrom,
+  RestorePlan,
   ResumeTurn,
   ReviewComment,
   SearchResults,
@@ -97,6 +99,7 @@ import type {
   TableEdit,
   TableText,
   ThemeInfo,
+  Turns,
   UninstallFailure,
   UninstallList,
   ViewContent,
@@ -486,6 +489,8 @@ export type Modal =
   | "remove-worktree"
   | "rename-worktree"
   | "note"
+  | "turn-history"
+  | "restore"
   | "review-worktree"
   | "bring-back"
   | "discard-review"
@@ -503,6 +508,34 @@ export type Modal =
   | "push"
   | "run-workflow"
   | null;
+/**
+ * A restore the user is asked about (37.13): of the worktree `path`, or of its one `file`, to
+ * `from`. `plan` is what the service says it changes, null while it looks.
+ */
+export type RestoreAsked = {
+  path: string;
+  from: RestoreFrom;
+  file: string | null;
+  plan: RestorePlan | null;
+  /** Its restore runs. */
+  busy: boolean;
+  /** Why the last one was refused: nothing changed, and the plan is asked for again. */
+  refused: string | null;
+};
+/**
+ * A restore done, or stopped half way (`error`), that Undo takes back (37.13): offered until it
+ * has, or is dismissed. `undoing` while the service undoes it; `failed` says why the last try did
+ * not, or stopped.
+ */
+export type UndoRestore = {
+  host: string | null;
+  path: string;
+  save: number;
+  files: number;
+  error: string | null;
+  undoing: boolean;
+  failed: string | null;
+};
 /** What the note dialog edits (36.12). */
 export type NoteDialog = { target: NoteTarget; host: string | null; name: string };
 
@@ -603,7 +636,8 @@ export type HiveState = {
   /** The menu of an agent (36.9), by its key in the store, at the pointer. */
   agentMenu: AgentMenuAt | null;
   sessionMenu: SessionMenu | null;
-  fileMenu: (FileTarget & { x: number; y: number }) | null;
+  /** The file tree's menu; `file` is the file it is of, one deleted included. */
+  fileMenu: (FileTarget & { file?: string; x: number; y: number }) | null;
   /** The editor's line number menu (27.5), at the pointer. */
   lineMenu: LineAsk | null;
   /** The last "Who wrote this line?" (27.5): its popover shows the answer that is not a row. */
@@ -952,6 +986,12 @@ export type HiveState = {
   changes: Record<string, Changes>;
   /** By worktree path: the last `commits` the service sent for it (27.2). */
   commits: Record<string, Commits>;
+  /** Each worktree's turn history (37.13), as last listed. */
+  turns: Record<string, Turns>;
+  /** The restore the dialog asks about (37.13). */
+  restoreAsked: RestoreAsked | null;
+  /** The last restore, while its notice offers its Undo (37.13). */
+  undoRestore: UndoRestore | null;
   /** By worktree path: the last `scripts` the service sent for it (23.4). */
   scripts: Record<string, WorktreeScripts>;
   /** By terminal id: the script it was opened to run (UI state, `src/scripts.ts`). */
@@ -1194,6 +1234,9 @@ export const initialState: HiveState = {
   worktreeFiles: null,
   changes: {},
   commits: {},
+  turns: {},
+  restoreAsked: null,
+  undoRestore: null,
   scripts: {},
   scriptRuns: {},
   changesSeen: {},
@@ -1285,6 +1328,8 @@ export const HOST_FIELDS = [
   "changes",
   "changesSeen",
   "commits",
+  "turns",
+  "restoreAsked",
   "scripts",
   "file",
   "table",
@@ -2610,9 +2655,13 @@ export function diffBase(s: HiveState, path: string): DiffBase {
   return s.diffBases[path] ?? (claude ? "branch" : "head");
 }
 
-/** A base as one string, for comparing and as a key: "head", "branch", "turn:<session>", "commit:<id>". */
+/**
+ * A base as one string, for comparing and as a key: "head", "branch", "turn:<session>",
+ * "turn:<session>:<n>", "commit:<id>".
+ */
 export function baseKey(base: DiffBase): string {
   if (typeof base === "string") return base;
+  if ("past_turn" in base) return `turn:${base.past_turn.session}:${base.past_turn.n}`;
   return "turn" in base ? `turn:${base.turn.session}` : `commit:${base.commit.id}`;
 }
 

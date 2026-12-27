@@ -1482,6 +1482,63 @@ pub enum Control {
     GetResumeCard {
         id: String,
     },
+    /// App → service (37.13), the owner's only: the turns kept of the worktree `path` of a followed
+    /// project and what its last restores replaced, answered by `Turns`.
+    ListTurns {
+        path: String,
+    },
+    /// The turns whose snapshot is kept of the worktree `path`, the latest first, and the files
+    /// its last restores replaced (each can come back), the latest first; `error` when they
+    /// cannot be told.
+    Turns {
+        path: String,
+        turns: Vec<PastTurn>,
+        saves: Vec<SavedFiles>,
+        error: Option<String>,
+    },
+    /// App → service (37.13), the owner's only: what restoring the worktree `path`, or its one
+    /// file `file`, to `from` would change. Nothing is changed. Answered by `RestorePlan`.
+    PlanRestore {
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+    },
+    /// What a `Restore` with this `token` changes (`files`) and what it leaves as it is though it
+    /// differs (`kept`, each with why); `error` when it cannot be done now (an agent works there,
+    /// a merge is in progress), then with no files.
+    RestorePlan {
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+        files: Vec<RestoreFile>,
+        kept: Vec<KeptFile>,
+        token: String,
+        error: Option<String>,
+    },
+    /// App → service (37.13), the owner's only: restore as the `RestorePlan` with `token` said,
+    /// once the files it replaces are saved; refused when anything it lists changed since.
+    /// Answered by `Restored`.
+    Restore {
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+        token: String,
+    },
+    /// App → service (37.13), the owner's only: put back the files the restore `save` of the
+    /// worktree `path` replaced, unless one of them changed since. Answered by `Restored`.
+    UndoRestore {
+        path: String,
+        save: u64,
+    },
+    /// A restore, or the undo of one (`undone`), ended: `files` changed; `save` puts them back
+    /// (`UndoRestore`), also when it stopped half way (`error`); `None` when nothing changed.
+    Restored {
+        path: String,
+        files: u64,
+        save: Option<u64>,
+        undone: bool,
+        error: Option<String>,
+    },
     /// The last turn of the session `id`: the user's last prompt and Claude's last answer to it
     /// (each cleaned and cut at the service's cap; `None` when its log has none), and the files
     /// that turn changed (`None` when no snapshot was taken at its prompt).
@@ -3479,6 +3536,72 @@ pub struct TurnFiles {
     pub total: u64,
 }
 
+/// A turn whose snapshot is kept (37.13): what [`DiffBase::PastTurn`] compares with and
+/// [`RestoreFrom::Turn`] restores.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PastTurn {
+    pub session: String,
+    /// The turn's number in its session.
+    pub n: u64,
+    /// The agent's title, or the start of its session id.
+    pub title: String,
+    /// The first line of its prompt, cleaned and cut at the service's cap; `None` when it was
+    /// not told.
+    pub prompt: Option<String>,
+    pub started_ms: u64,
+    /// As [`TurnBase::late`].
+    pub late: bool,
+    /// The files changed in the worktree between its start and the next turn's (now, for the
+    /// latest); `None` when that cannot be told.
+    pub files: Option<TurnFiles>,
+}
+
+/// The files one restore replaced, kept so it can be undone (37.13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedFiles {
+    pub id: u64,
+    pub made_ms: u64,
+    /// It was the undo of another restore.
+    pub undo: bool,
+    pub files: TurnFiles,
+}
+
+/// What a restore puts a worktree's files back to (37.13).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreFrom {
+    /// As they were when turn `n` of `session` started; its last turn without `n`.
+    Turn { session: String, n: Option<u64> },
+    /// As they were before the restore that saved them.
+    Save { id: u64 },
+}
+
+/// What a restore does to a file (37.13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreChange {
+    /// It is there, and gets its older content.
+    Write,
+    /// It was not there then: deleted.
+    Delete,
+    /// It is not there now: brought back.
+    BringBack,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreFile {
+    /// Relative to the worktree.
+    pub path: String,
+    pub change: RestoreChange,
+}
+
+/// A file a restore leaves as it is, though it is not as it was then, and why (37.13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptFile {
+    pub path: String,
+    pub why: String,
+}
+
 /// What a note of the user's is on (36.12).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -4001,8 +4124,8 @@ pub struct SearchMatch {
 }
 
 /// What a worktree's changes are compared with (9.11, 27.2); the app keeps the choice.
-/// `"head"` and `"branch"` in JSON; the others as `{"turn":{"session":…}}` and
-/// `{"commit":{"id":…}}`.
+/// `"head"` and `"branch"` in JSON; the others as `{"turn":{"session":…}}`,
+/// `{"past_turn":{"session":…,"n":…}}` and `{"commit":{"id":…}}`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiffBase {
@@ -4015,6 +4138,9 @@ pub enum DiffBase {
     /// The worktree as it was when the agent `session` started its last turn (27.2): the
     /// service's snapshot at its `UserPromptSubmit`.
     Turn { session: String },
+    /// The worktree as it was when turn `n` of `session` started (37.13), while its snapshot is
+    /// kept. The owner's only.
+    PastTurn { session: String, n: u64 },
     /// A commit the user picked (27.2), by its full id (40 or 64 hex digits).
     Commit { id: String },
 }
@@ -5946,6 +6072,13 @@ mod tests {
                 r#"{"turn":{"session":"s"}}"#,
             ),
             (
+                DiffBase::PastTurn {
+                    session: "s".into(),
+                    n: 2,
+                },
+                r#"{"past_turn":{"session":"s","n":2}}"#,
+            ),
+            (
                 DiffBase::Commit { id: "ab".into() },
                 r#"{"commit":{"id":"ab"}}"#,
             ),
@@ -6194,6 +6327,107 @@ mod tests {
             },
         ] {
             assert_eq!(Frame::control(0, &message).to_control().unwrap(), message);
+        }
+    }
+
+    #[test]
+    fn the_turn_history_and_restores_round_trip() {
+        let turn = RestoreFrom::Turn {
+            session: "s".into(),
+            n: Some(2),
+        };
+        let files = TurnFiles {
+            paths: vec!["a".into()],
+            total: 1,
+        };
+        let file = |path: &str, change| RestoreFile {
+            path: path.into(),
+            change,
+        };
+        for (message, json) in [
+            (
+                Control::ListTurns { path: "/r".into() },
+                r#"{"type":"list_turns","path":"/r"}"#,
+            ),
+            (
+                Control::Turns {
+                    path: "/r".into(),
+                    turns: vec![PastTurn {
+                        session: "s".into(),
+                        n: 2,
+                        title: "claude".into(),
+                        prompt: Some("fix it".into()),
+                        started_ms: 5,
+                        late: false,
+                        files: Some(files.clone()),
+                    }],
+                    saves: vec![SavedFiles {
+                        id: 7,
+                        made_ms: 6,
+                        undo: true,
+                        files,
+                    }],
+                    error: None,
+                },
+                r#"{"type":"turns","path":"/r","turns":[{"session":"s","n":2,"title":"claude","prompt":"fix it","started_ms":5,"late":false,"files":{"paths":["a"],"total":1}}],"saves":[{"id":7,"made_ms":6,"undo":true,"files":{"paths":["a"],"total":1}}],"error":null}"#,
+            ),
+            (
+                Control::PlanRestore {
+                    path: "/r".into(),
+                    from: turn.clone(),
+                    file: Some("a".into()),
+                },
+                r#"{"type":"plan_restore","path":"/r","from":{"turn":{"session":"s","n":2}},"file":"a"}"#,
+            ),
+            (
+                Control::RestorePlan {
+                    path: "/r".into(),
+                    from: RestoreFrom::Save { id: 7 },
+                    file: None,
+                    files: vec![
+                        file("a", RestoreChange::Write),
+                        file("b", RestoreChange::Delete),
+                        file("c", RestoreChange::BringBack),
+                    ],
+                    kept: vec![KeptFile {
+                        path: "d".into(),
+                        why: "w".into(),
+                    }],
+                    token: "t".into(),
+                    error: None,
+                },
+                r#"{"type":"restore_plan","path":"/r","from":{"save":{"id":7}},"file":null,"files":[{"path":"a","change":"write"},{"path":"b","change":"delete"},{"path":"c","change":"bring_back"}],"kept":[{"path":"d","why":"w"}],"token":"t","error":null}"#,
+            ),
+            (
+                Control::Restore {
+                    path: "/r".into(),
+                    from: turn,
+                    file: None,
+                    token: "t".into(),
+                },
+                r#"{"type":"restore","path":"/r","from":{"turn":{"session":"s","n":2}},"file":null,"token":"t"}"#,
+            ),
+            (
+                Control::UndoRestore {
+                    path: "/r".into(),
+                    save: 7,
+                },
+                r#"{"type":"undo_restore","path":"/r","save":7}"#,
+            ),
+            (
+                Control::Restored {
+                    path: "/r".into(),
+                    files: 3,
+                    save: Some(8),
+                    undone: true,
+                    error: None,
+                },
+                r#"{"type":"restored","path":"/r","files":3,"save":8,"undone":true,"error":null}"#,
+            ),
+        ] {
+            let frame = Frame::control(0, &message);
+            assert_eq!(std::str::from_utf8(&frame.payload).unwrap(), json);
+            assert_eq!(frame.to_control().unwrap(), message);
         }
     }
 

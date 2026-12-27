@@ -447,7 +447,7 @@ impl PlainFiles {
 const READ: nix::fcntl::OFlag = nix::fcntl::OFlag::O_RDONLY.union(nix::fcntl::OFlag::O_CLOEXEC);
 /// A folder, never through a link (`O_NOFOLLOW`).
 #[cfg(unix)]
-const FOLDER: nix::fcntl::OFlag = READ
+pub(crate) const FOLDER: nix::fcntl::OFlag = READ
     .union(nix::fcntl::OFlag::O_NOFOLLOW)
     .union(nix::fcntl::OFlag::O_DIRECTORY);
 
@@ -468,6 +468,11 @@ impl PlainFiles {
         }
         let open = Vec::new();
         Ok(Self { root: fd, open })
+    }
+
+    /// The folder `root` itself, opened without following a link.
+    pub(crate) fn into_root(self) -> std::os::fd::OwnedFd {
+        self.root
     }
 
     /// `folders` from `root`, the ones the last file shares kept, and `name` in the last, all

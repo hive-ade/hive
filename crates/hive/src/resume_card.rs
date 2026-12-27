@@ -198,7 +198,7 @@ impl Reader {
 }
 
 /// Whether `text` starts with one of [`OWN_TAGS`], with or without attributes.
-fn own_tag(text: &str) -> bool {
+pub(crate) fn own_tag(text: &str) -> bool {
     let Some(rest) = text.strip_prefix('<') else {
         return false;
     };

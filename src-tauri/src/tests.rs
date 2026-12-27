@@ -1514,6 +1514,36 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     hive.list_commits("/r".into()).unwrap();
     let commits = Control::ListCommits { path: "/r".into() };
     assert_eq!(service.control().await, (0, commits));
+    hive.list_turns("/r".into()).unwrap();
+    let turns = Control::ListTurns { path: "/r".into() };
+    assert_eq!(service.control().await, (0, turns));
+    let from = RestoreFrom::Turn {
+        session: "s".into(),
+        n: Some(2),
+    };
+    hive.plan_restore("/r".into(), from.clone(), Some("a".into()))
+        .unwrap();
+    let plan = Control::PlanRestore {
+        path: "/r".into(),
+        from: from.clone(),
+        file: Some("a".into()),
+    };
+    assert_eq!(service.control().await, (0, plan));
+    hive.restore("/r".into(), from.clone(), None, "t".into())
+        .unwrap();
+    let restore = Control::Restore {
+        path: "/r".into(),
+        from,
+        file: None,
+        token: "t".into(),
+    };
+    assert_eq!(service.control().await, (0, restore));
+    hive.undo_restore("/r".into(), 7).unwrap();
+    let undo = Control::UndoRestore {
+        path: "/r".into(),
+        save: 7,
+    };
+    assert_eq!(service.control().await, (0, undo));
     hive.mark_seen(
         "/r".into(),
         DiffBase::Head,
@@ -2782,6 +2812,13 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
         not_connected
     );
     assert_eq!(hive.list_commits("/r".into()), not_connected);
+    assert_eq!(hive.list_turns("/r".into()), not_connected);
+    let from = RestoreFrom::Save { id: 7 };
+    let planned = hive.plan_restore("/r".into(), from.clone(), None);
+    assert_eq!(planned, not_connected);
+    let restored = hive.restore("/r".into(), from, None, "t".into());
+    assert_eq!(restored, not_connected);
+    assert_eq!(hive.undo_restore("/r".into(), 7), not_connected);
     assert_eq!(
         hive.mark_seen("/r".into(), DiffBase::Head, vec![], true, None),
         not_connected
@@ -3251,6 +3288,10 @@ fn commands_reach_the_managed_hive() {
             set_view,
             list_changes,
             list_commits,
+            list_turns,
+            plan_restore,
+            restore,
+            undo_restore,
             mark_seen,
             list_comments,
             add_comment,
@@ -3477,6 +3518,10 @@ fn commands_reach_the_managed_hive() {
     let delete = json!({"id": "s"});
     let who = json!({"worktree": "/r", "path": "a", "line": 2, "side": "base", "base": "head"});
     let move_session = json!({"id": "s", "configDir": "/w"});
+    let plan_restore = json!({"path": "/r", "from": {"save": {"id": 7}}, "file": null});
+    let restore = json!({"path": "/r", "from": {"turn": {"session": "s", "n": 1}}, "file": "a",
+        "token": "t"});
+    let undo_restore = json!({"path": "/r", "save": 7});
     let note = json!({"target": {"kind": "session", "id": "s"}, "text": "n"});
     let save = json!({"worktree": "/r", "path": "a", "content": "x", "version": null});
     let create_file = json!({"worktree": "/r", "folder": "", "name": "a"});
@@ -3524,6 +3569,10 @@ fn commands_reach_the_managed_hive() {
         ("set_view", &view),
         ("list_changes", &changes),
         ("list_commits", &scripts),
+        ("list_turns", &scripts),
+        ("plan_restore", &plan_restore),
+        ("restore", &restore),
+        ("undo_restore", &undo_restore),
         ("mark_seen", &mark_seen),
         ("list_comments", &list_comments),
         ("add_comment", &add_comment),

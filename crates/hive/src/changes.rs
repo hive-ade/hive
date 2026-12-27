@@ -95,14 +95,14 @@ pub fn against(
         DiffBase::Turn { .. } => snapshots.turns(&dir, path),
         _ => Vec::new(),
     };
-    Ok(based((dir, branch), snapshots, &kept, asked))
+    Ok(based((dir, branch), (snapshots, path), &kept, asked))
 }
 
-/// [`against`] for the worktree at `dir` on `branch`, a turn base found in `kept`, the
+/// [`against`] for the worktree `path` at `dir` on `branch`, a turn base found in `kept`, the
 /// worktree's turns read once.
 fn based(
     (dir, branch): (PathBuf, Option<String>),
-    snapshots: &Snapshots,
+    (snapshots, path): (&Snapshots, &str),
     kept: &[Turn],
     asked: &DiffBase,
 ) -> Against {
@@ -111,13 +111,20 @@ fn based(
         branch,
         ..Against::default()
     };
+    let since = match asked {
+        DiffBase::Turn { session } => Some(snapshots.since_in(&against.dir, kept, session)),
+        DiffBase::PastTurn { session, n } => {
+            Some(snapshots.past(&against.dir, path, session, Some(*n)))
+        }
+        _ => None,
+    };
     let found = match asked {
         DiffBase::Head => return against,
         DiffBase::Branch => merge_base(&against.dir, against.branch.as_deref()).map(Some),
         DiffBase::Commit { id } => verify(&against.dir, id).map(Some),
-        DiffBase::Turn { session } => match snapshots.since_in(&against.dir, kept, session) {
+        DiffBase::Turn { .. } | DiffBase::PastTurn { .. } => match since.transpose() {
             Ok(since) => {
-                against.since = Some(since);
+                against.since = since;
                 Ok(None)
             }
             Err(err) => Err(err.to_string()),
@@ -138,7 +145,7 @@ pub fn base_commit(projects: &[Project], path: &str, asked: &DiffBase) -> Option
     match asked {
         DiffBase::Branch => merge_base(&dir, branch.as_deref()).ok(),
         DiffBase::Commit { id } => verify(&dir, id).ok(),
-        DiffBase::Head | DiffBase::Turn { .. } => None,
+        DiffBase::Head | DiffBase::Turn { .. } | DiffBase::PastTurn { .. } => None,
     }
 }
 
@@ -222,7 +229,8 @@ fn marked(
     let followed = projects::followed(projects, &path).map(|(dir, branch)| {
         // Read once: the base and the turns listed agree, though a snapshot is taken meanwhile.
         let kept = snapshots.turns(&dir, &path);
-        (based((dir, branch), snapshots, &kept, asked), kept)
+        let based = based((dir, branch), (snapshots, &path), &kept, asked);
+        (based, kept)
     });
     match followed {
         Ok((mut against, mut kept)) => {
@@ -274,9 +282,10 @@ fn listing(against: &mut Against, kept: &mut Vec<Turn>) -> io::Result<Changes> {
     let why = match since.map(|since| (since_turn(&against.dir, since, off), since)) {
         None => return list(&against.dir, against.commit.as_deref(), off),
         Some((Ok(changes), _)) => return Ok(changes),
-        // Dropped (its `SessionEnd`) while this waited for its store.
+        // Dropped (by the caps, say) while this waited for its store.
         Some((Err(err), since)) if snapshot::dropped(&err) => {
-            kept.retain(|t| t.session != since.turn.session);
+            let gone = (&since.turn.session, since.turn.n);
+            kept.retain(|t| (&t.session, t.n) != gone);
             err.to_string()
         }
         // A blob the user's `git gc` removed: the snapshot is no longer whole.
@@ -1975,6 +1984,32 @@ garbage\0\
                 Some("No snapshot of this agent's last turn in this worktree")
             )
         );
+        // An earlier turn (37.13), whose marks are its own; one never taken: HEAD, and why.
+        let past = |n| DiffBase::PastTurn {
+            session: "s1".into(),
+            n,
+        };
+        mark(
+            &projects,
+            turned,
+            path.clone(),
+            &past(1),
+            &seen,
+            (&a[..], true).into(),
+        );
+        for (base, first) in [(past(1), json!("seen")), (past(2), json!(null))] {
+            let listed = answer(&projects, &snapshots, path.clone(), &base, &titles, &seen);
+            let listed = serde_json::to_value(&listed.0).unwrap();
+            assert_eq!(listed["files"][0]["path"], "a");
+            assert_eq!(listed["files"][0]["seen"], first);
+            let gone = base == past(2);
+            let (used, why) = (&listed["base"], listed["base_error"].as_str());
+            assert_eq!(*used == json!("head"), gone);
+            assert_eq!(
+                why,
+                gone.then_some("This turn's snapshot is no longer kept")
+            );
+        }
         // A snapshot no longer whole (its objects pruned by hand): HEAD, and why.
         let store = std::fs::read_dir(top.join("snapshots"))
             .unwrap()
@@ -2012,17 +2047,19 @@ garbage\0\
         // Read before a snapshot is taken: its turn is neither the base nor listed.
         let before = snapshots.turns(&root, &path);
         snapshots.take(&root, &path, "s1", 7).unwrap();
-        let used = based(followed(), &snapshots, &before, &turn("s1"));
+        let used = based(followed(), (&snapshots, &path), &before, &turn("s1"));
         assert_eq!(
             (used.base, used.error.as_deref(), sessions(&before)),
             (DiffBase::Head, Some(snapshot::NO_SNAPSHOT), vec![])
         );
-        // Read before its `SessionEnd`: HEAD, why, and no longer listed; the other kept.
+        // Read before its snapshot is dropped, for its age: HEAD, why, and no longer listed; the
+        // other kept.
         snapshots.take(&root, &path, "s2", 9).unwrap();
         let mut kept = snapshots.turns(&root, &path);
-        let mut used = based(followed(), &snapshots, &kept, &turn("s1"));
+        let mut used = based(followed(), (&snapshots, &path), &kept, &turn("s1"));
         assert_eq!(used.base, turn("s1"));
-        snapshots.end("s1");
+        let old = snapshot::AGE_MS + 8;
+        snapshots.take(&root, &path, "s3", old).unwrap();
         let listed = listing(&mut used, &mut kept).unwrap();
         assert_eq!(
             (used.base, used.error.as_deref(), sessions(&kept)),

@@ -58,6 +58,7 @@ import { mockResume } from "./mockResume";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
+import { MOCK_HISTORY, mockTurns } from "./mockTurns";
 import { midTurn, mockUpdates } from "./mockUpdate";
 import { mockViews } from "./mockViews";
 import { loadReplay, type ReplayEvent } from "./replay";
@@ -836,6 +837,7 @@ const NO_BRANCH = "No branch to compare with: this is the main worktree, or it i
 /** The service's reasons a turn or a commit base falls back to HEAD (27.2). */
 const NO_TURN = "No snapshot of this agent's last turn in this worktree";
 const NO_COMMIT = "This commit is not in the repository";
+const NOT_KEPT = "This turn's snapshot is no longer kept";
 
 /** The agents with a snapshot of their last turn in every fake worktree (27.2), latest first. */
 export const MOCK_TURNS: TurnBase[] = [
@@ -863,7 +865,7 @@ export const MOCK_COMMITS: CommitInfo[] = [
   on_branch: on_branch as boolean,
 }));
 
-/** What changed in a fake worktree since an agent's last turn: its last changed file. */
+/** What changed in a fake worktree since a turn: its last changed file. */
 const sinceTurn = (all: Record<string, ChangedFile[]>, path: string) => (all[path] ?? []).slice(-1);
 
 /**
@@ -886,16 +888,19 @@ function changes(
   const main = project.worktrees.find((w) => w.main);
   const branch = main && main.path !== path ? main.branch : null;
   const turn = typeof asked === "object" && "turn" in asked ? asked.turn.session : null;
+  const past = typeof asked === "object" && "past_turn" in asked ? asked.past_turn : null;
   const commit = typeof asked === "object" && "commit" in asked ? asked.commit.id : null;
   const why =
     asked === "branch" && !branch
       ? NO_BRANCH
       : turn !== null && !MOCK_TURNS.some((t) => t.session === turn)
         ? NO_TURN
-        : commit !== null && !MOCK_COMMITS.some((c) => c.id === commit)
-          ? NO_COMMIT
-          : null;
-  const files = turn !== null && !why ? sinceTurn(all, path) : (all[path] ?? []);
+        : past && !MOCK_HISTORY.some((t) => t.session === past.session && t.n === past.n)
+          ? NOT_KEPT
+          : commit !== null && !MOCK_COMMITS.some((c) => c.id === commit)
+            ? NO_COMMIT
+            : null;
+  const files = (turn !== null || past) && !why ? sinceTurn(all, path) : (all[path] ?? []);
   return {
     type: "changes",
     path,
@@ -1556,6 +1561,21 @@ export function createMockTransport(
   const resend = (path: string) => later(markedChanges(path, bases.get(path) ?? "head"));
   const git = createMockGit(later, holder, changed, resend, runs);
   const hunks = createMockHunks(later, (w, path) => fileAt(w, path), changed, resend);
+  // The turn history and its restores (37.13), refused while an agent works there.
+  const turns = mockTurns(
+    later,
+    changed,
+    (path) => sinceTurn(changed, path),
+    resend,
+    (path) => {
+      if (!holder(path)) return `${path} is not a worktree of a followed project`;
+      const agents = [...terminals.values()].filter((t) => inside(t, path)).map((t) => t.agent);
+      const states = agents.flatMap((id) => lastStates.get(id ?? "")?.state ?? []);
+      return midTurn(states) > 0
+        ? "An agent works in this worktree: wait until its turn ends"
+        : null;
+    },
+  );
   // As `Projects::linked`: only a linked worktree of a followed project.
   const linkedRefusal = (path: string) => {
     if (!holder(path)) return `${path} is not a worktree of a followed project`;
@@ -2782,6 +2802,10 @@ export function createMockTransport(
       const commits = followed ? MOCK_COMMITS : [];
       later({ type: "commits", path, commits, truncated: false, error });
     },
+    listTurns: turns.listTurns,
+    planRestore: turns.planRestore,
+    restore: turns.restore,
+    undoRestore: turns.undoRestore,
     async stageFiles(worktree, paths, staged) {
       hunks.forget(worktree, paths);
       await git.stageFiles(worktree, paths, staged);
@@ -2869,7 +2893,7 @@ export function createMockTransport(
       const folder = holder(worktree)?.folder;
       const read = fileAt(worktree, path);
       // Since an agent's turn, a file it did not change is as it was then (27.2).
-      const turn = typeof base === "object" && "turn" in base;
+      const turn = typeof base === "object" && ("turn" in base || "past_turn" in base);
       const same = turn && !sinceTurn(changed, worktree).some((f) => f.path === path);
       const at = folder ? { base: null } : same ? { base: read.content } : {};
       // Its text when it was marked seen (37.12), while it is kept.

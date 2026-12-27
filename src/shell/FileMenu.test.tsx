@@ -1,6 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { asMac } from "../../test/mac";
+import type { Changes, DiffBase } from "../protocol";
 import { apply } from "../reduce";
 import { initialState, openFileMenu, useHive } from "../store";
 import { transport } from "../transport";
@@ -211,4 +212,29 @@ test("in a remote space a file is neither revealed nor opened here (26.18)", () 
   act(() => useHive.setState({ host: "gpu-box" }));
   act(() => openFileMenu({ worktree: "/w", folder: "src", path: "src/a.ts", x: 1, y: 2 }));
   expect(items()).toEqual(["New file…", "New folder…", "Rename…", "Delete…"]);
+});
+
+test("compared with a turn, a file it changed offers to go back to it, a deleted one too", () => {
+  const file = { path: "src/a.ts", status: "deleted" };
+  const changes = (base: DiffBase) =>
+    act(() =>
+      useHive.setState({ changes: { "/w": { files: [file], base } as unknown as Changes } }),
+    );
+  const open = (path: string) =>
+    act(() => openFileMenu({ worktree: "/w", folder: "src", path: null, file: path, x: 1, y: 2 }));
+  render(<Shown />);
+  changes("head");
+  open("src/a.ts");
+  expect(items()).not.toContain("Restore this file…");
+  changes({ past_turn: { session: "s", n: 2 } });
+  open("src/b.ts");
+  expect(items()).not.toContain("Restore this file…");
+  open("src/a.ts");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Restore this file…" }));
+  expect(useHive.getState().fileMenu).toBeNull();
+  expect(useHive.getState().restoreAsked).toMatchObject({
+    path: "/w",
+    from: { turn: { session: "s", n: 2 } },
+    file: "src/a.ts",
+  });
 });

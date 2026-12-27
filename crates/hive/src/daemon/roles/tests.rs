@@ -2,7 +2,8 @@ use super::*;
 
 #[cfg(unix)]
 use hive_protocol::{
-    AccountDir, DiffBase, GhAccount, LineSide, PullAction, PushAt, Role, RunAction, SessionTarget,
+    AccountDir, DiffBase, GhAccount, LineSide, PullAction, PushAt, RestoreFrom, Role, RunAction,
+    SessionTarget,
 };
 
 /// What a request needs of a teammate (the role table's row it is in).
@@ -462,6 +463,26 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         ),
         (Control::ListSessionFiles { id: "s".into() }, Viewer),
         (Control::GetResumeCard { id: "s".into() }, Owner),
+        // The turns' prompts, and restores (37.13): nobody else's.
+        (Control::ListTurns { path: w() }, Owner),
+        (
+            Control::PlanRestore {
+                path: w(),
+                from: RestoreFrom::Save { id: 1 },
+                file: None,
+            },
+            Owner,
+        ),
+        (
+            Control::Restore {
+                path: w(),
+                from: RestoreFrom::Save { id: 1 },
+                file: None,
+                token: "t".into(),
+            },
+            Owner,
+        ),
+        (Control::UndoRestore { path: w(), save: 1 }, Owner),
         (
             Control::SetNote {
                 target: hive_protocol::NoteTarget::Worktree { path: w() },
@@ -910,6 +931,9 @@ const SERVICE_MESSAGES: &[&str] = &[
     "LineAuthor",
     "SessionFiles",
     "ResumeCard",
+    "Turns",
+    "RestorePlan",
+    "Restored",
     "Notes",
     "NoteFailed",
     "SearchResults",
