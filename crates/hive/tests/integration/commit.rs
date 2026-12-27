@@ -17,6 +17,7 @@ async fn answer(app: &mut Conn, request: Control) -> Control {
                 | Control::GitFailed { .. }
                 | Control::PushTarget { .. }
                 | Control::FileHunks { .. }
+                | Control::Restored { .. }
         ) {
             return message;
         }
@@ -306,6 +307,47 @@ async fn a_hunk_is_staged_from_the_file_as_it_was_shown() {
     let (_, _, again, _, failed) = hunks(&mut app, stage).await;
     assert_eq!(again, listed);
     assert_eq!(failed.as_deref(), Some(hive::hunks::MOVED));
+    // Discarded, then put back.
+    let (version, index, ..) = hunks(&mut app, list(&root)).await;
+    let discard = Control::ApplyHunk {
+        worktree: root.clone(),
+        path: "a.txt".into(),
+        ask: HunkAsk {
+            action: HunkAction::Discard,
+            id: 0,
+            version,
+            index,
+        },
+    };
+    let Control::FileHunks { save, failed, .. } = answer(&mut app, discard).await else {
+        panic!("expected the hunks")
+    };
+    assert_eq!(failed, None);
+    assert_eq!(
+        std::fs::read_to_string(repo.root.join("a.txt")).unwrap(),
+        "1\n2\n3\n4\nfive"
+    );
+    let undo = Control::UndoRestore {
+        path: root.clone(),
+        save: save.unwrap(),
+    };
+    let undone = answer(&mut app, undo).await;
+    assert!(
+        matches!(
+            &undone,
+            Control::Restored {
+                files: 1,
+                undone: true,
+                error: None,
+                ..
+            }
+        ),
+        "{undone:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.root.join("a.txt")).unwrap(),
+        "one\n2\n3\n4\nfive"
+    );
     // Not a worktree of a followed project.
     let (version, index, none, note, failed) = hunks(&mut app, list("/nowhere")).await;
     assert_eq!(

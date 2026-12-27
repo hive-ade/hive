@@ -19,7 +19,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
@@ -101,6 +101,8 @@ enum Goal {
         perm: u32,
         link: bool,
     },
+    /// These bytes, its permissions as they are ([`Snapshots::rewrite`]).
+    Text(Vec<u8>),
 }
 
 /// A file that may be restored: what git, or the save, says is there now (`Some(link)`; `None`:
@@ -178,6 +180,34 @@ impl Snapshots {
                 return Err(io::Error::other(CHANGED).into());
             }
             held.apply(plan.steps, (now_ms, false), may)
+        })
+    }
+
+    /// Gives the file `path` the bytes `text` makes of it, as a restore of that one file: saved
+    /// first, and put back by [`Snapshots::undo`]. It is looked at before `text` reads it, and
+    /// nothing is written when it is another by then.
+    pub fn rewrite(
+        &self,
+        at: Place,
+        path: &str,
+        text: impl FnOnce() -> io::Result<Vec<u8>>,
+        now_ms: u64,
+        may: &dyn Fn() -> io::Result<()>,
+    ) -> Result<Done, Failed> {
+        self.holding(at, |held| {
+            held.settled()?;
+            let want = Want {
+                path: path.to_owned(),
+                now: Some(false),
+                goal: None,
+            };
+            let seen = held.there(&want).map_err(io::Error::other)?;
+            let step = Step {
+                path: want.path,
+                seen: Some(seen),
+                goal: Some(Goal::Text(text()?)),
+            };
+            held.apply(vec![step], (now_ms, false), may)
         })
     }
 
@@ -823,6 +853,12 @@ impl Held<'_> {
                         perm: *perm,
                         link: *link,
                     })
+                }
+                Some(Goal::Text(text)) => {
+                    let mut options = std::fs::File::options();
+                    let options = crate::mode::create(options.write(true).create_new(true), 0o600);
+                    options.open(saves::after(dir, i))?.write_all(text)?;
+                    before.clone()
                 }
                 Some(Goal::Blob { exec, link, .. }) => {
                     let was = before.as_ref().filter(|b| !b.link);

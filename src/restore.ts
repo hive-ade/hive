@@ -1,5 +1,12 @@
 import type { DiffBase, PastTurn, RestoreFrom, TurnFiles } from "./protocol";
-import { type HiveState, openModal, setDiffBase, showPanelView, useHive } from "./store";
+import {
+  type HiveState,
+  openModal,
+  setDiffBase,
+  showPanelView,
+  type UndoRestore,
+  useHive,
+} from "./store";
 import { transport } from "./transport";
 import { dayClock } from "./usage";
 
@@ -90,6 +97,24 @@ export function confirmRestore(): void {
   });
 }
 
+/** `offer` as the Undo to show, over the one that `s` shows. */
+export const offered = (
+  { undoRestore: earlier }: HiveState,
+  offer: Omit<UndoRestore, "undoing" | "failed" | "earlier">,
+): UndoRestore => ({
+  ...offer,
+  undoing: false,
+  failed: null,
+  ...(earlier && { earlier: { ...earlier, undoing: false } }),
+});
+
+/** `offer` said: `done`, and `what` it was, after "undo". */
+export function offerNames({ discarded, files }: UndoRestore): { done: string; what: string } {
+  if (discarded === undefined) return { done: `Restored ${filesText(files)}`, what: "the restore" };
+  const where = `a change in ${discarded.split("/").at(-1)}`;
+  return { done: `Discarded ${where}`, what: `the discard of ${where}` };
+}
+
 export const dismissRestored = () => useHive.setState({ undoRestore: null });
 
 /** Undo: what the last restore replaced comes back. It stays offered until it has. */
@@ -101,7 +126,7 @@ export function undoLastRestore(): void {
   transport.undoRestore(last.path, last.save, last.host).catch((error: unknown) => {
     // Unless it was dismissed, or another restore is offered, meanwhile.
     if (useHive.getState().undoRestore !== undoing) return;
-    const failed = `Cannot undo the restore: ${error}`;
+    const failed = `Cannot undo ${offerNames(last).what}: ${error}`;
     useHive.setState({ undoRestore: { ...undoing, undoing: false, failed } });
   });
 }

@@ -1,7 +1,7 @@
 import { XIcon } from "@phosphor-icons/react";
 import { type CSSProperties, Fragment, useEffect, useRef } from "react";
 import { undoable, undoClose } from "../closed";
-import { dismissRestored, filesText, undoLastRestore } from "../restore";
+import { dismissRestored, offerNames, undoLastRestore } from "../restore";
 import { dismissNotice, type Notice, useHive } from "../store";
 import { dismissClosed } from "../terminals";
 import { ICON } from "./icons";
@@ -105,9 +105,9 @@ function LastRestore() {
         {wrong ? (
           <Words kind="error" text={wrong} detail={wrong} />
         ) : undoing ? (
-          "Undoing the restore…"
+          `Undoing ${offerNames(last).what}…`
         ) : (
-          `Restored ${filesText(last.files)}`
+          offerNames(last).done
         )}
       </span>
       {/* Not disabled: it would lose the keyboard's focus. */}

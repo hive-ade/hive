@@ -16,11 +16,18 @@ function setup(base: string | null, content: string | null, staged: ChangedFile[
   const changed: string[] = [];
   const read = (worktree: string, path: string) =>
     ({ worktree, path, ...disk, version: disk.content }) as FileText;
+  const busy = { why: null as string | null };
   const mock = createMockHunks(
     (m) => sent.push(m),
     read,
     files,
     (worktree) => changed.push(worktree),
+    {
+      why: () => busy.why,
+      write: (_, __, text) => {
+        disk.content = text;
+      },
+    },
   );
   const last = () => sent.at(-1) as FileHunks & { type: string };
   const shown = () =>
@@ -35,7 +42,17 @@ function setup(base: string | null, content: string | null, staged: ChangedFile[
     await mock.listHunks("/w", "a.ts");
     return shown();
   };
-  return { mock, disk, last, shown, act, listed, changed, state: () => files["/w"]?.[0]?.staged };
+  return {
+    mock,
+    disk,
+    busy,
+    last,
+    shown,
+    act,
+    listed,
+    changed,
+    state: () => files["/w"]?.[0]?.staged,
+  };
 }
 
 test("each change is staged and unstaged alone, at its line on disk", async () => {
@@ -89,4 +106,30 @@ test("a worktree without changes answers too", async () => {
   const w = setup("1\n", "1\n");
   await w.mock.listHunks("/other", "a.ts");
   expect(w.shown()).toEqual([]);
+});
+
+test("a change is discarded, and put back unless the file changed since", async () => {
+  const w = setup("1\n2\n3\n", "one\n2\n");
+  await w.listed();
+  w.busy.why = "An agent works";
+  await w.act("discard", 0);
+  expect([w.last().failed, w.last().save]).toEqual(["An agent works", null]);
+  w.busy.why = null;
+  await w.act("discard", 0);
+  expect([w.disk.content, w.shown(), w.last().failed]).toEqual(["1\n2\n", ["3 +0 -1"], null]);
+  const { save } = w.last();
+  await w.act("discard", 0);
+  expect(w.disk.content).toBe("1\n2\n3\n");
+  const second = w.last().save as number;
+  expect(w.mock.undo("/w", 1)).toBe(false);
+  expect(w.mock.undo("/w", save as number)).toBe(true);
+  expect(w.last()).toMatchObject({ type: "restored", save: null, files: 0, undone: true });
+  for (const id of [second, save as number]) expect(w.mock.undo("/w", id)).toBe(true);
+  expect(w.last()).toMatchObject({ type: "restored", path: "/w", files: 1, error: null });
+  expect([w.disk.content, w.changed.length]).toEqual(["one\n2\n", 4]);
+  // A new file is not a change in one.
+  const added = setup(null, "1\n");
+  await added.listed();
+  await added.act("discard", 0);
+  expect([added.last().failed, added.disk.content]).toEqual([MOCK_MOVED, "1\n"]);
 });

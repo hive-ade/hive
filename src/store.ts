@@ -535,6 +535,10 @@ export type UndoRestore = {
   error: string | null;
   undoing: boolean;
   failed: string | null;
+  /** The file a change was discarded in (37.15); none: it was a restore. */
+  discarded?: string;
+  /** What was offered before it and not undone: offered again once this one is. */
+  earlier?: UndoRestore;
 };
 /** What the note dialog edits (36.12). */
 export type NoteDialog = { target: NoteTarget; host: string | null; name: string };

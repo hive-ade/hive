@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
 use hive_protocol::{
-    Control, EventKind, Frame, FrameCodec, FrameError, FrameType, PROTOCOL_VERSION, Role,
-    SessionTarget, SpaceEnv,
+    Control, EventKind, Frame, FrameCodec, FrameError, FrameType, HunkAction, PROTOCOL_VERSION,
+    Role, SessionTarget, SpaceEnv,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
@@ -1030,6 +1030,13 @@ pub(super) async fn app_frame(
         Ok(Control::ListHunks { worktree, path }) => state.projects(session, move |projects| {
             hunks::answer(projects, worktree, path, None)
         }),
+        Ok(Control::ApplyHunk {
+            worktree,
+            path,
+            ask,
+        }) if ask.action == HunkAction::Discard => {
+            state.discard_hunk(session, (worktree, path), ask)
+        }
         Ok(Control::ApplyHunk {
             worktree,
             path,

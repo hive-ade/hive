@@ -5,9 +5,10 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::Arc;
 
-use hive_protocol::{Control, PastTurn, RestoreFrom};
+use hive_protocol::{Control, HunkAsk, PastTurn, RestoreFrom};
 
 use super::{Session, State};
+use crate::hunks;
 use crate::projects;
 use crate::snapshot::Turn;
 use crate::snapshot::restore::{Done, Failed, Place, Plan};
@@ -98,6 +99,30 @@ impl State {
     pub(super) fn undo_restore(self: &Arc<Self>, session: &Arc<Session>, path: String, save: u64) {
         self.restoring(session, path, true, move |state, at, may| {
             state.snapshots.undo(at, save, crate::hook::now_ms(), may)
+        });
+    }
+
+    /// Answers `apply_hunk` for a discard (37.15): a restore of that one file.
+    pub(super) fn discard_hunk(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        file: (String, String),
+        ask: HunkAsk,
+    ) {
+        let (state, session, on) = (self.clone(), session.clone(), session.clone());
+        on.spawn(async move {
+            let _turn = state.changing.lock().await;
+            let sessions = state.followed_sessions().await;
+            let path = file.0.clone();
+            let reply = tokio::task::block_in_place(|| {
+                let of = (&state.projects, &*state.snapshots);
+                let may = || state.may_restore(&path, &sessions);
+                hunks::discard(of, file, &ask, crate::hook::now_ms(), &may)
+            });
+            if matches!(reply, Control::FileHunks { save: Some(_), .. }) {
+                state.rewatch(Some(&path)).await;
+            }
+            state.reply(&session, 0, &reply);
         });
     }
 
@@ -391,6 +416,47 @@ mod tests {
         };
         s.state.terminals.lock().await.insert(1, terminal);
         assert_eq!(s.plan(&from("s")).await.2, json!(null));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_change_is_discarded_and_undone_but_not_while_an_agent_works_there() {
+        use hive_protocol::HunkAction;
+        let mut s = Setup::new();
+        s.write("a.txt", "1\n2\n");
+        run(Path::new(&s.path), &["add", "a.txt"]);
+        s.write("a.txt", "one\n2\n");
+        let file = || (s.path.clone(), "a.txt".to_owned());
+        let listed = hunks::answer(&s.state.projects, file().0, file().1, None);
+        let listed = serde_json::to_value(&listed).unwrap();
+        // The new file, staged, and the change after it.
+        assert_eq!(listed["hunks"].as_array().unwrap().len(), 2);
+        let ask = HunkAsk {
+            action: HunkAction::Discard,
+            id: 1,
+            version: listed["version"].as_str().map(str::to_owned),
+            index: listed["index"].as_str().unwrap().to_owned(),
+        };
+        let mut agent = Agent::working(1, Instant::now());
+        agent.worktree = Some(s.path.clone());
+        s.state.agents.lock().await.insert("w".into(), agent);
+        s.state.discard_hunk(&s.session, file(), ask.clone());
+        let refused = s.answer("file_hunks").await;
+        assert_eq!(
+            [&refused["failed"], &refused["save"]],
+            [&json!(WORKING), &json!(null)]
+        );
+        s.state.agents.lock().await.clear();
+        let on_disk = Path::new(&s.path).join("a.txt");
+        assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "one\n2\n");
+        let file = (s.path.clone(), "a.txt".to_owned());
+        s.state.discard_hunk(&s.session, file, ask);
+        let done = s.answer("file_hunks").await;
+        assert_eq!(done["failed"], json!(null));
+        assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "1\n2\n");
+        let save = done["save"].as_u64().unwrap();
+        s.state.undo_restore(&s.session, s.path.clone(), save);
+        assert_eq!(s.restored().await[3], json!(null));
+        assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "one\n2\n");
     }
 
     #[tokio::test(flavor = "multi_thread")]

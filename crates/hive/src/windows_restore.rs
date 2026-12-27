@@ -66,6 +66,17 @@ impl Snapshots {
         Err(io::Error::other(REFUSED).into())
     }
 
+    pub fn rewrite(
+        &self,
+        _: Place,
+        _: &str,
+        _: impl FnOnce() -> io::Result<Vec<u8>>,
+        _: u64,
+        _: &dyn Fn() -> io::Result<()>,
+    ) -> Result<Done, Failed> {
+        Err(io::Error::other(REFUSED).into())
+    }
+
     pub fn undo(
         &self,
         _: Place,
@@ -105,6 +116,8 @@ mod tests {
         };
         let restored = snapshots.restore(at, (&from, None), "t", 1, &may);
         assert_eq!(restored, Err(nothing));
+        let rewritten = snapshots.rewrite(at, "a", || Ok(Vec::new()), 1, &may);
+        assert_eq!(rewritten.unwrap_err().message, REFUSED);
         let undone = snapshots.undo(at, 1, 1, &may).unwrap_err();
         assert_eq!((undone.message.as_str(), undone.save), (REFUSED, None));
         assert_eq!(snapshots.saves(at).unwrap(), []);

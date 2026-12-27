@@ -1,7 +1,7 @@
 //! Staging one change of a file at a time (37.15, D27.3): the file's hunks, staged (between
 //! `HEAD` and the index) and unstaged (between the index and what `git add` would store of the
-//! disk), and putting one in the index or taking it out. A click of the user's, never the
-//! agent's (#52).
+//! disk), putting one in the index or taking it out, and taking one off the disk. A click of the
+//! user's, never the agent's (#52).
 //!
 //! The index gets a blob Hive builds from whole lines of the two sides, so every other line keeps
 //! its exact bytes: never a patch git could place elsewhere or change on the way. The lines are
@@ -9,6 +9,10 @@
 //! proves by its id; whatever Hive cannot rebuild exactly is refused, with why, and stays to be
 //! staged whole. The new blob replaces the old one in one step that git refuses when the index
 //! moved ([`put`]).
+//!
+//! A discard writes the file on disk, so it is a restore of that one file (37.13): the same copy
+//! first, the same refusals and the same Undo ([`Snapshots::rewrite`]). Only whole lines of the
+//! index go in, ended as the file's own are, and only when git would store the result as they are.
 //!
 //! Reading runs none of the repository's programs (its filter drivers are off and a file with
 //! one is refused) and writes nothing. Staging runs only what git runs whenever it writes the
@@ -26,6 +30,8 @@ use hive_protocol::{Control, Hunk, HunkAction, HunkAsk};
 use crate::file::{self, Side, TEXT_LIMIT};
 use crate::git::{self, FiltersOff, Stdout};
 use crate::projects::Projects;
+use crate::snapshot::Snapshots;
+use crate::snapshot::restore::Place;
 use crate::{anchor, commit};
 
 /// Most bytes read of what git prints about one file: its header, two paths of at most 4096
@@ -51,6 +57,9 @@ const BINARY: &str = "This file is not text, so it cannot be staged by change. S
                       file instead.";
 const RETURNS: &str = "This file has carriage returns inside its lines, so it cannot be staged by \
                        change. Stage the whole file instead.";
+const ENDINGS: &str = "This file's lines do not all end the same way, so Hive cannot tell how the \
+                       old ones ended: the change cannot be discarded on its own.";
+const WHOLE: &str = "Only a change inside a file can be discarded, not a new or a deleted file.";
 const MODE: &str = "The file's mode changed: only staging the whole file takes that.";
 
 /// A change between two texts: the lines `old` of the one replaced by the lines `new` of the
@@ -118,26 +127,74 @@ pub fn place(spans: &[Span], line: usize) -> usize {
     at
 }
 
-/// `list_hunks`, or `apply_hunk` with its `ask`: the hunks of `path` of `worktree` (of a
-/// followed git project) as they are now, once what was asked is done or refused.
+/// `list_hunks`, or `apply_hunk` with its `ask` (a discard is [`discard`]'s): the hunks of `path`
+/// of `worktree` (of a followed git project) as they are now, once what was asked is done or
+/// refused.
 pub fn answer(
     projects: &Projects,
     worktree: String,
     path: String,
     ask: Option<HunkAsk>,
 ) -> Control {
-    let (failed, read) = match projects.holding(&worktree) {
+    let done = |dir: &Path| {
+        let done = ask.map_or(Ok(()), |ask| apply(dir, &path, &ask));
+        done.map(|()| None)
+    };
+    let (done, read) = with(projects, &worktree, &path, done);
+    told((worktree, path), done, read)
+}
+
+/// `apply_hunk` for a discard, made at `now_ms`; `may` says why nothing may be written there now,
+/// and is asked last, right before the write.
+pub fn discard(
+    (projects, snapshots): (&Projects, &Snapshots),
+    (worktree, path): (String, String),
+    ask: &HunkAsk,
+    now_ms: u64,
+    may: &dyn Fn() -> io::Result<()>,
+) -> Control {
+    let done = |dir: &Path| {
+        // Before the work too: the reason said is this one.
+        may().map_err(text)?;
+        let at = Place { dir, id: &worktree };
+        let without = || without(dir, &path, ask).map_err(io::Error::other);
+        let done = snapshots.rewrite(at, &path, without, now_ms, may);
+        done.map(|done| Some(done.save)).map_err(|err| err.message)
+    };
+    let (done, read) = with(projects, &worktree, &path, done);
+    told((worktree, path), done, read)
+}
+
+/// What `work` did in the folder of `worktree`, then the hunks of `path` there.
+fn with(
+    projects: &Projects,
+    worktree: &str,
+    path: &str,
+    work: impl FnOnce(&Path) -> Result<Option<u64>, String>,
+) -> (Result<Option<u64>, String>, Result<Read, String>) {
+    match projects.holding(worktree) {
         Ok((_, held)) => {
             let dir = PathBuf::from(held.path);
-            let failed = ask.and_then(|ask| apply(&dir, &path, &ask).err());
-            (failed, read(&dir, &path))
+            (work(&dir), read(&dir, path))
         }
-        Err(err) => (None, Err(err.to_string())),
-    };
+        Err(err) => (Ok(None), Err(err.to_string())),
+    }
+}
+
+/// The `file_hunks` of what was `done` (its save, or why not) and `read`.
+fn told(
+    (worktree, path): (String, String),
+    done: Result<Option<u64>, String>,
+    read: Result<Read, String>,
+) -> Control {
     let read = read.unwrap_or_else(|why| Read {
         note: Some(why),
         ..Read::default()
     });
+    let (save, failed) = match done {
+        Ok(save) => (save, None),
+        Err(why) => (None, Some(why)),
+    };
     Control::FileHunks {
         worktree,
         path,
@@ -146,20 +203,31 @@ pub fn answer(
         hunks: read.hunks.into_iter().map(|(hunk, _)| hunk).collect(),
         note: read.note,
         failed,
+        save,
     }
 }
 
-/// Does `ask` with a hunk of `path` of the worktree at `dir`, when the hunks are still the ones
-/// it was told; else nothing, and why.
-pub fn apply(dir: &Path, path: &str, ask: &HunkAsk) -> Result<(), String> {
-    let now = read(dir, path)?;
+/// The hunk `ask` is about, among those of `path` of the worktree at `dir`, and what they were
+/// read from; an error when they are no longer those it was told.
+fn asked(dir: &Path, path: &str, ask: &HunkAsk) -> Result<(Read, Option<Span>), String> {
+    let mut now = read(dir, path)?;
     let staged = ask.action == HunkAction::Unstage;
     let same = (&ask.version, &ask.index) == (&now.version, &now.stamp);
-    let mut hunks = now.hunks.into_iter();
+    let mut hunks = std::mem::take(&mut now.hunks).into_iter();
     let asked = hunks.find(|(hunk, _)| same && hunk.id == ask.id && hunk.staged == staged);
-    let Some((_, span)) = asked else {
+    let (_, span) = asked.ok_or(MOVED)?;
+    Ok((now, span))
+}
+
+/// Stages or unstages the hunk `ask` of `path` of the worktree at `dir`, when the hunks are still
+/// the ones it was told; else nothing, and why.
+fn apply(dir: &Path, path: &str, ask: &HunkAsk) -> Result<(), String> {
+    if ask.action == HunkAction::Discard {
+        // [`discard`]'s, which keeps a copy: never a change of the index.
         return Err(MOVED.to_owned());
-    };
+    }
+    let (now, span) = asked(dir, path, ask)?;
+    let staged = ask.action == HunkAction::Unstage;
     let Some(span) = span else {
         // The whole file, as the Changes list stages it.
         return commit::stage(dir, &[path.to_owned()], !staged).map(drop);
@@ -169,6 +237,41 @@ pub fn apply(dir: &Path, path: &str, ask: &HunkAsk) -> Result<(), String> {
         false => replaced(&now.index, &span.old, &now.disk, &span.new),
     };
     put(&Repo::new(dir, path)?, &now.oid, &text)
+}
+
+/// The bytes of `path` of the worktree at `dir` without the hunk `ask`.
+fn without(dir: &Path, path: &str, ask: &HunkAsk) -> Result<Vec<u8>, String> {
+    let (now, span) = asked(dir, path, ask)?;
+    let span = span.ok_or(WHOLE)?;
+    undone(&now.raw, &now.disk, &now.index, &span).ok_or_else(|| ENDINGS.to_owned())
+}
+
+/// The file `raw`, which git would store as `clean`, with the lines of `index` back at `span`;
+/// `None` when it cannot be told how they ended, so that git would store the rest as it does now
+/// and these as they are in the index.
+fn undone(raw: &[u8], clean: &[u8], index: &[u8], span: &Span) -> Option<Vec<u8>> {
+    if raw == clean {
+        return Some(replaced(raw, &span.new, index, &span.old));
+    }
+    let ended = |line: &&[u8]| line.ends_with(b"\r\n") || !line.ends_with(b"\n");
+    if !lines(raw).iter().all(ended) {
+        return None;
+    }
+    let dos = lines(index).into_iter().map(|line| {
+        let bare = line.strip_suffix(b"\n").filter(|l| !l.ends_with(b"\r"));
+        bare.map_or(line.to_vec(), |line| [line, b"\r\n"].concat())
+    });
+    let text = replaced(raw, &span.new, &dos.collect::<Vec<_>>().concat(), &span.old);
+    (unix(&text) == replaced(clean, &span.new, index, &span.old)).then_some(text)
+}
+
+/// `text` with its lines ended by `\n` alone.
+fn unix(text: &[u8]) -> Vec<u8> {
+    let unix = lines(text).into_iter().map(|line| {
+        let ended = line.strip_suffix(b"\r\n");
+        ended.map_or(line.to_vec(), |line| [line, b"\n"].concat())
+    });
+    unix.collect::<Vec<_>>().concat()
 }
 
 /// The hunks of a file, and what they were made from.
@@ -185,6 +288,8 @@ struct Read {
     index: Vec<u8>,
     head: Vec<u8>,
     disk: Vec<u8>,
+    /// The disk's own bytes.
+    raw: Vec<u8>,
 }
 
 /// Reads the hunks of `path` of the worktree at `dir`, or why it has none to give.
@@ -217,6 +322,7 @@ fn read(dir: &Path, path: &str) -> Result<Read, String> {
     if disk.as_deref().is_some_and(returns) {
         return Err(RETURNS.to_owned());
     }
+    let raw = disk.clone().unwrap_or_default();
     let clean = match (&index, disk, &work.oid) {
         (Some(_), Some(disk), Some(oid)) => Some(repo.cleaned(disk, oid)?),
         (Some(index), Some(_), None) => Some(index.clone()),
@@ -239,6 +345,7 @@ fn read(dir: &Path, path: &str) -> Result<Read, String> {
         index: index.unwrap_or_default(),
         head: head.unwrap_or_default(),
         disk: clean.unwrap_or_default(),
+        raw,
     })
 }
 
@@ -481,11 +588,7 @@ impl<'a> Repo<'a> {
     /// `disk` as git stores it under the id `oid`: as it is, or its lines ended by `\n` alone,
     /// each still the line it is on disk. Any other form is refused.
     fn cleaned(&self, disk: Vec<u8>, oid: &str) -> Result<Vec<u8>, String> {
-        let unix = lines(&disk).into_iter().map(|line| {
-            let ended = line.strip_suffix(b"\r\n");
-            ended.map_or(line.to_vec(), |line| [line, b"\n"].concat())
-        });
-        let unix = unix.collect::<Vec<_>>().concat();
+        let unix = unix(&disk);
         for text in [disk, unix] {
             if self.hash(&["--stdin"], &text)? == oid {
                 return Ok(text);

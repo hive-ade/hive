@@ -79,6 +79,54 @@ fn a_change_staged_then_unstaged_leaves_the_index_as_it_was() {
     }
 }
 
+/// `text` with every line ended by `\r\n`.
+fn dos(text: &[u8]) -> Vec<u8> {
+    let ended = String::from_utf8(unix(text)).unwrap();
+    ended.replace('\n', "\r\n").into_bytes()
+}
+
+#[test]
+fn every_change_discarded_in_any_order_leaves_the_index_s_text() {
+    for (mut rng, index, disk) in pairs() {
+        let (index, disk) = (unix(&index), unix(&disk));
+        for ended in [unix, dos] {
+            let mut raw = ended(&disk);
+            // Whether the file showed all along how its lines end; one that does not gets the
+            // index's own.
+            let mut shown = true;
+            for _ in 0..lines(&disk).len() + lines(&index).len() {
+                // What git would store: the same, or with `\n` alone.
+                let clean = unix(&raw);
+                let left = spans(&index, &clean);
+                if left.is_empty() {
+                    break;
+                }
+                shown &= raw.contains(&b'\n');
+                let span = &left[rng.next(left.len())];
+                raw = undone(&raw, &clean, &index, span).unwrap();
+            }
+            assert_eq!(unix(&raw), index);
+            assert!(!shown || raw == ended(&index), "{raw:?}");
+        }
+    }
+}
+
+#[test]
+fn a_change_is_discarded_only_when_its_lines_ends_are_known() {
+    let span = Span {
+        old: 0..1,
+        new: 0..1,
+    };
+    let undone = |raw: &[u8], index: &[u8]| undone(raw, &unix(raw), index, &span);
+    assert_eq!(undone(b"A\r\nb\r\n", b"a\nb\n").unwrap(), b"a\r\nb\r\n");
+    assert_eq!(undone(b"A\r\nb", b"a\nb").unwrap(), b"a\r\nb");
+    assert_eq!(undone(b"A\nb\n", b"a\nb\n").unwrap(), b"a\nb\n");
+    // Both ends in the file.
+    assert_eq!(undone(b"A\r\nb\n", b"a\nb\n"), None);
+    // Git would not store the index's `\r\n` again.
+    assert_eq!(undone(b"A\r\nb\r\n", b"a\r\nb\n"), None);
+}
+
 #[test]
 fn a_line_is_found_on_the_other_side() {
     for (_, old, new) in pairs() {
@@ -611,4 +659,181 @@ fn what_git_says_of_a_file_is_parsed() {
     assert_eq!(staged("a"), Some(None));
     assert_eq!(staged("t"), Some(Some(at("120000"))));
     assert_eq!(parse_staged(b":100644\0a\0", "a"), None);
+}
+
+/// A discard's requests, with the copies Hive keeps in a folder of their own.
+#[cfg(unix)]
+struct Kept {
+    repo: Fixture,
+    tmp: tempfile::TempDir,
+    projects: Projects,
+    snapshots: Snapshots,
+}
+
+/// What a discard answered: its save, and why it did nothing.
+#[cfg(unix)]
+type Discarded = (Option<u64>, Option<String>);
+
+#[cfg(unix)]
+impl Kept {
+    fn new(repo: Fixture) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let projects = Projects::load(
+            tmp.path().join("spaces.json"),
+            &tmp.path().join("projects.json"),
+        );
+        projects.add(&repo.dir.display().to_string()).unwrap();
+        let snapshots = Snapshots::new(tmp.path().join("snapshots"));
+        Self {
+            repo,
+            tmp,
+            projects,
+            snapshots,
+        }
+    }
+
+    fn id(&self) -> String {
+        let dir = crate::paths::canonical(&self.repo.dir).unwrap();
+        dir.display().to_string()
+    }
+
+    fn send(&self, path: &str, ask: &HunkAsk, may: &dyn Fn() -> io::Result<()>) -> Discarded {
+        let of = (&self.projects, &self.snapshots);
+        let reply = discard(of, (self.id(), path.to_owned()), ask, 10_000, may);
+        let Control::FileHunks { save, failed, .. } = reply else {
+            panic!("{reply:?}")
+        };
+        (save, failed)
+    }
+
+    fn discard(&self, path: &str, id: u32) -> Discarded {
+        let ask = self.repo.ask(path, HunkAction::Discard, id);
+        self.send(path, &ask, &|| Ok(()))
+    }
+
+    fn undo(&self, save: Option<u64>) {
+        let id = self.id();
+        let at = Place {
+            dir: &self.repo.dir,
+            id: &id,
+        };
+        let undone = self.snapshots.undo(at, save.unwrap(), 20_000, &|| Ok(()));
+        assert_eq!(undone.unwrap().files, 1);
+    }
+
+    fn disk(&self, path: &str) -> String {
+        fs::read_to_string(self.repo.dir.join(path)).unwrap()
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_change_is_discarded_alone_and_undone() {
+    use std::os::unix::fs::PermissionsExt;
+    let kept = Kept::new(Fixture::new(&[("a.sh", "1\n2\n3"), ("b.txt", "b\n")]));
+    let repo = &kept.repo;
+    let (first, last) = ("one\n2\n3", "1\n2\nthree\nfour\n");
+    repo.write("a.sh", first);
+    repo.git(&["add", "a.sh"]);
+    let text = format!("0\n{}", last.replace("1\n", "one\n"));
+    repo.write("a.sh", &text);
+    repo.write("b.txt", "B\n");
+    let file = repo.dir.join("a.sh");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o750)).unwrap();
+    let index = repo.index();
+    assert_eq!(repo.hunks("a.sh"), ["1 +1 -0", "2 +1 -1 s", "4 +2 -1"]);
+    let (save, failed) = kept.discard("a.sh", 2);
+    assert_eq!(failed, None);
+    // The index's lines, not `HEAD`'s, and without the newline they never had.
+    assert_eq!(kept.disk("a.sh"), "0\none\n2\n3");
+    let (again, _) = kept.discard("a.sh", 0);
+    assert_eq!(kept.disk("a.sh"), first);
+    let mode = fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o750);
+    // The last one first, each back to what it was.
+    kept.undo(again);
+    kept.undo(save);
+    assert_eq!(
+        (kept.disk("a.sh"), kept.disk("b.txt")),
+        (text, "B\n".into())
+    );
+    assert_eq!(repo.index(), index);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_change_in_a_file_with_its_own_line_ends_keeps_them() {
+    let kept = Kept::new(Fixture::new(&[("a.txt", "1\n2\n3\n")]));
+    kept.repo.write(".git/info/attributes", "* text=auto\n");
+    kept.repo.write("a.txt", "one\r\n2\r\nthree\r\n");
+    assert_eq!(kept.discard("a.txt", 0).1, None);
+    assert_eq!(kept.disk("a.txt"), "1\r\n2\r\nthree\r\n");
+    kept.repo.write("a.txt", "one\r\n2\nthree\r\n");
+    assert_eq!(kept.discard("a.txt", 0), (None, Some(ENDINGS.to_owned())));
+    assert_eq!(kept.disk("a.txt"), "one\r\n2\nthree\r\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_discard_that_may_not_be_changes_nothing() {
+    let repo = Fixture::new(&[("a.txt", "1\n2\n3\n"), ("gone.txt", "g\n")]);
+    let kept = Kept::new(repo);
+    let repo = &kept.repo;
+    repo.write("a.txt", "one\n2\nthree\n");
+    repo.write("new.txt", "n\n");
+    fs::remove_file(repo.dir.join("gone.txt")).unwrap();
+    let refused = |why: &str| (None, Some(why.to_owned()));
+    for path in ["new.txt", "gone.txt"] {
+        let why = kept.discard(path, 0).1.unwrap();
+        assert!(
+            [WHOLE, "it is not in the folder as git says"].contains(&why.as_str()),
+            "{why}"
+        );
+    }
+    assert_eq!(kept.disk("new.txt"), "n\n");
+    let ask = repo.ask("a.txt", HunkAction::Discard, 0);
+    // An agent works there, from the start or only once it is all ready.
+    let works = || Err(io::Error::other("works"));
+    assert_eq!(kept.send("a.txt", &ask, &works), refused("works"));
+    let asks = std::cell::Cell::new(0);
+    let later = || {
+        asks.set(asks.get() + 1);
+        if asks.get() > 1 { works() } else { Ok(()) }
+    };
+    assert_eq!(kept.send("a.txt", &ask, &later), refused("works"));
+    assert_eq!(asks.get(), 2);
+    // Written right after it was read.
+    let writes = || {
+        repo.write("a.txt", "ONE\n2\nthree\n");
+        Ok(())
+    };
+    assert_eq!(kept.send("a.txt", &ask, &writes), refused(MOVED));
+    assert_eq!(kept.disk("a.txt"), "ONE\n2\nthree\n");
+    // Asked of what was shown before; one that is staged; and never by the index's way.
+    repo.write("a.txt", "one\n2\nthree\n");
+    repo.apply("a.txt", HunkAction::Stage, 0).unwrap();
+    let ready = || Ok(());
+    assert_eq!(kept.send("a.txt", &ask, &ready), refused(MOVED));
+    assert_eq!(kept.discard("a.txt", 0), refused(MOVED));
+    let index = repo.index();
+    let why = repo.apply("a.txt", HunkAction::Discard, 1).unwrap_err();
+    assert_eq!((why.as_str(), repo.index()), (MOVED, index));
+    assert_eq!(kept.disk("a.txt"), "one\n2\nthree\n");
+    // Nothing was kept for what was not done.
+    let id = kept.id();
+    let at = Place {
+        dir: &repo.dir,
+        id: &id,
+    };
+    assert_eq!(kept.snapshots.saves(at).unwrap(), []);
+    // Not a worktree Hive follows.
+    let of = (&kept.projects, &kept.snapshots);
+    let nowhere = ("/nowhere".to_owned(), "a.txt".to_owned());
+    let reply = discard(of, nowhere, &ask, 1, &ready);
+    let Control::FileHunks { note, save, .. } = reply else {
+        panic!("{reply:?}")
+    };
+    assert_eq!(save, None);
+    assert!(note.unwrap().contains("/nowhere"));
+    assert!(kept.tmp.path().exists());
 }

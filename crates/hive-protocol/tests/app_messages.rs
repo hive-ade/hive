@@ -768,6 +768,7 @@ fn samples() -> Vec<Control> {
             }],
             note: Some(s("why")),
             failed: Some(m()),
+            save: Some(7),
         },
         GitDone {
             worktree: s("/r"),

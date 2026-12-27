@@ -22,14 +22,22 @@ const lines = (text: string) => text.split("\n").length - (text.endsWith("\n") |
  * Staging by hunk in the mock transport (37.15): the text each file has in the fake index, kept
  * once one of its hunks was staged (else what the list says of the file: all of it staged, or
  * none), with the service's answers. `read` is a file as it is on disk and in `HEAD`, `changed`
- * sends a worktree's changes again.
+ * sends a worktree's changes again; `disk` writes a file, and says why a worktree's takes no
+ * discard now (null when they do).
  */
 export function createMockHunks(
   later: (message: ServiceMessage) => void,
   read: (worktree: string, path: string) => FileText,
   files: Record<string, ChangedFile[]>,
   changed: (worktree: string) => void,
+  disk: {
+    why: (worktree: string) => string | null;
+    write: (worktree: string, path: string, text: string) => void;
+  },
 ) {
+  /** By its save, a discard: the file's text before it and after it. */
+  const saves = new Map<number, { worktree: string; path: string; texts: [string, string] }>();
+  let lastSave = 1_800_000_000_000;
   const index = new Map<string, string | null>();
   const keyOf = (worktree: string, path: string) => `${worktree}\n${path}`;
   const fileOf = (worktree: string, path: string) => files[worktree]?.find((f) => f.path === path);
@@ -41,11 +49,14 @@ export function createMockHunks(
     return fileOf(worktree, path)?.staged === "yes" ? content : base;
   };
 
-  /** The hunks, each with the index's text once it is staged or unstaged. */
+  /**
+   * The hunks, each with the index's text once it is staged or unstaged, and the disk's once it is
+   * discarded.
+   */
   const hunksOf = (worktree: string, path: string) => {
     const { content, base } = read(worktree, path);
     const now = staged(worktree, path);
-    const found: { hunk: Omit<Hunk, "id">; after: string | null }[] = [];
+    const found: { hunk: Omit<Hunk, "id">; after: string | null; without?: string }[] = [];
     const unstaged = now === null || content === null ? [] : spans(now, content);
     /** The lines the disk has before the index's character `at` that the index has not. */
     const shift = (at: number) =>
@@ -69,16 +80,22 @@ export function createMockHunks(
         const at = span.to[0];
         const line = lines(to.slice(0, at)) + 1 + (isStaged ? shift(at) : 0);
         const counts = { added: lines(span.text), removed: lines(was) };
-        found.push({ hunk: { line, ...counts, staged: isStaged, whole: false }, after });
+        const without = to.slice(0, at) + was + to.slice(span.to[1]);
+        found.push({ hunk: { line, ...counts, staged: isStaged, whole: false }, after, without });
       }
     };
     add(base, now, true);
     add(now, content, false);
     found.sort((a, b) => a.hunk.line - b.hunk.line);
-    return found.map(({ hunk, after }, id) => ({ hunk: { id, ...hunk }, after }));
+    return found.map(({ hunk, ...texts }, id) => ({ hunk: { id, ...hunk }, ...texts }));
   };
 
-  const answer = (worktree: string, path: string, failed: string | null): FileHunks => ({
+  const answer = (
+    worktree: string,
+    path: string,
+    failed: string | null,
+    save: number | null = null,
+  ): FileHunks => ({
     worktree,
     path,
     version: read(worktree, path).version,
@@ -86,11 +103,25 @@ export function createMockHunks(
     hunks: hunksOf(worktree, path).map((h) => h.hunk),
     note: null,
     failed,
+    save,
   });
-  const send = (worktree: string, path: string, failed: string | null = null) =>
-    later({ type: "file_hunks", ...answer(worktree, path, failed) });
+  const send = (worktree: string, path: string, failed: string | null = null, save?: number) =>
+    later({ type: "file_hunks", ...answer(worktree, path, failed, save) });
 
   return {
+    /** Undoes the discard `id` of `worktree`; false when it is none. */
+    undo(worktree: string, id: number): boolean {
+      const save = saves.get(id);
+      if (!save) return false;
+      const { path, texts } = save;
+      const moved = read(worktree, path).content !== texts[1];
+      const error = moved ? `${path} changed since the restore: its undo would lose that` : null;
+      const done = moved ? { files: 0, save: null } : { files: 1, save: id };
+      if (!moved) disk.write(worktree, path, texts[0]);
+      later({ type: "restored", path: worktree, ...done, undone: true, error });
+      if (!moved) changed(worktree);
+      return true;
+    },
     /** The files list staged or unstaged `paths` whole. */
     forget(worktree: string, paths: string[]) {
       for (const path of paths) index.delete(keyOf(worktree, path));
@@ -104,6 +135,16 @@ export function createMockHunks(
       const same = now.version === ask.version && now.index === ask.index;
       if (!found || !same || found.hunk.staged !== (ask.action === "unstage")) {
         return send(worktree, path, MOCK_MOVED);
+      }
+      if (ask.action === "discard") {
+        const why = disk.why(worktree);
+        if (why || found.without === undefined) return send(worktree, path, why ?? MOCK_MOVED);
+        lastSave += 1;
+        const before = read(worktree, path).content as string;
+        saves.set(lastSave, { worktree, path, texts: [before, found.without] });
+        disk.write(worktree, path, found.without);
+        send(worktree, path, null, lastSave);
+        return changed(worktree);
       }
       index.set(keyOf(worktree, path), found.after);
       const { content, base } = read(worktree, path);

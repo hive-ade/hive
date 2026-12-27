@@ -76,6 +76,35 @@ for (const theme of ["hive-dark", "hive-light"]) {
   });
 }
 
+for (const theme of ["hive-dark", "hive-light"]) {
+  test(`diff: a change discarded and undone, by keyboard (${theme})`, async ({ page }) => {
+    const { view, head } = await openDiff(page);
+    await pickTheme(page, theme);
+    await head.click();
+    const added = view.locator(".cm-line.cm-changedLine");
+    await expect(added).toHaveCount(4);
+    const discard = view.getByRole("button", { name: `Discard ${TTL}` });
+    await discard.press("Enter");
+    // Off the disk, with the other change left; its Undo says what it was.
+    await expect(discard).toHaveCount(0);
+    await expect(added).toHaveCount(1);
+    const messages = page.getByRole("status", { name: "Messages" });
+    await expect(messages).toContainText("Discarded a change in session.ts");
+    await expectNoAxeViolations(page, [".hunk-actions", ".toasts"]);
+    await page.screenshot({ path: `target/e2e/hunks-discarded-${theme}.png` });
+    // A second one is undone first, then the first.
+    await view.getByRole("button", { name: `Discard ${IMPORT}` }).press("Enter");
+    await expect(added).toHaveCount(0);
+    const undo = messages.getByRole("button", { name: "Undo" });
+    await undo.press("Enter");
+    await expect(added).toHaveCount(1);
+    await undo.press("Enter");
+    await expect(discard).toBeVisible();
+    await expect(added).toHaveCount(4);
+    await expect(undo).toHaveCount(0);
+  });
+}
+
 test("diff: the changes' buttons in the smallest window, over long lines", async ({ page }) => {
   const { view, head } = await openDiff(page);
   await head.click();

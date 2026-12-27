@@ -876,6 +876,11 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 37.15 (3) | A new or a deleted file is one change, staged whole. A mode change is staged only with the whole file, and a line says so; its text's changes are still offered. | pending |
 | 37.15 (4) | Only the owner has the buttons; a teammate on a shared Hive stages by file, as before. On a remote host its owner has them. | pending |
 | 37.15 (5) | The buttons are always there, quiet, at the right end of each change's first line, over the text (a long line is hidden under them there). Both "Stage" and "Unstage" show at one line when it has a staged and an unstaged change. | pending |
-| 37.15 (6) | The palette has "Stage" and "Unstage" for the change at the cursor (else the next one down), with no default key. | pending |
+| 37.15 (6) | The palette has "Stage", "Unstage" and "Discard" for the change at the cursor (else the next one down), with no default key. | pending |
 | 37.15 (7) | The hunks are the service's own line diff, so the coloured lines, drawn by the editor, may group two changes that are staged one by one. | pending |
 | 37.15 (8) | The index entry is changed with `git apply --cached` and a patch of blob ids only, refused by git itself when the entry moved, instead of `git update-index`, which would overwrite it. | pending |
+| 37.15 (9) | changes: `docs/hive.md` says the diff is read-only ("Diff somente leitura"); **Discard** in the diff now edits the file on disk. The diff's text itself still cannot be typed in. | pending |
+| 37.15 (10) | Discard takes a change back to what is staged, not to the last commit, and is offered only for a change not staged yet (unstage it first), inside a file: never for a new or a deleted file, which it would delete or bring back whole. | pending |
+| 37.15 (11) | Discard asks nothing first: the file is copied before, and Undo stays in a notice until it succeeds or is dismissed; of several discards, the last is undone first. Undo is refused if the file changed since. | pending |
+| 37.15 (12) | Each discard counts among the 20 last restores Hive keeps of a worktree (7 days, 1 GiB), and is listed with them in the turn history. | pending |
+| 37.15 (13) | Discard is refused, as a restore is, while an agent works in the worktree, during a merge or rebase, and on native Windows; also in a file whose line endings git converts and that mixes both kinds. | pending |

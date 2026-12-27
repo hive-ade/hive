@@ -1560,22 +1560,19 @@ export function createMockTransport(
   const bases = new Map<string, DiffBase>();
   const resend = (path: string) => later(markedChanges(path, bases.get(path) ?? "head"));
   const git = createMockGit(later, holder, changed, resend, runs);
-  const hunks = createMockHunks(later, (w, path) => fileAt(w, path), changed, resend);
-  // The turn history and its restores (37.13), refused while an agent works there.
-  const turns = mockTurns(
-    later,
-    changed,
-    (path) => sinceTurn(changed, path),
-    resend,
-    (path) => {
-      if (!holder(path)) return `${path} is not a worktree of a followed project`;
-      const agents = [...terminals.values()].filter((t) => inside(t, path)).map((t) => t.agent);
-      const states = agents.flatMap((id) => lastStates.get(id ?? "")?.state ?? []);
-      return midTurn(states) > 0
-        ? "An agent works in this worktree: wait until its turn ends"
-        : null;
-    },
-  );
+  // The restores of the turn history (37.13) and a discard (37.15), refused while an agent works
+  // there.
+  const noRestore = (path: string) => {
+    if (!holder(path)) return `${path} is not a worktree of a followed project`;
+    const agents = [...terminals.values()].filter((t) => inside(t, path)).map((t) => t.agent);
+    const states = agents.flatMap((id) => lastStates.get(id ?? "")?.state ?? []);
+    return midTurn(states) > 0 ? "An agent works in this worktree: wait until its turn ends" : null;
+  };
+  const hunks = createMockHunks(later, (w, path) => fileAt(w, path), changed, resend, {
+    why: noRestore,
+    write: (w, path, text) => written.set(`${w}/${path}`, text),
+  });
+  const turns = mockTurns(later, changed, (path) => sinceTurn(changed, path), resend, noRestore);
   // As `Projects::linked`: only a linked worktree of a followed project.
   const linkedRefusal = (path: string) => {
     if (!holder(path)) return `${path} is not a worktree of a followed project`;
@@ -2805,7 +2802,9 @@ export function createMockTransport(
     listTurns: turns.listTurns,
     planRestore: turns.planRestore,
     restore: turns.restore,
-    undoRestore: turns.undoRestore,
+    undoRestore: async (path, save) => {
+      if (!hunks.undo(path, save)) await turns.undoRestore(path, save);
+    },
     async stageFiles(worktree, paths, staged) {
       hunks.forget(worktree, paths);
       await git.stageFiles(worktree, paths, staged);

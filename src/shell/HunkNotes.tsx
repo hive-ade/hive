@@ -34,14 +34,14 @@ export function HunkNotes({ file }: { file?: OpenFile }) {
   if (off === "base") {
     return (
       <Note action="Compare with HEAD" run={() => setDiffBase(worktree, "head")}>
-        Changes can be staged one by one only against HEAD.
+        Changes can be staged or discarded one by one only against HEAD.
       </Note>
     );
   }
   if (off === "since") {
     return (
       <Note action="Show the whole diff" run={() => setSinceSeen(false)}>
-        Changes can be staged one by one only in the whole diff.
+        Changes can be staged or discarded one by one only in the whole diff.
       </Note>
     );
   }

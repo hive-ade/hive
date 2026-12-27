@@ -1,5 +1,5 @@
 import { agentHost } from "./hosts";
-import { hunksKept } from "./hunks";
+import { hunksTold } from "./hunks";
 import { actionFailed, viewRendered } from "./pluginViews";
 import type {
   ChangedFile,
@@ -14,6 +14,7 @@ import type {
 } from "./protocol";
 import { authorAnswered } from "./provenance";
 import { READING_GROUPS, treeKey } from "./reading";
+import { offered, offerNames } from "./restore";
 import {
   codeKey,
   type FileTab,
@@ -576,8 +577,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return { git, ...withNotice(s, "info", m.message), modal: pushed ? null : s.modal };
     }
     case "file_hunks": {
-      const { type: _, ...hunks } = m;
-      return hunksKept(s, hunks);
+      const { type: _, ...told } = m;
+      return hunksTold(s, told);
     }
     case "git_failed": {
       const error = { action: m.action, message: m.message };
@@ -1247,11 +1248,15 @@ function undone(s: HiveState, m: Extract<HostMessage, { type: "restored" }>): Pa
   const offer = s.undoRestore;
   const of = offer?.undoing && offer.path === path && offer.host === (m.host ?? null);
   if (save !== null && !error) {
-    const notice = withNotice(s, "info", `Undid the restore of ${inFiles(files)}`);
-    return { ...notice, ...(of ? { undoRestore: null } : {}) };
+    const undid =
+      of && offer.discarded ? offerNames(offer).what : `the restore of ${inFiles(files)}`;
+    const notice = withNotice(s, "info", `Undid ${undid}`);
+    // The one before it can be undone now.
+    return { ...notice, ...(of ? { undoRestore: offer.earlier ?? null } : {}) };
   }
   const why = error ?? "nothing changed";
-  const failed = save === null ? `Cannot undo the restore: ${why}` : `The undo stopped: ${why}`;
+  const what = of ? offerNames(offer).what : "the restore";
+  const failed = save === null ? `Cannot undo ${what}: ${why}` : `The undo stopped: ${why}`;
   if (of) return { undoRestore: { ...offer, undoing: false, failed } };
   return withNotice(s, "error", failed, why);
 }
@@ -1270,8 +1275,8 @@ function restored(s: HiveState, m: Extract<HostMessage, { type: "restored" }>): 
     return withNotice(s, "error", `Cannot restore: ${why}`, why);
   }
   const done = asked && s.modal === "restore" ? { restoreAsked: null, modal: null } : {};
-  const offer = { host: m.host ?? null, path, save, files, error, undoing: false, failed: null };
-  return { ...done, undoRestore: offer };
+  const offer = { host: m.host ?? null, path, save, files, error };
+  return { ...done, undoRestore: offered(s, offer) };
 }
 
 /** Closes the file dialog when the answer is for its worktree. */

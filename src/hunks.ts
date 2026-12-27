@@ -1,3 +1,4 @@
+import { offered } from "./restore";
 import {
   baseKey,
   type HiveState,
@@ -16,7 +17,7 @@ import { isPage } from "./viewer/MediaView";
 // the index; here they are kept, drawn (`viewer/hunkBar.ts`) and asked for.
 
 /** What an `apply_hunk` does with a hunk. */
-export type HunkAction = "stage" | "unstage";
+export type HunkAction = "stage" | "unstage" | "discard";
 /**
  * Mirrors the protocol's `Hunk`: a change between the index and the disk or, `staged`, between
  * `HEAD` and the index. `line` (1-based) is where it starts on disk; `whole`: a new or deleted
@@ -33,7 +34,7 @@ export type Hunk = {
 /**
  * The `file_hunks` message: a file's hunks, made from its `version` on disk and an `index` (both
  * opaque). `note`: why there are none, or what they leave out; `failed`: why the last
- * `apply_hunk` did nothing.
+ * `apply_hunk` did nothing; `save`: a discard was done, and what puts the file back.
  */
 export type FileHunks = {
   worktree: string;
@@ -43,6 +44,7 @@ export type FileHunks = {
   hunks: Hunk[];
   note: string | null;
   failed: string | null;
+  save: number | null;
 };
 /** What `apply_hunk` asks: the hunk, and what the `file_hunks` that told it was made from. */
 export type HunkAsk = Pick<FileHunks, "version" | "index"> &
@@ -80,8 +82,11 @@ export function drawnHunks(s: HiveState): KeptHunks | null {
   return kept && kept.version === s.file?.version ? kept : null;
 }
 
-/** `m` kept beside `s`'s other hunks: those of files still open only. */
-export function hunksKept(s: HiveState, m: FileHunks): Pick<HiveState, "hunks"> {
+/** A file's hunks as told: kept while the file is open, and the Undo of a discard offered. */
+export function hunksTold(
+  s: HiveState,
+  { host, ...m }: FileHunks & { host?: string },
+): Partial<HiveState> {
   const key = fileKey(m);
   const was = s.hunks[key];
   // Read again as it was, an answer does not take back why the last action did nothing.
@@ -89,7 +94,10 @@ export function hunksKept(s: HiveState, m: FileHunks): Pick<HiveState, "hunks"> 
   const failed = m.failed ?? (same ? was.failed : null);
   const open = new Set(s.openFiles.map(fileKey));
   const all = { ...s.hunks, [key]: { ...m, failed, busy: false } };
-  return { hunks: Object.fromEntries(Object.entries(all).filter(([k]) => open.has(k))) };
+  const hunks = Object.fromEntries(Object.entries(all).filter(([k]) => open.has(k)));
+  if (m.save === null) return { hunks };
+  const offer = { path: m.worktree, save: m.save, files: 1, error: null, discarded: m.path };
+  return { hunks, undoRestore: offered(s, { ...offer, host: host ?? null }) };
 }
 
 /** Asks the service for `action` with `hunk` of `of`, as it was told; one at a time. */
@@ -122,10 +130,15 @@ function hunkName({ whole, line, added, removed }: Hunk): string {
 export type HunkBar = { line: number; key: string; name: string; buttons: HunkButton[] };
 export type HunkButton = { label: string; name: string; busy: boolean; run: () => void };
 
-const LABELS: Record<HunkAction, string> = { stage: "Stage", unstage: "Unstage" };
+const LABELS: Record<HunkAction, string> = {
+  stage: "Stage",
+  unstage: "Unstage",
+  discard: "Discard",
+};
 
-/** What can be done with `hunk`. */
-const actionsOf = (hunk: Hunk): HunkAction[] => (hunk.staged ? ["unstage"] : ["stage"]);
+/** What can be done with `hunk`: a new or a deleted file is not discarded as a change of one. */
+const actionsOf = ({ staged, whole }: Hunk): HunkAction[] =>
+  staged ? ["unstage"] : whole ? ["stage"] : ["stage", "discard"];
 
 /** What the diff draws for the hunks `of`: a bar for each line one starts at. */
 export function hunkBars(of: KeptHunks): HunkBar[] {

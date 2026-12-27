@@ -904,9 +904,9 @@ pub enum Control {
         worktree: String,
         path: String,
     },
-    /// App → service (37.15): stages or unstages one hunk of the last `FileHunks`; refused when
-    /// the file, the index or `HEAD` moved since. Answered by `FileHunks`, as they are then. The
-    /// owner's alone.
+    /// App → service (37.15): stages, unstages or discards one hunk of the last `FileHunks`;
+    /// refused when the file, the index or `HEAD` moved since, and a discard as a `Restore` is
+    /// too. Answered by `FileHunks`, as they are then. The owner's alone.
     ApplyHunk {
         worktree: String,
         path: String,
@@ -926,6 +926,8 @@ pub enum Control {
         note: Option<String>,
         /// Why the `ApplyHunk` this answers did nothing.
         failed: Option<String>,
+        /// A discard was done: what puts the file back (`UndoRestore`).
+        save: Option<u64>,
     },
     /// App → service: commits what is staged in `worktree` with `message` (`git commit`, the
     /// space's git identity, the repository's hooks). Answered by `GitDone` or `GitFailed`.
@@ -3261,6 +3263,8 @@ pub enum HunkAction {
     Stage,
     /// Out of the index, back to what `HEAD` has there.
     Unstage,
+    /// Off the disk, back to what the index has there; what was there is kept first.
+    Discard,
 }
 
 /// What to do with one hunk, as an `ApplyHunk` asks it.
@@ -7693,6 +7697,7 @@ mod tests {
                 }],
                 note: None,
                 failed: Some("f".into()),
+                save: Some(7),
             },
             Control::Commit {
                 worktree: "/r".into(),

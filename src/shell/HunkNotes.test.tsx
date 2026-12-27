@@ -18,6 +18,7 @@ import { transport } from "../transport";
 import { MOCK_REPOS } from "../transport/mock";
 import { paletteCommands } from "./Palette";
 import { TerminalArea } from "./TerminalArea";
+import { Toasts } from "./Toasts";
 
 // 37.15: staging a file change by change from its diff.
 
@@ -77,11 +78,17 @@ const hunks = (more: Partial<FileHunks> = {}) =>
       hunks: [first, last],
       note: null,
       failed: null,
+      save: null,
       ...more,
     }),
   );
-const names = () =>
-  [...document.querySelectorAll(".hunk-actions button")].map((b) => b.getAttribute("aria-label"));
+const buttons = () =>
+  [...document.querySelectorAll(".hunk-actions button")].map(
+    (b) => b.getAttribute("aria-label") as string,
+  );
+/** The buttons but the Discards, which `discards` gives. */
+const names = () => buttons().filter((name) => !name.startsWith("Discard"));
+const discards = () => buttons().filter((name) => name.startsWith("Discard"));
 const STAGE_FIRST = "Stage the change at line 1 (1 line added, 1 removed)";
 const STAGE_LAST = "Stage the change at line 4 (1 line added)";
 const button = (name: string) => screen.getByRole("button", { name });
@@ -113,7 +120,7 @@ test("each change of the diff has its button, which asks for it as it was told",
   hunks();
   expect(names()).toEqual([STAGE_FIRST, STAGE_LAST]);
   expect(notes()).toEqual([]);
-  expect(screen.getByRole("group", { name: "Change at line 4" }).textContent).toBe("Stage");
+  expect(screen.getByRole("group", { name: "Change at line 4" }).textContent).toBe("StageDiscard");
   fireEvent.click(button(STAGE_LAST));
   const ask = { action: "stage", id: 1, version: "v", index: "i" };
   expect(asked).toEqual([[at, PATH, ask]]);
@@ -205,14 +212,16 @@ test("against another base, or since it was seen, the diff says why and leads to
   hunks();
   list({}, "branch");
   expect(names()).toEqual([]);
-  expect(notes()).toEqual(["Changes can be staged one by one only against HEAD.Compare with HEAD"]);
+  expect(notes()).toEqual([
+    "Changes can be staged or discarded one by one only against HEAD.Compare with HEAD",
+  ]);
   fireEvent.click(button("Compare with HEAD"));
   expect(s().diffBases[at]).toBe("head");
   list({ seen: "changed", since_seen: true });
   act(() => setSinceSeen(true));
   expect(names()).toEqual([]);
   expect(notes()).toEqual([
-    "Changes can be staged one by one only in the whole diff.Show the whole diff",
+    "Changes can be staged or discarded one by one only in the whole diff.Show the whole diff",
   ]);
   fireEvent.click(button("Show the whole diff"));
   expect([notes(), names()]).toEqual([[], [STAGE_FIRST, STAGE_LAST]]);
@@ -226,6 +235,39 @@ test("a diff whose seen text is gone is the whole one, with its buttons", () => 
   expect([notes().length, names()]).toEqual([1, []]);
   answer({ since_seen: false });
   expect([notes(), names()]).toEqual([[], [STAGE_FIRST, STAGE_LAST]]);
+});
+
+test("a change is discarded, its Undo offered until it is done, the ones before it after", () => {
+  const undo = spyOn(transport, "undoRestore").mockImplementation(async () => {});
+  render(<Toasts />);
+  hunks({ hunks: [first, { ...last, staged: true }, { ...first, id: 2, line: 2, whole: true }] });
+  // Only a change of the disk, in a file that is there.
+  const DISCARD = "Discard the change at line 1 (1 line added, 1 removed)";
+  expect(discards()).toEqual([DISCARD]);
+  const offer = () => document.querySelector(".toasts")?.textContent;
+  const undid = (save: number | null, error: string | null = null) =>
+    act(() => apply({ type: "restored", path: at, files: 1, save, undone: true, error }));
+  fireEvent.click(button(DISCARD));
+  expect(asked).toEqual([[at, PATH, { action: "discard", id: 0, version: "v", index: "i" }]]);
+  expect(offer()).toBe("");
+  hunks({ version: "w", hunks: [last], save: 7 });
+  expect(offer()).toBe("Discarded a change in a.mdUndo");
+  hunks({ path: "src/b.ts", save: 8 });
+  expect(offer()).toBe("Discarded a change in b.tsUndo");
+  fireEvent.click(button("Undo"));
+  expect(undo.mock.calls).toEqual([[at, 8, null]]);
+  expect(offer()).toBe("Undoing the discard of a change in b.ts…Undo");
+  undid(null, "An agent works");
+  const failed = "Cannot undo the discard of a change in b.ts: An agent works";
+  expect(offer()).toBe(`${failed}Undo`);
+  fireEvent.click(button("Undo"));
+  undid(9);
+  expect(s().notices.map((n) => n.text)).toEqual(["Undid the discard of a change in b.ts"]);
+  expect(s().undoRestore).toMatchObject({ save: 7, discarded: PATH });
+  fireEvent.click(button("Undo"));
+  expect(undo.mock.calls.at(-1)).toEqual([at, 7, null]);
+  undid(10);
+  expect(s().undoRestore).toBeNull();
 });
 
 test("what cannot be done by change says so, with the whole file's way", () => {
@@ -305,13 +347,14 @@ test("nothing is offered where there is nothing to stage", () => {
 test("the palette stages and unstages the change at the cursor, or the next one", () => {
   const found = () =>
     paletteCommands(s())
-      .filter((c) => /^(Stage|Unstage) the/.test(c.label))
+      .filter((c) => /^(Stage|Unstage|Discard) the/.test(c.label))
       .map((c) => [c.label, c.detail]);
   expect(found()).toEqual([]);
   hunks({ hunks: [first, { ...last, staged: true }] });
   const unstage = "Unstage the change at line 4 (1 line added)";
   expect(found()).toEqual([
     [STAGE_FIRST, PATH],
+    [STAGE_FIRST.replace("Stage", "Discard"), PATH],
     [unstage, PATH],
   ]);
   act(() =>

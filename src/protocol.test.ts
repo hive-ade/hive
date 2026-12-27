@@ -207,6 +207,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     hunks: true,
     note: true,
     failed: true,
+    save: true,
   },
   branches: { project: true, local: true, remote: true, current: true, error: true },
   worktree_name_validated: { project: true, name: true, folder: true, branch: true, error: true },
