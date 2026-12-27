@@ -93,7 +93,7 @@ fn lines_since<'a>(
 }
 
 /// Largest token count taken from one usage field; a larger one counts as 0.
-const TOKEN_LIMIT: u64 = 100_000_000;
+pub(crate) const TOKEN_LIMIT: u64 = 100_000_000;
 /// The usual context window, assumed for a model whose window is not known.
 pub const CONTEXT_LIMIT: u64 = 200_000;
 /// The long context window.

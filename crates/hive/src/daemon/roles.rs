@@ -323,6 +323,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::SubagentWorktrees { .. }
         | Control::AgentTitle { .. }
         | Control::AgentUsage { .. }
+        | Control::AgentCache { .. }
         | Control::SessionUsage { .. }
         | Control::UsageAlert { .. }
         | Control::AgentRemoved { .. }
@@ -499,7 +500,7 @@ tables! {
             TerminalOpened | TerminalExited | TerminalReset | Driving | DriveAsked | Badge
             | UnhookedAgent
             | TerminalProgress | CommandFinished | AgentDetected | AgentTitle | AgentUsage
-            | AgentRemoved
+            | AgentCache | AgentRemoved
             // Their `pending`, `notify` and `alert` already the session's own (29.16).
             | AgentState | BackgroundFinished;
         Quiet: TerminalNotification;

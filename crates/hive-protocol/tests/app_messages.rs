@@ -187,6 +187,7 @@ sort! {
         | SubagentWorktrees
         | AgentTitle
         | AgentUsage
+        | AgentCache
         | SessionUsage
         | UsageAlert
         | AgentRemoved
@@ -503,6 +504,13 @@ fn samples() -> Vec<Control> {
             context_limit: 200_000,
             output_tokens: 2,
         },
+        AgentCache {
+            id: s("s"),
+            cache: Some(PromptCache {
+                expires_at: Some(1_738_429_200),
+                recache_tokens: Some(45_000),
+            }),
+        },
         SessionUsage {
             usage: Some(SessionWindow {
                 used_percentage: 42,
@@ -594,7 +602,8 @@ fn samples() -> Vec<Control> {
             mine: vec![],
             review: vec![],
             fetched_ms: 0,
-            error: None,
+            error: Some(m()),
+            no_remote: true,
         },
         Pull {
             project: s("/r"),
@@ -624,7 +633,8 @@ fn samples() -> Vec<Control> {
             branch: None,
             runs: vec![],
             fetched_ms: 0,
-            error: None,
+            error: Some(m()),
+            no_remote: true,
         },
         Run {
             project: s("/r"),
