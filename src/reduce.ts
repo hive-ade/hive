@@ -428,12 +428,12 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "spaces": {
       // The selection moved with the request (36.14): its answer keeps it, and so does one to an
       // earlier request, as the last one's is still coming.
-      const moved = s.spaceAsked?.moved ?? false;
+      const moved = s.spaceAsked.at(-1)?.moved ?? false;
       // The answer to the space dialog's request: it has done its job.
       const spaces = {
         spaces: m.spaces,
         currentSpace: m.current,
-        spaceAsked: m.current === s.spaceAsked?.id ? null : s.spaceAsked,
+        spaceAsked: m.current === s.spaceAsked[0]?.id ? s.spaceAsked.slice(1) : s.spaceAsked,
         spaceError: null,
         modal: s.modal === "new-space" || s.modal === "edit-space" ? null : s.modal,
       };
@@ -446,7 +446,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return { ...spaces, spacePlaces: left.spacePlaces, ...selected(left, spacePlace(left)) };
     }
     case "space_failed":
-      return { spaceError: m.message, spaceAsked: null };
+      return { spaceError: m.message, spaceAsked: s.spaceAsked.slice(1) };
     case "notice":
       // A warning (a terminal opened without its space's GitHub account): it stays.
       return withNotice(s, "error", m.message);
@@ -840,7 +840,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         agentStates: {},
         subagentWorktrees: [],
         worktreeFiles: null,
-        spaceAsked: null,
+        spaceAsked: [],
       };
     // An error about a terminal (Q17: its input refused, its program not reading the 4 MiB
     // already waiting) is never silent: a toast says it, once while it shows.
@@ -897,8 +897,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
           : "Your role";
       const text = `${who} does not allow ${m.request}`;
       const shown = m.host === undefined ? text : `${m.host}: ${text}`;
-      if (s.notices.some((n) => n.text === shown)) return {};
-      return withNotice(s, "error", text);
+      const notice = s.notices.some((n) => n.text === shown) ? {} : withNotice(s, "error", text);
+      // The answer to a space asked for (36.14): it is not awaited any more.
+      const refused = m.request === "select_space";
+      return refused ? { ...notice, spaceAsked: s.spaceAsked.slice(1) } : notice;
     }
     // 29.15: who else is on the host's shared service, and where (the chips, Follow).
     case "presence":
@@ -1192,9 +1194,11 @@ function hostLinked(
   const was = s.links[host];
   const since = was?.state === link.state ? was.since : Date.now();
   const links = { ...s.links, [host]: { ...link, since } };
-  // Linked again: its service sends the user's mentions anew, when it has some (29.17).
+  // Linked again: its service sends the user's mentions anew, when it has some (29.17), and
+  // answers nothing asked of the link before (36.14).
   if (link.state === "connected" && was?.state !== "connected") {
-    return { links, mentions: withoutHost(s.mentions, host) };
+    const unasked = onHost(s, host, () => ({ spaceAsked: [] }));
+    return { ...unasked, links, mentions: withoutHost(s.mentions, host) };
   }
   // Its link down (29.15): who was there is no longer known, and nobody there is followed; a
   // new link is sent anew who is there.
@@ -1210,7 +1214,7 @@ function hostLinked(
 /** `host`'s presence and the space asked of it forgotten, and a follow there ended (29.15). */
 function forgotPresence(s: HiveState, host: string): Partial<HiveState> {
   const following = s.following?.host === host ? null : s.following;
-  return { ...onHost(s, host, () => ({ presence: [], spaceAsked: null })), following };
+  return { ...onHost(s, host, () => ({ presence: [], spaceAsked: [] })), following };
 }
 
 /** `mentions` without `host`'s (29.17). */

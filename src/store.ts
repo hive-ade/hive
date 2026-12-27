@@ -799,11 +799,11 @@ export type HiveState = {
   spaces: Space[] | null;
   currentSpace: string | null;
   /**
-   * The space this app asked for last (`enterSpace`) while the service has not answered with it,
-   * and whether the selection already moved there (a jump, going back): then neither that answer
-   * nor an earlier one moves it (36.14).
+   * The spaces this app asked for (`enterSpace`) that the service has not answered yet, the oldest
+   * first: it answers in order. `moved`: the selection already went there (a jump, going back), so
+   * while such a request is the last one no answer moves it (36.14).
    */
-  spaceAsked: { id: string; moved: boolean } | null;
+  spaceAsked: readonly { id: string; moved: boolean }[];
   /** Why the last space request was refused. */
   spaceError: string | null;
   /**
@@ -1056,7 +1056,7 @@ export const initialState: HiveState = {
   newDir: null,
   spaces: null,
   currentSpace: null,
-  spaceAsked: null,
+  spaceAsked: [],
   spaceError: null,
   ghAccounts: {},
   ghIdentity: null,
