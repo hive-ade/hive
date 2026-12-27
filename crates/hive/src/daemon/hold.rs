@@ -280,7 +280,8 @@ impl State {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(unix)]
+#[cfg(test)]
 mod tests {
     use super::super::{test_app, test_guest, test_state, test_state_with};
     use super::*;
@@ -532,6 +533,47 @@ mod tests {
         // Nothing is left to take back: an ordinary attach, which it needs none of.
         state.attach(&alice, 5, 0).await;
         assert_eq!(told(&mut to_alice), []);
+    }
+
+    /// The subagents' worktrees (#22): a held terminal's agents own none, and one opened in such
+    /// a worktree no longer makes it the human's.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_held_terminal_counts_for_no_subagents_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let mut agent = Agent::working(5, Instant::now());
+        agent.project = Some("/r".into());
+        agent.worktree = Some("/r".into());
+        let start = hive_protocol::AgentEvent {
+            provider: "claude-code".into(),
+            terminal_id: Some("5".into()),
+            session_id: Some("s".into()),
+            subagent: Some(hive_protocol::Subagent {
+                id: "a".into(),
+                agent_type: None,
+                teammate_name: None,
+            }),
+            cwd: Some("/r/w".into()),
+            kind: hive_protocol::EventKind::SubagentStarted,
+            activity: None,
+            raw: serde_json::Value::Null,
+        };
+        agent.apply("s", &start, 0, Instant::now(), &|cwd| Some(cwd.to_owned()));
+        let agents = std::collections::HashMap::from([("s".to_owned(), agent)]);
+        let own = |terminal: u32| {
+            let mut opened = state.terminal_worktrees.lock().unwrap();
+            opened.insert(terminal, "/r/w".into());
+        };
+        let owned = || state.owned.lock().unwrap().clone();
+        own(6);
+        state.owned_changed(&agents).await;
+        assert!(owned().is_empty(), "opened there by the human");
+        state.holds.keep(6);
+        state.owned_changed(&agents).await;
+        assert_eq!(owned(), ["/r/w"]);
+        state.holds.keep(5);
+        state.owned_changed(&agents).await;
+        assert!(owned().is_empty(), "its agent is held");
     }
 
     /// What is not an open terminal of the session's own is not held.

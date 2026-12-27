@@ -2284,7 +2284,7 @@ async fn a_held_terminal_is_taken_back_after_what_the_ui_received_and_hidden_fro
         }
         kept
     };
-    let mut reload = || {
+    let reload = || {
         hive.web_content_terminated();
         let (channel, mut rx) = ui();
         hive.connect(channel);

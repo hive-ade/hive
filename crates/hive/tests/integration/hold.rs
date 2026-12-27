@@ -126,7 +126,15 @@ async fn a_dropped_link_ends_its_held_terminals_and_keeps_the_open_ones() {
     let dropped = Instant::now();
     wait_until(|| env.processes().len() < both);
     assert!(dropped.elapsed() < HOLD - Duration::from_secs(2));
-    let (_app, kept) = keep::kept_app(&env, Some(60), Some("a")).await;
+    let mut app = keep::welcomed(&env, Some(60), Some("a")).await;
+    let kept = loop {
+        match app.control().await {
+            (0, Control::TerminalsKept { terminals }) => break terminals,
+            // Its exit may reach the new connection, when it was still ending.
+            (1, Control::TerminalExited { .. }) => {}
+            other => panic!("{other:?}"),
+        }
+    };
     let kept: Vec<u32> = kept.iter().map(|t| t.channel).collect();
     assert_eq!(kept, [2]);
     stop(daemon);
