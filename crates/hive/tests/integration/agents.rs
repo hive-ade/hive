@@ -1520,7 +1520,50 @@ async fn an_agents_hooks_say_its_model_window_and_effort() {
     let resynced = settled(&mut app).await;
     let subs = (resynced.iter()).flat_map(|(_, m)| subagents(m));
     assert_eq!(subs.collect::<Vec<_>>(), [named]);
-    assert!(resynced.contains(&(1, exact)), "{resynced:?}");
+    assert!(resynced.contains(&(1, exact.clone())), "{resynced:?}");
+    // A compaction: the same agent, whose events around it carry the fields or not.
+    let runs = json!({"model": "claude-opus-5[x]", "effort": {"level": "max"}});
+    let bare = json!({"session_id": "s", "cwd": root});
+    let compacted = json!({"session_id": "s", "cwd": root, "transcript_path": log,
+                           "source": "compact", "model": "claude-haiku-4-5"});
+    for (name, payload) in [
+        ("PreCompact", call(runs)),
+        ("PostCompact", bare.clone()),
+        ("SessionStart", compacted),
+    ] {
+        hook(&repo, &mut app, "1", name, payload).await;
+    }
+    // Two ticks: what it runs with is read again meanwhile, if it is to change.
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    app.send(0, Control::Resync).await;
+    let resynced = settled(&mut app).await;
+    let usages = |seen: Vec<(u32, Control)>| {
+        let usages = seen.into_iter().map(|(_, message)| message);
+        usages
+            .filter(|m| matches!(m, Control::AgentUsage { .. }))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(usages(resynced), [exact.clone()]);
+    // Resumed, it starts from its transcript again until a hook says more.
+    let resumed = json!({"session_id": "s", "cwd": root, "transcript_path": log,
+                         "source": "resume", "model": "claude-haiku-4-5"});
+    let seen = hook(&repo, &mut app, "1", "SessionStart", resumed).await;
+    assert_eq!(next_usage(&mut app, seen).await, guess);
+    let runs = json!({"model": "claude-opus-5[x]", "effort": {"level": "max"}});
+    let seen = hook(&repo, &mut app, "1", "Stop", call(runs)).await;
+    assert_eq!(next_usage(&mut app, seen).await, exact);
+    // `/clear`: another session, with nothing of the one before.
+    let new = log.with_file_name("t.jsonl");
+    std::fs::copy(&log, &new).unwrap();
+    hook(&repo, &mut app, "1", "SessionEnd", bare).await;
+    let cleared = json!({"session_id": "t", "cwd": root, "transcript_path": new,
+                         "source": "clear"});
+    let seen = hook(&repo, &mut app, "1", "SessionStart", cleared).await;
+    let mut fresh = guess;
+    if let Control::AgentUsage { id, .. } = &mut fresh {
+        *id = "t".into();
+    }
+    assert_eq!(next_usage(&mut app, seen).await, fresh);
     drop(app);
     assert!(daemon.wait_exit().success());
 }

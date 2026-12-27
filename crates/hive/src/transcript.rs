@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use hive_protocol::{AgentEvent, Control, Effort, ListedUsage};
+use hive_protocol::{AgentEvent, Control, Effort, EventKind, ListedUsage};
 use serde_json::Value;
 
 use crate::paths::canonical;
@@ -191,10 +191,16 @@ fn window_of(model: &str) -> Option<u64> {
     long.then_some(LONG_CONTEXT_LIMIT)
 }
 
+/// A hook's model id as a transcript writes it: without the `[1m]` suffix.
+fn plain(model: &str) -> &str {
+    model.trim_end_matches("[1m]")
+}
+
 /// An agent's token usage, read from its transcript as it grows.
 #[derive(Debug, Default)]
 pub struct Usage {
-    /// An event said the transcript grew: it is read on the next tick.
+    /// An event said the transcript grew, or the last read found a context its window cannot
+    /// hold: it is read on the next tick.
     pub due: bool,
     /// Up to where the transcript was read (always the end of a line).
     offset: u64,
@@ -203,8 +209,10 @@ pub struct Usage {
     told: Option<(String, Option<u64>)>,
     /// The effort its hooks last gave.
     effort: Option<Effort>,
-    /// A hook said what it runs with since the last read.
-    fresh: bool,
+    /// A hook named a model the transcript has not come to yet: its next change of model is that.
+    ahead: bool,
+    /// The transcript changed its model and no hook has named one since.
+    behind: bool,
     /// What the app was last sent.
     sent: Option<Sent>,
     /// Read once: what was there before the agent was detected is not news.
@@ -229,35 +237,71 @@ impl Usage {
     /// without a model is no one's.
     pub fn follow(&mut self, event: &AgentEvent) {
         let said = Running::of(&event.raw);
-        self.fresh |= said.model.is_some() || said.effort.is_some();
+        // The turn is over and no hook of it named the model its transcript went to.
+        let over = matches!(
+            event.kind,
+            EventKind::PromptSubmitted | EventKind::TurnFailed { .. }
+        );
+        if over {
+            self.forget_behind();
+        }
         self.effort = running::effort_after(event, said.effort, self.effort);
+        let was_behind = self.behind;
+        self.behind &= said.model.is_none() && said.effort.is_none();
         let Some(model) = said.model else { return };
+        let name = Some(plain(&model));
+        if self.told_name() != name {
+            // One the transcript came to first is caught up with, not ahead of it.
+            self.ahead = !was_behind && self.tokens.model.as_deref() != name;
+        }
         let known = self.told.take().filter(|(told, _)| *told == model);
         let window = said.window.or(known.and_then(|(_, window)| window));
         self.told = Some((model, window));
     }
 
-    /// The transcript went from a model `before` to another one: when no hook spoke since the
-    /// last read (a turn of text cut short after `/model` sends none), what they said is of the
-    /// model before, unless they named this one.
+    /// The name of the model the hooks last named, as a transcript writes it.
+    fn told_name(&self) -> Option<&str> {
+        self.told.as_ref().map(|(model, _)| plain(model))
+    }
+
+    /// The transcript's model may have changed from `before`. When a hook named a model ahead of
+    /// it, this is that one, however each writes its name; else the hooks' word is behind, unless
+    /// it is this very model. It still stands: a hook of the same turn mostly follows.
     fn moved(&mut self, before: Option<&str>) {
         let now = self.tokens.model.as_deref();
-        let told = self.told.as_ref();
-        let told = told.map(|(model, _)| model.trim_end_matches("[1m]"));
-        if before.is_some() && now != before && !self.fresh && told != now {
+        if now == before {
+            return;
+        }
+        self.behind = before.is_some() && !self.ahead && self.told_name() != now;
+        self.ahead = false;
+    }
+
+    /// The turn ended with the hooks behind the transcript (one of text alone cut short after
+    /// `/model` sends no hook that names it): what they said is of the model before.
+    fn forget_behind(&mut self) {
+        if std::mem::take(&mut self.behind) {
             self.told = None;
             self.effort = None;
         }
-        self.fresh = false;
+    }
+
+    /// The exact window of the hooks' model, when they gave it.
+    fn exact(&self) -> Option<u64> {
+        self.told.as_ref().and_then(|(_, window)| *window)
+    }
+
+    /// Whether the context read cannot be in the exact window: it is still the one of the model
+    /// before, whose next record is not written yet.
+    fn overflows(&self) -> bool {
+        self.exact().is_some_and(|w| self.tokens.context > w)
     }
 
     /// The model it runs, its hooks' before its transcript's, and its context window: exact when
-    /// a hook gave it, else guessed from the model ([`Tokens::limit`]).
+    /// a hook gave it and it holds the context, else guessed from the model ([`Tokens::limit`]).
     fn running(&self) -> (Option<&String>, u64) {
-        let (model, exact) = match &self.told {
-            Some((model, window)) => (Some(model), *window),
-            None => (self.tokens.model.as_ref(), None),
-        };
+        let told = self.told.as_ref().map(|(model, _)| model);
+        let model = told.or(self.tokens.model.as_ref());
+        let exact = self.exact().filter(|_| !self.overflows());
         let guess = || self.tokens.limit(model.map(String::as_str));
         (model, exact.unwrap_or_else(guess))
     }
@@ -282,6 +326,11 @@ impl Usage {
         self.interrupted = self.primed && end == Some(crate::sessions::Ending::Interrupted);
         self.primed = true;
         self.moved(before.as_deref());
+        if self.interrupted {
+            self.forget_behind();
+        }
+        // The record that corrects it may come with no event after it: read again until it does.
+        self.due = self.overflows();
         let (model, limit) = self.running();
         let now = Sent {
             context: self.tokens.context,
@@ -786,48 +835,145 @@ mod tests {
         assert_eq!(news(&f, &mut usage), None);
     }
 
+    /// A smaller model's window, told before its first record is on disk, never shows the larger
+    /// one's context as more than it holds, not even once the agent is idle.
     #[test]
-    fn a_transcript_that_moves_to_another_model_with_no_hook_since_is_believed() {
+    fn a_window_too_small_for_the_context_read_waits_for_its_models_record() {
         let f = fixture();
         let mut usage = Usage::default();
-        let opus = "claude-opus-5";
-        // The hook of a tool call comes before its transcript's first line is read.
-        told(
-            &mut usage,
-            "PreToolUse",
-            runs("claude-opus-5[1m]", 900_000, "high"),
-        );
-        assert_eq!(news(&f, &mut usage), None);
-        append(&f.log, &line(by("claude-sonnet-5", 10)));
+        append(&f.log, &line(by("claude-opus-5", 400_000)));
+        told(&mut usage, "Stop", runs("claude-opus-5", 1_000_000, "high"));
         let high = Some(Effort::High);
         assert_eq!(
             news(&f, &mut usage),
-            exact("claude-opus-5[1m]", 900_000, high)
+            exact("claude-opus-5", LONG_CONTEXT_LIMIT, high)
         );
-        // The one the hook named, without its suffix: nothing to correct.
-        append(&f.log, &line(by(opus, 10)));
+        assert!(!usage.due);
+        // `/model`, a turn of text, its `Stop`; the tick comes before the record.
+        told(&mut usage, "Stop", runs("claude-haiku-4-5", 200_000, "low"));
+        let low = Some(Effort::Low);
+        let guess = exact("claude-haiku-4-5", LONG_CONTEXT_LIMIT, low);
+        assert_eq!(news(&f, &mut usage), guess);
+        // No event comes any more: it stays due until the record does.
+        assert!(usage.due);
         assert_eq!(news(&f, &mut usage), None);
-        // A turn cut short after `/model` sends no hook: the transcript's own model, its guess.
+        assert!(usage.due);
+        append(&f.log, &line(by("claude-haiku-4-5", 200_000)));
+        let full = exact("claude-haiku-4-5", 200_000, low);
+        assert_eq!(news(&f, &mut usage), full);
+        assert!(!usage.due);
+    }
+
+    #[test]
+    fn a_hook_ahead_of_its_transcript_is_consumed_by_the_next_change_of_model() {
+        let f = fixture();
+        let mut usage = Usage::default();
+        let high = Some(Effort::High);
+        append(&f.log, &line(by("claude-opus-5", 10)));
+        told(
+            &mut usage,
+            "Stop",
+            runs("claude-opus-5[1m]", 900_000, "high"),
+        );
+        let opus = exact("claude-opus-5[1m]", 900_000, high);
+        assert_eq!(news(&f, &mut usage), opus);
+        // `/model`: the hook first, some reads, then the record, its id written another way.
+        told(
+            &mut usage,
+            "PreToolUse",
+            runs("vendor/haiku", 300_000, "high"),
+        );
+        let haiku = exact("vendor/haiku", 300_000, high);
+        assert_eq!(news(&f, &mut usage), haiku);
+        assert_eq!(news(&f, &mut usage), None);
+        append(&f.log, &line(by("claude-haiku-4-5-20251001", 10)));
+        assert_eq!(news(&f, &mut usage), None);
+        // Even cut short there, it is the model running.
+        append(&f.log, &said("[Request interrupted by user]"));
+        assert_eq!(news(&f, &mut usage), None);
+        // Consumed: the next change is not the hook's, once its turn is cut short.
+        append(&f.log, &line(by("claude-sonnet-5", 10)));
+        append(&f.log, &said("[Request interrupted by user]"));
+        let sonnet = exact("claude-sonnet-5", LONG_CONTEXT_LIMIT, None);
+        assert_eq!(news(&f, &mut usage), sonnet);
+    }
+
+    #[test]
+    fn a_first_record_consumes_the_hook_before_it() {
+        let f = fixture();
+        let mut usage = Usage::default();
+        told(
+            &mut usage,
+            "PreToolUse",
+            runs("vendor/opus", 900_000, "high"),
+        );
+        assert_eq!(news(&f, &mut usage), None);
+        append(&f.log, &line(by("claude-opus-5", 10)));
+        append(&f.log, &said("[Request interrupted by user]"));
+        let opus = exact("vendor/opus", 900_000, Some(Effort::High));
+        assert_eq!(news(&f, &mut usage), opus);
         append(&f.log, &line(by("claude-haiku-4-5", 10)));
+        append(&f.log, &said("[Request interrupted by user]"));
         let haiku = exact("claude-haiku-4-5", CONTEXT_LIMIT, None);
         assert_eq!(news(&f, &mut usage), haiku);
-        // A hook since the last read is newer than the lines it finds.
-        told(&mut usage, "Stop", runs("vendor/opus", 300_000, "low"));
-        append(&f.log, &line(by(opus, 10)));
-        let low = Some(Effort::Low);
-        assert_eq!(news(&f, &mut usage), exact("vendor/opus", 300_000, low));
-        // With the model unchanged there, the hooks' stays.
-        append(&f.log, &line(by(opus, 20)));
-        assert_eq!(news(&f, &mut usage), exact("vendor/opus", 300_000, low));
-        // An older Claude Code gives the effort alone: also newer than the lines.
-        append(&f.log, &line(by("claude-sonnet-5", 20)));
-        let sonnet = |effort| exact("claude-sonnet-5", LONG_CONTEXT_LIMIT, effort);
-        assert_eq!(news(&f, &mut usage), sonnet(None));
-        let max = json!({"effort": {"level": "max"}});
-        told(&mut usage, "PreToolUse", max);
-        append(&f.log, &line(by(opus, 20)));
-        let opus = exact(opus, LONG_CONTEXT_LIMIT, Some(Effort::Max));
+    }
+
+    #[test]
+    fn a_record_before_its_hook_leaves_what_the_hooks_said_until_that_hook() {
+        let f = fixture();
+        let mut usage = Usage::default();
+        let high = Some(Effort::High);
+        append(&f.log, &line(by("claude-opus-5", 10)));
+        told(&mut usage, "Stop", runs("claude-opus-5", 1_000_000, "high"));
+        let opus = exact("claude-opus-5", LONG_CONTEXT_LIMIT, high);
         assert_eq!(news(&f, &mut usage), opus);
+        // Not the guess (200k) in between: nothing new is said.
+        append(&f.log, &line(by("claude-x-1", 10)));
+        assert_eq!(news(&f, &mut usage), None);
+        told(
+            &mut usage,
+            "PreToolUse",
+            runs("vendor/x-1", 1_000_000, "high"),
+        );
+        let x = exact("vendor/x-1", LONG_CONTEXT_LIMIT, high);
+        assert_eq!(news(&f, &mut usage), x);
+        // It caught up, so it is not ahead: a later change is not its own.
+        append(&f.log, &line(by("claude-haiku-4-5", 10)));
+        assert_eq!(news(&f, &mut usage), None);
+        // The turn ends with no hook naming the model: the transcript's, its guess, no effort.
+        let haiku = || exact("claude-haiku-4-5", CONTEXT_LIMIT, None);
+        for end in ["StopFailure", "UserPromptSubmit"] {
+            told(&mut usage, end, json!({}));
+            assert_eq!(news(&f, &mut usage), haiku(), "{end}");
+            // Put back as before: the hooks on Opus, the transcript moved to Haiku.
+            append(&f.log, &line(by("claude-opus-5", 10)));
+            told(&mut usage, "Stop", runs("claude-opus-5", 1_000_000, "high"));
+            assert_eq!(
+                news(&f, &mut usage),
+                exact("claude-opus-5", 1_000_000, high)
+            );
+            append(&f.log, &line(by("claude-haiku-4-5", 10)));
+            assert_eq!(news(&f, &mut usage), None);
+        }
+        // Other events leave it, and so does a turn's end once a hook gave the effort alone.
+        told(&mut usage, "Notification", json!({}));
+        assert_eq!(news(&f, &mut usage), None);
+        told(
+            &mut usage,
+            "PreToolUse",
+            json!({"effort": {"level": "max"}}),
+        );
+        told(&mut usage, "UserPromptSubmit", json!({}));
+        let max = exact("claude-opus-5", LONG_CONTEXT_LIMIT, Some(Effort::Max));
+        assert_eq!(news(&f, &mut usage), max);
+        // A hook naming the transcript's model is not ahead of it.
+        told(&mut usage, "Stop", runs("claude-haiku-4-5", 200_000, "low"));
+        let low = exact("claude-haiku-4-5", 200_000, Some(Effort::Low));
+        assert_eq!(news(&f, &mut usage), low);
+        append(&f.log, &line(by("claude-sonnet-5", 10)));
+        append(&f.log, &said("[Request interrupted by user]"));
+        let sonnet = exact("claude-sonnet-5", LONG_CONTEXT_LIMIT, None);
+        assert_eq!(news(&f, &mut usage), sonnet);
     }
 
     #[test]
