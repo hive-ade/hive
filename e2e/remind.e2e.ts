@@ -36,9 +36,9 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(cell).toHaveAttribute("data-muted", "true");
     await expect(row(page, 1)).toHaveAttribute("title", /Reminder tomorrow at 09:00/);
     await page.screenshot({ path: `target/e2e/remind-${theme}.png` });
-    // F8 goes past it: the next pending one is feat-checkout's.
+    // F8 goes past it: the most urgent one pending is api's, which failed.
     await page.keyboard.press("F8");
-    await expect(row(page, 2)).toHaveAttribute("data-selected", "true");
+    await expect(row(page, 3)).toHaveAttribute("data-selected", "true");
     // Cancelled, by the menu's last item.
     await row(page, 1).getByRole("button").click({ button: "right" });
     await expect(item(page, "Keep pending")).toBeFocused();
@@ -78,8 +78,8 @@ test("the bell's list opens an agent's menu with the right arrow, the focus back
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(bell(page).locator(".pending-count")).toHaveCount(0);
-  // The second of the list, feat-checkout's, is the one put off.
-  await expect(row(page, 2).locator(".state-icon")).toHaveAttribute("aria-label", /reminder/);
+  // The second of the list, api's, which failed, is the one put off.
+  await expect(row(page, 3).locator(".state-icon")).toHaveAttribute("aria-label", /reminder/);
   await page.keyboard.press("Enter");
   await expect(list.locator(".inbox-pending")).toHaveCount(2);
 });

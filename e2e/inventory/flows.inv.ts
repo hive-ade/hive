@@ -565,7 +565,7 @@ flow(
     await expect(selected).toHaveText("waiting for permission");
     await walk("f8-first-pending", leftTo(680));
     await page.keyboard.press("F8");
-    await expect(selected).toHaveText("waiting for you");
+    await expect(selected).toHaveText("error");
     await walk(
       "f8-next-pending",
       selected.locator("xpath=ancestor::*[contains(@class, 'tree-row')][1]"),
@@ -575,7 +575,7 @@ flow(
     await expect(page.getByRole("menuitem").nth(2)).toBeVisible();
     await walk("inbox-lists-them", [bellEnd, menu(page)]);
     await page.getByRole("menuitem").nth(2).click();
-    await expect(selected).toHaveText("error");
+    await expect(selected).toHaveText("waiting for you");
     await walk(
       "inbox-item-goes-to-it",
       selected.locator("xpath=ancestor::*[contains(@class, 'tree-row')][1]"),
