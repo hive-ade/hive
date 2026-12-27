@@ -57,6 +57,8 @@ The most urgent state wins: a subagent waiting for permission puts its agent in 
 
 **Pending bell.** Waiting for permission, a plan or an answer, error and waiting for you count as pending. The bell in the title bar shows how many pending agents you have not seen yet; clicking it opens the list of pending agents and past alerts. **F8** (also **⇧⌘J** on macOS) jumps to the most urgent pending agent, the one waiting longest first, and pressed again to the next one; **Ctrl+Shift+R** (**⇧⌘R**) goes back to where you were before the jumps.
 
+**Jumping between agents.** **Ctrl+Shift+E** (**⇧⌘E**) lists the agents you visited last, in any worktree or space; Enter goes to the previous one, so the same keys go back and forth. An agent can also be put in one of nine numbered places, with **Ctrl+Alt+1–9** (**⌃⌥⌘1–9**) while it shows or from its row's menu, and **Ctrl+Shift+1–9** (**⌃⌘1–9**) goes to it from anywhere; its row in the sidebar shows the number. Its own number again takes it out.
+
 **Notifications.** A short tone when an agent enters a pending state, and an OS notification when it finishes its turn or needs an answer from you. A long command that ends in a terminal alerts too. Interrupting an agent yourself never alerts. No notification (and no pending count) when Hive has focus and that agent's terminal is the one you are looking at. On macOS the Dock icon and a menu bar icon also show what is pending.
 
 **Plan usage.** A ring in the status bar shows how much of the Claude plan's 5-hour window the space's account has used; its tooltip adds the weekly one.
@@ -200,6 +202,9 @@ The shortcuts below are Windows'; on macOS **Ctrl+Shift** is **⇧⌘**.
 |---|---|---|
 | Next pending agent, the most urgent first | F8 | ⇧⌘J or F8 |
 | Back to where you were before visiting agents | Ctrl+Shift+R | ⇧⌘R |
+| Switch to an agent visited lately | Ctrl+Shift+E | ⇧⌘E |
+| Go to the agent in place 1–9 | Ctrl+Shift+1 … 9 | ⌃⌘1 … ⌃⌘9 |
+| Put the agent shown in place 1–9 | Ctrl+Alt+1 … 9 | ⌃⌥⌘1 … ⌃⌥⌘9 |
 | Command palette | Ctrl+Shift+P | ⇧⌘P |
 | Worktree picker → new terminal | Ctrl+Shift+T | ⇧⌘T |
 | Split terminal | Ctrl+Shift+D | ⇧⌘D |
