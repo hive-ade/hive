@@ -568,6 +568,11 @@ impl Radar {
         let Some(main) = Main::of(project) else {
             return Ok(None);
         };
+        // No worktree but the main one: nothing to compare, and no git to run.
+        if project.worktrees.iter().all(|w| main.is(w)) {
+            kept.clear();
+            return Ok(Some(Vec::new()));
+        }
         // The main one first: every other is read against it.
         let mut listed: Vec<&Worktree> = project.worktrees.iter().collect();
         listed.sort_by_key(|w| !w.main);
@@ -702,7 +707,9 @@ impl Radar {
         let known = |pair| kept.merges.contains_key(&key(pair));
         let missing = suspects.iter().filter(|&&pair| !known(pair)).count();
         let test = plan(&suspects, known, self.limits.pairs);
-        kept.unfinished |= test.len() < missing;
+        if test.len() < missing {
+            kept.unfinished = true;
+        }
         for (i, j) in test {
             let merge = run.merge(candidates[i].commit, candidates[j].commit);
             // Cut by the run's end, not by its own time: the next run tries it again.

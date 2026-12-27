@@ -55,5 +55,7 @@ impl State {
     }
 }
 
+// On Unix, as the radar's own over real repositories.
 #[cfg(test)]
+#[cfg(unix)]
 mod tests;

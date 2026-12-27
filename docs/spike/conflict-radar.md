@@ -16,7 +16,7 @@ What git writes for a merge goes to a folder thrown away after each run. Results
 
 - Something changed: a worktree's status (`daemon::State::health_changed`: the 30 s check, the watched worktree, git's registry) or an agent's `Edit`/`Write` hook. The files already uncommitted are looked at too (size and time, no git), since the same counts may hide another edit. A run with no change starts no git.
 - 2 s after it, off the runtime's workers, one run at a time for the whole service, only for the current space and only while the window is visible (D18.11). A run is followed by a rest of nine times what it took, 5 s at least: never more than a tenth of the time.
-- A git older than 2.38, a folder project, a repository git cannot read: nothing is said and nothing logged.
+- A repository with no worktree but the main one starts no git. A git older than 2.38, a folder project, a repository git cannot read: nothing is said and nothing logged.
 
 ## Bounds
 

@@ -516,6 +516,7 @@ mod tests {
         assert_eq!(paths.ports(), PathBuf::from("/d/hive/ports.json"));
         assert_eq!(paths.offers(), PathBuf::from("/d/hive/offered-pulls.json"));
         assert_eq!(paths.usage(), PathBuf::from("/d/hive/usage.json"));
+        assert_eq!(paths.radar(), PathBuf::from("/d/hive/radar"));
         assert_eq!(
             paths.open_sessions(),
             PathBuf::from("/d/hive/open-sessions.json")
