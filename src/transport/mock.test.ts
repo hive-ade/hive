@@ -59,6 +59,7 @@ import {
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { HIVE_DARK, mockThemes, ONE_DARK } from "./mockThemes";
+import { MOCK_HISTORY } from "./mockTurns";
 import { DOWNLOAD_STEP_MS } from "./mockUpdate";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1559,6 +1560,41 @@ test("changes since an agent's turn or a commit, the commits, and a file at a tu
   await tick();
   const sides = (m: ServiceMessage) => m.type === "file" && m.content === m.base;
   expect(messages.map(sides)).toEqual([true, false, false]);
+});
+
+test("an earlier turn's changes, and a restore refused while an agent works there (37.13)", async () => {
+  const { transport, messages } = await connected();
+  const refactor = MOCK_REPOS[1].worktrees[1].path;
+  const last = async (request: () => Promise<unknown>) => {
+    messages.length = 0;
+    await request();
+    await tick();
+    return messages.at(-1);
+  };
+  const { session, n } = MOCK_HISTORY[2];
+  const base = { past_turn: { session, n } };
+  expect(await last(() => transport.listChanges(refactor, base))).toMatchObject({
+    base,
+    base_error: null,
+    files: [{ path: "src/middleware/auth.ts" }],
+  });
+  const gone = { past_turn: { session, n: 99 } };
+  expect(await last(() => transport.listChanges(refactor, gone))).toMatchObject({
+    base: "head",
+    base_error: "This turn's snapshot is no longer kept",
+  });
+  const from = { turn: { session, n } };
+  const plan = (path: string) => last(() => transport.planRestore(path, from, null));
+  expect(await plan("/nope")).toMatchObject({
+    error: "/nope is not a worktree of a followed project",
+  });
+  expect(await plan(refactor)).toMatchObject({ error: null, files: [{ change: "write" }] });
+  const terminal = await transport.openTerminal(refactor, 80, 24, () => {});
+  await transport.writeTerminal(terminal, "claude\rstate working\r");
+  expect(await plan(refactor)).toMatchObject({
+    error: "An agent works in this worktree: wait until its turn ends",
+    files: [],
+  });
 });
 
 test("changes of a followed worktree with their totals, or why not", async () => {

@@ -299,6 +299,21 @@ test("alice's comment names this user: their mention comes at each join and is r
   expect(got.filter((m) => m.type === "mentions")).toEqual([]);
 });
 
+test("a restore is undone on the host it was made on; not on another's Hive (37.13)", async () => {
+  const { transport, got } = await joined("collaborator");
+  got.length = 0;
+  for (const host of [ALICE, MOCK_HOST, null]) await transport.undoRestore("/nope", 1, host);
+  await settle();
+  const answers = got.filter((m) => m.type === "restored" || m.type === "not_allowed");
+  expect(answers.map((m) => [m.host ?? null, m.type]).sort()).toEqual(
+    [
+      [ALICE, "not_allowed"],
+      [MOCK_HOST, "restored"],
+      [null, "restored"],
+    ].sort(),
+  );
+});
+
 test("an agent is kept pending on the host it runs on (36.9)", async () => {
   const { transport, got } = await joined("viewer");
   got.length = 0;
